@@ -21,8 +21,8 @@ import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
 import { sameSites, scanSiteChoices, toggleSite } from '../../lib/site-audit-sites.js'
 import { catalogRouteFamilies, isAnswerServiceRouteFor, isRoutedConnection, SWEEP_WORKFLOW } from '../../lib/provider-routes.js'
 
-type EngineProject = Pick<ApiProject, 'name' | 'providers' | 'providerModels'>
-type EngineSave = Pick<ApiProject, 'providers' | 'providerModels'>
+type EngineProject = Pick<ApiProject, 'name' | 'providers' | 'providerModels' | 'configRevision'>
+type EngineSave = Pick<ApiProject, 'providers' | 'providerModels'> & { expectedConfigRevision?: number }
 
 function copyModels(models: Record<string, string> | undefined): Record<string, string> {
   return { ...(models ?? {}) }
@@ -47,14 +47,19 @@ export const ENGINE_SETTINGS_COPY = {
  * metadata settings because a provider/model edit changes future execution,
  * not a project’s identity.
  */
-export function ProjectEngineSettingsSection({
-  project,
-  onSave,
-}: {
+interface EngineSettingsProps {
   project: EngineProject
   onSave: (next: EngineSave) => Promise<void>
-}) {
-  const { isAdmin } = useAccount()
+}
+
+export function ProjectEngineSettingsSection(props: EngineSettingsProps) {
+  return <ProjectEngineEditor key={props.project.name} {...props} />
+}
+
+function ProjectEngineEditor({ project, onSave }: EngineSettingsProps) {
+  const { isAdmin, canWrite } = useAccount()
+  const editable = canWrite && !isPublicDemo()
+  const draftRevision = useRef<number | undefined>(undefined)
   // Do not request settings when this section is hidden for non-admins or embeds.
   // Bookmarked Settings tabs must not trigger an unseen 403.
   const settings = useQuery({
@@ -64,8 +69,9 @@ export function ProjectEngineSettingsSection({
     enabled: isAdmin && !isEmbed(),
   })
   useEffect(() => {
-    if (!settings.isLoading && window.location.hash === '#answer-engines') {
-      document.getElementById('answer-engines')?.scrollIntoView({ block: 'start' })
+    const target = window.location.hash.slice(1)
+    if (!settings.isLoading && (target === 'answer-engines' || target === 'analytics')) {
+      document.getElementById(target)?.scrollIntoView({ block: 'start' })
     }
   }, [settings.isLoading, project.name])
   const [automatic, setAutomatic] = useState(project.providers.length === 0)
@@ -142,6 +148,7 @@ export function ProjectEngineSettingsSection({
   const guard = useUnsavedChanges(hasUnsavedChanges, saving)
   // Models added through the picker are only staged: they run once Save engines stores them.
   const unsavedModels = draftProviders.filter(provider => isOpenRouterRoute(provider) && !saved.providers.includes(provider)).length
+  const removedModels = saved.providers.filter(provider => isOpenRouterRoute(provider) && !draftProviders.includes(provider))
   const openRouterAvailable = Boolean(openRouterCatalog) && configured.has('openrouter')
 
   useEffect(() => {
@@ -160,6 +167,7 @@ export function ProjectEngineSettingsSection({
   }, [project])
 
   function startEditing() {
+    if (!editing) draftRevision.current = project.configRevision
     setEditing(true)
     setNotice(null)
   }
@@ -197,16 +205,18 @@ export function ProjectEngineSettingsSection({
 
   function cancel() {
     setEditing(false)
-    setAutomatic(saved.providers.length === 0)
-    setSelected(saved.providers)
-    setAddedRoutes(saved.providers.filter(isOpenRouterRoute))
-    setModels(copyModels(saved.providerModels))
+    draftRevision.current = undefined
+    setSaved({ providers: project.providers, providerModels: copyModels(project.providerModels) })
+    setAutomatic(project.providers.length === 0)
+    setSelected(project.providers)
+    setAddedRoutes(project.providers.filter(isOpenRouterRoute))
+    setModels(copyModels(project.providerModels))
     setError(null)
     setNotice(null)
   }
 
   async function save() {
-    if (settings.isError || settings.isLoading || (!automatic && selected.length === 0)) return
+    if (!editable || saving || settings.isError || settings.isLoading || (!automatic && selected.length === 0)) return
     if (Object.entries(models).some(([provider, model]) => (automatic || selected.includes(provider)) && !model.trim())) {
       setError('Enter a custom model ID or use the instance setting.')
       return
@@ -222,8 +232,9 @@ export function ProjectEngineSettingsSection({
         Object.entries(models).filter(([provider, model]) =>
           model.trim() !== '' && (automatic || selected.includes(provider))).map(([provider, model]) => [provider, model.trim()]),
       )
-      const next = { providers: automatic ? [] : selected, providerModels }
+      const next = { providers: automatic ? [] : selected, providerModels, expectedConfigRevision: draftRevision.current ?? project.configRevision }
       await onSave(next)
+      draftRevision.current = undefined
       setSaved({ providers: [...next.providers], providerModels: copyModels(next.providerModels) })
       setEditing(false)
       setNotice(ENGINE_SETTINGS_COPY.saved)
@@ -256,8 +267,16 @@ export function ProjectEngineSettingsSection({
       </section>
     )
   }
+  if (!editable) {
+    return <section id="answer-engines" className="project-engine-settings scroll-mt-24">
+      <h2>Answer engines</h2>
+      <p className="text-copy-14 text-secondary">{project.providers.length
+        ? project.providers.map(name => providerDisplayName(name, catalog)).join(' · ')
+        : 'All configured direct engines'}</p>
+    </section>
+  }
   if (configured.size === 0 && selected.length === 0 && !hasUnsavedChanges) {
-    return <section className="project-engine-settings"><h2>Answer engines</h2><p className="text-copy-14 text-secondary">Configure an answer engine in <Link to="/settings" className="text-link">global Settings</Link> before choosing project engines.</p></section>
+    return <section id="answer-engines" className="project-engine-settings scroll-mt-24"><h2>Answer engines</h2><p className="text-copy-14 text-secondary">Configure an answer engine in <Link to="/settings" className="text-link">global Settings</Link> before choosing project engines.</p></section>
   }
 
   // With no direct engine connected, "All connected engines" would run nothing
@@ -332,7 +351,10 @@ export function ProjectEngineSettingsSection({
       <label className="flex items-center gap-2 text-label-14 text-secondary"><input type="checkbox" checked={selectedOnly} onChange={event => setSelectedOnly(event.target.checked)} />Selected only</label>
     </div>
     {[...groups].map(([label, entries]) => <div key={label} className="mt-4"><h3 className="mb-2 text-label-12 text-secondary">{label}</h3><div className="project-engine-list">{entries.map(engineRow)}</div></div>)}
-    {visibleRows.length === 0 && <p className="py-4 text-copy-14 text-secondary">No engines match this filter.</p>}
+    {visibleRows.length === 0 && <div className="flex flex-wrap items-center gap-2 py-3">
+      <p className="text-copy-14 text-secondary">No engines match this filter.</p>
+      {(selectedOnly || engineSearch) && <Button type="button" variant="outline" size="sm" onClick={() => { setEngineSearch(''); setSelectedOnly(false) }}>Clear filters</Button>}
+    </div>}
   </>
 
   return (
@@ -349,7 +371,7 @@ export function ProjectEngineSettingsSection({
           {selected.length === 0 && <p className="text-copy-14-strong text-caution-400">{onlyOpenRouter ? 'No models selected.' : 'Nothing selected to run.'}</p>}
           {engineList}
           <div className="space-y-2 pb-2">
-            {openRouterAvailable && openRouterCatalog ? <OpenRouterModelPicker triggerLabel={selected.some(isOpenRouterRoute) ? 'Add models' : onlyOpenRouter ? 'Choose models' : 'Choose OpenRouter models'} catalog={openRouterCatalog} selected={selected} disabled={saving} onAdd={addRoutes} /> : null}
+            {openRouterAvailable && openRouterCatalog ? <OpenRouterModelPicker triggerLabel={selected.some(isOpenRouterRoute) ? 'Add models' : onlyOpenRouter ? 'Choose models' : 'Choose OpenRouter models'} catalog={openRouterCatalog} onRetry={() => { void settings.refetch() }} selected={selected} disabled={saving} onAdd={addRoutes} /> : null}
             {connectLink}
           </div>
         </fieldset>
@@ -361,7 +383,7 @@ export function ProjectEngineSettingsSection({
           {automatic && <div className="py-2 text-copy-14 text-secondary"><p>{automaticEngines.map(name => settings.data?.providers.find(provider => provider.name === name)?.displayName ?? name).join(' · ')}</p><p className="mt-1 text-label-12 text-muted">Future direct engine connections are included automatically.</p></div>}
           {!automatic && engineList}
           <div className="space-y-2 pb-2">
-            {openRouterAvailable && openRouterCatalog ? <OpenRouterModelPicker trigger="link" triggerLabel="Add OpenRouter models" catalog={openRouterCatalog} selected={selected} disabled={saving} onAdd={addRoutes} /> : null}
+            {openRouterAvailable && openRouterCatalog ? <OpenRouterModelPicker trigger="link" triggerLabel="Add OpenRouter models" catalog={openRouterCatalog} onRetry={() => { void settings.refetch() }} selected={selected} disabled={saving} onAdd={addRoutes} /> : null}
             {connectLink}
           </div>
         </fieldset>
@@ -370,6 +392,8 @@ export function ProjectEngineSettingsSection({
         {!noDirectEngine && !automatic && selected.length === 0 && <p role="alert" className="text-copy-14 text-negative-400">Choose at least one configured engine.</p>}
         {error && <p role="alert" className="text-copy-14 text-negative-400">{error}</p>}
         {unsavedModels > 0 && !saving && <p role="status" className="text-copy-14 text-secondary">{unsavedModels === 1 ? '1 model added, not saved' : `${unsavedModels} models added, not saved`}</p>}
+        {removedModels.length > 0 && <p className="break-words text-copy-14 text-caution">Removing {removedModels.map(model => providerDisplayName(model, catalog)).join(', ')} from future checks.</p>}
+        {hasUnsavedChanges && <p className="text-copy-13 text-secondary">Unsaved changes to project defaults. Published portfolio assignments stay unchanged.</p>}
         {notice && <p role="status" className="text-copy-14 text-positive">{notice}</p>}
         {hasModelChange && <p className="flex items-center gap-1.5 text-copy-14 text-caution-400"><AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />Model changed <InfoTooltip text="Existing history remains visible. If the recorded model changes, month-to-month comparison may exclude that engine." /></p>}
         {showSave && (
@@ -393,7 +417,7 @@ function routeHelp(provider: { name: string; kind?: string; defaultModel: string
 /** Visible copy for the Agent Readiness audit scans section, exported so tests assert the shipped strings. */
 export const SITE_HEALTH_SCAN_SETTINGS_COPY = {
   heading: 'Agent Readiness audit scans',
-  help: `Used by every scan, scheduled or manual, unless the scan sets its own. Onboarding's first look always checks ${pageCountLabel(SITE_AUDIT_ONBOARDING_PAGE_LIMIT)}.`,
+  help: `Used by every scan, scheduled or manual, unless the scan sets its own. The quick scan in setup respects smaller limits and caps the main domain at ${pageCountLabel(SITE_AUDIT_ONBOARDING_PAGE_LIMIT)}.`,
   sites: 'Sites scanned',
   mainSite: 'Main domain, always scanned',
   addSites: 'Add a site you own under Project settings, Owned domains.',

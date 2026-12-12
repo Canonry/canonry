@@ -75,6 +75,11 @@ type SearchParams = {
   siteHealthRunId?: string
   seoProfileId?: string
   trafficSource?: string
+  activitySocialSource?: string
+  activityReport?: string
+  activityWindow?: string
+  activitySource?: string
+  activityTargetKey?: string
   connectCloudRun?: CloudRunTrafficSetup
   seoRunId?: string
   seoView?: string
@@ -82,6 +87,8 @@ type SearchParams = {
   seoTrendDays?: SeoTrendDays
   seoTrendMetric?: SeoTrendMetric
   seoTrendKeyword?: string
+  seoDemandKeyword?: string
+  seoDemandPage?: number
   /** Journeys tab: view, visitor period in days, selected visitor, list filters and page; agent period in hours. */
   journeyView?: string
   journeyDays?: string
@@ -99,8 +106,10 @@ type SearchParams = {
   seoQ?: string
   /** Ranked searches position band and keyword-gap category deep links from Overview. */
   seoBand?: string
+  seoGroup?: 'pages'
   seoGapKind?: string
   evidenceId?: string
+  evidenceTab?: 'sources'
   runStatus?: string
   runKind?: string
   runProject?: string
@@ -169,14 +178,18 @@ export const rootRoute = createRootRouteWithContext<RouterContext>()({
     seoTrendDays: seoTrendDaysSchema.safeParse(typeof search.seoTrendDays === 'string' ? Number(search.seoTrendDays) : search.seoTrendDays).data,
     seoTrendMetric: seoTrendMetricSchema.safeParse(search.seoTrendMetric).data,
     seoTrendKeyword: seoTrendKeywordSchema.safeParse(search.seoTrendKeyword).data,
+    seoDemandKeyword: seoTrendKeywordSchema.safeParse(search.seoDemandKeyword).data,
+    seoDemandPage: Number.isSafeInteger(search.seoDemandPage) && Number(search.seoDemandPage) > 0 ? Number(search.seoDemandPage) : undefined,
     seoRegion: typeof search.seoRegion === 'string' && search.seoRegion ? search.seoRegion : undefined,
     seoMarket: typeof search.seoMarket === 'string' && search.seoMarket ? search.seoMarket : undefined,
     seoShow: typeof search.seoShow === 'string' && search.seoShow ? search.seoShow : undefined,
     seoSort: typeof search.seoSort === 'string' && search.seoSort ? search.seoSort : undefined,
     seoQ: typeof search.seoQ === 'string' && search.seoQ ? search.seoQ : undefined,
+    seoGroup: search.seoGroup === 'pages' ? 'pages' : undefined,
     seoBand: typeof search.seoBand === 'string' && search.seoBand ? search.seoBand : undefined,
     seoGapKind: typeof search.seoGapKind === 'string' && search.seoGapKind ? search.seoGapKind : undefined,
     evidenceId: typeof search.evidenceId === 'string' ? search.evidenceId : undefined,
+    evidenceTab: typeof search.evidenceId === 'string' && search.evidenceTab === 'sources' ? 'sources' : undefined,
     runStatus: typeof search.runStatus === 'string' ? search.runStatus : undefined,
     runKind: typeof search.runKind === 'string' ? search.runKind : undefined,
     runProject: typeof search.runProject === 'string' ? search.runProject : undefined,
@@ -200,7 +213,7 @@ export const rootRoute = createRootRouteWithContext<RouterContext>()({
       'measurementProvider', 'measurementModel', 'measurementLocation', 'measurementFrom', 'measurementTo',
       'measurementRevision', 'measurementRunId', 'measurementQueryKey', 'measurementAnswer',
       'journeyView', 'journeyDays', 'journeyVisitor', 'journeyEngine', 'journeyReturned', 'journeyOffset', 'agentHours',
-      'trafficSource',
+      'trafficSource', 'activitySocialSource', 'activityReport', 'activityWindow', 'activitySource', 'activityTargetKey',
     ].map(key => [key, typeof search[key] === 'string' && search[key] ? search[key] : undefined])),
   }),
 })

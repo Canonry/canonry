@@ -6,6 +6,9 @@ import {
   type SiteCrawlEntityMentionDto,
   type SiteCrawlPageAuditDto,
 } from '@canonry/canonry-contracts'
+import { useEffect, useRef } from 'react'
+import { useAccount } from '../../contexts/account-context.js'
+import { isEmbed, isPublicDemo } from '../../api.js'
 import { ChevronRight } from 'lucide-react'
 
 import type { MetricTone } from '../../view-models.js'
@@ -69,7 +72,9 @@ export function PageAuditEvidence({
   isLoading,
   error,
   onRetry,
+  focusFactor,
 }: {
+  focusFactor?: string
   audit: SiteCrawlPageAuditDto | undefined
   isLoading: boolean
   error: unknown
@@ -108,18 +113,28 @@ export function PageAuditEvidence({
             : 'This page was found, but it was not scored.'}
         </p>
       ) : (
-        <ReadyPageAudit audit={audit} />
+        <ReadyPageAudit audit={audit} focusFactor={focusFactor} />
       )}
     </section>
   )
 }
 
-function ReadyPageAudit({ audit }: {
+function ReadyPageAudit({ audit, focusFactor }: {
+  focusFactor?: string
   audit: Extract<SiteCrawlPageAuditDto, { state: 'ready' }>
 }) {
+  const { canWrite } = useAccount()
+  const requestedCheck = useRef<HTMLDetailsElement>(null)
+  useEffect(() => {
+    const check = requestedCheck.current
+    if (!check || !focusFactor) return
+    check.open = true
+    check.querySelector('summary')?.focus({ preventScroll: true })
+    check.scrollIntoView?.({ block: 'start' })
+  }, [audit.nodeKey, focusFactor])
   const actionableFactors = audit.factors.filter((factor) => (
     factor.applicable !== false
-    && (factor.status !== 'pass' || factor.findings.some((finding) => (
+    && (factor.id === focusFactor || factor.status !== 'pass' || factor.findings.some((finding) => (
       finding.type === 'missing' || finding.type === 'timeout' || finding.type === 'unreachable'
     )))
   ))
@@ -178,10 +193,13 @@ function ReadyPageAudit({ audit }: {
         </section>
       )}
 
+      {focusFactor && !actionableFactors.some(factor => factor.id === focusFactor) && (
+        <p role="status" className="mt-3 text-copy-14 text-secondary">This page has no saved evidence for the selected check.</p>
+      )}
       {actionableFactors.length > 0 ? (
         <div className="mt-5 divide-y divide-default border-y border-default">
           {/*
-            Every check starts CLOSED so the page opens scannable: the summary
+            Only an explicitly requested check starts open: the summary
             row below carries the factor name, its score, and its pass/partial/
             fail badge, which is everything a reader needs to decide what to
             open. Critical defects are NOT in here: they render above in their
@@ -194,7 +212,7 @@ function ReadyPageAudit({ audit }: {
           */}
           {actionableFactors.map((factor) => (
             <div key={factor.id} className="flex items-start gap-2">
-              <details className="group min-w-0 flex-1 py-1">
+              <details ref={focusFactor === factor.id ? requestedCheck : undefined} className="group min-w-0 flex-1 scroll-mt-32 py-1">
                 <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 rounded-sm px-1 py-2 outline-none marker:hidden focus-visible:ring-2 focus-visible:ring-mono-400 [&::-webkit-details-marker]:hidden">
                   <span className="flex min-w-0 items-center gap-2 text-label-14-strong text-heading">
                     <ChevronRight className="size-4 shrink-0 text-muted transition-transform group-open:rotate-90" aria-hidden="true" />
@@ -256,7 +274,7 @@ function ReadyPageAudit({ audit }: {
         </p>
       ) : audit.criticalDefects.length === 0 ? (
         <p className="mt-4 border-y border-default px-4 py-3 text-copy-14 text-secondary">
-          This scan saved only the score. Run a new scan to see findings.
+          This scan saved only the score.{canWrite && !isEmbed() && !isPublicDemo() ? ' Run a new scan to see findings.' : null}
         </p>
       ) : null}
     </div>

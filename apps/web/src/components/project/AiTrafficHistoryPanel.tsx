@@ -394,13 +394,16 @@ function VisitsPanel({ source, rows, monthly, height, showXAxis, showTrend, unme
 export function AiTrafficHistoryPanel({
   projectName,
   sinceMinutes,
+  serverOnly = false,
 }: {
+  serverOnly?: boolean
   projectName: string
   sinceMinutes: number
 }) {
   const [showFetches, setShowFetches] = useState(true)
   const [showTrend, setShowTrend] = useState(true)
-  const [visitSource, setVisitSource] = useState<VisitSource>('both')
+  const [selectedVisits, setVisitSource] = useState<VisitSource>('both')
+  const visitSource = serverOnly ? 'server' : selectedVisits
   const [visitGrain, setVisitGrain] = useState<VisitGrain>('days')
   const monthly = visitGrain === 'months'
   // The last 12 calendar months, this one included. Fixed at mount so the
@@ -431,10 +434,10 @@ export function AiTrafficHistoryPanel({
   // through the shared cache entry.
   const gaStatus = useQuery({
     ...getApiV1ProjectsByNameGaStatusOptions({ client: heyClient, path: { name: projectName } }),
-    enabled: Boolean(projectName),
+    enabled: !serverOnly && Boolean(projectName),
     staleTime: TRAFFIC_STALE_MS,
   })
-  const gaConnected = (gaStatus.data as { connected?: boolean } | undefined)?.connected === true
+  const gaConnected = !serverOnly && (gaStatus.data as { connected?: boolean } | undefined)?.connected === true
   const gaDaily = useQuery({
     ...getApiV1ProjectsByNameGaAiReferralDailyOptions({
       client: heyClient,
@@ -463,12 +466,12 @@ export function AiTrafficHistoryPanel({
   // GA4 days with no referrals are ABSENT, not zero, so a missing day is null
   // rather than 0: the line breaks instead of implying a measured zero.
   const gaByDate = useMemo(() => {
-    const dto = gaDaily.data as GA4AiReferralDailyDto | undefined
+    const dto = gaConnected ? gaDaily.data as GA4AiReferralDailyDto | undefined : undefined
     return new Map((dto?.days ?? []).map((d) => [d.date, d.sessions]))
-  }, [gaDaily.data])
+  }, [gaConnected, gaDaily.data])
   // Fitted server side over complete GA4 days. GA4 counted the same way the
   // whole time, so its line can span days the server count cannot.
-  const gaTrend = (gaDaily.data as GA4AiReferralDailyDto | undefined)?.trend ?? null
+  const gaTrend = gaConnected ? (gaDaily.data as GA4AiReferralDailyDto | undefined)?.trend ?? null : null
 
   // The stretches nothing was recording: before recording began, and after the
   // last sync once a source stops reporting. Charted as bands rather than left
@@ -760,8 +763,8 @@ export function AiTrafficHistoryPanel({
             {num(points[points.length - 1]!.aiUserFetchHits).toLocaleString()}</span>page fetches</span>
           <span><span className="text-heading text-label-12-strong tabular-nums mr-1">
             {num(points[points.length - 1]!.aiReferralLandedHits).toLocaleString()}</span>visits, server</span>
-          <span><span className="text-heading text-label-12-strong tabular-nums mr-1">
-            {gaByDate.get(points[points.length - 1]!.bucket)?.toLocaleString() ?? '—'}</span>visits, GA4</span>
+          {!serverOnly && <span><span className="text-heading text-label-12-strong tabular-nums mr-1">
+            {gaByDate.get(points[points.length - 1]!.bucket)?.toLocaleString() ?? '—'}</span>visits, GA4</span>}
           <span className="text-faint">still filling</span>
         </div>
       )}
@@ -834,7 +837,7 @@ export function AiTrafficHistoryPanel({
       <div className="flex flex-wrap items-center justify-between gap-3 mt-5 mb-2">
         <div className="flex items-center gap-1.5">
           <h3 className="text-heading-14 text-heading">People arriving from AI</h3>
-          <InfoTooltip text="Two independent counts of the same thing. Server reads your own logs and misses nothing a browser blocks, but cannot see a page served from cache. GA4 needs the browser to run a tag. They rarely match, and neither is the correction of the other." />
+          <InfoTooltip text={serverOnly ? 'Visits from AI referrals recorded in your server logs.' : 'Two independent counts of the same thing. Server reads your own logs and misses nothing a browser blocks, but cannot see a page served from cache. GA4 needs the browser to run a tag. They rarely match, and neither is the correction of the other.'} />
           {monthly && <span className="ml-1 text-label-12 text-secondary tabular-nums">Last 12 months</span>}
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2">
@@ -845,13 +848,13 @@ export function AiTrafficHistoryPanel({
             label="Visits by day or month"
             formatOption={(grain) => (grain === 'months' ? 'Months' : 'Days')}
           />
-          <MetricsWindowPicker
+          {!serverOnly && <MetricsWindowPicker
             windows={VISIT_SOURCES}
             value={visitSource}
             onChange={setVisitSource}
             label="Visit measurement source"
             formatOption={(src) => (src === 'ga4' ? 'GA4' : src === 'both' ? 'Both' : 'Server')}
-          />
+          />}
         </div>
       </div>
       {showMonthlyServer && monthlyEvents.isLoading && (

@@ -1,3 +1,5 @@
+import { DataTableSearch } from '../shared/DataTableControls.js'
+import { ReportHeading, ReportPager, ReportSort, useReportTable, type ReportColumn } from './GscReportTable.js'
 import { usePublishAeroView } from '../../contexts/aero-view-context.js'
 import {
   useEffect,
@@ -17,7 +19,6 @@ import {
   ExternalLink,
   LoaderCircle,
   Play,
-  Search,
   Settings2,
 } from 'lucide-react'
 import {
@@ -27,6 +28,8 @@ import {
   RunKinds,
   RunStatuses,
   SITE_AUDIT_DEFAULT_MAX_DEPTH,
+  SITE_AUDIT_MAX_PAGE_LIMIT,
+  SiteCrawlFetchStates,
   SITE_CRAWL_GRAPH_MAX_EDGES,
   SITE_CRAWL_GRAPH_MAX_NODES,
   SiteCrawlIndexabilityReasons,
@@ -54,7 +57,7 @@ import {
   getApiV1ProjectsByNameAgentReadinessCrawlPagesAuditOptions,
   getApiV1ProjectsByNameAgentReadinessCrawlPagesOptions,
   getApiV1ProjectsByNameAgentReadinessCrawlPagesInfiniteOptions,
-  getApiV1ProjectsByNameAgentReadinessDeadLinksOptions,
+  getApiV1ProjectsByNameAgentReadinessDeadLinksInfiniteOptions,
   getApiV1ProjectsByNameAgentReadinessGraphOptions,
   getApiV1ProjectsByNameAgentReadinessInternalLinksNeighborsOptions,
   getApiV1ProjectsByNameAgentReadinessRunsOptions,
@@ -65,8 +68,10 @@ import {
 import { heyClient, isDashboardManagedRunKind, isEmbed, isPublicDemo } from '../../api.js'
 import { useAccount } from '../../contexts/account-context.js'
 import { ManagedSweepStatus, MANAGED_SCANS_COPY } from './ManagedSweepStatus.js'
+import { safeExternalUrl } from '../../lib/safe-url.js'
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet.js'
 import { cn } from '../../lib/utils.js'
-import { PAGE_BUDGET_HELP, PAGE_BUDGET_PRESETS, oneOffFullSiteChoice, projectDefaultPageBudgetLabel } from '../../lib/site-audit-page-budget.js'
+import { PAGE_BUDGET_HELP, PAGE_BUDGET_PRESETS, oneOffFullSiteChoice, pageCountLabel, projectDefaultPageBudgetLabel } from '../../lib/site-audit-page-budget.js'
 import { useTriggerSiteAudit } from '../../queries/mutations.js'
 import { STATIC_VISIBILITY_STALE_MS } from '../../queries/query-client.js'
 import type { MetricTone } from '../../view-models.js'
@@ -107,7 +112,7 @@ const SITE_HEALTH_VIEW_DESCRIPTIONS: Record<SiteHealthView, string> = {
  * Page-list filters. Each one maps to a server-side filter the crawl/pages
  * route already supports, so a chip never narrows only the loaded window.
  */
-type InventoryFilterId = 'all' | 'hidden'
+type InventoryFilterId = 'all' | 'hidden' | 'failed'
 
 /** One site a scan covered: the main domain first, then the owned domains it included. */
 type SiteScanSite = Pick<SiteCrawlSiteDto, 'host' | 'pages' | 'error'>
@@ -115,14 +120,10 @@ type SiteScanSite = Pick<SiteCrawlSiteDto, 'host' | 'pages' | 'error'>
 /** Whether the selected page's own row (which carries its reasons) is known. */
 type PageReasonsState = 'idle' | 'loading' | 'ready' | 'error'
 
-/**
- * `hidden` is the DERIVED health state, not `indexabilityState=noindex`: a
- * redirect, a robots block, a non-HTML response, and a canonical pointing
- * elsewhere all hide a page from answer engines without ever setting noindex.
- * The route derives this with the same contract function the map uses.
- */
+// The same persisted health state drives this filter and the map badges.
 const INVENTORY_FILTERS = [
   { id: 'all', label: 'All pages', healthState: undefined },
+  { id: 'failed', label: 'Crawl errors', healthState: SiteHealthStates.failed },
   { id: 'hidden', label: 'Hidden pages', healthState: SiteHealthStates.hidden },
 ] as const satisfies ReadonlyArray<{
   id: InventoryFilterId
@@ -182,7 +183,7 @@ const INDEXABILITY_REASON_COPY: Record<SiteCrawlIndexabilityReason, string> = {
   [SiteCrawlIndexabilityReasons.robotsDisallow]: 'Blocked by robots.txt',
   [SiteCrawlIndexabilityReasons.redirectTerminal]: 'Redirects to another page',
   [SiteCrawlIndexabilityReasons.canonicalToOther]: 'Points to another page as canonical',
-  [SiteCrawlIndexabilityReasons.notHtmlOrUnavailable]: 'Not an HTML page, so it was not scored',
+  [SiteCrawlIndexabilityReasons.notHtmlOrUnavailable]: 'No page content available to score',
 }
 
 /** Persisted rows stay string-backed, so the lookup must admit a miss. */
@@ -209,6 +210,9 @@ const scanDateFormatter = new Intl.DateTimeFormat(undefined, {
   month: 'short',
   day: 'numeric',
   year: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+  second: '2-digit',
 })
 
 const SITE_HEALTH_STATUS_TONES: Record<SiteGraphVisualState, MetricTone> = {
@@ -385,11 +389,9 @@ function scanOptionLabel(scan: SiteHealthScanDto): string {
  * complaint about a first result, and until now the only way to change either
  * budget was the CLI, which the dashboard never mentions.
  *
- * The picker's first option, ahead of these, sends no budget: the server then
- * applies the project's saved budget (Project Settings), else the full site.
- * It resolves that before computing request identity, so sending nothing and
- * sending the same number explicitly are the same request. The option's label
- * reads the saved budget from the project; the dashboard never fills one in.
+ * The first option tracks the saved project budget, else the full site.
+ * Launch sends the displayed limit explicitly, with the same request
+ * identity the server computes when resolving an omitted budget.
  */
 const PAGE_BUDGET_CHOICES = PAGE_BUDGET_PRESETS
 
@@ -439,22 +441,23 @@ function terminationRemedy(termination: string | null): string | null {
  * link sits.
  */
 const TEMPLATE_DETECTION_COPY: Record<SiteHealthTemplateDetection, string> = {
-  'applied': 'This scan told menu and footer links apart by how often the same link repeats across pages. It cannot spot a link written into the page text when its wording matches the menu. Run a new scan to read the page layout instead.',
+  'applied': 'This scan told menu and footer links apart by how often the same link repeats across pages. It cannot spot a link written into the page text when its wording matches the menu.',
   'applied-placement': 'This scan read where each link sits in the page, so links in the page text are separated from the menu, header, and footer even when they use the same wording.',
   'applied-placement-with-ubiquity': 'This scan read where each link sits in the page. Some pages mark out no menu or main area, so those links fall back to how often the link repeats across pages, which can miss a link written into the page text.',
   'applied-placement-partial': `This scan read where each link sits in the page. Some pages mark out no menu or main area, and this scan found fewer than ${TEMPLATE_LINK_MIN_FETCHED_PAGES} pages, so nothing could tell those links apart. They are counted as links in your page text, which is what a link no rule marked as menu, header, or footer means here.`,
   'unavailable-too-few-pages': `This scan found fewer than ${TEMPLATE_LINK_MIN_FETCHED_PAGES} pages and did not read where each link sits in the page. On a site that small every link is on most pages, so menu and footer links cannot be told apart from the rest.`,
-  'unavailable-legacy-scan': 'This scan ran before menu and footer links were separated. Run a new scan to split them out.',
+  'unavailable-legacy-scan': 'This scan ran before menu and footer links were separated.',
 }
 
 /** Persisted rows stay string-backed, so the lookup must admit a miss. */
 const TEMPLATE_DETECTION_LABELS = new Map<string, string>(Object.entries(TEMPLATE_DETECTION_COPY))
 
-function templateDetectionCopy(detection: SiteHealthTemplateDetection | null): string {
+function templateDetectionCopy(detection: SiteHealthTemplateDetection | null, canRunScan: boolean): string {
   if (detection === null) return ''
-  // A value outside the union can still arrive on the wire. Fall back to the
-  // "run a new scan" copy, which is true of any scan we cannot classify.
-  return TEMPLATE_DETECTION_LABELS.get(detection) ?? TEMPLATE_DETECTION_COPY['unavailable-legacy-scan']
+  const copy = TEMPLATE_DETECTION_LABELS.get(detection) ?? TEMPLATE_DETECTION_COPY['unavailable-legacy-scan']
+  if (canRunScan && detection === 'applied') return `${copy} Run a new scan to read the page layout instead.`
+  if (canRunScan && detection === 'unavailable-legacy-scan') return `${copy} Run a new scan to split them out.`
+  return copy
 }
 
 /**
@@ -470,7 +473,7 @@ const SITE_MAP_HELP = 'Scroll to zoom. Click a page to inspect it.'
 export const PAGE_INTERNAL_LINKS_HELP = 'Observed links to and from this page in the selected scan.'
 
 const SITE_MAP_STALE_LAYOUT_COPY =
-  'Page positions on this map were set before menu and footer links were separated. Run a new scan to update them.'
+  'Page positions on this map were set before menu and footer links were separated.'
 
 /**
  * The map header's VISIBLE line: the numbers, and nothing else.
@@ -516,10 +519,13 @@ const SITE_MAP_LINK_SPLIT_COPY =
  */
 function siteMapLinkRuleHelp(
   detection: SiteHealthTemplateDetection | null,
-  options: { staleLayout: boolean },
+  options: { staleLayout: boolean; canRunScan: boolean },
 ): string {
-  const parts = [SITE_MAP_LINK_SPLIT_COPY, templateDetectionCopy(detection)]
-  if (options.staleLayout) parts.push(SITE_MAP_STALE_LAYOUT_COPY)
+  const parts = [SITE_MAP_LINK_SPLIT_COPY, templateDetectionCopy(detection, options.canRunScan)]
+  if (options.staleLayout) {
+    parts.push(SITE_MAP_STALE_LAYOUT_COPY)
+    if (options.canRunScan) parts.push('Run a new scan to update them.')
+  }
   return parts.filter(Boolean).join(' ')
 }
 
@@ -808,6 +814,27 @@ function PageHeadingAddress({ url, path, rootHost, siteHosts }: {
   return other ? <><span className="text-secondary">{other.site}</span>{other.path}</> : <>{path}</>
 }
 
+function CrawlAddress({ url, rootHost }: { url: string | null; rootHost: string | null }) {
+  const href = safeExternalUrl(url)
+  return href && url ? (
+    <a href={href} title={url} target="_blank" rel="noreferrer" className="text-link hover:underline [overflow-wrap:anywhere]">
+      {displayPagePath(url, rootHost)}
+    </a>
+  ) : <>{url ?? 'Unavailable'}</>
+}
+
+function pageDiagnosis(page: SiteCrawlPageDto | null) {
+  if (!page) return null
+  const { httpStatus, fetchState } = page
+  if (httpStatus === 404) return '404 · Page not found. Update the referring link or restore the page.'
+  if (httpStatus && httpStatus >= 400) return `${httpStatus} · Request failed. Check the page address and server response.`
+  if (fetchState === SiteCrawlFetchStates.fetchError) return 'Page unreachable. Check the host and connection, then try the URL again.'
+  if (fetchState === SiteCrawlFetchStates.nonHtml && httpStatus && httpStatus >= 200 && httpStatus < 300) {
+    return 'Not an HTML page. Link to an HTML version if this content needs a score.'
+  }
+  return null
+}
+
 function PageInspector({
   page,
   isLoading,
@@ -820,6 +847,8 @@ function PageInspector({
   auditLoading,
   auditError,
   onRetryAudit,
+  onRetryLinks,
+  focusFactor,
   rootHost,
   reasonSource,
   reasonsState,
@@ -838,6 +867,8 @@ function PageInspector({
   auditLoading: boolean
   auditError: unknown
   onRetryAudit: () => void
+  onRetryLinks: () => void
+  focusFactor?: string
   rootHost: string | null
   /** The same page from the inventory read, which carries the crawler reasons. */
   reasonSource: SiteCrawlPageDto | null
@@ -857,7 +888,10 @@ function PageInspector({
   }
 
   const status = crawlStatus(page)
+  const diagnosis = pageDiagnosis(reasonSource)
   const reasons = indexabilityReasons(reasonSource ?? page)
+    .filter(reason => !diagnosis || reason !== SiteCrawlIndexabilityReasons.notHtmlOrUnavailable)
+  const referringLink = page.healthState === SiteHealthStates.failed ? inbound.find(edge => edge.targetNodeKey === page.nodeKey) : undefined
   // Only the full page DTO knows; a URL version is opened from the map, never the list.
   const versionOf = reasonSource?.urlVersionOf ?? null
   // The inspector shows what the MAP shows. Listing nav links the map is
@@ -892,12 +926,19 @@ function PageInspector({
       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 id="site-health-page-inspector-title" className="break-words font-mono text-heading-16 text-heading">
+            <h3 id="site-health-page-inspector-title" data-aero-anchor tabIndex={-1} className="scroll-mt-20 break-words font-mono text-heading-16 text-heading">
               <PageHeadingAddress url={page.url} path={page.path} rootHost={rootHost} siteHosts={siteHosts} />
             </h3>
             <ToneBadge tone={status.tone}>{status.label}</ToneBadge>
           </div>
           <p className="mt-1 break-all text-copy-14 text-secondary">{page.url}</p>
+          {diagnosis && <p className="mt-2 text-copy-14-strong text-heading">{diagnosis}</p>}
+          {referringLink && (
+            <p className="mt-1 text-copy-14 text-secondary [overflow-wrap:anywhere]">
+              Linked from <CrawlAddress url={referringLink.sourceUrl} rootHost={rootHost} />
+              {referringLink.anchors.length > 0 && <> · <q>{referringLink.anchors.join(', ')}</q></>}
+            </p>
+          )}
           {reasonsState === 'loading' ? (
             <p className="mt-2 text-copy-14 text-secondary" role="status">Loading page details…</p>
           ) : reasonsState === 'error' ? (
@@ -927,6 +968,7 @@ function PageInspector({
           isLoading={auditLoading}
           error={auditError}
           onRetry={onRetryAudit}
+          focusFactor={focusFactor}
         />
       </div>
 
@@ -947,6 +989,7 @@ function PageInspector({
         ) : error ? (
           <p className="rounded-md border border-negative bg-negative-soft px-4 py-3 text-copy-14 text-negative" role="alert">
             Page links could not be loaded.
+            <Button size="sm" variant="secondary" onClick={onRetryLinks}>Retry links</Button>
           </p>
         ) : (
           <div className="grid gap-5 lg:grid-cols-2">
@@ -976,6 +1019,22 @@ function PageInspector({
   )
 }
 
+const pageColumns: (ReportColumn<SiteCrawlPageDto> & { metric?: SiteHealthMetric })[] = [
+  { key: 'path', label: 'Page', value: page => page.path },
+  { key: 'status', label: 'Status', value: page => crawlStatus(page).label },
+  { key: 'depth', label: 'Clicks from home', metric: 'clicksFromHome', value: page => page.depth },
+  { key: 'in', label: 'Links in', metric: 'linksIn', right: true, value: page => page.inboundUniqueEdges },
+  { key: 'out', label: 'Links out', metric: 'linksOut', right: true, value: page => page.outboundUniqueEdges },
+  { key: 'importance', label: 'Link importance', metric: 'linkImportance', right: true, value: page => page.linkScoreNormalized },
+  { key: 'score', label: 'Score', metric: 'technicalScore', right: true, first: 'asc', value: page => page.auditScore },
+]
+
+function focusInventoryHeading(id: 'site-health-page-inspector-title' | 'site-health-inventory-heading') {
+  const title = document.getElementById(id)
+  title?.focus({ preventScroll: true })
+  if (typeof title?.scrollIntoView === 'function') title.scrollIntoView({ block: 'start' })
+}
+
 function InventoryTable({
   pages,
   total,
@@ -985,6 +1044,7 @@ function InventoryTable({
   onSelect,
   hasNextPage,
   isFetchingNextPage,
+  loadError,
   onLoadMore,
   filter,
   onFilterChange,
@@ -1002,6 +1062,7 @@ function InventoryTable({
   onSelect: (nodeKey: string) => void
   hasNextPage: boolean
   isFetchingNextPage: boolean
+  loadError: boolean
   onLoadMore: () => void
   filter: InventoryFilterId
   onFilterChange: (filter: InventoryFilterId) => void
@@ -1012,37 +1073,29 @@ function InventoryTable({
   siteFilter: string
   onSiteFilterChange: (site: string) => void
 }) {
-  const [search, setSearch] = useState('')
-  const siteHosts = sites.map((site) => site.host)
-  const normalizedSearch = search.trim().toLowerCase()
-  const visiblePages = useMemo(
-    () => normalizedSearch
-      ? pages.filter((page) => `${page.path} ${page.url}`.toLowerCase().includes(normalizedSearch))
-      : pages,
-    [normalizedSearch, pages],
-  )
-  const searchCoversLoadedWindowOnly = normalizedSearch.length > 0 && (hasNextPage || pages.length < total)
+  const siteHosts = sites.map(site => site.host)
+  const table = useReportTable(pages, pageColumns, { search: page => `${page.path} ${page.url}` })
+  const incomplete = hasNextPage || pages.length < total
+  const noun = filter === 'failed' ? 'pages with crawl errors' : filter === 'hidden' ? 'hidden pages' : 'pages'
 
   return (
-    <section aria-labelledby="site-health-inventory-heading">
-      <div className="mb-3 flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+    <section className="readiness-report" aria-labelledby="site-health-inventory-heading">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 id="site-health-inventory-heading" className="text-heading-16 text-heading">Pages</h2>
-          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
-            {/* Not "pages found": the scan counts strip says "Pages found" for
-                every address the scan discovered, which is a bigger number
-                than this list of pages (URL versions are left out). */}
-            <p className="text-copy-14 text-secondary">
-              {filter === 'all'
-                ? `Showing ${metricValue(pages.length)} of ${metricValue(total)} pages.`
-                : `Showing ${metricValue(pages.length)} of ${metricValue(total)} hidden pages.`}
+          <h2 id="site-health-inventory-heading" tabIndex={-1} className="scroll-mt-20 text-heading-16 text-heading">Pages</h2>
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-copy-14 text-secondary">
+            <p>
+              {table.totalPages === 1 && !table.hasQuery
+                ? `Showing ${metricValue(pages.length)} of ${metricValue(total)} ${noun}.`
+                : `${metricValue(pages.length)} of ${metricValue(total)} ${noun} loaded.`}
             </p>
             {skippedUrlVersions != null && skippedUrlVersions > 0 && (
               <InfoTooltip {...urlVersionsSkippedHelp(skippedUrlVersions, siteFilter !== 'all')} />
             )}
+            {incomplete && <span>Search and sort apply to loaded pages.</span>}
           </div>
         </div>
-        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto" role="group" aria-label="Page filters">
+        <div className="flex min-w-0 flex-wrap items-center gap-2" role="group" aria-label="Page filters">
           {sites.length > 1 && (
             <select
               aria-label="Filter pages by site"
@@ -1069,35 +1122,36 @@ function InventoryTable({
               <option key={option.id} value={option.id}>{option.label}</option>
             ))}
           </select>
-          <label className={cn('relative block min-w-0 flex-1 sm:w-72 sm:flex-none', sites.length > 1 && 'basis-full sm:basis-auto')}>
-            <span className="sr-only">Search loaded pages</span>
-            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" aria-hidden="true" />
-            <input
-              type="search"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search loaded pages"
-              className="h-9 w-full rounded-md border border-base bg-bg pl-9 pr-3 text-label-14 text-primary outline-none placeholder-mono-400 focus:border-strong focus:ring-2 focus:ring-mono-600"
-            />
-          </label>
+          <DataTableSearch className="w-full sm:w-56" label="Search loaded pages" placeholder="Search loaded pages"
+            value={table.query} onChange={table.setQuery} />
+          <ReportSort {...table} className="readiness-sort" />
         </div>
       </div>
+      <details className="readiness-metrics mb-3 text-copy-13 text-secondary">
+        <summary className="cursor-pointer text-button-14">About page metrics</summary>
+        <dl className="mt-2 space-y-2">
+          {pageColumns.map(column => column.metric && (
+            <div key={column.key}>
+              <dt className="text-label-14-strong text-heading">{column.label}</dt>
+              <dd>{siteHealthMetricHelp(column.metric, false)}</dd>
+            </div>
+          ))}
+        </dl>
+      </details>
 
       <div className="evidence-table-wrap">
-        <table className="evidence-table site-health-table min-w-[800px]">
+        <table className="evidence-table site-health-table readiness-table">
           <thead>
             <tr>
-              <th scope="col">Page</th>
-              <th scope="col" title={siteGraphStatusDescription('eligible')}>Status</th>
-              <th scope="col"><ColumnLabel label="Clicks from home" metric="clicksFromHome" /></th>
-              <th scope="col"><ColumnLabel label="Links in" metric="linksIn" /></th>
-              <th scope="col"><ColumnLabel label="Links out" metric="linksOut" /></th>
-              <th scope="col"><ColumnLabel label="Link importance" metric="linkImportance" /></th>
-              <th scope="col"><ColumnLabel label="Score" metric="technicalScore" /></th>
+              {pageColumns.map(column => (
+                <ReportHeading key={column.key} column={column} {...table}>
+                  {column.metric && <InfoTooltip text={siteHealthMetricHelp(column.metric, false)} />}
+                </ReportHeading>
+              ))}
             </tr>
           </thead>
           <tbody>
-            {visiblePages.map((page) => {
+            {table.rows.map(page => {
               const status = crawlStatus(page)
               const other = otherSiteAddress(page.url, rootHost, siteHosts)
               const address = other ? splitAddress(other.path) : inventoryAddress(page.url, page.path, rootHost)
@@ -1112,7 +1166,7 @@ function InventoryTable({
                       className="block max-w-full rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-mono-400"
                       title={page.url}
                     >
-                      <span className="block truncate font-mono text-button-14 text-link">{address.path}</span>
+                      <span className="block whitespace-normal font-mono text-button-14 text-link [overflow-wrap:anywhere]">{address.path}</span>
                       {siteLine && <span className="block truncate text-label-12-mono text-secondary">{siteLine}</span>}
                       {address.query && (
                         <span className="line-clamp-2 [overflow-wrap:anywhere] text-label-12-mono text-secondary">{address.query}</span>
@@ -1122,35 +1176,42 @@ function InventoryTable({
                   <td title={siteGraphStatusDescription(siteGraphVisualState(page))}>
                     <ToneBadge tone={status.tone}>{status.label}</ToneBadge>
                   </td>
-                  <td className="tabular-nums">{page.depth ?? 'Not reached'}</td>
-                  <td className="tabular-nums">{metricValue(page.inboundUniqueEdges)}</td>
-                  <td className="tabular-nums">{metricValue(page.outboundUniqueEdges)}</td>
-                  <td className="tabular-nums">{formatImportance(page.linkScoreNormalized)}</td>
-                  <td className="tabular-nums">{formatHealth(page)}</td>
+                  <td data-label="Clicks from home" className="text-right tabular-nums">{page.depth ?? 'Not reached'}</td>
+                  <td data-label="Links in" className="text-right tabular-nums">{metricValue(page.inboundUniqueEdges)}</td>
+                  <td data-label="Links out" className="text-right tabular-nums">{metricValue(page.outboundUniqueEdges)}</td>
+                  <td data-label="Link importance" className="text-right tabular-nums">{formatImportance(page.linkScoreNormalized)}</td>
+                  <td data-label="Score" className="text-right tabular-nums">{formatHealth(page)}</td>
                 </tr>
               )
             })}
           </tbody>
         </table>
       </div>
-      {visiblePages.length === 0 && (
+      {table.totalRows === 0 && (
         <p className="border-x border-b border-default px-4 py-8 text-center text-copy-14 text-secondary">
-          {normalizedSearch.length === 0
+          {!table.hasQuery
             ? filterUnavailable
-              ? 'This scan cannot be filtered. Run a new scan to filter its pages.'
+              ? 'This scan cannot be filtered. Choose All pages to see the full list.'
               : filter === 'hidden'
                 ? 'No hidden pages were found in this scan.'
-                : 'No pages are available.'
-            : searchCoversLoadedWindowOnly
+                : filter === 'failed' ? 'No crawl errors were found for these pages.' : 'No pages are available.'
+            : incomplete
               ? `No matches in the ${metricValue(pages.length)} loaded pages. Load more pages to continue searching.`
               : 'No pages match this search.'}
         </p>
       )}
+      {table.totalRows > 0 && (
+        <ReportPager {...table} setPage={page => {
+          table.setPage(page)
+          focusInventoryHeading('site-health-inventory-heading')
+        }} visibleRows={table.rows.length} label="pages" />
+      )}
+      {loadError && <p role="alert" className="mt-3 text-copy-14 text-negative">Could not load more pages. Your current results are still available.</p>}
       {hasNextPage && (
-        <div className="flex justify-center border-x border-b border-default px-4 py-3">
+        <div className="mt-3 flex justify-center">
           <Button variant="secondary" size="sm" disabled={isFetchingNextPage} onClick={onLoadMore}>
             {isFetchingNextPage && <LoaderCircle className="size-4 motion-safe:animate-spin" aria-hidden="true" />}
-            {isFetchingNextPage ? 'Loading more pages' : 'Load more pages'}
+            {isFetchingNextPage ? 'Loading more pages' : loadError ? 'Retry loading pages' : 'Load more pages'}
           </Button>
         </div>
       )}
@@ -1481,7 +1542,7 @@ function TransientSiteHealthPanel({
   view,
   children,
 }: {
-  view: Exclude<SiteHealthView, 'technical'>
+  view: SiteHealthView
   children: ReactNode
 }) {
   return (
@@ -1657,17 +1718,24 @@ export function SiteHealthSection({
   projectName,
   projectId,
   initialRunId,
-  onReleaseInitialRun,
+  onRunChange,
 }: {
   projectName: string
   projectId: string
   /** The durable route handoff wins over a derived latest scan after reload. */
   initialRunId?: string
-  /** Clears the durable route handoff before a replacement scan. */
-  onReleaseInitialRun?: () => void
+  /** Push the selected scan into browser history. Undefined means Latest. */
+  onRunChange?: (runId?: string) => void
 }) {
   const scanHistoryId = useId()
-  const [view, setView] = useState<SiteHealthView>('map')
+  const [chosenView, setView] = useState<SiteHealthView | null>(null)
+  const [inspection, setInspection] = useState<{
+    runId: string; nodeKey: string; factorId: string; url: string; trigger: HTMLButtonElement
+  } | null>(null)
+  const [reviewScope, setReviewScope] = useState<string | null>(null)
+  const launchButton = useRef<HTMLButtonElement>(null)
+  const [linksRunId, setLinksRunId] = useState<string | null>(null)
+  const linksButton = useRef<HTMLButtonElement>(null)
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([])
   // Scan settings is a native <details> used as a popover; like the scope
   // picker, it closes on an outside pointerdown or Escape and when a scan starts.
@@ -1683,12 +1751,12 @@ export function SiteHealthSection({
   // A scan this section started stops being followed once the operator picks a scan.
   const [releasedRescanRunId, setReleasedRescanRunId] = useState<string | null>(null)
   const previousInitialRunId = useRef(initialRunId)
-  const [selectedNodeKey, setSelectedNodeKey] = useState<string | null>(null)
+  const [pickedNodeKey, setSelectedNodeKey] = useState<string | null>(null)
   const [checkDeadLinks, setCheckDeadLinks] = useState(false)
   const [includeGeo, setIncludeGeo] = useState(false)
   const [includeAgentSkills, setIncludeAgentSkills] = useState(true)
-  // `null` on both = send nothing: the server applies the project's saved
-  // page budget (else the full site) and the crawler's default depth.
+  // A null budget follows the saved choice until launch. Pin the reviewed limit
+  // in the request. A null depth leaves the crawler default in effect.
   const [pageBudget, setPageBudget] = useState<number | null>(null)
   const [crawlDepth, setCrawlDepth] = useState<number | null>(null)
   const [inventoryFilter, setInventoryFilter] = useState<InventoryFilterId>('all')
@@ -1705,14 +1773,14 @@ export function SiteHealthSection({
   */
   const [showTemplateLinks, setShowTemplateLinks] = useState(false)
   const embedded = isEmbed()
-  const { isAdmin } = useAccount()
+  const { isAdmin, canWrite } = useAccount()
   const publicDemo = isPublicDemo()
-  const managedScanForViewer = (publicDemo || isDashboardManagedRunKind(RunKinds['site-audit'])) && !isAdmin
+  const managedScanForViewer = publicDemo || (isDashboardManagedRunKind(RunKinds['site-audit']) && !isAdmin)
   const runMutation = useTriggerSiteAudit()
   // Scan settings names the project's saved page budget. This is the project
   // page's own cached project read (same key and freshness), so it adds no
   // request there, and it stays off wherever Scan settings is not shown.
-  const scanSettingsShown = !embedded && !managedScanForViewer
+  const scanSettingsShown = canWrite && !embedded && !managedScanForViewer
   const projectQuery = useQuery({
     ...getApiV1ProjectsByNameOptions({ client: heyClient, path: { name: projectName } }),
     enabled: scanSettingsShown,
@@ -1723,8 +1791,10 @@ export function SiteHealthSection({
     const previous = previousInitialRunId.current
     if (previous === initialRunId) return
     previousInitialRunId.current = initialRunId
-    setSelectedRunId((current) => initialRunId ?? (current === previous ? null : current))
+    setSelectedRunId(initialRunId ?? null)
     setSelectedNodeKey(null)
+    setInspection(null)
+    setLinksRunId(null)
   }, [initialRunId])
 
   // The Agent Readiness audit scan history, not the generic run list: it already excludes
@@ -1752,6 +1822,12 @@ export function SiteHealthSection({
   const finishedRescanRunId = rescanRunId && rescanRunId !== releasedRescanRunId && auditScans.some(
     (scan) => scan.runId === rescanRunId && (scan.status === 'completed' || scan.status === 'partial'),
   ) ? rescanRunId : null
+  useEffect(() => {
+    if (!finishedRescanRunId || selectedRunId || initialRunId || !onRunChange) return
+    setSelectedRunId(finishedRescanRunId)
+    setReleasedRescanRunId(finishedRescanRunId)
+    onRunChange(finishedRescanRunId)
+  }, [finishedRescanRunId, initialRunId, selectedRunId, onRunChange])
   const requestedRunId = selectedRunId
     ?? finishedRescanRunId
     ?? auditRunsQuery.data?.preferredRunId
@@ -1777,19 +1853,15 @@ export function SiteHealthSection({
       path: { name: projectName, runId: exactProgressRunId ?? '' },
     }),
     enabled: Boolean(exactProgressRunId),
-    refetchInterval: (query) => shouldPollSiteAuditProgress(query.state.data?.phase) ? 3_000 : false,
+    refetchInterval: (query) => queryErrorCode(query.state.error) !== 'NOT_FOUND' && shouldPollSiteAuditProgress(query.state.data?.phase) ? 3_000 : false,
     // react-query suspends interval refetches while the window is unfocused or
     // occluded. A scan runs for minutes, so the operator often looks away;
     // without this the counters freeze on whatever they read at mount.
     refetchIntervalInBackground: true,
   })
-  useEffect(() => {
-    if (!isInitialRunSelection || !activeProgressQuery.isError) return
-    if (queryErrorCode(activeProgressQuery.error) !== 'NOT_FOUND') return
-    setSelectedRunId(null)
-    setSelectedNodeKey(null)
-    onReleaseInitialRun?.()
-  }, [activeProgressQuery.error, activeProgressQuery.isError, isInitialRunSelection, onReleaseInitialRun])
+  // A pin outside the recent history window may still be valid. Only the
+  // exact read can disprove it. Never replace a missing pin with another run.
+  const missingPin = isInitialRunSelection && queryErrorCode(activeProgressQuery.error) === 'NOT_FOUND'
   const exactProgressActive = !unsuccessfulStatus && isActiveSiteAuditPhase(activeProgressQuery.data?.phase)
   const exactProgressTerminal = isTerminalSiteAuditPhase(activeProgressQuery.data?.phase)
   // A terminal exact run is authoritative over stale `running` scan history.
@@ -1798,7 +1870,7 @@ export function SiteHealthSection({
   const activeRunWithoutPublishedMap = exactProgressTerminal ? null : activeRequestedRun
   const exactProgressPending = Boolean(exactProgressRunId && activeProgressQuery.isPending)
   const exactProgressNeedsAuthority = Boolean(isInitialRunSelection && !requestedAuditRun)
-  const exactProgressUnavailable = Boolean(exactProgressNeedsAuthority && activeProgressQuery.isError)
+  const exactProgressUnavailable = missingPin || Boolean(exactProgressNeedsAuthority && activeProgressQuery.isError && !activeProgressQuery.data)
   const deferTerminalEvidence = Boolean(
     activeRunWithoutPublishedMap
     || exactProgressActive
@@ -1819,9 +1891,11 @@ export function SiteHealthSection({
     // Exact progress is the authoritative read while this run is still active.
     enabled: !deferTerminalEvidence && !recoveryPhase,
   })
-  const crawl = crawlQuery.data
+  const crawl = exactProgressUnavailable ? undefined : crawlQuery.data
   const resolvedRunId = requestedRunId ?? crawl?.runId ?? null
-  const detailsEnabled = Boolean(resolvedRunId && crawl?.hasCrawlData && crawl.detailsAvailable)
+  const finding = inspection && inspection.runId === resolvedRunId ? inspection : null
+  const selectedNodeKey = finding?.nodeKey ?? pickedNodeKey
+  const detailsEnabled = Boolean(resolvedRunId && crawl?.runId === resolvedRunId && crawl.hasCrawlData && crawl.detailsAvailable)
   const scopedRunQuery = resolvedRunId ? { runId: resolvedRunId } : {}
 
   const graphQuery = useQuery({
@@ -1871,16 +1945,21 @@ export function SiteHealthSection({
   })
   const deadLinkDetailsEnabled = detailsEnabled
     && (crawl?.deadLinks.state === 'complete' || crawl?.deadLinks.state === 'partial')
-  const deadLinksQuery = useQuery({
-    ...getApiV1ProjectsByNameAgentReadinessDeadLinksOptions({
-      client: heyClient,
-      path: { name: projectName },
-      query: { ...scopedRunQuery, limit: DEAD_LINK_LIMIT },
-    }),
+  const linksInput = {
+    client: heyClient,
+    path: { name: projectName },
+    query: { ...scopedRunQuery, limit: DEAD_LINK_LIMIT },
+  }
+  const deadLinksQuery = useInfiniteQuery({
+    ...getApiV1ProjectsByNameAgentReadinessDeadLinksInfiniteOptions(linksInput),
     enabled: deadLinkDetailsEnabled,
+    initialPageParam: linksInput,
+    getNextPageParam: last => 'nextCursor' in last && last.nextCursor
+      ? { path: linksInput.path, query: { ...linksInput.query, cursor: last.nextCursor } }
+      : undefined,
   })
 
-  const graphPages = graphQuery.data?.nodes ?? []
+  const graphPages = graphQuery.data?.runId === resolvedRunId ? graphQuery.data.nodes ?? [] : []
   const graphEdges = graphQuery.data?.edges ?? []
   // Counted from the edges actually drawn, not from a site-wide total, so the
   // legend describes THIS map rather than a number the reader cannot see.
@@ -1910,8 +1989,8 @@ export function SiteHealthSection({
   const staleTemplateLayout = graphQuery.data?.layout.state === 'ready'
     && !graphQuery.data.layout.templateLinksExcluded
   const inventoryPages = useMemo(
-    () => pagesQuery.data?.pages.flatMap((page) => page.pages) ?? [],
-    [pagesQuery.data],
+    () => pagesQuery.data?.pages.flatMap((page) => page.runId === resolvedRunId ? page.pages : []) ?? [],
+    [pagesQuery.data, resolvedRunId],
   )
   const inventoryTotal = pagesQuery.data?.pages[0]?.total ?? inventoryPages.length
   // Scan settings offers each owned domain as a tick, the saved ones ticked.
@@ -1919,6 +1998,13 @@ export function SiteHealthSection({
   // Filtered by this project's choices, so a tick never outlives its owned domain.
   const nextScanSites = (nextScanSiteTicks ?? projectQuery.data?.siteAuditDomains ?? [])
     .filter((site) => nextScanSiteChoices.owned.includes(site))
+  const savedLimit = projectQuery.data?.siteAuditMaxPages ?? SITE_AUDIT_MAX_PAGE_LIMIT
+  const nextLimit = pageBudget ?? savedLimit
+  const scanScope = nextScanSiteChoices.main
+    ? `Up to ${pageCountLabel(nextLimit)} · ${[nextScanSiteChoices.main, ...nextScanSites].join(', ')} · Dead links ${checkDeadLinks ? 'on' : 'off'}`
+    : null
+  const reviewRequired = nextLimit === SITE_AUDIT_MAX_PAGE_LIMIT || nextLimit > savedLimit
+    || nextScanSites.some(site => !projectQuery.data?.siteAuditDomains?.includes(site))
   const loadedInventoryPage = useMemo(
     () => inventoryPages.find((page) => page.nodeKey === selectedNodeKey) ?? null,
     [inventoryPages, selectedNodeKey],
@@ -1928,20 +2014,23 @@ export function SiteHealthSection({
   // that ONE row by key rather than degrading: paging to find it would be the
   // scan this surface is built to avoid, and giving up loses its reasons.
   const selectedPageNeedsRead = Boolean(detailsEnabled && selectedNodeKey && !loadedInventoryPage)
+  // A Pages filter must not dismiss an unrelated selection on the map.
+  const selectedHealthState = chosenView === 'inventory' ? inventoryHealthState : undefined
   const selectedPageQuery = useQuery({
     ...getApiV1ProjectsByNameAgentReadinessCrawlPagesOptions({
       client: heyClient,
       path: { name: projectName },
       query: {
         ...scopedRunQuery,
-        ...(inventoryHealthState ? { healthState: inventoryHealthState } : {}),
+        ...(selectedHealthState ? { healthState: selectedHealthState } : {}),
         nodeKey: selectedNodeKey ?? undefined,
         limit: 1,
       },
     }),
     enabled: selectedPageNeedsRead,
   })
-  const inventoryPage = loadedInventoryPage ?? selectedPageQuery.data?.pages[0] ?? null
+  const inventoryPage = loadedInventoryPage ?? (selectedPageQuery.data?.runId === resolvedRunId
+    ? selectedPageQuery.data.pages.find(row => row.nodeKey === selectedNodeKey) : null) ?? null
 
   /**
    * Drop the selection only when the SERVER has confirmed this page is not in
@@ -1950,7 +2039,7 @@ export function SiteHealthSection({
    */
   const selectionFilteredOut = Boolean(
     selectedNodeKey
-    && inventoryHealthState
+    && selectedHealthState
     && selectedPageNeedsRead
     && selectedPageQuery.isSuccess
     && selectedPageQuery.data.healthStateFilter === 'applied'
@@ -2020,7 +2109,7 @@ export function SiteHealthSection({
   }, [auditScans, selectedRunId])
   // Scan history appears once there is a scan to choose: a finished scan, or
   // one this view was opened on. Before that it would offer "Latest scan" alone.
-  const hasScanHistory = selectableScans.length > 0
+  const hasScanHistory = selectableScans.length > 0 || Boolean(selectedRunId)
   const latestStatus = latestScan?.status
   const showingEarlier = !selectedRunId && !finishedRescanRunId && latestScan && latestScan.runId !== requestedRunId
     && (latestStatus === RunStatuses.failed || latestStatus === RunStatuses.cancelled || latestStatus === RunStatuses.partial)
@@ -2047,7 +2136,7 @@ export function SiteHealthSection({
   // Score view's own read (same key, pinned to the same scan), so the two
   // share one cache entry and can never disagree. Only a finished scan has a
   // score to read.
-  const headerScoreReadable = Boolean(resolvedRunId)
+  const headerScoreReadable = Boolean(resolvedRunId) && !exactProgressUnavailable
     && (status === RunStatuses.completed || status === RunStatuses.partial)
   const headerScoreQuery = useQuery({
     ...getApiV1ProjectsByNameAgentReadinessOptions({
@@ -2057,9 +2146,15 @@ export function SiteHealthSection({
     }),
     enabled: headerScoreReadable,
   })
-  const headerScore = headerScoreReadable ? headerScoreLabel(headerScoreQuery.data) : null
-  const crawlErrors = headerScore && headerScoreQuery.data ? headerScoreQuery.data.pagesErrored : 0
-  const deadLinks = deadLinksQuery.data
+  const score = headerScoreReadable && headerScoreQuery.data?.runId === resolvedRunId ? headerScoreQuery.data : undefined
+  const headerScore = headerScoreLabel(score)
+  // Open at the findings when checks exist. An explicit tab choice always
+  // wins, even if a late score arrives while exploring the map.
+  const view = chosenView ?? (score?.hasData && score.factors?.length ? 'technical' : 'map')
+  const crawlErrors = score?.hasData ? score.pagesErrored : 0
+  const linkBatches = deadLinksQuery.data?.pages.filter(batch => batch.runId === resolvedRunId) ?? []
+  const deadLinks = linkBatches[0]
+  const linkRows = linkBatches.flatMap(batch => 'deadLinks' in batch ? batch.deadLinks : [])
   const deadLinkCounts = deadLinks && 'found' in deadLinks
     ? deadLinks
     : crawl?.deadLinks && 'found' in crawl.deadLinks ? crawl.deadLinks : undefined
@@ -2097,24 +2192,32 @@ export function SiteHealthSection({
   // toast.
   const conflictingActiveAudit = activeAudit && activeAudit.runId !== requestedRunId ? activeAudit : null
   const scanBusy = runMutation.isPending || Boolean(activeRunWithoutPublishedMap) || Boolean(conflictingActiveAudit) || exactProgressActive || exactProgressPending
-  const transientView = view === 'technical' ? 'map' : view
   const selectRun = (runId: string) => {
     setSelectedRunId(runId || null)
     setReleasedRescanRunId(rescanRunId)
     setSelectedNodeKey(null)
+    setInspection(null)
+    setLinksRunId(null)
+    onRunChange?.(runId || undefined)
   }
-  const startScan = () => {
+  const startScan = (confirmed = false) => {
     // Gate the dispatcher too: recovery actions also use plain Buttons.
     // This is presentation only; the server independently refuses viewer writes.
-    if ((publicDemo || isDashboardManagedRunKind(RunKinds['site-audit'])) && !isAdmin) return
+    if (!scanSettingsShown || !scanScope || scanBusy || isPublicDemo() || (isDashboardManagedRunKind(RunKinds['site-audit']) && !isAdmin)) return
     // The open settings panel would otherwise cover the scan's progress.
     if (scanSettings.current) scanSettings.current.open = false
+    if (reviewRequired && (!confirmed || reviewScope !== scanScope)) {
+      setReviewScope(scanScope)
+      return
+    }
+    setReviewScope(null)
     // Release any pinned scan before dispatching its replacement.
     // Otherwise the durable URL handoff keeps the old run selected while the
     // newly queued scan progresses invisibly in the background.
     setSelectedRunId(null)
     setSelectedNodeKey(null)
-    if (initialRunId) onReleaseInitialRun?.()
+    setInspection(null)
+    if (initialRunId) onRunChange?.(undefined)
     runMutation.mutate({
       projectName,
       projectId,
@@ -2123,14 +2226,11 @@ export function SiteHealthSection({
         checkDeadLinks,
         ...(includeGeo ? { includeGeo: true } : {}),
         ...(!includeAgentSkills ? { includeAgentSkills: false } : {}),
-        // The budget is whatever Scan settings says. An unset budget is
-        // omitted so the server applies the project's saved budget, else the
-        // full site.
-        ...(pageBudget === null ? {} : { maxPages: pageBudget }),
+        // Pin the displayed scope, including main-domain-only scans. Omission
+        // would let a concurrent Settings save expand the approved crawl.
+        maxPages: nextLimit,
+        sites: nextScanSites,
         ...(crawlDepth === null ? {} : { maxDepth: crawlDepth }),
-        // Sent only when there are owned domains to choose from; otherwise
-        // the server applies the project's saved choice, the main domain alone.
-        ...(nextScanSiteChoices.owned.length > 0 ? { sites: nextScanSites } : {}),
       },
     })
     // Ticks apply to one scan; the next one starts from the saved choice again.
@@ -2144,13 +2244,79 @@ export function SiteHealthSection({
     if (matchingPage) setSelectedNodeKey(matchingPage.nodeKey)
   }
 
-  const selectView = (nextView: SiteHealthView) => setView(nextView)
-  const openScanPages = () => {
+  // Only offer in-report inspection when the exact address has a node in
+  // this scan. A path alone can identify several sites in an advanced project.
+  const auditNodes = useMemo(() => {
+    const nodes = new Map<string, string>()
+    if (view === 'technical' && detailsEnabled) {
+      if (graphQuery.data?.runId === resolvedRunId) for (const page of graphPages) nodes.set(page.url, page.nodeKey)
+      for (const batch of pagesQuery.data?.pages ?? []) {
+        if (batch.runId === resolvedRunId) for (const page of batch.pages) nodes.set(page.url, page.nodeKey)
+      }
+    }
+    return nodes
+  }, [view, detailsEnabled, graphPages, graphQuery.data?.runId, pagesQuery.data, resolvedRunId])
+  const focusInspector = useRef<string | null>(null)
+  useEffect(() => {
+    if (view !== 'inventory' || !effectiveSelectedNodeKey || focusInspector.current !== effectiveSelectedNodeKey) return
+    focusInspector.current = null
+    focusInventoryHeading('site-health-page-inspector-title')
+  }, [view, effectiveSelectedNodeKey])
+  const inspectPage = (nodeKey: string) => {
+    if (view === 'inventory' && effectiveSelectedNodeKey === nodeKey) {
+      focusInventoryHeading('site-health-page-inspector-title')
+      return
+    }
+    focusInspector.current = nodeKey
+    setSelectedNodeKey(nodeKey)
+  }
+  const selectView = (nextView: SiteHealthView) => {
+    setInspection(null)
+    setView(nextView)
+  }
+  const openFailedPages = () => {
+    setSelectedNodeKey(null)
     setSiteFilter('all')
-    setInventoryFilter('all')
+    setInventoryFilter('failed')
     selectView('inventory')
     tabRefs.current[SITE_HEALTH_VIEWS.findIndex((item) => item.id === 'inventory')]?.focus()
   }
+  const returnToFinding = useRef<HTMLButtonElement | null>(null)
+  useEffect(() => {
+    const trigger = returnToFinding.current
+    if (finding || !trigger) return
+    returnToFinding.current = null
+    trigger.focus({ preventScroll: true })
+    trigger.scrollIntoView?.({ block: 'center' })
+  }, [finding])
+
+  const pageAudit = pageAuditQuery.data
+  const matchesPage = pageAudit?.state !== 'ready' || (
+    pageAudit.runId === resolvedRunId && pageAudit.nodeKey === effectiveSelectedNodeKey && pageAudit.url === selectedPage?.url
+  )
+  const pageInspector = (
+    <PageInspector
+      page={selectedPage}
+      isLoading={neighborsQuery.isLoading && Boolean(selectedPage)}
+      error={neighborsQuery.error}
+      inbound={neighborsQuery.data?.inbound ?? []}
+      outbound={neighborsQuery.data?.outbound ?? []}
+      inboundTruncated={neighborsQuery.data?.inboundTruncated ?? false}
+      outboundTruncated={neighborsQuery.data?.outboundTruncated ?? false}
+      audit={matchesPage ? pageAudit : undefined}
+      focusFactor={finding?.factorId}
+      onRetryLinks={() => void neighborsQuery.refetch()}
+      auditLoading={pageAuditQuery.isLoading && Boolean(selectedPage)}
+      auditError={pageAuditQuery.error}
+      onRetryAudit={() => { void pageAuditQuery.refetch() }}
+      rootHost={rootHost}
+      reasonSource={inventoryPage}
+      reasonsState={reasonsState}
+      onRetryReasons={() => { void selectedPageQuery.refetch() }}
+      showTemplateLinks={showTemplateLinks || templateFilterUnavailable}
+      siteHosts={crawlSiteHosts}
+    />
+  )
   const handleViewKeyDown = (event: KeyboardEvent<HTMLButtonElement>, currentIndex: number) => {
     let nextIndex: number | null = null
     if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
@@ -2169,17 +2335,21 @@ export function SiteHealthSection({
   }
 
   return (
-    <div className="space-y-5">
-      <header className="flex flex-col justify-between gap-4 lg:flex-row lg:items-start">
+    <div className="readiness-workspace space-y-5">
+      <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
           {/* The selected tab already says "Agent Readiness", so this row is
               named for what it reports: the shown scan's state, score and date. */}
           <div className="flex flex-wrap items-center gap-3">
             <h2 className="text-heading-20 text-heading">{showingEarlier ? 'Earlier scan' : 'Audit scan'}</h2>
             <InfoTooltip text={SITE_HEALTH_VIEW_DESCRIPTIONS[view]} />
-            <ToneBadge tone={scanTone(status)}>{statusLabel}</ToneBadge>
+            <ToneBadge tone={scanTone(status)}>{exactProgressUnavailable ? 'Unavailable' : statusLabel}</ToneBadge>
             {headerScore && (
-              <span className="text-label-14-strong tabular-nums text-heading">{headerScore}</span>
+              <button type="button" className="rounded-sm text-button-14 tabular-nums text-link underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-mono-400"
+                onClick={() => {
+                  selectView('technical')
+                  tabRefs.current[SITE_HEALTH_VIEWS.findIndex(item => item.id === 'technical')]?.focus()
+                }}>{headerScore}</button>
             )}
             {selectedRun && (
               <span className="text-label-12 text-muted">{formatScanDate(selectedRun.finishedAt ?? selectedRun.startedAt)}</span>
@@ -2187,10 +2357,10 @@ export function SiteHealthSection({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-start gap-2">
+        <div className="flex min-w-0 flex-wrap items-start gap-2">
           {/* A picker with nothing to pick until a scan has finished. */}
           {hasScanHistory && (
-            <div className="grid gap-1 text-label-12 text-muted">
+            <div className="grid min-w-0 gap-1 text-label-12 text-muted">
               <div className="flex items-center gap-1.5">
                 <label htmlFor={scanHistoryId}>Scan history</label>
                 <InfoTooltip text={DEFAULT_SCAN_HELP} placement="bottom" />
@@ -2200,19 +2370,24 @@ export function SiteHealthSection({
                 aria-label="View an Agent Readiness audit scan"
                 value={selectedRunId ?? finishedRescanRunId ?? ''}
                 onChange={(event) => selectRun(event.target.value)}
-                className="h-9 min-w-48 rounded-md border border-base bg-bg px-3 text-label-14 text-primary outline-none focus:border-strong focus:ring-2 focus:ring-mono-600"
+                className="h-9 min-w-0 max-w-full rounded-md border border-base bg-bg px-3 text-label-14 text-primary outline-none focus:border-strong focus:ring-2 focus:ring-mono-600"
               >
                 <option value="">{DEFAULT_SCAN_OPTION_LABEL}</option>
-                {selectableScans.map((scan) => (
-                  <option key={scan.runId} value={scan.runId}>{scanOptionLabel(scan)}</option>
-                ))}
+                {selectedRunId && !requestedAuditRun && (
+                  <option value={selectedRunId}>{exactProgressUnavailable ? 'Unavailable scan' : 'Linked scan'} · {selectedRunId}</option>
+                )}
+                {selectableScans.map((scan) => {
+                  const label = scanOptionLabel(scan)
+                  const duplicate = selectableScans.some(other => other.runId !== scan.runId && scanOptionLabel(other) === label)
+                  return <option key={scan.runId} value={scan.runId}>{duplicate ? `${scan.runId} · ${label}` : label}</option>
+                })}
               </select>
             </div>
           )}
 
-          {!embedded && !managedScanForViewer && (
-            // Without the picker there is no label row above it to line up with.
-            <div className={cn('flex items-end gap-2', hasScanHistory && 'pt-5')}>
+          {scanSettingsShown && (
+            <div className="grid min-w-0 max-w-full gap-1.5 sm:justify-items-end">
+              <div className={cn('flex flex-wrap items-end gap-2', hasScanHistory && 'pt-5')}>
               <details ref={scanSettings} className="group relative" onKeyDown={(event) => {
                 if (event.key !== 'Escape' || !event.currentTarget.open) return
                 event.preventDefault()
@@ -2224,7 +2399,7 @@ export function SiteHealthSection({
                   Scan settings
                   <ChevronDown className="size-3.5 transition-transform group-open:rotate-180" aria-hidden="true" />
                 </summary>
-                <div className="absolute left-0 z-20 mt-2 w-72 material-menu p-4 sm:left-auto sm:right-0">
+                <div className="absolute left-0 z-20 mt-2 max-h-[65vh] w-72 max-w-[calc(100vw-3rem)] overflow-y-auto material-menu p-4 sm:left-auto sm:right-0">
                   {/* The sites this scan covers: the main domain always, each owned domain by tick. */}
                   {nextScanSiteChoices.main && nextScanSiteChoices.owned.length > 0 && (
                     <fieldset className="mb-4 grid gap-2 border-b border-default pb-4">
@@ -2333,10 +2508,31 @@ export function SiteHealthSection({
                   </div>
                 </div>
               </details>
-              <WriteButton onClick={startScan} disabled={scanBusy}>
+              <WriteButton ref={launchButton} aria-describedby="next-audit-scope" onClick={() => startScan()} disabled={scanBusy || !scanScope}>
                 {scanBusy ? <LoaderCircle className="size-4 motion-safe:animate-spin" aria-hidden="true" /> : <Play className="size-4" aria-hidden="true" />}
                 {activeAudit?.status === 'running' ? 'Scan running' : activeAudit?.status === 'queued' ? 'Scan queued' : 'Run scan'}
               </WriteButton>
+              </div>
+              <p id="next-audit-scope" className="max-w-md text-copy-13 text-secondary [overflow-wrap:anywhere] sm:text-right">
+                {scanScope ?? (projectQuery.isError ? 'Scan settings unavailable.' : 'Loading scan settings…')}
+                {projectQuery.isError && <Button size="sm" variant="ghost" onClick={() => void projectQuery.refetch()}>Retry settings</Button>}
+              </p>
+              <Sheet open={Boolean(reviewScope && scanScope === reviewScope)} onOpenChange={open => { if (!open) setReviewScope(null) }}>
+                <SheetContent onCloseAutoFocus={event => { event.preventDefault(); launchButton.current?.focus() }}>
+                  <SheetHeader>
+                    <SheetTitle>Review scan</SheetTitle>
+                    <SheetDescription>{nextLimit > savedLimit
+                      ? `This scan exceeds the saved limit of ${pageCountLabel(savedLimit)}.`
+                      : nextLimit === SITE_AUDIT_MAX_PAGE_LIMIT ? 'Scanning the full site can take longer. Choose a smaller budget in Scan settings.' : 'This scan includes additional sites.'}</SheetDescription>
+                  </SheetHeader>
+                  <p className="mt-4 overflow-y-auto text-copy-14 text-primary [overflow-wrap:anywhere]">{scanScope}</p>
+                  <p className="mt-1 text-copy-13 text-secondary">Depth {crawlDepth ?? SITE_AUDIT_DEFAULT_MAX_DEPTH} · Agent integrations {includeAgentSkills ? 'on' : 'off'} · Geographic signals {includeGeo ? 'on' : 'off'}</p>
+                  <div className="mt-5 flex flex-wrap gap-2">
+                    <WriteButton disabled={scanBusy || !scanScope} onClick={() => startScan(true)}>Confirm scan</WriteButton>
+                    <Button variant="secondary" onClick={() => setReviewScope(null)}>Cancel</Button>
+                  </div>
+                </SheetContent>
+              </Sheet>
             </div>
           )}
         </div>
@@ -2364,8 +2560,8 @@ export function SiteHealthSection({
             {crawlErrors > 0 && (
               <div className="mt-1 flex flex-wrap items-center gap-x-2 text-label-14">
                 <span className="text-caution">{metricValue(crawlErrors)} crawl {crawlErrors === 1 ? 'error' : 'errors'}</span>
-                {detailsEnabled && view !== 'inventory' && (
-                  <button type="button" onClick={openScanPages} className="rounded-sm text-primary underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400">
+                {detailsEnabled && (view !== 'inventory' || inventoryFilter !== 'failed' || pageSiteFilter !== 'all') && (
+                  <button type="button" onClick={openFailedPages} className="rounded-sm text-primary underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400">
                     View pages
                   </button>
                 )}
@@ -2410,13 +2606,64 @@ export function SiteHealthSection({
             </button>
           ))}
         </div>
-        {crawl?.hasCrawlData && view !== 'technical' && (
-          <div className="flex items-center gap-2 pb-2">
-            <span className="text-label-12 text-muted">Dead-link check</span>
-            <ToneBadge tone={deadLinkStatus.tone}>{deadLinkStatus.label}</ToneBadge>
+        {crawl?.hasCrawlData && (view !== 'technical' || Boolean(deadLinkCounts?.found)) && (
+          <div className="flex min-w-0 flex-wrap items-center gap-2 pb-2">
+            {deadLinkDetailsEnabled && deadLinkCounts?.found ? (
+              <button type="button" aria-haspopup="dialog" ref={linksButton} onClick={() => setLinksRunId(resolvedRunId)}
+                className="min-h-9 rounded-sm text-button-14 text-link underline underline-offset-4 focus-visible:ring-2 focus-visible:ring-mono-400">
+                {deadLinkStatus.label}
+              </button>
+            ) : (
+              <>
+                <span className="text-label-12 text-muted">Dead-link check</span>
+                <ToneBadge tone={deadLinkStatus.tone}>{deadLinkStatus.label}</ToneBadge>
+              </>
+            )}
           </div>
         )}
       </div>
+
+      <Sheet open={Boolean(linksRunId && linksRunId === resolvedRunId)} onOpenChange={open => { if (!open) setLinksRunId(null) }}>
+        <SheetContent onCloseAutoFocus={event => { event.preventDefault(); linksButton.current?.focus() }}>
+          <SheetHeader>
+            <SheetTitle>Broken links</SheetTitle>
+            <SheetDescription>{deadLinkStatus.label} · {formatScanDate(selectedRun?.finishedAt ?? score?.auditedAt)}</SheetDescription>
+          </SheetHeader>
+          <div className="mt-4 overflow-y-auto">
+            {linkRows.length > 0 && (
+              <table className="w-full table-fixed text-left text-copy-14 text-secondary">
+                <thead>
+                  <tr>
+                    <th scope="col" className="pb-2 text-label-13-strong">Referring page</th>
+                    <th scope="col" className="pb-2 text-label-13-strong">Target</th>
+                    <th scope="col" className="w-14 pb-2 text-label-13-strong">HTTP</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-default border-y border-default">
+                  {linkRows.map(link => (
+                    <tr key={link.findingKey} className="align-top">
+                      <td className="py-3 pr-3"><CrawlAddress url={link.sourceUrl} rootHost={rootHost} /></td>
+                      <td className="py-3 pr-3"><CrawlAddress url={link.targetUrl} rootHost={rootHost} /></td>
+                      <td className="py-3 tabular-nums">{typeof link.evidence.statusCode === 'number' ? link.evidence.statusCode : 'Unknown'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            {deadLinksQuery.isLoading && <p role="status">Loading broken links…</p>}
+            {deadLinksQuery.isError ? (
+              <p role="alert" className="mt-3 text-copy-14 text-negative">
+                Could not load broken links.{' '}
+                <Button variant="secondary" size="sm" onClick={() => void (deadLinksQuery.isFetchNextPageError ? deadLinksQuery.fetchNextPage() : deadLinksQuery.refetch())}>Retry links</Button>
+              </p>
+            ) : deadLinksQuery.hasNextPage ? (
+              <Button className="mt-3" variant="secondary" size="sm" disabled={deadLinksQuery.isFetchingNextPage} onClick={() => void deadLinksQuery.fetchNextPage()}>Load more links</Button>
+            ) : deadLinksQuery.isSuccess && linkRows.length === 0 ? (
+              <p className="text-copy-14 text-secondary">This scan did not retain the individual links.</p>
+            ) : null}
+          </div>
+        </SheetContent>
+      </Sheet>
 
       {!selectedRunId && activeAudit && !activeRunWithoutPublishedMap && (
         <div className="rounded-md border border-caution bg-caution-soft px-4 py-3 text-label-14 text-caution" role="status">
@@ -2442,17 +2689,28 @@ export function SiteHealthSection({
             : null
       )}
 
-      {recoveryPhase ? (
-        <TransientSiteHealthPanel view={transientView}>
+      {exactProgressUnavailable ? (
+        <TransientSiteHealthPanel view={view}>
+          <section role="alert" className="space-y-3 rounded-md border border-caution bg-caution-soft px-4 py-4">
+            <h3 className="text-heading-16 text-heading">Selected scan unavailable</h3>
+            <p className="text-copy-14 text-secondary">{missingPin ? 'The linked scan was not found in this project.' : 'The selected scan could not be loaded.'}</p>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="secondary" onClick={() => selectRun('')}>View latest scan</Button>
+              <Button size="sm" variant="ghost" disabled={activeProgressQuery.isFetching} onClick={() => void activeProgressQuery.refetch()}>Retry scan</Button>
+            </div>
+          </section>
+        </TransientSiteHealthPanel>
+      ) : recoveryPhase ? (
+        <TransientSiteHealthPanel view={view}>
           <TerminalScanRecoveryState
             phase={recoveryPhase}
             progress={activeProgressQuery.data}
             onRetryDetails={activeProgressQuery.isError ? () => void activeProgressQuery.refetch() : undefined}
-            onRunAgain={scanSettingsShown && !conflictingActiveAudit && !runMutation.isPending ? startScan : undefined}
+            onRunAgain={scanSettingsShown && scanScope && !scanBusy ? () => startScan() : undefined}
           />
         </TransientSiteHealthPanel>
       ) : deferTerminalEvidence ? (
-        <TransientSiteHealthPanel view={transientView}>
+        <TransientSiteHealthPanel view={view}>
           <ActiveScanState
             status={activeProgressQuery.data?.phase ?? (activeRunWithoutPublishedMap?.status === 'running' ? 'running' : 'queued')}
             progress={activeProgressQuery.data}
@@ -2467,12 +2725,34 @@ export function SiteHealthSection({
           aria-labelledby="site-health-technical-tab"
           className="min-w-0 space-y-6"
         >
-          <TechnicalAeoSection
-            projectName={projectName}
-            projectId={projectId}
-            runId={resolvedRunId}
-            integrated
-          />
+          <div hidden={Boolean(finding)}>
+            <TechnicalAeoSection
+              projectName={projectName}
+              projectId={projectId}
+              key={resolvedRunId}
+              runId={resolvedRunId}
+              rootHost={rootHost}
+              auditNodes={auditNodes}
+              onInspect={(nodeKey, factorId, url, trigger) => {
+                if (!resolvedRunId) return
+                setView('technical')
+                setInspection({ runId: resolvedRunId, nodeKey, factorId, url, trigger })
+              }}
+              integrated
+            />
+          </div>
+          {finding && (
+            <div>
+              <div className="sticky top-16 z-10 mb-3 flex min-w-0 flex-wrap items-center gap-2 bg-bg py-2">
+                <Button size="sm" variant="secondary" onClick={() => {
+                  returnToFinding.current = finding.trigger
+                  setInspection(null)
+                }}>Back to finding</Button>
+                <span title={finding.url} className="min-w-0 flex-1 truncate text-label-13 text-secondary">{displayPagePath(finding.url, rootHost)}</span>
+              </div>
+              {selectedPage?.url === finding.url ? pageInspector : <p role="alert">Page details unavailable for this finding.</p>}
+            </div>
+          )}
         </div>
       ) : crawlQuery.isLoading ? (
         <TransientSiteHealthPanel view={view}>
@@ -2496,11 +2776,11 @@ export function SiteHealthSection({
             <p className="mx-auto mt-2 max-w-xl text-copy-14 text-secondary">
               {managedScanForViewer
                 ? MANAGED_SCANS_COPY
+                : !scanSettingsShown
+                  ? crawl?.legacyAuditAvailable ? 'The existing score is preserved. Page and link details were not saved.' : 'An Agent Readiness audit scan has not been run for this project.'
                 : crawl?.legacyAuditAvailable
                 ? 'The existing score is preserved. Run a new scan to build the page and internal-link map.'
-                : embedded
-                  ? 'An Agent Readiness audit scan has not been run for this project.'
-                  : 'Run a scan to discover pages, site sections, and internal links.'}
+                : 'Run a scan to discover pages, site sections, and internal links.'}
             </p>
             {crawl?.legacyAuditAvailable && (
               <div className="mt-4 flex flex-wrap justify-center gap-2">
@@ -2525,19 +2805,25 @@ export function SiteHealthSection({
               <LoaderCircle className="size-4 motion-safe:animate-spin" aria-hidden="true" />
               Loading page inventory…
             </div>
-          ) : pagesQuery.error ? (
-            <p className="rounded-md border border-negative bg-negative-soft px-4 py-3 text-copy-14 text-negative" role="alert">
+          ) : null}
+          {pagesQuery.error && !pagesQuery.isFetchNextPageError && (
+            <div className="flex flex-wrap items-center gap-3 rounded-md border border-negative bg-negative-soft px-4 py-3 text-copy-14 text-negative" role="alert">
               The page inventory could not be loaded.
-            </p>
-          ) : (
+              <Button variant="secondary" size="sm" disabled={pagesQuery.isFetching} onClick={() => void pagesQuery.refetch()}>Retry pages</Button>
+              {inventoryFilter !== 'all' && <Button variant="ghost" size="sm" onClick={() => setInventoryFilter('all')}>All pages</Button>}
+            </div>
+          )}
+          {pagesQuery.data && (
             <InventoryTable
+              key={JSON.stringify([resolvedRunId, pageSiteFilter, inventoryFilter])}
+              loadError={pagesQuery.isFetchNextPageError}
               pages={inventoryPages}
               total={inventoryTotal}
               skippedUrlVersions={urlVersionsFound(pagesQuery.data?.pages[0]?.inventorySummary)}
               rootHost={rootHost}
               filterUnavailable={pagesQuery.data?.pages[0]?.healthStateFilter === 'unavailable-legacy-scan'}
               selectedNodeKey={effectiveSelectedNodeKey}
-              onSelect={setSelectedNodeKey}
+              onSelect={inspectPage}
               hasNextPage={Boolean(pagesQuery.hasNextPage)}
               isFetchingNextPage={pagesQuery.isFetchingNextPage}
               onLoadMore={() => void pagesQuery.fetchNextPage()}
@@ -2548,25 +2834,10 @@ export function SiteHealthSection({
               onSiteFilterChange={setSiteFilter}
             />
           )}
-          <PageInspector
-            page={selectedPage}
-            isLoading={neighborsQuery.isLoading && Boolean(selectedPage)}
-            error={neighborsQuery.error}
-            inbound={neighborsQuery.data?.inbound ?? []}
-            outbound={neighborsQuery.data?.outbound ?? []}
-            inboundTruncated={neighborsQuery.data?.inboundTruncated ?? false}
-            outboundTruncated={neighborsQuery.data?.outboundTruncated ?? false}
-            audit={pageAuditQuery.data}
-            auditLoading={pageAuditQuery.isLoading && Boolean(selectedPage)}
-            auditError={pageAuditQuery.error}
-            onRetryAudit={() => { void pageAuditQuery.refetch() }}
-            rootHost={rootHost}
-            reasonSource={inventoryPage}
-            reasonsState={reasonsState}
-            onRetryReasons={() => { void selectedPageQuery.refetch() }}
-            showTemplateLinks={showTemplateLinks || templateFilterUnavailable}
-            siteHosts={crawlSiteHosts}
-          />
+          {selectedPage && (
+            <Button size="sm" variant="ghost" onClick={() => focusInventoryHeading('site-health-inventory-heading')}>Back to pages</Button>
+          )}
+          {pageInspector}
         </div>
       ) : (
         <div id="site-health-map-panel" role="tabpanel" aria-labelledby="site-health-map-tab" className="space-y-5">
@@ -2590,7 +2861,7 @@ export function SiteHealthSection({
             </div>
 
             {graphQuery.data?.layout.state === 'ready' && graphEdges.length > 0 && (
-              <div className="mb-3 flex flex-col gap-1.5 material-base px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 {/*
                   One line, the numbers only. The rule that produced them and
                   any staleness warning are always available on the tooltip, in
@@ -2599,7 +2870,7 @@ export function SiteHealthSection({
                   which rule ran cannot tell a real change on the site from a
                   change in how it was measured.
                 */}
-                <p className="flex items-center gap-1 text-copy-14 text-secondary" data-testid="site-map-link-counts">
+                <p className="flex min-w-0 items-center gap-1 text-copy-14 text-secondary" data-testid="site-map-link-counts">
                   {siteMapLinkCountsLabel({
                     filterUnavailable: templateFilterUnavailable,
                     showTemplateLinks,
@@ -2608,6 +2879,7 @@ export function SiteHealthSection({
                     totalEdgeCount: graphEdges.length,
                   })}
                   <InfoTooltip text={siteMapLinkRuleHelp(templateDetection, {
+                    canRunScan: scanSettingsShown,
                     staleLayout: staleTemplateLayout && !templateFilterUnavailable,
                   })} />
                 </p>
@@ -2617,7 +2889,7 @@ export function SiteHealthSection({
                     templateFilterUnavailable ? 'cursor-not-allowed text-muted' : 'cursor-pointer text-heading',
                   )}
                   title={templateFilterUnavailable
-                    ? templateDetectionCopy(templateDetection)
+                    ? templateDetectionCopy(templateDetection, scanSettingsShown)
                     : 'Menu and footer links are drawn on top. Pages do not move, because the map was laid out from the links in your page text.'}
                 >
                   <input
@@ -2671,16 +2943,17 @@ export function SiteHealthSection({
               <div className="min-w-0">
                 {graphQuery.isLoading ? (
                   <GraphLoadingState />
-                ) : graphQuery.error ? (
+                ) : graphQuery.error && !graphQuery.data ? (
                   <div className="flex min-h-[420px] items-center justify-center rounded-md border border-negative bg-negative-soft px-6 text-center lg:min-h-[520px]" role="alert">
                     <div>
                       <p className="text-copy-14-strong text-negative">The interactive map could not be loaded.</p>
-                      <p className="mt-1 text-copy-14 text-secondary">The page inventory and findings remain available.</p>
+                      <Button variant="secondary" size="sm" className="mr-2 mt-4" disabled={graphQuery.isFetching} onClick={() => void graphQuery.refetch()}>Retry map</Button>
                       <Button variant="secondary" size="sm" className="mt-4" onClick={() => setView('inventory')}>Open page inventory</Button>
                     </div>
                   </div>
                 ) : (
                   <SiteGraphSigma
+                    canRunScan={scanSettingsShown}
                     nodes={graphQuery.data?.nodes ?? []}
                     // Every edge, always. Hiding is done by the edge reducer,
                     // so toggling template links never rebuilds the renderer.
@@ -2700,25 +2973,7 @@ export function SiteHealthSection({
 
           </section>
 
-          <PageInspector
-            page={selectedPage}
-            isLoading={neighborsQuery.isLoading && Boolean(selectedPage)}
-            error={neighborsQuery.error}
-            inbound={neighborsQuery.data?.inbound ?? []}
-            outbound={neighborsQuery.data?.outbound ?? []}
-            inboundTruncated={neighborsQuery.data?.inboundTruncated ?? false}
-            outboundTruncated={neighborsQuery.data?.outboundTruncated ?? false}
-            audit={pageAuditQuery.data}
-            auditLoading={pageAuditQuery.isLoading && Boolean(selectedPage)}
-            auditError={pageAuditQuery.error}
-            onRetryAudit={() => { void pageAuditQuery.refetch() }}
-            rootHost={rootHost}
-            reasonSource={inventoryPage}
-            reasonsState={reasonsState}
-            onRetryReasons={() => { void selectedPageQuery.refetch() }}
-            showTemplateLinks={showTemplateLinks || templateFilterUnavailable}
-            siteHosts={crawlSiteHosts}
-          />
+          {pageInspector}
         </div>
       )}
     </div>

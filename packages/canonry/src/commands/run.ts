@@ -49,6 +49,7 @@ export async function previewRun(project: string, format?: string): Promise<void
   }
   console.log(`Sweep preview: ${project}${preview.revision === null ? '' : ` · published revision ${preview.revision}`}`)
   console.log(`  ${preview.queryCount} queries${preview.assignmentCount === null ? '' : ` · ${preview.assignmentCount} assignments`}`)
+  if (preview.unassignedQueries?.length) console.log(`  ${preview.unassignedQueries.length} saved but unassigned`)
   for (const population of preview.queryClasses) console.log(`  ${population.queryCount} ${population.queryClass} queries${population.assignmentCount === null ? '' : ` · ${population.assignmentCount} assignments`}`)
   console.log(`  ${preview.requestCount} runnable requests · ${preview.expectedRequestCount} planned answers`)
   for (const engine of preview.engines) console.log(`  ${engine.provider}${engine.models.length ? ` (${engine.models.join(', ')})` : ''}: ${engine.requestCount} requests${engine.available ? '' : ' · unavailable'}`)

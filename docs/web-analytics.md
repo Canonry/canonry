@@ -4,13 +4,23 @@ Some sites cannot run GA4, for example healthcare sites whose compliance rules r
 
 It is one provider-neutral layer. Each analytics tool plugs in as an adapter that only handles auth, querying and mapping into the shared shape. Amplitude is the first provider ([setup](web-analytics/amplitude.md)). GA4 keeps its own integration and commands ([setup](google-analytics-setup.md)).
 
+## Dashboard
+
+Open **Activity → Traffic**. When multiple providers are available, use **Analytics source** to switch between GA4 sessions and Amplitude page views. Changing providers keeps the project and period. The server report stays separate. A missing day means no measurement. An incomplete day does not contribute to the totals.
+
+For Advanced portfolios, select a **Property**. A direct connection uses that Property’s own data. When a project-wide connection supplies the data, Canonry matches landing pages to Properties. Ambiguous traffic cannot be assigned. The report labels the minimum count and omits the site total and share.
+
+Choose **Manage analytics** to open **Project settings → Analytics**. Project writers can review connections, choose scope and sync period, and verify a new source. Choose **Sync** for one linked Property or **Sync all** for that provider across the project. Review the scope before confirming. Disconnect permanently deletes that connection’s stored counts. GA4 has its own [shared access rules](google-analytics-setup.md).
+
+Before replacing or removing a connection, the dashboard checks the current scope and sends the reviewed revision. CLI users can pass `--expected-revision` with the connection’s `revision` from status or `absent` when creating a new connection. API clients send `expectedRevision` in the connect body or disconnect query. A changed connection or sync produces HTTP 409. Reload status and review it before retrying. A guarded CLI disconnect stops if the server cannot verify the selected connection’s revision.
+
 ## Privacy
 
 Every provider follows the same rules:
 
 - **Aggregate counts only:** counts by day, AI source and landing page, plus each day's site total. Canonry never requests raw events, user or device ids, or user properties, and stores nothing that could name a person.
 - **Host and path, never a full URL:** a landing page is stored as its host and its path, without query string or fragment, and a referrer URL is cut to its host, so an identifier a URL may carry is never stored.
-- **Secrets stay in config.yaml:** a provider's credentials are stored in `~/.canonry/config.yaml` (`webAnalytics.connections`), never in the database, API responses, logs or MCP. Connect and disconnect are CLI and API only.
+- **Secrets stay in config.yaml:** a provider's credentials are stored in `~/.canonry/config.yaml` (`webAnalytics.connections`), never in the database, API responses, logs or MCP. Manage connections in Project settings, the CLI or the API. MCP can read and sync them.
 
 ## How it works
 
@@ -44,11 +54,11 @@ A connection belongs to the whole project, or to one Property of the current mea
 | Task | CLI | API | MCP |
 |---|---|---|---|
 | What a provider takes | `canonry web-analytics providers` | `GET /api/v1/web-analytics/providers` | `canonry_web_analytics_providers` |
-| Connect | `canonry web-analytics connect <project> --provider <id> [--target-key <property>] --credentials-file <path> [--setting key=value]` | `POST /api/v1/projects/{name}/web-analytics/connect` | CLI and API only (carries secrets) |
+| Connect | `canonry web-analytics connect <project> --provider <id> [--target-key <property>] --credentials-file <path> [--setting key=value]` | `POST /api/v1/projects/{name}/web-analytics/connect` | Unavailable through MCP |
 | Status | `canonry web-analytics status <project>` | `GET /api/v1/projects/{name}/web-analytics/status` | `canonry_web_analytics_status` |
 | Sync | `canonry web-analytics sync <project> [--provider <id>] [--target-key <property>] [--days 30]` | `POST /api/v1/projects/{name}/web-analytics/sync` | `canonry_web_analytics_sync` |
 | Read | `canonry web-analytics ai-referrals <project> [--target-key <property>] [--window 30d] [--start] [--end]` | `GET /api/v1/projects/{name}/web-analytics/ai-referrals` | `canonry_web_analytics_ai_referrals` |
-| Disconnect | `canonry web-analytics disconnect <project> --provider <id> [--target-key <property>]` | `DELETE /api/v1/projects/{name}/web-analytics/connections/{provider}` | CLI and API only |
+| Disconnect | `canonry web-analytics disconnect <project> --provider <id> [--target-key <property>]` | `DELETE /api/v1/projects/{name}/web-analytics/connections/{provider}` | Unavailable through MCP |
 
 `--credentials-file` takes a JSON object of the provider's credential keys and keeps secrets out of shell history; `--credential key=value` also works. Reconnecting with a different data source (a field the provider marks `identifiesSource`, such as another project key) deletes that connection's stored counts, because rows record no source of their own. Rotating a secret keeps them.
 

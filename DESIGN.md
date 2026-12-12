@@ -1,7 +1,8 @@
 # Canonry Dashboard Design System
 
 This file is the durable UI contract for humans and coding agents. Read it with
-`PRODUCT.md` before changing `apps/web`.
+`PRODUCT.md` before changing `apps/web`. The [dashboard build guide](docs/dashboard-design.md)
+shows how to apply these rules to analytics, setup and configuration screens.
 
 Canonry uses Vercel's [Geist typography](https://vercel.com/geist/typography),
 [colors](https://vercel.com/geist/colors),
@@ -178,9 +179,11 @@ each choice.
 - The sidebar label and destination page title must match.
 - Do not repeat a global collection link and collection heading with the same
   label in one navigation group.
-- Keep project identity in the topbar breadcrumb. Project pages keep one
-  visually hidden `h1` that is visible below md and in embeds. Editing domains,
-  aliases, locations, and other configuration belongs in project Settings.
+- Keep project identity in the topbar breadcrumb. With the desktop sidebar
+  open, show the selected section as the page heading. Keep the project
+  switcher above the section links. In the tab layout the project name is
+  the page heading, visible below md and in embeds. Project settings owns
+  domains, aliases, locations and engine choices.
 
 ## Accessibility and responsive behavior
 

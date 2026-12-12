@@ -79,7 +79,7 @@ function overviewWith(project: ProjectDto, whatChanged: ProjectOverviewWhatChang
         availability: { state: 'available' },
       },
       populations: [
-        { queryClass: 'non-brand', queryCount: 2, answerCount: 4, mentionCoverage: { numerator: 1, denominator: 4, rate: 0.25 }, citationCoverage: { numerator: 2, denominator: 4, rate: 0.5 } },
+        { queryClass: 'non-brand', queryCount: 2, answerCount: 4, mentionCoverage: { numerator: 1, denominator: 4, rate: 0.25 }, citationCoverage: { numerator: 1, denominator: 2, rate: 0.5, unchecked: 2 } },
         { queryClass: 'branded', queryCount: 1, answerCount: 2, mentionCoverage: { numerator: 2, denominator: 2, rate: 1 }, citationCoverage: { numerator: 1, denominator: 2, rate: 0.5 } },
       ],
     },
@@ -191,6 +191,11 @@ test('What changed lists the rows each project\'s overview reports, in order', a
   expect(projectLink.getAttribute('aria-description')).toBe('Citation Coverage · 50.0%')
   expect(projectLink.querySelector('.sidebar-dot-positive')).toBeTruthy()
   expect(screen.getByText('Low')).toBeTruthy()
+  const excluded = '2 of 4 answers had sources that could not be checked'
+  expect(screen.queryByText(excluded)).toBeNull()
+  fireEvent.click(screen.getByRole('radio', { name: 'Cited' }))
+  expect(screen.getByText('1 of 2 answers · 2 of 4 engines')).toBeTruthy()
+  expect(screen.getByText(excluded)).toBeTruthy()
 })
 
 // Runs in progress come from the polled run list, so queuing or starting a

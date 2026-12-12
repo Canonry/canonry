@@ -3,7 +3,7 @@ import React from 'react'
 import { render, screen, waitFor, act, cleanup, fireEvent, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider, createMemoryHistory, createRouter } from '@tanstack/react-router'
-import { RunKinds, RunStatuses, projectDtoSchema, runDetailDtoSchema } from '@canonry/canonry-contracts'
+import { RunKinds, RunStatuses, RunTriggers, projectDtoSchema, runDetailDtoSchema, runDtoSchema } from '@canonry/canonry-contracts'
 
 import { createDashboardFixture } from '../src/mock-data.js'
 import { createAppRouter } from '../src/router/router.js'
@@ -47,7 +47,7 @@ async function renderRoute(pathname: string, options: Parameters<typeof createDa
 
 test('/ renders the overview page', async () => {
   const { container } = await renderRoute('/')
-  expect(container.innerHTML).toMatch(/Visibility across all projects/)
+  expect(container.innerHTML).toMatch(/Latest check for each project/)
 })
 
 test('/projects renders the projects page', async () => {
@@ -97,16 +97,36 @@ test('a legacy UUID project URL redirects to the clean name URL', async () => {
 
 test('/runs filters status in the URL, opens a matching run, and clears combined filters', async () => {
   const fixture = createDashboardFixture()
-  const restore = mockFetch(url => pathOf(url) === '/api/v1/projects'
-    ? jsonResponse(fixture.dashboard.projects.map(item => item.project))
-    : pathOf(url).split('?')[0] === '/api/v1/runs'
-      ? jsonResponse(fixture.dashboard.runs)
-      : jsonResponse({ error: { message: 'No detail needed for this navigation check' } }, 503))
+  const seed = fixture.dashboard.runs.find(run => run.projectId === 'project_citypoint' && run.status === RunStatuses.completed)!
+  const checks = Array.from({ length: 28 }, (_, index) => runDtoSchema.parse({
+    projectId: seed.projectId, kind: seed.kind, status: seed.status, trigger: RunTriggers.manual,
+    id: `check-${index}`, location: `Market ${index}`,
+    createdAt: new Date(Date.now() - (28 - index) * 86_400_000).toISOString(),
+  }))
+  const probes = Array.from({ length: 1000 }, (_, index) => ({
+    ...checks[0]!, id: `probe-${index}`, trigger: RunTriggers.probe, createdAt: new Date(Date.now() - 1000 + index).toISOString(),
+  }))
+  const requests: URL[] = []
+  const restore = mockFetch(url => {
+    const request = new URL(url)
+    const path = decodeURIComponent(request.pathname)
+    if (path === '/api/v1/projects') return jsonResponse(fixture.dashboard.projects.map(item => item.project))
+    if (path === '/api/v1/runs') {
+      requests.push(request)
+      return jsonResponse(fixture.dashboard.runs)
+    }
+    if (path === '/api/v1/projects/Citypoint Dental NYC/runs') {
+      requests.push(request)
+      return jsonResponse([...checks, ...probes].slice(-Number(request.searchParams.get('limit'))))
+    }
+    return jsonResponse({ error: { message: 'No detail needed for this navigation check' } }, 503)
+  })
   onTestFinished(restore)
   const { router } = await renderRoute('/runs')
-  const table = screen.getByRole('table', { name: 'Recent runs across projects' })
   fireEvent.change(screen.getByRole('combobox', { name: 'Filter runs by status' }), { target: { value: RunStatuses.queued } })
   await waitFor(() => expect(router.state.location.search.runStatus).toBe(RunStatuses.queued))
+  await waitFor(() => expect(requests.at(-1)?.searchParams.get('status')).toBe(RunStatuses.queued))
+  const table = await screen.findByRole('table', { name: 'Recent runs across projects' })
   expect(within(table).getAllByRole('row')).toHaveLength(2)
   const opener = within(table).getByRole('button', { name: 'View Queued follow-up after local ranking movement for Citypoint Dental NYC' })
   fireEvent.click(opener)
@@ -120,6 +140,24 @@ test('/runs filters status in the URL, opens a matching run, and clears combined
   await waitFor(() => expect(router.state.location.search.runStatus).toBeUndefined())
   expect(router.state.location.search.runQuery).toBeUndefined()
   expect(within(screen.getByRole('table', { name: 'Recent runs across projects' })).getAllByRole('row')).toHaveLength(fixture.dashboard.runs.length + 1)
+
+  fireEvent.change(screen.getByRole('combobox', { name: 'Filter runs by type' }), { target: { value: seed.kind } })
+  await waitFor(() => expect(requests.at(-1)?.searchParams.get('kind')).toBe(seed.kind))
+  const selection = { runProject: seed.projectId, runStatus: seed.status, runKind: seed.kind, runWindow: '90d' }
+  await act(async () => { await router.navigate({ to: '/runs', search: selection }) })
+  expect(await screen.findByText('1 to 25 of 28 runs')).toBeTruthy()
+  const params = requests.at(-1)!.searchParams
+  expect(params.get('kind')).toBe(seed.kind)
+  expect(params.get('status')).toBe(seed.status)
+  expect(params.has('since')).toBe(true)
+  const results = screen.getByRole('table', { name: 'Recent runs across projects' })
+  expect(within(results).getAllByRole('row')).toHaveLength(26)
+  expect(within(within(results).getAllByRole('row')[1]!).getByText('Market 27')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Next', exact: true }))
+  expect(screen.getByText('26 to 28 of 28 runs')).toBeTruthy()
+  expect(within(results).getByText('Market 0')).toBeTruthy()
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search runs' }), { target: { value: 'Citypoint' } })
+  expect(await screen.findByText('1 to 25 of 28 runs')).toBeTruthy()
 })
 
 test('run history errors show a readable message and retry the saved read', async () => {
@@ -202,6 +240,33 @@ test('retired report URLs redirect to AI Visibility without reading the report A
   await waitFor(() => expect(requestedPaths.length).toBeGreaterThan(0))
   expect(requestedPaths.some(path => /\/report(?:\.html)?(?:\?|$)/.test(path))).toBe(false)
   expect([...container.querySelectorAll('h1')].map(heading => heading.textContent)).toEqual(['Citypoint Dental NYC'])
+})
+
+test('scan selection follows browser history and Latest clears only the scan pin', async () => {
+  const scans = ['first', 'second'].map((runId, index) => ({
+    runId, status: 'failed', hasCrawlData: false, finishedAt: `2026-12-11T12:0${index}:00Z`,
+  }))
+  onTestFinished(mockFetch(raw => {
+    const path = new URL(raw).pathname
+    if (path.endsWith('/agent-readiness/runs')) return jsonResponse({ scans })
+    const scan = scans.find(entry => path.endsWith(`/runs/${entry.runId}/progress`))
+    if (scan) return jsonResponse({ ...scan, phase: 'failed', error: `Error on ${scan.runId} scan` })
+    return jsonResponse({ error: { code: 'NOT_FOUND', message: 'No other report data' } }, 404)
+  }))
+  const { router } = await renderRoute('/projects/project_citypoint/agent-readiness?siteHealthRunId=first&measurementScope=group&measurementScopeKey=north')
+  const picker = await screen.findByRole('combobox', { name: 'View an Agent Readiness audit scan' })
+  await screen.findByText('Error on first scan')
+  const labels = within(picker).getAllByRole('option').map(entry => entry.textContent)
+  expect(labels[1]).not.toEqual(labels[2])
+  fireEvent.change(picker, { target: { value: 'second' } })
+  await screen.findByText('Error on second scan')
+  expect(router.state.location.search.siteHealthRunId).toBe('second')
+  await act(async () => router.history.back())
+  await screen.findByText('Error on first scan')
+  await act(async () => router.history.forward())
+  await screen.findByText('Error on second scan')
+  fireEvent.change(picker, { target: { value: '' } })
+  await waitFor(() => expect(router.state.location.search).toEqual({ measurementScope: 'group', measurementScopeKey: 'north' }))
 })
 
 // Agent Readiness lived at `/technical-aeo` before it was renamed. Saved links
@@ -533,7 +598,7 @@ test('back/forward navigation works via router history', async () => {
     await router.navigate({ to: '/settings' })
   })
   await waitFor(() => {
-    expect(container.innerHTML).toMatch(/Connections and answer engines/)
+    expect(container.innerHTML).toMatch(/Connections are shared across projects/)
   })
 
   // Go back to /runs

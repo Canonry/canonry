@@ -1,13 +1,17 @@
 import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { Link, useLocation, useNavigate } from '@tanstack/react-router'
+import { ArrowRight, Check, CircleCheck, Database, Globe, Monitor, Search, Server } from 'lucide-react'
+import { getApiV1ProjectsByNameSeoContextOptions, getApiV1ProjectsByNameSeoProfilesOptions } from '@canonry/canonry-api-client/react-query'
+import { describeError, SeoCapabilities, type SeoCapability } from '@canonry/canonry-contracts'
 
 import { Button } from '../components/ui/button.js'
 import { AdminOnly } from '../components/shared/AccessControls.js'
 import { ToneBadge } from '../components/shared/ToneBadge.js'
-import { ProviderConnectionsSection } from '../components/settings/ProviderConfigForm.js'
+import { ProviderConnectionsSection, type SettingsDestination } from '../components/settings/ProviderConfigForm.js'
 import { GoogleOAuthConfigForm } from '../components/settings/GoogleOAuthConfigForm.js'
-import { updateBingApiKey } from '../api.js'
+import { heyClient, updateBingApiKey } from '../api.js'
 import { CdpConfigCard } from '../components/settings/CdpConfigCard.js'
-import { SettingsConnectionRow } from '../components/settings/SettingsConnectionRow.js'
 import { asyncHandler } from '../lib/async-handler.js'
 import { CHECKING_HEALTH_SNAPSHOT, serviceStatusTooltip } from '../lib/health-helpers.js'
 import { toneFromService } from '../lib/tone-helpers.js'
@@ -16,35 +20,109 @@ import { useDashboardOverview as useDashboard } from '../queries/use-dashboard-o
 import { useHealth } from '../queries/use-health.js'
 import { useInitialDashboard } from '../contexts/dashboard-context.js'
 
-/**
- * Settings holds provider credentials, the Google/Bing connections and the API
- * keys. The server refuses this whole surface to a view-only account; the
- * wrapper below is so a viewer gets an explanation rather than an empty page.
- */
 export function SettingsPage() {
-  return (
-    <AdminOnly title="Settings">
-      <SettingsPageBody />
-    </AdminOnly>
-  )
+  return <AdminOnly title="Settings"><SettingsPageBody /></AdminOnly>
+}
+
+type EditorControls = Parameters<SettingsDestination['render']>[0]
+
+function BingForm({ setDirty, setBusy, close }: EditorControls) {
+  const [key, setKey] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  return <form className="mt-5 space-y-3" onSubmit={asyncHandler(async (event: React.FormEvent) => {
+    event.preventDefault()
+    if (!key.trim() || saving) return
+    setSaving(true)
+    setBusy(true)
+    setError(null)
+    try {
+      await updateBingApiKey(key.trim())
+      setKey('')
+      setDirty(false)
+      addToast({ title: 'Bing API key updated', tone: 'positive', dedupeKey: 'settings:bing', dedupeMode: 'replace' })
+    } catch (cause) {
+      setError(describeError(cause))
+    } finally {
+      setBusy(false)
+      setSaving(false)
+    }
+  })}>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <label className="text-label-14 text-heading" htmlFor="bing-api-key">API key</label>
+      <a href="https://www.bing.com/webmasters/" target="_blank" rel="noopener noreferrer" className="text-label-14 text-link hover:underline">Bing Webmaster Tools ↗</a>
+    </div>
+    <input id="bing-api-key" type="password" autoComplete="new-password" className="setup-input w-full" disabled={saving}
+      placeholder="Bing Webmaster Tools API key" value={key} onChange={event => { setKey(event.target.value); setDirty(Boolean(event.target.value)) }} />
+    {error && <p role="alert" className="text-copy-14 text-negative">{error}</p>}
+    <div className="flex flex-wrap gap-2">
+      <Button type="submit" disabled={!key.trim() || saving}>{saving ? 'Saving…' : 'Save Bing API key'}</Button>
+      <Button type="button" variant="outline" disabled={saving} onClick={close}>Cancel</Button>
+    </div>
+  </form>
+}
+
+const reportNames: Record<SeoCapability, string> = {
+  [SeoCapabilities['keyword-metrics']]: 'Search demand',
+  [SeoCapabilities['domain-intelligence']]: 'Domain comparison',
+  [SeoCapabilities['ranked-keywords']]: 'Searches you rank for',
+  [SeoCapabilities['market-rankings']]: 'Market rankings',
+  [SeoCapabilities['competitor-discovery']]: 'Organic competitors',
+  [SeoCapabilities['keyword-gaps']]: 'Search gaps',
+}
+
+/** Reading these project-scoped summaries never starts a refresh or asks for a host credential. */
+function SearchData({ projectName }: { projectName: string }) {
+  const options = { client: heyClient, path: { name: projectName } }
+  const context = useQuery(getApiV1ProjectsByNameSeoContextOptions(options))
+  const profiles = useQuery(getApiV1ProjectsByNameSeoProfilesOptions(options))
+  const connections = context.data?.connections ?? []
+  return <>
+    <div className="space-y-5">
+      {context.isPending && <p role="status" className="text-copy-14 text-secondary">Loading SEO sources…</p>}
+      {context.isError && <div className="space-y-2"><p role="alert" className="text-copy-14 text-negative">Could not load SEO sources.</p><Button type="button" size="sm" variant="outline" onClick={() => { void context.refetch() }}>Retry sources</Button></div>}
+      {context.data && !context.data.available && <p className="text-copy-14 text-secondary">{context.data.reason ?? 'Ask your administrator to configure a source on the host.'}</p>}
+      {connections.map(source => <section key={source.id}>
+        <h3 className="text-heading-16 text-heading">{source.label}</h3>
+        <ul className="mt-3 grid gap-x-4 @[580px]/seo:grid-cols-2">{source.capabilities.map(report => <li key={report} className="flex items-center gap-2 border-t border-default py-3 text-copy-14 text-primary">
+          <Check className="size-4 shrink-0 text-secondary" aria-hidden="true" />{reportNames[report]}
+        </li>)}</ul>
+      </section>)}
+    </div>
+    <section className="space-y-3 border-t border-default pt-5">
+      <h3 className="text-heading-16 text-heading">Project profiles</h3>
+      {profiles.isPending ? <p role="status" className="text-copy-14 text-secondary">Loading profiles…</p>
+        : profiles.isError ? <div className="space-y-2"><p role="alert" className="text-copy-14 text-negative">Could not load SEO profiles.</p><Button type="button" size="sm" variant="outline" onClick={() => { void profiles.refetch() }}>Retry profiles</Button></div>
+        : profiles.data.profiles.length ? <ul className="divide-y divide-default">{profiles.data.profiles.map(profile => {
+          const source = connections.find(item => item.id === profile.connectionId)
+          const scope = context.data?.scopes.find(item => item.kind === profile.scope.kind
+            && item.key === (profile.scope.key ?? null) && item.planRevision === profile.scope.expectedPlanRevision)
+          const scopeLabel = scope?.label ?? [profile.scope.kind, profile.scope.key,
+            profile.scope.expectedPlanRevision !== undefined && `plan revision ${profile.scope.expectedPlanRevision}`,
+          ].filter(Boolean).join(' · ')
+          return <li key={profile.id}>
+            <Link to="/projects/$projectName/seo-data" params={{ projectName }} search={{ seoProfileId: profile.id }} className="flex items-center justify-between gap-2 py-3 text-copy-14 text-heading hover:underline">
+              <span className="min-w-0">{profile.name}<span className="mt-1 block text-copy-13 text-secondary">{[source?.label, scopeLabel, profile.languageCode].filter(Boolean).join(' · ')}</span></span>
+              <ArrowRight className="size-4 shrink-0" aria-hidden="true" />
+            </Link>
+          </li>
+        })}</ul> : <p className="text-copy-14 text-secondary">No saved profiles for this project.</p>}
+      <Button asChild size="sm" variant="outline"><Link to="/projects/$projectName/seo-data" params={{ projectName }}>View SEO profiles <ArrowRight className="size-4" aria-hidden="true" /></Link></Button>
+    </section>
+  </>
 }
 
 function SettingsPageBody() {
   const contextDashboard = useInitialDashboard()
   const { dashboard, settingsError, refetch } = useDashboard(undefined, { includeOverviews: false })
   const settings = dashboard?.settings ?? contextDashboard?.dashboard?.settings
-  const enableLiveStatus = !contextDashboard
-  const healthQuery = useHealth(enableLiveStatus, contextDashboard?.health, Boolean(settings))
-  const healthSnapshot = healthQuery.data ?? contextDashboard?.health ?? CHECKING_HEALTH_SNAPSHOT
+  const hash = useLocation({ select: location => location.hash })
+  const navigate = useNavigate()
+  const healthQuery = useHealth(!contextDashboard && Boolean(settings), contextDashboard?.health, hash === 'service-health')
+  const health = healthQuery.data ?? contextDashboard?.health ?? CHECKING_HEALTH_SNAPSHOT
+  const [projectName, setProjectName] = useState('')
 
-  const [configuringGoogle, setConfiguringGoogle] = useState(false)
-  const [configuringBing, setConfiguringBing] = useState(false)
-  const [bingApiKey, setBingApiKey] = useState('')
-  const [bingSaving, setBingSaving] = useState(false)
-  const [bingError, setBingError] = useState<string | null>(null)
-
-  if (!settings) return null
-  if (settings.providersKnown === false) {
+  if (!settings || settings.providersKnown === false) {
     return settingsError ? (
       <div className="page-container" role="alert">
         <p>Could not load settings.</p>
@@ -52,146 +130,91 @@ function SettingsPageBody() {
       </div>
     ) : <div className="page-skeleton" aria-busy="true"><div className="skeleton-text w-32" /></div>
   }
-  const projects = dashboard?.projects ?? contextDashboard?.dashboard?.projects ?? []
-  const googleReady = settings.google.state === 'ready'
-  const bingReady = settings.bing.state === 'ready'
 
+  const projects = (dashboard?.projects ?? contextDashboard?.dashboard?.projects ?? []).map(item => item.project)
+  const project = projects.find(item => item.name === projectName) ?? projects.at(0)
+  const destinations: SettingsDestination[] = [
+    {
+      id: 'seo-sources', title: 'Search data', group: 'SEO sources', keywords: 'profiles rankings DataForSEO search demand market locations', icon: Database,
+      render: ({ readOnly }) => <div className="@container/seo space-y-5">
+        <div className="flex flex-wrap items-center gap-3"><Database className="size-7 text-secondary" aria-hidden="true" /><h2 className="text-heading-20 text-heading">Search data</h2><ToneBadge tone="neutral">Managed by host</ToneBadge></div>
+        <p className="text-copy-14 text-secondary">The host manages the account and spending limits. Each project sets its reports, targets, markets and languages.</p>
+        {project ? <>
+          <label className="flex flex-wrap items-center justify-between gap-2 text-label-14 text-heading">Project
+            <select className="setup-input max-w-full" value={project.name} onChange={event => setProjectName(event.target.value)}>
+              {projects.map(item => <option key={item.name} value={item.name}>{item.displayName ?? item.name}</option>)}
+            </select>
+          </label>
+          <SearchData key={project.name} projectName={project.name} />
+        </> : readOnly ? <p className="text-copy-14 text-secondary">No projects available.</p> : <Link className="text-label-14 text-link" to="/setup">Create a project</Link>}
+      </div>,
+    },
+    ...(['google', 'bing'] as const).map((name): SettingsDestination => {
+      const configured = settings[name].state === 'ready'
+      const google = name === 'google'
+      const title = google ? 'Google OAuth' : 'Bing Webmaster Tools'
+      const status = configured ? 'Configured' : 'Not configured'
+      return {
+        id: name, title, group: 'Search and browser', icon: google ? Globe : Search, status,
+        keywords: google ? 'Search Console Analytics GA4 Business Profile Ads Tag Manager' : 'search indexing',
+        render: controls => <>
+          <div className="flex flex-wrap items-center gap-3"><h2 className="text-heading-20 text-heading">{title}</h2><ToneBadge tone="neutral">{status}</ToneBadge></div>
+          <p className="mt-3 text-copy-14 text-secondary">{google ? 'One app credential for Search Console, Google Analytics 4, Business Profile, Google Ads and Tag Manager. Select each project’s Analytics property in Project settings.' : 'One API key for project Bing connections.'}</p>
+          {!controls.readOnly && (google
+            ? <GoogleOAuthConfigForm onDirtyChange={controls.setDirty} onBusyChange={controls.setBusy} onSaved={() => controls.setDirty(false)} onCancel={controls.close} />
+            : <BingForm {...controls} />)}
+        </>,
+      }
+    }),
+    {
+      id: 'browser-connection', title: 'ChatGPT in Chrome', group: 'Search and browser', icon: Monitor, keywords: 'browser',
+      render: controls => <CdpConfigCard readOnly={controls.readOnly} onDirtyChange={controls.setDirty} onBusyChange={controls.setBusy} request={controls.request} />,
+    },
+    {
+      id: 'service-health', title: 'Service health', group: 'System', icon: CircleCheck, keywords: 'API worker',
+      render: () => <section aria-labelledby="service-health-title">
+        <h2 id="service-health-title" className="text-heading-20 text-heading">Service health</h2>
+        <div className="mt-4 divide-y divide-default">
+          {[health.apiStatus, health.workerStatus].map(status => <div key={status.label} className="health-row py-3">
+            <div className="min-w-0">
+              <p className="text-copy-14-strong text-heading">{status.label}</p>
+              {status.state !== 'ok' && <p className="mt-1 whitespace-pre-line text-copy-14 text-secondary">{serviceStatusTooltip(status)}</p>}
+            </div>
+            <ToneBadge tone={toneFromService(status)} title={serviceStatusTooltip(status)}>
+              {status.state === 'ok' ? 'Healthy' : status.state === 'checking' ? 'Checking' : status.state === 'disabled' ? 'Disabled' : 'Attention'}
+            </ToneBadge>
+          </div>)}
+        </div>
+        {healthQuery.isError && <Button type="button" size="sm" variant="outline" onClick={() => { void healthQuery.refetch() }}>Retry service health</Button>}
+      </section>,
+    },
+    {
+      id: 'self-hosting', title: 'Self-hosting', group: 'System', icon: Server, keywords: 'configuration reload storage',
+      render: ({ reload }) => <section className="space-y-4">
+        <h2 className="text-heading-20 text-heading">Self-hosting details</h2>
+        <ul className="detail-list">{settings.selfHostNotes.map(note => <li key={note}>{note}</li>)}</ul>
+        <p className="supporting-copy">{settings.bootstrapNote}</p>
+        {reload}
+      </section>,
+    },
+  ]
   return (
     <div className="page-container">
       <div className="page-header">
         <div className="page-header-left">
           <h1 className="page-title">Settings</h1>
-          <p className="page-subtitle">Connections and answer engines.</p>
+          <p className="page-subtitle">Connections are shared across projects.</p>
         </div>
       </div>
-
-      <div className="space-y-8">
-        <ProviderConnectionsSection projects={projects.map(project => project.project)} />
-
-        <section aria-labelledby="search-connections-title" className="border-t border-default pt-6">
-          <div className="section-head">
-            <h2 id="search-connections-title" className="text-heading-16 text-heading">Search and browser connections</h2>
+      {hash !== 'service-health' && [health.apiStatus, health.workerStatus].map(status =>
+        status.state !== 'ok' && status.state !== 'checking' && status.state !== 'disabled' && (
+          <div key={status.label} className="mb-3 flex flex-wrap items-baseline gap-2 text-copy-14 text-secondary">
+            <ToneBadge tone={toneFromService(status)} title={serviceStatusTooltip(status)}>{status.label}</ToneBadge>
+            <span className="min-w-0 whitespace-pre-line [overflow-wrap:anywhere]">{serviceStatusTooltip(status)}</span>
           </div>
-          <div className="divide-y divide-default">
-            <SettingsConnectionRow
-              title="Google OAuth"
-              purpose="One app credential for Search Console, Business Profile, Google Ads and Tag Manager."
-              status={<ToneBadge tone={googleReady ? 'neutral' : 'caution'}>{googleReady ? 'Configured' : 'Not configured'}</ToneBadge>}
-              action={(
-                <Button type="button" variant="outline" size="sm" onClick={() => setConfiguringGoogle(!configuringGoogle)}>
-                  {configuringGoogle ? 'Cancel' : googleReady ? 'Update OAuth app' : 'Configure Google OAuth'}
-                </Button>
-              )}
-            >
-              {configuringGoogle && <GoogleOAuthConfigForm onSaved={() => { setConfiguringGoogle(false) }} />}
-            </SettingsConnectionRow>
-
-            <SettingsConnectionRow
-              title="Bing Webmaster Tools"
-              purpose="One API key for project Bing connections. OAuth is not required."
-              status={<ToneBadge tone={bingReady ? 'neutral' : 'caution'}>{bingReady ? 'Configured' : 'Not configured'}</ToneBadge>}
-              action={(
-                <Button type="button" variant="outline" size="sm" onClick={() => setConfiguringBing(!configuringBing)}>
-                  {configuringBing ? 'Cancel' : bingReady ? 'Update API key' : 'Configure Bing'}
-                </Button>
-              )}
-            >
-              {configuringBing && (
-                <div className="mt-3 max-w-xl space-y-2">
-                  <div className="flex items-center justify-between">
-                    <label className="text-label-14 text-secondary" htmlFor="bing-api-key">API key</label>
-                    <a
-                      href="https://www.bing.com/webmasters/"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-label-14 text-secondary hover:text-neutral underline underline-offset-2"
-                    >
-                      Bing Webmaster Tools
-                    </a>
-                  </div>
-                  <input
-                    id="bing-api-key"
-                    type="password"
-                    className="w-full rounded border border-strong bg-transparent px-2 py-1.5 text-label-14 text-strong placeholder-mono-400 focus:border-mono-500 focus:outline-none"
-                    placeholder="Bing Webmaster Tools API key"
-                    value={bingApiKey}
-                    onChange={(e) => setBingApiKey(e.target.value)}
-                  />
-                  {bingError && <p role="alert" className="text-copy-14 text-negative-400">{bingError}</p>}
-                  <Button type="button" size="sm" disabled={!bingApiKey.trim() || bingSaving} onClick={asyncHandler(async () => {
-                    if (!bingApiKey.trim()) return
-                    setBingSaving(true)
-                    setBingError(null)
-                    try {
-                      await updateBingApiKey(bingApiKey.trim())
-                      setBingApiKey('')
-                      setConfiguringBing(false)
-                      addToast({
-                        title: 'Bing API key updated',
-                        detail: 'Dashboard Bing credentials were saved.',
-                        tone: 'positive',
-                        dedupeKey: 'settings:bing',
-                        dedupeMode: 'replace',
-                      })
-                    } catch (err) {
-                      setBingError(err instanceof Error ? err.message : 'Failed to update Bing API key')
-                    } finally {
-                      setBingSaving(false)
-                    }
-                  })}>
-                    {bingSaving ? 'Saving…' : 'Save Bing API key'}
-                  </Button>
-                </div>
-              )}
-            </SettingsConnectionRow>
-
-            <CdpConfigCard />
-          </div>
-        </section>
-
-        <section aria-labelledby="service-health-title" className="border-t border-default pt-6">
-          <div className="section-head">
-            <h2 id="service-health-title" className="text-heading-16 text-heading">Service health</h2>
-          </div>
-          <div className="divide-y divide-default">
-            <div className="health-row py-3">
-              <div>
-                <p className="text-copy-14-strong text-heading">API</p>
-                {healthSnapshot.apiStatus.state !== 'ok' && (
-                  <p className="mt-1 whitespace-pre-line text-copy-14 text-secondary">{serviceStatusTooltip(healthSnapshot.apiStatus)}</p>
-                )}
-              </div>
-              <ToneBadge tone={toneFromService(healthSnapshot.apiStatus)} title={serviceStatusTooltip(healthSnapshot.apiStatus)}>
-                {healthSnapshot.apiStatus.state === 'ok' ? 'Healthy' : 'Attention'}
-              </ToneBadge>
-            </div>
-            <div className="health-row py-3">
-              <div>
-                <p className="text-copy-14-strong text-heading">Worker</p>
-                {healthSnapshot.workerStatus.state !== 'ok' && (
-                  <p className="mt-1 whitespace-pre-line text-copy-14 text-secondary">{serviceStatusTooltip(healthSnapshot.workerStatus)}</p>
-                )}
-              </div>
-              <ToneBadge tone={toneFromService(healthSnapshot.workerStatus)} title={serviceStatusTooltip(healthSnapshot.workerStatus)}>
-                {healthSnapshot.workerStatus.state === 'ok' ? 'Healthy' : healthSnapshot.workerStatus.state === 'disabled' ? 'Disabled' : 'Attention'}
-              </ToneBadge>
-            </div>
-          </div>
-        </section>
-
-        {/* File locations and storage are diagnostics, not settings, so they stay closed. */}
-        <details className="border-t border-default pt-6">
-          <summary className="cursor-pointer text-label-14 text-secondary hover:text-strong">Self-hosting details</summary>
-          <div className="mt-3 max-w-prose">
-            <ul className="detail-list">
-              {settings.selfHostNotes.map((note) => (
-                <li key={note}>{note}</li>
-              ))}
-            </ul>
-            <p className="supporting-copy">{settings.bootstrapNote}</p>
-          </div>
-        </details>
-      </div>
+        ))}
+      <ProviderConnectionsSection projects={projects} destinations={destinations} hash={hash}
+        navigate={id => { void navigate({ to: '/settings', hash: id, resetScroll: false, hashScrollIntoView: false }) }} />
     </div>
   )
 }

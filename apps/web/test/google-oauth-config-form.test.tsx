@@ -18,7 +18,7 @@ test('Google OAuth settings shows both local redirect URIs to register', () => {
 
   expect(window.location.origin, 'native Vitest jsdom fixture origin').toBe('http://localhost:3000')
   expect(screen.getByText('Authorized redirect URIs')).toBeTruthy()
-  expect(screen.getByText('Search Console and Business Profile')).toBeTruthy()
+  expect(screen.getByText('Search Console, Google Analytics 4 and Business Profile')).toBeTruthy()
   expect(screen.getByText('Google Ads and Tag Manager')).toBeTruthy()
   expect(screen.getByText('http://localhost:3000/canonry/api/v1/google/callback')).toBeTruthy()
   expect(screen.getByText('http://localhost:3000/canonry/api/v1/google-marketing/callback')).toBeTruthy()

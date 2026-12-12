@@ -169,6 +169,31 @@ describe('market context through property navigation', () => {
   const property = marketScopes.find(scope => scope.id === 'a')!
   const region = marketScopes.find(scope => scope.id === 'north')!
 
+  it.each(['all properties', 'root search'])('keeps a market without a parent when opening and switching properties through %s', route => {
+    const market = scopes.find(scope => scope.id === 'context')!
+    const otherMarket = { ...market, id: 'local', label: 'Local searches' }
+    const options = [...scopes, otherMarket].map(scope => scope.kind === 'property' && scope.id !== 'c'
+      ? { ...scope, marketKeys: [market.id, otherMarket.id] } : scope)
+    const first = options.find(scope => scope.id === property.id)!
+    const next = options.find(scope => scope.id === 'b')!
+    const onSelect = vi.fn()
+    const view = render(<VisibilityScopePicker options={options} selected={market} onSelect={onSelect} />)
+    fireEvent.click(view.container.querySelector('summary')!)
+    if (route === 'root search') fireEvent.change(screen.getByRole('searchbox'), { target: { value: first.label } })
+    else fireEvent.click(screen.getByRole('button', { name: MARKET_SCOPE_COPY.browseAll }))
+    fireEvent.click(screen.getByRole('button', { name: MARKET_SCOPE_COPY.select(first.label) }))
+    expect(onSelect).toHaveBeenLastCalledWith(first, market.id)
+
+    view.rerender(<VisibilityScopePicker options={options} selected={first} marketKey={market.id} onSelect={onSelect} />)
+    fireEvent.click(view.container.querySelector('summary')!)
+    if (route === 'root search') {
+      fireEvent.click(screen.getByRole('button', { name: 'Back to all groups' }))
+      fireEvent.change(screen.getByRole('searchbox'), { target: { value: next.label } })
+    }
+    fireEvent.click(screen.getByRole('button', { name: MARKET_SCOPE_COPY.select(next.label) }))
+    expect(onSelect).toHaveBeenLastCalledWith(next, market.id)
+  })
+
   it.each(['center', 'waterfront'])('keeps %s when selecting a shared property and reopening from its URL', id => {
     const group = marketScopes.find(scope => scope.id === id)!
     const view = openPicker(vi.fn(), marketScopes)
@@ -203,13 +228,14 @@ describe('market context through property navigation', () => {
     expect(view.onSelect).toHaveBeenLastCalledWith(group)
   })
 
-  it.each(['market', 'property', 'group'] as const)('retains an explicit market from a %s selection within a group containing multiple markets', kind => {
+  it.each(['market', 'property', 'group', 'project'] as const)('retains an explicit market from a %s selection within a group containing multiple markets', kind => {
     const group = { ...marketScopes.find(scope => scope.id === 'center')!, marketKeys: property.marketKeys }
     const market = { ...marketScopes.find(scope => scope.id === 'market-waterfront')!, parentGroupIds: [group.id] }
     const options = marketScopes.map(scope => scope.id === group.id ? group : scope.id === market.id ? market : scope)
     const onSelect = vi.fn()
-    const view = render(<VisibilityScopePicker options={options} selected={kind === 'market' ? market : kind === 'group' ? group : property} marketKey={kind === 'market' ? undefined : market.id} onSelect={onSelect} />)
+    const view = render(<VisibilityScopePicker options={options} selected={kind === 'market' ? market : kind === 'group' ? group : kind === 'project' ? options.find(option => option.kind === 'project')! : property} marketKey={kind === 'market' ? undefined : market.id} onSelect={onSelect} />)
     fireEvent.click(view.container.querySelector('summary')!)
+    if (kind === 'project') fireEvent.change(screen.getByRole('searchbox'), { target: { value: property.label } })
     fireEvent.click(screen.getByRole('button', { name: MARKET_SCOPE_COPY.select(property.label) }))
     expect(onSelect).toHaveBeenCalledWith(property, market.id)
   })

@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { Link } from '@tanstack/react-router'
-import { Check, ChevronDown, ChevronRight, Search, X } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, ChevronsUpDown, Search, X } from 'lucide-react'
 
 import type { DashboardVm } from '../../view-models.js'
 import { Button } from '../ui/button.js'
@@ -10,15 +10,23 @@ export interface ProjectScroll {
   name: string | null
 }
 
-export function TrackedProjects({ projects, currentProjectName, collapsed, onToggle, scrollPosition }: {
+export function TrackedProjects({ projects, currentProjectName, compact, collapsed: preference, onToggle, scrollPosition }: {
   projects: DashboardVm['projects']
   currentProjectName: string | null
+  compact?: boolean
   collapsed: boolean
   onToggle: () => void
   scrollPosition: RefObject<ProjectScroll | null>
 }) {
   const panelId = useId()
   const input = useRef<HTMLInputElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const [choosing, setChoosing] = useState(false)
+  const current = compact ? projects.find(entry => entry.project.name === currentProjectName)?.project : undefined
+  const collapsed = current ? !choosing : preference
+  useLayoutEffect(() => {
+    if (current && choosing) input.current?.focus()
+  }, [choosing, current?.name])
   const list = useRef<HTMLDivElement>(null)
   const [search, setSearch] = useState('')
   const query = search.trim().toLowerCase()
@@ -44,11 +52,19 @@ export function TrackedProjects({ projects, currentProjectName, collapsed, onTog
 
   const Chevron = collapsed ? ChevronRight : ChevronDown
   return (
-    <nav aria-label="Tracked projects" className="tracked-projects">
-      <Button type="button" variant="ghost" size="sm" className="w-full shrink-0 justify-between px-2"
-        aria-expanded={!collapsed} aria-controls={panelId} onClick={onToggle}>
-        Tracked projects
-        <Chevron className="size-4" aria-hidden="true" />
+    <nav aria-label="Tracked projects" className="tracked-projects" onKeyDown={event => {
+      if (event.key === 'Escape' && current && choosing) {
+        setChoosing(false)
+        trigger.current?.focus()
+      }
+    }}>
+      {current && <span className="mb-2 px-2 text-label-12 text-secondary">Project</span>}
+      <Button ref={trigger} type="button" variant={current ? 'outline' : 'ghost'} size="sm" className="w-full shrink-0 justify-between px-2"
+        aria-expanded={!collapsed} aria-controls={panelId} onClick={current ? () => setChoosing(!choosing) : onToggle}>
+        {current ? <>
+          <span className="truncate"><span className="sr-only">Switch project, current project </span>{current.displayName || current.name}</span>
+          <ChevronsUpDown className="size-4 shrink-0 text-secondary" aria-hidden="true" />
+        </> : <>Tracked projects<Chevron className="size-4" aria-hidden="true" /></>}
       </Button>
       <div id={panelId} hidden={collapsed} className="tracked-panel">
         <div className="tracked-search">
@@ -75,6 +91,7 @@ export function TrackedProjects({ projects, currentProjectName, collapsed, onTog
             return (
               <Link key={project.id} to="/projects/$projectName" params={{ projectName: project.name }}
                 className="sidebar-project" aria-current={selected ? 'page' : undefined}
+                onClick={() => { if (current) { setChoosing(false); trigger.current?.focus() } }}
                 title={`${label} · ${project.canonicalDomain}`} aria-description={status}>
                 <span className={status ? `sidebar-dot sidebar-dot-${visibilitySummary.tone}` : 'sidebar-dot'} title={status} aria-hidden="true" />
                 <span className="min-w-0 flex-1 wrap-anywhere lg:truncate">{label}</span>

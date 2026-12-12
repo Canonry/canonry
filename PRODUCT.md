@@ -2,6 +2,9 @@
 
 register: product
 
+Use the [dashboard build guide](docs/dashboard-design.md) for screen patterns,
+the hotel portfolio walkthrough and the Activity example.
+
 ## Query control and visibility
 
 AI Visibility shows measured trends, query performance, answers, sources, and competitors.

@@ -15,12 +15,12 @@ export function SettingsConnectionRow({ id, title, purpose, status, action, chil
   children?: ReactNode
 }) {
   return (
-    <div id={id} className="scroll-mt-24 py-4">
+    <div id={id} className="scroll-mt-24">
       {/* The text column keeps a 16rem basis so the state and action stay on its right
           until the row is too narrow, then wrap below together on every row alike. */}
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
         <div className="min-w-0 grow basis-64">
-          <h3 className="text-copy-14-strong text-heading">{title}</h3>
+          <h2 className="text-heading-20 text-heading">{title}</h2>
           <div className="mt-1 max-w-prose text-copy-14 text-secondary">{purpose}</div>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">

@@ -14,7 +14,16 @@ Use a write-capable MCP connection to an instance with Google OAuth configured.
    access with Google. Read `canonry_ga_status` to confirm the effective
    property. A project with a service account uses that account first.
 
-The steps below cover service-account setup in the web dashboard and CLI.
+## Connect in the dashboard
+
+1. Open the project and choose **Activity → Manage analytics** or **Project settings → Analytics**. Choose the GA4 sync period.
+2. For OAuth, an instance administrator selects **Connect with Google**. If prompted, configure the shared Google OAuth app in **Settings** and choose **Sign in with Google**. You can reuse an existing grant.
+3. Choose **List properties** and select the property. You can also enter its numeric ID. Projects on the same domain share this Google connection. A project service account takes precedence.
+4. Choose **Connect GA4**. Canonry verifies access, then syncs the selected period. If the sync fails or returns partial results, check the property and retry **Sync**. Open **Activity → Traffic** to see the saved report.
+
+Changing a shared property clears saved reports for projects that use it. Disconnecting removes this project’s service account, its saved GA4 reports and the domain’s shared GA4 sign-in. Check the affected projects before confirming.
+
+The next steps cover the service account option.
 
 ---
 
@@ -82,12 +91,12 @@ The service account needs **Viewer** (or higher) access to your GA4 property.
 
 ### Web UI
 
-1. Navigate to your project → **Traffic** tab
+1. Open **Project settings → Analytics** and choose the service account option.
 2. Enter your **GA4 Property ID** (the numeric ID from Step 4)
 3. Click **Upload .json key file** and select the service account key file you downloaded in Step 2
 4. Click **Connect GA4**
 
-Canonry verifies the credentials by making a test API call. On success, the page refreshes to show your traffic data.
+Canonry verifies access and syncs the selected period. Open **Activity → Traffic** and choose Google Analytics 4 if you have multiple sources.
 
 ### CLI
 
@@ -111,14 +120,14 @@ GA4 connected for project "ainyc" (property 527609434).
 
 ### Web UI
 
-The **Traffic** tab on each project page provides:
+Open **Activity → Traffic** in your project to see the following reports.
 
 - **Connection status** — shows the connected property ID and service account email
 - **Site traffic**: GA4 totals and daily charts for 7, 30, 90 or 180 days, compared with the previous period of the same length. Select a range and click Sync to refresh its traffic details.
 - **Top landing pages table** — sortable by sessions, organic sessions, users, and organic percentage
 - **Google organic search traffic**: GA4's "Google organic search traffic: Landing page + query string" report (clicks, impressions, CTR, average position and active users per landing page, with GA4's own Total row) for the last 7, 28, 90 or 180 days. Needs the property's Search Console link; see [Search Console landing pages](#search-console-landing-pages).
 - **Sync** — pull the latest traffic data from GA4
-- **Disconnect** — remove the GA4 connection and purge stored traffic data
+- **Manage analytics** — review shared access and disconnect GA4 in Project settings
 
 ### CLI
 
@@ -202,7 +211,7 @@ You uploaded the wrong type of credential file. Make sure you downloaded a **ser
 
 You haven't connected GA4 to this project yet.
 
-**UI:** Navigate to the **Traffic** tab and use the connect form.
+**UI:** Open **Activity → Manage analytics** and choose a connection method.
 
 **CLI:** Run `canonry ga connect` with your property ID and key file.
 

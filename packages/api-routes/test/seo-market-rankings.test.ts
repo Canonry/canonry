@@ -114,8 +114,13 @@ describe('SEO market rankings', () => {
       { id: 'c1', projectId: 'alpha', domain: 'www.rival.com', createdAt: new Date().toISOString() },
       { id: 'c2', projectId: 'alpha', domain: 'alpha.com', createdAt: new Date().toISOString() },
     ]).run()
-    const metroOnly = await put(h, rankingProfile([{ key: 'metro', locationCode: 200001, label: 'Coast Metro' }]))
+    const metroOnly = await put(h, rankingProfile([
+      { key: 'metro', locationCode: 200001, label: 'Coast Metro' },
+      { key: 'unused', locationCode: 200003, label: 'Outside this report' },
+    ]))
     expect(metroOnly.statusCode, metroOnly.body).toBe(200)
+    const intent = await h.app.inject({ method: 'POST', url: `${base}/refresh-intents`, payload: { profileId: 'markets' } })
+    expect(intent.json<SeoQuote>().marketLocations).toEqual([{ code: 200001, label: 'Coast Metro' }])
     const first = await refresh(h, 'metro-only')
     // Both markets resolve the metro's location, so the query they share runs once and answers both.
     expect(plannedSearches(h, first.id)).toEqual([

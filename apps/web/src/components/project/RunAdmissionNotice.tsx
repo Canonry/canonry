@@ -10,6 +10,14 @@ import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
 import { RUNS_STALE_MS } from '../../queries/query-client.js'
 import { Button } from '../ui/button.js'
 
+function nextProviderRetry(admission?: RunAdmissionDto): number | false {
+  const retries = Object.values(admission?.providers ?? {})
+    .map(hold => Date.parse(hold.retryAfter)).filter(Number.isFinite)
+  if (retries.length === 0) return false
+  const remaining = Math.min(...retries) - Date.now()
+  return remaining > 0 ? remaining : RUNS_STALE_MS
+}
+
 /**
  * `GET /projects/:name/run-admission`: whether the next sweep would be refused,
  * and which providers it would leave out, for the selected sweep roster.
@@ -23,13 +31,7 @@ export function useRunAdmission(projectName: string, enabled: boolean, selection
     refetchOnWindowFocus: 'always',
     // Retry deadlines can lift holds while the operator stays on this page.
     // Refresh only admission; saved sweep results keep their own lifetime.
-    refetchInterval: query => {
-      const retries = Object.values(query.state.data?.providers ?? {})
-        .map(hold => Date.parse(hold.retryAfter)).filter(Number.isFinite)
-      if (retries.length === 0) return false
-      const remaining = Math.min(...retries) - Date.now()
-      return remaining > 0 ? remaining : RUNS_STALE_MS
-    },
+    refetchInterval: query => nextProviderRetry(query.state.data),
     retry: false,
   })
 }
@@ -156,6 +158,7 @@ export function useRunPreview(projectName: string | null, enabled: boolean) {
   return useQuery({
     ...getApiV1ProjectsByNameRunPreviewOptions({ client: heyClient, path: { name: projectName ?? '' } }),
     enabled: enabled && Boolean(projectName), staleTime: 0, refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false,
+    refetchInterval: query => nextProviderRetry(query.state.data?.admission),
   })
 }
 
@@ -178,10 +181,11 @@ function RunPreviewDetails({ rows }: { rows: readonly RunPreviewDetail[] }) {
   </dl>
 }
 
-export function RunPreviewSummary({ preview, pending, failed, onRetry, details = [] }: {
+export function RunPreviewSummary({ preview, pending, failed, onRetry, details = [], queryReview }: {
   preview?: RunPreviewDto; pending: boolean; failed: boolean; onRetry: () => void
   /** Rows that lead the check's details, before Location; shown while the preview loads or fails too. */
   details?: readonly RunPreviewDetail[]
+  queryReview?: { projectName?: string | null; saved?: readonly { id: string; query: string }[] }
 }) {
   if (failed) return <div className="space-y-4"><div role="alert" className="space-y-2 text-copy-14 text-negative"><p>Could not load the check details.</p><Button type="button" variant="outline" size="sm" onClick={onRetry}>Refresh check details</Button></div><RunPreviewDetails rows={details} /></div>
   if (!preview) return <div className="space-y-4"><p role="status" className="text-copy-14 text-secondary">Loading check details…</p><RunPreviewDetails rows={details} /></div>
@@ -189,22 +193,44 @@ export function RunPreviewSummary({ preview, pending, failed, onRetry, details =
   const rows = preview.locations.length > 0
     ? [...details, { label: 'Location', value: preview.locations.map(item => item.location ?? 'No location targeting').join(' · ') }]
     : details
+  const missingEngine = preview.blockedReason === 'no-provider'
+  // Older servers do not return the frozen list. Only Simple can safely
+  // substitute the current library for that list.
+  const planned = preview.plannedQueries ?? (preview.mode === 'simple' ? queryReview?.saved : undefined)
+  const unassigned = preview.unassignedQueries
   return <section aria-label="Check details" aria-busy={pending} className="space-y-4">
     <div className="flex flex-wrap items-baseline gap-x-5 gap-y-2 text-copy-14 text-secondary">
-      <p><strong className="text-heading">{preview.queryCount}</strong> {preview.queryCount === 1 ? 'query' : 'queries'}</p>
+      <p><strong className="text-heading">{preview.queryCount}</strong> {preview.queryCount === 1 ? 'query' : 'queries'}{preview.mode === 'advanced' ? ' in this check' : missingEngine ? ' saved' : ''}</p>
       {preview.assignmentCount !== null && <p><strong className="text-heading">{preview.assignmentCount}</strong> {preview.assignmentCount === 1 ? 'Property assignment' : 'Property assignments'}</p>}
-      <p><strong className="text-heading">{preview.requestCount}</strong> {preview.requestCount === 1 ? 'answer' : 'answers'}</p>
+      {missingEngine
+        ? <p className="text-primary">Connect an engine to check {preview.queryCount === 1 ? 'it' : 'them'}.</p>
+        : <p><strong className="text-heading">{preview.requestCount}</strong> {preview.requestCount === 1 ? 'answer' : 'answers'}</p>}
     </div>
     {classSplit && <p className="text-copy-13 text-secondary">{classSplit}</p>}
     {preview.revision !== null && <p className="text-copy-14 text-secondary">Published plan · revision {preview.revision}. Unpublished changes are not included.</p>}
-    {preview.engines.length > 0 && <div className="overflow-x-auto"><table className="evidence-table"><thead><tr><th>Engine</th><th className="text-right">Answers</th></tr></thead><tbody>{preview.engines.map(engine => {
+    {preview.engines.length > 0 && <div className="overflow-x-auto"><table className="evidence-table"><thead><tr><th>Engine</th><th className="text-right">{missingEngine ? 'Status' : 'Answers'}</th></tr></thead><tbody>{preview.engines.map(engine => {
       const hold = preview.admission.providers[engine.provider]
       const models = engine.models.filter(model => model !== openRouterRouteModel(engine.provider)).map(model => openRouterRouteModel(engine.provider) ? formatModelName(model) : model)
-      return <tr key={engine.provider}><td>{providerDisplayName(engine.provider)}{(models.length > 0 || !openRouterRouteModel(engine.provider)) && <span className="block break-words text-copy-13 text-secondary">{models.join(', ') || 'Default model'}</span>}{hold ? <span className="block text-copy-13 text-caution">Skipped: {accountFailure(hold.code).label}. On hold until <When iso={hold.retryAfter} />.</span> : !engine.available && <span className="block text-copy-13 text-caution">Not available</span>}</td><td className="text-right tabular-nums">{engine.requestCount}</td></tr>
+      return <tr key={engine.provider}><td>{providerDisplayName(engine.provider)}{(models.length > 0 || !openRouterRouteModel(engine.provider)) && <span className="block break-words text-copy-13 text-secondary">{models.join(', ') || 'Default model'}</span>}{hold ? <span className="block text-copy-13 text-caution">Skipped: {accountFailure(hold.code).label}. On hold until <When iso={hold.retryAfter} />.</span> : !missingEngine && !engine.available && <span className="block text-copy-13 text-caution">Not available</span>}</td><td className="text-right tabular-nums">{missingEngine ? 'Not available' : engine.requestCount}</td></tr>
     })}</tbody></table></div>}
     <RunPreviewDetails rows={rows} />
-    {preview.requestCount !== preview.expectedRequestCount && <p className="text-copy-14 text-caution">{preview.requestCount} of {preview.expectedRequestCount} planned answers can run.</p>}
-    {preview.blockedReason && <p role="alert" className="text-copy-14 text-caution">{RUN_PREVIEW_BLOCKED_COPY[preview.blockedReason]}</p>}
+    {queryReview && planned && planned.length > 0 ? <details>
+      <summary className="cursor-pointer py-2 text-label-14 text-link">Review saved queries</summary>
+      <ul className="detail-list mt-2 [overflow-wrap:anywhere]" aria-label="Queries in this check">
+        {planned.map(query => <li key={query.id}>{query.query}</li>)}
+      </ul>
+    </details> : null}
+    {queryReview && unassigned && unassigned.length > 0 ? <div className="flex flex-wrap items-start gap-x-3 text-copy-14 text-secondary">
+      <details className="min-w-0">
+        <summary className="cursor-pointer py-2 text-label-14">{unassigned.length} saved but unassigned</summary>
+        <ul className="detail-list mt-2 [overflow-wrap:anywhere]" aria-label="Saved queries outside the published plan">
+          {unassigned.map(query => <li key={query.id}>{query.query}</li>)}
+        </ul>
+      </details>
+      {queryReview.projectName ? <Link className="py-2 text-label-14 text-link underline" to="/projects/$projectName/portfolio" params={{ projectName: queryReview.projectName }} hash="assign-queries">Assign queries</Link> : null}
+    </div> : null}
+    {!missingEngine && preview.requestCount !== preview.expectedRequestCount && <p className="text-copy-14 text-caution">{preview.requestCount} of {preview.expectedRequestCount} planned answers can run.</p>}
+    {!missingEngine && preview.blockedReason && <p role="alert" className="text-copy-14 text-caution">{RUN_PREVIEW_BLOCKED_COPY[preview.blockedReason]}</p>}
     {preview.activeRunId && <Link to="/runs" search={{ runId: preview.activeRunId }} className="text-label-14 text-link underline">View running check</Link>}
   </section>
 }

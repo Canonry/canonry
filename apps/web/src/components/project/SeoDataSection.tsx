@@ -5,17 +5,18 @@ import { ArrowRight, ChevronRight, History, Loader2, Plus, RefreshCw, X } from '
 import {
   RatioUnits, RunKinds, SchedulableRunKinds, SeoAvailability, SeoCapabilities, SeoCompetitorSorts, SeoKeywordGapKinds, SeoKeywordGapSorts, SeoMarketRankingFilters, SeoMarketRankingGroupKinds, SeoMarketRankingOutcomes,
   SeoMarketRankingSearchStatuses, SeoMarketRankingSorts, SeoRankedKeywordBands, SeoRankedKeywordSorts, SeoRunStatuses, SeoScopeKinds, SeoTargetKinds, SeoTrendKinds, TrendUnits,
-  compareText, formatCalendarDay, formatDate, formatIsoDateInTimeZone, formatZonedTimestamp, formatPercent, marketRankingBands,
-  SEO_TREND_DEFAULT_DAYS, SEO_TREND_METRICS_BY_KIND, seoCapabilitySchema, seoDatasetWithoutVendor, seoKeywordGapKindSchema, seoMarketRankingFilterSchema, seoMarketRankingSortSchema, seoProfileInputSchema, seoRankedKeywordBandSchema, seoTrendDaysSchema, seoTrendMetricSchema,
+  compareText, formatCalendarDay, formatDate, formatIsoDateInTimeZone, formatZonedTimestamp, formatPercent, hostOf, marketRankingBands,
+  SEO_TREND_DEFAULT_DAYS, SEO_TREND_METRICS_BY_KIND, seoCapabilitySchema, seoCompetitorSortSchema, seoDatasetWithoutVendor, seoKeywordGapKindSchema, seoKeywordGapSortSchema, seoMarketRankingFilterSchema, seoMarketRankingSortSchema, seoProfileInputSchema, seoRankedKeywordBandSchema, seoRankedKeywordSortSchema, seoTrendDaysSchema, seoTrendMetricSchema,
   type MarketRankingBand, type SeoCapability, type SeoCompetitor, type SeoCompetitorSort, type SeoContext, type SeoDevice, type SeoDomainIntelligence, type SeoKeywordGap, type SeoKeywordGapKind, type SeoKeywordGapSort, type SeoKeywordMetrics,
   type SeoMarketRankingCounts, type SeoMarketRankingFilter, type SeoMarketRankingGroup, type SeoMarketRankingRow, type SeoMarketRankingSort,
-  type SeoOverview, type SeoProfile, type SeoProfileInput, type SeoProvenance, type SeoRankedKeywordBand, type SeoRankedKeywordPage, type SeoRankedKeywordPreview, type SeoRankedKeywordRow, type SeoRankedKeywordSort,
+  type SeoOverview, type SeoProfile, type SeoProfileInput, type SeoProvenance, type SeoQuote, type SeoRankedKeywordBand, type SeoRankedKeywordPage, type SeoRankedKeywordPreview, type SeoRankedKeywordRow, type SeoRankedKeywordSort,
   type SeoRun, type SeoRunStatus, type SeoSyncInput, type SeoTarget, type SeoTask, type SeoTrendDays, type SeoTrendMetric, type SeoTrends,
 } from '@canonry/canonry-contracts'
 import {
   getApiV1ProjectsByNameScheduleOptions,
   getApiV1ProjectsByNameSeoContextOptions,
   getApiV1ProjectsByNameSeoProfilesOptions,
+  getApiV1ProjectsByNameSeoProfilesByIdOptions,
   getApiV1ProjectsByNameSeoOverviewOptions,
   getApiV1ProjectsByNameSeoTrendsOptions,
   getApiV1ProjectsByNameSeoRankedKeywordsOptions,
@@ -38,6 +39,7 @@ import { usePublishAeroView } from '../../contexts/aero-view-context.js'
 import { asyncHandler } from '../../lib/async-handler.js'
 import { extractApiErrorInfo, extractErrorMessage } from '../../lib/extract-error-message.js'
 import { trackRun } from '../../lib/run-tracker-store.js'
+import { addToast } from '../../lib/toast-store.js'
 import { trackUiFilterChange } from '../../lib/ui-telemetry.js'
 import { invalidateProjectQueryDomain } from '../../queries/query-invalidation.js'
 import { Button } from '../ui/button.js'
@@ -51,6 +53,10 @@ import {
 import { ToneBadge } from '../shared/ToneBadge.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { MetricsWindowPicker } from '../shared/MetricsWindowPicker.js'
+import { SegmentedRadioGroup } from '../shared/SegmentedRadioGroup.js'
+import { WorkspaceTabs } from '../shared/WorkspaceTabs.js'
+import { SeoLocationField } from './SeoLocationField.js'
+import { ReportPager, reportSelect } from './GscReportTable.js'
 import { SourceLink } from '../shared/SourceLink.js'
 import { levelTrendChange, sharedLevelBasis, trendSpanLabel, TrendCard, type TrendCardFigure } from '../shared/TrendCard.js'
 
@@ -82,10 +88,10 @@ const NUMBER = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 })
 const USD = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 2 })
 const TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone
 const LANGUAGE_NAMES = new Intl.DisplayNames(['en'], { type: 'language', fallback: 'none' })
-const FIELD = 'min-h-11 w-full rounded-md border border-default bg-bg px-3 py-2 text-label-14 text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400'
+const FIELD = 'setup-input min-w-0 w-full text-label-14 pointer-coarse:min-h-11'
 // Cells sit on the row's first line, so an opened Details panel never leaves the row label floating mid-row.
 const CELL = 'px-4 py-3 text-right align-top tabular-nums whitespace-nowrap'
-const ROW_HEADER = 'min-w-56 px-4 py-3 text-left align-top text-label-14'
+const ROW_HEADER = 'min-w-44 [overflow-wrap:anywhere] px-4 py-3 text-left align-top text-label-14'
 /** The source's absolute rank, in plain words: it counts map packs and other result blocks, so it can differ from the organic rank. */
 const PAGE_POSITION = 'Position on the page, counting maps and other blocks'
 type SeoView = SeoCapability | 'overview' | 'latest-rankings'
@@ -207,7 +213,7 @@ function EvidenceDetails({ label, source, children }: { label: string; source: S
   return (
     <details className="group/seo-evidence text-left">
       <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1.5 text-label-13 text-secondary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400 [&::-webkit-details-marker]:hidden"><ChevronRight className="size-3.5 shrink-0 transition-transform group-open/seo-evidence:rotate-90" aria-hidden="true" />Details<span className="sr-only"> for {label}</span></summary>
-      <div className="min-w-56 space-y-4 pb-3 text-label-13 text-secondary">
+      <div className="min-w-0 space-y-4 pb-3 text-label-13 text-secondary [overflow-wrap:anywhere] sm:min-w-56">
         {children}
         {source && <DataProvenance source={source} />}
       </div>
@@ -228,14 +234,42 @@ function supportedReports(connection: SeoContext['connections'][number] | undefi
   return EVIDENCE_ORDER.filter(capability => connection.capabilities.includes(capability) && (scope.capabilities?.includes(capability) ?? true))
 }
 
-export function SeoDataSection({ projectName }: { projectName: string }) {
+function profileRefreshIssue(profile: SeoProfile, context: SeoContext, connection: SeoContext['connections'][number] | undefined, scope: SeoContext['scopes'][number] | undefined): string | null {
+  if (!context.available) return context.reason || 'Configure an SEO source to refresh saved profiles.'
+  if (!connection) return 'This profile’s data source is unavailable.'
+  if (!scope) return 'The saved measurement scope is no longer available.'
+  if (!scope.supported) return scope.reason || 'This scope is not supported for domain data.'
+  if (scope.planRevision !== profile.scope.expectedPlanRevision) return 'The measurement plan changed. Review the profile scope before refreshing.'
+  const reports = supportedReports(connection, scope)
+  if (profile.capabilities.some(capability => !reports.includes(capability))) return 'This source and scope no longer support every report in the profile.'
+  return null
+}
+
+const SCOPE_LABELS: Record<SeoProfile['scope']['kind'], string> = {
+  [SeoScopeKinds.project]: 'Project',
+  [SeoScopeKinds.group]: 'Group',
+  [SeoScopeKinds.property]: 'Property',
+  [SeoScopeKinds.market]: 'Market',
+}
+
+function scopeLabel(scope: { kind: SeoProfile['scope']['kind']; key?: string | null }, label?: string) {
+  const name = label ?? scope.key
+  const kind = SCOPE_LABELS[scope.kind]
+  return name && name !== kind ? `${kind} · ${name}` : kind
+}
+
+function MarketSetup() {
+  return <a className="text-link underline-offset-4 hover:underline" target="_blank" rel="noopener noreferrer" href="https://github.com/Canonry/canonry/blob/main/docs/seo-data.md#market-rankings">Set up market rankings with the CLI or API.</a>
+}
+
+export function SeoDataSection({ projectName, projectDomain }: { projectName: string; projectDomain?: string | null }) {
   const { isAdmin } = useAccount()
   const search = useSearch({ strict: false }) as { seoProfileId?: string; seoRunId?: string }
   const navigate = useNavigate()
   const context = useQuery(getApiV1ProjectsByNameSeoContextOptions({ client: heyClient, path: { name: projectName } }))
   const profiles = useQuery(getApiV1ProjectsByNameSeoProfilesOptions({ client: heyClient, path: { name: projectName } }))
   const selectedRun = useQuery({ ...getApiV1ProjectsByNameSeoRunsByIdOptions({ client: heyClient, path: { name: projectName, id: search.seoRunId ?? '' } }), enabled: Boolean(search.seoRunId) })
-  const [editor, setEditor] = useState<{ profile?: SeoProfile; id: string } | null>(null)
+  const [editor, setEditor] = useState<{ profile?: SeoProfile; draft?: SeoProfile; id: string } | null>(null)
   const editorOpener = useRef<HTMLButtonElement | null>(null)
   const profileSelect = useRef<HTMLSelectElement | null>(null)
   const profileName = useRef<HTMLSpanElement | null>(null)
@@ -248,13 +282,15 @@ export function SeoDataSection({ projectName }: { projectName: string }) {
   const selectProfile = (id: string, restoreFocus = false) => {
     if (restoreFocus) profileToFocus.current = id
     setEditor(null)
-    void navigate({ to: '/projects/$projectName/seo-data', params: { projectName }, search: previous => ({ ...previous, seoProfileId: id, seoRunId: undefined, seoView: undefined, seoRegion: undefined, seoMarket: undefined, seoShow: undefined, seoSort: undefined, seoQ: undefined, seoBand: undefined, seoGapKind: undefined, seoTrendDays: undefined, seoTrendMetric: undefined, seoTrendKeyword: undefined }) })
+    void navigate({ to: '/projects/$projectName/seo-data', params: { projectName }, search: previous => ({ ...previous, seoProfileId: id, seoRunId: undefined, seoView: undefined, seoRegion: undefined, seoMarket: undefined, seoShow: undefined, seoSort: undefined, seoQ: undefined, seoBand: undefined, seoGroup: undefined, seoGapKind: undefined, seoTrendDays: undefined, seoTrendMetric: undefined, seoTrendKeyword: undefined, seoDemandKeyword: undefined, seoDemandPage: undefined }) })
   }
   const canWrite = context.data?.access.canWrite === true && !isEmbed() && !isPublicDemo()
-  const closeEditor = () => {
-    setEditor(null)
-    editorOpener.current?.focus()
-  }
+  const closeEditor = () => setEditor(null)
+  useLayoutEffect(() => {
+    if (editor) return
+    if (!profileToFocus.current) editorOpener.current?.focus()
+    editorOpener.current = null
+  }, [editor])
   useEffect(() => {
     if (!search.seoProfileId && selected) {
       void navigate({ to: '/projects/$projectName/seo-data', params: { projectName }, search: previous => ({ ...previous, seoProfileId: selected.id }), replace: true })
@@ -281,61 +317,66 @@ export function SeoDataSection({ projectName }: { projectName: string }) {
   const setupGuide = isAdmin && !isEmbed() && !isPublicDemo()
     ? <Button asChild variant="secondary"><a href="https://github.com/Canonry/canonry/blob/main/docs/seo-data.md#host-configuration" target="_blank" rel="noopener noreferrer">SEO setup guide</a></Button>
     : undefined
-  const scope = selected && context.data.scopes.find(item => item.kind === selected.scope.kind && item.key === (selected.scope.key ?? null))
   const showWorkspace = selected && (!search.seoRunId || (selectedRun.data?.profileId === selected.id && !selectedRun.error))
   const showProfileSelect = profiles.data.profiles.length > 1 || !showWorkspace
   const openProfileEditor = (opener: HTMLButtonElement | null, profile?: SeoProfile) => {
     editorOpener.current = opener
     setEditor({ profile, id: profile?.id ?? crypto.randomUUID() })
   }
-  const profileControls = profiles.data.profiles.length > 0 && <div className="flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1 sm:w-auto">
-    {showProfileSelect ? <label className="flex min-w-0 basis-full items-center gap-2 sm:basis-auto sm:max-w-64">
+  const profileControls = profiles.data.profiles.length > 0 && <div className="flex min-w-0 max-w-full items-center gap-2">
+    {showProfileSelect ? <label className="flex min-w-0 items-center gap-2 sm:max-w-72">
       <span className="text-label-13 text-secondary">Profile</span>
-      <select ref={profileSelect} aria-label="SEO profile" value={selected?.id ?? ''} onChange={event => selectProfile(event.currentTarget.value, document.activeElement === event.currentTarget)} className={`${FIELD} min-w-0 sm:min-h-9`}>
+      <select ref={profileSelect} disabled={Boolean(editor)} aria-label="SEO profile" value={selected?.id ?? ''} onChange={event => selectProfile(event.currentTarget.value, document.activeElement === event.currentTarget)} className={reportSelect}>
         {!selected && <option value="" disabled>Profile unavailable</option>}
         {profiles.data.profiles.map(profile => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
       </select>
-    </label> : <span ref={profileName} tabIndex={-1} className="min-w-0 flex-1 break-words rounded-sm text-copy-14-strong text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-mono-400">
+    </label> : <span ref={profileName} tabIndex={-1} className="min-w-0 flex-1 [overflow-wrap:anywhere] rounded-sm text-copy-14-strong text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-mono-400">
       <span className="sr-only">SEO profile: </span>{selected?.name}
     </span>}
-    {canWrite && (canCreateProfile || canEditProfile) && <div className="ml-auto sm:ml-0">
+    {canWrite && (canCreateProfile || canEditProfile) && <div hidden={Boolean(editor)} className="ml-auto sm:ml-0">
       <ActionMenu label="Manage profiles" menuLabel="SEO profile actions" triggerRef={profileMenu} items={[
         ...(canEditProfile ? [{ key: 'edit', label: 'Edit profile', onSelect: () => openProfileEditor(profileMenu.current, selected) }] : []),
         ...(canCreateProfile ? [{ key: 'new', label: 'New profile', onSelect: () => openProfileEditor(profileMenu.current) }] : []),
       ]} />
     </div>}
-    {selected && selected.scope.kind !== SeoScopeKinds.project && <span className="w-full break-words text-copy-13 text-secondary md:w-auto">{scope?.label ?? selected.scope.key ?? selected.scope.kind}</span>}
   </div>
 
   return (
-    <section aria-label="SEO" className="min-w-0 space-y-3">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <h2 className="text-heading-20 text-heading">SEO</h2>
-        {profileControls}
-        {profiles.data.profiles.length === 0 && canWrite && canCreateProfile && <Button variant="secondary" className="ml-auto" onClick={event => openProfileEditor(event.currentTarget)}><Plus aria-hidden="true" className="size-4" />New profile</Button>}
-      </div>
-
-      {editor && <SeoProfileEditor key={editor.id} projectName={projectName} context={context.data} profile={editor.profile} id={editor.id} onClose={closeEditor} onSaved={id => selectProfile(id, true)} />}
-      {!isPublicDemo() && !context.data.available && profiles.data.profiles.length > 0 && <p role="status" className="rounded-md border border-default px-4 py-3 text-copy-14 text-secondary">{context.data.reason ?? 'Configure an SEO data provider to refresh saved profiles.'}</p>}
-      {search.seoRunId && selectedRun.error ? <div className="space-y-3"><ReadError error={selectedRun.error} retry={() => { void selectedRun.refetch() }} />{selected ? <Button variant="secondary" className="pointer-coarse:min-h-11" onClick={() => selectProfile(selected.id)}>View latest data</Button> : <p className="text-copy-14 text-secondary">Select a profile to view its latest data.</p>}</div> : search.seoRunId && selectedRun.isPending ? <p role="status" className="py-10 text-copy-14 text-secondary">Loading refresh…</p> : selected && selectedRun.data && selectedRun.data.profileId !== selected.id ? <EmptyEvidence title="Refresh belongs to another profile">Choose the refresh’s profile, or return to the selected profile’s latest data.<Button variant="secondary" className="mt-4 pointer-coarse:min-h-11" onClick={() => selectProfile(selected.id)}>View latest data</Button></EmptyEvidence> : selected ? <SeoProfileWorkspace key={`${selected.id}:${selected.revision}:${search.seoRunId ?? ''}`} projectName={projectName} profile={selected} context={context.data} selectedRunId={search.seoRunId} onLatest={() => selectProfile(selected.id)} /> : !canCreateProfile && profiles.data.profiles.length === 0 ? (
+    <section aria-label="SEO" className="seo-workspace min-w-0 space-y-3">
+      {!showWorkspace && profileControls}
+      {profiles.data.profiles.length === 0 && canWrite && canCreateProfile &&
+        <div hidden={Boolean(editor)}>
+          <EmptyEvidence title="No SEO profiles yet" action={<Button onClick={event => openProfileEditor(event.currentTarget)}><Plus aria-hidden="true" className="size-4" />New profile</Button>}>
+            {context.data.connections.map(item => <span className="block [overflow-wrap:anywhere]" key={item.id}>
+              <strong className="text-label-14-strong text-heading">{item.label}</strong> · {item.capabilities.map(capability => CAPABILITY_LABELS[capability]).join(', ')}
+            </span>)}
+          </EmptyEvidence>
+        </div>}
+      {editor && <SeoProfileEditor key={`${editor.id}:${editor.profile?.revision}`} projectName={projectName} projectDomain={projectDomain} context={context.data}
+        profile={editor.draft ?? editor.profile} base={editor.profile} id={editor.id} onRebase={(profile, draft) => setEditor({ id: editor.id, profile, draft })} onClose={closeEditor} onSaved={id => selectProfile(id, true)} />}
+      {search.seoRunId && selectedRun.error ? <div className="space-y-3"><ReadError error={selectedRun.error} retry={() => { void selectedRun.refetch() }} />{selected ? <Button variant="secondary" className="pointer-coarse:min-h-11" onClick={() => selectProfile(selected.id)}>View latest data</Button> : <p className="text-copy-14 text-secondary">Select a profile to view its latest data.</p>}</div> : search.seoRunId && selectedRun.isPending ? <p role="status" className="py-10 text-copy-14 text-secondary">Loading refresh…</p> : selected && selectedRun.data && selectedRun.data.profileId !== selected.id ? <EmptyEvidence title="Refresh belongs to another profile">Choose the refresh’s profile, or return to the selected profile’s latest data.<Button variant="secondary" className="mt-4 pointer-coarse:min-h-11" onClick={() => selectProfile(selected.id)}>View latest data</Button></EmptyEvidence> : selected ? <SeoProfileWorkspace key={`${selected.id}:${selected.revision}:${search.seoRunId ?? ''}`} projectName={projectName} profile={selected} controls={profileControls} context={context.data} selectedRunId={search.seoRunId} onLatest={() => selectProfile(selected.id)} /> : !canCreateProfile && profiles.data.profiles.length === 0 ? (
         !sourceConfigured ? <EmptyEvidence title="Configure an SEO data provider" action={setupGuide}>{setupGuide ? 'SEO sources are configured on the Canonry server.' : 'Ask your Canonry administrator to connect an SEO data source.'}</EmptyEvidence>
-          : marketProfilesAvailable ? <EmptyEvidence title="No SEO profiles yet">Set up market rankings with the CLI or API.</EmptyEvidence>
+          : marketProfilesAvailable ? <EmptyEvidence title="No SEO profiles yet"><MarketSetup /></EmptyEvidence>
             : <EmptyEvidence title="SEO scope unavailable">{context.data.scopes.find(item => item.reason)?.reason ?? 'No datasets are available for this project’s measurement scopes.'}</EmptyEvidence>
       ) : requestedProfileId ? (
         <EmptyEvidence title="Profile unavailable">This saved profile is no longer available. Select another profile to view its data.</EmptyEvidence>
-      ) : !editor && <EmptyEvidence title="No SEO data yet">{canWrite ? 'Create a profile to choose the scope, source, and searches to measure.' : 'An SEO profile is needed before data can be collected.'}</EmptyEvidence>}
+      ) : !canWrite && <EmptyEvidence title="No SEO data yet">An SEO profile is needed before data can be collected.</EmptyEvidence>}
     </section>
   )
 }
 
-function SeoProfileWorkspace({ projectName, profile, context, selectedRunId, onLatest }: { projectName: string; profile: SeoProfile; context: SeoContext; selectedRunId?: string; onLatest: () => void }) {
+function SeoProfileWorkspace({ projectName, profile, controls, context, selectedRunId, onLatest }: { projectName: string; profile: SeoProfile; controls: ReactNode; context: SeoContext; selectedRunId?: string; onLatest: () => void }) {
   const queryClient = useQueryClient()
   const search = useSearch({ strict: false })
   const navigate = useNavigate()
-  const tabs = useRef<HTMLElement | null>(null)
+  const tabsId = useId()
+  const tabs = useRef<HTMLDivElement | null>(null)
+  const picker = useRef<HTMLSelectElement | null>(null)
   const historyTrigger = useRef<HTMLButtonElement | null>(null)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [review, setReview] = useState<SeoQuote | null>(null)
+  const refreshTrigger = useRef<HTMLButtonElement | null>(null)
   const pendingSync = useRef<SeoSyncInput | null>(null)
   const seenActiveRun = useRef<string | null>(null)
   const path = { name: projectName }
@@ -354,6 +395,7 @@ function SeoProfileWorkspace({ projectName, profile, context, selectedRunId, onL
   const defaultView = !selectedRunId && hasMarketInvestigation && evidenceCapabilities.includes(SeoCapabilities['market-rankings']) ? SeoCapabilities['market-rankings'] : 'overview'
   const requestedView = search.seoView === 'latest-rankings' ? search.seoView : views.find(view => view === search.seoView)
   const selectedView = requestedView ?? defaultView
+  const selectedTab = selectedView === 'latest-rankings' ? 'overview' : selectedView
   const linkedHistory = search.seoView === 'activity' || Boolean(selectedRunId && !requestedView)
   const showingHistory = historyOpen || linkedHistory
   const closeHistory = () => {
@@ -363,31 +405,51 @@ function SeoProfileWorkspace({ projectName, profile, context, selectedRunId, onL
   }
   const viewSavedData = (runId: string) => {
     setHistoryOpen(false)
-    void navigate({ to: '/projects/$projectName/seo-data', params: { projectName }, search: previous => ({ ...previous, seoRunId: runId, seoView: 'overview', seoRegion: undefined, seoMarket: undefined, seoShow: undefined, seoSort: undefined, seoQ: undefined, seoBand: undefined, seoGapKind: undefined, seoTrendDays: undefined, seoTrendMetric: undefined, seoTrendKeyword: undefined }) })
+    void navigate({ to: '/projects/$projectName/seo-data', params: { projectName }, search: previous => ({ ...previous, seoRunId: runId, seoView: 'overview', seoRegion: undefined, seoMarket: undefined, seoShow: undefined, seoSort: undefined, seoQ: undefined, seoBand: undefined, seoGroup: undefined, seoGapKind: undefined, seoTrendDays: undefined, seoTrendMetric: undefined, seoTrendKeyword: undefined, seoDemandKeyword: undefined, seoDemandPage: undefined }) })
   }
-  const openView = (view: SeoView, focus = false, extra: { seoShow?: string; seoBand?: SeoRankedKeywordBand; seoGapKind?: SeoKeywordGapKind } = {}) => {
-    if (focus) tabs.current?.querySelector<HTMLButtonElement>(`[data-seo-view="${view}"]`)?.focus()
-    const clearMarket = view === SeoCapabilities['market-rankings'] ? {} : { seoRegion: undefined, seoMarket: undefined, seoShow: undefined, seoSort: undefined, seoQ: undefined }
-    const clearBand = view === SeoCapabilities['ranked-keywords'] ? {} : { seoBand: undefined }
-    const clearGap = view === SeoCapabilities['keyword-gaps'] ? {} : { seoGapKind: undefined }
-    void navigate({ to: '/projects/$projectName/seo-data', params: { projectName }, search: previous => ({ ...previous, ...clearMarket, ...clearBand, ...clearGap, ...extra, seoView: view === 'overview' && !selectedRunId ? undefined : view }) })
+  const openView = (view: SeoView, focus = false, extra: SeoOpenExtra = {}) => {
+    if (focus && view !== 'latest-rankings') {
+      const target = tabs.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[views.indexOf(view)]
+      if (picker.current?.getClientRects().length) picker.current.focus()
+      else target?.focus()
+    }
+    if (view === selectedView && !focus) return
+    void navigate({
+      to: '/projects/$projectName/seo-data', params: { projectName },
+      search: previous => ({
+        ...previous, seoRegion: undefined, seoMarket: undefined, seoShow: undefined, seoSort: undefined,
+        seoQ: undefined, seoBand: undefined, seoGroup: undefined, seoGapKind: undefined, ...extra,
+        seoView: view === 'overview' && !selectedRunId ? undefined : view,
+      }),
+    })
   }
   const active = isActive(latest)
   const busy = intent.isPending || sync.isPending
   const canRun = context.access.canRun && !isEmbed() && !isPublicDemo()
   const connection = context.connections.find(item => item.id === profile.connectionId)
   const scope = context.scopes.find(item => item.kind === profile.scope.kind && item.key === (profile.scope.key ?? null))
+  const savedScope = evidence && context.scopes.find(item => item.kind === evidence.scope.kind
+    && item.key === (evidence.scope.key ?? null) && item.planRevision === evidence.scope.expectedPlanRevision)
+  const displayedScope = evidence?.scope ?? profile.scope
+  const scopeName = scopeLabel(displayedScope, evidence ? savedScope?.label : scope?.planRevision === displayedScope.expectedPlanRevision ? scope?.label : undefined)
+  const relatedRankings = !selectedRunId && !evidenceCapabilities.includes(SeoCapabilities['market-rankings'])
+    && displayedScope.kind === SeoScopeKinds.market && displayedScope.key && savedScope
+    && overview.data?.profiles.find(item => item.rankings && item.scope.expectedPlanRevision === displayedScope.expectedPlanRevision
+      && (item.scope.kind === SeoScopeKinds.project || (item.scope.kind === SeoScopeKinds.market && item.scope.key === displayedScope.key)))
+  const refreshLocation = connection?.locations?.find(item => item.code === profile.locationCode)
+  const sourceIssue = isPublicDemo() ? null : profileRefreshIssue(profile, context, connection, scope)
   // A project's SEO refresh schedule refreshes every saved profile; a missing schedule (404) means no date.
   const schedule = useQuery({ ...getApiV1ProjectsByNameScheduleOptions({ client: heyClient, path, query: { kind: SchedulableRunKinds['seo-sync'] } }), retry: false })
   const nextRunAt = !schedule.isError && schedule.data?.enabled && schedule.data.nextRunAt ? schedule.data.nextRunAt : null
   const nextRefresh = nextRunAt ? calendarDay(nextRunAt, schedule.data?.timezone ?? 'UTC') : null
   const savedDay = evidence?.finishedAt && hasResults(evidence) ? calendarDay(evidence.finishedAt, TIME_ZONE) : null
-  const refreshHelp = canRun && connection && (profile.capabilities.includes(SeoCapabilities['market-rankings'])
-    ? `Refresh now runs new Google searches through ${connection.label} for this profile’s tracked queries and markets.`
-    : `Refresh now requests the latest data available from ${connection.label}. The source may return the same readings until its dataset updates.`)
+  const refreshHelp = canRun && !sourceIssue && connection && (profile.capabilities.includes(SeoCapabilities['market-rankings'])
+    ? `Confirming a refresh runs new Google searches through ${connection.label} for this profile’s tracked queries and markets.`
+    : `Confirming a refresh requests the latest data available from ${connection.label}. The source may return the same readings until its dataset updates.`)
   const refreshDetails = [
     savedDay && 'Last refresh shows when Canonry saved these results.',
-    nextRefresh && `Next scheduled refresh ${nextRefresh}.`,
+    evidence && !evidence.capabilities.includes(SeoCapabilities['market-rankings']) && `Search location code ${evidence.locationCode}.`,
+    !sourceIssue && nextRefresh && `Next scheduled refresh ${nextRefresh}.`,
     refreshHelp,
   ].filter(Boolean).join(' ')
   const caveat = active ? null : refreshCaveat(latest, evidence)
@@ -402,18 +464,31 @@ function SeoProfileWorkspace({ projectName, profile, context, selectedRunId, onL
     }
   }, [latest, profile.id, projectName, queryClient])
 
-  const refresh = async () => {
-    if (!canRun || selectedRunId || active || busy) return
+  const refresh = async (approval?: SeoQuote) => {
+    if (!canRun || selectedRunId || active || busy || sourceIssue) return
     setError(null)
     try {
-      if (!pendingSync.current) {
+      if (!approval && !pendingSync.current) {
         const quote = await intent.mutateAsync({ path, body: { profileId: profile.id } })
+        if (quote.profileId !== profile.id || quote.profileRevision !== profile.revision) {
+          pendingSync.current = null
+          addToast({ tone: 'caution', title: 'Refresh stopped', detail: 'The SEO profile changed. Review the updated settings before refreshing again.' })
+          await invalidateProjectQueryDomain(queryClient, 'seo', { projectName })
+          return
+        }
         if (quote.availability !== SeoAvailability.ready) {
           setError(quote.reason ?? 'This profile cannot be refreshed. Review its scope and source.')
           return
         }
-        pendingSync.current = { quoteToken: quote.token, idempotencyKey: crypto.randomUUID() }
+        setReview(quote)
+        return
       }
+      if (approval) {
+        if (approval !== review || pendingSync.current) return
+        pendingSync.current = { quoteToken: approval.token, idempotencyKey: crypto.randomUUID() }
+        setReview(null)
+      }
+      if (!pendingSync.current) return
       const run = await sync.mutateAsync({ path, body: pendingSync.current })
       pendingSync.current = null
       if (isActive(run)) {
@@ -423,7 +498,10 @@ function SeoProfileWorkspace({ projectName, profile, context, selectedRunId, onL
       queryClient.setQueryData(overviewOptions.queryKey, current => current && (!current.latestRun || current.latestRun === latest) ? { ...current, latestRun: run } : current)
       void overview.refetch({ cancelRefetch: false })
     } catch (cause) {
-      if (extractApiErrorInfo(cause).code === 'VALIDATION_ERROR') pendingSync.current = null
+      if (extractApiErrorInfo(cause).code === 'VALIDATION_ERROR' && pendingSync.current) {
+        pendingSync.current = null
+        void invalidateProjectQueryDomain(queryClient, 'seo', { projectName })
+      }
       setError(extractErrorMessage(cause))
     }
   }
@@ -436,37 +514,52 @@ function SeoProfileWorkspace({ projectName, profile, context, selectedRunId, onL
       || capability === SeoCapabilities['ranked-keywords']) === true
 
   return <div className="space-y-3">
-    <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2 border-t border-subtle pt-3">
-      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-copy-13 text-secondary" aria-live="polite">
+    <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+      {controls}
+      {!isPublicDemo() && connection && context.available && <span className="text-label-13 text-secondary [overflow-wrap:anywhere]">Current source · {connection.label}</span>}
+      <div className="flex min-w-0 grow flex-wrap items-center gap-x-2 gap-y-1 text-copy-13 text-secondary [overflow-wrap:anywhere] max-sm:basis-full" aria-live="polite">
         {overview.data && <p>
           {savedDay && evidence?.finishedAt ? <>{selectedRunId ? 'Viewing saved results from' : 'Last refresh'} <time dateTime={evidence.finishedAt} title={formatZonedTimestamp(evidence.finishedAt, TIME_ZONE) ?? undefined}>{savedDay}</time></> : 'No saved results'}
         </p>}
         {!selectedRunId && refreshDetails && <InfoTooltip placement="bottom" text={`About refreshes. ${refreshDetails}`} />}
+        {evidence && <span>{runLocation(evidence)} · {languageLabel(evidence.languageCode)}</span>}
+        {displayedScope.kind !== SeoScopeKinds.project && <span className="text-primary">{scopeName}</span>}
+        {relatedRankings && <Link to="/projects/$projectName/seo-data" params={{ projectName }} className="text-link hover:underline"
+          search={{ seoProfileId: relatedRankings.id, seoMarket: displayedScope.key, seoView: SeoCapabilities['market-rankings'] }}>View market rankings</Link>}
         {active && latest && <p className="flex items-center gap-2"><Loader2 className="size-4 motion-safe:animate-spin" aria-hidden="true" />{latest.cancelRequested ? 'Cancellation requested' : STATUS_LABELS[latest.status]} · {latest.completedTasks} of {latest.taskCount} {taskNoun(latest)} completed</p>}
         {caveat && <InfoTooltip tone="caution" placement="bottom" label={caveat.label} text={caveat.text} />}
       </div>
       <div className="flex flex-wrap items-center gap-2">
         {latest && <Button ref={historyTrigger} variant="ghost" size="sm" aria-haspopup="dialog" aria-expanded={showingHistory} onClick={() => setHistoryOpen(true)}><History className="size-4" aria-hidden="true" />Refresh history</Button>}
         {selectedRunId ? <Button variant="secondary" onClick={onLatest}>View latest data</Button> : canRun && (
-          <Button disabled={busy || active || !overview.data || !context.available || !connection} onClick={asyncHandler(refresh)}>
+          <Button ref={refreshTrigger} aria-haspopup={pendingSync.current ? undefined : 'dialog'} disabled={busy || active || !overview.data || Boolean(sourceIssue)} onClick={asyncHandler(() => refresh())}>
             <RefreshCw aria-hidden="true" className={`size-4 ${busy ? 'motion-safe:animate-spin' : ''}`} />
-            {busy ? 'Starting refresh…' : active ? 'Refresh in progress' : pendingSync.current ? 'Retry refresh' : 'Refresh now'}
+            {intent.isPending ? 'Preparing review…' : sync.isPending ? 'Starting refresh…' : active ? 'Refresh in progress' : pendingSync.current ? 'Retry refresh' : 'Review refresh'}
           </Button>
         )}
       </div>
     </div>
+    {sourceIssue && <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-copy-13 text-secondary">
+      <ToneBadge tone="caution">Refresh unavailable</ToneBadge>
+      <span>{sourceIssue}</span>
+      {evidence && <span>Saved reports are still available.</span>}
+    </div>}
     {error && <p role="alert" className="rounded-md border border-default p-4 text-copy-14 text-secondary">{error}{pendingSync.current && ' Retry uses the same request, so it will not start a duplicate refresh.'}</p>}
-    {!selectedRunId && evidence && evidence.profileRevision !== profile.revision && <p role="status" className="text-copy-13 text-secondary">Showing results from earlier profile settings.{canRun && context.available && connection && ' Refresh to use the current settings.'}</p>}
-    {!isPublicDemo() && scope && !scope.supported && <p role="status" className="text-copy-14 text-secondary">{scope.reason ?? 'This scope is not supported for domain data.'}</p>}
+    {!selectedRunId && evidence && evidence.profileRevision !== profile.revision && <p role="status" className="text-copy-13 text-secondary">Showing results from earlier profile settings.{canRun && !sourceIssue && ' Refresh to use the current settings.'}</p>}
     {overview.isRefetchError && <ReadError error={overview.error} retry={() => { void overview.refetch() }} />}
     <div>
-      <div className="sticky top-0 z-20 -mx-1 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-subtle bg-bg/95 px-1 backdrop-blur-sm">
-        <nav ref={tabs} aria-label="SEO reports" className="flex min-w-0 flex-wrap gap-x-5">
-          {views.map(item => {
-            const selected = selectedView === item || (selectedView === 'latest-rankings' && item === 'overview')
-            return <button key={item} data-seo-view={item} type="button" aria-pressed={selected} className={`min-h-11 shrink-0 cursor-pointer border-b-2 whitespace-nowrap text-button-14 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mono-400 ${selected ? 'border-strong text-primary' : 'border-transparent text-secondary hover:text-primary'}`} onClick={() => openView(item)}>{SEO_VIEW_LABELS[item]}</button>
-          })}
-        </nav>
+      <div ref={tabs} className="seo-nav report-toolbar flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-subtle bg-bg">
+        <WorkspaceTabs id={tabsId} label="SEO reports" options={views.map(item => [item, SEO_VIEW_LABELS[item]] as const)}
+          value={selectedTab} onChange={view => openView(view)}
+          className="flex min-w-0 flex-wrap gap-x-5" tabClassName="min-h-11 cursor-pointer border-b-2 text-button-14 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mono-400"
+          activeTabClassName="border-strong text-primary" inactiveTabClassName="border-transparent text-secondary hover:text-primary" />
+        <label className="my-1.5 min-w-0 text-label-13 text-secondary">
+          <span className="mr-2">Report</span>
+          <select ref={picker} aria-label="SEO report" aria-controls={`${tabsId}-panel`} value={selectedTab}
+            className={reportSelect} onChange={event => openView(event.target.value as SeoView)}>
+            {views.map(view => <option key={view} value={view}>{SEO_VIEW_LABELS[view]}</option>)}
+          </select>
+        </label>
         {showTrendRangeControl && (
           <div className="py-1.5">
             <MetricsWindowPicker
@@ -483,11 +576,38 @@ function SeoProfileWorkspace({ projectName, profile, context, selectedRunId, onL
           </div>
         )}
       </div>
+      <div id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${selectedTab}`}>
       {overview.isLoadingError ? <div className="pt-4"><ReadError error={overview.error} retry={() => { void overview.refetch() }} /></div>
         : overview.isPending ? <p role="status" className="py-8 text-copy-14 text-secondary">Loading saved data…</p>
-          : selectedView === 'overview' || selectedView === 'latest-rankings' ? <SeoOverviewPanel projectName={projectName} profileId={profile.id} data={overview.data} active={active} canRun={canRun} nextRefresh={nextRefresh} snapshot={Boolean(selectedRunId) || selectedView === 'latest-rankings'} historical={Boolean(selectedRunId)} onOpen={(view, extra) => openView(view, true, extra)} />
-            : <SeoEvidence key={`${profile.id}:${selectedView}:${overview.data.evidenceRunId ?? 'empty'}`} projectName={projectName} profileId={profile.id} runId={overview.data.evidenceRunId} view={selectedView} active={active} nextRefresh={nextRefresh} gapCounts={overview.data.keywordGapCounts} />}
+          : selectedView === 'overview' || selectedView === 'latest-rankings' ? <SeoOverviewPanel projectName={projectName} profileId={profile.id} data={overview.data} active={active} canRun={canRun && !sourceIssue} nextRefresh={sourceIssue ? null : nextRefresh} snapshot={Boolean(selectedRunId) || selectedView === 'latest-rankings'} historical={Boolean(selectedRunId)} onOpen={(view, extra) => openView(view, true, extra)} />
+            : <SeoEvidence key={`${profile.id}:${selectedView}:${overview.data.evidenceRunId ?? 'empty'}`} projectName={projectName} profileId={profile.id} runId={overview.data.evidenceRunId} view={selectedView} active={active} nextRefresh={sourceIssue ? null : nextRefresh} gapCounts={overview.data.keywordGapCounts} />}
+      </div>
     </div>
+    <Drawer title="Review refresh" subtitle={profile.name} open={Boolean(review)} onClose={() => setReview(null)} onClosed={() => refreshTrigger.current?.focus()}>
+      {review && <div className="space-y-5 [overflow-wrap:anywhere]">
+        <dl className="space-y-3 text-copy-14">
+          <div><dt className="text-label-13 text-secondary">Source</dt><dd>{connection?.label ?? 'Source unavailable'}</dd></div>
+          <div><dt className="text-label-13 text-secondary">Reports</dt><dd>{review.capabilities.map(item => CAPABILITY_LABELS[item]).join(', ')}</dd></div>
+          <div><dt className="text-label-13 text-secondary">Measurement scope</dt><dd>{scopeLabel(profile.scope, scope?.label)}</dd></div>
+          {review.targets.length > 0 && <div><dt className="text-label-13 text-secondary">Sites to measure</dt><dd>{review.targets.map(targetLabel).join(', ')}</dd></div>}
+          {profile.competitors?.length && review.capabilities.includes(SeoCapabilities['keyword-gaps']) ? <div><dt className="text-label-13 text-secondary">Comparison domains</dt><dd>{profile.competitors.map(item => item.value).join(', ')}</dd></div> : null}
+          <div><dt className="text-label-13 text-secondary">Search location and language</dt>
+            <dd>{review.capabilities.includes(SeoCapabilities['market-rankings'])
+              ? review.marketLocations?.map(item => `${item.label} (${item.code})`).join(' · ') || 'Market locations'
+              : refreshLocation ? `${refreshLocation.label} · ${refreshLocation.code}` : `Location ${profile.locationCode}`} · {languageLabel(profile.languageCode)}</dd></div>
+        </dl>
+        {profile.keywords.length > 0 && review.capabilities.includes(SeoCapabilities['keyword-metrics']) && <details className="text-copy-14">
+          <summary className="cursor-pointer">Searches ({profile.keywords.length})</summary>
+          <ul className="mt-2 max-h-48 overflow-y-auto text-secondary">{profile.keywords.map((item, index) => <li key={index}>{item}</li>)}</ul>
+        </details>}
+        <p className="border-t border-subtle pt-4 text-copy-14">{NUMBER.format(review.taskCount)} planned provider {review.taskCount === 1 ? 'request' : 'requests'}. Charges may apply.</p>
+        {sourceIssue && <p role="alert" className="text-copy-14">{sourceIssue}</p>}
+        <div className="flex flex-wrap gap-2">
+          <Button disabled={busy || active || Boolean(sourceIssue) || !canRun} onClick={asyncHandler(() => refresh(review))}>Confirm refresh</Button>
+          <Button variant="ghost" onClick={() => setReview(null)}>Cancel</Button>
+        </div>
+      </div>}
+    </Drawer>
     <Drawer title="Refresh history" subtitle={profile.name} open={showingHistory} onClose={closeHistory} onCloseAutoFocus={event => {
       const trigger = historyTrigger.current
       if (trigger?.isConnected && !(linkedHistory && selectedRunId)) {
@@ -499,7 +619,7 @@ function SeoProfileWorkspace({ projectName, profile, context, selectedRunId, onL
     </Drawer>
     <details className="group/seo-data border-t border-subtle text-label-14 text-secondary">
       <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1.5 text-label-14-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400 [&::-webkit-details-marker]:hidden"><ChevronRight className="size-3.5 shrink-0 transition-transform group-open/seo-data:rotate-90" aria-hidden="true" />Data details</summary>
-      <div className="space-y-4 pb-3 text-label-13">
+      <div className="space-y-4 pb-3 text-label-13 [overflow-wrap:anywhere]">
         <p>Current profile source: {isPublicDemo() ? 'Fictional demo data' : connection?.label ?? 'Source unavailable'}. Google · {deviceLabel(profile.rankings?.device ?? 'unspecified')} · {profile.rankings ? 'Market locations' : `Location ${profile.locationCode}`} · {profile.languageCode}.</p>
         {overview.data?.evidenceRun && <p>Saved evidence: {overview.data.evidenceRun.scope.kind}{overview.data.evidenceRun.scope.key ? ` · ${overview.data.evidenceRun.scope.key}` : ''}{overview.data.evidenceRun.scope.expectedPlanRevision !== undefined ? ` · plan revision ${overview.data.evidenceRun.scope.expectedPlanRevision}` : ''}. {runLocation(overview.data.evidenceRun)} · {overview.data.evidenceRun.languageCode} · profile revision {overview.data.evidenceRun.profileRevision}.</p>}
         <p>These are provider estimates and observed search rankings. Missing values are shown as a dash. Difficulty is a source score out of 100.</p>
@@ -570,11 +690,9 @@ function SeoTrendPanel({ projectName, data, days, metric, keyword, selectionPend
   const selected = metric && metrics.includes(metric) ? metric : defaultMetric
   const title = isMarket ? 'Google rankings over time' : isRanked ? 'Ranked search trends' : 'Organic search performance'
   const scope = [
-    isMarket ? 'Tracked AI Visibility non-brand queries' : null,
+    isMarket ? 'Tracked AI Visibility non-brand queries' : isRanked ? 'Saved searches' : 'Domain totals',
     data.target && targetLabel(data.target),
     'Google',
-    isMarket ? 'Market locations' : null,
-    data.languageCode && languageLabel(data.languageCode),
   ].filter(Boolean).join(' · ')
   const selectedKeyword = (selectionPending ? keyword ?? data.keyword : data.keyword) ?? ''
   const choices = data.rankedKeywords ?? []
@@ -614,7 +732,7 @@ function SeoTrendPanel({ projectName, data, days, metric, keyword, selectionPend
           <h3 className="text-heading-20 text-heading">{title}</h3>
           {chartDetails && <InfoTooltip placement="bottom" text={`About this chart. ${chartDetails}`} />}
         </div>
-        <p className="break-words text-copy-13 text-secondary">{scope}</p>
+        <p className="text-copy-13 text-secondary [overflow-wrap:anywhere]">{scope}{span && ` · ${span}`}</p>
       </div>
       {isRanked && (choices.length > 0 || selectedKeyword) && <label className="flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-label-13 text-secondary sm:w-auto sm:max-w-96">
         Search to chart
@@ -625,10 +743,10 @@ function SeoTrendPanel({ projectName, data, days, metric, keyword, selectionPend
         </select>
       </label>}
     </div>
-    <div className="border-t border-subtle">
+    <div>
       <TrendCard name={title} groups={[{ key: 'seo', figures, basis }]} selected={[selected]} onSelect={key => { const parsed = seoTrendMetricSchema.safeParse(key); if (parsed.success) onMetricChange(parsed.data) }}
         frame="none" cadence="refresh" compact instants chartHeight={180} minimumReadings={2} showChartData span={span} currentLabel={isRanked && data.keyword ? `“${data.keyword}”` : undefined} hideSpan basisInNotice refreshing={refreshing}
-        emptyChartMessage={noTrend} notice={trendNotice}
+        emptyChartMessage={noTrend} notice={trendNotice ?? (basis ? `Change ${basis}` : undefined)}
         controls={<Button variant="ghost" size="sm" onClick={onLatest}>Latest rankings<ArrowRight className="size-4" aria-hidden="true" /></Button>} />
     </div>
   </section>
@@ -694,7 +812,7 @@ function SeoOverviewDistribution({ data, onOpen }: { data: SeoOverview; onOpen: 
       onClick: () => onOpen(SeoCapabilities['market-rankings'], { seoShow: band.filter }),
     }))
     return (
-      <section aria-labelledby={headingId} className="space-y-3 border-t border-subtle pt-5">
+      <section aria-labelledby={headingId} className="space-y-3">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <div className="flex items-center gap-1.5">
             <h3 id={headingId} className="text-heading-16 text-heading">Where your tracked queries rank</h3>
@@ -703,7 +821,7 @@ function SeoOverviewDistribution({ data, onOpen }: { data: SeoOverview; onOpen: 
           <p className="text-copy-13 tabular-nums text-secondary">{marketRankingCoverage(totals)}</p>
         </div>
         <RankDistributionBar segments={segments} ariaLabel="Market rankings distribution" />
-        <div className="flex flex-wrap items-start gap-x-6 gap-y-3 pt-1">
+        <div className="seo-bands">
           {bands.map((band, index) => (
             <button
               key={band.count}
@@ -745,7 +863,7 @@ function SeoOverviewDistribution({ data, onOpen }: { data: SeoOverview; onOpen: 
     ]
     if (domainSegments.some(segment => segment.value > 0)) {
       return (
-        <section aria-labelledby={headingId} className="space-y-3 border-t border-subtle pt-5">
+        <section aria-labelledby={headingId} className="space-y-3">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div className="flex items-center gap-1.5">
               <h3 id={headingId} className="text-heading-16 text-heading">Current Google rank distribution</h3>
@@ -756,7 +874,7 @@ function SeoOverviewDistribution({ data, onOpen }: { data: SeoOverview; onOpen: 
             )}
           </div>
           <RankDistributionBar segments={domainSegments} ariaLabel="Domain Google rank distribution" />
-          <div className="flex flex-wrap items-start gap-x-6 gap-y-3 pt-1">
+          <div className="seo-bands">
             {domainSegments.map((segment, index) => (
               <div key={segment.key}>
                 <span className="flex items-center gap-1.5 text-label-13 text-secondary">
@@ -773,7 +891,7 @@ function SeoOverviewDistribution({ data, onOpen }: { data: SeoOverview; onOpen: 
   }
 
   const bands = data.rankedKeywordBands
-  if (bands && (bands.top3 + bands.pos4To10 + bands.pos11To20 + bands.pos21Plus) > 0) {
+  if (bands && data.rankedKeywordCount > 0) {
     const rankedSegments: ReadonlyArray<{ key: SeoRankedKeywordBand; label: string; value: number }> = [
       { key: SeoRankedKeywordBands['top-3'], label: 'Top 3', value: bands.top3 },
       { key: SeoRankedKeywordBands['4-10'], label: 'Positions 4–10', value: bands.pos4To10 },
@@ -781,7 +899,7 @@ function SeoOverviewDistribution({ data, onOpen }: { data: SeoOverview; onOpen: 
       { key: SeoRankedKeywordBands['21-plus'], label: 'Positions 21+', value: bands.pos21Plus },
     ]
     return (
-      <section aria-labelledby={headingId} className="space-y-3 border-t border-subtle pt-5">
+      <section aria-labelledby={headingId} className="space-y-3">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <div className="flex items-center gap-1.5">
             <h3 id={headingId} className="text-heading-16 text-heading">Saved search position bands</h3>
@@ -796,7 +914,7 @@ function SeoOverviewDistribution({ data, onOpen }: { data: SeoOverview; onOpen: 
           }))}
           ariaLabel="Saved searches rank distribution"
         />
-        <div className="flex flex-wrap items-start gap-x-6 gap-y-3 pt-1">
+        <div className="seo-bands">
           {rankedSegments.map((segment, index) => (
             <button
               key={segment.key}
@@ -837,10 +955,10 @@ function SeoOverviewRankedPreview({ data, onOpen }: { data: SeoOverview; onOpen:
   const savedBands = data.rankedKeywordBands
   const showSavedBandLinks = hasSummaryRankBands(data.summary)
     && savedBands !== undefined
-    && (savedBands.top3 + savedBands.pos4To10 + savedBands.pos11To20 + savedBands.pos21Plus) > 0
+    && data.rankedKeywordCount > 0
 
   return (
-    <section aria-labelledby={headingId} className="space-y-3 border-t border-subtle pt-5">
+    <section aria-labelledby={headingId} className="space-y-3">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1">
           <div className="flex items-center gap-1.5">
@@ -848,40 +966,21 @@ function SeoOverviewRankedPreview({ data, onOpen }: { data: SeoOverview; onOpen:
             <InfoTooltip placement="bottom" text="Saved Google searches your domain ranks for in the SEO database from this refresh, independent of your AI Visibility tracked queries. Searches that also appear in your AI Visibility query basket are marked." />
           </div>
           <p className="text-copy-13 text-secondary">
-            Saved Google searches from this refresh (independent of your AI Visibility tracked queries).
+            {NUMBER.format(data.rankedKeywordCount)} saved {data.rankedKeywordCount === 1 ? 'search' : 'searches'} · AI Visibility marks tracked queries
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {topRows.length > 0 && closeRows.length > 0 && (
-            <div role="group" aria-label="Ranked search preview group" className="inline-flex rounded-md border border-default bg-surface p-0.5">
-              <button
-                type="button"
-                aria-pressed={activeBucket === 'top10'}
-                onClick={() => setBucket('top10')}
-                className={`cursor-pointer rounded-sm px-2.5 py-1 text-label-13 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400 ${
-                  activeBucket === 'top10' ? 'bg-bg text-primary' : 'text-secondary hover:text-primary'
-                }`}
-              >
-                Top ranked (1–10)
-              </button>
-              <button
-                type="button"
-                aria-pressed={activeBucket === 'close'}
-                onClick={() => setBucket('close')}
-                className={`cursor-pointer rounded-sm px-2.5 py-1 text-label-13 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400 ${
-                  activeBucket === 'close' ? 'bg-bg text-primary' : 'text-secondary hover:text-primary'
-                }`}
-              >
-                Close to page 1 (11–20)
-              </button>
-            </div>
+            <SegmentedRadioGroup label="Ranked search preview group" value={activeBucket} onChange={setBucket}
+              options={[{ value: 'top10', label: 'Top ranked (1–10)' }, { value: 'close', label: 'Close to page 1 (11–20)' }]} />
           )}
           <Button
             variant="ghost"
             size="sm"
+            className="h-auto min-h-8 max-w-full whitespace-normal text-left"
             onClick={() => onOpen(SeoCapabilities['ranked-keywords'], activeBucket === 'close' ? { seoBand: SeoRankedKeywordBands['11-20'] } : undefined)}
           >
-            View all {NUMBER.format(data.rankedKeywordCount)} saved searches
+            {activeBucket === 'close' ? savedBands ? `View ${savedSearchCount(savedBands.pos11To20, SeoRankedKeywordBands['11-20'])}` : 'View saved positions 11–20' : `View all ${NUMBER.format(data.rankedKeywordCount)} saved ${data.rankedKeywordCount === 1 ? 'search' : 'searches'}`}
             <ArrowRight className="size-4" aria-hidden="true" />
           </Button>
         </div>
@@ -908,7 +1007,7 @@ function SeoOverviewRankedPreview({ data, onOpen }: { data: SeoOverview; onOpen:
         </div>
       )}
 
-      <div className="overflow-x-auto rounded-md border border-default">
+      <div className="seo-table overflow-x-auto material-base">
         <table className="w-full text-label-14" aria-label="Searches you rank for preview">
           <thead className="bg-surface text-label-13 text-secondary">
             <tr>
@@ -921,7 +1020,7 @@ function SeoOverviewRankedPreview({ data, onOpen }: { data: SeoOverview; onOpen:
           <tbody className="divide-y divide-subtle">
             {rows.map((row, index) => (
               <tr key={`${row.keyword}:${row.url ?? ''}:${index}`}>
-                <th scope="row" className="min-w-56 px-4 py-2.5 text-left align-top text-label-14">
+                <th scope="row" className={ROW_HEADER}>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="text-primary">{row.keyword}</span>
                     {row.trackedInAiVisibility && <ToneBadge tone="neutral">AI Visibility</ToneBadge>}
@@ -932,9 +1031,9 @@ function SeoOverviewRankedPreview({ data, onOpen }: { data: SeoOverview; onOpen:
                     </p>
                   )}
                 </th>
-                <td className={`${CELL} py-2.5`}><Value value={row.rankOrganic} /></td>
-                <td className={`${CELL} py-2.5`}><Value value={row.searchVolume} /></td>
-                <td className={`${CELL} py-2.5`}><Value value={row.estimatedTraffic} /></td>
+                <td data-label="Position" className={`${CELL} py-2.5`}><Value value={row.rankOrganic} /></td>
+                <td data-label="Monthly searches" className={`${CELL} py-2.5`}><Value value={row.searchVolume} /></td>
+                <td data-label="Est. traffic" className={`${CELL} py-2.5`}><Value value={row.estimatedTraffic} /></td>
               </tr>
             ))}
           </tbody>
@@ -950,7 +1049,7 @@ function SeoOverviewGapSummary({ data, onOpen }: { data: SeoOverview; onOpen: (v
   const counts = data.keywordGapCounts
   if (data.competitorCount === 0 && data.keywordGapCount === 0) return null
   return (
-    <section aria-labelledby={headingId} className="space-y-3 border-t border-subtle pt-5">
+    <section aria-labelledby={headingId} className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
           <h3 id={headingId} className="text-heading-16 text-heading">Competitors and search gaps</h3>
@@ -972,7 +1071,7 @@ function SeoOverviewGapSummary({ data, onOpen }: { data: SeoOverview; onOpen: (v
         </div>
       </div>
       {counts && data.keywordGapCount > 0 && (
-        <div className="flex flex-wrap items-start gap-x-8 gap-y-3">
+        <div className="seo-bands">
           <button
             type="button"
             onClick={() => onOpen(SeoCapabilities['keyword-gaps'], { seoGapKind: SeoKeywordGapKinds.missing })}
@@ -993,16 +1092,10 @@ function SeoOverviewGapSummary({ data, onOpen }: { data: SeoOverview; onOpen: (v
               {NUMBER.format(counts.outranked)}
             </span>
           </button>
-          <button
-            type="button"
-            onClick={() => onOpen(SeoCapabilities['keyword-gaps'], { seoGapKind: SeoKeywordGapKinds.shared })}
-            className="group cursor-pointer rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400"
-          >
-            <span className="block text-label-13 text-secondary group-hover:text-primary">You lead or tie</span>
-            <span className="mt-1 block text-heading-20 tabular-nums text-heading group-hover:underline">
-              {NUMBER.format(counts.shared)}
-            </span>
-          </button>
+          <div>
+            <span className="block text-label-13 text-secondary">You lead or tie</span>
+            <span className="mt-1 block text-heading-20 tabular-nums text-heading">{NUMBER.format(counts.shared)}</span>
+          </div>
         </div>
       )}
     </section>
@@ -1042,27 +1135,26 @@ function SeoOverviewPanel({ snapshot = false, historical = false, ...props }: Se
     <SeoSnapshotPanel key={data.evidenceRunId ?? 'empty'} {...props} />
   </div>
 
-  if (!hasRankingProfile) return <SeoSnapshotPanel key={data.evidenceRunId ?? 'empty'} {...props} />
   const trend = trends.data ?? lastTrend.current
-  if (trends.error && !trend) return <div className="pt-4"><ReadError error={trends.error} retry={() => { void trends.refetch() }} /></div>
-  if (!trend) return <p role="status" className="py-10 text-copy-14 text-secondary">Loading SEO trends…</p>
-
-  const { kind } = trend
-  if (!kind) return <SeoSnapshotPanel key={data.evidenceRunId ?? 'empty'} {...props} />
-  const hasReadings = trend.hasRankingReadings ?? SEO_TREND_METRICS_BY_KIND[kind].some(key => trend.points.some(point => point[key] != null))
-  if (!hasReadings && kind !== SeoTrendKinds.market && !(kind === SeoTrendKinds.ranked && keyword) && (data.keywordMetricsCount > 0 || data.rankedKeywordCount > 0)) {
-    return <SeoSnapshotPanel key={data.evidenceRunId ?? 'empty'} {...props} />
-  }
+  const kind = trend?.kind
+  const hasReadings = kind && trend && (trend.hasRankingReadings ?? SEO_TREND_METRICS_BY_KIND[kind].some(key => trend.points.some(point => point[key] != null)))
+  const hasFallback = data.keywordMetricsCount > 0 || data.rankedKeywordCount > 0
+  const showSnapshot = !hasRankingProfile || (trend && (!kind || (
+    !hasReadings && kind !== SeoTrendKinds.market && !(kind === SeoTrendKinds.ranked && keyword) && hasFallback
+  )))
+  const researchOnly = !hasRankingProfile && !data.keywordMetricsCount && (data.competitorCount > 0 || data.keywordGapCount > 0)
 
   const setTrendSearch = (selection: { seoTrendDays?: SeoTrendDays; seoTrendMetric?: SeoTrendMetric; seoTrendKeyword?: string }) => {
     void navigate({ to: '/projects/$projectName/seo-data', params: { projectName }, search: previous => ({ ...previous, ...selection }), replace: true, resetScroll: false })
   }
   return <div className="space-y-6 pt-4">
-    <SeoTrendPanel projectName={projectName} data={{ ...trend, kind }} days={days} metric={metric} keyword={keyword}
+    {showSnapshot ? !researchOnly && <SeoSnapshotPanel key={data.evidenceRunId ?? 'empty'} {...props} />
+      : trend && kind ? <SeoTrendPanel projectName={projectName} data={{ ...trend, kind }} days={days} metric={metric} keyword={keyword}
       selectionPending={trends.isPlaceholderData || !trends.data} selectionFailed={trends.isError}
       refreshing={trends.isFetching} onLatest={() => onOpen('latest-rankings')}
       onMetricChange={value => { setTrendSearch({ seoTrendMetric: value }); trackUiFilterChange('other') }}
       onKeywordChange={value => { setTrendSearch({ seoTrendKeyword: value || undefined }); trackUiFilterChange('other') }} />
+      : !trends.error && <p role="status" className="py-10 text-copy-14 text-secondary">Loading SEO trends…</p>}
     {trends.error && <ReadError error={trends.error} retry={() => { void trends.refetch() }} />}
     <SeoOverviewDistribution data={data} onOpen={onOpen} />
     <SeoOverviewRankedPreview data={data} onOpen={onOpen} />
@@ -1152,8 +1244,18 @@ function DomainSummary({ summary }: { summary: NonNullable<SeoOverview['summary'
 }
 
 function SeoSnapshotPanel({ projectName, profileId, data, active, canRun, nextRefresh, onOpen }: SeoOverviewPanelProps) {
-  const [page, setPage] = useState(1)
-  const [searchIndex, setSearchIndex] = useState<number>()
+  const search = useSearch({ strict: false })
+  const navigate = useNavigate()
+  const page = search.seoDemandPage ?? 1
+  const selectDemand = (next: number, keyword?: string) => {
+    if (!data.evidenceRunId) return
+    void navigate({
+      to: '/projects/$projectName/seo-data', params: { projectName }, resetScroll: false,
+      search: previous => ({ ...previous, seoProfileId: profileId, seoRunId: data.evidenceRunId ?? undefined, seoView: 'overview',
+        seoDemandPage: next, seoDemandKeyword: keyword }),
+    })
+    trackUiFilterChange('other')
+  }
   const args = { client: heyClient, path: { name: projectName }, query: { profileId, runId: data.evidenceRunId ?? undefined } }
   const hasRun = data.evidenceRunId !== null
   const hasMarket = hasRun && data.marketRankingCount > 0
@@ -1181,12 +1283,16 @@ function SeoSnapshotPanel({ projectName, profileId, data, active, canRun, nextRe
     const { totals, depth } = market.data
     chart = <SeoChart title="Google rank across markets" caption={`Non-brand queries · ${marketRankingCoverage(totals)}`} category="Outcome" unit="Queries" points={marketRankingBands(depth, totals).map(band => ({ label: band.label, value: totals[band.count] }))} view={SeoCapabilities['market-rankings']} onOpen={onOpen} />
   } else if (domain && hasPositions) {
-    chart = <SeoChart title="Organic positions in the top 20" caption={`${targetLabel(domain.target)} · Google · Location ${domain.provenance.locationCode} · ${domain.provenance.languageCode}`} category="Position" unit="Ranking searches" points={positions} view={SeoCapabilities['domain-intelligence']} onOpen={onOpen} />
+    chart = <SeoChart title="Organic positions in the top 20" caption={`${targetLabel(domain.target)} · Google`} category="Position" unit="Ranking searches" points={positions} view={SeoCapabilities['domain-intelligence']} onOpen={onOpen} />
   } else if (readRanked && hasRanks) {
     chart = <SeoChart title="Organic positions for saved searches" caption={`First ${rankedRows.length} of ${NUMBER.format(data.rankedKeywordCount)} saved results · Google`} category="Search and target" unit="Organic position" rankAxis view={SeoCapabilities['ranked-keywords']} onOpen={onOpen} points={rankedRows.map(row => ({ label: `${row.keyword} · ${targetLabel(row.target)}`, tick: shortSearch(row.keyword), value: row.rankOrganic }))} />
+  } else if (readDemand && keywords.data && ((!keywords.data.items.length && page > 1) || (search.seoDemandKeyword && !keywords.data.items.some(item => item.keyword === search.seoDemandKeyword)))) {
+    chart = <EmptyEvidence title="Saved search unavailable" action={<Button variant="secondary" onClick={() => selectDemand(1)}>Show available searches</Button>}>
+      This selection is missing from the saved results on this page.
+    </EmptyEvidence>
   } else if (readDemand && keywords.data?.items.length) {
     const rows = keywords.data.items
-    const row = (searchIndex !== undefined ? rows[searchIndex] : undefined) ?? rows.find(item => item.monthlySearches.some(month => month.searchVolume !== null)) ?? rows[0]!
+    const row = rows.find(item => item.keyword === search.seoDemandKeyword) ?? rows.find(item => item.monthlySearches.some(month => month.searchVolume !== null)) ?? rows[0]!
     const months = [...row.monthlySearches].sort((a, b) => a.year - b.year || a.month - b.month).map(month => {
       const date = new Date(Date.UTC(month.year, month.month - 1, 1))
       return { label: MONTH_LABEL.format(date), tick: SHORT_MONTH.format(date), value: month.searchVolume }
@@ -1194,11 +1300,11 @@ function SeoSnapshotPanel({ projectName, profileId, data, active, canRun, nextRe
     const hasMonths = months.some(month => month.value !== null)
     const controls = <>
       <label className="flex w-fit max-w-full flex-wrap items-center gap-x-3 gap-y-1 text-label-13 text-secondary">Search to chart
-        <select className={`${FIELD} min-w-0 sm:max-w-96`} value={rows.indexOf(row)} onChange={event => { setSearchIndex(Number(event.target.value)); trackUiFilterChange('other') }}>{rows.map((item, index) => <option key={`${item.keyword}:${index}`} value={index}>{item.keyword}</option>)}</select>
+        <select className={`${FIELD} min-w-0 sm:max-w-96`} value={row.keyword} onChange={event => selectDemand(page, event.target.value)}>{rows.map((item, index) => <option key={`${item.keyword}:${index}`} value={item.keyword}>{item.keyword}</option>)}</select>
       </label>
-      {keywords.data.total > PAGE_SIZE && <DataTablePagination page={page} pageSize={PAGE_SIZE} visibleRows={rows.length} totalRows={keywords.data.total} disabled={keywords.isFetching} itemLabel="searches" onPageChange={next => { setSearchIndex(undefined); setPage(next) }} />}
+      {keywords.data.total > PAGE_SIZE && <DataTablePagination page={page} pageSize={PAGE_SIZE} visibleRows={rows.length} totalRows={keywords.data.total} disabled={keywords.isFetching} itemLabel="searches" onPageChange={next => selectDemand(next)} />}
     </>
-    const demandCaption = `${row.keyword} · Google · Location ${row.provenance.locationCode} · ${row.provenance.languageCode}`
+    const demandCaption = `${row.keyword} · Google`
     chart = hasMonths
       ? <SeoChart title="Monthly search demand" caption={demandCaption} category="Month" unit="Estimated searches" points={months} monthAxis view={SeoCapabilities['keyword-metrics']} onOpen={onOpen} controls={controls} />
       : row.searchVolume !== null
@@ -1230,159 +1336,157 @@ function SeoEvidence({ projectName, profileId, runId, view, active, nextRefresh,
   return <SeoEvidenceTable projectName={projectName} profileId={profileId} runId={runId} view={view} active={active} gapCounts={gapCounts} />
 }
 
+function savedSearchCount(count: number, band?: SeoRankedKeywordBand) {
+  const positions = band === SeoRankedKeywordBands['top-3'] ? '1–3' : band && RANKED_BAND_LABELS[band]
+  return `${NUMBER.format(count)} saved ${count === 1 ? 'search' : 'searches'}${positions ? ` in positions ${positions}` : ''}`
+}
+
 function SeoEvidenceTable({ projectName, profileId, runId, view, active, gapCounts }: { projectName: string; profileId: string; runId: string | null; view: Exclude<SeoCapability, 'market-rankings'>; active: boolean; gapCounts?: SeoOverview['keywordGapCounts'] }) {
-  const search = useSearch({ strict: false }) as { seoBand?: string; seoGapKind?: string }
-  const [page, setPage] = useState(1)
-  const [gapKind, setGapKind] = useState<SeoKeywordGapKind | ''>(() => seoKeywordGapKindSchema.safeParse(search.seoGapKind).data ?? '')
-  const [gapSearchInput, setGapSearchInput] = useState('')
-  const gapQ = useSettledText(gapSearchInput).trim().slice(0, 200)
-  const [competitorSort, setCompetitorSort] = useState<SeoCompetitorSort>()
-  const [gapSort, setGapSort] = useState<SeoKeywordGapSort>()
-  const [rankedBand, setRankedBand] = useState<SeoRankedKeywordBand | ''>(() => seoRankedKeywordBandSchema.safeParse(search.seoBand).data ?? '')
-  const [rankedSort, setRankedSort] = useState<SeoRankedKeywordSort>()
-  const [rankedSearchInput, setRankedSearchInput] = useState('')
-  const rankedQ = useSettledText(rankedSearchInput).trim().slice(0, 200)
-  const [rankedViewMode, setRankedViewMode] = useState<'searches' | 'pages'>('searches')
-  const args = { client: heyClient, path: { name: projectName }, query: { profileId, runId: runId ?? undefined, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE } }
-  const rankedQuery = {
-    ...args.query,
-    ...(rankedQ ? { q: rankedQ } : {}),
-    ...(rankedBand ? { band: rankedBand } : {}),
-    ...(rankedSort ? { sort: rankedSort } : {}),
-    ...(rankedViewMode === 'pages' ? { includePages: true } : {}),
+  const search = useSearch({ strict: false })
+  const navigate = useNavigate()
+  const toolbar = useRef<HTMLDivElement | null>(null)
+  const isRanked = view === SeoCapabilities['ranked-keywords']
+  const isGap = view === SeoCapabilities['keyword-gaps']
+  const gapKind = seoKeywordGapKindSchema.safeParse(search.seoGapKind).data
+  const rankedBand = seoRankedKeywordBandSchema.safeParse(search.seoBand).data
+  const gapSort = seoKeywordGapSortSchema.safeParse(search.seoSort).data
+  const rankedSort = seoRankedKeywordSortSchema.safeParse(search.seoSort).data
+  const competitorSort = seoCompetitorSortSchema.safeParse(search.seoSort).data
+  const byPage = isRanked && search.seoGroup === 'pages'
+  const [pageSize, setPageSize] = useState(PAGE_SIZE)
+  const query = isRanked || isGap ? search.seoQ?.trim().slice(0, 200) ?? '' : ''
+  const [draft, setDraft] = useState({ query, text: query })
+  if (draft.query !== query) setDraft({ query, text: query })
+  const input = draft.query === query ? draft.text : query
+  const setInput = (text: string) => setDraft({ query, text })
+  const change = (patch: { seoQ?: string; seoSort?: string; seoBand?: string; seoGroup?: 'pages'; seoGapKind?: string }, mode: 'replace' | 'push' = 'replace') => {
+    void navigate({
+      to: '/projects/$projectName/seo-data', params: { projectName },
+      search: previous => ({ ...previous, ...patch }), replace: mode === 'replace', resetScroll: false,
+    })
   }
-  const ranked = useQuery({ ...getApiV1ProjectsByNameSeoRankedKeywordsOptions({ ...args, query: rankedQuery }), placeholderData: keepPreviousData, enabled: Boolean(runId) && view === SeoCapabilities['ranked-keywords'] })
-  const keywords = useQuery({ ...getApiV1ProjectsByNameSeoKeywordMetricsOptions(args), enabled: Boolean(runId) && view === SeoCapabilities['keyword-metrics'] })
-  const domains = useQuery({ ...getApiV1ProjectsByNameSeoDomainIntelligenceOptions(args), enabled: Boolean(runId) && view === SeoCapabilities['domain-intelligence'] })
+  useEffect(() => {
+    if (input.trim() === query) return
+    const timer = setTimeout(() => change({ seoQ: input.trim() || undefined }), 250)
+    return () => clearTimeout(timer)
+  }, [input, query])
+  const criteria = JSON.stringify([query, search.seoSort, rankedBand, gapKind, byPage, pageSize])
+  const [paging, setPaging] = useState({ criteria, page: view === SeoCapabilities['keyword-metrics'] ? search.seoDemandPage ?? 1 : 1 })
+  if (paging.criteria !== criteria) setPaging({ criteria, page: 1 })
+  const page = paging.criteria === criteria ? paging.page : 1
+  const setPage = (next: number) => setPaging({ criteria, page: next })
+  const setSort = (seoSort?: string) => change({ seoSort })
+  const focusSearch = () => toolbar.current?.querySelector('input')?.focus()
+  const clearFilters = () => {
+    setInput('')
+    change({ seoGapKind: undefined, seoBand: undefined, seoQ: undefined })
+    focusSearch()
+  }
+  const selectUrl = (url: string) => {
+    const text = url.slice(0, 200)
+    setInput(text)
+    change({ seoQ: text, seoGroup: undefined }, 'push')
+    focusSearch()
+  }
+  // Grouped pages are a bounded server summary. Paging that list must not page the underlying searches.
+  const args = { client: heyClient, path: { name: projectName }, query: {
+    profileId, runId: runId ?? undefined, limit: byPage ? 1 : pageSize, offset: byPage ? 0 : (page - 1) * pageSize,
+  } }
+  const ranked = useQuery({
+    ...getApiV1ProjectsByNameSeoRankedKeywordsOptions({ ...args, query: {
+      ...args.query, q: query || undefined, band: rankedBand, sort: byPage ? undefined : rankedSort, includePages: byPage || undefined,
+    } }), placeholderData: keepPreviousData, enabled: Boolean(runId) && isRanked,
+  })
+  const keywords = useQuery({ ...getApiV1ProjectsByNameSeoKeywordMetricsOptions(args), placeholderData: keepPreviousData, enabled: Boolean(runId) && view === SeoCapabilities['keyword-metrics'] })
+  const domains = useQuery({ ...getApiV1ProjectsByNameSeoDomainIntelligenceOptions(args), placeholderData: keepPreviousData, enabled: Boolean(runId) && view === SeoCapabilities['domain-intelligence'] })
   const competitors = useQuery({ ...getApiV1ProjectsByNameSeoCompetitorsOptions({ ...args, query: { ...args.query, sort: competitorSort } }), placeholderData: keepPreviousData, enabled: Boolean(runId) && view === SeoCapabilities['competitor-discovery'] })
-  const gaps = useQuery({ ...getApiV1ProjectsByNameSeoKeywordGapsOptions({ ...args, query: { ...args.query, ...(gapKind ? { kind: gapKind } : {}), ...(gapQ ? { q: gapQ } : {}), ...(gapSort ? { sort: gapSort } : {}) } }), placeholderData: keepPreviousData, enabled: Boolean(runId) && view === SeoCapabilities['keyword-gaps'] })
-  const selected = view === SeoCapabilities['ranked-keywords'] ? ranked : view === SeoCapabilities['keyword-metrics'] ? keywords
-    : view === SeoCapabilities['competitor-discovery'] ? competitors : view === SeoCapabilities['keyword-gaps'] ? gaps : domains
-  if (!runId) return <EmptyEvidence title="No saved data yet">Refresh this profile to collect {CAPABILITY_LABELS[view].toLowerCase()} for its saved scope.</EmptyEvidence>
-  const hasRankedFilter = Boolean(rankedBand || rankedQ)
-  const hasGapFilter = Boolean(gapKind || gapQ)
-  const bandCounts = ranked.data?.bandCounts
-  const rankedPages = ranked.data?.pages ?? []
+  const gaps = useQuery({
+    ...getApiV1ProjectsByNameSeoKeywordGapsOptions({ ...args, query: {
+      ...args.query, kind: gapKind, q: query || undefined, sort: gapSort,
+    } }), placeholderData: keepPreviousData, enabled: Boolean(runId) && isGap,
+  })
+  const selected = isRanked ? ranked : view === SeoCapabilities['keyword-metrics'] ? keywords
+    : view === SeoCapabilities['competitor-discovery'] ? competitors : isGap ? gaps : domains
+  if (!runId) return <EmptyEvidence title="No saved data yet">Results will appear after this profile is refreshed.</EmptyEvidence>
+  const filtered = Boolean(input || query || (isRanked && rankedBand) || (isGap && gapKind))
+  const bandCounts = ranked.isPlaceholderData ? undefined : ranked.data?.bandCounts
+  const pages = ranked.data?.pages ?? []
+  const pageRows = pages.slice((page - 1) * pageSize, page * pageSize)
+  const total = byPage ? pages.length : selected.data?.total
+  const loading = !selected.data || (selected.isPlaceholderData && (byPage !== Boolean(ranked.data?.pages) || !total))
+  const count = selected.data && (byPage ? ranked.data?.totalPages ?? pages.length : total)
+  const sortColumns = isGap ? GAP_COLUMNS : isRanked ? RANKED_COLUMNS : view === SeoCapabilities['competitor-discovery'] ? COMPETITOR_COLUMNS : null
+  const searchLabel = isRanked ? 'Find a search or URL' : 'Find a search or competitor'
+  const emptyTitle = byPage ? 'No matching pages' : isGap ? 'No matching comparisons' : 'No matching searches'
+
   return <div className="space-y-3 pt-4">
-    {view === SeoCapabilities['ranked-keywords'] && (
-      <div className="space-y-3">
-        <p className="flex flex-wrap items-center gap-1.5 text-copy-13 text-secondary">
-          Google searches your domain ranks for in the SEO database, independent of your AI Visibility tracked queries.
-          <InfoTooltip placement="bottom" text="This dataset comes from the SEO provider's organic search database for your domain and locale. Searches that also appear in your AI Visibility query basket are marked AI Visibility." />
-        </p>
-        <div className="flex flex-wrap items-center gap-3">
-          <div role="group" aria-label="Ranked searches view" className="inline-flex rounded-md border border-default bg-surface p-0.5">
-            <button
-              type="button"
-              aria-pressed={rankedViewMode === 'searches'}
-              onClick={() => setRankedViewMode('searches')}
-              className={`cursor-pointer rounded-sm px-2.5 py-1 text-label-13 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400 ${
-                rankedViewMode === 'searches' ? 'bg-bg text-primary' : 'text-secondary hover:text-primary'
-              }`}
-            >
-              By search
-            </button>
-            <button
-              type="button"
-              aria-pressed={rankedViewMode === 'pages'}
-              onClick={() => setRankedViewMode('pages')}
-              className={`cursor-pointer rounded-sm px-2.5 py-1 text-label-13 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400 ${
-                rankedViewMode === 'pages' ? 'bg-bg text-primary' : 'text-secondary hover:text-primary'
-              }`}
-            >
-              By page
-            </button>
-          </div>
-          <label className="flex min-w-0 items-center gap-2 text-label-13 text-secondary">
-            <span>Position</span>
-            <select
-              aria-label="Position band"
-              className={`${FIELD} w-auto max-w-full sm:min-h-9`}
-              value={rankedBand}
-              onChange={event => { setRankedBand(event.target.value as SeoRankedKeywordBand | ''); setPage(1) }}
-            >
-              <option value="">All positions</option>
-              <option value={SeoRankedKeywordBands['top-3']}>{RANKED_BAND_LABELS['top-3']}{bandCounts ? ` (${NUMBER.format(bandCounts.top3)})` : ''}</option>
-              <option value={SeoRankedKeywordBands['4-10']}>{RANKED_BAND_LABELS['4-10']}{bandCounts ? ` (${NUMBER.format(bandCounts.pos4To10)})` : ''}</option>
-              <option value={SeoRankedKeywordBands['11-20']}>{RANKED_BAND_LABELS['11-20']}{bandCounts ? ` (${NUMBER.format(bandCounts.pos11To20)})` : ''}</option>
-              <option value={SeoRankedKeywordBands['21-plus']}>{RANKED_BAND_LABELS['21-plus']}{bandCounts ? ` (${NUMBER.format(bandCounts.pos21Plus)})` : ''}</option>
-            </select>
-          </label>
-          <DataTableSearch
-            value={rankedSearchInput}
-            onChange={value => { setRankedSearchInput(value); setPage(1) }}
-            label="Find a search or URL"
-            placeholder="Find a search or URL"
-            className="min-w-48 flex-1 sm:max-w-xs [&_input]:h-11"
-          />
-        </div>
-      </div>
-    )}
-    {view === SeoCapabilities['keyword-gaps'] && <div className="flex flex-wrap items-center gap-3">
-      <label className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-label-14"><span>Comparison</span><select className={`${FIELD} w-auto max-w-full`} value={gapKind} onChange={event => { setGapKind(event.target.value as SeoKeywordGapKind | ''); setPage(1) }}>
-        <option value="">All comparisons</option>
-        <option value={SeoKeywordGapKinds.missing}>Missing{gapCounts && !gapQ ? ` (${NUMBER.format(gapCounts.missing)})` : ''}</option>
-        <option value={SeoKeywordGapKinds.shared}>Shared</option>
-        <option value={SeoKeywordGapKinds.outranked}>Competitor ahead{gapCounts && !gapQ ? ` (${NUMBER.format(gapCounts.outranked)})` : ''}</option>
-      </select></label>
-      <DataTableSearch
-        value={gapSearchInput}
-        onChange={value => { setGapSearchInput(value); setPage(1) }}
-        label="Find a search or competitor"
-        placeholder="Find a search or competitor"
-        className="min-w-48 flex-1 sm:max-w-xs [&_input]:h-11"
-      />
-      <InfoTooltip placement="bottom" text="Missing: the source lists the search for the competitor but not your domain. Shared includes searches where the competitor ranks higher. These are bounded observations from the source’s organic search database, not a live check of every Google result." />
+    {isRanked && <div className="flex flex-wrap items-center gap-1.5 text-copy-13 text-secondary">
+      Saved sample from this refresh · AI Visibility marks tracked queries
+      <InfoTooltip placement="bottom" text="Domain totals cover the source’s entire database. This table shows only the searches saved in this refresh. A search can appear here without being a tracked AI Visibility query." />
     </div>}
-    {view === SeoCapabilities['competitor-discovery'] && <p className="flex items-center gap-1.5 text-label-13 text-secondary">Domains sharing organic searches<InfoTooltip text="Discovery uses this profile’s whole domains, location and language. Suggested domains are not automatically added to tracked competitors. Counts describe the source’s database; the table is limited to this refresh’s saved results." /></p>}
-    {selected.error ? <ReadError error={selected.error} retry={() => { void selected.refetch() }} />
-      : !selected.data ? <p role="status" className="py-8 text-label-14 text-secondary">Loading {CAPABILITY_LABELS[view].toLowerCase()}…</p>
-        : view === SeoCapabilities['ranked-keywords'] && rankedViewMode === 'pages' ? (
-          rankedPages.length === 0 ? (
-            <EmptyEvidence title={hasRankedFilter ? 'No matching pages' : active ? 'Refresh in progress' : 'No results returned'} action={hasRankedFilter ? <Button variant="secondary" onClick={() => { setRankedBand(''); setRankedSearchInput(''); setPage(1) }}>Clear filters</Button> : undefined}>
-              {hasRankedFilter ? 'Clear the position or search filter to see all ranking pages.' : active ? 'This profile is collecting data.' : 'The source did not return records for this scope.'}
-            </EmptyEvidence>
-          ) : (
-            <div className="space-y-2">
-              <div className={`relative overflow-x-auto material-base ${selected.isPlaceholderData ? 'opacity-60' : ''}`} role="region" aria-label="Ranked searches by page" aria-busy={selected.isFetching} tabIndex={0}>
-                <RankedPagesTable
-                  pages={rankedPages}
-                  onSelectPage={url => {
-                    if (!url) return
-                    setRankedViewMode('searches')
-                    setRankedSearchInput(url)
-                    setPage(1)
-                  }}
-                />
-              </div>
-              {ranked.data?.totalPages !== undefined && ranked.data.totalPages > rankedPages.length && (
-                <p className="text-copy-13 text-secondary">Showing top {NUMBER.format(rankedPages.length)} of {NUMBER.format(ranked.data.totalPages)} ranking pages.</p>
-              )}
-            </div>
-          )
-        )
-        : selected.data.items.length === 0 ? (
-          <EmptyEvidence
-            title={active ? 'Refresh in progress' : view === SeoCapabilities['keyword-gaps'] && hasGapFilter ? 'No matching comparisons' : view === SeoCapabilities['ranked-keywords'] && hasRankedFilter ? 'No matching searches' : 'No results returned'}
-            action={view === SeoCapabilities['ranked-keywords'] && hasRankedFilter
-              ? <Button variant="secondary" onClick={() => { setRankedBand(''); setRankedSearchInput(''); setPage(1) }}>Clear filters</Button>
-              : view === SeoCapabilities['keyword-gaps'] && hasGapFilter
-                ? <Button variant="secondary" onClick={() => { setGapKind(''); setGapSearchInput(''); setPage(1) }}>Clear filters</Button>
-                : undefined}
-          >
-            {active ? 'This profile is collecting data.' : view === SeoCapabilities['keyword-gaps'] && hasGapFilter ? 'Choose another comparison filter to see the remaining saved results.' : view === SeoCapabilities['ranked-keywords'] && hasRankedFilter ? 'Try another position band or clear the search filter.' : 'The source did not return records for this scope. Review the refresh in Refresh history.'}
-          </EmptyEvidence>
-        )
-          : <>
-      <div className={`relative overflow-x-auto material-base ${selected.isPlaceholderData ? 'opacity-60' : ''}`} role="region" aria-label={`${CAPABILITY_LABELS[view]} table`} aria-busy={selected.isFetching} tabIndex={0}>
-      {view === SeoCapabilities['ranked-keywords'] && ranked.data && <RankedTable rows={ranked.data.items} sort={rankedSort} onSort={sort => { setRankedSort(sort); setPage(1) }} />}
-      {view === SeoCapabilities['keyword-metrics'] && keywords.data && <KeywordTable rows={keywords.data.items} />}
-      {view === SeoCapabilities['domain-intelligence'] && domains.data && <DomainTable rows={domains.data.items} />}
-      {view === SeoCapabilities['competitor-discovery'] && competitors.data && <CompetitorTable rows={competitors.data.items} sort={competitorSort} onSort={sort => { setCompetitorSort(sort); setPage(1) }} />}
-      {view === SeoCapabilities['keyword-gaps'] && gaps.data && <KeywordGapTable rows={gaps.data.items} sort={gapSort} onSort={sort => { setGapSort(sort); setPage(1) }} />}
+    {isGap && <div className="flex items-center gap-1.5 text-copy-13 text-secondary">
+      Whole-domain comparisons · Shared includes searches where the competitor leads
+      <InfoTooltip placement="bottom" text="Missing means the source lists the search for the competitor but not your domain. These are saved results from its organic search database." />
+    </div>}
+    {view === SeoCapabilities['competitor-discovery'] && <div className="flex items-center gap-1.5 text-copy-13 text-secondary">Domains sharing organic searches<InfoTooltip text="Discovery uses this profile’s whole domains, location and language. Suggested domains are not automatically added to tracked competitors. The table is limited to this refresh’s saved results." /></div>}
+    <div ref={toolbar} className="flex min-w-0 flex-wrap items-center gap-2">
+      {isRanked && <>
+        <SegmentedRadioGroup label="Ranked searches view" value={byPage ? 'pages' : 'searches'} onChange={mode => change({ seoGroup: mode === 'pages' ? 'pages' : undefined })}
+          options={[{ value: 'searches', label: 'By search' }, { value: 'pages', label: 'By page' }]} />
+        <label className="flex min-w-0 items-center gap-2 text-label-13 text-secondary">
+          Position
+          <select aria-label="Position band" className={reportSelect} value={rankedBand ?? ''} onChange={event => change({ seoBand: event.target.value || undefined })}>
+            <option value="">All positions</option>
+            {([
+              [SeoRankedKeywordBands['top-3'], bandCounts?.top3],
+              [SeoRankedKeywordBands['4-10'], bandCounts?.pos4To10],
+              [SeoRankedKeywordBands['11-20'], bandCounts?.pos11To20],
+              [SeoRankedKeywordBands['21-plus'], bandCounts?.pos21Plus],
+            ] as const).map(([band, n]) => <option key={band} value={band}>{RANKED_BAND_LABELS[band]}{n !== undefined && ` (${NUMBER.format(n)})`}</option>)}
+          </select>
+        </label>
+      </>}
+      {isGap && <label className="flex min-w-0 items-center gap-2 text-label-13 text-secondary">
+        Comparison
+        <select className={reportSelect} value={gapKind ?? ''} onChange={event => change({ seoGapKind: event.target.value || undefined })}>
+          <option value="">All comparisons</option>
+          <option value={SeoKeywordGapKinds.missing}>Missing{gapCounts && !query ? ` (${NUMBER.format(gapCounts.missing)})` : ''}</option>
+          <option value={SeoKeywordGapKinds.shared}>Shared</option>
+          <option value={SeoKeywordGapKinds.outranked}>Competitor ahead{gapCounts && !query ? ` (${NUMBER.format(gapCounts.outranked)})` : ''}</option>
+        </select>
+      </label>}
+      {(isRanked || isGap) && <DataTableSearch value={input} onChange={value => {
+        setInput(value.slice(0, 200))
+        if (!value.trim()) { change({ seoQ: undefined }); focusSearch() }
+      }} label={searchLabel} placeholder={searchLabel} className="min-w-0 basis-60 grow sm:max-w-xs" />}
+      {sortColumns && !byPage && <SeoSort options={sortColumns} value={search.seoSort} onChange={setSort} />}
+      {filtered && <Button variant="ghost" size="sm" onClick={clearFilters}>Clear filters</Button>}
+      <p aria-live="polite" className="ml-auto text-label-13 text-secondary tabular-nums">
+        {selected.isPlaceholderData ? 'Updating results…' : count !== undefined && (isRanked && !byPage ? savedSearchCount(count, rankedBand) : `${NUMBER.format(count)} ${count === 1 ? 'result' : 'results'}`)}
+      </p>
     </div>
-    <DataTablePagination page={page} pageSize={PAGE_SIZE} visibleRows={selected.data.items.length} totalRows={selected.data.total} onPageChange={setPage} disabled={selected.isFetching} className="text-label-13 [&_button]:min-h-11" />
-    </>}
+    {isRanked && byPage && <p className="text-copy-13 text-secondary">
+      Select a URL to filter searches by matching text (up to 200 characters).
+      {ranked.data?.totalPages !== undefined && ranked.data.totalPages > pages.length && ` Showing the top ${NUMBER.format(pages.length)} of ${NUMBER.format(ranked.data.totalPages)} ranking pages.`}
+    </p>}
+    {selected.error ? <ReadError error={selected.error} retry={() => { void selected.refetch() }} />
+      : loading || !selected.data ? <p role="status" className="py-8 text-label-14 text-secondary">Loading {CAPABILITY_LABELS[view].toLowerCase()}…</p>
+        : !total ? <EmptyEvidence title={filtered ? emptyTitle : active ? 'Refresh in progress' : 'No results returned'}>
+          {isRanked && rankedBand && !query ? 'This refresh saved no searches in this band. The source may report more rankings for the domain.' : filtered ? 'Adjust or clear the filters to see more saved results.' : active ? 'This profile is collecting data.' : 'The source did not return records for this scope. Review the refresh in Refresh history.'}
+        </EmptyEvidence>
+          : <>
+            <div className="seo-table relative overflow-x-auto material-base" data-pending={selected.isPlaceholderData} role="region" aria-label={byPage ? 'Ranked searches by page' : `${CAPABILITY_LABELS[view]} table`} aria-busy={selected.isFetching} tabIndex={0}>
+              {byPage ? <RankedPagesTable pages={pageRows} onSelectPage={selectUrl} /> : <>
+                {isRanked && ranked.data && <RankedTable rows={ranked.data.items} sort={rankedSort} onSort={setSort} />}
+                {view === SeoCapabilities['keyword-metrics'] && keywords.data && <KeywordTable rows={keywords.data.items} />}
+                {view === SeoCapabilities['domain-intelligence'] && domains.data && <DomainTable rows={domains.data.items} />}
+                {view === SeoCapabilities['competitor-discovery'] && competitors.data && <CompetitorTable rows={competitors.data.items} sort={competitorSort} onSort={setSort} />}
+                {isGap && gaps.data && <KeywordGapTable rows={gaps.data.items} sort={gapSort} onSort={setSort} />}
+              </>}
+            </div>
+            <ReportPager page={page} pageSize={pageSize} setPage={setPage} resize={setPageSize} label={byPage ? 'pages' : 'rows'}
+              visibleRows={byPage ? pageRows.length : selected.data.items.length} totalRows={total} disabled={selected.isFetching} />
+          </>}
   </div>
 }
 
@@ -1390,48 +1494,74 @@ function RankGap({ value }: { value: number | null }) {
   return value === null ? <Value value={null} /> : <>{value > 0 ? '+' : ''}{NUMBER.format(value)}</>
 }
 
+function SeoSort({ options, value, onChange }: {
+  options: readonly { label: string; ascending: string; descending: string }[]
+  value?: string
+  onChange: (sort?: string) => void
+}) {
+  return <select aria-label="Sort results" className={`seo-sort ${reportSelect}`} value={value ?? ''} onChange={event => onChange(event.target.value || undefined)}>
+    <option value="">Default order</option>
+    {options.map(({ label, ascending, descending }) => <Fragment key={ascending}>
+      <option value={ascending}>{label} ascending</option>
+      <option value={descending}>{label} descending</option>
+    </Fragment>)}
+  </select>
+}
+
 function EvidenceSortHeader<T extends SeoCompetitorSort | SeoKeywordGapSort | SeoRankedKeywordSort>({ label, sort, ascending, descending, align = 'right', onSort, help }: { label: string; sort: T | undefined; ascending: T; descending: T; align?: 'left' | 'right'; onSort: (sort: T) => void; help?: string }) {
   return <SortHeader label={label} align={align} sorted={sort === ascending ? 'ascending' : sort === descending ? 'descending' : null} onSort={() => onSort(sort === ascending ? descending : ascending)} help={help} showUnsorted />
 }
 
+const COMPETITOR_COLUMNS = [
+  { label: 'Competitor', ascending: SeoCompetitorSorts.domain, descending: SeoCompetitorSorts['-domain'], align: 'left' },
+  { label: 'Shared searches', ascending: SeoCompetitorSorts.shared, descending: SeoCompetitorSorts['-shared'] },
+  { label: 'Avg. position', ascending: SeoCompetitorSorts.position, descending: SeoCompetitorSorts['-position'] },
+  { label: 'Est. organic traffic', ascending: SeoCompetitorSorts.traffic, descending: SeoCompetitorSorts['-traffic'] },
+] as const
+
 function CompetitorTable({ rows, sort, onSort }: { rows: SeoCompetitor[]; sort: SeoCompetitorSort | undefined; onSort: (sort: SeoCompetitorSort) => void }) {
   return <table className="w-full text-label-14"><caption className="sr-only">Organic competitors, from the selected refresh</caption><thead className="bg-surface text-label-13 text-secondary"><tr>
-    <EvidenceSortHeader label="Competitor" align="left" sort={sort} ascending={SeoCompetitorSorts.domain} descending={SeoCompetitorSorts['-domain']} onSort={onSort} />
-    <EvidenceSortHeader label="Shared searches" sort={sort} ascending={SeoCompetitorSorts.shared} descending={SeoCompetitorSorts['-shared']} onSort={onSort} />
-    <EvidenceSortHeader label="Avg. position" sort={sort} ascending={SeoCompetitorSorts.position} descending={SeoCompetitorSorts['-position']} onSort={onSort} />
-    <EvidenceSortHeader label="Est. organic traffic" sort={sort} ascending={SeoCompetitorSorts.traffic} descending={SeoCompetitorSorts['-traffic']} onSort={onSort} />
+    {COMPETITOR_COLUMNS.map(column => <EvidenceSortHeader key={column.ascending} {...column} sort={sort} onSort={onSort} />)}
     <th className="px-4"><span className="sr-only">Evidence</span></th>
   </tr></thead><tbody className="divide-y divide-subtle">{rows.map((row, index) => <tr key={`${row.target.value}:${row.domain}:${index}`}>
     <th scope="row" className={ROW_HEADER}><p className="text-primary">{row.domain}</p><p className="mt-1 text-label-13 text-secondary">Compared with {row.target.value}</p></th>
-    <td className={CELL}><Value value={row.sharedKeywords} /></td><td className={CELL}><Value value={row.averagePosition} /></td><td className={CELL}><Value value={row.estimatedOrganicTraffic} /></td>
+    <td data-label="Shared searches" className={CELL}><Value value={row.sharedKeywords} /></td><td data-label="Avg. position" className={CELL}><Value value={row.averagePosition} /></td><td data-label="Est. organic traffic" className={CELL}><Value value={row.estimatedOrganicTraffic} /></td>
     <td className="px-4 align-top"><EvidenceDetails label={row.domain} source={row.provenance}><p>Average position covers shared searches. Traffic covers the competitor’s whole domain.</p><p>Competitor’s ranked searches: <Value value={row.organicKeywords} /></p><p>Target: {row.target.value} · includes subdomains</p></EvidenceDetails></td>
   </tr>)}</tbody></table>
 }
 
+const GAP_COLUMNS = [
+  { label: 'Search', ascending: SeoKeywordGapSorts.keyword, descending: SeoKeywordGapSorts['-keyword'], align: 'left' },
+  { label: 'Comparison', ascending: SeoKeywordGapSorts.kind, descending: SeoKeywordGapSorts['-kind'], align: 'left' },
+  { label: 'Your rank', ascending: SeoKeywordGapSorts['target-rank'], descending: SeoKeywordGapSorts['-target-rank'] },
+  { label: 'Competitor rank', ascending: SeoKeywordGapSorts['competitor-rank'], descending: SeoKeywordGapSorts['-competitor-rank'] },
+  { label: 'Rank gap', ascending: SeoKeywordGapSorts['rank-gap'], descending: SeoKeywordGapSorts['-rank-gap'], help: RANK_GAP_HELP },
+  { label: 'Monthly searches', ascending: SeoKeywordGapSorts.volume, descending: SeoKeywordGapSorts['-volume'] },
+] as const
+
 function KeywordGapTable({ rows, sort, onSort }: { rows: SeoKeywordGap[]; sort: SeoKeywordGapSort | undefined; onSort: (sort: SeoKeywordGapSort) => void }) {
   return <table className="w-full text-label-14"><caption className="sr-only">Search gaps, from the selected refresh</caption><thead className="bg-surface text-label-13 text-secondary"><tr>
-    <EvidenceSortHeader label="Search" align="left" sort={sort} ascending={SeoKeywordGapSorts.keyword} descending={SeoKeywordGapSorts['-keyword']} onSort={onSort} />
-    <EvidenceSortHeader label="Comparison" align="left" sort={sort} ascending={SeoKeywordGapSorts.kind} descending={SeoKeywordGapSorts['-kind']} onSort={onSort} />
-    <EvidenceSortHeader label="Your rank" sort={sort} ascending={SeoKeywordGapSorts['target-rank']} descending={SeoKeywordGapSorts['-target-rank']} onSort={onSort} />
-    <EvidenceSortHeader label="Competitor rank" sort={sort} ascending={SeoKeywordGapSorts['competitor-rank']} descending={SeoKeywordGapSorts['-competitor-rank']} onSort={onSort} />
-    <EvidenceSortHeader label="Rank gap" sort={sort} ascending={SeoKeywordGapSorts['rank-gap']} descending={SeoKeywordGapSorts['-rank-gap']} onSort={onSort} help={RANK_GAP_HELP} />
-    <EvidenceSortHeader label="Monthly searches" sort={sort} ascending={SeoKeywordGapSorts.volume} descending={SeoKeywordGapSorts['-volume']} onSort={onSort} />
+    {GAP_COLUMNS.map(column => <EvidenceSortHeader key={column.ascending} {...column} sort={sort} onSort={onSort} />)}
     <th className="px-4"><span className="sr-only">Evidence</span></th>
   </tr></thead><tbody className="divide-y divide-subtle">{rows.map((row, index) => <tr key={`${row.target.value}:${row.competitor.value}:${row.keyword}:${index}`}>
-    <th scope="row" className={ROW_HEADER}><p className="text-primary">{row.keyword}</p><p className="mt-1 text-label-13 text-secondary">{row.target.value} · {row.competitor.value}</p></th>
-    <td className="px-4 py-3 align-top"><ToneBadge tone={row.kind === SeoKeywordGapKinds.shared ? 'neutral' : 'caution'}>{GAP_LABELS[row.kind]}</ToneBadge></td>
-    <td className={CELL}>{row.kind === SeoKeywordGapKinds.missing ? <span className="text-secondary">Not found</span> : <Value value={row.targetRankOrganic} />}</td><td className={CELL}><Value value={row.competitorRankOrganic} /></td><td className={CELL}><RankGap value={row.rankGap} /></td><td className={CELL}><Value value={row.searchVolume} /></td>
+    <th scope="row" className={ROW_HEADER}><p className="text-primary">{row.keyword}</p><p className="mt-1 text-label-13 text-secondary">{row.target.value} vs {row.competitor.value}</p></th>
+    <td data-label="Comparison" className="px-4 py-3 align-top"><ToneBadge tone={row.kind === SeoKeywordGapKinds.shared ? 'neutral' : 'caution'}>{GAP_LABELS[row.kind]}</ToneBadge></td>
+    <td data-label="Your rank" className={CELL}>{row.kind === SeoKeywordGapKinds.missing ? <span className="text-secondary">Not found</span> : <Value value={row.targetRankOrganic} />}</td><td data-label="Competitor rank" className={CELL}><Value value={row.competitorRankOrganic} /></td><td data-label="Rank gap" className={CELL}><RankGap value={row.rankGap} /></td><td data-label="Monthly searches" className={CELL}><Value value={row.searchVolume} /></td>
     <td className="px-4 align-top"><EvidenceDetails label={`${row.keyword} against ${row.competitor.value}`} source={row.provenance}><p>Your ranking page: {row.targetUrl ? <SourceLink url={row.targetUrl} /> : 'Not supplied'}</p><p>Competitor’s ranking page: {row.competitorUrl ? <SourceLink url={row.competitorUrl} /> : 'Not supplied'}</p><p>Difficulty /100: <Value value={row.keywordDifficulty} /></p><p>CPC: <Value value={row.cpcUsd} currency /></p></EvidenceDetails></td>
   </tr>)}</tbody></table>
 }
 
+const RANKED_COLUMNS = [
+  { label: 'Search', ascending: SeoRankedKeywordSorts.keyword, descending: SeoRankedKeywordSorts['-keyword'], align: 'left' },
+  { label: 'Position', ascending: SeoRankedKeywordSorts.rank, descending: SeoRankedKeywordSorts['-rank'] },
+  { label: 'Monthly searches', ascending: SeoRankedKeywordSorts.volume, descending: SeoRankedKeywordSorts['-volume'] },
+  { label: 'Est. traffic', ascending: SeoRankedKeywordSorts.traffic, descending: SeoRankedKeywordSorts['-traffic'] },
+  { label: 'Difficulty /100', ascending: SeoRankedKeywordSorts.difficulty, descending: SeoRankedKeywordSorts['-difficulty'] },
+] as const
+
 function RankedTable({ rows, sort, onSort }: { rows: SeoRankedKeywordRow[]; sort: SeoRankedKeywordSort | undefined; onSort: (sort: SeoRankedKeywordSort) => void }) {
   return <table className="w-full text-label-14"><caption className="sr-only">Searches you rank for, from the selected refresh</caption><thead className="bg-surface text-label-13 text-secondary"><tr>
-    <EvidenceSortHeader label="Search" align="left" sort={sort} ascending={SeoRankedKeywordSorts.keyword} descending={SeoRankedKeywordSorts['-keyword']} onSort={onSort} />
-    <EvidenceSortHeader label="Position" sort={sort} ascending={SeoRankedKeywordSorts.rank} descending={SeoRankedKeywordSorts['-rank']} onSort={onSort} />
-    <EvidenceSortHeader label="Monthly searches" sort={sort} ascending={SeoRankedKeywordSorts.volume} descending={SeoRankedKeywordSorts['-volume']} onSort={onSort} />
-    <EvidenceSortHeader label="Est. traffic" sort={sort} ascending={SeoRankedKeywordSorts.traffic} descending={SeoRankedKeywordSorts['-traffic']} onSort={onSort} />
-    <EvidenceSortHeader label="Difficulty /100" sort={sort} ascending={SeoRankedKeywordSorts.difficulty} descending={SeoRankedKeywordSorts['-difficulty']} onSort={onSort} />
+    {RANKED_COLUMNS.map(column => <EvidenceSortHeader key={column.ascending} {...column} sort={sort} onSort={onSort} />)}
     <th className="px-4"><span className="sr-only">Evidence</span></th>
   </tr></thead><tbody className="divide-y divide-subtle">{rows.map((row, index) => <tr key={`${row.target.value}:${row.keyword}:${index}`}>
     <th scope="row" className={ROW_HEADER}>
@@ -1441,12 +1571,12 @@ function RankedTable({ rows, sort, onSort }: { rows: SeoRankedKeywordRow[]; sort
       </div>
       <p className="mt-1 text-copy-13 text-secondary"><MiddleTruncatedText value={row.url ?? row.target.value} /></p>
     </th>
-    <td className={CELL}><Value value={row.rankOrganic} /></td><td className={CELL}><Value value={row.searchVolume} /></td><td className={CELL}><Value value={row.estimatedTraffic} /></td><td className={CELL}><Value value={row.keywordDifficulty} /></td>
-    <td className="px-4 align-top"><EvidenceDetails label={row.keyword} source={row.provenance}><p className="break-all">{row.url ?? 'Ranking URL not supplied'}</p><p>Target: {row.target.value} · {row.target.includeSubdomains ? 'includes subdomains' : 'exact host'}</p><p>{PAGE_POSITION}: <Value value={row.rankAbsolute} /></p><p>CPC: <Value value={row.cpcUsd} currency /></p><p>Results page features: {row.serpFeatures.length ? row.serpFeatures.map(feature => feature.replaceAll('_', ' ')).join(', ') : 'Not supplied'}</p></EvidenceDetails></td>
+    <td data-label="Position" className={CELL}><Value value={row.rankOrganic} /></td><td data-label="Monthly searches" className={CELL}><Value value={row.searchVolume} /></td><td data-label="Est. traffic" className={CELL}><Value value={row.estimatedTraffic} /></td><td data-label="Difficulty /100" className={CELL}><Value value={row.keywordDifficulty} /></td>
+    <td className="px-4 align-top"><EvidenceDetails label={row.keyword} source={row.provenance}><div>{row.url ? <SourceLink url={row.url} /> : 'Ranking URL not supplied'}</div><p>Target: {row.target.value} · {row.target.includeSubdomains ? 'includes subdomains' : 'exact host'}</p><p>{PAGE_POSITION}: <Value value={row.rankAbsolute} /></p><p>CPC: <Value value={row.cpcUsd} currency /></p><p>Results page features: {row.serpFeatures.length ? row.serpFeatures.map(feature => feature.replaceAll('_', ' ')).join(', ') : 'Not supplied'}</p></EvidenceDetails></td>
   </tr>)}</tbody></table>
 }
 
-function RankedPagesTable({ pages, onSelectPage }: { pages: SeoRankedKeywordPage[]; onSelectPage: (url: string | null) => void }) {
+function RankedPagesTable({ pages, onSelectPage }: { pages: SeoRankedKeywordPage[]; onSelectPage: (url: string) => void }) {
   return <table className="w-full text-label-14"><caption className="sr-only">Ranking pages grouped from saved searches</caption><thead className="bg-surface text-label-13 text-secondary"><tr>
     <th scope="col" className="px-4 py-3 text-left text-label-13-strong">Ranking page</th>
     <th scope="col" className={`${CELL} text-label-13-strong`}>Searches</th>
@@ -1460,7 +1590,8 @@ function RankedPagesTable({ pages, onSelectPage }: { pages: SeoRankedKeywordPage
         {page.url ? (
           <button
             type="button"
-            onClick={() => onSelectPage(page.url)}
+            aria-label={`Find searches or URLs containing ${page.url.slice(0, 200)}`}
+            onClick={() => { if (page.url) onSelectPage(page.url) }}
             className="cursor-pointer rounded-sm text-left text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400"
           >
             <MiddleTruncatedText value={page.url} />
@@ -1470,25 +1601,25 @@ function RankedPagesTable({ pages, onSelectPage }: { pages: SeoRankedKeywordPage
         )}
         <p className="mt-1 text-copy-13 text-secondary">Top search: {page.topKeyword}</p>
       </th>
-      <td className={CELL}>{NUMBER.format(page.keywordCount)}</td>
-      <td className={CELL}>{NUMBER.format(page.top3Count)}</td>
-      <td className={CELL}>{NUMBER.format(page.top10Count)}</td>
-      <td className={CELL}><Value value={page.bestRank} /></td>
-      <td className={CELL}><Value value={page.totalEstimatedTraffic} /></td>
+      <td data-label="Searches" className={CELL}>{NUMBER.format(page.keywordCount)}</td>
+      <td data-label="Top 3" className={CELL}>{NUMBER.format(page.top3Count)}</td>
+      <td data-label="Top 10" className={CELL}>{NUMBER.format(page.top10Count)}</td>
+      <td data-label="Best position" className={CELL}><Value value={page.bestRank} /></td>
+      <td data-label="Est. traffic" className={CELL}><Value value={page.totalEstimatedTraffic} /></td>
     </tr>
   ))}</tbody></table>
 }
 
 function KeywordTable({ rows }: { rows: SeoKeywordMetrics[] }) {
   return <table className="w-full text-label-14"><caption className="sr-only">Search demand from the selected refresh</caption><thead className="bg-surface text-label-13 text-secondary"><tr><th className="px-4 py-3 text-left text-label-13-strong">Search</th><th className={`${CELL} text-label-13-strong`}>Monthly searches</th><th className={`${CELL} text-label-13-strong`}>CPC</th><th className={`${CELL} text-label-13-strong`}>Difficulty /100</th><th className="px-4 py-3 text-left text-label-13-strong">Intent</th><th className="px-4"><span className="sr-only">Evidence</span></th></tr></thead><tbody className="divide-y divide-subtle">{rows.map((row, index) => <tr key={`${row.keyword}:${index}`}>
-    <th scope="row" className={`${ROW_HEADER} text-primary`}>{row.keyword}</th><td className={CELL}><Value value={row.searchVolume} /></td><td className={CELL}><Value value={row.cpcUsd} currency /></td><td className={CELL}><Value value={row.keywordDifficulty} /></td><td className="px-4 py-3 align-top">{row.searchIntent ?? 'Not supplied'}</td>
+    <th scope="row" className={`${ROW_HEADER} text-primary`}>{row.keyword}</th><td data-label="Monthly searches" className={CELL}><Value value={row.searchVolume} /></td><td data-label="CPC" className={CELL}><Value value={row.cpcUsd} currency /></td><td data-label="Difficulty /100" className={CELL}><Value value={row.keywordDifficulty} /></td><td data-label="Intent" className="px-4 py-3 align-top">{row.searchIntent ?? 'Not supplied'}</td>
     <td className="px-4 align-top"><EvidenceDetails label={row.keyword} source={row.provenance}><p>Ad competition: {row.adCompetition === null ? 'Not supplied' : formatPercent(row.adCompetition, RatioUnits.fraction)}</p><p>Core search: {row.coreKeyword ?? 'Not supplied'}</p>{row.monthlySearches.length > 0 && <dl>{row.monthlySearches.map(month => <div key={`${month.year}-${month.month}`} className="flex justify-between gap-5"><dt>{month.year}-{String(month.month).padStart(2, '0')}</dt><dd><Value value={month.searchVolume} /></dd></div>)}</dl>}</EvidenceDetails></td>
   </tr>)}</tbody></table>
 }
 
 function DomainTable({ rows }: { rows: SeoDomainIntelligence[] }) {
   return <table className="w-full text-label-14"><caption className="sr-only">Domain comparison from the selected refresh</caption><thead className="bg-surface text-label-13 text-secondary"><tr><th className="px-4 py-3 text-left text-label-13-strong">Domain</th><th className={`${CELL} text-label-13-strong`}>Searches ranked for</th><th className={`${CELL} text-label-13-strong`}>Est. organic traffic</th><th className="px-4"><span className="sr-only">Evidence</span></th></tr></thead><tbody className="divide-y divide-subtle">{rows.map((row, index) => <tr key={`${row.target.value}:${index}`}>
-    <th scope="row" className={ROW_HEADER}><p className="text-primary">{row.target.value}</p><p className="mt-1 text-copy-13 text-secondary">{row.target.includeSubdomains ? 'Includes subdomains' : 'Exact host'}</p></th><td className={CELL}><Value value={row.organicKeywords} /></td><td className={CELL}><Value value={row.estimatedOrganicTraffic} /></td>
+    <th scope="row" className={ROW_HEADER}><p className="text-primary">{row.target.value}</p><p className="mt-1 text-copy-13 text-secondary">{row.target.includeSubdomains ? 'Includes subdomains' : 'Exact host'}</p></th><td data-label="Searches ranked for" className={CELL}><Value value={row.organicKeywords} /></td><td data-label="Est. organic traffic" className={CELL}><Value value={row.estimatedOrganicTraffic} /></td>
     <td className="px-4 align-top"><EvidenceDetails label={row.target.value} source={row.provenance}><dl className="grid grid-cols-2 gap-2"><dt>Position 1</dt><dd><Value value={row.top1} /></dd><dt>Positions 2–3</dt><dd><Value value={row.top2To3} /></dd><dt>Positions 4–10</dt><dd><Value value={row.top4To10} /></dd><dt>Positions 11–20</dt><dd><Value value={row.top11To20} /></dd><dt>Est. traffic value</dt><dd><Value value={row.estimatedOrganicTrafficValueUsd} currency /></dd></dl></EvidenceDetails></td>
   </tr>)}</tbody></table>
 }
@@ -1583,7 +1714,7 @@ function MarketRankingsView({ projectName, profileId, runId, active }: { project
   const chosenShow = parseShow(search.seoShow)
   const sort = seoMarketRankingSortSchema.safeParse(search.seoSort).data ?? SeoMarketRankingSorts.rank
   const setInvestigation = (patch: Pick<MarketSearch, 'seoShow' | 'seoSort' | 'seoQ'>) => {
-    void navigate({ to: '/projects/$projectName/seo-data', params: { projectName }, search: previous => ({ ...previous, ...patch }), replace: true })
+    void navigate({ to: '/projects/$projectName/seo-data', params: { projectName }, search: previous => ({ ...previous, ...patch }), replace: true, resetScroll: false })
   }
   const figuresHeading = useId()
   const summary = useQuery(getApiV1ProjectsByNameSeoMarketRankingsSummaryOptions({ client: heyClient, path: { name: projectName }, query: { profileId, runId, regionKey, marketKey } }))
@@ -1671,10 +1802,11 @@ function MarketScopeTrail({ projectName, regionKey, marketKey, regionLabel, mark
 function MarketGroups({ projectName, groups, bands }: { projectName: string; groups: SeoMarketRankingGroup[]; bands: MarketRankingBand[] }) {
   const navigate = useNavigate()
   const [order, setOrder] = useState<GroupOrder | null>(null)
+  const [size, setSize] = useState(GROUP_PAGE_SIZE)
   const [page, setPage] = useState(1)
   const noun = groupNoun(groups)
   const sorted = order === null ? groups : [...groups].sort(compareGroups(order))
-  const visible = sorted.slice((page - 1) * GROUP_PAGE_SIZE, page * GROUP_PAGE_SIZE)
+  const visible = sorted.slice((page - 1) * size, page * size)
   // Until a header is chosen, the API's order shows on the column that leads it.
   const shown = order ?? (bands.some(band => band.count === API_GROUP_ORDER.column) ? API_GROUP_ORDER : null)
   const columns: { column: Exclude<GroupColumn, 'label'>; label: string }[] = [
@@ -1693,8 +1825,13 @@ function MarketGroups({ projectName, groups, bands }: { projectName: string; gro
     : (previous: Record<string, unknown>) => ({ ...previous, seoMarket: group.key })
   const label = `Google rank by ${noun.label.toLowerCase()}`
   return <div className="space-y-3">
-    <h3 className="text-heading-16 text-heading">By {noun.label.toLowerCase()}</h3>
-    <div className="relative overflow-x-auto rounded-md border border-default" role="region" aria-label={label} tabIndex={0}>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h3 className="text-heading-16 text-heading">By {noun.label.toLowerCase()}</h3>
+      <SeoSort value={shown ? `${shown.descending ? '-' : ''}${shown.column}` : undefined}
+        options={[{ column: 'label', label: noun.label }, ...columns].map(item => ({ label: item.label, ascending: item.column, descending: `-${item.column}` }))}
+        onChange={key => { setOrder(key ? { column: key.replace(/^-/, '') as GroupColumn, descending: key.startsWith('-') } : null); setPage(1) }} />
+    </div>
+    <div className="seo-table relative overflow-x-auto material-base" role="region" aria-label={label} tabIndex={0}>
       <table className="w-full text-label-14">
         <caption className="sr-only">{label}</caption>
         <thead className="bg-surface text-label-13 text-secondary"><tr>
@@ -1711,12 +1848,12 @@ function MarketGroups({ projectName, groups, bands }: { projectName: string; gro
           }}
         >
           <th scope="row" className="min-w-36 px-4 py-3 text-left align-top text-label-14"><Link to="/projects/$projectName/seo-data" params={{ projectName }} search={into(group)} className="rounded-sm text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400">{group.label}</Link></th>
-          {columns.map(column => <td key={column.column} className={CELL}>{NUMBER.format(group.counts[column.column])}</td>)}
-          <td className="px-4 py-3 text-right align-top"><ChevronRight aria-hidden="true" className="ml-auto size-4 text-muted" /></td>
+          {columns.map(column => <td key={column.column} data-label={column.label} className={CELL}>{NUMBER.format(group.counts[column.column])}</td>)}
+          <td className="seo-open px-4 py-3 text-right align-top"><ChevronRight aria-hidden="true" className="ml-auto size-4 text-muted" /></td>
         </tr>)}</tbody>
       </table>
     </div>
-    <DataTablePagination page={page} pageSize={GROUP_PAGE_SIZE} visibleRows={visible.length} totalRows={groups.length} onPageChange={setPage} itemLabel={noun.plural} className="text-label-13 [&_button]:min-h-11" />
+    <ReportPager page={page} pageSize={size} visibleRows={visible.length} totalRows={groups.length} setPage={setPage} label={noun.plural} resize={value => { setSize(value); setPage(1) }} />
   </div>
 }
 
@@ -1730,6 +1867,7 @@ function MarketQueries({ projectName, profileId, runId, regionKey, marketKey, to
   urlQ: string; onQ: (q: string) => void; onClear: () => void
 }) {
   const helpId = useId()
+  const filter = useRef<HTMLSelectElement | null>(null)
   const [searchText, setSearchText] = useState(urlQ)
   const q = useSettledText(searchText).trim().slice(0, 200)
   // The search last written to (or read from) the URL. Saving only a newly settled one keeps each change to a
@@ -1741,14 +1879,15 @@ function MarketQueries({ projectName, profileId, runId, regionKey, marketKey, to
     onQ(q)
   }, [q])
   // A new filter, order or search starts again at the first page, including one that returns to an earlier filter.
-  const filterKey = `${show}\u0000${sort}\u0000${q}`
+  const [size, setSize] = useState(QUERY_PAGE_SIZE)
+  const filterKey = `${size}:${show}\u0000${sort}\u0000${q}`
   const [paging, setPaging] = useState({ filterKey, page: 1 })
   if (paging.filterKey !== filterKey) setPaging({ filterKey, page: 1 })
   const page = paging.filterKey === filterKey ? paging.page : 1
   const rows = useQuery({
     ...getApiV1ProjectsByNameSeoMarketRankingsOptions({ client: heyClient, path: { name: projectName }, query: {
       profileId, runId, regionKey, marketKey, outcome: show === SHOW_ALL ? undefined : show, q: q || undefined, sort,
-      limit: QUERY_PAGE_SIZE, offset: (page - 1) * QUERY_PAGE_SIZE,
+      limit: size, offset: (page - 1) * size,
     } }),
     placeholderData: keepPreviousData,
   })
@@ -1773,6 +1912,7 @@ function MarketQueries({ projectName, profileId, runId, regionKey, marketKey, to
   const result = !rows.data || rows.isPlaceholderData ? null
     : rows.data.total === 0 ? 'No queries match' : `${NUMBER.format(rows.data.total)} ${rows.data.total === 1 ? 'query' : 'queries'}: ${showLabel}`
   const clearFilters = () => {
+    filter.current?.focus()
     savedQ.current = ''
     setSearchText('')
     onClear()
@@ -1782,23 +1922,27 @@ function MarketQueries({ projectName, profileId, runId, regionKey, marketKey, to
       <h3 className="text-heading-16 text-heading" id={helpId}>Queries</h3>
       <InfoTooltip placement="bottom" text={`Needs work: queries ranking 11 or deeper, ${outside}, or partly checked. Rival ahead: a tracked competitor ranks above the site.`} />
     </div>
-    <div className="flex flex-wrap items-center gap-3">
-      <label className="flex min-w-0 items-center gap-3"><span className="text-label-13 text-secondary">Ranking filter</span>
-        <select value={show} onChange={event => onShow(event.target.value as MarketShow)} className={`${FIELD} min-w-0 sm:w-56`}>
+    <div className="flex flex-wrap items-center gap-2">
+      <label className="flex min-w-0 items-center gap-2"><span className="text-label-13 text-secondary">Ranking filter</span>
+        <select ref={filter} value={show} onChange={event => onShow(event.target.value as MarketShow)} className={reportSelect}>
           {offered.map(option => <option key={option.value} value={option.value}>{option.label} ({NUMBER.format(option.count)})</option>)}
         </select>
       </label>
-      <DataTableSearch value={searchText} onChange={setSearchText} label="Find a query" placeholder="Find a query" className="min-w-48 flex-1 sm:max-w-xs [&_input]:h-11" />
+      <DataTableSearch value={searchText} onChange={value => setSearchText(value.slice(0, 200))} label="Find a query" placeholder="Find a query" className="min-w-0 basis-60 grow sm:max-w-xs" />
+      <SeoSort options={[
+        { label: 'Query', ascending: SeoMarketRankingSorts.query, descending: SeoMarketRankingSorts['-query'] },
+        { label: 'Google rank', ascending: SeoMarketRankingSorts.rank, descending: SeoMarketRankingSorts['-rank'] },
+      ]} value={sort} onChange={key => onSort(seoMarketRankingSortSchema.safeParse(key).data ?? SeoMarketRankingSorts.rank)} />
+      {(show !== SHOW_ALL || searchText) && <Button variant="ghost" size="sm" onClick={clearFilters}>Clear filters</Button>}
+      <p role="status" className="ml-auto text-label-13 tabular-nums text-secondary">{rows.isPlaceholderData ? 'Updating results…' : result}</p>
     </div>
-    <p role="status" className="sr-only">{result}</p>
     {rows.error ? <ReadError error={rows.error} retry={() => { void rows.refetch() }} />
       : !rows.data ? <p className="py-8 text-copy-14 text-secondary">Loading queries…</p>
         : rows.data.total === 0 ? <div className="py-12 text-center">
           <h4 className="text-heading-14 text-heading">No queries match</h4>
-          <Button variant="secondary" className="mt-4 pointer-coarse:min-h-11" onClick={clearFilters}>Clear filters</Button>
         </div>
           : <>
-            <div className={`relative overflow-x-auto rounded-md border border-default ${rows.isPlaceholderData ? 'opacity-60' : ''}`} role="region" aria-label="Queries" aria-busy={rows.isPlaceholderData} tabIndex={0}>
+            <div className="seo-table relative overflow-x-auto material-base" data-pending={rows.isPlaceholderData} role="region" aria-label="Queries" aria-busy={rows.isPlaceholderData} tabIndex={0}>
               <table className="w-full text-label-14">
                 <caption className="sr-only">Queries: {showLabel}</caption>
                 <thead className="bg-surface text-label-13 text-secondary"><tr>
@@ -1812,7 +1956,7 @@ function MarketQueries({ projectName, profileId, runId, regionKey, marketKey, to
                 <tbody className="divide-y divide-subtle">{items.map((row, index) => <MarketRankingRow key={`${row.marketKey}\u0000${row.queryId ?? row.queryText}\u0000${index}`} row={row} requested={depth} />)}</tbody>
               </table>
             </div>
-            <DataTablePagination page={page} pageSize={QUERY_PAGE_SIZE} visibleRows={items.length} totalRows={rows.data.total} onPageChange={next => setPaging({ filterKey, page: next })} disabled={rows.isFetching} itemLabel="queries" className="text-label-13 [&_button]:min-h-11" />
+            <ReportPager page={page} pageSize={size} visibleRows={items.length} totalRows={rows.data.total} setPage={next => setPaging({ filterKey, page: next })} resize={setSize} disabled={rows.isFetching} label="queries" />
           </>}
   </div>
 }
@@ -1828,10 +1972,10 @@ function MarketRankingRow({ row, requested }: { row: SeoMarketRankingRow; reques
   return <>
     <tr className={open ? 'border-b-0' : undefined}>
       <th scope="row" className={ROW_HEADER}><p className="text-primary">{row.queryText}</p><p className="mt-1 text-copy-13 text-secondary">{row.marketLabel}</p></th>
-      <td className={CELL}><MarketRank row={row} requested={requested} /></td>
-      <td className="px-4 py-3 align-top text-label-13"><TopRival row={row} /></td>
-      <td className={CELL}><Value value={row.topCompetitor?.rankOrganic ?? null} /></td>
-      <td className={CELL}><RankGap value={row.rankGap} /></td>
+      <td data-label="Google rank" className={CELL}><MarketRank row={row} requested={requested} /></td>
+      <td data-label="Top rival" className="px-4 py-3 align-top text-label-13"><TopRival row={row} /></td>
+      <td data-label="Rival rank" className={CELL}><Value value={row.topCompetitor?.rankOrganic ?? null} /></td>
+      <td data-label="Rank gap" className={CELL}><RankGap value={row.rankGap} /></td>
       <td className="px-4 text-right align-top">
         <button type="button" aria-expanded={open} aria-controls={detailsId} onClick={() => setOpen(value => !value)} className="inline-flex min-h-11 items-center whitespace-nowrap rounded-sm text-button-14 text-secondary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400">
           {open ? 'Hide details' : 'Details'}<span className="sr-only"> for {row.queryText} in {row.marketLabel}</span>
@@ -1964,7 +2108,92 @@ function SeoRefreshHistory({ projectName, profileId, canRun, selectedRunId, exac
   </>
 }
 
-function SeoProfileEditor({ projectName, context, profile, id, onClose, onSaved }: { projectName: string; context: SeoContext; profile?: SeoProfile; id: string; onClose: () => void; onSaved: (id: string) => void }) {
+const PROFILE_FIELDS = {
+  name: 'Profile name', connectionId: 'Data source', scope: 'Measurement scope', capabilities: 'Reports',
+  targets: 'Sites to measure', competitors: 'Comparison domains', keywords: 'Searches', locationCode: 'Search location',
+  languageCode: 'Language', limit: 'Result limit', rankings: 'Market rankings',
+} satisfies Record<keyof SeoProfileInput, string>
+type ProfileField = keyof SeoProfileInput
+
+function profileFieldValue(input: SeoProfileInput, field: ProfileField, context: SeoContext) {
+  switch (field) {
+    case 'connectionId': return context.connections.find(item => item.id === input.connectionId)?.label ?? 'Source unavailable'
+    case 'scope': return scopeLabel(input.scope)
+    case 'capabilities': return input.capabilities.map(item => CAPABILITY_LABELS[item]).join(', ')
+    case 'keywords': return input.keywords.join(', ') || 'None'
+    case 'targets':
+    case 'competitors': return input[field]?.map(targetLabel).join(', ') || 'None'
+    case 'rankings': return input.rankings ? `${deviceLabel(input.rankings.device)}, top ${input.rankings.depth}, ${input.rankings.locations.map(item => item.label).join(', ')}` : 'None'
+    case 'languageCode': return languageLabel(input.languageCode)
+    case 'name':
+    case 'locationCode':
+    case 'limit': return input[field]
+  }
+}
+
+type RebaseProfile = (current: SeoProfile, draft?: SeoProfile) => void
+
+function SeoProfileConflict({ base, draft, current, context, onRebase }: {
+  base: SeoProfile; draft: SeoProfileInput; current: SeoProfile; context: SeoContext; onRebase: RebaseProfile
+}) {
+  const [choices, setChoices] = useState<Partial<Record<ProfileField, string>>>({})
+  const fields = Object.keys(PROFILE_FIELDS) as ProfileField[]
+  const changed = (field: ProfileField, left: SeoProfileInput, right: SeoProfileInput) => JSON.stringify(left[field]) !== JSON.stringify(right[field])
+  const saved = fields.filter(field => changed(field, base, current))
+  // Switching reports, source or scope can hide and remove another editor's inputs.
+  // In that case the operator chooses one complete report configuration.
+  const settings = fields.filter(field => field !== 'name')
+  const contextChanged = (['connectionId', 'scope', 'capabilities'] as const).some(field => changed(field, current, draft))
+  const grouped = contextChanged && settings.some(field => changed(field, base, current)) && settings.some(field => changed(field, base, draft))
+  const differing = fields.filter(field => changed(field, current, draft))
+  const overlap = saved.filter(field => (!grouped || field === 'name') && changed(field, base, draft) && differing.includes(field))
+  const combine = () => {
+    const merged = { ...current }
+    for (const field of fields) {
+      const useDraft = grouped && field !== 'name'
+        ? choices.capabilities === 'mine'
+        : changed(field, base, draft) && (!saved.includes(field) || choices[field] === 'mine')
+      if (useDraft) Object.assign(merged, { [field]: draft[field] })
+    }
+    onRebase(current, merged)
+  }
+  return <div className="space-y-3 rounded-md border border-caution p-3 text-copy-14">
+    <p role="alert">This profile changed while you were editing. Review the saved changes before saving your draft.</p>
+    <dl className="max-h-64 space-y-3 overflow-y-auto [overflow-wrap:anywhere]">
+      {(grouped ? differing : saved).map(field => <div key={field}>
+        <dt className="text-label-13 text-secondary">{PROFILE_FIELDS[field]}</dt>
+        <dd>{profileFieldValue(current, field, context)}</dd>
+        {(overlap.includes(field) || (grouped && field !== 'name')) && <dd>Your draft · {profileFieldValue(draft, field, context)}</dd>}
+        {overlap.includes(field) && <dd className="mt-1 space-y-1">
+          <select className={FIELD} aria-label={`Resolve ${PROFILE_FIELDS[field]}`} value={choices[field] ?? ''}
+            onChange={event => setChoices({ ...choices, [field]: event.target.value })}>
+            <option value="">Choose which to keep</option><option value="saved">Use saved value</option><option value="mine">Keep my change</option>
+          </select>
+        </dd>}
+      </div>)}
+    </dl>
+    {grouped && <label className="block space-y-1.5">
+      <span>Keep reports and their inputs together</span>
+      <select className={FIELD} value={choices.capabilities ?? ''} aria-label="Resolve report settings"
+        onChange={event => setChoices({ ...choices, capabilities: event.target.value })}>
+        <option value="">Choose which settings to keep</option>
+        <option value="saved">Use saved reports and inputs</option>
+        <option value="mine">Keep my reports and inputs</option>
+      </select>
+    </label>}
+    <div className="flex flex-wrap gap-2">
+      <Button type="button" onClick={combine} disabled={(grouped && !choices.capabilities) || overlap.some(field => !choices[field])}>Review combined changes</Button>
+      <Button type="button" variant="secondary" onClick={() => onRebase(current)}>Discard draft and reload</Button>
+    </div>
+  </div>
+}
+
+function SeoProfileEditor({ projectName, projectDomain, context, profile, base, id, onRebase, onClose, onSaved }: {
+  projectName: string; projectDomain?: string | null; context: SeoContext; profile?: SeoProfile; base?: SeoProfile
+  id: string; onRebase: RebaseProfile; onClose: () => void; onSaved: (id: string) => void
+}) {
+  const [conflict, setConflict] = useState<{ current: SeoProfile; draft: SeoProfileInput } | null>(null)
+  const [saving, setSaving] = useState(false)
   const queryClient = useQueryClient()
   const marketReport = SeoCapabilities['market-rankings']
   const availableReports = (connection: SeoContext['connections'][number] | undefined, scope: SeoContext['scopes'][number] | undefined) => (
@@ -1984,7 +2213,7 @@ function SeoProfileEditor({ projectName, context, profile, id, onClose, onSaved 
   }
   const [name, setName] = useState(profile?.name ?? '')
   const [capabilities, setCapabilities] = useState<SeoCapability[]>(() => profile?.capabilities ?? defaultReports(availableCapabilities))
-  const [targets, setTargets] = useState<SeoTarget[]>(profile?.targets ?? [{ kind: SeoTargetKinds.domain, value: '', includeSubdomains: true }])
+  const [targets, setTargets] = useState<SeoTarget[]>(profile?.targets.length ? profile.targets : [{ kind: SeoTargetKinds.domain, value: hostOf(projectDomain) ?? '', includeSubdomains: true }])
   const [competitors, setCompetitors] = useState(profile?.competitors?.map(target => target.value).join('\n') ?? '')
   const [keywords, setKeywords] = useState(profile?.keywords.join('\n') ?? '')
   const [locationCode, setLocationCode] = useState(profile?.locationCode.toString() ?? '')
@@ -2014,9 +2243,10 @@ function SeoProfileEditor({ projectName, context, profile, id, onClose, onSaved 
     return profile || remaining.length ? remaining : defaultReports(available)
   })
   const submit = async () => {
-    if (!context.access.canWrite || isEmbed() || isPublicDemo() || save.isPending) return
+    if (!context.access.canWrite || isEmbed() || isPublicDemo() || saving || conflict) return
     if (!scope) { setError('Choose a measurement scope.'); return }
-    const searches = keywords.split('\n').map(keyword => keyword.trim()).filter(Boolean)
+    const lines = needsSearches ? keywords.split('\n').map((text, index) => ({ text: text.trim(), line: index + 1 })).filter(item => item.text) : []
+    const searches = lines.map(item => item.text)
     if (needsSearches && searches.length === 0) { setError('Enter at least one search to measure demand.'); return }
     if (needsTargets && targets.length === 0) { setError('Add at least one domain or host to measure.'); return }
     if (domainResearch && targets.some(target => target.kind !== SeoTargetKinds.domain || !target.includeSubdomains)) { setError('Organic competitors and search gaps require whole-domain targets including subdomains.'); return }
@@ -2029,26 +2259,50 @@ function SeoProfileEditor({ projectName, context, profile, id, onClose, onSaved 
       ...(needsGaps ? { competitors: competitors.split('\n').map(value => value.trim()).filter(Boolean).map(value => ({ kind: SeoTargetKinds.domain, value, includeSubdomains: true })) } : {}),
     }
     const parsed = seoProfileInputSchema.safeParse(input)
-    if (!parsed.success) { setError(parsed.error.issues.map(issue => `${issue.path.join('.')}: ${issue.message}`).join(' ')); return }
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0]!
+      const [field, row] = issue.path
+      if (field === 'keywords') setError(typeof row === 'number'
+        ? `Shorten the search on line ${lines[row]?.line}. Use up to 10 words and 80 characters.`
+        : 'Enter up to 700 searches.')
+      else setError(issue.message)
+      return
+    }
     setError(null)
+    setSaving(true)
+    const path = { name: projectName, id }
     try {
-      await save.mutateAsync({ path: { name: projectName, id }, body: parsed.data })
-      await queryClient.fetchQuery(getApiV1ProjectsByNameSeoProfilesOptions({ client: heyClient, path: { name: projectName } }))
+      const result = await save.mutateAsync({ path, body: { profile: parsed.data, expectedRevision: base?.revision ?? 0 } })
+      const { queryKey } = getApiV1ProjectsByNameSeoProfilesOptions({ client: heyClient, path: { name: projectName } })
+      queryClient.setQueryData(queryKey, list => list && ({ profiles: list.profiles.some(item => item.id === id)
+        ? list.profiles.map(item => item.id === id && item.revision < result.revision ? result : item)
+        : [...list.profiles, result] }))
       onSaved(id)
-    } catch (cause) { setError(extractErrorMessage(cause)) }
+    } catch (cause) {
+      if (base && extractApiErrorInfo(cause).code === 'CONFLICT') {
+        try {
+          const current = await queryClient.fetchQuery({ ...getApiV1ProjectsByNameSeoProfilesByIdOptions({ client: heyClient, path }), staleTime: 0 })
+          const { queryKey } = getApiV1ProjectsByNameSeoProfilesOptions({ client: heyClient, path: { name: projectName } })
+          queryClient.setQueryData(queryKey, list => list && ({ profiles: list.profiles.map(item => item.id === id && item.revision < current.revision ? current : item) }))
+          setConflict({ current, draft: parsed.data })
+        } catch (readError) {
+          setError(`Your draft is still here. Could not load the saved profile. ${extractErrorMessage(readError)}`)
+        }
+      } else setError(extractErrorMessage(cause))
+    } finally { setSaving(false) }
   }
   const updateTarget = (index: number, patch: Partial<SeoTarget>) => setTargets(previous => previous.map((target, targetIndex) => targetIndex === index ? { ...target, ...patch } : target))
   return <form aria-label={profile ? 'Edit SEO profile' : 'New SEO profile'} className="material-base space-y-5 p-4 sm:p-5" onSubmit={event => { event.preventDefault(); void submit() }}>
-    <div className="flex items-center justify-between gap-3"><h3 className="text-heading-16 text-heading">{profile ? 'Edit profile' : 'New profile'}</h3><Button type="button" variant="ghost" className="size-9 pointer-coarse:min-h-11 pointer-coarse:min-w-11 p-0" aria-label="Close profile editor" onClick={onClose}><X className="size-4" aria-hidden="true" /></Button></div>
-    <label className="block max-w-lg space-y-1.5 text-label-14"><span>Profile name</span><input className={FIELD} required maxLength={120} value={name} onChange={event => setName(event.target.value)} autoFocus /></label>
+    <div className="flex items-center justify-between gap-3"><h3 className="text-heading-16 text-heading">{profile ? 'Edit profile' : 'New profile'}</h3><Button type="button" variant="ghost" className="size-9 pointer-coarse:min-h-11 pointer-coarse:min-w-11 p-0" aria-label="Close profile editor" disabled={saving} onClick={onClose}><X className="size-4" aria-hidden="true" /></Button></div>
+    <fieldset disabled={saving || Boolean(conflict)} className="min-w-0 space-y-5" onChange={() => setError(null)}>
     <div className="grid gap-4 sm:grid-cols-2">
       <div className="min-w-0 space-y-1.5">
-        {scope && scopes.length === 1 ? <dl className="space-y-1"><dt className="text-label-13 text-secondary">Measurement scope</dt><dd className="break-words text-label-14 text-primary">{scope.label}</dd></dl>
+        {scope && scopes.length === 1 ? <dl className="space-y-1"><dt className="text-label-13 text-secondary">Measurement scope</dt><dd className="break-words text-label-14 text-primary">{scopeLabel(scope, scope.label)}</dd></dl>
           : <label className="block space-y-1.5 text-label-14"><span>Measurement scope</span><select className={FIELD} required value={scope ? selectedScope : ''} aria-describedby={scopeHelp ? scopeNoteId : undefined} onChange={event => {
             const nextScope = context.scopes.find(item => `${item.kind}:${item.key ?? ''}` === event.target.value)
             setSelectedScope(event.target.value)
             updateReports(availableReports(source, nextScope))
-          }}><option value="" disabled>Choose a scope</option>{scopes.map(item => <option key={`${item.kind}:${item.key}`} value={`${item.kind}:${item.key ?? ''}`}>{item.label}</option>)}</select></label>}
+          }}><option value="" disabled>Choose a scope</option>{scopes.map(item => <option key={`${item.kind}:${item.key}`} value={`${item.kind}:${item.key ?? ''}`}>{scopeLabel(item, item.label)}</option>)}</select></label>}
         {scopeHelp && <p id={scopeNoteId} className="text-copy-13 text-secondary">{scopeHelp}</p>}
       </div>
       <div className="min-w-0 space-y-1.5">
@@ -2070,10 +2324,11 @@ function SeoProfileEditor({ projectName, context, profile, id, onClose, onSaved 
             setCapabilities(previous => checked ? [...previous, capability] : previous.filter(item => item !== capability))
           }} />{CAPABILITY_LABELS[capability]}</label>
         ))}</div> : <p className="text-copy-13 text-secondary">{scope && source ? 'No reports can be set up here with this scope and data source.' : 'Choose a scope and data source to see available reports.'}</p>}
-        {marketAvailable && !profile?.rankings && <p className="text-copy-13 text-secondary">Set up market rankings with the CLI or API.</p>}
+        {marketAvailable && !profile?.rankings && <p className="text-copy-13 text-secondary"><MarketSetup /></p>}
         {ranksMarkets && <p className="text-copy-13 text-secondary">Market rankings use their own profile.</p>}
       </fieldset>
     </div>
+    <label className="block max-w-lg space-y-1.5 text-label-14"><span>Profile name</span><input className={FIELD} required maxLength={120} value={name} onChange={event => setName(event.target.value)} autoFocus /></label>
     {needsTargets && <fieldset className="space-y-3"><legend className="mb-1 text-heading-14 text-heading">Sites to measure</legend><p className="text-copy-13 text-secondary">{ranksMarkets ? 'Choose one of this project’s own domains.' : domainResearch || selectedCapabilities.includes(SeoCapabilities['domain-intelligence']) ? 'Use a domain with its subdomains for domain reports.' : 'Enter a domain or an exact host. Leave out paths and ports.'}</p>
       {targets.map((target, index) => <div key={index} className="grid items-end gap-3 sm:grid-cols-[1fr_13rem_auto]">
         <label className="space-y-1 text-label-14"><span className="sr-only">Target {index + 1}</span><input className={FIELD} value={target.value} placeholder="example.com" aria-label={`Target ${index + 1}`} onChange={event => updateTarget(index, { value: event.target.value })} required maxLength={253} /></label>
@@ -2087,15 +2342,18 @@ function SeoProfileEditor({ projectName, context, profile, id, onClose, onSaved 
     <div className="border-t border-subtle pt-4">
       <fieldset className="space-y-3" aria-describedby={searchSettingsId}>
         <legend className="text-heading-14 text-heading">Search settings</legend>
-        <p id={searchSettingsId} className="text-copy-13 text-secondary">{ranksMarkets ? 'The profile’s location code applies only when the project has no markets or locations.' : 'Use the location code from your data source and a language code such as en for English.'}</p>
+        <p id={searchSettingsId} className="text-copy-13 text-secondary">{ranksMarkets ? 'The profile’s location code applies only when the project has no markets or locations.' : 'Choose the search location separately from the measurement scope. Use a language code such as en for English.'}</p>
         <div className={`grid gap-4 ${needsRankedLimit ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
-          <label className="space-y-1.5 text-label-14"><span>Provider location code</span><input className={FIELD} type="number" min={1} step={1} required value={locationCode} onChange={event => setLocationCode(event.target.value)} /></label>
+          <SeoLocationField value={locationCode} onChange={setLocationCode} locations={source?.locations} />
           <label className="space-y-1.5 text-label-14"><span>Language code</span><input className={FIELD} required minLength={2} maxLength={10} value={languageCode} onChange={event => setLanguageCode(event.target.value)} /></label>
           {needsRankedLimit && <label className="space-y-1.5 text-label-14"><span>{domainResearch ? 'Result limit' : 'Ranked searches per target'}</span><input className={FIELD} type="number" min={1} max={1000} step={1} required value={limit} onChange={event => setLimit(event.target.value)} />{domainResearch && <span className="block text-copy-13 text-secondary">{needsGaps ? 'Each gap comparison uses this limit separately for shared and missing searches.' : 'Maximum rows per target.'}</span>}</label>}
         </div>
       </fieldset>
     </div>
+    </fieldset>
+    {conflict && base ? <SeoProfileConflict base={base} current={conflict.current} draft={conflict.draft} context={context} onRebase={onRebase} />
+      : <p className="text-copy-13 text-secondary">Saving changes future refreshes. It won’t start a refresh.</p>}
     {error && <p role="alert" className="text-copy-14 text-secondary">{error}</p>}
-    <div className="flex flex-wrap gap-2"><Button type="submit" className="pointer-coarse:min-h-11" disabled={save.isPending || !scope?.supported || !source || !selectedCapabilities.length}>{save.isPending ? 'Saving…' : 'Save profile'}</Button><Button type="button" variant="ghost" className="pointer-coarse:min-h-11" onClick={onClose}>Cancel</Button></div>
+    <div className="flex flex-wrap gap-2">{!conflict && <Button type="submit" className="pointer-coarse:min-h-11" disabled={saving || !scope?.supported || !source || !selectedCapabilities.length}>{saving ? 'Saving…' : 'Save profile'}</Button>}<Button type="button" disabled={saving} variant="ghost" className="pointer-coarse:min-h-11" onClick={onClose}>Cancel</Button></div>
   </form>
 }

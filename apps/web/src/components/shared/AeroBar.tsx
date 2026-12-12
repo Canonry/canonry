@@ -2,6 +2,7 @@ import { trackUiAction } from '../../lib/ui-telemetry.js'
 import type { AgentViewContext, AgentConversationList, AgentConversation, AeroPreviewStarterId } from '@canonry/canonry-contracts'
 import { AgentProviderIds, OPENROUTER_MODEL_PATTERN } from '@canonry/canonry-contracts'
 import { useAeroView } from '../../contexts/aero-view-context.js'
+import { canUseResearchWorkspace } from '../../lib/project-scope.js'
 import { aeroViewFromLocation } from '../../lib/aero-view.js'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -12,6 +13,7 @@ import {
   Plus,
   History,
   ArrowUp,
+  ArrowDown,
   Maximize2,
   Minimize2,
   Check,
@@ -24,14 +26,18 @@ import {
   Square,
   ArrowUpRight,
 } from 'lucide-react'
-import { Link, useLocation } from '@tanstack/react-router'
+import * as Dialog from '@radix-ui/react-dialog'
+import { Link, useBlocker, useLocation } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { heyClient, isDashboardManagedSweeps, listAgentConversations, createAgentConversation, resumeAgentConversation, deleteAgentConversation, aeroAllowedFor, isAeroPreview } from '../../api.js'
+import { ApiError, getViewerResearchConfig, heyClient, isDashboardManagedSweeps, listAgentConversations, createAgentConversation, resumeAgentConversation, deleteAgentConversation, aeroAllowedFor, isAeroPreview } from '../../api.js'
 import {
   getApiV1ProjectsByNameAgentProvidersOptions,
   getApiV1ProjectsOptions,
+  getApiV1ProjectsByNameVisibilityReportOptions,
+  getApiV1ProjectsByNameQueryTrackingOptions,
+  getApiV1ProjectsByNameMeasurementPlanOptions,
 } from '@canonry/canonry-api-client/react-query'
 import { asyncHandler } from '../../lib/async-handler.js'
 import { useAccount } from '../../contexts/account-context.js'
@@ -39,7 +45,8 @@ import { Button } from '../ui/button.js'
 import { MANAGED_SWEEPS_COPY } from '../project/ManagedSweepStatus.js'
 import { ChatGptConnectPrompt, ChatGptPlanLine, ChatGptTurnErrorAction, parseChatGptTurnError, useChatGptPlan } from './ChatGptPlan.js'
 import { useAnchoredMenu } from './use-anchored-menu.js'
-import { InfoTooltip } from './InfoTooltip.js'
+import { carryVisibilitySearch, visibilityReportFirstPageQuery } from '../../lib/measurement-view-url.js'
+import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
 import { shellQuote, describeError } from '@canonry/canonry-contracts'
 import { playAeroPreview } from '../../lib/aero-preview.js'
 import { prefersReducedMotion } from '../../lib/reduced-motion.js'
@@ -52,7 +59,6 @@ import {
   type AeroEvent,
   type AeroMessage,
   type AeroToolResultMessage,
-  type AeroToolScope,
   type AgentProviderId,
   type AgentProviderOption, resetAeroTranscript } from '../../api-aero.js'
 
@@ -150,8 +156,8 @@ const SLASH_COMMANDS: Array<SlashCommand> = [
   },
   {
     command: '/run-sweep',
-    label: 'Run check now',
-    prompt: 'Run a new AI Visibility check for this project now and tell me when it lands.',
+    label: 'Review a project-wide check',
+    prompt: '/run-sweep',
   },
   {
     command: '/queries',
@@ -184,7 +190,6 @@ function readModelPreferences(project: string): Partial<Record<AgentProviderId, 
   }
   return prefs
 }
-const SCOPE_PREF_KEY = (project: string) => `canonry:aero:scope:${project}`
 
 function readPreference(key: string): string | null {
   if (typeof window === 'undefined') return null
@@ -213,9 +218,169 @@ function removePreference(key: string): void {
   }
 }
 
+const DOCK_WIDTH = 400
+const MIN_REPORT_WIDTH = 760
+const REPORT_GUTTERS = 2 * 24
+
+/** Read the usable column instead of assuming a fixed viewport breakpoint.
+ * The standalone sidebar is padding, while the demo sidebar is a flex item. */
+function useAeroLayout(open: boolean) {
+  const trigger = useRef<HTMLButtonElement>(null)
+  const [dock, setDock] = useState<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    const main = trigger.current?.closest<HTMLElement>('.main-area')
+    const shell = main?.closest<HTMLElement>('.app-shell')
+    if (!main || !shell) return
+    const fitDemo = () => {
+      const panel = shell.querySelector<HTMLElement>(':scope > .aero-dock')
+      if (panel) panel.style.height = `calc(100dvh - ${Math.max(0, shell.getBoundingClientRect().top)}px)`
+    }
+    const demo = shell.classList.contains('app-shell-demo')
+    const measure = () => {
+      if (demo) fitDemo()
+      const available = main.clientWidth - parseFloat(getComputedStyle(main).paddingLeft || '0')
+        + (shell.querySelector<HTMLElement>(':scope > .aero-dock')?.offsetWidth ?? 0)
+      setDock(available >= DOCK_WIDTH + MIN_REPORT_WIDTH + REPORT_GUTTERS ? shell : null)
+    }
+    measure()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    observer?.observe(main)
+    if (demo && open) window.addEventListener('scroll', fitDemo, { passive: true })
+    window.addEventListener('resize', measure)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('scroll', fitDemo)
+      window.removeEventListener('resize', measure)
+    }
+  }, [open])
+  return { trigger, dock }
+}
+
+/** Mobile browsers can shrink and pan the visual viewport independently of
+ * the layout viewport when the keyboard opens. Keep the composer in view. */
+function useAeroViewport(modal: boolean) {
+  const dialog = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const viewport = window.visualViewport
+    if (!modal || !viewport) return
+    const resize = () => {
+      if (!dialog.current) return
+      dialog.current.style.top = `${viewport.offsetTop}px`
+      dialog.current.style.height = `${viewport.height}px`
+    }
+    resize()
+    viewport.addEventListener('resize', resize)
+    viewport.addEventListener('scroll', resize)
+    return () => {
+      viewport.removeEventListener('resize', resize)
+      viewport.removeEventListener('scroll', resize)
+    }
+  }, [modal])
+  return dialog
+}
+
+function Transcript({ children }: { children: ReactNode }) {
+  const { ref, isAtEnd, scrollToEnd } = useChatScroll<HTMLDivElement>([children])
+  const [showLatest, setShowLatest] = useState(false)
+  return (
+    <div className="relative min-h-0 flex-1">
+      <div ref={ref} className="h-full overflow-y-auto overscroll-contain px-4 py-3 text-copy-14 text-primary" onScroll={() => setShowLatest(!isAtEnd())}>
+        <div>{children}</div>
+      </div>
+      {showLatest && (
+        <Button className="absolute bottom-2 left-1/2 -translate-x-1/2" size="sm" variant="secondary" onClick={() => { scrollToEnd(); setShowLatest(false) }}>
+          <ArrowDown className="size-4" aria-hidden="true" /> Latest
+        </Button>
+      )}
+    </div>
+  )
+}
+
+const VIEW_NAMES = {
+  project: 'Project-wide',
+  visibility: 'AI Visibility',
+  property: 'Property',
+  queries: 'Queries',
+  'site-health': 'Agent Readiness',
+  seo: 'SEO',
+}
+const CLASS_NAMES = { all: 'All queries', 'non-brand': 'Non-brand', branded: 'Branded', unknown: 'Unclassified' }
+
+/** Observe labels the page already loaded. Never fetch another report to
+ * annotate chat, or borrow a label from a different selection. */
+function ComposerScope({ projectName, projectLabel, context }: { projectName: string; projectLabel: string; context: AgentViewContext }) {
+  const input = { client: heyClient, path: { name: projectName } }
+  const selection = context.selection
+  const report = useQuery({
+    ...getApiV1ProjectsByNameVisibilityReportOptions({ ...input, query: selection ? visibilityReportFirstPageQuery({
+      ...selection, measurementScope: selection.scope, measurementScopeKey: selection.scopeKey, measurementRunId: selection.runId,
+    }) : undefined }),
+    enabled: false,
+  })
+  const tracking = useQuery({ ...getApiV1ProjectsByNameQueryTrackingOptions(input), enabled: false })
+  const plan = useQuery({ ...getApiV1ProjectsByNameMeasurementPlanOptions(input), enabled: false }).data?.active?.plan
+  const workspace = context.view === 'queries' ? tracking.data : undefined
+  const options = context.view === 'property' && plan?.schemaVersion === 2 ? plan.targets
+    : selection?.scope === 'property' ? workspace?.targets : selection?.scope === 'group' ? workspace?.groups : workspace?.markets
+  const measured = context.view === 'visibility' ? report.data?.selection : undefined
+  const scope = measured?.scope.kind === selection?.scope && measured?.scope.id === selection?.scopeKey
+    ? measured?.scope.label : options?.find(entry => entry.stableKey === selection?.scopeKey)?.label
+  const market = measured?.market?.id === selection?.marketKey ? measured?.market?.label : undefined
+  return <AeroScope context={context} projectLabel={projectLabel} scope={scope} market={market} />
+}
+
+/** Saved messages contain the keys that went to Aero. Display those keys on
+ * past turns even if today's plan renamed the selected Property or market. */
+function AeroScope({ context, projectLabel, scope, market }: { context: AgentViewContext; projectLabel?: string; scope?: string; market?: string }) {
+  if (context.unavailableReason) return <p className="text-copy-13 text-caution">{context.unavailableReason}</p>
+  const { selection, page, seoTrend } = context
+  const summary = [
+    projectLabel,
+    selection ? scope ?? selection.scopeKey ?? 'Whole site' : VIEW_NAMES[context.view],
+    market ?? selection?.marketKey ?? context.seoMarketKey ?? context.seoRegionKey,
+    selection && CLASS_NAMES[selection.queryClass],
+  ].filter(Boolean).join(' · ')
+  const fields = {
+    View: selection ? VIEW_NAMES[context.view] : undefined,
+    Engine: selection?.provider && providerDisplayName(selection.provider),
+    Model: selection?.model,
+    'Provider location': selection?.location === 'none' ? 'No location' : selection?.location,
+    From: selection?.from,
+    To: selection?.to,
+    Revision: selection?.revision,
+    Check: selection?.runId,
+    Scan: page?.runId,
+    Page: page?.nodeKey,
+    Profile: context.seoProfileId,
+    Refresh: context.seoRunId,
+    Region: context.seoRegionKey,
+    Market: context.seoMarketKey,
+    Metric: seoTrend?.metric,
+    Keyword: seoTrend?.keyword,
+    Period: seoTrend && `${seoTrend.days} days`,
+  }
+  const rows = Object.entries(fields).filter(([, value]) => value != null)
+  if (rows.length === 0) return <p className="text-copy-13 text-secondary">{summary}</p>
+  return (
+    <details className="text-copy-13 text-secondary">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded-sm hover:text-primary">
+        <span className="line-clamp-2">{summary}</span>
+        <ChevronDown className="size-3.5 shrink-0" aria-hidden="true" />
+      </summary>
+      <dl className="mt-2 grid max-h-[20dvh] grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 overflow-auto">
+        {rows.map(([field, value]) => (
+          <div key={field} className="contents">
+            <dt>{field}</dt><dd className="text-primary">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </details>
+  )
+}
+
 export function AeroBar({ projectName, projectLabel = projectName, context, preview = isAeroPreview() }: AeroBarProps) {
   const managedSweeps = isDashboardManagedSweeps()
-  const { canWrite, account } = useAccount()
+  const { canWrite, isAdmin, account } = useAccount()
   const queryClient = useQueryClient()
   // A signed-in viewer on an install that opened Aero to viewers. The server
   // gives them their own read-only conversation; the bar drops everything that
@@ -226,8 +391,15 @@ export function AeroBar({ projectName, projectLabel = projectName, context, prev
   const chatgpt = useChatGptPlan(viewerMode && !preview)
   const [open, setOpen] = useState(false)
   const [expanded, setExpanded] = useState(false)
+  const { trigger, dock } = useAeroLayout(open)
+  const modal = open && (!dock || expanded)
   const [messages, setMessages] = useState<AeroMessage[]>([])
+  // Undefined is still loading. Null is the server's confirmed empty
+  // conversation and must travel on the prompt for the stale-tab check.
   const [conversationId, setConversationId] = useState<string | null | undefined>(undefined)
+  const awaitingConversation = !viewerMode && !preview && conversationId === undefined
+  const [transcriptError, setTranscriptError] = useState<string | null>(null)
+  const [transcriptAttempt, setTranscriptAttempt] = useState(0)
   const historyRequest = useRef(false)
   const [historyLoading, setHistoryLoading] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
@@ -268,22 +440,10 @@ export function AeroBar({ projectName, projectLabel = projectName, context, prev
   // The provider and model a turn that names neither runs on (the conversation's
   // own model, or a pin), from the transcript. Shown when nothing is picked.
   const [nextTurn, setNextTurn] = useState<{ provider: string; modelId: string } | null>(null)
-  // Per-project tool scope. `read-only` (the server default) is the safe
-  // choice; `all` lets Aero fire write tools like run_sweep without a
-  // confirmation UX. Persist so the user doesn't have to re-opt-in each
-  // visit, but key by project so the choice doesn't leak across tenants.
-  const [preferredScope] = useState<AeroToolScope>(() => {
-    const stored = readPreference(SCOPE_PREF_KEY(projectName))
-    return stored === 'all' ? 'all' : 'read-only'
-  })
-  // A saved write preference cannot turn the managed dashboard into a sweep
-  // control. Keep it stored for operator deployments, but use read tools here.
-  const scope = managedSweeps || viewerMode || preview ? 'read-only' : preferredScope
   const lastPersistedAt = useRef<string | null>(null)
-  const awaitingPersistence = useRef<{ previous: string | null } | null>(null)
+  const awaitingPersistence = useRef<{ conversationId: string | null; previous: string | null; rejected?: boolean } | null>(null)
   const partialRef = useRef<AeroAssistantMessage | null>(null)
   const abortRef = useRef<AbortController | null>(null)
-  const { ref: transcriptRef } = useChatScroll<HTMLDivElement>([messages, streamingText, liveTrail])
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   // Grow the composer with its text, up to a cap, so the start of a long or
   // multi-line message stays in view instead of scrolling out of a one-row box.
@@ -293,7 +453,7 @@ export function AeroBar({ projectName, projectLabel = projectName, context, prev
     textarea.style.height = 'auto'
     const cap = expanded ? COMPOSER_MAX_HEIGHT_EXPANDED_PX : COMPOSER_MAX_HEIGHT_PX
     if (textarea.scrollHeight > 0) textarea.style.height = `${Math.min(textarea.scrollHeight, cap)}px`
-  }, [draft, expanded, open])
+  }, [draft, expanded, open, modal])
   const [paletteIndex, setPaletteIndex] = useState(0)
 
   // Palette opens when the draft starts with `/` and has no whitespace yet —
@@ -305,13 +465,13 @@ export function AeroBar({ projectName, projectLabel = projectName, context, prev
     if (/\s/.test(trimmed)) return []
     const q = trimmed.toLowerCase()
     return SLASH_COMMANDS.filter(
-      (cmd) => (!(managedSweeps || viewerMode) || cmd.command !== '/run-sweep')
+      (cmd) => (!(managedSweeps || viewerMode || !canWrite) || cmd.command !== '/run-sweep')
         && (!viewerMode || cmd.action !== 'new')
         // The preview has a script for the four starters and nothing else.
         && (!preview || STARTER_PROMPTS.some((starter) => starter.prompt === cmd.prompt))
         && (cmd.command.startsWith(q) || cmd.label.toLowerCase().includes(q.slice(1))),
     )
-  }, [draft, managedSweeps, viewerMode, preview])
+  }, [draft, managedSweeps, viewerMode, preview, canWrite])
 
   // Keep the selected index in range as matches narrow. Reset to 0 whenever
   // the palette toggles, so the top option is always the "enter to pick"
@@ -327,7 +487,7 @@ export function AeroBar({ projectName, projectLabel = projectName, context, prev
     }),
     // Which model answers is operator knowledge, and the route refuses a
     // viewer, so a viewer's bar never asks. The demo has no such route.
-    enabled: !viewerMode && !preview,
+    enabled: open && !viewerMode && !preview,
     staleTime: 60_000,
   })
 
@@ -348,7 +508,7 @@ export function AeroBar({ projectName, projectLabel = projectName, context, prev
   // A viewer's bar is ready without a provider check: the server answers with
   // the install's configured model or reports why it cannot. The preview
   // answers from its script.
-  const ready = viewerMode || preview || activeProvider !== null
+  const ready = viewerMode || preview || activeProvider?.configured === true
   const preferredModel = activeProvider ? modelPreferences[activeProvider.id] ?? '' : ''
   // With no provider pick, a turn that names no model keeps the conversation's
   // model, so that is the model to show until the operator picks one.
@@ -395,18 +555,71 @@ export function AeroBar({ projectName, projectLabel = projectName, context, prev
     [projectName],
   )
 
-  // Escape key collapses expanded → compact first, then closes.
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      if (historyOpen) setHistoryOpen(false)
-      else if (expanded) setExpanded(false)
-      else setOpen(false)
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open, expanded, historyOpen])
+  const panelId = useId()
+  const dialog = useAeroViewport(modal)
+  const historyButton = useRef<HTMLButtonElement>(null)
+  const closeButton = useRef<HTMLButtonElement>(null)
+  const [reviewSweep, setReviewSweep] = useState(false)
+
+  // Docking can reflow hundreds of lines above a selected page. Keep the
+  // evidence the operator was reading in place without moving their focus.
+  const reportAnchor = useRef<{ node: HTMLElement; top: number } | null>(null)
+  const rememberReportPosition = () => {
+    if (!dock || !window.scrollY) return
+    const node = dock.querySelector<HTMLElement>('main [data-aero-anchor]')
+    if (!node) return
+    const top = node.getBoundingClientRect().top
+    if (top >= 0 && top < window.innerHeight) reportAnchor.current = { node, top }
+  }
+  useLayoutEffect(() => {
+    const saved = reportAnchor.current
+    reportAnchor.current = null
+    if (saved?.node.isConnected) window.scrollBy(0, saved.node.getBoundingClientRect().top - saved.top)
+  }, [open, expanded])
+
+  const toggleExpanded = () => {
+    rememberReportPosition()
+    setExpanded(!expanded)
+  }
+  const leaveHistory = () => {
+    setDeleteId(null)
+    setHistoryOpen(false)
+    historyButton.current?.focus()
+  }
+  const closePanel = () => {
+    rememberReportPosition()
+    setOpen(false)
+    setExpanded(false)
+    setReviewSweep(false)
+    setHistoryOpen(false)
+    setDeleteId(null)
+  }
+  const dismiss = () => {
+    if (deleteId) setDeleteId(null)
+    else if (historyOpen) leaveHistory()
+    else if (reviewSweep) setReviewSweep(false)
+    else if (paletteMatches.length > 0 && !streaming) setDraft('')
+    else if (expanded && dock) toggleExpanded()
+    else closePanel()
+  }
+
+  // Consume Back only in a full-screen conversation. The report URL and
+  // its current filters stay intact when returning to it.
+  useBlocker({
+    disabled: !modal,
+    enableBeforeUnload: false,
+    shouldBlockFn: ({ action }) => {
+      if (action !== 'BACK') return false
+      dismiss()
+      return true
+    },
+  })
+  const wasOpen = useRef(false)
+  useLayoutEffect(() => {
+    if (open && !modal) (textareaRef.current ?? closeButton.current)?.focus({ preventScroll: true })
+    if (!open && wasOpen.current) trigger.current?.focus({ preventScroll: true })
+    wasOpen.current = open
+  }, [open, modal, trigger])
 
   const errorClearedFor = useRef<string | null>(null)
   useEffect(() => { if (!open) errorClearedFor.current = null }, [open])
@@ -415,7 +628,7 @@ export function AeroBar({ projectName, projectLabel = projectName, context, prev
   // open so proactive turns (from RunCoordinator wake-ups) surface without a
   // page refresh or a user prompt.
   useEffect(() => {
-    if (!open || !ready || preview) return
+    if (!open || !ready || preview || chatgpt?.needsConnect) return
     let cancelled = false
     // Clear a stale error when the bar opens or the project changes, never when
     // a turn ends: this effect re-runs on `streaming`, and the error the turn
@@ -425,23 +638,38 @@ export function AeroBar({ projectName, projectLabel = projectName, context, prev
       setError(null)
     }
 
+    let loading = false
     const load = () => {
-      if (cancelled || streaming || conversationOperation.current) return
+      if (cancelled || loading || streaming || conversationOperation.current) return
+      loading = true
       fetchAeroTranscript(projectName)
         .then((t) => {
           if (cancelled || conversationOperation.current) return
+          setTranscriptError(null)
           setServerBusy(t.isStreaming ?? false)
-          setConversationId(t.conversationId ?? null)
           setNextTurn(t.nextTurn ?? null)
-          if (!cancelled && !t.isStreaming && (awaitingPersistence.current === null || (t.updatedAt && t.updatedAt !== awaitingPersistence.current.previous))) {
-            setMessages(t.messages)
-            lastPersistedAt.current = t.updatedAt
-            awaitingPersistence.current = null
+          if (t.isStreaming) return
+          const pending = awaitingPersistence.current
+          const activeId = t.conversationId ?? null
+          // Only the same conversation can have a stale save time. Deleting
+          // it clears both the ID and the timestamp, even after a failed turn.
+          if (pending && pending.conversationId === activeId && !pending.rejected && (!t.updatedAt || t.updatedAt === pending.previous)) return
+          if (pending && pending.conversationId !== activeId) {
+            setLiveTrail([])
+            if (pending.rejected) {
+              setError(null)
+              setNotice('The active conversation changed. Review your prompt before sending again.')
+            }
           }
+          setConversationId(activeId)
+          setMessages(t.messages)
+          lastPersistedAt.current = t.updatedAt
+          awaitingPersistence.current = null
         })
         .catch((err: unknown) => {
-          if (!cancelled) setError(describeError(err))
+          if (!cancelled) setTranscriptError(describeError(err))
         })
+        .finally(() => { loading = false })
     }
 
     load()
@@ -451,7 +679,7 @@ export function AeroBar({ projectName, projectLabel = projectName, context, prev
       cancelled = true
       window.clearInterval(interval)
     }
-  }, [open, projectName, streaming, ready, changingConversation, preview])
+  }, [open, projectName, streaming, ready, changingConversation, preview, chatgpt?.needsConnect, transcriptAttempt])
 
   // Cancel any in-flight stream when the component unmounts or project changes.
   useEffect(() => {
@@ -464,17 +692,26 @@ export function AeroBar({ projectName, projectLabel = projectName, context, prev
 
   async function send(promptText: string, turnContext = context) {
     const trimmed = promptText.trim()
-    if (!trimmed || historyOpen || streaming || changingConversation || conversationOperation.current || serverBusy || !ready) return
+    if (!trimmed || awaitingConversation || historyOpen || streaming || abortRef.current || changingConversation || conversationOperation.current || serverBusy || !ready) return
     if (preview) {
       await playPreview(trimmed)
       return
     }
-    if (managedSweeps && /^\/run-sweep(?:\s|$)/i.test(trimmed)) {
-      setError(MANAGED_SWEEPS_COPY)
+    if (/^\/run-sweep(?:\s|$)/i.test(trimmed)) {
+      setRetry(null)
+      if (managedSweeps) setError(MANAGED_SWEEPS_COPY)
+      else if (!canWrite) setError('Only an operator can start a project check.')
+      else {
+        setError(null)
+        setNotice(null)
+        setReviewSweep(true)
+        setDraft('')
+      }
       return
     }
     setError(null)
     setNotice(null)
+    setReviewSweep(false)
     setRetry({ prompt: trimmed, context: turnContext })
     setDraft('')
     setStreaming(true)
@@ -485,7 +722,7 @@ export function AeroBar({ projectName, projectLabel = projectName, context, prev
     // part of the persisted transcript and will be reconstructed from there.
     setLiveTrail([])
 
-    awaitingPersistence.current = { previous: lastPersistedAt.current }
+    awaitingPersistence.current = { conversationId: conversationId ?? null, previous: lastPersistedAt.current }
     const optimistic: AeroMessage = { role: 'user', content: trimmed, timestamp: Date.now(), aeroContext: turnContext }
     setMessages((prev) => [...prev, optimistic])
 
@@ -499,7 +736,9 @@ export function AeroBar({ projectName, projectLabel = projectName, context, prev
         conversationId,
         provider: turnProvider,
         modelId: modelOverride,
-        scope,
+        // Ignore historical "all" preferences. The dashboard's check shortcut
+        // links to the existing review flow and never dispatches a write.
+        scope: 'read-only',
         context: turnContext,
         signal: ctrl.signal,
         onEvent: handleEvent,
@@ -519,6 +758,14 @@ export function AeroBar({ projectName, projectLabel = projectName, context, prev
       // A viewer's conversation carries no save time to wait for, so let the
       // next poll bring the bar back in line with the server.
       if (viewerMode) awaitingPersistence.current = null
+      else if (err instanceof ApiError && err.code === 'VALIDATION_ERROR' && awaitingPersistence.current) {
+        // Validation can reject a stale conversation before the turn starts.
+        // Keep the draft editable and require a fresh ID before sending again.
+        awaitingPersistence.current.rejected = true
+        setConversationId(undefined)
+        setDraft(current => current || trimmed)
+        setRetry(null)
+      }
       const partial = partialRef.current
       if (partial && extractAssistantText(partial).trim()) setMessages(previous => [...previous, partial])
       if (ctrl.signal.aborted) setNotice('Stopped. Partial response preserved. An action already dispatched may still finish.')
@@ -658,6 +905,7 @@ export function AeroBar({ projectName, projectLabel = projectName, context, prev
       setLiveTrail([])
       setStreamingText('')
       setNotice(null)
+      setReviewSweep(false)
       setRetry(null)
       setDeleteId(null)
       setHistoryOpen(keepHistory)
@@ -708,124 +956,262 @@ export function AeroBar({ projectName, projectLabel = projectName, context, prev
   }
 
   const conversationIsEmpty = messages.length === 0
-
-  // Provider readiness is part of Aero's affordance, not a failure the user
-  // should discover after sending a prompt. Resolve it before showing the bar.
-  // A missing provider gets one truthful recovery location; a failed CHECK is
-  // reported as a failed check, since it is not evidence either way.
-  // A disabled query with no data stays pending, so the modes that skip the
-  // check must skip these gates too, or the bar would never render.
+  const unkeyedDefault = activeProvider && !activeProvider.configured ? activeProvider : null
   const checksProviders = !(viewerMode || preview)
-  if (checksProviders && providersQuery.isPending) return null
-  if (checksProviders && providersQuery.isError) {
-    // A FAILED readiness check is not a finding that Aero is unavailable.
-    // Returning null here hid the launcher permanently while the layout still
-    // reserved space for it, so say what actually happened and offer a retry
-    // rather than either vanishing or claiming no provider is configured.
-    return (
-      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center p-3">
-        <div
-          role="status"
-          className="flex w-full max-w-3xl flex-wrap items-center gap-x-2 gap-y-1 material-base px-4 py-2 text-label-14"
-        >
-          <Radio className="h-4 w-4 text-muted" aria-hidden="true" />
-          <span className="text-label-14-strong text-strong">Aero could not check provider availability.</span>
-          <Button
-            variant="outline"
-            size="sm"
-            className="pointer-events-auto ml-auto"
-            onClick={() => { void providersQuery.refetch() }}
-          >
-            Try again
+  const providerProblem = checksProviders && !ready
+  const aeroConnections = providerProblem && new Intl.ListFormat('en', { style: 'long', type: 'disjunction' })
+    .format((providersQuery.data?.providers ?? []).map(provider => provider.label))
+  const setupHelp = aeroConnections
+    ? `${AERO_INTRO} Connect ${aeroConnections} to ask about these results. Other answer engines run AI Visibility checks only.`
+    : `${AERO_INTRO} Connect a provider Aero supports to ask about these results.`
+  const busy = streaming || serverBusy || changingConversation
+  const disabled = historyOpen || busy || awaitingConversation || Boolean(context?.unavailableReason)
+  const title = chatgpt?.needsConnect ? 'Connect ChatGPT to use Aero' : `Ask Aero about ${projectLabel}…`
+  const starter = context?.view === 'site-health'
+    ? 'Which issues should I fix first in this scan?'
+    : context?.view === 'seo'
+      ? 'What changed in these saved SEO results?'
+      : 'Which queries lost citations but kept a mention?'
+
+  function submit(cmd?: SlashCommand) {
+    if (disabled) return
+    if (cmd?.action === 'new') {
+      setDraft('')
+      void handleNewConversation()
+    } else {
+      void send(cmd?.prompt ?? draft)
+    }
+  }
+
+  const panel = open && (
+    <div data-aero-panel className="aero-panel">
+      <div className="flex min-h-[60px] shrink-0 items-center justify-between gap-2 border-b border-default px-4">
+        <div className="flex min-w-0 items-center gap-2">
+          <Radio className="size-4 shrink-0 text-primary" aria-hidden="true" />
+          <h2 className="text-heading-16 text-primary">Aero</h2>
+          <span className="truncate text-label-13 text-secondary" title={projectLabel}>{projectLabel}</span>
+        </div>
+        <div className="flex shrink-0 items-center">
+          {dock && (
+            <Button variant="ghost" size="icon" onClick={toggleExpanded} aria-label={expanded ? 'Collapse' : 'Expand'} title={expanded ? 'Collapse' : 'Expand'}>
+              {expanded ? <Minimize2 className="size-4" aria-hidden="true" /> : <Maximize2 className="size-4" aria-hidden="true" />}
+            </Button>
+          )}
+          <Button ref={closeButton} variant="ghost" size="icon" onClick={closePanel} aria-label="Close Aero" title="Close Aero">
+            <X className="size-4" aria-hidden="true" />
           </Button>
         </div>
       </div>
-    )
-  }
-  // The default can be an `agent.provider` pin with no key. Every turn would
-  // fail, so it is a missing-provider state too, but Settings manages only the
-  // answer-engine keys, so name the missing variable instead of linking there.
-  const unkeyedDefault = activeProvider && !activeProvider.configured ? activeProvider : null
-  if (checksProviders && (!activeProvider || unkeyedDefault)) {
-    // Name the connections Aero itself answers with, from the server's list:
-    // an engine connected only for checks (Local, Perplexity) does not make
-    // Aero ready, so a generic "answer engine" would contradict it.
-    const aeroConnections = new Intl.ListFormat('en', { style: 'long', type: 'disjunction' })
-      .format((providersQuery.data?.providers ?? []).map(provider => provider.label))
-    const setupHelp = aeroConnections
-      ? `${AERO_INTRO} Connect ${aeroConnections} to ask about these results. Other answer engines run AI Visibility checks only.`
-      : `${AERO_INTRO} Connect a provider Aero supports to ask about these results.`
-    return (
-      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center p-3">
-        <div
-          role="status"
-          className="flex w-full max-w-3xl flex-wrap items-center gap-x-2 gap-y-1 material-base px-4 py-2 text-label-14"
-        >
-          <Radio className="h-4 w-4 text-muted" aria-hidden="true" />
-          {/* A bare product name told a first-run operator nothing, but this bar
-              is persistent, so the explanation belongs behind the affordance. */}
-          <span className="pointer-events-auto flex items-center gap-1.5 text-label-14-strong text-strong">
-            {unkeyedDefault
-              ? `Aero is set to ${unkeyedDefault.label.replace(/\s+\(.+\)$/, '')}, which has no API key.`
-              : 'Aero'}
-            <InfoTooltip
-              text={unkeyedDefault
-                ? `Set ${envVarHint(unkeyedDefault.id)} on the server, or providers.${unkeyedDefault.id}.apiKey in its config.yaml.`
-                : setupHelp}
-            />
-          </span>
-          {unkeyedDefault ? null : canWrite ? (
-            <Button asChild variant="outline" size="sm" className="pointer-events-auto ml-auto">
-              <Link to="/settings">Set up Aero</Link>
-            </Button>
+      {providerProblem ? (
+        <div role="status" className="flex flex-col items-start gap-3 overflow-auto p-5 text-copy-14 text-secondary">
+          {providersQuery.isPending ? 'Checking provider availability…' : providersQuery.isError ? (
+            <>
+              <p>Aero could not check provider availability.</p>
+              <Button variant="outline" size="sm" disabled={providersQuery.isFetching} onClick={() => { void providersQuery.refetch() }}>Try again</Button>
+            </>
+          ) : unkeyedDefault ? (
+            <>
+              <p className="text-heading-16 text-primary">Aero is set to {unkeyedDefault.label.replace(/\s+\(.+\)$/, '')}, which has no API key.</p>
+              <p>Set {envVarHint(unkeyedDefault.id)} on the server, or providers.{unkeyedDefault.id}.apiKey in its config.yaml.</p>
+            </>
           ) : (
-            <span className="ml-auto text-secondary">Ask an administrator to set up Aero.</span>
+            <>
+              <p className="text-heading-16 text-primary">Connect a provider</p>
+              <p>{setupHelp}</p>
+              {canWrite && isAdmin ? (
+                <Button asChild size="sm"><Link to="/settings" onClick={closePanel}>Set up Aero</Link></Button>
+              ) : <p>Ask an administrator to set up Aero.</p>}
+            </>
           )}
         </div>
-      </div>
-    )
-  }
-
-  // Layout classes depend on (open, expanded):
-  //   closed    → compact pill at bottom
-  //   open      → panel at bottom, max-w-3xl, ~40vh transcript
-  //   expanded  → near-fullscreen overlay with backdrop, big transcript
-  const hostClasses = open && expanded
-    ? 'pointer-events-auto fixed inset-0 z-40 flex items-stretch justify-center bg-bg/70 p-4 sm:p-8 backdrop-blur-sm'
-    : 'pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center p-3'
-
-  const panelClasses = expanded
-    ? 'material-fullscreen pointer-events-auto flex h-full w-full max-w-5xl flex-col overflow-hidden'
-    : 'pointer-events-auto w-full max-w-3xl'
-
-  const transcriptClasses = expanded
-    ? 'flex-1 overflow-y-auto px-6 py-5 text-copy-14 text-strong'
-    : 'max-h-[40vh] min-h-[120px] overflow-y-auto px-4 py-3 text-copy-14 text-strong'
-
-  return (
-    <div
-      className={hostClasses}
-      onClick={(e) => {
-        // Backdrop click in expanded mode collapses back to compact.
-        if (expanded && e.target === e.currentTarget) setExpanded(false)
-      }}
-    >
-      <div className={panelClasses}>
-        {open ? (
-          <div data-aero-panel className={expanded ? 'flex h-full flex-col' : 'material-menu flex flex-col overflow-hidden'}>
-            <div className="flex items-center justify-between gap-2 border-b border-mono-800/70 px-4 py-2.5">
-              <div className="flex min-w-0 items-center gap-2">
-                <Radio className="h-4 w-4 shrink-0 text-positive-400" aria-hidden="true" />
-                <span className="text-label-14-strong text-heading">Aero</span>
-                <span className="hidden min-w-0 truncate text-label-12 normal-case text-muted sm:inline">
-                  {streaming || serverBusy ? 'working…' : projectName}
-                </span>
+      ) : chatgpt?.needsConnect ? <ChatGptConnectPrompt plan={chatgpt} /> : (
+        <>
+          <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-default px-3 py-2">
+            <Button variant="ghost" size="sm" disabled={busy || awaitingConversation || historyLoading} onClick={asyncHandler(handleNewConversation)} title={viewerMode || preview ? 'Clear this conversation and start fresh.' : 'Save this conversation and start fresh. Shared project notes are kept.'}>
+              <Plus className="size-4" aria-hidden="true" /> New conversation
+            </Button>
+            {!viewerMode && !preview && (
+              <Button ref={historyButton} variant={historyOpen ? 'secondary' : 'ghost'} size="sm" aria-expanded={historyOpen} aria-controls="aero-history" disabled={busy || awaitingConversation} onClick={() => { if (historyOpen) leaveHistory(); else void loadHistory() }}>
+                <History className="size-4" aria-hidden="true" /> History
+              </Button>
+            )}
+          </div>
+          {historyOpen ? (
+            <div id="aero-history" className="min-h-0 flex-1 overflow-y-auto px-4 py-3 text-copy-14 text-primary" aria-label="Conversation history">
+              <h3 className="mb-2 text-heading-14 text-heading">Conversations in {projectLabel}</h3>
+              {!history ? <p className="text-copy-14 text-secondary">{historyLoading ? 'Loading history…' : 'History could not be loaded. Close and reopen History to retry.'}</p> : history.conversations.length === 0 ? <p className="text-copy-14 text-secondary">No saved conversations yet. Your conversations will appear here.</p> : (
+                <ul className="divide-y divide-default">
+                  {history.conversations.map(conversation => (
+                    <li key={conversation.id} className="py-2">
+                      <div className="flex items-center gap-2">
+                        <button className="min-w-0 flex-1 rounded-md px-2 py-1 text-left hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-positive-500" disabled={streaming || serverBusy || changingConversation} onClick={() => { if (conversation.active) leaveHistory(); else void changeConversation(() => resumeAgentConversation(projectName, conversation.id)) }}>
+                          <span className="block truncate text-label-14 text-heading">{conversation.title}</span>
+                          <span className="text-label-12 text-secondary">{conversation.active ? 'Current · ' : ''}{new Date(conversation.updatedAt).toLocaleString()}</span>
+                        </button>
+                        <Button variant="ghost" size="sm" disabled={streaming || serverBusy || changingConversation} aria-label={`Delete conversation: ${conversation.title}`} onClick={() => setDeleteId(conversation.id)}>Delete</Button>
+                      </div>
+                      {deleteId === conversation.id && (
+                        <div role="group" aria-label="Confirm conversation deletion" className="mt-2 rounded-md border border-default p-3 text-label-14 text-secondary">
+                          <p>Delete this conversation permanently? Shared project notes will be kept.</p>
+                          <div className="mt-2 flex gap-2">
+                            <Button variant="destructive" size="sm" disabled={changingConversation} onClick={() => { void changeConversation(async () => { await deleteAgentConversation(projectName, conversation.id) }, true) }}>Delete conversation</Button>
+                            <Button variant="ghost" size="sm" disabled={changingConversation} onClick={() => setDeleteId(null)}>Cancel</Button>
+                          </div>
+                        </div>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {history?.nextOffset != null && <Button variant="ghost" size="sm" disabled={historyLoading} onClick={() => { void loadHistory(true) }}>{historyLoading ? 'Loading…' : 'Load more'}</Button>}
+            </div>
+          ) : <Transcript>
+            {transcriptError ? (
+              <div className="space-y-2" role="alert">
+                <p>{transcriptError}</p>
+                <Button size="sm" variant="outline" onClick={() => {
+                  setTranscriptError(null)
+                  setTranscriptAttempt(value => value + 1)
+                }}>Reload conversation</Button>
               </div>
-              <div className="flex min-w-0 items-center gap-1">
-                {/* Managed deployments do not name the answering provider: the
-                    client is buying an outcome, not choosing an engine. The
-                    picker, and the model behind it, stays operator-only. */}
-                {!managedSweeps && !viewerMode && !preview && (
+            ) : awaitingConversation && !serverBusy ? <p role="status">Loading conversation…</p> : null}
+            {conversationIsEmpty && !streaming && !serverBusy && !awaitingConversation && (
+              <div className="flex flex-col gap-3 py-2">
+                <p className="text-copy-14 text-secondary">
+                  {preview
+                    ? <>See how Aero answers about <span className="text-strong">{projectLabel}</span>. Choose a starting point.</>
+                    : <>Ask about <span className="text-strong">{projectLabel}</span> or choose a starting point.</>}
+                </p>
+                {!preview && <Button variant="outline" className="h-auto justify-start whitespace-normal py-3 text-left" onClick={() => { setDraft(`${starter} Include the dates, counts, comparison limits and a link to the saved evidence.`); textareaRef.current?.focus() }}>{starter}</Button>}
+                <StarterButtons onPick={(prompt) => {
+                  if (preview) void send(prompt)
+                  else { setDraft(prompt); textareaRef.current?.focus() }
+                }} />
+              </div>
+            )}
+            {renderTranscript(messages, projectName, turnProvider ?? null, liveTrail, streaming && !turnEnded, Boolean(streamingText.trim()), !viewerMode && !preview, modelOverride)}
+            {streaming && streamingText.trim() && (
+              <div className="mt-3">
+                <div className="mb-0.5 text-label-12 normal-case text-positive-400">Aero</div>
+                <AeroMarkdown content={streamingText} />
+              </div>
+            )}
+            {/* The preview answers nothing typed, so its starters stay in reach
+                after each answer instead of only in an empty conversation. */}
+            {preview && !conversationIsEmpty && !streaming && (
+              <div className="mt-4 flex flex-col gap-2 border-t border-subtle pt-3">
+                <p className="text-copy-13 text-secondary">Try another starting point.</p>
+                <StarterButtons onPick={(prompt) => { void send(prompt) }} />
+              </div>
+            )}
+          </Transcript>}
+
+            {(error || notice) && (
+              <div role={error ? 'alert' : 'status'} className="mx-3 my-2 flex max-h-[20dvh] flex-wrap items-center gap-2 overflow-auto material-base px-3 py-2 text-copy-14 text-secondary">
+                <span className="flex-1">{chatgptError?.text ?? error ?? notice}</span>
+                {chatgptError ? <ChatGptTurnErrorAction kind={chatgptError.kind} plan={chatgpt} /> : null}
+                {retry && !historyOpen && !streaming && (!chatgptError || chatgptError.kind === 'unavailable' || chatgptError.kind === 'failed') && (
+                  <Button variant="outline" size="sm" disabled={busy || awaitingConversation} onClick={() => { void send(retry.prompt, retry.context) }}>Retry</Button>
+                )}
+              </div>
+            )}
+
+          {preview && (
+            <p className="border-t border-subtle px-4 py-2 text-copy-13 text-secondary">
+              Sample answers on demo data.{' '}
+              <a
+                href={PREVIEW_SITE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-0.5 text-positive-400 underline decoration-positive-700 hover:decoration-positive-400"
+              >
+                Aero answers from your own Canonry data.
+                <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+                <span className="sr-only"> (opens in a new tab)</span>
+              </a>
+            </p>
+          )}
+
+          {reviewSweep && !historyOpen && (
+            <div className="mx-4 my-2 max-h-[25dvh] space-y-2 overflow-y-auto border-t border-default pt-3 text-copy-14 text-secondary">
+              <p className="text-label-14-strong text-primary">Entire project · {projectLabel}</p>
+              <p>Choose Run AI Visibility check to review the engines and scope. Provider charges apply.</p>
+              <div className="flex flex-wrap gap-2">
+                <Button asChild variant="outline" size="sm">
+                  <Link to="/projects/$projectName" params={{ projectName }} search={carryVisibilitySearch} onClick={closePanel}>Open AI Visibility</Link>
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => setReviewSweep(false)}>Cancel</Button>
+              </div>
+            </div>
+          )}
+          <div className="shrink-0 border-t border-default bg-bg px-4 py-3">
+            {!historyOpen && !preview && context && (
+              <div className="mb-2">
+                <ComposerScope projectName={projectName} projectLabel={projectLabel} context={context} />
+              </div>
+            )}
+            <div className="relative">
+              {!disabled && paletteMatches.length > 0 && (
+                <SlashPalette
+                  title={preview ? 'Starting points' : 'Commands'}
+                  matches={paletteMatches}
+                  selectedIndex={paletteIndex}
+                  onHover={setPaletteIndex}
+                  onPick={(cmd) => { textareaRef.current?.focus(); submit(cmd) }}
+                />
+              )}
+              <form
+                className="flex items-end gap-2 rounded-lg border border-strong bg-surface p-2 focus-within:ring-2 focus-within:ring-mono-400"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  submit(paletteMatches[paletteIndex])
+                }}
+              >
+                <textarea
+                  ref={textareaRef}
+                  value={draft}
+                  onChange={(e) => { setReviewSweep(false); setDraft(e.target.value) }}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing) return
+                    if (!disabled && paletteMatches.length > 0) {
+                      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                        e.preventDefault()
+                        const delta = e.key === 'ArrowDown' ? 1 : -1
+                        setPaletteIndex((i) => (i + delta + paletteMatches.length) % paletteMatches.length)
+                        return
+                      }
+                      if (e.key === 'Tab') {
+                        e.preventDefault()
+                        setDraft(`${paletteMatches[paletteIndex].command} `)
+                        return
+                      }
+                    }
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault()
+                      submit(paletteMatches[paletteIndex])
+                    }
+                  }}
+                  disabled={historyOpen || changingConversation}
+                  placeholder={historyOpen ? 'Open a conversation to continue…' : preview ? 'Type / for a starting point' : 'Ask Aero, or / for commands…'}
+                  aria-label="Message Aero"
+                  rows={expanded ? 3 : 1}
+                  className="min-w-0 flex-1 resize-none overflow-y-auto bg-transparent px-1 py-1.5 text-copy-14 text-primary placeholder:text-secondary focus:outline-none disabled:opacity-60"
+                />
+                {streaming ? (
+                  <Button type="button" variant="outline" size="sm" onClick={() => abortRef.current?.abort()} aria-label="Stop Aero">
+                    <Square className="h-3.5 w-3.5" aria-hidden="true" /> Stop
+                  </Button>
+                ) : (
+                  <Button type="submit" size="sm" disabled={!draft.trim() || disabled} aria-label="Send">
+                    <ArrowUp className="size-4" aria-hidden="true" />
+                  </Button>
+                )}
+              </form>
+            </div>
+            {!preview && (
+              <div className="mt-2 flex min-h-6 items-center justify-between gap-2">
+                <span className="shrink-0 text-label-13 text-secondary">{serverBusy ? 'Aero is working…' : 'Read-only'}</span>
+                {!managedSweeps && !viewerMode && (
                   <ProviderPicker
                     providers={providersQuery.data?.providers ?? []}
                     active={activeProvider}
@@ -834,234 +1220,66 @@ export function AeroBar({ projectName, projectLabel = projectName, context, prev
                     modelId={preferredModel}
                     fallbackModel={conversationModel}
                     onModelChange={value => { if (activeProvider) pickModel(activeProvider.id, value) }}
-                    disabled={streaming}
+                    disabled={busy}
                   />
                 )}
-                <button
-                  type="button"
-                  onClick={() => setExpanded((v) => !v)}
-                  className="shrink-0 rounded-md p-1.5 text-muted transition hover:bg-surface-inset hover:text-strong"
-                  aria-label={expanded ? 'Collapse' : 'Expand'}
-                  title={expanded ? 'Collapse' : 'Expand'}
-                >
-                  {expanded ? (
-                    <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  ) : (
-                    <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setExpanded(false)
-                    setOpen(false)
-                  }}
-                  className="shrink-0 rounded-md p-1.5 text-muted transition hover:bg-surface-inset hover:text-strong"
-                  aria-label="Close Aero"
-                >
-                  <X className="h-4 w-4" aria-hidden="true" />
-                </button>
               </div>
-            </div>
-
-            {chatgpt?.needsConnect ? <ChatGptConnectPrompt plan={chatgpt} /> : <>
-            <div className="flex flex-wrap items-center gap-2 border-b border-subtle px-4 py-2">
-              <Button variant="outline" size="sm" disabled={streaming || serverBusy || changingConversation} onClick={asyncHandler(handleNewConversation)} title={viewerMode || preview ? 'Clear this conversation and start fresh.' : 'Save this conversation and start fresh. Shared project notes are kept.'}>
-                <Plus className="h-3.5 w-3.5" aria-hidden="true" /> New conversation
-              </Button>
-              {!viewerMode && !preview && (
-                <Button variant="ghost" size="sm" aria-expanded={historyOpen} aria-controls="aero-history" disabled={changingConversation} onClick={() => { if (historyOpen) setHistoryOpen(false); else void loadHistory() }}>
-                  <History className="h-3.5 w-3.5" aria-hidden="true" /> History
-                </Button>
-              )}
-            </div>
-            {historyOpen ? (
-              <div id="aero-history" className={transcriptClasses} aria-label="Conversation history">
-                <h3 className="mb-2 text-heading-14 text-heading">Conversations in {projectLabel}</h3>
-                {!history ? <p className="text-copy-14 text-secondary">{historyLoading ? 'Loading history…' : 'History could not be loaded. Close and reopen History to retry.'}</p> : history.conversations.length === 0 ? <p className="text-copy-14 text-secondary">No saved conversations yet. Your conversations will appear here.</p> : (
-                  <ul className="divide-y divide-default">
-                    {history.conversations.map(conversation => (
-                      <li key={conversation.id} className="py-2">
-                        <div className="flex items-center gap-2">
-                          <button className="min-w-0 flex-1 rounded-md px-2 py-1 text-left hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-positive-500" disabled={streaming || serverBusy || changingConversation} onClick={() => { if (conversation.active) setHistoryOpen(false); else void changeConversation(() => resumeAgentConversation(projectName, conversation.id)) }}>
-                            <span className="block truncate text-label-14 text-heading">{conversation.title}</span>
-                            <span className="text-label-12 text-secondary">{conversation.active ? 'Current · ' : ''}{new Date(conversation.updatedAt).toLocaleString()}</span>
-                          </button>
-                          <Button variant="ghost" size="sm" disabled={streaming || serverBusy || changingConversation} aria-label={`Delete conversation: ${conversation.title}`} onClick={() => setDeleteId(conversation.id)}>Delete</Button>
-                        </div>
-                        {deleteId === conversation.id && (
-                          <div role="group" aria-label="Confirm conversation deletion" className="mt-2 rounded-md border border-default p-3 text-label-14 text-secondary">
-                            <p>Delete this conversation permanently? Shared project notes will be kept.</p>
-                            <div className="mt-2 flex gap-2">
-                              <Button variant="destructive" size="sm" disabled={changingConversation} onClick={() => { void changeConversation(async () => { await deleteAgentConversation(projectName, conversation.id) }, true) }}>Delete conversation</Button>
-                              <Button variant="ghost" size="sm" disabled={changingConversation} onClick={() => setDeleteId(null)}>Cancel</Button>
-                            </div>
-                          </div>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                {history?.nextOffset != null && <Button variant="ghost" size="sm" disabled={historyLoading} onClick={() => { void loadHistory(true) }}>{historyLoading ? 'Loading…' : 'Load more'}</Button>}
-              </div>
-            ) : <div ref={transcriptRef} className={transcriptClasses}>
-              {conversationIsEmpty && !streaming && (
-                <div className="flex flex-col gap-3 py-2">
-                  <p className="text-copy-14 text-secondary">
-                    {preview
-                      ? <>See how Aero answers about <span className="text-strong">{projectLabel}</span>. Choose a starting point.</>
-                      : <>Ask about <span className="text-strong">{projectLabel}</span> or choose a starting point.</>}
-                  </p>
-                  <StarterButtons onPick={(prompt) => { void send(prompt) }} />
-                </div>
-              )}
-              {renderTranscript(messages, projectName, turnProvider ?? null, scope, liveTrail, streaming && !turnEnded, Boolean(streamingText.trim()), !viewerMode && !preview, modelOverride)}
-              {streaming && streamingText.trim() && (
-                <div className="mt-3">
-                  <div className="mb-0.5 text-label-12 normal-case text-positive-400">Aero</div>
-                  <AeroMarkdown content={streamingText} />
-                </div>
-              )}
-              {/* The preview answers nothing typed, so its starters stay in reach
-                  after each answer instead of only in an empty conversation. */}
-              {preview && !conversationIsEmpty && !streaming && (
-                <div className="mt-4 flex flex-col gap-2 border-t border-subtle pt-3">
-                  <p className="text-copy-13 text-secondary">Try another starting point.</p>
-                  <StarterButtons onPick={(prompt) => { void send(prompt) }} />
-                </div>
-              )}
-            </div>}
-
-              {(error || notice) && (
-                <div role={error ? 'alert' : 'status'} className="mx-3 my-2 flex flex-wrap items-center gap-2 material-base px-3 py-2 text-label-14 text-secondary">
-                  <span className="flex-1">{chatgptError?.text ?? error ?? notice}</span>
-                  {chatgptError ? <ChatGptTurnErrorAction kind={chatgptError.kind} plan={chatgpt} /> : null}
-                  {retry && !streaming && (!chatgptError || chatgptError.kind === 'unavailable' || chatgptError.kind === 'failed') && <Button variant="outline" size="sm" onClick={() => {
-                    if (scope === 'all') { setDraft(retry.prompt); textareaRef.current?.focus() }
-                    else void send(retry.prompt, retry.context)
-                  }}>{scope === 'all' ? 'Review prompt' : 'Retry'}</Button>}
-                </div>
-              )}
-
-            {preview && (
-              <p className="border-t border-subtle px-4 py-2 text-copy-13 text-secondary">
-                Sample answers on demo data.{' '}
-                <a
-                  href={PREVIEW_SITE_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-0.5 text-positive-400 underline decoration-positive-700 hover:decoration-positive-400"
-                >
-                  Aero answers from your own Canonry data.
-                  <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
-                  <span className="sr-only"> (opens in a new tab)</span>
-                </a>
-              </p>
             )}
-
-            <div className="relative">
-              {!historyOpen && paletteMatches.length > 0 && (
-                <SlashPalette
-                  title={preview ? 'Starting points' : 'Commands'}
-                  matches={paletteMatches}
-                  selectedIndex={paletteIndex}
-                  onHover={setPaletteIndex}
-                  onPick={(cmd) => {
-                    setDraft('')
-                    textareaRef.current?.focus()
-                    if (cmd.action === 'new') void handleNewConversation()
-                    else void send(cmd.prompt)
-                  }}
-                />
-              )}
-              <form
-                className="flex items-end gap-2 border-t border-mono-800/70 bg-bg/80 px-3 py-2.5"
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  if (paletteMatches.length > 0) {
-                    const cmd = paletteMatches[paletteIndex]
-                    setDraft('')
-                    if (cmd.action === 'new') void handleNewConversation()
-                    else void send(cmd.prompt)
-                    return
-                  }
-                  void send(draft)
-                }}
-              >
-                <textarea
-                  ref={textareaRef}
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (paletteMatches.length > 0) {
-                      if (e.key === 'ArrowDown') {
-                        e.preventDefault()
-                        setPaletteIndex((i) => (i + 1) % paletteMatches.length)
-                        return
-                      }
-                      if (e.key === 'ArrowUp') {
-                        e.preventDefault()
-                        setPaletteIndex((i) => (i - 1 + paletteMatches.length) % paletteMatches.length)
-                        return
-                      }
-                      if (e.key === 'Tab') {
-                        e.preventDefault()
-                        const cmd = paletteMatches[paletteIndex]
-                        setDraft(`${cmd.command} `)
-                        return
-                      }
-                      if (e.key === 'Escape') {
-                        e.preventDefault()
-                        setDraft('')
-                        return
-                      }
-                    }
-                    if (e.key === 'Enter' && !e.shiftKey) {
-                      e.preventDefault()
-                      if (paletteMatches.length > 0) {
-                        const cmd = paletteMatches[paletteIndex]
-                        setDraft('')
-                        if (cmd.action === 'new') void handleNewConversation()
-                        else void send(cmd.prompt)
-                      } else {
-                        void send(draft)
-                      }
-                    }
-                  }}
-                  disabled={historyOpen || changingConversation}
-                  placeholder={historyOpen ? 'Open a conversation to continue…' : preview ? 'Type / for a starting point' : 'Ask Aero, or / for commands…'}
-                  aria-label="Message Aero"
-                  rows={expanded ? 3 : 1}
-                  className="flex-1 resize-none overflow-y-auto bg-transparent text-copy-14 text-heading placeholder:text-mono-600 focus:outline-none disabled:opacity-60"
-                />
-                {streaming ? (
-                  <Button type="button" variant="outline" size="sm" onClick={() => abortRef.current?.abort()} aria-label="Stop Aero">
-                    <Square className="h-3.5 w-3.5" aria-hidden="true" /> Stop
-                  </Button>
-                ) : (
-                  <Button type="submit" size="sm" disabled={!draft.trim() || historyOpen || changingConversation || serverBusy} aria-label="Send">
-                    <ArrowUp className="h-4 w-4" aria-hidden="true" />
-                  </Button>
-                )}
-              </form>
-              {chatgpt ? <ChatGptPlanLine plan={chatgpt} disabled={streaming} /> : null}
-            </div>
-            </>}
           </div>
-        ) : (
-          <button
-            type="button"
-            onClick={() => { setOpen(true); trackUiAction('aero.open') }}
-            className="material-small flex w-full items-center justify-between px-4 py-2 text-left text-button-14 text-secondary transition hover:bg-bg-elevated hover:text-strong"
-          >
-            <span className="flex items-center gap-2">
-              <Radio className="h-4 w-4 text-positive-400" aria-hidden="true" />
-              {chatgpt?.needsConnect ? 'Connect ChatGPT to use Aero' : <>Ask Aero about {projectLabel}…</>}
-            </span>
-          </button>
-        )}
-      </div>
+          {chatgpt ? <ChatGptPlanLine plan={chatgpt} disabled={busy} /> : null}
+        </>
+      )}
     </div>
+  )
+
+  return (
+    <>
+      <Button
+        ref={trigger}
+        type="button"
+        size="sm"
+        variant="secondary"
+        data-aero-trigger
+        className="max-sm:gap-1 max-sm:px-2"
+        aria-label={title}
+        title={title}
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
+        onClick={() => {
+          if (open) closePanel()
+          else { rememberReportPosition(); setOpen(true); trackUiAction('aero.open') }
+        }}
+      >
+        <Radio className="size-4" aria-hidden="true" />
+        <span>Ask Aero</span>
+      </Button>
+      {open && dock && !expanded ? createPortal(
+        <aside id={panelId} aria-label={title} className="aero-dock" style={{ width: DOCK_WIDTH }} onKeyDown={event => {
+          if (event.key === 'Escape' && !event.defaultPrevented) dismiss()
+        }}>
+          {panel}
+        </aside>, dock,
+      ) : null}
+      {modal && (
+        <Dialog.Root open onOpenChange={value => { if (!value) closePanel() }}>
+          <Dialog.Portal>
+            <Dialog.Overlay className="fixed inset-0 z-50 bg-bg" />
+            <Dialog.Content
+              id={panelId}
+              ref={dialog}
+              className="fixed inset-x-0 top-0 z-50 h-dvh overflow-hidden bg-bg"
+              aria-describedby={undefined}
+              onOpenAutoFocus={event => { event.preventDefault(); closeButton.current?.focus() }}
+              onCloseAutoFocus={event => event.preventDefault()}
+              onEscapeKeyDown={event => { event.preventDefault(); dismiss() }}
+            >
+              <Dialog.Title className="sr-only">{title}</Dialog.Title>
+              {panel}
+            </Dialog.Content>
+          </Dialog.Portal>
+        </Dialog.Root>
+      )}
+    </>
   )
 }
 
@@ -1075,15 +1293,13 @@ function modelIdProblem(provider: AgentProviderId, id: string): string | null {
 type MenuPosition = { top?: number; bottom?: number; right: number; maxHeight: number }
 
 /**
- * Header menu for Aero's provider and model. It lists the providers that have
+ * Composer menu for Aero's provider and model. It lists the providers that have
  * a key, then the active provider's short model list, a typed "Other model"
  * and a link to set up another provider. The choices live in AeroBar state +
  * localStorage per project, so they survive refreshes; the default model is
  * stored as no choice, so a conversation follows future defaults.
  *
- * The menu renders into document.body with fixed positioning: the compact
- * Aero panel clips its own overflow, so an in-panel popover lost most of its
- * rows. It opens toward the larger space and scrolls inside that space.
+ * Keep the menu in the active dialog so the focus trap includes its items.
  */
 function ProviderPicker({
   providers,
@@ -1333,7 +1549,7 @@ function ProviderPicker({
             </div>
           )}
         </div>,
-        document.body,
+        triggerRef.current?.closest('[role="dialog"]') ?? document.body,
       )}
     </>
   )
@@ -1428,16 +1644,17 @@ function SlashPalette({
 /** The four analysis starters, shown as buttons. */
 function StarterButtons({ onPick }: { onPick: (prompt: string) => void }) {
   return (
-    <div className="flex flex-wrap gap-1.5">
+    <div className="grid grid-cols-2 gap-2">
       {STARTER_PROMPTS.map((s) => (
-        <button
+        <Button
           key={s.label}
           type="button"
           onClick={() => onPick(s.prompt)}
-          className="rounded-md border border-base bg-bg-elevated/70 px-3 py-1.5 text-button-14 text-neutral transition hover:border-strong hover:bg-mono-800/70 hover:text-heading"
+          size="sm"
+          variant="secondary"
         >
           {s.label}
-        </button>
+        </Button>
       ))}
     </div>
   )
@@ -1472,7 +1689,7 @@ function messageKey(message: AeroMessage, fallbackIndex: number): string {
  * included, close it too. System wake-ups are hidden: they're an internal
  * follow-up plumbing detail.
  *
- * `projectName` + `providerOverride` + `scope` let user bubbles render a
+ * `projectName` + `providerOverride` let user bubbles render a
  * "copy as CLI" affordance reproducing the turn via `canonry agent ask` —
  * including the current tool-scope so a pasted command cannot quietly
  * escalate from read-only to write-capable.
@@ -1484,7 +1701,6 @@ function renderTranscript(
   messages: AeroMessage[],
   projectName: string,
   providerOverride: AgentProviderId | null,
-  scope: AeroToolScope,
   liveTrail: ToolTrail[],
   streaming: boolean,
   answerStreaming: boolean,
@@ -1534,7 +1750,6 @@ function renderTranscript(
           projectName={projectName}
           providerOverride={providerOverride}
           modelOverride={modelOverride}
-          scope={scope}
           context={msg.aeroContext}
           cliCopy={cliCopy}
         />,
@@ -1597,7 +1812,6 @@ function UserMessageRow({
   projectName,
   providerOverride,
   modelOverride,
-  scope,
   context,
   cliCopy = true,
 }: {
@@ -1605,7 +1819,6 @@ function UserMessageRow({
   projectName: string
   providerOverride: AgentProviderId | null
   modelOverride?: string
-  scope: AeroToolScope
   context?: AgentViewContext
   /** False for a viewer: the command needs an operator's key to run. */
   cliCopy?: boolean
@@ -1613,8 +1826,8 @@ function UserMessageRow({
   const [copied, setCopied] = useState(false)
 
   const cliCommand = useMemo(
-    () => buildAgentAskCommand(projectName, text, providerOverride, scope, context, modelOverride),
-    [projectName, text, providerOverride, scope, context, modelOverride],
+    () => buildAgentAskCommand(projectName, text, providerOverride, context, modelOverride),
+    [projectName, text, providerOverride, context, modelOverride],
   )
 
   async function handleCopy() {
@@ -1636,7 +1849,7 @@ function UserMessageRow({
         {cliCopy && <button
           type="button"
           onClick={asyncHandler(handleCopy)}
-          className="inline-flex items-center gap-1 rounded border border-mono-800/70 bg-bg/60 px-1.5 py-0.5 text-button-14 text-secondary opacity-0 transition hover:border-strong hover:text-heading group-hover:opacity-100 focus:opacity-100"
+          className="inline-flex items-center gap-1 rounded border border-mono-800/70 bg-bg/60 px-1.5 py-0.5 text-button-14 text-secondary opacity-0 transition hover:border-strong hover:text-heading group-hover:opacity-100 focus:opacity-100 pointer-coarse:opacity-100"
           aria-label="Copy as CLI command"
           title={cliCommand}
         >
@@ -1653,6 +1866,7 @@ function UserMessageRow({
           )}
         </button>}
       </div>
+      {context && <div className="mb-1.5"><AeroScope context={context} /></div>}
       <div className="whitespace-pre-wrap">{text}</div>
     </div>
   )
@@ -1663,22 +1877,19 @@ function UserMessageRow({
  * Single-quoted for predictable shell behavior — any embedded single quotes
  * are escaped via the standard `'\''` POSIX trick.
  *
- * Emits `--scope read-only` when the UI ran in safe mode so a pasted command
- * cannot quietly upgrade to write-capable. The CLI default (`all`) matches
- * the server default, so we omit the flag in that case to keep pastes terse.
+ * Include the dashboard's read-only scope explicitly on every paste.
  */
 function buildAgentAskCommand(
   projectName: string,
   prompt: string,
   providerOverride: AgentProviderId | null,
-  scope: AeroToolScope,
   context?: AgentViewContext,
   modelOverride?: string,
 ): string {
   const parts = ['canonry', 'agent', 'ask', shellQuote(projectName), shellQuote(prompt)]
   if (providerOverride) parts.push('--provider', providerOverride)
   if (modelOverride) parts.push('--model', shellQuote(modelOverride))
-  if (scope === 'read-only') parts.push('--scope', 'read-only')
+  parts.push('--scope', 'read-only')
   if (context) parts.push('--context', shellQuote(JSON.stringify(context)))
   return parts.join(' ')
 }
@@ -2114,13 +2325,13 @@ function AeroMarkdown({ content }: { content: string }) {
           ),
           table: (props) => (
             <div className="mb-2 overflow-x-auto">
-              <table {...props} className="w-full border-collapse text-label-12" />
+              <table {...props} className="w-full border-collapse wrap-normal text-label-13" />
             </div>
           ),
           thead: (props) => <thead {...props} className="border-b border-base" />,
-          th: (props) => <th {...props} className="px-2 py-1 text-left text-label-14-strong text-neutral" />,
+          th: (props) => <th {...props} className="px-1.5 py-1 text-left text-label-13-strong text-neutral" />,
           tr: (props) => <tr {...props} className="border-b border-mono-900" />,
-          td: (props) => <td {...props} className="px-2 py-1 text-strong" />,
+          td: (props) => <td {...props} className="px-1.5 py-1 text-strong" />,
           blockquote: (props) => (
             <blockquote
               {...props}
@@ -2174,7 +2385,8 @@ export function AeroBarHost() {
     staleTime: 60_000,
   })
 
-  const fallback = aeroViewFromLocation(location.pathname, location.search)
+  const canResearch = canUseResearchWorkspace(account?.role, account?.role === 'viewer' ? getViewerResearchConfig() : null)
+  const fallback = aeroViewFromLocation(location.pathname, location.search, canResearch)
   const projects = projectsQuery.data ?? []
   const resolved =
     projects.find((p) => p.id === urlSegment) ?? projects.find((p) => p.name === urlSegment)

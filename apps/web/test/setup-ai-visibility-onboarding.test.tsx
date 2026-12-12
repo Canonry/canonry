@@ -70,6 +70,7 @@ function renderProjectSetup(options: {
   complete?: boolean
   providerReady?: boolean
   projectProviders?: string[]
+  projectPreferences?: { providerModels: Record<string, string>; providerDispatchModes: Record<string, 'batch' | 'sync'> }
   readyProviderNames?: string[]
   cdpStatus?: { connected?: boolean; browserVersion?: string }
   cdpResponse?: () => Response | Promise<Response>
@@ -105,6 +106,8 @@ function renderProjectSetup(options: {
   }))
   const project = structuredClone(fixture.dashboard.projects[0]!)
   project.project.providers = options.projectProviders ?? project.project.providers
+  if (options.projectPreferences) Object.assign(project.project, options.projectPreferences)
+  if (options.openRouter) project.project.configRevision = 7
   fixture.dashboard.projects = [project]
   fixture.dashboard.runs = options.complete
     ? fixture.dashboard.runs.filter(run => run.projectId === project.project.id)
@@ -147,7 +150,10 @@ function renderProjectSetup(options: {
   const restore = mockFetch(async (url, init) => {
     requests.push({ path: pathOf(url), method: init?.method, body: init?.body })
     if (options.openRouter && pathOf(url) === `/api/v1/projects/${encodeURIComponent(project.project.name)}`) {
-      if (init?.method === 'PUT') Object.assign(project.project, JSON.parse(String(init.body)))
+      if (init?.method === 'PATCH') {
+        const { providers, providerModels } = JSON.parse(String(init.body))
+        return jsonResponse({ ...project.project, providers, providerModels, configRevision: 8 })
+      }
       return jsonResponse(project.project)
     }
     if (pathOf(url) === '/api/v1/projects' || pathOf(url).split('?')[0] === '/api/v1/runs') return jsonResponse([])
@@ -207,6 +213,14 @@ function renderProjectSetup(options: {
       project.project.name = name
       rendered.rerender(content())
     },
+    finishBaselineWithUnfinishedSibling: () => {
+      const sibling = structuredClone(project)
+      sibling.project.id = 'second-project'
+      sibling.project.name = 'second-project'
+      fixture.dashboard.projects.push(sibling)
+      project.queryCounts.total = 1
+      rendered.rerender(content())
+    },
     markProviderReady: (name: string) => {
       fixture.dashboard.settings.providerStatuses = fixture.dashboard.settings.providerStatuses.map(provider => (
         provider.name.toLowerCase() === name.toLowerCase() ? { ...provider, state: 'ready' } : provider
@@ -234,9 +248,9 @@ test('picks and saves several OpenRouter models in the AI engine step before all
   fireEvent.click(within(picker).getByRole('checkbox', { name: 'Model B' }))
   fireEvent.click(within(picker).getByRole('button', { name: 'Save 2 models' }))
   const projectPath = `/api/v1/projects/${encodeURIComponent(projectName)}`
-  await waitFor(() => expect(requests.some(request => request.path === projectPath && request.method === 'PUT')).toBe(true))
-  const saveIndex = requests.findIndex(request => request.path === projectPath && request.method === 'PUT')
-  expect(JSON.parse(String(requests[saveIndex]?.body))).toMatchObject({ providers: ['openrouter:vendor/model-a', 'openrouter:vendor/model-b'], providerModels: {} })
+  await waitFor(() => expect(requests.some(request => request.path === projectPath && request.method === 'PATCH')).toBe(true))
+  const saveIndex = requests.findIndex(request => request.path === projectPath && request.method === 'PATCH')
+  expect(JSON.parse(String(requests[saveIndex]?.body))).toEqual({ expectedConfigRevision: 7, providers: ['openrouter:vendor/model-a', 'openrouter:vendor/model-b'], providerModels: {} })
   // Readiness is read again after the save, and the step now reads as configured.
   await waitFor(() => expect(requests.slice(saveIndex + 1).some(request => request.path === '/api/v1/projects' && request.method === 'GET')).toBe(true))
   expect(await screen.findByText(PROVIDER_CONNECTION_TEST_COPY.savedNotVerified)).toBeTruthy()
@@ -253,6 +267,39 @@ test('picks and saves several OpenRouter models in the AI engine step before all
   await waitFor(() => expect(launch.disabled).toBe(false))
   expect(screen.getByText('Change engines', { selector: 'summary' }).closest('details')?.open).toBe(false)
   expect(requests.some(request => request.path.endsWith('/runs') && request.method === 'POST')).toBe(false)
+})
+
+test('first-sweep model selection preserves disconnected engines and never silently drops an unchosen route preference', async () => {
+  const catalog = openRouterSettings([{ id: 'vendor/model-a', displayName: 'Model A' }, { id: 'vendor/model-b', displayName: 'Model B' }])
+  const { requests, projectName } = renderProjectSetup({
+    panel: true, openRouter: true, projectProviders: [], readyProviderNames: [],
+    projectPreferences: {
+      providerModels: { openai: 'gpt-5-mini', 'openrouter:vendor/model-b': 'vendor/model-b' },
+      providerDispatchModes: { claude: 'batch' },
+    },
+    settingsResponse: () => jsonResponse({ ...catalog, providers: [
+      ...catalog.providers,
+      { name: 'openai', displayName: 'OpenAI', configured: false },
+      { name: 'claude', displayName: 'Claude', configured: false },
+      { name: 'gemini', displayName: 'Gemini', configured: false },
+    ] }),
+  })
+  const picker = within(await screen.findByRole('group', { name: 'Choose OpenRouter models' }))
+  const writes = () => requests.filter(request => request.method === 'PATCH')
+  fireEvent.click(picker.getByRole('checkbox', { name: 'Model A' }))
+  fireEvent.click(picker.getByRole('button', { name: 'Save 1 model' }))
+  expect((await picker.findByRole('alert')).textContent).toBe('Saving would remove preferences for openrouter:vendor/model-b. Review the engines in Project settings.')
+  expect(writes()).toEqual([])
+  expect(screen.getByText(/OpenAI, Claude will resume when reconnected/)).toBeTruthy()
+  fireEvent.click(picker.getByRole('checkbox', { name: 'Model B' }))
+  fireEvent.click(picker.getByRole('button', { name: 'Save 2 models' }))
+  await waitFor(() => expect(writes()).toHaveLength(1))
+  expect(writes()[0]?.path).toBe(`/api/v1/projects/${encodeURIComponent(projectName)}`)
+  expect(JSON.parse(String(writes()[0]?.body))).toEqual({
+    expectedConfigRevision: 7,
+    providers: ['openai', 'claude', 'openrouter:vendor/model-a', 'openrouter:vendor/model-b'],
+    providerModels: { openai: 'gpt-5-mini', 'openrouter:vendor/model-b': 'vendor/model-b' },
+  })
 })
 
 test('a corrected OpenRouter key refreshes the model list without leaving the step', async () => {
@@ -530,8 +577,8 @@ function renderColdScopedSetup(readinessResponse: () => Response | Promise<Respo
     if (path === '/api/v1/runs/scoped-run') return runDetailsResponse?.() ?? jsonResponse(run)
     if (path.endsWith('/queries')) {
       if (init?.method === 'PUT') {
-        const body = JSON.parse(String(init.body)) as { queries: string[] }
-        queries = body.queries.map((query, index) => ({ id: `query-${index}`, query }))
+        const body = JSON.parse(String(init.body)) as { replacement: string[]; expectedQueries: string[] }
+        queries = body.replacement.map((query, index) => ({ id: `query-${index}`, query }))
       }
       return jsonResponse(queries)
     }
@@ -718,8 +765,87 @@ test('lets an existing query list be refined with researched queries before cont
   fireEvent.click(screen.getByRole('button', { name: 'Save 2 queries' }))
   expect(await screen.findByRole('heading', { name: 'Run your first AI Visibility check' })).toBeTruthy()
   expect(requests.find(request => request.method === 'PUT' && request.path === `/api/v1/projects/${encodeURIComponent(projectName)}/queries`)).toMatchObject({
-    body: JSON.stringify({ queries: ['best local dentist', 'researched dental query'] }),
+    body: JSON.stringify({ replacement: ['best local dentist', 'researched dental query'], expectedQueries: ['best local dentist'] }),
   })
+})
+
+test('a restored setup draft must reconcile a saved query added in another tab before replacing the list', async () => {
+  const original = { id: 'query-1', query: 'best local dentist' }
+  const other = { id: 'query-2', query: 'emergency dentist open Sunday' }
+  const mine = { id: 'query-3', query: 'dentists who treat children' }
+  const options = { panel: true, panelStep: 'queries' as const }
+  renderProjectSetup({ ...options, queryResponse: () => jsonResponse([original]) })
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit queries' }))
+  const draft = [original.query, mine.query].join('\n')
+  fireEvent.change(screen.getByLabelText('Queries (one per line)'), { target: { value: draft } })
+  cleanup()
+
+  const { requests } = renderProjectSetup({
+    ...options,
+    queryResponse: init => jsonResponse(init?.method === 'PUT' ? [original, other, mine] : [original, other]),
+  })
+  expect(await screen.findByLabelText('Queries (one per line)')).toHaveProperty('value', draft)
+  expect(screen.getByRole('button', { name: 'Save 2 queries' })).toHaveProperty('disabled', true)
+  expect(screen.getByText(other.query)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Combine lists' }))
+  expect(screen.getByLabelText('Queries (one per line)')).toHaveProperty('value', [original.query, other.query, mine.query].join('\n'))
+  expect(requests.filter(request => request.method === 'PUT')).toEqual([])
+  fireEvent.click(screen.getByRole('button', { name: 'Save 3 queries' }))
+  await screen.findByRole('heading', { name: 'Run your first AI Visibility check' })
+  expect(JSON.parse(String(requests.find(request => request.method === 'PUT')?.body))).toEqual({
+    replacement: [original.query, other.query, mine.query], expectedQueries: [original.query, other.query],
+  })
+})
+
+test('a rejected first save refreshes the changed list and keeps the draft until the operator chooses the saved queries', async () => {
+  const saved = { id: 'query-7', query: 'dentist taking new patients' }
+  let changed = false
+  const { requests } = renderProjectSetup({
+    panel: false,
+    queryResponse: init => {
+      if (init?.method !== 'PUT') return jsonResponse(changed ? [saved] : [])
+      changed = true
+      return jsonResponse({ error: { code: 'CONFLICT', message: 'Saved queries changed.' } }, 409)
+    },
+  })
+  const query = 'dentists open evenings'
+  fireEvent.change(await screen.findByLabelText('Queries (one per line)'), { target: { value: query } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save 1 query' }))
+  await screen.findByText(saved.query)
+  expect(screen.getByLabelText('Queries (one per line)')).toHaveProperty('value', query)
+  expect(screen.getByRole('button', { name: 'Save 1 query' })).toHaveProperty('disabled', true)
+  fireEvent.click(screen.getByRole('button', { name: 'Use saved list' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Edit queries' }))
+  expect(screen.getByLabelText('Queries (one per line)')).toHaveProperty('value', saved.query)
+  expect(requests.filter(request => request.method === 'PUT').map(request => JSON.parse(String(request.body)))).toEqual([
+    { replacement: [query], expectedQueries: [] },
+  ])
+})
+
+test('restores an unfinished query edit before the engine form after reload', async () => {
+  renderProjectSetup({ panel: true, panelStep: 'queries', providerReady: false })
+  fireEvent.change(await screen.findByLabelText('Queries (one per line)'), { target: { value: 'wedding hotels in Banff' } })
+  cleanup()
+  renderProjectSetup({ panel: true, providerReady: false })
+  expect(await screen.findByLabelText('Queries (one per line)')).toHaveProperty('value', 'wedding hotels in Banff')
+})
+
+test('reviews the published query list separately from the unassigned library', async () => {
+  const plannedQueries = [{ id: 'frozen', query: 'hotels near Banff' }]
+  const unassignedQueries = [{ id: 'new', query: 'ski lodges in Jasper' }]
+  renderProjectSetup({
+    panel: true, panelStep: 'first-check',
+    queryResponse: () => jsonResponse([...plannedQueries, ...unassignedQueries]),
+    previewResponse: () => jsonResponse({
+      ...runPreviewFixture(1), mode: 'advanced', revision: 4, assignmentCount: 2, plannedQueries, unassignedQueries,
+    }),
+  })
+  fireEvent.click(await screen.findByText('Review saved queries', { selector: 'summary' }))
+  const list = screen.getByRole('list', { name: 'Queries in this check' })
+  expect(within(list).getAllByRole('listitem').map(row => row.textContent)).toEqual(['hotels near Banff'])
+  fireEvent.click(screen.getByText('1 saved but unassigned'))
+  expect(screen.getByRole('list', { name: 'Saved queries outside the published plan' }).textContent).toBe('ski lodges in Jasper')
+  expect(screen.getByRole('link', { name: 'Assign queries' }).getAttribute('href')).toContain('/portfolio')
 })
 
 test('lets a project save queries before an engine is connected, then the check leads back to the AI engine step', async () => {
@@ -728,6 +854,7 @@ test('lets a project save queries before an engine is connected, then the check 
     panel: true,
     panelStep: 'queries',
     providerReady: false,
+    previewResponse: () => jsonResponse({ ...runPreviewFixture(1, false), engines: [], requestCount: 0, expectedRequestCount: 0 }),
     queryResponse: init => {
       if (init?.method === 'PUT') saved = [{ id: 'query-1', query: 'best local dentist' }]
       return jsonResponse(saved)
@@ -742,6 +869,9 @@ test('lets a project save queries before an engine is connected, then the check 
   // The check cannot run without an engine, so its one action is to connect one, not a disabled run.
   expect(screen.queryByRole('button', { name: 'Run first check' })).toBeNull()
   expect(screen.queryByText(/provider allowed by this project/i)).toBeNull()
+  const details = await screen.findByRole('region', { name: 'Check details' })
+  expect(details.textContent).toContain('1 query saved')
+  expect(details.textContent).not.toContain('0 answers')
   const connect = screen.getByRole('button', { name: 'Connect an AI engine' })
   expect(connect.classList.contains('bg-accent')).toBe(true)
   fireEvent.click(connect)
@@ -1434,6 +1564,30 @@ test('switching setup projects isolates the unsaved query draft', async () => {
 })
 
 
+test('global setup stays on the same project when another becomes next in line and waits for its save before leaving', async () => {
+  let finishSave!: (response: Response) => void
+  const pending = new Promise<Response>(resolve => { finishSave = resolve })
+  const original = { id: 'query-1', query: 'best local dentist' }
+  const { requests, finishBaselineWithUnfinishedSibling, projectName } = renderProjectSetup({
+    panel: false,
+    projectScoped: false,
+    readyProviderNames: ['gemini'],
+    queryResponse: init => init?.method === 'PUT' ? pending : jsonResponse([original]),
+  })
+  await screen.findByRole('heading', { name: 'Add competitors' })
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Edit queries' }))
+  fireEvent.change(screen.getByLabelText('Queries (one per line)'), { target: { value: 'best local dentist\nemergency dentists' } })
+  finishBaselineWithUnfinishedSibling()
+  fireEvent.click(screen.getByRole('button', { name: 'Save 2 queries' }))
+  await waitFor(() => expect(requests.some(request => request.method === 'PUT')).toBe(true))
+  const queryPaths = requests.filter(request => request.path.endsWith('/queries')).map(request => request.path)
+  expect(new Set(queryPaths)).toEqual(new Set([`/api/v1/projects/${encodeURIComponent(projectName)}/queries`]))
+  expect(screen.getByRole('button', { name: 'Skip for now' })).toHaveProperty('disabled', true)
+  finishSave(jsonResponse([original, { id: 'query-2', query: 'emergency dentists' }]))
+  expect(await screen.findByRole('heading', { name: 'Add competitors' })).toBeTruthy()
+})
+
 test('global setup reset preserves queries saved during this visit', async () => {
   let saved = [{ id: 'saved-a', query: 'saved query A' }]
   const { requests } = renderProjectSetup({
@@ -1451,7 +1605,7 @@ test('global setup reset preserves queries saved during this visit', async () =>
   fireEvent.change(screen.getByLabelText('Queries (one per line)'), { target: { value: 'saved query A\nsaved query B' } })
   fireEvent.click(screen.getByRole('button', { name: 'Save 2 queries' }))
   await screen.findByRole('heading', { name: 'Add competitors' })
-  expect(requests.find(request => request.method === 'PUT' && request.path.endsWith('/queries'))?.body).toBe(JSON.stringify({ queries: ['saved query A', 'saved query B'] }))
+  expect(requests.find(request => request.method === 'PUT' && request.path.endsWith('/queries'))?.body).toBe(JSON.stringify({ replacement: ['saved query A', 'saved query B'], expectedQueries: ['saved query A'] }))
   fireEvent.click(screen.getByRole('button', { name: 'Back' }))
   fireEvent.click(screen.getByRole('button', { name: 'Reset unsaved fields' }))
   fireEvent.click(screen.getByRole('button', { name: 'Edit queries' }))
@@ -1473,8 +1627,8 @@ test('counts and saves a pasted repeat once, then reviews the canonical saved qu
   expect(within(screen.getByRole('region', { name: 'Add queries' })).getByText('1 query')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Save 1 query' }))
   await screen.findByRole('heading', { name: 'Run your first AI Visibility check' })
-  expect(requests.find(request => request.method === 'PUT' && request.path.endsWith('/queries'))?.body).toBe(JSON.stringify({ queries: ['best local dentist'] }))
-  fireEvent.click(screen.getByText('Review saved queries', { selector: 'summary' }))
+  expect(requests.find(request => request.method === 'PUT' && request.path.endsWith('/queries'))?.body).toBe(JSON.stringify({ replacement: ['best local dentist'], expectedQueries: [] }))
+  fireEvent.click(await screen.findByText('Review saved queries', { selector: 'summary' }))
   expect(within(screen.getByRole('list', { name: 'Queries in this check' })).getAllByRole('listitem').map(item => item.textContent)).toEqual(['best local dentist'])
   const checkDetails = await screen.findByRole('region', { name: 'Check details' })
   expect(within(checkDetails).getByText((_, element) => element?.tagName === 'P' && element.textContent === '1 query')).toBeTruthy()
@@ -1625,7 +1779,7 @@ test('appends only new generated queries, says how many repeats it skipped, and 
   const { requests } = renderProjectSetup({
     panel: false,
     queryResponse: init => jsonResponse(init?.method === 'PUT'
-      ? (JSON.parse(String(init.body)) as { queries: string[] }).queries.map((query, index) => ({ id: `query-${index}`, query }))
+      ? (JSON.parse(String(init.body)) as { replacement: string[]; expectedQueries: string[] }).replacement.map((query, index) => ({ id: `query-${index}`, query }))
       : []),
     generateResponse: () => generated[attempt++]!(),
   })
@@ -1654,7 +1808,8 @@ test('appends only new generated queries, says how many repeats it skipped, and 
   fireEvent.click(screen.getByRole('button', { name: 'Save 5 queries' }))
   await screen.findByRole('heading', { name: 'Run your first AI Visibility check' })
   expect(requests.find(request => request.method === 'PUT' && request.path.endsWith('/queries'))?.body).toBe(JSON.stringify({
-    queries: ['best local dentist', 'kids dentist', 'emergency dentist', 'family dentist', 'teeth whitening'],
+    replacement: ['best local dentist', 'kids dentist', 'emergency dentist', 'family dentist', 'teeth whitening'],
+    expectedQueries: [],
   }))
 })
 

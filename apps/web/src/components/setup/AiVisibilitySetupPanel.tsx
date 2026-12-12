@@ -92,11 +92,12 @@ function usePanelReads(projectName: string) {
  * tracker shows the check's progress and result from the server, so the panel
  * ends once the check is queued.
  */
-export function AiVisibilitySetupPanel({ projectName, initialStep, hasBaseline = false, onClose, onLaunched }: {
+export function AiVisibilitySetupPanel({ projectName, initialStep, needsPublication = false, hasBaseline = false, onClose, onLaunched }: {
   projectName: string
   /** Where the panel opens: the step that clears the server's blocker. */
   initialStep: SetupPanelStep
   /** The project already has a baseline (the setup read's `baselineRunId`), so this check is not its first. */
+  needsPublication?: boolean
   hasBaseline?: boolean
   /** Back from the AI engine step: the tracker closes the panel. */
   onClose: () => void
@@ -123,6 +124,7 @@ export function AiVisibilitySetupPanel({ projectName, initialStep, hasBaseline =
       settings={reads.settings}
       refresh={reads.refresh}
       initialStep={initialStep}
+      needsPublication={needsPublication}
       hasBaseline={hasBaseline}
       onClose={onClose}
       onLaunched={onLaunched}
@@ -130,11 +132,12 @@ export function AiVisibilitySetupPanel({ projectName, initialStep, hasBaseline =
   )
 }
 
-function PanelSteps({ project, settings, refresh, initialStep, hasBaseline, onClose, onLaunched }: {
+function PanelSteps({ project, settings, refresh, initialStep, needsPublication, hasBaseline, onClose, onLaunched }: {
   project: ApiProject
   settings: SettingsVm
   refresh: () => Promise<void>
   initialStep: SetupPanelStep
+  needsPublication: boolean
   hasBaseline: boolean
   onClose: () => void
   onLaunched: (runId: string) => void
@@ -149,17 +152,15 @@ function PanelSteps({ project, settings, refresh, initialStep, hasBaseline, onCl
   })
   const savedQueries = savedQueriesQuery.data
   const savedQueryCount = savedQueries?.length ?? 0
-  const savedText = (savedQueries ?? []).map(query => query.query).join('\n')
   const draftScope = `wizard:${projectName}`
   const [draft] = useState(() => readOnboardingDraft(draftScope))
-  const [step, setStep] = useState<SetupPanelStep>(initialStep)
-  // Saved queries fill the form once they load, unless an unsaved draft already did.
-  const [resumeApplied, setResumeApplied] = useState(!savedQueriesQuery.isPending)
+  const [step, setStep] = useState<SetupPanelStep>(() => !needsPublication && draft.queriesText !== undefined ? 'queries' : initialStep)
+  const resumeApplied = !savedQueriesQuery.isPending
   const engines = useAiEngineSetup({ settings, project, projectScoped: true, refresh })
   const queries = useSetupQueries({
     projectName,
-    initialText: draft.queriesText ?? savedText,
-    initialSaved: draft.queriesText === undefined && savedQueryCount > 0,
+    savedQueries,
+    draft,
     generateProviders: engines.runnableApiProviders,
     research: { projectName, domain: project.canonicalDomain },
     telemetry,
@@ -167,24 +168,14 @@ function PanelSteps({ project, settings, refresh, initialStep, hasBaseline, onCl
     onContinue: () => setStep('first-check'),
   })
 
-  const { setText: setQueriesText, setSaved: setQueriesSaved } = queries
-  useEffect(() => {
-    if (resumeApplied || savedQueriesQuery.isPending) return
-    if (savedQueries && savedQueries.length > 0 && draft.queriesText === undefined) {
-      setQueriesText(savedQueries.map(query => query.query).join('\n'))
-      setQueriesSaved(true)
-    }
-    setResumeApplied(true)
-  }, [draft.queriesText, resumeApplied, savedQueries, savedQueriesQuery.isPending, setQueriesSaved, setQueriesText])
-
   useEffect(() => {
     if (!resumeApplied) return
     writeOnboardingDraft(draftScope, {
-      ...(!queries.saved && queries.text !== savedText ? { queriesText: queries.text } : {}),
+      ...queries.queryDraft,
       // Competitors are the wizard's step: keep what it left unsaved.
       ...(draft.competitorsText === undefined ? {} : { competitorsText: draft.competitorsText }),
     })
-  }, [draft.competitorsText, draftScope, queries.saved, queries.text, resumeApplied, savedText])
+  }, [draft.competitorsText, draftScope, queries.queryDraft, resumeApplied])
 
   const { emit, onboardingSessionId } = telemetry
   useEffect(() => {
@@ -235,10 +226,14 @@ function PanelSteps({ project, settings, refresh, initialStep, hasBaseline, onCl
   const health = healthQuery.data ?? initial?.health ?? CHECKING_HEALTH_SNAPSHOT
   const runPreview = useRunPreview(projectName, reviewFirstCheck)
   const firstCheckUsesAccount = previewUsesProviderAccount(runPreview.data)
-  const { systemBlockReason, blockedReason: readinessBlockedReason } = firstCheckReadiness(health, settings, engines)
+  // Advanced launches ask the frozen plan, which can differ from today's
+  // project selection and can include queries no longer in the live library.
+  const plan = runPreview.data?.mode === 'advanced' ? runPreview.data : undefined
+  const { systemBlockReason, blockedReason: readinessBlockedReason } = firstCheckReadiness(health, settings,
+    plan?.canStart ? { providerReadiness: true, providerReadinessFailed: false } : engines)
   // Counted once the saved queries load; the server's preview gates the check meanwhile.
   const launchBlockedReason = readinessBlockedReason
-    ?? (savedQueriesQuery.isSuccess && savedQueryCount === 0 ? 'Add at least one query before launching the first check.' : undefined)
+    ?? (!plan && savedQueriesQuery.isSuccess && savedQueryCount === 0 ? 'Add at least one query before launching the first check.' : undefined)
   const triggerRunMutation = useTriggerRun()
   const [runSaving, setRunSaving] = useState(false)
   const [runError, setRunError] = useState<string | null>(null)
@@ -258,7 +253,7 @@ function PanelSteps({ project, settings, refresh, initialStep, hasBaseline, onCl
           origin: 'dashboard_setup',
           result: 'rejected',
           providerCountBucket: bucketOnboardingCount(engines.runnableProviderCount),
-          queryCountBucket: bucketOnboardingCount(savedQueryCount),
+          queryCountBucket: bucketOnboardingCount(runPreview.data.queryCount),
           reasonCode: systemBlockReason ?? (savedQueryCount === 0 ? 'no_queries' : 'run_rejected'),
         })
       }
@@ -285,7 +280,7 @@ function PanelSteps({ project, settings, refresh, initialStep, hasBaseline, onCl
           origin: 'dashboard_setup',
           result: 'queued',
           providerCountBucket: bucketOnboardingCount(engines.runnableProviderCount),
-          queryCountBucket: bucketOnboardingCount(savedQueryCount),
+          queryCountBucket: bucketOnboardingCount(runPreview.data.queryCount),
         })
       }
     } catch (err) {
@@ -298,7 +293,7 @@ function PanelSteps({ project, settings, refresh, initialStep, hasBaseline, onCl
           origin: 'dashboard_setup',
           result: 'rejected',
           providerCountBucket: bucketOnboardingCount(engines.runnableProviderCount),
-          queryCountBucket: bucketOnboardingCount(savedQueryCount),
+          queryCountBucket: bucketOnboardingCount(runPreview.data.queryCount),
           reasonCode: onboardingErrorReason(err, 'run_rejected'),
         })
       }
@@ -310,7 +305,7 @@ function PanelSteps({ project, settings, refresh, initialStep, hasBaseline, onCl
   // A provider form or OpenRouter's model picker carries the engine step's own primary action.
   const engineStepHasOwnAction = engines.isAdmin && (engines.providerFormVisible || engines.inlineModelPicker)
   // Queries were saved without an engine: the next step is to connect one.
-  const needsEngine = engines.providerReadiness === false && !runError
+  const needsEngine = (plan ? plan.blockedReason === 'no-provider' : engines.providerReadiness === false) && !runError
   return (
     <div ref={panelRef}>
       <PanelStepLine current={step} done={{ engine: engines.providerReadiness === true, queries: savedQueryCount > 0, 'first-check': false }} hasBaseline={hasBaseline} />
@@ -326,10 +321,11 @@ function PanelSteps({ project, settings, refresh, initialStep, hasBaseline, onCl
                 variant={engineStepHasOwnAction ? 'secondary' : 'default'}
                 onClick={() => engines.providerGuard.request(() => {
                   engines.closeProviderForm()
-                  setStep('queries')
+                  if (needsPublication) void navigate({ to: '/projects/$projectName/portfolio', params: { projectName } })
+                  else setStep('queries')
                 })}
               >
-                Continue
+                {needsPublication ? 'Open measurement plan' : 'Continue'}
               </Button>
             </div>
           </div>
@@ -338,7 +334,7 @@ function PanelSteps({ project, settings, refresh, initialStep, hasBaseline, onCl
             <SetupQueriesForm
               queries={queries}
               headingLevel="h3"
-              loading={savedQueriesQuery.isPending || !resumeApplied}
+              loading={savedQueriesQuery.isPending}
               loadFailed={savedQueriesQuery.isError}
               onRetryLoad={() => { void savedQueriesQuery.refetch() }}
               onBack={() => setStep('engine')}
@@ -363,6 +359,7 @@ function PanelSteps({ project, settings, refresh, initialStep, hasBaseline, onCl
                 />
               ) : (
                 <FirstCheckReview
+                  projectName={projectName}
                   preview={runPreview}
                   details={[
                     { label: 'Website', value: project.canonicalDomain },

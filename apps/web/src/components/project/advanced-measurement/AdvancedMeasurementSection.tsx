@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { extractErrorMessage } from '../../../lib/extract-error-message.js'
 import type {
   MeasurementDraftAuthoring,
@@ -74,6 +74,9 @@ export interface AdvancedMeasurementSectionProps {
   sweepActive?: boolean
   /** Current project engines remain available when a frozen portfolio draft uses older defaults. */
   executionProviders?: readonly string[]
+  /** The project page refreshes this server decision when a settings tab closes. */
+  engineReady?: boolean
+  engineSettingsLink?: ReactNode
   executionProviderModels?: Readonly<Record<string, string>>
   /** Adds tracked queries to the project from inside setup. */
   /** Returns the project's queries AFTER the write, so a pairing can resolve text -> id. */
@@ -205,6 +208,33 @@ export function sitemapImportInput(draft: AdvancedMeasurementImportDraft): Sitem
       } : {}),
       ...(excluded.length > 0 ? { excludedSlugPatterns: excluded } : {}),
     },
+  }
+}
+
+function assignmentStorageKey(projectName: string) {
+  return `canonry.assignment-selection.v1:${window.__CANONRY_CONFIG__?.basePath ?? '/'}:${projectName}`
+}
+
+/** Restore only public IDs. A preview or publication approval is never persisted. */
+function readAssignmentSelection(projectName: string, draft: Draft, etag: string) {
+  try {
+    const raw: unknown = JSON.parse(window.sessionStorage.getItem(assignmentStorageKey(projectName)) ?? 'null')
+    if (!raw || typeof raw !== 'object') return null
+    const saved = raw as Record<string, unknown>
+    if (saved.id !== draft.id || saved.etag !== etag) return null
+    const ids = (value: unknown): string[] => Array.isArray(value) && value.every(id => typeof id === 'string') ? value : []
+    const audience: AdvancedMeasurementAudience = saved.kind === 'all' ? { kind: 'all' }
+      : saved.kind === 'specific' ? { kind: 'specific', propertyIds: ids(saved.propertyIds) }
+        : saved.kind === 'groups' ? { kind: 'groups', groupIds: ids(saved.groupIds) } : { kind: 'none' }
+    return {
+      audience,
+      selectedQueryIds: ids(saved.selectedQueryIds),
+      marketId: typeof saved.marketId === 'string' ? saved.marketId : '',
+      marketExecutionOptionId: typeof saved.marketExecutionOptionId === 'string' ? saved.marketExecutionOptionId : '',
+      assignmentExecutionOptionId: typeof saved.assignmentExecutionOptionId === 'string' ? saved.assignmentExecutionOptionId : '',
+    }
+  } catch {
+    return null
   }
 }
 
@@ -736,6 +766,7 @@ function assignmentImpactFor(preview: MeasurementAudienceAssignmentPreview): Adv
     addedAssignments: preview.assignments.added,
     alreadyPresentAssignments: preview.assignments.alreadyPresent,
     resolvedPropertyCount: preview.resolvedTargetKeys.length,
+    resolvedPropertyIds: preview.resolvedTargetKeys,
     overlapCount: preview.overlapCount,
     addedProviderCalls: preview.execution.addedProviderCalls,
     fullRunProviderCalls: preview.execution.fullRunProviderCalls,
@@ -824,6 +855,8 @@ export function AdvancedMeasurementSection({
   canEdit = true,
   sweepActive = false,
   executionProviders = EMPTY_EXECUTION_PROVIDERS,
+  engineReady,
+  engineSettingsLink,
   executionProviderModels = EMPTY_EXECUTION_PROVIDER_MODELS,
   onCreateQueries,
   onManageProjectQueries,
@@ -859,7 +892,7 @@ export function AdvancedMeasurementSection({
   const [assignmentPreview, setAssignmentPreview] = useState<MeasurementAudienceAssignmentPreview | null>(null)
   const [assignmentPreviewSelectionKey, setAssignmentPreviewSelectionKey] = useState<string | null>(null)
   const [isPreviewingAssignment, setIsPreviewingAssignment] = useState(false)
-  const [assignmentPreviewError, setAssignmentPreviewError] = useState<string | null>(null)
+  const [assignmentPreviewError, setAssignmentPreviewError] = useState<ReturnType<typeof assignmentPreviewErrorMessage> | null>(null)
   const [assignmentPreviewRetry, setAssignmentPreviewRetry] = useState(0)
   const [assignmentNotice, setAssignmentNotice] = useState<string | null>(null)
   const [groupDraft, setGroupDraft] = useState<AdvancedMeasurementGroupDraft>({ ...DEFAULT_GROUP_DRAFT })
@@ -905,9 +938,19 @@ export function AdvancedMeasurementSection({
       if (requestVersion !== requestVersionRef.current) return
       setSetup(nextSetup)
       setDraftResponse(nextDraft)
-      setStep(initialStepFor(nextDraft.draft))
       const included = includedPropertyIdsFor(nextDraft.draft)
       setIncludedPropertyIds(included)
+      const restore = canEdit && nextDraft.draft && nextDraft.etag
+        ? readAssignmentSelection(projectName, nextDraft.draft, nextDraft.etag) : null
+      const openQueries = canEdit && included.length > 0 && (restore || window.location.hash === '#assign-queries')
+      setStep(openQueries ? 'queries' : initialStepFor(nextDraft.draft))
+      if (restore) {
+        setSelectedQueryIds(restore.selectedQueryIds)
+        setAudience(restore.audience)
+        setMarketId(restore.marketId)
+        setMarketExecutionOptionId(restore.marketExecutionOptionId)
+        setAssignmentExecutionOptionId(restore.assignmentExecutionOptionId)
+      }
     } catch (error) {
       if (requestVersion !== requestVersionRef.current) return
       setLoadError(setupErrorMessage(error, 'Could not load advanced measurement setup.'))
@@ -924,6 +967,29 @@ export function AdvancedMeasurementSection({
   useEffect(() => {
     if (!isLoading && !draft && publishedDraftView) setStep('properties')
   }, [draft, isLoading, publishedDraftView])
+
+  useEffect(() => {
+    if (!canEdit || isLoading || !draft || !etag) return
+    try {
+      const key = assignmentStorageKey(projectName)
+      if (step !== 'queries' || (!selectedQueryIds.length && audience.kind === 'none' && !marketId)) {
+        window.sessionStorage.removeItem(key)
+        return
+      }
+      window.sessionStorage.setItem(key, JSON.stringify({
+        id: draft.id, etag, ...audience, selectedQueryIds, marketId, marketExecutionOptionId, assignmentExecutionOptionId,
+      }))
+    } catch {
+      // Settings opens separately, so the current form also works without storage.
+    }
+  }, [assignmentExecutionOptionId, audience, canEdit, draft, etag, isLoading, marketExecutionOptionId, marketId, projectName, selectedQueryIds, step])
+
+  const availableQueryIds = useMemo(() => new Set(queries.map(query => query.id)), [queries])
+  useEffect(() => {
+    if (isQueryLoading || isQueryError || !selectedQueryIds.some(id => !availableQueryIds.has(id))) return
+    setSelectedQueryIds(ids => ids.filter(id => availableQueryIds.has(id)))
+    setAssignmentNotice('Some selected queries are no longer saved. Review the remaining selection.')
+  }, [availableQueryIds, isQueryError, isQueryLoading, selectedQueryIds])
 
   async function refreshDraft(): Promise<MeasurementDraftResponse> {
     const next = await service.loadDraft(projectName)
@@ -1102,6 +1168,10 @@ export function AdvancedMeasurementSection({
       models: option.model ? { [option.provider]: option.model } : {},
     }
   }, [assignmentExecutionOptionId, assignmentExecutionOptions])
+  // Project readiness covers inherited defaults only. The compiler resolves
+  // frozen providers and explicit assignment or market choices independently.
+  const needsEngine = canEdit && (engineReady ?? setup?.answerVisibilityProviderReady) === false
+    && !viewDraft?.authoring.defaultContext.providers.length && !assignmentContextOverride
   const marketContextOverride = useMemo<MeasurementMarketRoutingInput['contextOverride'] | undefined>(() => {
     if (!marketExecutionOptionId) return undefined
     const option = assignmentExecutionOptions.find(candidate => candidate.id === marketExecutionOptionId)
@@ -1144,11 +1214,12 @@ export function AdvancedMeasurementSection({
   }, [marketId, setupMarkets])
 
   const assignmentPreviewInput = useMemo<MeasurementAudienceAssignmentInput | null>(() => {
-    if (selectedQueryIds.length === 0) return null
+    if (needsEngine || isQueryLoading || isQueryError || selectedQueryIds.length === 0
+      || selectedQueryIds.some(id => !availableQueryIds.has(id))) return null
     const input = assignmentInputFor(audience, confirmedProperties.map(property => property.id), selectedQueryIds, assignmentContextOverride)
     const targetCount = input.groupKeys?.length ?? input.targetKeys?.length ?? 0
     return targetCount > 0 ? input : null
-  }, [assignmentContextOverride, audience, confirmedProperties, selectedQueryIds])
+  }, [assignmentContextOverride, audience, availableQueryIds, confirmedProperties, isQueryError, isQueryLoading, needsEngine, selectedQueryIds])
   const assignmentPreviewKey = assignmentPreviewInput ? JSON.stringify(assignmentPreviewInput) : ''
 
   useEffect(() => {
@@ -1833,6 +1904,12 @@ export function AdvancedMeasurementSection({
 
   return (
     <div className="space-y-4">
+      {needsEngine ? (
+        <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-default pb-3 text-copy-14 text-secondary">
+          <span>Keep drafting. Assigning queries requires an AI engine.</span>
+          {engineSettingsLink ?? <span>Ask an administrator to connect one.</span>}
+        </div>
+      ) : null}
       {setup?.mode === 'active-v1' ? (
         <p role="status" className="border-y border-caution-800/40 bg-caution-950/20 py-3 text-copy-14 text-secondary">
           Review and publish this setup to enable class-filtered reporting.
@@ -1925,16 +2002,21 @@ export function AdvancedMeasurementSection({
             marketRoutingError,
             onRetryMarketRouting: () => setMarketRoutingPreviewRetry(value => value + 1),
             marketRoutingNotice,
-            assignmentImpact: assignmentPreview && assignmentPreviewSelectionKey === assignmentPreviewKey && assignmentPreview.draftEtag === etag
+            needsEngine,
+            assignmentImpact: !needsEngine && assignmentPreview && assignmentPreviewSelectionKey === assignmentPreviewKey && assignmentPreview.draftEtag === etag
               ? assignmentImpactFor(assignmentPreview)
               : null,
             isPreviewingAssignmentImpact: isPreviewingAssignment,
-            assignmentImpactError: assignmentPreviewError,
+            assignmentImpactError: assignmentPreviewError && typeof assignmentPreviewError !== 'string'
+              ? engineSettingsLink
+                ? <>Check assignment overrides, then retry. {engineSettingsLink}</>
+                : 'Check the engine for these assignments. If none is available, ask an admin to connect one, then retry.'
+              : assignmentPreviewError,
             onRetryAssignmentImpact: () => setAssignmentPreviewRetry(value => value + 1),
             assignmentNotice,
-            onReplaceAssignments: replaceQueryAssignments,
+            onReplaceAssignments: needsEngine ? undefined : replaceQueryAssignments,
             isReplacingAssignments: busyAction === 'replace-assignments',
-            onCreateAndPairQuestions: canEdit && onCreateQueries ? createAndPairQuestions : undefined,
+            onCreateAndPairQuestions: canEdit && !needsEngine && onCreateQueries ? createAndPairQuestions : undefined,
             onClearQueryAssignments: clearQueryAssignments,
             onRemoveQuery: clearQueryAssignments,
             canContinue: assignmentCount > 0,

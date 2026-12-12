@@ -3,7 +3,7 @@ import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent, ReactNode, RefObject } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { FolderInput, FolderPlus, Pencil, Play, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { ChevronRight, FolderInput, FolderPlus, Pencil, Play, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import type {
   DiscoveryBucket,
   DiscoverySessionDto,
@@ -57,6 +57,8 @@ import { ResearchQueriesSection, type ResearchTemplateOption } from './ResearchQ
 import { DataTablePagination, DataTableSearch, useClientTable } from '../shared/DataTableControls.js'
 import { canUseResearchWorkspace, effectiveQueryWorkspace, unavailableTrackingScope, type QueryWorkspace } from '../../lib/project-scope.js'
 import { useAccount } from '../../contexts/account-context.js'
+import { usePublishAeroView } from '../../contexts/aero-view-context.js'
+import { trackedQueriesAeroView } from '../../lib/aero-view.js'
 
 const ACTIVE_DISCOVERY_STATUSES = new Set<DiscoverySessionDto['status']>(['queued', 'seeding', 'probing'])
 
@@ -345,6 +347,16 @@ function TrackedQueriesWorkspace({
   const [draft, setDraft] = useState<TrackingDraft>(() => defaultTrackingDraft(selection))
   const [reviewedMutation, setReviewedMutation] = useState<QueryTrackingMutation | null>(null)
   const editorHeadingRef = useRef<HTMLHeadingElement>(null)
+  const editingFrom = useRef<HTMLButtonElement | null>(null)
+  const [collapsedTopics, setCollapsedTopics] = useState<Set<string | null>>(new Set())
+  function setTopicCollapsed(id: string | null, collapse: boolean) {
+    setCollapsedTopics(previous => {
+      const next = new Set(previous)
+      if (collapse) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  }
   const addQueryRef = useRef<HTMLDivElement>(null)
   const returnFocusRef = useRef(false)
   const handledRouteAction = useRef<string | null>(null)
@@ -393,6 +405,7 @@ function TrackedQueriesWorkspace({
 
   async function assignTopic(row: QueryTrackingTrackedRow, topicId: string | null) {
     refocusTopicSelect.current = row.queryId
+    setTopicCollapsed(topicId, false)
     try {
       await topicWrites.assign.mutateAsync({ client: heyClient, path: { name: projectName }, body: { topic: topicId, queries: [row.queryText] } })
       addToast({
@@ -465,6 +478,7 @@ function TrackedQueriesWorkspace({
     if (unavailableScope) return
     if (!pendingTrackingSource) return
     const next = defaultTrackingDraft(pendingTrackingSource.trackingSelection ?? selection)
+    editingFrom.current = null
     setAction({ kind: 'add' })
     setDraft(pendingTrackingSource.source === 'research'
       ? { ...next, source: 'research', researchRunQueryId: pendingTrackingSource.researchRunQueryId }
@@ -481,7 +495,7 @@ function TrackedQueriesWorkspace({
   }, [onTrackingQueryIdChange, trackingQueryId, unavailableScope])
 
   useEffect(() => {
-    if (!action || action.kind === 'remove') return
+    if (!action) return
     const heading = editorHeadingRef.current
     if (!heading) return
     heading.scrollIntoView?.({ block: 'start' })
@@ -490,18 +504,23 @@ function TrackedQueriesWorkspace({
 
   useEffect(() => {
     if (!returnFocusRef.current || action !== null || isCommitting) return
-    addQueryRef.current?.querySelector('button')?.focus()
+    const target = editingFrom.current
+    if (target?.isConnected && !target.disabled) target.focus()
+    else addQueryRef.current?.querySelector('button')?.focus()
+    editingFrom.current = null
     returnFocusRef.current = false
   }, [action, isCommitting])
 
   function openAdd(source: TrackingDraft['source'] = 'manual') {
+    editingFrom.current = null
     setAction({ kind: 'add' })
     setDraft({ ...defaultTrackingDraft(selection), source })
     setReviewedMutation(null)
     onTrackingQueryIdChange?.(undefined)
   }
 
-  function openEdit(row: QueryTrackingTrackedRow) {
+  function openEdit(row: QueryTrackingTrackedRow, trigger: HTMLButtonElement) {
+    editingFrom.current = trigger
     handledRouteAction.current = `${row.queryId}:${scopeValue(selection)}`
     setAction({ kind: 'edit', row, audience: workspace.mode === 'advanced' ? audienceForSelection(selection) : undefined, scopeLabel: selectionScopeLabel(selection, workspace) })
     setDraft(draftForRow(row, selection))
@@ -509,7 +528,8 @@ function TrackedQueriesWorkspace({
     onTrackingQueryIdChange?.(row.queryId)
   }
 
-  function openRemoval(row: QueryTrackingTrackedRow) {
+  function openRemoval(row: QueryTrackingTrackedRow, trigger: HTMLButtonElement) {
+    editingFrom.current = trigger
     handledRouteAction.current = `${row.queryId}:${scopeValue(selection)}`
     setAction({ kind: 'remove', row, audience: workspace.mode === 'advanced' ? audienceForSelection(selection) : undefined, scopeLabel: selectionScopeLabel(selection, workspace) })
     setReviewedMutation(null)
@@ -539,14 +559,14 @@ function TrackedQueriesWorkspace({
         <td className={`tracking-query-cell break-words ${grouped ? 'text-label-14 text-primary' : 'text-label-14-strong text-heading'}`}>{row.queryText}</td>
         {workspace.mode === 'advanced' ? <td className="tracking-scope-cell text-secondary"><AssignmentScopeDisclosure row={row} workspace={workspace} selection={selection} /></td> : null}
         {workspace.mode === 'advanced' ? <td className="whitespace-nowrap"><AssignmentClassBadge row={row} /></td> : null}
-        {showSource ? <td className="whitespace-nowrap text-secondary">{provenanceLabel(row)}</td> : null}
+        {showSource ? <td className="whitespace-nowrap text-secondary" data-label="Source">{provenanceLabel(row)}</td> : null}
         {showMeasurement ? <td className="whitespace-nowrap"><MeasurementStateBadge row={row} outsidePlan={workspace.mode === 'advanced' && row.assignments.length === 0} dateOnly={grouped} /></td> : null}
         <td className="measurement-table-actions whitespace-nowrap text-right">
           {isEmbed() ? null : grouped ? (
-            // Under topics, a row's actions are icons that show on pointing or focus.
+            // Keep Edit visible beside every tracked query, including on touch screens.
             <div className="tracking-row-icons">
-              <WriteButton type="button" variant="ghost" size="icon" className="size-8" disabled={isCommitting} aria-label={`Edit ${row.queryText}`} title="Edit" onClick={() => openEdit(row)}>
-                <Pencil aria-hidden="true" size={16} />
+              <WriteButton type="button" variant="ghost" size="sm" className="px-2" disabled={isCommitting} aria-label={`Edit ${row.queryText}`} title="Edit" onClick={event => openEdit(row, event.currentTarget)}>
+                <Pencil aria-hidden="true" size={14} /> Edit
               </WriteButton>
               {canWrite ? (
                 <span className="tracking-move" title="Move to topic">
@@ -566,16 +586,16 @@ function TrackedQueriesWorkspace({
                   </select>
                 </span>
               ) : null}
-              <WriteButton type="button" variant="ghost" size="icon" className="size-8" disabled={isCommitting} aria-label={`Remove ${row.queryText}`} title="Remove" onClick={() => openRemoval(row)}>
+              <WriteButton type="button" variant="ghost" size="icon" className="size-8" disabled={isCommitting} aria-label={`Remove ${row.queryText}`} title="Remove" onClick={event => openRemoval(row, event.currentTarget)}>
                 <Trash2 aria-hidden="true" size={16} />
               </WriteButton>
             </div>
           ) : (
             <div className="tracking-row-actions flex min-w-max justify-end gap-2">
-              <WriteButton type="button" variant="ghost" size="sm" disabled={isCommitting} aria-label={`Edit ${row.queryText}`} onClick={() => openEdit(row)}>
+              <WriteButton type="button" variant="ghost" size="sm" disabled={isCommitting} aria-label={`Edit ${row.queryText}`} onClick={event => openEdit(row, event.currentTarget)}>
                 <Pencil aria-hidden="true" size={13} /> Edit
               </WriteButton>
-              <WriteButton type="button" variant="ghost" size="sm" disabled={isCommitting} aria-label={`Remove ${row.queryText}`} onClick={() => openRemoval(row)}>
+              <WriteButton type="button" variant="ghost" size="sm" disabled={isCommitting} aria-label={`Remove ${row.queryText}`} onClick={event => openRemoval(row, event.currentTarget)}>
                 <Trash2 aria-hidden="true" size={13} /> Remove
               </WriteButton>
             </div>
@@ -594,6 +614,45 @@ function TrackedQueriesWorkspace({
 
   return (
     <div className="query-tracking-workspace space-y-4">
+      {action && !isEmbed() && (
+        <fieldset disabled={isCommitting} aria-busy={isCommitting} className="m-0 min-w-0 border-0 p-0">
+        <TrackingComposer
+          workspace={workspace}
+          templates={templates}
+          action={action}
+          draft={draft}
+          onDraftChange={(next) => { setDraft(next); setReviewedMutation(null) }}
+          onClose={closeAction}
+          canReview={canReview}
+          isPreviewing={isPreviewing}
+          editorHeadingRef={editorHeadingRef}
+          onReview={() => {
+            if (!mutation) return
+            setReviewedMutation(mutation)
+            onPreview(mutation)
+          }}
+        />
+        </fieldset>
+      )}
+
+      {preview && reviewedMutation && action && (
+        <TrackingPreview
+          preview={preview}
+          workspace={workspace}
+          isCommitting={isCommitting}
+          sweepActive={publishGuard?.sweepActive ?? false}
+          onConfirm={asyncHandler(async () => {
+            const saved = await onCommit({
+              ...reviewedMutation,
+              expectedWorkspaceVersion: preview.workspaceVersion,
+              previewToken: preview.previewToken,
+              reviewedAt: preview.reviewedAt,
+            })
+            if (saved) closeAction()
+          })}
+        />
+      )}
+
       <section aria-label="Tracked queries">
         <div className="flex flex-wrap items-end gap-3">
           {workspace.mode === 'advanced' ? <TrackingQueryTypeFilter selection={selection} onSelectionChange={onSelectionChange} /> : null}
@@ -646,21 +705,25 @@ function TrackedQueriesWorkspace({
           </p>
         ) : (
           <div className="mt-5 overflow-x-auto">
-            <table className={`evidence-table measurement-responsive-table table-auto ${workspace.mode === 'advanced' ? 'tracking-table-advanced min-w-[760px]' : topicGroups && !showMeasurement ? '' : 'min-w-[520px]'}${topicGroups ? ' tracking-table-grouped' : ''}`}>
+            <table className={`evidence-table measurement-responsive-table tracking-table table-auto${workspace.mode === 'advanced' ? ' tracking-table-advanced' : ''}${topicGroups ? ' tracking-table-grouped' : ''}`}>
               <thead>
                 <tr><th>Query</th>{workspace.mode === 'advanced' ? <><th>Scope</th><th className="tracking-fit-cell">Class</th></> : null}{showSource ? <th className="tracking-fit-cell">Source</th> : null}{showMeasurement ? <th className="tracking-fit-cell">Measurement</th> : null}<th className="measurement-table-actions"><span className="sr-only">Actions</span></th></tr>
               </thead>
-              {topicGroups ? topicGroups.map(group => (
-                <tbody key={group.topic?.id ?? 'unassigned'}>
+              {topicGroups ? topicGroups.map(group => {
+                const id = group.topic?.id ?? null
+                const collapsed = !table.hasQuery && collapsedTopics.has(id)
+                return <tbody key={group.topic?.id ?? 'unassigned'}>
                   <TopicGroupHeading
                     topic={group.topic}
+                    collapsed={collapsed}
+                    onToggle={table.hasQuery || !group.rows.length ? undefined : () => setTopicCollapsed(id, !collapsed)}
                     queryCount={group.topic ? group.topic.queries.length : topicList?.unassigned.length ?? group.rows.length}
                     colSpan={columnCount}
                     canWrite={canWrite}
                     onRename={renameTopic}
                     onDelete={deleteTopic}
                   />
-                  {group.rows.length === 0 ? (
+                  {collapsed ? null : group.rows.length === 0 ? (
                     <tr>
                       <td colSpan={columnCount} className="text-copy-13 text-secondary">
                         <span className="tracking-topic-sticky block">
@@ -670,7 +733,7 @@ function TrackedQueriesWorkspace({
                     </tr>
                   ) : group.rows.map(row => renderRow(row))}
                 </tbody>
-              )) : (
+              }) : (
                 <tbody>{table.rows.map(row => renderRow(row))}</tbody>
               )}
             </table>
@@ -687,45 +750,6 @@ function TrackedQueriesWorkspace({
           />
         )}
       </section>
-
-      {action && !isEmbed() && (
-        <fieldset disabled={isCommitting} aria-busy={isCommitting} className="m-0 min-w-0 border-0 p-0">
-        <TrackingComposer
-          workspace={workspace}
-          templates={templates}
-          action={action}
-          draft={draft}
-          onDraftChange={(next) => { setDraft(next); setReviewedMutation(null) }}
-          onClose={closeAction}
-          canReview={canReview}
-          isPreviewing={isPreviewing}
-          editorHeadingRef={editorHeadingRef}
-          onReview={() => {
-            if (!mutation) return
-            setReviewedMutation(mutation)
-            onPreview(mutation)
-          }}
-        />
-        </fieldset>
-      )}
-
-      {preview && reviewedMutation && action && (
-        <TrackingPreview
-          preview={preview}
-          workspace={workspace}
-          isCommitting={isCommitting}
-          sweepActive={publishGuard?.sweepActive ?? false}
-          onConfirm={asyncHandler(async () => {
-            const saved = await onCommit({
-              ...reviewedMutation,
-              expectedWorkspaceVersion: preview.workspaceVersion,
-              previewToken: preview.previewToken,
-              reviewedAt: preview.reviewedAt,
-            })
-            if (saved) closeAction()
-          })}
-        />
-      )}
     </div>
   )
 }
@@ -883,7 +907,9 @@ function TopicCreateForm({ onCreate, onCancel }: {
  * people who can change topics, Rename and Delete in place. Unassigned is not
  * a topic, so it has neither.
  */
-function TopicGroupHeading({ topic, queryCount, colSpan, canWrite, onRename, onDelete }: {
+function TopicGroupHeading({ topic, queryCount, colSpan, canWrite, onRename, onDelete, collapsed, onToggle }: {
+  collapsed: boolean
+  onToggle?: () => void
   topic: QueryTopic | null
   queryCount: number
   colSpan: number
@@ -985,7 +1011,13 @@ function TopicGroupHeading({ topic, queryCount, colSpan, canWrite, onRename, onD
   } else {
     content = (
       <div className="tracking-topic-heading-row">
-        <span className="min-w-0 break-words text-label-14-strong text-heading">{name}</span>
+        {onToggle ? (
+          <button type="button" aria-expanded={!collapsed} onClick={onToggle}
+            className="flex min-h-8 min-w-0 items-center gap-2 rounded text-left text-label-14-strong text-heading hover:underline focus-visible:outline-2 focus-visible:outline-mono-400 pointer-coarse:min-h-11">
+            <ChevronRight aria-hidden="true" size={16} className={collapsed ? 'shrink-0' : 'shrink-0 rotate-90'} />
+            <span className="wrap-anywhere">{name}</span>
+          </button>
+        ) : <span className="min-w-0 break-words text-label-14-strong text-heading">{name}</span>}
         <span className="text-label-13 text-secondary">{count}</span>
         {topic && canWrite ? (
           <span className="tracking-topic-actions">
@@ -1359,7 +1391,7 @@ function TrackingComposer({
       <Card className="surface-card">
         <div className="section-head">
           <div>
-            <h3>Remove query</h3>
+            <h3 ref={editorHeadingRef} tabIndex={-1} className="scroll-mt-24">Remove query</h3>
             <p className="mt-1 text-copy-14 text-secondary">Remove “{action.row.queryText}” from future tracking?</p>
             <p className="mt-1 text-copy-14 text-secondary">{workspace.mode === 'advanced' ? `${action.audience ? `Only assignments in ${action.scopeLabel} will be removed.` : 'All assignments will be removed.'} ` : ''}Earlier results stay unchanged.</p>
           </div>
@@ -1373,7 +1405,7 @@ function TrackingComposer({
     return (
       <Card className="surface-card">
         <div className="section-head section-head-inline gap-4">
-          <h3 ref={editorHeadingRef} tabIndex={-1}>Edit query</h3>
+          <h3 ref={editorHeadingRef} tabIndex={-1} className="scroll-mt-24">Edit query</h3>
           <Button type="button" variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
         </div>
         <p className="mt-3 text-copy-14 text-secondary">
@@ -1415,7 +1447,7 @@ function TrackingComposer({
   return (
     <Card className="surface-card">
       <div className="section-head section-head-inline gap-4">
-        <h3 ref={editorHeadingRef} tabIndex={-1}>Add query</h3>
+        <h3 ref={editorHeadingRef} tabIndex={-1} className="scroll-mt-24">Add query</h3>
         <Button type="button" variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
       </div>
 
@@ -1796,7 +1828,7 @@ function TrackingPreview({
     <Card className="surface-card">
       <div className="section-head section-head-inline gap-4">
         <div>
-          <h3 ref={headingRef} tabIndex={-1}>{hasChanges ? 'Confirm tracked query changes' : 'No tracking changes'}</h3>
+          <h3 ref={headingRef} tabIndex={-1} className="scroll-mt-24">{hasChanges ? 'Confirm tracked query changes' : 'No tracking changes'}</h3>
           <p className="mt-1 text-copy-14-strong text-strong">{previewWorkloadLine(preview)}</p>
           <p className="mt-1 text-copy-14 text-secondary">{subcopy}</p>
         </div>
@@ -1914,6 +1946,14 @@ function TrackedQueriesSection({
   const workspaceQuery = useQuery({
     ...getApiV1ProjectsByNameQueryTrackingOptions({ client: heyClient, path: { name: projectName } }),
   })
+  // Report filters can stay in the URL for the return trip. Simple
+  // tracking has no class or market assignments to filter on.
+  const tracking = workspaceQuery.data
+  usePublishAeroView(projectName, workspaceQuery.isError || !tracking
+    ? { view: 'queries', unavailableReason: 'The tracked query list is unavailable.' }
+    : unavailableTrackingScope(tracking, selection)
+      ? { view: 'queries', unavailableReason: 'The selected scope is unavailable for these queries.' }
+      : trackedQueriesAeroView(tracking.mode === 'simple' ? { measurementScope: 'project', queryClass: 'all' } : selection))
   const templatesQuery = useQuery({
     ...getApiV1ProjectsByNameMeasurementQueryTemplatesOptions({ client: heyClient, path: { name: projectName } }),
     staleTime: 60_000,

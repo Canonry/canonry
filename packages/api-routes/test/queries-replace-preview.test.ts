@@ -60,6 +60,44 @@ function seedSnapshot(db: ReturnType<typeof createClient>, projectId: string, qu
   }).run()
 }
 
+it('refuses a stale replacement without detaching a second editor’s new evidence', async () => {
+  const { app, db } = buildApp()
+  const projectId = seedProject(db, 'two-editors')
+  const url = '/api/v1/projects/two-editors/queries'
+  const saved = ['Hotels near Union Square', 'Best independent hotels in Manhattan']
+  const added = 'Which hotels near Union Square allow dogs?'
+  const proposal = [...saved, 'Family rooms near Union Square']
+  const replace = (next: string[], expectedQueries: unknown) =>
+    app.inject({ method: 'PUT', url, payload: { replacement: next, expectedQueries } })
+  try {
+    expect((await replace(saved, [])).statusCode).toBe(200)
+    const otherId = seedQuery(db, projectId, added)
+    seedSnapshot(db, projectId, otherId)
+    for (const stale of [[], saved, [...saved, added.toLowerCase()]]) {
+      const result = await replace(proposal, stale)
+      expect(result.statusCode).toBe(409)
+      expect(result.json().error.code).toBe('CONFLICT')
+    }
+    for (const payload of [
+      { replacement: proposal, expectedQueries: null }, { replacement: proposal },
+      { queries: proposal, expectedQueries: saved }, { queries: proposal, replacement: proposal, expectedQueries: saved },
+    ]) {
+      const malformed = await app.inject({ method: 'PUT', url, payload })
+      expect(malformed.statusCode).toBe(400)
+      expect(malformed.json().error.code).toBe('VALIDATION_ERROR')
+    }
+    expect(db.select().from(queries).all().map(row => row.query).sort()).toEqual([...saved, added].sort())
+    expect(db.select().from(querySnapshots).get()?.queryId).toBe(otherId)
+
+    // Once reviewed, the same proposal can be saved against the full list in any order.
+    expect((await replace(proposal, [added, ...saved])).statusCode).toBe(200)
+    expect(db.select().from(querySnapshots).get()).toMatchObject({ queryId: null, queryText: added })
+  } finally {
+    await app.close()
+    db.$client.close()
+  }
+})
+
 describe('POST /projects/:name/queries/replace-preview', () => {
   it('returns empty diff and zero snapshot impact for an empty project', async () => {
     const { app, db } = buildApp()

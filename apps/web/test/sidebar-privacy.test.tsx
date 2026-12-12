@@ -235,7 +235,7 @@ test.each(['/projects/project_citypoint/report', '/setup'])('hidden sidebar pref
 
   expect(container.querySelector('#desktop-sidebar')).toBeNull()
   expect(container.querySelector('.app-shell-sidebar-hidden')).not.toBeNull()
-  expect(getByRole('button', { name: 'Show sidebar' })).toBeDefined()
+  expect(getByRole('button', { name: pathname === '/setup' ? 'Open navigation' : 'Show sidebar' })).toBeDefined()
 })
 
 test('navigation Escape does not also dismiss an underlying run drawer', async () => {
@@ -306,45 +306,41 @@ function expectOperatorNavigation(navigation: HTMLElement) {
   }
 }
 
-test('first-run setup retains useful desktop and mobile navigation without advanced destinations', async () => {
-  const { getByRole, findByRole } = await renderRoute('/setup', { emptyPortfolio: true })
+// Setup gives the form the available width on every screen. Its menu
+// retains the same destinations and role checks as the regular sidebar.
+function openSetupNavigation(getByRole: typeof import('@testing-library/react').screen.getByRole) {
+  const button = getByRole('button', { name: 'Open navigation' })
+  expect(button.getAttribute('aria-expanded')).toBe('false')
+  fireEvent.click(button)
+  const menu = getByRole('dialog', { name: 'Navigation' })
+  expectSetupNavigation(menu)
+  return menu
+}
 
-  expectSetupNavigation(getByRole('complementary', { name: 'Primary navigation' }))
-  expect(getByRole('button', { name: 'Hide sidebar' }).getAttribute('aria-controls')).toBe('desktop-sidebar')
-  fireEvent.click(getByRole('button', { name: 'Open navigation' }))
-  expectSetupNavigation(await findByRole('dialog', { name: 'Navigation' }))
+test('first-run setup keeps navigation available without placing advanced destinations beside the form', async () => {
+  const { getByRole, queryByRole } = await renderRoute('/setup', { emptyPortfolio: true })
+  expect(queryByRole('complementary', { name: 'Primary navigation' })).toBeNull()
+  openSetupNavigation(getByRole)
 })
 
 test('keeps useful navigation while a cold setup load resolves readiness without flashing advanced destinations', async () => {
   const { getByRole } = await renderColdSetupRoute()
-
-  expectSetupNavigation(getByRole('complementary', { name: 'Primary navigation' }))
-  expect(getByRole('button', { name: 'Open navigation' }).getAttribute('aria-expanded')).toBe('false')
+  openSetupNavigation(getByRole)
 })
 
 test('keeps setup navigation and reveals the tracked project after onboarding creates it', async () => {
   const { getByRole, rerenderDashboard } = await renderRoute('/setup', { emptyPortfolio: true })
-
   rerenderDashboard()
-
-  const sidebar = getByRole('complementary', { name: 'Primary navigation' })
-  expectSetupNavigation(sidebar)
-  expect(within(sidebar).getByRole('link', { name: 'Citypoint Dental NYC', exact: true })).toBeDefined()
+  expect(within(openSetupNavigation(getByRole)).getByRole('link', { name: 'Citypoint Dental NYC', exact: true })).toBeDefined()
 })
 
 test.each([
-  // The setup tracker's first-run address, as creating the first project leaves it.
   '/setup?project=project_citypoint&onboarding=first-run',
-  // Older first-run links, which open the same tracker.
   '/setup?onboarding=site-health&setupProject=project_citypoint&siteHealthRunId=run_site_health',
   '/setup?onboarding=complete&setupProject=project_citypoint',
 ])('preserves setup navigation after reloading %s with an existing project', async pathname => {
   const { getByRole } = await renderRoute(pathname)
-  const sidebar = getByRole('complementary', { name: 'Primary navigation' })
-
-  expectSetupNavigation(sidebar)
-  expect(within(sidebar).getByRole('link', { name: 'Citypoint Dental NYC', exact: true })).toBeDefined()
-  expect(getByRole('button', { name: 'Open navigation' }).getAttribute('aria-expanded')).toBe('false')
+  expect(within(openSetupNavigation(getByRole)).getByRole('link', { name: 'Citypoint Dental NYC', exact: true })).toBeDefined()
 })
 
 test.each([
@@ -363,7 +359,8 @@ test.each([
 test('restores full navigation after leaving first-run setup and keeps it on an ordinary return', async () => {
   const { getByRole, router, rerenderDashboard } = await renderRoute('/setup', { emptyPortfolio: true })
   rerenderDashboard()
-  expectSetupNavigation(getByRole('complementary', { name: 'Primary navigation' }))
+  const menu = openSetupNavigation(getByRole)
+  fireEvent.click(within(menu).getByRole('button', { name: 'Close navigation' }))
 
   await router.navigate({ to: '/projects' })
   await waitFor(() => expectOperatorNavigation(getByRole('complementary', { name: 'Primary navigation' })))

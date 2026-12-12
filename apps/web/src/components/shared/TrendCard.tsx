@@ -465,7 +465,9 @@ export function TrendCard({
     <div className={`${frame === 'card' ? 'overflow-hidden material-base' : '-mx-4'} transition-opacity duration-200 ${refreshing ? 'opacity-60' : ''}`}>
       <div className="flex flex-col lg:flex-row">
         {groups.map((group, index) => {
-          const interactive = (!compact || group.figures.length > 1) && group.figures.some(isTrendFigureInteractive)
+          // A lone indexed-pages figure can still be compared with the other group's series.
+          const interactive = (!compact || group.figures.length > 1 || (mode === 'compare' && interactiveKeys.length > 1))
+            && group.figures.some(isTrendFigureInteractive)
           const labelId = `${id}-group-${group.key}`
           const mobileGrid = compact ? ({ 1: 'grid-cols-1', 3: 'grid-cols-3' }[group.figures.length] ?? 'grid-cols-2') : 'grid-cols-2'
           const grid = `grid ${mobileGrid} ${SM_COLUMNS[Math.min(group.figures.length, 3)]} ${LG_COLUMNS[Math.min(group.figures.length, 6)]}`

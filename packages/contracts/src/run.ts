@@ -387,11 +387,17 @@ export const runPreviewBlockedReasonSchema = z.enum(['unpublished-plan', 'no-que
 export type RunPreviewBlockedReason = z.infer<typeof runPreviewBlockedReasonSchema>
 export const RunPreviewBlockedReasons = runPreviewBlockedReasonSchema.enum
 
+const runPreviewQuerySchema = z.object({ id: z.string(), query: z.string() }).strict()
+
 /** Stored-only projection of the next unfiltered manual sweep; it reserves no work. */
 export const runPreviewDtoSchema = z.object({
   mode: z.enum(['simple', 'advanced']),
   revision: z.number().int().positive().nullable(),
   queryCount: z.number().int().nonnegative(),
+  /** Unique query identities and text, frozen at the published revision in Advanced. */
+  plannedQueries: z.array(runPreviewQuerySchema).optional(),
+  /** Saved queries outside that revision. Absent on older servers. */
+  unassignedQueries: z.array(runPreviewQuerySchema).optional(),
   assignmentCount: z.number().int().nonnegative().nullable(),
   queryClasses: z.array(z.object({
     queryClass: visibilityReportPopulationClassSchema,

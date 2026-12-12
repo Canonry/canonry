@@ -134,13 +134,15 @@ function detailsText(root: Element): string[] {
   return [...(details?.querySelectorAll(':scope > .av-details-list > li') ?? [])].map(item => item.textContent ?? '')
 }
 
-function renderSection(competitorDomains: readonly string[] = []) {
+function renderSection(competitorDomains: readonly string[] = [], view: 'engines' | 'default' = 'engines') {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
+  const page = render(
     <QueryClientProvider client={queryClient}>
       <VisibilityTrendSection projectName="test-project" competitorDomains={competitorDomains} />
     </QueryClientProvider>,
   )
+  if (view === 'engines') fireEvent.click(screen.getByRole('radio', { name: 'Mentioned' }))
+  return page
 }
 
 // These model events and anchors are observed instants at UTC midnight, not
@@ -163,7 +165,7 @@ function observeInTimezone(timezone: string) {
   })
 }
 
-test('defaults to the by-engine view with a per-engine legend, and toggles to all-engines', async () => {
+test('opens with both signals, protects the last line, then breaks one signal down by engine', async () => {
   const restore = mockFetch((url) => {
     const path = url.split('?')[0]!
     if (path.endsWith('/projects/test-project/analytics/metrics')) {
@@ -173,18 +175,19 @@ test('defaults to the by-engine view with a per-engine legend, and toggles to al
   })
   onTestFinished(restore)
 
-  renderSection()
-
+  renderSection(['competitor.com'], 'default')
   expect(screen.getByRole('heading', { name: /AI answers over time/ })).toBeTruthy()
+  const signals = await screen.findByRole('group', { name: 'Trend legend' })
+  expect(screen.getByRole('radio', { name: 'Both signals' }).getAttribute('aria-checked')).toBe('true')
+  expect([...document.querySelectorAll('.visibility-trend-current-value')].map(value => value.textContent)).toEqual(['50.0%', '75.0%', '75.0%'])
+  expect(within(signals).getByText('50.0%')).toBeTruthy()
+  expect(within(signals).getByText('75.0%')).toBeTruthy()
+  fireEvent.click(within(signals).getByRole('checkbox', { name: 'Mentioned' }))
+  expect((within(signals).getByRole('checkbox', { name: 'Cited' }) as HTMLInputElement).disabled).toBe(true)
+  expect(screen.getByRole('img', { name: /^Cited trend chart/ })).toBeTruthy()
 
-  // The legend only renders once the DTO has loaded (and only in by-engine
-  // mode) — wait on it rather than the chart skeleton, which shares the
-  // `.visibility-trend-chart` class.
-  const legend = await screen.findByRole('list', { name: 'Engines' })
-
-  // The controls are radio groups, like every AI Visibility card's. Metric is
-  // Cited / Mentioned / Mention share (no "Both"); Mentioned is the default.
-  expect(screen.queryByRole('radio', { name: 'Both' })).toBeNull()
+  fireEvent.click(screen.getByRole('radio', { name: 'Mentioned' }))
+  const legend = screen.getByRole('list', { name: 'Engines' })
   expect(screen.getByRole('radio', { name: 'Cited' })).toBeTruthy()
   expect(screen.getByRole('radio', { name: 'Mention share' })).toBeTruthy()
   const mentioned = screen.getByRole('radio', { name: 'Mentioned' })
@@ -224,6 +227,9 @@ test('defaults to the by-engine view with a per-engine legend, and toggles to al
   expect(within(legend).getByText('OpenAI')).toBeTruthy()
   expect(within(legend).getByText('50.0%')).toBeTruthy()
   expect(within(legend).getByText('25.0%')).toBeTruthy()
+  fireEvent.click(within(legend).getByRole('checkbox', { name: 'OpenAI' }))
+  expect((within(legend).getByRole('checkbox', { name: 'Gemini' }) as HTMLInputElement).disabled).toBe(true)
+  fireEvent.click(within(legend).getByRole('checkbox', { name: 'OpenAI' }))
 
   // Switching to All engines presses it (no refetch) and drops the per-engine
   // legend and the pooling note: the headline now matches the one plotted line.
@@ -1050,16 +1056,16 @@ test('opens on non-brand answers with a class toggle, and reads each class from 
   expect(document.querySelector('.visibility-trend-current-value')?.textContent).toBe('15.9% · non-brand queries')
   expect(document.querySelector('.visibility-trend-current-value .sr-only')?.textContent).toBe(' · non-brand queries')
   expect(headlineText()).toBe('Mentioned 15.9% · non-brand queries')
-  expect(trendDetails()[0]).toBe('Latest point: 21 of 132 answers')
+  expect(trendDetails()[0]).toBe('Latest mentioned: 21 of 132 answers')
   expect(screen.getByText(/^Mentioned rate in non-brand answers across 1 check\. Latest 15\.9%\.$/)).toBeTruthy()
 
   await act(async () => { fireEvent.click(within(classes).getByRole('radio', { name: 'Branded' })) })
   await waitFor(() => expect(document.querySelector('.visibility-trend-current-value')?.textContent).toBe('91.7% · branded queries'))
-  expect(trendDetails()[0]).toBe('Latest point: 22 of 24 answers')
+  expect(trendDetails()[0]).toBe('Latest mentioned: 22 of 24 answers')
 
   await act(async () => { fireEvent.click(within(classes).getByRole('radio', { name: 'All' })) })
   await waitFor(() => expect(document.querySelector('.visibility-trend-current-value')?.textContent).toBe('27.6% · all queries'))
-  expect(trendDetails()[0]).toBe('Latest point: 43 of 156 answers')
+  expect(trendDetails()[0]).toBe('Latest mentioned: 43 of 156 answers')
   expect(requested).toEqual(['non-brand', 'branded', 'all'])
 
   // Mention share is non-brand already: it reads the unsplit response and the

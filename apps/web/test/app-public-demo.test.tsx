@@ -15,7 +15,6 @@ import { DashboardProvider } from '../src/contexts/dashboard-context.js'
 import { preloadAllLazyRoutes } from '../src/router/routes.js'
 import { fetchHealth } from '../src/queries/use-health.js'
 import type { HealthSnapshot } from '../src/view-models.js'
-import { compileAppStyles, compiledDeclarations, compiledElementProperty, parseCompiledCss } from './compiled-app-css.js'
 
 beforeAll(async () => {
   await preloadAllLazyRoutes()
@@ -168,25 +167,16 @@ test('a demo project page offers the Aero preview to the read-only visitor', asy
     path: `/projects/${encodeURIComponent(project.name)}`,
     config: { demo: DEMO, dashboard: { showAgentBar: false } },
   })
-  // The bar names the project as people know it: its display name, not the slug.
-  const bar = Array.from(document.querySelectorAll('button')).find((button) => button.textContent?.includes(`Ask Aero about ${project.displayName || project.name}`))
-  expect(bar).toBeTruthy()
-  // The shell reserves room for the bar, so it never covers the page's end,
-  // and the page scroller keeps the same lane clear when focus or
-  // scrollIntoView brings a control into view, so the bar never sits on it.
   const area = document.querySelector('.main-area')!
-  expect(area.classList.contains('main-area-agent-bar')).toBe(true)
+  const topbar = window.document.importNode(area.querySelector('header')!, true)
+  expect(within(topbar).getByRole('button', { name: `Ask Aero about ${project.displayName || project.name}…` })).toBeTruthy()
   expect(area.querySelector('footer')).toBeNull()
   const footer = document.querySelector('aside footer')!
   expect(footer.querySelector('a[aria-label="GitHub"]')?.getAttribute('href')).toBe('https://github.com/Canonry/canonry')
-  const rules = parseCompiledCss(await compileAppStyles([...area.classList]))
-  expect(compiledElementProperty(rules, area, 'padding-bottom')).toBe('calc(7rem + env(safe-area-inset-bottom))')
-  expect(compiledDeclarations(rules, 'html:has(.main-area-agent-bar)')['scroll-padding-bottom']).toBe('calc(7rem + env(safe-area-inset-bottom))')
 })
 
 test('the same read-only key outside the demo gets no Aero bar', async () => {
   const project = createDashboardFixture().dashboard.projects[0]!.project
   const document = await renderDemoApp(undefined, { path: `/projects/${encodeURIComponent(project.name)}`, config: {} })
   expect(document.body.textContent).not.toMatch(/Ask Aero/)
-  expect(document.querySelector('.main-area')?.classList.contains('main-area-agent-bar')).toBe(false)
 })

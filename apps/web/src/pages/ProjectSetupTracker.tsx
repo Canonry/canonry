@@ -52,7 +52,7 @@ import { useTriggerSiteAudit } from '../queries/mutations.js'
 /** The tracker row a link opens: the URL holds which row is open, never progress. */
 export type SetupTrackName = 'agent-readiness' | 'ai-visibility'
 
-export const CRAWL_CONSENT_HELP = `Public pages only, read by this Canonry server and stored with this project. The first scan reads up to ${SITE_AUDIT_ONBOARDING_PAGE_LIMIT} pages, then stops.`
+export const CRAWL_CONSENT_HELP = 'This Canonry server reads public pages and stores them with this project. The quick scan skips extra sites. No AI engine needed.'
 
 const ScanPhases = siteAuditRunPhaseSchema.enum
 
@@ -91,6 +91,8 @@ export function ProjectSetupTracker({
   const setupQuery = useQuery({
     ...getApiV1ProjectsByNameSetupOptions({ client: heyClient, path: { name: projectName } }),
     retry: false,
+    staleTime: 0,
+    refetchOnWindowFocus: 'always',
     // Fast while a job runs; slowly while setup is unfinished, so work started
     // from the CLI or an agent shows up without a reload. A finished setup reads
     // again when the window regains focus.
@@ -145,6 +147,8 @@ export function ProjectSetupTracker({
     void navigate({ to: '/setup', search: prev => ({ ...prev, track: next }), replace: true })
   }
   const openAiPanel = (step: SetupPanelStep) => {
+    // Updating ?track after a click must not replace the user's step with the server's blocker.
+    deepLinkHandled.current = true
     setAiPanelStep(step)
     setOpenTrack('ai-visibility')
   }
@@ -157,7 +161,7 @@ export function ProjectSetupTracker({
   if (setupQuery.isError) {
     const notFound = extractApiErrorInfo(setupQuery.error).code === 'NOT_FOUND'
     return (
-      <div className="page-container max-w-3xl">
+      <div className="page-container max-w-[922px] md:pt-6">
         <h1 className="text-heading-24 text-heading">{firstRun ? 'Set up Canonry' : 'Project setup'}</h1>
         <div role="alert" className="mt-6 rounded-md border border-negative bg-negative-soft p-4">
           <p className="text-copy-14-strong text-heading">{notFound ? `No project named ${projectName}.` : 'Setup status could not be loaded.'}</p>
@@ -191,7 +195,7 @@ export function ProjectSetupTracker({
         : null
 
   return (
-    <div className="page-container max-w-3xl">
+    <div className="page-container max-w-[922px] md:pt-6">
       <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
         <div className="min-w-0">
           <h1 ref={headingRef} tabIndex={-1} className="text-heading-24 text-heading outline-none">{firstRun ? 'Set up Canonry' : 'Project setup'}</h1>
@@ -205,7 +209,7 @@ export function ProjectSetupTracker({
         </Button>
       </header>
 
-      <SetupTrackerList label="Setup progress">
+      <SetupTrackerList label="Setup progress" saved>
         <SetupTrackerRow
           id="setup-website"
           title="Website"
@@ -224,6 +228,7 @@ export function ProjectSetupTracker({
         <AgentReadinessRow
           projectName={projectName}
           projectId={project?.id ?? null}
+          domain={domain}
           brand={brand}
           track={scan}
           primary={primaryRow === 'agent-readiness'}
@@ -418,7 +423,7 @@ function CancelRunAction({ runIds, noun, note, onCancelled }: { runIds: readonly
 
 function SetupTrackerSkeleton() {
   return (
-    <div className="page-container max-w-3xl" aria-busy="true">
+    <div className="page-container max-w-[922px] md:pt-6" aria-busy="true">
       <div className="skeleton-text h-6 w-40" />
       <div className="skeleton-text-sm mt-2 w-56" />
       <div className="material-base mt-6 space-y-6 p-5">
@@ -533,6 +538,7 @@ function scanProgressLine(track: AgentReadinessSetupTrack): { phase: string; cou
 function AgentReadinessRow({
   projectName,
   projectId,
+  domain,
   brand,
   track,
   primary,
@@ -542,6 +548,7 @@ function AgentReadinessRow({
 }: {
   projectName: string
   projectId: string | null
+  domain: string
   brand: string
   track: AgentReadinessSetupTrack
   primary: boolean
@@ -554,6 +561,13 @@ function AgentReadinessRow({
   const [startError, setStartError] = useState<string | null>(null)
   const [starting, setStarting] = useState(false)
   const state = track.state
+  const pageLimit = track.quickScanPageLimit ?? SITE_AUDIT_ONBOARDING_PAGE_LIMIT
+  const scope = (
+    <span className="inline-flex flex-wrap items-center gap-x-1.5 text-copy-13 text-secondary [overflow-wrap:anywhere]">
+      Quick scan · Up to {plural(pageLimit, 'page', 'pages')}{pageLimit < SITE_AUDIT_ONBOARDING_PAGE_LIMIT ? ' (saved limit)' : ''} · {domain} only · Dead links on
+      <InfoTooltip text={CRAWL_CONSENT_HELP} />
+    </span>
+  )
 
   const start = async () => {
     if (!projectId || starting) return
@@ -569,7 +583,7 @@ function AgentReadinessRow({
         suppressQueuedToast: true,
         // The first look reads the main domain only, so its page budget is not
         // split across extra sites a project may have saved.
-        body: { checkDeadLinks: true, maxPages: SITE_AUDIT_ONBOARDING_PAGE_LIMIT, sites: [] },
+        body: { checkDeadLinks: true, maxPages: pageLimit, sites: [] },
       })
       // A crawl has no engines and no queries, so the zero buckets are honest.
       emit({
@@ -622,13 +636,7 @@ function AgentReadinessRow({
   switch (state) {
     case SetupTrackStates.not_started:
     case SetupTrackStates.cancelled:
-      summary = (
-        <span className="inline-flex flex-wrap items-center gap-x-1.5">
-          {state === SetupTrackStates.cancelled ? 'The last scan was cancelled. ' : null}
-          Reads up to {SITE_AUDIT_ONBOARDING_PAGE_LIMIT} public pages. No AI engine needed.
-          <InfoTooltip text={CRAWL_CONSENT_HELP} />
-        </span>
-      )
+      summary = state === SetupTrackStates.cancelled ? <><p>The last scan was cancelled.</p>{scope}</> : scope
       action = startButton(state === SetupTrackStates.cancelled ? 'Run audit scan again' : 'Run audit scan')
       break
     case SetupTrackStates.queued:
@@ -696,6 +704,7 @@ function AgentReadinessRow({
     case SetupTrackStates.failed:
       // A setup error puts its next step on its own line.
       summary = <span className="whitespace-pre-line">{`The scan did not finish.${track.error ? ` ${track.error}` : ''}`}</span>
+      body = scope
       action = startButton('Run audit scan again')
       break
     default: {
@@ -745,7 +754,16 @@ function aiVisibilityNextStep(track: AiVisibilitySetupTrack, brand: string, doma
   const first = track.baselineRunId === null
   switch (track.blockedBy) {
     case AiVisibilitySetupBlockers.no_engine:
-      return { line: `${purpose} Needs an AI engine.`, action: 'Connect an AI engine', step: 'engine' }
+      return {
+        line: track.mode === 'advanced'
+          ? track.nextCheckQueryCount === undefined
+            ? 'Connect an engine before assigning queries and publishing the plan.'
+            : `${plural(track.nextCheckQueryCount, 'query', 'queries')} in this check · Connect an engine from the published plan.`
+          : track.queries.total
+            ? `${plural(track.queries.total, 'query', 'queries')} saved · Connect an engine to check ${track.queries.total === 1 ? 'it' : 'them'}.`
+            : `${purpose} Needs an AI engine.`,
+        action: 'Connect an AI engine', step: 'engine',
+      }
     case AiVisibilitySetupBlockers.no_queries:
       return { line: `${purpose} Add queries to check.`, action: 'Add queries', step: 'queries' }
     case AiVisibilitySetupBlockers.plan_unpublished:
@@ -755,7 +773,10 @@ function aiVisibilityNextStep(track: AiVisibilitySetupTrack, brand: string, doma
     case null: {
       const engines = track.engines.length
       return {
-        line: `Asks ${plural(engines, 'engine', 'engines')} your ${plural(track.queries.total, 'query', 'queries')}.`,
+        line: track.mode === 'advanced'
+          ? track.nextCheckQueryCount === undefined ? 'Review the published plan.'
+            : `${plural(track.nextCheckQueryCount, 'query', 'queries')} in this check · ${plural(engines, 'engine', 'engines')}${track.unassignedQueryCount ? ` · ${track.unassignedQueryCount} saved but unassigned` : ''}`
+          : `Asks ${plural(engines, 'engine', 'engines')} your ${plural(track.queries.total, 'query', 'queries')}.`,
         action: first ? 'Review first check' : 'Review check',
         step: 'first-check',
       }
@@ -805,6 +826,7 @@ function AiVisibilityRow({
         <AiVisibilitySetupPanel
           projectName={projectName}
           initialStep={panelStep}
+          needsPublication={track.mode === 'advanced' && track.nextCheckQueryCount === undefined}
           hasBaseline={track.baselineRunId !== null}
           onClose={onClosePanel}
           onLaunched={onLaunched}
@@ -825,7 +847,14 @@ function AiVisibilityRow({
         const step = next.step
         action = step === 'plan'
           ? <Button asChild variant={variant}><Link to="/projects/$projectName/portfolio" params={{ projectName }}>{next.action}</Link></Button>
-          : <Button type="button" variant={variant} onClick={() => onOpenPanel(step)}>{next.action}</Button>
+          : <>
+            {track.blockedBy === AiVisibilitySetupBlockers.no_engine ? (
+              track.mode === 'advanced'
+                ? <Button asChild variant="ghost"><Link to="/projects/$projectName/portfolio" params={{ projectName }}>Open measurement plan</Link></Button>
+                : <Button type="button" variant="ghost" onClick={() => onOpenPanel('queries')}>{track.queries.total ? 'Edit queries' : 'Add queries first'}</Button>
+            ) : null}
+            <Button type="button" variant={variant} onClick={() => onOpenPanel(step)}>{next.action}</Button>
+          </>
       }
       break
     }

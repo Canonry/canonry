@@ -66,6 +66,12 @@ describe('stored manual sweep preview', () => {
     const body = runPreviewDtoSchema.parse(response.json())
     expect(body).toEqual({
       mode: 'simple', revision: null, queryCount: 3, assignmentCount: null,
+      plannedQueries: expect.arrayContaining([
+        { id: 'generic-a', query: 'best nearby service' },
+        { id: 'generic-b', query: 'find a local service' },
+        { id: 'branded', query: 'is Northstar reliable' },
+      ]),
+      unassignedQueries: [],
       queryClasses: [
         { queryClass: 'non-brand', queryCount: 2, assignmentCount: null },
         { queryClass: 'branded', queryCount: 1, assignmentCount: null },
@@ -115,8 +121,17 @@ describe('stored manual sweep preview', () => {
     db.insert(measurementPlans).values({ projectId: 'northstar', activeVersionId: 'v4', createdAt: AT, updatedAt: AT }).run()
     // Advanced measures frozen assignments even after the live query library changes.
     db.delete(queries).where(eq(queries.projectId, 'northstar')).run()
+    db.insert(queries).values([
+      { id: 'q-nearby', projectId: 'northstar', query: 'homes near harbor', createdAt: AT },
+      { id: 'q-extra', projectId: 'northstar', query: 'harbor movers', createdAt: AT },
+    ]).run()
     const body = (await preview()).json<RunPreviewDto>()
     expect(body).toMatchObject({ mode: 'advanced', revision: 4, queryCount: 2, assignmentCount: 3, requestCount: 4, expectedRequestCount: 4, canStart: true })
+    expect(body.plannedQueries).toEqual([
+      { id: 'q-brand', query: 'northstar reviews' },
+      { id: 'q-nearby', query: 'homes near harbor' },
+    ])
+    expect(body.unassignedQueries).toEqual([{ id: 'q-extra', query: 'harbor movers' }])
     expect(body.queryClasses).toEqual([
       { queryClass: 'non-brand', queryCount: 1, assignmentCount: 1 },
       { queryClass: 'branded', queryCount: 2, assignmentCount: 2 },

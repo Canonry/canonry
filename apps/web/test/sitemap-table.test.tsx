@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { EngineSitemapsDto } from '@canonry/canonry-contracts'
 import { ActionMenu } from '../src/components/shared/ActionMenu.js'
 import { SitemapTable, type SitemapRowView } from '../src/components/project/SitemapTable.js'
@@ -94,15 +94,17 @@ test('a missing sitemap reads Sent only when the engine accepted it', async () =
   fireEvent.click(screen.getByRole('button', { name: 'Add to Google' }))
   await waitFor(() => expect(refused).toHaveBeenCalledWith(['https://example.com/pages.xml']))
   // The engine refused, so the row stays missing and can be tried again.
-  expect(screen.getByText('Missing')).not.toBeNull()
-  expect(screen.queryByText('Sent')).toBeNull()
+  const rejected = within(screen.getByRole('table'))
+  expect(rejected.getByText('Missing')).not.toBeNull()
+  expect(rejected.queryByText('Sent')).toBeNull()
   expect((screen.getByRole('button', { name: 'Add to Google' }) as HTMLButtonElement).disabled).toBe(false)
   cleanup()
 
   renderCard(async (urls) => urls)
   fireEvent.click(screen.getByRole('button', { name: 'Add to Google' }))
-  await waitFor(() => expect(screen.getAllByText('Sent').length).toBeGreaterThan(0))
-  expect(screen.queryByText('Missing')).toBeNull()
+  const accepted = within(screen.getByRole('table'))
+  expect(await accepted.findByRole('button', { name: 'Sent' })).toBeTruthy()
+  expect(accepted.queryByText('Missing')).toBeNull()
 })
 
 test('Add another keeps the URL box open when the engine refuses the sitemap', async () => {

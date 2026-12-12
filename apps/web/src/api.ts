@@ -8,6 +8,7 @@ import { mcpHealthSchema, DEFAULT_VIEWER_RESEARCH_DAILY_RUN_LIMIT, RunKinds } fr
 import type { InstalledBuild } from './lib/installed-update.js'
 import type { ProjectOverviewSummaryDto } from '@canonry/canonry-contracts'
 import { recordUiApiResult, trackUiAction } from './lib/ui-telemetry.js'
+import type { GA4StatusDto, GA4SyncResponseDto, GA4PropertiesDto, GaConnectResponse } from '@canonry/canonry-contracts'
 import type { ApiKeyDto, CalendarRecurrence, SchedulableRunKind, EmbedClientConfig, ErrorCode, GroundingSource, ProjectOverviewDto, ScheduleDto, NotificationDto, GscCoverageSummaryDto, GscCoverageSnapshotDto, GscPerformanceDailyDto, IndexingRequestResultDto, MetricsWindow, BrandMetricsDto, GA4AiReferralDailyDto, GA4AiReferralHistoryEntry, GA4ChannelBreakdownDto, GA4ChannelBucketDto, GA4SessionHistoryEntry, GA4SocialReferralHistoryEntry, GaTrafficResponse, InsightDto, ResultsExportFormat, CitationVisibilityResponse, BacklinkSource, BacklinkSummaryDto, BacklinkDomainDto, BacklinkListResponse, BacklinksInstallStatusDto, BacklinksInstallResultDto, CcAvailableRelease, CcCachedRelease, CcReleaseSyncDto, TrafficSourceDto, TrafficSourceDetailDto, TrafficSourceListResponse, TrafficStatusResponse, TrafficEventsResponse, TrafficConnectCloudRunRequest, TrafficConnectWordpressRequest, TrafficConnectVercelRequest, TrafficSyncResponse, TrafficBackfillResponse, DiscoveryRunRequest, DiscoverySessionDto, DiscoverySessionDetailDto, DiscoveryPromotePreview, DiscoveryPromoteRequest, DiscoveryPromoteResult, ProjectDto, ProjectCreateRequest, ProjectUpsertRequest, QueryDto, CompetitorDto, LocationContext, GoogleConnectionDto, GoogleOAuthStartResponse, GscUrlInspectionDto, GscDeindexedRowDto, BingUrlInspectionDto, BingCoverageSummaryDto, BingKeywordStatsDto, BingStatusDto, BingConnectResponseDto, BingSetSiteResponseDto, BingSitesResponseDto, BingSubmitSitemapResponseDto, GscSearchDataDto, GscPerformanceResponseDto, GscPerformanceOrderBy, SiteAuditRunRequest, SiteAuditRunResponseDto, GscSitemapDto, GscSitemapListResponseDto, GscSubmitSitemapsResponseDto, GscDiscoverSitemapsResponseDto, OnboardingTelemetryEvent, TelemetryEventAcceptedDto, TrendSurface, TrendsResponse } from '@canonry/canonry-contracts'
 import {
   createClient as createHeyClient,
@@ -106,6 +107,7 @@ import {
   getApiV1ProjectsByNameBingPerformance,
   // GA4
   getApiV1ProjectsByNameGaStatus,
+  getApiV1ProjectsByNameGaProperties,
   postApiV1ProjectsByNameGaConnect,
   deleteApiV1ProjectsByNameGaDisconnect,
   postApiV1ProjectsByNameGaSync,
@@ -899,9 +901,9 @@ export function createOnboardingProject(body: OnboardingProjectCreateRequest): P
   )
 }
 
-export function setQueries(projectName: string, queries: string[]): Promise<ApiQuery[]> {
+export function setQueries(projectName: string, queries: string[], expectedQueries?: string[]): Promise<ApiQuery[]> {
   return invokeWeb<ApiQuery[]>(() =>
-    putApiV1ProjectsByNameQueries({ client: heyClient, path: { name: projectName }, body: { queries } }),
+    putApiV1ProjectsByNameQueries({ client: heyClient, path: { name: projectName }, body: expectedQueries === undefined ? { queries } : { replacement: queries, expectedQueries } }),
   )
 }
 
@@ -1976,14 +1978,7 @@ export async function downloadResultsExport(project: string, format: ResultsExpo
 
 // ── GA4 Traffic ─────────────────────────────────────────────────────────────
 
-export interface ApiGaStatus {
-  connected: boolean
-  propertyId: string | null
-  clientEmail: string | null
-  lastSyncedAt: string | null
-  createdAt: string | null
-  updatedAt: string | null
-}
+export type ApiGaStatus = GA4StatusDto
 
 /**
  * `/ga/traffic` and its rows, typed from the response's registered schema.
@@ -2002,13 +1997,13 @@ export type ApiGaSocialPlatformSource = ApiGaSocialPlatformRow['sources'][number
 export type ApiGaChannelBucket = GA4ChannelBucketDto
 export type ApiGaChannelBreakdown = GA4ChannelBreakdownDto
 
-export interface ApiGaSyncResult {
-  synced: boolean
-  rowCount: number
-  aiReferralCount: number
-  socialReferralCount: number
-  days: number
-  syncedAt: string
+// A dashboard connecting to an older server may receive the sync counts without per-report outcomes.
+export type ApiGaSyncResult = Omit<GA4SyncResponseDto, 'measurement'> & { measurement?: GA4SyncResponseDto['measurement'] }
+
+export function fetchGaProperties(project: string): Promise<GA4PropertiesDto> {
+  return invokeWeb<GA4PropertiesDto>(() =>
+    getApiV1ProjectsByNameGaProperties({ client: heyClient, path: { name: project } }),
+  )
 }
 
 export function fetchGaStatus(project: string): Promise<ApiGaStatus> {
@@ -2040,8 +2035,8 @@ export function triggerGaSync(project: string, days?: number): Promise<ApiGaSync
   )
 }
 
-export function connectGa(project: string, body: { propertyId: string; keyJson: string }): Promise<{ connected: boolean; propertyId: string; clientEmail: string }> {
-  return invokeWeb<{ connected: boolean; propertyId: string; clientEmail: string }>(() =>
+export function connectGa(project: string, body: { propertyId: string; keyJson?: string }): Promise<GaConnectResponse> {
+  return invokeWeb<GaConnectResponse>(() =>
     postApiV1ProjectsByNameGaConnect({
       client: heyClient,
       path: { name: project },

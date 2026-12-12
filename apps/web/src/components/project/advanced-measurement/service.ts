@@ -1,3 +1,4 @@
+import { measurementDraftCompileCheckSchema } from '@canonry/canonry-contracts'
 import type {
   DraftMutationResponse,
   MeasurementDraftAuthoring,
@@ -180,11 +181,18 @@ export function setupErrorMessage(error: unknown, fallback: string): string {
 }
 
 /** Exposes only validation messages the API explicitly marks as operator-safe. */
-export function assignmentPreviewErrorMessage(error: unknown): string {
+export function assignmentPreviewErrorMessage(error: unknown): string | { needsEngine: true } {
   const fallback = 'Could not calculate assignment impact.'
-  if (!(error instanceof ApiError) || error.code !== 'VALIDATION_ERROR') return fallback
-  const message = error.message.trim()
-  return error.details?.displayToOperator === true && message ? message : fallback
+  if (!(error instanceof ApiError) || error.code !== 'VALIDATION_ERROR' || error.details?.displayToOperator !== true) return fallback
+  // Empty project providers can also mean automatic selection. Only the
+  // server's compiled draft can tell us whether an engine is missing.
+  for (const checks of [error.details.candidateChecks, error.details.currentChecks]) {
+    const parsed = measurementDraftCompileCheckSchema.array().safeParse(checks)
+    if (parsed.success && parsed.data.some(check => check.severity === 'fail' && check.ruleId === 'execution-context-no-provider')) {
+      return { needsEngine: true }
+    }
+  }
+  return error.message.trim() || fallback
 }
 
 export const advancedMeasurementService: AdvancedMeasurementService = {

@@ -107,6 +107,8 @@ export type WebAnalyticsProvidersResponse = z.infer<typeof webAnalyticsProviders
 
 export const webAnalyticsConnectRequestSchema = z.object({
   provider: z.string().min(1),
+  /** Revision from status, or "absent" when this scope had no connection. */
+  expectedRevision: z.string().min(1).optional(),
   /**
    * Bind the connection to one Property of the current measurement plan (its
    * stable key). Omit it for the project-wide connection.
@@ -143,6 +145,8 @@ export type WebAnalyticsLastSync = z.infer<typeof webAnalyticsLastSyncSchema>
 /** One provider connection of a project. Secrets never appear. */
 export const webAnalyticsConnectionDtoSchema = z.object({
   provider: z.string(),
+  /** Opaque precondition for connect and disconnect. Older hosts omit it. */
+  revision: z.string().min(1).optional(),
   /** The Property the connection is bound to; null for the project-wide connection. */
   targetKey: z.string().nullable(),
   displayName: z.string(),

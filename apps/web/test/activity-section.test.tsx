@@ -79,8 +79,9 @@ vi.mock('recharts', () => {
   }
 })
 
-import { ACTIVITY_COPY, ActivitySection, ClickThroughActivity, SEARCH_LANDING_COPY } from '../src/components/project/ActivitySection.js'
+import { ACTIVITY_COPY, ActivitySection, ClickThroughActivity, Ga4Management, SEARCH_LANDING_COPY } from '../src/components/project/ActivitySection.js'
 import { StackedSeriesChart } from '../src/components/project/ActivityParts.js'
+import { AccountProvider } from '../src/contexts/account-context.js'
 import { AI_TRAFFIC_HISTORY_COPY, AiTrafficHistoryPanel } from '../src/components/project/AiTrafficHistoryPanel.js'
 
 function renderActivitySection() {
@@ -220,11 +221,11 @@ function gaTrafficResponse(overrides: Record<string, unknown> = {}) {
 }
 
 /** Serve one GA4-connected project; `routes` answers the GA reads a test cares about. */
-function mockConnectedGa(routes: Record<string, () => Response>) {
+function mockConnectedGa(routes: Record<string, (url: URL) => Response>) {
   return mockFetch((url) => {
     const urlPath = url.split('?')[0]!
     for (const [suffix, respond] of Object.entries(routes)) {
-      if (urlPath.endsWith(suffix)) return respond()
+      if (urlPath.endsWith(suffix)) return respond(new URL(url))
     }
     if (urlPath.endsWith('/projects/test-project/ga/status')) return jsonResponse(GA_STATUS)
     if (urlPath.endsWith('/projects/test-project/ga/traffic')) return jsonResponse(gaTrafficResponse())
@@ -232,6 +233,7 @@ function mockConnectedGa(routes: Record<string, () => Response>) {
     if (urlPath.endsWith('/projects/test-project/ga/session-history')) return jsonResponse([])
     if (urlPath.endsWith('/projects/test-project/ga/overview')) return jsonResponse(gaOverviewResponse())
     if (urlPath.endsWith('/projects/test-project/ga/search-landing-pages')) return jsonResponse(EMPTY_SEARCH_LANDING)
+    if (urlPath.endsWith('/projects/test-project/web-analytics/status')) return jsonResponse({ connections: [] })
     if (urlPath.endsWith('/projects/test-project/traffic/sources')) return jsonResponse({ sources: [] })
     if (urlPath.endsWith('/projects/test-project/traffic/events')) {
       return jsonResponse({
@@ -316,8 +318,8 @@ test('puts the GA4 overview first, then AI traffic history, and loads GA4 withou
   expect(within(trafficPeriod).getByRole('button', { name: '30d' }).getAttribute('aria-pressed')).toBe('true')
 
   // The GA4 overview leads the traffic sections; AI history follows it, then Channels,
-  // unified Landing pages (with Google organic search inside its tab), and Social.
-  const order = ['Server activity', 'Site traffic', 'AI traffic history', 'Traffic by channel', 'Landing pages', 'Social']
+  // and unified Landing pages. Social mounts on selection.
+  const order = ['Server activity', 'Site traffic', 'AI traffic history', 'Traffic by channel', 'Landing pages']
     .map(name => screen.getByRole('heading', { name, level: 2 }))
   for (let i = 1; i < order.length; i++) {
     expect(order[i - 1]!.compareDocumentPosition(order[i]!) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
@@ -349,6 +351,16 @@ test('Server activity shows AI hits without likely fakes and names the excluded 
     id, projectId: 'p1', sourceType: 'cloudflare', displayName, status: 'connected', lastSyncedAt: null, totals24h, latestRun: null,
   })
   onTestFinished(mockConnectedGa({
+    '/traffic/events': url => {
+      const social = url.searchParams.get('kind') === 'social-referral'
+      return jsonResponse({
+        windowStart: '2026-03-01T00:00:00Z', windowEnd: '2026-03-31T00:00:00Z', events: [],
+        totals: social ? { socialReferralLandedHits: 11, socialReferralHits: 18, socialReferralPaidHits: 2, socialReferralOrganicHits: 8, socialReferralUnknownHits: 1 } : {},
+        series: { granularity: 'day', points: [], socialReferralCoverageStart: '2026-03-29T01:00:00Z' },
+        groups: social && url.searchParams.get('groupBy') === 'agent'
+          ? { entries: [{ kind: 'social-referral', agent: 'instagram', hits: 18 }], returned: 1, total: 1, truncated: false } : undefined,
+      })
+    },
     '/traffic/status': () => jsonResponse({ sources: [source('edge', 'Website edge', totals(5, 12)), source('logs', 'Server logs', totals(8, 0))] }),
   }))
   // Source rows link to their detail page, so this render needs a router.
@@ -368,6 +380,14 @@ test('Server activity shows AI hits without likely fakes and names the excluded 
   expect(within(edge).getByRole('button', { name: 'Excludes 12 fake requests from bots posing as an AI assistant.' })).toBeTruthy()
   expect(within(logs).getAllByRole('cell')[3]!.textContent).toBe('8')
   expect(within(logs).queryByRole('button', { name: /fake requests/ })).toBeNull()
+
+  fireEvent.click(screen.getByRole('tab', { name: 'Social' }))
+  fireEvent.change(await screen.findByRole('combobox', { name: 'Social source' }), { target: { value: 'server' } })
+  const arrivals = await screen.findByLabelText('Server social arrivals')
+  expect(within(arrivals).getByText('11')).toBeTruthy()
+  expect(within(arrivals).getByText('Unknown').closest('div')?.textContent).toContain('1')
+  expect(screen.getByRole('row', { name: 'Instagram 18' })).toBeTruthy()
+  expect(screen.queryByLabelText('Social sessions')).toBeNull()
 })
 
 test('renders the five disjoint channel figures the API sent, AI share from the channel breakdown', async () => {
@@ -462,7 +482,8 @@ test('social groups sources by platform from the API and opens the raw rows in p
 
   renderActivitySection()
 
-  const section = await waitFor(() => sectionByHeading('Social'))
+  fireEvent.click(await screen.findByRole('tab', { name: 'Social' }))
+  const section = await waitFor(() => sectionByHeading('Social traffic'))
   const figures = within(within(section).getByLabelText('Social sessions'))
   expect(figures.getByText('100')).toBeTruthy()
   expect(figures.getByText('45.5% of all sessions')).toBeTruthy()
@@ -471,18 +492,15 @@ test('social groups sources by platform from the API and opens the raw rows in p
   expect(figures.getByText('50.0% of social')).toBeTruthy()
   expect(within(figures.getByText('Top platform').closest('div') as HTMLElement).getByText('Instagram')).toBeTruthy()
 
-  // Each detail is a closed row whose summary carries the API's figure.
-  const chartRow = disclosure(section, ACTIVITY_COPY.socialChartLabel)
-  expect(within(chartRow).getByText('100 sessions')).toBeTruthy()
-  await openDisclosure(chartRow)
-  // The chart legend toggles each API series; there is no client-side Top-N.
-  const legend = within(await within(chartRow).findByRole('group', { name: 'Social sessions by platform series' }))
-  expect(legend.getAllByRole('checkbox').map(box => (box.closest('label') as HTMLElement).textContent)).toEqual(['Instagram', 'Pinterest'])
-
-  const platformsRow = disclosure(section, 'Social platforms')
-  expect(within(platformsRow).getByText('2 platforms · 4 sources')).toBeTruthy()
-  await openDisclosure(platformsRow)
-  const table = await within(platformsRow).findByRole('table', { name: 'Social sessions by platform' })
+  // The daily view and source list are available immediately. The last selected series stays visible.
+  const legend = within(within(section).getByRole('group', { name: 'Social sessions by platform series' }))
+  fireEvent.click(legend.getByRole('checkbox', { name: 'Pinterest' }))
+  expect((legend.getByRole('checkbox', { name: 'Instagram' }) as HTMLInputElement).disabled).toBe(true)
+  fireEvent.click(within(section).getByRole('button', { name: 'Table' }))
+  const daily = within(section).getByRole('table', { name: 'Daily sessions by platform' })
+  expect(within(daily).getByText('16')).toBeTruthy()
+  expect(within(daily).queryByText('44')).toBeNull()
+  const table = within(section).getByRole('table', { name: 'Social sessions by platform' })
   const instagram = within(table).getByRole('button', { name: /Instagram/ })
   expect(instagram.textContent).toBe('Instagram3 sources')
   expect(within(table).queryByText('ig')).toBeNull()
@@ -573,7 +591,8 @@ test('social platforms across every GA4 channel rank by the API conversions per 
 
   renderActivitySection()
 
-  const section = await waitFor(() => sectionByHeading('Social'))
+  fireEvent.click(await screen.findByRole('tab', { name: 'Social' }))
+  const section = await waitFor(() => sectionByHeading('Social traffic'))
   const figures = within(within(section).getByLabelText('Social sessions'))
   expect(figures.getByText('3,220')).toBeTruthy()
   expect(figures.getByText('32.2% of all sessions')).toBeTruthy()
@@ -582,10 +601,8 @@ test('social platforms across every GA4 channel rank by the API conversions per 
   expect(within(best).getByText('Instagram')).toBeTruthy()
   expect(within(best).getByText('9.9 per 1,000 sessions')).toBeTruthy()
 
-  const platformsRow = disclosure(section, 'Social platforms')
-  expect(within(platformsRow).getByText('3 platforms · 2 sources')).toBeTruthy()
-  await openDisclosure(platformsRow)
-  const table = await within(platformsRow).findByRole('table', { name: 'Social and creator platforms by sessions and conversions' })
+  expect(figures.getByText('2 sources')).toBeTruthy()
+  const table = await within(section).findByRole('table', { name: 'Social and creator platforms by sessions and conversions' })
   const bodyRows = within(table).getAllByRole('row').slice(1)
   // The whole-site row is pinned first; platforms follow the server rank, and
   // the platform with too few sessions comes last whatever its rate.
@@ -611,6 +628,57 @@ test('social platforms across every GA4 channel rank by the API conversions per 
   expect(within(adRow).getByText('4.0')).toBeTruthy()
 })
 
+test.each([
+  { scenario: 'the same 1,500 sessions', totalSessions: 1500, medium: 'paidsocial', matched: true },
+  { scenario: 'the same sessions since a rolling cutoff', totalSessions: 1500, medium: 'paidsocial', matched: true, openEnd: true },
+  { scenario: 'an extra 150 sessions across hosts', totalSessions: 1650, medium: 'paidsocial', matched: false },
+  { scenario: 'the same total for another medium', totalSessions: 1500, medium: 'referral', matched: false },
+])('social landing pages check attribution when acquisition reports $scenario', async ({ totalSessions, medium, matched, openEnd }) => {
+  const reads: URL[] = []
+  const startDate = openEnd ? '2026-03-25' : '2026-03-02'
+  const endDate = openEnd ? null : '2026-03-31'
+  onTestFinished(mockConnectedGa({
+    '/ga/traffic': () => jsonResponse(gaTrafficResponse({
+      windowStart: startDate, windowEnd: endDate, periodStart: startDate, periodEnd: endDate, windowDays: openEnd ? null : 30,
+      socialPlatformPerformance: socialPlatformPerformance(),
+    })),
+    '/ga/acquisition': url => {
+      reads.push(url)
+      return jsonResponse({
+        source: 'ga4-acquisition', status: 'ready', error: null, syncedAt: '2026-03-31T12:00:00.000Z',
+        scope: { project: 'test-project', attribution: 'project-only', unavailableDimensions: ['property', 'target', 'market'] },
+        window: { startDate, endDate, window: 'all' },
+        coverage: { earliestDate: '2026-03-02', latestDate: '2026-03-31' },
+        filters: { channel: 'Paid Other', source: 'FB_Ads', medium, hostName: null, landingPage: null, pathPrefix: null },
+        groupBy: ['landingPage'], channelGroups: ['Paid Other'], totalSessions, totalRows: 2, limit: 10, offset: 0,
+        rows: [{ landingPage: '/offers', sessions: 1300 }, { landingPage: '/store', sessions: totalSessions - 1300 }],
+      })
+    },
+  }))
+  renderActivitySection()
+  fireEvent.click(await screen.findByRole('tab', { name: 'Social' }))
+  const table = await screen.findByRole('table', { name: 'Social and creator platforms by sessions and conversions' })
+  fireEvent.click(within(table).getByRole('button', { name: /Facebook/ }))
+  const source = within(table).getByText('FB_Ads').closest('tr') as HTMLElement
+  expect(reads).toHaveLength(0)
+  fireEvent.click(within(source).getByRole('button', { name: 'Landing pages' }))
+  const sheet = within(await screen.findByRole('dialog', { name: 'Landing pages' }))
+  if (matched) {
+    const pages = await sheet.findByRole('table', { name: 'Attributed landing pages' })
+    expect(within(pages).getByRole('row', { name: /\/offers 1,300/ })).toBeTruthy()
+    expect(within(pages).getByRole('row', { name: /\/store 200/ })).toBeTruthy()
+  } else {
+    expect(await sheet.findByText(ACTIVITY_COPY.unmatchedDestinations)).toBeTruthy()
+    expect(sheet.queryByRole('table')).toBeNull()
+  }
+  expect(Object.fromEntries(reads[0]!.searchParams)).toMatchObject({
+    channel: 'Paid Other', source: 'FB_Ads', medium: 'paidsocial', groupBy: 'landingPage',
+    startDate,
+  })
+  expect(reads[0]!.searchParams.get('endDate')).toBe(endDate)
+  expect(reads[0]!.searchParams.has('window')).toBe(false)
+})
+
 test('social platforms withhold ranks with the API reason, and keep sessions and conversions', async () => {
   const withheld = socialPlatformPerformance({ conversionRateAvailable: false, conversionRateUnavailableReason: 'sessions-before-leads' })
   withheld.platforms = withheld.platforms.map(row => ({ ...row, rank: null, conversionsPerThousandSessions: null, conversionsPerThousandSessionsDisplay: '\u2014' }))
@@ -621,13 +689,12 @@ test('social platforms withhold ranks with the API reason, and keep sessions and
 
   renderActivitySection()
 
-  const section = await waitFor(() => sectionByHeading('Social'))
+  fireEvent.click(await screen.findByRole('tab', { name: 'Social' }))
+  const section = await waitFor(() => sectionByHeading('Social traffic'))
   const best = within(within(section).getByLabelText('Social sessions')).getByText('Best converting').closest('div') as HTMLElement
   expect(within(best).getByText(ACTIVITY_COPY.notMeasured)).toBeTruthy()
-  const platformsRow = disclosure(section, 'Social platforms')
-  await openDisclosure(platformsRow)
-  expect(within(platformsRow).getByText(ACTIVITY_COPY.rateReasons['sessions-before-leads'])).toBeTruthy()
-  const table = within(platformsRow).getByRole('table', { name: 'Social and creator platforms by sessions and conversions' })
+  expect(within(section).getByText(ACTIVITY_COPY.rateReasons['sessions-before-leads'])).toBeTruthy()
+  const table = within(section).getByRole('table', { name: 'Social and creator platforms by sessions and conversions' })
   // Sessions order when nothing is ranked, and conversions still shown.
   const bodyRows = within(table).getAllByRole('row').slice(1)
   expect(bodyRows.slice(1).map(row => within(row).getAllByRole('cell')[0]!.textContent)).toEqual([
@@ -637,6 +704,45 @@ test('social platforms withhold ranks with the API reason, and keep sessions and
   ])
   expect(within(bodyRows[2]!).getByText('12')).toBeTruthy()
   expect(within(table).queryByText(ACTIVITY_COPY.notRanked)).toBeNull()
+})
+
+test('a completed external sync refreshes Amplitude counts on return without a reconnect', async () => {
+  const source = { provider: 'amplitude', displayName: 'Amplitude', countUnit: 'page_views', targetKey: null }
+  const connectedAt = '2026-03-31T09:00:00Z'
+  const date = '2026-03-31'
+  let finished = false
+  onTestFinished(mockConnectedGa({
+    '/web-analytics/status': () => jsonResponse({ connections: [{
+      ...source, connectedAt, updatedAt: connectedAt, settings: { region: 'us' },
+      lastSync: { runId: 'sync-87', status: finished ? 'completed' : 'running', startedAt: '2026-03-31T11:00:00Z',
+        finishedAt: finished ? '2026-03-31T11:01:00Z' : null, error: null },
+      dataFrom: finished ? date : null, dataThrough: finished ? date : null,
+    }] }),
+    '/measurement-plan': () => jsonResponse({ active: null }),
+    '/web-analytics/ai-referrals': () => jsonResponse({
+      ...source, attribution: 'connection', unattributedAiReferrals: null,
+      range: { window: '30d', startDate: '2026-03-02', endDate: date },
+      lastSyncedAt: finished ? '2026-03-31T11:01:00Z' : null, measuredDays: finished ? 1 : 0, incompleteDays: 0,
+      totals: finished ? { aiReferrals: 37, siteTotal: 200, aiShare: 0.185 } : { aiReferrals: 0, siteTotal: null, aiShare: null },
+      engines: finished ? [{ engine: 'chatgpt', label: 'ChatGPT', count: 37, share: 1 }] : [],
+      sources: finished ? [{ signal: 'referrer', source: 'chatgpt.com', engine: 'chatgpt', count: 37 }] : [],
+      landingPages: finished ? [{ host: 'example.com', landingPage: '/rooms', count: 37 }] : [], landingPagesTotal: finished ? 1 : 0,
+      days: Array.from({ length: 30 }, (_, i) => {
+        const measured = finished && i === 29
+        return { date: '2026-03-' + String(i + 2).padStart(2, '0'), measured, complete: measured,
+          aiReferrals: measured ? 37 : null, siteTotal: measured ? 200 : null, byEngine: measured ? { chatgpt: 37 } : {} }
+      }),
+    }),
+  }))
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } })
+  render(<QueryClientProvider client={client}><ActivitySection projectName="test-project" /></QueryClientProvider>)
+  fireEvent.change(await screen.findByRole('combobox', { name: 'Analytics source' }), { target: { value: 'amplitude' } })
+  await screen.findByText(/No complete days in this period/)
+  finished = true
+  document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
+  const label = await screen.findByText('AI-referred page views', { selector: 'dt' })
+  expect(label.nextElementSibling?.textContent).toBe('37')
+  expect(screen.queryByRole('heading', { name: 'Site traffic' })).toBeNull()
 })
 
 test('top time picker reloads every GA surface, social included, from the same window', async () => {
@@ -653,6 +759,7 @@ test('top time picker reloads every GA surface, social included, from the same w
 
   onTestFinished(mockFetch((url, init) => {
     const parsed = new URL(url, window.location.origin)
+    if (parsed.pathname.endsWith('/web-analytics/status')) return jsonResponse({ connections: [] })
     if (parsed.pathname.endsWith('/traffic/sources')) return jsonResponse({ sources: [] })
     if (parsed.pathname.endsWith('/traffic/events')) {
       serverStarts.push(parsed.searchParams.get('since')!)
@@ -681,10 +788,9 @@ test('top time picker reloads every GA surface, social included, from the same w
     }))
   }))
 
-  // Social's figures stay in view while its tables are closed rows, so the
-  // top platform figure is what proves the section reloaded for the window.
+  // Traffic's Social figure and the dedicated tab share a period.
   const topPlatform = () => {
-    const figures = within(sectionByHeading('Social')).getByLabelText('Social sessions')
+    const figures = within(sectionByHeading('Social traffic')).getByLabelText('Social sessions')
     return (within(figures).getByText('Top platform').closest('div') as HTMLElement).querySelector('dd')?.textContent
   }
   const assertWindow = async (windowKey: keyof typeof platforms) => {
@@ -695,6 +801,9 @@ test('top time picker reloads every GA surface, social included, from the same w
   }
 
   renderActivitySection()
+  const channels = await waitFor(() => sectionByHeading('Traffic by channel'))
+  expect(screen.queryByRole('heading', { name: 'Social traffic' })).toBeNull()
+  fireEvent.click(within(channels).getByTitle('Jump to Social platforms breakdown'))
   await assertWindow('30d')
   const picker = screen.getByRole('group', { name: 'Traffic time period' })
   for (const window of ['7d', '90d', '180d'] as const) {
@@ -702,8 +811,9 @@ test('top time picker reloads every GA surface, social included, from the same w
     await assertWindow(window)
   }
   expect(within(picker).getByRole('button', { name: '180d' }).getAttribute('aria-pressed')).toBe('true')
+  fireEvent.click(screen.getByRole('tab', { name: 'Traffic' }))
   expect(within(sectionByHeading('Site traffic')).getAllByText('vs prior 180 days').length).toBeGreaterThan(0)
-  expect(Math.round((Date.now() - Date.parse(serverStarts.at(-1)!)) / 86_400_000)).toBe(180)
+  await waitFor(() => expect(Math.round((Date.now() - Date.parse(serverStarts.at(-1)!)) / 86_400_000)).toBe(180))
   fireEvent.click(within(sectionByHeading('Site traffic')).getByRole('button', { name: 'Sync' }))
   await waitFor(() => expect(syncDays).toEqual([180]))
 })
@@ -831,6 +941,56 @@ test('AI traffic history reports a measured-empty window as measured, not unconn
   // Points exist, so this is NOT the "no source connected" case.
   expect(screen.queryByText(/No server-side traffic source connected/i)).toBeNull()
   expect(screen.queryByText(/Could not load/i)).toBeNull()
+})
+
+test.each([true, false])('viewer access removes GA4 management from the same report (connected: %s)', async connected => {
+  onTestFinished(mockConnectedGa({
+    '/ga/status': () => jsonResponse(connected ? GA_STATUS : { connected: false, propertyId: null, clientEmail: null, lastSyncedAt: null }),
+  }))
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const view = (role: 'admin' | 'viewer') => (
+    <QueryClientProvider client={client}>
+      <AccountProvider account={{ name: 'Analyst', role }}>
+        <ClickThroughActivity projectName="test-project" social={!connected} />
+      </AccountProvider>
+    </QueryClientProvider>
+  )
+  const { rerender } = render(view('admin'))
+  const actions = connected ? ['Sync', 'Disconnect'] : ['Connect GA4']
+  for (const name of actions) expect(await screen.findByRole('button', { name })).toBeTruthy()
+  rerender(view('viewer'))
+  expect(screen.getByRole('heading', { name: 'Site traffic' })).toBeTruthy()
+  for (const name of actions) expect(screen.queryByRole('button', { name })).toBeNull()
+})
+
+test('GA4 disconnect reviews the active property again before removing it', async () => {
+  let current = GA_STATUS
+  const deletes: string[] = []
+  onTestFinished(mockFetch((url, init) => {
+    if (url.endsWith('/ga/status')) return jsonResponse(current)
+    if (url.endsWith('/ga/disconnect') && init?.method === 'DELETE') {
+      deletes.push(current.propertyId)
+      return new Response(null, { status: 204 })
+    }
+    throw new Error(`Unexpected analytics setup request: ${url}`)
+  }))
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <AccountProvider account={{ name: 'Operator', role: 'admin' }}>
+      <Ga4Management projectName="test-project" />
+    </AccountProvider>
+  </QueryClientProvider>)
+  const open = async () => fireEvent.click(await screen.findByRole('button', { name: 'Disconnect' }))
+  const confirm = async () => fireEvent.click(await screen.findByRole('button', { name: 'Disconnect GA4' }))
+  await open()
+  expect(screen.getByRole('dialog').textContent).toContain(GA_STATUS.propertyId)
+  current = { ...GA_STATUS, propertyId: '733121' }
+  await confirm()
+  await screen.findByText(/The GA4 connection changed/)
+  expect(deletes).toEqual([])
+  await open()
+  expect(screen.getByRole('dialog').textContent).toContain('733121')
+  await confirm()
+  await waitFor(() => expect(deletes).toEqual(['733121']))
 })
 
 test('the traffic range picker survives a disconnected GA4', async () => {

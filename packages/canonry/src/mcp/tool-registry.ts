@@ -204,7 +204,7 @@ import { defineTool, readAnnotations, writeAnnotations, type CanonryMcpTool } fr
 export type { CanonryMcpTool, McpToolAccess } from './tool-definition.js'
 import { seoOperatorTaskSchema, seoReconcileInputSchema, seoReconcileResultSchema } from '@canonry/canonry-contracts'
 import { seoTrendsQuerySchema, seoTrendsSchema } from '@canonry/canonry-contracts'
-import { seoContextSchema, seoStatusSchema, seoProfileListSchema, seoProfileSchema, seoQuoteSchema, seoRunSchema, seoRunListSchema, seoRunDetailSchema, seoOverviewSchema, seoKeywordMetricsListSchema, seoDomainIntelligenceListSchema, seoRankedKeywordListSchema, seoRankedKeywordQuerySchema, seoCompetitorListSchema, seoCompetitorQuerySchema, seoKeywordGapListSchema, seoKeywordGapQuerySchema, seoMarketRankingListSchema, seoMarketRankingQuerySchema, seoMarketRankingSummaryQuerySchema, seoMarketRankingSummarySchema, seoEvidenceQuerySchema, seoProfileInputSchema, seoRefreshIntentInputSchema, seoSyncInputSchema, SEO_RUN_SCOPE, SEO_WRITE_SCOPE } from '@canonry/canonry-contracts'
+import { seoContextSchema, seoStatusSchema, seoProfileListSchema, seoProfileSchema, seoQuoteSchema, seoRunSchema, seoRunListSchema, seoRunDetailSchema, seoOverviewSchema, seoKeywordMetricsListSchema, seoDomainIntelligenceListSchema, seoRankedKeywordListSchema, seoRankedKeywordQuerySchema, seoCompetitorListSchema, seoCompetitorQuerySchema, seoKeywordGapListSchema, seoKeywordGapQuerySchema, seoMarketRankingListSchema, seoMarketRankingQuerySchema, seoMarketRankingSummaryQuerySchema, seoMarketRankingSummarySchema, seoEvidenceQuerySchema, seoProfileWriteSchema, seoRefreshIntentInputSchema, seoSyncInputSchema, SEO_RUN_SCOPE, SEO_WRITE_SCOPE } from '@canonry/canonry-contracts'
 
 import {
   WEBFLOW_WRITE_SCOPE,
@@ -1647,9 +1647,9 @@ const rawCanonryMcpTools = [
   }),
   defineTool({
     name: 'canonry_seo_profile_set', title: 'SEO profile set',
-    description: "Create or replace a complete project-scoped SEO profile. Requires seo.write. Pins exact scope and Advanced plan revision, source, targets, locale, capabilities, keyword basket and row limit. Never starts provider work. Credentials and financial controls remain host configuration.",
+    description: "Create or replace a complete project-scoped SEO profile. Pass profile as {profile, expectedRevision} for a checked edit (0 for creation). A bare profile replaces unconditionally. Requires seo.write. Pins exact scope and Advanced plan revision, source, targets, locale, capabilities, keyword basket and row limit. Never starts provider work. Credentials and financial controls remain host configuration.",
     access: 'write', tier: 'seo', requiredScope: SEO_WRITE_SCOPE,
-    inputSchema: projectInputSchema.extend({ id: z.string().min(1), profile: seoProfileInputSchema }), outputSchema: seoProfileSchema,
+    inputSchema: projectInputSchema.extend({ id: z.string().min(1), profile: seoProfileWriteSchema }).strict(), outputSchema: seoProfileSchema,
     annotations: writeAnnotations({ idempotentHint: true }),
     openApiOperations: ['PUT /api/v1/projects/{name}/seo/profiles/{id}'],
     handler: (client, input) => client.putSeoProfile(input.project, input.id, input.profile),
@@ -3865,7 +3865,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_web_analytics_providers',
     title: 'List web analytics providers',
-    description: 'List the web analytics providers this install serves (Amplitude first) with each one\'s count unit, credential keys and setting keys with defaults. Connecting carries secrets, so it stays on the CLI and API (canonry web-analytics connect); this tool only describes what a connection takes. No provider call.',
+    description: 'List available web analytics providers (Amplitude first), count units, credential keys and settings with defaults. No provider call. Ask the operator to use Project settings → Analytics, connect through the API or run `canonry web-analytics connect <project> --provider <id> --credentials-file <path>` locally. Keep credentials out of chat.',
     access: 'read',
     tier: 'web-analytics',
     inputSchema: emptyInputSchema,
@@ -4685,14 +4685,25 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_queries_replace',
     title: 'Replace queries',
-    description: 'Replace the tracked query set for a Canonry project.',
+    description: 'Replace tracked queries. Send request.replacement with request.expectedQueries from your preview to refuse a stale replacement. Sending request.queries alone replaces unconditionally.',
     access: 'write',
     tier: 'setup',
-    inputSchema: queriesInputSchema,
+    inputSchema: queriesInputSchema.extend({
+      // An older adapter must reject guarded input for lack of "queries".
+      request: z.union([
+        queryBatchRequestSchema.strict(),
+        z.object({ replacement: queryBatchRequestSchema.shape.queries, expectedQueries: z.array(z.string()) }).strict(),
+      ]),
+    }).strict(),
     annotations: writeAnnotations({ idempotentHint: true, destructiveHint: true }),
     openApiOperations: ['PUT /api/v1/projects/{name}/queries'],
     handler: async (client, input) => {
-      await client.putQueries(input.project, uniqueStrings(input.request.queries))
+      const { request } = input
+      if ('replacement' in request) {
+        await client.putQueries(input.project, uniqueStrings(request.replacement), request.expectedQueries)
+      } else {
+        await client.putQueries(input.project, uniqueStrings(request.queries))
+      }
     },
   }),
   defineTool({

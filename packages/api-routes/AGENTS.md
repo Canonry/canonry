@@ -248,6 +248,8 @@ Never infer a market from a group label or reuse the browser's global run drawer
 
 ### Declarative query replacement
 
+For an edited list, send `{ replacement, expectedQueries }` on `PUT /projects/:name/queries`. Check the exact saved text set under the same immediate transaction as the write, before changing rows or auditing. Reject a mismatch with `CONFLICT`. Only unconditional callers send `{ queries }`. Keeping these forms disjoint ensures older servers reject guarded requests. Both forms retain the assignment guard.
+
 `src/query-replace.ts`: `replaceProjectQueries` is the ONLY way to declaratively replace a project's tracked queries (used by `POST /apply`, `PUT /queries`, `PUT /keywords`).
 
 - It diffs by `normalizeQueryText`: unchanged texts KEEP their existing rows (ids anchor every historical snapshot's `query_id` FK — delete-all + reinsert orphans the project's whole sweep history).
