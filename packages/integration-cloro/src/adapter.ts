@@ -33,7 +33,8 @@ const LOOKUP_CREDITS_PER_RESULT = 1
  * Where cloro searches from. A Google Ads country criterion (2840 is the United States) is sent
  * as its country. Any other location must carry its Google canonical name as its label
  * ("Dallas,Texas,United States"), because cloro geo-targets by name, not by criterion id. The
- * last part of the name gives the country.
+ * last part of the name gives the country. Only the form of the name is checked: without a network
+ * call or a geotarget table, the adapter cannot prove that the name agrees with the criterion id.
  */
 function searchLocation(locationCode: number, label: string): { country: string; location?: string } {
   const country = countryOfCriterion(locationCode)
