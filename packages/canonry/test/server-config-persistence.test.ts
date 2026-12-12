@@ -364,12 +364,19 @@ describe('createServer config persistence', () => {
     await app!.close()
     app = await createServer({ config: loadConfig(file), db: db!, logger: false })
     const disconnect = () => app!.inject({ method: 'DELETE', url: url + '/web-analytics/connections/amplitude?targetKey=harbor', headers })
+    const snapshot = { ...original, webAnalytics: { connections: [first] } }
+    const saveSnapshot = () => saveConfigPatch(snapshot, { configPath: file })
     for (const [content, reason] of [
       ['webAnalytics: [', 'web-analytics-config-invalid'],
       [saved([{ ...first, credentials: sibling.credentials }]), 'web-analytics-connection-changed'],
     ] as const) {
       fs.writeFileSync(file, content)
       expect.soft((await disconnect()).json()).toMatchObject({ error: { code: 'CONFLICT', details: { reason } } })
+      if (reason === 'web-analytics-config-invalid') {
+        const invalid = expect.objectContaining({ code: 'CONFLICT', details: expect.objectContaining({ reason }) })
+        expect(saveSnapshot).toThrow(invalid)
+        expect(() => saveConfig(snapshot, file)).toThrow(invalid)
+      }
       expect.soft(fs.readFileSync(file, 'utf8')).toBe(content)
     }
     // A manual key edit retained the old revision. Saving another project
@@ -407,7 +414,8 @@ describe('createServer config persistence', () => {
     expect(fetch).not.toHaveBeenCalled()
     fs.writeFileSync(file, saved([first, sibling]))
     // An unrelated server operation can save a snapshot from before the sibling was added.
-    saveConfigPatch({ ...original, webAnalytics: { connections: [first] } }, { configPath: file })
+    saveSnapshot()
+    saveConfig(snapshot, file)
     expect((await disconnect()).json()).toMatchObject({ disconnected: true })
     expect(loadConfig(file).webAnalytics?.connections).toEqual([sibling])
     expect((await status()).json<{ connections: unknown[] }>().connections).toMatchObject([{ targetKey: 'bay' }])

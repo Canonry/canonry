@@ -1131,6 +1131,14 @@ export function saveConfig(config: CanonryConfig, configPath = getConfigPath()):
   }
 
   const onDisk = loadConfigRaw(configPath)
+  // A password migration may finish while an operator is editing the file.
+  // A new install has no file yet and may create its first connection.
+  if (config.webAnalytics && fs.existsSync(configPath) &&
+      (!onDisk || typeof onDisk !== 'object' || Array.isArray(onDisk))) {
+    throw conflict('Cannot read web analytics settings. Check the server configuration before retrying.', {
+      reason: 'web-analytics-config-invalid',
+    })
+  }
 
   // Start with on-disk state as the base so that fields untouched by the
   // caller are preserved exactly as they were on disk.
@@ -1231,10 +1239,15 @@ export function saveConfigPatch(
     if (base.indexnow) merged.indexnow = base.indexnow
     else delete merged.indexnow
   }
+  if (!baseRead && (patch.webAnalytics || options.expectedWebAnalytics)) {
+    throw conflict('Cannot read web analytics settings. Check the server configuration before retrying.', {
+      reason: 'web-analytics-config-invalid',
+    })
+  }
   if (options.expectedWebAnalytics) {
-    if (!baseRead || !isDeepStrictEqual(base.webAnalytics, options.expectedWebAnalytics.webAnalytics)) {
+    if (!isDeepStrictEqual(base.webAnalytics, options.expectedWebAnalytics.webAnalytics)) {
       throw conflict('The web analytics settings changed before saving. Reload and retry.', {
-        reason: baseRead ? 'web-analytics-connection-changed' : 'web-analytics-config-invalid',
+        reason: 'web-analytics-connection-changed',
       })
     }
   } else if (baseRead) {
