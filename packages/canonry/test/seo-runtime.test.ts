@@ -313,11 +313,14 @@ describe('cloro SEO connection', () => {
       rows: async () => (await h.app.inject({ url: `${base}/market-rankings?profileId=markets` })).json().items as SeoMarketRanking[],
     }
   }
-  /** A cloro answer that ranks alpha.com at 4 for "solar installer" and at 7 for any other query, charged 5 credits. */
+  /** A cloro answer that ranks alpha.com at 4 for "solar installer" and at 7 for any other query, after other sites, charged 5 credits. */
   const cloroAnswer = (init?: RequestInit) => {
     const body = JSON.parse(String(init?.body)) as { query: string }
     const rank = body.query === 'solar installer' ? 4 : 7
-    return Response.json({ success: true, result: { organicResults: [{ position: rank, link: 'https://www.alpha.com/solar', displayedLink: 'https://www.alpha.com' }] } }, { headers: { 'X-Credits-Charged': '5', 'X-Request-ID': `request-${body.query}` } })
+    const organicResults = Array.from({ length: rank }, (_, index) => index + 1 === rank
+      ? { position: rank, link: 'https://www.alpha.com/solar', displayedLink: 'https://www.alpha.com' }
+      : { position: index + 1, link: `https://www.listing-${index + 1}.com/solar`, displayedLink: `https://www.listing-${index + 1}.com` })
+    return Response.json({ success: true, result: { organicResults } }, { headers: { 'X-Credits-Charged': '5', 'X-Request-ID': `request-${body.query}` } })
   }
 
   it('refreshes market rankings through cloro and spends the credits it reports', async () => {
