@@ -30,6 +30,7 @@ import { seoOperatorTaskSchema, seoReconcileInputSchema, seoReconcileResultSchem
 import { seoContextSchema, seoStatusSchema, seoProfileSchema, seoProfileListSchema, seoProfileInputSchema, seoQuoteSchema, seoRefreshIntentInputSchema, seoSyncInputSchema, seoRunSchema, seoRunDetailSchema, seoRunListSchema, seoOverviewSchema, seoKeywordMetricsListSchema, seoCompetitorListSchema, seoKeywordGapListSchema, seoDomainIntelligenceListSchema, seoRankedKeywordListSchema, seoMarketRankingListSchema, seoMarketRankingSummarySchema, seoTrendsSchema } from '@canonry/canonry-contracts'
 import { sentimentSummarySchema, sentimentSettingsSchema, sentimentSettingsUpdateSchema, sentimentEvidencePageSchema, sentimentComparisonSchema, sentimentBackfillPreviewSchema, sentimentBackfillRequestSchema, sentimentJobsSchema, sentimentJobSchema } from '@canonry/canonry-contracts'
 import { visibilityReportResponseSchema } from '@canonry/canonry-contracts'
+import { indexNowKeyRemoveResponseDtoSchema, indexNowKeySetRequestSchema, indexNowStatusDtoSchema, indexNowSubmissionsResponseDtoSchema, indexNowSubmitRequestSchema, indexNowSubmitResponseDtoSchema } from '@canonry/canonry-contracts'
 import { queryTopicAssignmentsRequestSchema, queryTopicAssignmentsResultDtoSchema, queryTopicCreateRequestSchema, queryTopicDeleteResultDtoSchema, queryTopicDtoSchema, queryTopicListDtoSchema, queryTopicUpdateRequestSchema } from '@canonry/canonry-contracts'
 import { queryTrackingWorkspaceResponseSchema, queryTrackingPreviewRequestSchema, queryTrackingPreviewResponseSchema, queryTrackingCommitRequestSchema, queryTrackingCommitResponseSchema } from '@canonry/canonry-contracts'
 import {
@@ -658,6 +659,12 @@ const SCHEMA_TABLE = {
   GtmStoredSnapshotReadEnvelope: gtmStoredSnapshotReadEnvelopeSchema,
   GtmWorkspaceListResponse: gtmWorkspaceListResponseSchema,
   HealthSnapshotDto: healthSnapshotDtoSchema,
+  IndexNowKeyRemoveResponseDto: indexNowKeyRemoveResponseDtoSchema,
+  IndexNowKeySetRequest: indexNowKeySetRequestSchema,
+  IndexNowStatusDto: indexNowStatusDtoSchema,
+  IndexNowSubmissionsResponseDto: indexNowSubmissionsResponseDtoSchema,
+  IndexNowSubmitRequest: indexNowSubmitRequestSchema,
+  IndexNowSubmitResponseDto: indexNowSubmitResponseDtoSchema,
   IndexingRequestResponseDto: indexingRequestResponseDtoSchema,
   IntegrationSettingsSummaryDto: integrationSettingsSummaryDtoSchema,
   KeywordDto: keywordDtoSchema,

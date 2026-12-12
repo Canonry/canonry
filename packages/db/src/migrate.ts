@@ -6004,6 +6004,31 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
       )`,
     ],
   },
+  {
+    version: 233,
+    name: 'indexnow-submissions',
+    // One row per request sent to IndexNow: when, for which host, how many
+    // URLs and which, and IndexNow's HTTP status. A dry run and a refused key
+    // file send nothing and write nothing. The key itself lives in
+    // config.yaml, never here.
+    statements: [
+      `CREATE TABLE IF NOT EXISTS indexnow_submissions (
+        id            TEXT PRIMARY KEY,
+        project_id    TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        submitted_at  TEXT NOT NULL,
+        host          TEXT NOT NULL,
+        source        TEXT NOT NULL,
+        sitemap_url   TEXT,
+        since         TEXT,
+        url_count     INTEGER NOT NULL,
+        urls          TEXT NOT NULL DEFAULT '[]',
+        http_status   INTEGER,
+        outcome       TEXT NOT NULL,
+        message       TEXT
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_indexnow_submissions_project_time ON indexnow_submissions(project_id, submitted_at)`,
+    ],
+  },
 ]
 
 function sqlJsonStringArrayText(expr: string): string {

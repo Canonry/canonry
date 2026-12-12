@@ -18,6 +18,7 @@ import { gaSyncOnlySchema } from '@canonry/canonry-contracts'
 import { aiReferralEngineSchema, parseTrafficPagesPathClasses, TRAFFIC_PAGES_MAX_LIMIT, TRAFFIC_PAGES_PATH_CLASS_HINT, trafficPagesSortSchema } from '@canonry/canonry-contracts'
 import { RunStatuses, type RunDetailDto, type RunDto, type RunStatus } from '@canonry/canonry-contracts'
 import { bingConnectResponseDtoSchema, bingSetSiteResponseDtoSchema, bingSitesResponseDtoSchema, bingSiteSnapshotKindSchema, bingSiteUrlSchema, bingStatusDtoSchema } from '@canonry/canonry-contracts'
+import { indexNowKeySetRequestSchema, indexNowStatusDtoSchema, indexNowSubmissionsResponseDtoSchema, indexNowSubmitRequestSchema, indexNowSubmitResponseDtoSchema } from '@canonry/canonry-contracts'
 import {
   gbpReviewReplyLookupSchema,
   gbpReviewReplyAttemptSchema,
@@ -3621,6 +3622,49 @@ const rawCanonryMcpTools = [
     annotations: writeAnnotations({ idempotentHint: true, openWorldHint: true }),
     openApiOperations: ['POST /api/v1/projects/{name}/bing/sitemaps'],
     handler: (client, input) => client.bingSubmitSitemap(input.project, input.sitemapUrl),
+  }),
+  defineTool({
+    name: 'canonry_indexnow_status',
+    title: 'Get IndexNow setup',
+    description: 'Read the project\'s IndexNow setup from saved settings (no network call): whether a key is saved (shown masked), the key file IndexNow reads for the project\'s host, and the last submission. To check that the key file is live, run canonry_doctor with check indexnow.key-file. Project-wide for Simple and Advanced portfolios.',
+    access: 'read', tier: 'bing', inputSchema: projectInputSchema, outputSchema: indexNowStatusDtoSchema,
+    annotations: readAnnotations(),
+    openApiOperations: ['GET /api/v1/projects/{name}/indexnow'],
+    handler: (client, input) => client.indexNowStatus(input.project),
+  }),
+  defineTool({
+    name: 'canonry_indexnow_set_key',
+    title: 'Save the IndexNow key',
+    description: 'Save the IndexNow key the project\'s site serves, replacing any saved key. The key is the site\'s public IndexNow token, not an account credential: 8 to 128 letters, digits and dashes, served alone in a plain text file at https://<host>/<key>.txt, or at keyLocation on a project domain. Put the file on the site first; answers show the key masked. Then run canonry_doctor with check indexnow.key-file.',
+    access: 'write', tier: 'bing', inputSchema: indexNowKeySetRequestSchema.extend({ project: projectNameSchema }).strict(),
+    outputSchema: indexNowStatusDtoSchema,
+    annotations: writeAnnotations({ idempotentHint: true, destructiveHint: true, openWorldHint: false }),
+    openApiOperations: ['PUT /api/v1/projects/{name}/indexnow'],
+    handler: (client, input) => client.indexNowSetKey(input.project, { key: input.key, keyLocation: input.keyLocation }),
+  }),
+  defineTool({
+    name: 'canonry_indexnow_submit',
+    title: 'Submit URLs to IndexNow',
+    description: 'Tell the search engines that use IndexNow, such as Bing, that pages are new or changed. Pass urls, or sitemap: true (or sitemapUrl) to send the sitemap\'s URLs, and since (YYYY-MM-DD) to send only sitemap URLs whose lastmod is on or after it. Run with dryRun: true first: it checks each host\'s key file and lists the URLs that would be sent, and sends and records nothing. Get approval for every selected URL. For sitemap sends repeat the selection with approvalDigest from the preview and omit dryRun. URLs off the project\'s domains are refused before sending, and a host whose key file fails is not sent. Each sent request is recorded with its time, URL count and IndexNow\'s HTTP status. summary.accepted counts URLs IndexNow took (200, or 202 received pending its key check). Project-wide for Simple and Advanced portfolios. Requires a saved key (canonry_indexnow_set_key).',
+    access: 'write', tier: 'bing', inputSchema: indexNowSubmitRequestSchema.safeExtend({ project: projectNameSchema }).strict(),
+    outputSchema: indexNowSubmitResponseDtoSchema,
+    annotations: writeAnnotations({ idempotentHint: true, openWorldHint: true }),
+    openApiOperations: ['POST /api/v1/projects/{name}/indexnow/submit'],
+    handler: (client, input) => {
+      const { project, ...body } = input
+      return client.indexNowSubmit(project, body)
+    },
+  }),
+  defineTool({
+    name: 'canonry_indexnow_submissions',
+    title: 'List IndexNow submissions',
+    description: 'List recorded IndexNow submissions, newest first (no network call): when, which host, the URLs sent, IndexNow\'s HTTP status and outcome, and its message for a refusal. Project-wide for Simple and Advanced portfolios.',
+    access: 'read', tier: 'bing',
+    inputSchema: projectInputSchema.extend({ limit: z.number().int().min(1).max(200).optional().describe('How many submissions to return, newest first (default 20).') }),
+    outputSchema: indexNowSubmissionsResponseDtoSchema,
+    annotations: readAnnotations(),
+    openApiOperations: ['GET /api/v1/projects/{name}/indexnow/submissions'],
+    handler: (client, input) => client.indexNowSubmissions(input.project, input.limit === undefined ? undefined : { limit: input.limit }),
   }),
   defineTool({
     name: 'canonry_bing_sync',

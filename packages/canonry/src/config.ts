@@ -94,6 +94,25 @@ export interface BingConfigEntry {
   connections?: BingConnectionConfigEntry[]
 }
 
+/**
+ * A project's IndexNow key. Bound to the immutable `projects.id`, and removed
+ * when the project is deleted. The key is also published on the site as its
+ * key file, but it is what lets anyone submit URLs for the host, so it is kept
+ * here with the other credentials and never in the database or the logs.
+ */
+export interface IndexNowKeyConfigEntry {
+  projectId: string
+  key: string
+  /** The key file's URL when it is not https://<host>/<key>.txt. */
+  keyLocation?: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface IndexNowConfigEntry {
+  keys?: IndexNowKeyConfigEntry[]
+}
+
 export interface Ga4ConnectionConfigEntry {
   projectName: string
   propertyId: string
@@ -552,6 +571,7 @@ export interface CanonryConfig {
   cdp?: CdpConfigEntry
   google?: GoogleConfigEntry
   bing?: BingConfigEntry
+  indexnow?: IndexNowConfigEntry
   ga4?: Ga4ConfigEntry
   cloudRun?: CloudRunConfigEntry
   wordpress?: WordpressConfigEntry
@@ -1094,7 +1114,7 @@ export function saveConfig(config: CanonryConfig, configPath = getConfigPath()):
   for (const [key, value] of Object.entries(config)) {
     // A password migration can finish after a disconnect. Only the targeted
     // connection editor owns this section once the file exists.
-    if (onDisk && key === 'wordpress') continue
+    if (onDisk && (key === 'wordpress' || key === 'indexnow')) continue
     if (value !== undefined) {
       merged[key] = value
     }
@@ -1134,6 +1154,8 @@ export function saveConfigPatch(
   options: {
     setDashboardPasswordHash?: string
     configPath?: string
+    /** Only the key editor and project removal supply their just-read section. */
+    expectedIndexNow?: Pick<CanonryConfig, 'indexnow'>
     /** Exact replacement for one connection; null removes it, including legacy Gemini credentials. */
     providerReplacement?: { name: string; entry: ProviderConfigEntry | null }
   } = {},
@@ -1161,6 +1183,22 @@ export function saveConfigPatch(
   }
 
   const merged = { ...base, ...patch }
+  if (!baseRead && (patch.indexnow || options.expectedIndexNow)) {
+    throw conflict('Cannot read IndexNow settings. Check the server configuration before retrying.', {
+      reason: 'indexnow-config-invalid',
+    })
+  }
+  if (options.expectedIndexNow) {
+    if (!isDeepStrictEqual(base.indexnow, options.expectedIndexNow.indexnow)) {
+      throw conflict('Cannot update IndexNow settings. Reload the server configuration and retry.', {
+        reason: 'indexnow-config-changed',
+      })
+    }
+  } else if (baseRead) {
+    // Unrelated server patches can contain a startup snapshot of all keys.
+    if (base.indexnow) merged.indexnow = base.indexnow
+    else delete merged.indexnow
+  }
 
   // Always preserve these critical production settings if they exist on disk.
   // This prevents a server started with a temporary CANONRY_CONFIG_DIR from

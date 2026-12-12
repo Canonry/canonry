@@ -66,6 +66,13 @@ it('shows each note only to readers who can act on it', () => {
   expect(availableReleaseNotes('7.122.0', { showResourceLinks: false, whatsNewOnly: true, canWrite: false, showFeedback: true })).toEqual([])
 })
 
+it('limits the IndexNow release to self-hosted operators who can write', () => {
+  expect(availableReleaseNotes('7.163.0', operator)[0]?.version).toBe('7.163.0')
+  for (const reader of [{ ...operator, whatsNewOnly: true }, { ...operator, canWrite: false }]) {
+    expect(availableReleaseNotes('7.163.0', reader).map(item => item.version)).not.toContain('7.163.0')
+  }
+})
+
 it('shows the Overview note to every reader, hosted and read-only included', () => {
   expect(availableReleaseNotes('7.123.0', { showResourceLinks: false, whatsNewOnly: true, canWrite: false, showFeedback: false })).toEqual([overview])
 })

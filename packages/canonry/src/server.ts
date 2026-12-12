@@ -113,7 +113,6 @@ import {
 import type {
   CanonryConfig,
   CloudRunConnectionConfigEntry,
-  ProviderConfigEntry,
   CloudflareTrafficConnectionConfigEntry,
 } from "./config.js";
 import { createProviderSettingsController } from "./provider-settings.js";
@@ -131,6 +130,7 @@ import {
   setGoogleAuthConfig,
   upsertGoogleConnection,
 } from "./google-config.js";
+import { createIndexNowKeyStore, refreshIndexNowKeys, removeIndexNowKey } from "./indexnow-config.js";
 import {
   getGoogleAdsAuthConfig,
   getGoogleAdsConnection,
@@ -1135,7 +1135,7 @@ export async function createServer(opts: {
   const persistedConfigPath = configSourcePath === undefined ? undefined : runtimeConfigPath;
   const persistConfigPatch = (
     patch: Partial<CanonryConfig>,
-    options: { setDashboardPasswordHash?: string; providerReplacement?: { name: string; entry: ProviderConfigEntry | null } } = {},
+    options: Omit<NonNullable<Parameters<typeof saveConfigPatch>[1]>, "configPath"> = {},
   ): void => {
     if (persistedConfigPath !== undefined) saveConfigPatch(patch, { ...options, configPath: persistedConfigPath });
   };
@@ -1460,23 +1460,31 @@ export async function createServer(opts: {
     const previousGoogleAdsConnections = opts.config.googleAds?.connections;
     const previousGtmConnections = opts.config.gtm?.connections;
     const previousWebflow = opts.config.webflow;
+    if (opts.config.indexnow || (persistedConfigPath && fs.existsSync(persistedConfigPath))) {
+      refreshIndexNowKeys(opts.config, persistedConfigPath);
+    }
+    const previousIndexNow = opts.config.indexnow;
     const restore = () => {
       if (opts.config.googleAds) opts.config.googleAds.connections = previousGoogleAdsConnections;
       if (opts.config.gtm) opts.config.gtm.connections = previousGtmConnections;
       opts.config.webflow = previousWebflow;
+      opts.config.indexnow = previousIndexNow;
     };
     const removedGoogleAds = removeGoogleAdsConnection(opts.config, projectId);
     const removedGtm = removeGtmConnection(opts.config, projectId);
     const removedWebflow = removeWebflowProjectConnections(opts.config, id => id === projectId);
-    if (!removedGoogleAds && !removedGtm && !removedWebflow) return undefined;
+    const removedIndexNow = removeIndexNowKey(opts.config, projectId);
+    if (!removedGoogleAds && !removedGtm && !removedWebflow && !removedIndexNow) return undefined;
 
-    const persistCredentials = () => persistConfigPatch({
+    const afterRemoval = opts.config.indexnow;
+    const persistCredentials = (expected: CanonryConfig["indexnow"]) => persistConfigPatch({
       ...(removedGoogleAds ? { googleAds: opts.config.googleAds } : {}),
       ...(removedGtm ? { gtm: opts.config.gtm } : {}),
       ...(removedWebflow ? { webflow: opts.config.webflow } : {}),
-    });
+      ...(removedIndexNow ? { indexnow: opts.config.indexnow } : {}),
+    }, removedIndexNow ? { expectedIndexNow: { indexnow: expected } } : {});
     try {
-      persistCredentials();
+      persistCredentials(previousIndexNow);
     } catch (error) {
       restore();
       throw error;
@@ -1485,11 +1493,12 @@ export async function createServer(opts: {
     return () => {
       restore();
       try {
-        persistCredentials();
+        persistCredentials(afterRemoval);
       } catch (error) {
         removeGoogleAdsConnection(opts.config, projectId);
         removeGtmConnection(opts.config, projectId);
         removeWebflowProjectConnections(opts.config, id => id === projectId);
+        removeIndexNowKey(opts.config, projectId);
         throw error;
       }
     };
@@ -2232,6 +2241,10 @@ export async function createServer(opts: {
     }
     return result;
   }
+
+  // IndexNow keys, one per project, in ~/.canonry/config.yaml.
+  const indexNowKeyStore = createIndexNowKeyStore(opts.config, persistedConfigPath, (patch) =>
+    persistConfigPatch(patch, { expectedIndexNow: { indexnow: opts.config.indexnow } }));
 
   // Bing connection store — stores connections in ~/.canonry/config.yaml
   const bingConnectionStore = {
@@ -3838,6 +3851,7 @@ export async function createServer(opts: {
     googleSettingsSummary,
     bingSettingsSummary,
     bingConnectionStore,
+    indexNowKeyStore,
     onBingInspectSitemapRequested: (
       runId: string,
       projectId: string,

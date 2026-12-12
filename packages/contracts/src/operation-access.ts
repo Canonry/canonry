@@ -286,6 +286,8 @@ export const STORED_READ_OPERATIONS: ReadonlySet<string> = new Set(withLegacyAge
   'GET /api/v1/projects/{name}/bing/crawl-stats',
   'GET /api/v1/projects/{name}/bing/sitemaps',
   'GET /api/v1/projects/{name}/bing/site',
+  'GET /api/v1/projects/{name}/indexnow',
+  'GET /api/v1/projects/{name}/indexnow/submissions',
   'GET /api/v1/projects/{name}/bing/keyword-demand',
   'GET /api/v1/projects/{name}/sitemaps',
   'GET /api/v1/projects/{name}/traffic/sources',

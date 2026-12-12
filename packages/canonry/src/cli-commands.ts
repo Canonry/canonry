@@ -6,6 +6,7 @@ import { createApiClient } from './client.js'
 import { BACKFILL_CLI_COMMANDS } from './cli-commands/backfill.js'
 import { BACKLINKS_CLI_COMMANDS } from './cli-commands/backlinks.js'
 import { BING_CLI_COMMANDS } from './cli-commands/bing.js'
+import { INDEXNOW_CLI_COMMANDS } from './cli-commands/indexnow.js'
 import { CDP_CLI_COMMANDS } from './cli-commands/cdp.js'
 import { DASHBOARD_CLI_COMMANDS } from './cli-commands/dashboard.js'
 import { DISCOVER_CLI_COMMANDS } from './cli-commands/discover.js'
@@ -79,6 +80,7 @@ const REGISTERED_COMMANDS: readonly CliCommandSpec[] = [
   ...NOTIFY_CLI_COMMANDS,
   ...GOOGLE_CLI_COMMANDS,
   ...BING_CLI_COMMANDS,
+  ...INDEXNOW_CLI_COMMANDS,
   ...WEBFLOW_CLI_COMMANDS,
   WEBFLOW_META_CLI_COMMAND,
   WEBFLOW_UPLOAD_ASSET_COMMAND,

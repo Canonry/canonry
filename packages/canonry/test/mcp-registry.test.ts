@@ -195,6 +195,10 @@ const expectedToolNames = [
   'canonry_bing_inspections',
   'canonry_bing_performance',
   'canonry_bing_submit_sitemap',
+  'canonry_indexnow_status',
+  'canonry_indexnow_set_key',
+  'canonry_indexnow_submit',
+  'canonry_indexnow_submissions',
       'canonry_bing_sync',
   'canonry_bing_traffic',
   'canonry_bing_queries',
@@ -1026,7 +1030,7 @@ describe('MCP tool registry', () => {
   })
 
   it('ships the curated v1 surface', () => {
-    expect(canonryMcpTools.filter(tool => tool.access === 'read').length).toBe(307)
+    expect(canonryMcpTools.filter(tool => tool.access === 'read').length).toBe(309)
     expect(canonryMcpTools.filter(tool => tool.deprecatedAliasOf !== undefined)).toHaveLength(17)
     expect(canonryMcpTools.map(tool => tool.name)).toEqual(expectedToolNames)
     // The read-only catalog lists the read tools that pass the read-only gate,

@@ -2,6 +2,7 @@ import type { DatabaseClient } from '@canonry/canonry-db'
 import type { AgentPluginState, AgentProviderOption, InstallMethod, BundledSkillSnapshot, CheckCategory, CheckResultDto, CheckScope, CheckStatus, ProviderRouteFamily } from '@canonry/canonry-contracts'
 import type { GoogleConnectionStore } from '../google.js'
 import type { BingConnectionStore } from '../bing.js'
+import type { IndexNowKeyStore } from '../indexnow.js'
 import type { WordpressConnectionStore } from '../wordpress.js'
 import type { WebflowConnectionStore } from '../webflow.js'
 import type { AdsCredentialStore } from '../ads.js'
@@ -68,6 +69,8 @@ export interface DoctorContext {
   project: ProjectInfo | null
   googleConnectionStore?: GoogleConnectionStore
   bingConnectionStore?: BingConnectionStore
+  /** IndexNow keys (config.yaml), for `indexnow.key-file`. Undefined skips the check. */
+  indexNowKeyStore?: IndexNowKeyStore
   wordpressConnectionStore?: WordpressConnectionStore
   webflowConnectionStore?: WebflowConnectionStore
   /**

@@ -36,6 +36,21 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.163.0',
+    // Saving a key and sending pages need write authority. Hosted dashboards
+    // show customer highlights only, and submitting pages is an operator task.
+    highlights: ({ whatsNewOnly, canWrite }) => whatsNewOnly || !canWrite ? [] : [{
+      title: 'Submit new and changed pages through IndexNow',
+      text: 'Tell Bing and the other search engines that use IndexNow about new and changed pages from your AI agent or terminal.',
+      bullets: [
+        'Send named pages, the whole sitemap, or only the sitemap pages changed since a date.',
+        'Canonry checks the site\'s key file first, and a dry run shows what would be sent.',
+        'Every request is recorded with its time, page count and IndexNow\'s answer.',
+      ],
+      command: 'canonry indexnow submit <project> --sitemap --since <date> --dry-run',
+    }],
+  },
+  {
     version: '7.162.0',
     highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
       title: 'WordPress blog drafts',

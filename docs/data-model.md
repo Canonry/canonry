@@ -148,6 +148,12 @@ A change in pages or links alone cannot establish that an issue has cleared.
 | **bing_keyword_stats** | Keyword performance data from Bing |
 | **bing_coverage_snapshots** | Bing index coverage snapshots |
 
+### Integrations — IndexNow
+
+| Table | Purpose |
+|-------|---------|
+| **indexnow_submissions** | One row per request sent to IndexNow (migration 233): `submitted_at`, `host`, `source` (`urls` or `sitemap`), `sitemap_url`, `since`, `url_count`, the `urls` sent (JSON array) and IndexNow's `http_status` (null when no answer arrived) with its `outcome` and `message`. A dry run and a host whose key file failed write nothing. The key is never stored here: it lives in `config.yaml` under `indexnow.keys`, one entry per project id. FK: projectId → projects, cascade on delete |
+
 ### Integrations — Google Analytics
 
 Each project syncs data from one GA4 property. Sync coverage and Search Console landing-page windows record the property ID with the data. When a connection change moves a project to another property or removes its property, Canonry clears its sync data and state. The next sync backfills acquisition and lead events in full.

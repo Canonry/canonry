@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { blob, check, foreignKey, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
-import type { AgentProviderBackgroundPause } from '@canonry/canonry-contracts'
+import type { AgentProviderBackgroundPause, IndexNowSubmissionOutcome, IndexNowSubmissionSource } from '@canonry/canonry-contracts'
 import type { AgentJourneyCorrelationBasis, AgentTrustReason, StoredAgentTrust, CompetitorAutoAlias as StoredCompetitorAutoAlias, CompetitorAutoAliasMode, ConfigSource, ProviderAccountStreak, ProviderBatchRequestOutcome, ProviderBatchStatus, ProviderDispatchMode, ProviderDispatchModesMap, RunProviderFailure, RunSyncSummary, SiteCrawlIssueEvidence, SiteCrawlSiteDto, SnapshotUsage, SocialMonitorPlatform, VerificationStatus } from '@canonry/canonry-contracts'
 import type { CalendarRecurrence, AdsActivationEntityType, AdsActivationGrantState, AdsActivationManifest, AdsOperationStepState, AdsReconcileFields, BacklinkSource, ContentBriefDto, ConversionTrackingContract, DiscoveryCompetitorMapEntry, DiscoveryCompetitorType, AiReferralTrafficClass, LocationContext, ProviderModels, ProviderName, SiteAuditCrossCuttingIssueDto, SiteAuditEffectiveRequest, SiteAuditFactorSummaryDto, SiteAuditPageFactorDto, SiteAuditScheduleChecks, MeasurementConfig, GaLeadAttributionScope, GaMeasurementComponentStatus, GaSearchLandingStatus, GaSearchLandingWindow, GoogleAdsCustomerStatus, GoogleAdsSnapshotKind, GoogleAdsSnapshotPayload, GtmSnapshotKind, GtmSnapshotPayload, GbpReviewAlertState, GbpReviewOrigin, GbpReviewsAccess, SimpleMeasurementDefinition, TrafficVerificationManifest } from '@canonry/canonry-contracts'
 
@@ -2067,6 +2067,28 @@ export const bingUrlInspections = sqliteTable('bing_url_inspections', {
   index('idx_bing_inspect_project_url').on(table.projectId, table.url),
   index('idx_bing_inspect_url_time').on(table.url, table.inspectedAt),
   index('idx_bing_inspect_run').on(table.syncRunId),
+])
+
+/**
+ * One row per request sent to IndexNow (migration 233). A dry run and a
+ * refused key file send nothing and write nothing. The key lives in
+ * config.yaml, never here. `http_status` is null when no answer arrived.
+ */
+export const indexNowSubmissions = sqliteTable('indexnow_submissions', {
+  id: text('id').primaryKey(),
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  submittedAt: text('submitted_at').notNull(),
+  host: text('host').notNull(),
+  source: text('source').$type<IndexNowSubmissionSource>().notNull(),
+  sitemapUrl: text('sitemap_url'),
+  since: text('since'),
+  urlCount: integer('url_count').notNull(),
+  urls: text('urls', { mode: 'json' }).$type<string[]>().notNull().default([]),
+  httpStatus: integer('http_status'),
+  outcome: text('outcome').$type<IndexNowSubmissionOutcome>().notNull(),
+  message: text('message'),
+}, (table) => [
+  index('idx_indexnow_submissions_project_time').on(table.projectId, table.submittedAt),
 ])
 
 export const bingKeywordStats = sqliteTable('bing_keyword_stats', {
