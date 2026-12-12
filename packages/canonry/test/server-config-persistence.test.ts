@@ -412,13 +412,23 @@ describe('createServer config persistence', () => {
     expect(loadConfig(file).webAnalytics?.connections).toEqual([sibling])
     expect((await status()).json<{ connections: unknown[] }>().connections).toMatchObject([{ targetKey: 'bay' }])
     const removeProject = () => app!.inject({ method: 'DELETE', url, headers })
+    const valid = loadConfig(file)
+    fs.writeFileSync(file, stringify({ ...valid, indexnow: { keys: 'invalid' } }))
+    expect((await removeProject()).json().error).toMatchObject({
+      code: 'CONFLICT', details: { reason: 'indexnow-config-invalid' },
+    })
+    expect(loadConfig(file).webAnalytics?.connections).toEqual([sibling])
+    fs.writeFileSync(file, stringify(valid))
+    expect((await app!.inject({ method: 'PUT', url: url + '/indexnow', headers, payload: { key: 'synthetic-one' } })).statusCode).toBe(200)
     db!.$client.exec(`CREATE TRIGGER reject_analytics_delete BEFORE DELETE ON projects
       BEGIN SELECT RAISE(ABORT, 'failed delete'); END;`)
     expect((await removeProject()).statusCode).toBe(500)
     expect(loadConfig(file).webAnalytics?.connections).toEqual([sibling])
+    expect(loadConfig(file).indexnow?.keys).toMatchObject([{ projectId: first.projectId, key: 'synthetic-one' }])
     db!.$client.exec('DROP TRIGGER reject_analytics_delete')
     expect((await removeProject()).statusCode).toBe(204)
     expect(loadConfig(file).webAnalytics).toBeUndefined()
+    expect(loadConfig(file).indexnow?.keys).toEqual([])
   })
 
   it.each(['disconnect', 'project delete', 'startup'] as const)(

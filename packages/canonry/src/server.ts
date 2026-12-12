@@ -1463,7 +1463,6 @@ export async function createServer(opts: {
     // Persist removal before deleting the SQLite project. If the transaction
     // fails, restore the credentials; if restoration cannot be saved, keep
     // them out of memory to match the saved config.
-    const restoreWebAnalytics = webAnalyticsCredentialStore.prepareProjectDelete(projectId);
     const previousGoogleAdsConnections = opts.config.googleAds?.connections;
     const previousGtmConnections = opts.config.gtm?.connections;
     const previousWebflow = opts.config.webflow;
@@ -1471,6 +1470,7 @@ export async function createServer(opts: {
       refreshIndexNowKeys(opts.config, persistedConfigPath);
     }
     const previousIndexNow = opts.config.indexnow;
+    const restoreWebAnalytics = webAnalyticsCredentialStore.prepareProjectDelete(projectId);
     const restore = () => {
       if (opts.config.googleAds) opts.config.googleAds.connections = previousGoogleAdsConnections;
       if (opts.config.gtm) opts.config.gtm.connections = previousGtmConnections;
