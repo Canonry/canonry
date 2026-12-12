@@ -18,6 +18,11 @@ export default defineConfig({
   platform: 'node',
   splitting: true,
   clean: true,
+  // Keep identifiers intact and avoid single-line megabyte chunks in stack traces.
+  minifyWhitespace: true,
+  esbuildOptions(options) {
+    options.lineLimit = 512
+  },
   // Real npm deps — keep as external (installed by end user)
   external: [
     'better-sqlite3',
@@ -52,8 +57,9 @@ export default defineConfig({
     // Opt-in plugin resolved at runtime via createRequire against ~/.canonry/plugins/
     '@duckdb/node-api',
   ],
-  // Workspace packages — bundle into dist/
   noExternal: [
+    // Keep the renderer and its fonts in the lazy snapshot PDF chunk.
+    'pdf-lib',
     '@canonry/canonry-api-client',
     '@canonry/canonry-contracts',
     '@canonry/canonry-config',

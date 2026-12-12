@@ -67,6 +67,8 @@ The asset copy stages beneficial Brotli/gzip siblings for JavaScript and CSS out
 
 Run tsup first because it cleans `dist/`. Rolldown then bundles the public declarations from `src/index.ts` with the native TypeScript API. Map private packages that appear in exported types in `scripts/tsconfig.dts.json`. Check the installed tarball with `test/fixtures/packaged-types.mts` from the repository root.
 
+The snapshot PDF renderer is bundled as a lazy chunk. Keep `pdf-lib` in devDependencies, load it only for `--pdf`, and refresh its bundled notices when upgrading.
+
 ### How to add a CLI command
 
 1. Create or extend a file in `src/commands/` for the domain.

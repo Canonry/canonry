@@ -277,10 +277,12 @@ describe('snapshot command', () => {
 
       expect(result.exitCode).toBe(undefined)
       const pdfFiles = fs.readdirSync(tmpDir).filter(f => f.endsWith('.pdf'))
-      expect(pdfFiles.length).toBeGreaterThanOrEqual(1)
-      const pdfFile = pdfFiles.find(f => f.includes('acme-corp-snapshot'))!
-      expect(pdfFile).toBeDefined()
-      expect(fs.readFileSync(path.join(tmpDir, pdfFile)).subarray(0, 5).toString('utf-8')).toBe('%PDF-')
+      expect(pdfFiles).toHaveLength(1)
+      expect(pdfFiles[0]).toContain('acme-corp-snapshot')
+      const { PDFDocument } = await import('pdf-lib')
+      const pdf = await PDFDocument.load(fs.readFileSync(path.join(tmpDir, pdfFiles[0]!)))
+      expect(pdf.getTitle()).toBe('Acme Corp AI Perception Snapshot')
+      expect(pdf.getPageCount()).toBeGreaterThan(0)
       expect(result.stdout).toContain('PDF saved:')
     } finally {
       process.chdir(originalCwd)

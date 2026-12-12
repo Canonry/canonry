@@ -571,9 +571,6 @@ importers:
       openai:
         specifier: ^7.40.0
         version: 7.40.0(@aws-sdk/credential-provider-node@3.972.87)(@smithy/signature-v4@5.7.4)(undici@8.12.3)(ws@8.22.0)(zod@4.6.7)
-      pdf-lib:
-        specifier: ^1.17.1
-        version: 1.17.1
       pino-pretty:
         specifier: ^13.2.0
         version: 13.2.0
@@ -689,6 +686,9 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: ^1.32.1
         version: 1.32.1(zod@4.6.7)
+      pdf-lib:
+        specifier: ^1.17.1
+        version: 1.17.1
       rolldown:
         specifier: 1.2.14
         version: 1.2.14
