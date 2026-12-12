@@ -305,6 +305,7 @@ describe('gbp CLI commands', () => {
     })
 
     it('metrics reads further back with --days and the agent tool\'s days', async () => {
+      await seedLocation({ locationName: 'locations/sum', displayName: 'Sum', selected: true })
       const recent = shiftUtc(todayUtc(), -3)
       const older = shiftUtc(todayUtc(), -60)
       seedMetric('locations/sum', recent, 'WEBSITE_CLICKS', 30)

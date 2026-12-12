@@ -3415,7 +3415,7 @@ export const getApiV1ProjectsByNameGbpReviews = <ThrowOnError extends boolean = 
 });
 
 /**
- * Composite Google Business Profile local-AEO summary (all derived metrics)
+ * Composite Google Business Profile local-AEO summary (all derived metrics). Performance covers the newest 30 stored days
  */
 export const getApiV1ProjectsByNameGbpSummary = <ThrowOnError extends boolean = false>(options: Options<GetApiV1ProjectsByNameGbpSummaryData, ThrowOnError>): RequestResult<GetApiV1ProjectsByNameGbpSummaryResponses, GetApiV1ProjectsByNameGbpSummaryErrors, ThrowOnError> => (options.client ?? client).get<GetApiV1ProjectsByNameGbpSummaryResponses, GetApiV1ProjectsByNameGbpSummaryErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],

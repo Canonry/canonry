@@ -5523,7 +5523,7 @@ const routeCatalog: OpenApiOperation[] = [
   {
     method: 'get',
     path: '/api/v1/projects/{name}/gbp/summary',
-    summary: 'Composite Google Business Profile local-AEO summary (all derived metrics)',
+    summary: 'Composite Google Business Profile local-AEO summary (all derived metrics). Performance covers the newest 30 stored days',
     tags: ['gbp'],
     parameters: [
       nameParameter,
