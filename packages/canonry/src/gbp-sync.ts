@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import { eq, and, desc, gte, inArray, lt, lte } from 'drizzle-orm'
+import { eq, and, desc, inArray, lt } from 'drizzle-orm'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { runs, projects, gbpLocations, gbpDailyMetrics, gbpKeywordImpressions, gbpKeywordMonthly, gbpPlaceActions, gbpLodgingSnapshots, gbpPlaceDetails, gbpAttributesSnapshots, readNegativeReviewMaxStars } from '@canonry/canonry-db'
 import {
@@ -73,11 +73,6 @@ function daysAgo(n: number): Date {
   return d
 }
 
-/** The UTC calendar day, as the daily-metrics request sends it and the table stores it. */
-function isoDay(date: Date): string {
-  return date.toISOString().slice(0, 10)
-}
-
 function monthMinus(n: number): { year: number; month: number } {
   const d = new Date()
   // Anchor to day 1 BEFORE shifting months. Subtracting months while keeping
@@ -131,7 +126,7 @@ function reviewsOutcome(access: { ok: number; unavailable: number; error: number
 /**
  * Sync GBP performance data (daily metrics + monthly keyword impressions) for
  * a project's selected locations. Each location is range-replaced so re-runs
- * don't duplicate, and daily metrics outside the fetched range stay.
+ * don't duplicate. Daily metrics are updated day by day instead, so they build up.
  *
  * Reviews come from the v4 API, which Google enables per Cloud project only on
  * request, so a 403 there is the normal case and never fails the location.
@@ -336,16 +331,9 @@ export async function executeGbpSync(
               .get()
             if (!stillSelected) return false
 
-            // Daily metrics ACCUMULATE: replace only the days this sync fetched,
-            // so a short routine sync keeps the history a longer one stored.
-            tx.delete(gbpDailyMetrics)
-              .where(and(
-                eq(gbpDailyMetrics.projectId, projectId),
-                eq(gbpDailyMetrics.locationName, loc.locationName),
-                gte(gbpDailyMetrics.date, isoDay(metricsStart)),
-                lte(gbpDailyMetrics.date, isoDay(metricsEnd)),
-              ))
-              .run()
+            // Google sends every day it has, zeros included, so a missing day was
+            // not reported rather than zero. Update the days it sent and never
+            // delete one: a shorter or empty answer keeps the stored history.
             for (const row of metricRows) {
               tx.insert(gbpDailyMetrics).values({
                 id: crypto.randomUUID(),
@@ -355,6 +343,9 @@ export async function executeGbpSync(
                 metric: row.metric,
                 value: row.value,
                 syncRunId: runId,
+              }).onConflictDoUpdate({
+                target: [gbpDailyMetrics.projectId, gbpDailyMetrics.locationName, gbpDailyMetrics.date, gbpDailyMetrics.metric],
+                set: { value: row.value, syncRunId: runId },
               }).run()
             }
 

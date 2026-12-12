@@ -389,7 +389,7 @@ describe('executeGbpSync: daily metrics history', () => {
     })
   }
 
-  test('a routine sync replaces the days it fetched and keeps the older days a longer sync stored', async () => {
+  test('a sync updates the days Google sent and never deletes a stored day', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     const { db, tmpDir } = createTempDb()
     const sync = async (runId: string, daysOfMetrics?: number) => {
@@ -422,11 +422,14 @@ describe('executeGbpSync: daily metrics history', () => {
       ]
       expect(storedSpans()).toEqual(afterRoutine)
 
+      // A failed fetch loses nothing, and neither does an answer with no days.
       fetchDailyMetricsMock.mockRejectedValueOnce(new GbpApiError('Backend Error', 500, null, {}))
       expect(await sync('run_failed')).toBe('failed')
+      fetchDailyMetricsMock.mockResolvedValueOnce([])
+      expect(await sync('run_empty')).toBe('completed')
       expect(storedSpans()).toEqual(afterRoutine)
 
-      // A sync that started before midnight and saved last replaces its own days
+      // A sync that started before midnight and saved last updates its own days
       // without duplicates, and leaves the newer day it never asked for.
       vi.setSystemTime(new Date('2026-06-10T23:59:00.000Z'))
       googleReports(8)
