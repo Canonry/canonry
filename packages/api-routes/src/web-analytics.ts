@@ -286,16 +286,24 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
     return provider
   }
 
-  function missingConnection(project: { id: string; name: string }, provider?: string, targetKey?: string) {
-    if (targetKey !== undefined && !planTargets(app.db, project.id).some(target => target.stableKey === targetKey)) {
+  const storeUnavailable = 'Web analytics credential storage is not configured for this deployment'
+
+  function missingConnection(project: { id: string; name: string }, provider?: string, targetKey?: string, targets?: PlanTarget[]) {
+    if (targetKey !== undefined && !(targets ?? planTargets(app.db, project.id)).some(target => target.stableKey === targetKey)) {
       const { message, details } = unknownProperty(targetKey)
       return integrationNotConnected(message, { ...details, remediation: message })
+    }
+    if (!opts.webAnalyticsCredentialStore) {
+      const remediation = 'Ask the operator to enable web analytics credential storage.'
+      return integrationNotConnected(`${storeUnavailable}. ${remediation}`, {
+        reason: 'credential-storage-unavailable', integration: 'web-analytics', remediation,
+      })
     }
     return webAnalyticsNotConnected(project.name, provider, targetKey)
   }
 
   function requireStore(): WebAnalyticsCredentialStore {
-    if (!opts.webAnalyticsCredentialStore) throw validationError('Web analytics credential storage is not configured for this deployment')
+    if (!opts.webAnalyticsCredentialStore) throw validationError(storeUnavailable)
     return opts.webAnalyticsCredentialStore
   }
 
@@ -739,7 +747,7 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
     } else if (targetKey !== undefined) {
       targets = planTargets(app.db, project.id)
       if (!targets.some(target => target.stableKey === targetKey)) throw unknownProperty(targetKey)
-      if (!keys.has('')) throw webAnalyticsNotConnected(project.name, provider.descriptor.id, targetKey)
+      if (!keys.has('')) throw missingConnection(project, provider.descriptor.id, targetKey, targets)
       readKey = ''
       attribution = WebAnalyticsAttributions['url-matchers']
     } else if (keys.has('') || keys.size === 0) {

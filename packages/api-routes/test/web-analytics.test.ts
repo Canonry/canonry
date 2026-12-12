@@ -47,7 +47,7 @@ function memoryStore(): WebAnalyticsCredentialStore & { entries: WebAnalyticsSto
   }
 }
 
-async function buildApp(options: { providers?: WebAnalyticsProviderDefinition[]; fetchImpl?: typeof fetch; claimScheduledSync?: (projectName: string, kind: string) => boolean } = {}) {
+async function buildApp(options: { withoutStore?: boolean; providers?: WebAnalyticsProviderDefinition[]; fetchImpl?: typeof fetch; claimScheduledSync?: (projectName: string, kind: string) => boolean } = {}) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'web-analytics-routes-'))
   tmpDirs.push(tmpDir)
   const db = createClient(path.join(tmpDir, 'test.db'))
@@ -73,7 +73,7 @@ async function buildApp(options: { providers?: WebAnalyticsProviderDefinition[];
     throw error
   })
   await app.register(webAnalyticsRoutes, {
-    webAnalyticsCredentialStore: store,
+    webAnalyticsCredentialStore: options.withoutStore ? undefined : store,
     webAnalyticsProviders: options.providers ?? [amplitudeProvider],
     webAnalyticsTransport: { fetchImpl: options.fetchImpl ?? amplitude.fetchImpl, sleep: async () => undefined },
     ...(options.claimScheduledSync ? { claimScheduledSync: options.claimScheduledSync } : {}),
@@ -603,6 +603,25 @@ describe('web analytics Properties of an Advanced portfolio', () => {
   }
   const connectProperty = (app: Awaited<ReturnType<typeof buildApp>>['app'], targetKey: string, apiKey: string) =>
     app.inject({ method: 'POST', url: '/projects/site/web-analytics/connect', payload: { provider: 'amplitude', targetKey, credentials: { apiKey, secretKey: SECRET_KEY } } })
+
+  it('only recommends connecting when the host can store credentials', async () => {
+    const { app, db, projectId } = await buildApp({ withoutStore: true })
+    publishTwoSites(db, projectId)
+    const read = '/projects/site/web-analytics/ai-referrals?provider=amplitude&targetKey=harbor'
+    const sync = { method: 'POST', url: '/projects/site/web-analytics/sync', payload: { days: 3 } } as const
+    for (const response of [await app.inject(sync), await app.inject(read)]) {
+      expect(response.statusCode).toBe(400)
+      expect(response.json().error).toMatchObject({
+        code: 'INTEGRATION_NOT_CONNECTED',
+        details: { reason: 'credential-storage-unavailable', remediation: 'Ask the operator to enable web analytics credential storage.' },
+      })
+    }
+    const enabled = await buildApp()
+    publishTwoSites(enabled.db, enabled.projectId)
+    expect((await connectProperty(enabled.app, 'harbor', 'harbor-key')).statusCode).toBe(200)
+    expect((await enabled.app.inject(sync)).statusCode).toBe(200)
+    expect((await enabled.app.inject(read)).statusCode).toBe(200)
+  })
 
   it('keeps each Property\'s own connection and history when another Property connects its account', async () => {
     const { app, db, store, projectId } = await buildApp()
