@@ -154,9 +154,27 @@ function connectionSourceId(provider: string, targetKey: string | undefined): st
   return targetKey ? `${provider}:${targetKey}` : provider
 }
 
-// Older configs have no revision. Never attach unversioned runs to them.
+// Keep the random key in config.yaml and only the opaque digest in SQLite.
+// A restart loses the in-memory baseline, so bind the revision to the same
+// fields that discriminate sources on reconnect, excluding rotating secrets.
+function boundRevision(provider: WebAnalyticsProviderDefinition, stored: WebAnalyticsStoredConnection, key: string): string {
+  const { descriptor } = provider
+  const settings = publicSettings(descriptor, stored)
+  const source = [
+    stored.projectId, stored.provider, rowKey(stored.targetKey),
+    descriptor.credentials.filter(field => field.identifiesSource).map(({ key }) => [key, stored.credentials[key]]).sort(),
+    descriptor.settings.filter(field => field.identifiesSource).map(({ key }) => [key, settings[key]]).sort(),
+  ]
+  return key + '.' + crypto.createHmac('sha256', key).update(JSON.stringify(source)).digest('hex')
+}
+
+function matchesSource(provider: WebAnalyticsProviderDefinition, stored: WebAnalyticsStoredConnection): boolean {
+  const key = stored.revision?.split('.')[0]
+  return !!key && stored.revision === boundRevision(provider, stored, key)
+}
+
 function sourceRevision(stored: WebAnalyticsStoredConnection): string {
-  return stored.revision ?? stored.connectedAt
+  return stored.revision?.split('.')[1] ?? ''
 }
 
 function runScope(stored: WebAnalyticsStoredConnection) {
@@ -271,6 +289,27 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
     return opts.webAnalyticsCredentialStore
   }
 
+  function checkSource(provider: WebAnalyticsProviderDefinition, stored: WebAnalyticsStoredConnection, writing = false) {
+    if (matchesSource(provider, stored)) return
+    // An unbound legacy entry can still appear as an empty sibling. It must
+    // reconnect before importing or claiming any stored counts.
+    if (!writing && !stored.revision?.includes('.') && !app.db.select({ id: webAnalyticsDailyTotals.id })
+      .from(webAnalyticsDailyTotals).where(connectionScope(webAnalyticsDailyTotals, stored.projectId, stored.provider, stored.targetKey)).limit(1).get()) return
+    throw conflict('The web analytics source changed. Reconnect it before reading or syncing its counts.', {
+      reason: 'web-analytics-connection-changed',
+    })
+  }
+
+  // Restoring an older complete YAML entry also restores a valid binding.
+  // Only rows written by that revision may contribute to its range or report.
+  function revisionScope(table: typeof webAnalyticsAiReferrals | typeof webAnalyticsDailyTotals, stored: WebAnalyticsStoredConnection) {
+    return and(
+      connectionScope(table, stored.projectId, stored.provider, stored.targetKey),
+      inArray(table.syncRunId, app.db.select({ id: webAnalyticsSyncRevisions.runId }).from(webAnalyticsSyncRevisions)
+        .where(eq(webAnalyticsSyncRevisions.revision, sourceRevision(stored)))),
+    )
+  }
+
   function lastSync(stored: WebAnalyticsStoredConnection): WebAnalyticsConnectionDto['lastSync'] {
     const run = app.db.select({ id: runs.id, status: runs.status, startedAt: runs.startedAt, finishedAt: runs.finishedAt, error: runs.error })
       .from(runs)
@@ -294,9 +333,10 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
   }
 
   function connectionDto(stored: WebAnalyticsStoredConnection, provider: WebAnalyticsProviderDefinition | undefined): WebAnalyticsConnectionDto {
+    if (provider) checkSource(provider, stored)
     const span = app.db.select({ from: sql<string | null>`MIN(${webAnalyticsDailyTotals.date})`, through: sql<string | null>`MAX(${webAnalyticsDailyTotals.date})` })
       .from(webAnalyticsDailyTotals)
-      .where(connectionScope(webAnalyticsDailyTotals, stored.projectId, stored.provider, stored.targetKey))
+      .where(revisionScope(webAnalyticsDailyTotals, stored))
       .get()
     return {
       provider: stored.provider,
@@ -372,7 +412,7 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
     }
     if (existing) attempt.update({ action: 'reauth' })
     // A new data source starts with no counts: the stored rows name no source.
-    const sourceChanged = !existing || webAnalyticsSourceChanged(provider.descriptor, sourceOf(existing), connection)
+    const sourceChanged = !existing || !matchesSource(provider, existing) || webAnalyticsSourceChanged(provider.descriptor, sourceOf(existing), connection)
     const at = now().toISOString()
     const stored: WebAnalyticsStoredConnection = {
       projectId: project.id,
@@ -381,10 +421,10 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
       ...(targetKey !== undefined ? { targetKey } : {}),
       credentials: { ...connection.credentials },
       settings: { ...connection.settings },
-      revision: existing && !sourceChanged ? sourceRevision(existing) : crypto.randomUUID(),
       connectedAt: existing && !sourceChanged ? existing.connectedAt : at,
       updatedAt: at,
     }
+    stored.revision = existing && !sourceChanged ? existing.revision : boundRevision(provider, stored, crypto.randomUUID())
     // The old source's counts go before the new credential takes effect. If
     // saving the credential then fails, the old connection stays active with
     // no counts (its next sync refills them), and the new account never sees
@@ -438,6 +478,7 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
 
   async function syncOne(project: { id: string; name: string }, stored: WebAnalyticsStoredConnection, requestedDays: number | undefined, trigger: RunTrigger): Promise<WebAnalyticsSyncResult> {
     const provider = requireProvider(stored.provider)
+    checkSource(provider, stored, true)
     const targetKey = stored.targetKey
     const planVersion = propertyRevision(app.db, project.id, targetKey)
     const sourceId = connectionSourceId(provider.descriptor.id, targetKey)
@@ -461,7 +502,7 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
 
     const checkConnection = () => {
       const current = opts.webAnalyticsCredentialStore?.get(project.id, provider.descriptor.id, targetKey)
-      if (!current || sourceRevision(current) !== sourceRevision(stored) || current.connectedAt !== stored.connectedAt) {
+      if (!current || !matchesSource(provider, current) || current.revision !== stored.revision || current.connectedAt !== stored.connectedAt) {
         throw validationError(`The ${provider.descriptor.displayName} connection changed during the sync; run the sync again.`, {
           reason: 'web-analytics-connection-changed',
         })
@@ -716,8 +757,10 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
       limit = parsedLimit
     }
 
+    const stored = store?.get(project.id, provider.descriptor.id, readKey || undefined)
+    if (stored) checkSource(provider, stored)
     const readScope = (table: typeof webAnalyticsAiReferrals | typeof webAnalyticsDailyTotals) =>
-      connectionScope(table, project.id, provider.descriptor.id, readKey || undefined)
+      stored ? revisionScope(table, stored) : connectionScope(table, project.id, provider.descriptor.id, readKey || undefined)
     // A rolling window of N days is the N days ending on the last day, today
     // included; `all` starts at the first stored day. The span is checked
     // before any row is read.
@@ -822,7 +865,7 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
       displayName,
       countUnit: provider.descriptor.countUnit,
       range: { startDate: listed[0] ?? null, endDate: lastDay, window: range.window },
-      lastSyncedAt: lastCompletedSyncAt(opts.webAnalyticsCredentialStore?.get(project.id, provider.descriptor.id, readKey || undefined)),
+      lastSyncedAt: lastCompletedSyncAt(stored),
       measuredDays: measuredDates.length,
       incompleteDays,
       totals: {

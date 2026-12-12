@@ -279,6 +279,47 @@ describe('createServer config persistence', () => {
     }
   })
 
+  it('rejects another Amplitude account after a YAML edit and restart until a verified reconnect', async () => {
+    const file = path.join(root, 'analytics', 'config.yaml')
+    const headers = await startDashboard({ loadFrom: file })
+    const project = '/api/v1/projects/site'
+    const url = project + '/web-analytics'
+    const created = await app!.inject({ method: 'PUT', url: project, headers, payload: {
+      displayName: 'Site', canonicalDomain: 'site.example', country: 'US', language: 'en',
+    } })
+    expect(created.statusCode).toBe(201)
+    const fetch = vi.fn(async (input: string) => {
+      const request = new URL(input)
+      if (request.pathname.endsWith('/events/list')) return Response.json({ data: [{ value: '[Amplitude] Page Viewed' }] })
+      const date = request.searchParams.get('start')!.replace(/^(....)(..)(..)$/, '$1-$2-$3')
+      const grouped = request.searchParams.get('e')!.includes('group_by')
+      return Response.json({ data: { xValues: [date], seriesLabels: grouped ? [] : [0], series: grouped ? [] : [[123]] } })
+    })
+    vi.stubGlobal('fetch', fetch)
+    const connect = (apiKey: string) => app!.inject({ method: 'POST', url: url + '/connect', headers,
+      payload: { provider: 'amplitude', credentials: { apiKey, secretKey: 'synthetic-secret' } },
+    })
+    const sync = () => app!.inject({ method: 'POST', url: url + '/sync', headers, payload: { days: 1 } })
+    const report = () => app!.inject({ method: 'GET', url: url + '/ai-referrals?window=all', headers })
+    const status = () => app!.inject({ method: 'GET', url: url + '/status', headers })
+    expect((await connect('account-a')).statusCode).toBe(200)
+    expect((await sync()).statusCode).toBe(200)
+    expect((await report()).json()).toMatchObject({ totals: { siteTotal: 123 }, lastSyncedAt: expect.any(String) })
+    await app!.close()
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('account-a', 'account-b'))
+    app = await createServer({ config: loadConfig(file), db: db!, logger: false })
+    fetch.mockClear()
+    const refused = { error: { code: 'CONFLICT', details: { reason: 'web-analytics-connection-changed' } } }
+    expect((await report()).json()).toMatchObject(refused)
+    expect((await status()).json()).toMatchObject(refused)
+    expect((await sync()).json()).toMatchObject(refused)
+    expect(fetch).not.toHaveBeenCalled()
+    expect((await connect('account-b')).json()).toMatchObject({ clearedStoredData: true, connection: { lastSync: null } })
+    expect((await report()).json()).toMatchObject({ measuredDays: 0, lastSyncedAt: null })
+    expect((await sync()).statusCode).toBe(200)
+    expect((await status()).json()).toMatchObject({ connections: [{ lastSync: { status: 'completed' } }] })
+  })
+
   it('edits only the current web analytics connection and preserves on-disk siblings', async () => {
     const file = path.join(root, 'analytics', 'config.yaml')
     const { authorization } = await startDashboard({ loadFrom: file })
