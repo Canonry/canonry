@@ -1,4 +1,10 @@
-import { shellQuote, type CitationUrlsResponse, type CitationVisibilityResponse, type CitedSocialResponse } from '@canonry/canonry-contracts'
+import {
+  shellQuote,
+  type CitationUrlsResponse,
+  type CitationVisibilityResponse,
+  type CitedSocialLookupResponse,
+  type CitedSocialResponse,
+} from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { isMachineFormat } from '../cli-error.js'
 import { emitJsonl, printJson } from '../cli-output.js'
@@ -127,7 +133,7 @@ function printGaps(data: CitationVisibilityResponse): void {
 export async function showCitationUrls(
   project: string,
   opts: {
-    window?: string; domain?: string; category?: string; provider?: string; queryClass?: string
+    window?: string; domain?: string; category?: string; provider?: string; queryClass?: string; query?: string
     newInLatest?: boolean; sort?: string; limit?: number; cursor?: string; format?: string
   },
 ): Promise<void> {
@@ -148,16 +154,22 @@ export async function showCitationUrls(
     console.log('No sweep in this window yet. Run one first (canonry run <project>).')
     return
   }
+  const queryFilter = queryFilterOf(data.filters)
   const scope = [
     data.filters.domain ? `on ${data.filters.domain}` : null,
     data.filters.categories.length > 0 ? `in ${data.filters.categories.join(', ')}` : null,
     data.filters.provider ? `from ${data.filters.provider}` : null,
     data.filters.queryClass !== 'all' ? `${data.filters.queryClass} queries` : null,
+    queryFilter !== null ? `query "${queryFilter}"` : null,
     data.filters.newInLatest ? 'new in the latest sweep' : null,
   ].filter((part): part is string => part !== null)
   console.log(`Cited pages for "${project}"${scope.length > 0 ? ` (${scope.join(', ')})` : ''}`)
-  console.log(`  ${data.runCount} sweeps in window ${data.filters.window}; latest ${data.latestRun.createdAt}; ${data.answerTotal} answers with captured pages`)
+  console.log(`  ${countOf(data.runCount, 'sweep')} in window ${data.filters.window}; latest ${data.latestRun.createdAt}; ${countOf(data.answerTotal, 'answer')} with captured pages`)
   if (data.answersPagesNotCaptured > 0) console.log(`  ${data.answersPagesNotCaptured} older answers were stored before page capture and are left out`)
+  if (queryFilter !== null && data.answerTotal === 0) {
+    console.log(`  ${QUERY_WITHOUT_ANSWERS}`)
+    return
+  }
   if (data.urls.length === 0) {
     console.log('  No cited pages match.')
     return
@@ -167,7 +179,7 @@ export async function showCitationUrls(
     const flag = entry.newInLatest ? '  NEW' : ''
     console.log('')
     console.log(`  ${entry.url}${flag}`)
-    console.log(`    ${entry.answers} answers (${entry.answersMentioned} mention the brand) · ${engines} · first ${entry.firstSeenAt.slice(0, 10)}, last ${entry.lastSeenAt.slice(0, 10)}`)
+    console.log(`    ${countOf(entry.answers, 'answer')} (${entry.answersMentioned} mention the brand) · ${engines} · first ${entry.firstSeenAt.slice(0, 10)}, last ${entry.lastSeenAt.slice(0, 10)}`)
     for (const query of entry.queries.slice(0, 3)) console.log(`    "${query.query}" (${query.answers})`)
     if (entry.queries.length > 3) console.log(`    and ${entry.queries.length - 3} more queries`)
   }
@@ -181,12 +193,28 @@ function countOf(count: number, singular: string, plural = `${singular}s`): stri
   return `${count} ${count === 1 ? singular : plural}`
 }
 
+/** A `--query` read with no counted answer: said outright, so it never reads as "its answers cite nothing". */
+const QUERY_WITHOUT_ANSWERS = 'This query has no answer with captured pages in this window, so there is nothing to count.'
+
+/**
+ * The query a read was narrowed to. A newer CLI can be pointed at an older
+ * server that predates the filter: its `filters` carry no `query`.
+ */
+function queryFilterOf(filters: object): string | null {
+  return (filters as { query?: string | null }).query ?? null
+}
+
+/** The first few names, then how many are left. */
+function firstFew(names: readonly string[], shown = 3): string {
+  return names.length > shown ? `${names.slice(0, shown).join(', ')} and ${names.length - shown} more` : names.join(', ')
+}
+
 /** Cited social posts, one row per thread, video or post: its title, community or channel, and who owns it. */
 export async function showCitedSocial(
   project: string,
   opts: {
     window?: string; platform?: string; owner?: string; competitor?: string; provider?: string; queryClass?: string
-    newInLatest?: boolean; sort?: string; limit?: number; cursor?: string; format?: string
+    query?: string; newInLatest?: boolean; sort?: string; limit?: number; cursor?: string; format?: string
   },
 ): Promise<void> {
   const { format, ...query } = opts
@@ -206,28 +234,48 @@ export async function showCitedSocial(
     console.log('No sweep in this window yet. Run one first (canonry run <project>).')
     return
   }
+  // A newer CLI can be pointed at an older server that predates these fields.
+  const { lookupUnavailable = 0, competitorsWithoutSourceOwner = [], staleSourceOwners = 0 } = data as Partial<CitedSocialResponse>
+  const queryFilter = queryFilterOf(data.filters)
   const scope = [
     data.filters.platforms.length > 0 ? `on ${data.filters.platforms.join(', ')}` : null,
     data.filters.competitor ? `owned by ${data.filters.competitor}` : data.filters.owners.length > 0 ? `owner ${data.filters.owners.join(', ')}` : null,
     data.filters.provider ? `from ${data.filters.provider}` : null,
     data.filters.queryClass !== 'all' ? `${data.filters.queryClass} queries` : null,
+    queryFilter !== null ? `query "${queryFilter}"` : null,
     data.filters.newInLatest ? 'new in the latest sweep' : null,
   ].filter((part): part is string => part !== null)
   console.log(`Cited social posts for "${project}"${scope.length > 0 ? ` (${scope.join(', ')})` : ''}`)
   console.log(`  ${countOf(data.runCount, 'sweep')} in window ${data.filters.window}; latest ${data.latestRun.createdAt}`)
   console.log(`  ${data.answersCitingSocial} of ${countOf(data.answerTotal, 'answer')} with captured pages cite one of these`)
   if (data.answersPagesNotCaptured > 0) console.log(`  ${data.answersPagesNotCaptured} older answers were stored before page capture and are left out`)
+  // An answer that cites posts of two platforms counts under both, so these
+  // lines can add up to more than the line above. The label says so.
   if (data.byPlatform.length > 0) {
-    console.log(`  By platform: ${data.byPlatform.map(row => `${row.label} ${countOf(row.posts, 'post')} in ${countOf(row.answers, 'answer')}`).join(' · ')}`)
+    console.log(`  By platform (an answer counts once under each): ${data.byPlatform.map(row => `${row.label} ${countOf(row.posts, 'post')} in ${countOf(row.answers, 'answer')}`).join(' · ')}`)
   }
   if (data.byOwner.length > 0) {
-    console.log(`  By owner: ${data.byOwner.map(row => `${row.competitor ?? row.owner} ${countOf(row.posts, 'post')} in ${countOf(row.answers, 'answer')}`).join(' · ')}`)
+    console.log(`  By owner (an answer counts once under each): ${data.byOwner.map(row => `${row.competitor ?? row.owner} ${countOf(row.posts, 'post')} in ${countOf(row.answers, 'answer')}`).join(' · ')}`)
   }
   if (data.ownerUnknown > 0) {
     console.log(`  ${countOf(data.ownerUnknown, 'post has', 'posts have')} no owner on record.`)
     if (data.lookupPending > 0) {
       console.log(`  ${countOf(data.lookupPending, 'is a YouTube video', 'are YouTube videos')} never looked up. Store their channels with: canonry citations social-lookup ${shellQuote(project)}`)
     }
+    if (lookupUnavailable > 0) {
+      console.log(`  ${countOf(lookupUnavailable, 'is a YouTube video', 'are YouTube videos')} with no public record on YouTube. Ask again with: canonry citations social-lookup ${shellQuote(project)} --retry-unavailable`)
+    }
+  }
+  const [competitorWithoutSourceOwner] = competitorsWithoutSourceOwner
+  if (competitorWithoutSourceOwner !== undefined) {
+    console.log(`  No source owner on record for ${countOf(competitorsWithoutSourceOwner.length, 'tracked competitor')}: ${firstFew(competitorsWithoutSourceOwner)}. Their posts cannot read as competitor until one is set, such as: canonry source-owners set ${shellQuote(project)} youtube.com/@handle --owner competitor --competitor ${shellQuote(competitorWithoutSourceOwner)}`)
+  }
+  if (staleSourceOwners > 0) {
+    console.log(`  ${countOf(staleSourceOwners, 'source owner names', 'source owners name')} a competitor that is no longer tracked and decided nothing here. See: canonry source-owners list ${shellQuote(project)}`)
+  }
+  if (queryFilter !== null && data.answerTotal === 0) {
+    console.log(`  ${QUERY_WITHOUT_ANSWERS}`)
+    return
   }
   if (data.posts.length === 0) {
     console.log('  No cited social posts match.')
@@ -251,24 +299,41 @@ export async function showCitedSocial(
   }
 }
 
-/** Store the title and channel of cited YouTube videos that have no record yet. */
-export async function lookupCitedSocial(project: string, opts: { limit?: number; format?: string }): Promise<void> {
-  const data = await createApiClient().lookupCitedSocial(project, opts.limit === undefined ? {} : { limit: opts.limit })
+/** Store the title and channel of cited YouTube videos that have no record yet, or ask again about the unavailable ones. */
+export async function lookupCitedSocial(project: string, opts: { limit?: number; retryUnavailable?: boolean; format?: string }): Promise<void> {
+  const data = await createApiClient().lookupCitedSocial(project, {
+    ...(opts.limit === undefined ? {} : { limit: opts.limit }),
+    ...(opts.retryUnavailable ? { retryUnavailable: true } : {}),
+  })
   if (isMachineFormat(opts.format)) {
     printJson(data)
     return
   }
-  if (data.pending === 0) {
+  // A newer CLI can be pointed at an older server that predates these counts.
+  // Such a server cannot ask again either, so it gets no hint to.
+  const sent = data as Partial<CitedSocialLookupResponse>
+  const retried = sent.retried ?? 0
+  const storedUnavailable = sent.storedUnavailable ?? null
+  const retryCommand = `canonry citations social-lookup ${shellQuote(project)} --retry-unavailable`
+  if (data.attempted === 0) {
     console.log('Every cited YouTube video already has a record. Nothing to look up.')
+    if (storedUnavailable !== null && storedUnavailable > 0) {
+      console.log(`  ${countOf(storedUnavailable, 'of them has', 'of them have')} no public record on YouTube. Ask again with: ${retryCommand}`)
+    }
     return
   }
-  console.log(`Looked up ${data.attempted} of ${countOf(data.pending, 'cited YouTube video')} with no record.`)
+  const neverAsked = data.attempted - retried
+  if (neverAsked > 0 || retried === 0) console.log(`Looked up ${neverAsked} of ${countOf(data.pending, 'cited YouTube video')} with no record.`)
+  if (retried > 0) console.log(`Asked again about ${retried} of ${countOf(storedUnavailable ?? retried, 'video')} stored as having no public record.`)
   console.log(`  ${data.found} stored with title and channel`)
-  if (data.unavailable > 0) console.log(`  ${data.unavailable} have no public record on YouTube (removed, private or not embeddable)`)
+  if (data.unavailable > 0) console.log(`  ${countOf(data.unavailable, 'has', 'have')} no public record on YouTube (removed, private or not embeddable)`)
   if (data.failed > 0) console.log(`  ${data.failed} failed and will be asked again next time`)
   if (data.failed > 0 && data.found + data.unavailable === 0) {
-    console.log('  Every request failed, so YouTube is limiting requests or out of reach. Try again later.')
+    console.log('  Every request failed, so YouTube is limiting or refusing requests, or is out of reach. Try again later.')
   } else if (data.remaining > 0) {
     console.log(`  ${data.remaining} still without a record. Run the command again to continue.`)
+  }
+  if (!opts.retryUnavailable && storedUnavailable !== null && storedUnavailable + data.unavailable > 0) {
+    console.log(`  A video with no public record is not asked again. To ask again: ${retryCommand}`)
   }
 }

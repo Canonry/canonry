@@ -1,5 +1,4 @@
 import {
-  describeError,
   formatPercent,
   portfolioWhatChangedItems,
   RatioUnits,
@@ -7,8 +6,8 @@ import {
   type MentionShareDto,
   type OverviewWhatChangedQueryDto,
   type OverviewWhatChangedSignalDto,
-  type ProjectDto,
   type ProjectOverviewDto,
+  type ProjectOverviewSummaryDto,
   type ProjectOverviewWhatChangedDto,
   type RunsAttentionDto,
   type ScoreSummaryDto,
@@ -16,6 +15,9 @@ import {
 } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { CliError, EXIT_SYSTEM_ERROR, EXIT_USER_ERROR, isMachineFormat } from '../cli-error.js'
+import {
+  portfolioEntries, readFailure, readPortfolioOverviews, type PortfolioRead, type ReadFailure,
+} from '../portfolio-overviews.js'
 import { citedBase } from '../snapshot-cell.js'
 import { activityLines } from './activity.js'
 import { runAdmissionLines } from './run.js'
@@ -25,10 +27,17 @@ export interface ShowOverviewOpts {
   format?: string
   location?: string
   since?: string
+  summary?: boolean
 }
 
 export async function showOverview(project: string, opts: ShowOverviewOpts): Promise<void> {
   const client = createApiClient()
+  if (opts.summary) {
+    const summary = await client.getProjectOverviewSummary(project, { location: opts.location, since: opts.since })
+    if (isMachineFormat(opts.format)) printJson(summary)
+    else renderSummary(summary)
+    return
+  }
   const overview = await client.getProjectOverview(project, {
     location: opts.location,
     since: opts.since,
@@ -40,32 +49,6 @@ export async function showOverview(project: string, opts: ShowOverviewOpts): Pro
   }
 
   renderHuman(overview)
-}
-
-/**
- * `--all --format json` puts this in a project's place when its overview
- * couldn't be read, so every project keeps its place in the array.
- */
-export interface UnreadProjectOverview {
-  project: ProjectDto
-  error: { code: string; message: string }
-}
-
-interface ReadFailure {
-  code: string
-  message: string
-  /** A network, server or internal failure, which a retry may clear. */
-  system: boolean
-}
-
-type PortfolioRead =
-  | { project: ProjectDto; overview: ProjectOverviewDto }
-  | { project: ProjectDto; failure: ReadFailure }
-
-function readFailure(err: unknown): ReadFailure {
-  return err instanceof CliError
-    ? { code: err.code, message: err.message, system: err.exitCode === EXIT_SYSTEM_ERROR }
-    : { code: 'CLI_ERROR', message: describeError(err), system: true }
 }
 
 /**
@@ -88,8 +71,8 @@ function readFailure(err: unknown): ReadFailure {
  */
 export async function showAllOverviews(opts: ShowOverviewOpts): Promise<void> {
   const client = createApiClient()
-  const projects = await client.listProjects()
-  if (projects.length === 0) {
+  const reads = await readPortfolioOverviews(client, opts)
+  if (reads.length === 0) {
     if (isMachineFormat(opts.format)) {
       printJson([])
       return
@@ -101,29 +84,11 @@ export async function showAllOverviews(opts: ShowOverviewOpts): Promise<void> {
   const machine = isMachineFormat(opts.format)
   // The dashboard's Activity, read with the same `since`. JSON stays the list
   // of overviews; `canonry activity --format json` returns Activity itself.
-  const [settled, activity] = await Promise.all([
-    Promise.allSettled(
-      projects.map(p =>
-        client.getProjectOverview(p.name, { location: opts.location, since: opts.since }),
-      ),
-    ),
-    machine
-      ? Promise.resolve(null)
-      : client.getRunsAttention({ since: opts.since })
-        .then((read): ActivityRead => ({ activity: read }), (err: unknown): ActivityRead => ({ failure: readFailure(err) })),
-  ])
-  const reads = projects.map((project, index): PortfolioRead => {
-    const outcome = settled[index]!
-    return outcome.status === 'fulfilled'
-      ? { project, overview: outcome.value }
-      : { project, failure: readFailure(outcome.reason) }
-  })
+  const activity = machine ? null : await client.getRunsAttention({ since: opts.since })
+    .then((read): ActivityRead => ({ activity: read }), (err: unknown): ActivityRead => ({ failure: readFailure(err) }))
 
   if (machine) {
-    const entries = reads.map((read): ProjectOverviewDto | UnreadProjectOverview => 'overview' in read
-      ? read.overview
-      : { project: read.project, error: { code: read.failure.code, message: read.failure.message } })
-    printJson(entries)
+    printJson(portfolioEntries(reads))
   } else {
     renderPortfolio(reads, activity)
   }
@@ -263,6 +228,37 @@ function mentionCoverageText(value: VisibilityReportRate | undefined): string {
   return `${formatPercent(value.rate, RatioUnits.fraction)} (${value.numerator}/${value.denominator} answers)`
 }
 
+function printMentionCoverage(coverage: ProjectOverviewDto['mentionCoverage']): void {
+  const nonBrand = coverage?.populations.find(population => population.queryClass === 'non-brand')
+  console.log(`  Mention · non-brand queries: ${mentionCoverageText(nonBrand?.mentionCoverage)}`)
+  for (const population of coverage?.populations ?? []) {
+    if (population.queryClass === 'non-brand' || population.queryCount === 0) continue
+    console.log(`  Mention · ${population.queryClass === 'unknown' ? 'unclassified' : population.queryClass} queries: ${mentionCoverageText(population.mentionCoverage)}`)
+  }
+  if (coverage?.selection.measurement.state === 'partial') console.log('    Incomplete sweep; missing answers are not negative results.')
+}
+
+function printBrandedSentiment(sentiment: ProjectOverviewDto['sentiment']): void {
+  const branded = sentiment?.branded
+  if (sentiment?.configured && branded && branded.coverage.judged > 0 && branded.score.favorableRate !== null) {
+    console.log(`\n  Sentiment: ${branded.score.favorableDisplay} favorable · branded queries`)
+    console.log(`    ${branded.coverage.counts.favorable} favorable / ${branded.coverage.judged} judged${branded.provisional ? ' · provisional' : ''}`)
+  }
+}
+
+function renderSummary(overview: ProjectOverviewSummaryDto): void {
+  const { project } = overview
+  console.log(`Overview: ${project.displayName ?? project.name} (${project.name})`)
+  console.log(`  Domain:   ${project.canonicalDomain}`)
+  printMentionCoverage(overview.mentionCoverage)
+  console.log(`  Cited · all queries: ${overview.visibilitySummary.value}`)
+  printScore('Competitor press.', overview.competitorPressure)
+  console.log(`  Competitors: ${overview.competitorCount}`)
+  if (overview.providerCoverage) console.log(`  Provider coverage: ${overview.providerCoverage}`)
+  printBrandedSentiment(overview.sentiment)
+  printWhatChanged(overview.whatChanged)
+}
+
 function renderHuman(overview: ProjectOverviewDto): void {
   const {
     project: meta,
@@ -301,14 +297,7 @@ function renderHuman(overview: ProjectOverviewDto): void {
   if (overview.whatChanged) printWhatChanged(overview.whatChanged)
 
   console.log('\nScores:')
-  const coverage = overview.mentionCoverage
-  const nonBrand = coverage?.populations.find(population => population.queryClass === 'non-brand')
-  console.log(`  Mention · non-brand queries: ${mentionCoverageText(nonBrand?.mentionCoverage)}`)
-  for (const population of coverage?.populations ?? []) {
-    if (population.queryClass === 'non-brand' || population.queryCount === 0) continue
-    console.log(`  Mention · ${population.queryClass === 'unknown' ? 'unclassified' : population.queryClass} queries: ${mentionCoverageText(population.mentionCoverage)}`)
-  }
-  if (coverage?.selection.measurement.state === 'partial') console.log('    Incomplete sweep; missing answers are not negative results.')
+  printMentionCoverage(overview.mentionCoverage)
   printScore('Cited · all queries', scores.visibility)
   printScore('Mention share    ', scores.mentionShare)
   printMentionShareBreakdown(scores.mentionShare)
@@ -320,11 +309,7 @@ function renderHuman(overview: ProjectOverviewDto): void {
 
   // Sentiment is a branded figure, as on the dashboard: non-brand answers name the
   // brand almost only to recommend it. JSON keeps branded, nonBrand and overall.
-  const brandedSentiment = overview.sentiment?.branded
-  if (overview.sentiment?.configured && brandedSentiment && brandedSentiment.coverage.judged > 0 && brandedSentiment.score.favorableRate !== null) {
-    console.log(`\n  Sentiment: ${brandedSentiment.score.favorableDisplay} favorable · branded queries`)
-    console.log(`    ${brandedSentiment.coverage.counts.favorable} favorable / ${brandedSentiment.coverage.judged} judged${brandedSentiment.provisional ? ' · provisional' : ''}`)
-  }
+  printBrandedSentiment(overview.sentiment)
 
   // Cited is out of the queries with an answer whose sources were checked;
   // an engine that returns no sources is not measured, never a miss.

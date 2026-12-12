@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -91,6 +92,7 @@ async function fixture(options: { tokenExpiresAt?: string; connectionMissing?: b
     ['cnry_reader', ['read'], null],
     ['cnry_gbpread', ['gbp.read'], null],
     ['cnry_gbpwrite', ['gbp.posts.write'], null],
+    ['cnry_gbpreply', ['gbp.reviews.write'], 'p1'],
     ['cnry_other', ['*'], 'p2'],
   ] as const)
     db.insert(apiKeys)
@@ -104,6 +106,15 @@ async function fixture(options: { tokenExpiresAt?: string; connectionMissing?: b
         createdAt: NOW,
       })
       .run()
+  const connection = {
+    domain: 'one.example',
+    connectionType: 'gbp' as const,
+    accessToken: 'fixture-token',
+    refreshToken: 'fixture-refresh',
+    tokenExpiresAt: options.tokenExpiresAt ?? new Date(Date.now() + 3600000).toISOString(),
+    createdAt: NOW,
+    updatedAt: NOW,
+  }
   app.register(apiRoutes, {
     db,
     googleStateSecret: 'fixture-signing-key-not-a-real-secret',
@@ -113,18 +124,9 @@ async function fixture(options: { tokenExpiresAt?: string; connectionMissing?: b
     }),
     googleConnectionStore: {
       listConnections: () => [],
-      getConnection: () => options.connectionMissing ? undefined : ({
-        domain: 'one.example',
-        connectionType: 'gbp',
-        accessToken: 'fixture-token',
-        refreshToken: 'fixture-refresh',
-        tokenExpiresAt:
-          options.tokenExpiresAt ?? new Date(Date.now() + 3600000).toISOString(),
-        createdAt: NOW,
-        updatedAt: NOW,
-      }),
+      getConnection: () => options.connectionMissing ? undefined : connection,
       upsertConnection: (value) => value,
-      updateConnection: () => undefined,
+      updateConnection: (_domain, _type, patch) => options.connectionMissing ? undefined : Object.assign(connection, patch),
       deleteConnection: () => false,
     },
   })
@@ -141,7 +143,7 @@ async function fixture(options: { tokenExpiresAt?: string; connectionMissing?: b
       headers: { authorization: 'Bearer ' + key },
       ...(payload === undefined ? {} : { payload }),
     })
-  return { app, db, request }
+  return { app, db, request, connection }
 }
 describe('GBP API transport authorization and send-once claim', () => {
   const privateValue = 'CANARY_PRIVATE_TOKEN_AND_CUSTOMER_CONTENT'
@@ -582,5 +584,179 @@ describe('GBP API transport authorization and send-once claim', () => {
         )
       ).statusCode,
     ).toBe(502)
+  })
+})
+
+describe('Google review replies', () => {
+  const path = 'reviews/reply'
+  const live = 'reviews/live?accountName=accounts/111&locationName=locations/222'
+  const review = {
+    name: 'accounts/111/locations/222/reviews/ChZDSUhNMG9nS0VJQ0FnSWp2d3Q0bGJREAE',
+    starRating: 'FIVE', comment: 'The team fixed our leaking roof quickly and left the yard spotless.',
+    createTime: '2025-06-20T13:45:17.000Z', updateTime: NOW,
+  }
+  const input = {
+    accountName: body.accountName, locationName: body.locationName, reviewName: review.name,
+    expectedUpdateTime: NOW, expectedStarRating: 5, expectedComment: review.comment,
+    comment: 'Thanks for noticing the cleanup. We’re glad the roof repair went smoothly!',
+    attemptId: body.attemptId,
+  }
+  const other = { ...input, attemptId: '00000000-0000-4000-8000-000000000002' }
+  const ack = { comment: input.comment, updateTime: NOW }
+  const lookup = {
+    reviewName: review.name, attemptId: input.attemptId,
+    commentDigest: createHash('sha256').update(input.comment).digest('hex'),
+  }
+  const attemptPath = (query = lookup) => 'reviews/attempt?' + new URLSearchParams(query).toString()
+  it('limits a reply key to its selected review and replays only an identical accepted request', async () => {
+    const f = await fixture()
+    const fetch = vi.fn(async (_url: string, init: RequestInit) => Response.json(init.method === 'PUT' ? ack : review))
+    vi.stubGlobal('fetch', fetch)
+    for (const key of ['cnry_reader', 'cnry_gbpwrite', 'cnry_other']) {
+      expect((await f.request('POST', path, input, key)).json().error.code).toBe('FORBIDDEN')
+    }
+    const forbidden = await f.app.inject({
+      method: 'PUT', url: '/api/v1/projects/one', headers: { authorization: 'Bearer cnry_gbpreply' },
+      payload: { displayName: 'Unrelated change' },
+    })
+    expect(forbidden.json().error.code).toBe('FORBIDDEN')
+    const foreign = { ...input, reviewName: review.name.replace('111', '999') }
+    expect((await f.request('POST', path, foreign)).json().error.code).toBe('VALIDATION_ERROR')
+    expect((await f.request('POST', path, { ...foreign, accountName: 'accounts/999' })).json().error.code).toBe('FORBIDDEN')
+    expect(fetch).not.toHaveBeenCalled()
+    const sent = await f.request('POST', path, input, 'cnry_gbpreply')
+    expect(sent.json()).toEqual({ ...ack, attemptId: input.attemptId, reviewName: review.name, status: 'accepted' })
+    expect((await f.request('POST', path, input, 'cnry_gbpreply')).json()).toEqual(sent.json())
+    expect((await f.request('GET', attemptPath(), undefined, 'cnry_gbpread')).json()).toEqual({
+      ...lookup, status: 'accepted', updateTime: NOW,
+    })
+    for (const key of ['cnry_reader', 'cnry_other'])
+      expect((await f.request('GET', attemptPath(), undefined, key)).json().error.code).toBe('FORBIDDEN')
+    for (const changed of [{ attemptId: other.attemptId }, { reviewName: review.name + 'z' }, { commentDigest: 'e'.repeat(64) }]) {
+      const miss = await f.request('GET', attemptPath({ ...lookup, ...changed }))
+      expect(miss.json().error.details.reason).toBe('gbp-reply-attempt-missing')
+    }
+    const replaced = await f.request('POST', path, { ...input, comment: 'Changed reply' })
+    expect(replaced.json().error.details.reason).toBe('gbp-reply-attempt-conflict')
+    const url = 'https://mybusiness.googleapis.com/v4/' + review.name
+    expect(fetch.mock.calls).toEqual([
+      [url, expect.objectContaining({ method: 'GET' })],
+      [url + '/reply', expect.objectContaining({
+        method: 'PUT', redirect: 'error', body: JSON.stringify({ comment: input.comment }),
+      })],
+    ])
+    expect(JSON.stringify(f.db.select().from(auditLog).all())).not.toContain(review.comment)
+  })
+
+  it('exposes live reply evidence and refuses stale, answered, malformed and newly deselected reviews', async () => {
+    const f = await fixture()
+    let current: object = { ...review, reviewReply: ack }
+    let deselect = false
+    const fetch = vi.fn(async (url: string, init: RequestInit) => {
+      if (deselect) f.db.update(gbpLocations).set({ selected: false }).run()
+      if (url.includes('/reviews?')) return Response.json({ reviews: [current], totalReviewCount: 1 })
+      return Response.json(init.method === 'PUT' ? ack : current)
+    })
+    vi.stubGlobal('fetch', fetch)
+    expect((await f.request('GET', live)).json().reviews[0]).toMatchObject({ replyComment: ack.comment, replyUpdateTime: NOW })
+    for (const changes of [
+      { reviewReply: ack }, { starRating: 'ONE' }, { comment: 'Actually, it still leaks.' },
+      { updateTime: review.createTime }, { updateTime: NOW.replace('Z', '456Z') }, { comment: ' ' + review.comment },
+    ]) {
+      current = { ...review, ...changes }
+      expect((await f.request('POST', path, input)).json().error.details.reason).toBe('gbp-review-stale')
+    }
+    current = { ...review, reviewReply: {} }
+    expect((await f.request('GET', live)).json().error.code).toBe('PROVIDER_ERROR')
+    expect((await f.request('POST', path, input)).json().error.details.reason).toBe('gbp-reply-preflight')
+    current = review
+    deselect = true
+    expect((await f.request('POST', path, input)).json().error.code).toBe('FORBIDDEN')
+    deselect = false
+    f.db.update(gbpLocations).set({ selected: true }).run()
+    expect((await f.request('POST', path, input)).json().status).toBe('accepted')
+    expect(fetch.mock.calls.filter(([, init]) => init.method === 'PUT')).toHaveLength(1)
+  })
+
+  it.each([
+    { reply: { ...ack, reviewReplyState: 'REJECTED' }, reason: 'gbp-reply-rejected' },
+    { reply: { ...ack, reviewReplyState: 'REJECTED', comment: 'A different reply' }, reason: 'gbp-reply-uncertain' },
+  ])('refuses a misleading success response and preserves $reason', async ({ reply, reason }) => {
+    const f = await fixture()
+    const fetch = vi.fn(async (_url: string, init: RequestInit) => Response.json(init.method === 'PUT' ? reply : review))
+    vi.stubGlobal('fetch', fetch)
+    expect((await f.request('POST', path, input)).json().error.details.reason).toBe(reason)
+    expect((await f.request('POST', path, input)).json().error.details.reason).toBe(reason)
+    expect((await f.request('GET', attemptPath())).json()).toEqual({
+      ...lookup, status: reason === 'gbp-reply-rejected' ? 'rejected' : 'uncertain', updateTime: null,
+    })
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('refuses a replaced Google grant, then reports an uncertain send if the receipt cannot be saved', async () => {
+    const f = await fixture()
+    let replace = true
+    const fetch = vi.fn(async (_url: string, init: RequestInit) => {
+      if (replace) f.connection.refreshToken = 'replacement-grant'
+      return Response.json(init.method === 'PUT' ? ack : review)
+    })
+    vi.stubGlobal('fetch', fetch)
+    expect((await f.request('POST', path, input)).json().error?.code).toBe('FORBIDDEN')
+    expect(fetch).toHaveBeenCalledTimes(1)
+    replace = false
+    f.db.$client.exec(`CREATE TRIGGER fail_reply_receipt BEFORE INSERT ON audit_log
+      WHEN NEW.action = 'gbp.review-reply-accepted' BEGIN SELECT RAISE(ABORT, 'disk full'); END`)
+    const sent = await f.request('POST', path, input)
+    expect(sent.json().error.code).toBe('UNKNOWN_OUTCOME')
+    expect((await f.request('GET', attemptPath())).json()).toEqual({ ...lookup, status: 'uncertain', updateTime: null })
+    expect((await f.request('POST', path, input)).json().error.code).toBe('UNKNOWN_OUTCOME')
+    expect(fetch.mock.calls.filter(([, init]) => init.method === 'PUT')).toHaveLength(1)
+  })
+
+  it('replays the winning receipt when identical callers finish preflight late', async () => {
+    const f = await fixture()
+    const pending = Promise.withResolvers<void>()
+    const finish = Promise.withResolvers<void>()
+    let reads = 0
+    const fetch = vi.fn(async (_url: string, init: RequestInit) => {
+      if (init.method === 'PUT') return Response.json(ack)
+      const order = ++reads
+      if (order === 3) return Response.json(review)
+      if (order === 2) pending.resolve()
+      await finish.promise
+      if (order === 1) throw new Error('Google read timed out')
+      return Response.json({ ...review, reviewReply: ack })
+    })
+    vi.stubGlobal('fetch', fetch)
+    const delayed = Promise.all([f.request('POST', path, input), f.request('POST', path, input)])
+    await pending.promise
+    const winner = await f.request('POST', path, input)
+    finish.resolve()
+    const outcomes = await delayed
+    expect(winner.json().status).toBe('accepted')
+    expect(outcomes.map(r => r.json())).toEqual([winner.json(), winner.json()])
+    expect(fetch.mock.calls.filter(([, init]) => init.method === 'PUT')).toHaveLength(1)
+  })
+
+  it('fences competing UUIDs and never retries an ambiguous PUT even when the next live GET is stale', async () => {
+    const f = await fixture()
+    const both = Promise.withResolvers<void>()
+    let reads = 0
+    const fetch = vi.fn(async (_url: string, init: RequestInit) => {
+      if (init.method === 'PUT') return Response.json({ error: 'PRIVATE_PROVIDER_BODY' }, { status: 503 })
+      if (++reads === 2) both.resolve()
+      await both.promise
+      return Response.json(review)
+    })
+    vi.stubGlobal('fetch', fetch)
+    const results = await Promise.all([input, other].map(payload => f.request('POST', path, payload)))
+    expect(results.map(r => r.json().error.code).sort()).toEqual(['CONFLICT', 'UNKNOWN_OUTCOME'])
+    expect(results.map(r => r.json().error.details.reason).sort()).toEqual(['gbp-reply-uncertain', 'gbp-review-claimed'])
+    for (const [i, payload] of [input, other].entries()) {
+      const replay = await f.request('POST', path, payload)
+      expect(replay.json().error.code).toBe(results[i]!.json().error.code)
+      expect(replay.body).not.toContain('PRIVATE_PROVIDER_BODY')
+    }
+    expect(fetch.mock.calls.filter(([, init]) => init.method === 'PUT')).toHaveLength(1)
   })
 })

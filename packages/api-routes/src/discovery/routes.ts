@@ -828,7 +828,7 @@ interface CompetitorPromotion {
  */
 function groupCompetitorMap(
   competitorMap: readonly DiscoveryCompetitorMapEntry[],
-  probes: readonly { citedDomains: readonly string[] }[],
+  probes: readonly Pick<typeof discoveryProbes.$inferSelect, 'citedDomains' | 'competitorCandidates'>[],
   preferred: ReadonlySet<DiscoveryCompetitorType>,
 ): DiscoveryPromoteCompetitor[] {
   const sourcesByDomain = new Map<string, DiscoveryCompetitorMapEntry[]>()
@@ -841,7 +841,7 @@ function groupCompetitorMap(
   }
   const probeHits = new Map<string, number>()
   for (const probe of probes) {
-    const domains = new Set(probe.citedDomains.flatMap((host) => {
+    const domains = new Set((probe.competitorCandidates ?? probe.citedDomains).flatMap((host) => {
       const domain = domainByHost.get(host.toLowerCase())
       return domain ? [domain] : []
     }))
@@ -884,7 +884,7 @@ function groupCompetitorMap(
  */
 function planCompetitorPromotion(input: {
   competitorMap: readonly DiscoveryCompetitorMapEntry[]
-  probes: readonly { citedDomains: readonly string[] }[]
+  probes: readonly Pick<typeof discoveryProbes.$inferSelect, 'citedDomains' | 'competitorCandidates'>[]
   tracked: readonly StoredCompetitor[]
   project: CompetitorAliasProjectIdentity
   /** `readMarketCompetitorPins` for the project. */

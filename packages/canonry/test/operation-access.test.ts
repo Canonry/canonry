@@ -5,7 +5,7 @@ import { toolOperationAccess, canonryMcpTools } from '../src/mcp/tool-registry.j
 import { dispatchRegisteredCommand } from '../src/cli-dispatch.js'
 import { runCli } from '../src/cli.js'
 import { cliAccessClassificationIds, resolveCliAccess } from '../src/cli-access.js'
-import { operationAccess } from '@canonry/canonry-contracts'
+import { maxOperationAccess, operationAccess } from '@canonry/canonry-contracts'
 
 describe('CLI and MCP operation access metadata', () => {
   it('declares access for every CLI command and classifies representative commands', () => {
@@ -37,7 +37,13 @@ describe('CLI and MCP operation access metadata', () => {
     for (const tool of canonryMcpTools) {
       const derived = toolOperationAccess(tool)
       if (tool.access === 'read') expect(Boolean(tool.annotations.openWorldHint)).toBe(derived === 'live')
-      if (tool.access === 'write') expect(derived).toBe('write')
+      const apiAccess = maxOperationAccess(tool.openApiOperations.map(operation => {
+        const [method, path] = operation.split(' ')
+        return operationAccess(method!, path!)
+      }))
+      // These live provider actions deliberately require write approval in MCP.
+      const guarded = ['canonry_provider_test', 'canonry_measurement_discovery'].includes(tool.name)
+      expect(derived, tool.name).toBe(guarded ? 'write' : apiAccess)
     }
     expect(toolOperationAccess(canonryMcpTools.find(tool => tool.name === 'canonry_ga_properties')!)).toBe('live')
     const applyPreview = canonryMcpTools.find(tool => tool.name === 'canonry_apply_config_preview')!

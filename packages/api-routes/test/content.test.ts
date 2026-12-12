@@ -504,6 +504,35 @@ describe('content routes', () => {
       expect(body.latestRunId).toBeTruthy()
     })
 
+    it('credits resolved owned pages once, keeping the shared host’s other pages external', async () => {
+      const { projectId, latestRunId } = seedProject(db)
+      db.update(projects).set({ ownedUrlPrefixes: ['github.com/Example/crm'] }).where(eq(projects.id, projectId)).run()
+      db.insert(competitors).values({ id: crypto.randomUUID(), projectId, domain: 'github.com', createdAt: new Date().toISOString() }).run()
+      const query = db.select().from(queries).where(eq(queries.query, 'best crm for saas')).get()!
+      const direct = 'https://github.com/Example/crm'
+      const resolved = direct + '/issues'
+      const fork = direct + '-fork'
+      const rival = 'https://competitor-a.com/pricing'
+      db.update(querySnapshots).set({
+        citationState: 'cited', citedDomains: ['github.com'], citedUrls: [direct, resolved, fork, rival],
+        rawResponse: JSON.stringify({ groundingSources: [
+          { uri: direct, title: 'CRM for teams' },
+          { uri: 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/xyz', title: 'github.com' },
+          { uri: fork, title: 'Fork' },
+          { uri: 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/abc', title: 'competitor-a.com' },
+        ] }),
+      }).where(and(eq(querySnapshots.runId, latestRunId), eq(querySnapshots.queryId, query.id))).run()
+
+      const res = await app.inject({ method: 'GET', url: '/projects/example/content/sources' })
+      const row = res.json().sources.find((item: { query: string }) => item.query === query.query)
+      expect(row.groundingSources).toMatchObject([
+        { uri: direct, isOurDomain: true, isCompetitor: false, title: 'CRM for teams', citationCount: 1 },
+        { uri: resolved, isOurDomain: true, isCompetitor: false, citationCount: 1 },
+        { uri: fork, isOurDomain: false, isCompetitor: true, citationCount: 1 },
+        { uri: rival, isOurDomain: false, isCompetitor: true, citationCount: 1 },
+      ])
+    })
+
     it('marks our domain URLs distinct from competitor URLs', async () => {
       seedProject(db)
       const res = await app.inject({ method: 'GET', url: '/projects/example/content/sources' })

@@ -12,11 +12,19 @@ const YOUTUBE_OEMBED_MAX_RETRIES = 2
 const YOUTUBE_OEMBED_MAX_RETRY_WAIT_MS = 5_000
 
 /**
- * Statuses that mean YouTube has no public record for the video, which no
- * retry changes: 400 (not a video link), 401 and 403 (private, or embedding
- * turned off) and 404 (removed, or never existed).
+ * Statuses that always mean YouTube has no public record for the video, which
+ * no retry changes: 400 (not a video link) and 404 (removed, or never existed).
  */
-const NO_PUBLIC_RECORD_STATUSES: ReadonlySet<number> = new Set([400, 401, 403, 404])
+const NO_PUBLIC_RECORD_STATUSES: ReadonlySet<number> = new Set([400, 404])
+
+/**
+ * A 401 or a 403 has two meanings. For one video that is private or has
+ * embedding turned off, YouTube answers with the bare status text as the body
+ * (`Forbidden`, 9 bytes, captured 2026-12-08). Any other body, such as
+ * Google's JSON error envelope or an HTML page, refuses the request itself:
+ * it says nothing about the video, so nothing may be stored for it.
+ */
+const VIDEO_REFUSAL_BODIES: Readonly<Record<number, string>> = { 401: 'unauthorized', 403: 'forbidden' }
 
 export class YoutubeOembedError extends Error {
   constructor(message: string, readonly status: number, readonly retryAfter: string | null = null) {
@@ -42,6 +50,12 @@ async function fetchVideoRecordOnce(videoUrl: string, fetchImpl: typeof fetch): 
     signal: AbortSignal.timeout(YOUTUBE_OEMBED_TIMEOUT_MS),
   })
   if (NO_PUBLIC_RECORD_STATUSES.has(response.status)) return { status: 'unavailable', httpStatus: response.status }
+  const videoRefusal = VIDEO_REFUSAL_BODIES[response.status]
+  if (videoRefusal !== undefined) {
+    const body = (await response.text().catch(() => '')).trim().toLowerCase()
+    if (body === videoRefusal) return { status: 'unavailable', httpStatus: response.status }
+    throw new YoutubeOembedError(`YouTube oEmbed refused the request (${response.status})`, response.status, response.headers.get('retry-after'))
+  }
   if (!response.ok) {
     throw new YoutubeOembedError(`YouTube oEmbed answered ${response.status}`, response.status, response.headers.get('retry-after'))
   }
@@ -54,8 +68,8 @@ async function fetchVideoRecordOnce(videoUrl: string, fetchImpl: typeof fetch): 
 /**
  * One video's public record: its title and channel, or `unavailable` when
  * YouTube has none. Backs off on rate limits and server errors and honors
- * `Retry-After` up to a few seconds; throws when the request still fails or
- * the limiter asks for a longer wait.
+ * `Retry-After` up to a few seconds; throws when the request still fails, the
+ * limiter asks for a longer wait, or YouTube refuses the request itself.
  */
 export function fetchYoutubeVideoRecord(videoUrl: string, options: YoutubeOembedOptions = {}): Promise<YoutubeVideoRecord> {
   const fetchImpl = options.fetchImpl ?? fetch

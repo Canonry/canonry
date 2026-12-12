@@ -1224,6 +1224,26 @@ describe('GET /api/v1/projects/:name/search', () => {
     await app.close()
   })
 
+  it('labels an answer from a probe run, and leaves the label off a sweep answer', async () => {
+    const { app, db, projectId, latestRunId, queryB } = seedProjectWithRuns()
+    const probeRunId = crypto.randomUUID()
+    db.insert(runs).values({ id: probeRunId, projectId, kind: 'answer-visibility', status: 'completed', trigger: 'probe', createdAt: '2026-04-18T14:30:00.000Z', finishedAt: '2026-04-18T14:31:00.000Z' }).run()
+    db.insert(querySnapshots).values({
+      id: crypto.randomUUID(), runId: probeRunId, queryId: queryB, provider: 'gemini', citationState: 'not-cited', answerMentioned: false,
+      citedDomains: [], competitorOverlap: [], recommendedCompetitors: [], answerText: 'Rival.com also sells AEO monitoring.', createdAt: '2026-04-18T14:30:30.000Z',
+    }).run()
+    await app.ready()
+
+    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/demo/search?q=rival&kinds=snapshot' })
+    expect(res.statusCode).toBe(200)
+    const hits = (res.json() as ProjectSearchResponseDto).hits.flatMap(hit => (hit.kind === 'snapshot' ? [hit] : []))
+    // Both answers are found; only the probe's says it is one.
+    expect(hits.map(hit => [hit.runId, hit.probe]).sort()).toEqual([[latestRunId, undefined], [probeRunId, true]].sort())
+    expect(hits.find(hit => hit.runId === latestRunId)).not.toHaveProperty('probe')
+
+    await app.close()
+  })
+
   it('rejects queries shorter than 2 chars', async () => {
     const { app } = seedProjectWithRuns()
     await app.ready()

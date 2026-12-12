@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm'
-import { check, foreignKey, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
-import type { AgentProviderBackgroundPause } from '@canonry/canonry-contracts'
-import type { AgentJourneyCorrelationBasis, AgentTrustReason, StoredAgentTrust, CompetitorAutoAlias as StoredCompetitorAutoAlias, CompetitorAutoAliasMode, ConfigSource, ProviderAccountStreak, ProviderBatchRequestOutcome, ProviderBatchStatus, ProviderDispatchMode, ProviderDispatchModesMap, RunProviderFailure, RunSyncSummary, SiteCrawlIssueEvidence, SiteCrawlSiteDto, SnapshotUsage, SocialMonitorPlatform, VerificationStatus } from '@canonry/canonry-contracts'
+import { blob, check, foreignKey, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import type { AgentProviderBackgroundPause, AiReferralEngine, WebAnalyticsSignal, IndexNowSubmissionOutcome, IndexNowSubmissionSource } from '@canonry/canonry-contracts'
+import type { AgentJourneyCorrelationBasis, AgentTrustReason, StoredAgentTrust, CompetitorAutoAlias as StoredCompetitorAutoAlias, CompetitorAutoAliasMode, ConfigSource, ProviderAccountStreak, ProviderBatchRequestOutcome, ProviderBatchStatus, ProviderDispatchMode, ProviderDispatchModesMap, RunProviderFailure, RunSyncSummary, SiteCrawlIssueEvidence, SiteCrawlSiteDto, SnapshotUsage, SocialMonitorPlatform, SocialPlatform, VerificationStatus } from '@canonry/canonry-contracts'
 import type { CalendarRecurrence, AdsActivationEntityType, AdsActivationGrantState, AdsActivationManifest, AdsOperationStepState, AdsReconcileFields, BacklinkSource, ContentBriefDto, ConversionTrackingContract, DiscoveryCompetitorMapEntry, DiscoveryCompetitorType, AiReferralTrafficClass, LocationContext, ProviderModels, ProviderName, SiteAuditCrossCuttingIssueDto, SiteAuditEffectiveRequest, SiteAuditFactorSummaryDto, SiteAuditPageFactorDto, SiteAuditScheduleChecks, MeasurementConfig, GaLeadAttributionScope, GaMeasurementComponentStatus, GaSearchLandingStatus, GaSearchLandingWindow, GoogleAdsCustomerStatus, GoogleAdsSnapshotKind, GoogleAdsSnapshotPayload, GtmSnapshotKind, GtmSnapshotPayload, GbpReviewAlertState, GbpReviewOrigin, GbpReviewsAccess, SimpleMeasurementDefinition, TrafficVerificationManifest } from '@canonry/canonry-contracts'
 
 export const projects = sqliteTable('projects', {
@@ -10,6 +10,7 @@ export const projects = sqliteTable('projects', {
   displayName: text('display_name').notNull(),
   canonicalDomain: text('canonical_domain').notNull(),
   ownedDomains: text('owned_domains', { mode: 'json' }).$type<string[]>().notNull().default([]),
+  ownedUrlPrefixes: text('owned_url_prefixes', { mode: 'json' }).$type<string[]>().notNull().default([]),
   aliases: text('aliases', { mode: 'json' }).$type<string[]>().notNull().default([]),
   /**
    * Operator-chosen subset of `aliases` that Simple sentiment tells the
@@ -81,6 +82,50 @@ export const queries = sqliteTable('queries', {
 }, (table) => [
   index('idx_queries_project').on(table.projectId),
   uniqueIndex('idx_queries_project_query').on(table.projectId, table.query),
+])
+
+/**
+ * Operator-chosen topics that group a Simple project's tracked queries
+ * (`query_topic_members` holds which query is in which). Manual only: nothing
+ * assigns a topic automatically. `nameKey` is `normalizeIdentityText(name)`, so
+ * names are unique per project without regard to case or spacing.
+ */
+export const queryTopics = sqliteTable('query_topics', {
+  id: text('id').primaryKey(),
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  nameKey: text('name_key').notNull(),
+  description: text('description'),
+  sortOrder: integer('sort_order').notNull().default(0),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+}, (table) => [
+  uniqueIndex('idx_query_topics_project_name').on(table.projectId, table.nameKey),
+  // Lets `query_topic_members` require that a member's topic is its own project's.
+  uniqueIndex('idx_query_topics_project_id').on(table.projectId, table.id),
+])
+
+/**
+ * Which topic each query belongs to: at most one per query. Keyed by
+ * `normalizeQueryText(query)`, the identity `query_basket_versions` uses, not
+ * by the query row, so a query removed and added again keeps its topic and no
+ * topic write ever touches a `queries` row. Deleting a topic deletes its rows
+ * here, which returns its queries to Unassigned; no answer is touched. The
+ * composite key makes a member pointing at another project's topic impossible.
+ */
+export const queryTopicMembers = sqliteTable('query_topic_members', {
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  queryKey: text('query_key').notNull(),
+  topicId: text('topic_id').notNull(),
+  createdAt: text('created_at').notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.projectId, table.queryKey] }),
+  index('idx_query_topic_members_topic').on(table.topicId),
+  foreignKey({
+    name: 'query_topic_members_project_topic_fk',
+    columns: [table.projectId, table.topicId],
+    foreignColumns: [queryTopics.projectId, queryTopics.id],
+  }).onDelete('cascade'),
 ])
 
 export const competitors = sqliteTable('competitors', {
@@ -330,6 +375,8 @@ export const measurementPlans = sqliteTable('measurement_plans', {
   }).onDelete('restrict'),
 ])
 
+type CitationOwnership = { domains: string[]; ownedUrlPrefixes: string[] }
+
 export const runs = sqliteTable('runs', {
   id: text('id').primaryKey(),
   projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
@@ -382,6 +429,8 @@ export const runs = sqliteTable('runs', {
    * an answer was obtained, not what was asked.
    */
   providerDispatchModes: text('provider_dispatch_modes', { mode: 'json' }).$type<Record<string, 'batch'>>(),
+  /** Citation rules captured at dispatch for resumed sweeps and batch results. */
+  citationOwnership: text('citation_ownership', { mode: 'json' }).$type<CitationOwnership>(),
   /**
    * Errors of this run's SYNC providers while its finalization waits on a
    * provider batch. Persisted before the executor returns so a restart cannot
@@ -495,6 +544,8 @@ export const querySnapshots = sqliteTable('query_snapshots', {
   // Rows written before `not-measured` existed hold `not-cited` for those
   // answers; read every row through `readCitationState` (contracts).
   citationState: text('citation_state').$type<import('@canonry/canonry-contracts').CitationState>().notNull(),
+  /** Only a backfill changing the state overrides the run's original scoring rules. */
+  rescoredOwnership: text('rescored_ownership', { mode: 'json' }).$type<CitationOwnership>(),
   answerMentioned: integer('answer_mentioned', { mode: 'boolean' }),
   // Sentiment's identity verdict on a Simple answer, kept by
   // `refreshSnapshotMentionIdentity` (api-routes) when a verdict is stored:
@@ -2018,6 +2069,28 @@ export const bingUrlInspections = sqliteTable('bing_url_inspections', {
   index('idx_bing_inspect_run').on(table.syncRunId),
 ])
 
+/**
+ * One row per request sent to IndexNow (migration 233). A dry run and a
+ * refused key file send nothing and write nothing. The key lives in
+ * config.yaml, never here. `http_status` is null when no answer arrived.
+ */
+export const indexNowSubmissions = sqliteTable('indexnow_submissions', {
+  id: text('id').primaryKey(),
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  submittedAt: text('submitted_at').notNull(),
+  host: text('host').notNull(),
+  source: text('source').$type<IndexNowSubmissionSource>().notNull(),
+  sitemapUrl: text('sitemap_url'),
+  since: text('since'),
+  urlCount: integer('url_count').notNull(),
+  urls: text('urls', { mode: 'json' }).$type<string[]>().notNull().default([]),
+  httpStatus: integer('http_status'),
+  outcome: text('outcome').$type<IndexNowSubmissionOutcome>().notNull(),
+  message: text('message'),
+}, (table) => [
+  index('idx_indexnow_submissions_project_time').on(table.projectId, table.submittedAt),
+])
+
 export const bingKeywordStats = sqliteTable('bing_keyword_stats', {
   id: text('id').primaryKey(),
   projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
@@ -2948,6 +3021,8 @@ export const trafficSources = sqliteTable('traffic_sources', {
    * back to where journeys began, or clears it when no older hour is left.
    */
   aiReferralOlderCountUntil: text('ai_referral_older_count_until'),
+  /** First UTC hour this source ran social classification, including zero matches. */
+  socialReferralCoverageStart: text('social_referral_coverage_start'),
   /**
    * The exclusive end of the last hour whose hosted browser agent (Google-Agent,
    * Claude-Agent) AI user fetches this source counted under older rules; hours
@@ -3006,6 +3081,28 @@ export const trafficEventReceipts = sqliteTable('traffic_event_receipts', {
 }, (table) => [
   primaryKey({ columns: [table.sourceId, table.eventId] }),
   index('idx_traffic_event_receipts_expires').on(table.sourceId, table.expiresAt),
+])
+
+/**
+ * Fingerprints of the access-log lines a project has imported, one row per
+ * UTC hour of request time: sorted 8-byte values (`accessLogEventFingerprint`
+ * in integration-traffic). Claimed in the same transaction as the rollups the
+ * lines write, so a line is here iff its hits are counted, and importing it
+ * again is a duplicate. Keyed by project, not source, so a log imported into a
+ * later log source still counts once. Kept for the life of the project.
+ */
+export const trafficLogImportHours = sqliteTable('traffic_log_import_hours', {
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  tsHour: text('ts_hour').notNull(),
+  fingerprints: blob('fingerprints', { mode: 'buffer' }).notNull(),
+  lineCount: integer('line_count').notNull(),
+  // The first and last request the log read in this hour, outside what
+  // another source counted. Other sources leave requests in between to the log.
+  coveredFrom: text('covered_from').notNull(),
+  coveredThrough: text('covered_through').notNull(),
+  updatedAt: text('updated_at').notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.projectId, table.tsHour] }),
 ])
 
 // Hourly rollup of server-observed crawler hits. Composite PK so the same
@@ -3303,6 +3400,45 @@ export const aiReferralEventsHourly = sqliteTable('ai_referral_events_hourly', {
   index('idx_ai_referral_hourly_landing').on(table.projectId, table.landingPathNormalized),
 ])
 
+export const socialReferralEventsHourly = sqliteTable('social_referral_events_hourly', {
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  sourceId: text('source_id').notNull().references(() => trafficSources.id, { onDelete: 'cascade' }),
+  tsHour: text('ts_hour').notNull(),
+  platform: text('platform').notNull(),
+  sourceDomain: text('source_domain').notNull(),
+  evidenceType: text('evidence_type').notNull(),
+  landingPathNormalized: text('landing_path_normalized').notNull(),
+  status: integer('status').notNull(),
+  /** All requests including redirects, assets and later steps. */
+  rawHits: integer('raw_hits').notNull().default(0),
+  /** Deduplicated arrivals only. */
+  sessionsOrHits: integer('sessions_or_hits').notNull().default(0),
+  /**
+   * Paid/organic splits the MEASURE, not the primary key, matching
+   * `ai_referral_events_hourly`. Unclassified arrivals remain the residual
+   * `sessions_or_hits - paid - organic` and are never folded into organic.
+   */
+  paidSessionsOrHits: integer('paid_sessions_or_hits').notNull().default(0),
+  organicSessionsOrHits: integer('organic_sessions_or_hits').notNull().default(0),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+}, (table) => [
+  primaryKey({
+    columns: [
+      table.projectId,
+      table.sourceId,
+      table.tsHour,
+      table.platform,
+      table.sourceDomain,
+      table.evidenceType,
+      table.landingPathNormalized,
+      table.status,
+    ],
+  }),
+  index('idx_social_referral_hourly_project_ts').on(table.projectId, table.tsHour),
+  index('idx_social_referral_hourly_landing').on(table.projectId, table.landingPathNormalized),
+])
+
 // Short-retention raw evidence for classifier debugging and replay.
 // Source writes plus a startup/daily global sweep enforce the 30-day ceiling.
 export const rawEventSamples = sqliteTable('raw_event_samples', {
@@ -3501,6 +3637,19 @@ export const aiReferralVisitors = sqliteTable('ai_referral_visitors', {
   index('idx_ai_referral_visitors_source_last').on(table.sourceId, table.lastArrivalAt),
 ])
 
+export const socialReferralVisitors = sqliteTable('social_referral_visitors', {
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  sourceId: text('source_id').notNull().references(() => trafficSources.id, { onDelete: 'cascade' }),
+  visitorKey: text('visitor_key').notNull(),
+  /** Oldest first, at most 50, none older than the retention window. */
+  arrivals: text('arrivals', { mode: 'json' }).$type<(StoredAiReferralArrival & { platform: SocialPlatform })[]>().notNull().default([]),
+  lastArrivalAt: text('last_arrival_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.projectId, table.sourceId, table.visitorKey] }),
+  index('idx_social_referral_visitors_source_last').on(table.sourceId, table.lastArrivalAt),
+])
+
 export const discoverySessions = sqliteTable('discovery_sessions', {
   id: text('id').primaryKey(),
   projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
@@ -3591,6 +3740,8 @@ export const researchRunQueries = sqliteTable('research_run_queries', {
 ])
 
 export const discoveryProbes = sqliteTable('discovery_probes', {
+  /** Cited hosts after excluding owned pages. Null when identical to citedDomains, including legacy rows. */
+  competitorCandidates: text('competitor_candidates', { mode: 'json' }).$type<string[]>(),
   id: text('id').primaryKey(),
   sessionId: text('session_id').notNull().references(() => discoverySessions.id, { onDelete: 'cascade' }),
   projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
@@ -4604,6 +4755,70 @@ export const socialConnections = sqliteTable('social_connections', {
   uniqueIndex('idx_social_connections_platform_project').on(table.platform, table.projectId),
 ])
 
+// Runs keep their public provider/Property source ID across reconnects.
+// This private identity binds each attempt to the source that initiated it.
+export const webAnalyticsSyncRevisions = sqliteTable('web_analytics_sync_revisions', {
+  runId: text('run_id').primaryKey().references(() => runs.id, { onDelete: 'cascade' }),
+  revision: text('revision').notNull(),
+}, (table) => [
+  index('idx_web_analytics_sync_revision').on(table.revision),
+])
+
+/**
+ * Web analytics providers (Amplitude first; `packages/integration-web-analytics`):
+ * aggregate AI-referral counts per connection, day, signal, source and page,
+ * in the provider's count unit. Rows record no user, device or event.
+ * Connection credentials live in config.yaml (`webAnalytics.connections`),
+ * never here. A sync replaces its window's rows; a reconnect to another data
+ * source, or a disconnect, deletes that connection's rows only.
+ */
+export const webAnalyticsAiReferrals = sqliteTable('web_analytics_ai_referrals', {
+  id: text('id').primaryKey(),
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  provider: text('provider').notNull(),
+  /** The Property (measurement-plan target stable key) the connection is bound to; '' for the project-wide connection. */
+  targetKey: text('target_key').notNull().default(''),
+  date: text('date').notNull(),
+  signal: text('signal').$type<WebAnalyticsSignal>().notNull(),
+  /** The referring host or `utm_source` the provider reported, never a full URL. */
+  source: text('source').notNull(),
+  engine: text('engine').$type<AiReferralEngine>().notNull(),
+  /** The page's bare host, part of the key so one path on two sites stays two pages; '' when the provider reported a path or a bucket. */
+  host: text('host').notNull().default(''),
+  /** A path without query string or fragment, `(other)` or `(not set)`. */
+  landingPage: text('landing_page').notNull(),
+  landingPageNormalized: text('landing_page_normalized'),
+  count: integer('count').notNull(),
+  syncedAt: text('synced_at').notNull(),
+  syncRunId: text('sync_run_id').references(() => runs.id, { onDelete: 'cascade' }),
+}, (table) => [
+  uniqueIndex('idx_web_analytics_ai_ref_unique').on(table.projectId, table.provider, table.targetKey, table.date, table.signal, table.source, table.host, table.landingPage),
+  index('idx_web_analytics_ai_ref_run').on(table.syncRunId),
+])
+
+/**
+ * Each synced day's site total from a web analytics provider, in the same
+ * unit as its AI-referral counts. A stored day is measured: a day with a
+ * complete total and no AI-referral row had none. A day without a total was
+ * never synced; a day with `ai_complete` false has only a lower bound.
+ */
+export const webAnalyticsDailyTotals = sqliteTable('web_analytics_daily_totals', {
+  id: text('id').primaryKey(),
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  provider: text('provider').notNull(),
+  /** The connection's Property stable key; '' for the project-wide connection. */
+  targetKey: text('target_key').notNull().default(''),
+  date: text('date').notNull(),
+  count: integer('count').notNull(),
+  /** False when a provider limit cut the day's AI source list short: its AI count is only a lower bound. */
+  aiComplete: integer('ai_complete', { mode: 'boolean' }).notNull().default(true),
+  syncedAt: text('synced_at').notNull(),
+  syncRunId: text('sync_run_id').references(() => runs.id, { onDelete: 'cascade' }),
+}, (table) => [
+  uniqueIndex('idx_web_analytics_daily_totals_unique').on(table.projectId, table.provider, table.targetKey, table.date),
+  index('idx_web_analytics_daily_totals_run').on(table.syncRunId),
+])
+
 /**
  * Projected full-text search documents backing the `project_search_fts` FTS5
  * virtual table (created and trigger-synced by migration 226).
@@ -4678,8 +4893,12 @@ export const webflowDraftCreateAttempts = sqliteTable('webflow_draft_create_atte
  * Who owns a cited social channel, community, profile or post, as the operator
  * recorded it. `pattern` is a lowercase `host/path` with no scheme (contracts
  * `normalizeSourceOwnerPattern`) and covers that link and every path under it.
+ * A pattern for one link keeps the case of the link's query, such as a YouTube
+ * video id; version 7.141.0 stored those in lowercase, and such a row still
+ * covers its link.
  * `competitor_domain` is a tracked competitor's domain, kept as text so a
- * competitor that is removed and added again keeps its sources.
+ * competitor that is removed and added again keeps its sources. While that
+ * competitor is not tracked the row is stale: on record, deciding nothing.
  */
 export const sourceOwners = sqliteTable('source_owners', {
   id: text('id').primaryKey(),

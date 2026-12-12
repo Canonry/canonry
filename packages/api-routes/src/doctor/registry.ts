@@ -13,6 +13,7 @@ import { GA_AUTH_CHECKS } from './checks/ga-auth.js'
 import { DATA_FRESHNESS_CHECKS } from './checks/data-freshness.js'
 import { SEO_REFRESH_CHECKS } from './checks/seo-refresh.js'
 import { SITE_REACHABILITY_CHECKS } from './checks/site-reachability.js'
+import { INDEXNOW_CHECKS } from './checks/indexnow.js'
 import { API_HOST_CHECKS } from './checks/api-hosts.js'
 import { GBP_AUTH_CHECKS } from './checks/gbp-auth.js'
 import { PLACES_CHECKS } from './checks/places.js'
@@ -59,6 +60,8 @@ export const ALL_CHECKS: readonly CheckDefinition[] = [
   ...CONTENT_CHECKS,
   ...AGENT_CHECKS,
   ...API_HOST_CHECKS,
+  // Opt-in: it reads the site's key file, so it runs only when named.
+  ...INDEXNOW_CHECKS,
   // Network probe last, so a slow or unreachable site never delays the local checks.
   ...SITE_REACHABILITY_CHECKS,
 ]

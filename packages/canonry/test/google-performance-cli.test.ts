@@ -54,6 +54,12 @@ describe('canonry google performance CLI', () => {
     expect(gscPerformance).toHaveBeenLastCalledWith('demo', { days: '30' })
   })
 
+  it('forwards a historical end date together with the inclusive day span', async () => {
+    const output = await captureLog(() => runSpec({ days: '7', end: '2026-07-20' }))
+    expect(gscPerformance).toHaveBeenCalledWith('demo', { days: '7', endDate: '2026-07-20' })
+    expect(output).toContain('No GSC')
+  })
+
   it('errors when both --days and --start are passed instead of silently picking one', async () => {
     await expect(runSpec({ days: '30', start: '2026-07-01' })).rejects.toThrow(/--days/)
     await expect(runSpec({ days: '30', start: '2026-07-01' })).rejects.toThrow(/--start/)

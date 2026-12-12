@@ -492,7 +492,8 @@ export type CloudflareWorkerIngestRequest = CloudflareEdgeEventBatch
 /**
  * Acknowledgement returned by `POST /traffic/cloudflare/ingest`. `acceptedEvents`
  * is the count that normalized and reached the rollup pipeline.
- * `droppedEvents` includes normalization failures and duplicate durable receipts.
+ * `droppedEvents` includes normalization failures, duplicate durable receipts
+ * and requests inside a span an access-log import of the project already read.
  * The `*BucketRows` / `sampleRows` fields report how many hourly-rollup and
  * sample rows the batch touched —
  * diagnostic only; the Worker ignores the body.
@@ -539,6 +540,13 @@ export const trafficSyncResponseSchema = z.object({
   aiUserFetchBucketRows: z.number().int().nonnegative(),
   aiReferralBucketRows: z.number().int().nonnegative(),
   sampleRows: z.number().int().nonnegative(),
+  /**
+   * Requests the sync received inside a span an access-log import of the
+   * project already read (its first to its last request in their UTC hour,
+   * AI evidence or not): left to the import, not counted again and not in
+   * `pulledEvents`. Optional so a newer client reads an older API.
+   */
+  logImportCoveredEvents: z.number().int().nonnegative().optional(),
   /** Residual upstream Queue depth after a bounded sync; present for Queue pull. */
   remainingBacklogCount: z.number().int().nonnegative().optional(),
   /** What the Queue drain did and why it stopped; present for Queue pull. */
@@ -587,6 +595,169 @@ export const trafficDeclareGapRequestSchema = z.object({
   skippedThroughAt: z.string().min(1),
 })
 export type TrafficDeclareGapRequest = z.infer<typeof trafficDeclareGapRequestSchema>
+
+/**
+ * Access-log layouts an access-log import reads. `combined` is nginx's
+ * predefined `combined` format and Apache's Combined Log Format:
+ * `host ident user [time] "request" status bytes "referer" "user-agent"`.
+ * Fields after the user agent (a forwarded-for address, a request time) are
+ * ignored.
+ */
+export const trafficLogFormatSchema = z.enum(['combined'])
+export type TrafficLogFormat = z.infer<typeof trafficLogFormatSchema>
+export const TrafficLogFormats = trafficLogFormatSchema.enum
+
+/** Why an access-log line was not read. Such a line is counted and skipped; it never stops an import. */
+export const trafficLogLineIssueSchema = z.enum([
+  /** Not the format's layout: a field is missing or unquoted (a Common Log Format line has no referer or user agent). */
+  'format-mismatch',
+  /**
+   * The first field is not the client address, which comes after it: Apache's
+   * `vhost_combined` (`%v:%p %h …`), nginx `$host $remote_addr …`, or a
+   * forwarded-for list logged first. The line has a value in the ident field
+   * and two in the user field (`- -`), an address in the ident field after a
+   * first field that is not one, or a comma in the first field. Read as
+   * `combined`, it would take a vhost or proxy for the client, so no crawler on
+   * it could be verified and its visitors would merge.
+   */
+  'client-address-not-first',
+  /** The `[time]` field is not a day, month, year (to 9999 in UTC), time and UTC offset. */
+  'invalid-timestamp',
+  /**
+   * The `[time]` is more than `TRAFFIC_LOG_IMPORT_FUTURE_SKEW_MS` after the
+   * import: a server clock that is wrong, not a request already served.
+   */
+  'future-timestamp',
+  /** The request has no method and path: `"-"`, TLS bytes sent to the HTTP port, or a proxy `CONNECT`. */
+  'invalid-request-line',
+  /** The status is neither a three-digit HTTP status nor `-`. */
+  'invalid-status',
+  /** Longer than `TRAFFIC_LOG_IMPORT_MAX_LINE_LENGTH` characters. */
+  'line-too-long',
+])
+export type TrafficLogLineIssue = z.infer<typeof trafficLogLineIssueSchema>
+export const TrafficLogLineIssues = trafficLogLineIssueSchema.enum
+
+/** Most lines one import request carries. */
+export const TRAFFIC_LOG_IMPORT_MAX_LINES = 5_000
+/** Most characters of log text one import request carries (1 MiB of ASCII). */
+export const TRAFFIC_LOG_IMPORT_MAX_TEXT_LENGTH = 1_048_576
+/** A longer line is counted as `line-too-long` and skipped. */
+export const TRAFFIC_LOG_IMPORT_MAX_LINE_LENGTH = 16_384
+/**
+ * A request timed more than this after the import is skipped as
+ * `future-timestamp`. A day covers any clock a few minutes or hours fast.
+ */
+export const TRAFFIC_LOG_IMPORT_FUTURE_SKEW_MS = 86_400_000
+/** Most skipped lines an import response names by line number. */
+export const TRAFFIC_LOG_IMPORT_ISSUE_SAMPLE_LIMIT = 20
+
+/**
+ * `POST /projects/:name/traffic/import` — read raw access-log lines. A file
+ * longer than one request is sent in parts, with lines that share a
+ * timestamp kept in one part so identical lines keep their fingerprints.
+ */
+export const trafficLogImportRequestSchema = z.object({
+  /** Default `combined`. */
+  format: trafficLogFormatSchema.optional(),
+  /** Raw log lines separated by `\n` (`\r\n` accepted). At most `TRAFFIC_LOG_IMPORT_MAX_LINES` lines. */
+  text: z.string().max(TRAFFIC_LOG_IMPORT_MAX_TEXT_LENGTH),
+  /** Line number of the first line in its file, so skipped lines are reported by file line. Default 1. */
+  firstLineNumber: z.number().int().positive().max(2_147_483_647).optional(),
+})
+export type TrafficLogImportRequest = z.infer<typeof trafficLogImportRequestSchema>
+
+export const trafficLogLineIssueCountSchema = z.object({
+  reason: trafficLogLineIssueSchema,
+  lines: z.number().int().positive(),
+})
+export type TrafficLogLineIssueCount = z.infer<typeof trafficLogLineIssueCountSchema>
+
+export const trafficLogLineIssueSampleSchema = z.object({
+  lineNumber: z.number().int().positive(),
+  reason: trafficLogLineIssueSchema,
+})
+export type TrafficLogLineIssueSample = z.infer<typeof trafficLogLineIssueSampleSchema>
+
+/**
+ * What one import request read and stored. Lines add up:
+ * `linesRead = linesParsed + linesSkipped` and
+ * `linesParsed = selfTrafficExcluded + linesWithoutAiEvidence + linesImported + linesDuplicate + linesCoveredByOtherSource`.
+ * Hit counts cover `linesImported` only, and one line can count in more than
+ * one kind (a crawler sent from an AI answer page is a crawler hit and an AI
+ * referral hit).
+ */
+export const trafficLogImportResponseSchema = z.object({
+  /**
+   * The project's `generic-log` traffic source the lines were imported into;
+   * null when no line was read and the project has none (no source is created
+   * for a request that reads nothing).
+   */
+  sourceId: z.string().nullable(),
+  /** True when this request created that source. */
+  sourceCreated: z.boolean(),
+  format: trafficLogFormatSchema,
+  /** Non-blank lines in the request. */
+  linesRead: z.number().int().nonnegative(),
+  /** Lines that matched the format. */
+  linesParsed: z.number().int().nonnegative(),
+  /** Lines counted in `issueCounts` and skipped. */
+  linesSkipped: z.number().int().nonnegative(),
+  /** Requests from Canonry's own tooling; never stored. */
+  selfTrafficExcluded: z.number().int().nonnegative(),
+  /**
+   * Requests with neither AI nor social evidence (people's browsers, uptime checks, plain HTTP
+   * clients); counted in no rollup. The pages a visitor went on to see after
+   * arriving from an AI engine are kept in that visitor's journey.
+   */
+  linesWithoutAiEvidence: z.number().int().nonnegative(),
+  /** Requests with AI or social evidence stored by this request. */
+  linesImported: z.number().int().nonnegative(),
+  /** Requests with AI or social evidence that an earlier import already stored; not counted again. */
+  linesDuplicate: z.number().int().nonnegative(),
+  /**
+   * Requests with AI or social evidence another of the project's traffic sources (not a
+   * log import) already counted: in a UTC hour it stored requests in
+   * (rollups, journeys, agent journeys or samples), at or before where its
+   * counting ends (its `lastSyncedAt`, or the end of a capped WordPress
+   * drain's window); for a line in an hour's first second, also the hour
+   * before, once that source read past the line. Not
+   * stored, so a request a live source and the log both saw is counted once.
+   * In turn, another source that later delivers requests inside the span an
+   * import read leaves them to the log (`logImportCoveredEvents`).
+   */
+  linesCoveredByOtherSource: z.number().int().nonnegative(),
+  crawlerHits: z.number().int().nonnegative(),
+  aiUserFetchHits: z.number().int().nonnegative(),
+  /** Requests that claimed a user-triggered agent but were judged likely fake; never in `aiUserFetchHits`. */
+  aiUserFetchLikelyFakeHits: z.number().int().nonnegative(),
+  /** Browser agents' (Google-Agent, Claude-Agent) requests other than page loads; never in `aiUserFetchHits`. */
+  aiUserFetchBrowserNonPageHits: z.number().int().nonnegative(),
+  aiReferralHits: z.number().int().nonnegative(),
+  /** Social requests, including redirects and later steps. Omitted when none matched or on older APIs. */
+  socialReferralHits: z.number().int().nonnegative().optional(),
+  /** Self-identified agents no rule names yet (`canonry traffic unrecognized`). */
+  unrecognizedAgentHits: z.number().int().nonnegative(),
+  crawlerBucketRows: z.number().int().nonnegative(),
+  aiUserFetchBucketRows: z.number().int().nonnegative(),
+  aiReferralBucketRows: z.number().int().nonnegative(),
+  sampleRows: z.number().int().nonnegative(),
+  /** Oldest request time among the parsed lines (UTC ISO 8601); null when none parsed. */
+  firstRequestAt: z.string().nullable(),
+  /** Newest request time among the parsed lines (UTC ISO 8601); null when none parsed. */
+  lastRequestAt: z.string().nullable(),
+  /**
+   * The source's `lastSyncedAt` after this request: the newest request time
+   * any import has read, never later than the import. Hours after it read as
+   * not measured, not as zero.
+   */
+  recordedThrough: z.string().nullable(),
+  /** Skipped lines by reason, in reason order; reasons with no line are left out. */
+  issueCounts: z.array(trafficLogLineIssueCountSchema),
+  /** The first skipped lines, at most `TRAFFIC_LOG_IMPORT_ISSUE_SAMPLE_LIMIT`. */
+  issues: z.array(trafficLogLineIssueSampleSchema),
+})
+export type TrafficLogImportResponse = z.infer<typeof trafficLogImportResponseSchema>
 
 /**
  * Async backfill response — returned as soon as the run row is created and the
@@ -682,7 +853,7 @@ export const trafficStatusResponseSchema = z.object({
 })
 export type TrafficStatusResponse = z.infer<typeof trafficStatusResponseSchema>
 
-export const trafficEventKindSchema = z.enum(['crawler', 'ai-user-fetch', 'ai-referral'])
+export const trafficEventKindSchema = z.enum(['crawler', 'ai-user-fetch', 'ai-referral', 'social-referral'])
 export type TrafficEventKind = z.infer<typeof trafficEventKindSchema>
 export const TrafficEventKinds = trafficEventKindSchema.enum
 
@@ -773,6 +944,10 @@ export const trafficSeriesPointSchema = z.object({
    * series to chart under any label that says sessions or visits.
    */
   aiReferralLandedHits: z.number().int().nonnegative(),
+  /** All server-observed social referral requests in this bucket (landed + hops + subresources). Optional so newer clients read older APIs. */
+  socialReferralHits: z.number().int().nonnegative().optional(),
+  /** Countable server-observed social referral landings (excluding redirect hops and static subresources). */
+  socialReferralLandedHits: z.number().int().nonnegative().optional(),
   /**
    * The part of `crawlerHits` that is a real content page, excluding robots,
    * sitemaps and assets. `crawlerHits` keeps its full-count contract; this is
@@ -781,13 +956,9 @@ export const trafficSeriesPointSchema = z.object({
    */
   crawlerContentHits: z.number().int().nonnegative(),
   /**
-   * False for a bucket nothing was recording: one before `series.coverageStart`
-   * (no observation yet), or one that begins at or after
-   * `series.recordedThrough` (no selected source has synced that far, e.g. its
-   * syncs keep failing). Such a bucket reads 0 because nothing was being
-   * recorded, NOT because nothing happened, and a chart must not draw those as
-   * a measured zero. Derived here rather than in a component so the CLI draws
-   * the same distinction.
+   * False before `series.coverageStart` or for an empty bucket starting at or
+   * after `series.recordedThrough`. Charts should show those as gaps. A bucket
+   * with hits at or beyond the watermark stays measured and partial.
    */
   measured: z.boolean(),
 })
@@ -854,10 +1025,34 @@ export const trafficAiReferralEventEntrySchema = z.object({
 })
 export type TrafficAiReferralEventEntry = z.infer<typeof trafficAiReferralEventEntrySchema>
 
+export const trafficSocialReferralEventEntrySchema = z.object({
+  kind: z.literal(TrafficEventKinds['social-referral']),
+  sourceId: z.string(),
+  tsHour: z.string(),
+  platform: z.string(),
+  operator: z.string(),
+  sourceDomain: z.string(),
+  evidenceType: z.string(),
+  landingPathNormalized: z.string(),
+  status: z.number().int(),
+  /** All requests with this status, including redirects and later steps. */
+  hits: z.number().int().nonnegative(),
+  /** Deduplicated arrivals. paidHits + organicHits + unknownHits equals landedHits. */
+  landedHits: z.number().int().nonnegative(),
+  /** Sessions carrying paid-attribution evidence (paid UTM tags or ad click IDs such as `li_fat_id` / `ttclid`). */
+  paidHits: z.number().int().nonnegative(),
+  /** Sessions with no paid-attribution evidence (`fbclid`/`twclid` alone stay organic, not paid). */
+  organicHits: z.number().int().nonnegative(),
+  /** Sessions with unclassified traffic class; never folded into `organicHits`. */
+  unknownHits: z.number().int().nonnegative(),
+})
+export type TrafficSocialReferralEventEntry = z.infer<typeof trafficSocialReferralEventEntrySchema>
+
 export const trafficEventEntrySchema = z.discriminatedUnion('kind', [
   trafficCrawlerEventEntrySchema,
   trafficAiUserFetchEventEntrySchema,
   trafficAiReferralEventEntrySchema,
+  trafficSocialReferralEventEntrySchema,
 ])
 export type TrafficEventEntry = z.infer<typeof trafficEventEntrySchema>
 
@@ -880,6 +1075,8 @@ export const trafficEventsResponseSchema = z.object({
      * early gap, which is the better error than marking real data unmeasured.
      */
     coverageStart: z.string().nullable(),
+    /** Earliest selected hour classified for social referrals. Earlier points omit social counts, even in mixed series. */
+    socialReferralCoverageStart: z.string().nullable().optional(),
     /**
      * When the selected sources began counting AI-referral arrivals once per
      * visit, or null when none holds hours counted by the older rule. Hours
@@ -903,9 +1100,8 @@ export const trafficEventsResponseSchema = z.object({
      */
     aiUserFetchCountingChangedAt: z.string().nullable().optional(),
     /**
-     * The newest sync watermark among the selected sources: every request
-     * before it has been pulled, and none after it has. Buckets that begin at
-     * or after it are `measured: false`. A source whose syncs keep failing
+     * The newest sync watermark among the selected sources. Empty buckets
+     * starting at or after it are `measured: false`. A source whose syncs keep failing
      * holds it still, which is how its silent days are told apart from a quiet
      * site. Null when unbounded or unknown: a direct-push Cloudflare source can
      * report at any moment, and a source that never synced has no watermark.
@@ -917,12 +1113,10 @@ export const trafficEventsResponseSchema = z.object({
      */
     recordedThrough: z.string().nullable().optional(),
     /**
-     * Measured buckets holding only part of their period: the one recording
-     * began inside, the newest while it is still running, and any that ends
-     * after a selected source's watermark while another source still reports
-     * (or that holds `recordedThrough` itself). Trend fits leave them out; a
-     * chart should not draw them as full readings. In bucket order. Optional so
-     * a newer client reads an older API.
+     * Measured buckets with incomplete coverage, in bucket order. Includes
+     * partial range edges and any measured bucket ending after a selected
+     * source's watermark. Trend fits exclude these buckets. Charts should
+     * mark them as partial. Optional so a newer client reads an older API.
      */
     partialBuckets: z.array(z.string()).optional(),
     /**
@@ -970,6 +1164,18 @@ export const trafficEventsResponseSchema = z.object({
     aiReferralOrganicHits: z.number().int().nonnegative(),
     /** LANDED sessions ingested before the classifier shipped; unresolvable, never organic. */
     aiReferralUnknownHits: z.number().int().nonnegative(),
+    /** Every server-observed social-referral request in the window (landed + redirect hops + subresources). */
+    socialReferralHits: z.number().int().nonnegative().optional(),
+    /** Countable social-referral landings (excludes Location redirect hops and static subresources). */
+    socialReferralLandedHits: z.number().int().nonnegative().optional(),
+    /** Social-referral hits answered with a Location redirect — hops, not arrivals. */
+    socialReferralRedirectedHits: z.number().int().nonnegative().optional(),
+    /** LANDED social sessions carrying paid-attribution evidence (paid UTM tags or ad click IDs). */
+    socialReferralPaidHits: z.number().int().nonnegative().optional(),
+    /** LANDED social sessions with no paid-attribution evidence (not proof the click was unpaid). */
+    socialReferralOrganicHits: z.number().int().nonnegative().optional(),
+    /** LANDED social sessions with unresolvable traffic class; never folded into organic. */
+    socialReferralUnknownHits: z.number().int().nonnegative().optional(),
   }),
   /**
    * The filters every part of this response honors: totals, series, detail

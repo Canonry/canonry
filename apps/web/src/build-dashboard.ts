@@ -1,4 +1,4 @@
-import type { ProjectDto, InsightDto, MentionShareBreakdownDto, ProjectOverviewDto, QueryClassifier, RunErrorDto, RunKind } from '@canonry/canonry-contracts'
+import type { ProjectDto, InsightDto, MentionShareBreakdownDto, ProjectOverviewDto, ProjectOverviewSummaryDto, QueryClassifier, RunErrorDto, RunKind } from '@canonry/canonry-contracts'
 import { RunKinds, RunStatuses, RunTriggers, CitationStates, compileQueryClassifier, effectiveBrandNames, formatRunErrorOneLine, isWhatChangedActiveRun, overviewActivityRuns, portfolioWhatChangedItems } from '@canonry/canonry-contracts'
 import type {
   ApiCompetitor,
@@ -35,6 +35,7 @@ function toProjectDto(p: ApiProject): ProjectDto {
     displayName: p.displayName,
     canonicalDomain: p.canonicalDomain,
     ownedDomains: p.ownedDomains ?? [],
+    ownedUrlPrefixes: p.ownedUrlPrefixes ?? [],
     aliases: p.aliases ?? [],
     qualifiedAliases: p.qualifiedAliases,
     country: p.country,
@@ -99,6 +100,7 @@ function kindLabel(kind: RunKind): string {
     case RunKinds['gtm-sync']: return 'Tag Manager sync'
     case RunKinds['seo-sync']: return 'SEO data refresh'
     case RunKinds['social-monitor']: return 'Social monitoring'
+    case RunKinds['web-analytics-sync']: return 'Web analytics sync'
     default: {
       const _exhaustive: never = kind
       void _exhaustive
@@ -581,6 +583,8 @@ export interface ProjectData {
    * movement, competitor pressure, attention items, and provider scores —
    * this layer no longer recomputes them client-side. */
   overview?: ProjectOverviewDto | null
+  /** Portfolio-only fields, without project-detail analytics or answer evidence. */
+  overviewSummary?: ProjectOverviewSummaryDto | null
 }
 
 export function buildProjectCommandCenter(data: ProjectData): ProjectCommandCenterVm {
@@ -599,7 +603,20 @@ export function buildProjectCommandCenter(data: ProjectData): ProjectCommandCent
   if (data.overview) {
     return adaptOverviewToCommandCenter(dto, data.overview, evidence, runItems)
   }
-  return emptyCommandCenter(dto, evidence, runItems)
+  const shell = emptyCommandCenter(dto, evidence, runItems)
+  const summary = data.overviewSummary
+  if (!summary) return shell
+  return {
+    ...shell,
+    mentionCoverage: summary.mentionCoverage,
+    visibilitySummary: { ...shell.visibilitySummary, ...summary.visibilitySummary },
+    queryCounts: {
+      cited: summary.queryCounts.citedQueries,
+      total: summary.queryCounts.totalQueries,
+      citationNotMeasured: summary.queryCounts.citationNotMeasuredQueries,
+    },
+    competitorPressure: summary.competitorPressure,
+  }
 }
 
 /**
@@ -770,7 +787,7 @@ export function buildPortfolioProject(data: ProjectData): PortfolioProjectVm {
     ? toRunListItem(latestRun, projectLabel)
     : emptyRunListItem(data.project.id, projectLabel)
 
-  const overview = data.overview
+  const overview = data.overviewSummary ?? data.overview
   if (!overview) {
     return {
       project: dto,
@@ -784,9 +801,10 @@ export function buildPortfolioProject(data: ProjectData): PortfolioProjectVm {
     project: dto,
     hasMeasurement: overview.mentionCoverage?.populations.some(population => population.answerCount > 0),
     mentionPopulations: overview.mentionCoverage?.populations,
-    providerCoverage: overview.scores.mention.providerCoverage,
+    providerCoverage: data.overviewSummary?.providerCoverage ?? data.overview?.scores.mention.providerCoverage,
     lastRun: runItem,
-    competitorPressureLabel: overview.scores.competitorPressure.value,
+    competitorPressureLabel: (data.overviewSummary?.competitorPressure ?? data.overview!.scores.competitorPressure).value,
+    competitorCount: data.overviewSummary?.competitorCount ?? data.overview?.competitors.length,
     sentiment: overview.sentiment,
   }
 }
@@ -840,7 +858,7 @@ export function buildDashboard(projectDataList: ProjectData[], apiSettings?: Api
       attentionItems: hasProjects
         ? portfolioWhatChangedItems(projectDataList.map(data => ({
             project: data.project,
-            whatChanged: data.overview?.whatChanged ?? null,
+            whatChanged: data.overviewSummary?.whatChanged ?? data.overview?.whatChanged ?? null,
             activeRuns: data.runs.filter(isWhatChangedActiveRun).length,
           })))
         : [{

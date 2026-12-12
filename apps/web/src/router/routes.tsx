@@ -2,30 +2,21 @@ import { AeroViewProvider } from '../contexts/aero-view-context.js'
 import { createRootRouteWithContext, createRoute, lazyRouteComponent, redirect, Outlet } from '@tanstack/react-router'
 import type { QueryClient } from '@tanstack/react-query'
 
-import { RootLayout } from '../App.js'
+import { preloadShellDetails, RootLayout } from '../App.js'
 import { ErrorBoundary } from '../components/layout/ErrorBoundary.js'
-// Home + ancillary routes stay eager: OverviewPage is what users land on,
-// ProjectsPage is the next-most-common navigation, SetupPage is the
-// first-run flow, NotFoundPage is tiny. Everything else (ProjectPage and
-// friends) is dynamically imported via `lazyRouteComponent` so the
-// home-page initial bundle drops from ~934KB to whatever OverviewPage
-// actually needs (~618KB after this change).
-import { OverviewPage } from '../pages/OverviewPage.js'
-import { ProjectsPage } from '../pages/ProjectsPage.js'
-import { OnboardingSetupPage } from '../pages/OnboardingSetupPage.js'
-import { NotFoundPage } from '../pages/NotFoundPage.js'
-import { heyClient } from '../api.js'
-import { getApiV1ProjectsQueryKey, getApiV1ProjectsOptions } from '@canonry/canonry-api-client/react-query'
+import { getEmbedConfig, heyClient } from '../api.js'
+import { resolveProjectPageTab } from '../embed.js'
+import type { ProjectPageTab } from '../pages/ProjectPage.js'
+import { ProjectSetupTracker, projectSections, SetupPage } from './sections.js'
+import { RUNS_STALE_MS } from '../queries/query-client.js'
+import { getApiV1ProjectsQueryKey, getApiV1ProjectsOptions, getApiV1RunsOptions } from '@canonry/canonry-api-client/react-query'
 import { cloudRunTrafficSetupSchema, seoTrendDaysSchema, seoTrendKeywordSchema, seoTrendMetricSchema, type CloudRunTrafficSetup, type SeoTrendDays, type SeoTrendMetric } from '@canonry/canonry-contracts'
 
-// `lazyRouteComponent` (not React.lazy) handles route-level code splitting
-// in TanStack Router. The key advantage over `React.lazy` + `Suspense` is
-// that `router.load()` awaits the dynamic import as part of route loading,
-// so the page component is fully resolved by the time React renders. That
-// makes the lazy boundary invisible to `renderToStaticMarkup` (used in
-// `apps/web/test/app.test.tsx`) — no Suspense fallback ever shows in
-// SSR-style renders. Each `lazyRouteComponent(() => import('…'))` becomes
-// its own Rollup chunk.
+// TanStack waits for the matched component's import as part of router.load().
+const LazyOverviewPage = lazyRouteComponent(() => import('../pages/OverviewPage.js'), 'OverviewPage')
+const LazyProjectsPage = lazyRouteComponent(() => import('../pages/ProjectsPage.js'), 'ProjectsPage')
+const LazyOnboardingSetupPage = lazyRouteComponent(() => import('../pages/OnboardingSetupPage.js'), 'OnboardingSetupPage')
+const LazyNotFoundPage = lazyRouteComponent(() => import('../pages/NotFoundPage.js'), 'NotFoundPage')
 const LazyProjectPage = lazyRouteComponent(() => import('../pages/ProjectPage.js'), 'ProjectPage')
 const LazyRunsPage = lazyRouteComponent(() => import('../pages/RunsPage.js'), 'RunsPage')
 const LazyHistoryPage = lazyRouteComponent(() => import('../pages/HistoryPage.js'), 'HistoryPage')
@@ -36,23 +27,30 @@ const LazyTrafficPage = lazyRouteComponent(() => import('../pages/TrafficPage.js
 const LazyTrafficSourceDetailPage = lazyRouteComponent(() => import('../pages/TrafficSourceDetailPage.js'), 'TrafficSourceDetailPage')
 const LazyMeasurementPropertyPage = lazyRouteComponent(() => import('../pages/MeasurementPropertyPage.js'), 'MeasurementPropertyPage')
 
-/**
- * Resolve every lazy-loaded route component up front. Tests that render
- * via `renderToStaticMarkup` (`apps/web/test/app.test.tsx`) can't suspend
- * — without preloading, the page <main> renders empty. Each lazy
- * component exposes a `.preload()` method (TanStack Router's
- * `lazyRouteComponent` wraps the dynamic import in a preloadable closure);
- * awaiting them all before render means the component is synchronously
- * available when React reaches the route boundary.
- *
- * Also useful in production if we ever wire hover-to-prefetch on nav
- * links — same mechanism.
- */
+function projectTab(tab: ProjectPageTab) {
+  const Page = () => <LazyProjectPage tab={tab} />
+  Page.preload = async () => {
+    // A direct embed link can resolve to a different, permitted tab.
+    const selected = resolveProjectPageTab(tab, getEmbedConfig())
+    await Promise.all([
+      LazyProjectPage.preload?.(),
+      ...projectSections[selected].map(section => section.preload?.()),
+    ])
+  }
+  return Page
+}
+
+/** Static-markup tests cannot suspend. Browser navigation only loads the matched route. */
 export async function preloadAllLazyRoutes(): Promise<void> {
-  // `.preload` is typed optional on `AsyncRouteComponent` even though
-  // `lazyRouteComponent` always assigns it. Optional-chain to satisfy
-  // TypeScript; `Promise.all` ignores undefined values.
   await Promise.all([
+    preloadShellDetails(),
+    LazyOverviewPage.preload?.(),
+    LazyProjectsPage.preload?.(),
+    LazyOnboardingSetupPage.preload?.(),
+    LazyNotFoundPage.preload?.(),
+    SetupPage.preload?.(),
+    ProjectSetupTracker.preload?.(),
+    ...Object.values(projectSections).flat().map(section => section.preload?.()),
     LazyProjectPage.preload?.(),
     LazyRunsPage.preload?.(),
     LazyHistoryPage.preload?.(),
@@ -159,7 +157,7 @@ function RootLayoutWithErrorBoundary() {
 
 export const rootRoute = createRootRouteWithContext<RouterContext>()({
   component: RootLayoutWithErrorBoundary,
-  notFoundComponent: NotFoundPage,
+  notFoundComponent: LazyNotFoundPage,
   validateSearch: (search: Record<string, unknown>): SearchParams => ({
     manageQueries: search.manageQueries === true || search.manageQueries === 'true' ? true : undefined,
     runId: typeof search.runId === 'string' ? search.runId : undefined,
@@ -210,7 +208,7 @@ export const rootRoute = createRootRouteWithContext<RouterContext>()({
 export const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',
-  component: OverviewPage,
+  component: LazyOverviewPage,
   beforeLoad: async ({ context }) => {
     let projects = context.queryClient.getQueryData(
       getApiV1ProjectsQueryKey({ client: heyClient }),
@@ -221,6 +219,12 @@ export const indexRoute = createRoute({
     // network/auth failure deliberately stays on the portfolio route, whose
     // error shell offers retry instead of pretending there are no projects.
     if (projects === undefined) {
+      // Both destinations use this metadata. Start the shell's read alongside
+      // the list, and let its observer share the request and handle errors.
+      void context.queryClient.prefetchQuery({
+        ...getApiV1RunsOptions({ client: heyClient, query: { kind: 'answer-visibility' } }),
+        staleTime: RUNS_STALE_MS,
+      })
       try {
         projects = await context.queryClient.ensureQueryData(
           getApiV1ProjectsOptions({ client: heyClient }),
@@ -239,7 +243,7 @@ export const indexRoute = createRoute({
 export const projectsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/projects',
-  component: ProjectsPage,
+  component: LazyProjectsPage,
 })
 
 // Project URLs key off the human-readable project name (a kebab-case slug),
@@ -291,62 +295,62 @@ export const projectLayoutRoute = createRoute({
 export const projectOverviewRoute = createRoute({
   getParentRoute: () => projectLayoutRoute,
   path: '/',
-  component: () => <LazyProjectPage tab="overview" />,
+  component: projectTab('overview'),
 })
 
 export const projectPortfolioRoute = createRoute({
   getParentRoute: () => projectLayoutRoute,
   path: '/portfolio',
-  component: () => <LazyProjectPage tab="portfolio" />,
+  component: projectTab('portfolio'),
 })
 
 export const projectSearchConsoleRoute = createRoute({
   getParentRoute: () => projectLayoutRoute,
   path: '/search-console',
-  component: () => <LazyProjectPage tab="search-console" />,
+  component: projectTab('search-console'),
 })
 
 export const projectSeoDataRoute = createRoute({
   getParentRoute: () => projectLayoutRoute,
   path: '/seo-data',
-  component: () => <LazyProjectPage tab="seo-data" />,
+  component: projectTab('seo-data'),
 })
 
 export const projectJourneysRoute = createRoute({
   getParentRoute: () => projectLayoutRoute,
   path: '/journeys',
-  component: () => <LazyProjectPage tab="journeys" />,
+  component: projectTab('journeys'),
 })
 
 export const projectConversionsRoute = createRoute({
   getParentRoute: () => projectLayoutRoute,
   path: '/conversions',
-  component: () => <LazyProjectPage tab="conversions" />,
+  component: projectTab('conversions'),
 })
 
 export const projectLocalRoute = createRoute({
   getParentRoute: () => projectLayoutRoute,
   path: '/local',
-  component: () => <LazyProjectPage tab="local" />,
+  component: projectTab('local'),
 })
 
 export const projectDiscoveryRoute = createRoute({
   getParentRoute: () => projectLayoutRoute,
   path: '/discovery',
-  component: () => <LazyProjectPage tab="discovery" />,
+  component: projectTab('discovery'),
 })
 
 export const projectQueriesRoute = createRoute({
   getParentRoute: () => projectLayoutRoute,
   path: '/queries',
-  component: () => <LazyProjectPage tab="queries" />,
+  component: projectTab('queries'),
 })
 
 /** The embedded client's Queries tab. Present only when the embed grants query editing. */
 export const projectClientQueriesRoute = createRoute({
   getParentRoute: () => projectLayoutRoute,
   path: '/client-queries',
-  component: () => <LazyProjectPage tab="client-queries" />,
+  component: projectTab('client-queries'),
 })
 
 // One Property has its own page rather than an inline row expansion: it is a
@@ -355,7 +359,7 @@ export const projectClientQueriesRoute = createRoute({
 export const projectMeasurementPropertyRoute = createRoute({
   getParentRoute: () => projectLayoutRoute,
   path: '/properties/$targetKey',
-  component: () => <LazyMeasurementPropertyPage />,
+  component: LazyMeasurementPropertyPage,
 })
 
 export const projectReportRoute = createRoute({
@@ -369,25 +373,25 @@ export const projectReportRoute = createRoute({
 export const projectActivityRoute = createRoute({
   getParentRoute: () => projectLayoutRoute,
   path: '/activity',
-  component: () => <LazyProjectPage tab="activity" />,
+  component: projectTab('activity'),
 })
 
 export const projectTrafficRoute = createRoute({
   getParentRoute: () => projectLayoutRoute,
   path: '/traffic',
-  component: () => <LazyProjectPage tab="traffic" />,
+  component: projectTab('traffic'),
 })
 
 export const projectBacklinksRoute = createRoute({
   getParentRoute: () => projectLayoutRoute,
   path: '/backlinks',
-  component: () => <LazyProjectPage tab="backlinks" />,
+  component: projectTab('backlinks'),
 })
 
 export const projectAgentReadinessRoute = createRoute({
   getParentRoute: () => projectLayoutRoute,
   path: '/agent-readiness',
-  component: () => <LazyProjectPage tab="agent-readiness" />,
+  component: projectTab('agent-readiness'),
 })
 
 // Agent Readiness answered at `/technical-aeo` before it was renamed. Bookmarks,
@@ -411,13 +415,13 @@ export const projectTechnicalAeoRoute = createRoute({
 export const projectHistoryRoute = createRoute({
   getParentRoute: () => projectLayoutRoute,
   path: '/history',
-  component: () => <LazyProjectPage tab="history" />,
+  component: projectTab('history'),
 })
 
 export const projectSettingsRoute = createRoute({
   getParentRoute: () => projectLayoutRoute,
   path: '/settings',
-  component: () => <LazyProjectPage tab="settings" />,
+  component: projectTab('settings'),
 })
 
 export const runsRoute = createRoute({
@@ -444,7 +448,7 @@ export const settingsRoute = createRoute({
 export const setupRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/setup',
-  component: OnboardingSetupPage,
+  component: LazyOnboardingSetupPage,
 })
 
 export const agentSetupRoute = createRoute({

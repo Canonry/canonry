@@ -75,7 +75,7 @@ export interface WordpressUploadMediaInput {
 
 export class WordpressApiError extends Error {
   readonly statusCode: number
-  readonly code: 'AUTH_INVALID' | 'VALIDATION_ERROR' | 'NOT_FOUND' | 'UPSTREAM_ERROR' | 'UNSUPPORTED'
+  readonly code: 'AUTH_INVALID' | 'VALIDATION_ERROR' | 'NOT_FOUND' | 'UPSTREAM_ERROR' | 'UNSUPPORTED' | 'CONFLICT' | 'UNKNOWN_OUTCOME'
 
   constructor(
     code: WordpressApiError['code'],

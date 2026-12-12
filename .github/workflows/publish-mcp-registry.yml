@@ -1,0 +1,105 @@
+name: Publish Canonry 7.147.3 to MCP Registry
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: mcp-registry-canonry-7.147.3
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'Canonry/canonry' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+    steps:
+      - name: Publish the validated Canonry manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          cd "$work"
+          registry='https://registry.modelcontextprotocol.io'
+          entry="$registry/v0.1/servers/io.github.Canonry%2Fcanonry/versions/7.147.3"
+          check_entry() {
+            jq -e '.server.name == "io.github.Canonry/canonry"
+              and .server.version == "7.147.3"
+              and any(.server.packages[]; .identifier == "@canonry/canonry" and .version == "7.147.3")' "$1" > /dev/null
+          }
+          status="$(curl -sS --max-time 20 -o existing.json -w '%{http_code}' "$entry")"
+          case "$status" in
+            200) check_entry existing.json; echo 'Already listed'; exit 0 ;;
+            404) ;;
+            *) echo "Registry lookup returned HTTP $status" >&2; exit 1 ;;
+          esac
+
+          curl -fsS --max-time 30 'https://registry.npmjs.org/@canonry%2Fcanonry/7.147.3' |
+            jq -e '.name == "@canonry/canonry" and .version == "7.147.3"
+              and .mcpName == "io.github.Canonry/canonry" and (.bin["canonry-mcp"] | type == "string")' > /dev/null
+          archive=mcp-publisher_linux_amd64.tar.gz
+          curl -fsSL --max-time 45 -o "$archive" "https://github.com/modelcontextprotocol/registry/releases/download/v1.8.23/$archive"
+          echo "d338561760933e87af6dfce4673b0b9e76d2bb7b954f8d090a9285a77a2d449c  $archive" | sha256sum -c -
+          tar -xzf "$archive" mcp-publisher
+
+          cat > server.json <<'JSON'
+          {
+            "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+            "name": "io.github.Canonry/canonry",
+            "title": "Canonry",
+            "version": "7.147.3",
+            "description": "Check which pages AI answers cite by location and which pages AI crawlers visited.",
+            "repository": {
+              "url": "https://github.com/Canonry/canonry",
+              "source": "github",
+              "subfolder": "packages/canonry"
+            },
+            "packages": [
+              {
+                "registryType": "npm",
+                "identifier": "@canonry/canonry",
+                "version": "7.147.3",
+                "transport": {
+                  "type": "stdio"
+                },
+                "runtimeHint": "npx",
+                "runtimeArguments": [
+                  {
+                    "type": "named",
+                    "name": "-y"
+                  },
+                  {
+                    "type": "named",
+                    "name": "--package"
+                  }
+                ],
+                "packageArguments": [
+                  {
+                    "type": "positional",
+                    "value": "canonry-mcp"
+                  },
+                  {
+                    "type": "named",
+                    "name": "--stored-only"
+                  }
+                ]
+              }
+            ]
+          }
+          JSON
+          ./mcp-publisher validate
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish
+          for attempt in 1 2 3 4 5; do
+            if curl -fsS --max-time 15 "$entry" -o published.json && check_entry published.json; then
+              echo "Verified $entry"
+              exit 0
+            fi
+            sleep 3
+          done
+          echo 'Publish returned success, but Registry verification did not pass' >&2
+          exit 1

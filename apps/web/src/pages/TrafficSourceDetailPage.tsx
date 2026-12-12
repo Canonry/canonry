@@ -1,18 +1,20 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link, useCanGoBack, useParams } from '@tanstack/react-router'
 import { ArrowLeft, ChevronLeft, ChevronRight, RefreshCw, X } from 'lucide-react'
 
 import {
   TrafficEventKinds,
+  TrafficSourceTypes,
   type TrafficEventEntry,
   type TrafficSeriesPoint,
 } from '@canonry/canonry-contracts'
 
-import { isEmbed, isPublicDemo, type ApiTrafficSyncResult } from '../api.js'
+import { isEmbed, isPublicDemo, type ApiTrafficSourceDetail, type ApiTrafficSyncResult } from '../api.js'
 import { Button } from '../components/ui/button.js'
 import { Card } from '../components/ui/card.js'
 import { InfoTooltip } from '../components/shared/InfoTooltip.js'
 import { ToneBadge } from '../components/shared/ToneBadge.js'
+import { AccessLogImportButton } from '../components/server-traffic/AccessLogImportForm.js'
 import { useAccount } from '../contexts/account-context.js'
 import { extractErrorMessage } from '../lib/extract-error-message.js'
 import {
@@ -105,22 +107,24 @@ function formatRelative(iso: string | null): string {
 }
 
 const SERIES_ORDER: readonly SeriesKind[] = ['crawler', 'ai-user-fetch', 'ai-referral']
+const ALL_AI_SERIES_KIND = SERIES_ORDER.join(',')
 
 /**
  * Which event kinds to ASK THE SERVER for, given the series the user has on:
- * 'all' when every series is on (or none is), else exactly those kinds,
- * comma-separated in a fixed order.
+ * the explicit union of the three AI series when every series is on (or none
+ * is), else exactly those kinds, comma-separated in a fixed order.
  *
  * Exported for test: this one value decides whether a narrow series is
  * reachable at all. The events fetch is row-capped, so requesting 'all' returns
- * the most recent N rows across every series and the browser then filters them.
+ * the most recent N rows across every kind (including social-referral rows that
+ * this AI-traffic detail view does not chart) and the browser then filters them.
  * Where one series dominates, the others never make the cut and the table
  * reports an honest but misleading "no rows". That held for two series as much
  * as one: with the crawler off, 'all' still filled the cap with crawler rows.
  */
 export function trafficFetchKind(visibleSeries: ReadonlySet<SeriesKind>): string {
   const kinds = SERIES_ORDER.filter((kind) => visibleSeries.has(kind))
-  return kinds.length === 0 || kinds.length === SERIES_ORDER.length ? 'all' : kinds.join(',')
+  return kinds.length === 0 || kinds.length === SERIES_ORDER.length ? ALL_AI_SERIES_KIND : kinds.join(',')
 }
 
 export const BROWSER_AGENT_NON_PAGE_LABEL = 'browser agent non-page'
@@ -191,6 +195,75 @@ export function TrafficSourceDetailPage() {
   )
 }
 
+/** The Sync now button; none for a source fed by access-log imports, which nothing syncs. */
+export function SyncNowButton({ sourceType, canSync, pending, onSync }: {
+  sourceType: ApiTrafficSourceDetail['sourceType']
+  canSync: boolean
+  pending: boolean
+  onSync: () => void
+}) {
+  if (!canSync || sourceType === TrafficSourceTypes['generic-log']) return null
+  return (
+    <Button type="button" variant="outline" size="sm" disabled={pending} onClick={onSync}>
+      <RefreshCw className={`size-3.5 ${pending ? 'animate-spin' : ''}`} />
+      {pending ? 'Syncing…' : 'Sync now'}
+    </Button>
+  )
+}
+
+/** The latest sync run, or, for a source fed by access-log imports, how far its imports reach. */
+export function LatestSyncSection({ detail, canSync, action }: {
+  detail: Pick<ApiTrafficSourceDetail, 'sourceType' | 'lastSyncedAt' | 'latestRun'>
+  canSync: boolean
+  /** Shown beside the heading (the Sync now button when the page header does not hold it). */
+  action?: ReactNode
+}) {
+  if (detail.sourceType === TrafficSourceTypes['generic-log']) {
+    return (
+      <section>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <p className="eyebrow">Access-log imports</p>
+          {action}
+        </div>
+        <Card className="px-4 py-3 text-label-14 text-secondary">
+          This source holds imported access logs, so nothing syncs it.{' '}
+          {detail.lastSyncedAt ? `Newest request read from a log: ${formatRelative(detail.lastSyncedAt)}.` : 'No log has been imported yet.'}
+        </Card>
+      </section>
+    )
+  }
+  return (
+    <section>
+      <div className="mb-4 flex items-center justify-between gap-2">
+        <p className="eyebrow">Latest sync run</p>
+        {action}
+      </div>
+      {detail.latestRun ? (
+        <Card className="p-4 text-label-14">
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-1.5">
+            <span className="text-heading">Status: <span className="text-label-14-strong">{detail.latestRun.status}</span></span>
+            <span className="text-muted">Started: {formatRelative(detail.latestRun.startedAt)}</span>
+            {detail.latestRun.finishedAt ? (
+              <span className="text-muted">Finished: {formatRelative(detail.latestRun.finishedAt)}</span>
+            ) : null}
+          </div>
+          <details className="mt-3">
+            <summary className="cursor-pointer text-label-14 text-secondary hover:text-strong">Run details</summary>
+            <code className="mt-2 block text-label-12 text-muted">{detail.latestRun.runId}</code>
+          </details>
+          {detail.latestRun.error ? (
+            <p className="mt-2 rounded border border-negative-900/40 bg-negative-950/30 px-3 py-2 text-copy-13 text-negative">
+              {detail.latestRun.error}
+            </p>
+          ) : null}
+        </Card>
+      ) : (
+        <Card className="px-4 py-3 text-label-14 text-secondary">No traffic-sync runs recorded yet.{canSync && ' Select “Sync now” to start one.'}</Card>
+      )}
+    </section>
+  )
+}
+
 export function TrafficSourceDetail({ projectName, sourceId, standalone = false }: {
   projectName: string
   sourceId: string
@@ -241,10 +314,11 @@ export function TrafficSourceDetail({ projectName, sourceId, standalone = false 
   )
 
   const sourceQuery = useServerTrafficSource(projectName, sourceId)
-  // The chart, the series counts and the totals always cover every kind, so a
-  // hidden series keeps its count on its toggle.
+  // The chart, the series counts and the totals always cover the three AI
+  // series, so a hidden series keeps its count on its toggle without letting
+  // social-referral rows consume this view's event cap.
   const eventsQuery = useServerTrafficEvents(projectName, {
-    kind: 'all',
+    kind: ALL_AI_SERIES_KIND,
     sourceId,
     sinceMinutes: windowMinutes,
     limit: activeWindow.fetchLimit,
@@ -252,7 +326,7 @@ export function TrafficSourceDetail({ projectName, sourceId, standalone = false 
   })
   // The rows follow what the chart shows: only the ticked series, and only the
   // clicked bar when there is one. Unscoped, the chart's own rows serve.
-  const rowsScoped = selectedKind !== 'all' || bucketRange !== null
+  const rowsScoped = selectedKind !== ALL_AI_SERIES_KIND || bucketRange !== null
   const rowsQuery = useServerTrafficEvents(
     projectName,
     {
@@ -282,6 +356,7 @@ export function TrafficSourceDetail({ projectName, sourceId, standalone = false 
           case TrafficEventKinds.crawler: return visibleSeries.has('crawler')
           case TrafficEventKinds['ai-user-fetch']: return visibleSeries.has('ai-user-fetch')
           case TrafficEventKinds['ai-referral']: return visibleSeries.has('ai-referral')
+          case TrafficEventKinds['social-referral']: return false
         }
       }),
     [allEvents, visibleSeries],
@@ -416,12 +491,9 @@ export function TrafficSourceDetail({ projectName, sourceId, standalone = false 
     )
   }
 
-  const syncButton = canSync && (
-    <Button type="button" variant="outline" size="sm" disabled={sync.isPending} onClick={() => void handleSync()}>
-      <RefreshCw className={`size-3.5 ${sync.isPending ? 'animate-spin' : ''}`} />
-      {sync.isPending ? 'Syncing…' : 'Sync now'}
-    </Button>
-  )
+  const sourceAction = detail.sourceType === TrafficSourceTypes['generic-log']
+    ? <AccessLogImportButton projectName={projectName} />
+    : <SyncNowButton sourceType={detail.sourceType} canSync={canSync} pending={sync.isPending} onSync={() => void handleSync()} />
 
   return (
     <div className="space-y-8">
@@ -433,7 +505,7 @@ export function TrafficSourceDetail({ projectName, sourceId, standalone = false 
         </div>
         <div className="flex items-center gap-2">
           <ToneBadge tone={toneFromTrafficSourceStatus(detail.status)}>{detail.status}</ToneBadge>
-          {syncButton}
+          {sourceAction}
         </div>
       </div>}
 
@@ -469,34 +541,7 @@ export function TrafficSourceDetail({ projectName, sourceId, standalone = false 
         </div>
       </section>
 
-      <section>
-        <div className="mb-4 flex items-center justify-between gap-2">
-          <p className="eyebrow">Latest sync run</p>
-          {!standalone && syncButton}
-        </div>
-        {detail.latestRun ? (
-          <Card className="p-4 text-label-14">
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-1.5">
-              <span className="text-heading">Status: <span className="text-label-14-strong">{detail.latestRun.status}</span></span>
-              <span className="text-muted">Started: {formatRelative(detail.latestRun.startedAt)}</span>
-              {detail.latestRun.finishedAt ? (
-                <span className="text-muted">Finished: {formatRelative(detail.latestRun.finishedAt)}</span>
-              ) : null}
-            </div>
-            <details className="mt-3">
-              <summary className="cursor-pointer text-label-14 text-secondary hover:text-strong">Run details</summary>
-              <code className="mt-2 block text-label-12 text-muted">{detail.latestRun.runId}</code>
-            </details>
-            {detail.latestRun.error ? (
-              <p className="mt-2 rounded border border-negative-900/40 bg-negative-950/30 px-3 py-2 text-copy-13 text-negative">
-                {detail.latestRun.error}
-              </p>
-            ) : null}
-          </Card>
-        ) : (
-          <Card className="px-4 py-3 text-label-14 text-secondary">No traffic-sync runs recorded yet.{canSync && ' Select “Sync now” to start one.'}</Card>
-        )}
-      </section>
+      <LatestSyncSection detail={detail} canSync={canSync} action={!standalone && sourceAction} />
 
       <section>
         <div className="mb-4 flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
@@ -908,6 +953,7 @@ function renderKindLabel(kind: TrafficEventEntry['kind']): string {
     case TrafficEventKinds.crawler: return 'Crawler'
     case TrafficEventKinds['ai-user-fetch']: return 'AI hit'
     case TrafficEventKinds['ai-referral']: return 'AI referral'
+    case TrafficEventKinds['social-referral']: return 'Social referral'
   }
 }
 
@@ -918,6 +964,8 @@ function renderIdentity(event: TrafficEventEntry): string {
       return event.botId
     case TrafficEventKinds['ai-referral']:
       return event.product
+    case TrafficEventKinds['social-referral']:
+      return event.platform
   }
 }
 
@@ -927,6 +975,7 @@ function renderEvidence(event: TrafficEventEntry): string {
     case TrafficEventKinds['ai-user-fetch']:
       return `${event.verificationStatus} · HTTP ${event.status}`
     case TrafficEventKinds['ai-referral']:
+    case TrafficEventKinds['social-referral']:
       return `${event.evidenceType} · ${event.sourceDomain}`
   }
 }

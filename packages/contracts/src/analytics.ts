@@ -6,6 +6,7 @@ import { validationError } from './errors.js'
 import { measurementExecutionIdentitySchema } from './measurement-plan.js'
 import { modelPointerChangeDisclosureSchema } from './model-pointers.js'
 import { queryClassFilterSchema } from './query-class.js'
+import { queryTopicReadFilterSchema } from './query-topics.js'
 import { sourceCategorySchema } from './source-categories.js'
 import { surfaceClassSchema } from './surface-class.js'
 
@@ -14,7 +15,8 @@ export type MetricsWindow = z.infer<typeof metricsWindowSchema>
 export const trendDirectionSchema = z.enum(['improving', 'declining', 'stable'])
 export type TrendDirection = z.infer<typeof trendDirectionSchema>
 /** `not-measured` is a citation lane only: every latest answer to the query carries no sources. */
-export type GapCategory = 'cited' | 'gap' | 'uncited' | 'not-measured'
+export const gapCategorySchema = z.enum(['cited', 'gap', 'uncited', 'not-measured'])
+export type GapCategory = z.infer<typeof gapCategorySchema>
 
 // Mode toggle for analytics views — `mentioned` = brand appears in the answer
 // prose; `cited` = domain appears in the source/grounding list. See AGENTS.md
@@ -391,6 +393,14 @@ export const brandMetricsDtoSchema = z.object({
    * predates the field read `all`.
    */
   queryClass: queryClassFilterSchema.default('all'),
+  /**
+   * Present when the read was narrowed to one topic (`topic=`): every rate,
+   * bucket, change and query-set event covers that topic's current queries.
+   * A query that left tracking keeps the topic it was in (Unassigned if it
+   * had none), so its query-set changes, and any answers of it the trend
+   * still holds, stay under exactly one topic.
+   */
+  topic: queryTopicReadFilterSchema.optional(),
   buckets: z.array(timeBucketSchema),
   overall: providerMetricSchema,
   byProvider: z.record(z.string(), providerMetricSchema),
@@ -521,6 +531,13 @@ export interface GapAnalysisDto {
   window: MetricsWindow
 }
 
+export function emptyGapAnalysis(window: MetricsWindow): GapAnalysisDto {
+  return {
+    cited: [], gap: [], uncited: [], citationNotMeasured: [],
+    mentionedQueries: [], mentionGap: [], notMentioned: [], runId: '', window,
+  }
+}
+
 /**
  * Per-category source breakdown. `topDomains` stays capped at the top 5 for
  * back-compat with existing consumers; the full ranked, classified list lives
@@ -563,6 +580,10 @@ export const sourceRankEntrySchema = z.object({
   category: sourceCategorySchema,
   label: z.string(),
   surfaceClass: surfaceClassSchema,
+  /** Answers citing a configured URL prefix on this host. Absent when none matched.
+   * Shared hosts keep their domain class. Each matching answer-domain slot
+   * contributes to the own surface roll-up once. */
+  ownedUrlAnswers: z.number().int().nonnegative().optional(),
 })
 export type SourceRankEntry = z.infer<typeof sourceRankEntrySchema>
 
@@ -573,13 +594,37 @@ export const surfaceClassCountSchema = z.object({
   count: z.number().int(),
   /** Share of the list's `totalCitedSlots`, 0..1 (at wire precision). */
   percentage: fraction(),
+  /** Distinct hosts contributing to this class. A shared host may occur in multiple classes. */
   domainCount: z.number().int(),
 })
 export type SurfaceClassCount = z.infer<typeof surfaceClassCountSchema>
 
+/** Domains listed per category in `byCategory[].topDomains`. */
+export const SOURCE_CATEGORY_TOP_DOMAIN_LIMIT = 5
+
+/**
+ * One source category in a scope, counted in answers. An answer that cites
+ * three forum domains counts once, so `answerShare` reads as "the share of
+ * answers that cite at least one forum". An answer that cites a forum and a
+ * video counts in both rows, so the rows never sum to `answerTotal`.
+ */
+export const sourceCategoryAnswerCountSchema = z.object({
+  category: sourceCategorySchema,
+  label: z.string(),
+  /** Answers in scope that cite at least one domain of this category. */
+  answers: z.number().int(),
+  /** `answers` over the list's `answerTotal`, 0..1 (at wire precision). */
+  answerShare: fraction(),
+  /** Distinct domains of this category cited in scope. */
+  domainCount: z.number().int(),
+  /** The category's most cited domains, up to `SOURCE_CATEGORY_TOP_DOMAIN_LIMIT`, each with the answers that cite it. */
+  topDomains: z.array(z.object({ domain: z.string(), answers: z.number().int() })),
+})
+export type SourceCategoryAnswerCount = z.infer<typeof sourceCategoryAnswerCountSchema>
+
 /**
  * A ranked list of cited domains over a scope (overall or a single provider),
- * with an explicit long-tail rollup so a `limit` never hides totals:
+ * with an explicit rollup of rows outside the page so paging never hides totals:
  *   `entries.length + truncatedDomainCount === domainTotal`
  *   `sum(entries.count) + truncatedCitedSlots === totalCitedSlots`
  *   `sum(bySurfaceClass.count) === totalCitedSlots`  (rollup spans the FULL scope)
@@ -599,12 +644,19 @@ export const rankedSourceListSchema = z.object({
   domainTotal: z.number().int(),
   /** Ranked domains, desc by count; truncated to the applied limit if any. */
   entries: z.array(sourceRankEntrySchema),
-  /** Distinct domains beyond the limit (0 when full). */
+  /** Distinct domains outside this page, including skipped rows (0 when full). */
   truncatedDomainCount: z.number().int(),
-  /** Cited slots beyond the limit (0 when full). */
+  /** Cited slots outside this page, including skipped rows (0 when full). */
   truncatedCitedSlots: z.number().int(),
   /** Surface-class roll-up over the FULL scope (not just `entries`). */
   bySurfaceClass: z.array(surfaceClassCountSchema),
+  /**
+   * Category mix over the FULL scope, counted in answers: how many answers
+   * cite at least one domain of each category, most answers first. A category
+   * no answer cites is absent. Optional only so an older server's response
+   * still parses.
+   */
+  byCategory: z.array(sourceCategoryAnswerCountSchema).optional(),
 })
 export type RankedSourceList = z.infer<typeof rankedSourceListSchema>
 
@@ -629,6 +681,8 @@ export const sourceBreakdownCountUnitsSchema = z.object({
   /** One per answer per cited domain. */
   answerDomainPairs: z.array(z.string()),
   runs: z.array(z.string()),
+  /** Sweeps: one per sweep, however many per-location runs it fanned out to. Absent from servers before it existed. */
+  sweeps: z.array(z.string()).optional(),
 })
 export type SourceBreakdownCountUnits = z.infer<typeof sourceBreakdownCountUnitsSchema>
 
@@ -639,11 +693,18 @@ export type SourceBreakdownCountUnits = z.infer<typeof sourceBreakdownCountUnits
  * envelope.
  */
 export const SOURCE_BREAKDOWN_COUNT_UNITS: SourceBreakdownCountUnits = {
-  answers: ['answerTotal', 'unclassifiedAnswers', 'citationNotMeasuredAnswers', 'answersWithSources', 'entries[].count', 'overall[].topDomains[].count'],
-  distinctDomains: ['domainTotal', 'truncatedDomainCount', 'bySurfaceClass[].domainCount'],
+  answers: [
+    'answerTotal', 'unclassifiedAnswers', 'citationNotMeasuredAnswers', 'answersWithSources', 'entries[].count', 'entries[].ownedUrlAnswers',
+    'byCategory[].answers', 'byCategory[].topDomains[].answers', 'overall[].topDomains[].count',
+  ],
+  distinctDomains: ['domainTotal', 'truncatedDomainCount', 'bySurfaceClass[].domainCount', 'byCategory[].domainCount'],
   answerDomainPairs: ['totalCitedSlots', 'truncatedCitedSlots', 'bySurfaceClass[].count', 'overall[].count'],
   runs: ['runCount'],
+  sweeps: ['sweepCount'],
 }
+
+/** The most sweeps `lastSweeps` accepts. A longer span is a `window`. */
+export const SOURCE_BREAKDOWN_MAX_LAST_SWEEPS = 100
 
 /** How `queryClass` placed each answer in a class. */
 export const sourceBreakdownQueryClassBasisSchema = z.enum(['measurement-plan', 'query-text'])
@@ -654,6 +715,8 @@ export type SourceBreakdownQueryClassBasis = z.infer<typeof sourceBreakdownQuery
  * `limit` keep their own long-standing parsing (`parseWindow`, positive int).
  */
 export const sourceBreakdownQuerySchema = z.object({
+  /** Paging only. Skip this many rows independently in each ranked list. */
+  offset: z.string().regex(/^\d+$/).pipe(z.coerce.number<string>().int().nonnegative()).optional(),
   /**
    * One stored answer-visibility run, or `latest` (`LATEST_RUN_ID`) for the
    * project's latest sweep. Omit to pool every run in the window.
@@ -668,6 +731,11 @@ export const sourceBreakdownQuerySchema = z.object({
   queryClass: queryClassFilterSchema.optional(),
   /** `false` omits the per-query breakdown (`byQuery`), which is large. Defaults to `true`. */
   includeByQuery: z.enum(['true', 'false', '1', '0']).optional(),
+  /**
+   * Pool only the newest N sweeps in the window. A multi-location sweep counts
+   * once, with every location's run. Cannot be combined with `runId`.
+   */
+  lastSweeps: z.coerce.number().int().positive().max(SOURCE_BREAKDOWN_MAX_LAST_SWEEPS).optional(),
 })
 export type SourceBreakdownQuery = z.infer<typeof sourceBreakdownQuerySchema>
 
@@ -710,6 +778,12 @@ export const sourceBreakdownDtoSchema = z.object({
   /** Runs pooled into this response. More than one means several sweeps are pooled. */
   runCount: z.number().int().optional(),
   /**
+   * Sweeps pooled into this response. A multi-location sweep counts once,
+   * though it adds one run per location to `runCount`. With `lastSweeps` it is
+   * below the number asked for when the window holds fewer sweeps.
+   */
+  sweepCount: z.number().int().optional(),
+  /**
    * True when more than one run is pooled: several sweeps, or the per-location
    * runs of one multi-location sweep (they share a timestamp). Every count then
    * sums over all of them, so no single `runId` is the scope.
@@ -728,6 +802,8 @@ export const sourceBreakdownDtoSchema = z.object({
     /** Null when `queryClass` is `all` and no classification was applied. */
     queryClassBasis: z.union([sourceBreakdownQueryClassBasisSchema, z.null()]),
     includeByQuery: z.boolean(),
+    /** Null when every sweep in the window is pooled. Absent from servers before it existed. */
+    lastSweeps: z.number().int().nullable().optional(),
   }).optional(),
   /**
    * The requested run, or else the latest run in the window (the
@@ -743,12 +819,37 @@ export const sourceBreakdownDtoSchema = z.object({
   window: metricsWindowSchema,
   /** Applied ranked-list limit; null when the full list is returned. */
   limit: z.number().int().nullable(),
+  /** Zero-based row offset shared by the overall ranking and each provider list. */
+  offset: z.number().int().nonnegative().optional(),
+  /** Next offset with the same filters, or null when no ranked rows remain. */
+  nextOffset: z.number().int().nonnegative().nullable().optional(),
   /** Legacy category breakdown (top 5 domains per category). */
   overall: z.array(sourceCategoryCountSchema),
   /** Per-query category breakdown keyed by current query text. Omitted with `includeByQuery=false`. */
   byQuery: z.record(z.string(), z.array(sourceCategoryCountSchema)).optional(),
 })
 export type SourceBreakdownDto = z.infer<typeof sourceBreakdownDtoSchema>
+
+const gapQuerySchema = z.object({
+  query: z.string(), queryId: z.string(), category: gapCategorySchema,
+  providers: z.array(z.string()), competitorsCiting: z.array(z.string()), competitorsMentioned: z.array(z.string()),
+  consistency: z.object({
+    citedRuns: z.number(), totalRuns: z.number(), mentionedRuns: z.number(),
+    citationNotMeasuredRuns: z.number().optional(), citedTotalRuns: z.number().optional(),
+  }),
+}) satisfies z.ZodType<GapQuery>
+
+export const gapAnalysisDtoSchema = z.object({
+  cited: z.array(gapQuerySchema), gap: z.array(gapQuerySchema), uncited: z.array(gapQuerySchema),
+  citationNotMeasured: z.array(gapQuerySchema).optional(),
+  mentionedQueries: z.array(gapQuerySchema), mentionGap: z.array(gapQuerySchema), notMentioned: z.array(gapQuerySchema),
+  runId: z.string(), window: metricsWindowSchema,
+}) satisfies z.ZodType<GapAnalysisDto>
+
+export const analyticsReportSchema = z.object({
+  metrics: brandMetricsDtoSchema, gaps: gapAnalysisDtoSchema, sources: sourceBreakdownDtoSchema,
+})
+export type AnalyticsReport = z.infer<typeof analyticsReportSchema>
 
 /**
  * Historical competitor landscape, calculated only from persisted answer and

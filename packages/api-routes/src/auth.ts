@@ -25,6 +25,7 @@ import {
   RunKinds,
   splitList,
   UserRoles,
+  USERS_READ_SCOPE,
   WILDCARD_SCOPE,
   type AppError,
   type UserRole,
@@ -575,8 +576,7 @@ export function hashApiKey(key: string): string {
 /** OAuth-backed internal MCP credentials cannot outlive their transport cleanup indefinitely. */
 export const MCP_DELEGATED_KEY_MAX_AGE_MS = 60 * 60 * 1000
 
-/** Reading the install's account list. */
-export const USERS_READ_SCOPE = 'users.read'
+export { USERS_READ_SCOPE }
 
 /** Creating or deleting accounts. Also satisfies the read gate. */
 export const USERS_WRITE_SCOPE = 'users.write'
@@ -730,6 +730,7 @@ function isOverviewRead(url: string): boolean {
     'competitors',
     'timeline',
     'overview',
+    'overview-summary',
     'visibility-report',
     'analytics/metrics',
     // Stored historical competitor evidence. This path does not call a

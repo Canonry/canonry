@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { describeError, validationError, gbpLocalPostCreateSchema, shellQuote } from '@canonry/canonry-contracts'
+import { describeError, validationError, gbpLocalPostCreateSchema, gbpReviewReplyRequestSchema, gbpReviewReplyLookupSchema, shellQuote } from '@canonry/canonry-contracts'
 import type { GbpAccountListResponse, GbpLocationListResponse, GbpSummaryDto } from '@canonry/canonry-contracts'
 import { formatGbpMetricLabel, formatPercent } from '@canonry/canonry-contracts'
 import type { GbpLocationDto } from '@canonry/canonry-contracts'
@@ -54,14 +54,16 @@ export async function gbpConnect(
   console.log('After authorizing, run `canonry gbp locations discover <project>` to fetch your locations.')
 }
 
-export async function gbpDisconnect(project: string, opts: { format?: string }): Promise<void> {
+export async function gbpDisconnect(project: string, opts: { confirmShared?: string; format?: string }): Promise<void> {
   const client = getClient()
-  await client.disconnectGbp(project)
+  await client.disconnectGbp(project, opts.confirmShared)
   if (isMachineFormat(opts.format)) {
     printJson({ project, disconnected: true })
     return
   }
-  console.log(`Disconnected GBP from project "${project}" and removed all discovered locations.`)
+  console.log(opts.confirmShared
+    ? 'Disconnected Google Business Profile and cleared locations, reviews and metrics for all approved projects.'
+    : `Disconnected GBP from project "${project}" and removed all discovered locations.`)
 }
 
 export async function gbpLocationsList(
@@ -236,10 +238,10 @@ export async function gbpMetrics(
 
 export async function gbpKeywords(
   project: string,
-  opts: { location?: string; format?: string },
+  opts: { location?: string; month?: string; format?: string },
 ): Promise<void> {
   const client = getClient()
-  const response = await client.listGbpKeywords(project, { locationName: opts.location })
+  const response = await client.listGbpKeywords(project, { locationName: opts.location, month: opts.month })
   if (isMachineFormat(opts.format)) {
     printJson(response)
     return
@@ -450,6 +452,26 @@ export async function gbpSummary(
     + (pc.permanentlyClosed || pc.temporarilyClosed
       ? `; closed: ${pc.permanentlyClosed} permanently, ${pc.temporarilyClosed} temporarily`
       : ''))
+}
+
+export async function gbpReviewAttempt(project: string, input: unknown): Promise<void> {
+  const query = gbpReviewReplyLookupSchema.safeParse(input)
+  if (!query.success) throw validationError('Supply the exact --attempt UUID, --review resource and --digest SHA-256.')
+  printJson(await getClient().getGbpReviewReplyAttempt(project, query.data))
+}
+
+/** Review text can contain private details. Never echo file contents or parser errors. */
+export async function gbpReviewReply(project: string, file: string): Promise<void> {
+  let raw: Buffer
+  try { raw = readFileSync(file) }
+  catch { throw validationError('Could not read the GBP reply request file.') }
+  if (raw.length > 64 * 1024) throw validationError('GBP reply request exceeds 64 KiB.')
+  let request: unknown
+  try { request = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw)) }
+  catch { throw validationError('The GBP reply request must be valid UTF-8 JSON.') }
+  const parsed = gbpReviewReplyRequestSchema.safeParse(request)
+  if (!parsed.success) throw validationError('Supply the exact live review, approved reply and attempt ID.')
+  printJson(await getClient().replyToGbpReview(project, parsed.data))
 }
 
 /** Low-level transport for the separately approved outbox; never invents approval. */

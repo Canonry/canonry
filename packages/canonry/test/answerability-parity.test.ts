@@ -92,6 +92,7 @@ describe('answerability guidance names only real MCP tools', () => {
       texts.push(...spec.readWith, ...spec.caveats)
       const steps = ANSWERABILITY_NEXT_STEPS[signal]
       texts.push(steps.setUp('example'), steps.refresh('example'))
+      if ('refreshImported' in steps) texts.push(steps.refreshImported('example'))
     }
     const tools = texts.flatMap(named)
     expect(tools.length).toBeGreaterThan(40)

@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import {
+  AD_CLICK_ID_PARAMETERS,
+  SOCIAL_AD_CLICK_ID_PLATFORMS,
+  SOCIAL_NETWORK_CLICK_ID_PLATFORMS,
   aiReferralClassCounts,
   classifyAiReferralTrafficClass,
   formatAiReferralClassSummary,
+  hasAdClickIdParameter,
 } from '../src/traffic-class.js'
+import { SocialPlatforms } from '../src/social-platform.js'
 
 describe('classifyAiReferralTrafficClass', () => {
   it('classifies tagged ChatGPT ad traffic as paid and ordinary AI referrals as organic', () => {
@@ -63,6 +68,39 @@ describe('classifyAiReferralTrafficClass', () => {
 
   it('ignores an unparseable landing page rather than throwing', () => {
     expect(classifyAiReferralTrafficClass({ landingPage: '::::' })).toBe('organic')
+  })
+
+  it('recognizes paid-social, paidsocial, paid-search, uppercase keys, and repeated UTM values', () => {
+    expect(classifyAiReferralTrafficClass({ medium: 'paidsocial' })).toBe('paid')
+    expect(classifyAiReferralTrafficClass({ medium: 'paid-social' })).toBe('paid')
+    expect(classifyAiReferralTrafficClass({ medium: 'paid-search' })).toBe('paid')
+    expect(classifyAiReferralTrafficClass({ landingPage: '/x?UTM_MEDIUM=paidsocial' })).toBe('paid')
+    expect(classifyAiReferralTrafficClass({ landingPage: '/x?utm_medium=social&utm_medium=cpc' })).toBe('paid')
+    expect(classifyAiReferralTrafficClass({ landingPage: '/x?utm_medium=social&UTM_CAMPAIGN=paid_social' })).toBe('paid')
+  })
+})
+
+describe('social & ad click IDs', () => {
+  it('detects paid ad click IDs case-insensitively and ignores empty values or prototype keys', () => {
+    expect(AD_CLICK_ID_PARAMETERS).toContain('li_fat_id')
+    expect(AD_CLICK_ID_PARAMETERS).toContain('ttclid')
+    expect(hasAdClickIdParameter(new URLSearchParams('LI_FAT_ID=abc'))).toBe(true)
+    expect(hasAdClickIdParameter(new URLSearchParams('ttclid=123'))).toBe(true)
+    expect(hasAdClickIdParameter(new URLSearchParams('gclid=   '))).toBe(false)
+    expect(hasAdClickIdParameter(new URLSearchParams('fbclid=IwAR1&twclid=2'))).toBe(false)
+    expect(hasAdClickIdParameter(new URLSearchParams('constructor=1&__proto__=2&toString=3'))).toBe(false)
+  })
+
+  it('uses safe Map lookups for social click IDs so prototype keys never match', () => {
+    expect(SOCIAL_AD_CLICK_ID_PLATFORMS.get('li_fat_id')).toBe(SocialPlatforms.linkedin)
+    expect(SOCIAL_AD_CLICK_ID_PLATFORMS.get('ttclid')).toBe(SocialPlatforms.tiktok)
+    expect(SOCIAL_AD_CLICK_ID_PLATFORMS.get('constructor')).toBeUndefined()
+    expect(SOCIAL_AD_CLICK_ID_PLATFORMS.get('__proto__')).toBeUndefined()
+
+    expect(SOCIAL_NETWORK_CLICK_ID_PLATFORMS.get('fbclid')).toBe(SocialPlatforms.facebook)
+    expect(SOCIAL_NETWORK_CLICK_ID_PLATFORMS.get('twclid')).toBe(SocialPlatforms.x)
+    expect(SOCIAL_NETWORK_CLICK_ID_PLATFORMS.get('constructor')).toBeUndefined()
+    expect(SOCIAL_NETWORK_CLICK_ID_PLATFORMS.get('__proto__')).toBeUndefined()
   })
 })
 

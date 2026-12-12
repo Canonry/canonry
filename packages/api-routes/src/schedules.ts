@@ -11,6 +11,7 @@ import {
   type SchedulableRunKind,
   type SiteAuditScheduleChecks,
   SchedulableRunKinds,
+  TrafficSourceTypes,
   siteAuditScheduleChecks,
   schedulableRunKindSchema,
   nextScheduleUpdatedAt,
@@ -106,6 +107,13 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
       const sourceRow = app.db.select().from(trafficSources).where(eq(trafficSources.id, sourceId)).get()
       if (!sourceRow || sourceRow.projectId !== project.id) {
         throw notFound('Traffic source', sourceId)
+      }
+      if (sourceRow.sourceType === TrafficSourceTypes['generic-log']) {
+        const remediation = 'Choose a traffic source that supports scheduled syncs.'
+        throw validationError(
+          `Traffic source "${sourceId}" holds imported access logs and cannot be synced on a schedule. ${remediation}`,
+          { reason: 'traffic-log-source-not-pulled', sourceType: sourceRow.sourceType, remediation },
+        )
       }
       if (providers && providers.length > 0) {
         throw validationError('"providers" is not valid for kind "traffic-sync"')

@@ -7,7 +7,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { parse } from 'yaml'
 import { agentJourneyDetailResponseSchema, agentJourneysResponseSchema } from '@canonry/canonry-contracts'
-import { createClient, migrate, apiKeys, runs, trafficSources, rawEventSamples, projects, agentJourneyEvents, aiUserFetchLikelyFakeHourly, crawlerEventsHourly } from '@canonry/canonry-db'
+import { createClient, migrate, apiKeys, runs, trafficSources, rawEventSamples, projects, agentJourneyEvents, aiUserFetchLikelyFakeHourly, crawlerEventsHourly, socialReferralEventsHourly } from '@canonry/canonry-db'
 import { createServer } from '../src/server.js'
 import { ApiClient } from '../src/client.js'
 import { createCanonryMcpServer } from '../src/mcp/server.js'
@@ -822,6 +822,49 @@ describe('traffic CLI commands', () => {
     const invalid = await invokeCli(['traffic', 'events', 'test-proj', '--group-by', 'bot'])
     expect(invalid.exitCode).not.toBe(0)
     expect(invalid.stderr).toMatch(/--group-by must be/)
+  })
+
+  it('reads social-referral events via --kind social-referral with paid/organic split in JSON and text', async () => {
+    const project = db.select().from(projects).all()[0]!
+    const at = '2026-10-01T00:00:00.000Z'
+    db.insert(trafficSources).values({ id: 'social-src', projectId: project.id, sourceType: 'cloudflare', displayName: 'Edge', status: 'connected', createdAt: at, updatedAt: at }).run()
+    db.insert(socialReferralEventsHourly).values([
+      {
+        projectId: project.id,
+        sourceId: 'social-src',
+        tsHour: '2026-10-01T14:00:00.000Z',
+        platform: 'linkedin',
+        sourceDomain: 'linkedin.com',
+        evidenceType: 'referer',
+        landingPathNormalized: '/blog/guide',
+        status: 200,
+        rawHits: 5,
+        sessionsOrHits: 5,
+        paidSessionsOrHits: 2,
+        organicSessionsOrHits: 3,
+        createdAt: at,
+        updatedAt: at,
+      },
+    ]).run()
+    const window = ['--since', '2026-10-01T00:00:00Z', '--until', '2026-10-02T00:00:00Z']
+    const jsonRes = await invokeCli(['traffic', 'events', 'test-proj', ...window, '--kind', 'social-referral', '--format', 'json'])
+    expect(jsonRes.exitCode).toBeUndefined()
+    const body = parseJsonOutput(jsonRes.stdout) as {
+      totals: { socialReferralLandedHits: number; socialReferralPaidHits: number; socialReferralOrganicHits: number; socialReferralUnknownHits: number }
+      events: Array<{ kind: string; platform: string; operator: string; paidHits: number; organicHits: number }>
+    }
+    expect(body.totals.socialReferralLandedHits).toBe(5)
+    expect(body.totals.socialReferralPaidHits).toBe(2)
+    expect(body.totals.socialReferralOrganicHits).toBe(3)
+    expect(body.totals.socialReferralUnknownHits).toBe(0)
+    expect(body.events).toEqual([
+      expect.objectContaining({ kind: 'social-referral', platform: 'linkedin', operator: 'LinkedIn', paidHits: 2, organicHits: 3 }),
+    ])
+
+    const textRes = await invokeCli(['traffic', 'events', 'test-proj', ...window, '--kind', 'social-referral'])
+    expect(textRes.exitCode).toBeUndefined()
+    expect(textRes.stdout).toContain('Social referral landings:')
+    expect(textRes.stdout).toContain('social-referral  linkedin  referer  linkedin.com  /blog/guide  5 hits')
   })
 
   it('rejects an invalid --kind value', async () => {

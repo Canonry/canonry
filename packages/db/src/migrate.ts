@@ -5940,6 +5940,181 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
       `CREATE UNIQUE INDEX IF NOT EXISTS idx_cited_source_details_project_url ON cited_source_details(project_id, url)`,
     ],
   },
+  {
+    version: 230,
+    name: 'query-topics',
+    // Operator-chosen topics for a Simple project's tracked queries. Membership
+    // is keyed by normalized query text, not by the query row, so a query
+    // removed and added again keeps its topic and topic writes never touch
+    // `queries`. Existing projects start with no topics: every query reads as
+    // Unassigned. A member's topic must be its own project's: the composite
+    // key refuses a row that pairs one project with another's topic.
+    statements: [
+      `CREATE TABLE IF NOT EXISTS query_topics (
+        id          TEXT PRIMARY KEY,
+        project_id  TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        name        TEXT NOT NULL,
+        name_key    TEXT NOT NULL,
+        description TEXT,
+        sort_order  INTEGER NOT NULL DEFAULT 0,
+        created_at  TEXT NOT NULL,
+        updated_at  TEXT NOT NULL
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_query_topics_project_name ON query_topics(project_id, name_key)`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_query_topics_project_id ON query_topics(project_id, id)`,
+      `CREATE TABLE IF NOT EXISTS query_topic_members (
+        project_id  TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        query_key   TEXT NOT NULL,
+        topic_id    TEXT NOT NULL,
+        created_at  TEXT NOT NULL,
+        PRIMARY KEY (project_id, query_key),
+        FOREIGN KEY (project_id, topic_id) REFERENCES query_topics(project_id, id) ON DELETE CASCADE
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_query_topic_members_topic ON query_topic_members(topic_id)`,
+    ],
+  },
+  {
+    version: 231,
+    name: 'project-owned-url-prefixes',
+    statements: [
+      `ALTER TABLE projects ADD COLUMN owned_url_prefixes TEXT NOT NULL DEFAULT '[]'`,
+      `ALTER TABLE runs ADD COLUMN citation_ownership TEXT`,
+      `ALTER TABLE query_snapshots ADD COLUMN rescored_ownership TEXT`,
+      `ALTER TABLE discovery_probes ADD COLUMN competitor_candidates TEXT`,
+    ],
+  },
+  {
+    version: 232,
+    name: 'traffic-log-import-hours',
+    // Fingerprints of imported access-log lines, per project and UTC hour, so
+    // importing a file again or an overlapping rotated file never counts a
+    // request twice, and the span of the hour the log read, which a pulled
+    // source reading back over the hour leaves to the import. Written in the
+    // same transaction as the rollups.
+    statements: [
+      `CREATE TABLE IF NOT EXISTS traffic_log_import_hours (
+        project_id      TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        ts_hour         TEXT NOT NULL,
+        fingerprints    BLOB NOT NULL,
+        line_count      INTEGER NOT NULL,
+        covered_from    TEXT NOT NULL,
+        covered_through TEXT NOT NULL,
+        updated_at      TEXT NOT NULL,
+        PRIMARY KEY (project_id, ts_hour)
+      )`,
+    ],
+  },
+  {
+    version: 233,
+    name: 'indexnow-submissions',
+    // One row per request sent to IndexNow: when, for which host, how many
+    // URLs and which, and IndexNow's HTTP status. A dry run and a refused key
+    // file send nothing and write nothing. The key itself lives in
+    // config.yaml, never here.
+    statements: [
+      `CREATE TABLE IF NOT EXISTS indexnow_submissions (
+        id            TEXT PRIMARY KEY,
+        project_id    TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        submitted_at  TEXT NOT NULL,
+        host          TEXT NOT NULL,
+        source        TEXT NOT NULL,
+        sitemap_url   TEXT,
+        since         TEXT,
+        url_count     INTEGER NOT NULL,
+        urls          TEXT NOT NULL DEFAULT '[]',
+        http_status   INTEGER,
+        outcome       TEXT NOT NULL,
+        message       TEXT
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_indexnow_submissions_project_time ON indexnow_submissions(project_id, submitted_at)`,
+    ],
+  },
+  {
+    version: 234,
+    name: 'social-referral-events-hourly',
+    // Server-side human social-referral landings (referer / UTM / click-id) with
+    // strict paid vs organic measure split and per-visitor arrival deduplication.
+    statements: [
+      `ALTER TABLE traffic_sources ADD COLUMN social_referral_coverage_start TEXT`,
+      `CREATE TABLE IF NOT EXISTS social_referral_events_hourly (
+        project_id               TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        source_id                TEXT NOT NULL REFERENCES traffic_sources(id) ON DELETE CASCADE,
+        ts_hour                  TEXT NOT NULL,
+        platform                 TEXT NOT NULL,
+        source_domain            TEXT NOT NULL,
+        evidence_type            TEXT NOT NULL,
+        landing_path_normalized  TEXT NOT NULL,
+        status                   INTEGER NOT NULL,
+        raw_hits                 INTEGER NOT NULL DEFAULT 0,
+        sessions_or_hits         INTEGER NOT NULL DEFAULT 0,
+        paid_sessions_or_hits    INTEGER NOT NULL DEFAULT 0,
+        organic_sessions_or_hits INTEGER NOT NULL DEFAULT 0,
+        created_at               TEXT NOT NULL,
+        updated_at               TEXT NOT NULL,
+        PRIMARY KEY (project_id, source_id, ts_hour, platform, source_domain, evidence_type, landing_path_normalized, status)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_social_referral_hourly_project_ts ON social_referral_events_hourly(project_id, ts_hour)`,
+      `CREATE INDEX IF NOT EXISTS idx_social_referral_hourly_landing ON social_referral_events_hourly(project_id, landing_path_normalized)`,
+      `CREATE TABLE IF NOT EXISTS social_referral_visitors (
+        project_id      TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        source_id       TEXT NOT NULL REFERENCES traffic_sources(id) ON DELETE CASCADE,
+        visitor_key     TEXT NOT NULL,
+        arrivals        TEXT NOT NULL DEFAULT '[]',
+        last_arrival_at TEXT NOT NULL,
+        updated_at      TEXT NOT NULL,
+        PRIMARY KEY (project_id, source_id, visitor_key)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_social_referral_visitors_source_last ON social_referral_visitors(source_id, last_arrival_at)`,
+    ],
+  },
+  {
+    version: 235,
+    name: 'web-analytics-tables',
+    // Web analytics providers (Amplitude first): aggregate AI-referral counts
+    // per connection, day, signal, source and page (host and path), and each
+    // synced day's site total. A connection is a provider, optionally bound to
+    // one Property of an Advanced portfolio (target_key, '' for the
+    // project-wide connection). Credentials stay in config.yaml. New tables
+    // only, so an existing install starts with no rows and nothing to backfill.
+    statements: [
+      `CREATE TABLE IF NOT EXISTS web_analytics_sync_revisions (
+        run_id TEXT PRIMARY KEY NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+        revision TEXT NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_web_analytics_sync_revision ON web_analytics_sync_revisions(revision)`,
+      `CREATE TABLE IF NOT EXISTS web_analytics_ai_referrals (
+        id                      TEXT PRIMARY KEY,
+        project_id              TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        provider                TEXT NOT NULL,
+        target_key              TEXT NOT NULL DEFAULT '',
+        date                    TEXT NOT NULL,
+        signal                  TEXT NOT NULL,
+        source                  TEXT NOT NULL,
+        engine                  TEXT NOT NULL,
+        host                    TEXT NOT NULL DEFAULT '',
+        landing_page            TEXT NOT NULL,
+        landing_page_normalized TEXT,
+        count                   INTEGER NOT NULL,
+        synced_at               TEXT NOT NULL,
+        sync_run_id             TEXT REFERENCES runs(id) ON DELETE CASCADE
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_web_analytics_ai_ref_unique ON web_analytics_ai_referrals(project_id, provider, target_key, date, signal, source, host, landing_page)`,
+      `CREATE INDEX IF NOT EXISTS idx_web_analytics_ai_ref_run ON web_analytics_ai_referrals(sync_run_id)`,
+      `CREATE TABLE IF NOT EXISTS web_analytics_daily_totals (
+        id          TEXT PRIMARY KEY,
+        project_id  TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        provider    TEXT NOT NULL,
+        target_key  TEXT NOT NULL DEFAULT '',
+        date        TEXT NOT NULL,
+        count       INTEGER NOT NULL,
+        ai_complete INTEGER NOT NULL DEFAULT 1,
+        synced_at   TEXT NOT NULL,
+        sync_run_id TEXT REFERENCES runs(id) ON DELETE CASCADE
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_web_analytics_daily_totals_unique ON web_analytics_daily_totals(project_id, provider, target_key, date)`,
+      `CREATE INDEX IF NOT EXISTS idx_web_analytics_daily_totals_run ON web_analytics_daily_totals(sync_run_id)`,
+    ],
+  },
 ]
 
 function sqlJsonStringArrayText(expr: string): string {

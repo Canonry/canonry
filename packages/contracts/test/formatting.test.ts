@@ -19,6 +19,7 @@ import {
   formatSignedPercent,
   formatSignedPointDelta,
   isoDateDaysBeforeInTimeZone,
+  isIsoInstant,
   parseInclusiveEndMs,
   relativeChangeRatio,
   startOfDayHourInTimeZone,
@@ -718,6 +719,41 @@ describe('formatSignedPointDelta', () => {
   test('spans the whole scale', () => {
     expect(formatSignedPointDelta(1)).toBe('+100.0 pts')
     expect(formatSignedPointDelta(-1)).toBe('-100.0 pts')
+  })
+})
+
+describe('isIsoInstant', () => {
+  test.each([
+    '2026-06-30',
+    '2024-02-29',
+    '2026-06-30T14:00:00Z',
+    '2026-06-30T14:00:00.123Z',
+    '2026-06-30T14:00:00.123456Z',
+    '2026-06-30T14:00:00+02:00',
+    '0000-01-01T00:00:00Z',
+  ])('takes %s as an instant', (value) => {
+    expect(isIsoInstant(value)).toBe(true)
+  })
+
+  test.each([
+    // Date.parse reads these as 2001-01-01 and 2001-12-01 in local time.
+    '1',
+    '12',
+    'yesterday',
+    '',
+    // Date.parse rolls these over into March.
+    '2026-02-30',
+    '2025-02-29',
+    // No zone: Date.parse reads them in the server's local time.
+    '2026-06-30T14:00:00',
+    '2026-06-30T14:00',
+    // ISO-8601, but not a form this helper reads.
+    '2026-06-30T14:00Z',
+    '2026-06-30T14:00:00+0200',
+    '2026-06-30t14:00:00z',
+    '+275760-09-13T00:00:00.000Z',
+  ])('refuses %j', (value) => {
+    expect(isIsoInstant(value)).toBe(false)
   })
 })
 

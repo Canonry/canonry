@@ -85,6 +85,7 @@ interface RunRecordingContext {
    */
   identity: AnswerIdentityFingerprint
   allDomains: string[]
+  citationOwnership: NonNullable<typeof runs.$inferSelect.citationOwnership>
   /**
    * The competitors one answer is scored against: the project list plus the
    * plan pins of the groups whose properties use that question.
@@ -365,7 +366,7 @@ function runRecordingContext(
   input: {
     runId: string
     measurementPlanVersionId: string | null
-    project: Pick<typeof projects.$inferSelect, 'canonicalDomain' | 'ownedDomains' | 'displayName' | 'aliases'>
+    project: Pick<typeof projects.$inferSelect, 'canonicalDomain' | 'ownedDomains' | 'ownedUrlPrefixes' | 'displayName' | 'aliases'>
     /** Stored project competitors with their curated aliases. */
     competitors: readonly CompetitorIdentityInput[]
     /** Names learned for competitors only a market pins (`readMarketCompetitorNames`). */
@@ -373,11 +374,19 @@ function runRecordingContext(
   },
 ): RunRecordingContext {
   const identity = answerIdentityFrom(input.project, input.competitors, input.marketNames)
+  // Batch results and fills can arrive in a different process after a project edit.
+  // Pin only citation scoring. Alias reconciliation still uses the live mention identity.
+  const ownership = { domains: identity.projectDomains, ownedUrlPrefixes: input.project.ownedUrlPrefixes }
+  const scope = and(eq(runs.id, input.runId), isNull(runs.citationOwnership))
+  const pinned = db.update(runs).set({ citationOwnership: ownership }).where(scope).run().changes
+  const citationOwnership = pinned ? ownership : db.select({ value: runs.citationOwnership })
+    .from(runs).where(eq(runs.id, input.runId)).get()?.value ?? ownership
   const resolveCompetitors = createRunCompetitorResolver(db, identity.competitors, identity.marketNames)
   return {
     runId: input.runId,
     identity: identity.fingerprint,
     allDomains: identity.projectDomains,
+    citationOwnership,
     competitorsFor: executionId => resolveCompetitors(input.measurementPlanVersionId, executionId),
     allBrandNames: identity.projectBrandNames,
   }
@@ -968,7 +977,7 @@ export class JobRunner {
         competitors: projectCompetitors,
         marketNames: readMarketCompetitorNames(this.db, projectId),
       })
-      const { allDomains, allBrandNames } = recording
+      const { allDomains, allBrandNames, citationOwnership } = recording
       // The project list's curated names, for the planless path below.
       const { aliases: competitorAliases } = recording.competitorsFor(null)
       const executionContext: RunExecutionContext = {
@@ -1115,7 +1124,7 @@ export class JobRunner {
             this.throwIfRunCancelled(runId)
 
             log.info('query.result', { runId, provider: providerName, query: q.query, citedDomains: normalized.citedDomains, groundingSources: normalized.groundingSources.map(s => s.uri), matchDomains: allDomains })
-            const citationState = determineCitationState(normalized, allDomains)
+            const citationState = determineCitationState(normalized, citationOwnership.domains, citationOwnership.ownedUrlPrefixes, citedUrlCapture.citedUrls)
             const answerMentioned = determineAnswerMentioned(
               normalized.answerText,
               allBrandNames,
@@ -2871,7 +2880,7 @@ export class JobRunner {
     }
     this.throwIfRunCancelled(ctx.runId)
 
-    const citationState = determineCitationState(normalized, ctx.allDomains)
+    const citationState = determineCitationState(normalized, ctx.citationOwnership.domains, ctx.citationOwnership.ownedUrlPrefixes, citedUrlCapture.citedUrls)
     const answerMentioned = determineAnswerMentioned(
       normalized.answerText,
       ctx.allBrandNames,

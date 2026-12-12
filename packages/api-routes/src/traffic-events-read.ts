@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import { desc, eq, or, sql, type SQL } from 'drizzle-orm'
 import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core'
-import { aiReferralEventsHourly, aiUserFetchEventsHourly, crawlerEventsHourly } from '@canonry/canonry-db'
+import { aiReferralEventsHourly, aiUserFetchEventsHourly, crawlerEventsHourly, socialReferralEventsHourly } from '@canonry/canonry-db'
 import {
   TrafficEventKinds,
   validationError,
@@ -81,6 +81,18 @@ export const TRAFFIC_EVENT_TABLES: Record<TrafficEventKind, TrafficEventTable> =
     status: aiReferralEventsHourly.status,
     sourceId: aiReferralEventsHourly.sourceId,
     hits: aiReferralEventsHourly.sessionsOrHits,
+  },
+  [TrafficEventKinds['social-referral']]: {
+    kind: TrafficEventKinds['social-referral'],
+    rank: 3,
+    table: socialReferralEventsHourly,
+    tsHour: socialReferralEventsHourly.tsHour,
+    ...keyColumns(socialReferralEventsHourly, ['sourceId', 'platform', 'sourceDomain', 'evidenceType', 'landingPathNormalized', 'status']),
+    agent: socialReferralEventsHourly.platform,
+    path: socialReferralEventsHourly.landingPathNormalized,
+    status: socialReferralEventsHourly.status,
+    sourceId: socialReferralEventsHourly.sourceId,
+    hits: socialReferralEventsHourly.rawHits,
   },
 }
 

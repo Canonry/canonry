@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -99,8 +99,8 @@ function storedDrain(h: Awaited<ReturnType<typeof harness>>, sourceId: string) {
 /** A drain summary with zero counts, overridden per test. */
 function drain(fields: Record<string, unknown>) {
   return {
-    type: 'cloudflare-queue', pulls: 0, emptyPulls: 0, messagesPulled: 0, messagesAcknowledged: 0, poisonMessages: 0,
-    skippedUnleasedMessages: 0, acceptedEvents: 0, duplicateEvents: 0, backlogAtFirstPull: null, backlogAtLastPull: null,
+    type: 'cloudflare-queue', queueId: 'queue-1', pulls: 0, emptyPulls: 0, messagesPulled: 0, messagesAcknowledged: 0, poisonMessages: 0,
+    skippedUnleasedMessages: 0, acceptedEvents: 0, duplicateEvents: 0, logImportCoveredEvents: 0, backlogAtFirstPull: null, backlogAtLastPull: null,
     elapsedMs: expect.any(Number), ...fields,
   }
 }
@@ -113,6 +113,151 @@ async function connectAndSync(h: Awaited<ReturnType<typeof harness>>) {
 }
 
 describe('Cloudflare Queue pull lifecycle', () => {
+  it('keeps a healthy queue caught up when empty pulls stop a drain that took its initial backlog', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-10-05T10:30:00.000Z'))
+    let pulls = 0
+    const h = await harness({
+      queueMaxBatches: 10,
+      queuePull: async () => {
+        const index = pulls++
+        return { messages: index < 4 ? queueMessages(100, `batch-${index}`) : [], messageBacklogCount: [300, 200, 100, 20, 20, 20][index] ?? 0, skippedUnleasedMessageCount: 0 }
+      },
+      queueAck: async (_client, options) => ({ acknowledgedLeaseIds: options.acks, retriedLeaseIds: [], warningCount: 0 }),
+    })
+    try {
+      const { sourceId, synced } = await connectAndSync(h)
+      expect(synced.statusCode, synced.body).toBe(200)
+      expect(synced.json().queueDrain).toMatchObject({ stopReason: 'empty-pulls', messagesPulled: 400, backlogAtFirstPull: 300, backlogAtLastPull: 20 })
+      const response = await h.app.inject(`/api/v1/projects/test-project/traffic/pages?since=2026-10-01&until=2026-10-05T12:30:00Z&sourceId=${sourceId}`)
+      expect(response.statusCode, response.body).toBe(200)
+      expect(response.json().traffic.partialFrom).toBe('2026-10-05T10:00:00.000Z')
+      vi.setSystemTime(new Date('2026-10-05T11:30:00.000Z'))
+      const next = await h.app.inject({ method: 'POST', url: `/api/v1/projects/test-project/traffic/sources/${sourceId}/sync`, payload: {} })
+      expect(next.statusCode, next.body).toBe(200)
+      expect(next.json().queueDrain.stopReason).toBe('backlog-empty')
+      const current = await h.app.inject(`/api/v1/projects/test-project/traffic/pages?since=2026-10-01&until=2026-10-05T12:30:00Z&sourceId=${sourceId}`)
+      expect(current.json().traffic.partialFrom).toBe('2026-10-05T11:00:00.000Z')
+    } finally { await h.app.close(); h.db.$client.close(); vi.useRealTimers() }
+  })
+
+  it('keeps replacement queue history partial until its own drain catches up, across reset and later pulls', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-10-05T09:30:00.000Z'))
+    let phase: 'old' | 'backlogged' | 'drained' = 'old'
+    const h = await harness({
+      queueMaxBatches: 1,
+      queuePull: async () => {
+        const messages = queueMessages(phase === 'old' ? 3 : 1, phase)
+        for (const [index, message] of messages.entries()) {
+          message.body.events[0]!.path = ['/a', '/b', '/c'][index]!
+          message.body.events[0]!.observedAt = phase === 'old' ? '2026-10-03T08:00:00.000Z' : '2026-10-01T08:00:00.000Z'
+        }
+        return { messages, messageBacklogCount: phase === 'backlogged' ? 40_000 : 0, skippedUnleasedMessageCount: 0 }
+      },
+      queueAck: async (_client, options) => ({ acknowledgedLeaseIds: options.acks, retriedLeaseIds: [], warningCount: 0 }),
+    })
+    try {
+      const { sourceId, synced } = await connectAndSync(h)
+      expect(synced.statusCode, synced.body).toBe(200)
+      const pages = async () => {
+        const response = await h.app.inject(`/api/v1/projects/test-project/traffic/pages?since=2026-10-01&until=2026-10-05T12:30:00Z&sourceId=${sourceId}&limit=1`)
+        expect(response.statusCode, response.body).toBe(200)
+        return response.json()
+      }
+      expect((await pages()).traffic.partialFrom).toBe('2026-10-05T09:00:00.000Z')
+      vi.setSystemTime(new Date('2026-10-05T10:00:00.000Z'))
+      const reconnect = await h.app.inject({ method: 'POST', url: '/api/v1/projects/test-project/traffic/connect/cloudflare', payload: { ...queuePayload, queueId: 'queue-2' } })
+      expect(reconnect.statusCode, reconnect.body).toBe(200)
+      expect(reconnect.json().sourceId).toBe(sourceId)
+      phase = 'backlogged'
+      vi.setSystemTime(new Date('2026-10-05T10:30:00.000Z'))
+      const lagging = await h.app.inject({ method: 'POST', url: `/api/v1/projects/test-project/traffic/sources/${sourceId}/sync`, payload: {} })
+      expect(lagging.statusCode, lagging.body).toBe(200)
+      const partial = await pages()
+      expect([partial.traffic.partialFrom, partial.pagingUntil]).toEqual(['2026-10-01T00:00:00.000Z', null])
+      expect(partial.nextCursor).not.toBeNull()
+      vi.setSystemTime(new Date('2026-10-05T12:00:00.000Z'))
+      const reset = await h.app.inject({ method: 'POST', url: `/api/v1/projects/test-project/traffic/sources/${sourceId}/reset`, payload: { advanceToNow: true } })
+      expect(reset.statusCode, reset.body).toBe(200)
+      expect((await pages()).traffic.partialFrom).toBe('2026-10-01T00:00:00.000Z')
+      phase = 'drained'
+      vi.setSystemTime(new Date('2026-10-05T12:10:00.000Z'))
+      const drained = await h.app.inject({ method: 'POST', url: `/api/v1/projects/test-project/traffic/sources/${sourceId}/sync`, payload: {} })
+      expect(drained.statusCode, drained.body).toBe(200)
+      const caughtUp = await pages()
+      expect([caughtUp.traffic.partialFrom, caughtUp.pagingUntil]).toEqual(['2026-10-05T11:00:00.000Z', '2026-10-05T10:00:00.000Z'])
+    } finally { await h.app.close(); h.db.$client.close(); vi.useRealTimers() }
+  })
+
+  it('keeps recording at the last actual pull across reset and reconnect until another pull commits', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-10-05T09:30:00.000Z'))
+    const h = await harness({
+      queuePull: async () => ({ messages: queueMessages(1, crypto.randomUUID()), messageBacklogCount: 0, skippedUnleasedMessageCount: 0 }),
+      queueAck: async (_client, options) => ({ acknowledgedLeaseIds: options.acks, retriedLeaseIds: [], warningCount: 0 }),
+    })
+    try {
+      const { sourceId, synced } = await connectAndSync(h)
+      expect(synced.statusCode, synced.body).toBe(200)
+      const recordedThrough = async () => {
+        const response = await h.app.inject(`/api/v1/projects/test-project/traffic/events?since=2026-08-11T00:00:00Z&until=2026-10-06T00:00:00Z&granularity=day`)
+        expect(response.statusCode, response.body).toBe(200)
+        return response.json().series.recordedThrough
+      }
+      const pages = async () => {
+        const response = await h.app.inject(`/api/v1/projects/test-project/traffic/pages?since=2026-10-01&until=2026-10-05T12:30:00Z&sourceId=${sourceId}`)
+        expect(response.statusCode, response.body).toBe(200)
+        return response.json()
+      }
+      expect(await recordedThrough()).toBe('2026-10-05T09:30:00.000Z')
+      expect((await pages()).traffic).toMatchObject({ allSourcesRecordedThrough: '2026-10-05T09:30:00.000Z', partialFrom: '2026-10-05T09:00:00.000Z' })
+      vi.setSystemTime(new Date('2026-10-05T12:00:00.000Z'))
+      const reset = await h.app.inject({ method: 'POST', url: `/api/v1/projects/test-project/traffic/sources/${sourceId}/reset`, payload: { advanceToNow: true } })
+      expect(reset.statusCode, reset.body).toBe(200)
+      expect(reset.json().lastSyncedAt).toBe('2026-10-05T12:00:00.000Z')
+      expect(await recordedThrough()).toBe('2026-10-05T09:30:00.000Z')
+      expect((await pages()).traffic).toMatchObject({ allSourcesRecordedThrough: '2026-10-05T09:30:00.000Z', partialFrom: '2026-10-05T09:00:00.000Z' })
+      const reconnect = await h.app.inject({ method: 'POST', url: '/api/v1/projects/test-project/traffic/connect/cloudflare', payload: { ...queuePayload, queueId: 'queue-2' } })
+      expect(reconnect.statusCode, reconnect.body).toBe(200)
+      expect(reconnect.json().sourceId).toBe(sourceId)
+      expect(await recordedThrough()).toBeNull()
+      expect((await pages()).traffic).toMatchObject({ sourcesNeverSynced: 1, partialFrom: '2026-10-01T00:00:00.000Z' })
+      vi.setSystemTime(new Date('2026-10-05T12:10:00.000Z'))
+      const pulled = await h.app.inject({ method: 'POST', url: `/api/v1/projects/test-project/traffic/sources/${sourceId}/sync`, payload: {} })
+      expect(pulled.statusCode, pulled.body).toBe(200)
+      expect(await recordedThrough()).toBe('2026-10-05T12:10:00.000Z')
+      expect((await pages()).traffic).toMatchObject({ sourcesNeverSynced: 0, partialFrom: '2026-10-05T11:00:00.000Z' })
+    } finally {
+      await h.app.close()
+      h.db.$client.close()
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps each drain tied to its queue when reconnect reuses the source', async () => {
+    const h = await harness({ queuePull: async () => ({ messages: [], messageBacklogCount: 0, skippedUnleasedMessageCount: 0 }) })
+    try {
+      const first = await connectAndSync(h)
+      expect(first.synced.statusCode, first.synced.body).toBe(200)
+      const initial = first.synced.json()
+      expect(initial.queueDrain.queueId).toBe('queue-1')
+      const reconnect = await h.app.inject({ method: 'POST', url: '/api/v1/projects/test-project/traffic/connect/cloudflare', payload: { ...queuePayload, queueId: 'queue-2' } })
+      expect(reconnect.statusCode, reconnect.body).toBe(200)
+      expect(reconnect.json().sourceId).toBe(first.sourceId)
+      const second = await h.app.inject({ method: 'POST', url: `/api/v1/projects/test-project/traffic/sources/${first.sourceId}/sync`, payload: {} })
+      expect(second.statusCode, second.body).toBe(200)
+      expect(second.json().queueDrain.queueId).toBe('queue-2')
+      const initialRun = h.db.select().from(runs).where(eq(runs.id, initial.runId)).get()!
+      expect(initialRun.syncSummary).toMatchObject({ queueId: 'queue-1' })
+      const currentRun = h.db.select().from(runs).where(eq(runs.id, second.json().runId)).get()!
+      expect(currentRun.syncSummary).toMatchObject({ queueId: 'queue-2' })
+    } finally {
+      await h.app.close()
+      h.db.$client.close()
+    }
+  })
+
   it('stages a second delivery mode and activates it atomically without leaking the Queue token', async () => {
     const h = await harness()
     const direct = await h.app.inject({ method: 'POST', url: '/api/v1/projects/test-project/traffic/connect/cloudflare', payload: {} })

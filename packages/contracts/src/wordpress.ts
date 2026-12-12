@@ -40,6 +40,14 @@ export const wordpressStatusDtoSchema = z.object({
 })
 export type WordpressStatusDto = z.infer<typeof wordpressStatusDtoSchema>
 
+export const wordpressStagingStatusDtoSchema = z.object({
+  stagingConfigured: z.boolean(),
+  stagingUrl: z.string().nullable(),
+  wpStagingActive: z.boolean(),
+  adminUrl: z.string(),
+})
+export type WordpressStagingStatusDto = z.infer<typeof wordpressStagingStatusDtoSchema>
+
 export const wordpressPageSummaryDtoSchema = z.object({
   id: z.number(),
   slug: z.string(),
@@ -56,6 +64,93 @@ export const wordpressPageListDtoSchema = z.object({
 })
 export type WordpressPageListDto = z.infer<typeof wordpressPageListDtoSchema>
 
+export const WORDPRESS_POST_REFERENCE_META_KEY = '_canonry_reference'
+
+const wordpressPostReferenceSchema = z.string().min(1).max(200)
+  .refine(value => value === value.trim() && !hasControlChar(value), {
+    message: 'reference must not have leading or trailing whitespace or control characters',
+  })
+
+export const wordpressPostStatusFilterSchema = z.enum(['draft', 'pending', 'future', 'publish'])
+
+export const wordpressListPostsInputSchema = z.strictObject({
+  status: wordpressPostStatusFilterSchema.optional(),
+  reference: wordpressPostReferenceSchema.optional(),
+  cursor: z.string().min(1).max(500).optional(),
+})
+export type WordpressListPostsInput = z.infer<typeof wordpressListPostsInputSchema>
+
+const wordpressPostTermsSchema = z.array(z.number().int().positive())
+const wordpressPostInputFields = {
+  title: z.string().refine(value => value.trim().length > 0, 'title must not be empty'),
+  slug: z.string().min(1).max(200).regex(/^(?:[a-z0-9_-]|%[0-9a-f]{2})+$/u,
+    'slug must be a WordPress slug using lowercase letters, digits, hyphens, underscores, or percent-encoded characters'),
+  content: z.string().optional(),
+  excerpt: z.string().optional(),
+  categories: wordpressPostTermsSchema.optional(),
+  tags: wordpressPostTermsSchema.optional(),
+  author: z.number().int().positive().optional(),
+  featuredMedia: z.number().int().nonnegative().optional(),
+}
+
+export const wordpressCreatePostInputSchema = z.strictObject({
+  ...wordpressPostInputFields,
+  reference: wordpressPostReferenceSchema.optional(),
+  noReference: z.literal(true).optional(),
+}).refine(input => (input.reference !== undefined) !== (input.noReference === true), {
+  message: 'Provide reference or explicitly opt out with noReference',
+})
+export type WordpressCreatePostInput = z.infer<typeof wordpressCreatePostInputSchema>
+
+export const wordpressUpdatePostInputSchema = z.strictObject(wordpressPostInputFields).partial().extend({
+  expectedRevision: z.string().regex(/^[a-f0-9]{64}$/u),
+}).refine(input => Object.keys(wordpressPostInputFields).some(key => input[key as keyof typeof wordpressPostInputFields] !== undefined), {
+  message: 'Provide at least one post field to update',
+})
+export type WordpressUpdatePostInput = z.infer<typeof wordpressUpdatePostInputSchema>
+
+export const wordpressCreatePostRequestSchema = wordpressCreatePostInputSchema.safeExtend({
+  env: wordpressEnvSchema.optional(),
+})
+export const wordpressUpdatePostRequestSchema = wordpressUpdatePostInputSchema.safeExtend({
+  env: wordpressEnvSchema.optional(),
+})
+
+export const wordpressPostSummaryDtoSchema = z.object({
+  id: z.number().int().positive(),
+  slug: z.string(),
+  title: z.string(),
+  status: z.string(),
+  modifiedAt: z.iso.datetime().nullable(),
+  link: z.string().nullable(),
+  reference: z.string().nullable(),
+})
+export type WordpressPostSummaryDto = z.infer<typeof wordpressPostSummaryDtoSchema>
+
+export const wordpressPostListDtoSchema = z.object({
+  env: wordpressEnvSchema,
+  posts: z.array(wordpressPostSummaryDtoSchema),
+  nextCursor: z.string().nullable(),
+})
+export type WordpressPostListDto = z.infer<typeof wordpressPostListDtoSchema>
+
+export const wordpressPostDetailDtoSchema = wordpressPostSummaryDtoSchema.extend({
+  env: wordpressEnvSchema,
+  revision: z.string().regex(/^[a-f0-9]{64}$/u).nullable(),
+  content: z.string(),
+  excerpt: z.string(),
+  categories: wordpressPostTermsSchema,
+  tags: wordpressPostTermsSchema,
+  author: z.number().int().nonnegative(),
+  featuredMedia: z.number().int().nonnegative(),
+})
+export type WordpressPostDetailDto = z.infer<typeof wordpressPostDetailDtoSchema>
+
+export const wordpressPostCreateDtoSchema = wordpressPostDetailDtoSchema.extend({
+  adopted: z.boolean(),
+})
+export type WordpressPostCreateDto = z.infer<typeof wordpressPostCreateDtoSchema>
+
 export const wordpressSeoStateDtoSchema = z.object({
   title: z.string().nullable(),
   description: z.string().nullable(),
@@ -70,6 +165,13 @@ export const wordpressSchemaBlockDtoSchema = z.object({
   json: z.record(z.string(), z.unknown()),
 })
 export type WordpressSchemaBlockDto = z.infer<typeof wordpressSchemaBlockDtoSchema>
+
+export const wordpressPageSchemaDtoSchema = z.object({
+  env: wordpressEnvSchema,
+  slug: z.string(),
+  blocks: z.array(wordpressSchemaBlockDtoSchema),
+})
+export type WordpressPageSchemaDto = z.infer<typeof wordpressPageSchemaDtoSchema>
 
 export const wordpressPageDetailDtoSchema = wordpressPageSummaryDtoSchema.extend({
   env: wordpressEnvSchema,

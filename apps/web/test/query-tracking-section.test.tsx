@@ -199,6 +199,8 @@ function installWorkspaceApi(
     const method = init?.method ?? 'GET'
     if (path === '/api/v1/projects/demo/query-tracking' && method === 'GET') return jsonResponse(workspaceResponse)
     if (path === '/api/v1/projects/demo/measurement-query-templates' && method === 'GET') return jsonResponse({ templates })
+    // A Simple workspace also reads its topics; these projects have none.
+    if (path === '/api/v1/projects/demo/topics' && method === 'GET') return jsonResponse({ project: 'demo', topics: [], unassigned: [] })
     if (onRequest) return onRequest(path, init?.body ? JSON.parse(String(init.body)) : undefined, method)
     throw new Error(`Unexpected fetch: ${path}`)
   })

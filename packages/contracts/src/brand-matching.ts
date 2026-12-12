@@ -49,21 +49,13 @@ const NON_ASCII = /\P{ASCII}/u
  */
 function foldAccents(value: string): string {
   if (!NON_ASCII.test(value)) return value
-  let folded = ''
-  for (const character of value) {
-    // An ASCII character can carry no accent, and answer prose is overwhelmingly
-    // ASCII. Without this, one curly quote anywhere in the text sends every
-    // other character through `normalize`, and this runs once per competitor
-    // per answer.
-    if (character.charCodeAt(0) < 0x80) {
-      folded += character
-      continue
-    }
+  // Leave ASCII spans intact. A single curly quote in a long answer should
+  // not require rebuilding the rest of the prose one character at a time.
+  return value.replace(/\P{ASCII}/gu, character => {
     const decomposed = character.normalize('NFD')
     const base = decomposed[0]!
-    folded += decomposed.length > 1 && ACCENT_BEARING_SCRIPT.test(base) ? base : character
-  }
-  return folded
+    return decomposed.length > 1 && ACCENT_BEARING_SCRIPT.test(base) ? base : character
+  })
 }
 
 /**

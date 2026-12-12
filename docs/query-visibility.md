@@ -68,6 +68,8 @@ Shared execution contexts reuse one provider request across multiple property as
 
 ## Read results
 
+For one project's dashboard figures and **What changed**, run `cnry overview <project> --summary --format json` or call `canonry_project_overview` with `summary: true`. Omit the option for the full report, including history and mention share. The CLI keeps `--all` for full reports.
+
 1. Open **AI Visibility**.
 2. Select a scope and query type.
 3. Select an answer engine, model, location, date range, or measured run when required.

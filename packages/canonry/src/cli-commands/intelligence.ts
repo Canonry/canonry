@@ -2,9 +2,10 @@ import type { CliCommandSpec } from '../cli-dispatch.js'
 import { getBoolean, requireProject, requirePositional, getString, parseIntegerOption, stringOption } from '../cli-command-helpers.js'
 import { usageError } from '../cli-error.js'
 
-const CITATION_URLS_USAGE = 'canonry citations urls <project> [--window 7d|30d|90d|all] [--domain <host>] [--category forum,social,video] [--provider <id>] [--query-class all|branded|non-brand] [--new-in-latest] [--sort answers|newest] [--limit 100] [--cursor <next-cursor>] [--format json|jsonl]'
-const CITATION_SOCIAL_USAGE = 'canonry citations social <project> [--window 7d|30d|90d|all] [--platform youtube,reddit] [--owner own,competitor,other,unknown] [--competitor <domain>] [--provider <id>] [--query-class all|branded|non-brand] [--new-in-latest] [--sort answers|newest] [--limit <n>] [--cursor <cursor>] [--format json|jsonl]'
-const CITATION_SOCIAL_LOOKUP_USAGE = 'canonry citations social-lookup <project> [--limit <n>] [--format json]'
+const ANSWER_MENTIONS_USAGE = 'canonry answer-mentions <project> [--query-class non-brand|branded] [--query-contains <text>] [--brand <name>] [--provider <id>] [--target <key>] [--market <key>] [--window 7d|30d|90d|all] [--limit <n>] [--offset <n>] [--format json|jsonl]'
+const CITATION_URLS_USAGE = 'canonry citations urls <project> [--window 7d|30d|90d|all] [--domain <host>] [--category own,forum,social,video] [--provider <id>] [--query-class all|branded|non-brand] [--query <text>] [--new-in-latest] [--sort answers|newest] [--limit 100] [--cursor <next-cursor>] [--format json|jsonl]'
+const CITATION_SOCIAL_USAGE = 'canonry citations social <project> [--window 7d|30d|90d|all] [--platform youtube,reddit] [--owner own,competitor,other,unknown] [--competitor <domain>] [--provider <id>] [--query-class all|branded|non-brand] [--query <text>] [--new-in-latest] [--sort answers|newest] [--limit <n>] [--cursor <cursor>] [--format json|jsonl]'
+const CITATION_SOCIAL_LOOKUP_USAGE = 'canonry citations social-lookup <project> [--limit <n>] [--retry-unavailable] [--format json]'
 const SOURCE_OWNERS_LIST_USAGE = 'canonry source-owners list <project> [--format json]'
 const SOURCE_OWNERS_SET_USAGE = 'canonry source-owners set <project> <pattern> --owner own|competitor [--competitor <domain>] [--format json]'
 const SOURCE_OWNERS_REMOVE_USAGE = 'canonry source-owners remove <project> <pattern> [--format json]'
@@ -30,6 +31,18 @@ export const INTELLIGENCE_CLI_COMMANDS: readonly CliCommandSpec[] = [
       const severity = getString(input.values, 'severity')
       const limit = parseIntegerOption(input, 'limit', { message: 'limit must be an integer', usage, command: 'insights' })
       await listInsights(project, { dismissed, runId, type, severity, limit, format: input.format })
+    },
+  },
+  {
+    path: ['insights', 'get'],
+    usage: 'canonry insights get <project> <id> [--format json]',
+    help: 'Read one stored insight by ID, including a dismissed insight.',
+    run: async input => {
+      const { getInsight } = await import('../commands/insights.js')
+      const usage = 'canonry insights get <project> <id> [--format json]'
+      const project = requireProject(input, 'insights.get', usage)
+      const id = requirePositional(input, 1, { command: 'insights.get', usage, message: 'insight ID is required' })
+      await getInsight(project, id, input.format)
     },
   },
   {
@@ -78,29 +91,62 @@ export const INTELLIGENCE_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['overview'],
-    usage: 'canonry overview <project>|--all [--location <label>] [--since <iso>] [--format json]',
+    usage: 'canonry overview <project>|--all [--summary] [--location <label>] [--since <iso>] [--format json]',
+    help: '--summary reads the compact dashboard fields for one project; it cannot be combined with --all.',
     options: {
       location: { type: 'string' },
       since: { type: 'string' },
       all: { type: 'boolean' },
+      summary: { type: 'boolean' },
     },
     allowPositionals: true,
     run: async (input) => {
       const { showAllOverviews, showOverview } = await import('../commands/overview.js')
-      const usage = 'canonry overview <project>|--all [--location <label>] [--since <iso>] [--format json]'
+      const usage = 'canonry overview <project>|--all [--summary] [--location <label>] [--since <iso>] [--format json]'
       const all = getBoolean(input.values, 'all')
+      const summary = getBoolean(input.values, 'summary')
       const location = getString(input.values, 'location')
       const since = getString(input.values, 'since')
+      if (all && summary) throw usageError('Error: --summary requires a single project and cannot be combined with --all', {
+        details: { command: 'overview', usage },
+      })
       if (all) {
         await showAllOverviews({ format: input.format, location, since })
         return
       }
       const project = requireProject(input, 'overview', usage)
-      await showOverview(project, { format: input.format, location, since })
+      await showOverview(project, { format: input.format, location, since, summary })
+    },
+  },
+  {
+    path: ['answer-mentions'],
+    usage: ANSWER_MENTIONS_USAGE,
+    help: 'Count stored answers naming tracked brands and competitors. Filter query text by literal substring. Use --brand to check an additional name. Defaults to non-brand queries across all history.',
+    options: {
+      'query-class': stringOption(), 'query-contains': stringOption(), brand: stringOption(), provider: stringOption(),
+      target: stringOption(), market: stringOption(), window: stringOption(), limit: stringOption(), offset: stringOption(),
+    },
+    run: async input => {
+      const { showAnswerMentions } = await import('../commands/answer-mentions.js')
+      const { answerMentionsQuerySchema } = await import('@canonry/canonry-contracts')
+      const project = requireProject(input, 'answer-mentions', ANSWER_MENTIONS_USAGE)
+      const option = (key: string) => getString(input.values, key)
+      const parsed = answerMentionsQuerySchema.safeParse({
+        queryClass: option('query-class'), queryContains: option('query-contains'), brand: option('brand'),
+        provider: option('provider'), targetKey: option('target'), marketKey: option('market'), window: option('window'),
+        limit: option('limit') === undefined ? undefined : Number(option('limit')),
+        offset: option('offset') === undefined ? undefined : Number(option('offset')),
+      })
+      if (!parsed.success) throw usageError('Invalid answer mention filters', {
+        message: 'Invalid answer mention filters',
+        details: { command: 'answer-mentions', usage: ANSWER_MENTIONS_USAGE, issues: parsed.error.issues },
+      })
+      await showAnswerMentions(project, parsed.data, input.format)
     },
   },
   {
     path: ['search'],
+    help: 'Search returns ranked snippets. totalHits counts only the hits returned across all kinds (default 25, maximum 50). If truncated is true, more hits matched. Use `canonry answer-mentions <project>` to count answers naming each brand or competitor.',
     usage: 'canonry search <project> <query> [--kinds <snapshot,insight,research,social,review|all>] [--target <key>] [--market <key>] [--provider <name>] [--query-class <branded|non-brand>] [--limit <n>] [--format json]',
     options: {
       limit: { type: 'string' },
@@ -193,6 +239,7 @@ export const INTELLIGENCE_CLI_COMMANDS: readonly CliCommandSpec[] = [
       category: stringOption(),
       provider: stringOption(),
       'query-class': stringOption(),
+      query: stringOption(),
       'new-in-latest': { type: 'boolean', default: false },
       sort: stringOption(),
       limit: stringOption(),
@@ -208,6 +255,7 @@ export const INTELLIGENCE_CLI_COMMANDS: readonly CliCommandSpec[] = [
         category: getString(input.values, 'category'),
         provider: getString(input.values, 'provider'),
         queryClass: getString(input.values, 'query-class'),
+        query: getString(input.values, 'query'),
         newInLatest: input.values['new-in-latest'] === true ? true : undefined,
         sort: getString(input.values, 'sort'),
         limit,
@@ -219,7 +267,7 @@ export const INTELLIGENCE_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
     path: ['citations', 'social'],
     usage: CITATION_SOCIAL_USAGE,
-    help: 'Cited social posts, one row per thread, video or post, with title, community or channel, and owner.',
+    help: 'Cited social posts, one row per thread, video or post, with title, community or channel, and owner. --query reads one query by its exact text.',
     options: {
       window: stringOption(),
       platform: stringOption(),
@@ -227,6 +275,7 @@ export const INTELLIGENCE_CLI_COMMANDS: readonly CliCommandSpec[] = [
       competitor: stringOption(),
       provider: stringOption(),
       'query-class': stringOption(),
+      query: stringOption(),
       'new-in-latest': { type: 'boolean', default: false },
       sort: stringOption(),
       limit: stringOption(),
@@ -243,6 +292,7 @@ export const INTELLIGENCE_CLI_COMMANDS: readonly CliCommandSpec[] = [
         competitor: getString(input.values, 'competitor'),
         provider: getString(input.values, 'provider'),
         queryClass: getString(input.values, 'query-class'),
+        query: getString(input.values, 'query'),
         newInLatest: input.values['new-in-latest'] === true ? true : undefined,
         sort: getString(input.values, 'sort'),
         limit,
@@ -254,19 +304,19 @@ export const INTELLIGENCE_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
     path: ['citations', 'social-lookup'],
     usage: CITATION_SOCIAL_LOOKUP_USAGE,
-    help: 'Store the title and channel of cited YouTube videos (one request to YouTube per video), so citations social can say who owns them.',
-    options: { limit: stringOption() },
+    help: 'Store the title and channel of cited YouTube videos (one request to YouTube per video), so citations social can say who owns them. --retry-unavailable also asks again about videos stored as having no public record.',
+    options: { limit: stringOption(), 'retry-unavailable': { type: 'boolean', default: false } },
     run: async (input) => {
       const { lookupCitedSocial } = await import('../commands/citations.js')
       const project = requireProject(input, 'citations social-lookup', CITATION_SOCIAL_LOOKUP_USAGE)
       const limit = parseIntegerOption(input, 'limit', { command: 'citations.social-lookup', usage: CITATION_SOCIAL_LOOKUP_USAGE, message: '--limit must be an integer' })
-      await lookupCitedSocial(project, { limit, format: input.format })
+      await lookupCitedSocial(project, { limit, retryUnavailable: getBoolean(input.values, 'retry-unavailable'), format: input.format })
     },
   },
   {
     path: ['source-owners', 'list'],
     usage: SOURCE_OWNERS_LIST_USAGE,
-    help: 'List who owns which cited social channel, community, profile or post for this project.',
+    help: 'List who owns which cited social channel, community, profile or post for this project. A stale entry names a competitor the project no longer tracks.',
     options: {},
     run: async (input) => {
       const { listSourceOwners } = await import('../commands/source-owners.js')

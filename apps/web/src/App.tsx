@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import * as Dialog from '@radix-ui/react-dialog'
 
@@ -24,6 +24,7 @@ import { CitationStates, formatModelName, openRouterRouteModel, RunKinds, RunSta
 import { asyncHandler } from './lib/async-handler.js'
 import { ANSWER_CITATION_LABEL, formatErrorLog } from './lib/format-helpers.js'
 import { viewerRoleLabel,
+  aeroAllowedFor,
   getEmbedConfig,
   getPublicBase,
   dashboardShowsWhatsNewOnly,
@@ -69,9 +70,8 @@ import { ProviderBadge } from './components/shared/ProviderBadge.js'
 import { ThemeSelector } from './components/shared/ThemeSelector.js'
 import { StatusBadge } from './components/shared/StatusBadge.js'
 import { Drawer } from './components/layout/Drawer.js'
+import { TrackedProjects, type ProjectScroll } from './components/layout/TrackedProjects.js'
 import { FooterLinks } from './components/layout/FooterLinks.js'
-import { EvidenceDetailModal } from './components/layout/EvidenceDetailModal.js'
-import { AnswerMarkdown } from './components/shared/AnswerMarkdown.js'
 import { SourceLink } from './components/shared/SourceLink.js'
 import { resolveProjectNameFromPathname } from './lib/project-route.js'
 import { findEvidenceForModal, findRunById } from './mock-data.js'
@@ -85,13 +85,21 @@ import { Toaster } from './components/layout/Toaster.js'
 import { AvailableUpdateBadge, ReleaseNotesBadge } from './components/layout/ReleaseNotesBadge.js'
 import { DemoNotice } from './components/layout/DemoNotice.js'
 import { TaskCenter } from './components/layout/TaskCenter.js'
-import { AeroBarHost, aeroAllowedFor } from './components/shared/AeroBar.js'
 import { RUNS_STALE_MS } from './queries/query-client.js'
 import { invalidateQueriesForRunKind } from './queries/run-invalidations.js'
 import { formatTrackedRunKind } from './lib/run-labels.js'
 import { toRunListItem } from './build-dashboard.js'
 
-import { Outlet, Link, useLocation, useNavigate } from '@tanstack/react-router'
+import { Outlet, Link, lazyRouteComponent, useLocation, useNavigate } from '@tanstack/react-router'
+
+const AeroBarHost = lazyRouteComponent(() => import('./components/shared/AeroBar.js'), 'AeroBarHost')
+const EvidenceDetailModal = lazyRouteComponent(() => import('./components/layout/EvidenceDetailModal.js'), 'EvidenceDetailModal')
+const AnswerMarkdown = lazyRouteComponent(() => import('./components/shared/AnswerMarkdown.js'), 'AnswerMarkdown')
+
+/** The server-rendered fixtures cannot wait for a suspended drawer or agent bar. */
+export function preloadShellDetails() {
+  return Promise.all([AeroBarHost.preload?.(), EvidenceDetailModal.preload?.(), AnswerMarkdown.preload?.()])
+}
 
 function terminalToneForRun(status: string): ToastTone {
   if (status === 'completed') return 'positive'
@@ -306,10 +314,7 @@ export function RootLayout() {
 
   // ── Context-based initial data (tests inject via DashboardProvider) ──
   const contextDashboard = useInitialDashboard()
-  // Read-only embed mode (#716). Resolved once (the injected config is fixed for
-  // the page lifetime). In embed mode the root shell is chromeless, so it should
-  // not fetch instance settings just to build nav/settings state it will not
-  // render. The server-side embed tab policy intentionally blocks /settings.
+  // Read-only embed mode (#716). The injected config is fixed for the page lifetime.
   const embed = useMemo(() => getEmbedConfig(), [])
   const resourceLinksVisible = useMemo(shouldShowDashboardResourceLinks, [])
   const feedbackPointersVisible = useMemo(shouldShowDashboardFeedback, [])
@@ -348,9 +353,9 @@ export function RootLayout() {
   }, [embed, location.pathname, navigate])
 
   // ── Data fetching via TanStack Query ──
-  const { dashboard, isLoading, refetch: refreshData } = useDashboard(undefined, {
-    includeSettings: !embed,
-    // The sidebar needs project identities; each page owns its analytics.
+  const { dashboard, isLoading, isError, refetch: refreshData } = useDashboard(undefined, {
+    // The sidebar needs project identities. Pages own their settings and analytics.
+    includeSettings: false,
     includeOverviews: false,
     pauseProjectPolling: location.pathname === '/setup',
   })
@@ -389,6 +394,18 @@ export function RootLayout() {
 
   // ── UI state ──
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
+  const projectScroll = useRef<ProjectScroll | null>(null)
+  const [projectsCollapsed, setProjectsCollapsed] = useState(() => {
+    try { return window.localStorage.getItem('canonry:projectsCollapsed') === 'true' } catch { return false }
+  })
+  function toggleProjects() {
+    setProjectsCollapsed(!projectsCollapsed)
+    try {
+      window.localStorage.setItem('canonry:projectsCollapsed', String(!projectsCollapsed))
+    } catch {
+      // The in-memory preference still works when the browser blocks storage.
+    }
+  }
   const [sidebarHidden, setSidebarHidden] = useState(() => {
     if (typeof window === 'undefined') return false
     try {
@@ -604,6 +621,11 @@ export function RootLayout() {
   }
 
   const navigationVersion = whatsNewOnly ? undefined : documentBuild?.version ?? serviceStatus?.version
+  const loadingAnswer = evidenceId ? (
+    <Drawer open title="Loading answer" subtitle="Query evidence" onClose={closeDrawer} onClosed={restoreDetailFocus}>
+      <p role="status" className="text-copy-14 text-secondary">Loading answer…</p>
+    </Drawer>
+  ) : null
   const footer = (showVersion: boolean) => {
     const version = showVersion && navigationVersion !== 'unknown' ? navigationVersion : undefined
     if (!resourceLinksVisible && !version) return null
@@ -614,6 +636,92 @@ export function RootLayout() {
       </footer>
     )
   }
+
+  const accountControls = (mobile: boolean) => account && (
+    <div className="sidebar-account">
+      <div className="sidebar-account-identity">
+        <span className="sidebar-account-name">{account.name}</span>
+        {account.role === 'viewer' && <span className="sidebar-account-role">{viewerRoleLabel()}</span>}
+      </div>
+      <Button type="button" variant="ghost" size="sm" data-testid={mobile ? 'mobile-sign-out' : undefined}
+        onClick={asyncHandler(async () => {
+          await signOutOfAccount()
+          window.location.reload()
+        })}>
+        Sign out
+      </Button>
+    </div>
+  )
+
+  const navigation = (
+    <div className="sidebar-nav">
+      <nav aria-label="Dashboard" className="sidebar-destinations">
+        <div className="sidebar-group">
+          {isFocusedSetup && <Link to="/setup" search={location.search} className="sidebar-link sidebar-link-active" aria-current="page"><Rocket className="sidebar-icon" />Setup</Link>}
+          <Link to="/" className="sidebar-link" activeProps={{ className: 'sidebar-link-active' }} activeOptions={{ exact: true, includeSearch: false }}>
+            <LayoutDashboard className="sidebar-icon" />Overview
+          </Link>
+          <Link to="/projects" className="sidebar-link" activeProps={{ className: 'sidebar-link-active' }} activeOptions={{ exact: true, includeSearch: false }}>
+            <Globe className="sidebar-icon" />Projects
+          </Link>
+          {!isFocusedSetup && <>
+            <Link to="/runs" className="sidebar-link" activeProps={{ className: 'sidebar-link-active' }} activeOptions={{ exact: true, includeSearch: false }}>
+              <Play className="sidebar-icon" />Runs
+            </Link>
+            <Link to="/history" className="sidebar-link" activeProps={{ className: 'sidebar-link-active' }} activeOptions={{ exact: true, includeSearch: false }}>
+              <HistoryIcon className="sidebar-icon" />History
+            </Link>
+          </>}
+        </div>
+        {!isFocusedSetup && (
+          <div className="sidebar-group">
+            <Link to="/traffic" className="sidebar-link" activeProps={{ className: 'sidebar-link-active' }}>
+              <Radar className="sidebar-icon" />Traffic sources
+            </Link>
+            {!isPublicDemo() && <Link to="/backlinks" className="sidebar-link" activeProps={{ className: 'sidebar-link-active' }}>
+              <Link2 className="sidebar-icon" />Backlink data
+            </Link>}
+          </div>
+        )}
+        {(!isPublicDemo() || isAdmin) && (
+          <div className="sidebar-group">
+            {!isPublicDemo() && <Link to="/agent-setup" className="sidebar-link" activeProps={{ className: 'sidebar-link-active' }}>
+              <Terminal className="sidebar-icon" />Agent setup
+            </Link>}
+            {isAdmin && <Link to="/settings" className="sidebar-link" activeProps={{ className: 'sidebar-link-active' }}>
+              <Settings className="sidebar-icon" />Settings
+            </Link>}
+          </div>
+        )}
+        {isAdmin && !isFocusedSetup && safeDashboard?.projects.length === 0 && (
+          <Link to="/setup" className="sidebar-link" activeProps={{ className: 'sidebar-link-active' }}>
+            <Rocket className="sidebar-icon" />Setup
+          </Link>
+        )}
+      </nav>
+      {safeDashboard ? (
+        safeDashboard.projects.length > 0 && (
+          <TrackedProjects projects={safeDashboard.projects} currentProjectName={currentProjectName}
+            collapsed={projectsCollapsed} onToggle={toggleProjects} scrollPosition={projectScroll} />
+        )
+      ) : isError || pageShown ? (
+        <div className="tracked-projects items-start gap-2 px-2">
+          <p role="status" className="text-copy-13 text-secondary">Could not load projects.</p>
+          <Button type="button" size="sm" variant="secondary" aria-disabled={isLoading}
+            onClick={() => { if (!isLoading) void refreshData() }}>
+            {isLoading ? 'Retrying…' : 'Retry'}
+          </Button>
+        </div>
+      ) : (
+        <div className="tracked-projects" aria-busy="true">
+          <p className="px-2 py-2 text-label-13-strong text-secondary">Tracked projects</p>
+          {[1, 2, 3].map(i => (
+            <div key={i} className="sidebar-skeleton-item"><span className="skeleton-text flex-1" /></div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
 
   return (
     <Dialog.Root open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
@@ -630,169 +738,8 @@ export function RootLayout() {
           <BrandLockup version={navigationVersion} />
         </div>
 
-        <nav className="sidebar-nav">
-          {isFocusedSetup && <Link to="/setup" search={location.search} className="sidebar-link sidebar-link-active" aria-current="page"><Rocket className="sidebar-icon" /><span>Setup</span></Link>}
-          <Link
-            to="/"
-            className="sidebar-link"
-            activeProps={{ className: 'sidebar-link sidebar-link-active' }}
-            activeOptions={{ exact: true }}
-          >
-            <LayoutDashboard className="sidebar-icon" />
-            <span>Overview</span>
-          </Link>
-          <Link
-            to="/projects"
-            className="sidebar-link"
-            activeProps={{ className: 'sidebar-link sidebar-link-active' }}
-            activeOptions={{ exact: false }}
-          >
-            <Globe className="sidebar-icon" />
-            <span>Projects</span>
-          </Link>
-          {!isFocusedSetup && <>
-          <Link
-            to="/runs"
-            className="sidebar-link"
-            activeProps={{ className: 'sidebar-link sidebar-link-active' }}
-            activeOptions={{ exact: true }}
-          >
-            <Play className="sidebar-icon" />
-            <span>Runs</span>
-          </Link>
-          <Link
-            to="/history"
-            className="sidebar-link"
-            activeProps={{ className: 'sidebar-link sidebar-link-active' }}
-            activeOptions={{ exact: true }}
-          >
-            <HistoryIcon className="sidebar-icon" />
-            <span>History</span>
-          </Link>
-          <Link
-            to="/traffic"
-            className="sidebar-link"
-            activeProps={{ className: 'sidebar-link sidebar-link-active' }}
-            activeOptions={{ exact: false }}
-          >
-            <Radar className="sidebar-icon" />
-            <span>Traffic sources</span>
-          </Link>
-          {!isPublicDemo() && <Link
-            to="/backlinks"
-            className="sidebar-link"
-            activeProps={{ className: 'sidebar-link sidebar-link-active' }}
-            activeOptions={{ exact: true }}
-          >
-            <Link2 className="sidebar-icon" />
-            <span>Backlink data</span>
-          </Link>}
-          </>}
-          {!isPublicDemo() && <Link
-            to="/agent-setup"
-            className="sidebar-link"
-            activeProps={{ className: 'sidebar-link sidebar-link-active' }}
-            activeOptions={{ exact: true }}
-          >
-            <Terminal className="sidebar-icon" />
-            <span>Agent setup</span>
-          </Link>}
-          {isAdmin && (
-            <Link
-              to="/settings"
-              className="sidebar-link"
-              activeProps={{ className: 'sidebar-link sidebar-link-active' }}
-              activeOptions={{ exact: true }}
-            >
-              <Settings className="sidebar-icon" />
-              <span>Settings</span>
-            </Link>
-          )}
-          {currentProjectName && (canWrite || isPublicDemo()) && (
-            <Link
-              to="/projects/$projectName/settings"
-              params={{ projectName: currentProjectName }}
-              // Keep the dashboard's URL state (class, scope, market, open run)
-              // for the way back, like the project tab links.
-              search={previous => ({ ...previous, onboarding: undefined })}
-              className="sidebar-link"
-              activeProps={{ className: 'sidebar-link sidebar-link-active' }}
-              activeOptions={{ exact: true }}
-            >
-              <Settings className="sidebar-icon" />
-              <span>Project settings</span>
-            </Link>
-          )}
-
-          {isLoading ? (
-            <>
-              <p className="sidebar-section-title">Tracked projects</p>
-              {[1, 2, 3].map((i) => (
-                <div key={i} className="sidebar-skeleton-item">
-                  <span className="skeleton-circle size-2" />
-                  <span className="skeleton-text flex-1" style={{ width: `${50 + i * 15}%` }} />
-                </div>
-              ))}
-            </>
-          ) : safeDashboard && safeDashboard.projects.length > 0 ? (
-            <>
-              <p className="sidebar-section-title">Tracked projects</p>
-              {safeDashboard.projects.map((projectVm) => {
-                const visibilityTone = projectVm.visibilitySummary.tone
-                return (
-                  <Link
-                    key={projectVm.project.id}
-                    to="/projects/$projectName"
-                    params={{ projectName: projectVm.project.name }}
-                    className="sidebar-project"
-                    activeProps={{ className: 'sidebar-project sidebar-project-active' }}
-                  >
-                    <span className={`sidebar-dot sidebar-dot-${visibilityTone}`} />
-                    <span>{projectVm.project.displayName || projectVm.project.name}</span>
-                  </Link>
-                )
-              })}
-            </>
-          ) : !isLoading && !isFocusedSetup ? (
-            <>
-              <p className="sidebar-section-title">Resources</p>
-              {isAdmin && (
-                <Link
-                  to="/setup"
-                  className="sidebar-link"
-                  activeProps={{ className: 'sidebar-link sidebar-link-active' }}
-                  activeOptions={{ exact: true }}
-                >
-                  <Rocket className="sidebar-icon" />
-                  <span>Setup</span>
-                </Link>
-              )}
-            </>
-          ) : null}
-        </nav>
-
-        {account && (
-          <div className="sidebar-account">
-            <div className="sidebar-account-identity">
-              <span className="sidebar-account-name">{account.name}</span>
-              {account.role === 'viewer' ? (
-                <span className="sidebar-account-role">{viewerRoleLabel()}</span>
-              ) : null}
-            </div>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={asyncHandler(async () => {
-                await signOutOfAccount()
-                window.location.reload()
-              })}
-            >
-              Sign out
-            </Button>
-          </div>
-        )}
-
+        {navigation}
+        {accountControls(false)}
         {footer(false)}
       </aside>
       )}
@@ -870,11 +817,11 @@ export function RootLayout() {
         {/* Mobile nav overlay */}
         {(<Dialog.Portal>
           <Dialog.Overlay className="fixed inset-0 z-40" />
-          <Dialog.Content className="mobile-nav mobile-nav-open" aria-describedby={undefined}>
+          <Dialog.Content className="mobile-nav" aria-describedby={undefined}>
           <Dialog.Title className="sr-only">Navigation</Dialog.Title>
           <Dialog.Close asChild>
           <Button
-            className="mobile-nav-close"
+            className="mobile-nav-close size-11"
             variant="ghost"
             size="icon"
             type="button"
@@ -883,92 +830,8 @@ export function RootLayout() {
             <span className="sr-only">Close navigation</span>
           </Button>
           </Dialog.Close>
-          {isFocusedSetup && <Link to="/setup" search={location.search} className="mobile-nav-link mobile-nav-link-active" aria-current="page">Setup</Link>}
-          <Link to="/" className="mobile-nav-link" activeProps={{ className: 'mobile-nav-link mobile-nav-link-active' }} activeOptions={{ exact: true }}>
-            Overview
-          </Link>
-          <Link to="/projects" className="mobile-nav-link" activeProps={{ className: 'mobile-nav-link mobile-nav-link-active' }} activeOptions={{ exact: false }}>
-            Projects
-          </Link>
-          {!isFocusedSetup && <>
-          <Link to="/runs" className="mobile-nav-link" activeProps={{ className: 'mobile-nav-link mobile-nav-link-active' }} activeOptions={{ exact: true }}>
-            Runs
-          </Link>
-          <Link to="/history" className="mobile-nav-link" activeProps={{ className: 'mobile-nav-link mobile-nav-link-active' }} activeOptions={{ exact: true }}>
-            History
-          </Link>
-          <Link to="/traffic" className="mobile-nav-link" activeProps={{ className: 'mobile-nav-link mobile-nav-link-active' }} activeOptions={{ exact: false }}>
-            Traffic sources
-          </Link>
-          {!isPublicDemo() && <Link to="/backlinks" className="mobile-nav-link" activeProps={{ className: 'mobile-nav-link mobile-nav-link-active' }} activeOptions={{ exact: true }}>
-            Backlink data
-          </Link>}
-          </>}
-          {!isPublicDemo() && <Link to="/agent-setup" className="mobile-nav-link" activeProps={{ className: 'mobile-nav-link mobile-nav-link-active' }} activeOptions={{ exact: true }}>
-            Agent setup
-          </Link>}
-          {isAdmin && (
-            <Link to="/settings" className="mobile-nav-link" activeProps={{ className: 'mobile-nav-link mobile-nav-link-active' }} activeOptions={{ exact: true }}>
-              Settings
-            </Link>
-          )}
-          {currentProjectName && (canWrite || isPublicDemo()) && (
-            <Link
-              to="/projects/$projectName/settings"
-              params={{ projectName: currentProjectName }}
-              search={previous => ({ ...previous, onboarding: undefined })}
-              className="mobile-nav-link"
-              activeProps={{ className: 'mobile-nav-link mobile-nav-link-active' }}
-              activeOptions={{ exact: true }}
-            >
-              Project settings
-            </Link>
-          )}
-          {safeDashboard && safeDashboard.projects.length > 0 ? (
-            <div className="mobile-nav-section">
-              <p className="mobile-nav-section-title">Tracked projects</p>
-              {safeDashboard.projects.map((projectVm) => (
-                <Link
-                  key={projectVm.project.id}
-                  to="/projects/$projectName"
-                  params={{ projectName: projectVm.project.name }}
-                  className="mobile-nav-link"
-                >
-                  {projectVm.project.displayName || projectVm.project.name}
-                </Link>
-              ))}
-            </div>
-          ) : null}
-
-          {/* The sidebar carrying identity and sign-out is hidden below the
-              large breakpoint, so on a phone this is the only way to see who
-              is signed in and the only way to sign out — on the device most
-              likely to be shared or left somewhere. */}
-          {account && (
-            <div className="mobile-nav-section">
-              <p className="mobile-nav-section-title">Signed in</p>
-              <div className="sidebar-account">
-                <div className="sidebar-account-identity">
-                  <span className="sidebar-account-name">{account.name}</span>
-                  {account.role === 'viewer' ? (
-                    <span className="sidebar-account-role">{viewerRoleLabel()}</span>
-                  ) : null}
-                </div>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  data-testid="mobile-sign-out"
-                  onClick={asyncHandler(async () => {
-                    await signOutOfAccount()
-                    window.location.reload()
-                  })}
-                >
-                  Sign out
-                </Button>
-              </div>
-            </div>
-          )}
+          {navigation}
+          {accountControls(true)}
           {footer(true)}
           </Dialog.Content>
           </Dialog.Portal>
@@ -1096,7 +959,11 @@ export function RootLayout() {
                     {snap.answerText && (
                       <details className="mt-1">
                         <summary className="text-label-12 text-muted cursor-pointer hover:text-secondary">Answer preview</summary>
-                        <div className="mt-2 text-copy-14 text-secondary"><AnswerMarkdown>{snap.answerText}</AnswerMarkdown></div>
+                        <div className="mt-2 text-copy-14 text-secondary">
+                          <Suspense fallback={<span role="status">Loading answer…</span>}>
+                            <AnswerMarkdown>{snap.answerText}</AnswerMarkdown>
+                          </Suspense>
+                        </div>
                       </details>
                     )}
                   </div>
@@ -1138,25 +1005,22 @@ export function RootLayout() {
         </Drawer>
       ) : null}
 
-      {evidenceId && !selectedEvidenceContext ? (
-        <Drawer open title={evidenceLoading ? 'Loading answer' : 'Answer unavailable'} subtitle="Query evidence" onClose={closeDrawer} onClosed={restoreDetailFocus}>
-          {evidenceLoading ? (
-            <p role="status" className="text-copy-14 text-secondary">Loading answer…</p>
-          ) : (
-            <>
+      {evidenceId ? (
+        <Suspense fallback={loadingAnswer}>
+          {selectedEvidenceContext ? (
+            <EvidenceDetailModal evidence={selectedEvidenceContext.evidence} project={selectedEvidenceContext.project} onClose={closeDrawer} onClosed={restoreDetailFocus} />
+          ) : evidenceLoading ? loadingAnswer : (
+            <Drawer open title="Answer unavailable" subtitle="Query evidence" onClose={closeDrawer} onClosed={restoreDetailFocus}>
               <p role="alert" className="text-copy-14 text-secondary">{evidenceError || evidenceProjectError ? 'Could not load this answer.' : 'This answer is not in the available query evidence.'}</p>
               <Button type="button" variant="outline" onClick={() => { void refetchEvidence() }}>Retry</Button>
-            </>
+            </Drawer>
           )}
-        </Drawer>
-      ) : null}
-      {selectedEvidenceContext ? (
-        <EvidenceDetailModal evidence={selectedEvidenceContext.evidence} project={selectedEvidenceContext.project} onClose={closeDrawer} onClosed={restoreDetailFocus} />
+        </Suspense>
       ) : null}
 
       <RunNotificationObserver />
       <Toaster />
-      {agentBarVisible ? <AeroBarHost /> : null}
+      {agentBarVisible && currentProjectName ? <Suspense fallback={null}><AeroBarHost /></Suspense> : null}
     </div>
     </Dialog.Root>
   )

@@ -14,7 +14,7 @@ import type {
 import { createClient, migrate, projects, queries, runs } from '@canonry/canonry-db'
 import { JobRunner } from '../src/job-runner.js'
 import { ProviderRegistry } from '../src/provider-registry.js'
-import { getSharedProviderExecutionGate, resetSharedProviderExecutionGates } from '../src/provider-execution-gate.js'
+import { getSharedProviderExecutionGate, resetSharedProviderExecutionGates, updateSharedProviderExecutionGate } from '../src/provider-execution-gate.js'
 
 /**
  * NEW-3: `ProviderExecutionGate` holds the per-provider concurrency and
@@ -147,6 +147,27 @@ function registerQuota(registry: ProviderRegistry, maxConcurrency: number, maxRe
     quotaPolicy: { maxConcurrency, maxRequestsPerMinute, maxRequestsPerDay: 100 },
   })
 }
+
+test('one ChatGPT tab stays exclusive across quota updates and canceled requests never spend a dispatch', async () => {
+  const gate = getSharedProviderExecutionGate('cdp:chatgpt', 3, 2)
+  const hold = Promise.withResolvers<void>()
+  const first = gate.run(() => hold.promise)
+  const cancel = new AbortController()
+  const admitted: string[] = []
+  const sent: string[] = []
+  const submit = (name: string, signal?: AbortSignal) => gate.run(async () => {
+    sent.push(name)
+  }, signal, () => { admitted.push(name) })
+  const canceled = submit('canceled', cancel.signal)
+  const next = submit('next')
+  updateSharedProviderExecutionGate('CDP:ChatGPT', 4, 2)
+  cancel.abort()
+  hold.resolve()
+  await expect(canceled).rejects.toMatchObject({ name: 'AbortError' })
+  await Promise.all([first, next])
+  expect(admitted).toEqual(['next'])
+  expect(sent).toEqual(['next'])
+})
 
 test('lowering a registered concurrency cap waits for existing calls to drain before dispatching queued work', async () => {
   vi.useFakeTimers()

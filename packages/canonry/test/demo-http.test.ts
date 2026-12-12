@@ -13,7 +13,7 @@ afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(
 
 const BUILT_DOCUMENT = '<!doctype html><html><head></head><body><div id="root"></div></body></html>'
 
-async function fixture(apiRateLimitMax?: number, extra: { trustProxy?: readonly string[]; document?: string; aeroPreviews?: ReadonlyMap<string, AeroPreviewResponse> } = {}) {
+async function fixture(apiRateLimitMax?: number, extra: { trustProxy?: readonly string[]; document?: string; aeroPreviews?: ReadonlyMap<string, AeroPreviewResponse>; beforeApiRead?: () => void } = {}) {
   const { document = BUILT_DOCUMENT, ...network } = extra
   const dir = mkdtempSync(join(tmpdir(), 'canonry-demo-http-'))
   mkdirSync(join(dir, 'assets'))
@@ -46,6 +46,28 @@ function directives(header: string | string[] | number | undefined): Map<string,
 }
 
 describe('dedicated public demo server', () => {
+  it('runs the sample refresh only before allowed API reads', async () => {
+    const beforeApiRead = vi.fn()
+    const { app } = await fixture(undefined, { beforeApiRead })
+    // Refused before any handler, or a request that reads no stored data.
+    expect((await app.inject({ method: 'POST', url: '/api/v1/projects/summit-roofing/runs', payload: {} })).json().error.code).toBe('DEMO_READ_ONLY')
+    expect((await app.inject('/api/v1/settings')).json().error.code).toBe('DEMO_READ_ONLY')
+    for (const url of ['/', '/assets/app.js', '/health']) expect((await app.inject(url)).statusCode, url).toBe(200)
+    expect(beforeApiRead).not.toHaveBeenCalled()
+    // The control: an allowed read runs it first.
+    expect((await app.inject('/api/v1/projects')).statusCode).toBe(200)
+    expect(beforeApiRead).toHaveBeenCalledOnce()
+  })
+
+  it('skips the sample refresh on a read the rate limit refuses', async () => {
+    const beforeApiRead = vi.fn()
+    const { app } = await fixture(1, { beforeApiRead })
+    expect((await app.inject('/api/v1/projects')).statusCode).toBe(200)
+    expect(beforeApiRead).toHaveBeenCalledOnce()
+    expect((await app.inject('/api/v1/projects')).statusCode).toBe(429)
+    expect(beforeApiRead).toHaveBeenCalledOnce()
+  })
+
   it('opens the actual viewer bootstrap and stored project list without credentials', async () => {
     const { app } = await fixture()
     const session = await app.inject('/api/v1/session')

@@ -9,6 +9,8 @@ import { gbpReviewOriginSchema } from './gbp.js'
 import { insightSeveritySchema } from './intelligence.js'
 import type { HealthSnapshotDto, InsightDto } from './intelligence.js'
 import { queryClassSchema } from './query-class.js'
+import { projectSearchSnapshotMeasurementSchema, projectSearchTargetCitationStateSchema } from './snapshot-attribution.js'
+export * from './snapshot-attribution.js'
 import { socialMonitorPlatformSchema } from './social-monitoring.js'
 import { visibilityReportPopulationClassSchema, visibilityReportRateSchema, visibilityReportSelectionSchema } from './visibility-report.js'
 
@@ -713,6 +715,30 @@ export const projectOverviewDtoSchema = z.object({
   contextLabel: z.string(),
 }) satisfies z.ZodType<ProjectOverviewDto>
 
+/** Stored portfolio rows and changes, without project-detail evidence and history. */
+export const projectOverviewSummaryDtoSchema = z.object({
+  project: projectDtoSchema,
+  mentionCoverage: projectOverviewMentionCoverageSchema,
+  queryClassScope: projectOverviewDtoSchema.shape.queryClassScope.unwrap(),
+  sentiment: sentimentOverviewSchema.optional(),
+  whatChanged: projectOverviewWhatChangedSchema,
+  competitorPressure: scoreSummarySchema,
+  competitorCount: z.number().int().nonnegative(),
+  providerCoverage: z.string().optional(),
+  visibilitySummary: scoreSummarySchema.pick({ label: true, value: true, tone: true }),
+  queryCounts: projectOverviewDtoSchema.shape.queryCounts.pick({
+    totalQueries: true, citedQueries: true, citationNotMeasuredQueries: true,
+  }),
+})
+export type ProjectOverviewSummaryDto = z.output<typeof projectOverviewSummaryDtoSchema>
+
+// Keep the project in position when only its overview failed.
+export const projectOverviewsSchema = z.array(z.union([
+  projectOverviewDtoSchema,
+  z.object({ project: projectDtoSchema, error: z.object({ code: z.string(), message: z.string() }) }),
+]))
+export type ProjectOverviews = z.infer<typeof projectOverviewsSchema>
+
 export const searchHitKindSchema = z.enum(['snapshot', 'insight', 'research', 'social', 'review'])
 export const SearchHitKinds = searchHitKindSchema.enum
 export type SearchHitKind = z.infer<typeof searchHitKindSchema>
@@ -720,27 +746,6 @@ export type SearchHitKind = z.infer<typeof searchHitKindSchema>
 export const DEFAULT_SEARCH_HIT_KINDS: readonly SearchHitKind[] = [SearchHitKinds.snapshot, SearchHitKinds.insight]
 /** All indexed project search kinds; opted into explicitly by new clients or `?kinds=all`. */
 export const ALL_SEARCH_HIT_KINDS: readonly SearchHitKind[] = searchHitKindSchema.options
-
-export const projectSearchTargetCitationStateSchema = z.enum(['cited', 'not-cited', 'not-measured', 'unchecked'])
-export const ProjectSearchTargetCitationStates = projectSearchTargetCitationStateSchema.enum
-export type ProjectSearchTargetCitationState = z.infer<typeof projectSearchTargetCitationStateSchema>
-
-export const projectSearchTargetAttributionSchema = z.object({
-  targetKey: z.string(),
-  label: z.string(),
-  queryClass: queryClassSchema.nullable(),
-  marketKeys: z.array(z.string()),
-  citationState: projectSearchTargetCitationStateSchema,
-  mentioned: z.boolean().nullable(),
-})
-export type ProjectSearchTargetAttributionDto = z.infer<typeof projectSearchTargetAttributionSchema>
-
-export const projectSearchSnapshotMeasurementSchema = z.object({
-  revision: z.number().int().positive(),
-  executionId: z.string(),
-  targets: z.array(projectSearchTargetAttributionSchema),
-})
-export type ProjectSearchSnapshotMeasurementDto = z.infer<typeof projectSearchSnapshotMeasurementSchema>
 
 export const projectSearchSnapshotHitSchema = z.object({
   kind: z.literal('snapshot'),
@@ -752,6 +757,12 @@ export const projectSearchSnapshotHitSchema = z.object({
   citationState: projectSearchTargetCitationStateSchema,
   /** Per-Property attribution from the snapshot's frozen measurement plan revision, when plan-pinned. */
   measurement: projectSearchSnapshotMeasurementSchema.optional(),
+  /**
+   * True when the answer came from a probe run. No tracked figure counts a
+   * probe, so leave these hits out before counting answers. Absent on an
+   * answer from a sweep.
+   */
+  probe: z.literal(true).optional(),
   matchedField: z.enum(['answerText', 'citedDomains', 'citedUrls', 'searchQueries', 'query']),
   snippet: z.string(),
   createdAt: z.string(),

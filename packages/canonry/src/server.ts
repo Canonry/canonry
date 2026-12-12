@@ -49,6 +49,8 @@ import { openrouterAdapter } from "@canonry/canonry-provider-openrouter";
 import { answerServiceAdapters, answerServiceDescriptors } from "@canonry/canonry-provider-answer-services";
 import { claudeAdapter } from "@canonry/canonry-provider-claude";
 import { localAdapter } from "@canonry/canonry-provider-local";
+import { getSharedProviderExecutionGate } from "./provider-execution-gate.js";
+import { getCurrentUsageDay, reserveDailyQueryQuota } from "./usage-quota.js";
 import { cdpChatgptAdapter, closeAllCdpConnections } from "@canonry/canonry-provider-cdp";
 import { perplexityAdapter } from "@canonry/canonry-provider-perplexity";
 import { museAdapter } from "@canonry/canonry-provider-muse";
@@ -100,6 +102,9 @@ import {
   answerServiceCatalogFields,
   routeFamiliesOf,
   cdpChromeLaunchHint,
+  providerError,
+  conflict,
+  quotaExceeded,
   googleOAuthNotConfigured,
   integrationNotConnected,
   notConnectedRefusal,
@@ -108,14 +113,13 @@ import {
 import type {
   CanonryConfig,
   CloudRunConnectionConfigEntry,
-  ProviderConfigEntry,
   CloudflareTrafficConnectionConfigEntry,
 } from "./config.js";
 import { createProviderSettingsController } from "./provider-settings.js";
 import { createProviderConnectionTestStore } from "./provider-connection-tests.js";
 import { resolveEmbedConfig, SERVER_ENFORCED_EMBED_PROJECT_TABS, unsupportedEmbedProjectTabs } from "./embed.js";
 import { resolveAgentAllowViewers, resolveAgentEnabled, resolveAgentProactiveEnabled } from "./agent-config.js";
-import { saveConfig, saveConfigPatch, loadConfig, loadConfigRaw, loadedConfigPath, getConfigPath } from "./config.js";
+import { editWordpressConnection, saveConfig, saveConfigPatch, loadConfig, loadConfigRaw, loadedConfigPath, getConfigPath } from "./config.js";
 import { getPlacesConfig } from "./places-config.js";
 import {
   getGoogleAuthConfig,
@@ -126,6 +130,7 @@ import {
   setGoogleAuthConfig,
   upsertGoogleConnection,
 } from "./google-config.js";
+import { createIndexNowKeyStore, refreshIndexNowKeys, removeIndexNowKey } from "./indexnow-config.js";
 import {
   getGoogleAdsAuthConfig,
   getGoogleAdsConnection,
@@ -148,6 +153,7 @@ import {
   upsertGa4Connection,
   removeGa4Connection,
 } from "./ga4-config.js";
+import { createWebAnalyticsCredentialStore } from "./web-analytics-config.js";
 import {
   getCloudRunConnection,
   upsertCloudRunConnection,
@@ -1130,7 +1136,7 @@ export async function createServer(opts: {
   const persistedConfigPath = configSourcePath === undefined ? undefined : runtimeConfigPath;
   const persistConfigPatch = (
     patch: Partial<CanonryConfig>,
-    options: { setDashboardPasswordHash?: string; providerReplacement?: { name: string; entry: ProviderConfigEntry | null } } = {},
+    options: Omit<NonNullable<Parameters<typeof saveConfigPatch>[1]>, "configPath"> = {},
   ): void => {
     if (persistedConfigPath !== undefined) saveConfigPatch(patch, { ...options, configPath: persistedConfigPath });
   };
@@ -1448,6 +1454,11 @@ export async function createServer(opts: {
     saveConfigPatch: persistConfigPatch,
   });
 
+  const webAnalyticsCredentialStore = createWebAnalyticsCredentialStore(
+    opts.config,
+    (patch, expectedWebAnalytics) => persistConfigPatch(patch, { expectedWebAnalytics }),
+    persistedConfigPath,
+  );
   const prepareProjectCredentialDelete = (projectId: string): (() => void) | undefined => {
     // Persist removal before deleting the SQLite project. If the transaction
     // fails, restore the credentials; if restoration cannot be saved, keep
@@ -1455,37 +1466,50 @@ export async function createServer(opts: {
     const previousGoogleAdsConnections = opts.config.googleAds?.connections;
     const previousGtmConnections = opts.config.gtm?.connections;
     const previousWebflow = opts.config.webflow;
+    if (opts.config.indexnow || (persistedConfigPath && fs.existsSync(persistedConfigPath))) {
+      refreshIndexNowKeys(opts.config, persistedConfigPath);
+    }
+    const previousIndexNow = opts.config.indexnow;
+    const restoreWebAnalytics = webAnalyticsCredentialStore.prepareProjectDelete(projectId);
     const restore = () => {
       if (opts.config.googleAds) opts.config.googleAds.connections = previousGoogleAdsConnections;
       if (opts.config.gtm) opts.config.gtm.connections = previousGtmConnections;
       opts.config.webflow = previousWebflow;
+      opts.config.indexnow = previousIndexNow;
     };
     const removedGoogleAds = removeGoogleAdsConnection(opts.config, projectId);
     const removedGtm = removeGtmConnection(opts.config, projectId);
     const removedWebflow = removeWebflowProjectConnections(opts.config, id => id === projectId);
-    if (!removedGoogleAds && !removedGtm && !removedWebflow) return undefined;
+    const removedIndexNow = removeIndexNowKey(opts.config, projectId);
+    if (!removedGoogleAds && !removedGtm && !removedWebflow && !removedIndexNow) return restoreWebAnalytics;
 
-    const persistCredentials = () => persistConfigPatch({
+    const afterRemoval = opts.config.indexnow;
+    const persistCredentials = (expected: CanonryConfig["indexnow"]) => persistConfigPatch({
       ...(removedGoogleAds ? { googleAds: opts.config.googleAds } : {}),
       ...(removedGtm ? { gtm: opts.config.gtm } : {}),
       ...(removedWebflow ? { webflow: opts.config.webflow } : {}),
-    });
+      ...(removedIndexNow ? { indexnow: opts.config.indexnow } : {}),
+    }, removedIndexNow ? { expectedIndexNow: { indexnow: expected } } : {});
     try {
-      persistCredentials();
+      persistCredentials(previousIndexNow);
     } catch (error) {
       restore();
+      restoreWebAnalytics?.();
       throw error;
     }
 
     return () => {
       restore();
       try {
-        persistCredentials();
+        persistCredentials(afterRemoval);
       } catch (error) {
         removeGoogleAdsConnection(opts.config, projectId);
         removeGtmConnection(opts.config, projectId);
         removeWebflowProjectConnections(opts.config, id => id === projectId);
+        removeIndexNowKey(opts.config, projectId);
         throw error;
+      } finally {
+        restoreWebAnalytics?.();
       }
     };
   };
@@ -2228,6 +2252,10 @@ export async function createServer(opts: {
     return result;
   }
 
+  // IndexNow keys, one per project, in ~/.canonry/config.yaml.
+  const indexNowKeyStore = createIndexNowKeyStore(opts.config, persistedConfigPath, (patch) =>
+    persistConfigPatch(patch, { expectedIndexNow: { indexnow: opts.config.indexnow } }));
+
   // Bing connection store — stores connections in ~/.canonry/config.yaml
   const bingConnectionStore = {
     getSavedApiKey: () => opts.config.bing?.apiKey,
@@ -2464,9 +2492,9 @@ export async function createServer(opts: {
       createdAt: string;
       updatedAt: string;
     }) => {
-      const updated = upsertWordpressConnection(opts.config, connection);
-      persistConfigPatch(opts.config);
-      return updated;
+      return editWordpressConnection(opts.config, persistedConfigPath, connection.projectName, config =>
+        upsertWordpressConnection(config, connection),
+      );
     },
     updateConnection: (
       projectName: string,
@@ -2479,14 +2507,14 @@ export async function createServer(opts: {
         updatedAt: string;
       }>,
     ) => {
-      const updated = patchWordpressConnection(opts.config, projectName, patch);
-      if (updated) persistConfigPatch(opts.config);
-      return updated;
+      return editWordpressConnection(opts.config, persistedConfigPath, projectName, config =>
+        patchWordpressConnection(config, projectName, patch),
+      );
     },
     deleteConnection: (projectName: string) => {
-      const removed = removeWordpressConnection(opts.config, projectName);
-      if (removed) persistConfigPatch(opts.config);
-      return removed;
+      return editWordpressConnection(opts.config, persistedConfigPath, projectName, config =>
+        removeWordpressConnection(config, projectName),
+      );
     },
   } as const;
 
@@ -3833,6 +3861,7 @@ export async function createServer(opts: {
     googleSettingsSummary,
     bingSettingsSummary,
     bingConnectionStore,
+    indexNowKeyStore,
     onBingInspectSitemapRequested: (
       runId: string,
       projectId: string,
@@ -3884,6 +3913,7 @@ export async function createServer(opts: {
     wordpressConnectionStore,
     webflowConnectionStore,
     ga4CredentialStore,
+    webAnalyticsCredentialStore,
     cloudRunCredentialStore,
     wordpressTrafficCredentialStore,
     vercelTrafficCredentialStore,
@@ -4087,7 +4117,7 @@ export async function createServer(opts: {
       });
     },
     getCdpStatus: async () => {
-      const conn = registry.get("cdp:chatgpt");
+      const conn = registry.get(ProviderNames.cdpChatgpt);
       if (!conn) {
         return {
           connected: false,
@@ -4097,33 +4127,59 @@ export async function createServer(opts: {
           targets: [],
         };
       }
-      const health = await conn.adapter.healthcheck(conn.config);
+      const health = await cdpChatgptAdapter.healthcheck(conn.config);
       return {
         connected: health.ok,
         endpoint: conn.config.cdpEndpoint ?? "",
-        browserVersion: health.message,
-        targets: [],
+        version: health.version,
+        browserVersion: health.browserVersion,
+        targets: health.targets ?? [],
       };
     },
-    onCdpScreenshot: async (query: string, targets?: string[]) => {
-      const conn = registry.get("cdp:chatgpt");
+    onCdpScreenshot: async (query, targets, signal) => {
+      const target = targets?.[0] ?? "chatgpt";
+      const provider = target === "chatgpt" ? ProviderNames.cdpChatgpt : target;
+      const conn = registry.get(provider);
       if (!conn) throw notConnectedRefusal(integrationNotConnected, `ChatGPT in Chrome is not connected. ${cdpChromeLaunchHint()}`, "cdp");
-      const result = await conn.adapter.executeTrackedQuery(
+      if (conn.adapter.name !== provider || conn.config.provider !== provider) {
+        throw providerError("The browser connection does not match the selected provider.");
+      }
+      const quota = conn.config.quotaPolicy;
+      const gate = getSharedProviderExecutionGate(provider, quota.maxConcurrency, quota.maxRequestsPerMinute);
+      const result = await gate.run(() => conn.adapter.executeTrackedQuery(
         { query, canonicalDomains: [], competitorDomains: [] },
         conn.config,
-      );
-      const raw = result.rawResponse as {
-        answerText?: string;
-        groundingSources?: { uri: string; title: string }[];
-      };
-      return [
-        {
-          target: targets?.[0] ?? "chatgpt",
-          screenshotPath: result.screenshotPath ?? "",
-          answerText: raw.answerText ?? "",
-          citations: raw.groundingSources ?? [],
-        },
-      ];
+      ), signal, () => {
+        // Approval binds the exact registration, including the signed-in browser.
+        // A reload may have swapped it while another query held the tab.
+        if (registry.get(provider) !== conn) {
+          throw conflict("The browser connection changed while this query was waiting. Check the connection and approve the query again.", {
+            reason: "cdp-registration-changed", provider,
+          });
+        }
+        // One-off captures have no project. Their daily budget belongs to the
+        // installation and survives restarts and changes of endpoint.
+        const period = getCurrentUsageDay();
+        const limit = quota.maxRequestsPerDay;
+        const reservation = reserveDailyQueryQuota(opts.db, {
+          scope: `instance:cdp-screenshot:${provider}`, period, count: 1, limit,
+        });
+        if (!reservation.reserved) {
+          throw quotaExceeded("CDP screenshots", {
+            reason: "cdp-daily-limit", provider, period, limit, used: reservation.used,
+          }, "The daily one-off browser query limit has been reached. Try again after midnight UTC.");
+        }
+      });
+      if (result.provider !== provider) {
+        throw providerError("The browser returned evidence from a different provider.");
+      }
+      const normalized = conn.adapter.normalizeResult(result);
+      return [{
+        target: "chatgpt" as const,
+        screenshotPath: result.screenshotPath ?? "",
+        answerText: normalized.answerText,
+        citations: normalized.groundingSources,
+      }];
     },
     onGenerateQueries: async (providerName, count, project) => {
       const provider = registry.get(providerName);
@@ -4293,6 +4349,7 @@ export async function createServer(opts: {
       // Don't serve index.html automatically — we handle it with config injection
       serve: true,
       index: false,
+      preCompressed: true,
       // Hashed asset filenames (Vite emits `index-<hash>.js`,
       // `vendor-recharts-<hash>.js`, etc.) are content-addressed: the URL
       // changes whenever the file changes. Safe to cache aggressively —

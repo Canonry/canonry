@@ -1,12 +1,12 @@
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
 import {
-  bingKeywordDemand, bingQueryStats, createClient, gscDataWatermarks, gscDailyTotals, gscUrlInspections,
+  apiKeys, bingKeywordDemand, bingQueryStats, createClient, gscDataWatermarks, gscDailyTotals, gscUrlInspections,
   migrate, projects, runs, sitemapListSyncs,
 } from '@canonry/canonry-db'
-import { apiRoutes } from '../src/index.js'
+import { apiRoutes, hashApiKey } from '../src/index.js'
 import type { GoogleConnectionRecord } from '../src/google.js'
 import type { BingConnectionRecord } from '../src/bing.js'
 
@@ -17,7 +17,7 @@ const oldSite = 'https://example.com/'
 const newSite = 'https://example.com/new/'
 const sitemap = 'https://example.com/custom-map.xml'
 
-function fixture() {
+function fixture(skipAuth = true) {
   const db = createClient(':memory:')
   migrate(db)
   const app = Fastify()
@@ -27,7 +27,7 @@ function fixture() {
   }
   let bing: BingConnectionRecord | undefined = { domain, apiKey: 'test', siteUrl: oldSite, createdAt: now, updatedAt: now }
   app.register(apiRoutes, {
-    db, skipAuth: true, googleStateSecret: 'test-google-state-secret',
+    db, skipAuth, googleStateSecret: 'test-google-state-secret',
     getGoogleAuthConfig: () => ({ clientId: 'test', clientSecret: 'test' }),
     googleConnectionStore: {
       getConnection: () => google,
@@ -59,6 +59,57 @@ function fixture() {
   }
   return { app, db }
 }
+
+it('checks shared sitemap authority before discovery and again before saving its result', async () => {
+  const { app, db } = fixture(false)
+  onTestFinished(async () => {
+    vi.restoreAllMocks()
+    await app.close()
+    db.$client.close()
+  })
+  const credentials = (id: string, projectId: string | null) => {
+    const token = 'cnry_sitemap_' + id
+    db.insert(apiKeys).values({
+      id, name: id, projectId, scopes: ['*'], keyHash: hashApiKey(token), keyPrefix: token.slice(0, 8), createdAt: now,
+    }).run()
+    return { authorization: 'Bearer ' + token }
+  }
+  const limited = credentials('limited', 'owner')
+  const admin = credentials('admin', null)
+  const base = '/api/v1/projects/owner/google'
+  const set = (headers: typeof admin) => app.inject({
+    method: 'PUT', url: base + '/connections/gsc/sitemap', headers, payload: { sitemapUrl: 'https://example.com/new.xml' },
+  })
+  const discover = (headers: typeof admin) => app.inject({ method: 'POST', url: base + '/gsc/discover-sitemaps', headers })
+  const saved = async () => (await app.inject({ method: 'GET', url: base + '/connections', headers: admin })).json()[0].sitemapUrl
+  const found = 'https://example.com/discovered.xml'
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ sitemap: [{ path: found }] }))
+  for (const action of [set, discover]) {
+    const refusal = await action(limited)
+    expect(refusal.statusCode).toBe(403)
+    expect(refusal.json().error.code).toBe('FORBIDDEN')
+  }
+  expect(fetch).not.toHaveBeenCalled()
+  expect(await saved()).toBe(sitemap)
+  expect((await set(admin)).statusCode).toBe(200)
+  const moveSibling = (canonicalDomain: string) =>
+    db.update(projects).set({ canonicalDomain }).where(eq(projects.id, 'sibling')).run()
+  moveSibling('elsewhere.test')
+  fetch.mockImplementationOnce(async () => {
+    moveSibling(domain)
+    return Response.json({ sitemap: [{ path: found }] })
+  })
+  const raced = await discover(limited)
+  expect(fetch).toHaveBeenCalledTimes(1)
+  expect(raced.statusCode).toBe(403)
+  expect(raced.json().error.code).toBe('FORBIDDEN')
+  expect(await saved()).toBe('https://example.com/new.xml')
+  expect(db.select().from(runs).all()).toHaveLength(0)
+  const accepted = await discover(admin)
+  expect(accepted.statusCode).toBe(200)
+  expect(await saved()).toBe(found)
+  expect(db.select().from(runs).all()).toMatchObject([{ projectId: 'owner', kind: RunKinds['inspect-sitemap'] }])
+})
 
 describe('stored evidence after selecting a search property', () => {
   let context: ReturnType<typeof fixture>
@@ -93,6 +144,22 @@ describe('stored evidence after selecting a search property', () => {
     expect(db.select().from(bingKeywordDemand).all()).toHaveLength(3)
   })
 
+  it('keeps a platform profile out of the shared website selection and consent flow', async () => {
+    const { app, db } = context
+    const base = '/api/v1/projects/owner/google'
+    const profile = 'sc-creator-profile:youtube.com/channel/UC38IQsAvIsxxjztdMZQtwHA'
+    const select = (propertyId: string) => app.inject({ method: 'PUT', url: base + '/connections/gsc/property', payload: { propertyId } })
+    const connect = (propertyId: string) => app.inject({ method: 'POST', url: base + '/connect', payload: { type: 'gsc', propertyId } })
+    for (const action of [select, connect]) {
+      const blocked = await action(profile)
+      expect(blocked.statusCode).toBe(400)
+      expect(blocked.json().error.code).toBe('VALIDATION_ERROR')
+      expect((await action(oldSite)).statusCode).toBe(200)
+    }
+    expect(db.select().from(gscDailyTotals).all()).toHaveLength(3)
+    expect((await app.inject({ method: 'GET', url: base + '/connections' })).json()).toMatchObject([{ propertyId: oldSite, sitemapUrl: sitemap }])
+  })
+
   it('discards a single URL inspection returned after the Google property changed', async () => {
     const { app, db } = context
     const started = Promise.withResolvers<void>()
@@ -107,6 +174,21 @@ describe('stored evidence after selecting a search property', () => {
     result.resolve(Response.json({ inspectionResult: { indexStatusResult: { verdict: 'PASS' } } }))
     expect((await inspection).statusCode).toBe(409)
     expect(db.select().from(gscUrlInspections).all()).toEqual([])
+  })
+
+  it('never queues a sitemap discovered for a previous property', async () => {
+    const { app, db } = context
+    const base = '/api/v1/projects/owner/google'
+    vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async () => {
+      const change = await app.inject({ method: 'PUT', url: base + '/connections/gsc/property', payload: { propertyId: newSite } })
+      expect(change.statusCode).toBe(200)
+      return Response.json({ sitemap: [{ path: sitemap }] })
+    })
+    const response = await app.inject({ method: 'POST', url: base + '/gsc/discover-sitemaps' })
+    expect(response.statusCode).toBe(409)
+    expect(response.json().error.code).toBe('OPERATION_IN_PROGRESS')
+    expect(db.select().from(runs).all()).toHaveLength(0)
+    expect((await app.inject({ method: 'GET', url: base + '/connections' })).json()).toMatchObject([{ propertyId: newSite, sitemapUrl: null }])
   })
 
   it('keeps an authorized sitemap across Google consent and drops it when the selected property excludes it', async () => {

@@ -1,7 +1,10 @@
+import { z } from 'zod'
+import { conflict, wordpressConnectionDtoSchema } from '@canonry/canonry-contracts'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import crypto from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { parse, stringify } from 'yaml'
 import { AGENT_REASONING_LEVELS, agentAllowViewersSchema, agentModelSchema, agentProviderSchema, agentReasoningSchema, classificationConfigSchema, dashboardManagedRunKindsSchema, dashboardManagedSweepsSchema, mcpGatewayConfigSchema, researchAllowViewersSchema, researchViewerDailyRunLimitSchema } from '@canonry/canonry-config'
 import type { AgentReasoningLevel, SentimentInstallConfigInput } from '@canonry/canonry-config'
@@ -42,6 +45,8 @@ export interface CdpConfigEntry {
 }
 
 export interface GoogleConnectionConfigEntry {
+  /** Rotated on OAuth consent, including a reconnect that reuses the refresh token. */
+  grantId?: string
   domain: string
   connectionType: GoogleConnectionType
   propertyId?: string | null
@@ -89,6 +94,25 @@ export interface BingConfigEntry {
   connections?: BingConnectionConfigEntry[]
 }
 
+/**
+ * A project's IndexNow key. Bound to the immutable `projects.id`, and removed
+ * when the project is deleted. The key is also published on the site as its
+ * key file, but it is what lets anyone submit URLs for the host, so it is kept
+ * here with the other credentials and never in the database or the logs.
+ */
+export interface IndexNowKeyConfigEntry {
+  projectId: string
+  key: string
+  /** The key file's URL when it is not https://<host>/<key>.txt. */
+  keyLocation?: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface IndexNowConfigEntry {
+  keys?: IndexNowKeyConfigEntry[]
+}
+
 export interface Ga4ConnectionConfigEntry {
   projectName: string
   propertyId: string
@@ -100,6 +124,32 @@ export interface Ga4ConnectionConfigEntry {
 
 export interface Ga4ConfigEntry {
   connections?: Ga4ConnectionConfigEntry[]
+}
+
+/**
+ * One web analytics provider (Amplitude first) connection of a project. Bound
+ * to the immutable `projects.id`; `projectName` is descriptive only and never
+ * used for lookup. `targetKey` binds it to one Property of an Advanced
+ * portfolio (absent: the project-wide connection), so each Property keeps its
+ * own. `credentials` holds the provider's secret fields and never leaves
+ * config.yaml; `settings` holds its non-secret fields.
+ */
+export interface WebAnalyticsConnectionConfigEntry {
+  projectId: string
+  projectName: string
+  provider: string
+  targetKey?: string
+  credentials: Record<string, string>
+  settings: Record<string, string>
+  /** Opaque source revision, absent on connections saved before revision tracking. */
+  revision?: string
+  /** When the current data source was connected; reset when it changes. */
+  connectedAt: string
+  updatedAt: string
+}
+
+export interface WebAnalyticsConfigEntry {
+  connections?: WebAnalyticsConnectionConfigEntry[]
 }
 
 export type CloudRunAuthMode = 'oauth' | 'service-account'
@@ -547,7 +597,10 @@ export interface CanonryConfig {
   cdp?: CdpConfigEntry
   google?: GoogleConfigEntry
   bing?: BingConfigEntry
+  indexnow?: IndexNowConfigEntry
   ga4?: Ga4ConfigEntry
+  /** Web analytics providers (Amplitude first), per project. Secrets stay here, never in the database. */
+  webAnalytics?: WebAnalyticsConfigEntry
   cloudRun?: CloudRunConfigEntry
   wordpress?: WordpressConfigEntry
   webflow?: WebflowConfigEntry
@@ -650,14 +703,62 @@ function normalizeGoogleMarketingConfig(config: CanonryConfig): void {
   }
 }
 
-function normalizeWordpressConfig(config: CanonryConfig): void {
-  if (!config.wordpress) return
-  config.wordpress.connections = (config.wordpress.connections ?? []).map((connection) => ({
+const savedWordpress = z.object({
+  wordpress: z.object({
+    connections: z.array(wordpressConnectionDtoSchema.extend({
+      appPassword: z.string(),
+      defaultEnv: wordpressConnectionDtoSchema.shape.defaultEnv.optional(),
+    })).optional(),
+  }).optional(),
+})
+
+/** Apply one synchronous edit to the latest settings. Publish to the server only after rename. */
+export function editWordpressConnection<T>(
+  runtime: CanonryConfig,
+  configPath: string | undefined,
+  projectName: string,
+  edit: (config: CanonryConfig) => T,
+): T {
+  if (!configPath) return edit(runtime)
+  const disk = loadConfigRaw(configPath)
+  const connections = disk?.wordpress?.connections ?? []
+  if (!disk || !savedWordpress.safeParse(disk).success ||
+      new Set(connections.map(c => c.projectName)).size !== connections.length) {
+    throw conflict('Cannot read WordPress settings. Check the server configuration before retrying.', {
+      reason: 'wordpress-config-invalid',
+    })
+  }
+  const current = (config: CanonryConfig) => {
+    const entry = config.wordpress?.connections?.find(c => c.projectName === projectName)
+    return entry && normalizeWordpressEntry(entry)
+  }
+  if (!isDeepStrictEqual(current(disk), current(runtime))) {
+    throw conflict('The WordPress connection changed. Reload the settings before retrying.', {
+      reason: 'wordpress-connection-changed',
+    })
+  }
+  const result = edit(disk)
+  if (result) {
+    writeConfigAtomically(configPath, stringify(disk))
+    normalizeWordpressConfig(disk)
+    if (disk.wordpress) runtime.wordpress = disk.wordpress
+    else delete runtime.wordpress
+  }
+  return result
+}
+
+function normalizeWordpressEntry(connection: WordpressConnectionConfigEntry): WordpressConnectionConfigEntry {
+  return {
     ...connection,
     url: connection.url.replace(/\/$/, ''),
     stagingUrl: connection.stagingUrl?.replace(/\/$/, ''),
     defaultEnv: connection.defaultEnv ?? 'live',
-  }))
+  }
+}
+
+function normalizeWordpressConfig(config: CanonryConfig): void {
+  if (!config.wordpress) return
+  config.wordpress.connections = (config.wordpress.connections ?? []).map(normalizeWordpressEntry)
 }
 
 function normalizeCloudflareTrafficConfig(config: CanonryConfig): void {
@@ -1030,6 +1131,14 @@ export function saveConfig(config: CanonryConfig, configPath = getConfigPath()):
   }
 
   const onDisk = loadConfigRaw(configPath)
+  // A password migration may finish while an operator is editing the file.
+  // A new install has no file yet and may create its first connection.
+  if (config.webAnalytics && fs.existsSync(configPath) &&
+      (!onDisk || typeof onDisk !== 'object' || Array.isArray(onDisk))) {
+    throw conflict('Cannot read web analytics settings. Check the server configuration before retrying.', {
+      reason: 'web-analytics-config-invalid',
+    })
+  }
 
   // Start with on-disk state as the base so that fields untouched by the
   // caller are preserved exactly as they were on disk.
@@ -1039,6 +1148,9 @@ export function saveConfig(config: CanonryConfig, configPath = getConfigPath()):
 
   // Overlay every field from the incoming config.
   for (const [key, value] of Object.entries(config)) {
+    // A password migration can finish after a disconnect. Only the targeted
+    // connection editor owns this section once the file exists.
+    if (onDisk && (key === 'wordpress' || key === 'indexnow')) continue
     if (value !== undefined) {
       merged[key] = value
     }
@@ -1047,6 +1159,8 @@ export function saveConfig(config: CanonryConfig, configPath = getConfigPath()):
   // Restore on-disk values for fields that `loadConfig()` may have mutated
   // via env-var overrides — these are runtime-only and must not leak to disk.
   if (onDisk) {
+    if (onDisk.webAnalytics) merged.webAnalytics = onDisk.webAnalytics
+    else delete merged.webAnalytics
     if (process.env.CANONRY_PORT?.trim() || onDisk.basePath) {
       merged.apiUrl = onDisk.apiUrl
     }
@@ -1078,6 +1192,10 @@ export function saveConfigPatch(
   options: {
     setDashboardPasswordHash?: string
     configPath?: string
+    /** Only the key editor and project removal supply their just-read section. */
+    expectedIndexNow?: Pick<CanonryConfig, 'indexnow'>
+    /** Only the scoped web analytics editor supplies its just-read disk section. */
+    expectedWebAnalytics?: Pick<CanonryConfig, 'webAnalytics'>
     /** Exact replacement for one connection; null removes it, including legacy Gemini credentials. */
     providerReplacement?: { name: string; entry: ProviderConfigEntry | null }
   } = {},
@@ -1105,6 +1223,38 @@ export function saveConfigPatch(
   }
 
   const merged = { ...base, ...patch }
+  if (!baseRead && (patch.indexnow || options.expectedIndexNow)) {
+    throw conflict('Cannot read IndexNow settings. Check the server configuration before retrying.', {
+      reason: 'indexnow-config-invalid',
+    })
+  }
+  if (options.expectedIndexNow) {
+    if (!isDeepStrictEqual(base.indexnow, options.expectedIndexNow.indexnow)) {
+      throw conflict('Cannot update IndexNow settings. Reload the server configuration and retry.', {
+        reason: 'indexnow-config-changed',
+      })
+    }
+  } else if (baseRead) {
+    // Unrelated server patches can contain a startup snapshot of all keys.
+    if (base.indexnow) merged.indexnow = base.indexnow
+    else delete merged.indexnow
+  }
+  if (!baseRead && (patch.webAnalytics || options.expectedWebAnalytics)) {
+    throw conflict('Cannot read web analytics settings. Check the server configuration before retrying.', {
+      reason: 'web-analytics-config-invalid',
+    })
+  }
+  if (options.expectedWebAnalytics) {
+    if (!isDeepStrictEqual(base.webAnalytics, options.expectedWebAnalytics.webAnalytics)) {
+      throw conflict('The web analytics settings changed before saving. Reload and retry.', {
+        reason: 'web-analytics-connection-changed',
+      })
+    }
+  } else if (baseRead) {
+    // An unrelated server patch can carry a stale startup snapshot.
+    if (base.webAnalytics) merged.webAnalytics = base.webAnalytics
+    else delete merged.webAnalytics
+  }
 
   // Always preserve these critical production settings if they exist on disk.
   // This prevents a server started with a temporary CANONRY_CONFIG_DIR from
@@ -1128,6 +1278,13 @@ export function saveConfigPatch(
   // so keep exactly what is on disk, including its absence.
   if (base.sentiment === undefined) delete merged.sentiment
   else merged.sentiment = base.sentiment
+
+  // Only editWordpressConnection owns the project list. Other writes can carry
+  // a startup snapshot from before a sibling connected or disconnected.
+  if (baseRead) {
+    if (base.wordpress) merged.wordpress = base.wordpress
+    else delete merged.wordpress
+  }
 
   // Deep-merge providers: for each provider, preserve keys that exist on disk
   // but are absent or null in the patch (e.g. vertexProject, vertexRegion,

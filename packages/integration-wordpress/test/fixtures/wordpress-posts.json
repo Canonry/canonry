@@ -1,0 +1,106 @@
+{
+  "post": {
+    "id": 6,
+    "modified_gmt": "2026-12-07T17:45:48",
+    "slug": "canonry-post-fixture",
+    "status": "draft",
+    "link": "https://wordpress.example/?p=6",
+    "title": {
+      "raw": "Canonry fixture & draft",
+      "rendered": "Canonry fixture &#038; draft"
+    },
+    "content": {
+      "raw": "<p>A deliberate draft.</p>",
+      "rendered": "<p>A deliberate draft.</p>\n",
+      "protected": false,
+      "block_version": 0
+    },
+    "excerpt": {
+      "raw": "A deliberate excerpt.",
+      "rendered": "<p>A deliberate excerpt.</p>\n",
+      "protected": false
+    },
+    "author": 1,
+    "featured_media": 0,
+    "meta": {
+      "_canonry_reference": "fixtures/wp-post-01"
+    },
+    "categories": [
+      1
+    ],
+    "tags": []
+  },
+  "options": {
+    "methods": [
+      "GET",
+      "POST"
+    ],
+    "endpoints": [
+      {
+        "methods": [
+          "GET"
+        ],
+        "args": {
+          "canonry_reference": {
+            "description": "Find a post by its Canonry reference. Requires edit context.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "required": false
+          }
+        }
+      },
+      {
+        "methods": [
+          "POST"
+        ],
+        "args": {
+          "meta": {
+            "description": "Meta fields.",
+            "type": "object",
+            "properties": {
+              "_canonry_reference": {
+                "type": "string",
+                "title": "",
+                "description": "",
+                "default": "",
+                "context": [
+                  "edit"
+                ],
+                "maxLength": 200
+              }
+            },
+            "required": false
+          }
+        }
+      }
+    ]
+  },
+  "optionsWithoutReference": {
+    "methods": [
+      "GET",
+      "POST"
+    ],
+    "endpoints": [
+      {
+        "methods": [
+          "GET"
+        ],
+        "args": {}
+      },
+      {
+        "methods": [
+          "POST"
+        ],
+        "args": {
+          "meta": {
+            "description": "Meta fields.",
+            "type": "object",
+            "properties": {},
+            "required": false
+          }
+        }
+      }
+    ]
+  }
+}

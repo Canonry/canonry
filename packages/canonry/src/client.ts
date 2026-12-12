@@ -1,17 +1,35 @@
+import type {
+  CompetitorReplaceRequest, MeasurementDraftPinCompetitorRequest, MeasurementDraftPinCompetitorResponse,
+  ProjectCreateRequest, RecommendationExplainRequest, RunAdmissionDto, SiteHealthScansResponseDto,
+  TriggerAllRunsRequest, TriggerAllRunsResponse,
+} from '@canonry/canonry-contracts'
+import {
+  deleteApiV1ProjectsByNameCompetitorsById, deleteApiV1ProjectsByNameQueriesById,
+  getApiV1ProjectsByNameAgentReadinessRuns, getApiV1ProjectsByNameRunAdmission,
+  postApiV1Projects, postApiV1ProjectsByNameContentRecommendationsByTargetRefAnalyze,
+  postApiV1ProjectsByNameMeasurementPlanDraftActionsPinCompetitor, postApiV1Runs,
+  putApiV1ProjectsByNameCompetitors,
+} from '@canonry/canonry-api-client'
 import { RunStatuses, type AnswerabilityDto, type AnswerabilityQuery } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameAnswerability } from '@canonry/canonry-api-client'
 import { getApiV1ProjectsByNameRunPreview, getApiV1ProjectsByNameSetup } from '@canonry/canonry-api-client'
 import { postApiV1ProjectsByNameSchedulePreview } from '@canonry/canonry-api-client'
 import type { BingSubmitSitemapResponseDto, SitemapCoverageResponseDto, BingCrawlStatsResponseDto, BingFetchedUrlsResponseDto, BingKeywordDemandResponseDto, BingKeywordResearchResponseDto, BingLinksResponseDto, BingPageQueriesResponseDto, BingPageTotalsResponseDto, BingQueryHistoryResponseDto, BingQueryPagesResponseDto, BingQueryTotalsResponseDto, BingSiteResponseDto, BingSitemapsResponseDto, BingTrafficResponseDto, BingUrlChildrenResponseDto, BingUrlTrafficResponseDto } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameBingCrawlStats, getApiV1ProjectsByNameBingFetchedUrls, getApiV1ProjectsByNameBingKeywordDemand, getApiV1ProjectsByNameBingKeywords, getApiV1ProjectsByNameBingLinks, getApiV1ProjectsByNameBingPageQueries, getApiV1ProjectsByNameBingPages, getApiV1ProjectsByNameBingQueries, getApiV1ProjectsByNameBingQueryHistory, getApiV1ProjectsByNameBingQueryPages, getApiV1ProjectsByNameBingSite, getApiV1ProjectsByNameBingSitemaps, getApiV1ProjectsByNameBingTraffic, getApiV1ProjectsByNameBingUrlChildren, getApiV1ProjectsByNameBingUrlTraffic, getApiV1ProjectsByNameSitemaps, postApiV1ProjectsByNameBingSitemaps, postApiV1ProjectsByNameBingSync } from '@canonry/canonry-api-client'
-import type { CitationState, ComputedTransition, McpProfileDto } from '@canonry/canonry-contracts'
+import { cdpScreenshotRequestSchema, emptyGapAnalysis, metricsWindowSchema } from '@canonry/canonry-contracts'
+import type { CdpScreenshotResultDto, CdpStatusDto, CitationState, ComputedTransition, McpProfileDto } from '@canonry/canonry-contracts'
 import { getApiV1McpProfile } from '@canonry/canonry-api-client'
+import type { IndexNowKeyRemoveResponseDto, IndexNowKeySetRequest, IndexNowStatusDto, IndexNowSubmissionsResponseDto, IndexNowSubmitRequest, IndexNowSubmitResponseDto } from '@canonry/canonry-contracts'
+import { deleteApiV1ProjectsByNameIndexnow, getApiV1ProjectsByNameIndexnow, getApiV1ProjectsByNameIndexnowSubmissions, postApiV1ProjectsByNameIndexnowSubmit, putApiV1ProjectsByNameIndexnow } from '@canonry/canonry-api-client'
+import type { WebAnalyticsAiReferralsResponse, WebAnalyticsConnectRequest, WebAnalyticsConnectResponse, WebAnalyticsDisconnectResponse, WebAnalyticsProvidersResponse, WebAnalyticsStatusResponse, WebAnalyticsSyncRequest, WebAnalyticsSyncResponse } from '@canonry/canonry-contracts'
+import { deleteApiV1ProjectsByNameWebAnalyticsConnectionsByProvider, getApiV1ProjectsByNameWebAnalyticsAiReferrals, getApiV1ProjectsByNameWebAnalyticsStatus, getApiV1WebAnalyticsProviders, postApiV1ProjectsByNameWebAnalyticsConnect, postApiV1ProjectsByNameWebAnalyticsSync } from '@canonry/canonry-api-client'
 import type { MetricsWindow, TrendSurface, TrendsResponse } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameTrends } from '@canonry/canonry-api-client'
 import type { AgentJourneyDetailResponse, AgentJourneysQuery, AgentJourneysResponse, JourneyDetailQuery, JourneyDetailResponse, JourneySummaryQuery, JourneySummaryResponse, JourneysQuery, JourneysResponse } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameTrafficAgentJourneys, getApiV1ProjectsByNameTrafficAgentJourneysByJourneyId, getApiV1ProjectsByNameJourneys, getApiV1ProjectsByNameJourneysByVisitorKey, getApiV1ProjectsByNameJourneysSummary } from '@canonry/canonry-api-client'
 
-import { getApiV1ProjectsByNameGbpLocalPostAttempt } from '@canonry/canonry-api-client'
+import { gbpReviewReplyAttemptSchema, type GbpReviewReplyAttempt, type GbpReviewReplyLookup, gbpReviewReplyReceiptSchema, type GbpReviewReplyRequest, type GbpReviewReplyReceipt } from '@canonry/canonry-contracts'
+import { getApiV1ProjectsByNameGbpLocalPostAttempt, getApiV1ProjectsByNameGbpReviewsAttempt, postApiV1ProjectsByNameGbpReviewsReply } from '@canonry/canonry-api-client'
 import type { GbpLocalPostList, GbpLocalPostDto, GbpLocalPostCreate, GbpLocalPostAttempt, GbpLiveReviews } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameGbpLocalPosts, getApiV1ProjectsByNameGbpLocalPost, getApiV1ProjectsByNameGbpReviewsLive, postApiV1ProjectsByNameGbpLocalPosts } from '@canonry/canonry-api-client'
 import type { TrafficSamplesQuery, TrafficSamplesResponse, TrafficUnrecognizedAgentsQuery, TrafficUnrecognizedAgentsResponse } from '@canonry/canonry-contracts'
@@ -28,6 +46,7 @@ import { getApiV1ProjectsByNameGaAcquisition } from '@canonry/canonry-api-client
 import type { AuditHistoryOptions } from '@canonry/canonry-contracts'
 import type { ReferralAssessment, ReferralAssessmentQuery } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameTrafficReferralAssessment } from '@canonry/canonry-api-client'
+import { getApiV1ProjectsByNameAnswerMentions } from '@canonry/canonry-api-client'
 import { getApiV1ProjectsByNameCompetitorSuggestions } from '@canonry/canonry-api-client'
 import { postApiV1ProjectsByNameCompetitorChangesPreview } from '@canonry/canonry-api-client'
 
@@ -51,7 +70,7 @@ import type { ProjectSetupDto, RunCompletenessDto, RunFillRequest, RunFillRespon
 import { getApiV1ProjectsByNameAgentConversations, getApiV1ProjectsByNameAgentConversationsById, postApiV1ProjectsByNameAgentConversations, postApiV1ProjectsByNameAgentConversationsByIdResume, deleteApiV1ProjectsByNameAgentConversationsById } from '@canonry/canonry-api-client'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { detectAgentRuntime, normalizeAgentSlug, USAGE_TELEMETRY_HEADERS, type OutcomeSurface } from '@canonry/canonry-contracts'
-import { CliError, EXIT_SYSTEM_ERROR, EXIT_USER_ERROR } from './cli-error.js'
+import { CliError, EXIT_SYSTEM_ERROR, EXIT_USER_ERROR, parseCliInput } from './cli-error.js'
 import { loadConfig } from './config.js'
 import { connectionFailureMessage, httpErrorDetails, isConnectionFailure, redactRequestTarget } from './client-reliability.js'
 import type { FailedRunSummary } from './data-refresh.js'
@@ -146,7 +165,7 @@ import type {
   SiteCrawlNeighborsResponseDto,
   SiteCrawlDeadLinksResponseDto,
   SiteHealthChangesResponseDto,
-  SiteHealthLinkKind,
+  CrawlGraphSelection,
   SiteHealthPathResponseDto,
   SiteHealthSubgraphResponseDto,
   SnapshotDiffResponse,
@@ -161,6 +180,8 @@ import type {
   BrandMetricsDto,
   CompetitorLandscapeQuery,
   CompetitorLandscapeResponse,
+  AnswerMentionsQuery,
+  AnswerMentionsResponse,
   CompetitorSuggestionsQuery,
   CompetitorSuggestionsResponse,
   CompetitorChangePreviewRequest,
@@ -168,21 +189,33 @@ import type {
   GapAnalysisDto,
   SourceBreakdownDto,
   VisibilityStatsDto,
+  QueryTopicListDto,
+  QueryTopicDto,
+  QueryTopicCreateRequest,
+  QueryTopicUpdateRequest,
+  QueryTopicDeleteResultDto,
+  QueryTopicAssignmentsResultDto,
   VisibilityCompareDto,
   VisibilityCompareSelection,
   LocationContext,
   WordpressAuditDto,
   WordpressBulkMetaResultDto,
+  WordpressCreatePostInput,
   WordpressDiffDto,
   WordpressEnv,
+  WordpressListPostsInput,
   WordpressLlmsTxtDto,
   WordpressManualAssistDto,
   WordpressMediaDto,
   WordpressMediaMimeType,
   WordpressOnboardResultDto,
   WordpressPageDetailDto,
-  WordpressPageSummaryDto,
-  WordpressSchemaBlockDto,
+  WordpressPageListDto,
+  WordpressPageSchemaDto,
+  WordpressStagingStatusDto,
+  WordpressPostCreateDto,
+  WordpressPostDetailDto,
+  WordpressPostListDto,
   WordpressSchemaDeployResultDto,
   WordpressSchemaStatusResultDto,
   WebflowConnectRequest,
@@ -227,6 +260,7 @@ import type {
   WebflowUploadAssetRequest,
   WebflowUploadedAsset,
   WordpressStatusDto,
+  WordpressUpdatePostInput,
   GaConnectResponse,
   GA4PropertiesDto,
   GaStatusResponse,
@@ -308,6 +342,9 @@ import type {
   GbpPlaceDetailsListResponse,
   GbpReviewListResponse,
   GbpSummaryDto,
+  GscReportDto,
+  GscReportParams,
+  GscSiteListResponseDto,
   GscPerformanceResponseDto,
   GscPerformanceDailyDto,
   GscTopPagesDto,
@@ -325,6 +362,7 @@ import type {
   HealthSnapshotDto,
   CitationVisibilityResponse,
   CitationUrlsResponse,
+  CitedSocialLookupRequest,
   CitedSocialLookupResponse,
   CitedSocialResponse,
   SourceOwnerDto,
@@ -358,6 +396,7 @@ import type {
   ContentTargetDismissalsResponseDto,
   ContentTargetDismissRequest,
   DomainClassificationsResponseDto,
+  RecommendationExplanationDto,
   RecommendationBriefDto,
   WinnabilityClass,
   CompetitorDto,
@@ -365,7 +404,12 @@ import type {
   CompetitorEntry,
   KeywordDto,
   QueryDto,
+  AnalyticsReport,
+  ProjectOverviews,
+  SiteCrawlGraphResponseDto,
+  SiteHealthLinkKind,
   ProjectOverviewDto,
+  ProjectOverviewSummaryDto,
   ProjectSearchResponseDto,
   QueryClass,
   SearchHitKind,
@@ -380,6 +424,9 @@ import type {
   TrafficSourceListResponse,
   TrafficStatusResponse,
   TrafficEventsResponse,
+  TrafficPagesResponse,
+  TrafficPagesSort,
+  AiReferralEngine,
   TrafficSeriesGranularity,
   TrafficConnectCloudRunRequest,
   TrafficConnectWordpressRequest,
@@ -388,6 +435,8 @@ import type {
   TrafficConnectCloudflareResponse,
   TrafficSyncResponse,
   TrafficBackfillResponse,
+  TrafficLogImportRequest,
+  TrafficLogImportResponse,
   DiscoverySessionDto,
   DiscoverySessionDetailDto,
   DiscoveryHarvestDto,
@@ -424,6 +473,7 @@ import type {
 } from '@canonry/canonry-contracts'
 import {
   createClient as createHeyClient,
+  InvalidPathParameterError,
   type Client,
   // Agent (canonry-local routes — included in SDK since codegen was set to
   // `includeCanonryLocal: true` in v4.50.0; previously called via raw fetch).
@@ -442,7 +492,11 @@ import {
   deleteApiV1ProjectsByName,
   getApiV1ProjectsByNameDeletePreview,
   getApiV1ProjectsByNameExport,
+  getApiV1ProjectOverviews,
+  getApiV1ProjectsByNameAnalyticsReport,
+  getApiV1ProjectsByNameAgentReadinessGraph,
   getApiV1ProjectsByNameOverview,
+  getApiV1ProjectsByNameOverviewSummary,
   getApiV1ProjectsByNameSearch,
   getApiV1ProjectsByNameTrafficAnalytics,
   getApiV1ProjectsByNameOrganicEvidence,
@@ -461,6 +515,11 @@ import {
   deleteApiV1ProjectsByNameKeywords,
   postApiV1ProjectsByNameKeywordsGenerate,
   getApiV1ProjectsByNameCompetitors,
+  getApiV1ProjectsByNameTopics,
+  postApiV1ProjectsByNameTopics,
+  patchApiV1ProjectsByNameTopicsByTopic,
+  deleteApiV1ProjectsByNameTopicsByTopic,
+  putApiV1ProjectsByNameTopicAssignments,
   postApiV1ProjectsByNameCompetitors,
   putApiV1ProjectsByNameCompetitorsByDomainAliases,
   getApiV1ProjectsByNameCompetitorAutoAliases,
@@ -474,6 +533,8 @@ import {
   postApiV1ProjectsByNameResultsClear,
   postApiV1ProjectsByNameRuns,
   getApiV1ProjectsByNameRunsLatest,
+  getApiV1Runs,
+  type GetApiV1RunsData,
   getApiV1RunsAttention,
   getApiV1RunsById,
   postApiV1RunsByIdCancel,
@@ -608,6 +669,7 @@ import {
   getApiV1ProjectsByNameGbpSummary,
   // GSC
   postApiV1ProjectsByNameGoogleGscSync,
+  getApiV1ProjectsByNameGoogleGscReport,
   getApiV1ProjectsByNameGoogleGscPerformance,
   getApiV1ProjectsByNameGoogleGscPerformanceDaily,
   getApiV1ProjectsByNameGoogleGscTopPages,
@@ -667,10 +729,12 @@ import {
   postApiV1ProjectsByNameTrafficSourcesByIdBackfill,
   postApiV1ProjectsByNameTrafficSourcesByIdReset,
   postApiV1ProjectsByNameTrafficSourcesByIdDeclareGap,
+  postApiV1ProjectsByNameTrafficImport,
   getApiV1ProjectsByNameTrafficSources,
   getApiV1ProjectsByNameTrafficStatus,
   getApiV1ProjectsByNameTrafficSourcesById,
   getApiV1ProjectsByNameTrafficEvents,
+  getApiV1ProjectsByNameTrafficPages,
   // Discovery
   postApiV1ProjectsByNameDiscoverRun,
   getApiV1ProjectsByNameDiscoverSessions,
@@ -732,6 +796,10 @@ import {
   getApiV1ProjectsByNameWordpressStatus,
   getApiV1ProjectsByNameWordpressPages,
   getApiV1ProjectsByNameWordpressPage,
+  getApiV1ProjectsByNameWordpressPosts,
+  getApiV1ProjectsByNameWordpressPostsById,
+  postApiV1ProjectsByNameWordpressPosts,
+  patchApiV1ProjectsByNameWordpressPostsById,
   postApiV1ProjectsByNameWordpressMedia,
   postApiV1ProjectsByNameWordpressPages,
   putApiV1ProjectsByNameWordpressPage,
@@ -760,6 +828,7 @@ import {
   postApiV1ProjectsByNameContentDismissals,
   deleteApiV1ProjectsByNameContentDismissalsByTargetRef,
   getApiV1ProjectsByNameContentDomainClassifications,
+  getApiV1ProjectsByNameContentRecommendationsByTargetRefAnalysis,
   getApiV1ProjectsByNameContentRecommendationsByTargetRefBrief,
   postApiV1ProjectsByNameContentRecommendationsByTargetRefBrief,
   getApiV1ProjectsByNameHealthLatest,
@@ -970,24 +1039,7 @@ export interface ExportDto extends ProjectConfigExport {
   results?: unknown
 }
 
-/** CDP status DTO */
-export interface CdpStatusDto {
-  connected: boolean
-  endpoint?: string
-  version?: string
-  browserVersion?: string
-  targets: Array<{ name: string; alive: boolean; lastUsed?: string }>
-}
-
-/** CDP screenshot result DTO */
-export interface CdpScreenshotResultDto {
-  results: Array<{
-    target: string
-    screenshotPath: string
-    answerText: string
-    citations: { uri: string; title: string }[]
-  }>
-}
+export type { CdpScreenshotResultDto, CdpStatusDto } from '@canonry/canonry-contracts'
 
 /** Response shape of POST /projects/:name/discover/run */
 export interface DiscoveryRunStartResponse {
@@ -1228,6 +1280,11 @@ export class ApiClient {
     })
   }
 
+  /** Stop client-side polling promptly when the caller disconnects. */
+  get activeSignal(): AbortSignal | undefined {
+    return this.requestSignal()
+  }
+
   private requestSignal(signal?: AbortSignal): AbortSignal | undefined {
     const signals = [this.signal, usageTagStore.getStore()?.signal, signal]
       .filter((entry): entry is AbortSignal => entry !== undefined)
@@ -1298,6 +1355,7 @@ export class ApiClient {
       result = { ...received, request: received.request, response: received.response }
     } catch (err) {
       if (err instanceof CliError) throw err
+      if (err instanceof InvalidPathParameterError) throw new CliError({ code: err.code, message: err.message })
       const msg = describeError(err)
       if (traceEnabled) {
         process.stderr.write(`[trace] (sdk-call) → ERROR (${Date.now() - traceStart}ms): ${msg}\n`)
@@ -1509,6 +1567,10 @@ export class ApiClient {
 
   // ── Projects ────────────────────────────────────────────────────────────
 
+  async createProject(body: ProjectCreateRequest): Promise<ProjectDto> {
+    return this.invoke<ProjectDto>(() => postApiV1Projects({ client: this.heyClient, body }))
+  }
+
   async putProject(name: string, body: ProjectUpsertRequest): Promise<ProjectDto> {
     return this.invoke<ProjectDto>(() =>
       putApiV1ProjectsByName({ client: this.heyClient, path: { name }, body: body as never }),
@@ -1581,6 +1643,11 @@ export class ApiClient {
     return this.invoke<ApplyPreviewDto>(() => postApiV1ApplyPreview({ client: this.heyClient, body: config as never }))
   }
 
+  async getProjectOverviews({ location, since }: { location?: string; since?: string }): Promise<ProjectOverviews> {
+    return this.invoke<ProjectOverviews>(() =>
+      getApiV1ProjectOverviews({ client: this.heyClient, query: { location, since } }))
+  }
+
   async getProjectOverview(
     project: string,
     opts?: { location?: string; since?: string },
@@ -1589,7 +1656,20 @@ export class ApiClient {
       getApiV1ProjectsByNameOverview({
         client: this.heyClient,
         path: { name: project },
-        query: { location: opts?.location, since: opts?.since } as never,
+        query: { location: opts?.location, since: opts?.since },
+      }),
+    )
+  }
+
+  async getProjectOverviewSummary(
+    project: string,
+    opts?: { location?: string; since?: string },
+  ): Promise<ProjectOverviewSummaryDto> {
+    return this.invoke<ProjectOverviewSummaryDto>(() =>
+      getApiV1ProjectsByNameOverviewSummary({
+        client: this.heyClient,
+        path: { name: project },
+        query: { location: opts?.location, since: opts?.since },
       }),
     )
   }
@@ -1717,6 +1797,10 @@ export class ApiClient {
     )
   }
 
+  async deleteQueryById(project: string, id: string): Promise<void> {
+    await this.invoke<unknown>(() => deleteApiV1ProjectsByNameQueriesById({ client: this.heyClient, path: { name: project, id } }))
+  }
+
   async deleteQueries(project: string, queries: string[]): Promise<void> {
     await this.invoke<unknown>(() =>
       deleteApiV1ProjectsByNameQueries({ client: this.heyClient, path: { name: project }, body: { queries } }),
@@ -1774,9 +1858,56 @@ export class ApiClient {
     )
   }
 
+  async listQueryTopics(project: string): Promise<QueryTopicListDto> {
+    return this.invoke<QueryTopicListDto>(() =>
+      getApiV1ProjectsByNameTopics({ client: this.heyClient, path: { name: project } }),
+    )
+  }
+
+  async createQueryTopic(project: string, body: QueryTopicCreateRequest): Promise<QueryTopicDto> {
+    return this.invoke<QueryTopicDto>(() =>
+      postApiV1ProjectsByNameTopics({ client: this.heyClient, path: { name: project }, body }),
+    )
+  }
+
+  /** `topic` is the topic's id or name. */
+  async updateQueryTopic(project: string, topic: string, body: QueryTopicUpdateRequest): Promise<QueryTopicDto> {
+    return this.invoke<QueryTopicDto>(() =>
+      patchApiV1ProjectsByNameTopicsByTopic({ client: this.heyClient, path: { name: project, topic }, body }),
+    )
+  }
+
+  /** `topic` is the topic's id or name. Its queries return to Unassigned. */
+  async deleteQueryTopic(project: string, topic: string): Promise<QueryTopicDeleteResultDto> {
+    return this.invoke<QueryTopicDeleteResultDto>(() =>
+      deleteApiV1ProjectsByNameTopicsByTopic({ client: this.heyClient, path: { name: project, topic } }),
+    )
+  }
+
+  /** Put tracked queries into `topic` (id or name), or back to Unassigned with `null`. */
+  async setQueryTopicAssignments(project: string, topic: string | null, queries: string[]): Promise<QueryTopicAssignmentsResultDto> {
+    return this.invoke<QueryTopicAssignmentsResultDto>(() =>
+      putApiV1ProjectsByNameTopicAssignments({ client: this.heyClient, path: { name: project }, body: { topic, queries } }),
+    )
+  }
+
+  async deleteCompetitorById(project: string, id: string): Promise<void> {
+    await this.invoke<unknown>(() => deleteApiV1ProjectsByNameCompetitorsById({ client: this.heyClient, path: { name: project, id } }))
+  }
+
+  async replaceCompetitors(project: string, body: CompetitorReplaceRequest): Promise<CompetitorDto[]> {
+    return this.invoke<CompetitorDto[]>(() => putApiV1ProjectsByNameCompetitors({ client: this.heyClient, path: { name: project }, body }))
+  }
+
   async listCompetitors(project: string): Promise<CompetitorDto[]> {
     return this.invoke<CompetitorDto[]>(() =>
       getApiV1ProjectsByNameCompetitors({ client: this.heyClient, path: { name: project } }),
+    )
+  }
+
+  async getAnswerMentions(project: string, query: AnswerMentionsQuery = {}): Promise<AnswerMentionsResponse> {
+    return this.invoke<AnswerMentionsResponse>(() =>
+      getApiV1ProjectsByNameAnswerMentions({ client: this.heyClient, path: { name: project }, query }),
     )
   }
 
@@ -1865,6 +1996,16 @@ export class ApiClient {
   }
 
   // ── Runs / timeline / history / snapshots ───────────────────────────────
+
+  async runAdmission(project: string, selection?: 'manual' | 'scheduled'): Promise<RunAdmissionDto> {
+    return this.invoke<RunAdmissionDto>(() => getApiV1ProjectsByNameRunAdmission({
+      client: this.heyClient, path: { name: project }, query: { selection },
+    }))
+  }
+
+  async triggerAllRuns(body: TriggerAllRunsRequest): Promise<TriggerAllRunsResponse> {
+    return this.invoke<TriggerAllRunsResponse>(() => postApiV1Runs({ client: this.heyClient, body }))
+  }
 
   async triggerRun(project: string, body?: Record<string, unknown>): Promise<RunDto | RunDto[]> {
     return this.invoke<RunDto | RunDto[]>(() =>
@@ -2461,6 +2602,19 @@ export class ApiClient {
     )
   }
 
+  async pinMeasurementDraftCompetitor(
+    project: string,
+    request: MeasurementDraftPinCompetitorRequest,
+    idempotencyKey: string,
+  ): Promise<MeasurementDraftPinCompetitorResponse> {
+    return this.invoke<MeasurementDraftPinCompetitorResponse>(() =>
+      postApiV1ProjectsByNameMeasurementPlanDraftActionsPinCompetitor({
+        client: this.heyClient, path: { name: project }, body: request,
+        headers: { 'Idempotency-Key': idempotencyKey },
+      }),
+    )
+  }
+
   async upsertMeasurementDraftCompetitor(
     project: string,
     request: MeasurementPlanDraftUpsertCompetitorRequest,
@@ -2650,6 +2804,18 @@ export class ApiClient {
     )
   }
 
+  async listAllRuns(opts: {
+    limit?: number; since?: string; includeProbe?: boolean
+    kind?: string; status?: string; excludeKind?: string; excludeKinds?: string[]
+  } = {}): Promise<RunDto[]> {
+    const { includeProbe, ...filters } = opts
+    return this.invoke<RunDto[]>(() => getApiV1Runs({
+      client: this.heyClient,
+      // The API validates free-form CLI filters against the same enums as the project list.
+      query: { ...filters, includeProbe: includeProbe ? '1' : undefined } as GetApiV1RunsData['query'],
+    }))
+  }
+
   /** Read a response's exact failed run without substituting concurrent work. */
   async failedRun(project: string, kind: RunKind, runId: string): Promise<FailedRunSummary | null> {
     const [expectedProject, run] = await Promise.all([this.getProject(project), this.getRun(runId)])
@@ -2740,13 +2906,13 @@ export class ApiClient {
 
   // ── Analytics ───────────────────────────────────────────────────────────
 
-  /** `queryClass` reads branded or non-brand answers only; omitted pools both (server default). */
-  async getAnalyticsMetrics(project: string, window?: string, queryClass?: 'all' | 'branded' | 'non-brand'): Promise<BrandMetricsDto> {
+  /** `queryClass` reads branded or non-brand answers only; omitted pools both (server default). `topic` narrows to one topic's queries. */
+  async getAnalyticsMetrics(project: string, window?: string, queryClass?: 'all' | 'branded' | 'non-brand', topic?: string): Promise<BrandMetricsDto> {
     return this.invoke<BrandMetricsDto>(() =>
       getApiV1ProjectsByNameAnalyticsMetrics({
         client: this.heyClient,
         path: { name: project },
-        query: { window, queryClass } as never,
+        query: { window, queryClass, topic } as never,
       }),
     )
   }
@@ -2765,6 +2931,39 @@ export class ApiClient {
     )
   }
 
+  async getAnalyticsReport(
+    project: string,
+    options: { window?: string; topic?: string; limit?: number; offset?: number; includeByQuery?: boolean; queryClass?: 'all' | 'branded' | 'non-brand' },
+  ): Promise<AnalyticsReport> {
+    const { window, queryClass, topic, limit, offset, includeByQuery } = options
+    try {
+      return await this.invoke<AnalyticsReport>(() =>
+        getApiV1ProjectsByNameAnalyticsReport({
+          client: this.heyClient, path: { name: project },
+          query: {
+            window: parseCliInput(metricsWindowSchema.optional(), window, 'Analytics window'),
+            queryClass, topic, limit, offset,
+            includeByQuery: includeByQuery === undefined ? undefined : includeByQuery ? 'true' : 'false',
+          },
+        }))
+    } catch (error) {
+      // A newer CLI can point to an engine that predates the composite.
+      if (!(error instanceof CliError) || error.details?.httpStatus !== 404) throw error
+      // The bundled SPA host names missing API routes. Preserve domain 404s
+      // (for example a missing project or topic) without three more requests.
+      const missingRoute = error.code === 'NOT_FOUND' && error.message.startsWith("API route '")
+      if (error.code !== 'API_ERROR' && !missingRoute) throw error
+      const [metrics, gaps, sources] = await Promise.all([
+        this.getAnalyticsMetrics(project, window, queryClass, topic),
+        this.getAnalyticsGaps(project, window),
+        this.getAnalyticsSources(project, options),
+      ])
+      // Older gap endpoints classify the latest sweep even outside the
+      // requested window. The sources run count is measured before filtering.
+      return { metrics, gaps: sources.runCount === 0 ? emptyGapAnalysis(gaps.window) : gaps, sources }
+    }
+  }
+
   async getAnalyticsGaps(project: string, window?: string): Promise<GapAnalysisDto> {
     return this.invoke<GapAnalysisDto>(() =>
       getApiV1ProjectsByNameAnalyticsGaps({
@@ -2780,25 +2979,37 @@ export class ApiClient {
     opts: {
       window?: string
       limit?: number
+      offset?: number
       runId?: string
       queryClass?: 'all' | 'branded' | 'non-brand'
       /** Omit to keep the server default (byQuery included). */
       includeByQuery?: boolean
+      /** Pool only the newest N sweeps in the window. */
+      lastSweeps?: number
     } = {},
   ): Promise<SourceBreakdownDto> {
-    return this.invoke<SourceBreakdownDto>(() =>
+    const result = await this.invoke<SourceBreakdownDto>(() =>
       getApiV1ProjectsByNameAnalyticsSources({
         client: this.heyClient,
         path: { name: project },
         query: {
           window: opts.window,
           limit: opts.limit,
+          offset: opts.offset,
           runId: opts.runId,
           queryClass: opts.queryClass,
           ...(opts.includeByQuery === undefined ? {} : { includeByQuery: opts.includeByQuery ? 'true' : 'false' }),
+          ...(opts.lastSweeps === undefined ? {} : { lastSweeps: opts.lastSweeps }),
         } as never,
       }),
     )
+    if (opts.offset && result.offset !== opts.offset) {
+      throw new CliError({
+        code: 'NOT_IMPLEMENTED',
+        message: 'This server did not apply the source offset. Upgrade the server or omit the offset.',
+      })
+    }
+    return result
   }
 
   // ── Settings / providers / snapshot / telemetry ─────────────────────────
@@ -2983,12 +3194,12 @@ export class ApiClient {
     )
   }
 
-  async deleteSchedule(project: string, kind?: string): Promise<void> {
+  async deleteSchedule(project: string, kind?: string, expectedUpdatedAt?: string): Promise<void> {
     await this.invoke<unknown>(() =>
       deleteApiV1ProjectsByNameSchedule({
         client: this.heyClient,
         path: { name: project },
-        query: kind ? ({ kind } as never) : undefined,
+        query: { kind, expectedUpdatedAt } as never,
       }),
     )
   }
@@ -3079,17 +3290,18 @@ export class ApiClient {
     )
   }
 
-  async googleDisconnect(project: string, type: string): Promise<void> {
+  async googleDisconnect(project: string, type: string, confirmShared?: string): Promise<void> {
     await this.invoke<unknown>(() =>
       deleteApiV1ProjectsByNameGoogleConnectionsByType({
         client: this.heyClient,
+        query: { confirmShared },
         path: { name: project, type } as never,
       }),
     )
   }
 
-  async googleProperties(project: string): Promise<{ sites: Array<{ siteUrl: string; permissionLevel: string }> }> {
-    return this.invoke<{ sites: Array<{ siteUrl: string; permissionLevel: string }> }>(() =>
+  async googleProperties(project: string): Promise<GscSiteListResponseDto> {
+    return this.invoke<GscSiteListResponseDto>(() =>
       getApiV1ProjectsByNameGoogleProperties({ client: this.heyClient, path: { name: project } }),
     )
   }
@@ -3410,6 +3622,49 @@ export class ApiClient {
   async readGbpReviewsLive(project: string, query: {accountName:string;locationName:string}): Promise<GbpLiveReviews> {
     return this.invoke<GbpLiveReviews>(() => getApiV1ProjectsByNameGbpReviewsLive({client:this.heyClient,path:{name:project},query}))
   }
+  async getGbpReviewReplyAttempt(project: string, query: GbpReviewReplyLookup): Promise<GbpReviewReplyAttempt> {
+    const result = await this.invoke<unknown>(() =>
+      getApiV1ProjectsByNameGbpReviewsAttempt({ client: this.heyClient, path: { name: project }, query, redirect: 'error' }),
+    )
+    const receipt = gbpReviewReplyAttemptSchema.safeParse(result)
+    if (!receipt.success || receipt.data.attemptId !== query.attemptId ||
+        receipt.data.reviewName !== query.reviewName || receipt.data.commentDigest !== query.commentDigest) {
+      throw new CliError({
+        code: 'UNKNOWN_OUTCOME',
+        message: 'The saved attempt does not match the requested reply. Check Google and do not resend.',
+        details: { reason: 'gbp-reply-uncertain' },
+        exitCode: EXIT_SYSTEM_ERROR,
+      })
+    }
+    return receipt.data
+  }
+  async replyToGbpReview(project: string, body: GbpReviewReplyRequest): Promise<GbpReviewReplyReceipt> {
+    const uncertain = () => new CliError({
+      code: 'UNKNOWN_OUTCOME',
+      message: 'The reply could not be confirmed. Check the live review before taking further action. Do not resend.',
+      details: { reason: 'gbp-reply-uncertain' },
+      exitCode: EXIT_SYSTEM_ERROR,
+    })
+    let result: unknown
+    try {
+      result = await this.invoke<unknown>(() =>
+        postApiV1ProjectsByNameGbpReviewsReply({ client: this.heyClient, path: { name: project }, body, redirect: 'error' }),
+      )
+    } catch (error) {
+      // A server error can follow Google's acceptance if the receipt write failed.
+      if (error instanceof CliError) {
+        const reason = error.details?.reason
+        const refused = error.code === 'PROVIDER_ERROR' &&
+          (reason === 'gbp-reply-preflight' || reason === 'gbp-reply-rejected')
+        if (refused || (error.exitCode === EXIT_USER_ERROR && error.code !== 'API_ERROR')) throw error
+      }
+      throw uncertain()
+    }
+    const receipt = gbpReviewReplyReceiptSchema.safeParse(result)
+    if (!receipt.success || receipt.data.attemptId !== body.attemptId ||
+        receipt.data.reviewName !== body.reviewName || receipt.data.comment !== body.comment) throw uncertain()
+    return receipt.data
+  }
   async listGbpAccounts(project: string): Promise<GbpAccountListResponse> {
     return this.invoke<GbpAccountListResponse>(() =>
       getApiV1ProjectsByNameGbpAccounts({
@@ -3449,10 +3704,11 @@ export class ApiClient {
     )
   }
 
-  async disconnectGbp(project: string): Promise<void> {
+  async disconnectGbp(project: string, confirmShared?: string): Promise<void> {
     await this.invoke<unknown>(() =>
       deleteApiV1ProjectsByNameGbpConnection({
         client: this.heyClient,
+        query: { confirmShared },
         path: { name: project },
       }),
     )
@@ -3767,12 +4023,12 @@ export class ApiClient {
     )
   }
 
-  async listGbpKeywords(project: string, opts?: { locationName?: string }): Promise<GbpKeywordImpressionListResponse> {
+  async listGbpKeywords(project: string, opts?: { locationName?: string; month?: string }): Promise<GbpKeywordImpressionListResponse> {
     return this.invoke<GbpKeywordImpressionListResponse>(() =>
       getApiV1ProjectsByNameGbpKeywords({
         client: this.heyClient,
         path: { name: project },
-        query: opts?.locationName ? { locationName: opts.locationName } as never : undefined,
+        query: opts,
       }),
     )
   }
@@ -3852,6 +4108,12 @@ export class ApiClient {
         path: { name: project },
         body: body ?? {},
       }),
+    )
+  }
+
+  async gscReport(project: string, params: GscReportParams): Promise<GscReportDto> {
+    return this.invoke<GscReportDto>(() =>
+      getApiV1ProjectsByNameGoogleGscReport({ client: this.heyClient, path: { name: project }, query: params }),
     )
   }
 
@@ -4101,6 +4363,40 @@ export class ApiClient {
     )
   }
 
+  /** The project's IndexNow key (masked), key file address and last submission. */
+  async indexNowStatus(project: string): Promise<IndexNowStatusDto> {
+    return this.invoke<IndexNowStatusDto>(() =>
+      getApiV1ProjectsByNameIndexnow({ client: this.heyClient, path: { name: project } }),
+    )
+  }
+
+  /** Save or replace the project's IndexNow key. The answer masks the key. */
+  async indexNowSetKey(project: string, body: IndexNowKeySetRequest): Promise<IndexNowStatusDto> {
+    return this.invoke<IndexNowStatusDto>(() =>
+      putApiV1ProjectsByNameIndexnow({ client: this.heyClient, path: { name: project }, body }),
+    )
+  }
+
+  async indexNowRemoveKey(project: string): Promise<IndexNowKeyRemoveResponseDto> {
+    return this.invoke<IndexNowKeyRemoveResponseDto>(() =>
+      deleteApiV1ProjectsByNameIndexnow({ client: this.heyClient, path: { name: project } }),
+    )
+  }
+
+  /** Recorded IndexNow submissions, newest first. */
+  async indexNowSubmissions(project: string, query?: { limit?: number }): Promise<IndexNowSubmissionsResponseDto> {
+    return this.invoke<IndexNowSubmissionsResponseDto>(() =>
+      getApiV1ProjectsByNameIndexnowSubmissions({ client: this.heyClient, path: { name: project }, query }),
+    )
+  }
+
+  /** Send URLs to IndexNow, or preview them with `dryRun`. */
+  async indexNowSubmit(project: string, body: IndexNowSubmitRequest): Promise<IndexNowSubmitResponseDto> {
+    return this.invoke<IndexNowSubmitResponseDto>(() =>
+      postApiV1ProjectsByNameIndexnowSubmit({ client: this.heyClient, path: { name: project }, body }),
+    )
+  }
+
   async bingSync(project: string): Promise<RunDto> {
     return this.invoke<RunDto>(() =>
       postApiV1ProjectsByNameBingSync({ client: this.heyClient, path: { name: project } }),
@@ -4213,8 +4509,11 @@ export class ApiClient {
   }
 
   async cdpScreenshot(query: string, targets?: string[]): Promise<CdpScreenshotResultDto> {
+    const body = parseCliInput(cdpScreenshotRequestSchema, { query, targets }, 'The browser query')
+    // Older hosts echo the input label. Send the canonical short name so
+    // requesting the provider ID also yields a valid result on those hosts.
     return this.invoke<CdpScreenshotResultDto>(() =>
-      postApiV1CdpScreenshot({ client: this.heyClient, body: { query, targets } }),
+      postApiV1CdpScreenshot({ client: this.heyClient, body: { query: body.query, targets: body.targets ? ['chatgpt'] : undefined } }),
     )
   }
 
@@ -4295,6 +4594,51 @@ export class ApiClient {
         // `--only` is forwarded verbatim: the server validates it against
         // `gaSyncOnlySchema` and names the accepted values in its 400.
         body: (body ?? {}) as never,
+      }),
+    )
+  }
+
+  async webAnalyticsProviders(): Promise<WebAnalyticsProvidersResponse> {
+    return this.invoke<WebAnalyticsProvidersResponse>(() =>
+      getApiV1WebAnalyticsProviders({ client: this.heyClient }),
+    )
+  }
+
+  async webAnalyticsConnect(project: string, body: WebAnalyticsConnectRequest): Promise<WebAnalyticsConnectResponse> {
+    return this.invoke<WebAnalyticsConnectResponse>(() =>
+      postApiV1ProjectsByNameWebAnalyticsConnect({ client: this.heyClient, path: { name: project }, body }),
+    )
+  }
+
+  async webAnalyticsDisconnect(project: string, provider: string, targetKey?: string): Promise<WebAnalyticsDisconnectResponse> {
+    return this.invoke<WebAnalyticsDisconnectResponse>(() =>
+      deleteApiV1ProjectsByNameWebAnalyticsConnectionsByProvider({
+        client: this.heyClient,
+        path: { name: project, provider },
+        ...(targetKey ? { query: { targetKey } } : {}),
+      }),
+    )
+  }
+
+  async webAnalyticsStatus(project: string): Promise<WebAnalyticsStatusResponse> {
+    return this.invoke<WebAnalyticsStatusResponse>(() =>
+      getApiV1ProjectsByNameWebAnalyticsStatus({ client: this.heyClient, path: { name: project } }),
+    )
+  }
+
+  async webAnalyticsSync(project: string, body: WebAnalyticsSyncRequest = {}): Promise<WebAnalyticsSyncResponse> {
+    return this.invoke<WebAnalyticsSyncResponse>(() =>
+      postApiV1ProjectsByNameWebAnalyticsSync({ client: this.heyClient, path: { name: project }, body }),
+    )
+  }
+
+  async webAnalyticsAiReferrals(project: string, params?: Record<string, string>): Promise<WebAnalyticsAiReferralsResponse> {
+    return this.invoke<WebAnalyticsAiReferralsResponse>(() =>
+      getApiV1ProjectsByNameWebAnalyticsAiReferrals({
+        client: this.heyClient,
+        path: { name: project },
+        // Forwarded verbatim: the server validates the window, dates, limit and provider.
+        query: params as never,
       }),
     )
   }
@@ -4485,6 +4829,16 @@ export class ApiClient {
     )
   }
 
+  async trafficImport(project: string, body: TrafficLogImportRequest): Promise<TrafficLogImportResponse> {
+    return this.invoke<TrafficLogImportResponse>(() =>
+      postApiV1ProjectsByNameTrafficImport({
+        client: this.heyClient,
+        path: { name: project },
+        body,
+      }),
+    )
+  }
+
   async trafficStatus(project: string): Promise<TrafficStatusResponse> {
     return this.invoke<TrafficStatusResponse>(() =>
       getApiV1ProjectsByNameTrafficStatus({ client: this.heyClient, path: { name: project } }),
@@ -4567,6 +4921,34 @@ export class ApiClient {
           cursor: params?.cursor,
           groupBy: params?.groupBy,
         } as never,
+      }),
+    )
+  }
+
+  /** Per page: AI crawler hits, AI user fetches, AI referral arrivals and cited answers, over one window. */
+  async trafficPages(
+    project: string,
+    params: {
+      since?: string; until?: string; sourceId?: string; domain?: string; path?: string; pathClass?: string
+      sort?: TrafficPagesSort; engine?: AiReferralEngine; limit?: number; cursor?: string
+    } = {},
+  ): Promise<TrafficPagesResponse> {
+    return this.invoke<TrafficPagesResponse>(() =>
+      getApiV1ProjectsByNameTrafficPages({
+        client: this.heyClient,
+        path: { name: project },
+        query: {
+          since: params.since,
+          until: params.until,
+          sourceId: params.sourceId,
+          domain: params.domain,
+          path: params.path,
+          pathClass: params.pathClass,
+          sort: params.sort,
+          engine: params.engine,
+          limit: params.limit,
+          cursor: params.cursor,
+        },
       }),
     )
   }
@@ -4895,6 +5277,12 @@ export class ApiClient {
   }
 
   /** Exact durable counters and lifecycle state for one non-probe site-audit run. */
+  async listAgentReadinessRuns(project: string, limit?: number): Promise<SiteHealthScansResponseDto> {
+    return this.invoke<SiteHealthScansResponseDto>(() => getApiV1ProjectsByNameAgentReadinessRuns({
+      client: this.heyClient, path: { name: project }, query: { limit },
+    }))
+  }
+
   async getTechnicalAeoProgress(project: string, runId: string): Promise<SiteAuditRunProgressDto> {
     return this.invoke<SiteAuditRunProgressDto>(() =>
       getApiV1ProjectsByNameAgentReadinessRunsByRunIdProgress({
@@ -4945,6 +5333,14 @@ export class ApiClient {
   }
 
   /** Bounded semantic Agent Readiness neighborhood; this never returns visualization layout. */
+  async getSiteHealthGraph(
+    project: string,
+    { runId, linkKind, maxNodes = 25, maxEdges = 50 }: CrawlGraphSelection,
+  ): Promise<SiteCrawlGraphResponseDto> {
+    return this.invoke<SiteCrawlGraphResponseDto>(() =>
+      getApiV1ProjectsByNameAgentReadinessGraph({ client: this.heyClient, path: { name: project }, query: { runId, linkKind, maxNodes, maxEdges } }))
+  }
+
   async getSiteHealthSubgraph(
     project: string,
     opts?: { runId?: string; nodeKey?: string; url?: string; hops?: number; maxNodes?: number; maxEdges?: number },
@@ -5013,6 +5409,8 @@ export class ApiClient {
     opts?: {
       runId?: string
       date?: string
+      nodeKey?: string
+      healthState?: string
       inventoryEligible?: boolean
       fetchState?: string
       indexabilityState?: string
@@ -5031,6 +5429,8 @@ export class ApiClient {
         query: {
           runId: opts?.runId,
           date: opts?.date,
+          nodeKey: opts?.nodeKey,
+          healthState: opts?.healthState,
           inventoryEligible: opts?.inventoryEligible,
           fetchState: opts?.fetchState,
           indexabilityState: opts?.indexabilityState,
@@ -5357,8 +5757,8 @@ export class ApiClient {
   async wordpressPages(
     project: string,
     env?: WordpressEnv,
-  ): Promise<{ env: WordpressEnv; pages: WordpressPageSummaryDto[] }> {
-    return this.invoke<{ env: WordpressEnv; pages: WordpressPageSummaryDto[] }>(() =>
+  ): Promise<WordpressPageListDto> {
+    return this.invoke<WordpressPageListDto>(() =>
       getApiV1ProjectsByNameWordpressPages({
         client: this.heyClient,
         path: { name: project },
@@ -5373,6 +5773,56 @@ export class ApiClient {
         client: this.heyClient,
         path: { name: project },
         query: { slug, env },
+      }),
+    )
+  }
+
+  async wordpressListPosts(
+    project: string,
+    query: WordpressListPostsInput & { env?: WordpressEnv } = {},
+  ): Promise<WordpressPostListDto> {
+    return this.invoke<WordpressPostListDto>(() =>
+      getApiV1ProjectsByNameWordpressPosts({
+        client: this.heyClient,
+        path: { name: project },
+        query,
+      }),
+    )
+  }
+
+  async wordpressGetPost(project: string, id: number, env?: WordpressEnv): Promise<WordpressPostDetailDto> {
+    return this.invoke<WordpressPostDetailDto>(() =>
+      getApiV1ProjectsByNameWordpressPostsById({
+        client: this.heyClient,
+        path: { name: project, id },
+        query: { env },
+      }),
+    )
+  }
+
+  async wordpressCreatePost(
+    project: string,
+    body: WordpressCreatePostInput & { env?: WordpressEnv },
+  ): Promise<WordpressPostCreateDto> {
+    return this.invoke<WordpressPostCreateDto>(() =>
+      postApiV1ProjectsByNameWordpressPosts({
+        client: this.heyClient,
+        path: { name: project },
+        body,
+      }),
+    )
+  }
+
+  async wordpressUpdatePost(
+    project: string,
+    id: number,
+    body: WordpressUpdatePostInput & { env?: WordpressEnv },
+  ): Promise<WordpressPostDetailDto> {
+    return this.invoke<WordpressPostDetailDto>(() =>
+      patchApiV1ProjectsByNameWordpressPostsById({
+        client: this.heyClient,
+        path: { name: project, id },
+        body,
       }),
     )
   }
@@ -5464,8 +5914,8 @@ export class ApiClient {
     project: string,
     slug: string,
     env?: WordpressEnv,
-  ): Promise<{ env: WordpressEnv; slug: string; blocks: WordpressSchemaBlockDto[] }> {
-    return this.invoke<{ env: WordpressEnv; slug: string; blocks: WordpressSchemaBlockDto[] }>(() =>
+  ): Promise<WordpressPageSchemaDto> {
+    return this.invoke<WordpressPageSchemaDto>(() =>
       getApiV1ProjectsByNameWordpressSchema({
         client: this.heyClient,
         path: { name: project },
@@ -5575,18 +6025,8 @@ export class ApiClient {
     )
   }
 
-  async wordpressStagingStatus(project: string): Promise<{
-    stagingConfigured: boolean
-    stagingUrl: string | null
-    wpStagingActive: boolean
-    adminUrl: string
-  }> {
-    return this.invoke<{
-      stagingConfigured: boolean
-      stagingUrl: string | null
-      wpStagingActive: boolean
-      adminUrl: string
-    }>(() =>
+  async wordpressStagingStatus(project: string): Promise<WordpressStagingStatusDto> {
+    return this.invoke<WordpressStagingStatusDto>(() =>
       getApiV1ProjectsByNameWordpressStagingStatus({ client: this.heyClient, path: { name: project } }),
     )
   }
@@ -5683,6 +6123,20 @@ export class ApiClient {
     )
   }
 
+  async analyzeContent(project: string, targetRef: string, body: RecommendationExplainRequest): Promise<RecommendationExplanationDto> {
+    return this.invoke<RecommendationExplanationDto>(() =>
+      postApiV1ProjectsByNameContentRecommendationsByTargetRefAnalyze({ client: this.heyClient, path: { name: project, targetRef }, body }),
+    )
+  }
+
+  async getContentAnalysis(project: string, targetRef: string): Promise<RecommendationExplanationDto> {
+    return this.invoke<RecommendationExplanationDto>(() =>
+      getApiV1ProjectsByNameContentRecommendationsByTargetRefAnalysis({
+        client: this.heyClient, path: { name: project, targetRef },
+      }),
+    )
+  }
+
   async getContentBrief(project: string, targetRef: string): Promise<RecommendationBriefDto> {
     return this.invoke<RecommendationBriefDto>(() =>
       getApiV1ProjectsByNameContentRecommendationsByTargetRefBrief({
@@ -5750,7 +6204,7 @@ export class ApiClient {
   async getCitationUrls(
     project: string,
     query: {
-      window?: string; domain?: string; category?: string; provider?: string; queryClass?: string
+      window?: string; domain?: string; category?: string; provider?: string; queryClass?: string; query?: string
       newInLatest?: boolean; sort?: string; limit?: number; cursor?: string
     } = {},
   ): Promise<CitationUrlsResponse> {
@@ -5764,6 +6218,7 @@ export class ApiClient {
           category: query.category,
           provider: query.provider,
           queryClass: query.queryClass,
+          query: query.query,
           newInLatest: query.newInLatest === undefined ? undefined : String(query.newInLatest),
           sort: query.sort,
           limit: query.limit === undefined ? undefined : String(query.limit),
@@ -5777,7 +6232,7 @@ export class ApiClient {
     project: string,
     query: {
       window?: string; platform?: string; owner?: string; competitor?: string; provider?: string; queryClass?: string
-      newInLatest?: boolean; sort?: string; limit?: number; cursor?: string
+      query?: string; newInLatest?: boolean; sort?: string; limit?: number; cursor?: string
     } = {},
   ): Promise<CitedSocialResponse> {
     return this.invoke<CitedSocialResponse>(() =>
@@ -5791,6 +6246,7 @@ export class ApiClient {
           competitor: query.competitor,
           provider: query.provider,
           queryClass: query.queryClass,
+          query: query.query,
           newInLatest: query.newInLatest === undefined ? undefined : String(query.newInLatest),
           sort: query.sort,
           limit: query.limit === undefined ? undefined : String(query.limit),
@@ -5800,7 +6256,7 @@ export class ApiClient {
     )
   }
 
-  async lookupCitedSocial(project: string, request: { limit?: number } = {}): Promise<CitedSocialLookupResponse> {
+  async lookupCitedSocial(project: string, request: CitedSocialLookupRequest = {}): Promise<CitedSocialLookupResponse> {
     return this.invoke<CitedSocialLookupResponse>(() =>
       postApiV1ProjectsByNameCitationsSocialLookup({ client: this.heyClient, path: { name: project }, body: request }),
     )
@@ -5830,10 +6286,12 @@ export class ApiClient {
       since?: string
       until?: string
       lastRuns?: number
-      groupBy?: 'provider'
+      groupBy?: 'provider' | 'topic'
       month?: string
       shareOfVoice?: boolean
       queryClass?: 'branded' | 'non-brand'
+      /** A topic id or name, or "Unassigned": narrows every figure to its current queries. */
+      topic?: string
     } = {},
   ): Promise<VisibilityStatsDto> {
     return this.invoke<VisibilityStatsDto>(() =>
@@ -5848,6 +6306,7 @@ export class ApiClient {
           month: opts.month,
           shareOfVoice: opts.shareOfVoice ? '1' : undefined,
           queryClass: opts.queryClass,
+          topic: opts.topic,
         } as never,
       }),
     )

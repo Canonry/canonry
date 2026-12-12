@@ -33,6 +33,8 @@ import { readMarketCompetitorNames } from './market-competitor-names.js'
  */
 export interface AnswerIdentity {
   projectDomains: string[]
+  /** Only explicit citation backfills compare prefixes. They never invalidate mention or competitor scoring. */
+  ownedUrlPrefixes: string[]
   projectBrandNames: string[]
   /** Stored competitors with every name they answer to, in the order read (by domain). */
   competitors: CompetitorIdentityInput[]
@@ -52,7 +54,7 @@ export interface AnswerIdentityFingerprint {
   competitors: string
 }
 
-type IdentityProject = Pick<typeof projects.$inferSelect, 'canonicalDomain' | 'ownedDomains' | 'displayName' | 'aliases'>
+type IdentityProject = Pick<typeof projects.$inferSelect, 'canonicalDomain' | 'ownedDomains' | 'ownedUrlPrefixes' | 'displayName' | 'aliases'>
 
 function hash(value: unknown): string {
   return crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex')
@@ -74,6 +76,7 @@ export function answerIdentityFrom(
     .sort(([left], [right]) => compareText(left, right))
   return {
     projectDomains,
+    ownedUrlPrefixes: project.ownedUrlPrefixes,
     projectBrandNames,
     competitors: [...competitorRows],
     marketNames: new Map(market.map(([domain, learned]) => [domain, learned])),
@@ -89,6 +92,7 @@ export function readAnswerIdentity(db: Pick<DatabaseClient, 'select'>, projectId
   const project = db.select({
     canonicalDomain: projects.canonicalDomain,
     ownedDomains: projects.ownedDomains,
+    ownedUrlPrefixes: projects.ownedUrlPrefixes,
     displayName: projects.displayName,
     aliases: projects.aliases,
   }).from(projects).where(eq(projects.id, projectId)).get()

@@ -75,6 +75,7 @@ Canonry stores the shared traffic evidence in these tables.
 | `ai_referral_events_hourly` | One row per `(project, source, hour, product, source_domain, evidence_type, landing_path, status)` — click-through arrivals rolled up by hour; a visitor's later same-site requests are not arrivals |
 | `ai_referral_visitors` | Recent AI arrivals by project, source, and visitor key. The key hashes the IP address, user agent, and engine to group follow-up requests across batches. |
 | `raw_event_samples` | Bounded forensic samples for spot checks. Source writes plus a startup/daily global sweep enforce 30-day retention; Cloudflare also uses a per-source, per-hour cap |
+| `traffic_log_import_hours` | One row per `(project, UTC hour)` an import read — fingerprints of the access-log lines already imported, so a line imported again is never counted twice, and the span of the hour the log covered, which a pulled source leaves to the log |
 
 Each `traffic_sources` row is one server-log integration for a project.
 Adapters today:
@@ -85,11 +86,13 @@ Adapters today:
 | [`wordpress`](#connecting-a-wordpress-source) | Pull | Canonry Traffic Logger REST endpoint | WordPress sites where you control wp-admin |
 | [`vercel`](#connecting-a-vercel-source) | Pull | Vercel project logs via the Vercel API | Sites deployed on Vercel |
 | [`cloudflare`](#connecting-a-cloudflare-source) | Direct push or Queue pull | A zone Worker selects edge events; Canonry either receives them directly or pulls them from Cloudflare Queues | Sites whose public traffic passes through Cloudflare |
+| [`generic-log`](#importing-an-access-log) | Import | nginx or Apache access-log files sent with `traffic import` | Sites on any other host, or log history from before a source was connected |
 
 Future adapters slot in by implementing the same contract.
 Cloud Run, WordPress, Vercel, and Cloudflare Queue sources pull during
 `traffic sync`. Cloudflare direct push sends selected events from its Worker
-and does not use `traffic sync`.
+and does not use `traffic sync`. A `generic-log` source receives only what
+`traffic import` sends.
 
 ## Connecting a Cloud Run source
 
@@ -447,9 +450,9 @@ flowchart LR
 7. Attach the printed route in Cloudflare and set it to **Fail open** — it
    defaults to OFF.
 8. Attach the asset-exclusion route if step 5 called for one.
-9. Activate the source and set a `traffic-sync` schedule. Connect syncs once
-   and does not schedule; use `*/15 * * * *`, not daily, so a failed sync can
-   still recover inside the queue's retention window.
+9. For Queue pull, activate the source if it was staged. Check the project's
+   `traffic-sync` schedule. Shorten the interval if a backlog builds.
+   Direct push needs no schedule.
 10. Send the smoke requests and run the Canonry doctor.
 
 A full operator walkthrough with copy-paste commands lives in
@@ -1072,6 +1075,163 @@ Cloudflare still counted messages it would not return, even after the waits
 (leased or not yet visible); later syncs pull them, and raising the time limit
 does not help.
 
+## Importing an access log
+
+For a site whose traffic reaches none of the sources above (a VPS, a container
+host, or a CDN that gives you log files), import the web server's access log.
+The first import that reads a line creates the project's `generic-log` source.
+
+In the dashboard, open **Traffic → Connect a source → Access-log files**.
+Select multiple plain or gzip files and choose **Import files**. Files run in
+selection order; select older rotated files first. An existing log source also
+has an **Import logs** button. The queue lasts until the window closes; saved
+traffic remains. Failed or stopped files can be retried, and the counts shown
+belong to the current attempt. Switching from a recording source requires a
+separate confirmation that pauses it and removes its sync schedule. Save any
+custom cadence before switching. Reactivating a pull source creates the
+default schedule if none exists. Retry the failed file after switching.
+
+```bash
+# nginx `combined` (the default log format) or Apache Combined Log Format.
+# Plain or gzip.
+cnry traffic import <project> --file /var/log/nginx/access.log
+cnry traffic import <project> --file /var/log/nginx/access.log.2.gz --format json
+
+# Rotated files, oldest first. Stop at a file that fails, so a newer file is
+# not imported before an older one.
+for file in /var/log/nginx/access.log.2.gz /var/log/nginx/access.log.1 /var/log/nginx/access.log; do
+  cnry traffic import my-site --file "$file" || break
+done
+```
+
+Files can be imported in any order without counting a request twice. Import
+rotated files oldest first anyway. The CLI can send a scanner's probe and the
+agent requests that follow it in different parts. Between parts, `canonry
+serve` keeps the client's latest probes under its install secret
+(`journeys.visitorKeySecret`). If a newer file was imported first, those agent
+requests in the older file count as AI user fetches, not as likely fake
+scanner requests. The Cloud Run `apps/api` service has no install secret and
+judges each part alone, so there a scanner's agent requests in a later part
+than its probe count as AI user fetches in any order.
+
+The line layout is `host ident user [time] "request" status bytes "referer"
+"user-agent"`. Fields after the user agent are ignored, so nginx's common
+`main` format (with `"$http_x_forwarded_for"` at the end) also reads.
+`canonry_traffic_import` (MCP) accepts up to 5,000 lines and 1,048,576 UTF-16
+code units of log text per call (1 MiB for ASCII). The CLI and dashboard stream
+whole files and send them in parts.
+
+What an import does:
+
+- Every line goes through the same classifier and IP verification as a live
+  source, so it gets the same `kind`, bot ID and verification status.
+- Lines with AI evidence (crawlers, AI user fetches, AI referrals and
+  unrecognized agents) go into the same hourly rollups and samples. Canonry's
+  own traffic is counted (`selfTrafficExcluded`) and not stored. Other lines
+  are counted (`linesWithoutAiEvidence`) and not stored as hits, but the pages
+  a visitor goes on to see after arriving from an AI engine join their AI
+  visitor journey, as with a live source.
+- Canonry keeps a fingerprint of each imported line for its project and UTC
+  hour. A line already imported, from the same file or from an overlapping
+  rotated file, is counted in `linesDuplicate` and not added again. To finish
+  an import a failed request stopped, run the same command again. A file that
+  stops reading partway (a gzip cut short) has the lines it gave imported, then
+  fails with `TRAFFIC_IMPORT_FILE_UNREADABLE`: replace it with a complete copy
+  first, since a rerun stops at the same place.
+- A request another of the project's sources (not a log import) already
+  counted stays that source's: a log line in an hour that source stored
+  traffic for, at or before its last sync, is counted in
+  `linesCoveredByOtherSource` and not stored. The rest of the hour is the
+  log's, so an hour where the other source stopped partway is split there. A
+  line in an hour's first second is also checked against the hour before,
+  since the request it records can have started then. A WordPress sync that
+  stopped at its page cap has stored pages past its last sync, so the import
+  leaves it every hour it stored traffic for, up to the end of its window. In
+  the hour of its last page, the requests after that page are counted when
+  WordPress is activated again and finishes the window.
+- It works the other way too. Canonry keeps the span of each hour a log
+  covered. Any other source that later delivers requests in that span leaves
+  them to the log: a sync resuming after it failed, a new source's first sync
+  (which reads back up to 30 days on Cloud Run), a backfill, or a Cloudflare
+  Queue drain or Worker push. Times are compared to the second, from the second
+  before the span starts, because nginx logs a request when it ends. `cnry
+  traffic sync` reports these requests as `logImportCoveredEvents`, and a push
+  counts them in `droppedEvents`. Within the limits below, moving between log
+  imports and another source counts each request once.
+- A line that cannot be read is counted by reason in `issueCounts`
+  (`format-mismatch`, `client-address-not-first`, `invalid-timestamp`,
+  `future-timestamp`, `invalid-request-line`, `invalid-status`,
+  `line-too-long`), and `issues` gives the first line numbers. A bad line
+  never stops the import. A request timed more than a day after the import
+  (`future-timestamp`) comes from a wrong server clock and is not stored.
+- The source's `lastSyncedAt` is the newest request time any import read, and
+  never later than the import. An older file does not move it back, even while
+  another import runs. The source has nothing to sync, backfill or
+  reset.
+
+The first field must be the visitor's IP address. Behind a load balancer or
+CDN, log the forwarded address (nginx `set_real_ip_from` with
+`real_ip_header`, or Apache `mod_remoteip`). If you do not, every request
+comes from the proxy, and no crawler can be verified. A hostname in that field
+(Apache `HostnameLookups On`) also leaves crawlers unverified. A line with
+another field before the client address is skipped as
+`client-address-not-first`: Apache's `vhost_combined` (`%v:%p %h …`, used for
+`other_vhosts_access.log`), nginx `$host $remote_addr …`, or a forwarded-for
+list logged first. Such a line has a value in the ident field and two in the
+user field (`- -`), or a comma in the first field. lighttpd's default
+(`%h %V %u`, the Host header where ident belongs) is read. To import a skipped
+site, log it in `combined` (`CustomLog … combined`).
+
+Only one source records a project's traffic. If another source records it
+(connected, or in error after a failed sync), the first import creates the log
+source as staged and is refused with reason `traffic-log-source-staged`, and
+`details.recordingSourceId` names that source. To change to log imports, run
+`cnry traffic activate <project> --source <id>`, which pauses the other source,
+and then import again.
+
+Limits:
+
+- `cnry traffic samples` shows only the imported AI requests. The browser
+  requests around them join AI visitor journeys but are not sampled.
+- Canonry splits an hour between a log and another source at that source's
+  last sync, not request by request. A log line in an hour the other source
+  stored traffic for, at or before its last sync, is that source's even when it
+  never saw that request (a CDN that saw only some of the origin's requests),
+  or has not delivered it yet (the backlog of a paused Cloudflare Queue
+  source): that request is counted only when the source is activated again and
+  delivers it.
+  Lines left to another source are not read for visits or scanner bursts
+  either: an AI visitor who arrived before the split and browsed on after it
+  counts as an arrival in both, and a scanner's probe before the split does not
+  mark its agent requests after it.
+- A log that holds only part of a site's traffic still covers the whole span
+  of each hour it read, so another source leaves every request in those spans
+  to the log, including ones the log does not have. That happens with one
+  server's log of several, a log filtered to AI agents (`grep GPTBot`), or a
+  rotated file left out between two imported files in the same hour. Import
+  every server's whole log, with every rotated file, or none.
+- A source that skipped part of an hour it stored traffic for keeps that
+  whole hour, up to its last sync: after a `traffic reset` to now, or where a
+  first sync's look-back starts. An import does not recover the requests it
+  skipped. A request still in progress at another source's last sync can be
+  counted by both.
+- In an hour another source counted, a visitor's later pages join their AI
+  visitor journey only if that source stored them. A Cloudflare Worker that
+  forwards only AI and bot requests, or WordPress behind a page cache, does
+  not.
+- Missing log hours can yield zero counts even when traffic occurred.
+  With only a log source recording, the event series marks empty buckets
+  after the last imported request as unmeasured. Buckets with stored hits
+  at or beyond that cutoff remain visible as partial and stay out of trends.
+- Identical lines (same second, client, request, status, size, referrer and
+  user agent) count as separate requests only when they reach Canonry in the
+  same request. The CLI keeps a second's lines together, so within one file
+  they count separately. In two separate imports they count once: the copy
+  imported second is read as already imported. That happens when two servers'
+  logs of the same site are imported separately, or when log rotation splits
+  one second across two files. A second whose lines fill more than a quarter of
+  a request (1,250 lines or 256 KiB) can also be split within one file.
+
 ## Syncing data
 
 ```bash
@@ -1139,6 +1299,8 @@ cnry traffic events <project> --kind ai-user-fetch,ai-referral --format json
 cnry traffic events <project> --path /faq --group-by agent --since 2026-10-26 --format json
 # Every row: follow eventRows.nextCursor until it is null (repeat the same filters):
 cnry traffic events <project> --kind crawler --since 2026-10-26 --limit 5000 --cursor <next-cursor> --format json
+# Per page, beside the answers that cite it (default window: the last 30 days):
+cnry traffic pages <project> --since 2026-10-01 --format json
 ```
 
 The `traffic status` composite returns the same per-source detail
@@ -1173,11 +1335,12 @@ schema change, the stored rollups are untouched.
 | Surface | What's rendered |
 |---|---|
 | Project dashboard `/projects/:name/activity` | Live source table + 24h totals + GA4 referrals (combined view) |
-| Top-level `/traffic` route | Cross-project source admin (connect, sync, archive) |
+| Top-level `/traffic` route | Connect sources, inspect sync status and import multiple plain or gzip access logs |
+| `cnry traffic pages <project> --engine chatgpt` | Compare ChatGPT citations, crawler hits, assistant fetches and referral arrivals by path. Omit `--engine` to include all engines. |
 | `cnry traffic analytics <project> --period 30 --format json` | Complete stored 7/14/30/90/180-day totals, prior-window changes, operator/path/product breakdowns, and daily history |
 | `cnry journeys summary <project>` | AI visitors, how many came back and through which entry, from every traffic source |
 | `cnry doctor --project <name>` | Source health checks, including last-observed Worker drift for direct and Queue sources plus Queue local credential/sync state |
-| MCP toolkit `traffic` | Read/status tools plus pull-source setup/sync tools. Cloudflare connect is local-CLI-only so Worker secrets cannot enter an MCP transcript. |
+| MCP toolkit `traffic` | Read per-page evidence with `canonry_traffic_pages`, import log text with `canonry_traffic_import`, or set up and sync pull sources. Connect Cloudflare through the local CLI to keep Worker secrets out of MCP transcripts. |
 
 Traffic analytics aggregates every matching stored row before limiting ranked
 paths. A zero count means no matching events were stored for that metric and
@@ -1197,7 +1360,7 @@ The doctor checks are adapter-agnostic. When they fail or warn:
 |---|---|---|
 | `traffic.source.connected` | `traffic.source.none` | No source — `cnry traffic connect cloud-run …` |
 | `traffic.source.connected` | `traffic.source.all-errored` | Re-connect the source. The check's `details.lastError` shows the underlying reason. |
-| `traffic.source.recent-data` | `traffic.recent-data.stale` | For pull sources, run `cnry traffic sync …`. For Cloudflare direct push, inspect the route and receiver. |
+| `traffic.source.recent-data` | `traffic.recent-data.stale` | For pull sources, run `cnry traffic sync …`. For a log source, import a newer log with `cnry traffic import …`. For Cloudflare direct push, inspect the route and receiver. |
 | `traffic.source.recent-data` | `traffic.recent-data.empty` | Inspect source configuration. For Cloudflare direct push, send the UTM smoke request and inspect Worker logs. |
 | `traffic.source.queue-backlog` | `traffic.queue-backlog.within-drain-budget` | 1–1,000 Queue messages remain. If no new messages arrive, the next scheduled sync can drain them. Run a manual sync to accelerate. |
 | `traffic.source.queue-backlog` | `traffic.queue-backlog.remaining` | More than 1,000 Queue messages remain. Run a manual sync. If the backlog persists, shorten the traffic-sync schedule. |
@@ -1217,8 +1380,8 @@ or queued message runs that version. Queue pull also keeps its pull-lag checks.
 ## Scheduling
 
 `cnry schedule` supports `--kind traffic-sync` for pull sources. Activation of
-Queue, Cloud Run, WordPress, or Vercel creates or repoints this schedule at a
-30-minute cadence.
+Queue, Cloud Run, WordPress, or Vercel repoints an existing schedule without
+changing its cadence, or creates a 30-minute schedule if none exists.
 Cloudflare direct push is event-driven and must not receive a traffic-sync
 schedule. Recurring syncs are safe because of the adapter's overlap ring or
 durable Queue receipts.
@@ -1279,7 +1442,7 @@ domains, or PII are surfaced.
   records the `cache` HIT/MISS label), and `cloud-run` logs every request that
   reaches the service, missing only what a CDN ahead of Cloud Run serves at its
   own edge.
-- **Crawled paths.** `topCrawledPaths` reports bot requests by path. Read citation evidence separately with `cnry run show <run-id> --format json`.
+- **Crawled paths.** Compare bot requests with cited answers in `cnry traffic pages <project>`. Inspect an individual answer and its sources with `cnry run show <run-id> --format json`.
 - **Verified vs unverified.** Verified crawler counts include only
   published-IP-range-verified hits. Unverified crawler counts remain separate:
   those bots claim a known UA but
@@ -1289,8 +1452,9 @@ domains, or PII are surfaced.
   no client IP, so every Vercel crawler hit is unverified by
   construction (UA-only). A Vercel source reading 100% unverified is
   expected, not a misconfiguration.
-- **Four adapters ship: Cloud Run, WordPress, Vercel, and Cloudflare with
-  direct-push and queue-pull delivery. More adapters are planned.** The doctor checks and traffic analytics are
+- **Five adapters ship: Cloud Run, WordPress, Vercel, Cloudflare with
+  direct-push and queue-pull delivery, and access-log import
+  (`generic-log`). More adapters are planned.** The doctor checks and traffic analytics are
   adapter-agnostic — adding a new adapter is just a new entry in
   `traffic_sources.source_type` and a `TrafficSourceValidator`
   registration.

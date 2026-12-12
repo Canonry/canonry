@@ -1,4 +1,4 @@
-import { isLocationRedirectStatus, compareText, sortedUnique as sortedUniqueUrls } from '@canonry/canonry-contracts'
+import { indexNowSinceSchema, isLocationRedirectStatus, compareText, sortedUnique as sortedUniqueUrls } from '@canonry/canonry-contracts'
 import crypto from 'node:crypto'
 import dns from 'node:dns/promises'
 import { gunzip } from 'node:zlib'
@@ -89,14 +89,57 @@ export async function fetchMeasurementSitemap(
   sitemapUrl: string,
   options: MeasurementSitemapFetchOptions = {},
 ): Promise<MeasurementSitemapDocument> {
+  const documents = crypto.createHash('sha256')
+  const walk = await walkSitemaps(sitemapUrl, options, (sitemap, xml) => {
+    // Keyed by URL as well as content so two documents that swap places are a
+    // different input, which is what makes a rerun's determinism checkable.
+    documents.update(`${sitemap}\n`).update(xml)
+  })
+  return { urls: [...walk.entries.keys()].sort(compareText), fetchedSitemaps: walk.fetchedSitemaps, bytesChecksum: documents.digest('hex') }
+}
+
+/** One page a sitemap lists, with its `<lastmod>` validated (null when absent or invalid). */
+export interface SitemapEntry {
+  url: string
+  lastmod: string | null
+}
+
+/**
+ * The same walk as `fetchMeasurementSitemap`, under the same egress policy and
+ * limits, keeping each page's `<lastmod>`: IndexNow's changed-since selection
+ * reads it. A page listed more than once keeps its latest `<lastmod>`.
+ */
+export async function fetchSitemapEntries(
+  sitemapUrl: string,
+  options: MeasurementSitemapFetchOptions = {},
+): Promise<{ entries: SitemapEntry[]; fetchedSitemaps: number }> {
+  const walk = await walkSitemaps(sitemapUrl, options, () => {}, true)
+  const entries = [...walk.entries.keys()].sort(compareText).map((url) => ({ url, lastmod: walk.entries.get(url) ?? null }))
+  return { entries, fetchedSitemaps: walk.fetchedSitemaps }
+}
+
+/**
+ * Fetch a public sitemap under the egress policy in §0.4 of the Advanced
+ * Measurement spec. Every request — the first one and every redirect hop — is
+ * checked for scheme, embedded credentials and address class, then connected to
+ * the exact address that was checked while retaining the original Host header
+ * and TLS SNI name. The HTTP client never follows a redirect itself, because a
+ * followed redirect is a request nobody validated. `onDocument` sees every
+ * decoded document in visit order.
+ */
+async function walkSitemaps(
+  sitemapUrl: string,
+  options: MeasurementSitemapFetchOptions,
+  onDocument: (sitemap: string, xml: string) => void,
+  stripPageFragments = false,
+): Promise<{ entries: Map<string, string | null>; fetchedSitemaps: number }> {
   const limits = { ...DEFAULT_MEASUREMENT_SITEMAP_LIMITS, ...options.limits }
   assertLimits(limits)
   const resolveTarget = options.resolveTarget
     ?? ((url: string) => resolveMeasurementSitemapTarget(url, { resolveAddresses: options.resolveAddresses }))
   const transport = options.transport ?? requestPinnedSitemap
-  const urls = new Set<string>()
+  const entries = new Map<string, string | null>()
   const visited = new Set<string>()
-  const documents = crypto.createHash('sha256')
   const deadlineAt = Date.now() + limits.timeoutMs
 
   async function visit(rawUrl: string, depth: number): Promise<void> {
@@ -112,9 +155,7 @@ export async function fetchMeasurementSitemap(
       throw new Error(`Sitemap request failed with HTTP ${response.status}`)
     }
     const xml = await decodeSitemapBody(response.body, response.headers, limits.maxBodyBytes)
-    // Keyed by URL as well as content so two documents that swap places are a
-    // different input, which is what makes a rerun's determinism checkable.
-    documents.update(`${sitemap}\n`).update(xml)
+    onDocument(sitemap, xml)
     const sitemapIndex = /<(?:[\w-]+:)?sitemapindex\b/i.test(xml)
     const urlSet = /<(?:[\w-]+:)?urlset\b/i.test(xml)
     if (!sitemapIndex && !urlSet) throw new Error('Sitemap response is not a sitemap document')
@@ -123,15 +164,18 @@ export async function fetchMeasurementSitemap(
       for (const child of childSitemaps) await visit(child, depth + 1)
       return
     }
-    for (const url of urlSetLocations(xml)) {
-      if (urls.has(url)) continue
-      if (urls.size >= limits.maxUrls) throw new Error(`Sitemap URL count exceeds the maximum of ${limits.maxUrls}`)
-      urls.add(url)
+    for (const entry of urlSetEntries(xml, stripPageFragments)) {
+      if (entries.has(entry.url)) {
+        entries.set(entry.url, laterLastmod(entries.get(entry.url) ?? null, entry.lastmod))
+        continue
+      }
+      if (entries.size >= limits.maxUrls) throw new Error(`Sitemap URL count exceeds the maximum of ${limits.maxUrls}`)
+      entries.set(entry.url, entry.lastmod)
     }
   }
 
   await visit(sitemapUrl, 0)
-  return { urls: [...urls].sort(compareText), fetchedSitemaps: visited.size, bytesChecksum: documents.digest('hex') }
+  return { entries, fetchedSitemaps: visited.size }
 }
 
 /**
@@ -340,14 +384,32 @@ function sitemapIndexLocations(xml: string): string[] {
   return sortedUniqueUrls(xmlElementContents(xml, 'sitemap').flatMap(extractLocation))
 }
 
-function urlSetLocations(xml: string): string[] {
+/** Each `<url>`'s location and `<lastmod>`, sorted by URL, one per URL (its latest `<lastmod>`). */
+function urlSetEntries(xml: string, stripPageFragments: boolean): SitemapEntry[] {
   if (!hasXmlElement(xml, 'urlset')) return []
-  return sortedUniqueUrls(xmlElementContents(xml, 'url').flatMap(extractLocation))
+  const byUrl = new Map<string, string | null>()
+  for (const element of xmlElementContents(xml, 'url')) {
+    const [location] = extractLocation(element)
+    if (!location) continue
+    const url = stripPageFragments ? location.split('#', 1)[0]! : location
+    const value = xmlElementContents(element, 'lastmod')[0]
+    const date = value ? indexNowSinceSchema.safeParse(xmlText(value)) : null
+    const lastmod = date?.success && Number.isFinite(Date.parse(date.data)) ? date.data : null
+    byUrl.set(url, byUrl.has(url) ? laterLastmod(byUrl.get(url) ?? null, lastmod) : lastmod)
+  }
+  return [...byUrl.keys()].sort(compareText).map((url) => ({ url, lastmod: byUrl.get(url) ?? null }))
+}
+
+/** The later of two `<lastmod>` values; an unreadable or missing one loses to a readable one. */
+function laterLastmod(current: string | null, next: string | null): string | null {
+  if (current === null) return next
+  if (next === null) return current
+  return Date.parse(next) > Date.parse(current) ? next : current
 }
 
 function extractLocation(xml: string): string[] {
   const value = xmlElementContents(xml, 'loc')[0]?.trim()
-  return value ? [normalizeSitemapUrl(decodeXmlEntities(value))] : []
+  return value ? [normalizeSitemapUrl(xmlText(value))] : []
 }
 
 /**
@@ -454,11 +516,18 @@ function normalizeSitemapUrl(value: string): string {
   return parsed.href
 }
 
-function decodeXmlEntities(value: string): string {
-  return value.replace(/&(?:amp|lt|gt|quot|apos);/g, (entity) => ({ '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&apos;': "'" })[entity]!)
+function xmlText(raw: string): string {
+  // Decode once before URL parsing so the # in a numeric reference cannot
+  // start a fragment. CDATA is already literal, even beside escaped text.
+  return raw.replace(/<!\[CDATA\[([\s\S]*?)\]\]>|&(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);/g, (entity: string, literal: string | undefined) => {
+    if (literal !== undefined) return literal
+    if (entity[1] !== '#') return ({ '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&apos;': "'" })[entity]!
+    const hex = entity[2] === 'x'
+    const code = Number.parseInt(entity.slice(hex ? 3 : 2, -1), hex ? 16 : 10)
+    if (code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) throw new Error('Invalid XML character reference')
+    return String.fromCodePoint(code)
+  }).trim()
 }
-
-
 
 function firstHeader(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value

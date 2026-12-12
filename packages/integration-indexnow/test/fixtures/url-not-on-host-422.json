@@ -1,0 +1,8 @@
+{
+  "capturedAt": "2026-12-07",
+  "request": "A urlList entry on a different host from the host field.",
+  "status": 422,
+  "contentType": "application/json; charset=utf-8",
+  "retryAfter": null,
+  "body": "{\"errorCode\":\"InvalidRequestParameters\",\"message\":\"One or more URLs are not related to your verified domain. Please verify URLs before submitting.\",\"details\":null}"
+}

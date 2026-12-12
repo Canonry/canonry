@@ -13,6 +13,15 @@ const packageRoot = fileURLToPath(new URL('..', import.meta.url))
 const repoRoot = path.resolve(packageRoot, '..', '..')
 const tsxCli = path.join(repoRoot, 'node_modules', 'tsx', 'dist', 'cli.mjs')
 const mcpCli = path.join(packageRoot, 'src', 'mcp', 'cli.ts')
+const replyLookup = {
+  attemptId: '4ea11c11-4744-4388-ac18-cd7d5a8ac395',
+  reviewName: 'accounts/123/locations/456/reviews/ChZDSUhNMG9nS0VJQ0F',
+  commentDigest: 'abab'.repeat(16),
+}
+const liveReport = {
+  name: 'canonry_gsc_report',
+  arguments: { project: 'acme', startDate: '2026-11-01', endDate: '2026-11-30', scope: 'overall', dimension: 'query' },
+}
 
 /**
  * Successful MCP requests produce no stderr diagnostics. Transport failures
@@ -99,7 +108,7 @@ describe('canonry-mcp stdio', () => {
     expect(Boolean(client.autoOpenedSubscription)).toBe(era === 'modern')
 
     const list = await client.listTools()
-    expect(list.tools).toHaveLength(profile ? 18 : 17)
+    expect(list.tools).toHaveLength(profile ? 23 : 22)
     const listedNames = list.tools.map(tool => tool.name)
     if (profile) {
       expect(listedNames).toContain('canonry_mcp_profile')
@@ -110,6 +119,7 @@ describe('canonry-mcp stdio', () => {
       await expect(client.callTool({ name: 'canonry_mcp_profile', arguments: {} })).rejects.toThrow('Tool canonry_mcp_profile not found')
     }
     expect(listedNames).toContain('canonry_projects_list')
+    expect(listedNames).toContain('canonry_projects_overview')
     expect(listedNames).toContain('canonry_project_overview')
     expect(listedNames).toContain('canonry_search')
     expect(listedNames).toContain('canonry_doctor')
@@ -124,7 +134,7 @@ describe('canonry-mcp stdio', () => {
     const help = await client.callTool({ name: 'canonry_help', arguments: { includeCatalog: true } })
     expect(help.isError).not.toBe(true)
     const helpPayload = jsonText(help) as { toolkits: Array<{ name: string; toolCount: number }> }
-    expect(helpPayload.toolkits.map(t => t.name)).toEqual(['seo', 'webflow', 'monitoring', 'setup', 'gsc', 'bing', 'ga', 'gbp', 'ads', 'google-ads', 'gtm', 'conversion-tracking', 'traffic', 'agent', 'discovery'])
+    expect(helpPayload.toolkits.map(t => t.name)).toEqual(['seo', 'wordpress', 'webflow', 'monitoring', 'setup', 'gsc', 'bing', 'ga', 'web-analytics', 'gbp', 'ads', 'google-ads', 'gtm', 'conversion-tracking', 'traffic', 'agent', 'discovery'])
 
     const projects = await client.callTool({ name: 'canonry_projects_list', arguments: {} })
     expect(projects.isError).not.toBe(true)
@@ -202,6 +212,13 @@ describe('canonry-mcp stdio', () => {
     expect(envelope.error.code).toBe('VALIDATION_ERROR')
     expect(envelope.error.details?.issues).toBeTruthy()
 
+    await client.callTool({ name: 'canonry_load_toolkit', arguments: { name: 'wordpress' } })
+    const posts = await client.callTool({
+      name: 'canonry_wordpress_posts',
+      arguments: { project: 'acme', env: 'staging', status: 'draft', reference: 'r-1' },
+    })
+    expect(posts.structuredContent).toEqual({ env: 'staging', posts: [], nextCursor: null })
+
     const trafficLoad = await client.callTool({ name: 'canonry_load_toolkit', arguments: { name: 'traffic' } })
     expect(trafficLoad.isError).not.toBe(true)
 
@@ -272,11 +289,22 @@ describe('canonry-mcp stdio', () => {
     expect(names).toContain('canonry_backlinks_latest_release')
     expect(names).toContain('canonry_traffic_connect_vercel')
     expect(names).toContain('canonry_traffic_referral_assessment')
+    expect(names).toContain('canonry_traffic_pages')
     expect(names).toContain('canonry_ads_operation_resume_activation')
     expect(names).toContain('canonry_google_ads_sync')
     expect(names).toContain('canonry_gtm_sync')
     expect(names).toContain('canonry_conversion_tracking_integrity')
     expect(names).toContain('canonry_gsc_sitemaps_submit')
+    const report = await client.callTool(liveReport)
+    expect(report.structuredContent).toMatchObject({ scope: 'overall', rows: [{ key: 'harbor tours', position: 2.25 }] })
+    // A single encoded image must fit in the stdio line buffer without closing the pipe.
+    const image = Buffer.alloc(10 * 1024 * 1024)
+    image.set([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46])
+    const upload = await client.callTool({
+      name: 'canonry_wordpress_upload_media',
+      arguments: { project: 'acme', confirm: true, env: 'staging', filename: 'photo.jpg', mimeType: 'image/jpeg', dataBase64: image.toString('base64') },
+    })
+    expect(upload.structuredContent).toMatchObject({ id: 1964, mimeType: 'image/jpeg' })
     expect(names).toContain('canonry_query_tracking_workspace')
     expect(names).toContain('canonry_query_tracking_preview')
     expect(names).toContain('canonry_query_tracking_commit')
@@ -413,6 +441,18 @@ describe('canonry-mcp stdio', () => {
     expect(projects.isError).not.toBe(true)
     expect(requests.find(request => request.path === '/api/v1/projects')?.storedOnly).toBe('1')
 
+    await client.callTool({ name: 'canonry_load_toolkit', arguments: { name: 'gsc' } })
+    await expect(client.callTool(liveReport)).rejects.toMatchObject({ code: -32602, message: 'Tool canonry_gsc_report not found' })
+    expect(requests.some(request => request.path.endsWith('/google/gsc/report'))).toBe(false)
+
+    await client.callTool({ name: 'canonry_load_toolkit', arguments: { name: 'gbp' } })
+    const saved = await client.callTool({ name: 'canonry_gbp_review_reply_attempt', arguments: { project: 'acme', ...replyLookup } })
+    expect(saved.structuredContent).toEqual({ ...replyLookup, status: 'uncertain', updateTime: null })
+    const receipts = requests.filter(request => request.path.includes('/gbp/'))
+    expect(receipts).toHaveLength(1)
+    expect(receipts[0]).toMatchObject({ path: '/api/v1/projects/acme/gbp/reviews/attempt', method: 'GET', storedOnly: '1' })
+    expect(Object.fromEntries(new URLSearchParams(receipts[0]?.query))).toEqual(replyLookup)
+
     const seo = await client.callTool({ name: 'canonry_load_toolkit', arguments: { name: 'seo' } })
     expect(seo.isError).not.toBe(true)
     const trends = await client.callTool({ name: 'canonry_seo_trends', arguments: { project: 'acme', profileId: 'us', days: 90 } })
@@ -531,6 +571,21 @@ async function startStubApi(onRunRequest?: (body: unknown) => void, onRequest?: 
 
 function handleRequest(request: IncomingMessage, response: ServerResponse, onRunRequest?: (body: unknown) => void): void {
   const url = new URL(request.url ?? '/', 'http://127.0.0.1')
+  if (request.method === 'GET' && url.pathname === '/api/v1/projects/acme/wordpress/posts'
+    && url.searchParams.get('reference') === 'r-1' && url.searchParams.get('status') === 'draft'
+    && url.searchParams.get('env') === 'staging') {
+    send(response, { env: 'staging', posts: [], nextCursor: null })
+    return
+  }
+  if (url.pathname === '/api/v1/projects/acme/gbp/reviews/attempt') {
+    send(response, { ...replyLookup, status: 'uncertain', updateTime: null })
+    return
+  }
+  if (request.method === 'POST' && url.pathname === '/api/v1/projects/acme/wordpress/media') {
+    request.resume()
+    request.on('end', () => send(response, { id: 1964, sourceUrl: 'https://example.com/uploads/photo.jpg', mimeType: 'image/jpeg' }))
+    return
+  }
   if (url.pathname === '/api/v1/settings/providers/openai') {
     if (request.method === 'GET') { send(response, providerSettingsFixture); return }
     const chunks: Buffer[] = []
@@ -542,6 +597,15 @@ function handleRequest(request: IncomingMessage, response: ServerResponse, onRun
       } else if (request.method === 'PUT' && JSON.stringify(body) === JSON.stringify({ reset: { model: true, quota: ['maxRequestsPerDay'] }, expectedRevision: 'connection-v1' })) {
         send(response, { name: 'openai', configured: true })
       } else send(response, { error: { code: 'VALIDATION_ERROR', message: 'Unexpected lifecycle wire request' } }, 400)
+    })
+    return
+  }
+  if (request.method === 'GET' && url.pathname === '/api/v1/projects/acme/google/gsc/report'
+    && url.searchParams.get('scope') === 'overall' && url.searchParams.get('dimension') === 'query') {
+    send(response, {
+      siteUrl: 'sc-domain:acme.example.com', startDate: '2026-11-01', endDate: '2026-11-30',
+      scope: 'overall', type: 'web', dimension: 'query', limit: 100, offset: 0, nextOffset: null,
+      responseAggregationType: 'byProperty', rows: [{ key: 'harbor tours', clicks: 20, impressions: 250, ctr: 0.08, position: 2.25 }],
     })
     return
   }

@@ -39,11 +39,11 @@ Env-sensitive commands accept `--live` or `--staging`. If neither is provided, c
 
 ## Typical Workflow
 
-Have the operator set `WP_APP_PASSWORD` in their terminal and run the connection command. Obtain approval for the exact WordPress change before running `set-meta` or another write.
+Have the operator export `WP_APP_PASSWORD` in their terminal and run the connection command. Obtain approval for the exact WordPress change before running `set-meta` or another write.
 
 ```bash
 cnry wordpress connect mysite --url https://example.com --user admin \
-  --app-password "$WP_APP_PASSWORD" --staging-url https://staging.example.com --default-env staging
+  --app-password-env WP_APP_PASSWORD --staging-url https://staging.example.com --default-env staging
 cnry wordpress pages mysite --staging
 cnry wordpress page mysite pricing --staging
 cnry wordpress set-meta mysite pricing --title "SEO title" --description "Meta description" --staging

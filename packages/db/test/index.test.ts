@@ -7,6 +7,7 @@ import Database from 'better-sqlite3'
 import { eq, sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
 import * as schema from '../src/schema.js'
+import { insertLegacyProject, insertLegacyRow } from './legacy-rows.js'
 import {
   createClient,
   migrate,
@@ -803,6 +804,18 @@ test('v4 migration adds owned_domains column to existing DB', () => {
   const [project] = db.select().from(projects).where(eq(projects.name, 'test-project')).all()
   expect(project.canonicalDomain).toBe('example.com')
   expect(project.ownedDomains).toEqual([])
+})
+
+test('v231 keeps existing projects domain-only and does not infer citation rules for historical runs', () => {
+  const db = createClient(':memory:')
+  onTestFinished(() => db.$client.close())
+  migrate(db, MIGRATION_VERSIONS.filter(version => version.version <= 230))
+  const now = '2026-12-10T10:00:00Z'
+  insertLegacyProject(db, { id: 'canonry-oss', canonicalDomain: 'canonry.ai', createdAt: now })
+  insertLegacyRow(db, 'runs', { id: 'legacy', project_id: 'canonry-oss', status: 'completed', created_at: now })
+  migrate(db)
+  expect(db.select().from(projects).get()).toMatchObject({ canonicalDomain: 'canonry.ai', ownedUrlPrefixes: [] })
+  expect(db.select().from(runs).get()).toMatchObject({ id: 'legacy', citationOwnership: null })
 })
 
 test('migrate records applied versions and skips them on replay', () => {

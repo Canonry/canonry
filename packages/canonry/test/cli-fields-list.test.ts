@@ -15,7 +15,7 @@ const mockPropertyEvidence = vi.fn()
 const mockOverview = vi.fn()
 const mockCommitQueryTracking = vi.fn()
 const mockResultsExport = vi.fn()
-const mockListProjects = vi.fn()
+const mockGetProjectOverviews = vi.fn()
 const mockSearchProject = vi.fn()
 const agentClient = {
   listAgentProviders: vi.fn(),
@@ -40,7 +40,7 @@ vi.mock('../src/client.js', () => ({
     getMeasurementOverview: mockOverview,
     commitQueryTracking: mockCommitQueryTracking,
     downloadResultsExport: mockResultsExport,
-    listProjects: mockListProjects,
+    getProjectOverviews: mockGetProjectOverviews,
     searchProject: mockSearchProject,
     ...agentClient,
   }),
@@ -248,7 +248,7 @@ describe('--fields on list commands', () => {
   })
 
   it('prints an empty project list as a JSON list it can trim, with no notice', async () => {
-    mockListProjects.mockResolvedValue([])
+    mockGetProjectOverviews.mockResolvedValue([])
     const result = await cli(['overview', '--all', '--fields', 'project'])
     expect(result.exitCode).toBe(0)
     expect(result.stdout).toEqual(['[]'])

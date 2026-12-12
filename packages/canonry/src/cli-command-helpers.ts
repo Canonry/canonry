@@ -70,6 +70,30 @@ export function requireStringOption(
   })
 }
 
+/** Strict paging flags for reads with a bounded page size. */
+export function parsePageOption(
+  input: CliCommandInput,
+  key: 'limit' | 'offset',
+  usage: string,
+  maxLimit = 500,
+  command?: string,
+): number | undefined {
+  const value = getString(input.values, key)
+  if (value === undefined) return undefined
+  const parsed = Number(value)
+  const valid = /^\d+$/.test(value) && Number.isSafeInteger(parsed) && (key === 'limit' ? parsed >= 1 && parsed <= maxLimit : parsed >= 0)
+  if (!valid) {
+    const range = maxLimit === Number.MAX_SAFE_INTEGER ? 'positive integer' : `whole number from 1 to ${maxLimit}`
+    const message = command && !Number.isInteger(parsed)
+      ? `--${key} must be an integer`
+      : `--${key} must be a ${key === 'limit' ? range : 'nonnegative integer'}`
+    throw usageError(`Error: ${message}\nUsage: ${usage}`, {
+      details: command ? { command, usage, option: key, value } : undefined,
+    })
+  }
+  return parsed
+}
+
 export function parseIntegerOption(
   input: CliCommandInput,
   key: string,

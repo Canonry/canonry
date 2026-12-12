@@ -1,6 +1,7 @@
 import { and, count, eq, isNull } from 'drizzle-orm'
 import { competitors, notifications, projects, queries, querySnapshots, runs, schedules, readNegativeReviewMaxStars, type DatabaseClient } from '@canonry/canonry-db'
 import { redactNotificationUrl } from './notification-redaction.js'
+import { readConfigStateTopics } from './query-topics.js'
 import { SchedulableRunKinds, countsKeyEvents, type ProjectConfigState } from '@canonry/canonry-contracts'
 
 export interface ProjectConfigStateOptions {
@@ -17,6 +18,7 @@ export function readProjectConfigState(
   const managed = {
     queries: options.managed?.queries ?? true,
     competitors: options.managed?.competitors ?? true,
+    topics: options.managed?.topics ?? true,
     schedule: options.managed?.schedule ?? true,
     notifications: options.managed?.notifications ?? true,
   }
@@ -41,6 +43,7 @@ export function readProjectConfigState(
       displayName: project.displayName,
       canonicalDomain: project.canonicalDomain,
       ownedDomains: project.ownedDomains,
+      ownedUrlPrefixes: project.ownedUrlPrefixes,
       aliases: project.aliases,
       qualifiedAliases: project.qualifiedAliases,
       country: project.country,
@@ -64,6 +67,7 @@ export function readProjectConfigState(
     },
     queries: projectQueries,
     competitors: projectCompetitors,
+    topics: readConfigStateTopics(db, project.id),
     schedule: schedule ? {
       ...(schedule.recurrence ? { recurrence: schedule.recurrence } : schedule.preset ? { preset: schedule.preset } : { cron: schedule.cronExpr }),
       timezone: schedule.timezone,

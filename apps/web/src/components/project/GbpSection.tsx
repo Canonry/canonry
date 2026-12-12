@@ -60,7 +60,7 @@ import {
   formatChartDateTick,
   formatChartDateLabel,
 } from '../shared/ChartPrimitives.js'
-import { fetchInsights, heyClient, isEmbed, isPublicDemo } from '../../api.js'
+import { apiErrorDetails, fetchInsights, heyClient, isEmbed, isPublicDemo } from '../../api.js'
 import { useAccount } from '../../contexts/account-context.js'
 import { extractErrorMessage } from '../../lib/extract-error-message.js'
 import { startGoogleOAuthPopup } from '../../lib/google-oauth-popup.js'
@@ -103,7 +103,8 @@ export const GBP_DISCOVER_COPY = {
 export const GBP_DISCONNECT_COPY = {
   disconnect: 'Disconnect',
   confirmTitle: 'Disconnect Google Business Profile?',
-  confirmBody: "This removes the connection and this project's locations and all synced Business Profile data. Reconnecting starts from discovery again.",
+  confirmBody: 'Disconnecting permanently clears saved locations, reviews and metrics. If other projects share this connection, you can review them before deleting their data.',
+  confirmShared: 'Disconnect and clear all listed projects',
   confirm: 'Disconnect and clear data',
   disconnecting: 'Disconnecting…',
   cancel: 'Cancel',
@@ -259,7 +260,12 @@ export function GbpSection({ projectName, projectId }: { projectName: string; pr
   const disconnectMutation = useMutation({
     ...deleteApiV1ProjectsByNameGbpConnectionMutation(),
     meta: { skipGlobalErrorToast: true },
-    onSuccess: () => {
+    onSuccess: (_, input) => {
+      if (input.query?.confirmShared) {
+        // The normal write refresh only covers the initiating project.
+        void invalidateProjectQueryDomain(queryClient, 'google')
+        void invalidateProjectQueryDomain(queryClient, 'gbp')
+      }
       setConfirmDisconnect(false)
       setScopeLocation(null)
       setExpandedLocation(null)
@@ -268,6 +274,15 @@ export function GbpSection({ projectName, projectId }: { projectName: string; pr
       focusSetupAfterDisconnect.current = true
     },
   })
+
+  const details = apiErrorDetails(disconnectMutation.error)
+  const shared = details?.reason === 'gbp-shared-disconnect-unconfirmed'
+    && typeof details.confirmShared === 'string'
+    && Array.isArray(details.affectedProjects) && details.affectedProjects.length > 1
+    && details.affectedProjects.every((name): name is string => typeof name === 'string')
+    && details.affectedProjects.includes(projectName)
+    ? { confirmation: details.confirmShared, projects: details.affectedProjects }
+    : null
 
   // Keyboard focus would otherwise fall to <body> when the confirmation (and
   // the whole connected view) unmounts after a disconnect.
@@ -503,7 +518,11 @@ export function GbpSection({ projectName, projectId }: { projectName: string; pr
           <div id="gbp-disconnect-confirm" role="group" aria-labelledby="gbp-disconnect-title" className="mb-4 rounded-md border border-base bg-bg-elevated/60 p-3">
             <p id="gbp-disconnect-title" className="text-copy-14-strong text-strong">{GBP_DISCONNECT_COPY.confirmTitle}</p>
             <p className="mt-1 text-copy-13 text-secondary">{GBP_DISCONNECT_COPY.confirmBody}</p>
-            {disconnectMutation.isError && (
+            {shared ? (
+              <p role="alert" className="mt-2 text-copy-14 text-negative break-words">
+                This will permanently delete locations, reviews and metrics for {shared.projects.join(', ')}.
+              </p>
+            ) : disconnectMutation.isError && (
               <p role="alert" className="mt-2 text-copy-14 text-negative break-words">{extractErrorMessage(disconnectMutation.error)}</p>
             )}
             <div className="mt-3 flex flex-wrap gap-2">
@@ -512,9 +531,13 @@ export function GbpSection({ projectName, projectId }: { projectName: string; pr
                 variant="destructive"
                 size="sm"
                 disabled={disconnectMutation.isPending}
-                onClick={() => disconnectMutation.mutate({ client: heyClient, path: { name: projectName } })}
+                onClick={() => disconnectMutation.mutate({
+                  client: heyClient, path: { name: projectName },
+                  query: shared ? { confirmShared: shared.confirmation } : undefined,
+                })}
               >
-                {disconnectMutation.isPending ? GBP_DISCONNECT_COPY.disconnecting : GBP_DISCONNECT_COPY.confirm}
+                {disconnectMutation.isPending ? GBP_DISCONNECT_COPY.disconnecting
+                  : shared ? GBP_DISCONNECT_COPY.confirmShared : GBP_DISCONNECT_COPY.confirm}
               </WriteButton>
               <Button type="button" variant="outline" size="sm" disabled={disconnectMutation.isPending} onClick={cancelDisconnect}>
                 {GBP_DISCONNECT_COPY.cancel}

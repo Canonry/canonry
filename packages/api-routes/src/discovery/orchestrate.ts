@@ -46,6 +46,7 @@ export interface DiscoveryProjectContext {
    *  not compute mentions can omit it (the real Gemini dep always supplies it). */
   brandNames?: string[]
   canonicalDomains: string[]
+  ownedUrlPrefixes?: string[]
   competitorDomains: string[]
 }
 
@@ -79,6 +80,8 @@ export interface DiscoverySeedResult {
 export interface DiscoveryProbeResult {
   citationState: CitationState
   citedDomains: string[]
+  /** Exclude hosts cited solely through an owned URL, while preserving the original evidence. */
+  competitorCandidates?: string[]
   /** Answer-text mention signal: whether the answer prose named the project
    *  (brand or domain). Computed by the probe dep from the answer text via the
    *  shared determineAnswerMentioned helper. Independent of citationState; the
@@ -203,7 +206,7 @@ export interface ExecuteDiscoveryResult {
  * context. Exported so callers / tests can reproduce the classification
  * without spinning up the full orchestrator.
  *
- *  - `cited`           — one of the project's canonical/owned domains is cited
+ *  - `cited`           — a project domain or owned URL is cited
  *  - `wasted-surface`  — a configured competitor is cited but the project is not
  *  - `aspirational`    — neither the project nor a tracked competitor was cited
  *
@@ -223,7 +226,7 @@ export function classifyProbeBucket(input: {
   project: DiscoveryProjectContext
 }): DiscoveryBucket {
   const canonicalHit = input.citedDomains.some(host => hostMatchesAnyDomain(host, input.project.canonicalDomains))
-  if (canonicalHit) return DiscoveryBuckets.cited
+  if (input.citationState === CitationStates.cited || canonicalHit) return DiscoveryBuckets.cited
 
   const competitorHit = input.citedDomains.some(host => hostMatchesAnyDomain(host, input.project.competitorDomains))
   if (competitorHit) return DiscoveryBuckets['wasted-surface']
@@ -531,7 +534,7 @@ export async function executeDiscovery(opts: ExecuteDiscoveryOptions): Promise<E
       citedDomains: probe.citedDomains,
       project: opts.project,
     })
-    probeRows.push({ citedDomains: probe.citedDomains, bucket })
+    probeRows.push({ citedDomains: probe.competitorCandidates ?? probe.citedDomains, bucket })
     buckets[bucket]++
     return {
       id: crypto.randomUUID(),
@@ -542,6 +545,8 @@ export async function executeDiscovery(opts: ExecuteDiscoveryOptions): Promise<E
       citationState: probe.citationState,
       answerMentioned: probe.answerMentioned,
       citedDomains: probe.citedDomains,
+      competitorCandidates: probe.competitorCandidates && probe.competitorCandidates.length !== probe.citedDomains.length
+        ? probe.competitorCandidates : null,
       rawResponse: JSON.stringify(probe.rawResponse),
       createdAt: new Date(insertBaseMs + index).toISOString(),
     }

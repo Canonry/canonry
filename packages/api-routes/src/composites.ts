@@ -1,3 +1,4 @@
+import { citationPrefixes, competitorCitationDomains, competitorLinkColumns } from './competitor-citations.js'
 import { eq, and, desc, inArray, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import {
@@ -27,10 +28,12 @@ import {
 import { SentimentService, type SentimentServiceOptions } from './sentiment-service.js'
 import { buildMentionShareInputs, projectQueryClassifier } from './mention-share-inputs.js'
 import {
+  AppError,
   ALL_SEARCH_HIT_KINDS,
   CitationStates,
   DEFAULT_SEARCH_HIT_KINDS,
   isCitationStateMeasured,
+  externalCitationEvidence,
   ProjectSearchTargetCitationStates,
   queryClassSchema,
   readCitationState,
@@ -61,6 +64,7 @@ import {
   type ProjectDto,
   type ProjectOverviewCompetitorDto,
   type ProjectOverviewDto,
+  type ProjectOverviewSummaryDto,
   type ProjectOverviewProviderScoreDto,
   type ProjectOverviewQueryCountsDto,
   type ProjectOverviewProviderEntryDto,
@@ -137,6 +141,7 @@ const INTEGRATION_SYNC_KINDS: ReadonlySet<string> = new Set<RunKind>([
   RunKinds['traffic-sync'],
   RunKinds['google-ads-sync'],
   RunKinds['gtm-sync'],
+  RunKinds['web-analytics-sync'],
 ])
 
 export async function compositeRoutes(app: FastifyInstance, options: {
@@ -154,11 +159,119 @@ export async function compositeRoutes(app: FastifyInstance, options: {
   app.get<{
     Params: { name: string }
     Querystring: { location?: string; since?: string }
-  }>('/projects/:name/overview', async (request, reply) => {
-    const project = resolveProject(app.db, request.params.name)
+  }>('/projects/:name/overview', async request =>
+    overview(resolveProject(app.db, request.params.name), request.query.location, parseSinceFilter(request.query.since)))
 
-    const filterLocation = (request.query.location ?? '').trim() || null
-    const sinceIso = parseSinceFilter(request.query.since)
+  app.get<{
+    Params: { name: string }
+    Querystring: { location?: string; since?: string }
+  }>('/projects/:name/overview-summary', { config: { inlineCompression: true } }, async request =>
+    overviewSummary(resolveProject(app.db, request.params.name), request.query.location, parseSinceFilter(request.query.since)))
+
+  // No /projects/:name path here. Restrict the source rows to the verified
+  // credential before reading any sibling state, exactly like GET /projects.
+  app.get<{ Querystring: { location?: string; since?: string } }>('/project-overviews', async request => {
+    const since = parseSinceFilter(request.query.since)
+    const scoped = request.apiKey?.projectId
+    const rows = app.db.select().from(projects).where(scoped ? eq(projects.id, scoped) : undefined).all()
+    return rows.map(project => {
+      try {
+        return overview(project, request.query.location, since)
+      } catch (err) {
+        if (!(err instanceof AppError)) request.log.error({ err, projectId: project.id }, 'Project overview failed')
+        return {
+          project: formatProject(project, readNegativeReviewMaxStars(app.db, project.id)),
+          error: err instanceof AppError && err.statusCode < 500
+            ? { code: err.code, message: err.message }
+            : { code: 'INTERNAL_ERROR', message: 'Project overview unavailable' },
+        }
+      }
+    })
+  })
+
+  function overviewSummary(
+    project: typeof projects.$inferSelect,
+    location: string | undefined,
+    sinceIso: string | null,
+  ): ProjectOverviewSummaryDto {
+    const filterLocation = (location ?? '').trim() || null
+    // Portfolio rows need visibility sweeps and active checks, never the much
+    // larger integration-sync history the project detail also summarizes.
+    const visibilityRuns = app.db.select({
+      id: runs.id, createdAt: runs.createdAt, kind: runs.kind, status: runs.status,
+      trigger: runs.trigger, location: runs.location, queries: runs.queries, measurementScope: runs.measurementScope,
+    }).from(runs)
+      .where(and(eq(runs.projectId, project.id), eq(runs.kind, RunKinds['answer-visibility']), notProbeRun()))
+      .orderBy(desc(runs.createdAt), desc(runs.id)).all()
+      .filter(run => runMatchesFilters(run, filterLocation, sinceIso))
+    const completedSweeps = visibilityRuns.filter(run => !isScopedRun(run)
+      && (run.status === RunStatuses.completed || run.status === RunStatuses.partial))
+    const latestSweep = groupRunsByCreatedAt(completedSweeps)[0] ?? []
+    const trackedQueries = app.db.select({ id: queries.id, query: queries.query }).from(queries)
+      .where(eq(queries.projectId, project.id)).all()
+    const queryIdByText = new Map(trackedQueries.map(query => [normalizeQueryText(query.query), query.id]))
+    // Only answers with owned paths need URL evidence. Keep answer bodies and
+    // provider payloads out of the compact read, even on those projects.
+    const latestSnapshots = latestSweep.length === 0 ? [] : app.db.select({
+      queryId: querySnapshots.queryId,
+      queryText: querySnapshots.queryText,
+      provider: querySnapshots.provider,
+      answerMentioned: querySnapshots.answerMentioned,
+      citationState: querySnapshots.citationState,
+      retrievalStatus: querySnapshots.retrievalStatus,
+      citedDomains: querySnapshots.citedDomains,
+      ...competitorLinkColumns,
+    }).from(querySnapshots)
+      .innerJoin(runs, eq(querySnapshots.runId, runs.id))
+      .innerJoin(projects, eq(runs.projectId, projects.id))
+      .where(inArray(querySnapshots.runId, latestSweep.map(run => run.id))).all()
+      .flatMap(row => {
+        const queryId = row.queryId || (row.queryText?.trim()
+          ? queryIdByText.get(normalizeQueryText(row.queryText)) : undefined)
+        if (!queryId) return []
+        const citedDomains = competitorCitationDomains(row)
+        return [{ ...row, queryId, citedDomains, citationState: readCitationState(row) }]
+      })
+    const competitorRows = app.db.select({ domain: competitors.domain }).from(competitors)
+      .where(eq(competitors.projectId, project.id)).all()
+    const { coverage, advanced } = readOverviewVisibility(app.db, project, {
+      queryClass: 'all',
+      limit: 1,
+      ...(filterLocation ? { location: filterLocation } : {}),
+      ...(sinceIso ? { from: sinceIso } : {}),
+    })
+    const configuredApiProviders = project.providers.filter(provider => !provider.startsWith('cdp:'))
+    const visibility = buildVisibilityScore(latestSnapshots, { configuredApiProviders })
+    const { totalQueries, citedQueries, citationNotMeasuredQueries = 0 } = summarizeObservedQueryCounts(latestSnapshots)
+    return {
+      project: formatProject(project, readNegativeReviewMaxStars(app.db, project.id)),
+      mentionCoverage: coverage,
+      queryClassScope: {
+        queryClass: 'all',
+        figures: ['queryCounts', 'visibilitySummary', 'competitorPressure'],
+        note: 'These figures pool branded and non-brand queries. The mentionCoverage populations keep each query class separate.',
+      },
+      competitorPressure: buildCompetitorPressureScore(
+        latestSnapshots, competitorRows.map(row => row.domain), competitorRows.length,
+      ),
+      competitorCount: competitorRows.length,
+      providerCoverage: buildMentionCoverage(latestSnapshots, { configuredApiProviders }).providerCoverage,
+      visibilitySummary: { label: visibility.label, value: visibility.value, tone: visibility.tone },
+      queryCounts: { totalQueries, citedQueries, citationNotMeasuredQueries },
+      whatChanged: buildOverviewWhatChanged(app.db, {
+        project,
+        runs: visibilityRuns,
+        latestSweep,
+        advanced,
+        location: coverage.selection.location,
+        since: sinceIso,
+      }),
+      ...(sentiment ? { sentiment: sentiment.overview(project.id, latestSweep.map(run => run.id), filterLocation ?? undefined) } : {}),
+    }
+  }
+
+  function overview(project: typeof projects.$inferSelect, location: string | undefined, sinceIso: string | null) {
+    const filterLocation = (location ?? '').trim() || null
 
     // Load all runs once. We need the absolute-latest for `latestRun.run`
     // (any kind), the latest answer-visibility run for snapshot-driven
@@ -393,7 +506,7 @@ export async function compositeRoutes(app: FastifyInstance, options: {
     // frozen identities, completed sweep, class split, and missing-answer rules.
     // On an Advanced project it also hands What changed the sweep it selected
     // and the one before it.
-    const { report: coverage, advanced } = readOverviewVisibility(app.db, project, {
+    const { coverage, advanced } = readOverviewVisibility(app.db, project, {
       queryClass: 'all',
       limit: 1,
       ...(filterLocation ? { location: filterLocation } : {}),
@@ -408,16 +521,7 @@ export async function compositeRoutes(app: FastifyInstance, options: {
       since: sinceIso,
     })
     const result: ProjectOverviewDto = {
-      mentionCoverage: {
-        selection: coverage.selection,
-        populations: coverage.populations.map(({ queryClass, summary }) => ({
-          queryClass,
-          queryCount: summary.queryCount,
-          answerCount: summary.answerCount,
-          mentionCoverage: summary.mentionCoverage,
-          citationCoverage: summary.citationCoverage,
-        })),
-      },
+      mentionCoverage: coverage,
       project: formatProject(project, readNegativeReviewMaxStars(app.db, project.id)),
       latestRun,
       health,
@@ -445,8 +549,8 @@ export async function compositeRoutes(app: FastifyInstance, options: {
       dateRangeLabel: 'All time',
       contextLabel: `${project.country} / ${project.language.toUpperCase()}`,
     }
-    return reply.send(result)
-  })
+    return result
+  }
 
   // GET /projects/:name/search?q=... — FTS5 full-text search across project
   // evidence (snapshots, insights, research, social mentions, GBP reviews),
@@ -548,12 +652,14 @@ export async function compositeRoutes(app: FastifyInstance, options: {
                 supportedContextRaw: sql<string | null>`${querySnapshots.supportedContext}`,
                 wrongSubjectTargetKeysRaw: sql<string | null>`${querySnapshots.wrongSubjectTargetKeys}`,
                 createdAt: querySnapshots.createdAt,
+                runTrigger: runs.trigger,
               })
               .from(querySnapshots)
               .leftJoin(queries, eq(querySnapshots.queryId, queries.id))
+              .leftJoin(runs, eq(querySnapshots.runId, runs.id))
               .where(inArray(querySnapshots.id, snapshotIds))
               .all()
-        const snapshotRows: Array<SearchAttributionSnapshotRow & { trackedQuery: string | null; createdAt: string }> =
+        const snapshotRows: Array<SearchAttributionSnapshotRow & { trackedQuery: string | null; createdAt: string; probe: boolean }> =
           rawSnapshotRows.map(row => ({
             id: row.id,
             runId: row.runId,
@@ -573,6 +679,7 @@ export async function compositeRoutes(app: FastifyInstance, options: {
             supportedContext: parseSupportedContextOrNull(row.supportedContextRaw),
             wrongSubjectTargetKeys: parseStringArrayOrNull(row.wrongSubjectTargetKeysRaw),
             createdAt: row.createdAt,
+            probe: row.runTrigger === RunTriggers.probe,
           }))
         const snapshotsById = new Map(snapshotRows.map(row => [row.id, row] as const))
         const planAttributionBySnapshotId: Map<string, SnapshotPlanAttributionResult> = snapshotRows.length === 0
@@ -672,6 +779,9 @@ export async function compositeRoutes(app: FastifyInstance, options: {
             const queryText = row.queryText?.trim() || row.trackedQuery || ''
             const fallbackCitationState = readCitationState(row)
             const planAttr = planAttributionBySnapshotId.get(row.id)
+            // Search finds evidence, so it returns a probe's answer too, and
+            // says so: no tracked figure counts it.
+            const probeLabel = row.probe ? { probe: true as const } : {}
 
             if (planAttr?.kind === 'excluded') {
               if (targetKey !== undefined || marketKey !== undefined || queryClassFilter !== undefined) continue
@@ -685,6 +795,7 @@ export async function compositeRoutes(app: FastifyInstance, options: {
                   provider: row.provider,
                   model: row.model,
                   citationState: fallbackCitationState,
+                  ...probeLabel,
                   matchedField: m.matchedField,
                   snippet: m.snippet,
                   createdAt: row.createdAt,
@@ -724,6 +835,7 @@ export async function compositeRoutes(app: FastifyInstance, options: {
                   model: row.model,
                   citationState,
                   measurement,
+                  ...probeLabel,
                   matchedField: m.matchedField,
                   snippet: m.snippet,
                   createdAt: row.createdAt,
@@ -747,6 +859,7 @@ export async function compositeRoutes(app: FastifyInstance, options: {
                 provider: row.provider,
                 model: row.model,
                 citationState: fallbackCitationState,
+                ...probeLabel,
                 matchedField: m.matchedField,
                 snippet: m.snippet,
                 createdAt: row.createdAt,
@@ -885,7 +998,7 @@ function parseSinceFilter(raw: string | undefined): string | null {
 }
 
 function runMatchesFilters(
-  run: typeof runs.$inferSelect,
+  run: Pick<typeof runs.$inferSelect, 'location' | 'createdAt'>,
   location: string | null,
   sinceIso: string | null,
 ): boolean {
@@ -1076,8 +1189,12 @@ function loadSnapshotsByRunIds(
       rawResponse: querySnapshots.rawResponse,
       competitorOverlap: querySnapshots.competitorOverlap,
       citedDomains: querySnapshots.citedDomains,
+      citedUrls: querySnapshots.citedUrls,
+      citationPrefixes,
     })
     .from(querySnapshots)
+    .innerJoin(runs, eq(querySnapshots.runId, runs.id))
+    .innerJoin(projects, eq(runs.projectId, projects.id))
     .where(inArray(querySnapshots.runId, [...runIds]))
     .all()
   for (const row of rows) {
@@ -1116,9 +1233,8 @@ function loadSnapshotsByRunIds(
       answerMentioned: row.answerMentioned,
       mentionIdentity: row.mentionIdentity,
       answerText: row.answerText,
-      groundingSources: parseOverviewGroundingSources(row.rawResponse),
+      ...externalCitationEvidence(row, parseOverviewGroundingSources(row.rawResponse), parseJsonColumn<string[]>(row.citationPrefixes, [])),
       competitorOverlap: row.competitorOverlap,
-      citedDomains: row.citedDomains,
     })
     result.set(row.runId, list)
   }
@@ -1541,6 +1657,7 @@ function formatProject(row: typeof projects.$inferSelect, negativeReviewMaxStars
     displayName: row.displayName,
     canonicalDomain: row.canonicalDomain,
     ownedDomains: row.ownedDomains,
+    ownedUrlPrefixes: row.ownedUrlPrefixes,
     aliases: row.aliases,
     qualifiedAliases: row.qualifiedAliases,
     country: row.country,

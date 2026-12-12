@@ -1758,6 +1758,16 @@ export const siteCrawlGraphResponseSchema = z.object({
   /** True when publish/read caps or a layout failure omit graph rows. */
   sampled: z.boolean(),
 })
+// Interactive clients can fetch a full map. Conversational clients request
+// small persisted projections and keep the server's original omission counts.
+export const crawlGraphSelectionSchema = z.object({
+  runId: z.string().min(1).optional(),
+  linkKind: siteHealthLinkKindSchema.optional(),
+  maxNodes: z.number().int().min(1).max(200).optional(),
+  maxEdges: z.number().int().min(1).max(500).optional(),
+}).strict()
+export type CrawlGraphSelection = z.infer<typeof crawlGraphSelectionSchema>
+
 export type SiteCrawlGraphResponseDto = z.infer<typeof siteCrawlGraphResponseSchema>
 
 /** Agent Readiness publish/read caps. They deliberately do not change crawl budgets. */

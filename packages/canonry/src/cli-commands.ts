@@ -6,6 +6,7 @@ import { createApiClient } from './client.js'
 import { BACKFILL_CLI_COMMANDS } from './cli-commands/backfill.js'
 import { BACKLINKS_CLI_COMMANDS } from './cli-commands/backlinks.js'
 import { BING_CLI_COMMANDS } from './cli-commands/bing.js'
+import { INDEXNOW_CLI_COMMANDS } from './cli-commands/indexnow.js'
 import { CDP_CLI_COMMANDS } from './cli-commands/cdp.js'
 import { DASHBOARD_CLI_COMMANDS } from './cli-commands/dashboard.js'
 import { DISCOVER_CLI_COMMANDS } from './cli-commands/discover.js'
@@ -41,6 +42,7 @@ import { TECHNICAL_AEO_CLI_COMMANDS } from './cli-commands/technical-aeo.js'
 import { TRENDS_CLI_COMMANDS } from './cli-commands/trends.js'
 import { SITEMAPS_CLI_COMMANDS } from './cli-commands/sitemaps.js'
 import { VISIBILITY_STATS_CLI_COMMANDS } from './cli-commands/visibility-stats.js'
+import { TOPICS_CLI_COMMANDS } from './cli-commands/topics.js'
 import { WEBFLOW_DRAFT_CLI_COMMANDS } from './cli-commands/webflow-drafts.js'
 import { WEBFLOW_READ_CLI_COMMANDS } from './cli-commands/webflow-read.js'
 import { WEBFLOW_SNAPSHOT_CLI_COMMANDS } from './cli-commands/webflow-snapshot.js'
@@ -49,6 +51,7 @@ import { WEBFLOW_RELEASE_CLI_COMMANDS } from './cli-commands/webflow-release.js'
 import { WEBFLOW_UPLOAD_ASSET_COMMAND } from './cli-commands/webflow-assets.js'
 import { WEBFLOW_CLI_COMMANDS } from './cli-commands/webflow.js'
 import { WORDPRESS_CLI_COMMANDS } from './cli-commands/wordpress.js'
+import { WEB_ANALYTICS_CLI_COMMANDS } from './cli-commands/web-analytics.js'
 import { AGENT_CLI_COMMANDS } from './cli-commands/agent.js'
 import { MEASUREMENT_PLAN_CLI_COMMANDS } from './cli-commands/measurement-plan.js'
 import { resolveCliAccess } from './cli-access.js'
@@ -67,6 +70,7 @@ const REGISTERED_COMMANDS: readonly CliCommandSpec[] = [
   ...KEYS_CLI_COMMANDS,
   ...USERS_CLI_COMMANDS,
   ...COMPETITOR_CLI_COMMANDS,
+  ...TOPICS_CLI_COMMANDS,
   ...SETTINGS_CLI_COMMANDS,
   ...DASHBOARD_CLI_COMMANDS,
   ...SKILLS_CLI_COMMANDS,
@@ -77,6 +81,7 @@ const REGISTERED_COMMANDS: readonly CliCommandSpec[] = [
   ...NOTIFY_CLI_COMMANDS,
   ...GOOGLE_CLI_COMMANDS,
   ...BING_CLI_COMMANDS,
+  ...INDEXNOW_CLI_COMMANDS,
   ...WEBFLOW_CLI_COMMANDS,
   WEBFLOW_META_CLI_COMMAND,
   WEBFLOW_UPLOAD_ASSET_COMMAND,
@@ -88,6 +93,7 @@ const REGISTERED_COMMANDS: readonly CliCommandSpec[] = [
   ...CDP_CLI_COMMANDS,
   ...ADS_CLI_COMMANDS,
   ...GA_CLI_COMMANDS,
+  ...WEB_ANALYTICS_CLI_COMMANDS,
   ...GBP_CLI_COMMANDS,
   ...createGoogleMarketingCliCommands(createApiClient),
   ...TRAFFIC_CLI_COMMANDS,

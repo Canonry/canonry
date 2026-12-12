@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import { and, asc, eq, inArray } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
-import { citedSourceDetails, competitors, querySnapshots, sourceOwners } from '@canonry/canonry-db'
+import { citedSourceDetails, competitors, querySnapshots, sourceOwners, type DatabaseClient } from '@canonry/canonry-db'
 import {
   canonicalCitedUrl,
   CITATION_URLS_DEFAULT_LIMIT,
@@ -14,6 +14,7 @@ import {
   CitedSocialOwners,
   citedSocialLookupRequestSchema,
   citedSourceKey,
+  cleanCitedSourceText,
   cleanCitedSourceTitle,
   isWholeSocialPlatformPattern,
   matchSourceOwner,
@@ -44,6 +45,7 @@ import {
   type SourceOwnersResponse,
 } from '@canonry/canonry-contracts'
 import {
+  citedPagesCursorBasis,
   decodePageCursor,
   encodePageCursor,
   optionalQueryString,
@@ -60,7 +62,7 @@ import { resolveProject, writeAuditLog } from './helpers.js'
 import { readStoredEvidence } from './stored-evidence.js'
 import { fetchYoutubeVideoRecord, type YoutubeOembedOptions, type YoutubeVideoRecord } from './youtube-oembed.js'
 
-const KNOWN_PARAMS = new Set(['window', 'platform', 'owner', 'competitor', 'provider', 'queryClass', 'newInLatest', 'sort', 'limit', 'cursor'])
+const KNOWN_PARAMS = new Set(['window', 'platform', 'owner', 'competitor', 'provider', 'queryClass', 'query', 'newInLatest', 'sort', 'limit', 'cursor'])
 
 /** Stored answers read per query when collecting source titles. */
 const TITLE_READ_BATCH = 200
@@ -101,15 +103,50 @@ interface SocialRow {
   entry: Omit<CitedSocialEntry, 'title' | 'titleSource'>
 }
 
-function ownerRuleDto(row: SourceOwnerRow): SourceOwnerDto {
+/** The competitors a project tracks: each domain as stored, and as competitor domains are compared. */
+function readTrackedCompetitors(app: FastifyInstance, projectId: string): Array<{ domain: string; key: string }> {
+  return app.db
+    .select({ domain: competitors.domain })
+    .from(competitors)
+    .where(eq(competitors.projectId, projectId))
+    .all()
+    .map((row) => ({ domain: row.domain, key: normalizeCompetitorDomain(row.domain) }))
+}
+
+/**
+ * A competitor's source owner whose competitor the project no longer tracks.
+ * It stays on record, because a competitor list is rewritten whole by apply
+ * and the same competitor often comes back, and it decides nothing meanwhile.
+ */
+function isStaleSourceOwner(rule: Pick<SourceOwnerRow, 'owner' | 'competitorDomain'>, trackedKeys: ReadonlySet<string>): boolean {
+  return rule.owner === SourceOwners.competitor
+    && !(rule.competitorDomain !== null && trackedKeys.has(normalizeCompetitorDomain(rule.competitorDomain)))
+}
+
+function ownerRuleDto(row: SourceOwnerRow, trackedKeys: ReadonlySet<string>): SourceOwnerDto {
   return {
     id: row.id,
     pattern: row.pattern,
     owner: row.owner === SourceOwners.competitor ? SourceOwners.competitor : SourceOwners.own,
     competitorDomain: row.competitorDomain,
+    stale: isStaleSourceOwner(row, trackedKeys),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   }
+}
+
+/**
+ * The stored source owner for a pattern: the pattern itself, or the
+ * all-lowercase form version 7.141.0 stored a one-link pattern in, so setting
+ * or removing that link by its real spelling reaches the row it already has.
+ */
+function findSourceOwner(db: Pick<DatabaseClient, 'select'>, projectId: string, pattern: string): SourceOwnerRow | undefined {
+  const rows = db
+    .select()
+    .from(sourceOwners)
+    .where(and(eq(sourceOwners.projectId, projectId), inArray(sourceOwners.pattern, [...new Set([pattern, pattern.toLowerCase()])])))
+    .all()
+  return rows.find((row) => row.pattern === pattern) ?? rows[0]
 }
 
 function readSourceOwners(app: FastifyInstance, projectId: string): Array<SourceOwnerRow & { owner: SourceOwner }> {
@@ -254,17 +291,36 @@ export async function citationSocialRoutes(app: FastifyInstance, opts: CitationS
 
     const limit = parsePageLimit(query, CITATION_URLS_DEFAULT_LIMIT, CITATION_URLS_MAX_LIMIT)
 
-    const filters = {
+    const cursorBasis = citedPagesCursorBasis({
       window: scope.window, platforms, owners, competitor, provider: scope.provider, queryClass: scope.queryClass,
       newInLatest: scope.newInLatest, sort: scope.sort,
-    }
+    }, scope.query)
     const cursorParam = optionalQueryString(query, 'cursor')
-    const offset = cursorParam === null ? 0 : decodePageCursor(cursorParam, filters)
+    const offset = cursorParam === null ? 0 : decodePageCursor(cursorParam, cursorBasis)
 
     const scan = scanCitedPages(app, project, scope)
-    const rules = readSourceOwners(app, project.id)
+    const filters = {
+      window: scope.window, platforms, owners, competitor, provider: scope.provider, queryClass: scope.queryClass,
+      query: scan.query, newInLatest: scope.newInLatest, sort: scope.sort,
+    }
+
+    // A source owner whose competitor is no longer tracked decides nothing here.
+    const trackedCompetitors = readTrackedCompetitors(app, project.id)
+    const trackedKeys = new Set(trackedCompetitors.map((tracked) => tracked.key))
+    const storedRules = readSourceOwners(app, project.id)
+    const rules = storedRules.filter((rule) => !isStaleSourceOwner(rule, trackedKeys))
+    const competitorsWithSourceOwner = new Set(
+      rules.flatMap((rule) => (rule.owner === SourceOwners.competitor && rule.competitorDomain !== null ? [normalizeCompetitorDomain(rule.competitorDomain)] : [])),
+    )
+    const competitorsWithoutSourceOwner = trackedCompetitors
+      .filter((tracked) => !competitorsWithSourceOwner.has(tracked.key))
+      .map((tracked) => tracked.domain)
+      .sort(byText)
+
+    // Text stored before it was cleaned on write still reads clean.
     const details = new Map(
-      app.db.select().from(citedSourceDetails).where(eq(citedSourceDetails.projectId, project.id)).all().map((row) => [row.url, row]),
+      app.db.select().from(citedSourceDetails).where(eq(citedSourceDetails.projectId, project.id)).all()
+        .map((row) => [row.url, { ...row, title: cleanCitedSourceText(row.title), accountName: cleanCitedSourceText(row.accountName) }]),
     )
 
     let rows: SocialRow[] = aggregateSocialPages(scan.answers, platforms).map((aggregate) => {
@@ -309,6 +365,8 @@ export async function citationSocialRoutes(app: FastifyInstance, opts: CitationS
     const unknownRows = rows.filter((row) => row.owner === CitedSocialOwners.unknown)
     const ownerUnknown = unknownRows.length
     const lookupPending = unknownRows.filter((row) => isYoutubeVideo(row.aggregate.ref) && !row.detail).length
+    const lookupUnavailable = unknownRows
+      .filter((row) => isYoutubeVideo(row.aggregate.ref) && row.detail?.status === DetailStatuses.unavailable).length
 
     if (owners.length > 0) rows = rows.filter((row) => owners.includes(row.owner))
     if (competitor !== null) rows = rows.filter((row) => row.ownerCompetitor !== null && normalizeCompetitorDomain(row.ownerCompetitor) === competitor)
@@ -371,6 +429,9 @@ export async function citationSocialRoutes(app: FastifyInstance, opts: CitationS
       unclassifiedAnswers: scan.unclassifiedAnswers,
       ownerUnknown,
       lookupPending,
+      lookupUnavailable,
+      competitorsWithoutSourceOwner,
+      staleSourceOwners: storedRules.length - rules.length,
       byPlatform,
       byOwner,
       groups: groups.slice(0, CITED_SOCIAL_GROUP_LIMIT),
@@ -378,7 +439,7 @@ export async function citationSocialRoutes(app: FastifyInstance, opts: CitationS
       total: rows.length,
       returned: posts.length,
       truncated: nextOffset < rows.length,
-      nextCursor: nextOffset < rows.length ? encodePageCursor(filters, nextOffset) : null,
+      nextCursor: nextOffset < rows.length ? encodePageCursor(cursorBasis, nextOffset) : null,
       posts,
     } satisfies CitedSocialResponse
   })
@@ -386,6 +447,7 @@ export async function citationSocialRoutes(app: FastifyInstance, opts: CitationS
   // POST /projects/:name/citations/social/lookup: store the title and channel
   // of cited YouTube videos that have no record yet. One request to YouTube's
   // public oEmbed endpoint per video, most cited first, bounded by `limit`.
+  // With `retryUnavailable`, the videos stored as unavailable follow them.
   app.post<{ Params: { name: string }; Body: unknown }>('/projects/:name/citations/social/lookup', async (request) => {
     const project = resolveProject(app.db, request.params.name)
     const parsed = citedSocialLookupRequestSchema.safeParse(request.body ?? {})
@@ -393,13 +455,24 @@ export async function citationSocialRoutes(app: FastifyInstance, opts: CitationS
     const limit = parsed.data.limit ?? CITED_SOCIAL_LOOKUP_DEFAULT_LIMIT
 
     const scan = scanCitedPages(app, project, { window: 'all', provider: null, queryClass: 'all' })
-    const known = new Set(
-      app.db.select({ url: citedSourceDetails.url }).from(citedSourceDetails).where(eq(citedSourceDetails.projectId, project.id)).all().map((row) => row.url),
+    const records = new Map(
+      app.db
+        .select({ url: citedSourceDetails.url, status: citedSourceDetails.status, fetchedAt: citedSourceDetails.fetchedAt })
+        .from(citedSourceDetails)
+        .where(eq(citedSourceDetails.projectId, project.id))
+        .all()
+        .map((row) => [row.url, row]),
     )
-    const pending = aggregateSocialPages(scan.answers, [SocialPlatforms.youtube])
-      .filter((aggregate) => isYoutubeVideo(aggregate.ref) && !known.has(aggregate.ref.url))
+    // Most cited first.
+    const videos = aggregateSocialPages(scan.answers, [SocialPlatforms.youtube])
+      .filter((aggregate) => isYoutubeVideo(aggregate.ref))
       .sort((a, b) => b.answerIds.size - a.answerIds.size || byText(a.ref.url, b.ref.url))
-    const batch = pending.slice(0, limit)
+    const pending = videos.filter((aggregate) => !records.has(aggregate.ref.url))
+    // Least recently asked first, so repeated calls work through all of them.
+    const storedUnavailable = videos
+      .filter((aggregate) => records.get(aggregate.ref.url)?.status === DetailStatuses.unavailable)
+      .sort((a, b) => byText(records.get(a.ref.url)!.fetchedAt, records.get(b.ref.url)!.fetchedAt))
+    const batch = [...pending, ...(parsed.data.retryUnavailable === true ? storedUnavailable : [])].slice(0, limit)
 
     const clock = opts.citedSourceLookup?.now ?? Date.now
     const deadline = clock() + LOOKUP_TIME_BUDGET_MS
@@ -424,11 +497,13 @@ export async function citationSocialRoutes(app: FastifyInstance, opts: CitationS
     const found = stored.filter((result) => result.record.status === DetailStatuses.found).length
     const response: CitedSocialLookupResponse = {
       pending: pending.length,
+      storedUnavailable: storedUnavailable.length,
       attempted: results.length,
+      retried: results.filter((result) => records.has(result.url)).length,
       found,
       unavailable: stored.length - found,
       failed: results.length - stored.length,
-      remaining: pending.length - stored.length,
+      remaining: pending.length - stored.filter((result) => !records.has(result.url)).length,
     }
     if (stored.length > 0) {
       app.db.transaction((tx) => {
@@ -437,9 +512,9 @@ export async function citationSocialRoutes(app: FastifyInstance, opts: CitationS
           const values = {
             platform: SocialPlatforms.youtube,
             status: record.status,
-            title: record.status === DetailStatuses.found ? record.title : null,
+            title: record.status === DetailStatuses.found ? cleanCitedSourceText(record.title) : null,
             accountKey: channelUrl ? citedSourceKey(channelUrl) : null,
-            accountName: record.status === DetailStatuses.found ? record.channelName : null,
+            accountName: record.status === DetailStatuses.found ? cleanCitedSourceText(record.channelName) : null,
             httpStatus: record.status === DetailStatuses.unavailable ? record.httpStatus : null,
             fetchedAt: now,
           }
@@ -453,7 +528,7 @@ export async function citationSocialRoutes(app: FastifyInstance, opts: CitationS
           actor: 'api',
           action: 'cited-sources.looked-up',
           entityType: 'cited-source-details',
-          diff: { attempted: response.attempted, found: response.found, unavailable: response.unavailable, failed: response.failed },
+          diff: { attempted: response.attempted, retried: response.retried, found: response.found, unavailable: response.unavailable, failed: response.failed },
         })
       })
     }
@@ -462,7 +537,8 @@ export async function citationSocialRoutes(app: FastifyInstance, opts: CitationS
 
   app.get<{ Params: { name: string } }>('/projects/:name/source-owners', async (request) => {
     const project = resolveProject(app.db, request.params.name)
-    const owners = readSourceOwners(app, project.id).map(ownerRuleDto)
+    const trackedKeys = new Set(readTrackedCompetitors(app, project.id).map((tracked) => tracked.key))
+    const owners = readSourceOwners(app, project.id).map((row) => ownerRuleDto(row, trackedKeys))
     return { owners, total: owners.length } satisfies SourceOwnersResponse
   })
 
@@ -480,16 +556,12 @@ export async function citationSocialRoutes(app: FastifyInstance, opts: CitationS
       throw validationError(`"${pattern}" is a whole platform. Name the channel, community or profile, such as ${pattern}/@handle.`)
     }
 
+    const trackedCompetitors = readTrackedCompetitors(app, project.id)
     let competitorDomain: string | null = null
     if (body.owner === SourceOwners.competitor) {
       if (!body.competitor) throw validationError('"competitor" is required with owner competitor: the domain of a competitor this project tracks')
       const wanted = normalizeCompetitorDomain(body.competitor)
-      const tracked = app.db
-        .select({ domain: competitors.domain })
-        .from(competitors)
-        .where(eq(competitors.projectId, project.id))
-        .all()
-        .find((row) => normalizeCompetitorDomain(row.domain) === wanted)
+      const tracked = trackedCompetitors.find((row) => row.key === wanted)
       if (!tracked) throw validationError(`"${body.competitor}" is not a competitor this project tracks. Add it first, then set its sources.`)
       competitorDomain = tracked.domain
     } else if (body.competitor) {
@@ -498,24 +570,27 @@ export async function citationSocialRoutes(app: FastifyInstance, opts: CitationS
 
     const now = new Date().toISOString()
     const row = app.db.transaction((tx) => {
-      const before = tx
-        .select()
-        .from(sourceOwners)
-        .where(and(eq(sourceOwners.projectId, project.id), eq(sourceOwners.pattern, pattern)))
-        .get()
-      tx.insert(sourceOwners)
-        .values({ id: crypto.randomUUID(), projectId: project.id, pattern, owner: body.owner, competitorDomain, createdAt: now, updatedAt: now })
-        .onConflictDoUpdate({
-          target: [sourceOwners.projectId, sourceOwners.pattern],
-          set: { owner: body.owner, competitorDomain, updatedAt: now },
-        })
-        .run()
+      const before = findSourceOwner(tx, project.id, pattern)
+      if (before) {
+        tx.update(sourceOwners)
+          .set({ pattern, owner: body.owner, competitorDomain, updatedAt: now })
+          .where(eq(sourceOwners.id, before.id))
+          .run()
+      } else {
+        tx.insert(sourceOwners)
+          .values({ id: crypto.randomUUID(), projectId: project.id, pattern, owner: body.owner, competitorDomain, createdAt: now, updatedAt: now })
+          .onConflictDoUpdate({
+            target: [sourceOwners.projectId, sourceOwners.pattern],
+            set: { owner: body.owner, competitorDomain, updatedAt: now },
+          })
+          .run()
+      }
       const saved = tx
         .select()
         .from(sourceOwners)
         .where(and(eq(sourceOwners.projectId, project.id), eq(sourceOwners.pattern, pattern)))
         .get()!
-      if (!before || before.owner !== saved.owner || before.competitorDomain !== saved.competitorDomain) {
+      if (!before || before.pattern !== saved.pattern || before.owner !== saved.owner || before.competitorDomain !== saved.competitorDomain) {
         writeAuditLog(tx, {
           projectId: project.id,
           actor: 'api',
@@ -526,13 +601,15 @@ export async function citationSocialRoutes(app: FastifyInstance, opts: CitationS
             pattern,
             owner: saved.owner,
             competitorDomain: saved.competitorDomain,
-            ...(before ? { previous: { owner: before.owner, competitorDomain: before.competitorDomain } } : {}),
+            ...(before
+              ? { previous: { ...(before.pattern !== saved.pattern ? { pattern: before.pattern } : {}), owner: before.owner, competitorDomain: before.competitorDomain } }
+              : {}),
           },
         })
       }
       return saved
     })
-    return ownerRuleDto(row)
+    return ownerRuleDto(row, new Set(trackedCompetitors.map((tracked) => tracked.key)))
   })
 
   app.delete<{ Params: { name: string }; Querystring: Record<string, unknown> }>('/projects/:name/source-owners', async (request, reply) => {
@@ -545,11 +622,7 @@ export async function citationSocialRoutes(app: FastifyInstance, opts: CitationS
     if (!pattern) throw validationError(`"pattern" must be ${SOURCE_OWNER_PATTERN_HINT}`)
 
     app.db.transaction((tx) => {
-      const existing = tx
-        .select()
-        .from(sourceOwners)
-        .where(and(eq(sourceOwners.projectId, project.id), eq(sourceOwners.pattern, pattern)))
-        .get()
+      const existing = findSourceOwner(tx, project.id, pattern)
       if (!existing) throw notFound('Source owner', pattern)
       tx.delete(sourceOwners).where(eq(sourceOwners.id, existing.id)).run()
       writeAuditLog(tx, {
@@ -558,7 +631,7 @@ export async function citationSocialRoutes(app: FastifyInstance, opts: CitationS
         action: 'source-owners.removed',
         entityType: 'source-owner',
         entityId: existing.id,
-        diff: { pattern, owner: existing.owner, competitorDomain: existing.competitorDomain },
+        diff: { pattern: existing.pattern, owner: existing.owner, competitorDomain: existing.competitorDomain },
       })
     })
     return reply.status(204).send()
