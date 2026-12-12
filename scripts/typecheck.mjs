@@ -1,59 +1,19 @@
 #!/usr/bin/env node
-// Type-checks with tsc's command line: `node scripts/typecheck.mjs --noEmit -p tsconfig.json`.
-//
-// CANONRY_TYPECHECKER picks the compiler, so moving between tsrs and TypeScript's own tsc is one switch:
-//   tsrs (default)  the Rust port of TypeScript 7 (`tsrs`). Where it ships no native binary (Intel
-//                   macOS, native Windows), its WebAssembly build (`@tsrs/wasm`) runs instead.
-//   tsc             the `typescript` devDependency's native TypeScript 7 compiler.
-//                   `pnpm typecheck:tsc` checks against the upstream compiler too.
-//
-// Bins are resolved from each package's manifest, never node_modules/.bin, and the compiler's own
-// launcher is imported in-process, so this costs the single Node start a bin shim already does.
-import { readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
-import { dirname, join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { globSync } from 'node:fs'
+import { availableParallelism, totalmem } from 'node:os'
+import typescript from 'typescript/package.json' with { type: 'json' }
 
-const require = createRequire(import.meta.url)
-
-function readManifest(pkg) {
-  const path = require.resolve(`${pkg}/package.json`)
-  return { path, manifest: JSON.parse(readFileSync(path, 'utf8')) }
+// One native build shares work across projects without merging their compiler options.
+// Package scripts still pass ordinary tsc arguments for focused checks.
+if (process.argv[2] === '--workspace') {
+  const projects = globSync(['apps/*/tsconfig*.json', 'packages/*/tsconfig*.json']).sort()
+  // Parallelize projects instead of duplicating checker state within each one.
+  // Eight builders peaked near 7 GiB here. Leave room for other work on smaller hosts.
+  const memory = process.constrainedMemory() || totalmem()
+  const builders = String(Math.max(1, Math.min(8, availableParallelism(), Math.floor(memory / (2 * 1024 ** 3)))))
+  process.argv.splice(2, 1, '--build', '--noEmit', '--builders', builders, '--checkers', '1',
+    ...projects, 'scripts', 'test', 'test-setup')
 }
 
-function binOf(pkg, bin) {
-  const { path, manifest } = readManifest(pkg)
-  const rel = typeof manifest.bin === 'string' ? manifest.bin : manifest.bin?.[bin]
-  if (!rel) throw new Error(`${pkg} declares no "${bin}" bin`)
-  return join(dirname(path), rel)
-}
-
-// tsrs ships each native binary as an optional dependency; the install keeps only this platform's.
-function hasNativeTsrs() {
-  const { path, manifest } = readManifest('tsrs')
-  const fromTsrs = createRequire(path)
-  return Object.keys(manifest.optionalDependencies ?? {}).some((name) => {
-    try {
-      fromTsrs.resolve(`${name}/package.json`)
-      return true
-    } catch {
-      return false
-    }
-  })
-}
-
-function selectBin(choice) {
-  switch (choice) {
-    case 'tsrs':
-      if (hasNativeTsrs()) return binOf('tsrs', 'tsrs')
-      console.error(`typecheck: tsrs has no native binary for ${process.platform}-${process.arch}; running its WebAssembly build`)
-      return binOf('@tsrs/wasm', 'tsrs-wasm')
-    case 'tsc':
-      return binOf('typescript', 'tsc')
-    default:
-      console.error(`typecheck: CANONRY_TYPECHECKER must be "tsrs" or "tsc", got "${choice}"`)
-      process.exit(1)
-  }
-}
-
-await import(pathToFileURL(selectBin(process.env.CANONRY_TYPECHECKER || 'tsrs')).href)
+// Resolve here so a package's private TypeScript 6 dependency cannot shadow tsc.
+await import(new URL(typescript.bin.tsc, import.meta.resolve('typescript/package.json')).href)
