@@ -597,6 +597,11 @@ unconditioned competitive share.
 Historical competitor percentages require explicit `queryClass: "non-brand"`
 for a competitive comparison, or `"branded"` for brand recall. Omitting the
 class or requesting `all` returns pooled counts with null shares.
+For share of voice over time, call `canonry_competitor_landscape` with one
+query class and a window such as `30d`. Leave out `runId`. When available,
+`trend.points` gives per-brand percentages in chronological order. Compare
+adjacent points only when the later point sets `comparableToPrevious` to
+true. Check `trend.truncated` before describing the history as complete.
 
 `canonry_measurement_overview` ranks one revision-pinned run snapshot only; it does not infer a trend or compare across revisions. Its optional `sort` is `label-asc` (default), `label-desc`, `citationCoverage-asc`, `citationCoverage-desc`, `mentionCoverage-asc`, or `mentionCoverage-desc`. For coverage sorts, unavailable rows are always the first bucket, then available rates follow the selected direction. Its cursor is sort-aware and pins later pages to the active revision, displayed run, evidence snapshot, and filters even if a newer run completes: reuse it unchanged with the same sort and filters or the API rejects it. Evidence appended to a named running run also invalidates the cursor instead of silently reordering later pages. Legacy label cursors work only when `sort` is omitted; an explicit sort needs a new sort-bound cursor.
 

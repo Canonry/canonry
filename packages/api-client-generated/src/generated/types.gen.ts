@@ -7736,6 +7736,21 @@ export type CompetitorLandscapeResponse = {
     truncated: boolean;
     runCount?: number;
     runIds?: Array<string>;
+    trend?: {
+        truncated: boolean;
+        points: Array<{
+            runId: string;
+            runIds?: Array<string>;
+            createdAt: string;
+            comparableToPrevious: boolean;
+            mentionCredits: number;
+            brands: Array<{
+                domain: string;
+                mentionCount: number;
+                shareOfVoice: number | null;
+            }>;
+        }>;
+    };
     countUnits?: {
         answers: Array<string>;
         distinctNames: Array<string>;
@@ -31266,6 +31281,10 @@ export type GetApiV1ProjectsByNameVisibilityReportData = {
          * Stable scope key. Required for non-project scopes.
          */
         scopeKey?: string;
+        /**
+         * Limit project, group, or property results to the exact frozen market edges. Omit when scope is market.
+         */
+        marketKey?: string;
         /**
          * All returns independent populations, never pooled coverage.
          */

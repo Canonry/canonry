@@ -1,5 +1,6 @@
 import { and, desc, eq, gte, inArray, or, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
+import { ZodError } from 'zod'
 import {
   auditLog,
   competitors,
@@ -14,6 +15,7 @@ import {
 import {
   brandKeyFromText,
   brandLabelFromDomain,
+  canonicalSimpleMeasurementDefinitionJson,
   CitedUrlCaptureStatuses,
   compareText as compareStoredIds,
   competitorIdentityAliases,
@@ -21,10 +23,12 @@ import {
   COMPETITOR_LANDSCAPE_COUNT_UNITS,
   COMPETITOR_LANDSCAPE_MODEL_GROUP_LIMIT,
   COMPETITOR_LANDSCAPE_OBSERVED_NAME_LIMIT,
+  COMPETITOR_LANDSCAPE_RANKED_ROW_LIMIT,
   hostOf,
   LATEST_RUN_ID,
   parseStoredMeasurementPlanAnyVersion,
   parseWindow,
+  percentOf,
   POOLED_RUN_ID_LIMIT,
   registrableDomain,
   RunKinds,
@@ -47,7 +51,7 @@ import {
   type CompetitorLandscapeSurfaceClass,
   type ObservedShareFrame,
 } from '@canonry/canonry-intelligence'
-import { notProbeRun, notScopedRun, resolveProject } from './helpers.js'
+import { isScopedRun, notProbeRun, notScopedRun, resolveProject } from './helpers.js'
 import { buildMentionShareInputs, observedCompetitorNames, projectQueryClassifier } from './mention-share-inputs.js'
 import { activeMeasurementPlan } from './measurement-overview.js'
 import { draftRow, parseStoredAuthoring } from './measurement-draft-repo.js'
@@ -59,6 +63,8 @@ import { competitorIdentityColumns } from './competitor-writes.js'
 import { readMarketCompetitorNames } from './market-competitor-names.js'
 import { marketPinsFromGroups, storedPlanPinGroups } from './plan-competitors.js'
 import { readStoredGroundingSources } from './snapshot-competitor-refresh.js'
+import { frozenSimpleDefinitions } from './simple-measurement-definitions.js'
+import { simpleSweeps } from './visibility-report.js'
 
 type RawQuery = {
   window?: string
@@ -255,8 +261,7 @@ export function selectLandscapePopulation(
   }
 }
 
-/** Pins are always complete; ranked historical discovery/source lists are bounded. */
-export const COMPETITOR_LANDSCAPE_RANKED_ROW_LIMIT = 100
+export { COMPETITOR_LANDSCAPE_RANKED_ROW_LIMIT }
 
 /**
  * Read-time competitor landscape over persisted snapshots only. This route does
@@ -465,14 +470,29 @@ export function readCompetitorSetChangedAt(db: Pick<DatabaseClient, 'select'>, p
   return row?.at ?? null
 }
 
+type DatedRun = Pick<typeof runs.$inferSelect, 'id' | 'createdAt'>
+
+function newestFirst(left: DatedRun, right: DatedRun): number {
+  return left.createdAt === right.createdAt ? compareStoredIds(right.id, left.id) : compareStoredIds(right.createdAt, left.createdAt)
+}
+
 /** Run ids newest first (id DESC within one timestamp), capped for the response. */
-export function pooledRunIds(pooled: ReadonlyArray<Pick<typeof runs.$inferSelect, 'id' | 'createdAt'>>): string[] {
-  return [...pooled]
-    .sort((left, right) => (
-      left.createdAt === right.createdAt ? compareStoredIds(right.id, left.id) : compareStoredIds(right.createdAt, left.createdAt)
-    ))
-    .slice(0, POOLED_RUN_ID_LIMIT)
-    .map(run => run.id)
+export function pooledRunIds(pooled: readonly DatedRun[]): string[] {
+  return [...pooled].sort(newestFirst).slice(0, POOLED_RUN_ID_LIMIT).map(run => run.id)
+}
+
+function trendSweeps(counted: readonly (typeof runs.$inferSelect)[], advanced: AdvancedScope | null) {
+  const whole = counted.filter(run => !isScopedRun(run)).sort(newestFirst)
+  // A project-scope override can classify plan assignments by text. Preserve
+  // its summary but never chart it as a frozen assignment.
+  if (!whole.length || (!advanced && whole.some(run => run.measurementPlanVersionId))) return
+  const sweeps = advanced ? whole.map(run => [run]) : simpleSweeps(whole)
+  const checks = sweeps.slice(0, POOLED_RUN_ID_LIMIT).reverse()
+  return {
+    checks,
+    runIds: new Set(checks.flatMap(check => check.map(run => run.id))),
+    truncated: checks.length < sweeps.length || checks.some(check => check.length > POOLED_RUN_ID_LIMIT),
+  }
 }
 
 /** Internal readers may pin a run/answer population without changing scope rules. */
@@ -557,7 +577,7 @@ function landscapeContext(
       ? identity?.marketNames ?? readMarketCompetitorNames(app.db, project.id)
       : new Map<string, string[]>()
     const pinned = selectLandscapePinnedIdentities(advanced, projectPins, marketNames)
-    const buildHistory = (selectedSnapshots: typeof snapshots, observedFrame?: ObservedShareFrame) => {
+    const buildHistory = (selectedSnapshots: typeof snapshots, observedFrame?: ObservedShareFrame, trendRunIds?: ReadonlySet<string>) => {
       const inputs = buildMentionShareInputs({ project, competitors: [], snapshots: selectedSnapshots, queryTextById })
       // Sorted by answer count, so the cap keeps the most-named. On a large
       // portfolio the full list runs to thousands of names.
@@ -581,6 +601,7 @@ function landscapeContext(
           ...(observedFrame ? { observedFrame } : {}),
           snapshots: selectedSnapshots.map((snapshot, i) => ({
             id: snapshot.id,
+            ...(trendRunIds?.has(snapshot.runId) ? { trendRunId: snapshot.runId } : {}),
             createdAt: snapshot.createdAt,
             answerText: snapshot.answerText,
             projectMentioned: inputs.snapshots[i]!.projectMentioned,
@@ -625,7 +646,11 @@ export function readCompetitorLandscape(
     // run with no answer in scope pools nothing.
     const countedRunIds = new Set(snapshots.map(snapshot => snapshot.runId))
     const countedRuns = candidateRuns.filter(run => countedRunIds.has(run.id))
-    const history = buildHistory(snapshots)
+    const runIds = pooledRunIds(countedRuns)
+    const trend = !selection && !identity && !filters.runId && filters.answers !== 'not-mentioned'
+      && filters.queryClass && filters.queryClass !== 'all'
+      ? trendSweeps(countedRuns, advanced) : undefined
+    const { mentionsByRun, ...history } = buildHistory(snapshots, undefined, trend?.runIds)
     const countIncompleteSources = (selectedSnapshots: typeof snapshots) => selectedSnapshots.filter(snapshot => (
       (snapshot.citedDomains.length > 0 || (snapshot.sourceUrls?.length ?? 0) > 0)
       && snapshot.captureStatus !== CitedUrlCaptureStatuses.complete
@@ -736,7 +761,7 @@ export function readCompetitorLandscape(
       },
       truncated,
       runCount: countedRuns.length,
-      runIds: pooledRunIds(countedRuns),
+      runIds,
       countUnits: COMPETITOR_LANDSCAPE_COUNT_UNITS,
       competitorIdentityChangedAt,
       competitorSetChangedAt,
@@ -746,7 +771,91 @@ export function readCompetitorLandscape(
       }),
       ...(modelComparison ? { modelComparison } : {}),
     }
+    if (trend && history.availability === 'measured') {
+      response.trend = landscapeTrend(app.db, population, trend, mentionsByRun, response)
+    }
     return response
+}
+
+/** Keep the window's comparison set, including rivals below the display cap.
+ * A per-run observed floor or a per-run re-match would change what was counted. */
+function landscapeTrend(
+  db: DatabaseClient,
+  population: ReturnType<typeof selectLandscapePopulation>,
+  retained: NonNullable<ReturnType<typeof trendSweeps>>,
+  mentionsByRun: ReadonlyMap<string, ReadonlyMap<string, number>> | undefined,
+  response: CompetitorLandscapeResponse,
+): NonNullable<CompetitorLandscapeResponse['trend']> {
+  const frame = new Set([response.project.domain, ...(response.comparison ?? []).map(row => row.domain)])
+  const rivals = response.basis === 'tracked' ? response.pinned : response.observed.filter(row => frame.has(row.domain))
+  const domains = [response.project.domain, ...rivals.slice(0, COMPETITOR_LANDSCAPE_RANKED_ROW_LIMIT).map(row => row.domain)]
+  const definitions = population.advanced ? null : frozenSimpleDefinitions(db, population.project.id, [...retained.runIds])
+
+  // A revision alone cannot detect partial coverage or a served model change.
+  // Compare the actual slots of this selection, retaining duplicate observations.
+  const slots = new Map<string, string[]>()
+  const incomplete = new Set<string>()
+  for (const snapshot of population.eligibleSnapshots) {
+    if (!retained.runIds.has(snapshot.runId)) continue
+    const model = requestedModel(snapshot.model)
+    const served = snapshot.servedModel?.trim() || null
+    if (!snapshot.answerText?.trim() || (!model && !served)) incomplete.add(snapshot.runId)
+    const rows = slots.get(snapshot.runId) ?? []
+    rows.push(JSON.stringify([
+      snapshot.measurementExecutionId, snapshot.queryId, snapshot.queryText,
+      snapshot.provider, model, served, snapshot.location,
+    ]))
+    slots.set(snapshot.runId, rows)
+  }
+
+  function memberKey(run: typeof runs.$inferSelect): string | null {
+    if (incomplete.has(run.id) || run.status !== RunStatuses.completed) return null
+    const coverage = [run.queryBasketRevision, run.location, slots.get(run.id)?.sort()]
+    if (population.advanced) {
+      if (!run.measurementPlanVersionId || !run.measurementExecutionIdentity?.checksum) return null
+      return JSON.stringify([run.measurementPlanVersionId, run.measurementExecutionIdentity.checksum, coverage])
+    }
+    const definition = definitions?.get(run.id)
+    if (!definition?.competitors) return null
+    try {
+      // Ignore capture time and set ordering. Keep every alias, including competitors'.
+      const instrument = canonicalSimpleMeasurementDefinitionJson({ ...definition, capturedAt: '1970-01-01T00:00:00.000Z' })
+      return JSON.stringify([instrument, coverage])
+    } catch (error) {
+      if (error instanceof ZodError) return null
+      throw error
+    }
+  }
+
+  let previous: { key: string; at: string } | null = null
+  const points = retained.checks.map(check => {
+    const { id: runId, createdAt } = check[0]!
+    const counts = new Map<string, number>()
+    let mentionCredits = 0
+    for (const member of check) {
+      for (const [domain, count] of mentionsByRun?.get(member.id) ?? []) {
+        if (!frame.has(domain)) continue
+        mentionCredits += count
+        counts.set(domain, (counts.get(domain) ?? 0) + count)
+      }
+    }
+    const keys = check.map(memberKey)
+    const key = mentionCredits && !keys.includes(null) ? JSON.stringify(keys.sort()) : null
+    const prior = previous
+    const comparableToPrevious = prior !== null && prior.key === key && prior.at < createdAt
+      && ![response.competitorIdentityChangedAt, response.competitorSetChangedAt]
+        .some(at => at && prior.at < at && at <= createdAt)
+    previous = key === null ? null : { key, at: createdAt }
+    const brands = domains.map(domain => {
+      const mentionCount = counts.get(domain) ?? 0
+      return { domain, mentionCount, shareOfVoice: percentOf(mentionCount, mentionCredits) }
+    })
+    return {
+      runId, createdAt, comparableToPrevious, mentionCredits, brands,
+      ...(check.length > 1 ? { runIds: check.slice(0, POOLED_RUN_ID_LIMIT).map(run => run.id) } : {}),
+    }
+  })
+  return { truncated: retained.truncated || frame.size > domains.length, points }
 }
 
 /** What a share of voice is computed from: one count of the landscape, and the scope it answered for. */

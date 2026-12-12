@@ -6,7 +6,7 @@ Find the part of Canonry Open Source that fits the job. The [docs directory](/di
 
 - [Read a project summary and see what changed](/cli/overview).
 - [Track queries and sources](/query-visibility) or [discover new queries](/discovery).
-- [Compare competitors](/competitor-landscape), [inspect sentiment](/sentiment) and [analyze answers](/analysis).
+- [Compare competitors’ share of voice over time](/competitor-landscape#share-of-voice-over-time), [inspect sentiment](/sentiment) and [analyze answers](/analysis).
 - [Export mentions, citations and wrong-subject verdicts](/guides/ai-visibility-json#fields-in-each-record).
 - [Track multiple markets on one domain](/portfolios) and [manage measurement plans](/cli/measurement-plan).
 - [Choose a provider](/providers) or [collect answers through Cloro](/providers/cloro).

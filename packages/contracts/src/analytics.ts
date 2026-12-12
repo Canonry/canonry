@@ -1012,6 +1012,28 @@ export const competitorLandscapeModelComparisonSchema = z.object({
 }).strict()
 export type CompetitorLandscapeModelComparison = z.infer<typeof competitorLandscapeModelComparisonSchema>
 
+/** Ranked historical discovery rows and rival series are bounded. Pinned summary rows stay complete. */
+export const COMPETITOR_LANDSCAPE_RANKED_ROW_LIMIT = 100
+
+const competitorLandscapeTrendSchema = z.object({
+  /** Older checks, sibling IDs or additional rivals were omitted. Shares still use the full comparison set. */
+  truncated: z.boolean(),
+  /** Newest whole sweeps in chronological order, using the same competitor set as the window. */
+  points: z.array(z.object({
+    runId: z.string(),
+    /** For a multi-location Simple sweep, contributing run IDs starting with its representative. */
+    runIds: z.array(z.string()).max(POOLED_RUN_ID_LIMIT).optional(),
+    createdAt: z.string(),
+    /** False at the start and across changes or gaps in comparable evidence. */
+    comparableToPrevious: z.boolean(),
+    mentionCredits: z.number().int().nonnegative(),
+    /** The project first, then rivals. No credits means all shares are null. */
+    brands: z.array(competitorLandscapeRowSchema.pick({
+      domain: true, mentionCount: true, shareOfVoice: true,
+    })).max(1 + COMPETITOR_LANDSCAPE_RANKED_ROW_LIMIT),
+  }).strict()).max(POOLED_RUN_ID_LIMIT),
+}).strict()
+
 export const competitorLandscapeResponseSchema = z.object({
   ...shareOfVoiceContextFields,
   comparison: z.array(z.object({ domain: z.string(), mentions: z.number().int().nonnegative() })).optional(),
@@ -1065,6 +1087,8 @@ export const competitorLandscapeResponseSchema = z.object({
   runCount: z.number().int().nonnegative().optional(),
   /** The runs behind `runCount`, newest first, capped at `POOLED_RUN_ID_LIMIT`. */
   runIds: z.array(z.string()).optional(),
+  /** Per-check mention share on measured, single-class window reads. */
+  trend: competitorLandscapeTrendSchema.optional(),
   /** What each count counts: answers or distinct names. See `COMPETITOR_LANDSCAPE_COUNT_UNITS`. */
   countUnits: competitorLandscapeCountUnitsSchema.optional(),
   competitorIdentityChangedAt: competitorIdentityChangedAtSchema.optional(),
