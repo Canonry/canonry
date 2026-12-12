@@ -1,6 +1,5 @@
 /**
- * Codegen entry point. Builds the canonry OpenAPI document in-process,
- * writes it to a temp file, and hands the path to `@hey-api/openapi-ts`.
+ * Generate directly from the in-memory OpenAPI document.
  * Output lands in `src/generated/` (committed; CI checks for drift).
  *
  * Run via `pnpm gen` from inside this package, or from the workspace root:
@@ -8,15 +7,10 @@
  *
  * `pnpm gen:check` compares temporary output without changing the SDK or Git.
  */
-import { buildOpenApiDocument } from '@canonry/canonry-api-routes'
-import fs from 'node:fs/promises'
-import os from 'node:os'
+import { buildOpenApiDocument } from '@canonry/canonry-api-routes/openapi'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { fingerprint, runArtifactTask } from '../../scripts/artifact-cache.js'
 import { assertGeneratedFilesIncluded } from '../../scripts/generated-git-check.js'
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
 async function main() {
   const args = process.argv.slice(2)
@@ -35,15 +29,14 @@ async function main() {
   })
   stripSseRoutes(spec)
 
-  const repoRoot = path.resolve(__dirname, '../..')
-  const outputDir = path.join(__dirname, 'src', 'generated')
-  const specJson = JSON.stringify(spec, null, 2)
+  const repoRoot = path.resolve(import.meta.dirname, '../..')
+  const outputDir = path.join(import.meta.dirname, 'src', 'generated')
   const inputHash = fingerprint([
-    fileURLToPath(import.meta.url),
+    import.meta.filename,
     path.join(repoRoot, 'scripts/artifact-cache.ts'),
     path.join(repoRoot, 'pnpm-lock.yaml'),
-    path.join(__dirname, 'package.json'),
-  ], { spec: specJson, node: process.version })
+    path.join(import.meta.dirname, 'package.json'),
+  ], { spec, node: process.version })
   const result = await runArtifactTask({
     inputHash,
     outputDir,
@@ -51,35 +44,12 @@ async function main() {
     check: args.includes('--check'),
     force: args.includes('--force'),
     generate: async (tempOutput) => {
-      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'canonry-codegen-'))
-      try {
-        const specPath = path.join(tmpDir, 'openapi.json')
-        await fs.writeFile(specPath, specJson, 'utf8')
-        const { createClient } = await import('@hey-api/openapi-ts')
-        await createClient({
-          input: specPath,
-          output: {
-            path: tempOutput,
-            postProcess: [],
-          },
-          plugins: [
-            {
-              name: '@hey-api/client-fetch',
-              runtimeConfigPath: undefined,
-            },
-            '@hey-api/sdk',
-            '@hey-api/typescript',
-            // Generates `<operation>Options` / `<operation>QueryKey` /
-            // `<operation>Mutation` helpers for TanStack Query v5. Consumed by
-            // apps/web in components via `useQuery(getApiV1ProjectsOptions({ client }))`.
-            // Cache keys are derived from path + query params — no hand-curated
-            // key registry needed.
-            '@tanstack/react-query',
-          ],
-        })
-      } finally {
-        await fs.rm(tmpDir, { recursive: true, force: true })
-      }
+      const { createClient } = await import('@hey-api/openapi-ts')
+      await createClient({
+        input: spec,
+        output: { path: tempOutput, postProcess: [] },
+        plugins: ['@hey-api/client-fetch', '@hey-api/sdk', '@hey-api/typescript', '@tanstack/react-query'],
+      })
     },
   })
 

@@ -3865,7 +3865,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_web_analytics_providers',
     title: 'List web analytics providers',
-    description: 'List the web analytics providers this install serves (Amplitude first) with each one\'s count unit, credential keys and setting keys with defaults. Connecting carries secrets, so it stays on the CLI and API (canonry web-analytics connect); this tool only describes what a connection takes. No provider call.',
+    description: 'List available web analytics providers, count units, credential fields and default settings without calling a provider. Connect through the CLI or API to keep credentials out of MCP. For options, run `canonry web-analytics connect --help`.',
     access: 'read',
     tier: 'web-analytics',
     inputSchema: emptyInputSchema,
