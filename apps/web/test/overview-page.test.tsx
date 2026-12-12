@@ -203,7 +203,7 @@ test('What changed lists the rows each project\'s overview reports, in order', a
   const projectLink = screen.getByRole('link', { name: 'Acme Coatings', exact: true })
   expect(projectLink.getAttribute('aria-description')).toBe('Citation Coverage · 50.0%')
   expect(projectLink.querySelector('.sidebar-dot-positive')).toBeTruthy()
-  expect(screen.getByText('Low')).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'Open Acme Coatings' }).closest('.project-columns')?.textContent).toContain('Low')
   const excluded = '2 of 4 answers had sources that could not be checked'
   expect(screen.getByText(excluded)).toBeTruthy()
   expect(await screen.findByRole('button', { name: 'Retry trend for Acme Coatings' })).toBeTruthy()
@@ -223,8 +223,12 @@ test('filtering a mixed portfolio preserves the chart selection and the separate
   const comparison = within(await screen.findByRole('region', { name: 'Compare projects' }))
   expect(await comparison.findByText('No comparable check')).toBeTruthy()
   const acme = comparison.getByRole('link', { name: 'Open Acme Coatings' })
-  expect(acme.closest('.project-row')!.textContent).toContain('2 queries lost a mention')
-  expect(acme.closest('.project-row')!.textContent).toContain('1 query lost a citation')
+  const details = comparison.getByText('Check details for Acme Coatings').closest('details')!
+  expect(details.open).toBe(false)
+  fireEvent.click(details.querySelector('summary')!)
+  expect(details.open).toBe(true)
+  expect(details.textContent).toContain('2 queries lost a mention')
+  expect(details.textContent).toContain('1 query lost a citation')
   const acmeLine = comparison.getByRole<HTMLInputElement>('checkbox', { name: 'Show Acme Coatings on chart' })
   const betaLine = comparison.getByRole<HTMLInputElement>('checkbox', { name: 'Show Beta Roofing on chart' })
   fireEvent.click(betaLine)
@@ -312,7 +316,10 @@ test.each(['failed', 'wrong-project'])('What changed names a project with a %s s
     { title: '1 project unchanged', detail: 'Beta Roofing. No mentions or citations changed since the previous check.', href: null },
     { title: '1 project couldn\'t be loaded', detail: 'Acme Coatings. Its changes are unknown.', href: null },
   ]))
-  expect(screen.getByText('No competitors set')).toBeTruthy()
+  const failed = screen.getByRole('link', { name: 'Open Acme Coatings' }).closest('.project-row')!
+  expect(failed.textContent).toContain('Check unavailable')
+  expect(failed.textContent).not.toContain('Not measured')
+  expect(screen.getByRole('link', { name: 'Open Beta Roofing' }).closest('.project-columns')?.textContent).toContain('No competitors set')
 })
 
 test('an initial pending summary cannot turn missing evidence into unmeasured metrics or an all-clear', async () => {

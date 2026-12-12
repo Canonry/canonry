@@ -21,7 +21,8 @@ import type { VisibilityAnswerSelection, VisibilitySelectionState } from '../../
 import { visibilityReportFirstPageQuery } from '../../lib/measurement-view-url.js'
 import { selectedScopeOption } from '../../lib/project-scope.js'
 import { Button } from '../ui/button.js'
-import { ArrowDownRight, ArrowUpRight, CalendarDays, Check, ChevronDown, MapPin, ChevronRight, Folder, History, SlidersHorizontal, X } from 'lucide-react'
+import { SeriesCheckbox } from '../shared/SeriesCheckbox.js'
+import { ArrowDownRight, ArrowUpRight, CalendarDays, ChevronDown, MapPin, ChevronRight, Folder, History, SlidersHorizontal, X } from 'lucide-react'
 import { AnswerSignal } from '../shared/AnswerSignal.js'
 import { AnswerMarkdown, ANSWER_SOURCES_LABEL } from '../shared/AnswerMarkdown.js'
 import { ToneBadge } from '../shared/ToneBadge.js'
@@ -491,20 +492,6 @@ const REPORT_TREND_SERIES: ReadonlyArray<{ key: ReportTrendSeries; label: string
   { key: 'mentioned', label: 'Mentioned', color: CHART_SERIES_COLORS[1]! },
   { key: 'cited', label: 'Cited', color: CHART_TONE.positive },
 ]
-
-function SeriesCheckbox({ color, label, checked, disabled, onChange }: {
-  color: string
-  label: string
-  checked: boolean
-  disabled: boolean
-  onChange: (checked: boolean) => void
-}) {
-  return <span className="relative inline-flex size-3.5 shrink-0 items-center justify-center" style={{ color }}>
-    <input type="checkbox" aria-label={label} className="peer size-full" style={{ accentColor: color }}
-      checked={checked} disabled={disabled} onChange={event => onChange(event.target.checked)} />
-    <Check size={11} strokeWidth={3} className="pointer-events-none absolute hidden text-bg peer-checked:block forced-colors:hidden" aria-hidden="true" />
-  </span>
-}
 
 /** Keep at least one measured series on, including when a refresh removes a series. */
 function useSignalLegend(available: Record<ReportTrendSeries, boolean>, latest: Record<ReportTrendSeries, number | null>, queryClass: string, help?: string) {

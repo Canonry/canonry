@@ -28,15 +28,17 @@ async function renderDegradedApp(pathname: string): Promise<string> {
   )
 }
 
-test('shows degraded worker detail inline on overview and settings', async () => {
-  const [overview, settings] = await Promise.all([
+test('keeps degraded worker detail in Runs and settings and off the portfolio', async () => {
+  const [overview, attention, settings] = await Promise.all([
     renderDegradedApp('/'),
+    renderDegradedApp('/runs?runView=attention'),
     renderDegradedApp('/settings'),
   ])
 
-  for (const markup of [overview, settings]) {
+  const detail = 'heartbeat stale · last seen 12m ago'
+  expect(overview).not.toContain(detail)
+  for (const markup of [attention, settings]) {
     const document = new DOMParser().parseFromString(markup, 'text/html')
-    const detail = 'heartbeat stale · last seen 12m ago'
 
     expect(document.body.textContent).toContain(detail)
     expect(Array.from(document.querySelectorAll('details:not([open])'))).not.toSatisfy(

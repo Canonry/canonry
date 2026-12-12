@@ -788,6 +788,7 @@ function buildPortfolioProject(data: PortfolioData, dto: ProjectDto, runs: RunLi
   if (!overview) {
     return {
       project: dto,
+      missingOverview: true,
       hasMeasurement: false,
       lastRun: runItem,
       competitorPressureLabel: 'None',

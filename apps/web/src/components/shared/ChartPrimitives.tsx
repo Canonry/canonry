@@ -449,13 +449,14 @@ export const VISIBILITY_MARGIN = { top: 10, right: 21, bottom: 0, left: 0 }
 
 /** Use actual observations for ticks, including the two endpoints. Bucket
  * identifiers are only coordinates. Their caller provides the observed date. */
-export function VisibilityAxes({ axis, unit, halfScale }: {
-  halfScale?: boolean
+export function VisibilityAxes({ axis, unit, rateTicks }: {
+  rateTicks?: number[]
   unit?: RatioUnit
   axis: { key: 'time' | 'createdAt'; values: number[] } | { key: 'date'; values: string[]; label: (key: string) => string }
 }) {
   const instants = axis.key !== 'date'
   const fraction = unit ? unit === RatioUnits.fraction : instants
+  const levels = rateTicks ?? (fraction ? [0, 0.25, 0.5, 0.75, 1] : [0, 25, 50, 75, 100])
   const count = Math.min(8, axis.values.length)
   const ticks = Array.from({ length: count }, (_, i) => axis.values[Math.round(i * (axis.values.length - 1) / Math.max(1, count - 1))]!)
   return <>
@@ -464,7 +465,7 @@ export function VisibilityAxes({ axis, unit, halfScale }: {
       ticks={ticks} tick={CHART_AXIS_TICK} tickSize={0} tickMargin={17} tickLine={false} axisLine={{ stroke: CHART_AXIS_STROKE }}
       interval="preserveStartEnd" minTickGap={36} tickFormatter={value => axis.key === 'date' ? axis.label(String(value))
         : new Date(Number(value)).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} />
-    <YAxis domain={fraction ? [0, 1] : [0, halfScale ? 50 : 100]} ticks={fraction ? [0, 0.25, 0.5, 0.75, 1] : halfScale ? [0, 10, 20, 30, 40, 50] : [0, 25, 50, 75, 100]}
+    <YAxis domain={[0, levels.at(-1)!]} ticks={levels}
       tick={{ ...CHART_AXIS_TICK, textAnchor: 'start' }} tickSize={0} tickMargin={38} tickLine={false} axisLine={false} width={38}
       tickFormatter={value => formatPercent(Number(value), fraction ? RatioUnits.fraction : RatioUnits.percent).replace(/\.0%$/, '%')} />
   </>
@@ -503,7 +504,8 @@ export function visibilityDot(color: string | undefined, hollow = false, markers
 
 /** Each project runs at different instants. Connect across other projects'
  * timestamps only within one continuous, measured series. */
-export function ProjectTrendPlot({ label, series, unit = RatioUnits.fraction, highlight }: {
+export function ProjectTrendPlot({ label, series, unit = RatioUnits.fraction, highlight, columns = false }: {
+  columns?: boolean
   unit?: RatioUnit
   highlight?: number
   label: string
@@ -514,6 +516,62 @@ export function ProjectTrendPlot({ label, series, unit = RatioUnits.fraction, hi
     points: { time: number; rate: number | null; continuity: string }[]
   }[]
 }) {
+  const tooltipStyle: CSSProperties = {
+    ...CHART_TOOLTIP_STYLE.contentStyle, whiteSpace: 'normal', overflowWrap: 'anywhere', maxWidth: 'min(20rem, 80vw)',
+  }
+  // Use a tighter zero-based axis only when every plotted rate fits.
+  const scales = unit === RatioUnits.percent
+    ? [[0, 10, 20, 30, 40, 50]]
+    : [[0, 0.05, 0.1, 0.15, 0.2, 0.25], [0, 0.1, 0.2, 0.3, 0.4, 0.5]]
+  const rateTicks = scales.find(ticks => series.every(line => line.points.every(point => point.rate === null || point.rate <= ticks.at(-1)!)))
+  if (columns) {
+    // A column is one saved check. Keep repeated checks on the same local
+    // day in separate slots instead of averaging them or dropping one.
+    const groups: { date: string; day: string; values: Record<number, number>; times: Record<number, number> }[] = []
+    const readings = series.flatMap(({ slot, points }) =>
+      points.flatMap(({ time, rate }) => rate == null ? [] : [{ time, rate, slot }]))
+      .sort((a, b) => a.time - b.time)
+    for (const { time, rate, slot } of readings) {
+      const day = new Date(time).toDateString()
+      let group = groups.at(-1)
+      if (!group || group.day !== day || Object.hasOwn(group.values, slot)) {
+        group = { day, date: String(groups.length), values: {}, times: {} }
+        groups.push(group)
+      }
+      group.values[slot] = rate
+      group.times[slot] = time
+    }
+    const days = groups.filter((row, i) => row.day !== groups[i - 1]?.day)
+    const ticks = days.length > 1 ? days : groups
+    const dateLabel = (key: string) => {
+      const row = groups.at(Number(key))
+      if (!row) return ''
+      const first = new Date(Math.min(...Object.values(row.times)))
+      return days.length === 1 && groups.length > 1
+        ? first.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+        : first.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+    }
+    return (
+      <div role="img" aria-label={label} className="visibility-plot h-[216px] w-full" data-columns>
+        <ResponsiveContainer width="100%" height="100%">
+          <BarChart accessibilityLayer data={groups} margin={VISIBILITY_MARGIN} barGap={4} barCategoryGap="18%">
+            <VisibilityAxes unit={unit} axis={{ key: 'date', values: ticks.map(row => row.date), label: dateLabel }} />
+            <RechartsTooltip {...CHART_TOOLTIP_STYLE} contentStyle={tooltipStyle} labelFormatter={key => groups[Number(key)]?.day}
+              formatter={(value, name, item) => {
+                const slot = Number(String(item.dataKey).split('.')[1])
+                const row: unknown = item.payload
+                const time = row && typeof row === 'object' && 'date' in row ? groups.at(Number(row.date))?.times[slot] : undefined
+                const stamp = time != null ? new Date(time).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : ''
+                return [typeof value === 'number' ? formatPercent(value, unit) : 'Not measured', `${name} · ${stamp}`]
+              }} />
+            {series.map(({ slot, label: name, color }) =>
+              <Bar key={slot} name={name} dataKey={`values.${slot}`} fill={color} fillOpacity={0.9} maxBarSize={28} minPointSize={2}
+                radius={[3, 3, 0, 0]} isAnimationActive={false} />)}
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+    )
+  }
   const instants = new Map<number, Record<string, number>>()
   const lines = series.flatMap(({ label: name, slot, points, color }) => {
     const keys = new Set<string>()
@@ -542,8 +600,8 @@ export function ProjectTrendPlot({ label, series, unit = RatioUnits.fraction, hi
     <div role="img" aria-label={label} className="visibility-plot h-[216px] w-full">
       <ResponsiveContainer width="100%" height="100%">
         <ComposedChart accessibilityLayer data={data} margin={VISIBILITY_MARGIN}>
-          <VisibilityAxes unit={unit} halfScale={unit === RatioUnits.percent && series.every(line => line.points.every(point => point.rate === null || point.rate <= 50))} axis={{ key: 'time', values: data.map(point => point.time!) }} />
-          <RechartsTooltip {...CHART_TOOLTIP_STYLE} labelFormatter={value => new Date(Number(value)).toLocaleString()}
+          <VisibilityAxes unit={unit} rateTicks={rateTicks} axis={{ key: 'time', values: data.map(point => point.time!) }} />
+          <RechartsTooltip {...CHART_TOOLTIP_STYLE} contentStyle={tooltipStyle} labelFormatter={value => new Date(Number(value)).toLocaleString()}
             formatter={value => typeof value === 'number' ? formatPercent(value, unit) : 'Not measured'} />
           {lines}
         </ComposedChart>

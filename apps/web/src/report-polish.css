@@ -29,15 +29,3 @@
     }
   }
 }
-
-@layer components {
-  .project-rate-meter { @apply hidden; }
-
-  @container (width > 56rem) {
-    .project-rate-meter {
-      @apply ml-3 inline-block h-1.5 w-12 overflow-hidden rounded-full bg-surface-inset-hover align-middle;
-    }
-    .project-rate-meter > span { @apply block h-full rounded-full; }
-    .project-rate-meter > span.project-rate-cited { background: var(--ds-teal-900); }
-  }
-}

@@ -449,12 +449,12 @@ test.each([false, true])('deleting a project updates the live portfolio before n
   const queryClient = createQueryClient()
   queryClient.setDefaultOptions({ queries: { retry: false, staleTime: Infinity, refetchOnWindowFocus: false } })
   onTestFinished(() => queryClient.clear())
-  const router = createAppRouter(queryClient, { initialEntries: ['/'] })
+  const router = createAppRouter(queryClient, { initialEntries: ['/runs?runView=attention'] })
   await router.load()
   const { unmount } = render(<QueryClientProvider client={queryClient}><RouterProvider router={router} /></QueryClientProvider>)
   onTestFinished(unmount)
 
-  const activity = () => within(screen.getByRole('heading', { name: 'Activity', exact: true }).closest('section')!)
+  const activity = () => within(screen.getByRole('heading', { name: 'Needs attention', exact: true }).closest('section')!)
   await waitFor(() => expect(activity().getByRole('button', { name: /Alpha.*Agent Readiness audit scan/ })).toBeTruthy())
   await act(async () => { await router.navigate({ to: '/projects/$projectName/settings', params: { projectName: 'alpha' } }) })
   const deleteButton = await screen.findByRole('button', { name: 'Delete project', exact: true })
@@ -469,6 +469,7 @@ test.each([false, true])('deleting a project updates the live portfolio before n
     .toEqual(lastProject ? [] : ['beta'])
   if (!lastProject) {
     expect(screen.getByRole('link', { name: 'Beta', exact: true })).toBeTruthy()
+    await act(async () => { await router.navigate({ to: '/runs', search: { runView: 'attention' } }) })
     await waitFor(() => {
       expect(activity().getByRole('button', { name: /Beta.*Backlink extract/ })).toBeTruthy()
       expect(activity().queryByRole('button', { name: /Alpha/ })).toBeNull()
@@ -513,13 +514,12 @@ test('sidebar highlights the active route', async () => {
 // ── Drawer via search params ──
 
 test('?runId= opens the run drawer', async () => {
-  const { container, fixture } = await renderRoute('/?runId=run_citypoint_001')
-  const firstRun = fixture.dashboard.runs[0]
-  if (firstRun) {
-    await waitFor(() => {
-      expect(container.innerHTML).toMatch(firstRun.summary)
-    })
-  }
+  const runId = 'run_citypoint_queued_20260309'
+  const { fixture } = await renderRoute(`/?runId=${runId}`)
+  const run = fixture.dashboard.runs.find(item => item.id === runId)!
+  const dialog = within(await screen.findByRole('dialog'))
+  expect(dialog.getByText(run.summary)).toBeTruthy()
+  expect(dialog.getByText('Queued')).toBeTruthy()
 })
 
 test('run detail replaces stale queued status and shows independent answer signals', async () => {

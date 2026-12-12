@@ -110,6 +110,7 @@ type SearchParams = {
   seoGapKind?: string
   evidenceId?: string
   evidenceTab?: 'sources'
+  runView?: 'attention'
   runStatus?: string
   runKind?: string
   runProject?: string
@@ -190,6 +191,7 @@ export const rootRoute = createRootRouteWithContext<RouterContext>()({
     seoGapKind: typeof search.seoGapKind === 'string' && search.seoGapKind ? search.seoGapKind : undefined,
     evidenceId: typeof search.evidenceId === 'string' ? search.evidenceId : undefined,
     evidenceTab: typeof search.evidenceId === 'string' && search.evidenceTab === 'sources' ? 'sources' : undefined,
+    runView: search.runView === 'attention' ? 'attention' : undefined,
     runStatus: typeof search.runStatus === 'string' ? search.runStatus : undefined,
     runKind: typeof search.runKind === 'string' ? search.runKind : undefined,
     runProject: typeof search.runProject === 'string' ? search.runProject : undefined,

@@ -4,6 +4,8 @@
 
 [Ask Aero](aero-chat-design.md) opens from the project top bar. Keep the report and its applied scope available beside chat when there is room. The [SEO and Agent Readiness patterns](#seo-and-agent-readiness) cover saved evidence and the path from a finding to a fix.
 
+For the decision history, screen comparison and review walkthrough, see [Review the v8 redesign](#review-the-v8-redesign).
+
 ## Report composition
 
 For the v8 layout, start with the [AI Visibility overview](images/readme/hero.png) and the [Competitors report](images/readme/ai-visibility.png) captured from the running dashboard. The overview shows the latest share of voice beside the project trend. Below query evidence, Competitors pairs a trend across checks with totals for the selected period.
@@ -62,13 +64,16 @@ At 390 px, pair the scope and market controls, then give the class selector its 
 
 ## Overview
 
-Review the 1440 px desktop layout against the approved image first. Check the same work at 1280 px with the sidebar open. Treat narrow screens as a compatibility check. Put the list controls behind **All projects**. Keep the comparison legend visible while filtering. Show query losses and gains separately for mentions and citations. Align the signs and counts across rows. A single query can gain on one engine and lose on another. Keep detailed change summaries behind **What changed** and the job status on one line when no action is needed.
+Use [Home A](images/dashboard-patterns/overview.webp) for both portfolio types. At 1440 px and 1280 px with the sidebar open, keep one full-width chart above the unboxed Projects table. Use the same left edge for the page title, chart frame and table heading. Put the project count below the title. Add the latest date there only if every project was checked on the same day. Show **Add project** only to authorized users.
 
-Start with [OverviewPage](../apps/web/src/pages/OverviewPage.tsx). The example compares three projects on one axis. Let the operator switch between Mentioned and Cited. Give each series a stable identity. For large workspaces bound visible lines to an explicit selection and keep every project searchable in the list. A list filter acts on the list. A chart period acts on history. Label the current snapshot and its comparison independently.
+- **Project trends** starts at 90 days. Use the first three projects with measured non-brand mentions when available. Keep names, checkboxes and latest rates in one compact legend. Leave at least one series selected. **Compare projects** replaces a selection. Changing the signal or period affects only the plot and its check history. Searching, sorting and paging the table leaves the chart alone.
+- **Projects** shows the project name, domain, non-brand mention and citation rates with counts, competitor pressure across all queries and the check date if dates differ. Keep partial coverage visible. Use a dash for a missing measurement, 0% for a measured zero and “Check unavailable” for a failed summary. Distinguish “No competitors set” from “Not measured”. **All projects** opens search, type and sort controls. Select a name for AI Visibility or the chevron for exclusions, other query classes, branded sentiment and changes across all queries.
+- **What changed** opens below the table on request. Preserve separate gains and losses for mentions and citations. One query can gain on one engine and lose on another.
+- **Runs → Needs attention** holds unresolved jobs from `GET /runs/attention` and infrastructure issues. A resolved retry removes the warning. Keep the queue independent of history filters and preserve the previous history view when returning to **All runs**.
 
-Each row opens the project. Keep the project identity, non-brand bases, competitor pressure across all queries, the latest check date and any available branded sentiment clearly labeled. Separate “No competitors set” from “Not measured”. Preserve unknown and branded populations where applicable. Surface unresolved jobs from `GET /runs/attention` with recovery actions. A resolved retry removes the warning. In the prototype, **Jobs** distinguishes this queue from project traffic.
+In the sidebar, keep the search field fixed while projects scroll. Show a scrollbar when the list overflows and fit whole rows when the picker opens on desktop. Searching should hide the scrollbar when the matches fit.
 
-**Implemented comparison.** Show optional check dates newest first, ten per page. Start with the latest check per project and eight searchable rows per page. **Project trends** opens above the list and requests the existing visibility report for up to three chosen projects. Each request uses project scope, non-brand queries and one detail row. Only the trend is plotted. The server returns up to 100 runs before location grouping. Explain this bound even within a date range. Show excluded answers with the correct signal. Break a line at a missing observation or a discontinuity. Keep timestamps and precise counts accessible under **Check dates and values**. Compare each project with its own history. Never pool the projects. Opening a project takes the operator to the current project report.
+**Implemented comparison.** Show optional check dates newest first, ten per page. Start with the latest check per project and eight searchable rows per page. **Project trends** requests the existing visibility report for up to three chosen projects. Each request uses project scope, non-brand queries and one detail row. Only the trend is plotted. The server returns up to 100 runs before location grouping. Explain this bound even within a date range. Show excluded answers with the correct signal. Draw lines for comparable series. Break each line at missing observations and discontinuities. When any measured point stands alone, start with columns. A column represents one saved check, and repeated checks on a date remain separate. Offer a line view when at least one visible pair is comparable. Keep timestamps and precise counts accessible under **Check dates and values**. Compare each project with its own history. Never pool the projects. Opening a project takes the operator to the current project report.
 
 ## AI Visibility and portfolio scope
 
@@ -282,13 +287,50 @@ Attribute every derived value to its API field and matching CLI command. Preserv
 4. Change the Social period, compare a source and return to Traffic. Filter Google coverage by reason, sort dates and return from a URL drawer. Confirm the page and filters survive. Change a project’s OpenRouter selection and check another project remains untouched. Confirm SEO accounts expose only the configured label and permitted profile data.
 5. For implementation work, follow [web validation](../apps/web/AGENTS.md) and the [testing guide](testing.md). Cover the user-visible failure at its owning layer. Record before and after views and any missing contract or permission in the review handoff.
 
+## Review the v8 redesign
+
+Start with [PR #1729](https://github.com/Canonry/canonry/pull/1729). Record the base and head SHAs. Inspect the entire change against the base, including the API, CLI and MCP changes. Reviewing only the last commit misses the changes to how the dashboard selects and compares evidence.
+
+### How the direction changed
+
+1. Operators had trouble finding a project, explaining a change and knowing where to act. We compared several layouts against the [Mobbin references](#reference-trail). The selected designs were [Home A](images/dashboard-patterns/overview.webp), [AI Visibility A](images/dashboard-patterns/simple.webp), [Onboarding B](images/dashboard-patterns/onboarding.webp) and [Settings B](images/dashboard-patterns/settings.webp).
+2. Early builds carried every feature onto the main screen. A four-panel home gave failed jobs as much space as project results. A later activity feed made comparing projects harder. We dropped both. Keep Searchable’s compact controls and typography within Home A’s full-width layout.
+3. A read-only walkthrough of 12 projects exposed issues that regularly spaced sample checks hid. Some histories were isolated dots, some projects had no measurement, and a long project picker hid its scroll boundary. The build uses a 90-day default, individual columns for isolated checks and a latest-check date when project dates differ. Check the actual numbers and discontinuities before judging a chart by its shape.
+
+| Approved Home A | v8 demo at 1440 px |
+| --- | --- |
+| [![Prototype with three example projects](images/dashboard-patterns/overview.webp)](images/dashboard-patterns/overview.webp) | [![Built Overview with two fictional projects](images/dashboard-patterns/overview-demo.png)](images/dashboard-patterns/overview-demo.png) |
+
+### Reproduce the review
+
+From a checkout with dependencies installed, build the branch and start its [view-only demo](public-demo.md).
+
+```sh
+git diff --stat origin/main...HEAD
+pnpm build
+node packages/canonry/bin/canonry.mjs demo --host 127.0.0.1 --port 4188
+```
+
+Open [Overview](http://127.0.0.1:4188/) at 1440 and 1280 px in both themes. Use Summit Roofing for Simple and Harbor Resorts for Advanced. The demo has fictional data, a demo banner, scripted Aero responses and no write access. Use disposable fixtures for onboarding, admin actions and provider changes. Record any untested live integrations separately.
+
+| Walkthrough | What to challenge |
+| --- | --- |
+| [Overview](#overview) → Runs | Sort and filter projects without changing the chart. Compare same-day checks, a measured zero, a missing value and a changed model. Confirm values against **Check dates and values**. Reopen **Needs attention** with a slow response. A cached empty queue cannot prove all jobs are clear. |
+| [AI Visibility](#ai-visibility-and-portfolio-scope) → [Queries](#queries-and-model-changes) | Follow one mention and one citation into the saved answer. Verify class, provider, model and location. In Advanced, retain Property, Target, market and revision. Keep queries flat without topics. Compare the latest share-of-voice donut with the expanded competitor history below query evidence. Explain any difference in periods or denominators. |
+| [Sentiment](#sentiment) → [Ask Aero](aero-chat-design.md) | Check branded judgments separately from mixed and unfavorable non-brand answers. Open chat without losing the report scope. Verify which saved answers support the conclusion. |
+| [Onboarding](#onboarding) → [Settings](#settings) | Resume a draft, check independent approvals and try a conflicting edit. Distinguish a shared connection from project choices. Select two models through OpenRouter and verify another project keeps its own selection. |
+| [Activity and Social](#activity-worked-example) → [Search engines](#search-engines) | Switch GA4 and Amplitude where available. Follow a platform to a landing page. Check stale source selections, sortable tables, pagination and return from detail. Look for AI performance beside Performance. |
+| [SEO and Agent Readiness](#seo-and-agent-readiness) | Confirm that the selected profile supports the requested work. Verify recovery when a refresh fails and older evidence remains usable. Follow a finding to its page and audit date. Treat an upcoming provider such as Cloro as a compatibility question until its integration is verified. |
+
+Trace discrepancies from the rendered value through the generated client to the saved response. Compare the same request through the CLI and MCP. Separate incorrect results, lost access or scope, and confusing presentation. For each finding give the severity, route, role, portfolio type, reproduction steps, expected and observed behavior, and a screenshot or file and line. Use fictional evidence in the PR. Report coverage gaps even when the automated checks pass.
+
 ## Reference trail
 
 The images here show Canonry with synthetic data. The linked Mobbin screens are visual references. Product behavior follows Canonry’s contracts.
 
 | Area | Mobbin screens | Pattern |
 | --- | --- | --- |
-| Overview | [Vercel](https://mobbin.com/screens/f58e584d-9481-4125-961f-b08bde53529b?utm_source=codex&utm_medium=ai-assistant&utm_source_platform=mcp) · [Plausible Analytics](https://mobbin.com/screens/8a9141d6-6574-4e69-a33c-94de8a2cfe14?utm_source=codex&utm_medium=ai-assistant&utm_source_platform=mcp) | Comparative charts above a compact project list |
+| Overview | [Searchable](https://mobbin.com/screens/9720e63e-b1d4-4b56-a44e-02312f586f63?utm_source=chatgpt&utm_medium=ai-assistant&utm_source_platform=mcp) | Use compact series controls and a chart type switch. Home A sets the full-width layout. |
 | Project changes | [7shifts](https://mobbin.com/screens/e2898f88-4ec5-4b2b-8c16-b3970264c225?utm_source=chatgpt&utm_medium=ai-assistant&utm_source_platform=mcp) | Align signed changes across rows. |
 | Desktop reporting | [AirOps](https://mobbin.com/screens/ef4f113f-b98a-49b6-a028-4b43d9de78df?utm_source=chatgpt&utm_medium=ai-assistant&utm_source_platform=mcp) · [Sentry](https://mobbin.com/screens/5a30d474-377d-4a1f-a6c0-6e14c0ee9c7e?utm_source=chatgpt&utm_medium=ai-assistant&utm_source_platform=mcp) · [Profound](https://mobbin.com/screens/c6af2823-89a4-489a-a316-5ca78b4605ed?utm_source=chatgpt&utm_medium=ai-assistant&utm_source_platform=mcp) | Group scope controls and align comparisons to the report edges. |
 | Setup | [Hex](https://mobbin.com/screens/f56ff049-a43c-4677-96b5-aa66f67c918d?utm_source=codex&utm_medium=ai-assistant&utm_source_platform=mcp) · [Google Analytics](https://mobbin.com/screens/3b2c3fa0-77f0-4a17-b436-c067b64d65d2?utm_source=codex&utm_medium=ai-assistant&utm_source_platform=mcp) | Persistent checklist beside the current step |

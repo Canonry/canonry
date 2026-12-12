@@ -522,7 +522,7 @@ inspections or frequent traffic pulls. The CLI equivalent is
 The `since` and `until` bounds are inclusive and accept ISO timestamps with offsets.
 Omitting a bound leaves that end open; omitted `limit` returns every matching run.
 
-`canonry_activity` returns the dashboard's Overview Activity across every
+`canonry_activity` returns the jobs in **Runs → Needs attention** across every
 project the key can see (`GET /api/v1/runs/attention`): each job's latest run
 when it failed, finished partly, was cancelled, or is still queued or running,
 with its project. A job is one project, run kind, location and source, spot

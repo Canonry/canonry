@@ -67,7 +67,7 @@ export function useDashboardOverview(initialDashboard?: DashboardVm | null, opti
   const { isAdmin } = useAccount()
   const queryClient = useQueryClient()
   const setup = options.setup
-  const loadActivity = !effectiveInitial && includeOverviews && !setup && options.includeActivity !== false && !isEmbed()
+  const loadActivity = !effectiveInitial && !setup && (options.includeActivity ?? includeOverviews) && !isEmbed()
 
   // Scope to answer-visibility so integration syncs don't fill the 500-row
   // server cap and starve the dashboard of sweep runs (see PR #590).
@@ -90,6 +90,8 @@ export function useDashboardOverview(initialDashboard?: DashboardVm | null, opti
   const activityQuery = useQuery({
     ...getApiV1RunsAttentionOptions({ client: heyClient }),
     enabled: loadActivity,
+    // Runs can start while the queue is closed, even inside the idle poll window.
+    refetchOnMount: 'always',
     staleTime: RUNS_STALE_MS,
     // An answer without `items` reads as nothing running, as the list below
     // reads it; throwing here crashed the hook's effect instead.
@@ -245,7 +247,10 @@ export function useDashboardOverview(initialDashboard?: DashboardVm | null, opti
     overviewRevisions: new Map(projects.map((project, index) => [project.id, projectOverviewQueries[index]!.dataUpdatedAt])),
     setupFailed,
     settingsError: settingsQuery.isError,
-    activityLoading: loadActivity && activityQuery.isPending,
+    // Reopening the queue must confirm a cached all-clear. Keep settled
+    // results visible during subsequent background polls.
+    activityLoading: loadActivity && (activityQuery.isPending ||
+      (activityQuery.isFetching && !activityQuery.isFetchedAfterMount)),
     activityError: loadActivity && activityQuery.isError,
     refetch,
   }

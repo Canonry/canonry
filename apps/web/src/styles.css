@@ -202,6 +202,12 @@
   color: var(--color-text-primary);
 }
 
+/* Dashboard titles need a little more space than standalone display headings. */
+@utility text-heading-page {
+  @apply text-heading-24;
+  letter-spacing: -0.025em;
+}
+
 @utility text-heading {
   color: var(--color-text-heading);
 }
@@ -531,11 +537,11 @@
   }
 
   .tracked-projects:has(.tracked-panel:not([hidden])) {
-    @apply min-h-60 flex-1;
+    @apply min-h-60 flex-1 lg:min-h-72;
   }
 
   .tracked-panel:not([hidden]) {
-    @apply flex min-h-0 flex-1 flex-col gap-1.5 pt-1;
+    @apply grid min-h-0 flex-1 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] gap-1.5 pt-1;
   }
 
   .tracked-search {
@@ -552,7 +558,44 @@
   }
 
   .tracked-results {
-    @apply relative min-h-0 overflow-y-auto;
+    @apply relative max-h-full min-h-0 self-start overflow-y-auto overscroll-contain;
+  }
+
+  /* Desktop project rows are single-line, min-h-9. Keep the last one whole. */
+  @media (width >= 64rem) and (pointer: fine) {
+    .tracked-results {
+      max-height: round(down, 100%, 2.25rem);
+    }
+  }
+
+  /* Explicit native scrollbar geometry keeps the thumb visible on macOS.
+     Non-auto scrollbar-width/color would override it in Chromium. */
+  .tracked-results::-webkit-scrollbar {
+    width: 10px;
+  }
+
+  .tracked-results::-webkit-scrollbar-track,
+  .tracked-results::-webkit-scrollbar-thumb {
+    border: 3px solid transparent;
+    border-radius: 6px;
+    background-clip: padding-box;
+    background-color: var(--color-border);
+  }
+
+  .tracked-results::-webkit-scrollbar-thumb {
+    min-height: 28px;
+    background-color: var(--color-mono-500);
+  }
+
+  .tracked-results::-webkit-scrollbar-thumb:hover {
+    background-color: var(--color-text-secondary);
+  }
+
+  @supports not selector(::-webkit-scrollbar) {
+    .tracked-results {
+      scrollbar-width: thin;
+      scrollbar-color: var(--color-mono-500) var(--color-border);
+    }
   }
 
   .sidebar-project[aria-current] {
@@ -830,7 +873,7 @@
   }
 
   .page-title {
-    @apply text-heading text-heading-24;
+    @apply text-heading text-heading-page;
   }
 
   .page-subtitle {
@@ -1138,11 +1181,11 @@
     --chart-tone-positive: var(--ds-teal-900);
   }
 
-  .visibility-plot .recharts-xAxis-tick-labels > :first-child:not(:only-child) text {
+  .visibility-plot:not([data-columns]) .recharts-xAxis-tick-labels > :first-child:not(:only-child) text {
     text-anchor: start;
   }
 
-  .visibility-plot .recharts-xAxis-tick-labels > :last-child:not(:only-child) text {
+  .visibility-plot:not([data-columns]) .recharts-xAxis-tick-labels > :last-child:not(:only-child) text {
     text-anchor: end;
   }
 
@@ -2486,24 +2529,8 @@
   [data-overview] .page-header-left { @apply max-sm:contents; }
   [data-overview] .page-subtitle { @apply max-sm:col-span-full max-sm:row-start-2; }
 
-  .overview-secondary-grid {
-    @apply mt-4 grid items-start gap-3 text-label-13 text-secondary sm:grid-cols-[minmax(0,1fr)_auto];
-  }
-
-  .overview-secondary-section:has(details[open]) {
-    @apply col-span-full;
-  }
-
   .project-trend-signal .segmented-option {
-    @apply py-1 max-sm:px-2;
-  }
-
-  .project-trend-signal .segmented-option-active {
-    @apply bg-bg text-heading;
-  }
-
-  .project-trend-signal .segmented-option-active:not(:focus-visible) {
-    @apply ring-1 ring-border-base;
+    @apply min-h-6.5 rounded-sm py-1 text-label-13-strong max-sm:px-2;
   }
 
   .project-list-filter {
@@ -3878,16 +3905,84 @@
 
   /* ── Project row (overview) ── */
 
+  .overview-panel {
+    @apply mb-7 min-w-0 rounded-lg border border-default px-4 pt-4 pb-3 sm:px-6 sm:pt-6 sm:pb-5;
+  }
+
+  .overview-chart-header { @apply mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2; }
+  .overview-chart-header h2, .overview-project-heading h2 { @apply text-heading-16 text-heading; }
+  .overview-chart-header h2 { @apply mb-1; }
+  .overview-chart-tools { @apply flex flex-wrap items-center gap-2; }
+  .overview-legend { @apply flex min-w-0 flex-wrap items-start gap-x-6 gap-y-1 text-label-13; }
+  /* The hidden tooltip keeps its last transform across viewport changes. */
+  .overview-plot { @apply min-w-0 overflow-x-clip; }
+  .overview-plot .recharts-line-curve { stroke-width: 2; }
+  .overview-plot .recharts-line-dots .recharts-dot { r: 3px; stroke-width: 1px; }
+
+  .overview-project-heading { @apply mb-2 flex flex-wrap items-center gap-1; }
+  .overview-panel-footer { @apply flex min-h-13 items-center py-1.5 text-label-13 text-secondary; }
   .project-columns {
-    @apply grid min-w-0 grid-cols-2 items-start gap-x-3 gap-y-3;
+    @apply grid min-h-17 min-w-0 grid-cols-[minmax(0,1fr)_4.5rem_3.5rem] items-center gap-x-2 py-2 pr-10 text-label-13 text-primary;
+  }
+
+  .check-date { @apply hidden text-label-13 text-secondary; }
+  .pressure-summary { @apply hidden; }
+  .pressure-summary .metric-inline-value { @apply flex items-center gap-2 text-label-13; }
+  .overview-rate { @apply text-label-14-strong text-heading; }
+  .overview-rate.text-caution { @apply text-caution; }
+  .overview-rate > .block { @apply mt-1; }
+
+  @container (width < 32rem) {
+    .overview-rate, .project-labels > :nth-child(2), .project-labels > :nth-child(3) { @apply text-right; }
+  }
+
+  @container (width >= 32rem) {
+    .project-columns { @apply gap-x-4 pr-12 pl-3; }
+    [data-dates=true] .project-columns { grid-template-columns: minmax(0,1fr) 5rem 4.5rem 6rem; }
+    .check-date { @apply block; }
+  }
+
+  @container (width >= 46rem) {
+    .project-columns { grid-template-columns: minmax(0,2fr) 1fr 1fr 1.3fr; }
+    [data-dates=true] .project-columns { grid-template-columns: minmax(0,2fr) 1fr 1fr 1.3fr 1.2fr; }
+    .pressure-summary { @apply block; }
   }
 
   .project-row {
-    @apply relative border-b border-subtle py-3.5 text-inherit transition-colors hover:bg-surface-hover;
+    @apply relative border-b border-subtle text-inherit transition-colors hover:bg-surface-hover;
   }
 
   .project-labels {
-    @apply hidden min-h-9 items-center border-b border-default py-2 text-label-12 text-secondary;
+    @apply min-h-10 border-b border-default text-label-12 text-secondary;
+  }
+  .project-labels .check-date { @apply text-label-12; }
+
+  .project-details-trigger {
+    @apply absolute top-0 right-0 flex h-17 w-11 cursor-pointer list-none items-center justify-center rounded-sm text-secondary hover:text-heading focus-visible:ring-2 focus-visible:ring-mono-400;
+  }
+
+  .project-details-trigger::-webkit-details-marker { display: none; }
+
+  .project-details {
+    @apply grid min-w-0 gap-4 border-t border-subtle bg-surface-inset p-4 text-copy-13 text-secondary;
+  }
+
+  .project-row-primary,
+  .project-row-stat { @apply min-w-0 [overflow-wrap:anywhere]; }
+
+  .project-details-stats {
+    @apply grid items-start gap-4;
+    grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+  }
+
+  .project-details .metric-inline-caption { @apply whitespace-normal text-clip overflow-visible; }
+  .project-details .metric-inline-block { grid-template-rows: auto auto auto; }
+
+  .project-row .project-name { @apply mb-1 text-label-14-strong text-heading; }
+
+  @container (width < 22rem) {
+    .project-row .project-monogram { @apply hidden; }
+    .project-row .project-name { @apply text-label-13-strong; }
   }
 
   .project-monogram {
@@ -3905,22 +4000,11 @@
     @apply size-[23px] rounded-md text-label-12-strong;
   }
 
-  .project-row-primary {
-    @apply col-span-full flex min-w-0 items-center gap-2.5 pr-7;
-  }
-
-  .project-row .project-name { @apply text-label-14-strong text-heading; }
-  .project-row .project-domain { @apply mt-0.5 text-label-13 text-secondary; }
-  .project-row-stat { @apply min-w-0; }
-  .project-row-link { @apply pointer-events-none absolute right-1 top-5; }
-  .project-changes { @apply grid min-w-0 gap-0.5 text-label-13 text-secondary; }
   .project-change-line {
     @apply flex flex-wrap items-center gap-x-2 tabular-nums;
   }
   .project-change-line > :first-child { @apply w-16 text-primary; }
   .project-change-line > :not(:first-child) { @apply min-w-6 text-right; }
-  .project-columns .metric-inline-caption { @apply whitespace-normal text-clip overflow-visible; }
-  .project-columns .metric-inline-block { grid-template-rows: auto auto auto; }
   .project-row .project-pressure-stat .metric-inline-value { @apply flex items-center gap-2 text-label-13; }
 
   .project-pressure { @apply inline-flex shrink-0 items-end gap-0.5 text-secondary; }
@@ -3931,65 +4015,6 @@
   .project-pressure[data-level="Low"] span:not(:first-child),
   .project-pressure[data-level="Moderate"] span:last-child { @apply bg-surface-active; }
   .project-pressure[data-level="High"] { @apply text-caution; }
-
-  @container (20rem <= width < 45rem) {
-    .project-columns {
-      grid-template-columns: minmax(0, 2fr) repeat(2, minmax(4.5rem, 1fr));
-      @apply grid items-center gap-x-2 gap-y-2 pr-5;
-    }
-    .project-labels > span:nth-child(n + 4) { @apply hidden; }
-    .project-row .project-row-primary { @apply col-auto pr-0; }
-    .project-row .project-row-stat:not(.project-pressure-stat) .metric-inline-label { @apply sr-only; }
-    .project-row .metric-inline-value { @apply text-label-14-strong; }
-    .project-row .project-changes { @apply col-span-2; }
-  }
-
-  @container (20rem <= width < 30rem) {
-    .project-row .project-monogram { @apply hidden; }
-  }
-
-  @container (min-width: 45rem) {
-    .project-columns {
-      grid-template-columns: minmax(0, 2.6fr) repeat(2, minmax(0, 1fr)) minmax(8rem, 1.3fr) minmax(8rem, 1.35fr);
-      @apply grid items-center pl-3 pr-10;
-    }
-    .project-row { @apply min-h-17; }
-    .project-row .project-row-primary { @apply col-auto pr-0; }
-    .project-row .metric-inline-label,
-    .project-pressure-stat .metric-inline-caption { @apply sr-only; }
-    .project-row .metric-inline-block { grid-template-rows: auto auto; }
-    .project-row .metric-inline-value { @apply text-label-14-strong; }
-    .project-row .project-row-link { @apply right-3 top-1/2 -translate-y-1/2; }
-  }
-
-  @media (width < 40rem) {
-    .project-columns {
-      grid-template-columns: minmax(0, 1fr) 4.5rem 3.5rem;
-      @apply grid gap-x-1.5 gap-y-0 pr-5;
-    }
-    .project-labels > span:nth-child(n + 4),
-    .project-row .project-monogram { @apply hidden; }
-    .project-row { @apply items-start py-2.5; }
-    .project-row .project-row-primary,
-    .project-row .project-row-copy { @apply contents; }
-    .project-row-copy > .project-name { @apply col-start-1 row-start-1; }
-    .project-row-copy > :is(.project-domain, details) { @apply col-start-1 row-start-2 min-w-0; }
-    .project-row-copy > [data-sentiment-score] { @apply col-span-full; }
-    .project-row .project-row-stat:not(.project-pressure-stat) {
-      grid-row: 1 / 3;
-      overflow-wrap: anywhere;
-    }
-    .project-row .project-row-stat:not(.project-pressure-stat) .metric-inline-label { @apply sr-only; }
-    .project-row .metric-inline-value { @apply text-label-14-strong; }
-    .project-row .metric-inline-caption { @apply text-label-12; }
-    .project-row .project-changes,
-    .project-row .project-pressure-stat { @apply col-span-full -mr-5; }
-    .project-row .project-changes,
-    .project-row .project-pressure-stat .metric-inline-block {
-      @apply mt-1 flex flex-wrap items-center gap-x-2 gap-y-1;
-    }
-    .project-row .project-pressure-stat { @apply order-last; }
-  }
 
   .metric-inline-block {
     @apply grid items-center gap-y-0.5;

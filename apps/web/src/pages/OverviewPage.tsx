@@ -1,27 +1,22 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import { CalendarDays, ChevronDown, ChevronRight, CircleCheck, Plus, TableProperties } from 'lucide-react'
+import { CalendarDays, ChartColumn, ChartLine, ChevronDown, ChevronRight, Plus, Settings2, TableProperties } from 'lucide-react'
 import { lazyRouteComponent, Link } from '@tanstack/react-router'
 import { useQueries } from '@tanstack/react-query'
 import { getApiV1ProjectsByNameVisibilityReport } from '@canonry/canonry-api-client'
 import { getApiV1ProjectsByNameVisibilityReportQueryKey } from '@canonry/canonry-api-client/react-query'
-import { ReportFrame } from '../components/shared/ReportFrame.js'
+import { SeriesCheckbox } from '../components/shared/SeriesCheckbox.js'
 import { InfoTooltip } from '../components/shared/InfoTooltip.js'
 import { formatDate, formatPercent, RatioUnits, whatChangedReportsGains, windowCutoff } from '@canonry/canonry-contracts'
 
-import { excludedAnswersLabel, type ExcludedAnswerCounts } from '../lib/format-helpers.js'
+import { excludedAnswersLabel, formatSweepDay, type ExcludedAnswerCounts } from '../lib/format-helpers.js'
 import { Button } from '../components/ui/button.js'
 import { DataTablePagination, DataTableSearch, useClientTable } from '../components/shared/DataTableControls.js'
 import { SegmentedRadioGroup } from '../components/shared/SegmentedRadioGroup.js'
 import { Card } from '../components/ui/card.js'
 import { ProjectMark, projectMarkColor } from '../components/shared/ProjectMark.js'
 import { SentimentOverviewMetric } from '../components/shared/SentimentOverviewMetric.js'
-import { StatusBadge } from '../components/shared/StatusBadge.js'
-import { ToneBadge } from '../components/shared/ToneBadge.js'
-import { CHECKING_HEALTH_SNAPSHOT, buildSystemHealthCards, serviceStatusTooltip, systemHealthNeedingAttention } from '../lib/health-helpers.js'
 import { heyClient, isEmbed, isPublicDemo } from '../api.js'
 import { useDashboardOverview as useDashboard } from '../queries/use-dashboard-overview.js'
-import { useHealth } from '../queries/use-health.js'
-import { RunDetailLink } from '../components/shared/RunDetailLink.js'
 import { useAccount } from '../contexts/account-context.js'
 import { useInitialDashboard } from '../contexts/dashboard-context.js'
 import type { PortfolioProjectVm } from '../view-models.js'
@@ -52,18 +47,28 @@ function ProjectTrends({ projects, revisions, pending }: {
   projects: PortfolioProjectVm[]
 }) {
   const [signal, setSignal] = useState<Signal>('mentionCoverage')
+  const [chart, setChart] = useState<'line' | 'columns' | null>(null)
   const [choices, setChoices] = useState<string[] | null>(null)
   const [hidden, setHidden] = useState<string[]>([])
-  const [showChecks, setShowChecks] = useState(false)
-  const [period, setPeriod] = useState<typeof periods[number]>('30d')
+  const [detail, setDetail] = useState<'projects' | 'checks' | null>(null)
+  const choosing = detail === 'projects' && projects.length > 3
+  const showChecks = detail === 'checks'
+  const compareTrigger = useRef<HTMLButtonElement>(null)
+  const [period, setPeriod] = useState<typeof periods[number]>('90d')
   const from = useMemo(() => windowCutoff(period) ?? undefined, [period])
-  const pinned = projects.slice(0, 3).map((item, slot) => {
+  // Keep pending slots in portfolio order. A slow summary should not cause
+  // a different project to be fetched, then discarded when the read settles.
+  const candidates = projects.filter(item =>
+    pending.has(item.project.id) || nonBrand(item, 'mentionCoverage')?.rate != null).slice(0, 3)
+  const defaults = candidates.length === 3 ? candidates
+    : [...candidates, ...projects.filter(item => !candidates.includes(item))].slice(0, 3)
+  const pinned = defaults.map((item, slot) => {
     const choice = choices?.[slot]
     return projects.find(p => p.project.id === choice) ?? item
   })
   // Deleted selections can leave a duplicate default. Fall back to distinct
   // projects, and never let a disappearing line hide the remaining chart.
-  const selected = new Set(pinned.map(item => item.project.id)).size === pinned.length ? pinned : projects.slice(0, 3)
+  const selected = new Set(pinned.map(item => item.project.id)).size === pinned.length ? pinned : defaults
   const hiddenIds = selected.every(item => hidden.includes(item.project.id)) ? [] : hidden
   const enabled = selected.filter(item => !hiddenIds.includes(item.project.id))
   const reports = useQueries({
@@ -92,6 +97,15 @@ function ProjectTrends({ projects, revisions, pending }: {
       }
     }),
   })
+  // The portfolio palette repeats after eight projects. Keep simultaneous
+  // selections distinct even when their monograms have the same color.
+  const colors = selected.map(item => projectMarkColor(projects.indexOf(item)))
+  for (const [slot, color] of colors.entries()) {
+    if (colors.indexOf(color) !== slot) {
+      const alternate = [0, 1, 2].map(projectMarkColor).find(candidate => !colors.includes(candidate))
+      if (alternate) colors[slot] = alternate
+    }
+  }
   const series = selected.map((item, slot) => {
     const read = reports[slot]!
     const report = read.data
@@ -99,14 +113,27 @@ function ProjectTrends({ projects, revisions, pending }: {
     const history = report && !unsupported && !read.isError ? report.trend : []
     const label = item.project.displayName || item.project.name
     return {
-      slot, label, read, unsupported, item, color: projectMarkColor(projects.indexOf(item)),
+      slot, label, read, unsupported, item, color: colors[slot]!,
       points: history.map(point => ({
-        time: Date.parse(point.createdAt), ...point[signal],
+        time: Date.parse(point.createdAt), createdAt: point.createdAt, ...point[signal],
         continuity: point.continuity.state, runId: point.runId,
       })),
     }
   })
   const plotted = series.filter(entry => enabled.includes(entry.item))
+  const comparable = plotted.some(({ points }) => points.some((point, i) =>
+    point.rate != null && point.continuity === 'comparable' && points[i - 1]?.rate != null))
+  const isolated = plotted.some(({ points }) => points.some((point, i) => {
+    if (point.rate == null) return false
+    const next = points.at(i + 1)
+    return !(point.continuity === 'comparable' && points[i - 1]?.rate != null)
+      && !(next?.continuity === 'comparable' && next.rate != null)
+  }))
+  const view = !comparable ? 'columns' : chart ?? (isolated ? 'columns' : 'line')
+  const historyStatus = plotted.some(entry => entry.read.isPending) ? 'Loading saved checks…'
+    : plotted.some(entry => entry.read.isError) ? 'Some checks could not be loaded. Retry the affected project.'
+    : plotted.every(entry => entry.unsupported) ? 'Choose a project with a supported plan.'
+    : 'No measured results for this selection.'
   const checks = useClientTable({
     rows: showChecks ? plotted.flatMap(({ slot, label, points }) => points.map(point => ({ slot, label, point })))
       .sort((a, b) => b.point.time - a.point.time) : [],
@@ -115,92 +142,103 @@ function ProjectTrends({ projects, revisions, pending }: {
   const metric = signal === 'mentionCoverage' ? 'Mentioned' : 'Cited'
   const title = metric + ' · non-brand queries'
   return (
-    <section className="mb-6" aria-label="Project trends">
-      <ReportFrame>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-1.5">
-              <h2 className="text-heading-16 text-heading">Project trends</h2>
-              <InfoTooltip text="Up to 100 recent runs per project. Gaps mark missing or incomparable results. Choose up to three projects to compare." />
-            </div>
-            <p className="mt-1 text-label-13 text-secondary">Non-brand queries</p>
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-2 max-sm:w-full">
-            <Button variant="ghost" size="sm" className="size-8 px-0 aria-expanded:bg-surface-active aria-expanded:text-heading pointer-coarse:min-w-11"
-              aria-label="Check dates and values" title="Check dates and values" aria-expanded={showChecks} onClick={() => { setShowChecks(!showChecks); checks.setPage(1) }}>
-              <TableProperties aria-hidden size={16} />
-            </Button>
-            <SegmentedRadioGroup<Signal> className="project-trend-signal" label="Compare non-brand queries" value={signal} options={signals} onChange={setSignal} />
-            <label className="relative inline-flex items-center gap-2 rounded-md border border-default px-2 text-label-13 text-primary hover:bg-surface-hover focus-within:ring-2 focus-within:ring-mono-500 sm:px-3">
-              <CalendarDays aria-hidden className="max-[24rem]:hidden" size={15} />
-              <span className="flex h-8 items-center pointer-coarse:min-h-11">{periodLabels[period]}</span>
-              <ChevronDown aria-hidden size={14} />
-              <select className="absolute inset-0 w-full cursor-pointer opacity-0" aria-label="Project trend period" value={period}
-                onChange={event => { setPeriod(event.currentTarget.value as typeof periods[number]); checks.setPage(1) }}>
-                {periods.map(value => <option key={value} value={value}>{periodLabels[value]}</option>)}
-              </select>
-            </label>
+    <section className="overview-panel" aria-label="Project trends" onKeyDown={event => {
+      if (event.key === 'Escape' && choosing) {
+        setDetail(null)
+        compareTrigger.current?.focus()
+      }
+    }}>
+      <div className="overview-chart-header">
+        <div>
+          <h2>Project trends</h2>
+          <div className="flex items-center gap-1 text-label-13 text-secondary">
+            Non-brand queries
+            <InfoTooltip text="Each rate is the latest check in this period. Up to 100 runs per project before locations are grouped. Columns show individual checks. Lines only join comparable checks." />
           </div>
         </div>
-        <div className="my-3 grid min-w-0 gap-x-6 sm:flex sm:flex-wrap sm:items-start">
-          {series.map(entry => {
-            const { project } = entry.item
-            const last = entry.points.at(-1)
-            const checked = enabled.includes(entry.item)
-            const locked = checked && enabled.length === 1
-            return <div key={entry.slot} className="min-w-0 max-w-full">
-              <div className="flex min-w-0 items-center gap-1.5 text-label-13">
-                <label className="flex min-w-0 cursor-pointer items-center gap-1.5 rounded-sm py-1.5 text-secondary hover:text-heading focus-within:ring-2 focus-within:ring-mono-500 pointer-coarse:min-h-11">
-                  <input type="checkbox" className="size-3.5 shrink-0 cursor-pointer" style={{ accentColor: entry.color }}
-                    checked={checked} aria-disabled={locked} aria-label={`Show ${entry.label} on chart`}
-                    onChange={() => {
-                      if (locked) return
-                      setHidden(checked ? [...hiddenIds, project.id] : hiddenIds.filter(id => id !== project.id))
+        <div className="overview-chart-tools">
+          {comparable && <SegmentedRadioGroup<'line' | 'columns'> className="project-trend-signal" label="Chart type" value={view} onChange={setChart}
+            options={[{ value: 'line', label: 'Line chart', icon: <ChartLine size={15} /> }, { value: 'columns', label: 'Column chart', icon: <ChartColumn size={15} /> }]} />}
+          <SegmentedRadioGroup<Signal> className="project-trend-signal" label="Compare non-brand queries" value={signal} options={signals}
+            onChange={value => { setSignal(value); checks.setPage(1) }} />
+          <label className="relative inline-flex items-center gap-2 rounded-md border border-default px-3 text-label-13 text-primary hover:bg-surface-hover focus-within:ring-2 focus-within:ring-mono-500">
+            <CalendarDays aria-hidden size={15} />
+            <span className="flex h-8 items-center pointer-coarse:min-h-11">{periodLabels[period]}</span>
+            <ChevronDown aria-hidden size={14} />
+            <select className="absolute inset-0 w-full cursor-pointer opacity-0" aria-label="Project trend period" value={period}
+              onChange={event => { setPeriod(event.currentTarget.value as typeof periods[number]); checks.setPage(1) }}>
+              {periods.map(value => <option key={value} value={value}>{periodLabels[value]}</option>)}
+            </select>
+          </label>
+        </div>
+      </div>
+      <div className="overview-chart-header">
+        <div className="overview-legend">
+          {series.map(({ label, color, read, item, points, unsupported }) => {
+            const checked = enabled.includes(item)
+            const last = points.at(-1)
+            const id = item.project.id
+            return <div key={id} className="min-w-0 max-w-full">
+              <div className="flex items-center gap-1.5">
+                <label className="visibility-series min-w-0 text-secondary" title={last ? `${label} · ${formatDate(last.createdAt)}` : label}>
+                  <SeriesCheckbox color={color} label={`Show ${label} on chart`} checked={checked} disabled={checked && enabled.length === 1}
+                    onChange={show => {
+                      if (!show && enabled.length === 1) return
+                      setChoices(selected.map(entry => entry.project.id))
+                      setHidden(show ? hiddenIds.filter(other => other !== id) : [...hiddenIds, id])
                       checks.setPage(1)
                     }} />
-                  {series.some(other => other !== entry && other.color === entry.color) &&
-                    <svg width="22" height="8" aria-hidden="true"><line x1="0" x2="22" y1="4" y2="4" stroke={entry.color} strokeWidth={2} strokeDasharray={[undefined, '6 4', '2 4'][entry.slot]} /></svg>}
-                  <span className="max-w-64 truncate" title={entry.label}>{entry.label}</span>
+                  <span className="max-w-52 truncate">{label}</span>
                 </label>
-                {projects.length > 3 && <label className="relative flex size-6 shrink-0 items-center justify-center rounded-sm text-secondary hover:text-heading focus-within:ring-2 focus-within:ring-mono-500 pointer-coarse:size-11">
-                  <ChevronDown aria-hidden size={14} />
-                  <select className="absolute inset-0 w-full cursor-pointer opacity-0"
-                    aria-label={`Project for line ${entry.slot + 1}`} value={project.id}
-                    onChange={event => {
-                      const next = event.target.value
-                      setChoices(selected.map(({ project: p }, i) => entry.slot === i ? next : p.id))
-                      setHidden(hiddenIds.filter(id => id !== next))
-                      checks.setPage(1)
-                    }}>
-                    {projects.map(candidate => <option key={candidate.project.id} value={candidate.project.id} disabled={selected.includes(candidate) && candidate !== entry.item}>
-                      {candidate.project.displayName || candidate.project.name} · {candidate.project.canonicalDomain}
-                    </option>)}
-                  </select>
-                </label>}
-                <span className={`shrink-0 text-label-13-strong tabular-nums max-sm:ml-auto ${checked ? 'text-heading' : 'text-secondary'}`} aria-live="polite">
-                  {entry.read.isPending ? 'Loading…' : entry.read.isError ? <Button variant="ghost" size="sm" aria-label={`Retry trend for ${entry.label}`} onClick={() => { void entry.read.refetch() }}>Retry</Button>
-                    : entry.unsupported ? 'Older plan'
-                    : last?.rate != null ? formatPercent(last.rate, RatioUnits.fraction) : 'Not measured'}
-                  <span className="sr-only"> {entry.label} · {title}</span>
-                </span>
+                {read.isError ? <Button variant="ghost" size="sm" aria-label={`Retry trend for ${label}`} onClick={() => { void read.refetch() }}>Retry</Button> :
+                  <span className={checked && last?.rate != null ? 'text-label-13-strong text-heading' : 'text-label-13 text-secondary'} aria-live="polite">
+                    <span className="sr-only">{label} · {title}{last && ` · ${formatDate(last.createdAt)}`} · </span>
+                    {read.isPending ? 'Loading…' : unsupported ? 'Older plan' : last?.rate == null ? 'Not measured' : formatPercent(last.rate, RatioUnits.fraction)}
+                  </span>}
               </div>
-              {entry.unsupported && <p className="text-copy-13 text-secondary">This plan does not support trend reports.</p>}
               <Exclusions value={last} signal={signal} />
             </div>
           })}
         </div>
-        {plotted.some(entry => entry.points.some(point => point.rate != null)) ? (
+        <div className="flex items-center">
+          {projects.length > 3 && <Button ref={compareTrigger} size="sm" variant="ghost" aria-label="Compare projects" title="Compare projects"
+            aria-expanded={choosing} className="size-8 p-0" onClick={() => setDetail(choosing ? null : 'projects')}>
+            <Settings2 size={16} aria-hidden />
+          </Button>}
+          <Button variant="ghost" size="sm" className="size-8 p-0" aria-label="Check dates and values" title="Check dates and values"
+            aria-expanded={showChecks} onClick={() => { setDetail(showChecks ? null : 'checks'); checks.setPage(1) }}>
+            <TableProperties aria-hidden size={16} />
+          </Button>
+        </div>
+      </div>
+      {choosing && <div className="grid gap-3 pb-4 md:grid-cols-3">
+        {series.map(({ item, slot, color }) => (
+          <label key={slot} className="flex min-w-0 items-center gap-3">
+            <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: color }} />
+            <select className="project-list-filter min-w-0 flex-1" aria-label={`Project for line ${slot + 1}`} value={item.project.id}
+              onChange={event => {
+                const next = event.target.value
+                setChoices(selected.map(({ project }, i) => slot === i ? next : project.id))
+                setHidden(hiddenIds.filter(id => id !== item.project.id && id !== next))
+                checks.setPage(1)
+              }}>
+              {projects.map(candidate => <option key={candidate.project.id} value={candidate.project.id} disabled={selected.includes(candidate) && candidate !== item}>
+                {candidate.project.displayName || candidate.project.name} · {candidate.project.canonicalDomain}
+              </option>)}
+            </select>
+          </label>
+        ))}
+      </div>}
+      <div className="overview-plot">
+        {comparable || isolated ? (
           <Suspense fallback={<div className="h-54" aria-busy="true" />}>
-            <TrendPlot label={title} series={plotted} />
+            <TrendPlot label={title} series={plotted} columns={view === 'columns'} />
           </Suspense>
-        ) : <p role="status" className="text-copy-14 text-secondary">
-          {plotted.some(entry => entry.read.isPending) ? 'Loading saved checks…'
-            : plotted.some(entry => entry.read.isError) ? 'Some checks could not be loaded. Retry the affected project.'
-            : plotted.every(entry => entry.unsupported) ? 'Choose a project with a supported plan.'
-            : 'No measured results for this selection.'}
-        </p>}
-        {showChecks && (checks.totalRows ? (
-          <div className="mt-3 overflow-x-auto">
+        ) : <p role="status" className="py-6 text-copy-14 text-secondary">{historyStatus}</p>}
+      </div>
+      {showChecks && <div className="mt-4 min-w-0">
+        {checks.totalRows ? (
+          <div className="overflow-x-auto">
             <table aria-label="Check dates and values" className="evidence-table">
               <thead><tr><th>Project</th><th>Check</th><th>{title}</th><th>Comparison</th></tr></thead>
               <tbody>{checks.rows.map(({ slot, label, point }) => (
@@ -217,8 +255,8 @@ function ProjectTrends({ projects, revisions, pending }: {
             {checks.totalPages > 1 && <DataTablePagination itemLabel="checks" page={checks.page} pageSize={checks.pageSize}
               visibleRows={checks.rows.length} totalRows={checks.totalRows} onPageChange={checks.setPage} />}
           </div>
-        ) : <p className="mt-3 text-copy-13 text-secondary">No check dates available.</p>)}
-      </ReportFrame>
+        ) : <p className="mt-3 text-copy-13 text-secondary">{historyStatus}</p>}
+      </div>}
     </section>
   )
 }
@@ -236,9 +274,6 @@ function CoverageCell({ project, signal }: { project: PortfolioProjectVm; signal
         <p className={`metric-inline-value${project.providerCoverage ? ' text-caution-400' : ''}`}>
           {coverage?.rate == null ? 'Not measured' : formatPercent(coverage.rate, RatioUnits.fraction)}
           <span className="sr-only"> · non-brand queries</span>
-          {coverage?.rate != null && <span className="project-rate-meter" aria-hidden="true">
-            <span className={signal === 'mentionCoverage' ? 'bg-chart-series-2' : 'project-rate-cited'} style={{ width: `${coverage.rate * 100}%` }} />
-          </span>}
         </p>
         <p className={`metric-inline-caption${project.providerCoverage ? ' text-caution' : ''}`} title={caption}>
           {project.providerCoverage
@@ -299,59 +334,84 @@ function OverviewProjectCard({ project, index, showDate, competitorsSet, pending
   const name = project.project.displayName || project.project.name
   const otherPopulations = project.mentionPopulations?.filter(population => population.queryClass !== 'non-brand' && population.answerCount > 0) ?? []
   const checkedAt = project.whatChanged?.latestCheck?.createdAt
+  const unavailable = !pending && project.missingOverview
+  const pressure = project.hasMeasurement === false ? 'Not measured' : competitorsSet === false ? 'No competitors set' : project.competitorPressureLabel
   return (
-    <div className="project-row project-columns">
-      <div className="project-row-primary">
-        <ProjectMark label={name} index={index} />
-        <div className="project-row-copy min-w-0">
+    <div className="project-row">
+      <div className="project-columns">
+        <div className="min-w-0">
           <Link to="/projects/$projectName" params={{ projectName: project.project.name }} aria-label={`Open ${name}`}
-            className="project-name block [overflow-wrap:anywhere] after:absolute after:inset-0 after:rounded-md focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-mono-400">
-            {name}
+            title={`${name} · ${project.project.canonicalDomain}`} className="flex items-center gap-2 rounded-sm hover:underline focus-visible:ring-2 focus-visible:ring-mono-400">
+            <ProjectMark label={name} index={index} />
+            <span className="min-w-0">
+              <span className="project-name block truncate">{name}</span>
+              <span className="block truncate text-label-13 text-secondary">{project.project.canonicalDomain}</span>
+            </span>
           </Link>
-          {otherPopulations.length === 0
-            ? <p className="project-domain [overflow-wrap:anywhere]">{project.project.canonicalDomain}</p>
-            : <details className="group text-copy-13 text-secondary">
-              <summary className="project-domain relative z-10 flex w-fit cursor-pointer items-center gap-1 rounded-sm hover:text-heading focus-visible:ring-2 focus-visible:ring-mono-400"
-                title="Other query classes">
-                <span className="[overflow-wrap:anywhere]">{project.project.canonicalDomain}</span>
-                <ChevronDown className="shrink-0 group-open:rotate-180" size={14} aria-hidden />
-                <span className="sr-only">Other query classes for {name}</span>
-              </summary>
-              <div>
-                {otherPopulations.map(population => <div key={population.queryClass} className="mt-2">
-                  <p className="text-label-13-strong">{population.queryClass === 'branded' ? 'Branded queries' : 'Unclassified queries'}</p>
-                  {signals.map(({ value, label }) => <div key={value} className="mt-1">
-                    <p>{label} · {population[value].rate === null ? 'Not measured' : formatPercent(population[value].rate, RatioUnits.fraction)}<span className="sr-only"> · {population.queryClass} queries</span>{population[value].numerator !== null && population[value].denominator !== null ? ` · ${population[value].numerator} of ${population[value].denominator} answers` : ''}</p>
-                    <Exclusions value={population[value]} signal={value} />
-                  </div>)}
-                </div>)}
-              </div>
-            </details>}
-          <SentimentOverviewMetric value={project.sentiment} />
+          {!pending && project.providerCoverage && <p className="text-label-12 text-caution">{project.providerCoverage}</p>}
         </div>
-      </div>
-      {pending ? Array.from({ length: 4 }, (_, i) => (
-        <div key={i} className={i === 3 ? 'project-changes' : i === 2 ? 'project-row-stat project-pressure-stat' : 'project-row-stat'} aria-busy="true">
-          <div className="skeleton-text-sm w-16 max-w-full" />
-        </div>
-      )) : <>
-        {signals.map(({ value }) => <CoverageCell key={value} project={project} signal={value} />)}
-        <div className="project-row-stat project-pressure-stat">
-          <div className="metric-inline-block">
-            <p className="metric-inline-label">Competitor pressure</p>
-            <Pressure label={project.hasMeasurement === false ? 'Not measured' : competitorsSet === false ? 'No competitors set' : project.competitorPressureLabel} />
-            <p className="metric-inline-caption">{project.hasMeasurement !== false && competitorsSet !== false ? 'All queries' : null}</p>
+        {unavailable ? <span className="col-end-[-1] col-start-2 text-right text-caution">Check unavailable</span> : <>
+          {signals.map(({ value, label }) => {
+            if (pending) return <div key={value} className="skeleton-text-sm w-12" aria-busy="true" />
+            const coverage = nonBrand(project, value)
+            const excluded = coverage && excludedAnswersLabel(coverage, value === 'mentionCoverage' ? 'mentioned' : 'cited')
+            return <span key={value} className={`overview-rate tabular-nums${project.providerCoverage ? ' text-caution' : ''}`} title={excluded || (coverage?.rate == null ? 'Not measured' : undefined)}>
+              <span className="sr-only">{label} · non-brand queries · </span>
+              {coverage?.rate == null ? <><span aria-hidden className="text-secondary">—</span><span className="sr-only">Not measured</span></>
+                : formatPercent(coverage.rate, RatioUnits.fraction)}
+              {excluded && <span className="text-caution">*<span className="sr-only"> {excluded}.</span></span>}
+              {coverage?.rate != null && coverage.numerator != null && coverage.denominator != null && coverage.denominator > 0 &&
+                <span className="block text-label-12 text-secondary">{coverage.numerator} of {coverage.denominator}<span className="sr-only"> answers</span></span>}
+            </span>
+          })}
+          <div className="pressure-summary">
+            {pending ? <div className="skeleton-text-sm w-16" /> : !checkedAt && project.hasMeasurement === false ? <span className="text-secondary">—</span> : <>
+              <span className="sr-only">Competitor pressure · all queries · </span>
+              <Pressure label={pressure} />
+            </>}
           </div>
+          {!showDate ? null : pending ? <div className="check-date skeleton-text-sm" /> : (
+            <span className="check-date">
+              {checkedAt ? <time dateTime={checkedAt} title={new Date(checkedAt).toLocaleString()}>{formatSweepDay(checkedAt)}</time>
+                : project.whatChanged ? 'Awaiting' : 'Unavailable'}
+            </span>
+          )}
+        </>}
+      </div>
+      {!pending && !unavailable && <details className="group">
+        <summary className="project-details-trigger" title={`Check details for ${name}`}>
+          <ChevronRight className="group-open:rotate-90" size={15} aria-hidden />
+          <span className="sr-only">Check details for {name}</span>
+        </summary>
+        <div className="project-details">
+          <div className="project-row-primary">
+            <p className="text-copy-13-strong text-heading">{name} · {project.project.canonicalDomain}</p>
+            {checkedAt && <p>Latest check <time dateTime={checkedAt}>{formatDate(checkedAt)}</time></p>}
+            <SentimentOverviewMetric value={project.sentiment} />
+          </div>
+          <div className="project-details-stats">
+            {signals.map(({ value }) => <CoverageCell key={value} project={project} signal={value} />)}
+            <div className="project-row-stat project-pressure-stat">
+              <div className="metric-inline-block">
+                <p className="metric-inline-label">Competitor pressure</p>
+                <Pressure label={pressure} />
+                <p className="metric-inline-caption">{project.hasMeasurement !== false && competitorsSet !== false ? 'All queries' : null}</p>
+              </div>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+            <span className="text-copy-13-strong text-heading">Query changes · all queries</span>
+            <LatestChanges value={project.whatChanged} />
+          </div>
+          {otherPopulations.map(population => <div key={population.queryClass} className="mt-2">
+            <p className="text-label-13-strong">{population.queryClass === 'branded' ? 'Branded queries' : 'Unclassified queries'}</p>
+            {signals.map(({ value, label }) => <div key={value} className="mt-1">
+              <p>{label} · {population[value].rate === null ? 'Not measured' : formatPercent(population[value].rate, RatioUnits.fraction)}<span className="sr-only"> · {population.queryClass} queries</span>{population[value].numerator !== null && population[value].denominator !== null ? ` · ${population[value].numerator} of ${population[value].denominator} answers` : ''}</p>
+              <Exclusions value={population[value]} signal={value} />
+            </div>)}
+          </div>)}
         </div>
-        <div className="project-changes">
-          <span className="metric-inline-label">Query changes<span className="sr-only"> · all queries</span></span>
-          <LatestChanges value={project.whatChanged} />
-          {checkedAt && <time className={showDate ? 'text-label-12' : 'sr-only'} dateTime={checkedAt} title={new Date(checkedAt).toLocaleString()}>
-            <span className="sr-only">Latest check </span>{formatDate(checkedAt)}
-          </time>}
-        </div>
-      </>}
-      <ChevronRight className="project-row-link size-4 text-muted" aria-hidden />
+      </details>}
     </div>
   )
 }
@@ -364,7 +424,7 @@ export function OverviewPage() {
   const filterTrigger = useRef<HTMLButtonElement>(null)
   const [mode, setMode] = useState('all')
   const [sort, setSort] = useState('default')
-  const { dashboard, isLoading, isError, pendingProjectIds, overviewRevisions, activityLoading, activityError, refetch } = useDashboard()
+  const { dashboard, isLoading, isError, pendingProjectIds, overviewRevisions, refetch } = useDashboard(undefined, { includeSettings: false, includeActivity: false })
   const safeDashboard = dashboard ?? contextDashboard?.dashboard
 
   const projects = safeDashboard?.portfolioOverview.projects ?? []
@@ -389,8 +449,6 @@ export function OverviewPage() {
   // "rendered more hooks than during the previous render". The embed shell has
   // no server-rendered dashboard to fall back on, so it always takes the
   // skeleton branch first and hit this on every cold load.
-  const enableLiveStatus = !contextDashboard
-  const healthQuery = useHealth(enableLiveStatus, contextDashboard?.health, Boolean(safeDashboard) && !isLoading)
   // TanStack Query clears a failed read's error while it retries, so keep the
   // failure on screen until data arrives. Otherwise each retry, the polling
   // ones included, swaps it for the skeleton and drops focus from Retry.
@@ -463,19 +521,14 @@ export function OverviewPage() {
   // and the run list's runs in progress (`build-dashboard.ts`).
   const attentionItems = model.attentionItems
 
-  const healthSnapshot = healthQuery.data ?? contextDashboard?.health ?? CHECKING_HEALTH_SNAPSHOT
-  // Infrastructure shows only what needs a person; Settings lists every service.
-  const systemHealth = systemHealthNeedingAttention(
-    buildSystemHealthCards(model.systemHealth.filter(card => isAdmin || card.id === 'api' || card.id === 'worker'), healthSnapshot, safeDashboard.settings),
-    healthSnapshot,
-  )
-
   return (
     <div className="page-container" data-overview>
       <div className="page-header">
         <div className="page-header-left">
           <h1 className="page-title">Overview</h1>
-          <p className="page-subtitle sm:text-copy-14">{projects.length === 1 ? '1 project' : `${projects.length} projects`} · {sharedDate ? `Latest check on ${sharedDate}` : 'Latest check for each project'}</p>
+          {projects.length > 0 && <p className="page-subtitle">
+            {projects.length} {projects.length === 1 ? 'project' : 'projects'}{sharedDate && ` · Latest check on ${sharedDate}`}
+          </p>}
         </div>
         {canCreate && projects.length > 0 && (
           <Button asChild className="max-sm:col-start-2 max-sm:row-start-1 max-sm:px-3"><Link to="/setup" search={{ experience: 'platform' }}>
@@ -487,71 +540,72 @@ export function OverviewPage() {
       {model.projects.length > 0 ? (
         <section aria-label="Compare projects" className="@container">
           {!isEmbed() && <ProjectTrends projects={projects} revisions={overviewRevisions} pending={pendingProjectIds} />}
-          <div className="mb-1.5 sm:mb-3" onKeyDown={event => {
-            if (filtersOpen && event.key === 'Escape') {
-              event.preventDefault()
-              setFiltersOpen(false)
-              filterTrigger.current?.focus()
-            }
-          }}>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1">
-                <h2 className="text-heading-16 text-heading">
-                  Projects <span className="text-label-14 text-secondary max-sm:block"><span className="max-sm:hidden">· </span>Non-brand rates</span>
-                </h2>
-                <InfoTooltip text="Mentioned and cited rates use non-brand queries. Competitor pressure and changes cover all queries. A query can gain a mention or citation on one engine and lose it on another." />
+          <section className="@container" aria-label="Latest checks" data-dates={!sharedDate}>
+            <div onKeyDown={event => {
+              if (filtersOpen && event.key === 'Escape') {
+                event.preventDefault()
+                setFiltersOpen(false)
+                filterTrigger.current?.focus()
+              }
+            }}>
+              <div className="overview-project-heading">
+                <h2>Projects <span className="text-label-13 text-secondary">· Non-brand queries</span></h2>
+                <InfoTooltip text="Latest check for each project. Mentioned and cited rates use non-brand queries. Competitor pressure covers all queries. A dash means unmeasured. Expand a row for other query classes and changes." />
+                <Button className="ml-auto text-label-13" type="button" size="sm" variant="outline" ref={filterTrigger} aria-expanded={filtersOpen}
+                  title="Search, filter and sort projects" onClick={() => setFiltersOpen(!filtersOpen)}>
+                  {filtersActive ? `${table.totalRows} of ${projects.length} projects` : 'All projects'}
+                  <ChevronDown size={14} aria-hidden />
+                </Button>
               </div>
-              <Button type="button" size="sm" variant="outline" ref={filterTrigger} aria-expanded={filtersOpen}
-                title="Search, filter and sort projects" onClick={() => setFiltersOpen(!filtersOpen)}>
-                {filtersActive ? `${table.totalRows} of ${projects.length} projects` : 'All projects'}
-                <ChevronDown className={filtersOpen ? 'rotate-180' : ''} size={14} aria-hidden />
-              </Button>
+              {filtersOpen && <div className="flex flex-wrap items-center gap-2 border-b border-default p-3">
+                <DataTableSearch className="min-w-32 flex-1" label="Filter project list"
+                  placeholder="Find a project" value={table.query} onChange={table.setQuery} />
+                <select aria-label="Show projects" value={mode} className="project-list-filter"
+                  onChange={event => { setMode(event.target.value); table.setPage(1) }}>
+                  <option value="all">All projects</option>
+                  <option value="advanced">Advanced portfolios</option>
+                  <option value="simple">Simple projects</option>
+                </select>
+                <select aria-label="Sort projects" value={sort} className="project-list-filter"
+                  onChange={event => { setSort(event.target.value); table.setPage(1) }}>
+                  <option value="default">Sort by</option>
+                  <option value="name">Project name</option>
+                  <option value="mention-high">Most mentioned</option>
+                  <option value="mention-low">Least mentioned</option>
+                  <option value="citation-high">Most cited</option>
+                  <option value="citation-low">Least cited</option>
+                </select>
+                {filtersActive && <Button variant="ghost" onClick={resetFilters}>Reset</Button>}
+              </div>}
             </div>
-            {filtersOpen && <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
-              <DataTableSearch className="w-52 min-w-32 max-sm:w-full" label="Filter project list"
-                placeholder="Find a project" value={table.query} onChange={table.setQuery} />
-              <select aria-label="Show projects" value={mode} className="project-list-filter"
-                onChange={event => { setMode(event.target.value); table.setPage(1) }}>
-                <option value="all">All projects</option>
-                <option value="advanced">Advanced portfolios</option>
-                <option value="simple">Simple projects</option>
-              </select>
-              <select aria-label="Sort projects" value={sort} className="project-list-filter"
-                onChange={event => { setSort(event.target.value); table.setPage(1) }}>
-                <option value="default">Sort by</option>
-                <option value="name">Project name</option>
-                <option value="mention-high">Most mentioned</option>
-                <option value="mention-low">Least mentioned</option>
-                <option value="citation-high">Most cited</option>
-                <option value="citation-low">Least cited</option>
-              </select>
-              {filtersActive && <Button variant="ghost" onClick={resetFilters}>Reset</Button>}
+            <div aria-hidden className="project-columns project-labels">
+              <span>Project</span><span>Mentioned</span><span>Cited</span>
+              <span className="pressure-summary">Competitor pressure</span>
+              {!sharedDate && <span className="check-date">Latest check</span>}
+            </div>
+            {table.rows.length === 0 && <div role="status" className="p-6 text-copy-14 text-secondary">
+              {waitingForSummaries && mode !== 'all' ? 'Loading project types…' : 'No projects match your filters.'}
+              <Button variant="ghost" onClick={resetFilters}>Clear filters</Button>
             </div>}
-          </div>
-          <div aria-hidden className="project-columns project-labels">
-            <span>Project</span><span>Mentioned</span><span>Cited</span>
-            <span>Competitor pressure</span><span>Query changes</span>
-          </div>
-          {table.rows.length === 0 && <div role="status" className="py-6 text-copy-14 text-secondary">
-            {waitingForSummaries && mode !== 'all' ? 'Loading project types…' : 'No projects match your filters.'}
-            <Button variant="ghost" onClick={resetFilters}>Clear filters</Button>
-          </div>}
-          {table.rows.map((project) => {
-            const competitors = competitorsByProject.get(project.project.id)
-            return (
-              <OverviewProjectCard
-                key={project.project.id}
-                project={project}
-                pending={pendingProjectIds.has(project.project.id)}
-                index={projects.indexOf(project)}
-                showDate={!sharedDate}
-                competitorsSet={project.competitorCount !== undefined ? project.competitorCount > 0 : competitors ? competitors.length > 0 : undefined}
-              />
-            )
-          })}
-          {table.totalPages > 1 && <DataTablePagination page={table.page} pageSize={table.pageSize}
-            visibleRows={table.rows.length} totalRows={table.totalRows} onPageChange={table.setPage}
-            itemLabel="projects" className="mb-3" />}
+            {table.rows.map((project) => {
+              const competitors = competitorsByProject.get(project.project.id)
+              return (
+                <OverviewProjectCard
+                  key={project.project.id}
+                  project={project}
+                  pending={pendingProjectIds.has(project.project.id)}
+                  index={projects.indexOf(project)}
+                  showDate={!sharedDate}
+                  competitorsSet={project.competitorCount !== undefined ? project.competitorCount > 0 : competitors ? competitors.length > 0 : undefined}
+                />
+              )
+            })}
+            {table.totalPages > 1 && <div className="overview-panel-footer">
+              <DataTablePagination page={table.page} pageSize={table.pageSize} pageControl={<span className="sr-only">Page {table.page} of {table.totalPages}</span>}
+                visibleRows={table.rows.length} totalRows={table.totalRows} onPageChange={table.setPage}
+                itemLabel="projects" className="mt-0 w-full" />
+            </div>}
+          </section>
         </section>
       ) : (
         <Card className="surface-card empty-card">
@@ -565,92 +619,36 @@ export function OverviewPage() {
         </Card>
       )}
 
-      <div className="overview-secondary-grid">
-        <section className="min-w-0">
-          <h2 className={model.recentRuns.length && !activityError ? 'text-heading-14 text-heading' : 'sr-only'}>Activity</h2>
-          {activityError ? (
-            <div role="alert">
-              <p className="text-copy-14 text-secondary">Recent jobs could not be loaded.</p>
-              <Button type="button" variant="secondary" className="mt-3" onClick={() => { void refetch() }}>Retry loading activity</Button>
-            </div>
-          ) : activityLoading ? (
-            <p className="supporting-copy" role="status">Loading recent jobs…</p>
-          ) : model.recentRuns.length > 0 ? (
-            <div className="compact-stack compact-stack-scrollable">
-              {model.recentRuns.map((run) => (
-                <RunDetailLink key={run.id} run={run} projectName={model.projects.find(project => project.project.id === run.projectId)?.project.name} className="compact-run">
-                  <div>
-                    <p className="compact-run-title">{run.projectName}</p>
-                    <p className="compact-run-detail">{run.location ? `${run.summary} · ${run.location}` : run.summary}</p>
-                  </div>
-                  <StatusBadge status={run.status} />
-                </RunDetailLink>
-              ))}
-            </div>
-          ) : (
-            <div className="flex flex-wrap items-center gap-2">
-              <p className="flex items-center gap-1.5">
-                <CircleCheck className="shrink-0 text-positive" size={16} aria-hidden />
-                {model.activitySince ? `No jobs need attention since ${formatDate(model.activitySince)}` : 'No jobs need attention'}
-              </p>
-              {!isEmbed() && <Link to="/runs" className="hover:text-heading hover:underline">All runs</Link>}
-            </div>
-          )}
-        </section>
-        {waitingForSummaries ? (
-          <div className="skeleton-text w-32" aria-busy="true" />
-        ) : projects.length > 0 && attentionItems.length > 0 && (
-          <section className="overview-secondary-section">
-            <details className="group">
-              <summary className="flex w-fit cursor-pointer items-center gap-1 rounded-sm hover:text-heading focus-visible:ring-2 focus-visible:ring-mono-400" aria-labelledby="overview-changes">
-                <h2 id="overview-changes">What changed</h2>
-                <ChevronDown className="group-open:rotate-180" size={14} aria-hidden />
-              </summary>
-              <div className="attention-list attention-list-scrollable">
-                {attentionItems.map(item => {
-                  const content = <div>
-                    <p className="attention-title">{item.title}</p>
-                    <p className="attention-detail">{item.detail}</p>
-                  </div>
-                  return item.href && (!isEmbed() || item.href !== '/runs') ? (
-                    <Link key={item.id} to={item.href} className={`attention-item attention-item-${item.tone}`}>
-                      {content}
-                      {item.actionLabel && <span className="attention-action">{item.actionLabel}</span>}
-                    </Link>
-                  ) : (
-                    <div key={item.id} className={`attention-item attention-item-static attention-item-${item.tone}`}>{content}</div>
-                  )
-                })}
-              </div>
-            </details>
-          </section>
-        )}
-      </div>
-
-      {systemHealth.length > 0 && <section className="page-section">
-        <div className="section-head section-head-inline">
-          <div>
-            <h2 className="section-title-sm">Infrastructure</h2>
-          </div>
-        </div>
-        <div className="divide-y divide-default border-y border-default">
-          {systemHealth.map(({ card: item, serviceStatus }) => {
-            const visibleDetail = serviceStatus ? serviceStatusTooltip(serviceStatus) : item.meta
-
-            return (
-              <div key={item.id} className="flex items-start justify-between gap-4 py-3">
-                <div>
-                  <p className="text-copy-14-strong text-heading">{item.label}</p>
-                  {visibleDetail && <p className="mt-1 text-copy-14 text-secondary">{visibleDetail}</p>}
+      {!waitingForSummaries && projects.length > 0 && attentionItems.length > 0 && (
+        <section className="mt-5">
+          <details className="overview-disclosure">
+            <summary className="overview-disclosure-summary">
+              <h2 className="overview-disclosure-title">What changed</h2>
+              <span className="overview-disclosure-meta">
+                All queries
+                <ChevronDown className="overview-disclosure-icon" size={16} aria-hidden />
+              </span>
+            </summary>
+            <div className="attention-list attention-list-scrollable">
+              {attentionItems.map(item => {
+                const content = <div>
+                  <p className="attention-title">{item.title}</p>
+                  <p className="attention-detail">{item.detail}</p>
                 </div>
-                <ToneBadge tone={item.tone} title={serviceStatus ? serviceStatusTooltip(serviceStatus) : item.meta}>
-                  {item.detail}
-                </ToneBadge>
-              </div>
-            )
-          })}
-        </div>
-      </section>}
+                return item.href && (!isEmbed() || item.href !== '/runs') ? (
+                  <Link key={item.id} to={item.href} className="attention-item">
+                    {content}
+                    {item.actionLabel && <span className="sr-only">{item.actionLabel}</span>}
+                    <ChevronRight className="shrink-0 text-secondary" size={15} aria-hidden />
+                  </Link>
+                ) : (
+                  <div key={item.id} className="attention-item attention-item-static">{content}</div>
+                )
+              })}
+            </div>
+          </details>
+        </section>
+      )}
     </div>
   )
 }

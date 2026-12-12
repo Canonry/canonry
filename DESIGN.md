@@ -91,7 +91,8 @@ where available. Hide pagination when no smaller page would need it.
   utilities. Use a different preset when its role changes.
 - Headings introduce a page or section. The full Geist heading scale is
   available, but dashboard sections normally use 16 or 20; compact headings
-  use 14, and page titles use 24. Large metric values may use 32.
+  use 14. Page titles use `text-heading-page` at 24px with slightly more space
+  between letters than the display heading. Large metric values may use 32.
 - Labels name controls, navigation, table columns, and short metadata. Use 14
   normally, 13 for secondary labels, and 12 for tertiary metadata. No dashboard
   text is smaller than 12px, including chart ticks and tooltip copy.
