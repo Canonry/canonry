@@ -9,6 +9,10 @@
       "types": "./src/index.ts",
       "default": "./src/index.ts"
     },
+    "./openapi": {
+      "types": "./src/openapi.ts",
+      "default": "./src/openapi.ts"
+    },
     "./runtime-logger": {
       "types": "./src/runtime-logger.ts",
       "default": "./src/runtime-logger.ts"
