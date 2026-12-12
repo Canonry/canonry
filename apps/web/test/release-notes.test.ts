@@ -5,11 +5,13 @@ const operator: ReleaseAudience = { showResourceLinks: true, whatsNewOnly: false
 
 it('shows dashboard startup improvements to viewers and CLI changes only on self-hosted dashboards', () => {
   const version = '7.166.0'
-  const hosted = availableReleaseNotes(version, { ...operator, canWrite: false, whatsNewOnly: true })[0]
-  expect(hosted?.version).toBe(version)
-  expect(hosted?.highlights[0]?.text).toContain('project list')
-  expect(hosted?.highlights[0]?.text).not.toContain('CLI')
-  expect(availableReleaseNotes(version, operator)[0]?.highlights[0]?.text).toContain('CLI')
+  for (const canWrite of [true, false]) {
+    const hosted = availableReleaseNotes(version, { ...operator, canWrite, whatsNewOnly: true })[0]
+    expect(hosted?.version).toBe(version)
+    expect(hosted?.highlights[0]?.text).toContain('project list')
+    expect(hosted?.highlights[0]?.text).not.toContain('CLI')
+    expect(availableReleaseNotes(version, { ...operator, canWrite })[0]?.highlights[0]?.text).toContain('CLI')
+  }
 })
 
 const discord = {

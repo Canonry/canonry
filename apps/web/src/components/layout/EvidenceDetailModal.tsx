@@ -137,7 +137,14 @@ export function EvidenceDrawer({ projectName, dashboard, evidenceId, loading, on
 }) {
   const { commandCenter, evidenceLoading, evidenceError, isError, refetch } = useProjectDashboard(projectName, { evidence: true })
   const selected = findEvidenceForModal(commandCenter, dashboard, evidenceId)
-  if (selected) return <EvidenceDetailModal {...selected} onClose={onClose} onClosed={onClosed} />
+  if (selected) {
+    // A refresh can reuse a row index for a different answer. Keep the open
+    // check across unrelated updates, but never carry it over to a new answer.
+    const { project, evidence } = selected
+    const key = JSON.stringify([project.project.id, evidence.queryId, evidence.query, evidence.provider,
+      evidence.location, evidence.sourceSnapshotId ?? evidence.sourceRunId ?? evidence.runHistory.at(-1)?.runId])
+    return <EvidenceDetailModal key={key} {...selected} onClose={onClose} onClosed={onClosed} />
+  }
   if (evidenceLoading) return loading
   return (
     <Drawer open title="Answer unavailable" subtitle="Query evidence" onClose={onClose} onClosed={onClosed}>

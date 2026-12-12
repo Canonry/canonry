@@ -1,8 +1,9 @@
 import { afterEach, expect, onTestFinished, test } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { VisibilityStates } from '@canonry/canonry-contracts'
 
-import { EVIDENCE_EMPTY_COPY, EvidenceDetailModal } from '../src/components/layout/EvidenceDetailModal.js'
+import { EVIDENCE_EMPTY_COPY, EvidenceDetailModal, EvidenceDrawer } from '../src/components/layout/EvidenceDetailModal.js'
 import { createDashboardFixture } from '../src/mock-data.js'
 import type { CitationInsightVm, RunHistoryPoint } from '../src/view-models.js'
 import { jsonResponse, mockFetch } from './mock-fetch.js'
@@ -30,6 +31,32 @@ function twoChecks(): RunHistoryPoint[] {
     { runId: 'run_new', createdAt: at(11, 7, 9, 15), citationState: 'cited', answerMentioned: true },
   ]
 }
+
+test('the drawer drops check history when a refreshed row belongs to another query', async () => {
+  const { dashboard } = createDashboardFixture({})
+  const project = dashboard.projects[0]!
+  const first = { ...project.visibilityEvidence[0]!, runHistory: twoChecks(), answerMentioned: true }
+  const client = new QueryClient()
+  onTestFinished(() => client.clear())
+  onTestFinished(mockFetch(() => jsonResponse({ snapshots: [{
+    query: first.query, provider: first.provider, answerText: 'The earlier answer covered downtown offices.',
+    citationState: 'not-cited', answerMentioned: false, citedDomains: [], groundingSources: [], searchQueries: [],
+  }] })))
+  const drawer = (row: CitationInsightVm) => (
+    <QueryClientProvider client={client}>
+      <EvidenceDrawer projectName={null} evidenceId={row.id} loading={null} onClose={() => {}} onClosed={() => {}}
+        dashboard={{ ...dashboard, projects: [{ ...project, visibilityEvidence: [row] }] }} />
+    </QueryClientProvider>
+  )
+  const page = render(drawer(first))
+  fireEvent.click(screen.getAllByRole('button', { name: /^Check / })[0]!)
+  expect(await screen.findByText(/earlier answer covered/)).toBeTruthy()
+  page.rerender(drawer({ ...first, summary: 'Updated project summary' }))
+  expect(screen.getByText(/earlier answer covered/)).toBeTruthy()
+  page.rerender(drawer({ ...first, queryId: 'weekend', query: 'Weekend hours', answerSnippet: 'Open Saturdays by appointment.' }))
+  expect(screen.getByText(/Open Saturdays by appointment/)).toBeTruthy()
+  expect(screen.queryByText(/earlier answer covered/)).toBeNull()
+})
 
 test('check chips name their day, and add the time when two checks share one', () => {
   const dialog = renderModal({
