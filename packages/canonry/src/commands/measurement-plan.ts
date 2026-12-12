@@ -326,6 +326,14 @@ export async function listMeasurementPlanVersions(project: string): Promise<void
   printJson(await createApiClient().listMeasurementPlanVersions(project))
 }
 
+export async function previewMeasurementPlan(project: string, source: string, operation: 'compile-preview' | 'diff-preview'): Promise<void> {
+  const plan = readPlan(source)
+  const client = createApiClient()
+  printJson(operation === 'compile-preview'
+    ? await client.compileMeasurementPlanPreview(project, plan)
+    : await client.diffMeasurementPlanPreview(project, plan))
+}
+
 export async function publishMeasurementPlan(project: string, source: string): Promise<void> {
   const client = createApiClient()
   const plan = readPlan(source)

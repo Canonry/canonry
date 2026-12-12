@@ -6,8 +6,9 @@
  * state: `runId` is a request parameter for this response only.
  */
 
+import { competitorCitationDomains, competitorLinkColumns } from './competitor-citations.js'
 import { createHash } from 'node:crypto'
-import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, or } from 'drizzle-orm'
+import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, or, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import {
   MEASUREMENT_PLAN_V2_SCHEMA_VERSION,
@@ -30,6 +31,7 @@ import {
   visibilityReportQuerySchema,
   visibilityReportResponseSchema,
   type MeasurementPlanV2,
+  type ProjectOverviewMentionCoverageDto,
   type SimpleMeasurementDefinition,
   type VisibilityReportPopulationClass,
   type VisibilityReportQuery,
@@ -38,6 +40,7 @@ import {
 } from '@canonry/canonry-contracts'
 import {
   measurementPlanVersions,
+  projects,
   querySnapshots,
   runs,
   simpleMeasurementDefinitions,
@@ -122,9 +125,9 @@ type VisibilitySnapshot = Pick<typeof querySnapshots.$inferSelect,
   | 'requestedContext'
   | 'supportedContext'
   | 'createdAt'
->
+> & { competitorCitedDomains: string[] }
 
-function loadVisibilitySnapshots(db: DatabaseClient, runIds: readonly string[]): Map<string, VisibilitySnapshot[]> {
+function loadVisibilitySnapshots(db: DatabaseClient, runIds: readonly string[], includeEvidence: boolean): Map<string, VisibilitySnapshot[]> {
   const byRun = new Map<string, VisibilitySnapshot[]>()
   if (runIds.length === 0) return byRun
   const rows = db.select({
@@ -142,6 +145,8 @@ function loadVisibilitySnapshots(db: DatabaseClient, runIds: readonly string[]):
     answerText: querySnapshots.answerText,
     recommendedCompetitors: querySnapshots.recommendedCompetitors,
     citedDomains: querySnapshots.citedDomains,
+    citationPrefixes: competitorLinkColumns.citationPrefixes,
+    citationGrounding: includeEvidence ? competitorLinkColumns.citationGrounding : sql<null>`null`,
     citedUrls: querySnapshots.citedUrls,
     captureStatus: querySnapshots.captureStatus,
     retrievalStatus: querySnapshots.retrievalStatus,
@@ -150,10 +155,14 @@ function loadVisibilitySnapshots(db: DatabaseClient, runIds: readonly string[]):
     requestedContext: querySnapshots.requestedContext,
     supportedContext: querySnapshots.supportedContext,
     createdAt: querySnapshots.createdAt,
-  }).from(querySnapshots).where(inArray(querySnapshots.runId, [...runIds])).all()
+  }).from(querySnapshots)
+    .innerJoin(runs, eq(querySnapshots.runId, runs.id))
+    .innerJoin(projects, eq(runs.projectId, projects.id))
+    .where(inArray(querySnapshots.runId, [...runIds])).all()
   for (const row of rows) {
     const snapshots = byRun.get(row.runId) ?? []
-    snapshots.push(row)
+    const { citationPrefixes: _prefixes, citationGrounding: _grounding, ...snapshot } = row
+    snapshots.push({ ...snapshot, competitorCitedDomains: includeEvidence ? competitorCitationDomains(row) : [] })
     byRun.set(row.runId, snapshots)
   }
   return byRun
@@ -186,14 +195,14 @@ function preparedAnswerProse(answerText: string | null) {
 }
 
 function competitorSignals(
-  snapshot: Pick<VisibilitySnapshot, 'answerText' | 'citedDomains'>,
+  snapshot: Pick<VisibilitySnapshot, 'answerText' | 'competitorCitedDomains'>,
   matchers: ReadonlyMap<string, ReturnType<typeof compileBrandAliases>>,
   preparedAnswerText = preparedAnswerProse(snapshot.answerText),
 ): { mentioned: string[]; cited: string[] } {
   const mentioned = preparedAnswerText === null
     ? []
     : [...matchers].filter(([, matcher]) => matcherMatchesText(matcher, preparedAnswerText)).map(([domain]) => domain)
-  const citedDomains = new Set(snapshot.citedDomains.map(value => {
+  const citedDomains = new Set(snapshot.competitorCitedDomains.map(value => {
     try {
       return normalizeMeasurementHost(value)
     } catch {
@@ -835,7 +844,7 @@ function advancedReaderInput(
     const plan = usePresentation ? presentationPlan : candidate.source.plan
     // Read one run at a time so cold history does not retain all source answer
     // bodies alongside the compact trend observations.
-    const snapshots = loadVisibilitySnapshots(db, [candidate.run.id]).get(candidate.run.id) ?? []
+    const snapshots = loadVisibilitySnapshots(db, [candidate.run.id], includeEvidence).get(candidate.run.id) ?? []
     return advancedRun(
       candidate.run,
       version,
@@ -901,7 +910,7 @@ function simpleRunInput(
   definition: SimpleMeasurementDefinition | undefined,
   includeEvidence: boolean,
 ): VisibilityReportRunInput {
-  const snapshots = loadVisibilitySnapshots(db, [run.id]).get(run.id) ?? []
+  const snapshots = loadVisibilitySnapshots(db, [run.id], includeEvidence).get(run.id) ?? []
   return definition
     ? frozenSimpleRun(run, definition, snapshots, includeEvidence)
     : legacySimpleRun(project, run, snapshots, includeEvidence)
@@ -1001,6 +1010,7 @@ function simpleReaderInput(
   project: { id: string; displayName: string; canonicalDomain: string },
   query: VisibilityReportQuery,
   includeHistory: boolean,
+  selectedEvidence: boolean,
 ): VisibilityReportReaderInput {
   // A pinned run reads exactly that run. Otherwise a location filter keeps the
   // runs that measured that location, and each sweep is read as one result.
@@ -1020,7 +1030,7 @@ function simpleReaderInput(
     definitions: ReturnType<typeof frozenSimpleDefinitions>,
     includeEvidence: boolean,
   ) => mergeSimpleSweep(sweep.map(run => ({ run, input: simpleRunInput(db, project, run, definitions.get(run.id), includeEvidence) })))
-  const candidates = materializedSweeps.map(sweep => readSweep(sweep, frozen, sweep === selectedSweep))
+  const candidates = materializedSweeps.map(sweep => readSweep(sweep, frozen, selectedEvidence && sweep === selectedSweep))
   if (pinned && !candidates.some(run => run.id === query.runId)) {
     throw validationError(`Measurement run "${query.runId}" is not an eligible simple result.`)
   }
@@ -1066,7 +1076,7 @@ export function readVisibilityReport(
   options: { includeHistory?: boolean } = {},
 ) {
   const includeHistory = options.includeHistory !== false
-  return readReport(db, project, rawQuery, { includeHistory, includeAdvancedPrevious: includeHistory }).report
+  return readReport(db, project, rawQuery, { includeHistory, overview: false }).report
 }
 
 /**
@@ -1080,7 +1090,8 @@ export type OverviewAdvancedSweeps =
   | { plan: 'v2'; current: VisibilityReportRunInput | null; previous: VisibilityReportPreviousRunInput | null }
 
 /**
- * The overview's coverage read, without history. On an Advanced project it
+ * The overview's coverage read, without detail-only competitor matching,
+ * evidence or history. On an Advanced project it
  * also returns the selected sweep and its predecessor, so What changed
  * compares the very run the coverage headline reads instead of rebuilding it.
  * `advanced` is null on a Simple project.
@@ -1089,8 +1100,21 @@ export function readOverviewVisibility(
   db: DatabaseClient,
   project: { id: string; displayName: string; canonicalDomain: string },
   rawQuery: Record<string, unknown>,
-): { report: VisibilityReportResponse; advanced: OverviewAdvancedSweeps | null } {
-  return readReport(db, project, rawQuery, { includeHistory: false, includeAdvancedPrevious: true })
+): { coverage: ProjectOverviewMentionCoverageDto; advanced: OverviewAdvancedSweeps | null } {
+  const { report, advanced } = readReport(db, project, rawQuery, { includeHistory: false, overview: true })
+  return {
+    advanced,
+    coverage: {
+      selection: report.selection,
+      populations: report.populations.map(({ queryClass, summary }) => ({
+        queryClass,
+        queryCount: summary.queryCount,
+        answerCount: summary.answerCount,
+        mentionCoverage: summary.mentionCoverage,
+        citationCoverage: summary.citationCoverage,
+      })),
+    },
+  }
 }
 
 /**
@@ -1118,7 +1142,7 @@ function readReport(
   db: DatabaseClient,
   project: { id: string; displayName: string; canonicalDomain: string },
   rawQuery: Record<string, unknown>,
-  options: { includeHistory: boolean; includeAdvancedPrevious: boolean },
+  options: { includeHistory: boolean; overview: boolean },
 ): { report: VisibilityReportResponse; advanced: OverviewAdvancedSweeps | null } {
   const query = parseQuery(rawQuery)
   const { includeHistory } = options
@@ -1130,12 +1154,12 @@ function readReport(
       if (active.plan.schemaVersion !== MEASUREMENT_PLAN_V2_SCHEMA_VERSION) {
         return { report: unsupportedAdvancedResponse(query, active), advanced: { plan: 'legacy' } }
       }
-      const input = advancedReaderInput(db, project.id, active, query, includeHistory, options.includeAdvancedPrevious)
+      const input = advancedReaderInput(db, project.id, active, query, includeHistory, includeHistory || options.overview, !options.overview)
       const report = buildVisibilityReport(input)
       const current = input.runs.find(run => run.id === report.selection.run.id) ?? null
       return { report, advanced: { plan: 'v2', current, previous: input.previous ?? null } }
     }
-    const simple = simpleReaderInput(db, project, query, includeHistory)
+    const simple = simpleReaderInput(db, project, query, includeHistory, !options.overview)
     // Simple mode reads planless sweeps only. On a v2 project with no planless
     // sweep at all, the default read would answer "not measured", which reads
     // as an empty project rather than as the wrong mode. Refuse only that
@@ -1176,7 +1200,7 @@ export function readVisibilityComparisonRuns(db: DatabaseClient, projectId: stri
   const rowsById = new Map(versionRows.map(version => [version.id, version]))
   const versions = parseV2Versions(versionRows)
   const heads = comparableChainHeads(versionRows, rowsById)
-  const byRun = loadVisibilitySnapshots(db, sourceRuns.map(run => run.id))
+  const byRun = loadVisibilitySnapshots(db, sourceRuns.map(run => run.id), includeEvidence)
   let unavailable = false
   const selected: VisibilityReportRunInput[] = sourceRuns.flatMap(run => {
     const source = versions.get(run.measurementPlanVersionId!)

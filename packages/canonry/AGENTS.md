@@ -31,6 +31,7 @@ The publishable npm package (`@canonry/canonry`). Bundles the CLI, local Fastify
 | `src/server.ts` | Fastify server setup — mounts api-routes, serves SPA, registers providers (see "Server and SPA serving") |
 | `src/embed.ts` | `resolveEmbedConfig(env, config)` — resolves embed mode (see "Embed mode (#716)") |
 | `src/agent-config.ts` | `resolveAgentEnabled(env, config)` — the Aero kill-switch (rules: `src/agent/AGENTS.md`) |
+| `src/indexnow-config.ts` | IndexNow keys in config.yaml (`indexnow.keys`, one per `projects.id`): the `IndexNowKeyStore` `server.ts` gives the routes (each change is written to disk before memory) and `removeIndexNowKey` in the compensated pre-delete hook. CLI: `canonry indexnow status|set-key|remove-key|submit|submissions` (`cli-commands/indexnow.ts`, `commands/indexnow.ts`); `submit --dry-run` reports `live` access (stored-only refuses it) and the send `write`; both call the same POST route, so a read-only key can run neither |
 | `src/job-runner.ts` | In-process job runner for visibility sweeps (see "Run completion pipeline") |
 | `src/provider-batch-poller.ts` | Polls submitted provider batches, enforces their deadlines, drives ingest and batch-run finalization (see "Run completion pipeline") |
 | `src/scheduler.ts` | Cron runner for all schedule kinds |
@@ -61,6 +62,7 @@ The web workspace is a development dependency so recursive builds finish it befo
 Canonry then reuses the checked web output. Keep this dependency when changing build scripts.
 
 `build-web.ts` preserves `agent-workspace/` and checks asset references before copying.
+The asset copy stages beneficial Brotli/gzip siblings for JavaScript and CSS outside Vite's cached output; the static handler negotiates these encodings, while HTML keeps its runtime config injection.
 `build:cli` skips the SPA. `build` runs both `build:cli` and `build:web`.
 
 ### How to add a CLI command
@@ -142,6 +144,14 @@ File-level rules for the MCP pieces in this package:
 
 `traffic referral-assessment` reads `/projects/:name/traffic/referral-assessment` through the SDK. UTC date bounds and source select stored evidence; thresholds and detail limit tune only this read. JSON and MCP preserve the full response. Raw traffic totals stay unchanged. Server rows have no Property, Target or market attribution, so Simple and Advanced projects share the explicitly project/source-only diagnostic.
 
+### Access-log import
+
+`traffic import` (`src/commands/traffic-import.ts`) streams the file, gunzipping it when its first two bytes are the gzip magic, and posts it to `/projects/:name/traffic/import` in requests of at most 5,000 lines and 1 MiB. `AccessLogChunker` closes a request, once it is three quarters full, only where none of the next 500 lines repeats a timestamp already in it, so identical lines keep their occurrence index and their fingerprints on every import. At the hard bounds it closes regardless, so a second's lines that fill more than the last quarter of a request (1,250 lines or 256 KiB) can be split, and identical lines across the split count once. JSON output sums the responses, plus `file` and `parts` (import requests sent); `sourceId` stays null while no request has parsed a line and the project has no log source. A request failure before any request succeeds propagates unchanged; after one, an API error keeps its code, exit code and details, any other error becomes `TRAFFIC_IMPORT_INTERRUPTED` (exit 2), and both carry `importedThroughLine` and a rerun command that skips imported lines. A file that stops reading partway (a truncated gzip) first sends the lines it gave, then fails `TRAFFIC_IMPORT_FILE_UNREADABLE` (exit 1) with `importedThroughLine` and says to replace the file, since a rerun reads the same bytes. `canonry_traffic_import` takes log text, not a path, because a hosted MCP server cannot read the caller's files.
+
+### Traffic pages
+
+`traffic pages` reads `/projects/:name/traffic/pages` through the SDK: one row per page path with AI crawler hits, search-engine crawler hits, AI user fetches, AI referral arrivals and cited answers (non-brand, branded, unclassified; `—` when the project cannot classify), so an agent never joins `traffic events` and `citations urls` itself. `--sort`, `--path-class` and `--engine` are checked before the call; `--source` is the API's `sourceId`. `--engine` narrows both halves to one answer engine, and the text view names what stands for it and prints `—` for a figure its operator has no bot or referrer for. JSON and MCP keep the whole response; `jsonl` prints a `traffic-pages-header` line (window, scope, totals, paging) and one `traffic-page` record per row, with the paging hint on stderr. The text view states when nothing was recorded or no sweep ran, so a zero is never read as measured. Traffic rows keep no host, so Simple and Advanced projects both read project-wide.
+
 ### Content-target dismissals
 
 `content dismissals`, `content dismiss`, and `content restore` use the public
@@ -151,19 +161,34 @@ response is 204; CLI and MCP acknowledge it with `{ targetRef, restored: true }`
 Their MCP equivalents live in monitoring: `canonry_content_dismissals` (read),
 `canonry_content_dismiss` and `canonry_content_restore` (write).
 
+### Stored answer mentions
+
+`answer-mentions` and the core tool `canonry_answer_mentions` use the same stored API.
+`--query-contains` filters the query, while `--brand` checks an extra name in prose.
+The overall counts cover all pages. JSONL emits one query/provider row per line.
+
 ### Cited social posts and source owners
 
 `citations social` reads `/projects/:name/citations/social` through the SDK:
 JSON preserves the full response, JSONL streams one post per line with the
 project and latest run id, and text prints the roll-ups before the rows.
+The `By platform` and `By owner` lines say `an answer counts once under each`,
+because their answers can add up to more than the answers line above them.
+Keep that wording when the lines change. Text also names the tracked
+competitors with no source owner and counts the stale source owners.
+`--query <text>` on `citations social` and `citations urls` reads one query by
+its exact text; a query with no counted answer prints that fact in place of
+"no posts match", so it never reads as "its answers cite nothing".
 `citations social-lookup` posts to `/citations/social/lookup`, which sends one
 request per cited YouTube video to YouTube's public oEmbed endpoint; it is a
-write and never runs as part of another command. `source-owners list`,
+write and never runs as part of another command. `--retry-unavailable` also
+asks again about videos stored as having no public record. `source-owners list`,
 `source-owners set` and `source-owners remove` use the public source-owner
-client methods. Set and remove require write scope. Remove's API response is
-204; CLI and MCP acknowledge it with `{ pattern, removed: true }`. Their MCP
-equivalents live in monitoring: `canonry_citation_social` and
-`canonry_source_owners_list` (read), `canonry_citation_social_lookup`,
+client methods; list marks an entry whose competitor is no longer tracked
+`(stale)`. Set and remove require write scope. Remove's API response is
+204; CLI and MCP acknowledge it with `{ pattern, removed: true }`.
+`canonry_citation_social` and `canonry_citation_urls` are core reads.
+Monitoring holds `canonry_source_owners_list` (read), `canonry_citation_social_lookup`,
 `canonry_source_owner_set` and `canonry_source_owner_remove` (write).
 
 ### Stored run history
@@ -192,7 +217,7 @@ canonry doctor --check 'google.auth.*' --format jsonl
 
 directly — no `2>/dev/null`, no `| jq '(.checks // .results // [])[] | ...'`, no guessing the envelope key. Each line stands alone for `grep`/`head`/per-line `jq`.
 
-`jsonl` is wired into **every collection command** (a command whose primary output is a list) — `insights`, `runs`, `evidence`, `history`, `query/keyword/competitor list`, `notify list/events`, the `google`/`bing`/`ga` reads, `ads geo search`, `ads conversions pixels/event-settings`, `traffic events/sources/status`, `discover list/show`, `content targets/sources/gaps`, `backlinks list/releases`, `project list/locations`, `agent memory list`, `agent providers`, `status --all`, and `doctor`. The per-command primary collection + the context each line carries is catalogued in `skills/canonry/references/canonry-cli.md` ("Output schema per command" + "Output Formats"). Composite/object commands (`ads account`, `analytics`, `ga traffic`/`attribution`, `gbp summary`, index `coverage`) have **no** `jsonl` — they stay `json`.
+`jsonl` is wired into **every collection command** (a command whose primary output is a list) — `insights`, `runs`, `evidence`, `history`, `query/keyword/competitor list`, `topics list`, `notify list/events`, the `google`/`bing`/`ga` reads, `ads geo search`, `ads conversions pixels/event-settings`, `traffic events/sources/status/pages`, `discover list/show`, `content targets/sources/gaps`, `backlinks list/releases`, `project list/locations`, `agent memory list`, `agent providers`, `status --all`, and `doctor`. The per-command primary collection + the context each line carries is catalogued in `skills/canonry/references/canonry-cli.md` ("Output schema per command" + "Output Formats"). Composite/object commands (`ads account`, `analytics`, `ga traffic`/`attribution`, `gbp summary`, index `coverage`) have **no** `jsonl` — they stay `json`.
 
 Conventions when adding `jsonl` to a command:
 
@@ -204,6 +229,8 @@ Conventions when adding `jsonl` to a command:
 - **USAGE strings** are not mass-updated to advertise `json|jsonl` (cosmetic; the global `cnry --help` and the skill reference cover discoverability) — `doctor`'s does as the exemplar.
 
 The stable, machine-readable formats are `json` and `jsonl`; `text` is decorated and not a parse target. `isMachineFormat(format)` distinguishes them.
+
+Snapshot tables render both signals (root `AGENTS.md` → "Vocabulary (Critical)" rule 6) in a two-glyph cell from `src/snapshot-cell.ts`: `C/c` cited or not, `·` citation not measured, `M/m` mentioned or not, `–` missing, with the legend above the table, as `canonry citations` and `canonry run` do.
 
 ### Whose mistake an error is
 
@@ -217,7 +244,7 @@ The exit code tells an agent whether to retry: 1 for the caller's mistake, 2 for
 - Command code throws and leaves the printing to `runCli` (`src/cli.ts`): it never calls `printCliError` or sets `process.exitCode` for an error and returns. A command that did returned normally, so `runCli` returned 0 and telemetry counted the failure as a success. `test/command-error-classes.test.ts` refuses a `printCliError` call or a `process.exitCode` assignment in command code (the demo server's shutdown handler is the one allowed setter: it runs after the command returned). `agent ask` ends a turn that did not finish with `AGENT_TURN_FAILED` (exit 2) and the transcript command. Telemetry's `errorCode` reads a contracts `AppError`'s code as it does a `CliError`'s.
 - A command may wrap an API client failure in its own code (`CDP_SCREENSHOT_FAILED`), but it keeps the failure's exit code: the client already made a 4xx refusal exit 1 and a server that is down or failing exit 2. Pass `exitCode: exitCodeFor(err)` and the cause's `details`. `test/command-error-classes.test.ts` refuses a throw in a `catch` around a client call that uses the caught error (or a local computed from it, such as `describeError(err)`) with a fixed or default exit code, unless it sits in the `then` branch of an `if` that looked at the cause. `cdp screenshot`, `cdp status` and `history` reported an outage as exit 1 this way.
 - A missing option is refused with the command module's own code where it has one (`TRAFFIC_SOURCE_REQUIRED`, `GA_PROPERTY_ID_REQUIRED`); the run function passes the raw value through rather than refusing first with a weaker error. `test/cli-option-refusals.test.ts` pins each.
-- A command that acts on several items (projects, URLs) prints every item's result, then exits with the most severe code among the items that failed: `mostSevereExitCode` in `src/cli-error.ts`. Each item counts as the one-item command would exit for it (`exitCodeFor` of its failure, `errorCodeFor` for its code), so 2 if any failure may pass on a retry, else 1, and 0 only when every item succeeded. One stderr line and exit 0 hid a failure from every agent that branches on the exit code. `run --all` (`RUNS_NOT_STARTED`), `bing refresh` (`BING_REFRESH_INCOMPLETE`), `overview --all` (`OVERVIEW_INCOMPLETE`), `google request-indexing` (`GOOGLE_REQUEST_INDEXING_INCOMPLETE`), `bing request-indexing` (`BING_REQUEST_INDEXING_INCOMPLETE`), `google submit-sitemap` (`GOOGLE_SUBMIT_SITEMAP_INCOMPLETE`) and `wordpress schema deploy` (`WORDPRESS_SCHEMA_DEPLOY_INCOMPLETE`) work this way, with each failed item, its code and its exit code in `details`.
+- A command that acts on several items (projects, URLs) prints every item's result, then exits with the most severe code among the items that failed: `mostSevereExitCode` in `src/cli-error.ts`. Each item counts as the one-item command would exit for it (`exitCodeFor` of its failure, `errorCodeFor` for its code), so 2 if any failure may pass on a retry, else 1, and 0 only when every item succeeded. One stderr line and exit 0 hid a failure from every agent that branches on the exit code. `run --all` (`RUNS_NOT_STARTED`), `bing refresh` (`BING_REFRESH_INCOMPLETE`), `overview --all` (`OVERVIEW_INCOMPLETE`), `google request-indexing` (`GOOGLE_REQUEST_INDEXING_INCOMPLETE`), `bing request-indexing` (`BING_REQUEST_INDEXING_INCOMPLETE`), `google submit-sitemap` (`GOOGLE_SUBMIT_SITEMAP_INCOMPLETE`), `wordpress schema deploy` (`WORDPRESS_SCHEMA_DEPLOY_INCOMPLETE`) and `indexnow submit` (`INDEXNOW_SUBMIT_INCOMPLETE`: a refused URL, a failed key file or a refusal exits 1, a rate limit or lost answer exits 2; a dry run reports what would stop the real submission) work this way, with each failed item, its code and its exit code in `details`.
 - The last four read a route that answers 200 with one result per item, so the server classifies each failed item: its `code` is `VALIDATION_ERROR`, `NOT_FOUND`, `FORBIDDEN` or `PROVIDER_ERROR` (`batchItemErrorCode` in contracts). `failedItemOutcome` in `src/batch-item-failures.ts` maps that code through `exitCodeFor` exactly as it would a refused request with the same code, so `PROVIDER_ERROR` (a 502) exits 2 and the others exit 1; an item from a server that sends no `code` counts as `CLI_ERROR`, exit 2. `batchIncompleteError` builds the error, with `details.project`, `details.total` and `details.failed` (the item's `url`, `sitemapUrl` or `slug`, then `code`, `exitCode`, `error`). The two indexing-request commands also copy each failed URL's `sent` into `details.failed` when the server sent one, and text prints `Sent: no (asking again cannot submit it twice)` only for `sent: false` (`itemSentLine`): `true` also covers a 5xx the provider may have acted on, so a "yes" would claim more than is known. Each command prints its results in every format, then throws. Two errors keep their own code and take the most severe exit: `google request-indexing --wait` that times out (`GOOGLE_INDEXING_CONFIRMATION_TIMEOUT`, thrown before the results print, adds `details.failed`) and `google submit-sitemap` that stops at a later batch (`GOOGLE_SITEMAP_SUBMISSION_PARTIAL` also counts the sitemaps earlier batches reported failed). `test/batch-exit-codes-cli.test.ts` pins each case. Every code these commands throw is on `TELEMETRY_ERROR_CODES` (`src/cli.ts`), so telemetry names it instead of filing it as `CLI_ERROR`: `test/cli-telemetry.test.ts` reads the commands' functions, and the same-module functions they call, for each `code` an error is built with, and fails on one telemetry does not name.
 
 A next step in CLI output names a command that runs as written: `test/remediation-commands.test.ts` reads the CLI package too. It finds `canonry` and `cnry` commands in backticks, in double quotes, and bare (in parentheses, after a label such as `Poll: canonry run show <id>`, or in a sentence), in templates and in strings joined with `+`. A bare command ends at a comma, semicolon, dash, full stop or closing parenthesis, so a command that prose follows with no break goes in backticks. A refusal's usage line is the command's full one, the same as `--help`.
@@ -540,6 +567,17 @@ loads the full chronology rather than a window, so it needs the predicates but
 not the limit reasoning.) Clearing a historical instance is `canonry backfill
 insights <project>` — add `--dry-run` first to see the delta.
 
+### Search Console reports
+
+`google report` and `canonry_gsc_report` call Google live with full-instance
+authority. Keep them outside stored-only catalogs and native Aero. A platform
+`siteUrl` from `google properties` selects one report without replacing the
+website or changing sync history. Preserve the scope, type, date range, nullable
+position and pagination. Use `dimension=total` for Google's total. Overall
+already includes generative AI where supported. `--dashboard` maps to
+`view=dashboard`. Keep the server's totals, daily rows and AI shares independent
+of the current page. JSONL carries the dashboard once in its header.
+
 ### Index coverage auto-refresh
 
 `gsc-sync` also stores the property's sitemap list (`gsc_sitemaps`, files inside each index included, up to `GSC_SITEMAP_INDEX_MAX_PER_SYNC` indexes per run) and marks it read in `sitemap_list_syncs`, as `bing-sync` does for Bing; a failure there keeps the last stored list and does not fail the sync. `GET /sitemaps` compares both with the site's own sitemaps.
@@ -596,7 +634,9 @@ commit 128-row pages so a running server's writers can interleave. Startup
 runs before the server listens, so it uses `STARTUP_REPAIR_PAGE_SIZE` (4096)
 pages, which keeps the one-time pass close to single-transaction cost.
 
-`canonry backfill answer-visibility` does more than recompute `answerMentioned`. It also reparses stored provider `raw_response` payloads for supported API providers (OpenAI, Claude, Gemini, Perplexity, Muse) and refreshes derived snapshot fields such as `citationState`, `citedDomains`, `groundingSources`, and `searchQueries`.
+`canonry backfill answer-visibility` does more than recompute `answerMentioned`. It also reparses stored provider `raw_response` payloads for supported API providers (OpenAI, Claude, Gemini, Perplexity, Muse) and refreshes derived snapshot fields such as `citationState`, `citedDomains`, `groundingSources`, and `searchQueries`. A payload that yields neither answer text nor sources keeps the stored text, sources and competitors. Rescore mentions from the stored text and measured citations from cached links when available. An unfinished answer can still supply grounding sources without replacing stored prose.
+
+Citation scoring uses the project domains and owned URL prefixes pinned in `runs.citation_ownership` at dispatch, including delayed batch results and fills. Never pass prefixes into mention matching, query classification, or crawl scope. Only the explicit answer-visibility backfill applies current prefixes to historical snapshots. It reads stored cited URLs and grounding links even without a provider reparser and never follows a redirect.
 
 It writes retrieval fields in exactly one case: OpenAI rows labelled `native-auto-v1` (written by 4.139.0 through 5.19.0, which all sent a forced-search request) become `search-required-v1`, with `retrievalStatus` re-derived from the stored `apiResponse` (`correctStoredOpenAIRetrieval`, counted as `retrievalRelabeled`). NULL contracts predate the field and stay NULL; no other provider's retrieval fields are touched. Never widen this into "set every row to the adapter's current contract": a future contract change would then relabel history.
 
@@ -775,9 +815,14 @@ Registered via `src/cli-commands/measurement-plan.ts`.
 `src/commands/visibility-stats.ts`:
 
 - `visibility-stats <project>` — aggregated per-query mention/citation rates with sample size (`--since`/`--until`/`--month <YYYY-MM>`/`--last-runs`/`--by-provider`/`--share-of-voice`); `--share-of-voice` adds pooled project-vs-competitor share of voice to the envelope; collection command → jsonl streams one record per query.
-- Also `visibility-compare <project> --from <YYYY-MM> --to <YYYY-MM>` (`showVisibilityCompare`) — month-over-month AEO comparison rendered as the statistician-panel table (share-of-voice-led with `*` drift-robust marker, each cell `point [ci-lo, ci-hi]`, within-noise/moved verdict, basket + low-sweep caveat + model-change note); object command, `--format json` (jsonl degrades to json).
+- Also `visibility-compare <project> --from <YYYY-MM> --to <YYYY-MM>` (`showVisibilityCompare`) — month-over-month AEO comparison rendered as the statistician-panel table (share-of-voice-led with `*` drift-robust marker, then the non-brand and branded rates, then the two pooled rates labelled `branded and non-brand pooled` with a footnote; each cell `point [ci-lo, ci-hi]`, within-noise/moved verdict, basket + low-sweep caveat + model-change note; JSON keeps the API's order); object command, `--format json` (jsonl degrades to json).
 - Monthly class rates have distinct branded/non-brand metric keys. `--scope`, `--scope-key`, `--market-key`, `--provider`, and `--location` map to the same REST/MCP selection. Print the Advanced `classComparison` cohort separately from the preserved legacy project basket, and print the selection whenever one is set; JSON retains the complete API response. A bad selector is a usage error (exit 1).
+- `--by topic` (`groupBy=topic`) prints one row per query topic plus Unassigned, with per-engine lines, in one query class (`--query-class`, non-brand by default) and says which class and that membership is current; jsonl then streams the topic rows (with `project`, `runCount`, `membership`, `queryClass`). `--by provider` is `--by-provider`; combining `--by-provider` with `--by topic` is a usage error. `--topic <name|id|Unassigned>` narrows every figure to one topic's current queries.
 - Delegates to `ApiClient.getVisibilityStats` / `getVisibilityCompare`. Registered via `src/cli-commands/visibility-stats.ts`.
+
+### Query topics
+
+`src/commands/topics.ts`: `topics list|create|rename|update|delete|assign|unassign` over `GET/POST /projects/:name/topics`, `PATCH`/`DELETE /projects/:name/topics/:topic` and `PUT /projects/:name/topic-assignments` (`ApiClient.listQueryTopics`, `createQueryTopic`, `updateQueryTopic`, `deleteQueryTopic`, `setQueryTopicAssignments`). A topic argument is its name (case and spacing ignored) or id. `assign` moves a query out of its current topic; `unassign` sends `topic: null`. `topics list` is a collection: jsonl streams one record per topic, then one for Unassigned. Writes print the API's JSON with `--format json`. MCP twins: `canonry_topics_list` (read) and `canonry_topics_create`, `canonry_topics_update`, `canonry_topics_delete`, `canonry_topics_assign` (writes). Registered via `src/cli-commands/topics.ts`.
 
 ### Trend figures
 
@@ -800,7 +845,7 @@ Registered via `src/cli-commands/measurement-plan.ts`.
 - `executeDiscoveryRun` — fires `executeDiscovery` (api-routes orchestrator) with Gemini-backed seed/embed/probe/classifyDomains deps, writes the `discovery.basket-divergence` insight, and hands off to `RunCoordinator.onRunCompleted` so Aero wakes up with a bucket-count payload. Forwards the run's resolved `locations` into `executeDiscovery` → `deps.seed`.
 - `classifyDomains` is one plain-text generation per session; `buildClassificationPrompt` / `parseClassificationResponse` are private helpers that build the `domain => category` prompt and parse the reply. Without a role override it retains the native Gemini adapter. `classification.provider` / `classification.model` independently selects a pi generative classify model, including OpenRouter using its shared credential. Sweep, query-class, mention and citation decisions do not inherit that role. The session's competitor-map JSON freezes evaluator provider, requested model, prompt version and nullable served model beside each category; historical entries omit it. pi's normalized generative model ID is requested provenance, so served model stays null unless transport supplies it literally.
 - `buildSeedPrompt` / `buildLocationConstraint` are private helpers that build the Gemini seed prompt — when locations are present they geo-constrain the prompt and (for 2+ locations) add a per-area seed quota of `floor(DEFAULT_SEED_COUNT / locationCount)`.
-- The probe dep computes BOTH signals from the normalized result: `citationState` from cited domains AND `answerMentioned` from the answer text via the shared `determineAnswerMentioned` (brand names from `effectiveBrandNames`, domains from `canonicalDomains`) — same helper the answer-visibility writer uses, so discovery and sweeps agree on "mentioned".
+- The probe dep computes BOTH signals from the normalized result: `citationState` from cited domains, source links and resolved owned URLs AND `answerMentioned` from the answer text via the shared `determineAnswerMentioned` (brand names from `effectiveBrandNames`, domains from `canonicalDomains`) — same helper the answer-visibility writer uses, so discovery and sweeps agree on "mentioned".
 - The embed dep wraps `embedQueries` in private `embedWithRetry` — shared `withRetry` + `isRetryableHttpError` with a per-attempt wall-clock timeout, so a transient blip between the two paid grounded phases no longer fails the session while a permanent 4xx still does.
 - `buildDefaultDeps` is internal. Exercise Discovery through `executeDiscoveryRun`, migrated SQLite, registered public SPI adapters, and the installed embedding SDK at the fetch boundary; keep literal model-request and persisted-result oracles.
 
@@ -855,6 +900,17 @@ Date windows and headers:
 - `ga overview` takes `--window 7d|30d|90d|180d` and no calendar bounds: it reads GA4's own totals for a fixed window of complete days ending yesterday and for the period before it, which the sync stores per window (`WINDOW_SETS.gaOverview`).
 - `ga attribution` and `ga social-referral-summary` print `windowLine` — the measured window and its day count — ABOVE the numbers rather than as a trailing `Period:` footer, and carry `windowStart` / `windowEnd` / `windowDays` in `--format json`. Both render percentages that are only meaningful against that window, and a reader who meets "Direct 69%" before the period has already formed a view of the business by the time a footer tells them what it covers.
 
+### Web analytics commands
+
+`src/commands/web-analytics.ts`: one command group for every web analytics provider (Amplitude first; `docs/web-analytics.md`): `web-analytics providers`, `connect`, `disconnect`, `status`, `sync`, `ai-referrals`.
+
+- Flags are provider-neutral. `connect` takes `--provider`, `--credentials-file` (a JSON object of credential keys, preferred so secrets stay out of shell history), repeatable `--credential key=value` and `--setting key=value`; the server checks them against the provider's descriptor. A new provider never needs a CLI change.
+- `--target-key` (connect, disconnect, sync, ai-referrals) names one Property of an Advanced portfolio: a connection bound to it keeps its own account and history beside the other Properties'.
+- Connect and disconnect carry secrets and stay off MCP (`deferred` in `openapi-classification.ts`), as `ads connect` does. Never print a credentials file's contents in an error.
+- `ai-referrals` prints the server's figures only: the AI share, engine and page shares come from the API, and unmeasured days print as "Not synced", never as zero. `--format jsonl` streams the day series; `--format json` is the API response unchanged.
+- `sync` warns on stderr when a provider clamped `--days`.
+- `src/web-analytics-config.ts` holds the `webAnalytics.connections` config edits (keyed by project id, provider and `targetKey`) and the credential store, which saves each change before the running config sees it; `server.ts` wires it into the routes and removes a deleted project's connections.
+
 ### Google Business Profile
 
 `src/commands/gbp.ts` — Google Business Profile commands:
@@ -870,6 +926,7 @@ Date windows and headers:
   - `gbp lodging` (latest Lodging API snapshot per hotel location — readable-group count + sync time; 0 groups is a Hotel details verify signal, not proof amenities are absent)
   - `gbp places` (latest Places-API rendered-listing snapshot per location with the server-derived `amenities` list — the GBP-vs-public-listing cross-reference, #648)
   - `gbp summary` (composite scorecard over the project's SELECTED locations: performance totals + recent-vs-prior 7d deltas computed over complete days only with a `data through <date> · Nd pending` freshness line, keyword coverage, place-action CTA presence, Lodging API readable-group counts — human-readable metric labels via `formatGbpMetricLabel`, no raw `BUSINESS_*` keys; `--format json` also carries the daily `timeseries` + `freshness` the dashboard charts consume (#658). All numbers come from `GET /gbp/summary`, the command only renders)
+  - `gbp reviews live` reads complete bounded review and owner reply evidence for one selected account and location. `gbp reviews reply` sends one approved request through the generated SDK with `gbp.reviews.write`. Preserve the exact live review revision, rating, text and attempt UUID. Verify the receipt against the request and never automatically resend an uncertain reply. MCP and Aero can inspect replies and saved attempts only. `gbp reviews attempt` binds the UUID, full review name and digest of the exact reply to a stored GET.
   - `gbp reviews` (stored reviews newest first plus each location's v4 access and latest rating; `--negative` keeps reviews at or below the project's threshold, `--limit N` caps the list. All from `GET /gbp/reviews`)
 - Q&A is not here: Google retired the API.
 
@@ -1115,7 +1172,7 @@ top-level envelope:
 | `cli` | One-shot CLI command (`canonry run`, `canonry status`, …) |
 | `cli-server` | Long-running `canonry serve` process (set via `setTelemetrySource('cli-server')` after the server boots, so dashboard/API/scheduler-driven events ride this source) |
 | `api` | Reserved — direct API caller (cloud `apps/api`) |
-| `mcp-server` | Reserved — `canonry-mcp` stdio adapter (currently forbidden from emitting per `Surface Priority → Agent & automation design principles → MCP adapter boundary`; emission would require a separate adapter) |
+| `mcp-server` | Reserved — `canonry-mcp` stdio adapter (currently forbidden from emitting per `src/mcp/AGENTS.md` → MCP adapter boundary; emission would require a separate adapter) |
 | `wp-plugin` | Reserved — WordPress plugin |
 | `dashboard` | Setup milestones forwarded by the local API; still obeys the instance telemetry opt-out |
 | `agent-runtime` | Reserved — Aero / external agent runtimes |
@@ -1309,3 +1366,7 @@ Feedback delivery requires a valid positive collector receipt with a non-empty i
 Webflow draft writes accept a bounded local JSON document with `--structured-data-file`. The API and MCP receive JSON text. Keep `webflow schema-check` a live read.
 
 Webflow image upload reads a bounded regular local file in the CLI and sends base64 using the public API. MCP receives only bytes. Draft Image attachments use site-owned asset IDs and separate placement alt.
+
+## WordPress drafts
+
+`wordpress posts` and `post` read WordPress live through the saved project connection. `create-post` requires a reference or explicit opt-out. `update-post` forwards the reviewed `revision` as `expectedRevision`. Keep file reads in the CLI and send content to the API. After an unknown outcome read the site before another write.

@@ -16,6 +16,8 @@ import {
   aiUserFetchLikelyFakeHourly,
   aiUserFetchVerificationManifestsHourly,
   aiReferralEventsHourly,
+  socialReferralVisitors,
+  socialReferralEventsHourly,
   rawEventSamples,
   runs,
   auditLog,
@@ -4514,7 +4516,7 @@ describe('POST /traffic/sources/:id/backfill', () => {
       expect(read.statusCode).toBe(200)
       const readBody = trafficEventsResponseSchema.parse(JSON.parse(read.payload))
       expect(readBody.totals).toMatchObject({ crawlerHits: 2, aiUserFetchHits: 1, aiReferralHits: 1, aiReferralPaidHits: 0, aiReferralOrganicHits: 1, aiReferralUnknownHits: 0 })
-      expect(readBody.events.map(event => event.kind === TrafficEventKinds['ai-referral']
+      expect(readBody.events.map(event => (event.kind === TrafficEventKinds['ai-referral'] || event.kind === TrafficEventKinds['social-referral'])
         ? { kind: event.kind, landingPathNormalized: event.landingPathNormalized, hits: event.hits }
         : { kind: event.kind, pathNormalized: event.pathNormalized, hits: event.hits },
       ).sort((left, right) => left.kind.localeCompare(right.kind))).toEqual([
@@ -6578,9 +6580,8 @@ describe('crawler-hit content/infra segmentation', () => {
    * The other end of coverage. A source whose syncs keep failing (an expired
    * token answers every sync with HTTP 403) holds its watermark still, and the
    * days after it read as a measured zero: the chart showed crawlers stopping
-   * when only the log pull had. A bucket past every selected source's
-   * watermark was not measured; one that holds a watermark, or runs past one
-   * while another source keeps reporting, is partial.
+   * when only the log pull had. Beyond the newest watermark, an empty
+   * bucket is unmeasured and a bucket with stored hits is partial.
    */
   describe('buckets after the last sync', () => {
     const WINDOW = 'since=2026-04-30T13%3A45%3A00.000Z&granularity=day'
@@ -6611,7 +6612,7 @@ describe('crawler-hit content/infra segmentation', () => {
       vi.setSystemTime(new Date(NOW))
     })
 
-    it('marks every bucket after a failing source\'s watermark as unmeasured', async () => {
+    it('distinguishes empty buckets from recorded hits at and beyond the last sync', async () => {
       const { h, source } = await emptySeriesHarness()
       try {
         h.db.update(trafficSources).set({ status: TrafficSourceStatuses.error, lastSyncedAt: STOPPED_AT, lastError: 'HTTP 403' })
@@ -6625,6 +6626,26 @@ describe('crawler-hit content/infra segmentation', () => {
           expect(series.partialBuckets, 'the day the source stopped inside; an unmeasured today is not partial').toEqual(['2026-05-04'])
           expect(series.trends.crawlerContentHits, 'only the three full days').toMatchObject({ slope: 0, start: 100, end: 100, n: 3, startIndex: 1, endIndex: 3 })
         }
+
+        // The active source reached a request at midnight. An archived
+        // source still contributes later hits to the project's history.
+        const midnight = '2026-05-05T00:00:00.000Z'
+        h.db.update(trafficSources).set({ lastSyncedAt: midnight }).where(eq(trafficSources.id, source.id)).run()
+        insertSeriesReferralRows(h, source, [{ tsHour: midnight, hits: 1 }])
+        const archived = { ...source, id: 'previous-source', status: TrafficSourceStatuses.archived, lastSyncedAt: NOW }
+        h.db.insert(trafficSources).values(archived).run()
+        insertSeriesCrawlerRows(h, archived, [{ tsHour: '2026-05-06T12:00:00.000Z', pathNormalized: '/guide', hits: 12 }])
+
+        const project = await seriesOf(h)
+        expect(project.recordedThrough).toBe(midnight)
+        expect(project.points.slice(-3).map(p => [p.bucket, p.aiReferralHits, p.crawlerHits, p.measured])).toEqual([
+          ['2026-05-05', 1, 0, true],
+          ['2026-05-06', 0, 12, true],
+          ['2026-05-07', 0, 0, false],
+        ])
+        expect(project.partialBuckets).toEqual(['2026-05-05', '2026-05-06'])
+        expect(project.trends.crawlerContentHits).toMatchObject({ slope: -21, n: 4, startIndex: 1, endIndex: 4 })
+        expect(project.trends.aiReferralLandedHits).toMatchObject({ slope: 0, n: 4, startIndex: 1, endIndex: 4 })
       } finally { await h.close() }
     })
 
@@ -7535,6 +7556,37 @@ describe('AI visitor journeys from pulled traffic', () => {
     expect(res.statusCode, res.payload).toBe(200)
     return JSON.parse(res.payload).id as string
   }
+
+  it('rebuilds cached referral arrivals and drops obsolete visitor state on a repeated backfill', async () => {
+    const at = (hoursAgo: number) => new Date(Date.now() - hoursAgo * 3_600_000).toISOString()
+    const script = buildEvent({
+      userAgent: BROWSER, observedAt: at(2), path: '/assets/app.js', referer: 'https://example.com/guide?fbclid=ig1',
+    })
+    const events = [
+      script,
+      { ...script, eventId: 'ai', referer: 'https://example.com/book?utm_source=chatgpt.com' },
+      { ...script, eventId: 'older', observedAt: at(30), referer: 'https://example.com/news?fbclid=older' },
+    ]
+    const h = await buildHarness(events, { journeyKeySecret: SECRET })
+    try {
+      const sourceId = await connect(h)
+      const replace = async (days: number) => {
+        const submitted = await h.app.inject({ method: 'POST', url: `/api/v1/projects/test-project/traffic/sources/${sourceId}/backfill`, payload: { days } })
+        expect((await waitForRun(h.db, submitted.json().runId)).status).toBe(RunStatuses.completed)
+      }
+      await replace(2)
+      await replace(1)
+      const paths = () => h.db.select().from(socialReferralEventsHourly).all().filter(row => row.sessionsOrHits).map(row => row.landingPathNormalized).sort()
+      expect(paths()).toEqual(['/guide', '/news'])
+      expect(h.db.select().from(aiReferralEventsHourly).all()).toMatchObject([{ landingPathNormalized: '/book', sessionsOrHits: 1 }])
+      events.shift()
+      await replace(1)
+      expect(paths()).toEqual(['/news'])
+      expect(h.db.select().from(socialReferralVisitors).all()).toMatchObject([{ lastArrivalAt: events[1]!.observedAt }])
+    } finally {
+      await h.close()
+    }
+  })
 
   it('stores the AI visitor once across an overlapping sync and a re-run backfill', async () => {
     const h = await buildHarness(visitorTraffic(), { bypassTimeFilter: true, journeyKeySecret: SECRET })

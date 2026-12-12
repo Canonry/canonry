@@ -54,6 +54,19 @@ function auditIssueSelection(input: CliCommandInput, command: string, usage: str
 
 const AGENT_READINESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
+    path: ['agent-readiness', 'runs'],
+    usage: 'canonry agent-readiness runs <project> [--limit <n>] [--format json|jsonl]',
+    help: 'Read scan history and the default saved scan. Omit --limit for 20 scans, maximum 100.',
+    options: { limit: stringOption() },
+    run: async input => {
+      const { listAgentReadinessRuns } = await import('../commands/technical-aeo.js')
+      const project = requireProject(input, 'agent-readiness.runs', 'canonry agent-readiness runs <project> [--limit <n>]')
+      const limit = input.values.limit === undefined ? undefined : Number(input.values.limit)
+      if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 100)) throw usageError('Use an integer --limit from 1 to 100.')
+      await listAgentReadinessRuns(project, limit, input.format)
+    },
+  },
+  {
     path: ['agent-readiness', 'issues'],
     usage: 'canonry agent-readiness issues <project> [--run-id <id>] [--site <domain>] [--cursor <cursor>] [--limit <n>] [--format json|jsonl]',
     access: 'stored',
@@ -221,6 +234,25 @@ const AGENT_READINESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
     },
   },
   {
+    path: ['agent-readiness', 'graph'],
+    usage: 'canonry agent-readiness graph <project> [--run-id <id>] [--link-kind all|content|template] [--max-nodes <n>] [--max-edges <n>] [--format json]',
+    options: { 'run-id': stringOption(), 'link-kind': stringOption(), 'max-nodes': stringOption(), 'max-edges': stringOption() },
+    run: async input => {
+      const { crawlGraphSelectionSchema } = await import('@canonry/canonry-contracts')
+      const { showCrawlGraph } = await import('../commands/technical-aeo.js')
+      const command = 'agent-readiness.graph'
+      const usage = 'canonry agent-readiness graph <project> [--run-id <id>] [--link-kind all|content|template] [--max-nodes <n>] [--max-edges <n>] [--format json]'
+      const project = requireProject(input, command, usage)
+      const selection = crawlGraphSelectionSchema.safeParse({
+        runId: getString(input.values, 'run-id'), linkKind: getString(input.values, 'link-kind'),
+        maxNodes: parseIntegerOption(input, 'max-nodes', { command, usage, message: '--max-nodes must be an integer' }),
+        maxEdges: parseIntegerOption(input, 'max-edges', { command, usage, message: '--max-edges must be an integer' }),
+      })
+      if (!selection.success) throw usageError('Invalid graph selection', { details: { command, usage, issues: selection.error.issues } })
+      await showCrawlGraph(project, selection.data, input.format)
+    },
+  },
+  {
     path: ['agent-readiness', 'subgraph'],
     usage: 'canonry agent-readiness subgraph <project> [--run-id <id>] [--node-key <key>|--url <url>] [--hops <n>] [--max-nodes <n>] [--max-edges <n>] [--format json]',
     options: {
@@ -315,9 +347,10 @@ const AGENT_READINESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['agent-readiness', 'pages'],
-    usage: 'canonry agent-readiness pages <project> [--run-id <id> | --date YYYY-MM-DD] [--inventory-eligible true|false] [--fetch-state <state>] [--indexability-state <state>] [--audit-state <state>] [--url-versions include|exclude|only] [--site <domain>] [--sort url|path|score-asc|score-desc] [--cursor <cursor>] [--limit <n>] [--format json|jsonl]',
+    usage: 'canonry agent-readiness pages <project> [--run-id <id> | --date YYYY-MM-DD] [--node-key <key>] [--health-state <state>] [--inventory-eligible true|false] [--fetch-state <state>] [--indexability-state <state>] [--audit-state <state>] [--url-versions include|exclude|only] [--site <domain>] [--sort url|path|score-asc|score-desc] [--cursor <cursor>] [--limit <n>] [--format json|jsonl]',
     options: {
       'run-id': stringOption(), date: stringOption(),
+      'node-key': stringOption(), 'health-state': stringOption(),
       'inventory-eligible': stringOption(),
       'fetch-state': stringOption(),
       'indexability-state': stringOption(),
@@ -330,7 +363,7 @@ const AGENT_READINESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
     },
     run: async (input) => {
       const { technicalAeoCrawlPages } = await import('../commands/technical-aeo.js')
-      const usage = 'canonry agent-readiness pages <project> [--run-id <id> | --date YYYY-MM-DD] [--inventory-eligible true|false] [--fetch-state <state>] [--indexability-state <state>] [--audit-state <state>] [--url-versions include|exclude|only] [--site <domain>] [--sort url|path|score-asc|score-desc] [--cursor <cursor>] [--limit <n>] [--format json|jsonl]'
+      const usage = 'canonry agent-readiness pages <project> [--run-id <id> | --date YYYY-MM-DD] [--node-key <key>] [--health-state <state>] [--inventory-eligible true|false] [--fetch-state <state>] [--indexability-state <state>] [--audit-state <state>] [--url-versions include|exclude|only] [--site <domain>] [--sort url|path|score-asc|score-desc] [--cursor <cursor>] [--limit <n>] [--format json|jsonl]'
       const project = requireProject(input, 'agent-readiness.pages', usage)
       const sort = getString(input.values, 'sort')
       if (sort !== undefined && !['url', 'path', 'score-asc', 'score-desc'].includes(sort)) {
@@ -348,6 +381,7 @@ const AGENT_READINESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
       }
       await technicalAeoCrawlPages(project, {
         runId: getString(input.values, 'run-id'), date: getString(input.values, 'date'),
+        nodeKey: getString(input.values, 'node-key'), healthState: getString(input.values, 'health-state'),
         inventoryEligible: parseOptionalBoolean(input, 'inventory-eligible', { command: 'agent-readiness.pages', usage }),
         fetchState: getString(input.values, 'fetch-state'),
         indexabilityState: getString(input.values, 'indexability-state'),

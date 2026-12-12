@@ -1,11 +1,22 @@
 import { stripVTControlCharacters } from 'node:util'
-import { describeSiteCrawlTermination, formatPercent, RatioUnits, RunStatuses, shellQuote, SiteAuditIssueRecommendationScopes, type SiteAuditIssuesResponseDto, type SiteAuditRunProgressDto, type SiteAuditRunRequest, type SiteCrawlAvailableScanDatesDto, type SiteCrawlInventorySummaryDto, type SiteHealthChangeRecordDto } from '@canonry/canonry-contracts'
+import { type CrawlGraphSelection, describeSiteCrawlTermination, formatPercent, RatioUnits, RunStatuses, shellQuote, SiteAuditIssueRecommendationScopes, type SiteAuditIssuesResponseDto, type SiteAuditRunProgressDto, type SiteAuditRunRequest, type SiteCrawlAvailableScanDatesDto, type SiteCrawlInventorySummaryDto, type SiteHealthChangeRecordDto } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { isMachineFormat } from '../cli-error.js'
 import { emitJsonl, emitJsonlPage, printJson } from '../cli-output.js'
 
 function getClient() {
   return createApiClient()
+}
+
+export async function listAgentReadinessRuns(project: string, limit?: number, format?: string): Promise<void> {
+  const { scans, ...context } = await getClient().listAgentReadinessRuns(project, limit)
+  if (format === 'jsonl') {
+    emitJsonlPage({ kind: 'scan-history', ...context }, scans.map(scan => ({ kind: 'scan', ...context, ...scan })))
+    return
+  }
+  if (isMachineFormat(format)) return printJson({ ...context, scans })
+  console.log(`Default scan for ${project}: ${context.preferredRunId ?? 'none'}`)
+  for (const scan of scans) console.log(`${scan.createdAt}  ${scan.runId}  ${scan.status}  ${scan.hasCrawlData ? 'crawl data' : 'no crawl data'}`)
 }
 
 /** Stored issues are evidence from a selected scan, not a new crawl or an edit request. */
@@ -285,6 +296,14 @@ export async function technicalAeoCrawl(
   console.log(lines.join('\n'))
 }
 
+export async function showCrawlGraph(project: string, selection: CrawlGraphSelection, format?: string) {
+  const graph = await getClient().getSiteHealthGraph(project, selection)
+  if (isMachineFormat(format)) return printJson(graph)
+  console.log(`Agent Readiness graph for ${project} · ${graph.runId ?? 'no scan'} · ${graph.layout.state}`)
+  console.log(`${graph.nodes.length} of ${graph.totalNodes} pages · ${graph.edges.length} of ${graph.totalEdges} links · ${graph.linkKind}`)
+  for (const node of graph.nodes) console.log(`  ${node.nodeKey}  ${node.url}`)
+}
+
 /** `canonry agent-readiness subgraph <project>` — bounded semantic crawl neighborhood. */
 export async function technicalAeoSubgraph(
   project: string,
@@ -444,6 +463,8 @@ export async function technicalAeoCrawlPages(
   opts: {
     runId?: string
     date?: string
+    nodeKey?: string
+    healthState?: string
     inventoryEligible?: boolean
     fetchState?: string
     indexabilityState?: string

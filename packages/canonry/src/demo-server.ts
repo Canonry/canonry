@@ -9,6 +9,7 @@ import { seedDemoCore } from './demo/seed-core.js'
 import { seedDemoSignals } from './demo/seed-signals.js'
 import { seedDemoSeo } from './demo/seed-seo.js'
 import { demoReadOptions } from './demo/stores.js'
+import { keepDemoTrafficCurrent } from './demo/traffic.js'
 import { createDemoSeedContext } from './demo/types.js'
 
 /** Always creates a fresh in-memory sample. There is no database/config path option. */
@@ -30,6 +31,7 @@ export async function createDemoServer(options: { assetsDir?: string; now?: Date
       assetsDir: options.assetsDir ?? join(dirname(fileURLToPath(import.meta.url)), '..', 'assets'),
       readOptions: demoReadOptions(db, context),
       aeroPreviews,
+      beforeApiRead: keepDemoTrafficCurrent(db, context),
     })
     db.$client.pragma('query_only = ON')
     app.addHook('onClose', async () => { db.$client.close() })

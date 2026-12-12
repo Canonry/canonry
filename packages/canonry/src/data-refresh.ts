@@ -24,6 +24,8 @@ export interface DataRefreshClient {
   triggerGoogleAdsSync(project: string): Promise<unknown>
   /** Queues bounded, read-only Google Tag Manager evidence collection. */
   triggerGtmSync(project: string): Promise<unknown>
+  /** Web analytics providers (Amplitude first): every connected provider, synchronously. */
+  webAnalyticsSync(project: string, body?: { provider?: string; days?: number }): Promise<unknown>
   /** Read the exact saved failure from a sync response, scoped to its project and kind. */
   failedRun(project: string, kind: RunKind, runId: string): Promise<FailedRunSummary | null>
 }
@@ -135,7 +137,8 @@ async function failedRunInWindow(
 /**
  * Refresh every data integration for a project in one shot: GSC, Bing (index
  * coverage and the full data sync), GA,
- * GBP, OpenAI / ChatGPT Ads, Google Ads, and Google Tag Manager.
+ * GBP, OpenAI / ChatGPT Ads, Google Ads, Google Tag Manager, and every
+ * connected web analytics provider.
  *
  * Each integration's sync endpoint owns its own run-row lifecycle and self-gates
  * when that integration isn't connected (a clear error, logged here rather than
@@ -168,6 +171,8 @@ export async function refreshAllIntegrations(
     { name: 'ads', kind: RunKinds['ads-sync'], completion: 'queued', run: () => client.triggerAdsSync(projectName) },
     { name: 'google-ads', kind: RunKinds['google-ads-sync'], completion: 'queued', run: () => client.triggerGoogleAdsSync(projectName) },
     { name: 'gtm', kind: RunKinds['gtm-sync'], completion: 'queued', run: () => client.triggerGtmSync(projectName) },
+    // Every connected web analytics provider, the last 30 days (the sync's default).
+    { name: 'web-analytics', kind: RunKinds['web-analytics-sync'], completion: 'synchronous', run: () => client.webAnalyticsSync(projectName, {}) },
   ]
 
   const results = await Promise.allSettled(integrations.map(async (integration) => {

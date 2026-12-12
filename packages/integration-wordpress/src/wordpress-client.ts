@@ -13,6 +13,7 @@ import type {
   WordpressMediaDto,
   WordpressMediaMimeType,
   WordpressPageDetailDto,
+  WordpressPageSchemaDto,
   WordpressPageSummaryDto,
   WordpressSchemaBlockDto,
   WordpressSchemaDeployEntryResultDto,
@@ -129,24 +130,17 @@ function buildAuthErrorMessage(res: Response, responseText: string): string {
   return 'WordPress credentials are invalid or lack permission for this action'
 }
 
-async function fetchJson<T>(
+export function fetchWordpressRest(
   connection: WordpressClientConnection,
   siteUrl: string,
   path: string,
   init?: RequestInit,
   timeoutMs = WP_REQUEST_TIMEOUT_MS,
-): Promise<{ body: T; response: Response }> {
-  // Recommendation: Use HTTPS for authenticated REST calls to protect Basic Auth credentials
-  if (siteUrl.startsWith('http:')) {
-    // We don't block, but warn in logs if we had a proper logger here.
-    // The credentials (Basic Auth) are being sent over plaintext.
-  }
-
+): Promise<Response> {
   const isFormDataBody = typeof FormData !== 'undefined' && init?.body instanceof FormData
-  const res = await (connection.fetchImpl ?? fetch)(`${normalizeSiteUrl(siteUrl)}${path}`, {
+  return (connection.fetchImpl ?? fetch)(`${normalizeSiteUrl(siteUrl)}${path}`, {
     ...init,
-    // Defense-in-depth for direct callers without createGuardedFetch: never
-    // auto-follow unvalidated redirects with Basic Auth credentials.
+    // Do not let global fetch follow redirects with Basic Auth credentials.
     redirect: 'error',
     headers: {
       'Authorization': `Basic ${encodeBasicAuth(connection.username, connection.appPassword)}`,
@@ -155,11 +149,20 @@ async function fetchJson<T>(
     },
     signal: AbortSignal.timeout(timeoutMs),
   })
+}
+
+async function fetchJson<T>(
+  connection: WordpressClientConnection,
+  siteUrl: string,
+  path: string,
+  init?: RequestInit,
+  timeoutMs = WP_REQUEST_TIMEOUT_MS,
+): Promise<{ body: T; response: Response }> {
+  const res = await fetchWordpressRest(connection, siteUrl, path, init, timeoutMs)
 
   if (res.status === 401 || res.status === 403) {
     const text = await readBoundedText(res, 64 * 1024).catch(() => '')
     const errorMessage = buildAuthErrorMessage(res, text)
-    // Redact basic auth header from logs if it somehow leaked into the error
     throw new WordpressApiError('AUTH_INVALID', errorMessage, res.status)
   }
 
@@ -173,13 +176,12 @@ async function fetchJson<T>(
 
   if (!res.ok) {
     const text = await readBoundedText(res, 64 * 1024).catch(() => '')
-    let detail = text || res.statusText
-    if (connection.appPassword) {
-      detail = detail.replace(new RegExp(escapeRegExp(connection.appPassword), 'g'), '***')
-    }
-    if (connection.username) {
-      detail = detail.replace(new RegExp(escapeRegExp(connection.username), 'g'), '***')
-    }
+    // A proxy may echo the request header or its value. Remove both before
+    // shortening the diagnostic, so a partial credential cannot survive.
+    const encoded = encodeBasicAuth(connection.username, connection.appPassword)
+    let detail = (text || res.statusText).replaceAll(`Basic ${encoded}`, '***').replaceAll(encoded, '***')
+    if (connection.appPassword) detail = detail.replaceAll(connection.appPassword, '***')
+    if (connection.username) detail = detail.replaceAll(connection.username, '***')
     if (detail.length > WP_MAX_ERROR_BODY_CHARS) {
       detail = `${detail.slice(0, WP_MAX_ERROR_BODY_CHARS)}...`
     }
@@ -485,9 +487,11 @@ export async function getSiteStatus(
   validateConnection(connection, site.siteUrl)
   try {
     const userInfo = await verifyAuthenticatedRestAccess(connection, site.siteUrl)
-    const response = await fetchPageCollectionSummary(connection, site.siteUrl, { context: 'view' })
-    const homeHtml = await fetchText(connection, site.siteUrl)
-    const plugins = await listActivePlugins(connection, env)
+    const [response, homeHtml, plugins] = await Promise.all([
+      fetchPageCollectionSummary(connection, site.siteUrl, { context: 'view' }),
+      fetchText(connection, site.siteUrl),
+      listActivePlugins(connection, env),
+    ])
     return {
       url: site.siteUrl,
       reachable: true,
@@ -542,23 +546,29 @@ export async function listActivePlugins(
   }
 }
 
+async function* pageBatches(
+  connection: WordpressClientConnection,
+  site: WordpressSiteContext,
+  fields: string,
+): AsyncGenerator<WordpressRestPage[]> {
+  let totalPages = 1
+  for (let page = 1; page <= totalPages; page++) {
+    const { body, response } = await fetchJson<WordpressRestPage[]>(
+      connection,
+      site.siteUrl,
+      `/wp-json/wp/v2/pages?per_page=100&page=${page}&context=edit&_fields=${fields}`,
+    )
+    totalPages = Number.parseInt(response.headers.get('x-wp-totalpages') ?? '1', 10) || 1
+    yield body
+  }
+}
+
 export async function listPages(
   connection: WordpressClientConnection,
   env?: WordpressEnv,
 ): Promise<WordpressPageSummaryDto[]> {
-  const site = resolveEnvironment(connection, env)
   const pages: WordpressPageSummaryDto[] = []
-  let page = 1
-  let totalPages = 1
-
-  while (page <= totalPages) {
-    const { body, response } = await fetchJson<WordpressRestPage[]>(
-      connection,
-      site.siteUrl,
-      `/wp-json/wp/v2/pages?per_page=100&page=${page}&context=edit&_fields=${PAGE_LIST_FIELDS}`,
-    )
-
-    totalPages = Number.parseInt(response.headers.get('x-wp-totalpages') ?? '1', 10) || 1
+  for await (const body of pageBatches(connection, resolveEnvironment(connection, env), PAGE_LIST_FIELDS)) {
     pages.push(...body.map((entry) => ({
       id: entry.id,
       slug: entry.slug,
@@ -567,7 +577,6 @@ export async function listPages(
       modifiedAt: entry.modified ?? entry.modified_gmt ?? null,
       link: entry.link ?? null,
     })))
-    page += 1
   }
 
   return pages
@@ -582,7 +591,7 @@ export async function getPageBySlug(
   const { body } = await fetchJson<WordpressRestPage[]>(
     connection,
     site.siteUrl,
-    `/wp-json/wp/v2/pages?slug=${encodeURIComponent(slug)}&per_page=100&context=edit&_fields=${PAGE_FIELDS}`,
+    `/wp-json/wp/v2/pages?slug=${encodeURIComponent(slug)}&per_page=100&context=edit&status=any&_fields=${PAGE_FIELDS}`,
   )
 
   if (body.length === 0) {
@@ -648,10 +657,31 @@ export async function getPageDetail(
   plugins?: string[] | null,
 ): Promise<WordpressPageDetailDto> {
   const site = resolveEnvironment(connection, env)
-  const resolvedPlugins = plugins === undefined
-    ? await listActivePlugins(connection, site.env)
-    : plugins
-  const page = await getPageBySlug(connection, slug, site.env)
+  const [page, resolvedPlugins] = await Promise.all([
+    getPageBySlug(connection, slug, site.env),
+    plugins === undefined ? listActivePlugins(connection, site.env) : plugins,
+  ])
+  return renderPageDetail(connection, site, page, resolvedPlugins)
+}
+
+// The collection already supplies the full edit record. Render at most five pages
+// concurrently and release each batch before reading the next one.
+async function* scanPageDetails(
+  connection: WordpressClientConnection,
+  site: WordpressSiteContext,
+  plugins: string[] | null,
+): AsyncGenerator<WordpressPageDetailDto> {
+  for await (const pages of pageBatches(connection, site, PAGE_FIELDS)) {
+    yield* await mapWithConcurrency(pages, 5, page => renderPageDetail(connection, site, page, plugins))
+  }
+}
+
+async function renderPageDetail(
+  connection: WordpressClientConnection,
+  site: WordpressSiteContext,
+  page: WordpressRestPage,
+  resolvedPlugins: string[] | null,
+): Promise<WordpressPageDetailDto> {
   const html = await fetchRenderedPage(connection, site.siteUrl, page.link)
   const schemaBlocks = html ? extractSchemaBlocks(html) : []
   const seo = buildSeoState(page, html, resolvedPlugins)
@@ -933,7 +963,9 @@ export async function createPage(
     },
   )
 
-  return getPageDetail(connection, created.slug, site.env)
+  // WordPress returns the saved page in edit context. A draft can share a
+  // slug with another page, so looking it up again can select the wrong ID.
+  return renderPageDetail(connection, site, created, await listActivePlugins(connection, site.env))
 }
 
 export async function updatePageBySlug(
@@ -962,7 +994,7 @@ export async function updatePageBySlug(
     },
   )
 
-  return getPageDetail(connection, updated.slug, site.env)
+  return renderPageDetail(connection, site, updated, await listActivePlugins(connection, site.env))
 }
 
 function encodeNoindexValue(key: string, value: boolean): unknown {
@@ -1295,14 +1327,8 @@ export async function getSchemaStatus(
   env?: WordpressEnv,
 ): Promise<WordpressSchemaStatusResultDto> {
   const site = resolveEnvironment(connection, env)
-  const pages = await listPages(connection, site.env)
-  const details = await mapWithConcurrency(
-    pages,
-    5,
-    async (page) => getPageDetail(connection, page.slug, site.env),
-  )
-
-  const statusPages: WordpressSchemaStatusPageDto[] = details.map((page) => {
+  const statusPages: WordpressSchemaStatusPageDto[] = []
+  for await (const page of scanPageDetails(connection, site, null)) {
     const rawContent = page.content
     const hasCanonryMarker = rawContent.includes(CANONRY_SCHEMA_START)
 
@@ -1344,14 +1370,14 @@ export async function getSchemaStatus(
       }
     }
 
-    return {
+    statusPages.push({
       slug: page.slug,
       title: page.title,
       canonrySchemas,
       thirdPartySchemas,
       hasCanonrySchema: hasCanonryMarker,
-    }
-  })
+    })
+  }
 
   return { env: site.env, pages: statusPages }
 }
@@ -1393,8 +1419,8 @@ export async function getPageSchema(
   connection: WordpressClientConnection,
   slug: string,
   env?: WordpressEnv,
-): Promise<{ env: WordpressEnv; slug: string; blocks: WordpressSchemaBlockDto[] }> {
-  const detail = await getPageDetail(connection, slug, env)
+): Promise<WordpressPageSchemaDto> {
+  const detail = await getPageDetail(connection, slug, env, null)
   return {
     env: detail.env,
     slug: detail.slug,
@@ -1428,18 +1454,11 @@ export async function runAudit(
   env?: WordpressEnv,
 ): Promise<WordpressAuditDto> {
   const site = resolveEnvironment(connection, env)
-  const pages = await listPages(connection, site.env)
   const plugins = await listActivePlugins(connection, site.env)
-  const details = await mapWithConcurrency(
-    pages,
-    5,
-    async (page) => getPageDetail(connection, page.slug, site.env, plugins),
-  )
-
   const auditPages: WordpressAuditPageDto[] = []
   const allIssues: WordpressAuditIssueDto[] = []
 
-  for (const page of details) {
+  for await (const page of scanPageDetails(connection, site, plugins)) {
     const issues: WordpressAuditIssueDto[] = []
     const wordCount = computeWordCount(page.content)
     const schemaPresent = page.schemaBlocks.length > 0
@@ -1517,12 +1536,10 @@ export async function diffPageAcrossEnvironments(
     throw new WordpressApiError('VALIDATION_ERROR', 'No staging URL configured for this project. Reconnect with --staging-url before using diff.', 400)
   }
 
-  const [livePlugins, stagingPlugins] = await Promise.all([
-    listActivePlugins(connection, 'live'),
-    listActivePlugins(connection, 'staging'),
+  const [live, staging] = await Promise.all([
+    getPageDetail(connection, slug, 'live'),
+    getPageDetail(connection, slug, 'staging'),
   ])
-  const live = await getPageDetail(connection, slug, 'live', livePlugins)
-  const staging = await getPageDetail(connection, slug, 'staging', stagingPlugins)
   const liveContentHash = contentHash(live.content)
   const stagingContentHash = contentHash(staging.content)
   const liveDiff: WordpressDiffPageDto = {
@@ -1557,8 +1574,7 @@ export async function diffPageAcrossEnvironments(
 export async function buildManualStagingPush(
   connection: WordpressClientConnection,
 ): Promise<WordpressManualAssistDto> {
-  const liveStatus = await getSiteStatus(connection, 'live')
-  const plugins = liveStatus.plugins ?? []
+  const plugins = await listActivePlugins(connection, 'live') ?? []
   const wpStagingActive = plugins.some((plugin: string) => plugin.includes('wp-staging'))
   return {
     manualRequired: true,

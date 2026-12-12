@@ -599,7 +599,9 @@ describe('GET /projects/:name/visibility-stats', () => {
     expect(sov!.competitorMentions).toBe(2) // "rival" appears in two answers
     expect(sov!.snapshotsWithAnswerText).toBe(3)
     expect(sov!.percent).toBe(50) // 2 / (2 + 2)
-    expect(sov!.perCompetitor).toEqual([{ domain: 'rival.com', mentions: 2 }])
+    // A tie: the project and its rival share rank 1, each with half of the mentions.
+    expect(sov!.projectRank).toBe(1)
+    expect(sov!.perCompetitor).toEqual([{ domain: 'rival.com', mentions: 2, share: 50, rank: 1 }])
   })
 
   it('shareOfVoice uses the same current-query attribution as the stats totals', async () => {

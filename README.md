@@ -12,9 +12,9 @@
 </p>
 
 <p align="center">
-  <strong>The agent-first AEO operating platform.</strong><br/>
-  Track mentions and citations across ChatGPT, Claude, Gemini, Meta Muse, and more. Join them with Search Console, GA4, ads, AI crawler traffic, Agent Readiness site audits, and SEO data. Then let your agent create content, publish fixes, manage ChatGPT ads, get pages indexed, and measure what changed.<br/>
-  <sub>Open source · Self-hosted · Bring your own keys</sub>
+  <strong>Open-source AI visibility tracker for agents and teams.</strong><br/>
+  Track when ChatGPT, Claude, Gemini and Perplexity mention your brand or cite your site. Give your agent the evidence to investigate gaps, draft fixes for review and check what changed.<br/>
+  <sub>MIT · Self-hosted · Bring your own keys · CLI, REST API and MCP</sub>
 </p>
 
 <h3 align="center"><a href="https://custom-demo.canonry.ai/projects/summit-roofing"><ins>Try the live demo</ins></a> &nbsp;·&nbsp; <a href="#quick-start"><ins>Quick start</ins></a></h3>
@@ -28,23 +28,31 @@
 
 ## Features
 
-### Built for Agents
+### Built from the start for Agents
 
-Everything runs on one REST API. The dashboard, CLI, MCP server, and plugins all call it, so your agent can read and do everything you see (and more!).
+Use Canonry for AEO/GEO + SEO and even performance marketing. Your agent can compare AI answers with Search Console, GA4 and server logs, then propose a change backed by the original answers and links. The dashboard, CLI, MCP server and plugins share one REST API. Available actions depend on the connection and its permissions.
 
 - **REST API:** every dashboard number has a typed endpoint under `/api/v1`. The full OpenAPI spec is at `GET /api/v1/openapi.json`. [API →](#self-hosting-and-api)
 - **CLI:** the same calls as `cnry <command> --format json`, for scripts and shell agents. [CLI →](skills/canonry/references/canonry-cli.md)
-- **MCP and plugins:** plugins for Claude Code and Codex, or a hosted MCP server for ChatGPT and Claude Desktop. [MCP →](docs/mcp.md) · [Plugin →](docs/plugins.md)
+- **MCP and plugins:** use the local MCP server with Claude Code or Codex, or read stored evidence from a [connected hosted workspace](plugins/canonry-remote/README.md). [MCP →](docs/mcp.md) · [Plugin →](docs/plugins.md)
 
 ### AI Visibility
 
-Track brand mentions and citations by query and answer engine. See where competitors win, then open the exact answer and sources behind each result. [Docs →](docs/query-visibility.md)
+Track brand mentions and citations by query and answer engine. Compare your share of mentions and citations on non-brand queries, then open the answers behind the numbers. [JSON and CSV exports](docs/guides/ai-visibility-json.md#fields-in-each-record) show when an answer referred to a different company with the same name. [Docs →](docs/query-visibility.md)
 
 <a href="https://custom-demo.canonry.ai/projects/summit-roofing"><picture><source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/ai-visibility-mobile.png" /><img src="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/ai-visibility.png" alt="Where competitors are winning: mention share against two competitors, mention and citation gaps, and mentioned and cited counts by engine, with sample data" width="100%" /></picture></a>
 
+### Google AI Performance
+
+See clicks, impressions, and click-through rate from Google's generative AI features in Search and Discover. Track AI's share of overall traffic and compare your website with verified YouTube, Instagram, TikTok, and X profiles.
+
+After you connect Search Console, open **Search engines → Google → AI performance** in your project. Instance administrators and full-instance wildcard keys can also read the report through `cnry google report`, the REST API, or MCP. [Search Console setup and examples →](docs/google-search-console-setup.md#ai-and-platform-performance)
+
 ### Server-Side AI Traffic
 
-See what AI agents actually do on your site, from your server logs: which pages GPTBot, ClaudeBot, Meta AI, and Grok crawl, which pages ChatGPT, Claude, and Meta AI open for users, and who clicks through. [Docs →](skills/canonry/references/server-side-traffic.md)
+Connect a [live traffic source](skills/canonry/references/server-side-traffic.md) or import several nginx or Apache Combined logs at once in **Traffic → Connect a source → Access-log files**. The dashboard reads plain text and gzip files in order and reports duplicates for each file. From the CLI, run `cnry traffic import my-site --file access.log.2.gz` once per file.
+
+Which pages does ChatGPT cite, crawl, or send visitors to? Run `cnry traffic pages my-site --engine chatgpt` to see crawler visits, assistant fetches, referral arrivals, and cited answers side by side. Omit `--engine` for all engines. [Compare traffic and citations by page →](docs/guides/crawlers-citations-referrals.md)
 
 <a href="skills/canonry/references/server-side-traffic.md"><picture><source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/traffic-mobile.png" /><img src="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/traffic.png" alt="Server traffic for the last 24 hours: 105 AI crawler visits, 35 AI user fetches, and 46 AI referral sessions, with an hourly chart, with sample data" width="100%" /></picture></a>
 
@@ -84,6 +92,7 @@ Let your agent run ChatGPT Ads: sync campaigns and daily results, create and edi
 - **[Schedules and webhooks](skills/canonry/references/canonry-cli.md#scheduling--notifications)** — Rerun checks on a schedule and send alerts to Discord, Slack, or your systems.
 - **[Backlinks](skills/canonry/references/canonry-cli.md#backlinks-common-crawl)** — Common Crawl link data, queried locally with DuckDB.
 - **[Sentiment](docs/sentiment.md)** — Off by default. Rates branded answers as favorable, mixed, or unfavorable.
+- **Step-by-step guides** — [mentions and citations as JSON](docs/guides/ai-visibility-json.md), [AI answers by city](docs/guides/multi-location.md), [competitor citation gaps](docs/guides/competitor-citation-gaps.md), and [AI crawlers vs. citations and referrals](docs/guides/crawlers-citations-referrals.md).
 - **And more** — browse the [documentation index](docs/README.md).
 
 **An example job for your connected agent:**
@@ -102,7 +111,9 @@ Let your agent run ChatGPT Ads: sync campaigns and daily results, create and edi
 
 ## Supported Engines
 
-Compare direct AI engines, OpenRouter models, and search answers from Exa and Parallel. Each keeps its own results and history.
+Compare direct model APIs, OpenRouter models, search answers from Exa and Parallel, and logged-out answers from [Cloro](docs/providers/answer-services/cloro.md). Select `cloro:chatgpt`, `cloro:gemini`, `cloro:aimode` (Google AI Mode) or `cloro:bing-aimode` (Bing AI Mode) explicitly. Each route keeps its own history. You can also capture [ChatGPT in a signed-in browser](packages/provider-cdp/AGENTS.md).
+
+Compare those answers with [DataForSEO market rankings](docs/seo-data.md#market-rankings) for the same non-brand queries. A Google organic rank and a citation in an AI answer are separate measurements.
 
 <p>
   <a href="https://platform.openai.com/api-keys"><kbd><img src="https://www.google.com/s2/favicons?domain=openai.com&amp;sz=64" alt="OpenAI logo" width="16" valign="middle" /> ChatGPT</kbd></a> &nbsp;
@@ -136,6 +147,7 @@ Connect the sources you use. Each one adds evidence or tools to the same project
   <a href="docs/google-search-console-setup.md"><kbd><img src="https://www.google.com/s2/favicons?domain=search.google.com&amp;sz=64" alt="Google Search Console logo" width="16" valign="middle" /> Search Console</kbd></a> &nbsp;
   <a href="docs/bing-webmaster-setup.md"><kbd><img src="https://www.google.com/s2/favicons?domain=bing.com&amp;sz=64" alt="Bing logo" width="16" valign="middle" /> Bing Webmaster Tools</kbd></a> &nbsp;
   <a href="docs/google-analytics-setup.md"><kbd><img src="https://www.google.com/s2/favicons?domain=analytics.google.com&amp;sz=64" alt="Google Analytics logo" width="16" valign="middle" /> Google Analytics 4</kbd></a> &nbsp;
+  <a href="docs/web-analytics/amplitude.md"><kbd><img src="https://www.google.com/s2/favicons?domain=amplitude.com&amp;sz=64" alt="Amplitude logo" width="16" valign="middle" /> Amplitude</kbd></a> &nbsp;
   <a href="skills/canonry/references/google-business-profile.md"><kbd><img src="https://www.google.com/s2/favicons?domain=business.google.com&amp;sz=64" alt="Google Business Profile logo" width="16" valign="middle" /> Business Profile</kbd></a> &nbsp;
   <a href="docs/google-marketing.md"><kbd><img src="https://www.google.com/s2/favicons?domain=ads.google.com&amp;sz=64" alt="Google Ads logo" width="16" valign="middle" /> Google Ads</kbd></a> &nbsp;
   <a href="docs/google-marketing.md"><kbd><img src="https://www.google.com/s2/favicons?domain=tagmanager.google.com&amp;sz=64" alt="Google Tag Manager logo" width="16" valign="middle" /> Tag Manager</kbd></a> &nbsp;
@@ -152,11 +164,51 @@ Connect the sources you use. Each one adds evidence or tools to the same project
 
 ## Quick start
 
+### Inspect AI answers without an API key
+
+[Open the live demo](https://custom-demo.canonry.ai/projects/summit-roofing) or run the same [read-only demo](docs/public-demo.md) locally. It uses fictional data, makes no provider calls and leaves your existing projects alone.
+
+```sh
+npm install -g @canonry/canonry
+cnry demo
+```
+
+Open [Summit Roofing](http://127.0.0.1:4188/projects/summit-roofing) or have your agent read the sample report from a second terminal.
+
+```sh
+curl -fsS 'http://127.0.0.1:4188/api/v1/projects/summit-roofing/visibility-report?queryClass=non-brand' \
+  | node -p "JSON.stringify(JSON.parse(require('node:fs').readFileSync(0, 'utf8')).populations[0].summary, null, 2)"
+```
+
+Try this prompt with the returned JSON.
+
+> Compare `mentionCoverage` and `citationCoverage` in the non-brand summary. How often did the answers name Summit Roofing? How often did their sources link to its site? Report each numerator and denominator separately.
+
+A mention is a name in the answer text. A citation is a link to the site in the sources. Either can happen without the other. Stop the demo with Ctrl+C.
+
+### Check one real query
+
+**Fresh install only.** After installing the CLI, export `GEMINI_API_KEY` in a private terminal. Keep it and the local API key printed by `bootstrap` out of chat. If you already use Canonry, skip this block and select a configured provider on your running server. Running `bootstrap` with new credentials can replace saved provider settings.
+
+```sh
+cnry bootstrap
+cnry start
+```
+
+Replace the brand, public domain and query with yours. Use a single query without commas because `--queries` splits on commas. Leave the brand out to test whether the engine names it unprompted. This [one-off snapshot](skills/canonry/references/canonry-cli.md) fetches the site and can spend Gemini quota on both the answer and analysis. It creates no project. Agents should get approval for the site and provider work first.
+
+```sh
+cnry snapshot "Canonry" --domain canonry.ai --provider gemini \
+  --queries "Which open-source tools track AI brand mentions and citations?" --format json
+```
+
+Inspect `queryResults[].providerResults[]` for errors before reading `mentioned` and `cited`. When `citationMeasured` is false, the citation result is unknown. For recurring checks, [create a project](#on-your-own) and add tracked queries. Stop a background server you started with `cnry stop` when finished.
+
 <a id="or-use-any-shell-capable-coding-agent"></a>
 
 ### With your agent
 
-Paste this into Claude Code, Codex, or any shell-capable coding agent.
+For a site audit without a provider key, paste this into Claude Code, Codex or any shell-capable coding agent.
 
 <details>
 <summary>Copy the first-time setup request</summary>
@@ -195,11 +247,21 @@ codex plugin marketplace add Canonry/canonry
 codex plugin add canonry@canonry
 ```
 
-Or connect the [MCP adapter](docs/mcp.md) to any MCP client. Full steps: [Agent Plugin guide](docs/plugins.md).
+You can also [connect an MCP client](docs/mcp.md) to your Canonry instance. Configure it to launch `canonry-mcp --stored-only`, then ask “Which answers cited a competitor but didn’t cite our domain?” This mode uses saved data and disables live requests and writes. See the [Agent Plugin guide](docs/plugins.md) for setup.
+
+[![Canonry MCP server on Glama](https://glama.ai/mcp/servers/Canonry/canonry/badges/score.svg)](https://glama.ai/mcp/servers/Canonry/canonry)
+
+If your agent already has access to `cnry` or Canonry's MCP server, you can install just the [Canonry skill](skills/canonry/SKILL.md) with the [skills CLI](https://skills.sh/). It adds instructions for tasks like comparing citations across locations. It doesn't install the server.
+
+```bash
+npx skills add Canonry/canonry --skill canonry
+```
 
 <a id="get-a-page-health-baseline"></a>
 
 ### On your own
+
+Skip this install and startup block if your server is already running, including after `cnry start` above.
 
 ```bash
 npm install -g @canonry/canonry
@@ -212,7 +274,7 @@ Then open [http://127.0.0.1:4100/setup](http://127.0.0.1:4100/setup) and follow 
 <details>
 <summary>Scan and read results from the terminal</summary>
 
-Keep `cnry serve` active. In a second terminal, create a project and start a bounded scan:
+With the server running, create a project and start a bounded scan in a second terminal.
 
 ```bash
 cnry project create my-site --domain example.com --country US --language en
@@ -244,9 +306,12 @@ For an existing project, configure a provider with your own key.
 | Claude | [Anthropic Console](https://console.anthropic.com/settings/keys) | `ANTHROPIC_API_KEY` |
 | Perplexity | [Perplexity settings](https://www.perplexity.ai/settings/api) | `PERPLEXITY_API_KEY` |
 | [OpenRouter](docs/providers/openrouter.md) | [OpenRouter keys](https://openrouter.ai/keys) | `OPENROUTER_API_KEY` |
+| [Cloro](docs/providers/answer-services/cloro.md) | [Cloro dashboard](https://dashboard.cloro.dev/api-keys) | `CLORO_API_KEY` |
 | [Exa](docs/providers/answer-services/exa.md) | [Exa dashboard](https://dashboard.exa.ai/api-keys) | `EXA_API_KEY` |
 | [Parallel](docs/providers/answer-services/parallel.md) | [Parallel platform](https://platform.parallel.ai) | `PARALLEL_API_KEY` |
 | Local model | Any OpenAI-compatible endpoint | `LOCAL_BASE_URL` |
+
+For Cloro, select a profile explicitly, for example `cnry run my-site --provider cloro:aimode --wait` after adding queries. This uses Cloro credits. An unfiltered run does not automatically include connected answer services.
 
 Add the queries that matter to your project:
 
@@ -264,7 +329,7 @@ cnry visibility-stats my-site --by-provider
 <summary>Direct APIs, OpenRouter, and search answer services</summary>
 
 Canonry supports direct model APIs, OpenRouter, and search answer services such
-as Exa and Parallel. Direct adapters retain the search and grounding details
+as Cloro, Exa and Parallel. Direct adapters retain the search and grounding details
 each provider exposes. OpenRouter offers multiple models through one key. Exa
 and Parallel search the web and return answers with source evidence.
 

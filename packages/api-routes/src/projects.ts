@@ -7,6 +7,7 @@ import {
   ProviderWorkflows,
   alreadyExists,
   describeError,
+  equalIgnoringCase,
   competitorAliasProjectIdentity,
   hostOf,
   notFound,
@@ -33,6 +34,7 @@ import {
 import type { CompetitorAliasRejection, CompetitorAutoAliasDrop, CompetitorAutoAliasMode, ConfigNotification, LocationContext, MeasurementConfig, ProjectConfigExport, ProjectCreateRequest, ProjectPatchRequest, ProjectUpsertRequest, ProviderDispatchModesMap, ProviderModels } from '@canonry/canonry-contracts'
 import { projectCreationRefused, requireProjectCreation, requireScope, requireSecretExportScope } from './auth.js'
 import { resolveProject, writeAuditLog } from './helpers.js'
+import { exportConfigTopics } from './query-topics.js'
 import { withFeatureOutcome } from './feature-outcome.js'
 import { competitorIdentityChanged, competitorIdentityColumns, competitorNames, planCompetitorSet, readStoredCompetitors, syncCompetitorSet } from './competitor-writes.js'
 import { readMarketCompetitorPins } from './plan-competitors.js'
@@ -182,6 +184,7 @@ export async function projectRoutes(app: FastifyInstance, opts: ProjectRoutesOpt
         displayName: body.displayName,
         canonicalDomain,
         ownedDomains: body.ownedDomains ?? [],
+        ownedUrlPrefixes: body.ownedUrlPrefixes ?? [],
         aliases: nextAliases,
         qualifiedAliases,
         country: body.country,
@@ -349,8 +352,14 @@ export async function projectRoutes(app: FastifyInstance, opts: ProjectRoutesOpt
     if (options.expectedConfigRevision !== undefined && options.expectedConfigRevision !== existing.configRevision) {
       throw projectRevisionConflict(options.expectedConfigRevision, existing.configRevision)
     }
+    const ownedUrlPrefixes = body.ownedUrlPrefixes ?? existing.ownedUrlPrefixes
+    const prefixesChanged = !equalIgnoringCase(existing.ownedUrlPrefixes, ownedUrlPrefixes)
+    // A repeated add or remove is a no-op, after checking the revision guard.
+    if (!prefixesChanged && options.patchedFields?.length === 1 && options.patchedFields[0] === 'ownedUrlPrefixes') {
+      return reply.status(200).send(formatProject(existing, prepared.nextNegativeReviewMaxStars))
+    }
     const prevAliases = existing.aliases
-    const aliasesChanged = !aliasArraysEqual(prevAliases, prepared.nextAliases)
+    const aliasesChanged = !equalIgnoringCase(prevAliases, prepared.nextAliases)
     let droppedCompetitorAliases: CompetitorAliasRejection[] = []
     let droppedAutoAliases: CompetitorAutoAliasDrop[] = []
     let marketNamesChanged: MarketNameChange[] = []
@@ -364,6 +373,7 @@ export async function projectRoutes(app: FastifyInstance, opts: ProjectRoutesOpt
         displayName: body.displayName,
         canonicalDomain: body.canonicalDomain,
         ownedDomains: body.ownedDomains ?? [],
+        ownedUrlPrefixes,
         aliases: prepared.nextAliases,
         qualifiedAliases: prepared.nextQualifiedAliases,
         country: body.country,
@@ -401,6 +411,7 @@ export async function projectRoutes(app: FastifyInstance, opts: ProjectRoutesOpt
       marketNamesChanged = marketNameChanges(marketNamesBefore, readMarketCompetitorNames(tx, existing.id))
       const diff = {
         ...(options.patchedFields ? { patchedFields: options.patchedFields } : {}),
+        ...(prefixesChanged ? { ownedUrlPrefixes: { before: existing.ownedUrlPrefixes, after: ownedUrlPrefixes } } : {}),
         ...(droppedCompetitorAliases.length ? { droppedCompetitorAliases } : {}),
         ...(droppedAutoAliases.length ? { droppedAutoAliases } : {}),
         ...(marketNamesChanged.length ? { marketNameChanges: marketNamesChanged } : {}),
@@ -430,6 +441,7 @@ export async function projectRoutes(app: FastifyInstance, opts: ProjectRoutesOpt
       displayName: string
       canonicalDomain: string
       ownedDomains?: string[]
+      ownedUrlPrefixes?: string[]
       aliases?: string[]
       qualifiedAliases?: string[]
       country: string
@@ -479,6 +491,7 @@ export async function projectRoutes(app: FastifyInstance, opts: ProjectRoutesOpt
         displayName: body.displayName,
         canonicalDomain: body.canonicalDomain,
         ownedDomains: body.ownedDomains ?? [],
+        ownedUrlPrefixes: body.ownedUrlPrefixes ?? [],
         aliases: prepared.nextAliases,
         qualifiedAliases: prepared.nextQualifiedAliases,
         country: body.country,
@@ -544,6 +557,7 @@ export async function projectRoutes(app: FastifyInstance, opts: ProjectRoutesOpt
       displayName: patch.displayName ?? existing.displayName,
       canonicalDomain: patch.canonicalDomain ?? existing.canonicalDomain,
       ownedDomains: patch.ownedDomains ?? existing.ownedDomains,
+      ownedUrlPrefixes: patch.ownedUrlPrefixes ?? existing.ownedUrlPrefixes,
       aliases: patch.aliases ?? existing.aliases,
       country: patch.country ?? existing.country,
       language: patch.language ?? existing.language,
@@ -834,6 +848,7 @@ export async function projectRoutes(app: FastifyInstance, opts: ProjectRoutesOpt
       project.qualifiedAliases,
       competitorNames(comps),
     ).value
+    const exportedTopics = exportConfigTopics(app.db, project.id)
 
     const config: ProjectConfigExport = {
       apiVersion: 'canonry/v1',
@@ -846,11 +861,14 @@ export async function projectRoutes(app: FastifyInstance, opts: ProjectRoutesOpt
         displayName: project.displayName,
         canonicalDomain: project.canonicalDomain,
         ownedDomains: project.ownedDomains,
+        ownedUrlPrefixes: project.ownedUrlPrefixes,
         aliases: project.aliases,
         ...(exportedQualifiedAliases.length ? { qualifiedAliases: exportedQualifiedAliases } : {}),
         country: project.country,
         language: project.language,
         queries: qs.map(q => q.query),
+        // Only when the project has topics, so an export without them is unchanged.
+        ...(exportedTopics ? { topics: exportedTopics } : {}),
         // A competitor with curated aliases exports as `{ domain, aliases }`,
         // so export -> apply round-trips them; one without stays a bare
         // domain, so an alias-free export is unchanged.
@@ -1007,6 +1025,7 @@ export function formatProject(row: InferSelectModel<typeof projects>, negativeRe
     displayName: row.displayName,
     canonicalDomain: row.canonicalDomain,
     ownedDomains: row.ownedDomains,
+    ownedUrlPrefixes: row.ownedUrlPrefixes,
     aliases: row.aliases,
     qualifiedAliases: row.qualifiedAliases,
     country: row.country,
@@ -1030,16 +1049,4 @@ export function formatProject(row: InferSelectModel<typeof projects>, negativeRe
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   }
-}
-
-// Aliases are stored post-normalization (trimmed, case-insensitively deduped,
-// stable order). Two sets that differ only in casing match the same answer
-// text and produce the same persisted `answerMentioned` / overlap fields, so
-// the compare is case-insensitive — a casing rename doesn't need a backfill.
-export function aliasArraysEqual(a: readonly string[], b: readonly string[]): boolean {
-  if (a.length !== b.length) return false
-  for (let i = 0; i < a.length; i++) {
-    if (a[i]!.toLowerCase() !== b[i]!.toLowerCase()) return false
-  }
-  return true
 }

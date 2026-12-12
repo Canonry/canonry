@@ -7,6 +7,8 @@ import {
   diffPageAcrossEnvironments,
   getLlmsTxt,
   getPageDetail,
+  getPageSchema,
+  getSchemaStatus,
   runAudit,
   setSeoMeta,
   stripCanonrySchema,
@@ -152,6 +154,49 @@ describe('wordpress client', () => {
       name: 'WordpressApiError',
       code: 'UNSUPPORTED',
     } satisfies Partial<WordpressApiError>)
+  })
+
+  it('scans paginated schema and audit evidence without refetching each page record or plugin list', async () => {
+    const markup = '<script type="application/ld+json">{"@type":"Organization"}</script>'
+    const pages = Array.from({ length: 101 }, (_, id) => ({
+      id, slug: 'service-' + id, title: { rendered: 'Service ' + id }, status: 'publish',
+      link: 'https://staging.example.com/service-' + id + '/',
+      content: { raw: id === 100 ? '<!-- canonry:schema:start -->' + markup + '<!-- canonry:schema:end -->' : '<p>Open today</p>' },
+      meta: {},
+    }))
+    const requests: URL[] = []
+    const fetchImpl: WordpressFetch = async input => {
+      const url = new URL(input)
+      requests.push(url)
+      if (url.pathname === '/wp-json/wp/v2/plugins') return jsonResponse([])
+      if (url.pathname === '/wp-json/wp/v2/pages') {
+        const slug = url.searchParams.get('slug')
+        if (slug) return jsonResponse(pages.filter(page => page.slug === slug))
+        const batch = url.searchParams.get('page') === '1' ? pages.slice(0, 100) : pages.slice(100)
+        const fields = url.searchParams.get('_fields')?.split(',')
+        return jsonResponse(batch.map(page => Object.fromEntries(Object.entries(page).filter(([key]) => fields?.includes(key)))),
+          { headers: { 'x-wp-totalpages': '2' } })
+      }
+      return new Response('<title>Services</title>' + markup + markup)
+    }
+    const connection = { ...createConnection(), fetchImpl }
+    const status = await getSchemaStatus(connection, 'staging')
+    expect(status.pages).toHaveLength(101)
+    expect(status.pages[0]?.thirdPartySchemas).toEqual(['Organization', 'Organization'])
+    expect(status.pages[100]).toEqual({
+      slug: 'service-100', title: 'Service 100', hasCanonrySchema: true,
+      canonrySchemas: ['Organization'], thirdPartySchemas: ['Organization'],
+    })
+    // Two authenticated batches and each public page, with no plugin traffic.
+    expect(requests).toHaveLength(103)
+    const audit = await runAudit(connection, 'staging')
+    expect(audit.pages).toHaveLength(101)
+    expect(audit.pages[99]).toMatchObject({ wordCount: 2, schemaPresent: true })
+    expect(requests).toHaveLength(207) // One plugin list for the entire audit.
+    const single = await getPageSchema(connection, 'service-100', 'staging')
+    expect(single.blocks).toHaveLength(2)
+    expect(requests).toHaveLength(209)
+    expect(new Set(requests.map(url => url.hostname))).toEqual(new Set(['staging.example.com']))
   })
 
   it('prioritizes audit issues for published thin noindex pages', async () => {
@@ -471,7 +516,7 @@ describe('wordpress client', () => {
     ] })
     expect(Object.fromEntries(stored)).toEqual(expectedContents)
     for (const { id, slug } of pages) {
-      const getUrl = `https://staging.example.com/wp-json/wp/v2/pages?slug=${slug}&per_page=100&context=edit&_fields=id,slug,status,link,modified,modified_gmt,title,content,meta,featured_media`
+      const getUrl = `https://staging.example.com/wp-json/wp/v2/pages?slug=${slug}&per_page=100&context=edit&status=any&_fields=id,slug,status,link,modified,modified_gmt,title,content,meta,featured_media`
       const content = expectedContents[slug as keyof typeof expectedContents]
       expect(requests.filter(request => request.slug === slug)).toEqual([
         { slug, url: getUrl, method: 'GET', authorization: 'Basic YWRtaW46YXBwLXBhc3M=', contentType: null, body: null },
@@ -750,18 +795,31 @@ describe('wordpress client', () => {
       { url: 'https://example.com/wp-json/wp/v2/users/me?_fields=id,slug', authorization: basic },
       { url: 'https://example.com/wp-json/wp/v2/pages?per_page=1&_fields=id%2Cstatus&context=view', authorization: basic },
       { url: 'https://example.com', authorization: null },
-      { url: 'https://example.com/wp-json/wp/v2/pages?slug=about&per_page=100&context=edit&_fields=id,slug,status,link,modified,modified_gmt,title,content,meta,featured_media', authorization: basic },
+      { url: 'https://example.com/wp-json/wp/v2/pages?slug=about&per_page=100&context=edit&status=any&_fields=id,slug,status,link,modified,modified_gmt,title,content,meta,featured_media', authorization: basic },
       { url: 'https://cdn.example.net/about/', authorization: null },
       { url: 'https://example.com/llms.txt', authorization: null },
     ])
   })
 
-  it('sanitizes the application password and username from the error details on failure', async () => {
-    globalThis.fetch = async () => new Response('Internal Server Error containing app-pass and admin username', { status: 500 })
-
-    await expect(() => verifyWordpressConnection(createConnection())).rejects.toThrow(
-      'WordPress API error (500): Internal Server Error containing *** and *** username',
-    )
+  it('redacts credentials reflected by WordPress before shortening a setup diagnostic', async () => {
+    const connection = createConnection({ username: 'site-editor', appPassword: 'sample pass with spaces' })
+    const encoded = Buffer.from('site-editor:sample pass with spaces').toString('base64')
+    const fetchImpl: WordpressFetch = async (_url, init) => {
+      const authorization = new Headers(init.headers).get('authorization')
+      expect(authorization).toBe(`Basic ${encoded}`)
+      return jsonResponse({
+        message: 'Internal Server Error for site-editor with sample pass with spaces',
+        headers: { authorization },
+        trace: 'The proxy could not contact the application. '.repeat(7) + encoded + ' - retry failed'.repeat(200),
+      }, { status: 500 })
+    }
+    const failure: unknown = await verifyWordpressConnection({ ...connection, fetchImpl }).catch((error: unknown) => error)
+    expect(failure).toMatchObject({ code: 'UPSTREAM_ERROR', statusCode: 500 })
+    if (!(failure instanceof WordpressApiError)) throw new Error('Expected the WordPress API diagnostic')
+    expect(failure.message).toContain('Internal Server Error')
+    for (const value of [connection.username, connection.appPassword, encoded.slice(0, 16)]) {
+      expect(failure.message).not.toContain(value)
+    }
   })
 
   it('sets redirect: error, truncates oversized error bodies, and blocks remote-to-loopback page.link SSRF', async () => {
@@ -796,6 +854,32 @@ describe('wordpress client', () => {
     const detail = await getPageDetail(createConnection(), 'evil', 'live', [])
     expect(detail.slug).toBe('evil')
     expect(requestedUrls.some(u => u.includes('127.0.0.1'))).toBe(false)
+  })
+
+  it('returns the saved draft even when a published page shares its slug and refuses ambiguous edits', async () => {
+    const published = { id: 7, slug: 'contact', status: 'publish', content: { raw: '<p>Old address</p>' } }
+    const pages = [published]
+    const fetchImpl: WordpressFetch = async (url, init) => {
+      const { pathname, searchParams } = new URL(url)
+      if (pathname === '/wp-json/wp/v2/plugins') return jsonResponse([])
+      if (pathname !== '/wp-json/wp/v2/pages') throw new Error(`Unexpected request to ${url}`)
+      if (init.method === 'POST') {
+        const input = JSON.parse(String(init.body)) as { slug: string; content: string; status: string }
+        const saved = { id: 18, slug: input.slug, status: input.status, content: { raw: input.content } }
+        pages.push(saved)
+        return jsonResponse(saved, { status: 201 })
+      }
+      const status = searchParams.get('status') ?? 'publish'
+      return jsonResponse(pages.filter(page => page.slug === searchParams.get('slug')
+        && (status === 'any' || page.status === status)))
+    }
+    const connection = { ...createConnection(), fetchImpl }
+    const draft = await createPage(connection, { title: 'Contact', slug: 'contact', content: '<p>New address</p>' })
+    expect(draft).toMatchObject({ id: 18, status: 'draft', content: '<p>New address</p>' })
+    await expect(updatePageBySlug(connection, 'contact', { title: 'Contact us' }))
+      .rejects.toMatchObject({ code: 'VALIDATION_ERROR', statusCode: 400 })
+    published.slug = 'old-contact'
+    expect(await getPageDetail(connection, 'contact')).toEqual(draft)
   })
 
   it('maps featuredMedia to WordPress featured_media on create/update, reads it back, and rejects invalid ids', async () => {

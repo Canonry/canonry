@@ -121,6 +121,17 @@ describe('traffic jsonl degrades to json for mutation commands', () => {
     expect(humanOut).not.toBe(jsonOut)
     // No browser-agent line when the server reports none, or predates the count.
     expect(humanOut).not.toContain('Browser agent non-page')
+    expect(humanOut).not.toContain('Left to log import')
+  })
+
+  it('trafficSync: reports the requests an access-log import already counted', async () => {
+    trafficSyncMock.mockResolvedValue({ ...SYNC_DTO, logImportCoveredEvents: 5 })
+    const { trafficSync } = await import('../src/commands/traffic.js')
+
+    const humanOut = await run(() => trafficSync('p', { source: 'src_123' }))
+    expect(humanOut).toContain('  Left to log import: 5  (an access-log import already read these requests; not counted again)')
+    const jsonOut = await run(() => trafficSync('p', { source: 'src_123', format: 'json' }))
+    expect(JSON.parse(jsonOut).logImportCoveredEvents).toBe(5)
   })
 
   it('trafficSync: reports the browser-agent requests that were not page loads', async () => {

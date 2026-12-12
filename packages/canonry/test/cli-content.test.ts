@@ -1,4 +1,4 @@
-import { describe, it, beforeEach, afterEach, expect } from 'vitest'
+import { describe, it, beforeEach, afterEach, expect, onTestFinished, vi } from 'vitest'
 import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -10,6 +10,7 @@ import {
   projects,
   queries as queriesTable,
   competitors,
+  recommendationExplanations,
   domainClassifications,
   runs,
   querySnapshots,
@@ -256,6 +257,23 @@ describe('content CLI commands + CLI/API parity', () => {
       process.env.CANONRY_CONFIG_DIR = origConfigDir
     }
     if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true })
+  })
+
+  it('reads a saved explanation and never generates a brief on a cache miss in stored-only mode', async () => {
+    const saved = {
+      targetRef: 'query:crm', promptVersion: 'v1', provider: 'openai', model: 'gpt-5',
+      responseText: 'Compare setup times on the CRM pricing page.', generatedAt: '2026-10-10T12:00:00.000Z', costMillicents: 12,
+    }
+    db.insert(recommendationExplanations).values({ ...saved, id: 'saved', projectId: seeded.projectId }).run()
+    vi.stubEnv('CANONRY_STORED_ONLY', '1')
+    onTestFinished(() => { vi.unstubAllEnvs() })
+    const read = (kind: string) => invokeCli(['content', kind, 'example', saved.targetRef, '--format', 'json'])
+    const result = await read('analysis')
+    expect(result.exitCode, result.stderr).toBeUndefined()
+    expect(parseJsonOutput(result.stdout)).toEqual(saved)
+    const missing = await read('saved-brief')
+    expect(missing.exitCode).toBe(1)
+    expect(JSON.parse(missing.stderr)).toMatchObject({ error: { code: 'NOT_FOUND' } })
   })
 
   function captureStdout(fn: () => Promise<void>): Promise<string> {

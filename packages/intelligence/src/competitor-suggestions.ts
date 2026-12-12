@@ -7,6 +7,8 @@ import {
   brandKeyFromText,
   competitorBrandAliases,
   competitorDomainProjectClaim,
+  externalCitedDomains,
+  findOwnedUrlPrefix,
   extractAnswerTextAnchors,
   isListingMarketplace,
   normalizeCompetitorDomain,
@@ -37,7 +39,7 @@ export interface CompetitorSuggestionClassification {
 }
 
 export interface BuildCompetitorSuggestionsOptions {
-  project: { domain: string; label: string; domains?: readonly string[] }
+  project: { domain: string; label: string; domains?: readonly string[]; ownedUrlPrefixes?: readonly string[] }
   answers: readonly CompetitorSuggestionAnswer[]
   minAnswers: number
   classifications: ReadonlyMap<string, CompetitorLandscapeSurfaceClass | CompetitorSuggestionClassification>
@@ -137,6 +139,7 @@ export async function buildCompetitorSuggestions(options: BuildCompetitorSuggest
   answeredResults: number
   sourceResults: number
 }> {
+  const prefixes = options.project.ownedUrlPrefixes ?? []
   const ownDomains = [options.project.domain, ...(options.project.domains ?? [])]
   const trackedByDomain = new Map<string, CompetitorIdentityInput>()
   for (const competitor of options.tracked) {
@@ -163,7 +166,9 @@ export async function buildCompetitorSuggestions(options: BuildCompetitorSuggest
     resolvedNameKeysByAnswer.set(answer.id, resolvedNameKeys)
     const prose = answerProseForMentions(answer.answerText)
     if (prose) answeredResults++
-    const sourceValues = [...answer.citedDomains, ...(answer.citedUrls ?? [])]
+    const urls = answer.citedUrls ?? []
+    const hosts = prefixes.length ? externalCitedDomains(answer.citedDomains, urls, prefixes) : answer.citedDomains
+    const sourceValues = [...hosts, ...urls]
     const sourceDomains = new Set<string>()
     const sourceUrls = new Map<string, string[]>()
     const sourceHosts = new Map<string, Set<string>>()
@@ -171,6 +176,7 @@ export async function buildCompetitorSuggestions(options: BuildCompetitorSuggest
       await yieldToEventLoop()
       const domain = normalizeSource(source)
       if (domain) sourceDomains.add(domain)
+      if (findOwnedUrlPrefix(source, prefixes)) continue
       if (/^https?:\/\//iu.test(source)) {
         const urls = sourceUrls.get(domain) ?? []
         if (urls.length < 3 && !urls.includes(source)) urls.push(source)
@@ -187,6 +193,11 @@ export async function buildCompetitorSuggestions(options: BuildCompetitorSuggest
     const anchoredDomains = new Map<string, Set<string>>()
     for (const anchor of anchors) {
       await yieldToEventLoop()
+      if (findOwnedUrlPrefix(anchor.source, prefixes)) {
+        // The label identifies our page, even when a sibling shares its host.
+        resolvedNameKeys.add(brandKeyFromText(anchor.text))
+        continue
+      }
       const domain = normalizeSource(anchor.source)
       const namesForDomain = anchoredDomains.get(domain) ?? new Set<string>()
       namesForDomain.add(anchor.text)
@@ -194,7 +205,7 @@ export async function buildCompetitorSuggestions(options: BuildCompetitorSuggest
     }
     for (const domain of sourceDomains) {
       await yieldToEventLoop()
-      if (competitorDomainProjectClaim(domain, ownDomains) || isListingMarketplace(domain)) continue
+      if (!sourceHosts.has(domain) || competitorDomainProjectClaim(domain, ownDomains) || isListingMarketplace(domain)) continue
       const tracked = trackedByDomain.get(domain)
       const label = brandLabelFromDomain(domain) || domain
       const domainAnchors = anchoredDomains.get(domain) ?? new Set<string>()

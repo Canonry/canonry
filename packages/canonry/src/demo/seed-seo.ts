@@ -1,11 +1,12 @@
 import { eq } from 'drizzle-orm'
 import {
-  RunKinds, RunStatuses, RunTriggers, SeoAdapterOutcomes, SeoCapabilities, SeoMarketRankingSearchStatuses, SeoProviders,
-  SeoRunStatuses, SeoScopeKinds, SeoTargetKinds, emptySeoResults, measurementPlanV2Schema, queryClassSchema,
+  RunKinds, RunStatuses, RunTriggers, SeoAdapterOutcomes, SeoCapabilities, SeoKeywordGapModes, SeoMarketRankingSearchStatuses, SeoProviders,
+  SeoRunStatuses, SeoScopeKinds, SeoTargetKinds, emptySeoResults, measurementPlanV2Schema, queryClassSchema, seoKeywordGapComparison,
   type MeasurementPlanV2, type SeoAdapterRequest, type SeoMarketRanking, type SeoProfileInput, type SeoProvenance, type SeoResults, type SeoTarget,
 } from '@canonry/canonry-contracts'
 import { measurementPlans, measurementPlanVersions, runs, seoJobs, seoProfiles, seoTasks, type DatabaseClient } from '@canonry/canonry-db'
 import { harborProperties } from './portfolio.js'
+import { SUMMIT_COMPETITORS } from './summit-sweeps.js'
 import type { DemoSeedContext } from './types.js'
 
 /** Fictional searches and Google positions for each market's non-brand queries, one search per query. */
@@ -49,6 +50,14 @@ export function seedDemoSeo(db: DatabaseClient, context: DemoSeedContext): void 
       const keywords = plan
         ? properties.map(property => `luxury resorts in ${property.market.label.toLowerCase()} with ${['oceanfront pools', 'family suites', 'spa packages', 'waterfront dining'][property.number - 1]}`)
         : ['roof repair near me', 'roof replacement cost', 'metal roofing contractors', 'emergency roof repair', 'shingle roof installation', 'storm damage roof repair', 'roof inspection', 'flat roof repair']
+      const rankedPaths = plan ? properties.map(property => property.path) : ['/services/roof-repair/', '/services/roof-replacement/', '/services/metal-roofing/', '/services/emergency-roof-repair/', '/services/shingle-roofing/', '/services/storm-damage/', '/services/roof-inspection/', '/services/flat-roofing/']
+      const competitors: SeoTarget[] = (plan
+        ? [...new Set(plan.groups.flatMap(group => group.competitors.map(competitor => competitor.domain)))].sort()
+        : SUMMIT_COMPETITORS.map(competitor => competitor.domain)
+      ).map(value => ({ kind: SeoTargetKinds.domain, value, includeSubdomains: true }))
+      const missingKeywords = plan
+        ? ['pet friendly resorts in key west', 'coastal maine resorts with private beaches']
+        : ['tile roof repair', 'solar panel roof preparation']
       const base: SeoProfileInput = {
         name: 'Whole site', connectionId: 'demo-seo',
         capabilities: [SeoCapabilities['keyword-metrics'], SeoCapabilities['domain-intelligence'], SeoCapabilities['ranked-keywords']],
@@ -56,7 +65,10 @@ export function seedDemoSeo(db: DatabaseClient, context: DemoSeedContext): void 
         keywords, locationCode: 2840, languageCode: 'en', limit: 100,
         scope: { kind: SeoScopeKinds.project, ...(version ? { expectedPlanRevision: version.revision } : {}) },
       }
-      const profiles: Array<{ id: string; input: SeoProfileInput }> = [{ id: 'all-site', input: base }]
+      // Whole-domain research belongs only to Whole site; scoped profiles retain the base capabilities below.
+      const profiles: Array<{ id: string; input: SeoProfileInput }> = [{ id: 'all-site', input: {
+        ...base, competitors, capabilities: [...base.capabilities, SeoCapabilities['competitor-discovery'], SeoCapabilities['keyword-gaps']],
+      } }]
       if (plan && version) {
         for (const scope of [
           ...plan.groups.map(group => ({ kind: SeoScopeKinds.group, key: group.stableKey, label: group.label, targetKeys: group.targetKeys })),
@@ -102,10 +114,43 @@ export function seedDemoSeo(db: DatabaseClient, context: DemoSeedContext): void 
             }
             continue
           }
+          const target = input.targets[0] ?? null
+          // Shared-gap observations and ranked searches use the same saved target positions and pages.
+          const ranked = target ? input.keywords.map((keyword, index) => ({
+            target, keyword, url: `https://${project.domain}${rankedPaths[index]}`,
+            rankOrganic: index + (daysAgo === 1 ? 2 : 4), rankAbsolute: index + (daysAgo === 1 ? 4 : 6), searchVolume: 2400 + index * 320,
+            estimatedTraffic: 420 - index * 25, cpcUsd: 2.4 + index * 0.65, keywordDifficulty: 28 + index * 3,
+            serpFeatures: index % 2 === 0 ? ['local_pack', 'people_also_ask'] : ['people_also_ask'],
+          })) : []
           for (const capability of input.capabilities) {
             const provenance: SeoProvenance = { provider: SeoProviders.dataforseo, dataset: `demo-${capability}`, engine: 'google', locationCode: input.locationCode, languageCode: input.languageCode, device: 'unspecified', collectedAt: capturedAt, sourceUpdatedAt: capturedAt }
             const results: SeoResults = emptySeoResults()
-            const target = input.targets[0] ?? null
+            if (capability === SeoCapabilities['keyword-gaps'] && target) {
+              // Production dispatch stores shared and missing requests separately for each explicit rival.
+              for (const [rivalIndex, competitor] of (input.competitors ?? []).entries()) {
+                for (const mode of Object.values(SeoKeywordGapModes)) {
+                  const rows = mode === SeoKeywordGapModes.shared ? ranked : missingKeywords.map((keyword, index) => ({
+                    keyword, rankOrganic: null, url: null, searchVolume: 720 + index * 360, keywordDifficulty: 34 + index * 8, cpcUsd: 3.2 + index * 0.8,
+                  }))
+                  const keywordGaps = rows.map((row, index) => {
+                    const competitorRankOrganic = row.rankOrganic === null ? 3 + index + rivalIndex : index % 2 === 0 ? Math.max(1, row.rankOrganic - 1 - rivalIndex) : row.rankOrganic + 2 + rivalIndex
+                    return {
+                      target, competitor, keyword: row.keyword, targetRankOrganic: row.rankOrganic, competitorRankOrganic,
+                      targetUrl: row.url, competitorUrl: `https://${competitor.value}/guides/${row.keyword.replaceAll(' ', '-')}/`,
+                      searchVolume: row.searchVolume, keywordDifficulty: row.keywordDifficulty, cpcUsd: row.cpcUsd,
+                      ...seoKeywordGapComparison(row.rankOrganic, competitorRankOrganic), provenance,
+                    }
+                  })
+                  tx.insert(seoTasks).values({
+                    id: `${runId}-${capability}-${rivalIndex}-${mode}`, jobId: runId,
+                    request: { capability, target, keywords: [], locationCode: input.locationCode, languageCode: input.languageCode, limit: input.limit, tag: runId, comparison: { competitor, mode } },
+                    status: SeoRunStatuses.completed, catalogRevision: 'demo', collectionOutcome: SeoAdapterOutcomes.completed,
+                    reservedMicros: 0, actualMicros: 0, receipts: [], results: { ...emptySeoResults(), keywordGaps }, startedAt: capturedAt, finishedAt: capturedAt,
+                  }).run()
+                }
+              }
+              continue
+            }
             if (capability === SeoCapabilities['keyword-metrics']) {
               results.keywordMetrics = input.keywords.map(keyword => {
                 const index = keywords.indexOf(keyword)
@@ -123,11 +168,13 @@ export function seedDemoSeo(db: DatabaseClient, context: DemoSeedContext): void 
               const count = (advanced: number, simple: number) => Math.round((plan ? advanced : simple) * scale)
               results.domainIntelligence = [{ target, organicKeywords: count(3240, 486), estimatedOrganicTraffic: count(18400, 2750), estimatedOrganicTrafficValueUsd: count(46200, 9100), top1: count(126, 18), top2To3: count(284, 42), top4To10: count(812, 116), top11To20: count(640, 94), provenance }]
             } else if (capability === SeoCapabilities['ranked-keywords'] && target) {
-              results.rankedKeywords = input.keywords.map((keyword, index) => ({
-                target, keyword, url: `https://${project.domain}${plan ? properties[index]!.path : ['/services/roof-repair/', '/services/roof-replacement/', '/services/metal-roofing/', '/services/emergency-roof-repair/', '/services/shingle-roofing/', '/services/storm-damage/', '/services/roof-inspection/', '/services/flat-roofing/'][index]}`,
-                rankOrganic: index + (daysAgo === 1 ? 2 : 4), rankAbsolute: index + (daysAgo === 1 ? 4 : 6), searchVolume: 2400 + index * 320,
-                estimatedTraffic: 420 - index * 25, cpcUsd: 2.4 + index * 0.65, keywordDifficulty: 28 + index * 3,
-                serpFeatures: index % 2 === 0 ? ['local_pack', 'people_also_ask'] : ['people_also_ask'], provenance,
+              results.rankedKeywords = ranked.map(row => ({ ...row, provenance }))
+            } else if (capability === SeoCapabilities['competitor-discovery'] && target) {
+              const scale = [0.61, 0.73, 0.79, 0.76, 0.92, 1][index]!
+              results.competitors = (input.competitors ?? []).map((competitor, rivalIndex) => ({
+                target, domain: competitor.value, sharedKeywords: Math.round((plan ? 1412 - rivalIndex * 374 : 182 - rivalIndex * 48) * scale),
+                averagePosition: 6.8 + rivalIndex * 2.4 + (daysAgo === 1 ? 0 : 1.2), organicKeywords: Math.round((plan ? 4260 - rivalIndex * 1400 : 620 - rivalIndex * 210) * scale),
+                estimatedOrganicTraffic: Math.round((plan ? 26100 - rivalIndex * 10900 : 3140 - rivalIndex * 1210) * scale), provenance,
               }))
             }
             tx.insert(seoTasks).values({

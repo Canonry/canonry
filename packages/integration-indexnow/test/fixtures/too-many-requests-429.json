@@ -1,0 +1,8 @@
+{
+  "capturedAt": "2026-12-07",
+  "request": "A well-formed request for example.com, a host so often used in tests that IndexNow answers it as spam.",
+  "status": 429,
+  "contentType": "application/json; charset=utf-8",
+  "retryAfter": null,
+  "body": "{\"errorCode\":\"TooManyRequests\",\"message\":\"We're sorry, but you have sent too many requests to us recently.\",\"details\":null}"
+}

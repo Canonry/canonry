@@ -57,7 +57,7 @@ function renderPanel(apiKey?: ApiKeyAccess) {
 
 /** The dashboard read the panel must not make: each project's overview and the run lists. */
 function dashboardReads(requests: readonly string[]): string[] {
-  return requests.filter(path => path.endsWith('/overview') || path.split('?')[0] === '/api/v1/runs')
+  return requests.filter(path => path.endsWith('/overview') || path.endsWith('/overview-summary') || path.split('?')[0] === '/api/v1/runs')
 }
 
 test('an administrator\'s panel lists the engines from the settings read, without the dashboard read', async () => {

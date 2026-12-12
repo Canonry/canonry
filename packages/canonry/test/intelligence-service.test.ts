@@ -65,6 +65,7 @@ function seedSnapshot(
   citationState: string,
   opts?: {
     citedDomains?: string[]
+    citedUrls?: string[]
     competitorOverlap?: string[]
     answerMentioned?: boolean | null
     answerText?: string | null
@@ -85,6 +86,7 @@ function seedSnapshot(
     answerMentioned: opts?.answerMentioned ?? null,
     answerText: opts?.answerText ?? null,
     citedDomains: opts?.citedDomains ?? [],
+    citedUrls: opts?.citedUrls,
     competitorOverlap: opts?.competitorOverlap ?? [],
     rawResponse: opts?.groundingSources
       ? JSON.stringify({ groundingSources: opts.groundingSources })
@@ -353,6 +355,44 @@ describe('IntelligenceService', () => {
       expect(result!.gains).toEqual([])
       expect(result!.health).toMatchObject({ totalPairs: 1, citedPairs: 1, mentionedPairs: 1, overallCitedRate: 1, overallMentionRate: 1 })
       expect(db.select().from(insights).all().filter(row => row.type === 'regression')).toEqual([])
+    })
+
+    it('counts a shared host as a competitor only on the query citing another repository too', () => {
+      const { db } = createTempDb('intel-shared-host-')
+      const projectId = seedProject(db)
+      const repo = 'github.com/Canonry/canonry'
+      db.update(projects).set({ ownedUrlPrefixes: [repo] }).run()
+      db.insert(competitors).values({ id: crypto.randomUUID(), projectId, domain: 'github.com', createdAt: new Date().toISOString() }).run()
+      const first = seedRun(db, projectId, 'completed', '2026-11-01T00:00:00Z')
+      const second = seedRun(db, projectId, 'completed', '2026-12-01T00:00:00Z')
+      for (const query of ['open source AI search tools', 'compare AI search tools']) {
+        const id = seedQuery(db, projectId, query)
+        seedSnapshot(db, first, id, 'gemini', 'not-cited')
+        const urls = ['https://' + repo]
+        if (query.startsWith('compare')) urls.push('https://' + repo + '-fork')
+        seedSnapshot(db, second, id, 'gemini', 'cited', {
+          citedDomains: ['github.com'], citedUrls: urls, groundingSources: urls.map(uri => ({ uri, title: 'GitHub' })),
+        })
+      }
+      const result = new IntelligenceService(db).analyzeAndPersist(second, projectId)
+      expect(result?.competitorGains).toEqual([{ query: 'compare AI search tools', competitorDomain: 'github.com' }])
+    })
+
+    it.each(['current', 'removed'])('labels a lost GitHub citation with the %s prefix from resolved pages', state => {
+      const { db } = createTempDb('intel-prefix-label-')
+      const projectId = seedProject(db)
+      const ownedUrlPrefixes = ['github.com/Canonry/canonry']
+      db.update(projects).set({ ownedUrlPrefixes: state === 'current' ? ownedUrlPrefixes : ['github.com/other/tool'] }).run()
+      const queryId = seedQuery(db, projectId, 'open source AI search tools')
+      const first = seedRun(db, projectId, 'completed', '2026-11-01T00:00:00Z')
+      if (state === 'removed') db.update(runs).set({ citationOwnership: { domains: ['example.com'], ownedUrlPrefixes } }).where(eq(runs.id, first)).run()
+      seedSnapshot(db, first, queryId, 'gemini', 'cited', {
+        citedDomains: ['github.com'], citedUrls: ['https://github.com/other/tool', 'https://github.com/Canonry/canonry/releases'],
+      })
+      const second = seedRun(db, projectId, 'completed', '2026-12-01T00:00:00Z')
+      seedSnapshot(db, second, queryId, 'gemini', 'not-cited')
+      const result = new IntelligenceService(db).analyzeAndPersist(second, projectId)
+      expect(result?.regressions).toMatchObject([{ previousCitationUrl: 'github.com/Canonry/canonry' }])
     })
 
     it('labels a regression with the project domain, not a co-cited competitor', () => {

@@ -6,6 +6,7 @@ import {
   competitorAutoAliasModeInputSchema,
   findDuplicateLocationLabels,
   hasLocationLabel,
+  ownedUrlPrefixesSchema,
   PROJECT_QUALIFIED_ALIAS_LIMIT,
   PROJECT_QUALIFIED_ALIAS_MAX_LENGTH,
   siteAuditDomainsSchema,
@@ -15,6 +16,7 @@ import { providerDispatchModesSchema } from './provider-batch.js'
 import { gbpNegativeReviewMaxStarsSchema } from './gbp.js'
 import { competitorEntrySchema } from './competitor-aliases.js'
 import { siteAuditPageBudgetSchema } from './technical-aeo.js'
+import { configTopicSchema, findConfigTopicProblems } from './query-topics.js'
 
 export const configMetadataSchema = z.object({
   name: z.string().min(1).max(63).regex(/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/, {
@@ -72,6 +74,7 @@ const configSpecShape = {
   displayName: z.string().min(1),
   canonicalDomain: z.string().min(1),
   ownedDomains: z.array(z.string().min(1)).optional().default([]),
+  ownedUrlPrefixes: ownedUrlPrefixesSchema.optional(),
   aliases: z.array(z.string().min(1)).optional().default([]),
   // No default on purpose: an apply that omits it keeps the project's stored
   // list, minus names that no longer qualify against this spec's `aliases`,
@@ -82,6 +85,14 @@ const configSpecShape = {
   language: z.string().min(2),
   queries: configQueryListSchema.optional(),
   keywords: configQueryListSchema.optional(),
+  /**
+   * Operator-chosen topics for the tracked queries (Simple projects only), each
+   * `{ name, description?, queries }` with queries referenced by text. Present
+   * is declarative: topics not listed are deleted and every tracked query not
+   * listed reads as Unassigned. Absent leaves topics alone, like `queries`.
+   * Topic changes never delete or re-create a query row.
+   */
+  topics: z.array(configTopicSchema).optional(),
   // Each entry is a bare domain or `{ domain, aliases }`. A bare domain (or an
   // object without `aliases`) keeps that competitor's stored aliases on apply;
   // `aliases` sets them exactly (`[]` clears). The domain set itself is still
@@ -123,9 +134,24 @@ const configSpecShape = {
 
 /** The cross-field rules every config spec must meet, shared by the apply and export forms. */
 function checkConfigSpec(
-  spec: { queries?: string[]; keywords?: string[]; locations: LocationContext[]; defaultLocation?: string },
+  spec: {
+    queries?: string[]
+    keywords?: string[]
+    topics?: Array<{ name: string; queries?: string[] }>
+    locations: LocationContext[]
+    defaultLocation?: string
+  },
   ctx: z.RefinementCtx,
 ): void {
+  // Topic queries must be tracked: against the spec's own list when it has one;
+  // apply checks a spec without one against the stored queries.
+  if (spec.topics !== undefined) {
+    const specQueries = spec.queries ?? spec.keywords
+    for (const problem of findConfigTopicProblems(spec.topics, specQueries)) {
+      ctx.addIssue({ code: 'custom', message: problem.message, path: problem.path })
+    }
+  }
+
   if (spec.queries !== undefined && spec.keywords !== undefined) {
     ctx.addIssue({
       code: 'custom',
@@ -174,6 +200,7 @@ export const projectConfigSchema = z.object({
 export const projectConfigExportSchema = projectConfigSchema.extend({
   spec: z.object({
     ...configSpecShape,
+    ownedUrlPrefixes: ownedUrlPrefixesSchema,
     queries: configQueryListSchema,
     providerModels: providerModelsSchema.optional(),
     schedule: configScheduleObjectSchema

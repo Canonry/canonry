@@ -5,7 +5,8 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { projectSectionTabs, ProjectSubnav, type ProjectPageTab } from '../src/pages/ProjectPage.js'
 
-// The sections ProjectPage itself hands the subnav, for an account that sees Journeys.
+// Exercise the separate Settings tab used by embeds. Standalone dashboard
+// permissions and the Project settings menu item are covered in portfolio-route.
 const { primary: items, overflow: overflowItems } = projectSectionTabs('/projects/demo', { journeys: true })
 const settingsItem = { key: 'settings' as const, label: 'Settings', href: '/projects/demo/settings' }
 const baseWidths: Record<string, number> = {
@@ -91,7 +92,7 @@ test('the section list leads with AI Visibility and ends with Queries, in senten
   expect(viewer.overflow.map(item => item.label)).toEqual(moreLabels)
 })
 
-test('wide navigation keeps the primary sections and Settings visible', async () => {
+test('wide navigation keeps the primary sections and the embed Settings tab visible', async () => {
   const { nav } = await renderNav()
   expect(within(nav).getAllByRole('link').map(item => item.textContent)).toEqual([...primaryLabels, 'Settings'])
   fireEvent.click(within(nav).getByRole('button', { name: 'More' }))
@@ -138,8 +139,6 @@ test('the overflow menu supports keyboard navigation and restores focus on Escap
   expect(document.activeElement).toBe(trigger)
 })
 
-// The subnav's Settings tab exists only in embeds; operators reach Settings
-// through the sidebar's Project settings link (portfolio-route.test.tsx).
 test('row tabs, overflow destinations and the embed Settings tab retain measurement and drawer URL state', async () => {
   containerWidth = 650
   const { nav, router } = await renderNav()
@@ -159,6 +158,7 @@ test('row tabs, overflow destinations and the embed Settings tab retain measurem
   fireEvent.click(backlinks)
   await waitFor(() => expect(router.state.location.pathname).toBe('/projects/demo/backlinks'))
   expect(within(nav).queryByRole('menu')).toBeNull()
+  expect(document.activeElement).toBe(within(nav).getByRole('button', { name: 'More' }))
 })
 
 test('embed-filtered sections remain filtered when they overflow', async () => {

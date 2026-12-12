@@ -41,6 +41,17 @@ cnry google performance <project> --start 2026-06-01 --end 2026-06-30 --order-by
 cnry google query-totals <project> --window 30d        # one row per named query (not a property total)
 ```
 
+### Read live AI and platform performance
+
+With administrator access, use `cnry google report <project> --start 2026-11-01 --end 2026-11-30 --dashboard --dimension page`.
+For MCP, call `canonry_gsc_report` with `view: "dashboard"` and `dimension: "page"`.
+Use the full-period totals and daily results in `dashboard`. Only the breakdown in `rows` uses pagination.
+Overall includes AI. Use `clickShare` and `impressionShare` for the AI fractions of overall traffic. Leave unavailable shares blank.
+
+For a social or video profile, pass the exact `sc-creator-profile:` ID from `cnry google properties` as `--site-url`.
+Keep the website selected for sync. For Google's total alone, use `--dimension total` without `--dashboard`.
+Never infer AI queries, average position, mentions or citations from these clicks and impressions.
+
 ### Discover and inspect sitemaps
 ```bash
 cnry google discover-sitemaps <project> --wait   # select a submitted GSC sitemap and queue inspection
@@ -134,30 +145,27 @@ cnry bing submit-sitemap <project> https://example.com/sitemap.xml
 An accepted submission asks Bing to read the sitemap. The stored sitemap list updates after Bing reads it and Canonry syncs again.
 
 ### IndexNow
-IndexNow notifies participating search engines when URLs change. Search engines decide when to crawl and index them.
+IndexNow tells the search engines that use it (Bing among them; Google does not take part) that pages are new or changed. They still decide when to crawl and index them. It is free and needs no account: the site proves it owns a host by serving its key.
 
-**Host the key file at the root:**
-```
-https://example.com/<key>.txt
-```
-File content: just the key string, nothing else.
+**1. Serve the key file.** Pick a key of 8 to 128 letters, digits and dashes and serve it, alone, as plain text at `https://<host>/<key>.txt` (or at another URL on the same host, saved with `--key-location`). www and the bare domain are two hosts: each one you submit for needs its file.
 
-**Submit URLs:**
+**2. Save the key and check the file:**
 ```bash
-curl -X POST "https://www.bing.com/indexnow" \
-  -H "Content-Type: application/json; charset=utf-8" \
-  -d '{
-    "host": "example.com",
-    "key": "<key>",
-    "keyLocation": "https://example.com/<key>.txt",
-    "urlList": [
-      "https://example.com/",
-      "https://example.com/page-1"
-    ]
-  }'
+cnry indexnow set-key <project> <key>
+cnry doctor --project <project> --check indexnow.key-file
 ```
+Canonry keeps the key in `config.yaml` and shows it masked everywhere else.
 
-HTTP `200` means the search engine received the URLs. HTTP `202` means it received them and key validation is pending. See the [IndexNow protocol](https://www.indexnow.org/documentation).
+**3. Preview, then send:**
+```bash
+cnry indexnow submit <project> https://example.com/new-page https://example.com/updated-page --dry-run
+cnry indexnow submit <project> --sitemap --since 2026-12-01 --dry-run --format json
+# After approval of every URL in hosts[].urls
+cnry indexnow submit <project> --sitemap --since 2026-12-01 --approval-digest <approvalDigest>
+```
+The dry run checks each host's key file and lists what would be sent, without sending or recording anything. URLs off the project's domains are refused, and a host whose key file fails is not sent. A custom key covers only its directory and descendants on its host. Over MCP, call `canonry_indexnow_submit` with `dryRun: true`, then obtain approval for the full list in `hosts[].urls`. Send the exact approved URLs explicitly, or repeat the sitemap options with the returned `approvalDigest` and omit `dryRun`. If the selection changes, preview again and request fresh approval. Never approve a truncated list.
+
+**4. Read the record:** `cnry indexnow submissions <project>` lists each request with its time, host, URL count and IndexNow's HTTP status. `200` means accepted; `202` means received while IndexNow checks the key file, which is normal for a new key; `403` or `422` means the key file or a URL needs fixing; `429` means too many requests. Exit `1` means fix something first; exit `2` means IndexNow was busy or unreachable, so try again later.
 
 ---
 
@@ -166,10 +174,10 @@ HTTP `200` means the search engine received the URLs. HTTP `202` means it receiv
 | Goal | Tool |
 |---|---|
 | Notify Google about an eligible job or livestream page | Google Indexing API |
-| Notify participating search engines of changed URLs | IndexNow |
+| Notify participating search engines of changed URLs | `cnry indexnow submit <project> <url>...` (preview with `--dry-run`) |
 | Audit what Google currently knows | `cnry google coverage <project>` |
 | Audit what Bing currently knows | `cnry bing coverage <project>` |
-| Fast crawl of new/updated pages on Bing | IndexNow batch submit |
+| Fast crawl of new/updated pages on Bing | `cnry indexnow submit <project> --sitemap --since <date> --dry-run --format json` then send the approved URLs |
 | Ask Google to refetch changed sitemaps | `cnry google submit-sitemap <project> --all` |
 | Ongoing Google crawl health | `cnry google sync` (MCP: `canonry_gsc_sync`) + `cnry google performance` |
 | Ongoing Bing crawl health | Bing WMT sitemap + `cnry bing performance` |
@@ -183,5 +191,5 @@ HTTP `200` means the search engine received the URLs. HTTP `202` means it receiv
 2. Read `cnry google coverage <project>` to identify unindexed pages.
 3. For each eligible job or livestream page, run `cnry google request-indexing <project> <url>`.
 4. Submit the sitemap with `cnry bing submit-sitemap <project> <url>`.
-5. Notify Bing about changed URLs with `cnry bing request-indexing <project> <url>` or IndexNow.
+5. Notify Bing about changed URLs with `cnry indexnow submit <project> <url>...` (or `cnry bing request-indexing <project> <url>`, which spends the site's Bing quota).
 6. Check coverage again before interpreting changes in search visibility.

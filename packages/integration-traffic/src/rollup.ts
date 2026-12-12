@@ -1,9 +1,9 @@
-import type { AiReferralTrafficClass, NormalizedTrafficRequest } from '@canonry/canonry-contracts'
+import type { AiReferralTrafficClass, NormalizedTrafficRequest, SocialPlatform } from '@canonry/canonry-contracts'
 import { AiReferralTrafficClasses, hostOf, isLocationRedirectStatus, JOURNEY_LOOKBACK_DAYS, JOURNEY_VISIT_IDLE_MINUTES } from '@canonry/canonry-contracts'
 import { AgentTrustLevels } from '@canonry/canonry-contracts'
 import { withScannerBurst } from './agent-trust.js'
 import { browserAgentRequestKind, countsAsAiUserFetchHit } from './browser-agents.js'
-import { classifyAiReferral, classifyAiUserFetch, classifyCrawler, isSelfTraffic } from './classifier.js'
+import { classifyAiReferral, classifyAiUserFetch, classifyCrawler, classifySocialReferral, isSelfTraffic, socialVisitIdentity } from './classifier.js'
 import { isStepReferer, siteDomainHosts } from './journey.js'
 import { findScannerBurstsInBatch } from './scanner-bursts.js'
 import type {
@@ -13,7 +13,10 @@ import type {
   AiUserFetchLikelyFakeHourlyBucket,
   BuildTrafficProbeReportOptions,
   ClassifiedAiReferral,
+  ClassifiedSocialReferral,
   CrawlerEventHourlyBucket,
+  SocialReferralEventHourlyBucket,
+  SocialReferralEvidenceType,
   TrafficProbeReport,
   UnrecognizedAgentEventHourlyBucket,
 } from './types.js'
@@ -50,6 +53,16 @@ interface AiReferralSession {
   trafficClass: AiReferralTrafficClass
 }
 
+interface SocialReferralSession {
+  tsHour: string
+  platform: SocialPlatform
+  sourceDomain: string
+  evidenceType: SocialReferralEvidenceType
+  landingPathNormalized: string
+  status: number | null
+  trafficClass: AiReferralTrafficClass
+}
+
 export function normalizeTrafficPathPattern(path: string): string {
   const cleanPath = path.trim() || '/'
   const pathOnly = cleanPath.split('?')[0] || '/'
@@ -62,6 +75,155 @@ export function normalizeTrafficPathPattern(path: string): string {
   })
   const normalized = segments.join('/')
   return normalized.startsWith('/') ? normalized : `/${normalized}`
+}
+
+/** The origin a bare path is read against. Reserved (RFC 6761), never fetched. */
+const PATH_ONLY_ORIGIN = 'http://path.invalid'
+
+/**
+ * The ASCII characters a link may carry raw inside a path segment: those
+ * WHATWG URL parsing leaves as they are, less `/` and `%`. Read from the
+ * parser, so an escape decoded to one of them meets the raw form however the
+ * runtime's parser treats the rest.
+ */
+const RAW_PATH_CHARACTERS: ReadonlySet<string> = new Set(
+  Array.from({ length: 0x7e - 0x20 }, (_, offset) => String.fromCharCode(0x21 + offset))
+    .filter((character) => character !== '/' && character !== '%'
+      && new URL(`${PATH_ONLY_ORIGIN}/a${character}b`).pathname === `/a${character}b`),
+)
+const UTF8_BYTES = new TextEncoder()
+const ESCAPED_BYTE = /^%[0-9a-f]{2}$/iu
+const escapeByte = (byte: number) => `%${byte.toString(16).toUpperCase().padStart(2, '0')}`
+
+/**
+ * The character whose well-formed UTF-8 bytes start at `bytes[index]`, with
+ * how many bytes it takes, or null when no character starts there (RFC 3629:
+ * no overlong form, surrogate or code point past U+10FFFF). Checked byte by
+ * byte, never by a decoder that throws, so a long run of stray bytes costs
+ * no more than text. Each character is read on its own, so a byte order mark
+ * is kept wherever it sits.
+ */
+function utf8CharacterAt(bytes: readonly number[], index: number): { character: string; length: number } | null {
+  const lead = bytes[index]!
+  // The second byte's range narrows after E0, ED, F0 and F4.
+  const [length, low, high] = lead >= 0xc2 && lead <= 0xdf ? [2, 0x80, 0xbf]
+    : lead === 0xe0 ? [3, 0xa0, 0xbf]
+    : lead === 0xed ? [3, 0x80, 0x9f]
+    : lead >= 0xe1 && lead <= 0xef ? [3, 0x80, 0xbf]
+    : lead === 0xf0 ? [4, 0x90, 0xbf]
+    : lead === 0xf4 ? [4, 0x80, 0x8f]
+    : lead >= 0xf1 && lead <= 0xf3 ? [4, 0x80, 0xbf]
+    : [0, 0, 0]
+  if (length === 0 || index + length > bytes.length) return null
+  let codePoint = lead & (0xff >> (length + 1))
+  for (let offset = 1; offset < length; offset += 1) {
+    const byte = bytes[index + offset]!
+    if (offset === 1 ? byte < low || byte > high : byte < 0x80 || byte > 0xbf) return null
+    codePoint = (codePoint << 6) | (byte & 0x3f)
+  }
+  return { character: String.fromCodePoint(codePoint), length }
+}
+
+/** Text with every character a link may not carry raw escaped as UTF-8 bytes. */
+function escapePathText(text: string): string {
+  let escaped = ''
+  for (const character of text) {
+    if (character === '/' || RAW_PATH_CHARACTERS.has(character)) escaped += character
+    else for (const byte of UTF8_BYTES.encode(character)) escaped += escapeByte(byte)
+  }
+  return escaped
+}
+
+/**
+ * One spelling of a parsed (so ASCII) path, however its escapes were written:
+ * an escape of a character a link may carry raw is that character (`%7E` is
+ * `~`, `%27` is `'`), escaped UTF-8 text is decoded and put in Unicode NFC
+ * with the raw text around it (`cafe%CC%81` is `caf%C3%A9`), and every other
+ * byte keeps an upper-case escape. `%2F`, `%3F`, `%23` and `%25` stay
+ * escaped, so decoding never splits a segment, ends the path or starts an
+ * escape; a lone `%` is `%25`. A byte that is not part of a UTF-8 character
+ * stays escaped, and the text beside it is still decoded (`e%CC%81%FF` is
+ * `%C3%A9%FF`); a byte order mark is text like any other, kept where it is.
+ */
+function canonicalPathEscapes(path: string): string {
+  let written = ''
+  let text = ''
+  let utf8Run: number[] = []
+  const keepEscaped = (escapes: string) => {
+    written += escapePathText(text.normalize('NFC')) + escapes
+    text = ''
+  }
+  const closeUtf8Run = () => {
+    for (let index = 0; index < utf8Run.length;) {
+      const decoded = utf8CharacterAt(utf8Run, index)
+      if (decoded === null) {
+        keepEscaped(escapeByte(utf8Run[index]!))
+        index += 1
+      } else {
+        text += decoded.character
+        index += decoded.length
+      }
+    }
+    utf8Run = []
+  }
+  for (let index = 0; index < path.length;) {
+    const escape = path.slice(index, index + 3)
+    if (ESCAPED_BYTE.test(escape)) {
+      index += 3
+      const byte = Number.parseInt(escape.slice(1), 16)
+      if (byte >= 0x80) {
+        utf8Run.push(byte)
+        continue
+      }
+      closeUtf8Run()
+      const character = String.fromCharCode(byte)
+      if (RAW_PATH_CHARACTERS.has(character)) text += character
+      else keepEscaped(escapeByte(byte))
+      continue
+    }
+    closeUtf8Run()
+    text += path[index]
+    index += 1
+  }
+  closeUtf8Run()
+  keepEscaped('')
+  return written
+}
+
+/**
+ * The page a stored traffic path or a cited URL names, written one way so the
+ * two can be joined: the host, query string and fragment are dropped, number,
+ * long hex and UUID segments become `:id` (`normalizeTrafficPathPattern`, as
+ * stored traffic paths already are), and a trailing slash is dropped. So
+ * `https://acme.example/blog/2024/launch/?utm_source=x`, `/blog/2024/launch`
+ * and the stored `/blog/:id/launch/` are all `/blog/:id/launch`. Case counts,
+ * as it does in stored paths. A path and a URL are escaped one way however
+ * they were written (`canonicalPathEscapes`): `/café`,
+ * `https://acme.example/café`, `/caf%c3%a9` and the decomposed `/cafe%CC%81`
+ * are all `/caf%C3%A9`, and `/%7Eteam` is `/~team`. A path is read as a link
+ * is (WHATWG URL parsing): dot segments resolve, escaped ones too (`/a/../b`
+ * and `/%2e%2e/b` are `/b`, a probe for `/..` is `/`, the page a server
+ * answers it with), a backslash is a slash, and tabs and newlines are
+ * dropped. White space at either end is dropped as `String.trim` reads it,
+ * as every caller trims a cited link, a stored path or a `path` filter, so a
+ * no-break space or byte order mark there goes too; written escaped, it is
+ * text and stays. Null for a URL that is not http(s) and for a value that is
+ * neither a URL nor a path; a value that starts with `/` always has a key.
+ */
+export function trafficPagePath(value: string): string | null {
+  const trimmed = value.trim()
+  if (!trimmed) return null
+  let url: URL
+  try {
+    // A path is appended to the origin as text, not resolved as a reference,
+    // so `//double/slash` stays a path instead of naming a host.
+    url = new URL(trimmed.startsWith('/') ? `${PATH_ONLY_ORIGIN}${trimmed}` : trimmed)
+  } catch {
+    return null
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
+  const normalized = normalizeTrafficPathPattern(canonicalPathEscapes(url.pathname))
+  return normalized.length > 1 ? normalized.replace(/\/+$/u, '') || '/' : normalized
 }
 
 function hourBucket(value: string): string {
@@ -96,7 +258,7 @@ function pathFromSameOriginReferer(event: NormalizedTrafficRequest): string | nu
 
 function resolveAiReferralLandingPath(
   event: NormalizedTrafficRequest,
-  evidenceType: AiReferralEvidenceType,
+  evidenceType: AiReferralEvidenceType | SocialReferralEvidenceType,
 ): string {
   if (evidenceType === 'referer-utm') {
     const refererPath = pathFromSameOriginReferer(event)
@@ -250,6 +412,140 @@ export function findAiReferralFollowOnsInBatch(events: readonly NormalizedTraffi
   }).eventIds
 }
 
+export interface SocialReferralArrival extends AiReferralArrival {
+  platform: SocialPlatform
+}
+
+export interface FindSocialReferralFollowOnsOptions {
+  actorKey: (event: NormalizedTrafficRequest, identity: string) => string | null
+  known?: (actors: readonly string[]) => ReadonlyMap<string, readonly SocialReferralArrival[]>
+  siteDomains?: readonly string[]
+  lookbackMs?: number
+}
+
+/**
+ * Same arrival-vs-follow-on rule as `findAiReferralFollowOns`, scoped per
+ * click ID (platform when absent) and strictly disjoint from crawler, AI user-fetch, and AI
+ * referral requests.
+ */
+export function findSocialReferralFollowOns(
+  events: readonly NormalizedTrafficRequest[],
+  options: FindSocialReferralFollowOnsOptions,
+): { platforms: Map<string, SocialPlatform>, arrivals: Map<string, SocialReferralArrival[]> } {
+  const lookbackMs = options.lookbackMs ?? AI_REFERRAL_LOOKBACK_MS
+  const siteHosts = siteDomainHosts(options.siteDomains)
+  const candidates: Array<{ eventId: string, actor: string, platform: SocialPlatform, at: number, step: boolean, hop: boolean }> = []
+  for (const event of events) {
+    if (isSelfTraffic(event) || classifyCrawler(event) || classifyAiUserFetch(event) || classifyAiReferral(event)) continue
+    const referral = classifySocialReferral(event)
+    if (!referral || isLikelySubresourcePath(resolveAiReferralLandingPath(event, referral.evidenceType))) continue
+    const at = Date.parse(event.observedAt)
+    const actor = options.actorKey(event, socialVisitIdentity(event, referral.platform))
+    if (!Number.isFinite(at) || actor === null) continue
+    const hop = event.status !== null && isLocationRedirectStatus(event.status)
+    candidates.push({ eventId: event.eventId, actor, platform: referral.platform, at, step: isStepReferer(event, siteHosts), hop })
+  }
+  candidates.sort((a, b) => a.at - b.at || Number(a.step) - Number(b.step))
+
+  const actors = [...new Set(candidates.map(candidate => candidate.actor))]
+  const known = actors.length > 0 && options.known ? options.known(actors) : new Map<string, readonly SocialReferralArrival[]>()
+  const platforms = new Map<string, SocialPlatform>()
+  const arrivals = new Map<string, SocialReferralArrival[]>()
+  const counted = (actor: string, arrival: SocialReferralArrival) => {
+    const list = arrivals.get(actor)
+    if (list) list.push(arrival)
+    else arrivals.set(actor, [arrival])
+  }
+  for (const candidate of candidates) {
+    const remembered = [...(known.get(candidate.actor) ?? []), ...(arrivals.get(candidate.actor) ?? [])]
+    if (candidate.step) {
+      let covered: SocialReferralArrival | undefined
+      for (const arrival of remembered) {
+        if (arrival.at <= candidate.at && candidate.at - arrival.at <= lookbackMs
+          && (!covered || arrival.at > covered.at)) covered = arrival
+      }
+      if (covered || candidate.hop) {
+        platforms.set(candidate.eventId, covered?.platform ?? candidate.platform)
+        continue
+      }
+      counted(candidate.actor, { platform: candidate.platform, at: candidate.at, standIn: true })
+      continue
+    }
+    if (candidate.hop) continue
+    const alreadyCounted = remembered.some(arrival => arrival.standIn
+      && arrival.at >= candidate.at && arrival.at - candidate.at <= AI_REFERRAL_SAME_VISIT_MS)
+    if (alreadyCounted) {
+      platforms.set(candidate.eventId, candidate.platform)
+      continue
+    }
+    counted(candidate.actor, { platform: candidate.platform, at: candidate.at, standIn: false })
+  }
+  return { platforms, arrivals }
+}
+
+/** Social-referral follow-ons within one batch, keyed by raw IP, user agent and click ID or platform, never stored. */
+export function findSocialReferralFollowOnsInBatch(events: readonly NormalizedTrafficRequest[]): Map<string, SocialPlatform> {
+  return findSocialReferralFollowOns(events, {
+    actorKey: (event, identity) => {
+      const actor = batchActorKey(event)
+      return actor === null ? null : `${actor}\t${identity}`
+    },
+  }).platforms
+}
+
+function socialReferralSessionKey(
+  event: NormalizedTrafficRequest,
+  socialReferral: ClassifiedSocialReferral,
+  landingPathNormalized: string,
+  windowMs: number,
+): string {
+  return [
+    hourBucket(event.observedAt),
+    sessionWindowBucket(event.observedAt, windowMs),
+    actorKey(event),
+    socialVisitIdentity(event, socialReferral.platform),
+    socialReferral.sourceDomain,
+    landingPathNormalized,
+  ].join('\t')
+}
+
+function socialEvidenceRank(evidenceType: SocialReferralEvidenceType): number {
+  switch (evidenceType) {
+    case 'referer': return 4
+    case 'utm': return 3
+    case 'click-id': return 2
+    case 'referer-utm': return 1
+  }
+}
+
+function mergeSocialReferralSession(
+  current: SocialReferralSession,
+  next: SocialReferralSession,
+): SocialReferralSession {
+  // Always prefer a landed (non-Location-redirect) response over a redirect hop
+  // when HTTP→HTTPS or www→apex redirects share the same session key and
+  // evidence tier, while preserving paid attribution from either request.
+  const currentIsHop = current.status !== null && isLocationRedirectStatus(current.status)
+  const nextIsHop = next.status !== null && isLocationRedirectStatus(next.status)
+  const winner =
+    currentIsHop !== nextIsHop
+      ? (nextIsHop ? current : next)
+      : socialEvidenceRank(next.evidenceType) > socialEvidenceRank(current.evidenceType)
+        ? next
+        : current
+  const paid = current.trafficClass === AiReferralTrafficClasses.paid ||
+    next.trafficClass === AiReferralTrafficClasses.paid
+  return { ...winner, trafficClass: paid ? AiReferralTrafficClasses.paid : winner.trafficClass }
+}
+
+function sortSocialReferralBuckets(a: SocialReferralEventHourlyBucket, b: SocialReferralEventHourlyBucket): number {
+  return a.tsHour.localeCompare(b.tsHour) ||
+    a.platform.localeCompare(b.platform) ||
+    a.sourceDomain.localeCompare(b.sourceDomain) ||
+    a.landingPathNormalized.localeCompare(b.landingPathNormalized) ||
+    String(a.status).localeCompare(String(b.status))
+}
+
 function aiReferralSessionKey(
   event: NormalizedTrafficRequest,
   aiReferral: ClassifiedAiReferral,
@@ -327,6 +623,22 @@ function topEntries<T extends Record<string, string>>(
     .map((entry) => ({ ...entry.fields, hits: entry.hits }))
 }
 
+/**
+ * Whether this request carries AI or agent evidence: a crawler, an AI user fetch, including likely fake ones
+ * and browser non-page requests, an AI referral or an unrecognized agent.
+ * Canonry's own traffic records nothing. Scanner bursts and referral
+ * follow-ons only change how such requests count, and only ever look at such
+ * requests, so a batch filtered by this yields the same rollups as the whole
+ * batch for AI traffic. A log import also checks social evidence separately.
+ */
+export function hasAiTrafficEvidence(event: NormalizedTrafficRequest): boolean {
+  if (isSelfTraffic(event)) return false
+  return classifyCrawler(event) !== null
+    || classifyAiUserFetch(event) !== null
+    || classifyAiReferral(event) !== null
+    || unrecognizedAgentName(event) !== null
+}
+
 export function buildTrafficProbeReport(
   events: NormalizedTrafficRequest[],
   options: BuildTrafficProbeReportOptions = {},
@@ -340,8 +652,20 @@ export function buildTrafficProbeReport(
   const aiUserFetchBuckets = new Map<string, AiUserFetchEventHourlyBucket>()
   const likelyFakeBuckets = new Map<string, AiUserFetchLikelyFakeHourlyBucket>()
   const aiReferralBuckets = new Map<string, AiReferralEventHourlyBucket>()
+  const socialReferralBuckets = new Map<string, SocialReferralEventHourlyBucket>()
+  const socialBucket = (session: SocialReferralSession) => {
+    const { tsHour, platform, sourceDomain, evidenceType, landingPathNormalized, status } = session
+    const key = JSON.stringify([tsHour, platform, sourceDomain, evidenceType, landingPathNormalized, status])
+    let bucket = socialReferralBuckets.get(key)
+    if (!bucket) {
+      bucket = { tsHour, platform, sourceDomain, evidenceType, landingPathNormalized, status, rawHits: 0, hits: 0, paidHits: 0, organicHits: 0 }
+      socialReferralBuckets.set(key, bucket)
+    }
+    return bucket
+  }
   const unrecognizedAgentBuckets = new Map<string, UnrecognizedAgentEventHourlyBucket>()
   const aiReferralSessions = new Map<string, AiReferralSession>()
+  const socialReferralSessions = new Map<string, SocialReferralSession>()
   const topBots = new Map<string, { fields: { botId: string; operator: string }; hits: number }>()
   const topCrawlerPaths = new Map<string, { fields: { pathNormalized: string }; hits: number }>()
   const topAiUserFetchBots = new Map<string, { fields: { botId: string; operator: string }; hits: number }>()
@@ -356,6 +680,7 @@ export function buildTrafficProbeReport(
   const selfTrafficExcluded = events.length - includedEvents.length
   const scannerBursts = options.scannerBurstEventIds ?? findScannerBurstsInBatch(includedEvents)
   const aiReferralFollowOns = options.aiReferralFollowOnEventIds ?? findAiReferralFollowOnsInBatch(includedEvents)
+  const socialReferralFollowOns = options.socialReferralFollowOns ?? findSocialReferralFollowOnsInBatch(includedEvents)
 
   let crawlerHits = 0
   let aiUserFetchHits = 0
@@ -364,6 +689,9 @@ export function buildTrafficProbeReport(
   let aiReferralHits = 0
   let aiReferralPaidSessions = 0
   let aiReferralOrganicSessions = 0
+  let socialReferralHits = 0
+  let socialReferralPaidSessions = 0
+  let socialReferralOrganicSessions = 0
   let unknownHits = 0
   const samples: TrafficProbeReport['samples'] = []
 
@@ -374,6 +702,7 @@ export function buildTrafficProbeReport(
     const classifiedFetch = classifyAiUserFetch(event)
     const aiUserFetch = classifiedFetch && scannerBursts.has(event.eventId) ? withScannerBurst(classifiedFetch) : classifiedFetch
     const aiReferral = classifyAiReferral(event)
+    const socialReferral = !crawler && !aiUserFetch && !aiReferral ? classifySocialReferral(event) : null
 
     if (crawler) {
       crawlerHits += 1
@@ -476,7 +805,23 @@ export function buildTrafficProbeReport(
       }
     }
 
-    if (!crawler && !aiUserFetch && !aiReferral) {
+    if (socialReferral) {
+      socialReferralHits += 1
+      const landingPathNormalized = resolveAiReferralLandingPath(event, socialReferral.evidenceType)
+      const session: SocialReferralSession = {
+        ...socialReferral, tsHour, landingPathNormalized, status: event.status,
+        platform: socialReferralFollowOns.get(event.eventId) ?? socialReferral.platform,
+      }
+      // Preserve the original response even if a later response wins the session.
+      socialBucket(session).rawHits += 1
+      if (!socialReferralFollowOns.has(event.eventId) && !isLikelySubresourcePath(landingPathNormalized)) {
+        const key = socialReferralSessionKey(event, socialReferral, landingPathNormalized, aiReferralSessionWindowMs)
+        const existing = socialReferralSessions.get(key)
+        socialReferralSessions.set(key, existing ? mergeSocialReferralSession(existing, session) : session)
+      }
+    }
+
+    if (!crawler && !aiUserFetch && !aiReferral && !socialReferral) {
       unknownHits += 1
       const agentName = unrecognizedAgentName(event)
       if (agentName) {
@@ -549,6 +894,19 @@ export function buildTrafficProbeReport(
     })
   }
 
+  for (const session of socialReferralSessions.values()) {
+    if (session.status !== null && isLocationRedirectStatus(session.status)) continue
+    const bucket = socialBucket(session)
+    bucket.hits += 1
+    if (session.trafficClass === AiReferralTrafficClasses.paid) {
+      bucket.paidHits += 1
+      socialReferralPaidSessions += 1
+    } else {
+      bucket.organicHits += 1
+      socialReferralOrganicSessions += 1
+    }
+  }
+
   return {
     generatedAt: options.generatedAt ?? new Date().toISOString(),
     totals: {
@@ -562,12 +920,17 @@ export function buildTrafficProbeReport(
       aiReferralPaidSessions,
       aiReferralOrganicSessions,
       aiReferralHits,
+      socialReferralSessions: socialReferralPaidSessions + socialReferralOrganicSessions,
+      socialReferralPaidSessions,
+      socialReferralOrganicSessions,
+      socialReferralHits,
       unknownHits,
     },
     crawlerEventsHourly: [...crawlerBuckets.values()].sort(sortCrawlerBuckets),
     aiUserFetchEventsHourly: [...aiUserFetchBuckets.values()].sort(sortAiUserFetchBuckets),
     aiUserFetchLikelyFakeHourly: [...likelyFakeBuckets.values()].sort(sortLikelyFakeBuckets),
     aiReferralEventsHourly: [...aiReferralBuckets.values()].sort(sortReferralBuckets),
+    socialReferralEventsHourly: [...socialReferralBuckets.values()].sort(sortSocialReferralBuckets),
     unrecognizedAgentEventsHourly: busiestUnrecognizedAgents(unrecognizedAgentBuckets),
     topBots: topEntries(topBots, 10),
     topCrawlerPaths: topEntries(topCrawlerPaths, 10),

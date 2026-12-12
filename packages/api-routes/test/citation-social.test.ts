@@ -22,6 +22,18 @@ const OTHER_VIDEO = 'https://youtube.com/watch?v=BBBBBBBBBBB'
 const THREAD = 'https://reddit.com/r/campinggear/comments/1abc2d'
 const RIVAL_TIKTOK = 'https://tiktok.com/@summitgear/video/7301234567890123456'
 
+// Google's error envelope, as YouTube's oEmbed endpoint served it with a 403
+// for a request it refused outright (captured 2026-12-08, for a request sent
+// over plain http). It says nothing about the video.
+const REQUEST_REFUSED = `{
+  "error": {
+    "code": 403,
+    "message": "SSL is required to perform this operation.",
+    "status": "PERMISSION_DENIED"
+  }
+}
+`
+
 // The record YouTube's oEmbed endpoint returns for a public video (fields as
 // served; `author_url` is the channel).
 function oembedRecord(id: string, title: string, channelName: string, handle: string) {
@@ -63,7 +75,8 @@ describe('cited social posts and source owners', () => {
   function answer(runId: string, query: string, provider: string, citedUrls: string[], opts: { named?: boolean | null; sources?: Array<{ uri: string; title: string }> } = {}) {
     const named = opts.named === undefined ? true : opts.named
     db.insert(querySnapshots).values({
-      id: crypto.randomUUID(), runId, queryId: queryIds[query]!, provider,
+      // An answer keeps its query's text, and loses the id once the query is removed from tracking.
+      id: crypto.randomUUID(), runId, queryId: queryIds[query] ?? null, queryText: query, provider,
       citationState: 'not-cited', retrievalStatus: 'retrieved',
       citedDomains: [], citedUrls, captureStatus: 'complete',
       answerMentioned: named,
@@ -77,6 +90,10 @@ describe('cited social posts and source owners', () => {
   }
   function videoRecord(url: string, title: string, accountKey: string, accountName: string) {
     db.insert(citedSourceDetails).values({ id: crypto.randomUUID(), projectId, url, platform: 'youtube', status: 'found', title, accountKey, accountName, fetchedAt: at(2) }).run()
+  }
+  /** A lookup that found no public record, as stored: the status YouTube answered, no title, no channel. */
+  function unavailableRecord(url: string, httpStatus: number, daysAgo: number) {
+    db.insert(citedSourceDetails).values({ id: crypto.randomUUID(), projectId, url, platform: 'youtube', status: 'unavailable', httpStatus, fetchedAt: at(daysAgo) }).run()
   }
   async function read(query = '') {
     return app.inject({ method: 'GET', url: `/api/v1/projects/northwind/citations/social${query ? `?${query}` : ''}` })
@@ -156,7 +173,8 @@ describe('cited social posts and source owners', () => {
     const { older, latest } = seedSweeps()
     owner('youtube.com/@northwindoutfitters', 'own')
     owner('tiktok.com/@summitgear', 'competitor', 'summitgear.example')
-    videoRecord(OWN_VIDEO, 'Winter tent setup in 4 minutes', 'youtube.com/@northwindoutfitters', 'Northwind Outfitters')
+    // Stored before names were cleaned on write: YouTube returned this one with a space after it.
+    videoRecord(OWN_VIDEO, 'Winter tent setup in 4 minutes', 'youtube.com/@northwindoutfitters', 'Northwind Outfitters ')
 
     const body = await readBody()
     expect(body.latestRun?.id).toBe(latest)
@@ -220,6 +238,8 @@ describe('cited social posts and source owners', () => {
       { type: 'community', key: 'reddit.com/r/campinggear', name: 'r/campinggear', platform: 'reddit', owner: 'other', ownerCompetitor: null, posts: 1, answers: 2 },
       { type: 'account', key: 'tiktok.com/@summitgear', name: '@summitgear', platform: 'tiktok', owner: 'competitor', ownerCompetitor: 'summitgear.example', posts: 1, answers: 1 },
     ])
+    // The one tracked competitor has a source owner in force, and no video is stored as unavailable.
+    expect(body).toMatchObject({ lookupUnavailable: 0, competitorsWithoutSourceOwner: [], staleSourceOwners: 0 })
   })
 
   it('filters by owner, competitor and platform, and still says how many rows could not be placed', async () => {
@@ -281,6 +301,55 @@ describe('cited social posts and source owners', () => {
     expect(otherFilters.statusCode).toBe(400)
   })
 
+  it('reads one query by its text, and counts only that query\'s answers', async () => {
+    const { latest } = seedSweeps()
+    // A query removed from tracking: its stored answers still carry its text.
+    answer(latest, 'four season tent under 500', 'openai', ['https://www.reddit.com/r/CampingGear/comments/9zz9zz/tent_under_500/'])
+    db.insert(queries).values({ id: crypto.randomUUID(), projectId, query: 'winter tent footprint', createdAt: at(30) }).run()
+
+    // Case and outer spaces do not matter, and the tracked spelling comes back.
+    const one = await readBody(`query=${encodeURIComponent('  Northwind Tent Review ')}`)
+    expect(one.filters.query).toBe('northwind tent review')
+    // Its two answers: one cites three social posts, the other only a brand page.
+    expect(one).toMatchObject({ runCount: 2, answerTotal: 2, answersCitingSocial: 1, total: 3 })
+    expect(one.posts.map((post) => [post.url, post.answers, post.queries])).toEqual([
+      [THREAD, 1, [{ query: 'northwind tent review', answers: 1 }]],
+      [RIVAL_TIKTOK, 1, [{ query: 'northwind tent review', answers: 1 }]],
+      [OWN_VIDEO, 1, [{ query: 'northwind tent review', answers: 1 }]],
+    ])
+    // The other filters still apply.
+    expect(await readBody('query=northwind%20tent%20review&provider=gemini')).toMatchObject({ answerTotal: 1, answersCitingSocial: 0, total: 0 })
+
+    const removed = await readBody(`query=${encodeURIComponent('Four Season Tent Under 500')}`)
+    expect(removed).toMatchObject({ filters: { query: 'four season tent under 500' }, answerTotal: 1, answersCitingSocial: 1, total: 1 })
+
+    // Tracked, with no answer yet: zeros that name the query, never a refusal.
+    expect(await readBody('query=winter%20tent%20footprint')).toMatchObject({
+      filters: { query: 'winter tent footprint' }, runCount: 2, answerTotal: 0, answersCitingSocial: 0, total: 0, posts: [],
+    })
+
+    // A text that is no query here is refused, so a misspelling never reads as "its answers cite nothing".
+    const unknown = await read('query=best%204%20season%20tent')
+    expect(unknown.statusCode).toBe(400)
+    expect((unknown.json() as { error: { message: string } }).error.message).toContain('matches no query this project tracks')
+  })
+
+  it('binds a cursor to the query, and still pages with a cursor issued before the query filter existed', async () => {
+    seedSweeps()
+    const first = await readBody('query=northwind%20tent%20review&limit=1')
+    expect(first).toMatchObject({ total: 3, returned: 1, truncated: true })
+    // Another spelling of the same query is the same read.
+    const second = await readBody(`query=${encodeURIComponent('Northwind Tent Review')}&limit=1&cursor=${first.nextCursor}`)
+    expect(second.posts.map((post) => post.url)).toEqual([RIVAL_TIKTOK])
+    // Another query, or none, is another read.
+    expect((await read(`query=best%20four%20season%20tent&cursor=${first.nextCursor}`)).statusCode).toBe(400)
+    expect((await read(`cursor=${first.nextCursor}`)).statusCode).toBe(400)
+
+    // The cursor version 7.141.0 issued for the second row of the unfiltered read.
+    const released = 'eyJ2IjoxLCJvZmZzZXQiOjEsImNoZWNrIjoiZmVmMzg1NDZlZjlhYzczYiJ9'
+    expect((await readBody(`limit=1&cursor=${released}`)).posts.map((post) => post.url)).toEqual([THREAD])
+  })
+
   it('returns an empty read for a project with no sweep', async () => {
     const body = await readBody()
     expect(body).toMatchObject({ latestRun: null, runCount: 0, answerTotal: 0, answersCitingSocial: 0, total: 0, posts: [], byPlatform: [], byOwner: [], groups: [] })
@@ -312,10 +381,11 @@ describe('cited social posts and source owners', () => {
         // Removed or private: YouTube answers 404 with a plain body.
         BBBBBBBBBBB: [() => new Response('Not Found', { status: 404 })],
         CCCCCCCCCCC: [() => new Response('Internal Server Error', { status: 500 })],
-        DDDDDDDDDDD: [() => new Response('Too Many Requests', { status: 429, headers: { 'retry-after': '1' } }), ok('DDDDDDDDDDD', 'Tent stakes compared', 'Trail Jane', 'trailjane')],
+        // YouTube returns this channel's name with a space after it.
+        DDDDDDDDDDD: [() => new Response('Too Many Requests', { status: 429, headers: { 'retry-after': '1' } }), ok('DDDDDDDDDDD', 'Tent stakes compared', 'Trail Jane ', 'trailjane')],
       }
 
-      expect(await lookup()).toEqual({ pending: 4, attempted: 4, found: 2, unavailable: 1, failed: 1, remaining: 1 })
+      expect(await lookup()).toEqual({ pending: 4, storedUnavailable: 0, attempted: 4, retried: 0, found: 2, unavailable: 1, failed: 1, remaining: 1 })
       const callsFor = (id: string) => youtubeCalls.filter((call) => call === id).length
       // Most cited first; one call each for a hit and a 404, two retries for the server error, one for the rate limit.
       expect(youtubeCalls[0]).toBe('AAAAAAAAAAA')
@@ -337,14 +407,68 @@ describe('cited social posts and source owners', () => {
         ['https://youtube.com/watch?v=CCCCCCCCCCC', 'unknown', null],
         ['https://youtube.com/watch?v=DDDDDDDDDDD', 'other', 'Tent stakes compared'],
       ])
-      // Two rows are unplaced; only the one whose request failed is still worth a lookup.
-      expect(body).toMatchObject({ ownerUnknown: 2, lookupPending: 1 })
+      // Two rows are unplaced: one whose request failed, still worth a lookup, and one YouTube has no record of.
+      expect(body).toMatchObject({ ownerUnknown: 2, lookupPending: 1, lookupUnavailable: 1 })
 
       youtubeCalls = []
       youtube.CCCCCCCCCCC = [ok('CCCCCCCCCCC', 'Four-season tent teardown', 'Summit Gear', 'summitgear')]
-      expect(await lookup()).toEqual({ pending: 1, attempted: 1, found: 1, unavailable: 0, failed: 0, remaining: 0 })
+      expect(await lookup()).toEqual({ pending: 1, storedUnavailable: 1, attempted: 1, retried: 0, found: 1, unavailable: 0, failed: 0, remaining: 0 })
       expect(youtubeCalls).toEqual(['CCCCCCCCCCC'])
-      expect(await lookup()).toEqual({ pending: 0, attempted: 0, found: 0, unavailable: 0, failed: 0, remaining: 0 })
+      expect(await lookup()).toEqual({ pending: 0, storedUnavailable: 1, attempted: 0, retried: 0, found: 0, unavailable: 0, failed: 0, remaining: 0 })
+    })
+
+    it('stores a refusal that is about the video, and stores nothing when YouTube refuses the request itself', async () => {
+      answer(run(1), 'best four season tent', 'openai', ['AAAAAAAAAAA', 'BBBBBBBBBBB', 'CCCCCCCCCCC'].map((id) => `https://www.youtube.com/watch?v=${id}`))
+      youtube = {
+        // Embedding turned off: 403 with the status text as the whole body.
+        AAAAAAAAAAA: [() => new Response('Forbidden', { status: 403, headers: { 'content-type': 'application/json; charset=UTF-8' } })],
+        // The request itself refused, then the video's record on the next call.
+        BBBBBBBBBBB: [() => new Response(REQUEST_REFUSED, { status: 403 }), ok('BBBBBBBBBBB', 'Tent stakes compared', 'Trail Jane', 'trailjane')],
+        // An id YouTube does not read as a video: 400 with a plain body.
+        CCCCCCCCCCC: [() => new Response('Bad Request', { status: 400 })],
+      }
+
+      expect(await lookup()).toEqual({ pending: 3, storedUnavailable: 0, attempted: 3, retried: 0, found: 0, unavailable: 2, failed: 1, remaining: 1 })
+      // A refused request is not sent again within the call.
+      expect(youtubeCalls.filter((call) => call === 'BBBBBBBBBBB')).toHaveLength(1)
+      expect(db.select().from(citedSourceDetails).all().map((row) => [row.url, row.status, row.httpStatus]).sort()).toEqual([
+        [OWN_VIDEO, 'unavailable', 403],
+        ['https://youtube.com/watch?v=CCCCCCCCCCC', 'unavailable', 400],
+      ])
+
+      // The video YouTube said nothing about is asked again; the two stored ones are not.
+      youtubeCalls = []
+      expect(await lookup()).toEqual({ pending: 1, storedUnavailable: 2, attempted: 1, retried: 0, found: 1, unavailable: 0, failed: 0, remaining: 0 })
+      expect(youtubeCalls).toEqual(['BBBBBBBBBBB'])
+    })
+
+    it('asks again about a video stored as unavailable only with retryUnavailable: after the never-asked ones, least recently asked first', async () => {
+      const sweep = run(1)
+      answer(sweep, 'best four season tent', 'openai', ['AAAAAAAAAAA', 'BBBBBBBBBBB', 'CCCCCCCCCCC'].map((id) => `https://www.youtube.com/watch?v=${id}`))
+      answer(sweep, 'northwind tent review', 'openai', ['https://youtu.be/AAAAAAAAAAA'])
+      // The most cited video was asked two days ago, the other one four days ago.
+      unavailableRecord(OWN_VIDEO, 403, 2)
+      unavailableRecord(OTHER_VIDEO, 404, 4)
+      youtube = {
+        AAAAAAAAAAA: [ok('AAAAAAAAAAA', 'Winter tent setup in 4 minutes', 'Northwind Outfitters', 'NorthwindOutfitters')],
+        CCCCCCCCCCC: [ok('CCCCCCCCCCC', 'Four-season tent teardown', 'Summit Gear', 'summitgear')],
+      }
+
+      // Room for two: the video with no record, then the one asked longest ago, which is still unavailable.
+      expect(await lookup({ retryUnavailable: true, limit: 2 })).toEqual({ pending: 1, storedUnavailable: 2, attempted: 2, retried: 1, found: 1, unavailable: 1, failed: 0, remaining: 0 })
+      expect([...youtubeCalls].sort()).toEqual(['BBBBBBBBBBB', 'CCCCCCCCCCC'])
+
+      // Asked a moment ago, that one now waits behind the video asked two days ago.
+      youtubeCalls = []
+      expect(await lookup({ retryUnavailable: true, limit: 1 })).toEqual({ pending: 0, storedUnavailable: 2, attempted: 1, retried: 1, found: 1, unavailable: 0, failed: 0, remaining: 0 })
+      expect(youtubeCalls).toEqual(['AAAAAAAAAAA'])
+
+      expect(db.select().from(citedSourceDetails).all().map((row) => [row.url, row.status, row.title, row.httpStatus]).sort()).toEqual([
+        [OWN_VIDEO, 'found', 'Winter tent setup in 4 minutes', null],
+        [OTHER_VIDEO, 'unavailable', null, 404],
+        ['https://youtube.com/watch?v=CCCCCCCCCCC', 'found', 'Four-season tent teardown', null],
+      ])
+      expect(await readBody()).toMatchObject({ lookupPending: 0, lookupUnavailable: 1 })
     })
 
     it('asks about at most `limit` videos, most cited first, and leaves probes out', async () => {
@@ -355,7 +479,7 @@ describe('cited social posts and source owners', () => {
       answer(probe, 'best four season tent', 'openai', ['https://www.youtube.com/watch?v=PPPPPPPPPPP'])
       youtube = { BBBBBBBBBBB: [ok('BBBBBBBBBBB', 'Tent stakes compared', 'Trail Jane', 'trailjane')] }
 
-      expect(await lookup({ limit: 1 })).toEqual({ pending: 2, attempted: 1, found: 1, unavailable: 0, failed: 0, remaining: 1 })
+      expect(await lookup({ limit: 1 })).toEqual({ pending: 2, storedUnavailable: 0, attempted: 1, retried: 0, found: 1, unavailable: 0, failed: 0, remaining: 1 })
       expect(youtubeCalls).toEqual(['BBBBBBBBBBB'])
     })
 
@@ -364,7 +488,7 @@ describe('cited social posts and source owners', () => {
       answer(run(1), 'best four season tent', 'openai', ids.map((id) => `https://www.youtube.com/watch?v=${id}`))
       for (const id of ids) youtube[id] = [() => new Response('Too Many Requests', { status: 429, headers: { 'retry-after': '3600' } })]
 
-      expect(await lookup()).toEqual({ pending: 6, attempted: 4, found: 0, unavailable: 0, failed: 4, remaining: 6 })
+      expect(await lookup()).toEqual({ pending: 6, storedUnavailable: 0, attempted: 4, retried: 0, found: 0, unavailable: 0, failed: 4, remaining: 6 })
       // One request each for the first group, no retry, and none for the rest.
       expect([...youtubeCalls].sort()).toEqual(ids.slice(0, 4))
       expect(db.select().from(citedSourceDetails).all()).toEqual([])
@@ -376,12 +500,12 @@ describe('cited social posts and source owners', () => {
       for (const id of ids) youtube[id] = [ok(id, 'Tent stakes compared', 'Trail Jane', 'trailjane')]
       youtubeLatencyMs = 61_000
 
-      expect(await lookup()).toEqual({ pending: 5, attempted: 4, found: 4, unavailable: 0, failed: 0, remaining: 1 })
-      expect(await lookup()).toEqual({ pending: 1, attempted: 1, found: 1, unavailable: 0, failed: 0, remaining: 0 })
+      expect(await lookup()).toEqual({ pending: 5, storedUnavailable: 0, attempted: 4, retried: 0, found: 4, unavailable: 0, failed: 0, remaining: 1 })
+      expect(await lookup()).toEqual({ pending: 1, storedUnavailable: 0, attempted: 1, retried: 0, found: 1, unavailable: 0, failed: 0, remaining: 0 })
     })
 
     it('refuses an invalid body', async () => {
-      for (const payload of [{ limit: 0 }, { limit: 201 }, { window: '7d' }]) {
+      for (const payload of [{ limit: 0 }, { limit: 201 }, { window: '7d' }, { retryUnavailable: 'yes' }]) {
         const response = await app.inject({ method: 'POST', url: '/api/v1/projects/northwind/citations/social/lookup', payload })
         expect(response.statusCode).toBe(400)
       }
@@ -430,6 +554,59 @@ describe('cited social posts and source owners', () => {
       // One thread link beats the subreddit that holds it.
       await set({ pattern: 'https://old.reddit.com/r/CampingGear/comments/1ABC2D/best_four_season_tent/', owner: 'competitor', competitor: 'summitgear.example' })
       expect((await readBody('platform=reddit')).posts[0]).toMatchObject({ owner: 'competitor', ownerCompetitor: 'summitgear.example', ownerPattern: 'reddit.com/r/campinggear/comments/1abc2d' })
+    })
+
+    it('keeps a competitor\'s source owner on record once the competitor is removed, says it is stale, and lets it decide nothing', async () => {
+      seedSweeps()
+      db.insert(competitors).values({ id: crypto.randomUUID(), projectId, domain: 'ridgeline.example', createdAt: at(30) }).run()
+      await set({ pattern: 'tiktok.com/@summitgear', owner: 'competitor', competitor: 'summitgear.example' })
+
+      const tracked = await readBody('platform=tiktok')
+      expect(tracked.posts[0]).toMatchObject({ owner: 'competitor', ownerCompetitor: 'summitgear.example', ownerPattern: 'tiktok.com/@summitgear' })
+      // Ridgeline is tracked with no channel, community or profile on record.
+      expect(tracked).toMatchObject({ competitorsWithoutSourceOwner: ['ridgeline.example'], staleSourceOwners: 0 })
+
+      const summit = db.select().from(competitors).all().find((row) => row.domain === 'summitgear.example')!
+      expect((await app.inject({ method: 'DELETE', url: `/api/v1/projects/northwind/competitors/${summit.id}` })).statusCode).toBe(204)
+
+      const removed = await readBody('platform=tiktok')
+      // The link still names its account, so the row reads other.
+      expect(removed.posts[0]).toMatchObject({ owner: 'other', ownerCompetitor: null, ownerPattern: null })
+      expect(removed.byOwner).toEqual([{ owner: 'other', competitor: null, posts: 1, answers: 1 }])
+      expect(removed.groups).toEqual([
+        { type: 'account', key: 'tiktok.com/@summitgear', name: '@summitgear', platform: 'tiktok', owner: 'other', ownerCompetitor: null, posts: 1, answers: 1 },
+      ])
+      expect(removed).toMatchObject({ competitorsWithoutSourceOwner: ['ridgeline.example'], staleSourceOwners: 1 })
+      expect((await readBody('owner=competitor')).total).toBe(0)
+      expect((await list()).owners).toMatchObject([{ pattern: 'tiktok.com/@summitgear', owner: 'competitor', competitorDomain: 'summitgear.example', stale: true }])
+
+      // Tracked again, the same source owner decides again.
+      db.insert(competitors).values({ id: crypto.randomUUID(), projectId, domain: 'summitgear.example', createdAt: at(0) }).run()
+      const back = await readBody('platform=tiktok')
+      expect(back.posts[0]).toMatchObject({ owner: 'competitor', ownerCompetitor: 'summitgear.example' })
+      expect(back).toMatchObject({ competitorsWithoutSourceOwner: ['ridgeline.example'], staleSourceOwners: 0 })
+      expect((await list()).owners).toMatchObject([{ pattern: 'tiktok.com/@summitgear', stale: false }])
+    })
+
+    it('keeps a one-video owner that version 7.141.0 stored in lowercase working, and reaches it by the video\'s real spelling', async () => {
+      answer(run(1), 'best four season tent', 'openai', ['https://www.youtube.com/watch?v=mxqBK5TdsmA', 'https://www.youtube.com/watch?v=AbCdEfGhIjK'])
+      owner('youtube.com/watch?v=mxqbk5tdsma', 'own')
+      owner('youtube.com/watch?v=abcdefghijk', 'own')
+      expect((await readBody()).posts.map((post) => [post.url, post.owner])).toEqual([
+        ['https://youtube.com/watch?v=AbCdEfGhIjK', 'own'],
+        ['https://youtube.com/watch?v=mxqBK5TdsmA', 'own'],
+      ])
+
+      // Setting the video again reaches its row and writes the id the way YouTube does.
+      const reset = await set({ pattern: 'https://youtu.be/mxqBK5TdsmA', owner: 'competitor', competitor: 'summitgear.example' })
+      expect(sourceOwnerDtoSchema.parse(reset.json())).toMatchObject({ pattern: 'youtube.com/watch?v=mxqBK5TdsmA', owner: 'competitor', competitorDomain: 'summitgear.example' })
+      // Removing by the real spelling reaches a row still stored in lowercase.
+      expect((await remove('https://www.youtube.com/watch?v=AbCdEfGhIjK')).statusCode).toBe(204)
+      expect((await list()).owners.map((entry) => [entry.pattern, entry.owner])).toEqual([['youtube.com/watch?v=mxqBK5TdsmA', 'competitor']])
+      expect((await readBody()).posts.map((post) => [post.url, post.owner, post.ownerPattern])).toEqual([
+        ['https://youtube.com/watch?v=AbCdEfGhIjK', 'unknown', null],
+        ['https://youtube.com/watch?v=mxqBK5TdsmA', 'competitor', 'youtube.com/watch?v=mxqBK5TdsmA'],
+      ])
     })
 
     it.each([

@@ -206,9 +206,9 @@ canonry traffic activate <project> --source <source-id>
 canonry schedule set <project> --kind traffic-sync --cron "*/15 * * * *" --source <source-id>
 ```
 
-Connecting a source syncs it once; it does not schedule it. Without the schedule the watermark drifts and a later pull becomes unbounded.
+Connecting Queue pull as the active source creates or repoints the project's `traffic-sync` schedule. If Canonry staged the source, activate it first. Use `schedule set` to change the cadence. Direct push needs no schedule.
 
-**Use a 15-minute cadence, not daily.** Retention bounds how much a failed sync can recover: at `*/15` a sync can fail repeatedly and still catch up inside a 4-day window; at daily, one failure risks the gap. Cadence costs no extra queue operations, since operations scale with message count rather than pull count.
+New schedules run every 30 minutes. The example shortens that to 15 minutes if a backlog builds. Keep enough time for retries before messages expire from the queue.
 
 ---
 

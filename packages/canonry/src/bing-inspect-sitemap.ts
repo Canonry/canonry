@@ -99,7 +99,7 @@ export async function executeBingInspectSitemap(
     log.info('sitemap.fetch', { runId, projectId, sitemapUrl })
 
     phase = OutcomePhases.crawl
-    const sitemapUrls = await fetchAndParseSitemap(sitemapUrl)
+    const sitemapUrls = await fetchAndParseSitemap(sitemapUrl, conn.siteUrl)
     total = sitemapUrls.length
     log.info('sitemap.parsed', { runId, projectId, urlCount: sitemapUrls.length, sitemapUrl })
 

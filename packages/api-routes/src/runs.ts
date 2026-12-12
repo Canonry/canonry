@@ -37,6 +37,7 @@ import {
   parseRunError,
   serializeRunError,
   readCitationState,
+  externalCitationEvidence,
   retrievedSourceSchema,
   type RetrievedSource,
   OVERVIEW_ACTIVITY_DEFAULT_DAYS,
@@ -88,6 +89,22 @@ export interface RunRoutesOptions {
 
 export async function runRoutes(app: FastifyInstance, opts: RunRoutesOptions) {
   const routeFamilies = providerRouteFamilies(opts.providerAdapters)
+  function selectedProviders(selection: string[] | undefined) {
+    if (!selection) return undefined
+    const normalized = selection.map(name => name.toLowerCase())
+    const validNames = opts.validProviderNames ?? []
+    if (validNames.length) {
+      const invalid = invalidProviderSelections(normalized, validNames, opts.providerAdapters, ProviderWorkflows['visibility-sweep'])
+      if (invalid.length) {
+        throw validationError(`Invalid provider(s): ${invalid.join(', ')}. Must be one of: ${validNames.join(', ')}`, {
+          invalidProviders: invalid,
+          validProviders: validNames,
+        })
+      }
+    }
+    return normalized
+  }
+
   // POST /projects/:name/runs — trigger a run
   app.post<{
     Params: { name: string }
@@ -100,22 +117,7 @@ export async function runRoutes(app: FastifyInstance, opts: RunRoutesOptions) {
     const kind = body.kind ?? RunKinds['answer-visibility']
     const trigger = body.trigger ?? RunTriggers.manual
     assertPublishedMeasurementPlanForSweep(app.db, { projectId: project.id, kind, trigger })
-    const rawProviders = body.providers
-    if (rawProviders?.length) {
-      const normalized = rawProviders.map(p => p.trim().toLowerCase()).filter(Boolean)
-      const validNames = opts.validProviderNames ?? []
-      if (validNames.length) {
-        const invalid = invalidProviderSelections(normalized, validNames, opts.providerAdapters, ProviderWorkflows['visibility-sweep'])
-        if (invalid.length) {
-          throw validationError(`Invalid provider(s): ${invalid.join(', ')}. Must be one of: ${validNames.join(', ')}`, {
-            invalidProviders: invalid,
-            validProviders: validNames,
-          })
-        }
-      }
-      rawProviders.splice(0, rawProviders.length, ...normalized)
-    }
-    const providers = rawProviders?.length ? rawProviders : undefined
+    const providers = selectedProviders(body.providers)
     const revisionProviders = activeRevisionProviders(app.db, project.id)
     assertProviderRouteScope(request, providers ?? [], [...project.providers, ...revisionProviders], routeFamilies)
 
@@ -600,6 +602,9 @@ export async function runRoutes(app: FastifyInstance, opts: RunRoutesOptions) {
   app.post<{
     Body: { kind?: string; providers?: string[]; dispatchMode?: string; force?: boolean }
   }>('/runs', async (request, reply) => {
+    const selection = runTriggerRequestSchema.shape.providers.safeParse(request.body?.providers)
+    if (!selection.success) throw validationError('Supply at least one named provider or omit providers to use the configured roster.')
+    const providers = selectedProviders(selection.data)
     // A project-scoped key may only trigger runs for ITS project — restrict the
     // batch to that project so it can never queue runs for a sibling.
     const scopedProjectId = request.apiKey?.projectId
@@ -621,23 +626,6 @@ export async function runRoutes(app: FastifyInstance, opts: RunRoutesOptions) {
     const batchEligibleProviders = opts.getBatchEligibleProviderNames?.() ?? null
     const force = request.body?.force
     if (force !== undefined && typeof force !== 'boolean') throw validationError('"force" must be a boolean')
-
-    const rawProviders = request.body?.providers
-    if (rawProviders?.length) {
-      const normalized = rawProviders.map(p => p.trim().toLowerCase()).filter(Boolean)
-      const validNames = opts.validProviderNames ?? []
-      if (validNames.length) {
-        const invalid = invalidProviderSelections(normalized, validNames, opts.providerAdapters, ProviderWorkflows['visibility-sweep'])
-        if (invalid.length) {
-          throw validationError(`Invalid provider(s): ${invalid.join(', ')}. Must be one of: ${validNames.join(', ')}`, {
-            invalidProviders: invalid,
-            validProviders: validNames,
-          })
-        }
-      }
-      rawProviders.splice(0, rawProviders.length, ...normalized)
-    }
-    const providers = rawProviders?.length ? rawProviders : undefined
 
     const now = new Date().toISOString()
     const results = []
@@ -1073,6 +1061,7 @@ function loadRunDetail(app: FastifyInstance, run: typeof runs.$inferSelect) {
       displayName: projects.displayName,
       canonicalDomain: projects.canonicalDomain,
       ownedDomains: projects.ownedDomains,
+      ownedUrlPrefixes: projects.ownedUrlPrefixes,
       aliases: projects.aliases,
     })
     .from(projects)
@@ -1099,6 +1088,7 @@ function loadRunDetail(app: FastifyInstance, run: typeof runs.$inferSelect) {
       answerMentioned: querySnapshots.answerMentioned,
       mentionIdentity: querySnapshots.mentionIdentity,
       answerText: querySnapshots.answerText,
+      rescoredOwnership: querySnapshots.rescoredOwnership,
       citedDomains: querySnapshots.citedDomains,
       citedUrls: querySnapshots.citedUrls,
       captureStatus: querySnapshots.captureStatus,
@@ -1135,9 +1125,9 @@ function loadRunDetail(app: FastifyInstance, run: typeof runs.$inferSelect) {
         && source !== null
         && typeof (source as { uri?: unknown }).uri === 'string',
     )
+    const prefixes = (s.rescoredOwnership ?? run.citationOwnership)?.ownedUrlPrefixes ?? project?.ownedUrlPrefixes ?? []
     const competitiveSignals = competitiveSignalResolver.resolve({
-      citedDomains: s.citedDomains,
-      groundingSources: signalGroundingSources,
+      ...externalCitationEvidence(s, signalGroundingSources, prefixes),
       answerText: s.answerText,
     })
     const resolvedMention = mentionResolver ? mentionResolver.resolve(s) : null

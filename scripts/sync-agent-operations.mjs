@@ -9,19 +9,14 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'
 // the generator rather than the canonical guide because the guide also becomes
 // the external hosts' SKILL.md and MCP resource, where Aero internals are noise.
 const AERO_PREFACE = [
-  '> **Built-in Aero:** your available `canonry_*` tools are already loaded, and',
-  '> you read this guide through `read_skill_doc` (slug `agent-operations`). Your',
-  '> catalog does not include `canonry_help` or `canonry_load_toolkit`; the',
-  '> connection and navigation steps below are for external MCP hosts. It also',
-  '> leaves out the provider connection actions the guide names',
-  '> (`canonry_provider_test`, `canonry_provider_settings_update` and',
-  "> `canonry_providers_reload`): they spend on or change the operator's",
-  '> install-wide provider accounts, so the operator runs them from the dashboard',
-  "> or CLI. Your project-scoped tools use the current session's project.",
-  '> Dashboard selections are not passed to chat: resolve the requested Property,',
-  '> market, filters, or page before making a scoped claim. The',
-  '> `portfolio-analysis` and `site-health` skill docs cover those investigations',
-  '> for Simple and Advanced portfolios.',
+  '> **Built-in Aero:** use the current project. Check the Property, market,',
+  '> filters and page because chat does not inherit dashboard selections.',
+  '> Use `read_skill_doc` for `portfolio-analysis` and `site-health`.',
+  '> External hosts use `canonry_help` and `canonry_load_toolkit`.',
+  '> Leave `canonry_provider_test`, `canonry_provider_settings_update` and',
+  '> `canonry_providers_reload` to the administrator. Only operators can use',
+  '> `canonry_telemetry_get`, `canonry_telemetry_update` and `canonry_logs_list`.',
+  '> None of those eight tools is available in Aero.',
   '',
   '',
 ].join('\n')

@@ -8,6 +8,8 @@ import type {
   TrafficConnectCloudflareResponse,
   TrafficEventEntry,
   TrafficEventsResponse,
+  TrafficPageEntry,
+  TrafficPagesResponse,
   TrafficSeriesGranularity,
   TrafficSourceDto,
   TrafficSampleClassifier,
@@ -15,7 +17,7 @@ import type {
   TrafficStatusResponse,
   TrafficSyncResponse,
 } from '@canonry/canonry-contracts'
-import { AgentTrustLevels, BrowserAgentRequestKinds, RunStatuses, TRAFFIC_EVENT_GROUP_BY_HINT, TRAFFIC_EVENT_KIND_FILTER_HINT, TrafficEventKinds, trafficSeriesGranularitySchema, describeError, formatPercent, parseTrafficAnalyticsPeriod, parseTrafficEventGroupBy, parseTrafficEventKindFilter, shellQuote, WINDOW_SETS } from '@canonry/canonry-contracts'
+import { AgentTrustLevels, aiReferralEngineSchema, BrowserAgentRequestKinds, RunStatuses, TRAFFIC_EVENT_GROUP_BY_HINT, TRAFFIC_PAGES_PATH_CLASS_HINT, TrafficPagesQueryClassBases, TrafficPagesScopeModes, parseTrafficPagesPathClasses, trafficPagesSortSchema, TRAFFIC_EVENT_KIND_FILTER_HINT, TrafficEventKinds, trafficSeriesGranularitySchema, describeError, formatPercent, parseTrafficAnalyticsPeriod, parseTrafficEventGroupBy, parseTrafficEventKindFilter, shellQuote, WINDOW_SETS } from '@canonry/canonry-contracts'
 import fs from 'node:fs'
 import { getCloudflareTrafficConnectionBySourceId } from '../cloudflare-traffic-config.js'
 import {
@@ -29,7 +31,7 @@ import {
 } from '../cloudflare-worker-deploy.js'
 import { createApiClient } from '../client.js'
 import { CliError, isMachineFormat, usageError } from '../cli-error.js'
-import { emitJsonl, printJson } from '../cli-output.js'
+import { emitJsonl, emitJsonlPage, printJson } from '../cli-output.js'
 import { loadConfigRaw } from '../config.js'
 
 export const DEFAULT_CLOUDFLARE_QUEUE_RETENTION_SECONDS = 345_600
@@ -789,6 +791,9 @@ export async function trafficSync(project: string, opts: {
   if (result.selfTrafficExcluded > 0) {
     console.log(`  Self-traffic excl: ${result.selfTrafficExcluded}  (Canonry's own tooling, dropped before rollup)`)
   }
+  if (result.logImportCoveredEvents) {
+    console.log(`  Left to log import: ${result.logImportCoveredEvents}  (an access-log import already read these requests; not counted again)`)
+  }
   console.log(`  Crawler hits:     ${result.crawlerHits}  (${result.crawlerBucketRows} hourly bucket${result.crawlerBucketRows === 1 ? '' : 's'})`)
   console.log(`  AI user fetches:  ${result.aiUserFetchHits}  (${result.aiUserFetchBucketRows} hourly bucket${result.aiUserFetchBucketRows === 1 ? '' : 's'})`)
   console.log(`  Likely fake agents: ${result.aiUserFetchLikelyFakeHits}  (claimed an AI agent; not counted as AI user fetches)`)
@@ -1023,6 +1028,16 @@ export async function trafficStatus(project: string, opts: { format?: string }):
     return
   }
 
+  printTrafficSources(details)
+}
+
+export async function trafficSource(project: string, id: string, format?: string): Promise<void> {
+  const source = await createApiClient().trafficGetSource(project, id)
+  if (isMachineFormat(format)) return printJson(source)
+  printTrafficSources([source])
+}
+
+function printTrafficSources(details: TrafficStatusResponse['sources']): void {
   for (const d of details) {
     console.log(`Source ${d.id} (${d.sourceType})`)
     console.log(`  Display name:    ${d.displayName}`)
@@ -1096,6 +1111,17 @@ function formatEventLine(event: TrafficEventEntry): string {
         event.sourceDomain,
         event.landingPathNormalized,
         `${event.hits} hits`,
+        `(paid ${event.paidHits} · organic ${event.organicHits} · unclassified ${event.unknownHits})`,
+      ].join('  ')
+    case TrafficEventKinds['social-referral']:
+      return [
+        event.tsHour,
+        'social-referral',
+        event.platform,
+        event.evidenceType,
+        event.sourceDomain,
+        event.landingPathNormalized,
+        `${event.hits} hits  HTTP ${event.status}  ${event.landedHits} landings`,
         `(paid ${event.paidHits} · organic ${event.organicHits} · unclassified ${event.unknownHits})`,
       ].join('  ')
   }
@@ -1275,6 +1301,19 @@ export async function trafficEvents(project: string, opts: {
   console.log(`    paid:                       ${result.totals.aiReferralPaidHits}`)
   console.log(`    organic:                    ${result.totals.aiReferralOrganicHits}`)
   console.log(`    unclassified:               ${result.totals.aiReferralUnknownHits}  (ingested before paid/organic classification)`)
+  const socialStart = result.series.socialReferralCoverageStart
+  if (socialStart && socialStart > result.windowStart) {
+    console.log(`  Social referral coverage began ${socialStart}. Earlier hours are unmeasured.`)
+  } else if (opts.kind?.split(',').includes(TrafficEventKinds['social-referral']) && result.totals.socialReferralHits === undefined) {
+    console.log('  Social referrals were not measured in this window.')
+  }
+  if (result.totals.socialReferralHits !== undefined) {
+    console.log(`  Social referral requests:      ${result.totals.socialReferralHits}`)
+    console.log(`  Social referral landings:      ${result.totals.socialReferralLandedHits ?? 0}  (+${result.totals.socialReferralRedirectedHits ?? 0} redirect hops excluded)`)
+    console.log(`    paid:                       ${result.totals.socialReferralPaidHits ?? 0}`)
+    console.log(`    organic:                    ${result.totals.socialReferralOrganicHits ?? 0}`)
+    console.log(`    unclassified:               ${result.totals.socialReferralUnknownHits ?? 0}`)
+  }
   console.log('')
 
   if (result.groups) {
@@ -1304,6 +1343,235 @@ export async function trafficEvents(project: string, opts: {
     console.log('')
     console.log(`  Showing ${result.eventRows.returned} of ${result.eventRows.total} rows. Next page: --cursor ${result.eventRows.nextCursor}`)
   }
+}
+
+/**
+ * Per page: AI crawler hits, AI user fetches, AI referral arrivals and cited
+ * answers over one window, in one read. Redirect hops and search-engine
+ * crawlers are counted apart; cited answers are split by query class.
+ */
+export async function trafficPages(project: string, opts: {
+  since?: string
+  until?: string
+  source?: string
+  domain?: string
+  path?: string
+  pathClass?: string
+  sort?: string
+  engine?: string
+  limit?: number
+  cursor?: string
+  format?: string
+}): Promise<void> {
+  const sort = opts.sort === undefined ? undefined : trafficPagesSortSchema.safeParse(opts.sort)
+  if (sort && !sort.success) {
+    const allowed = trafficPagesSortSchema.options.join(', ')
+    throw new CliError({
+      code: 'TRAFFIC_INVALID_SORT',
+      message: `--sort must be one of: ${allowed}`,
+      displayMessage: `Error: --sort must be one of: ${allowed}`,
+      details: { project, sort: opts.sort },
+    })
+  }
+  if (opts.pathClass !== undefined && !parseTrafficPagesPathClasses(opts.pathClass)) {
+    throw new CliError({
+      code: 'TRAFFIC_INVALID_PATH_CLASS',
+      message: `--path-class must be ${TRAFFIC_PAGES_PATH_CLASS_HINT}`,
+      displayMessage: `Error: --path-class must be ${TRAFFIC_PAGES_PATH_CLASS_HINT}`,
+      details: { project, pathClass: opts.pathClass },
+    })
+  }
+  const engine = opts.engine === undefined ? undefined : aiReferralEngineSchema.safeParse(opts.engine)
+  if (engine && !engine.success) {
+    const allowed = aiReferralEngineSchema.options.join(', ')
+    throw new CliError({
+      code: 'TRAFFIC_INVALID_ENGINE',
+      message: `--engine must be one of: ${allowed}`,
+      displayMessage: `Error: --engine must be one of: ${allowed}`,
+      details: { project, engine: opts.engine },
+    })
+  }
+
+  const result: TrafficPagesResponse = await createApiClient().trafficPages(project, {
+    since: opts.since,
+    until: opts.until,
+    sourceId: opts.source,
+    domain: opts.domain,
+    path: opts.path,
+    pathClass: opts.pathClass,
+    sort: sort?.data,
+    engine: engine?.data,
+    limit: opts.limit,
+    cursor: opts.cursor,
+  })
+
+  if (opts.format === 'jsonl') {
+    // A header with the window, scope and totals, then one self-contained
+    // record per page: each carries the project and window it was read over.
+    const { pages, ...header } = result
+    emitJsonlPage(
+      { kind: 'traffic-pages-header', project, ...header },
+      // The field names `traffic events` stamps, but `windowEnd` is the
+      // window's exclusive end (`window.until`), where `traffic events`
+      // stamps its inclusive `until`. It is not named `until`: as a flag,
+      // that reads through the end of its hour.
+      pages.map((page) => ({ kind: 'traffic-page', project, windowStart: result.window.since, windowEnd: result.window.until, ...page })),
+    )
+    if (result.nextCursor) console.error(`Showing ${result.returned} of ${result.total} pages. Next page: --cursor ${result.nextCursor}`)
+    if (result.pagingUntil) console.error(pagingHint(result.window.since, result.pagingUntil))
+    return
+  }
+  if (isMachineFormat(opts.format)) {
+    printJson(result)
+    return
+  }
+
+  printTrafficPages(project, result)
+}
+
+function printTrafficPages(project: string, result: TrafficPagesResponse): void {
+  const { traffic, citations, scope } = result
+  console.log(`AI traffic and cited answers per page for "${project}"  ${result.window.since}  →  ${result.window.until}`)
+  const filterNotes = [
+    result.filters.sourceId ? `source ${result.filters.sourceId} (traffic only)` : null,
+    result.filters.domain ? `cited pages on ${result.filters.domain}` : null,
+    result.filters.path ? `path ${result.filters.path}*` : null,
+    result.filters.pathClasses.length > 0 ? `class ${result.filters.pathClasses.join(', ')}` : null,
+  ].filter((note): note is string => note !== null)
+  if (filterNotes.length > 0) console.log(`  Filtered to ${filterNotes.join(' · ')}`)
+  // One engine: what stands for it in each half. The cited line below says
+  // when no sweep provider answers as it.
+  const engine = scope.engine
+  if (engine !== null) {
+    const answers = engine.sweepProviders.length > 0 ? `; cited answers from ${engine.sweepProviders.join(', ')}` : ''
+    const unmeasured = [traffic.aiCrawlerHits, traffic.searchEngineCrawlerHits, traffic.aiUserFetchHits, traffic.aiReferralArrivals]
+      .some((value) => value === null)
+    const legend = unmeasured ? ` A — marks a figure ${engine.operator} has no bot or referrer for: not measured.` : ''
+    console.log(`  Engine ${engine.label}: traffic from ${engine.operator}'s bots and referrals${answers}.${legend}`)
+  }
+  if (scope.mode === TrafficPagesScopeModes.advanced) {
+    console.log(`  Advanced portfolio, plan revision ${scope.planRevision ?? '?'}: project-wide, because traffic rows keep no host (no Property, Target or market split)`)
+  }
+
+  // A figure the engine's operator has no bot or referrer for is null, and so
+  // is a cited figure nothing measured: not measured, never 0.
+  const figure = (value: number | null) => (value === null ? '—' : String(value))
+  const line = (label: string, value: string) => console.log(`  ${label.padEnd(30)}${value}`)
+  line('AI crawler hits:', traffic.aiCrawlerHits === null ? '—' : `${traffic.aiCrawlerHits}  (${figure(traffic.aiCrawlerVerifiedHits)} verified)`)
+  line('Search-engine crawler hits:', traffic.searchEngineCrawlerHits === null ? '—' : `${traffic.searchEngineCrawlerHits}  (Googlebot, Bingbot, ...; not AI crawling)`)
+  line('AI user fetches:', figure(traffic.aiUserFetchHits))
+  const unknownArrivals = (traffic.aiReferralUnknownArrivals ?? 0) > 0
+    ? ` · unclassified ${traffic.aiReferralUnknownArrivals}, stored before the paid/organic split`
+    : ''
+  line('AI referral arrivals:', traffic.aiReferralArrivals === null
+    ? '—'
+    : `${traffic.aiReferralArrivals}  (organic ${figure(traffic.aiReferralOrganicArrivals)} · paid ${figure(traffic.aiReferralPaidArrivals)}${unknownArrivals})`)
+  const hops = traffic.redirectHops
+  line('Redirect hops, counted apart:', `AI crawler ${figure(hops.aiCrawler)} · search engines ${figure(hops.searchEngineCrawler)} · user fetches ${figure(hops.aiUserFetch)} · referrals ${figure(hops.aiReferral)}`)
+  // A source connected but never synced needs a sync, not another source. The
+  // API syncs only an active source, and --source can name a paused or
+  // archived one. Activating a source pauses the others, so the advice points
+  // to each source's status rather than to `traffic activate`.
+  const neverSynced = traffic.sourcesNeverSynced
+  const syncAdvice = `\`canonry traffic sync ${shellQuote(project)} --source <id>\` once it is active; \`canonry traffic sources ${shellQuote(project)}\` lists the sources and their status.`
+  if (traffic.coverageStart === null) {
+    const advice = neverSynced > 0
+      ? `${neverSynced === 1 ? 'A selected source has' : `${neverSynced} selected sources have`} never synced: sync ${neverSynced === 1 ? 'it' : 'each'} with ${syncAdvice}`
+      : `Connect a source with \`canonry traffic connect <provider> ${shellQuote(project)}\`, or check the connected ones with \`canonry traffic sources ${shellQuote(project)}\`.`
+    console.log(`  No traffic was ever stored for this selection: every traffic figure is unmeasured, not zero. ${advice}`)
+  } else {
+    if (traffic.coverageStart > result.window.since) console.log(`  Traffic recording began ${traffic.coverageStart}; earlier hours read 0 because nothing was recording.`)
+    // The newest sync, then the first hour some selected source has not
+    // delivered. Several causes can set that hour (a source that stopped, one
+    // that never synced, a queue whose next pull can bring earlier requests),
+    // so it is named once, apart from the warnings that name each cause.
+    const readThrough = traffic.recordedThrough !== null && traffic.recordedThrough < result.window.until
+      ? `Sources were read through ${traffic.recordedThrough}`
+      : null
+    if (traffic.partialFrom !== null) {
+      const partial = `the figures can miss traffic not read yet, so a 0 there is not measured.`
+      console.log(readThrough === null ? `  From ${traffic.partialFrom} ${partial}` : `  ${readThrough}; from ${traffic.partialFrom} ${partial}`)
+    } else if (readThrough !== null) {
+      console.log(`  ${readThrough}; later hours are not read yet.`)
+    }
+    // A source that stopped after the window ends read all of it.
+    const behind = traffic.allSourcesRecordedThrough
+    if (behind !== null && behind < result.window.until && (traffic.recordedThrough === null || behind < traffic.recordedThrough)) {
+      console.log(`  Warning: a source was read only through ${behind}: after it the figures can miss its traffic.`)
+    }
+    if (neverSynced > 0) {
+      const sources = neverSynced === 1 ? 'a selected source has' : `${neverSynced} selected sources have`
+      console.log(`  Warning: ${sources} never synced, so the figures can miss ${neverSynced === 1 ? 'its' : 'their'} traffic. Sync ${neverSynced === 1 ? 'it' : 'each'} with ${syncAdvice}`)
+    }
+    // Only hours inside the window that an older rule counted are worth a note.
+    if (traffic.aiReferralCountingChangedAt !== null && traffic.aiReferralCountingChangedAt > result.window.since) {
+      console.log(`  AI-referral arrivals counted once per visit since ${traffic.aiReferralCountingChangedAt}; earlier hours also counted later requests in a visit and read high.`)
+    }
+    if (traffic.aiUserFetchCountingChangedAt !== null && traffic.aiUserFetchCountingChangedAt > result.window.since) {
+      console.log(`  AI user fetches count only the page loads of browser agents (Google-Agent, Claude-Agent) from ${traffic.aiUserFetchCountingChangedAt}; earlier hours were counted differently and can read high or low.`)
+    }
+  }
+
+  const classified = scope.queryClassBasis !== TrafficPagesQueryClassBases.unavailable
+  const answersWord = (count: number) => `${count} answer${count === 1 ? '' : 's'}`
+  if (engine !== null && engine.sweepProviders.length === 0) {
+    console.log(`  Cited answers: no sweep provider answers as ${engine.label}, so no page has a cited figure.`)
+  } else if (citations.latestRun === null && engine !== null) {
+    // No command: a plan's sweep refuses a provider list of its own, and the project may ask none of these.
+    console.log(`  Cited answers: no sweep in this window holds an answer from ${engine.label}'s sweep providers (${engine.sweepProviders.join(', ')}), so no page has a cited figure.`)
+  } else if (citations.latestRun === null) {
+    console.log(`  Cited answers: no sweep in this window, so no page has a cited figure. Run one with \`canonry run ${shellQuote(project)}\`.`)
+  } else {
+    const answers = citations.answers
+    const split = classified
+      ? `non-brand ${answers.nonBrand ?? 0} · branded ${answers.branded ?? 0} · unclassified ${answers.unclassified}`
+      : `${answers.unclassified} unclassified: the project has no brand name or alias to split queries by`
+    const sweeps = `${citations.runCount} sweep${citations.runCount === 1 ? '' : 's'}${engine === null ? '' : ` with a ${engine.label} answer`}`
+    console.log(`  Cited answers: ${sweeps} in window, latest ${citations.latestRun.createdAt}; answers with captured pages: ${split}`)
+    if (citations.answersInBothClasses > 0) {
+      console.log(`    ${answersWord(citations.answersInBothClasses)} counted under both classes: the plan assigns the query with each`)
+    }
+    if (citations.answersPagesNotCaptured > 0) {
+      console.log(`    Left out: ${answersWord(citations.answersPagesNotCaptured)} stored before page capture, whose pages are unknown`)
+    }
+    if (citations.citedHosts.length > 1) console.log(`    Rows join pages of several own sites: ${citations.citedHosts.join(', ')}`)
+  }
+  console.log('')
+
+  if (result.pages.length === 0) {
+    console.log('  No page has traffic or cited answers in this window.')
+    return
+  }
+  const columns: Array<{ header: string; cell: (page: TrafficPageEntry) => string }> = [
+    { header: 'AI CRAWL', cell: (page) => figure(page.aiCrawlerHits) },
+    { header: 'SEARCH', cell: (page) => figure(page.searchEngineCrawlerHits) },
+    { header: 'USER FETCH', cell: (page) => figure(page.aiUserFetchHits) },
+    { header: 'ORGANIC ARRIVALS', cell: (page) => figure(page.aiReferralOrganicArrivals) },
+    { header: 'PAID ARRIVALS', cell: (page) => figure(page.aiReferralPaidArrivals) },
+    ...((traffic.aiReferralUnknownArrivals ?? 0) > 0
+      ? [{ header: 'UNCLASSIFIED ARRIVALS', cell: (page: TrafficPageEntry) => figure(page.aiReferralUnknownArrivals) }]
+      : []),
+    { header: 'CITED NON-BRAND', cell: (page) => figure(page.citedAnswers?.nonBrand ?? null) },
+    { header: 'CITED BRANDED', cell: (page) => figure(page.citedAnswers?.branded ?? null) },
+    { header: 'CITED UNCLASSIFIED', cell: (page) => figure(page.citedAnswers?.unclassified ?? null) },
+  ]
+  const pathWidth = Math.max(4, ...result.pages.map((page) => page.path.length))
+  const classWidth = Math.max(5, ...result.pages.map((page) => page.pathClass.length))
+  console.log(`  ${'PATH'.padEnd(pathWidth)}  ${'CLASS'.padEnd(classWidth)}  ${columns.map((column) => column.header).join('  ')}`)
+  for (const page of result.pages) {
+    const cells = columns.map((column) => column.cell(page).padStart(column.header.length))
+    console.log(`  ${page.path.padEnd(pathWidth)}  ${page.pathClass.padEnd(classWidth)}  ${cells.join('  ')}`)
+  }
+  if (result.nextCursor) {
+    console.log('')
+    console.log(`  Showing ${result.returned} of ${result.total} pages. Next page: --cursor ${result.nextCursor}`)
+    if (result.pagingUntil) console.log(`  ${pagingHint(result.window.since, result.pagingUntil)}`)
+  }
+}
+
+/** A sync into the window can refuse the next page; the API names a window out of its reach. */
+function pagingHint(since: string, pagingUntil: string): string {
+  return `A sync into this window can refuse the next page. To page while sources sync, read the first page again with --since ${since} --until ${pagingUntil}.`
 }
 
 /** Separate diagnostic: existing traffic/report headlines retain their meaning. */

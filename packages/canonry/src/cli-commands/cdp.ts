@@ -1,5 +1,5 @@
 import type { CliCommandSpec } from '../cli-dispatch.js'
-import { getString, requirePositional, stringOption, unknownSubcommand } from '../cli-command-helpers.js'
+import { getString, getStringArray, requirePositional, stringOption, unknownSubcommand } from '../cli-command-helpers.js'
 
 export const CDP_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
@@ -39,19 +39,19 @@ export const CDP_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['cdp', 'screenshot'],
-    usage: 'canonry cdp screenshot <query> [--targets <list>] [--format json]',
+    usage: 'canonry cdp screenshot <query> [--targets chatgpt|cdp:chatgpt] [--format json]',
     options: {
-      targets: stringOption(),
+      targets: { type: 'string', multiple: true },
     },
     run: async (input) => {
       const { cdpScreenshot } = await import('../commands/cdp.js')
       const query = requirePositional(input, 0, {
         command: 'cdp.screenshot',
-        usage: 'canonry cdp screenshot <query> [--targets <list>] [--format json]',
+        usage: 'canonry cdp screenshot <query> [--targets chatgpt|cdp:chatgpt] [--format json]',
         message: 'query is required',
       })
       await cdpScreenshot(query, {
-        targets: getString(input.values, 'targets'),
+        targets: getStringArray(input.values, 'targets')?.join(','),
         format: input.format,
       })
     },

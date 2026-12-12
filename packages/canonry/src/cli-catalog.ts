@@ -57,6 +57,10 @@ export const CLI_ROOT_SUMMARIES: Record<string, { section: string; summary: stri
     "section": "Projects",
     "summary": "Add, remove, list competitors and their aliases"
   },
+  "topics": {
+    "section": "Projects",
+    "summary": "Group tracked queries into topics you choose"
+  },
   "run": {
     "section": "Monitoring",
     "summary": "Trigger visibility sweeps"
@@ -69,6 +73,10 @@ export const CLI_ROOT_SUMMARIES: Record<string, { section: string; summary: stri
     "section": "Monitoring",
     "summary": "One-shot AI perception report"
   },
+  "snapshots": {
+    "section": "Monitoring",
+    "summary": "List stored query snapshots and compare two runs"
+  },
   "status": {
     "section": "Monitoring",
     "summary": "Show project summary"
@@ -76,6 +84,10 @@ export const CLI_ROOT_SUMMARIES: Record<string, { section: string; summary: stri
   "evidence": {
     "section": "Monitoring",
     "summary": "Show per-query results"
+  },
+  "answer-mentions": {
+    "section": "Monitoring",
+    "summary": "Count stored answers naming each brand by query and provider"
   },
   "answerability": {
     "section": "Monitoring",
@@ -91,7 +103,7 @@ export const CLI_ROOT_SUMMARIES: Record<string, { section: string; summary: stri
   },
   "insights": {
     "section": "Monitoring",
-    "summary": "Show intelligence insights"
+    "summary": "List insights, inspect one by ID or dismiss it"
   },
   "health": {
     "section": "Monitoring",
@@ -113,6 +125,10 @@ export const CLI_ROOT_SUMMARIES: Record<string, { section: string; summary: stri
     "section": "Integrations",
     "summary": "Bing Webmaster Tools"
   },
+  "indexnow": {
+    "section": "Integrations",
+    "summary": "Tell IndexNow search engines about new and changed pages"
+  },
   "webflow": {
     section: "Integrations",
     summary: "Connect a Webflow site and inspect pages, collections, items, assets and published URLs",
@@ -123,7 +139,7 @@ export const CLI_ROOT_SUMMARIES: Record<string, { section: string; summary: stri
   },
   "traffic": {
     "section": "Integrations",
-    "summary": "Server-side traffic ingestion (Cloud Run)"
+    "summary": "Connect server traffic sources and inspect stored requests"
   },
   "journeys": {
     "section": "Integrations",
@@ -236,6 +252,10 @@ export const CLI_ROOT_SUMMARIES: Record<string, { section: string; summary: stri
   "ga": {
     "section": "Integrations",
     "summary": "Read and manage Google Analytics evidence"
+  },
+  "web-analytics": {
+    "section": "Integrations",
+    "summary": "Connect Amplitude and other analytics tools; read their AI-referral counts"
   },
   "gbp": {
     "section": "Integrations",

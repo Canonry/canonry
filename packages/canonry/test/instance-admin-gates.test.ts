@@ -53,8 +53,6 @@ const PROJECT_BOUND_KEY_ALLOWED: Readonly<Record<string, string>> = {
   'POST /keys/:id/revoke': 'A project-bound key revokes only keys bound to its own project.',
   'GET /settings': 'Instance settings stay readable by a project-bound key by design (AGENTS.md, Deployment Posture).',
   'POST /google-marketing/callback/confirm/:confirmationId': 'Every API key is refused first: only the browser session that started the connection may confirm it.',
-  'POST /apply': 'A project-bound key may apply only to its own project: the handler refuses any other target, a new project included (AGENTS.md, Deployment Posture).',
-  'POST /apply/preview': 'The preview runs the checks POST /apply runs, so a project-bound key may preview only its own project.',
 }
 
 interface RouteFinding {

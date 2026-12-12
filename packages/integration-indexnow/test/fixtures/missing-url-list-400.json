@@ -1,0 +1,8 @@
+{
+  "capturedAt": "2026-12-07",
+  "request": "A body without urlList.",
+  "status": 400,
+  "contentType": "application/json; charset=utf-8",
+  "retryAfter": null,
+  "body": "{\"errorCode\":\"InvalidRequestParameters\",\"message\":\"Invalid request\",\"details\":[{\"target\":\"urlList\",\"message\":\"The urlList field is required.\"}]}"
+}

@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import crypto from 'node:crypto'
+import { eq } from 'drizzle-orm'
 import Fastify from 'fastify'
 import { createClient, migrate, projects, queries, querySnapshots, runs } from '@canonry/canonry-db'
-import { canonicalCitedUrl, citationUrlsResponseSchema, type CitationState } from '@canonry/canonry-contracts'
+import { canonicalCitedUrl, citationUrlsResponseSchema, sourceBreakdownDtoSchema, type CitationState } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 
 const DAY = 86_400_000
@@ -86,6 +87,51 @@ describe('GET /projects/:name/citations/urls', () => {
     await app.ready()
   })
   afterEach(async () => { await app.close(); db.$client.close() })
+
+  it('does not group a different authority into an owned page', async () => {
+    db.update(projects).set({ ownedUrlPrefixes: ['github.com/Acme/catalog'] }).where(eq(projects.id, projectId)).run()
+    const latest = run(1)
+    answer(latest, 'best white tank', 'openai', ['https://github.com:8443/Acme/catalog', 'https://www.www.github.com/Acme/catalog'])
+    answer(latest, 'are acme tanks see through', 'openai', ['https://www.github.com:443/Acme/catalog'])
+    const owned = citationUrlsResponseSchema.parse((await read('category=own')).json())
+    expect(owned.urls.map(row => [row.url, row.answers])).toEqual([['https://github.com/Acme/catalog', 1]])
+    const external = citationUrlsResponseSchema.parse((await read('category=other')).json())
+    expect(external.urls.map(row => row.url).sort()).toEqual(['https://github.com:8443/Acme/catalog', 'https://www.www.github.com/Acme/catalog'])
+  })
+
+  it('keeps owned pages separate from siblings and mobile hosts when ranking shared sources', async () => {
+    db.update(projects).set({ ownedUrlPrefixes: ['github.com/Acme/catalog'] }).where(eq(projects.id, projectId)).run()
+    const latest = run(1)
+    answer(latest, 'best white tank', 'gemini', [
+      'https://github.com/Acme/catalog?utm_source=google',
+      'https://github.com/Acme/catalog/blob/main/README.md',
+      'https://github.com/Acme/catalog-fork',
+    ], { named: false, citationState: 'cited' })
+    answer(latest, 'best white tank', 'openai', ['https://github.com/Acme/catalog-fork', 'https://m.github.com/Acme/catalog'])
+    answer(latest, 'are acme tanks see through', 'openai', ['https://help.acme.example/care'], { citationState: 'cited' })
+
+    const owned = citationUrlsResponseSchema.parse((await read('category=own')).json())
+    expect(owned.urls.map(row => [row.url, row.answers, row.answersMentioned])).toEqual([
+      ['https://github.com/Acme/catalog', 1, 0],
+      ['https://github.com/Acme/catalog/blob/main/README.md', 1, 0],
+      ['https://help.acme.example/care', 1, 1],
+    ])
+    const external = citationUrlsResponseSchema.parse((await read('category=other')).json())
+    expect(external.urls.map(row => [row.url, row.answers])).toEqual([
+      ['https://github.com/Acme/catalog-fork', 2],
+      ['https://m.github.com/Acme/catalog', 1],
+    ])
+
+    const sources = await app.inject({ method: 'GET', url: '/api/v1/projects/acme/analytics/sources?window=all' })
+    const { ranked, byProvider } = sourceBreakdownDtoSchema.parse(sources.json())
+    expect(ranked.entries[0]).toMatchObject({ domain: 'github.com', count: 2, ownedUrlAnswers: 1, surfaceClass: 'other' })
+    expect(ranked.totalCitedSlots).toBe(4)
+    expect(ranked.bySurfaceClass).toMatchObject([
+      { surfaceClass: 'other', count: 2, percentage: 0.5, domainCount: 2 },
+      { surfaceClass: 'own', count: 2, percentage: 0.5, domainCount: 2 },
+    ])
+    expect(byProvider.gemini?.bySurfaceClass).toMatchObject([{ surfaceClass: 'own', count: 1, percentage: 1 }])
+  })
 
   it('groups one page across link forms, counts answers once, and dates its first and last sweep', async () => {
     const older = run(10)
@@ -223,6 +269,29 @@ describe('GET /projects/:name/citations/urls', () => {
     // The last page says nothing more follows.
     expect(second).toMatchObject({ nextCursor: null, truncated: false, returned: 1, total: 3 })
     expect((await read(`limit=2&provider=openai&cursor=${first.nextCursor}`)).statusCode).toBe(400)
+  })
+
+  it('reads one query by its text, and binds the cursor to it', async () => {
+    const latest = run(1)
+    answer(latest, 'best white tank', 'gemini', ['https://a.example/1', 'https://a.example/2', 'https://a.example/3'])
+    answer(latest, 'are acme tanks see through', 'gemini', ['https://a.example/1'])
+
+    // Case and outer spaces do not matter, and the tracked spelling comes back.
+    const one = citationUrlsResponseSchema.parse((await read(`query=${encodeURIComponent(' Best White Tank ')}&limit=2`)).json())
+    expect(one.filters.query).toBe('best white tank')
+    // One of the two answers is this query's, and the page both cite counts once.
+    expect(one).toMatchObject({ answerTotal: 1, total: 3, returned: 2, truncated: true })
+    expect(one.urls.map((url) => [url.url, url.answers])).toEqual([['https://a.example/1', 1], ['https://a.example/2', 1]])
+
+    // The cursor pages the same query, and no other read.
+    const next = citationUrlsResponseSchema.parse((await read(`query=best%20white%20tank&limit=2&cursor=${one.nextCursor}`)).json())
+    expect(next.urls.map((url) => url.url)).toEqual(['https://a.example/3'])
+    expect((await read(`limit=2&cursor=${one.nextCursor}`)).statusCode).toBe(400)
+    expect((await read(`query=are%20acme%20tanks%20see%20through&limit=2&cursor=${one.nextCursor}`)).statusCode).toBe(400)
+
+    // The cursor version 7.141.0 issued for the third row of the unfiltered read still pages.
+    const released = 'eyJ2IjoxLCJvZmZzZXQiOjIsImNoZWNrIjoiZjU0MmZjOGQ0Y2NlNWFlMyJ9'
+    expect(citationUrlsResponseSchema.parse((await read(`limit=2&cursor=${released}`)).json()).urls.map((url) => url.url)).toEqual(['https://a.example/3'])
   })
 
   it('sorts newest first citation first on request', async () => {

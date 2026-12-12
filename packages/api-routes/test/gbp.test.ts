@@ -7,12 +7,14 @@ import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { createClient, migrate, projects, runs, gbpLocations, gbpDailyMetrics, gbpKeywordImpressions, gbpKeywordMonthly, gbpPlaceActions, gbpLodgingSnapshots, gbpAttributesSnapshots, gbpPlaceDetails, gbpReviews, gbpReviewRatings, auditLog, writeNegativeReviewMaxStars } from '@canonry/canonry-db'
 import { AppError, gbpReviewListResponseSchema, type GoogleConnectionType } from '@canonry/canonry-contracts'
-import { GBP_LOCATION_DATA_TABLES, googleRoutes } from '../src/google.js'
+import { GBP_LOCATION_DATA_TABLES, googleRoutes, type GoogleRoutesOptions } from '../src/google.js'
+import { authPlugin, hashApiKey } from '../src/auth.js'
 import * as db from '@canonry/canonry-db'
 import { getTableColumns, getTableName, is } from 'drizzle-orm'
 import { SQLiteTable } from 'drizzle-orm/sqlite-core'
 
 interface StoredConnection {
+  grantId?: string
   domain: string
   connectionType: GoogleConnectionType
   propertyId?: string | null
@@ -27,7 +29,7 @@ interface StoredConnection {
   updatedAt: string
 }
 
-function buildApp() {
+function buildApp(withAuth = false) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbp-routes-test-'))
   const dbPath = path.join(tmpDir, 'test.db')
   const db = createClient(dbPath)
@@ -43,7 +45,7 @@ function buildApp() {
     throw error
   })
 
-  app.register(googleRoutes, {
+  const options: GoogleRoutesOptions = {
     getGoogleAuthConfig: () => ({ clientId: 'client-id', clientSecret: 'client-secret' }),
     googleConnectionStore: {
       listConnections: (domain) => connections.filter(c => c.domain === domain),
@@ -68,6 +70,10 @@ function buildApp() {
       },
     },
     googleStateSecret: 'test-secret-32-bytes-long-enough!',
+  }
+  app.register(async api => {
+    if (withAuth) await authPlugin(api)
+    await api.register(googleRoutes, options)
   })
 
   function seedProject(name: string, canonicalDomain: string): string {
@@ -107,6 +113,148 @@ function buildApp() {
 
   return { app, db, tmpDir, connections, seedProject, seedGbpConnection }
 }
+
+describe('shared GBP connection authority', () => {
+  const domain = 'hotels.example.com'
+  let ctx: ReturnType<typeof buildApp>
+  let owner: string
+  const headers = (id: string) => ({ authorization: 'Bearer cnry_gbp_' + id })
+  beforeEach(async () => {
+    ctx = buildApp(true)
+    owner = ctx.seedProject('hotels', domain)
+    for (const id of ['owner', 'admin']) {
+      ctx.db.insert(db.apiKeys).values({
+        id, name: id, projectId: id === 'owner' ? owner : null, scopes: ['*'],
+        keyHash: hashApiKey('cnry_gbp_' + id), keyPrefix: 'cnry_gbp', createdAt: new Date().toISOString(),
+      }).run()
+    }
+    await ctx.app.ready()
+  })
+  afterEach(async () => {
+    vi.restoreAllMocks()
+    await ctx.app.close()
+    ctx.db.$client.close()
+    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
+  })
+
+  it.each(['gbp/connection', 'google/connections/gbp'])('limits shared removal via %s to an administrator and retires only the affected evidence', async route => {
+    const sibling = ctx.seedProject('sibling', domain)
+    const unrelated = ctx.seedProject('unrelated', 'other.example.com')
+    const seed = (projectId: string) => ctx.db.insert(gbpDailyMetrics).values({
+      id: crypto.randomUUID(), projectId, locationName: 'locations/1', date: '2026-05-01', metric: 'WEBSITE_CLICKS', value: 7, syncRunId: null,
+    }).run()
+    const stored = () => ctx.db.select().from(gbpDailyMetrics).all().map(row => row.projectId).sort()
+    const remove = (id: string, confirmShared?: string) => ctx.app.inject({
+      method: 'DELETE', url: '/projects/hotels/' + route, headers: headers(id), query: confirmShared ? { confirmShared } : {},
+    })
+    seed(sibling)
+    seed(unrelated)
+    const absent = await remove('owner')
+    expect(absent.statusCode).toBe(route === 'gbp/connection' ? 204 : 404)
+    if (route !== 'gbp/connection') expect(absent.json().error.code).toBe('NOT_FOUND')
+    expect(stored()).toEqual([sibling, unrelated].sort())
+    seed(owner)
+    ctx.seedGbpConnection(domain, 'original', 3600, owner)
+    const refused = await remove('owner')
+    expect(refused.statusCode).toBe(403)
+    expect(refused.json().error.code).toBe('FORBIDDEN')
+    expect(stored()).toEqual([owner, sibling, unrelated].sort())
+    expect(ctx.connections).toMatchObject([{ accessToken: 'original' }])
+    const preview = await remove('admin')
+    expect(preview.statusCode).toBe(400)
+    expect(preview.json().error).toMatchObject({
+      code: 'VALIDATION_ERROR',
+      details: { reason: 'gbp-shared-disconnect-unconfirmed', affectedProjects: ['hotels', 'sibling'] },
+    })
+    const confirmation = preview.json().error.details.confirmShared
+    const added = ctx.seedProject('additional', domain)
+    seed(added)
+    const changed = await remove('admin', confirmation)
+    expect(changed.statusCode).toBe(400)
+    expect(changed.json().error).toMatchObject({
+      code: 'VALIDATION_ERROR',
+      details: { reason: 'gbp-shared-disconnect-unconfirmed', affectedProjects: ['additional', 'hotels', 'sibling'] },
+    })
+    expect(changed.json().error.details.confirmShared).not.toBe(confirmation)
+    expect(stored()).toEqual([owner, sibling, added, unrelated].sort())
+    expect(ctx.connections).toMatchObject([{ accessToken: 'original' }])
+    expect((await remove('admin', changed.json().error.details.confirmShared)).statusCode).toBe(204)
+    expect(stored()).toEqual([unrelated])
+    expect(ctx.connections).toEqual([])
+  })
+
+  it.each(['gbp/connection', 'google/connections/gbp'])('keeps the shared grant when %s evidence cleanup rolls back', async route => {
+    const sibling = ctx.seedProject('sibling', domain)
+    const unrelated = ctx.seedProject('unrelated', 'other.example.com')
+    const seed = (projectId: string) => ctx.db.insert(gbpDailyMetrics).values({
+      id: crypto.randomUUID(), projectId, locationName: 'locations/1', date: '2026-05-01', metric: 'WEBSITE_CLICKS', value: 7, syncRunId: null,
+    }).run()
+    seed(owner)
+    seed(sibling)
+    seed(unrelated)
+    ctx.seedGbpConnection(domain, 'original', 3600, owner)
+    const stored = () => ctx.db.select().from(gbpDailyMetrics).all().map(row => row.projectId).sort()
+    const remove = (confirmShared?: string) => ctx.app.inject({
+      method: 'DELETE', url: '/projects/hotels/' + route, headers: headers('admin'), query: confirmShared ? { confirmShared } : {},
+    })
+    const preview = await remove()
+    expect(preview.statusCode).toBe(400)
+    const confirmation = preview.json().error.details.confirmShared
+
+    const transaction = ctx.db.transaction.bind(ctx.db)
+    const fail = vi.spyOn(ctx.db, 'transaction').mockImplementation(((fn: (tx: typeof ctx.db) => unknown) => transaction((tx) => {
+      const removeRows = tx.delete.bind(tx)
+      let failed = false
+      tx.delete = ((table: Parameters<typeof tx.delete>[0]) => {
+        if (!failed) {
+          failed = true
+          throw new Error('evidence clear failed')
+        }
+        return removeRows(table)
+      }) as typeof tx.delete
+      return fn(tx)
+    })) as typeof ctx.db.transaction)
+
+    const failed = await remove(confirmation)
+    expect(failed.statusCode).toBe(500)
+    expect(failed.json().message).toBe('evidence clear failed')
+    fail.mockRestore()
+    expect(ctx.connections).toMatchObject([{ accessToken: 'original' }])
+    expect(stored()).toEqual([owner, sibling, unrelated].sort())
+
+    expect((await remove(confirmation)).statusCode).toBe(204)
+    expect(stored()).toEqual([unrelated])
+    expect(ctx.connections).toEqual([])
+  })
+
+  it('rechecks shared GBP authorization after the Google token exchange', async () => {
+    ctx.seedGbpConnection(domain, 'original', 3600, owner)
+    const start = (id: string) => ctx.app.inject({
+      method: 'POST', url: '/projects/hotels/google/connect', headers: headers(id), payload: { type: 'gbp' },
+    })
+    const finish = (authUrl: string) => ctx.app.inject({
+      url: '/google/callback', query: { state: new URL(authUrl).searchParams.get('state')!, code: 'exchange' },
+    })
+    const exchange = () => Response.json({ access_token: 'replacement', refresh_token: 'new-refresh', expires_in: 3600 })
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => exchange()).mockImplementationOnce(async () => {
+      ctx.seedProject('sibling', domain)
+      return exchange()
+    })
+    const initial = await start('owner')
+    expect(initial.statusCode).toBe(200)
+    const denied = await finish(initial.json().authUrl)
+    expect(denied.statusCode).toBe(403)
+    expect(denied.body).toContain('authorizing a shared connection requires an instance administrator')
+    expect(ctx.connections).toMatchObject([{ accessToken: 'original' }])
+    const refused = await start('owner')
+    expect(refused.statusCode).toBe(403)
+    expect(refused.json().error.code).toBe('FORBIDDEN')
+    const approved = await start('admin')
+    expect(approved.statusCode).toBe(200)
+    expect((await finish(approved.json().authUrl)).statusCode).toBe(200)
+    expect(ctx.connections).toMatchObject([{ accessToken: 'replacement', createdByProjectId: owner }])
+  })
+})
 
 describe('GBP routes (Phase 1)', () => {
   let ctx: ReturnType<typeof buildApp>
@@ -183,6 +331,59 @@ describe('GBP routes (Phase 1)', () => {
   }
 
   describe('POST /gbp/locations/discover', () => {
+    it.each(['disconnect', 'reconnect'])('discards an in-flight location response after %s', async change => {
+      const domain = 'hotels.example.com'
+      ctx.seedProject('hotels', domain)
+      ctx.seedGbpConnection(domain, 'original')
+      const original = ctx.connections[0]!
+      original.grantId = 'first'
+      original.gbpAccountName = 'accounts/123'
+      const discover = () => ctx.app.inject({ method: 'POST', url: '/projects/hotels/gbp/locations/discover', payload: {} })
+      fetchSpy.mockImplementationOnce(async () => {
+        const removed = await ctx.app.inject({ method: 'DELETE', url: '/projects/hotels/gbp/connection' })
+        expect(removed.statusCode).toBe(204)
+        if (change === 'reconnect') {
+          // Reconsent can retain the owner, creation timestamp and refresh token.
+          ctx.connections.push({ ...original, grantId: 'second', gbpAccountName: 'accounts/456' })
+        }
+        return Response.json({ locations: [{ name: 'locations/retired', title: 'Previous account' }] })
+      })
+      const stale = await discover()
+      expect(stale.statusCode).toBe(409)
+      expect(stale.json().error.code).toBe('OPERATION_IN_PROGRESS')
+      expect(ctx.db.select().from(gbpLocations).all()).toEqual([])
+      if (change === 'reconnect') expect(ctx.connections[0]?.gbpAccountName).toBe('accounts/456')
+      else ctx.seedGbpConnection(domain, 'new')
+      mockGoogleResponses({
+        accounts: [{ name: 'accounts/456' }],
+        locations: [{ name: 'locations/current', title: 'Current account' }],
+      })
+      const retry = await discover()
+      expect(retry.statusCode).toBe(200)
+      expect(retry.json().locations).toMatchObject([{ locationName: 'locations/current' }])
+    })
+
+    it('uses the current owned domains when discovery returns', async () => {
+      const domain = 'hotels.example.com'
+      const id = ctx.seedProject('hotels', domain)
+      ctx.seedGbpConnection(domain, 'original')
+      ctx.connections[0]!.gbpAccountName = 'accounts/123'
+      ctx.db.update(projects).set({ ownedDomains: ['sold.example'] }).where(eq(projects.id, id)).run()
+      fetchSpy.mockImplementationOnce(async () => {
+        ctx.db.update(projects).set({ ownedDomains: [] }).where(eq(projects.id, id)).run()
+        return Response.json({ locations: [
+          { name: 'locations/sold', websiteUri: 'https://sold.example/' },
+          { name: 'locations/kept', websiteUri: 'https://hotels.example.com/' },
+        ] })
+      })
+      const res = await ctx.app.inject({ method: 'POST', url: '/projects/hotels/gbp/locations/discover', payload: { selectAllNew: true } })
+      expect(res.statusCode).toBe(200)
+      expect(res.json().locations).toEqual(expect.arrayContaining([
+        expect.objectContaining({ locationName: 'locations/sold', selected: false, websiteMatchesProject: false }),
+        expect.objectContaining({ locationName: 'locations/kept', selected: true, websiteMatchesProject: true }),
+      ]))
+    })
+
     it('discovers locations and persists them with default selection=true', async () => {
       ctx.seedProject('hotels', 'hotels.example.com')
       ctx.seedGbpConnection('hotels.example.com', 'valid-access-token')
@@ -661,7 +862,7 @@ describe('GBP routes (Phase 1)', () => {
   })
 
   describe('DELETE /gbp/connection', () => {
-    it('removes the connection and all discovered locations', async () => {
+    it.each(['gbp/connection', 'google/connections/gbp'])('removes the connection and all discovered locations via %s', async route => {
       const projectId = ctx.seedProject('hotels', 'hotels.example.com')
       ctx.seedGbpConnection('hotels.example.com', 'valid-access-token')
       mockGoogleResponses({
@@ -690,7 +891,7 @@ describe('GBP routes (Phase 1)', () => {
       // Sanity: connection exists
       expect(ctx.connections.find(c => c.domain === 'hotels.example.com' && c.connectionType === 'gbp')).toBeDefined()
 
-      const res = await ctx.app.inject({ method: 'DELETE', url: '/projects/hotels/gbp/connection' })
+      const res = await ctx.app.inject({ method: 'DELETE', url: '/projects/hotels/' + route })
       expect(res.statusCode).toBe(204)
 
       // gbp_locations rows for the project are gone
@@ -711,7 +912,7 @@ describe('GBP routes (Phase 1)', () => {
       expect(ctx.connections.find(c => c.domain === 'hotels.example.com' && c.connectionType === 'gbp')).toBeUndefined()
     })
 
-    it('refuses to remove a connection another project on the same domain owns, and clears nothing', async () => {
+    it.each(['gbp/connection', 'google/connections/gbp'])('refuses to remove another project’s connection via %s and clears nothing', async route => {
       const ownerId = ctx.seedProject('hotels', 'hotels.example.com')
       const otherId = ctx.seedProject('hotels-rival', 'hotels.example.com')
       ctx.seedGbpConnection('hotels.example.com', 'valid-access-token', 3600, ownerId)
@@ -719,9 +920,10 @@ describe('GBP routes (Phase 1)', () => {
         ctx.db.insert(gbpDailyMetrics).values({ id: crypto.randomUUID(), projectId, locationName: 'locations/1', date: '2026-05-01', metric: 'WEBSITE_CLICKS', value: 7, syncRunId: null }).run()
       }
 
-      const res = await ctx.app.inject({ method: 'DELETE', url: '/projects/hotels-rival/gbp/connection' })
+      const res = await ctx.app.inject({ method: 'DELETE', url: '/projects/hotels-rival/' + route })
 
       expect(res.statusCode).toBe(400)
+      expect(res.json().error.code).toBe('VALIDATION_ERROR')
       expect(res.json().error.message).toBe('This Google GBP connection is owned by a different project. Disconnect from the owning project instead.')
       // The shared connection survives, and neither project's synced data was cleared.
       expect(ctx.connections.find(c => c.domain === 'hotels.example.com' && c.connectionType === 'gbp')).toBeDefined()
@@ -731,14 +933,26 @@ describe('GBP routes (Phase 1)', () => {
       expect(logs.map(l => l.action)).not.toContain('gbp.disconnected')
     })
 
-    it('lets the project that owns the connection remove it', async () => {
+    it('requires fresh approval after the owner reconnects the same shared domain', async () => {
       const ownerId = ctx.seedProject('hotels', 'hotels.example.com')
       ctx.seedProject('hotels-rival', 'hotels.example.com')
       ctx.seedGbpConnection('hotels.example.com', 'valid-access-token', 3600, ownerId)
-
-      const res = await ctx.app.inject({ method: 'DELETE', url: '/projects/hotels/gbp/connection' })
-
-      expect(res.statusCode).toBe(204)
+      const remove = (confirmShared?: string) => ctx.app.inject({
+        method: 'DELETE', url: '/projects/hotels/gbp/connection',
+        query: confirmShared ? { confirmShared } : {},
+      })
+      const grant = ctx.connections[0]!
+      grant.grantId = 'first'
+      const preview = await remove()
+      expect(preview.statusCode).toBe(400)
+      expect(preview.json().error.code).toBe('VALIDATION_ERROR')
+      const original = preview.json().error.details.confirmShared
+      grant.grantId = 'replacement'
+      const stale = await remove(original)
+      expect(stale.statusCode).toBe(400)
+      expect(stale.json().error).toMatchObject({ code: 'VALIDATION_ERROR', details: { reason: 'gbp-shared-disconnect-unconfirmed' } })
+      expect(ctx.connections[0]?.grantId).toBe('replacement')
+      expect((await remove(stale.json().error.details.confirmShared)).statusCode).toBe(204)
       expect(ctx.connections.find(c => c.domain === 'hotels.example.com' && c.connectionType === 'gbp')).toBeUndefined()
     })
   })

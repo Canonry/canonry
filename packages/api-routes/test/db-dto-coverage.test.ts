@@ -25,6 +25,7 @@ import {
   bingSiteSnapshotDtoSchema,
   bingKeywordWeekDtoSchema,
   bingUrlInspectionDtoSchema,
+  indexNowSubmissionDtoSchema,
   ccReleaseSyncDtoSchema,
   competitorDtoSchema,
   contentTargetDismissalDtoSchema,
@@ -61,6 +62,7 @@ import {
   providerBatchSummaryDtoSchema,
   providerConnectionLastTestDtoSchema,
   queryDtoSchema,
+  queryTopicDtoSchema,
   querySnapshotDtoSchema,
   recommendationExplanationDtoSchema,
   recommendationBriefDtoSchema,
@@ -266,6 +268,18 @@ const COVERAGE: Record<string, CoverageEntry> = {
     kind: 'internal-only',
     reason: 'Social connection metadata only (secrets live in config.yaml); its public DTO arrives with the social monitoring API (#98).',
   },
+  webAnalyticsSyncRevisions: {
+    kind: 'internal-only',
+    reason: 'The private connection revision scopes web analytics sync history. Status exposes only the current run.',
+  },
+  webAnalyticsAiReferrals: {
+    kind: 'internal-only',
+    reason: 'Aggregate web analytics AI-referral counts; read only as server-computed totals, engines, sources, days and landing pages through the /web-analytics/ai-referrals response, never as raw rows.',
+  },
+  webAnalyticsDailyTotals: {
+    kind: 'internal-only',
+    reason: 'Each synced day\'s web analytics site total; it marks the day measured and is the AI share denominator in the /web-analytics/ai-referrals response, never a raw row DTO.',
+  },
   runtimeLogMetadata: {
     kind: 'internal-only',
     reason: 'Private cursor namespace and sequence accounting; only explicit retention/loss metadata is returned by the log store.',
@@ -295,6 +309,18 @@ const COVERAGE: Record<string, CoverageEntry> = {
       provenance: 'Discovery provenance tag; internal bookkeeping.',
     },
   },
+  queryTopics: {
+    kind: 'dto',
+    dto: queryTopicDtoSchema,
+    internal: {
+      projectId: 'Implied by the route scope (/projects/:name/topics).',
+      nameKey: 'Uniqueness key derived from `name` (case and spacing ignored); `name` is the field readers use.',
+    },
+  },
+  queryTopicMembers: {
+    kind: 'internal-only',
+    reason: 'Which topic each query belongs to, keyed by normalized query text so a query removed and added again keeps its topic. Surfaced as each topic\'s `queries` (and the list\'s `unassigned`) on GET /projects/:name/topics, and as the rows of visibility-stats `byTopic`; a member whose query is not tracked now is dormant and shown nowhere.',
+  },
   marketCompetitorNames: {
     kind: 'dto',
     dto: competitorDtoSchema,
@@ -308,6 +334,7 @@ const COVERAGE: Record<string, CoverageEntry> = {
     dto: runDtoSchema,
     internal: {
       providerDispatchModes: 'Exposed as `dispatchModes` on the run DTO ({} when null).',
+      citationOwnership: 'Internal dispatch inputs for scoring delayed answers. The DTO exposes the resulting citation state.',
       pendingProviderErrors: 'Sync-provider errors held while finalization waits on a provider batch; folded into `error` at finalize.',
       providerFailures: 'Exposed as `providerFailures` on the run detail while the run is queued or running; a finished run reports them in `error`.',
       plannedAnswers: 'Exposed as `plannedAnswers` on the run detail once a sweep records it, and as `progress.answersPlanned` on the setup read.',
@@ -353,13 +380,14 @@ const COVERAGE: Record<string, CoverageEntry> = {
     kind: 'dto',
     dto: querySnapshotDtoSchema,
     internal: {
+      rescoredOwnership: 'Preserves the attribution behind a backfilled citation. The DTO carries the resulting state.',
       queryText: 'Renamed to `query` on the DTO (self-describing when queries row is deleted).',
       measurementExecutionId: 'Plan-run attribution; read through the measurement report, not the snapshot DTO.',
       screenshotPath: 'Debug-only artifact path; not surfaced on the snapshot DTO.',
       rawResponse: 'Raw provider payload; exposed via a separate endpoint, not the snapshot DTO.',
       providerBatchId: 'Links the answer to its provider_batches row; the run detail lists the batches.',
       answerEvidence: 'Serialized as the public `evidence` field, only for answers that recorded evidence.',
-      wrongSubjectTargetKeys: 'Advanced per-Property sentiment verdicts; read through the measurement report, where each Property\'s answer evidence carries `mentionIdentity`.',
+      wrongSubjectTargetKeys: 'Advanced per-Property sentiment verdicts; read through the measurement report, where each Property\'s answer evidence carries `mentionIdentity`, and listed as stored on each results export record.',
     },
   },
   schedules: {
@@ -812,6 +840,13 @@ const COVERAGE: Record<string, CoverageEntry> = {
       createdAt: 'Row creation timestamp.',
     },
   },
+  indexNowSubmissions: {
+    kind: 'dto',
+    dto: indexNowSubmissionDtoSchema,
+    internal: {
+      projectId: 'Implied by the route scope.',
+    },
+  },
   bingTrafficDaily: {
     kind: 'dto',
     dto: bingTrafficDayDtoSchema,
@@ -976,6 +1011,7 @@ const COVERAGE: Record<string, CoverageEntry> = {
     kind: 'dto',
     dto: discoveryProbeDtoSchema,
     internal: {
+      competitorCandidates: 'Promotion evidence after owned pages are removed. The probe DTO retains the original cited domains.',
       rawResponse: 'Raw provider payload; internal debugging artifact.',
     },
   },
@@ -1067,6 +1103,7 @@ const COVERAGE: Record<string, CoverageEntry> = {
       lastWorkerVersion: 'Semver reported by the most recently ingested Cloudflare Worker batch, whether direct or Queue. Surfaced through the doctor check, not the source DTO.',
       syncLeaseOwner: 'Ephemeral owner of a pull-source sync lease; internal concurrency state.',
       syncLeaseExpiresAt: 'Expiry for stale pull-source lease recovery; internal concurrency state.',
+      socialReferralCoverageStart: 'Earliest classified hour exposed on the traffic events series.',
       aiReferralOlderCountUntil: 'End of the older AI-referral arrival count; surfaced as `aiReferralCountingChangedAt` on traffic events and analytics, not on the source DTO.',
       aiUserFetchOlderCountUntil: 'End of the older browser-agent AI user fetch count; surfaced as `aiUserFetchCountingChangedAt` on traffic events and analytics, not on the source DTO.',
     },
@@ -1288,9 +1325,17 @@ const COVERAGE: Record<string, CoverageEntry> = {
     kind: 'internal-only',
     reason: 'Hourly rollup consumed via /traffic/events composite, not directly mapped to a DTO.',
   },
+  socialReferralEventsHourly: {
+    kind: 'internal-only',
+    reason: 'Hourly rollup consumed via /traffic/events composite, not directly mapped to a DTO.',
+  },
   trafficEventReceipts: {
     kind: 'internal-only',
     reason: 'Transport-neutral transactional idempotency claims; never returned to an API caller.',
+  },
+  trafficLogImportHours: {
+    kind: 'internal-only',
+    reason: 'Fingerprints of imported access-log lines, claimed in the rollup transaction for idempotent imports; only their counts reach a caller, as linesImported and linesDuplicate.',
   },
   rawEventSamples: {
     kind: 'dto', dto: trafficSampleDtoSchema,
@@ -1334,6 +1379,10 @@ const COVERAGE: Record<string, CoverageEntry> = {
   aiReferralVisitors: {
     kind: 'internal-only',
     reason: 'Ingest state: each visitor\'s latest AI-referral arrival, keyed by a hash of IP and user agent, so later requests of that visit in a later batch are not counted as arrivals; never exposed.',
+  },
+  socialReferralVisitors: {
+    kind: 'internal-only',
+    reason: 'Ingest state: each visitor\'s latest social-referral arrival, keyed by a hash of IP and user agent, so later requests of that visit in a later batch are not counted as arrivals; never exposed.',
   },
   migrationsTable: {
     kind: 'internal-only',

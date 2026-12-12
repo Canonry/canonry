@@ -12,6 +12,7 @@ import type { DatabaseClient } from '@canonry/canonry-db'
 import { parseJsonColumn, querySnapshots, runs } from '@canonry/canonry-db'
 import { answerIdentityChanged, readAnswerIdentity, type AnswerIdentity } from './answer-identity.js'
 import { createRunCompetitorResolver } from './plan-competitors.js'
+import { writeRescoredSnapshots, type RescoredSnapshot } from './sentiment-mention-identity.js'
 
 /**
  * Rescoring stored answer-visibility snapshots from their stored evidence.
@@ -66,7 +67,10 @@ export interface ProjectAnswerMentionsBackfillOptions {
  * A snapshot with no stored answer text keeps its stored `answerMentioned`:
  * there is no evidence to recompute it from, and readers fall back to that
  * stored value. A name match whose stored sentiment verdict is `wrong-subject`
- * (`mentionIdentity`) stays not mentioned (`countsAsMention`).
+ * (`mentionIdentity`) stays not mentioned (`countsAsMention`). A mention the
+ * pass changes is judged by the verdict stored when the chunk is written
+ * (`writeRescoredSnapshots`): the sentiment worker in another process (the
+ * server, while `canonry backfill` runs) can store one after the chunk is read.
  *
  * `competitorFieldsOnly` is the pass a competitor names change runs (curated,
  * auto-detected or blocked): it leaves `answerMentioned` alone and skips
@@ -94,8 +98,8 @@ export function backfillProjectAnswerMentions(
 
 /**
  * `backfillProjectAnswerMentions`, awaiting `pause` after every chunk of
- * `ANSWER_MENTIONS_CHUNK_SIZE` snapshots (each chunk read, recomputed and
- * written in its own short transaction), so a server running it after an
+ * `ANSWER_MENTIONS_CHUNK_SIZE` snapshots (each chunk read and recomputed,
+ * then written in its own short transaction), so a server running it after an
  * unattended names change never holds its event loop for the whole project.
  *
  * Another write can change the project's identity during a pause (a project
@@ -213,7 +217,9 @@ function* projectAnswerMentionsSteps(
         }).from(querySnapshots)
           .where(inArray(querySnapshots.id, snapshotIds.slice(offset, offset + ANSWER_MENTIONS_CHUNK_SIZE)))
           .all()
-        const pendingUpdates: Array<{ id: string; patch: Record<string, unknown> }> = []
+        const page: RescoredSnapshot[] = []
+        let pending = 0
+        let pageMentioned = 0
 
         for (const snapshot of snapshotRows) {
           if (competitorFieldsOnly && snapshot.answerText == null) continue
@@ -221,12 +227,15 @@ function* projectAnswerMentionsSteps(
 
           const answerText = snapshot.answerText ?? ''
           // No stored text, or a competitor-only pass: the stored value stands.
-          // A name match sentiment judged wrong-subject stays unmentioned
-          // (`refreshSnapshotMentionIdentity` keeps that verdict).
-          const nextAnswerMentioned = competitorFieldsOnly || snapshot.answerText == null
+          const nameMatched = competitorFieldsOnly || snapshot.answerText == null
+            ? undefined
+            : determineAnswerMentioned(answerText, projectBrandNames, projectDomains)
+          // A name match sentiment judged wrong-subject stays unmentioned. The
+          // write decides a changed mention again, with the verdict stored then.
+          const nextAnswerMentioned = nameMatched === undefined
             ? snapshot.answerMentioned
-            : countsAsMention(determineAnswerMentioned(answerText, projectBrandNames, projectDomains), snapshot.mentionIdentity)
-          if (nextAnswerMentioned) mentioned++
+            : countsAsMention(nameMatched, snapshot.mentionIdentity)
+          const mentionChanged = snapshot.answerMentioned !== nextAnswerMentioned
 
           const citedDomains = snapshot.citedDomains
           const groundingSources = readStoredGroundingSources(snapshot.rawResponse)
@@ -255,9 +264,6 @@ function* projectAnswerMentionsSteps(
           )
 
           const nextPatch: Record<string, unknown> = {}
-          if (snapshot.answerMentioned !== nextAnswerMentioned) {
-            nextPatch.answerMentioned = nextAnswerMentioned
-          }
           if (JSON.stringify(snapshot.competitorOverlap) !== JSON.stringify(nextCompetitorOverlap)) {
             nextPatch.competitorOverlap = nextCompetitorOverlap
           }
@@ -265,25 +271,18 @@ function* projectAnswerMentionsSteps(
             nextPatch.recommendedCompetitors = nextRecommendedCompetitors
           }
 
-          if (Object.keys(nextPatch).length > 0) {
-            pendingUpdates.push({ id: snapshot.id, patch: nextPatch })
-          }
+          page.push({ id: snapshot.id, patch: nextPatch, nameMatched: mentionChanged ? nameMatched : undefined })
+          if (Object.keys(nextPatch).length > 0 || mentionChanged) pending++
+          if (nextAnswerMentioned) pageMentioned++
         }
 
-        if (pendingUpdates.length > 0) {
-          if (isDryRun) {
-            wouldUpdate += pendingUpdates.length
-          } else {
-            db.transaction((tx) => {
-              for (const update of pendingUpdates) {
-                tx.update(querySnapshots)
-                  .set(update.patch)
-                  .where(eq(querySnapshots.id, update.id))
-                  .run()
-              }
-            })
-            updated += pendingUpdates.length
-          }
+        if (isDryRun) {
+          wouldUpdate += pending
+          mentioned += pageMentioned
+        } else {
+          const written = writeRescoredSnapshots(db, page)
+          updated += written.updated
+          mentioned += written.mentioned
         }
       }
     }
@@ -291,9 +290,9 @@ function* projectAnswerMentionsSteps(
   }
 }
 
-function readStoredGroundingSources(rawResponse: string | null): GroundingSource[] {
-  const envelope = parseJsonColumn<Record<string, unknown>>(rawResponse, {})
-  const sources = envelope.groundingSources
+export function readStoredGroundingSources(rawResponse: string | null): GroundingSource[] {
+  const envelope = parseJsonColumn<Record<string, unknown> | null>(rawResponse, null)
+  const sources = envelope?.groundingSources
   if (!Array.isArray(sources)) return []
   const result: GroundingSource[] = []
   for (const source of sources) {

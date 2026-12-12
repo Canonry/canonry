@@ -8,12 +8,15 @@ import { runFillInProgress,
   escapeLikePattern,
   type AuditHistoryQuery,
   CitationStates,
+  ProjectSearchTargetCitationStates,
   resultsClearRequestSchema,
   runInProgress,
   type ResultsClearResponse,
   mentionStateFromAnswerMentioned,
+  normalizeQueryText,
   notFound,
   readCitationState,
+  externalCitationEvidence,
   RunKinds,
   validationError,
   visibilityStateFromAnswerMentioned,
@@ -25,9 +28,44 @@ import { runFillInProgress,
   isCitationStateMeasured,
 } from '@canonry/canonry-contracts'
 import { requireAdminSession, requireScope } from './auth.js'
+import { createSnapshotPlanAttributor } from './measurement-report-adapter.js'
 import { compileSnapshotMentionResolver, writeAuditLog, notProbeRun, resolveProject } from './helpers.js'
 import { redactNotificationDiff } from './notification-redaction.js'
 import { competitorIdentityColumns } from './competitor-writes.js'
+import { buildQueryAttribution, resolveCurrentQuery } from './visibility-attribution.js'
+
+const historySnapshotColumns = {
+  id: querySnapshots.id,
+  runId: querySnapshots.runId,
+  queryId: querySnapshots.queryId,
+  query: queries.query,
+  queryText: querySnapshots.queryText,
+  provider: querySnapshots.provider,
+  model: querySnapshots.model,
+  citationState: querySnapshots.citationState,
+  retrievalStatus: querySnapshots.retrievalStatus,
+  answerMentioned: querySnapshots.answerMentioned,
+  mentionIdentity: querySnapshots.mentionIdentity,
+  answerText: querySnapshots.answerText,
+  measurementExecutionId: querySnapshots.measurementExecutionId,
+  requestedContext: querySnapshots.requestedContext,
+  supportedContext: querySnapshots.supportedContext,
+  wrongSubjectTargetKeys: querySnapshots.wrongSubjectTargetKeys,
+  location: querySnapshots.location,
+  citedUrls: querySnapshots.citedUrls,
+  captureStatus: querySnapshots.captureStatus,
+}
+
+type DiffMeasurement = NonNullable<SnapshotDiffRow['measurement']>
+interface DiffObservation {
+  queryId: string | null
+  query: string | null
+  citationState: CitationState | null
+  mentioned: boolean | null
+  measurement?: Omit<DiffMeasurement, 'run1SnapshotId' | 'run2SnapshotId' | 'run1Unchecked' | 'run2Unchecked'>
+  snapshotId?: string
+  unchecked?: boolean
+}
 
 export async function historyRoutes(app: FastifyInstance) {
   app.post<{ Params: { name: string }; Body: unknown }>('/projects/:name/results/clear', async request => {
@@ -163,26 +201,16 @@ export async function historyRoutes(app: FastifyInstance) {
     // full-history rawResponse blobs in memory or hit SQLite's bind limit.
     const paged = app.db
       .select({
-        id: querySnapshots.id,
-        runId: querySnapshots.runId,
-        queryId: querySnapshots.queryId,
-        query: queries.query,
-        provider: querySnapshots.provider,
-        model: querySnapshots.model,
-        citationState: querySnapshots.citationState,
-        retrievalStatus: querySnapshots.retrievalStatus,
-        answerMentioned: querySnapshots.answerMentioned,
-        mentionIdentity: querySnapshots.mentionIdentity,
-        answerText: querySnapshots.answerText,
+        ...historySnapshotColumns,
+        versionId: runs.measurementPlanVersionId,
+        rescoredOwnership: querySnapshots.rescoredOwnership,
+        citationOwnership: runs.citationOwnership,
         citedDomains: querySnapshots.citedDomains,
-        citedUrls: querySnapshots.citedUrls,
-        captureStatus: querySnapshots.captureStatus,
         sourceCount: querySnapshots.sourceCount,
         resolvedCount: querySnapshots.resolvedCount,
         captureVersion: querySnapshots.captureVersion,
         competitorOverlap: querySnapshots.competitorOverlap,
         recommendedCompetitors: querySnapshots.recommendedCompetitors,
-        location: querySnapshots.location,
         rawResponse: querySnapshots.rawResponse,
         createdAt: querySnapshots.createdAt,
       })
@@ -195,8 +223,10 @@ export async function historyRoutes(app: FastifyInstance) {
       .offset(offset)
       .all()
 
+    const attribution = createSnapshotPlanAttributor(app.db, project.id)(paged)
     return reply.send({
       snapshots: paged.map(s => {
+        const result = attribution.get(s.id)
         const rawResponse = parseJsonColumn<Record<string, unknown>>(s.rawResponse, {})
         const rawGroundingSources = Array.isArray(rawResponse.groundingSources)
           ? rawResponse.groundingSources
@@ -207,24 +237,27 @@ export async function historyRoutes(app: FastifyInstance) {
             && source !== null
             && typeof (source as { uri?: unknown }).uri === 'string',
         )
+        const prefixes = (s.rescoredOwnership ?? s.citationOwnership)?.ownedUrlPrefixes ?? project.ownedUrlPrefixes
         const competitiveSignals = competitiveSignalResolver.resolve({
-          citedDomains: s.citedDomains,
-          groundingSources,
+          ...externalCitationEvidence(s, groundingSources, prefixes),
           answerText: s.answerText,
         })
-        const resolvedMention = mentionResolver.resolve(s)
+        const answerMentioned = mentionResolver.observe(s)
 
         return {
           id: s.id,
           runId: s.runId,
           queryId: s.queryId,
-          query: s.query,
+          query: s.queryText ?? s.query,
+          ...(s.versionId !== null || s.measurementExecutionId !== null
+            ? { measurement: result?.kind === 'attributed' ? result.measurement : null }
+            : {}),
           provider: s.provider,
           model: s.model,
           citationState: readCitationState(s),
-          answerMentioned: resolvedMention.mentioned,
-          visibilityState: resolvedMention.visibilityState,
-          mentionState: resolvedMention.mentionState,
+          answerMentioned,
+          visibilityState: answerMentioned === null ? null : visibilityStateFromAnswerMentioned(answerMentioned),
+          mentionState: answerMentioned === null ? null : mentionStateFromAnswerMentioned(answerMentioned),
           mentionIdentity: s.mentionIdentity ?? null,
           answerText: s.answerText,
           citedDomains: s.citedDomains,
@@ -354,18 +387,13 @@ export async function historyRoutes(app: FastifyInstance) {
     // are recovered via the audit-log-replay backfill in
     // `cnry repair snapshot-attribution`.
     //
-    // Map each query's id AND its text → the query row, so a snapshot
-    // whose query_id matches OR (query_id is NULL and query_text matches)
-    // lands on the right query in the timeline.
-    const queryByText = new Map<string, typeof projectQueries[number]>()
-    for (const q of projectQueries) queryByText.set(q.query, q)
+    // `resolveCurrentQuery` attributes a snapshot the way every history
+    // read does: by query_id, else by its stored text exactly, else by that
+    // text with case ignored when exactly one tracked query has it (a query
+    // removed and added back in another case keeps its earlier answers).
+    const attribution = buildQueryAttribution(projectQueries)
     function resolveSnapQueryId(snap: typeof allSnapshots[number]): string | null {
-      if (snap.queryId) return snap.queryId
-      if (snap.queryText) {
-        const match = queryByText.get(snap.queryText)
-        if (match) return match.id
-      }
-      return null
+      return resolveCurrentQuery(attribution, snap)?.id ?? null
     }
 
     type ResolvedTimelineSnapshot = typeof allSnapshots[number] & { resolvedQueryId: string }
@@ -543,76 +571,123 @@ export async function historyRoutes(app: FastifyInstance) {
 
     const requestedRunIds = [...new Set([run1, run2])]
     const runRows = app.db
-      .select({ id: runs.id, projectId: runs.projectId })
+      .select({
+        id: runs.id, projectId: runs.projectId, versionId: runs.measurementPlanVersionId,
+        identity: runs.measurementExecutionIdentity,
+      })
       .from(runs)
-      .where(inArray(runs.id, requestedRunIds))
+      .where(and(eq(runs.projectId, project.id), inArray(runs.id, requestedRunIds)))
       .all()
     const runsById = new Map(runRows.map(row => [row.id, row]))
     for (const runId of requestedRunIds) {
-      const run = runsById.get(runId)
-      if (!run || run.projectId !== project.id) {
-        throw notFound('Run', runId)
-      }
+      if (!runsById.has(runId)) throw notFound('Run', runId)
     }
 
-    // Build a query-level lookup across providers. Citation and answer mention
-    // are aggregated independently: a query may be cited by one engine and
-    // mentioned by another, and neither signal may erase the other. An answer
-    // without sources makes the query `not-measured` only when no other answer
-    // in the run checked its sources (`combineCitationStates`).
     const mentionResolver = compileSnapshotMentionResolver(project)
+    const attribute = createSnapshotPlanAttributor(app.db, project.id)
+    let currentQueries: ReturnType<typeof buildQueryAttribution> | undefined
     const diffSide = (runId: string) => {
+      const run = runsById.get(runId)!
       const rows = app.db
         .select({
-          queryId: querySnapshots.queryId,
-          query: queries.query,
-          provider: querySnapshots.provider,
-          citationState: querySnapshots.citationState,
-          retrievalStatus: querySnapshots.retrievalStatus,
-          answerMentioned: querySnapshots.answerMentioned,
-          mentionIdentity: querySnapshots.mentionIdentity,
-          answerText: querySnapshots.answerText,
+          ...historySnapshotColumns,
+          // Only historical Advanced answers need the provider blob for URL recovery.
+          rawResponse: sql<string | null>`case when ${querySnapshots.measurementExecutionId} is not null
+            and ${querySnapshots.citedUrls} is null and ${querySnapshots.captureStatus} is null
+            then ${querySnapshots.rawResponse} end`,
         })
         .from(querySnapshots)
         .leftJoin(queries, eq(querySnapshots.queryId, queries.id))
         .where(eq(querySnapshots.runId, runId))
         .all()
-      const byQuery = new Map<string | null, { query: string | null; citationState: CitationState; resolvedAnswerMentioned: boolean }>()
+      const attribution = attribute(rows)
+      const observations = new Map<string, DiffObservation>()
       for (const s of rows) {
-        const existing = byQuery.get(s.queryId)
-        byQuery.set(s.queryId, {
-          query: existing?.query ?? s.query,
-          citationState: combineCitationStates([...(existing ? [existing.citationState] : []), readCitationState(s)])!,
-          resolvedAnswerMentioned: (existing?.resolvedAnswerMentioned ?? false) || mentionResolver.mentioned(s),
+        const query = s.queryText ?? s.query
+        if (run.versionId !== null || s.measurementExecutionId !== null) {
+          const result = attribution.get(s.id)
+          const plan = result?.kind === 'attributed' ? result.measurement : undefined
+          // An unusable slot stays identifiable without inheriting the project's
+          // answer or matching another answer with similarly missing provenance.
+          for (const target of plan?.targets.length ? plan.targets : [null]) {
+            const measurement = {
+              revision: plan?.revision ?? null, executionId: s.measurementExecutionId,
+              provider: s.provider, model: s.model, executionChecksum: run.identity?.checksum ?? null,
+              targetKey: target?.targetKey ?? null, label: target?.label ?? null,
+              queryClass: target?.queryClass ?? null, marketKeys: target?.marketKeys ?? [],
+            }
+            const key = target && measurement.executionChecksum
+              ? JSON.stringify(['plan', run.versionId, measurement.executionChecksum, s.measurementExecutionId,
+                  s.provider, s.model, target.targetKey, target.queryClass, target.marketKeys])
+              : JSON.stringify(['unpaired', s.id, measurement.targetKey])
+            const state = target?.citationState
+            observations.set(key, {
+              queryId: s.queryId, query, measurement, snapshotId: s.id,
+              unchecked: state === ProjectSearchTargetCitationStates.unchecked,
+              citationState: state === ProjectSearchTargetCitationStates.unchecked ? null : state ?? null,
+              mentioned: target?.mentioned ?? null,
+            })
+          }
+          continue
+        }
+
+        // Simple comparisons combine engines per tracked query, independently
+        // for each signal. Removing a query clears its FK but preserves its text.
+        // Use the timeline's exact/unique normalized match when a query was
+        // re-added. Only load the current basket when an orphan needs it.
+        let queryId = s.queryId
+        if (queryId === null && s.queryText) {
+          currentQueries ??= buildQueryAttribution(app.db.select({ id: queries.id, query: queries.query })
+            .from(queries).where(eq(queries.projectId, project.id)).all())
+          queryId = resolveCurrentQuery(currentQueries, s)?.id ?? null
+        }
+        const text = queryId === null && query ? normalizeQueryText(query) : ''
+        const key = queryId !== null ? `query:${queryId}` : text ? `text:${text}` : `snapshot:${s.id}`
+        const existing = observations.get(key)
+        const observed = mentionResolver.observe(s)
+        observations.set(key, {
+          queryId, query: existing?.query ?? query,
+          citationState: combineCitationStates([...(existing?.citationState ? [existing.citationState] : []), readCitationState(s)]),
+          // Any checked positive wins. A run with no checked answer stays unknown.
+          mentioned: existing?.mentioned === true || observed === true ? true : existing?.mentioned ?? observed,
         })
       }
-      return byQuery
+      return observations
     }
     const map1 = diffSide(run1)
-    const map2 = diffSide(run2)
-
-    // Compute diff for all queries present in either run
-    const allQueryIds = new Set([...map1.keys(), ...map2.keys()])
-    const diff: SnapshotDiffRow[] = [...allQueryIds].map(qId => {
-      const s1 = map1.get(qId)
-      const s2 = map2.get(qId)
+    const map2 = run1 === run2 ? map1 : diffSide(run2)
+    const crossesPlanBoundary = runsById.get(run1)!.versionId !== runsById.get(run2)!.versionId
+    const keys = new Set([...map1.keys(), ...map2.keys()])
+    const diff: SnapshotDiffRow[] = [...keys].map(key => {
+      const s1 = map1.get(key)
+      const s2 = map2.get(key)
+      const measurement = s2?.measurement ?? s1?.measurement
+      const run1State = s1?.citationState ?? null
+      const run2State = s2?.citationState ?? null
+      const run1AnswerMentioned = s1?.mentioned ?? null
+      const run2AnswerMentioned = s2?.mentioned ?? null
+      // A missing or unchecked Property is not a lost citation or mention.
+      // Preserve Simple's established added/removed-query flags.
+      const simple = !measurement && !crossesPlanBoundary
       return {
-        queryId: qId,
+        queryId: s2?.queryId ?? s1?.queryId ?? null,
         query: s2?.query ?? s1?.query ?? null,
-        run1State: s1?.citationState ?? null,
-        run2State: s2?.citationState ?? null,
-        run1AnswerMentioned: s1?.resolvedAnswerMentioned ?? null,
-        run2AnswerMentioned: s2?.resolvedAnswerMentioned ?? null,
-        // Legacy aliases — same data as run{1,2}MentionState below.
-        run1VisibilityState: s1 ? visibilityStateFromAnswerMentioned(s1.resolvedAnswerMentioned) : null,
-        run2VisibilityState: s2 ? visibilityStateFromAnswerMentioned(s2.resolvedAnswerMentioned) : null,
-        run1MentionState: s1 ? mentionStateFromAnswerMentioned(s1.resolvedAnswerMentioned) : null,
-        run2MentionState: s2 ? mentionStateFromAnswerMentioned(s2.resolvedAnswerMentioned) : null,
-        // A side without sources observed nothing, so it is never a change.
-        changed: s1?.citationState !== CitationStates['not-measured']
-          && s2?.citationState !== CitationStates['not-measured']
-          && (s1?.citationState ?? null) !== (s2?.citationState ?? null),
-        visibilityChanged: (s1?.resolvedAnswerMentioned ?? null) !== (s2?.resolvedAnswerMentioned ?? null),
+        ...(measurement ? { measurement: {
+          ...measurement,
+          run1SnapshotId: s1?.snapshotId ?? null, run2SnapshotId: s2?.snapshotId ?? null,
+          run1Unchecked: s1?.unchecked ?? false, run2Unchecked: s2?.unchecked ?? false,
+        } } : {}),
+        run1State, run2State, run1AnswerMentioned, run2AnswerMentioned,
+        run1VisibilityState: run1AnswerMentioned === null ? null : visibilityStateFromAnswerMentioned(run1AnswerMentioned),
+        run2VisibilityState: run2AnswerMentioned === null ? null : visibilityStateFromAnswerMentioned(run2AnswerMentioned),
+        run1MentionState: run1AnswerMentioned === null ? null : mentionStateFromAnswerMentioned(run1AnswerMentioned),
+        run2MentionState: run2AnswerMentioned === null ? null : mentionStateFromAnswerMentioned(run2AnswerMentioned),
+        changed: (simple || (run1State !== null && run2State !== null))
+          && run1State !== CitationStates['not-measured'] && run2State !== CitationStates['not-measured']
+          && run1State !== run2State,
+        visibilityChanged: (run1AnswerMentioned !== null || (simple && !s1))
+          && (run2AnswerMentioned !== null || (simple && !s2))
+          && run1AnswerMentioned !== run2AnswerMentioned,
       }
     })
 

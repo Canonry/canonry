@@ -38,7 +38,7 @@ function fixture(): SourceBreakdownDto {
       { domain: 'acme.com', count: 3, percentage: 0.1765, category: 'other' as const, label: 'Independent sites', surfaceClass: 'own' as const },
       { domain: 'rival.com', count: 2, percentage: 0.1176, category: 'other' as const, label: 'Independent sites', surfaceClass: 'direct-competitor' as const },
       { domain: 'booking.com', count: 1, percentage: 0.0588, category: 'directory' as const, label: 'Booking.com', surfaceClass: 'ota-aggregator' as const },
-      { domain: 'forbes.com', count: 1, percentage: 0.0588, category: 'news' as const, label: 'Forbes', surfaceClass: 'editorial-media' as const },
+      { domain: 'forbes.com', count: 1, ownedUrlAnswers: 1, percentage: 0.0588, category: 'news' as const, label: 'Forbes', surfaceClass: 'editorial-media' as const },
     ],
     truncatedDomainCount: 0,
     truncatedCitedSlots: 0,
@@ -99,6 +99,7 @@ describe('showSources', () => {
     expect(out).toMatch(/rival\.com/)
     expect(out).toMatch(/booking\.com/)
     expect(out).toMatch(/direct-competitor/)
+    expect(out).toContain('editorial-media · 1 answer cites your pages')
   })
 
   it('renders per-provider sections with --by-provider', async () => {
@@ -189,6 +190,55 @@ describe('showSources', () => {
     const out = await capture(() => showSources('p', {}))
     expect(out).toContain('8 answers · run run_1 · non-brand queries only · 3 unclassified answers excluded')
   })
+
+  it('prints the category mix in answers, overall and for each provider', async () => {
+    const base = fixture()
+    const forum = { category: 'forum' as const, label: 'Forums & Q&A', topDomains: [{ domain: 'reddit.com', answers: 3 }] }
+    const video = { category: 'video' as const, label: 'Video', topDomains: [{ domain: 'youtube.com', answers: 9 }] }
+    mockGetAnalyticsSources.mockResolvedValue({
+      ...base,
+      answerTotal: 40,
+      ranked: {
+        ...base.ranked,
+        answerTotal: 40,
+        byCategory: [
+          { ...forum, answers: 14, answerShare: 0.35, domainCount: 3 },
+          { ...video, answers: 9, answerShare: 0.225, domainCount: 1 },
+        ],
+      },
+      byProvider: {
+        openai: { ...base.ranked, answerTotal: 16, byCategory: [{ ...forum, answers: 12, answerShare: 0.75, domainCount: 2 }] },
+      },
+    } satisfies SourceBreakdownDto)
+
+    const lines = (await capture(() => showSources('p', { byProvider: true }))).split('\n')
+    expect(lines).toContain('  By category (answers that cite at least one, of 40 answers):')
+    expect(lines).toContain(`    ${'Forums & Q&A'.padEnd(28)}  35.0%  (14)  3 domains`)
+    expect(lines).toContain(`    ${'Video'.padEnd(28)}  22.5%  (9)  1 domain`)
+    expect(lines).toContain('      By category (answers that cite at least one, of 16 answers):')
+    expect(lines).toContain(`        ${'Forums & Q&A'.padEnd(28)}  75.0%  (12)  2 domains`)
+  })
+
+  it('prints no category block for an older server that sends none', async () => {
+    const out = await capture(() => showSources('p', { byProvider: true }))
+    expect(out).not.toMatch(/By category/)
+  })
+
+  it.each([
+    [2, '12 answers · 3 runs pooled · newest 2 sweeps · branded and non-brand pooled'],
+    [1, '12 answers · 3 runs pooled · newest 1 sweep (2 asked for) · branded and non-brand pooled'],
+  ])('names the newest sweeps it pooled (%i of 2 asked for)', async (sweepCount, line) => {
+    mockGetAnalyticsSources.mockResolvedValue({
+      ...fixture(),
+      answerTotal: 12,
+      runCount: 3,
+      sweepCount,
+      filters: { runId: null, queryClass: 'all', queryClassBasis: null, includeByQuery: true, lastSweeps: 2 },
+    } satisfies SourceBreakdownDto)
+    const out = await capture(() => showSources('p', { lastSweeps: 2 }))
+    expect(out).toContain(line)
+    expect(mockGetAnalyticsSources).toHaveBeenCalledWith('p', { window: undefined, limit: undefined, lastSweeps: 2 })
+  })
 })
 
 /**
@@ -244,6 +294,30 @@ describe('canonry sources (registered command)', () => {
   it('accepts --include-by-query true', async () => {
     await dispatch(['sources', 'p', '--include-by-query', 'true', '--format', 'json'])
     expect(mockGetAnalyticsSources.mock.calls[0]![1]).toMatchObject({ includeByQuery: true })
+  })
+
+  it('sources --last-sweeps reaches the API client beside the other filters', async () => {
+    await dispatch(['sources', 'p', '--last-sweeps', '4', '--query-class', 'non-brand', '--window', '90d', '--format', 'json'])
+    expect(mockGetAnalyticsSources).toHaveBeenCalledWith('p', { window: '90d', limit: undefined, queryClass: 'non-brand', lastSweeps: 4 })
+  })
+
+  it.each([
+    ['0', '--last-sweeps must be a whole number from 1 to 100'],
+    ['101', '--last-sweeps must be a whole number from 1 to 100'],
+    ['two', '--last-sweeps must be an integer'],
+  ])('rejects --last-sweeps %s with a usage error', async (value, message) => {
+    const err = await dispatch(['sources', 'p', '--last-sweeps', value, '--format', 'json']).catch((e: unknown) => e)
+    expect(err).toMatchObject({ code: 'CLI_USAGE_ERROR', message, details: { command: 'sources', option: 'last-sweeps' } })
+    expect(mockGetAnalyticsSources).not.toHaveBeenCalled()
+  })
+
+  it('rejects --last-sweeps together with --run-id', async () => {
+    const err = await dispatch(['sources', 'p', '--last-sweeps', '2', '--run-id', 'run_7', '--format', 'json']).catch((e: unknown) => e)
+    expect(err).toMatchObject({
+      code: 'CLI_USAGE_ERROR',
+      message: '--last-sweeps cannot be combined with --run-id: name one run, or the newest sweeps, not both',
+    })
+    expect(mockGetAnalyticsSources).not.toHaveBeenCalled()
   })
 
   it('rejects an unknown --query-class with a usage error naming the valid classes', async () => {

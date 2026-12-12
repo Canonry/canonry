@@ -43,6 +43,7 @@ function withQueryClient(children: React.ReactNode) {
 describe('project settings tab', () => {
   const project = {
     name: 'test-project',
+    configRevision: 1,
     displayName: 'Test Project',
     canonicalDomain: 'example.com',
     ownedDomains: [],

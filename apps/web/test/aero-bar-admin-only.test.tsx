@@ -25,9 +25,9 @@ import {
   getApiV1ProjectsQueryKey,
 } from '@canonry/canonry-api-client/react-query'
 
-import { heyClient } from '../src/api.js'
+import { aeroAllowedFor, heyClient } from '../src/api.js'
 import * as aero from '../src/api-aero.js'
-import { AeroBarHost, aeroAllowedFor } from '../src/components/shared/AeroBar.js'
+import { AeroBarHost } from '../src/components/shared/AeroBar.js'
 import { AccountProvider, type ApiKeyAccess } from '../src/contexts/account-context.js'
 import { createDashboardFixture } from '../src/mock-data.js'
 

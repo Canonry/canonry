@@ -7,7 +7,8 @@ import type { VisibilityReportResponse } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameVisibilityReportQueryKey } from '@canonry/canonry-api-client/react-query'
 import { apiErrorDetails, heyClient } from '../src/api.js'
 import { parseVisibilitySelection, visibilityReportFirstPageQuery } from '../src/lib/measurement-view-url.js'
-import { useVisibilityReportFirstPage, VisibilityWorkspace } from '../src/components/project/VisibilityTrendSection.js'
+import { useVisibilityReportFirstPage } from '../src/queries/use-visibility-report-first-page.js'
+import { VisibilityWorkspace } from '../src/components/project/VisibilityTrendSection.js'
 import { jsonResponse, mockFetch } from './mock-fetch.js'
 
 afterEach(cleanup)

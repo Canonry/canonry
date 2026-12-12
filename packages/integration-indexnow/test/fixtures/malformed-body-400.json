@@ -1,0 +1,8 @@
+{
+  "capturedAt": "2026-12-07",
+  "request": "A body that is not valid JSON.",
+  "status": 400,
+  "contentType": "application/json; charset=utf-8",
+  "retryAfter": null,
+  "body": "{\"errorCode\":\"InvalidRequestParameters\",\"message\":\"Given request parameters are null or invalid\",\"details\":null}"
+}

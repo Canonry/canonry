@@ -5,7 +5,7 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { RunKinds, RunStatuses, RunTriggers, SeoCapabilities, SeoProviders, SeoRunStatuses, emptySeoResults, type AnswerabilityDto, type ContentTargetsResponseDto, type ProjectOverviewDto, type ProjectSetupDto, type SeoProfileInput, type SeoTrends, type VisibilityReportResponse } from '@canonry/canonry-contracts'
+import { RunKinds, RunStatuses, RunTriggers, SeoCapabilities, SeoProviders, SeoRunStatuses, emptySeoResults, type AnswerMentionsResponse, type AnswerabilityDto, type ContentTargetsResponseDto, type ProjectOverviewDto, type ProjectSetupDto, type SeoProfileInput, type SeoTrends, type VisibilityReportResponse } from '@canonry/canonry-contracts'
 import {
   createClient,
   migrate,
@@ -270,6 +270,43 @@ describe('probe runs are excluded from dashboard / analytics aggregates', () => 
     expect(body.summary.totalQueries).toBe(1)
   })
 
+  it('answer mentions count beyond the search cap and keep probes, blank text and citation chips out of the tally', async () => {
+    const createdAt = new Date().toISOString()
+    const runId = crypto.randomUUID()
+    ctx.db.insert(runs).values({
+      id: runId, projectId: ctx.projectId, kind: RunKinds['answer-visibility'],
+      status: RunStatuses.partial, trigger: RunTriggers.manual, createdAt,
+    }).run()
+    ctx.db.insert(competitors).values([
+      { id: 'rival', projectId: ctx.projectId, domain: 'finch.example', aliases: ['Finch Cloud'], createdAt },
+      { id: 'legacy', projectId: ctx.projectId, domain: 'www.finch.example', aliases: ['Blue Finch'], createdAt },
+      { id: 'offer', projectId: ctx.projectId, domain: 'offers.finch.example', aliases: ['Cobalt Sparrow'], createdAt },
+    ]).run()
+    // Historical answers outlive deleted queries. Two name the same company under different aliases.
+    ctx.db.insert(querySnapshots).values(Array.from({ length: 53 }, (_, i) => ({
+      id: crypto.randomUUID(), runId, queryText: `AEO platform for team ${i}`, provider: 'local',
+      citationState: 'not-measured' as const, createdAt,
+      answerText: i === 0 ? '   ' : i === 1 ? 'Try Blue Finch. Blue Finch has a free plan.'
+        : i === 2 ? 'Cobalt Sparrow also works for teams.'
+        : 'See the comparison ([bluefinch.example](https://bluefinch.example/pricing)).',
+    }))).run()
+    const url = '/api/v1/projects/probe-excl/answer-mentions?queryContains=aeO+plat&brand=Blue+Finch&limit=1'
+    const first = await get<AnswerMentionsResponse>(url)
+    expect(first.status).toBe(200)
+    expect(first.body).toMatchObject({
+      answerCount: 53, totalRows: 53, nextOffset: 1, requestedBrand: { mentionCount: 1 },
+      brands: expect.arrayContaining([
+        expect.objectContaining({ domain: 'finch.example', mentionCount: 2, answerCount: 53 }),
+        expect.objectContaining({ domain: 'real-brand.example.com', mentionCount: 1, answerCount: 53, uncheckedCount: 0 }),
+      ]),
+      rows: [{ provider: 'local', answerCount: 1 }],
+    })
+    expect(first.body.brands).not.toContainEqual(expect.objectContaining({ domain: 'offers.finch.example' }))
+    expect((await get<AnswerMentionsResponse>(url + '&offset=52')).body).toMatchObject({
+      answerCount: 53, nextOffset: null, rows: [{ provider: 'openai', query: 'best AEO platform' }],
+    })
+  })
+
   it('citations/social counts the posts the real run cites, never a probe\'s', async () => {
     const cite = (runId: string, citedUrls: string[]) => ctx.db.insert(querySnapshots).values({
       id: crypto.randomUUID(), runId, queryId: ctx.queryId, provider: 'openai', citationState: 'not-cited',
@@ -286,6 +323,24 @@ describe('probe runs are excluded from dashboard / analytics aggregates', () => 
     expect(body.posts.map((post) => post.url)).toEqual(['https://reddit.com/r/aeo/comments/1real1'])
   })
 
+  it('traffic/pages credits the pages the real run cites, never a probe\'s', async () => {
+    const cite = (runId: string, citedUrls: string[]) => ctx.db.insert(querySnapshots).values({
+      id: crypto.randomUUID(), runId, queryId: ctx.queryId, provider: 'openai', citationState: 'cited',
+      citedDomains: [], citedUrls, captureStatus: 'complete', answerMentioned: false, createdAt: new Date().toISOString(),
+    }).run()
+    cite(ctx.realRunId, ['https://real-brand.example.com/pricing'])
+    cite(ctx.probeRunId, ['https://real-brand.example.com/probe-only'])
+
+    const { status, body } = await get<{
+      citations: { latestRun: { id: string } | null; runCount: number }
+      pages: Array<{ path: string; citedAnswers: { nonBrand: number | null; branded: number | null; unclassified: number } }>
+    }>('/api/v1/projects/probe-excl/traffic/pages')
+    expect(status).toBe(200)
+    expect(body.citations.latestRun?.id).toBe(ctx.realRunId)
+    expect(body.citations.runCount).toBe(1)
+    expect(body.pages.map((page) => [page.path, page.citedAnswers])).toEqual([['/pricing', { nonBrand: 1, branded: 0, unclassified: 0 }]])
+  })
+
   it('overview composite returns the real run as latest answer-visibility run', async () => {
     const { body } = await get<{ latestRun: { run: { id: string } | null } | null }>(
       `/api/v1/projects/probe-excl/overview`,
@@ -295,7 +350,7 @@ describe('probe runs are excluded from dashboard / analytics aggregates', () => 
     expect(body.latestRun?.run?.id).toBe(ctx.realRunId)
   })
 
-  it('overview whatChanged reads the real run as the latest check, and no probe is lost or in progress', async () => {
+  it.each(['overview', 'overview-summary'])('%s whatChanged reads the real run as the latest check, and no probe is lost or in progress', async endpoint => {
     // A probe still running must not show as a run in progress either.
     const runningProbeId = crypto.randomUUID()
     ctx.db.insert(runs).values({
@@ -306,7 +361,7 @@ describe('probe runs are excluded from dashboard / analytics aggregates', () => 
       trigger: 'probe',
       createdAt: new Date().toISOString(),
     }).run()
-    const { body } = await get<ProjectOverviewDto>(`/api/v1/projects/probe-excl/overview`)
+    const { body } = await get<ProjectOverviewDto>(`/api/v1/projects/probe-excl/${endpoint}`)
     // If the newer probe leaked in as the latest check, the real run would be
     // its previous check, and the probe's uncited, unmentioned answer would
     // count as both a lost mention and a lost citation.
@@ -366,6 +421,19 @@ describe('probe runs are excluded from dashboard / analytics aggregates', () => 
     expect(body.totals.checked).toBe(1)
     expect(body.totals.cited).toBe(1)
     expect(body.totals.mentioned).toBe(1)
+  })
+
+  it('visibility-stats by topic counts the real run only (probe excluded from every topic row)', async () => {
+    const { body } = await get<{
+      window: { runCount: number }
+      byTopic: { rows: Array<{ name: string; total: number; checked: number; cited: number; mentioned: number }> }
+    }>(`/api/v1/projects/probe-excl/visibility-stats?groupBy=topic`)
+    // No topics yet, so the one tracked query is in the Unassigned row. A
+    // leaked probe would add a not-cited, not-mentioned answer to it.
+    expect(body.window.runCount).toBe(1)
+    const rows = body.byTopic.rows
+    expect(rows.map(row => row.name)).toEqual(['Unassigned'])
+    expect(rows[0]).toMatchObject({ total: 1, checked: 1, cited: 1, mentioned: 1 })
   })
 
   it('analytics/gaps anchors to the real run (cited), not the probe (not-cited)', async () => {

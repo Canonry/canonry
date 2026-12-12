@@ -6,11 +6,12 @@ import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import rateLimit from '@fastify/rate-limit'
 import { apiRoutes, type ApiRoutesOptions } from '@canonry/canonry-api-routes'
-import { percentOf, type AeroPreviewResponse } from '@canonry/canonry-contracts'
+import { notFound, percentOf, type AeroPreviewResponse } from '@canonry/canonry-contracts'
 import { apiKeys, bingKeywordStats, bingUrlInspections, projects, type DatabaseClient } from '@canonry/canonry-db'
 import { PACKAGE_VERSION } from '../package-version.js'
 import { isDemoApiReadAllowed } from './access.js'
 import { DEFAULT_DEMO_TRUSTED_PROXIES } from './trust-proxy.js'
+import { demoGscProperties, demoGscReport } from './gsc-report.js'
 
 const DEMO_VIEWER = { id: 'public-demo-viewer', name: 'Public demo', scopes: ['read'], projectId: null }
 const DEMO_CLIENT_CONFIG = {
@@ -128,6 +129,8 @@ export async function createDemoHttpServer(options: {
   readOptions?: Pick<ApiRoutesOptions, 'googleConnectionStore' | 'googleStateSecret' | 'googleMarketingCredentialStore' | 'bingConnectionStore' | 'ga4CredentialStore' | 'getBacklinksStatus' | 'listCachedReleases' | 'assessConversionTrackingIntegrity'>
   /** Scripted Aero turns per project name, built from the seeded rows. Never a live agent. */
   aeroPreviews?: ReadonlyMap<string, AeroPreviewResponse>
+  /** Runs before each allowed API read, to keep clock-relative sample rows current. */
+  beforeApiRead?: () => void
 }) {
   const { db, assetsDir, now } = options
   const html = readFileSync(join(assetsDir, 'index.html'), 'utf8')
@@ -195,11 +198,21 @@ export async function createDemoHttpServer(options: {
       if (!isDemoApiReadAllowed(method, route)) {
         return reply.code(403).send({ error: { code: 'DEMO_READ_ONLY', message: 'This action is unavailable in the view-only demo.' } })
       }
+      options.beforeApiRead?.()
       // No credentials are accepted or minted. Every visitor has the same
       // synthetic read principal, regardless of bearer or cookie headers.
       request.apiKey = { ...DEMO_VIEWER }
       request.principal = { kind: 'api-key', ...DEMO_VIEWER, viaCookie: false }
       reply.header('Cache-Control', 'no-store')
+      // These ordinary GETs contact Google. The demo resolves only its own
+      // fictional project/property catalog and immutable dated observations.
+      if (route === '/api/v1/projects/:name/google/properties' || route === '/api/v1/projects/:name/google/gsc/report') {
+        const name = (request.params as { name: string }).name
+        const project = db.select().from(projects).where(eq(projects.name, name)).get()
+        if (!project) throw notFound('Project', name)
+        const sample = { name: project.name, domain: project.canonicalDomain }
+        return reply.send(route.endsWith('/properties') ? demoGscProperties(sample) : demoGscReport(sample, request.query, now))
+      }
       // The ordinary Bing performance GET calls Bing live. In this demo the
       // same read contract is served exclusively from seeded stored rows.
       if (route === '/api/v1/projects/:name/bing/coverage') {

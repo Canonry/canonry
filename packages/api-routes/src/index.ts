@@ -19,6 +19,8 @@ export { sentimentClassifierInput, sentimentHash } from './sentiment-input.js'
 export {
   refreshSnapshotMentionIdentity,
   snapshotsWithSentimentResults,
+  writeRescoredSnapshots,
+  type RescoredSnapshot,
   type SnapshotMentionIdentityRefresh,
 } from './sentiment-mention-identity.js'
 import { AppError, routeFamiliesOf, runtimeStateMissing, describeError, operationAccess, OperationAccesses, OPERATION_ACCESS_HEADER, STORED_ONLY_HEADER, matchOperationTemplate, storedOnlyRefused } from '@canonry/canonry-contracts'
@@ -31,10 +33,12 @@ import { resolveOAuthAccessToken } from './oauth.js'
 import { projectRoutes } from './projects.js'
 import type { ProjectRoutesOptions } from './projects.js'
 import { queryRoutes } from './queries.js'
+import { queryTopicRoutes } from './query-topics.js'
 import type { QueryRoutesOptions } from './queries.js'
 import { competitorRoutes, type CompetitorRoutesOptions } from './competitors.js'
 import type { AppliedCompetitorAutoAliases, CompetitorAnswerAnchorReader } from './competitor-auto-aliases.js'
 import { competitorLandscapeRoutes } from './competitor-landscape.js'
+import { answerMentionRoutes } from './answer-mentions.js'
 import { competitorSuggestionRoutes } from './competitor-suggestions.js'
 import { competitorChangePreviewRoutes } from './competitor-change-preview.js'
 import { runRoutes } from './runs.js'
@@ -60,6 +64,7 @@ import { historyRoutes } from './history.js'
 import { analyticsRoutes } from './analytics.js'
 import { intelligenceRoutes } from './intelligence.js'
 import { trafficAnalyticsRoutes } from './traffic-analytics.js'
+import { trafficPagesRoutes } from './traffic-pages.js'
 import { trafficSamplesRoutes } from './traffic-samples.js'
 import { trafficUnrecognizedAgentsRoutes } from './traffic-unrecognized-agents.js'
 import { journeyRoutes } from './journeys.js'
@@ -103,6 +108,8 @@ import type { AdsRoutesOptions } from './ads.js'
 import { bingRoutes } from './bing.js'
 import { sitemapRoutes, type SitemapRoutesOptions } from './sitemaps.js'
 import type { BingRoutesOptions } from './bing.js'
+import { indexNowRoutes } from './indexnow.js'
+import type { IndexNowRoutesOptions } from './indexnow.js'
 import { cdpRoutes } from './cdp.js'
 import type { CDPRoutesOptions } from './cdp.js'
 import { ga4Routes } from './ga.js'
@@ -110,6 +117,8 @@ import type { GA4RoutesOptions, Ga4CredentialStore } from './ga.js'
 import { gaMeasurementAnalysisRoutes } from './ga-measurement-analysis.js'
 import { gaAcquisitionRoutes } from './ga-acquisition.js'
 import { gaSearchLandingPagesRoutes } from './ga-search-landing-pages.js'
+import { webAnalyticsRoutes } from './web-analytics.js'
+import type { WebAnalyticsCredentialStore, WebAnalyticsRoutesOptions } from './web-analytics.js'
 import type { GaSearchLandingRoutesOptions } from './ga-search-landing-pages.js'
 import { wordpressRoutes } from './wordpress.js'
 import type { WordpressRoutesOptions } from './wordpress.js'
@@ -165,6 +174,7 @@ export { registerOAuthRoutes, registerOAuthAdminRoutes, resolveOAuthAccessToken 
 export { hashApiKey, MCP_DELEGATED_KEY_MAX_AGE_MS } from './auth.js'
 export { syncRunClaimKey, syncRunTrigger } from './helpers.js'
 export type { ScheduledSyncClaim } from './helpers.js'
+export type { WebAnalyticsCredentialStore, WebAnalyticsRoutesOptions, WebAnalyticsStoredConnection } from './web-analytics.js'
 export {
   mergeGscQueryTotalsWithFallback,
   readGscQueryDailyRows,
@@ -179,6 +189,7 @@ export type { ProviderTestRun } from './settings.js'
 export { credentialFailure } from './feature-outcome.js'
 export { SITE_REACHABILITY_CHECK_ID, SITE_REACHABILITY_CHECKS } from './doctor/checks/site-reachability.js'
 export { runChecks } from './doctor/runner.js'
+export type { IndexNowKeyRecord, IndexNowKeyStore } from './indexnow.js'
 export { scheduledHealthCheckIds } from './doctor/registry.js'
 export * from './notifications/alert.js'
 export * from './notifications/destinations.js'
@@ -414,6 +425,8 @@ export interface ApiRoutesOptions {
   adsAccountVerificationCacheTtlMs?: AdsRoutesOptions['adsAccountVerificationCacheTtlMs']
   /** Bing Webmaster Tools connection store */
   bingConnectionStore?: BingRoutesOptions['bingConnectionStore']
+  /** IndexNow keys, kept in config.yaml by `canonry serve`. */
+  indexNowKeyStore?: IndexNowRoutesOptions['indexNowKeyStore']
   /** Bing settings summary for settings endpoint */
   bingSettingsSummary?: SettingsRoutesOptions['bing']
   onBingSettingsUpdate?: SettingsRoutesOptions['onBingUpdate']
@@ -428,6 +441,11 @@ export interface ApiRoutesOptions {
   onCdpConfigure?: CDPRoutesOptions['onCdpConfigure']
   /** GA4 credential store — stores service account keys in config, not DB */
   ga4CredentialStore?: Ga4CredentialStore
+  /** Web analytics credential store (Amplitude and later providers): secrets in config, not DB */
+  webAnalyticsCredentialStore?: WebAnalyticsCredentialStore
+  /** Override the web analytics providers or their HTTP (tests) — see `WebAnalyticsRoutesOptions` */
+  webAnalyticsProviders?: WebAnalyticsRoutesOptions['webAnalyticsProviders']
+  webAnalyticsTransport?: WebAnalyticsRoutesOptions['webAnalyticsTransport']
   /** Cloud Run credential store — stores SA keys / OAuth tokens in config, not DB */
   cloudRunCredentialStore?: CloudRunCredentialStore
   /** Override Cloud Run pull (tests) — see `TrafficRoutesOptions` */
@@ -719,6 +737,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       onGenerateQueries: opts.onGenerateQueries,
       validProviderNames: opts.providerAdapters?.filter(a => a.mode === 'api').map(a => a.name),
     } satisfies QueryRoutesOptions)
+    await api.register(queryTopicRoutes)
     await api.register(competitorRoutes, {
       onCompetitorAliasesChanged: opts.onCompetitorAliasesChanged,
       onCompetitorAutoAliasRescan: opts.onCompetitorAutoAliasRescan,
@@ -726,6 +745,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       runCompetitorAutoAliasPass: opts.runCompetitorAutoAliasPass,
     } satisfies CompetitorRoutesOptions)
     await api.register(competitorLandscapeRoutes)
+    await api.register(answerMentionRoutes)
     await api.register(competitorSuggestionRoutes)
     await api.register(competitorChangePreviewRoutes)
     await api.register(runRoutes, {
@@ -782,17 +802,13 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       onCompetitorAutoAliasRescan: opts.onCompetitorAutoAliasRescan,
       providerAdapters: opts.providerAdapters,
       allowLoopbackWebhooks: opts.allowLoopbackWebhooks,
-      onGoogleConnectionPropertyUpdated: (domain, connectionType, propertyId) => {
-        opts.googleConnectionStore?.updateConnection(domain, connectionType, {
-          propertyId,
-          updatedAt: new Date().toISOString(),
-        })
-      },
+      googleConnectionStore: opts.googleConnectionStore,
     } satisfies ApplyRoutesOptions)
     await api.register(historyRoutes)
     await api.register(analyticsRoutes)
     await api.register(intelligenceRoutes)
     await api.register(trafficAnalyticsRoutes)
+    await api.register(trafficPagesRoutes)
     await api.register(organicEvidenceRoutes)
     await api.register(referralAssessmentRoutes)
     await api.register(trafficSamplesRoutes)
@@ -875,6 +891,10 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       onSyncRequested: opts.onBingSyncRequested,
       claimScheduledSync: opts.claimScheduledSync,
     } satisfies BingRoutesOptions)
+    await api.register(indexNowRoutes, {
+      indexNowKeyStore: opts.indexNowKeyStore,
+      allowLoopbackWebhooks: opts.allowLoopbackWebhooks,
+    } satisfies IndexNowRoutesOptions)
     await api.register(sitemapRoutes, {
       googleConnectionStore: opts.googleConnectionStore,
       bingConnectionStore: opts.bingConnectionStore,
@@ -932,6 +952,12 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       ga4CredentialStore: opts.ga4CredentialStore,
       googleConnectionStore: opts.googleConnectionStore,
     } satisfies GaSearchLandingRoutesOptions)
+    await api.register(webAnalyticsRoutes, {
+      webAnalyticsCredentialStore: opts.webAnalyticsCredentialStore,
+      webAnalyticsProviders: opts.webAnalyticsProviders,
+      webAnalyticsTransport: opts.webAnalyticsTransport,
+      claimScheduledSync: opts.claimScheduledSync,
+    } satisfies WebAnalyticsRoutesOptions)
     await api.register(trafficRoutes, {
       dashboardPath: opts.dashboardPath,
       publicUrl: opts.publicUrl,
@@ -1005,6 +1031,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       webflowConnectionStore: opts.webflowConnectionStore,
       googleConnectionStore: opts.googleConnectionStore,
       bingConnectionStore: opts.bingConnectionStore,
+      indexNowKeyStore: opts.indexNowKeyStore,
       wordpressConnectionStore: opts.wordpressConnectionStore,
       allowLoopbackWebhooks: opts.allowLoopbackWebhooks,
       ga4CredentialStore: opts.ga4CredentialStore,
@@ -1096,6 +1123,7 @@ export { createProjectPassQueue, type ProjectPassQueue } from './project-pass-qu
 export {
   backfillProjectAnswerMentions,
   backfillProjectAnswerMentionsInChunks,
+  readStoredGroundingSources,
   type ProjectAnswerMentionsBackfillOptions,
   type ProjectAnswerMentionsBackfillResult,
 } from './snapshot-competitor-refresh.js'

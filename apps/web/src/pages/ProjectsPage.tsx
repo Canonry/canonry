@@ -11,7 +11,7 @@ import { useAccount } from '../contexts/account-context.js'
 import { useDashboardOverview as useDashboard } from '../queries/use-dashboard-overview.js'
 
 export function ProjectsPage() {
-  const { dashboard, isLoading, refetch } = useDashboard()
+  const { dashboard, isLoading, pendingProjectIds, refetch } = useDashboard(undefined, { includeSettings: false, includeActivity: false })
   const { canWrite, isAdmin } = useAccount()
 
   // Hooks run before the skeleton return for the reason described in
@@ -113,9 +113,11 @@ export function ProjectsPage() {
                     </td>
                     <td className="text-secondary">{p.project.canonicalDomain}</td>
                     <td>
-                      <span className="tabular-nums text-strong">{coverage?.rate == null ? '—' : formatPercent(coverage.rate, 'fraction')}<span className="sr-only"> · non-brand queries</span></span>
-                      <p className="mt-1 text-label-12 text-muted">{coverage?.numerator != null && coverage.denominator != null ? `${coverage.numerator} of ${coverage.denominator} answers` : 'Not measured'}</p>
-                      {branded && branded.answerCount > 0 && <details className="mt-1 text-label-12 text-muted"><summary className="cursor-pointer">Branded queries</summary><p className="mt-1">{branded.mentionCoverage.rate == null ? 'Not measured' : formatPercent(branded.mentionCoverage.rate, 'fraction')}{branded.mentionCoverage.numerator != null && branded.mentionCoverage.denominator != null ? ` · ${branded.mentionCoverage.numerator} of ${branded.mentionCoverage.denominator} answers` : ''}</p></details>}
+                      {pendingProjectIds.has(p.project.id) ? <div className="skeleton-text w-16" aria-busy="true" /> : <>
+                        <span className="tabular-nums text-strong">{coverage?.rate == null ? '—' : formatPercent(coverage.rate, 'fraction')}<span className="sr-only"> · non-brand queries</span></span>
+                        <p className="mt-1 text-label-12 text-muted">{coverage?.numerator != null && coverage.denominator != null ? `${coverage.numerator} of ${coverage.denominator} answers` : 'Not measured'}</p>
+                        {branded && branded.answerCount > 0 && <details className="mt-1 text-label-12 text-muted"><summary className="cursor-pointer">Branded queries</summary><p className="mt-1">{branded.mentionCoverage.rate == null ? 'Not measured' : formatPercent(branded.mentionCoverage.rate, 'fraction')}{branded.mentionCoverage.numerator != null && branded.mentionCoverage.denominator != null ? ` · ${branded.mentionCoverage.numerator} of ${branded.mentionCoverage.denominator} answers` : ''}</p></details>}
+                      </>}
                     </td>
                     <td className="text-muted text-label-14">
                       {latestRun ? (

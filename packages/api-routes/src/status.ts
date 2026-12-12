@@ -4,6 +4,7 @@ import {
   instanceStatusDtoSchema,
   forbidden,
   RunKinds,
+  TrafficSourceTypes,
   truncateUtf16,
   type RunKind,
   type InstanceStatusDto,
@@ -37,7 +38,7 @@ import { GBP_NOTHING_TO_SYNC_ERRORS } from './doctor/checks/integration-sync.js'
 import { BING_DATA_AGING_DAYS, GA_DATA_AGING_DAYS, GSC_DATA_AGING_DAYS, GSC_REPORTING_TIME_ZONE, SYNC_IDLE_DAYS, daysSinceDate } from './doctor/checks/data-freshness.js'
 import { ADS_RECENT_SYNC_WARN_DAYS } from './doctor/checks/ads.js'
 import { FRESH_SNAPSHOT_WARN_DAYS } from './doctor/checks/google-marketing.js'
-import { SYNC_LAG_WARN_MS } from './doctor/checks/traffic-source.js'
+import { RECENT_DATA_WARN_DAYS, SYNC_LAG_WARN_MS } from './doctor/checks/traffic-source.js'
 import { RECENT_SYNC_WARN_DAYS as GBP_SYNC_STALE_DAYS } from './doctor/checks/gbp-auth.js'
 import type { ProjectInfo } from './doctor/types.js'
 import type { DoctorRoutesOptions } from './doctor.js'
@@ -126,6 +127,32 @@ function latestDate(db: DatabaseClient, table: typeof gaDailyTotals | typeof gsc
   return row?.date ?? null
 }
 
+/**
+ * A source fed by access-log imports has no sync runs: it is graded by the
+ * newest request an import read (`lastSyncedAt`), against the doctor's
+ * recent-data window, since imports come when the operator sends a log.
+ */
+function logImportRow(source: typeof trafficSources.$inferSelect): IntegrationStatusRow {
+  const age = ageDays(source.lastSyncedAt)
+  return {
+    integration: 'traffic',
+    label: source.displayName,
+    runKind: RunKinds['traffic-sync'],
+    sourceId: source.id,
+    state: age === null ? 'never-synced' : age >= RECENT_DATA_WARN_DAYS ? 'stale' : 'ok',
+    lastSuccessAt: null,
+    latestRunAt: null,
+    latestRunId: null,
+    latestStatus: null,
+    latestTrigger: null,
+    consecutiveFailures: 0,
+    latestError: null,
+    dataThrough: source.lastSyncedAt?.slice(0, 10) ?? null,
+    dataAgeDays: age,
+    doctorChecks: ['traffic.source.recent-data'],
+  }
+}
+
 /** One row per connected integration (and traffic source), graded from stored runs and data. The answerability read shares it. */
 export function projectIntegrationRows(opts: StatusRoutesOptions, project: typeof projects.$inferSelect): IntegrationStatusRow[] {
   const info = projectInfo(project)
@@ -164,6 +191,10 @@ export function projectIntegrationRows(opts: StatusRoutesOptions, project: typeo
   if (marketing?.gtm) rows.push(makeRow('gtm', 'Google Tag Manager', RunKinds['gtm-sync'], readSyncRunState(opts.db, project.id, RunKinds['gtm-sync']), FRESH_SNAPSHOT_WARN_DAYS, null, null, ['gtm.sync.recent-failures'], FRESH_SNAPSHOT_WARN_DAYS, marketing.gtm.latestSnapshotAt))
   const sources = opts.db.select().from(trafficSources).where(and(eq(trafficSources.projectId, project.id), isNull(trafficSources.archivedAt))).all()
   for (const source of sources) {
+    if (source.sourceType === TrafficSourceTypes['generic-log']) {
+      rows.push(logImportRow(source))
+      continue
+    }
     const row = makeRow('traffic', source.displayName, RunKinds['traffic-sync'], readSyncRunState(opts.db, project.id, RunKinds['traffic-sync'], { sourceId: source.id }), null, null, source.id, ['traffic.source.sync-lag', 'traffic.source.recent-data'])
     const lag = source.lastSyncedAt ? Date.now() - Date.parse(source.lastSyncedAt) : Number.POSITIVE_INFINITY
     row.state = row.state === 'failing' || row.state === 'never-synced' ? row.state : lag >= SYNC_LAG_WARN_MS ? 'stale' : 'ok'

@@ -15,6 +15,8 @@ const POSTS_ATTEMPT_USAGE = 'canonry gbp posts attempt <project> --attempt UUID 
 const POSTS_LIST_USAGE = 'canonry gbp posts list <project> --account accounts/id --location locations/id [--page-token token] [--format json]'
 const POSTS_GET_USAGE = 'canonry gbp posts get <project> --post resource [--format json]'
 const POSTS_CREATE_USAGE = 'canonry gbp posts create <project> --request file [--format json]'
+const REVIEWS_ATTEMPT_USAGE = 'canonry gbp reviews attempt <project> --attempt UUID --review <resource> --digest SHA256 [--format json]'
+const REVIEWS_REPLY_USAGE = 'canonry gbp reviews reply <project> --request <file> [--format json]'
 const REVIEWS_LIVE_USAGE = 'canonry gbp reviews live <project> --account accounts/id --location locations/id [--format json]'
 
 export const GBP_CLI_COMMANDS: readonly CliCommandSpec[] = [
@@ -55,6 +57,36 @@ export const GBP_CLI_COMMANDS: readonly CliCommandSpec[] = [
     },
   },
   {
+    path: ['gbp', 'reviews', 'attempt'], access: 'stored',
+    usage: REVIEWS_ATTEMPT_USAGE,
+    help: 'Read one saved reply attempt with gbp.read. Pass the full review name and lowercase SHA-256 hex digest of the exact UTF-8 reply. An uncertain result does not authorize a resend.',
+    options: { attempt: stringOption(), review: stringOption(), digest: stringOption() },
+    run: async input => {
+      const { gbpReviewAttempt } = await import('../commands/gbp.js')
+      const project = requireProject(input, 'gbp.reviews.attempt', REVIEWS_ATTEMPT_USAGE)
+      await gbpReviewAttempt(project, {
+        attemptId: getString(input.values, 'attempt'),
+        reviewName: getString(input.values, 'review'),
+        commentDigest: getString(input.values, 'digest'),
+      })
+    },
+  },
+  {
+    path: ['gbp', 'reviews', 'reply'], access: 'write',
+    usage: REVIEWS_REPLY_USAGE,
+    help: 'Posts one public reply with gbp.reviews.write. From gbp reviews live, copy accountName, locationName, reviewName, updateTime, starRating and comment into a JSON file, naming the last three expectedUpdateTime, expectedStarRating and expectedComment. Add the approved reply as comment and a unique UUID as attemptId. Check gbp reviews attempt after an uncertain result. Do not resend.',
+    redactParseErrors: true,
+    options: { request: stringOption() },
+    run: async input => {
+      const { gbpReviewReply } = await import('../commands/gbp.js')
+      const project = requireProject(input, 'gbp.reviews.reply', REVIEWS_REPLY_USAGE)
+      const file = requireStringOption(input, 'request', {
+        command: 'gbp.reviews.reply', usage: REVIEWS_REPLY_USAGE, message: 'Pass the approved reply JSON file with --request.',
+      })
+      await gbpReviewReply(project, file)
+    },
+  },
+  {
     path: ['gbp', 'reviews', 'live'], access: 'live',
     usage: REVIEWS_LIVE_USAGE,
     options: { account: stringOption(), location: stringOption() },
@@ -80,11 +112,12 @@ export const GBP_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['gbp', 'disconnect'],
-    usage: 'canonry gbp disconnect <project> [--format json]',
+    usage: 'canonry gbp disconnect <project> [--confirm-shared <value>] [--format json]',
+    options: { 'confirm-shared': stringOption() },
     run: async (input) => {
       const { gbpDisconnect } = await import('../commands/gbp.js')
-      const project = requireProject(input, 'gbp.disconnect', 'canonry gbp disconnect <project> [--format json]')
-      await gbpDisconnect(project, { format: input.format })
+      const project = requireProject(input, 'gbp.disconnect', 'canonry gbp disconnect <project> [--confirm-shared <value>] [--format json]')
+      await gbpDisconnect(project, { confirmShared: getString(input.values, 'confirm-shared'), format: input.format })
     },
   },
   {
@@ -197,15 +230,15 @@ export const GBP_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['gbp', 'keywords'],
-    usage: 'canonry gbp keywords <project> [--location <name>] [--format json]',
+    usage: 'canonry gbp keywords <project> [--location <name>] [--month YYYY-MM] [--format json]',
     options: {
-      location: stringOption(),
+      location: stringOption(), month: stringOption(),
     },
     run: async (input) => {
       const { gbpKeywords } = await import('../commands/gbp.js')
-      const project = requireProject(input, 'gbp.keywords', 'canonry gbp keywords <project> [--location <name>] [--format json]')
+      const project = requireProject(input, 'gbp.keywords', 'canonry gbp keywords <project> [--location <name>] [--month YYYY-MM] [--format json]')
       await gbpKeywords(project, {
-        location: getString(input.values, 'location'),
+        location: getString(input.values, 'location'), month: getString(input.values, 'month'),
         format: input.format,
       })
     },

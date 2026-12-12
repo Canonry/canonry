@@ -153,6 +153,9 @@ pm2 restart canonry
 ```bash
 cnry project list                              # list all projects
 cnry project create <name> --domain <url> --country US --language en   # brand name from the domain unless --display-name
+cnry project create <name> --domain example.com --owned-url github.com/owner/repo
+cnry project update <name> --add-owned-url npmjs.com/package/@owner/repo
+cnry project update <name> --remove-owned-url github.com/owner/repo
 cnry project show <name>                       # project detail
 cnry project setup <name>                      # first-run setup: Agent Readiness audit scan, AI Visibility check, next step
 cnry project update <name>                     # update project settings
@@ -180,6 +183,8 @@ cnry answerability <project> [--from YYYY-MM-DD --to YYYY-MM-DD] [--signal <id>]
 `answerability` reads `GET /projects/<name>/answerability` from stored data only: no provider call, doctor check or write (MCP `canonry_answerability`, core tier). It lists one row per evidence signal: `ai-answers`, `sentiment`, `search-console`, `google-analytics`, `bing`, `server-traffic`, `business-profile`, `agent-readiness`, `seo-estimates`, `backlinks`, `chatgpt-ads`, `google-ads`, `tag-manager`. Each row carries what the signal answers (`answers`), its `state` (`ready`; `stale` when a sync or scheduled check is overdue or the source was disconnected with data still stored; `failing` after repeated failed syncs; `empty` when set up with nothing stored; `not-set-up`), `reason` and `nextStep` when it is not ready, the stored range (`stored.unit` is `day` for a daily series or `check` for separate measurements, with `stored.checks`), `lastUpdatedAt`, the MCP tools that read it (`readWith`) and `caveats`. With `--from` and `--to` each row adds `period`: a daily series says `full`, `partial` (naming the missing days) or `none`; a series of checks counts the checks inside the period, and one check cannot show a change within it. Connection and sync state come from the same readers as `cnry status`. Checks count whole-project, non-probe sweeps or scans that saved results, sibling location runs once. AI answer checks and scans are `stale` once a scheduled one is a day past due with nothing newer saved, or after 30 days without a schedule. A question no signal covers has no Canonry data: say what is missing instead of estimating. `--signal` repeats; `--format json` is the API object and `jsonl` prints one signal per line.
 
 `project setup` reads `GET /projects/<name>/setup` from stored state only: no provider call, crawl or write. Each track is the latest non-probe run of its kind (`not_started` when there is none): the Agent Readiness audit scan (`site-audit`) and the AI Visibility check (`answer-visibility`). A check that measured every location is one sweep of sibling runs (`aiVisibility.runIds`, newest first), read as one check: running while any run is, partial when only some saved results. Neither gates the other. A queued or running track reports stored progress (scan pages found and checked against its page budget; check answers saved against the answers it planned), a completed or partial one its result (scan score and pages scored; check answers, engines, and query counts with non-brand and branded kept apart, and text output labels it `Baseline` or `Latest check`). `aiVisibility.baselineRunId` names the baseline, the first check to finish with a result, in every state (null before any); the latest check is the baseline when `runId` equals it, and a failed one its reason; a failed check also lists each engine's failure kind (`failedEngines[].code`, such as `PROVIDER_BILLING` for an account out of credit), and text output adds the step that fixes it. `aiVisibility.blockedBy` is the run preview's readiness (`no_engine`, `no_queries`, `plan_unpublished`, `engines_failing`; Simple and Advanced). `nextAction` is the server's next step: `run_agent_readiness`, `retry_agent_readiness`, `connect_engine`, `add_queries`, `publish_plan`, `run_ai_visibility`, `repair_ai_visibility`, `wait` or `open_project`; text output prints it as a `Next:` command. It names a step and grants nothing: the scan and the check (which spends the operator's AI engine accounts) each need approval. `--format json` is the API object; MCP `canonry_project_setup` returns the same.
+
+For citations on shared sites, use `--owned-url` to set up to 20 URL prefixes. Repeat the flag to set the complete list. To change individual entries, use `--add-owned-url` or `--remove-owned-url`. Each prefix covers one exact host and a complete path, including subpages. Matching ignores case and a leading `www.`. The setting has no effect on mentions or Agent Readiness scans. Apply and export use `spec.ownedUrlPrefixes`. Omit the field to keep the current list or send `[]` to clear it. New sweeps use the new list. To preview changes to stored answers, run `cnry backfill answer-visibility --project <name> --dry-run` on the database host.
 
 Project updates use PATCH and preserve omitted settings and config source. Measurement
 flags are repeatable: `--lead-event`, `--brand-term`, and `--marketing-host` replace
@@ -261,9 +266,18 @@ cnry run <project> --dispatch-mode batch       # send every eligible provider to
 cnry run <project> --force                     # call every provider, even ones that keep failing on their accounts (see PROVIDERS_FAILING below)
 cnry run --all --wait                          # all projects
 cnry run cancel <project> [run-id]             # force-cancel stuck runs
-cnry run completeness <run-id>                 # answered vs missing answers per provider, and whether a fill is allowed
+cnry run completeness <run-id>                 # answered vs missing answers per provider, whether a fill is allowed, and for any run the stored answers per provider by cited-page capture status
 cnry run fill <run-id> --dry-run               # what a fill would record, without spending quota
 cnry run fill <run-id> [--provider claude] --wait  # record a partial run's missing answers under the SAME run id
+cnry snapshots <project> [--limit <n>] [--offset <n>] [--location <location>]
+cnry snapshots diff <project> <run1> <run2>
+cnry insights get <project> <id>
+cnry traffic source <project> <id>
+cnry conversion-tracking options <project>
+cnry measurement-plan compile-preview <project> <file|->
+cnry measurement-plan diff-preview <project> <file|->
+cnry runs --all --limit 20                    # all accessible projects, 30 days by default, --include-probes to include probes
+cnry run browser-diff <project> <run-id>      # compare saved OpenAI API and browser citations
 cnry runs <project> --limit 10                 # list recent runs, including probes
 cnry run list <project> --kind traffic-sync --status failed --since 2026-10-01T00:00:00Z --limit 20 --format json
 cnry run show <id>                             # show run details
@@ -358,6 +372,10 @@ After explicit approval for the exact provider/query (or a bounded batch), use
 consume. A probe still costs provider quota and writes a snapshot; approval for
 one probe does not authorize repeats.
 
+`cnry search` and `canonry_search` find evidence, so they return a probe's
+answer too. Such a hit carries `probe: true` (text output: `(probe run)` after
+the run id). Leave those hits out before counting answers.
+
 `snapshot` does not create a project or write to the DB. It generates category queries, runs providers, and produces a report for prospecting.
 
 `--provider <name>...` and `--provider-mode all|api|browser` constrain both answers
@@ -368,22 +386,35 @@ manual `--queries` and uses no API provider for analysis. API:
 `canonry_snapshot` in the discovery toolkit; unavailable to read-only connections
 because generation spends provider quota.
 
+## Answer mentions by query and provider
+
+`cnry answer-mentions <project> --query-class non-brand --query-contains insurance --brand "Bright Fern" --format json`
+
+Filter stored answers by query text, provider, window, and Advanced Property
+(`--target`) or market (`--market`). Omit `--brand` for tracked identities and
+extracted names alone. Use `--limit` and `--offset` to page the breakdown.
+Totals cover all matches. Search returns up to 50 ranked examples.
+
 ## Mention + Citation Data
 
 Two independent signals per (query × provider): **mention** (`answerMentioned` — brand named in the answer text; the **primary** read) and **citation** (`cited`/`citedDomains` — domain in the grounding sources; **secondary**). Read mention first. Never compute one from the other; never coerce `answerMentioned` null → false (null = "not checked").
 
 ```bash
 cnry citations visibility <project>            # two-glyph [citation][mention] cell per (query × engine) + Cite/Ment counts
+cnry citations urls <project> --category own --format json   # pages on project domains or under saved URL prefixes
 cnry citations urls <project> --category forum,social,video --format json   # every cited thread/post, one row per page: answers, how many mention the brand, engines, queries, first and last sweep
 cnry citations urls <project> --category forum,social,video --new-in-latest   # only pages the latest sweep cited for the first time (window all by default)
 cnry citations urls <project> --domain reddit.com --sort newest --limit 50    # one site, most recent first citation first; follow nextCursor for more
+cnry citations urls <project> --query "best four season tent" --format json   # one query by its exact text: every count is that query's own; a text that is no query is refused
 cnry citations social <project> --format json                    # cited social posts, one row per thread, video or post: title, community or channel, owner (own, competitor, other, unknown), answers, engines, queries
-cnry citations social <project> --platform youtube --owner own   # only this project's own cited videos; `ownerUnknown` and `lookupPending` say what is not assigned yet
+cnry citations social <project> --platform youtube --owner own   # only this project's own cited videos; `ownerUnknown`, `lookupPending` and `lookupUnavailable` say what is not assigned yet
+cnry citations social <project> --platform youtube --query "best four season tent"   # the videos one query's answers cite, with how many of its answers were counted (answerTotal)
 cnry citations social <project> --competitor summitgear.example --new-in-latest   # one tracked competitor's posts the latest sweep cited for the first time
 cnry citations social-lookup <project> --limit 50                # store title and channel for cited YouTube videos: one request to YouTube per video, most cited first; no provider spend
+cnry citations social-lookup <project> --retry-unavailable       # also ask again about videos stored as having no public record, least recently asked first
 cnry source-owners set <project> youtube.com/@northwind --owner own                                    # this channel is the project's own
 cnry source-owners set <project> reddit.com/r/summitgear --owner competitor --competitor summitgear.example   # a tracked competitor's community
-cnry source-owners list <project> --format json                  # who owns which channel, community, profile or page
+cnry source-owners list <project> --format json                  # who owns which channel, community, profile or page; `stale: true` names a competitor that is no longer tracked and decides nothing
 cnry source-owners remove <project> youtube.com/@northwind       # rows it covered read as other or unknown again
 cnry evidence <project>                        # latest citation per query (✓ cited / ✗ not-cited / · not measured) + Cited: X / Y
 cnry evidence <project> --format json          # JSON output: each query's runs with citation and mention state
@@ -454,6 +485,7 @@ Bulk download of every persisted answer-visibility query × provider observation
 
 Behavior to know:
 - **Citation and mention stay independent** per record: `citationState`/`cited` describe source-list attribution; `answerMentioned`/`mentionState` describe answer-text presence. `answerMentioned: null` means "not evaluated" (legacy snapshot), never not-mentioned. `citationState: not-measured` with `cited: null` (an empty CSV cell) means the engine returns no sources, never not-cited; an older row of such an engine that stored `not-cited` exports as `not-measured`.
+- **Sentiment identity verdicts** ride on each record. `mentionIdentity: "wrong-subject"` marks a Simple answer that sentiment judged to be about another subject with the same name, such as a namesake company. Its `answerMentioned` is already `false`, even when the text names the brand, so `visibility-compare` and the dashboard count the same answers as mentioned (each read still picks its own sweeps and queries, so totals can differ). On an Advanced portfolio answer, `mentionIdentity` is null, `wrongSubjectTargetKeys` lists the Properties judged wrong-subject (`[]` when none), and `answerMentioned` is the portfolio brand, which no Property verdict changes: it matches `visibility-compare`'s project-frame `mention-rate`. The class rates (`classComparison`) and `--scope`/`--market-key` reads count Property mentions instead, which the export does not carry. CSV columns `mention_identity` and `wrong_subject_target_keys_json` come last.
 - `query` is the snapshot-time text, so removed tracked queries keep their history; `queryId` is null for them.
 - Includes completed, partial, and failed answer-visibility runs. Probe runs and other run kinds (site-audit etc.) are excluded unless `--include-probes`.
 - CSV cells are spreadsheet-injection-safe (leading `=`, `+`, `-`, `@` neutralized) and JSON-array columns (`cited_domains_json`, …) are embedded JSON strings.
@@ -465,10 +497,13 @@ Behavior to know:
 
 ```bash
 cnry analytics <project>                       # default analytics view
+cnry analytics <project> --limit 10 --include-by-query false   # metrics, gaps and a compact source ranking
+cnry analytics <project> --feature sources --limit 25 --offset 25
 cnry analytics <project> --feature metrics     # mention + citation rate trends (BrandMetricsDto: mentionTrend primary, trend secondary)
 cnry analytics <project> --feature gaps        # brand gap analysis — mention buckets (mentionedQueries[]/mentionGap[]/notMentioned[]) primary, cited buckets (cited[]/gap[]/uncited[], plus citationNotMeasured[] for queries whose engines return no sources) secondary
 cnry analytics <project> --feature sources     # source breakdown by category
 cnry analytics <project> --window 7d           # time window: 7d, 30d, 90d, all
+cnry analytics <project> --feature metrics --topic "Mental health" --query-class non-brand   # one topic's trend over its current non-brand queries (Simple projects); without --query-class a topic holding a branded query pools both
 cnry analytics <project> --feature metrics --query-class non-brand  # branded|non-brand answers only (metrics and sources); omitted = all, which pools both
 cnry organic-evidence <project> --period 90 --format json  # reconcile stored Search Console, GA4, and server traffic evidence
 ```
@@ -480,17 +515,21 @@ cnry organic-evidence <project> --period 90 --format json  # reconcile stored Se
 ```bash
 cnry sources <project>                          # surface-class roll-up (own / direct-competitor / ota-aggregator / editorial-media / other)
 cnry sources <project> --rank                   # full ranked cited-domain list, each tagged with category + surface class
+cnry sources <project> --rank --limit 20 --offset 20   # next page with full-scope ranks
 cnry sources <project> --rank --limit 20        # top 20 domains; an explicit long-tail rollup preserves the totals
 cnry sources <project> --by-provider            # per-provider cited-domain mix + each provider's total cited slots
 cnry sources <project> --window 30d --format json   # window-filterable; --format json emits the SourceBreakdownDto directly
 cnry sources <project> --rank --format jsonl    # stream the ranked domains, one self-contained record per line
 cnry sources <project> --query-class non-brand --run-id <run-id> --rank   # sources behind the non-brand answers of one sweep
 cnry sources <project> --include-by-query false --format json             # drop the large per-query breakdown (byQuery)
+cnry sources <project> --last-sweeps 4 --query-class non-brand --by-provider   # category mix per provider over the newest 4 sweeps
 ```
 
-- **Surface class** is deterministic (no LLM): `own` = the project's `canonicalDomain`/`ownedDomains`; `direct-competitor` = a tracked competitor; `ota-aggregator` = directories/marketplaces (Yelp, Booking.com, Tripadvisor, Amazon…); `editorial-media` = news/blogs/reference; `other` = everything else. When discovery has run, its stored per-domain classifications (`domain_classifications`) enrich recall for niche OTAs/regional media the static allow-list misses — `own` and tracked competitors always stay authoritative. Running `cnry discover run` improves coverage.
+- **Surface class** is deterministic (no LLM): `own` = the project's `canonicalDomain`, `ownedDomains` or a cited page under `ownedUrlPrefixes`; `direct-competitor` = a tracked competitor; `ota-aggregator` = directories/marketplaces (Yelp, Booking.com, Tripadvisor, Amazon…); `editorial-media` = news/blogs/reference; `other` = everything else. When discovery has run, its stored per-domain classifications (`domain_classifications`) enrich recall for niche OTAs/regional media the static allow-list misses — `own` and tracked competitors always stay authoritative. Running `cnry discover run` improves coverage.
 - The ranked list is **not truncated** by default (the old top-5-per-category cap is gone). Pass `--limit N` to cap each list; the response carries `truncatedDomainCount` / `truncatedCitedSlots` so totals always reconcile.
 - Counts are **cited slots**: one per (answer, cited domain) pair, so a domain cited 3× in one answer counts once. Probe runs are excluded.
+- **Category mix** (`By category` in the text output, `byCategory` on `ranked` and on every `byProvider` list in JSON) counts **answers**: how many cite at least one domain of each category (forum, video, social, news and so on), with `answerShare` over that list's `answerTotal`. An answer that cites three forums counts once, and an answer that cites a forum and a video counts in both rows, so the rows do not sum to `answerTotal`. Read "what share of one engine's answers cite a forum" from here; the legacy `overall[]` counts answer and domain pairs instead. `--limit` never shortens it.
+- `--last-sweeps N` pools only the newest N sweeps in the window (1 to 100). A multi-location sweep counts once, with every location's run; `sweepCount` says how many sweeps were pooled, which is below N when the window holds fewer. It cannot be combined with `--run-id`.
 - Without `--run-id` every run in the window is pooled (the scope line and `runCount` say how many); without `--query-class` branded and non-brand answers are pooled, and branded queries inflate your own domain. `--query-class branded|non-brand` takes the class from an active v2 measurement plan, otherwise from the project's brand name/aliases (a project with neither is refused). Answers the class filter cannot place are excluded and counted in `unclassifiedAnswers`. `--include-by-query` defaults to the server's `true`.
 
 ### Sitemaps across the site, Google and Bing (`cnry sitemaps`)
@@ -525,7 +564,7 @@ cnry trends <project> --surface backlinks --format json # TrendsResponse; jsonl 
 
 ### Aggregated visibility stats (`cnry visibility-stats`)
 
-Per-query mention (answer-text) and citation (source-list) **counts with a sample size**, pooled across many answer-visibility runs — the data to compute a confidence-aware proportion (e.g. Wilson) or detect drift without fetching every run. Backed by `GET /api/v1/projects/<name>/visibility-stats` and the `canonry_visibility_stats` MCP tool. Probe runs and non-`answer-visibility` runs are excluded; only completed/partial runs count. `--share-of-voice` adds a head-to-head vs tracked competitors (`project / (project + competitor)` brand mentions) — the primitive for a month-over-month client report: call it with `--month <this>` and `--month <last>` and compare. **It is scoped to NON-BRAND queries by default and the response echoes `queryClass`.** A branded query hands the model your name, so you are mentioned on ~all of them and a competitor structurally cannot be; a pooled figure therefore reports brand recall as category placement (measured: one basket read 42% / rank 1 pooled and 3% / rank LAST non-brand). Pass `--query-class branded` for the recall figure. There is no "all" — the two never share a denominator. `--query-class` scopes share of voice only, never the counts: `TOTAL` (JSON `totals`) pools both classes, and the lines under it (JSON `byQueryClass`, plus `queryClass` on each query) split mention and citation counts into non-brand, branded and unclassified. Read the non-brand line for competitive placement.
+Per-query mention (answer-text) and citation (source-list) **counts with a sample size**, pooled across many answer-visibility runs — the data to compute a confidence-aware proportion (e.g. Wilson) or detect drift without fetching every run. Backed by `GET /api/v1/projects/<name>/visibility-stats` and the `canonry_visibility_stats` MCP tool. Probe runs and non-`answer-visibility` runs are excluded; only completed/partial runs count. `--share-of-voice` adds a head-to-head vs tracked competitors (`project / (project + competitor)` brand mentions) — the primitive for a month-over-month client report: call it with `--month <this>` and `--month <last>` and compare. **It is scoped to NON-BRAND queries by default and the response echoes `queryClass`.** A branded query hands the model your name, so you are mentioned on ~all of them and a competitor structurally cannot be; a pooled figure therefore reports brand recall as category placement (measured: one basket read 42% / rank 1 pooled and 3% / rank LAST non-brand). Pass `--query-class branded` for the recall figure. There is no "all" — the two never share a denominator. `--query-class` scopes share of voice and `--by topic` only, never the per-query counts: `TOTAL` (JSON `totals`) pools both classes, and the lines under it (JSON `byQueryClass`, plus `queryClass` on each query) split mention and citation counts into non-brand, branded and unclassified. Read the non-brand line for competitive placement.
 
 ```bash
 cnry visibility-stats <project>                                   # all runs; per-query cited/measured (n/m: no sources) + mentioned/checked + pooled TOTAL
@@ -536,6 +575,11 @@ cnry visibility-stats <project> --by-provider                     # per-provider
 cnry visibility-stats <project> --month 2026-06 --share-of-voice   # share of voice vs competitors, NON-BRAND queries (the m/m report primitive)
 cnry visibility-stats <project> --month 2026-06 --share-of-voice --query-class branded   # brand recall: are you named when asked about by name?
 cnry visibility-stats <project> --format jsonl                    # stream one record per query, stamped with project + runCount
+cnry visibility-stats <project> --by topic                        # one row per query topic + Unassigned, per engine, NON-BRAND queries
+cnry visibility-stats <project> --by topic --query-class branded  # the same rows over branded queries
+cnry visibility-stats <project> --by topic --month 2026-06 --format json   # one month of a topic trend (current membership)
+cnry visibility-stats <project> --topic "Mental health"           # every figure narrowed to one topic's current queries ("Unassigned" too)
+cnry visibility-stats <project> --by topic --share-of-voice       # adds each topic's brand-mention share, plus your rank among the competitors in the frame
 
 # Month-over-month comparison (the statistically honest m/m primitive — use this, not two --month calls diffed by hand):
 cnry visibility-compare <project> --from 2026-05 --to 2026-06     # SoV-led, Wilson intervals, within-noise/moved verdict, model-continuity gated
@@ -544,13 +588,15 @@ cnry visibility-compare <project> --from 2026-05 --to 2026-06 --provider openai 
 cnry visibility-compare <project> --from 2026-05 --to 2026-06 --scope property --scope-key <target>   # Advanced: one Property's frozen frame
 ```
 
-- **Use `visibility-compare` for any month-over-month AEO claim.** It leads with **share of voice** (less exposed to an engine's broad naming propensity than an absolute rate, `driftRobust: true`), pools rates per-snapshot (invariant to sweep count), restricts to the query/provider PAIRS present in BOTH months, then to providers with one known, identical configured model id in both months, and attaches a Wilson 95% interval + a `verdict` to every metric. Verdicts: **`within-noise`** = NO confirmed change (never report it as a decline); **`moved`** = a real directional move; **`model-discontinuous` / `model-unknown`** = the engine's configured model changed, was mixed within a month, or is unrecorded, so no directional call is made (do not attribute the swing to the site). Read `continuity` (`status` + per-provider evidence) for what was excluded — `continuity` is the gate, `modelChanges` is advisory. A silent upstream version bump under an unchanged configured id remains undetectable. `lowRunCount` flags a month under 5 sweeps, where intervals are too wide to resolve a move.
-- **Class rates:** `mention-rate-branded`, `cited-rate-branded`, `mention-rate-non-brand` and `cited-rate-non-brand` never pool the classes; a missing split reads `classification-unavailable`, and `excludedUnknown` counts rows without that metric's own signal. On an Advanced project without `--scope`/`--market-key`, the four original metrics keep the project frame while the class rates come from the frozen frame in **`classComparison`**: read `classComparison.continuity` (and its `basket`/run counts) as the gate for those four rates, not the top-level `continuity`. `--scope`/`--market-key` answer entirely from the frozen frame at the top level and are refused when a month holds unreconstructable schema-v1 runs.
+- **Use `visibility-compare` for any month-over-month AEO claim.** It leads with **share of voice** (less exposed to an engine's broad naming propensity than an absolute rate, `driftRobust: true`); both share rows, `mention-share-of-voice` and `cited-share-of-voice`, read non-brand queries (`queryClass: "non-brand"`, or `pooled` when the project has no brand name). It pools rates per-snapshot (invariant to sweep count), restricts to the query/provider PAIRS present in BOTH months, then to providers with one known, identical configured model id in both months, and attaches a Wilson 95% interval + a `verdict` to every metric. Verdicts: **`within-noise`** = NO confirmed change (never report it as a decline); **`moved`** = a real directional move; **`model-discontinuous` / `model-unknown`** = the engine's configured model changed, was mixed within a month, or is unrecorded, so no directional call is made (do not attribute the swing to the site). Read `continuity` (`status` + per-provider evidence) for what was excluded — `continuity` is the gate, `modelChanges` is advisory. A silent upstream version bump under an unchanged configured id remains undetectable. `lowRunCount` flags a month under 5 sweeps, where intervals are too wide to resolve a move.
+- **Class rates:** `mention-rate-branded`, `cited-rate-branded`, `mention-rate-non-brand` and `cited-rate-non-brand` never pool the classes; a missing split reads `classification-unavailable`, and `excludedUnknown` counts rows without that metric's own signal. `mention-rate` and `cited-rate` (`queryClass: "all"`) do pool branded and non-brand answers, kept for compatibility: quote a class rate instead. The text table lists share of voice, the non-brand rates, the branded rates, then those two rows, labelled `branded and non-brand pooled`. On an Advanced project without `--scope`/`--market-key`, the four original metrics keep the project frame while the class rates come from the frozen frame in **`classComparison`**: read `classComparison.continuity` (and its `basket`/run counts) as the gate for those four rates, not the top-level `continuity`. `--scope`/`--market-key` answer entirely from the frozen frame at the top level and are refused when a month holds unreconstructable schema-v1 runs.
 
 - **Tri-state aware:** `checked` counts only snapshots where `answerMentioned` was recorded — `null` ("not checked") is **excluded**, never counted as not-mentioned. So `checked` is the correct `n` for a mention proportion. `mentionRate = mentioned/checked`; `citedRate = cited/(total - citationNotMeasured)`, where `citationNotMeasured` counts answers whose engine returns no sources (never a miss). Both rates are `null` when their denominator is 0 (undefined over no samples).
 - **Date-only window:** `--since`/`--until` accept a full ISO instant or a bare `YYYY-MM-DD`. A date-only `--until 2026-06-30` covers the **whole** UTC day (through 23:59:59.999), so same-day runs are included; a date-only `--since` is that day's start.
 - **Unbounded by default:** with no `--since`/`--until`/`--last-runs`, every completed/partial run is pooled (`window.runCount` reports how many). For a recent sample, bound it with `--last-runs N`.
-- **`groupBy` in the payload:** present (`"provider"`) only with `--by-provider`; omitted otherwise (absent = no breakdown) — the generated SDK types it `groupBy?: 'provider'`.
+- **`groupBy` in the payload:** present (`"provider"` or `"topic"`) only with `--by-provider` / `--by provider|topic`; omitted otherwise (absent = no breakdown).
+- **By topic (`--by topic`, JSON `byTopic`):** one row per query topic in its order, then an `Unassigned` row (`topicId: null`) for tracked queries with no topic. Every row covers ONE query class: `byTopic.queryClass` is `non-brand` by default, `branded` with `--query-class branded`, and `pooled` only when the project has no usable brand name. Each row has `queryCount` (the topic's queries in that class), `otherClassQueryCount` (its queries in the other class, left out on purpose), answers (`total`), mention as `mentioned` of `checked` (`mentionRate`), citation as `cited` of `citationMeasured` (`citedRate`), `citationNotMeasured`, and per-engine `providers` with the same fields. The rows partition the class, so they add up to `byQueryClass` for it. **Membership is current** (`byTopic.membership: "current"`): every window is read through each topic's queries as they are now, so a topic's history is how today's queries performed, and a query moved between topics takes its history with it. For a trend, read one `--month` at a time. Topics are for Simple projects, legacy v1 portfolios included; an Advanced portfolio (an active v2 plan) refuses `--by topic` and `--topic` (exit 1).
+- **Topic mention share and rank:** add `--share-of-voice` to `--by topic` and every row carries its own `shareOfVoice`, that topic's brand-mention share in the row's class, counted against the whole read's competitors (tracked, or else the observed ones the whole read selected, never a floor per topic), so the rows' mention counts sum to the read's own share and `--topic` reads the same figures as that row; the text table adds a Mention share column. Every share of voice carries `projectRank` and, per competitor, `share` (of all brand mentions in the frame, so it and `percent` sum to 100) and `rank` (by mentions; equal mentions share a rank: 1, 2, 2, 4), all `null` when `percent` is.
 - **mention vs cited stay independent** — a model can do either, both, or neither. Don't read one from the other.
 
 <a id="site-health-technical-aeo-compatibility"></a>
@@ -577,7 +623,7 @@ cnry agent-readiness trend <project> [--limit <n>] [--format json|jsonl]   # Age
 
 # Scan overview, pages, and findings
 cnry agent-readiness overview <project> [--run-id <id> | --date YYYY-MM-DD] [--format json]   # crawl metadata, budgets, completeness, and termination
-cnry agent-readiness pages <project> [--run-id <id> | --date YYYY-MM-DD] [--inventory-eligible true|false] [--fetch-state <state>] [--indexability-state <state>] [--audit-state <state>] [--url-versions include|exclude|only] [--site <domain>] [--sort url|path|score-asc|score-desc] [--cursor <cursor>] [--limit <n>] [--format json|jsonl]   # bounded URL inventory with depth and link score; --url-versions exclude lists pages only, as the dashboard does; --site lists one site the scan covered
+cnry agent-readiness pages <project> [--run-id <id> | --date YYYY-MM-DD] [--node-key <key>] [--health-state <state>] [--inventory-eligible true|false] [--fetch-state <state>] [--indexability-state <state>] [--audit-state <state>] [--url-versions include|exclude|only] [--site <domain>] [--sort url|path|score-asc|score-desc] [--cursor <cursor>] [--limit <n>] [--format json|jsonl]   # bounded URL inventory with depth and link score; --url-versions exclude lists pages only, as the dashboard does; --site lists one site the scan covered
 cnry agent-readiness page-audit <project> (--node-key <key>|--url <url>) [--run-id <id>] [--format json]   # exact audit score, factor findings, recommendations, and crawl provenance for one graph page
 cnry agent-readiness issues <project> [--run-id <id>] [--site <domain>] [--cursor <cursor>] [--limit <n>] [--format json|jsonl]   # stored findings including passing-score issues, affected-page counts and example URLs; --site limits them to one site
 cnry agent-readiness issue-pages <project> --issue-id <id> [--run-id <id>] [--site <domain>] [--cursor <cursor>] [--limit <n>] [--format json|jsonl]   # affected URLs for one issue; pin the run from the issue list
@@ -587,6 +633,7 @@ cnry agent-readiness structure <project> [--run-id <id>] [--site <domain>] [--pa
 cnry agent-readiness links <project> [--run-id <id>] [--source-url <url>] [--target-url <url>] [--followable|--nofollow] [--cursor <cursor>] [--limit <n>] [--format json|jsonl]   # bounded internal-link edges
 cnry agent-readiness neighbors <project> (--node-key <key>|--url <url>) [--run-id <id>] [--limit <n>] [--format json]   # bounded inbound/outbound neighborhood of one page
 cnry agent-readiness dead-links <project> [--run-id <id>] [--cursor <cursor>] [--limit <n>] [--format json|jsonl]   # disabled unless the run opted in
+cnry agent-readiness graph <project> [--run-id <id>] [--link-kind all|content|template] [--max-nodes <n>] [--max-edges <n>] [--format json]
 cnry agent-readiness subgraph <project> [--run-id <id>] [--node-key <key>|--url <url>] [--hops <n>] [--max-nodes <n>] [--max-edges <n>] [--format json]   # focused semantic graph (MCP defaults to 25 nodes / 50 edges)
 cnry agent-readiness path <project> (--to-node-key <key>|--to-url <url>) [--run-id <id>] [--from-node-key <key>|--from-url <url>] [--max-depth <n>] [--format json]   # directed shortest followable-link path
 cnry agent-readiness changes <project> [--from-run-id <id>] [--to-run-id <id>] [--scope all|pages|links] [--change all|added|removed|changed] [--cursor <cursor>] [--limit <n>] [--format json|jsonl]   # canonical scan diff; either scan ID is optional; JSONL begins with scan/cursor/filter metadata
@@ -613,6 +660,7 @@ To assess Agent Readiness, begin with `cnry agent-readiness score <project> --fo
 ## Intelligence
 
 ```bash
+cnry overview <project> --summary --format json  # one dashboard row and What changed, without detail history
 cnry insights <project>                        # list active insights (regressions, gains, opportunities)
 cnry insights <project> --type gbp-*           # filter by insight type; trailing * = prefix (e.g. only GBP insights)
 cnry insights <project> --type gbp-description-missing   # exact type match
@@ -634,6 +682,8 @@ cnry backfill insights <project> --from-run <id> --to-run <id>  # backfill a ran
 ### Content-target dismissals
 
 ```bash
+cnry content saved-brief <project> <targetRef> --format json   # saved brief only
+cnry content analysis <project> <targetRef> --format json      # most recent saved explanation
 cnry content targets <project> --format json
 cnry content dismissals <project> --format json
 cnry content dismiss <project> <targetRef> --addressed-url https://example.com/page --note "Addressed" --format json
@@ -686,6 +736,27 @@ cnry competitor suggest <project> --window 30d --min-answers 3 --query-class non
 ```
 
 `competitor suggest` reads stored answer and citation evidence and ranks possible competitors. It never starts a sweep or writes data. Use `--format jsonl` for one candidate per line. The response keeps naming counts separate from citation counts and includes the query class, answer floor, run IDs, sample URLs, exclusions, and count units. An exact suggestion read refuses with `VALIDATION_ERROR` above 10,000 eligible answer rows instead of sampling; narrow `--window` or use `--group-key` for one Advanced market. A Simple project without a usable brand alias uses the pooled `all` class unless an explicit class filter is requested. Exact reads also refuse more than 200,000 characters in one answer, 20 million evidence characters, or 200,000 source references with narrowing guidance. Scans yield so other requests remain responsive. Unknown untracked candidates with only unpaired prose matches are excluded as `unpaired-name`; mention counts stay unchanged for comparison with a bare-add preview. Human output shows both-answer and paired-answer counts and exclusion reasons.
+
+### Query topics
+
+Group tracked queries into topics you choose ("Mental health", "Primary care") and read mention and citation rates per topic with `cnry visibility-stats --by topic`. Topics are manual: nothing assigns one automatically. A query belongs to at most one topic; the rest read as Unassigned. Simple projects only, legacy v1 portfolios included: an Advanced portfolio (an active v2 plan) refuses topic writes and by-topic reads (it can still list and delete topics). A query removed and added back in another case keeps its topic and its history; two tracked queries that differ only in case each keep their own history.
+
+```bash
+cnry topics create <project> "Mental health" --description "Therapy and anxiety queries"
+cnry topics assign <project> "Mental health" "best therapist near me" "anxiety treatment options"   # by query text, case ignored; moves a query out of another topic
+cnry topics unassign <project> "anxiety treatment options"     # back to Unassigned
+cnry topics list <project>                                     # each topic with its queries, then Unassigned; JSONL: one record per topic + one for Unassigned
+cnry topics rename <project> "Mental health" "Behavioral health"
+cnry topics update <project> "Behavioral health" --description "" --sort-order 0   # empty description clears it
+cnry topics delete <project> "Behavioral health"               # its queries return to Unassigned; no answer or history is deleted
+```
+
+- A topic argument is the topic's name (case and spacing ignored) or its id. "Unassigned" is reserved.
+- Membership follows the query's text (`normalizeQueryText`), so a query you remove and add back keeps its topic. Topic changes never touch a query row or its history.
+- An untracked query is refused: add it with `cnry query add` first.
+- In `canonry.yaml`, `spec.topics: [{ name, description?, queries: [...] }]` is declarative when present (topics not listed are deleted, tracked queries not listed are Unassigned) and leaves topics alone when absent. Topic queries match tracked queries with case ignored, so a query repeated under one topic counts once. A query listed under two topics, or a topic query that is not in the project's queries, fails the apply. The list order is the topics' order: an unchanged `cnry export` applies with no change, and reordering the list reorders the topics. `cnry apply --dry-run` lists topic changes. `cnry export` writes `spec.topics` when the project has topics.
+
+MCP: `canonry_topics_list` (read); `canonry_topics_create`, `canonry_topics_update`, `canonry_topics_delete`, `canonry_topics_assign` (writes, `topic: null` unassigns); by-topic rates through `canonry_visibility_stats` with `groupBy: "topic"`.
 
 ### Tracking assignments
 
@@ -824,7 +895,7 @@ cnry schedule show <project>
 cnry schedule list <project> --format json      # all configured schedule kinds
 cnry schedule enable <project>
 cnry schedule disable <project>
-cnry schedule remove <project>
+cnry schedule remove <project> [--kind <kind>] [--expected-updated-at <timestamp>]
 
 cnry notify add <project> --webhook <url> --events mention.lost,mention.gained,citation.lost,citation.gained
 cnry notify events                             # list all available event types
@@ -861,7 +932,7 @@ A webhook that lists either event receives **only the health events it lists**, 
 
 For mention-first monitoring, use `cnry overview` to read `mentionCoverage.populations`, `scores.mentionShare`, and `whatChanged.lostMentions`. The citation webhooks report citation changes. See `cnry notify events --target server` for available events.
 
-**What changed.** `cnry overview <project>` prints the dashboard's "What changed" rows: the queries that lost or gained a mention and those that lost or gained a citation in the latest check (each query once per direction, the two signals counted apart, with the engines, locations, and for Advanced the Properties and markets where it moved) and the runs in progress. A query can lose a signal on one engine and gain it on another, so it can count on both sides. `cnry overview --all` prints the portfolio's rows under its table, names the projects that were compared and did not change and those whose latest check could not be compared, and then prints Activity (the same list as `cnry activity`, read with the same `--since`). A project is called unchanged, and the all-clear says no mentions or citations changed, only when its server measured gains too; against a server before 7.123.0 the all-clear says no lost mentions or citations. JSON carries them as `whatChanged`: `lostMentions` / `gainedMentions` / `lostCitations` / `gainedCitations` (`queryCount`, at most 25 `queries`, `truncated`; servers before 7.123.0 send no `gained*`), `activeRuns`, the rows as `items`, and `comparison`. Simple compares each engine's answer with its previous check of the same query and location; Advanced compares each Property's answer with the comparable previous sweep.
+**What changed.** The MCP equivalent of `cnry overview --all --format json` is `canonry_projects_overview`. For a single project, `cnry overview <project>` prints the dashboard's "What changed" rows: the queries that lost or gained a mention and those that lost or gained a citation in the latest check (each query once per direction, the two signals counted apart, with the engines, locations, and for Advanced the Properties and markets where it moved) and the runs in progress. A query can lose a signal on one engine and gain it on another, so it can count on both sides. `cnry overview --all` prints the portfolio's rows under its table, names the projects that were compared and did not change and those whose latest check could not be compared, and then prints Activity (the same list as `cnry activity`, read with the same `--since`). A project is called unchanged, and the all-clear says no mentions or citations changed, only when its server measured gains too; against a server before 7.123.0 the all-clear says no lost mentions or citations. JSON carries them as `whatChanged`: `lostMentions` / `gainedMentions` / `lostCitations` / `gainedCitations` (`queryCount`, at most 25 `queries`, `truncated`; servers before 7.123.0 send no `gained*`), `activeRuns`, the rows as `items`, and `comparison`. Simple compares each engine's answer with its previous check of the same query and location; Advanced compares each Property's answer with the comparable previous sweep.
 
 `comparison` is `{ "state": "available", "previousRunIds" }` when the latest check was compared. Otherwise it is `{ "state": "unavailable", "reason" }`, and the counts are 0 because nothing was compared, not because nothing moved:
 
@@ -1010,8 +1081,23 @@ cnry key whoami [--format json]                # introspect the CURRENT key (nam
 cnry google connect <project>                          # initiate OAuth flow
 cnry google disconnect <project>                       # disconnect GSC
 cnry google status <project>                           # connection status
-cnry google properties <project>                       # list available properties
-cnry google set-property <project> <url>               # set GSC property URL
+cnry google properties <project>                       # list websites and platform profiles
+cnry google set-property <project> <url>               # select a website for sync
+cnry google report <project> --start 2026-11-01 --end 2026-11-30 --dashboard --dimension page
+cnry google report <project> --start 2026-11-01 --end 2026-11-30 --site-url '<sc-creator-profile:…>' --type discover --dimension total
+# Full-instance access required. Copy the platform siteUrl from google properties.
+# This live report leaves the website and its sync history unchanged.
+# Dates are inclusive in Pacific time. AI data begins 2026-05-18. Platform
+# history starts at verification. Defaults: generativeAi, web, date, 100 rows.
+# --scope generativeAi supports --type web|webMultimodal|discover. Google omits
+# queries and position. --scope overall includes AI and also supports
+# googleNews|news|image|video. Never add overall and AI results.
+# --dimension date|total|page|country|device|query. Discover omits device and
+# query. Google News and multimodal Search omit query. Request total directly.
+# --limit 1..1000. Continue with --offset <nextOffset> until nextOffset is null.
+# --dashboard adds full-period totals, daily results and AI shares of overall
+# clicks and impressions. It requests up to four Google reports for at most
+# 1,000 days. JSONL includes the dashboard once in the header. Only rows page.
 cnry google set-sitemap <project> <url>                # set sitemap URL
 cnry google list-sitemaps <project>                    # list submitted sitemaps
 cnry google submit-sitemap <project> <url...>           # submit up to 50 explicit sitemap URLs
@@ -1173,6 +1259,28 @@ cnry bing keywords <project> <keyword> [--country us] [--language en-US]  # any 
 
 Bing is optional. `cnry doctor --project <project> --check 'bing.*'` reports `bing.auth.connection` as **skipped** (`bing.auth.not-connected`) for a project that never connected Bing, or whose domain's connection was removed with `cnry bing disconnect` (projects on one domain share the connection). It **fails** (`bing.auth.no-connection`) only when the connection is gone while the project still holds Bing data from an earlier connection. `bing.sync.recent-failures` fails after three `bing-sync` runs in a row fail, and `cnry status` shows a separate "Bing search data" row with the newest stored traffic day.
 
+## IndexNow
+
+```bash
+cnry indexnow set-key <project> <key> [--key-location <url>]   # save the key the site serves; output shows it masked
+cnry indexnow status <project>                                 # masked key, the key file IndexNow reads, the last submission (stored, no network)
+cnry indexnow submit <project> <url>... --dry-run              # check each host's key file and list what would be sent; sends and records nothing
+cnry indexnow submit <project> <url>...                        # send named URLs
+cnry indexnow submit <project> --sitemap [--sitemap-url <url>] [--since YYYY-MM-DD] --dry-run --format json
+cnry indexnow submit <project> --sitemap [--sitemap-url <url>] [--since YYYY-MM-DD] --approval-digest <approvalDigest>
+cnry indexnow submissions <project> [--limit n]                # recorded requests, newest first (stored, no network)
+cnry indexnow remove-key <project>                             # forget the key; recorded submissions stay
+cnry doctor --project <project> --check indexnow.key-file      # fetch the key file and check it holds exactly the key
+```
+
+IndexNow tells the search engines that use it, Bing among them, that pages are new or changed; Google does not take part. It needs no account: the site proves it owns a host by serving the key, alone, as plain text at `https://<host>/<key>.txt`, or at `--key-location` on the same host. A key is 8 to 128 letters, digits and dashes. The key is kept in `config.yaml` and every answer, record and log shows it masked (`7c1f…0a2c`).
+
+Review every page in `hosts[].urls` before sending. A sitemap send requires the preview's `approvalDigest` with the same selection options. If the selection changes, preview again and get fresh approval. Named URL requests accept up to 50,000 URLs in 8 MiB of JSON. Custom key files cover only their own directory and descendants.
+
+`submit` refuses URLs off the project's domains, groups the rest by host and checks each host's key file first: www and the bare domain are two hosts, each with its own file. A host whose key file fails is not sent. Up to 10,000 URLs go in one request and a host stops at the first request IndexNow does not take. Each request is recorded with its time, host, URL count and IndexNow's HTTP status: `200` accepted, `202` received while IndexNow checks the key file (normal for a new key), `400`/`403`/`422` rejected (a malformed request, a key file IndexNow could not verify, a URL not on the host), `429` too many requests (IndexNow also sends it for a host it treats as spam). `--since` leaves out sitemap URLs with no `<lastmod>` and refuses a sitemap that gives none.
+
+After printing, `submit` exits `0` when IndexNow took every selected URL (200 or 202); a dry run exits `0` when nothing would stop the real submission. Otherwise it fails with `INDEXNOW_SUBMIT_INCOMPLETE`, and with `--format json` stderr carries `details.summary` and `details.problems` (`code`, `exitCode`, `host`, `url`, `urlCount`, `error`): `INDEXNOW_URL_REJECTED`, `INDEXNOW_KEY_FILE_FAILED` and `INDEXNOW_REJECTED` exit `1` (fix first), `INDEXNOW_SUBMIT_FAILED` exits `2` (IndexNow was busy or unreachable; try again later). A dry run sends nothing to IndexNow but fetches the site, so stored-only mode refuses it, and it uses the submit endpoint, so a read-only key cannot run it. MCP: `canonry_indexnow_status`, `canonry_indexnow_set_key`, `canonry_indexnow_submit` (`dryRun: true` first) and `canonry_indexnow_submissions` in the `bing` toolkit; removing a key is CLI only.
+
 ## Webflow
 
 Connect a project with a site token that can read the site and CMS collections. The operator supplies the token through a named environment variable or one line of piped input. Never include the token in command arguments, chat or an MCP call.
@@ -1257,9 +1365,13 @@ Both require `webflow.publish` or unrestricted authority and operator approval. 
 ## WordPress Integration
 
 ```bash
-cnry wordpress connect <project> --url <url> --user <user> --app-password <password>   # connect
+cnry wordpress connect <project> --url <url> --user <user> --app-password-env WP_APP_PASSWORD   # connect
 cnry wordpress disconnect <project>                          # disconnect
 cnry wordpress status <project>                              # connection status
+cnry wordpress posts <project> [--status draft|pending|future|publish] [--reference <ref>] [--cursor <cursor>]  # canonry_wordpress_posts
+cnry wordpress post <project> <id>  # canonry_wordpress_post
+cnry wordpress create-post <project> (--reference <ref>|--no-reference) --title <t> --slug <s> [--content-file <path>]  # canonry_wordpress_create_post
+cnry wordpress update-post <project> <id> --expected-revision <digest> [--title <t>] [--slug <s>] [--content-file <path>]  # canonry_wordpress_update_post
 cnry wordpress pages <project> [--live|--staging]            # list pages
 cnry wordpress page <project> <slug>                         # show page detail
 cnry wordpress create-page <project> --title <t> --slug <s> --content <c> [--featured-media <id>]  # create page
@@ -1277,10 +1389,14 @@ cnry wordpress staging status <project>                      # staging config st
 cnry wordpress staging push <project>                        # manual staging push handoff
 cnry wordpress llms-txt <project>                            # read /llms.txt
 cnry wordpress set-llms-txt <project>                        # manual llms.txt handoff
-cnry wordpress onboard <project> --url <url> --user <user> --app-password <password>  # full onboarding workflow
+cnry wordpress onboard <project> --url <url> --user <user> --app-password-env WP_APP_PASSWORD  # full onboarding workflow
 ```
 
+For connect and onboard, export the named environment variable or use `--app-password-stdin` to read the first line of piped input. Choose one password source.
+
 **Onboard** runs: connect → audit → set-meta → schema deploy → Google submit → Bing submit. Use `--skip-schema` or `--skip-submit` to skip steps. `--profile <file>` provides business data and page-to-schema mapping for schema deployment.
+
+Post commands use `--live` or `--staging`. Both writes accept `--excerpt`, repeated `--category` and `--tag` IDs, `--author` and `--featured-media` (0 clears it). Supply the reviewed post’s `revision` for edits. A missing revision means guarded editing is unavailable. After an uncertain create, look up the same reference before another write. With `--no-reference`, inspect the site manually. `posts --format jsonl` includes the project, environment and next cursor on each row.
 
 `cnry wordpress schema deploy` prints every page's result, then exits `0` only when every page's schema is live. A page that is not carries a `code` (text prints it beside the status): `FORBIDDEN` when WordPress stripped the `<script>` tags (the connected user likely lacks `unfiltered_html`) or refused the user's credentials or permissions, `NOT_FOUND` when the page does not exist, `VALIDATION_ERROR` for a schema type Canonry does not support or a write WordPress rejected, and `PROVIDER_ERROR` when WordPress rate-limited the write, failed with a 5xx or did not answer. The command exits `2` when any page is `PROVIDER_ERROR`, otherwise `1`, and stderr carries `WORDPRESS_SCHEMA_DEPLOY_INCOMPLETE` with `details.failed` (`slug`, `status`, `code`, `exitCode`, `error`).
 
@@ -1357,8 +1473,13 @@ cnry traffic events <project> --kind ai-referral --since 2025-12-01T00:00:00Z --
 cnry traffic events <project> --path /faq --group-by agent --since 2026-10-26 --format json   # which bots read a page: totals over the whole window (--path is the page and pages under it, never /faqs; totals, rows and groups all honor it)
 cnry traffic events <project> --agent openai-searchbot --group-by path --since 2026-10-26 --format json   # which pages one bot read; --agent is the bot ID, or the AI product on ai-referral rows
 cnry traffic events <project> --kind crawler --since 2026-10-26 --limit 5000 --cursor <eventRows.nextCursor> --format json   # next page of rows; repeat the filters, the cursor keeps the first page's window
+cnry traffic pages <project> --since 2026-10-01 --format json   # per page, one window: AI crawler hits (verified apart), search-engine crawler hits, AI user fetches, AI referral arrivals (organic, paid ad clicks and unknown apart), redirect hops counted apart, and cited answers split non-brand / branded / unclassified; the one call for "which cited pages get AI traffic"
+cnry traffic pages <project> --engine chatgpt --format json   # one answer engine in both halves: OpenAI's bots and referrals, and the answers of its sweep providers (openai, cdp:chatgpt, cloro:chatgpt); a figure the operator has no bot or referrer for, and every cited figure of an engine no sweep provider answers as (copilot, grok, deepseek, phind, you-com), is null (— in text): not measured
+cnry traffic pages <project> --path /pricing --sort arrivals --format json   # a page and the pages under it; --sort cited|arrivals|user-fetches|crawls (arrivals ranks by organic arrivals), --path-class content,... , --domain <own host> narrows cited pages to one own site (a project domain, or one a sweep's plan froze), --source narrows traffic only; a plan sweep's links join on the sites its plan froze, any other sweep's on the project's domains now
+cnry traffic pages <project> --since 2026-10-01 --limit 100 --cursor <nextCursor> --format json   # next page of rows; the cursor keeps the first page's window and filters, and is refused (evidence-changed) once that window's traffic or sweeps change, its answers would be classed another way, or a change to the project's own sites moves a cited page: read the first page again, or read it with --since <window.since> --until <pagingUntil> to keep routine syncs out of the window
 cnry traffic referral-assessment <project> --start-date 2026-08-01 --end-date 2026-08-31 --burst-threshold 100 --ratio-threshold 3 --limit 100 --format json
 cnry traffic declare-gap <project> --source <source-id>   # record an unrecovered skip as lost (WordPress, or past provider retention); clears the doctor check
+cnry traffic import <project> --file /var/log/nginx/access.log.2.gz --format json   # nginx combined / Apache Combined Log Format, plain or gzip; lines already imported are skipped (linesDuplicate), unreadable lines counted in issueCounts
 
 cnry doctor --project <project> --check 'traffic.source.*' --format json
 cnry schedule show <project> --kind traffic-sync --format json
@@ -1380,6 +1501,22 @@ manual drain, run a manual sync, and if the backlog recurs, get approval to
 shorten the schedule interval or raise the time limit. After `empty-pulls`
 Cloudflare still counted messages it would not return, even after waiting
 between pulls; later syncs pull them.
+
+`traffic import` reads a site's access log into its `generic-log` source, made
+by the first import that reads a line. Import rotated files oldest first. The JSON output is the import response summed over the
+parts (one request each) the file was split into, plus `file` and `parts`. Bucket and sample
+row counts are rows written, so one hourly row can count more than once. Lines
+another traffic source already counted (in an hour it stored traffic for, at or
+before its last sync, or the end of a WordPress window stopped at its page cap)
+are counted in `linesCoveredByOtherSource` and not
+stored. Any other source that later delivers requests over imported hours (a
+sync, a backfill, a Cloudflare Queue drain or Worker push) leaves the log's
+requests to it, and `traffic sync` reports them as `logImportCoveredEvents`. If another source records the project's traffic (connected, or in error after a
+failed sync), the import is refused with reason `traffic-log-source-staged`;
+activate the log source first. To finish an import a
+failed request stopped, run it again. A file that stops reading partway (a
+gzip cut short) has the lines it gave imported, then fails with
+`TRAFFIC_IMPORT_FILE_UNREADABLE`: replace it with a complete copy first.
 
 Read the [server-side traffic guide](server-side-traffic.md) for token safety,
 route checks, activation order, smoke tests, rollback, and troubleshooting.
@@ -1554,15 +1691,43 @@ A GA4 report gets 60 seconds per attempt, and a request that runs out its time i
 
 `ga search-landing-pages` reads GA4's Search Console collection, not Canonry's own GSC sync: its clicks come through the GA4 property's Search Console link and can differ from `google performance` for the same days. Active users is GA4's plain `activeUsers` from the same request, which is what GA4's report shows (not limited to Google organic sessions). Search Console data reaches GA4 about two days late, so the last days of each window are thin, exactly as in GA4. A property not linked to the site's Search Console property reads `ready` with pages, active users, and 0 clicks and 0 impressions (observed live), so `searchConsoleLink` compares the window with Canonry's own Search Console data for the same days: `not-linked` when Search Console recorded impressions GA4 lacks, `no-search-data` when neither has any, `unknown` with no Search Console data to compare, `has-data` otherwise. GA4 can also refuse the report (`unavailable`, Google's message in `error`); the previous snapshot stays readable beside that status.
 
+## Web analytics providers (Amplitude)
+
+For a site that does not run GA4: its own analytics tool's AI-referral counts, through one provider-neutral command group (`docs/web-analytics.md`). Amplitude is the first provider and counts page views (`countUnit: page_views`). Counts are aggregate only (by day, AI source and landing page, plus each day's site total); engines come from the same classification as GA4. Landing pages are a host and a path without query string, so one path on two sites stays two pages; `(other)` holds counts the provider could not break down by page. A day no sync covered is unmeasured (`measured: false`, counts `null`), never zero. In an Advanced portfolio a connection belongs to one Property (`--target-key`, its own account and history) or to the whole project; reading a Property from a project-wide connection keeps the pages its URL matchers cover (`attribution: url-matchers`: no site total or share, `unattributedAiReferrals` is the lower-bound gap). Connect and disconnect carry secrets and are CLI/API only; there is no MCP tool for them.
+
+```bash
+cnry web-analytics providers                  # each provider's count unit, credential keys and settings (with defaults)
+cnry web-analytics connect <project> --provider amplitude [--target-key <property>] --credentials-file amplitude.json [--setting region=eu]
+                                                  # {"apiKey": "...", "secretKey": "..."}; verifies with one Amplitude read,
+                                                  # stores the pair in config.yaml; settings: region, eventType,
+                                                  # pageProperty, referrerProperty, utmSourceProperty;
+                                                  # --target-key binds it to one Property of the measurement plan
+cnry web-analytics status <project>           # per connection: targetKey, settings, last sync run, first/last stored day; never secrets
+cnry web-analytics sync <project> [--provider amplitude] [--target-key <property>] [--days 30]   # MCP: canonry_web_analytics_sync
+                                                  # one web-analytics-sync run per connection; also runs in the daily refresh
+cnry web-analytics ai-referrals <project> [--target-key <property>] [--window 7d|30d|90d|180d|all] [--start YYYY-MM-DD] [--end YYYY-MM-DD] [--limit 50]
+                                                  # MCP: canonry_web_analytics_ai_referrals; totals.aiShare, engines,
+                                                  # sources (referrer or no-referrer utm), days[], landingPages (host, path)
+cnry web-analytics disconnect <project> --provider amplitude [--target-key <property>]   # removes that connection's key pair and counts
+```
+
+Amplitude counts page-view events: on a single-page app later route changes keep the AI referrer, so one visit can count several page views. Compare its trend with GA4 or server-side traffic, never its totals.
+
 ## Google Business Profile (Local AEO)
 
 GBP integration tracks how AI engines see a business's local presence — search-keyword impressions, daily performance metrics, hotel lodging attributes, and booking CTAs. It reuses the **Google OAuth client** (same `google.clientId`/`clientSecret` as GSC; the connection is stored under the `gbp` connection type). **Hard prerequisite:** the Google Cloud project must be approved through Google's Business Profile API Basic Access form, or every call returns HTTP 403 at 0 QPM. See `references/google-business-profile.md` for the full GCP-setup + access-request playbook, the reviews/Q&A gating, and real-world data-shape quirks.
 
 Like GA4, `gbp sync` writes to local DB tables and every read command queries the local store — reads are fast and quotaless; a stale sync means stale reads. All commands support `--format json`.
 
+Disconnecting GBP permanently deletes locations, reviews and metrics for every project that shares the connection.
+For a shared connection, an administrator must review the project list in `error.details.affectedProjects`.
+After approval, repeat the command with `--confirm-shared` and the value from `error.details.confirmShared`.
+The same rule applies to `google disconnect --type gbp`.
+
 ```bash
 cnry gbp connect <project> [--public-url <url>]   # OAuth connect (reuses the Google client)
-cnry gbp disconnect <project>                      # remove the GBP connection + ALL synced GBP data
+cnry gbp disconnect <project> [--confirm-shared <value>]
+                                                   # shared connections require approval for every affected project
 cnry gbp accounts <project>                        # list GBP accounts this connection can access
                                                    # (account selection is per project — pick one below)
 cnry gbp locations discover <project> [--account accounts/{n}] [--switch-account] [--no-select-new]
@@ -1584,7 +1749,7 @@ cnry gbp sync <project> [--location locations/{n}] [--days N] [--months N] [--wa
                                                    # --wait polls to a terminal run status
 cnry gbp metrics <project> [--location locations/{n}] [--metric <DailyMetric>]
                                                    # stored daily metrics + totals-by-metric
-cnry gbp keywords <project> [--location locations/{n}]
+cnry gbp keywords <project> [--location locations/{n}] [--month YYYY-MM]
                                                    # stored search-keyword impressions over the synced
                                                    # periodStart..periodEnd window; renders exact counts and
                                                    # <N thresholded floors + a thresholdedPct fidelity stat
@@ -1600,6 +1765,13 @@ cnry gbp places <project> [--location locations/{n}]
                                                    # latest Places-API rendered-listing snapshot per location: the
                                                    # server-derived `amenities` the public listing advertises (#648 cross-reference).
                                                    # Needs a Places API key (places.apiKey / GOOGLE_PLACES_API_KEY)
+cnry gbp reviews live <project> --account accounts/{n} --location locations/{n}
+                                                   # live reviews and owner replies for one selected location
+cnry gbp reviews attempt <project> --attempt UUID --review <resource> --digest SHA256
+                                                   # check a saved attempt with gbp.read, without contacting Google
+cnry gbp reviews reply <project> --request <file> --format json
+                                                   # publish one approved reply with gbp.reviews.write
+                                                   # see google-business-profile.md for the request fields
 cnry gbp reviews <project> [--location locations/{n}] [--negative] [--limit N]
                                                    # stored reviews newest first, plus each location's Business Profile
                                                    # review access (ok / unavailable + reason / error) and latest rating.
@@ -1969,6 +2141,10 @@ Common Crawl publishes the hyperlink graph as **rolling, monthly-stepped, overla
 
 ```bash
 cnry backlinks install                         # install bundled DuckDB binary
+cnry backlinks history <project> --source commoncrawl --format jsonl
+cnry backlinks summary <project> --release <id> --exclude-crawlers
+cnry backlinks syncs --format jsonl            # saved sync history
+cnry backlinks list <project> --offset 50 --limit 50
 cnry backlinks doctor                          # show install + plugin status
 cnry backlinks status                          # latest workspace Common Crawl release sync
 cnry backlinks releases                        # list cached releases on disk
@@ -1987,7 +2163,7 @@ All commands support `--format json`; collection commands (`list`, `sources`, `r
 
 `backlinks sources` reports Common Crawl as `connected` when a release sync has completed and the project has stored Common Crawl data. Syncing the same release again keeps it connected while the download runs. The release sync writes every project's rows, so no project setting is needed. The `backlinks.source.connected` doctor check grades the same rule and warns `backlinks.source.none` otherwise: run `cnry backlinks extract <project>` when a release is currently `ready` but the project has no data yet, or `cnry backlinks sync` when no release is currently ready. Historical completion preserves existing project data through a re-sync but does not make that release available for extraction.
 
-**`jsonl` output schema:** `backlinks list` streams `rows` (each `{ project, release, targetDomain, linkingDomain, numHosts, source }`); `backlinks sources` streams the per-source availability list (`{ project, targetDomain, source, connected, hasData, latestRelease, totalLinkingDomains, lastSyncedAt }`); `backlinks releases` streams cached-release rows bare.
+**`jsonl` output schema:** `backlinks history` stamps each row with the project. `backlinks syncs` emits each install-wide sync as stored. `backlinks list` streams `rows` (each `{ project, release, targetDomain, linkingDomain, numHosts, source }`); `backlinks sources` streams the per-source availability list (`{ project, targetDomain, source, connected, hasData, latestRelease, totalLinkingDomains, lastSyncedAt }`); `backlinks releases` streams cached-release rows bare.
 
 To keep backlinks fresh automatically, schedule a `backlinks-sync` kind (`cnry schedule set <project> --kind backlinks-sync --preset weekly`): each tick re-probes Common Crawl and runs the workspace release sync **only when a newer rolling window is published** (it skips when the newest `ready` sync already covers the latest release, so it never re-downloads a near-identical window).
 
@@ -2058,7 +2234,7 @@ and request IDs are exposed when available; no mutation is automatically retried
 ## Config as Code
 
 ```bash
-cnry apply project.yaml                        # apply declarative config
+cnry apply project.yaml                        # apply declarative config (spec.topics groups queries into topics; see "Query topics")
 cnry apply file1.yaml file2.yaml               # multiple files
 cnry export <project> --include-results > project.yaml
 ```
@@ -2167,12 +2343,12 @@ Every command takes `--format`:
 
 **Telemetry notice.** Before the first anonymous telemetry event, the CLI writes a one-time notice to **stderr** (stdout is never touched), and `init` writes it too: three text lines in text mode, or `{"notice":{"code":"TELEMETRY_ENABLED","message":"…","disableCommand":"canonry telemetry disable","url":"https://canonry.ai/telemetry"}}` with `--format json|jsonl`. Tell the operator; `canonry telemetry disable` turns telemetry off.
 
-`jsonl` is supported by every **collection** command — one whose primary output is a list: `insights`, `runs`, `evidence`, `history`, `query/keyword/competitor list`, `notify list/events`, `google` reads (`performance`, `performance-daily`, `query-totals`, `inspections`, `coverage-history`, `deindexed`, `status`, `properties`, `list-sitemaps`), `bing` reads (`coverage-history`, `inspections`, `performance`, `sites`, `traffic`, `queries`, `pages`, `crawl-stats`, `sitemaps`, `site`, `keyword-demand`, `query-pages`, `page-queries`, `query-history`, `url-traffic`, `url-children`, `links`, `fetched-urls`, `keywords`), `ga` reads (`ai-referral-daily`, `ai-referral-history`, `social-referral-history`, `session-history`, `coverage`, `search-landing-pages`), `google-ads` customer/snapshot reads, `gtm` account/container/workspace/snapshot reads, conversion-tracking contracts and integrity findings, `ads geo search` and `ads conversions` reads, `traffic events/sources/status`, `discover list/show`, `content targets/sources/gaps/map`, `backlinks list/releases`, `project list/locations`, `key list`, `agent memory list`, `agent providers`, `sources` (streams the ranked cited-domain list), and `doctor`. (`content brief` is an object command — `jsonl` degrades to its JSON document.)
+`jsonl` is supported by every **collection** command — one whose primary output is a list: `insights`, `runs`, `evidence`, `history`, `query/keyword/competitor list`, `topics list`, `notify list/events`, `google` reads (`performance`, `performance-daily`, `query-totals`, `inspections`, `coverage-history`, `deindexed`, `status`, `properties`, `list-sitemaps`), `bing` reads (`coverage-history`, `inspections`, `performance`, `sites`, `traffic`, `queries`, `pages`, `crawl-stats`, `sitemaps`, `site`, `keyword-demand`, `query-pages`, `page-queries`, `query-history`, `url-traffic`, `url-children`, `links`, `fetched-urls`, `keywords`), `ga` reads (`ai-referral-daily`, `ai-referral-history`, `social-referral-history`, `session-history`, `coverage`, `search-landing-pages`), `google-ads` customer/snapshot reads, `gtm` account/container/workspace/snapshot reads, conversion-tracking contracts and integrity findings, `ads geo search` and `ads conversions` reads, `traffic events/sources/status/pages`, `discover list/show`, `content targets/sources/gaps/map`, `backlinks list/releases`, `project list/locations`, `key list`, `agent memory list`, `agent providers`, `sources` (streams the ranked cited-domain list), and `doctor`. (`content brief` is an object command — `jsonl` degrades to its JSON document.)
 
 Each `jsonl` line re-injects the envelope context it would otherwise lose, so a line lifted out still self-describes:
 
 - project-scoped lists stamp `{ "project": "<name>", …row }`;
-- `ga *-history` also stamps `window`; `ga search-landing-pages` stamps `window`/`windowStart`/`windowEnd`; `traffic events` stamps `windowStart`/`windowEnd`; `backlinks list` stamps `release`/`targetDomain`; `discover show` stamps `sessionId`; `content targets` stamps `latestRunId`; `project locations` stamps `isDefault`;
+- `ga *-history` also stamps `window`; `ga search-landing-pages` stamps `window`/`windowStart`/`windowEnd`; `traffic events` stamps `windowStart`/`windowEnd`; `traffic pages` opens with a `traffic-pages-header` line (window, filters, scope, totals, paging) and stamps `windowStart`/`windowEnd` on each `traffic-page` record, `windowEnd` being the window's exclusive end (`window.until`; `traffic events` stamps its inclusive `until` there, so for the same flags the two ends can differ by up to an hour, and by a day for a date `--until`, which `traffic pages` reads through the end of its day); `backlinks list` stamps `release`/`targetDomain`; `discover show` stamps `sessionId`; `content targets` stamps `latestRunId`; `project locations` stamps `isDefault`;
 - global lists whose rows already self-identify (`project list`, `notify events`, `backlinks releases`) emit bare rows.
 
 Empty collection → **no output** (the exit code still conveys success, so "no records" stays distinct from "failure"). On failure a command prints its records (if any), then exits non-zero — branch on the **exit code**, never on parsing stderr. JSON field names and the `{ "error": { "code", "message" } }` envelope are a public contract. When Canonry knows why it refused a request, `details.reason` names the cause (a stable code such as `seo-budget-exhausted`, `seo-run-cost-cap` or `queries-locked-by-run`) and `details.remediation` gives the next step; the message ends with the same step, so text output carries it too. Do what it says before retrying.
@@ -2189,9 +2365,10 @@ Compact reference for the composite / keyed commands agents read most (shapes ca
 | `cnry status --all [--problems]` | `InstanceStatusDto` @ `contracts/status.ts`: `{ generatedAt, summary{projects,ok,failing,warning,stale,neverSynced}, projects[{project,displayName,state,health,integrations[]}] }`. Stored reads only; a successful read exits 0 even when rows are failing. | One integration per line as `{project, health, ...row}`; a project without integration rows emits `{project,state,health}`. Single-project `status <p>` keeps its JSON envelope and emits one compact record for JSONL. Stored health failures and warnings affect project state, summary and `--problems`; explicit project reads always retain health. |
 | `cnry doctor [--project p] [--all] [--report-month YYYY-MM]` | `{ scope, project, reportMonths?, generatedAt, durationMs, summary{total,ok,warn,fail,skipped}, checks[] }` — `DoctorReportDto` @ `contracts/doctor.ts`. `checks[]` = `CheckResultDto{ id, category, scope, title, status(ok\|warn\|fail\|skipped), notificationPolicy?(health\|silent), code, summary, remediation?, details?, durationMs }`. `report.*` checks are silent report-readiness advisories: they never page or change health state. `--report-month` picks the month they grade (default: the current month, plus the closed month through day 3, when only the closed month is graded). With `--all`: an object keyed by `__global__` + each project name, each value a full report. | ✅ one check / line as `{project, …check}`; still exits non-zero if any `fail` |
 | `cnry analytics <p> [--feature metrics\|gaps\|sources] [--window 7d\|30d\|90d\|all]` | Object **keyed by feature**: `{ metrics?, gaps?, sources? }` (all three present with no `--feature`; one with `--feature X`). `metrics`=`BrandMetricsDto{ window, buckets[], overall, byProvider, trend, mentionTrend, queryChanges[] }` (each metric's `citationRate` is over `citedTotal`, the answers whose sources were checked, and null when no answer carries sources; the human output prints "not measured"); `gaps`=`GapAnalysisDto{ cited[], gap[], uncited[], citationNotMeasured[], mentionedQueries[], mentionGap[], notMentioned[], runId, window }` (each `[]`=`GapQuery`; `citationNotMeasured` holds queries whose latest answers all lack sources; `consistency.citedRuns` is out of `consistency.citedTotalRuns`); `sources`=`SourceBreakdownDto` (same shape as `cnry sources`, below). @ `contracts/analytics.ts` | → degrades to the `json` document |
-| `cnry sources <p> [--rank] [--limit N] [--by-provider] [--window …]` | `SourceBreakdownDto{ overall[], byQuery, ranked, byProvider, runId, window, limit }` @ `contracts/analytics.ts`. `ranked`/each `byProvider[name]` = `RankedSourceList{ totalCitedSlots, domainTotal, entries[], truncatedDomainCount, truncatedCitedSlots, bySurfaceClass[] }`; `entries[]`=`SourceRankEntry{ domain, count, percentage, category, label, surfaceClass }`; `bySurfaceClass[]`=`SurfaceClassCount{ surfaceClass, label, count, percentage, domainCount }`. `surfaceClass` ∈ own \| direct-competitor \| ota-aggregator \| editorial-media \| other. | ✅ streams `ranked.entries` one / line as `{project, …entry}` |
-| `cnry visibility-stats <p> [--since <iso>] [--until <iso>] [--month <YYYY-MM>] [--last-runs N] [--by-provider] [--share-of-voice] [--query-class branded\|non-brand]` | `VisibilityStatsDto{ project, groupBy, window{since,until,lastRuns,runCount}, totals, byProvider?[], queries[], shareOfVoice? }` @ `contracts/visibility-stats.ts`. Each query / provider / totals entry = `{ total, citationNotMeasured, checked, mentioned, cited, mentionRate, citedRate }` (+ `query`/`queryId`/`firstObserved`/`lastObserved` on queries, + `provider`/observed on provider entries). `checked`=snapshots with non-null `answerMentioned` (tri-state n for mention); `citationNotMeasured`=snapshots whose engine returns no sources (never a miss); `mentionRate=mentioned/checked`, `citedRate=cited/(total-citationNotMeasured)`, both `null` on a 0 denominator. `byProvider`/per-query `providers` present only with `--by-provider`; counts sum to pooled. `--month YYYY-MM` echoes the resolved `window.since`/`until`. `shareOfVoice` present only with `--share-of-voice` = `{ queryClass, percent, projectMentions, competitorMentions, snapshotsWithAnswerText, perCompetitor[{domain,mentions}] }`; `percent` (0-100) = `projectMentions/(projectMentions+competitorMentions)`, `null` when no competitors configured. `queryClass` is what was actually served: `non-brand` (the default), `branded` (via `--query-class`), or `pooled` — which appears ONLY when the project has no usable brand alias to split by, never as a default. Branded and non-brand never share a denominator. | ✅ streams `queries` one / line as `{project, runCount, …query}` (envelope-only `shareOfVoice` not in the jsonl rows) |
+| `cnry sources <p> [--rank] [--limit N] [--by-provider] [--window …] [--last-sweeps N]` | `SourceBreakdownDto{ overall[], byQuery, ranked, byProvider, runId, sweepCount, window, limit }` @ `contracts/analytics.ts`. `ranked`/each `byProvider[name]` = `RankedSourceList{ totalCitedSlots, answerTotal, domainTotal, entries[], truncatedDomainCount, truncatedCitedSlots, bySurfaceClass[], byCategory[] }`; `byCategory[]`=`SourceCategoryAnswerCount{ category, label, answers, answerShare, domainCount, topDomains[] }`, counted in answers; `entries[]`=`SourceRankEntry{ domain, count, percentage, category, label, surfaceClass }`; `bySurfaceClass[]`=`SurfaceClassCount{ surfaceClass, label, count, percentage, domainCount }`. `surfaceClass` ∈ own \| direct-competitor \| ota-aggregator \| editorial-media \| other. | ✅ streams `ranked.entries` one / line as `{project, …entry}` |
+| `cnry visibility-stats <p> [--since <iso>] [--until <iso>] [--month <YYYY-MM>] [--last-runs N] [--by provider\|topic] [--by-provider] [--topic <name>] [--share-of-voice] [--query-class branded\|non-brand]` | `VisibilityStatsDto{ project, groupBy, topic?, window{since,until,lastRuns,runCount}, totals, byQueryClass, byProvider?[], queries[], shareOfVoice?, byTopic? }` @ `contracts/visibility-stats.ts`. `byTopic` (with `--by topic`) = `{ membership: "current", queryClass, rows[{ topicId (null = Unassigned), name, queryCount, otherClassQueryCount, total, checked, mentioned, cited, citationMeasured, citationNotMeasured, mentionRate, citedRate, firstObserved, lastObserved, providers[] }] }`; `topic` (with `--topic`) = `{ topicId, name, membership }`. Each query / provider / totals entry = `{ total, citationNotMeasured, checked, mentioned, cited, mentionRate, citedRate }` (+ `query`/`queryId`/`firstObserved`/`lastObserved` on queries, + `provider`/observed on provider entries). `checked`=snapshots with non-null `answerMentioned` (tri-state n for mention); `citationNotMeasured`=snapshots whose engine returns no sources (never a miss); `mentionRate=mentioned/checked`, `citedRate=cited/(total-citationNotMeasured)`, both `null` on a 0 denominator. `byProvider`/per-query `providers` present only with `--by-provider`; counts sum to pooled. `--month YYYY-MM` echoes the resolved `window.since`/`until`. `shareOfVoice` present only with `--share-of-voice` = `{ queryClass, percent, projectMentions, competitorMentions, snapshotsWithAnswerText, perCompetitor[{domain,mentions}] }`; `percent` (0-100) = `projectMentions/(projectMentions+competitorMentions)`, `null` when no competitors configured. `queryClass` is what was actually served: `non-brand` (the default), `branded` (via `--query-class`), or `pooled` — which appears ONLY when the project has no usable brand alias to split by, never as a default. Branded and non-brand never share a denominator. | ✅ streams `queries` one / line as `{project, runCount, …query}` (envelope-only `shareOfVoice` not in the jsonl rows); with `--by topic`, streams `byTopic.rows` as `{project, runCount, membership, queryClass, …row}` |
 | `cnry trends <p> --surface index-coverage\|site-health\|backlinks [--window 7d\|30d\|90d\|all \| --start YYYY-MM-DD --end YYYY-MM-DD]` | `TrendsResponse{ project, surface, window (null for a date range), startDate, endDate, groups[] }` @ `contracts/trends.ts`. Each group = `{ key, label, figures[] }`; each figure = `TrendFigure{ key, label, unit(count\|score\|fraction), better(higher\|lower\|neither), value, asOf, change{ difference, ratio, tone(better\|worse\|neutral), basis{ type: first-in-window, date, observedAt, label } }\|null, series[{ date, observedAt, label, value }], recordedFrom }`. A group that never recorded a reading is omitted; an empty surface has no groups and null dates. | → degrades to the `json` document |
+| `cnry traffic pages <p> [--since <iso>] [--until <iso>] [--source <id>] [--domain <host>] [--path <page>] [--path-class …] [--sort cited\|arrivals\|user-fetches\|crawls] [--engine chatgpt\|perplexity\|gemini\|claude\|copilot\|grok\|deepseek\|meta-ai\|phind\|you-com] [--limit N] [--cursor …]` | `TrafficPagesResponse` @ `contracts/traffic-pages.ts`: `{ window{since,until}, filters{sourceId,domain,path,pathClasses,sort,engine}, scope{mode(simple\|advanced),planRevision,queryClassBasis(plan-assignments\|brand-names\|unavailable),unavailableDimensions,engine{label,operator,sweepProviders}}, traffic{aiCrawlerHits,aiCrawlerVerifiedHits,searchEngineCrawlerHits,aiUserFetchHits,aiReferralArrivals,aiReferralOrganicArrivals,aiReferralPaidArrivals,aiReferralUnknownArrivals,redirectHops{aiCrawler,searchEngineCrawler,aiUserFetch,aiReferral},coverageStart,recordedThrough,allSourcesRecordedThrough,sourcesNeverSynced,partialFrom,aiReferralCountingChangedAt,aiUserFetchCountingChangedAt}, citations{latestRun,runCount,sweepsWithPages,answers{nonBrand,branded,unclassified},answersPagesNotCaptured,answersPagesIncomplete,answersInBothClasses,citedHosts}, total, returned, truncated, nextCursor, pagingUntil, pages[{path,pathClass,aiCrawlerHits,aiCrawlerVerifiedHits,searchEngineCrawlerHits,aiUserFetchHits,aiReferralArrivals,aiReferralOrganicArrivals,aiReferralPaidArrivals,aiReferralUnknownArrivals,redirectHops,citedAnswers{nonBrand,branded,unclassified},citedHosts}] }`. `window` is whole UTC hours, `until` exclusive: from the first hour at or after `--since` through the hour that holds `--until` (a date: through that day); default: the 30 days through now. Cited answers come from sweeps created in the window (never probes or spot checks); `nonBrand`/`branded` are null when `queryClassBasis` is `unavailable`; a row's `citedAnswers` is null when no answer in the window had its pages captured (not measured). A zero traffic figure is measured only inside `coverageStart`…`recordedThrough`, and before `partialFrom` (the first hour not every selected source has read: a source whose syncs keep failing, one that has never synced (`sourcesNeverSynced`), or a Cloudflare Worker queue whose next pull can still bring earlier requests holds it back; the text output names that hour, and warns of a source that stopped or never synced). Arrivals split into organic, paid (ad clicks) and unknown (stored before the split), which add up to `aiReferralArrivals`; `--sort arrivals` ranks by organic arrivals. `--engine` narrows both halves to one answer engine (`ANSWER_ENGINE_IDENTITIES` @ `contracts/answer-engine-identity.ts`): traffic to its operator's rows, cited answers to its sweep providers' answers; a traffic figure the operator has no bot or referrer for is null, and every `citedAnswers` is null for an engine no sweep provider answers as (`scope.engine.sweepProviders` empty). Mentions are not in this read. | Header line + one `traffic-page` per row |
 | `cnry google coverage <p>` (index coverage) | `{ summary{total,indexed,notIndexed,deindexed,percentage}, lastInspectedAt, lastSyncedAt, indexed[], notIndexed[], deindexed[], reasonGroups[] }` — `GscCoverageSummaryDto` @ `contracts/google.ts`. `indexed[]`/`notIndexed[]`=`GscUrlInspectionDto`, `deindexed[]`=`GscDeindexedRowDto`. | → degrades to the `json` document. The single-array reads `google inspections` / `coverage-history` / `deindexed` **stream** `jsonl`. |
 | `cnry google query-totals <p> [--start …] [--end …] [--window …] [--limit N] [--offset N]` | `GscQueryTotalsDto{ rows[], totalMatching, truncated, window }` @ `contracts/google.ts`. Each row = `{ query, clicks, impressions, ctr, position, days, source(google\|page-summed\|mixed) }`; `window` = `GscWindowRange{ startDate, endDate, latestDataDate, daysSinceLatestData }` plus `earliestDataDate` (first stored per-query date, `null` with none; a window starting before it is only partly covered). Named queries only: the rows do not add up to the property total. | Streams one line per query, each tagged with `project` and `window`. |
 | `cnry ga measurement-analysis <p> [--window 30d\|60d\|90d] [--host-scope marketing\|all] [--path-prefix /…]` | `GaMeasurementAnalysisDto` @ `contracts/measurement.ts`: fixed 30-day `acquisition.periods/channels/pages`, configured-event `leads.periods/channels` with explicit attribution/filter scope, `leads.aiEngines{ leadRateAvailable, leadRateUnavailableReason, organic, paid }`, each class `{ periods[], engines[{ engine, label, sources[], periods[] }], unattributed{ sources[], periods[] } }` (lead events per AI engine from GA4 `sessionSource` via the shared `aiEngineForReferralSource` mapping, split by `classifyAiReferralTrafficClass` so tagged ad clicks never pool with organic, with the landing page left out on both sides when leads are channel-scoped; each cohort has `eventCount`, same-source same-class `sessions` under the same host/path filters, and `leadRate` = eventCount / sessions as a fraction, `null` on 0 sessions or when `leadRateAvailable` is false; `leadRateUnavailableReason` is `no-data`, `sync-not-ready` (latest acquisition or lead sync failed), `channel-leads-unfiltered` (channel-scoped leads cannot follow the host/path filters), `paid-split-needs-landing-page` (channel-scoped leads, and some AI sessions were paid only by landing-page utm tags, so they count as organic), `sessions-behind-leads` (leads stored past the last acquisition date) or `sessions-missing-on-lead-days` (a day in the window has leads but no stored acquisition rows); `unattributed` is GA4 `AI Assistant` channel rows matching no engine; a class's `periods[]` is its engines plus `unattributed`), and `searchDemand.periods/queries/pages` with property totals, reported branded/non-brand rows, and unreported residuals. Each GA component carries independent status/error/sync freshness. | → degrades to the `json` document |
