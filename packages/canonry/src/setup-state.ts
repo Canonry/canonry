@@ -59,17 +59,17 @@ export async function buildSetupState(): Promise<SetupState | undefined> {
 
   if (dbPath && fs.existsSync(dbPath)) {
     try {
-      const { createClient, projects, queries: queriesTable } = await import('@canonry/canonry-db')
-      const db = createClient(dbPath)
-      project_count = db.select({ id: projects.id }).from(projects).all().length
-      const firstQuery = db
-        .select({ id: queriesTable.id })
-        .from(queriesTable)
-        .limit(1)
-        .all()
-      has_keywords = firstQuery.length > 0
+      const { default: Database } = await import('better-sqlite3')
+      const db = new Database(dbPath, { readonly: true, timeout: 0 })
+      try {
+        // Keep the project count even if a partial migration lacks queries.
+        project_count = db.prepare<[], number>('SELECT count(*) FROM projects').pluck().get() ?? 0
+        has_keywords = db.prepare('SELECT EXISTS (SELECT 1 FROM queries)').pluck().get() === 1
+      } finally {
+        db.close()
+      }
     } catch {
-      // DB not migrated yet or schema mismatch — leave the counts at zero.
+      // Setup reporting must never block a command on an unavailable or busy database.
     }
   }
 

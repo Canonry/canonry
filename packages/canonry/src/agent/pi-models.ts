@@ -1,11 +1,4 @@
-import {
-  type Api,
-  type AssistantMessage,
-  type Context,
-  type Model,
-  type ProviderHeaders,
-  type SimpleStreamOptions,
-} from '@earendil-works/pi-ai'
+import type { Api, AssistantMessage, Context, Model, ProviderHeaders, SimpleStreamOptions } from '@earendil-works/pi-ai'
 import { builtinModels } from '@earendil-works/pi-ai/providers/all'
 import type { StreamFn } from '@earendil-works/pi-agent-core'
 import { ProviderIds } from '@canonry/canonry-contracts'
