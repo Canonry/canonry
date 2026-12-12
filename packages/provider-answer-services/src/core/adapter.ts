@@ -7,6 +7,7 @@ import {
   escapeRegExp,
   finalizeLocationTreatment,
   IncompleteAnswerError,
+  PromptRefusedError,
   ProviderKinds,
   resolveLocationTreatment,
   routeSelection,
@@ -105,6 +106,12 @@ export function createAnswerServiceAdapter(definition: AnswerServiceDefinition, 
     ...(options.sleep ? { sleep: options.sleep } : {}),
   })
 
+  // A refused query is not a failure of the service (`isPromptRefusal`).
+  const classified = (error: unknown): unknown =>
+    error instanceof AnswerServiceHttpError && definition.isPromptRefusal?.(error.status)
+      ? new PromptRefusedError(error.message, { cause: error })
+      : error
+
   async function execute(input: TrackedQueryInput, config: ProviderConfig): Promise<RawQueryResult> {
     const profile = profileOf(descriptor, config.provider)
     assertRouteModel(profile, config)
@@ -139,7 +146,7 @@ export function createAnswerServiceAdapter(definition: AnswerServiceDefinition, 
         requestId = streamed.requestId
         bytes = streamed.bytes
       } catch (error) {
-        if (!(error instanceof AnswerServiceStreamError)) throw error
+        if (!(error instanceof AnswerServiceStreamError)) throw classified(error)
         events = [...error.events]
         ended = 'aborted'
         requestId = error.requestId
@@ -149,7 +156,12 @@ export function createAnswerServiceAdapter(definition: AnswerServiceDefinition, 
       raw = { events: events.map(event => ({ event: event.event, data: event.data })), ended }
     } else {
       if (!definition.parseResponse) throw new Error(`${descriptor.displayName} has no response parser`)
-      const response = await requestJson(descriptor, request, transport(config, profile), definition.errorMessage)
+      let response
+      try {
+        response = await requestJson(descriptor, request, transport(config, profile), definition.errorMessage)
+      } catch (error) {
+        throw classified(error)
+      }
       parsed = definition.parseResponse(response.body, { profile, headerRequestId: response.requestId })
       raw = response.body
       bytes = response.bytes

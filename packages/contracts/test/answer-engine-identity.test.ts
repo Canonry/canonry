@@ -20,7 +20,7 @@ describe('ANSWER_ENGINE_IDENTITIES', () => {
       copilot: { engine: 'copilot', operator: 'Microsoft', sweepProviders: [] },
       grok: { engine: 'grok', operator: 'xAI', sweepProviders: [] },
       deepseek: { engine: 'deepseek', operator: 'DeepSeek', sweepProviders: [] },
-      'meta-ai': { engine: 'meta-ai', operator: 'Meta', sweepProviders: ['muse'] },
+      'meta-ai': { engine: 'meta-ai', operator: 'Meta', sweepProviders: ['muse', 'cloro:meta-ai'] },
       phind: { engine: 'phind', operator: 'Phind', sweepProviders: [] },
       'you-com': { engine: 'you-com', operator: 'You.com', sweepProviders: [] },
     })
@@ -35,10 +35,10 @@ describe('ANSWER_ENGINE_IDENTITIES', () => {
     expect(new Set(operators).size).toBe(operators.length)
   })
 
-  it('maps sweep providers and two answer-service routes, and leaves exactly local and openrouter to no engine', () => {
+  it('maps sweep providers and three answer-service routes, and leaves exactly local and openrouter to no engine', () => {
     const mapped = new Set<string>(Object.values(ANSWER_ENGINE_IDENTITIES).flatMap((identity) => identity.sweepProviders))
     // The answer-services package checks these routes against the registered ones.
-    expect([...mapped].filter((provider) => !(SWEEP_PROVIDER_IDS as readonly string[]).includes(provider))).toEqual(['cloro:chatgpt', 'cloro:gemini'])
+    expect([...mapped].filter((provider) => !(SWEEP_PROVIDER_IDS as readonly string[]).includes(provider))).toEqual(['cloro:chatgpt', 'cloro:gemini', 'cloro:meta-ai'])
     // A new provider fails here until someone decides which engine it answers as.
     expect(PROVIDER_NAMES.filter((provider) => !mapped.has(provider))).toEqual(['local', 'openrouter'])
   })

@@ -13,6 +13,11 @@ function nonEmptyString(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value : null
 }
 
+/** How many non-empty step labels `searchQueries` holds. */
+function stepLabels(value: unknown): number {
+  return Array.isArray(value) ? value.filter(label => nonEmptyString(label) !== null).length : 0
+}
+
 function records(value: unknown): Record<string, unknown>[] {
   if (!Array.isArray(value)) return []
   return value.map(asRecord).filter((item): item is Record<string, unknown> => item !== null)
@@ -52,16 +57,26 @@ export function sourcesRelationship(profileId: string): SourceRelationship {
   return profileId === 'bing-aimode' ? SourceRelationships['page-read'] : SourceRelationships['answer-support']
 }
 
+/** Only Meta AI returns its search steps: `searchQueries` (the step labels) and `searchedPages`. */
+export function returnsSearchSteps(profileId: string): boolean {
+  return profileId === 'meta-ai'
+}
+
 /**
  * A 200 response carries the whole answer: cloro charges only for a 200 and
  * reports every failure with an HTTP error status. `result.text` is the
- * answer. Inline `citationPills` are explicit citations. On ChatGPT, Gemini
- * and Google AI Mode, `sources` are the pages used for or cited in the
+ * answer. Inline `citationPills` are explicit citations. On ChatGPT, Gemini,
+ * Google AI Mode and Meta AI, `sources` are the pages used for or cited in the
  * answer, kept as answer support. On Bing AI Mode, `sources` are first the
  * pages Bing read while reasoning, then the other pages a chip links, so they
  * are kept as page reads; every chip-linked page is already in the pills. Only
  * ChatGPT names a model (`result.model`, empty on its mobile-web format).
- * The response reports no tokens, search queries or cost.
+ * Meta AI also returns its search steps (`returnsSearchSteps`): every page in
+ * `searchedPages` is kept as a search result, which is not a citation. The
+ * step labels in `searchQueries` describe what a step did ("Searching CRM
+ * usage and tips"), not the literal query, so they are counted as search
+ * events and not kept as search queries. The response reports no tokens or
+ * cost.
  */
 export function parseCloroMonitorResponse(body: Record<string, unknown>, context: AnswerServiceParseContext): ParsedAnswer {
   const result = asRecord(body.result) ?? {}
@@ -69,6 +84,7 @@ export function parseCloroMonitorResponse(body: Record<string, unknown>, context
   const failure = body.success === false
     ? 'cloro reported success: false.'
     : answerText === null ? 'The response carried no answer text.' : null
+  const searchSteps = returnsSearchSteps(context.profile.id)
   const completion: Completion = {
     status: failure ? CompletionStatuses.failed : CompletionStatuses.complete,
     finishReason: null,
@@ -82,11 +98,12 @@ export function parseCloroMonitorResponse(body: Record<string, unknown>, context
     sources: [
       ...sourcesOf(result.citationPills, SourceRelationships['explicit-citation']),
       ...sourcesOf(result.sources, sourcesRelationship(context.profile.id)),
+      ...(searchSteps ? sourcesOf(result.searchedPages, SourceRelationships['search-result']) : []),
     ],
-    // Gemini, Google AI Mode and Bing AI Mode return no query fan-out. ChatGPT returns it only
-    // with the paid `include.searchQueries`, which is not sent.
+    // Gemini, Google AI Mode and Bing AI Mode return no query fan-out, and Meta AI returns only step
+    // labels. ChatGPT returns it only with the paid `include.searchQueries`, which is not sent.
     searchQueries: [],
-    searchEventCount: 0,
+    searchEventCount: searchSteps ? stepLabels(result.searchQueries) : 0,
     completion,
     usage: unknownUsageObservation(),
     disclosedModel: context.profile.id === 'chatgpt' ? nonEmptyString(result.model) : null,

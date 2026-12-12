@@ -8,7 +8,7 @@ import {
   type AnswerServiceProfileCapabilities,
   type DisclosedModelKind,
 } from '@canonry/canonry-contracts'
-import { sourcesRelationship } from './parse.js'
+import { returnsSearchSteps, sourcesRelationship } from './parse.js'
 
 /**
  * cloro sync monitor endpoints (`POST https://api.cloro.dev/v1/monitor/<surface>`),
@@ -29,14 +29,21 @@ function capabilities(id: string, disclosedModelKind: DisclosedModelKind, maxQue
     structuredOutput: false,
     evidence: {
       // `citationPills` are the citations shown inline in the answer.
-      // `sources` are answer support on ChatGPT, Gemini and Google AI Mode
-      // ("the pages ChatGPT used for the answer", "the citations behind the
-      // answer") and page reads on Bing AI Mode ("first the pages Bing read,
+      // `sources` are answer support on ChatGPT, Gemini, Google AI Mode and
+      // Meta AI ("the pages ChatGPT used for the answer", "the citations behind
+      // the answer", "the web pages that Meta AI found for the answer") and
+      // page reads on Bing AI Mode ("first the pages Bing read,
       // then any other page that a citation chip links").
       // Neither carries character offsets into `text`.
-      relationships: [SourceRelationships['explicit-citation'], sourcesRelationship(id)],
+      // Meta AI's `searchedPages` are "all the pages that those steps found".
+      relationships: [
+        SourceRelationships['explicit-citation'],
+        sourcesRelationship(id),
+        ...(returnsSearchSteps(id) ? [SourceRelationships['search-result']] : []),
+      ],
       spans: false,
-      // No search events are reported; only the returned sources show retrieval.
+      // Only the returned sources, and Meta AI's search steps, show retrieval.
+      // No profile shows every search, so an answer without them is unknown.
       retrievalObservability: 'sources',
       // Pill URLs are documented as direct. AI Mode keeps Google's redirect in a separate `redirectLink`.
       directUrls: true,
@@ -96,7 +103,8 @@ export const cloroDescriptor: AnswerServiceDescriptor = {
   defaultQuota: { maxConcurrency: 1, maxRequestsPerMinute: 10, maxRequestsPerDay: 1000 },
   // cloro charges only for a 200, so an error is never billed. 429 and 503
   // are rejections to retry after a wait. A 500 comes after cloro has
-  // already retried up to 5 attempts, so it is not retried again.
+  // already retried up to 5 attempts, so it is not retried again. A 422 is a
+  // refused prompt, which cloro refuses again on every retry.
   retry: { statuses: [429, 503] },
   parserVersion: 'cloro-monitor-1',
   profiles: [
@@ -106,5 +114,6 @@ export const cloroDescriptor: AnswerServiceDescriptor = {
     // cloro measures the 3,500 limit after URL encoding, so a query in a
     // non-Latin script can get a 400 with fewer characters.
     profile({ id: 'bing-aimode', displayName: 'Bing AI Mode', description: 'The Bing AI Mode answer a logged-out visitor sees.', endpoint: 'monitor/bing/aimode', maxQueryChars: 3_500 }),
+    profile({ id: 'meta-ai', displayName: 'Meta AI', description: 'The Meta AI answer a logged-out visitor sees.' }),
   ],
 }

@@ -408,6 +408,21 @@ export class IncompleteAnswerError extends Error {
   }
 }
 
+/**
+ * Thrown when the engine refused to answer one query, for example cloro's
+ * HTTP 422 `PROMPT_REFUSED`. The service works and does not bill the call, but
+ * it refuses every retry of the same query too. The query stays unmeasured.
+ * A sweep does not count a refusal as a provider failure, does not retry it,
+ * and goes on to the next query. The message keeps the upstream status and
+ * code for diagnosis.
+ */
+export class PromptRefusedError extends Error {
+  constructor(message: string, options: { cause?: unknown } = {}) {
+    super(message, options.cause === undefined ? undefined : { cause: options.cause })
+    this.name = 'PromptRefusedError'
+  }
+}
+
 export interface ProviderHealthcheckResult {
   ok: boolean
   provider: string

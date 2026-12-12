@@ -7,7 +7,7 @@ import { and, asc, count, desc, eq, inArray, isNotNull, isNull, lt, ne, sql } fr
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { recordSentimentCompletion, parseJsonColumn, providerBatches, providerBatchRequests, runFills, runs, queries, competitors, projects, querySnapshots, siteCrawlAttempts, usageCounters } from '@canonry/canonry-db'
 import type { PricingTier, ProviderAccountStreak, ProviderBatchRequestOutcome, ProviderBatchResultLine, ProviderBatchStatus, ProviderBatchSubmitResult, ProviderDispatchMode, ProviderErrorCode, ProviderName, LocationContext, MeasurementRunManifestV1, RawQueryResult, RunCompletionOrigin, RunFillStatus, RunProviderErrorDto, RunStatus, TrackedQueryRequest } from '@canonry/canonry-contracts'
-import { AppError, PricingTiers, ProviderBatchRequestOutcomes, ProviderBatchStatuses, ProviderBatchSubmitError, ProviderDispatchModes, RUN_FILL_PROVIDER_BREAKER, buildSnapshotUsage, formatRunErrorOneLine, noProvider, parseRunError, resolveProviderModel } from '@canonry/canonry-contracts'
+import { AppError, PricingTiers, PromptRefusedError, ProviderBatchRequestOutcomes, ProviderBatchStatuses, ProviderBatchSubmitError, ProviderDispatchModes, RUN_FILL_PROVIDER_BREAKER, buildSnapshotUsage, formatRunErrorOneLine, noProvider, parseRunError, resolveProviderModel } from '@canonry/canonry-contracts'
 import { CITED_URL_CAPTURE_VERSION, ONBOARDING_FLOW_VERSION, RunKinds, RunStatuses, RunTriggers, competitorIdentityAliases, competitorLabelFromDomain, computeCompetitorOverlap, extractRecommendedCompetitors, type CompetitorIdentityInput, bucketOnboardingCount, buildSimpleMeasurementDefinition, classifyProviderErrorMessage, mostActionableProviderErrorCode, withSkippedProviders, buildProviderRunError, buildRunErrorFromMessages, determineAnswerMentioned, isSearchLocationIgnored, isBrowserProvider, normalizeMeasurementExecutionQueryText, parseMeasurementRunManifestV1, providerSupportsLocationContext, serializeRunError, describeError } from '@canonry/canonry-contracts'
 import { answerIdentityChanged, answerIdentityFrom, backfillProjectAnswerMentions, captureSimpleMeasurementDefinition, createRunCompetitorResolver, measurementRunSlotState, measurementSlotKey, newerFullSweep, readAnswerIdentity, readMarketCompetitorNames, type AnswerIdentityFingerprint, type RunCompetitors } from '@canonry/canonry-api-routes'
 import type { ProviderRegistry, RegisteredProvider } from './provider-registry.js'
@@ -108,6 +108,8 @@ interface PlanSlotContext extends SlotRecordingContext {
   executionGates: ReadonlyMap<ProviderName, ProviderExecutionGate>
   providerDispatchCounts: Map<ProviderName, number>
   providerErrors: Map<ProviderName, string>
+  /** Each provider's first refused query (`PromptRefusedError`), which is not a failure (`addRefusals`). */
+  refusals: Map<ProviderName, string>
   /** A sweep's breaker for providers that keep failing; a fill has its own (`fill`). */
   breaker?: ProviderFailureBreaker
   /** A sweep's sync call latencies for `run.completed`; a fill reports none. */
@@ -332,6 +334,18 @@ type SkippedProviders = Readonly<Record<string, ProviderAccountStreak>>
  */
 function calledProviderErrors(providerErrors: ReadonlyMap<ProviderName, string>, skipped: SkippedProviders): Map<ProviderName, string> {
   return new Map([...providerErrors].filter(([provider]) => !(provider in skipped)))
+}
+
+/**
+ * Gives a provider without a failure its first refused query as its error,
+ * once its calls have ended. A refused query stays unmeasured, so the run is
+ * partial and says why. A genuine failure of the same provider is the more
+ * useful entry, so it is kept.
+ */
+function addRefusals(providerErrors: Map<ProviderName, string>, refusals: ReadonlyMap<ProviderName, string>): void {
+  for (const [provider, message] of refusals) {
+    if (!providerErrors.has(provider)) providerErrors.set(provider, message)
+  }
 }
 
 /**
@@ -1036,6 +1050,7 @@ export class JobRunner {
 
       // Track per-provider errors for partial completion
       const providerErrors = new Map<ProviderName, string>()
+      const refusals = new Map<ProviderName, string>()
       // Each failure is saved as it happens, so the run detail can show it before the run ends.
       const failureBreaker = new ProviderFailureBreaker(2, failures => {
         try {
@@ -1241,6 +1256,11 @@ export class JobRunner {
           }
 
           const msg = describeError(err)
+          if (err instanceof PromptRefusedError) {
+            log.warn('query.refused', { runId, provider: providerName, query: q.query, error: msg })
+            if (!refusals.has(providerName)) refusals.set(providerName, msg)
+            return
+          }
           const stack = err instanceof Error ? err.stack : undefined
           log.error('query.failed', { runId, provider: providerName, query: q.query, error: msg, stack })
           if (!providerErrors.has(providerName)) {
@@ -1254,6 +1274,7 @@ export class JobRunner {
         executionGates,
         providerDispatchCounts,
         providerErrors,
+        refusals,
         breaker: failureBreaker,
         callLatencies,
         onInserted: () => { totalSnapshotsInserted++ },
@@ -1375,6 +1396,7 @@ export class JobRunner {
         }
       }
       providerCallEnd = Date.now()
+      addRefusals(providerErrors, refusals)
       // Every sync answer is stored. Before the run is finalized or handed to
       // the batch poller, bring its answer fields to the identity saved last.
       this.reconcileRunAnswerFields(recording, projectId)
@@ -2502,6 +2524,7 @@ export class JobRunner {
     const providerDispatchCounts = new Map<ProviderName, number>()
     const providerReservations = new Map<ProviderName, { scope: string; period: string; reserved: number }>()
     const providerErrors = new Map<ProviderName, string>()
+    const refusals = new Map<ProviderName, string>()
     let filled = 0
     let fatal: string | null = null
     let superseded = false
@@ -2602,6 +2625,7 @@ export class JobRunner {
         executionGates,
         providerDispatchCounts,
         providerErrors,
+        refusals,
         onInserted: () => { filled++ },
         fill: {
           shouldSkip: (provider, executionId) =>
@@ -2643,6 +2667,7 @@ export class JobRunner {
       for (const registered of browserProviders) {
         for (const unit of unitsFor(registered)) await this.executePlanSlot(ctx, registered, unit)
       }
+      addRefusals(providerErrors, refusals)
     } catch (err: unknown) {
       fatal = describeError(err)
       log.error('fill.failed', { fillId, runId, error: fatal })
@@ -2795,6 +2820,12 @@ export class JobRunner {
       }
 
       const msg = describeError(err)
+      // A refused query is not a failure: a fill's breaker does not count it either.
+      if (err instanceof PromptRefusedError) {
+        log.warn('query.refused', { runId: ctx.runId, provider: providerName, query: unit.queryText, executionId: unit.executionId, error: msg })
+        if (!ctx.refusals.has(providerName)) ctx.refusals.set(providerName, msg)
+        return
+      }
       const stack = err instanceof Error ? err.stack : undefined
       log.error('query.failed', { runId: ctx.runId, provider: providerName, query: unit.queryText, executionId: unit.executionId, error: msg, stack })
       if (!ctx.providerErrors.has(providerName)) {

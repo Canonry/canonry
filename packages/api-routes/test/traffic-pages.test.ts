@@ -547,6 +547,21 @@ describe('GET /projects/:name/traffic/pages', () => {
     expect([deepseek.total, deepseek.pages]).toEqual([0, []])
   })
 
+  it('counts the answers of both Meta AI routes under meta-ai: muse and cloro:meta-ai', async () => {
+    const run = sweep('2026-10-02T12:00:00.000Z')
+    // cloro's Meta AI route returns the answer meta.ai shows a visitor; Muse answers through the Meta Model API.
+    answer(run, NON_BRAND, 'cloro:meta-ai', ['https://acme.example/pricing'])
+    answer(run, NON_BRAND_2, 'muse', ['https://acme.example/home'])
+    const cited = (body: TrafficPagesResponse) => body.pages.map((row) => [row.path, row.citedAnswers]).sort()
+    const both = [['/home', { nonBrand: 1, branded: 0, unclassified: 0 }], ['/pricing', { nonBrand: 1, branded: 0, unclassified: 0 }]]
+
+    expect(cited(await readBody(WINDOW))).toEqual(both)
+    const metaAi = await readBody(`${WINDOW}&engine=meta-ai`)
+    expect(metaAi.scope.engine).toEqual({ label: 'Meta AI', operator: 'Meta', sweepProviders: ['muse', 'cloro:meta-ai'] })
+    expect(cited(metaAi)).toEqual(both)
+    expect(metaAi.citations).toMatchObject({ runCount: 1, answers: { nonBrand: 2, branded: 0, unclassified: 0 } })
+  })
+
   it('binds the engine into the cursor, and refuses an engine it does not know', async () => {
     seedEngines()
     const first = await readBody(`${WINDOW}&engine=chatgpt&limit=1`)

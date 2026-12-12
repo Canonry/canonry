@@ -6,7 +6,7 @@
  * beside this file; no request reaches cloro.
  */
 import { describe, expect, it } from 'vitest'
-import { deriveCitedDomains, resolveProviderRoute, routeFamiliesOf, type ProviderAdapter } from '@canonry/canonry-contracts'
+import { deriveCitedDomains, PromptRefusedError, resolveProviderRoute, routeFamiliesOf, type ProviderAdapter } from '@canonry/canonry-contracts'
 import { AnswerServiceHttpError, createAnswerServiceAdapter } from '../../../src/index.js'
 import { cloroMonitorService } from '../../../src/services/cloro/index.js'
 import type { ConformanceResponse } from '../../conformance.js'
@@ -21,6 +21,7 @@ import {
   cloroError,
   cloroSuccessHeaders,
   geminiBody,
+  metaAiBody,
   REVIEWS_URL,
   SUMMIT_URL,
 } from './fixtures.js'
@@ -50,6 +51,7 @@ describe('cloro monitor request', () => {
     ['gemini', 'monitor/gemini', geminiBody()],
     ['aimode', 'monitor/aimode', aimodeBody()],
     ['bing-aimode', 'monitor/bing/aimode', bingAimodeBody()],
+    ['meta-ai', 'monitor/meta-ai', metaAiBody()],
   ])('sends the unmodified query for %s to /v1/%s with the default country and nothing else', async (profile, product, body) => {
     const { stub, run } = setup([{ headers: cloroSuccessHeaders(), json: body }])
     const raw = await run(profile)
@@ -118,6 +120,51 @@ describe('cloro monitor response', () => {
     expect(raw.evidence?.identity.disclosedModel).toBeNull()
   })
 
+  it('keeps Meta AI pills as explicit citations and its sources as answer support, with no model', async () => {
+    const { run } = setup([{ headers: cloroSuccessHeaders(), json: metaAiBody() }])
+    const raw = await run('meta-ai')
+    expect(raw.evidence?.sources).toEqual([
+      { url: REVIEWS_URL, title: 'Best roofers in Springfield', relationship: 'explicit-citation', rank: null, publishedAt: null, upstreamId: null },
+      { url: ACME_URL, title: 'Roof repair and replacement services', relationship: 'explicit-citation', rank: null, publishedAt: null, upstreamId: null },
+      { url: ACME_URL, title: 'Roof repair and replacement services', relationship: 'answer-support', rank: null, publishedAt: null, upstreamId: null },
+      { url: REVIEWS_URL, title: 'Best roofers in Springfield', relationship: 'answer-support', rank: null, publishedAt: null, upstreamId: null },
+      { url: SUMMIT_URL, title: 'Summit Roof Co. projects', relationship: 'answer-support', rank: null, publishedAt: null, upstreamId: null },
+    ])
+    expect(raw.evidence?.identity.disclosedModel).toBeNull()
+  })
+
+  it('keeps Meta AI searched pages as search results and its search steps as retrieval, not as search queries', async () => {
+    const { run } = setup([{ headers: cloroSuccessHeaders(), json: metaAiBody({
+      sources: [],
+      citationPills: [],
+      searchQueries: ['Searching CRM usage and tips'],
+      searchedPages: [
+        { position: 1, label: 'Summit Roof Co. projects', url: SUMMIT_URL },
+        { position: 2, label: '', url: REVIEWS_URL },
+      ],
+    }) }])
+    const raw = await run('meta-ai')
+    expect(raw.evidence?.sources).toEqual([
+      { url: SUMMIT_URL, title: 'Summit Roof Co. projects', relationship: 'search-result', rank: null, publishedAt: null, upstreamId: null },
+      { url: REVIEWS_URL, title: null, relationship: 'search-result', rank: null, publishedAt: null, upstreamId: null },
+    ])
+    // Search ran, and nothing was cited.
+    expect(raw.retrievalStatus).toBe('used')
+    expect(raw.searchQueries).toEqual([])
+    expect(raw.groundingSources).toEqual([])
+    expect(deriveCitedDomains(raw.evidence!.sources)).toEqual([])
+  })
+
+  it('records retrieval as used from Meta AI search steps alone, and as unknown with no steps or sources', async () => {
+    const { run } = setup([
+      { headers: cloroSuccessHeaders(), json: metaAiBody({ sources: [], citationPills: [], searchQueries: ['Searching CRM usage and tips'] }) },
+      { headers: cloroSuccessHeaders(), json: metaAiBody({ sources: [], citationPills: [] }) },
+    ])
+    const stepsOnly = await run('meta-ai')
+    expect([stepsOnly.retrievalStatus, stepsOnly.searchQueries, stepsOnly.evidence?.sources]).toEqual(['used', [], []])
+    expect((await run('meta-ai')).retrievalStatus).toBe('unknown')
+  })
+
   // The docs say empty on the mobile-web format; a live response sent `null`.
   it.each([[''], [null]])('records no model when ChatGPT sends %j', async (model) => {
     const { run } = setup([{ headers: cloroSuccessHeaders(), json: chatgptBody({ model }) }])
@@ -150,6 +197,29 @@ describe('cloro monitor errors and retries', () => {
     const error = await run('gemini').catch((caught: unknown) => caught)
     expect((error as AnswerServiceHttpError).status).toBe(500)
     expect(stub.calls).toHaveLength(1)
+  })
+
+  // The documented refusal body: https://cloro.com/docs/guides/error-handling#refused-prompt-422
+  const REFUSED = 'Meta AI blocks this prompt for logged-out users. Retrying will not help. No credits were charged.'
+
+  it.each(['meta-ai', 'bing-aimode'])('reports a 422 PROMPT_REFUSED on %s as a refused prompt and never retries it', async (profile) => {
+    const { stub, run } = setup([cloroError(422, 'PROMPT_REFUSED', REFUSED, { details: { errorType: 'metaAiPromptBlocked' } }), { json: metaAiBody() }])
+    const error = await run(profile).catch((caught: unknown) => caught)
+    expect(error).toBeInstanceOf(PromptRefusedError)
+    expect((error as Error).message).toBe(`cloro request failed (HTTP 422): ${REFUSED} (PROMPT_REFUSED)`)
+    expect((error as Error).cause).toBeInstanceOf(AnswerServiceHttpError)
+    expect(stub.calls).toHaveLength(1)
+  })
+
+  it('keeps a Meta AI 500, 503 or 403 a service failure, not a refusal', async () => {
+    const busy = setup(Array.from({ length: 4 }, () => cloroError(503, 'SERVICE_UNAVAILABLE', 'Busy')))
+    const failures = [
+      await setup([cloroError(500, 'INTERNAL_SERVER_ERROR', 'Maximum retries exceeded')]).run('meta-ai').catch((caught: unknown) => caught),
+      await busy.run('meta-ai').catch((caught: unknown) => caught),
+      await setup([cloroError(403, 'INSUFFICIENT_CREDITS', 'Insufficient credits')]).run('meta-ai').catch((caught: unknown) => caught),
+    ]
+    expect(failures.map(failure => [failure instanceof AnswerServiceHttpError, failure instanceof PromptRefusedError])).toEqual([[true, false], [true, false], [true, false]])
+    expect(busy.stub.calls.length).toBeGreaterThan(1)
   })
 })
 
