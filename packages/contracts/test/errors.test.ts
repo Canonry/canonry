@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { AppError, connectSteps, describeError, describeFetchError, googleOAuthNotConfigured, googleOAuthSetupSteps, integrationNotConnected, isFetchTransportError, isProviderRateLimited, isTransientNetworkError, noProvider, noSnapshotProvider, notConnectedRefusal, notFound, PROVIDER_SETUP_STEPS, providerError, providerRateLimited, queryTrackingPreviewStale, quotaExceeded, researchDailyLimitExceeded, runInProgress, trackedQueriesLockedByRun, validationError } from '../src/errors.js'
+import { AppError, connectSteps, describeError, describeFetchError, googleOAuthNotConfigured, googleOAuthSetupSteps, integrationNotConnected, isFetchTransportError, isProviderRateLimited, isTransientNetworkError, noProvider, noSnapshotProvider, notConnectedRefusal, notFound, PROVIDER_SETUP_STEPS, providerError, providerRateLimited, queryTrackingPreviewStale, quotaExceeded, researchDailyLimitExceeded, runInProgress, trackedQueriesLockedByRun, validationError, webAnalyticsNotConnected } from '../src/errors.js'
 
 describe('describeError', () => {
   it('returns the message of an Error', () => {
@@ -319,6 +319,14 @@ describe('errors that name their cause and next step', () => {
       details: { reason: 'integration-not-connected', integration: 'gbp', remediation: 'Connect Google Business Profile from the project. From the CLI: `canonry gbp connect demo`.' },
     })
     expect(notConnectedRefusal(validationError, 'No GA4 connection found.', 'ga4', 'demo').code).toBe('VALIDATION_ERROR')
+  })
+
+  it('quotes a web analytics project name and keeps the Property when the provider is unknown', () => {
+    const error = webAnalyticsNotConnected('Acme UK', undefined, 'harbor')
+    const step = "Run `canonry web-analytics connect 'Acme UK' --provider <id> --target-key harbor --credentials-file <path>`."
+    expect(error.code).toBe('INTEGRATION_NOT_CONNECTED')
+    expect(error.message).toBe(`No web analytics connection is bound to Property "harbor" in project "Acme UK". ${step}`)
+    expect(error.details?.remediation).toBe(step)
   })
 
   it('quotaExceeded keeps its generic message unless the caller knows the limit', () => {

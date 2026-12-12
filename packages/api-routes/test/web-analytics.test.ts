@@ -149,8 +149,9 @@ describe('web analytics connect', () => {
     const { app, store } = await buildApp({ fetchImpl: refusing })
     const response = await connectAmplitude(app)
     expect(response.statusCode).toBe(400)
-    const error = response.json<{ error: { message: string; details: Record<string, unknown> } }>().error
-    expect(error.message).toBe('Could not verify the Amplitude connection: Amplitude refused the credentials (HTTP 403). Check the key pair and the data region, then reconnect with "canonry web-analytics connect".')
+    const error = response.json<{ error: { code: string; message: string; details: Record<string, unknown> } }>().error
+    expect(error.code).toBe('VALIDATION_ERROR')
+    expect(error.message).toBe('Could not verify the Amplitude connection: Amplitude refused the credentials (HTTP 403). Check the key pair and data region before reconnecting. For connection options, run `canonry web-analytics connect --help`.')
     expect(error.details).toMatchObject({ reason: 'web-analytics-credentials-refused', upstreamStatus: 403 })
     expect(store.entries).toEqual([])
   })
@@ -278,7 +279,10 @@ describe('web analytics sync', () => {
     const { app } = await buildApp()
     const response = await app.inject({ method: 'POST', url: '/projects/site/web-analytics/sync', payload: {} })
     expect(response.statusCode).toBe(400)
-    expect(response.json<{ error: { code: string } }>().error.code).toBe('INTEGRATION_NOT_CONNECTED')
+    expect(response.json().error).toMatchObject({
+      code: 'INTEGRATION_NOT_CONNECTED',
+      details: { remediation: 'Run `canonry web-analytics connect site --provider <id> --credentials-file <path>`.' },
+    })
   })
 
   it('fails the run with the provider error and names it in the response after the retries run out', async () => {
@@ -605,8 +609,13 @@ describe('web analytics Properties of an Advanced portfolio', () => {
     publishTwoSites(db, projectId)
     const rowsOf = (targetKey: string) => db.select().from(webAnalyticsAiReferrals)
       .where(and(eq(webAnalyticsAiReferrals.projectId, projectId), eq(webAnalyticsAiReferrals.targetKey, targetKey))).all()
+    const syncHarbor = () => app.inject({ method: 'POST', url: '/projects/site/web-analytics/sync', payload: { provider: 'amplitude', targetKey: 'harbor', days: 3 } })
+    expect((await syncHarbor()).json().error).toMatchObject({
+      code: 'INTEGRATION_NOT_CONNECTED',
+      details: { remediation: 'Run `canonry web-analytics connect site --provider amplitude --target-key harbor --credentials-file <path>`.' },
+    })
     expect((await connectProperty(app, 'harbor', 'harbor-key')).statusCode).toBe(200)
-    await app.inject({ method: 'POST', url: '/projects/site/web-analytics/sync', payload: { targetKey: 'harbor', days: 3 } })
+    expect((await syncHarbor()).statusCode).toBe(200)
     expect(rowsOf('harbor')).toHaveLength(12)
 
     const bayside = await connectProperty(app, 'bayside', 'bayside-key')
@@ -705,6 +714,15 @@ describe('web analytics Properties of an Advanced portfolio', () => {
 
   it('refuses a Property outside the measurement plan, and one data source connected under two keys', async () => {
     const { app, db, store, projectId } = await buildApp()
+    for (const response of [
+      await app.inject({ method: 'GET', url: '/projects/site/web-analytics/ai-referrals?targetKey=harbor' }),
+      await app.inject({ method: 'POST', url: '/projects/site/web-analytics/sync', payload: { provider: 'amplitude', targetKey: 'harbor' } }),
+    ]) {
+      expect(response.json().error).toMatchObject({
+        code: 'INTEGRATION_NOT_CONNECTED',
+        details: { reason: 'unknown-target', targetKey: 'harbor', remediation: 'Select a Property from the current measurement plan.' },
+      })
+    }
     const noPlan = await connectProperty(app, 'harbor', API_KEY)
     expect(noPlan.statusCode).toBe(400)
     expect(noPlan.json<{ error: { details: Record<string, unknown> } }>().error.details).toMatchObject({ reason: 'unknown-target', targetKey: 'harbor' })

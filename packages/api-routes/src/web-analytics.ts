@@ -35,6 +35,7 @@ import {
   measurementStableKeySchema,
   resolveMeasurementTarget,
   webAnalyticsConnectRequestSchema,
+  webAnalyticsNotConnected,
   webAnalyticsSyncRequestSchema,
   WebAnalyticsAttributions,
   type AiReferralEngine,
@@ -245,9 +246,10 @@ function providerFailure(provider: WebAnalyticsProviderDefinition, err: unknown,
   if (err instanceof WebAnalyticsHttpError) {
     if (err.status === 429) return quotaExceeded(`${name} (rate limited; retries exhausted)`, { provider: provider.descriptor.id })
     if (err.isAuthFailure) {
+      const remediation = 'Check the key pair and data region before reconnecting. For connection options, run `canonry web-analytics connect --help`.'
       return validationError(
-        `${context}: ${name} refused the credentials (HTTP ${err.status}). Check the key pair and the data region, then reconnect with "canonry web-analytics connect".`,
-        { reason: 'web-analytics-credentials-refused', provider: provider.descriptor.id, upstreamStatus: err.status },
+        `${context}: ${name} refused the credentials (HTTP ${err.status}). ${remediation}`,
+        { reason: 'web-analytics-credentials-refused', provider: provider.descriptor.id, upstreamStatus: err.status, remediation },
       )
     }
   }
@@ -282,6 +284,14 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
       )
     }
     return provider
+  }
+
+  function missingConnection(project: { id: string; name: string }, provider?: string, targetKey?: string) {
+    if (targetKey !== undefined && !planTargets(app.db, project.id).some(target => target.stableKey === targetKey)) {
+      const { message, details } = unknownProperty(targetKey)
+      return integrationNotConnected(message, { ...details, remediation: message })
+    }
+    return webAnalyticsNotConnected(project.name, provider, targetKey)
   }
 
   function requireStore(): WebAnalyticsCredentialStore {
@@ -657,13 +667,9 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
     if (providerId) {
       requireProvider(providerId)
       selected = selected.filter(connection => connection.provider === providerId)
-      if (selected.length === 0) throw integrationNotConnected(`${providerId} is not connected to project "${project.name}". Run "canonry web-analytics connect ${project.name} --provider ${providerId}" first.`)
     }
-    if (targetKey !== undefined) {
-      selected = selected.filter(connection => connection.targetKey === targetKey)
-      if (selected.length === 0) throw integrationNotConnected(`No web analytics connection is bound to Property "${targetKey}" in project "${project.name}". Run "canonry web-analytics connect ${project.name} --provider <id> --target-key ${targetKey}" first.`)
-    }
-    if (selected.length === 0) throw integrationNotConnected(`No web analytics provider is connected to project "${project.name}". Run "canonry web-analytics connect ${project.name} --provider <id>" first.`)
+    if (targetKey !== undefined) selected = selected.filter(connection => connection.targetKey === targetKey)
+    if (selected.length === 0) throw missingConnection(project, providerId, targetKey)
 
     // One scheduled claim covers the whole request, so every connection's run records the same trigger.
     const trigger = syncRunTrigger(opts.claimScheduledSync, project.name, RunKinds['web-analytics-sync'])
@@ -711,9 +717,7 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
     let providerId = query.provider
     if (!providerId) {
       const candidates = [...known.keys()].sort()
-      if (candidates.length === 0) {
-        throw integrationNotConnected(`No web analytics provider is connected to project "${project.name}". Run "canonry web-analytics connect ${project.name} --provider <id>" first.`)
-      }
+      if (candidates.length === 0) throw missingConnection(project, undefined, targetKey)
       if (candidates.length > 1) {
         throw validationError(`Project "${project.name}" has more than one web analytics provider (${candidates.join(', ')}). Pass provider.`, { providers: candidates })
       }
@@ -735,9 +739,7 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
     } else if (targetKey !== undefined) {
       targets = planTargets(app.db, project.id)
       if (!targets.some(target => target.stableKey === targetKey)) throw unknownProperty(targetKey)
-      if (!keys.has('')) {
-        throw integrationNotConnected(`No ${displayName} connection covers Property "${targetKey}" in project "${project.name}". Connect one with --target-key ${targetKey}, or a project-wide one.`)
-      }
+      if (!keys.has('')) throw webAnalyticsNotConnected(project.name, provider.descriptor.id, targetKey)
       readKey = ''
       attribution = WebAnalyticsAttributions['url-matchers']
     } else if (keys.has('') || keys.size === 0) {
