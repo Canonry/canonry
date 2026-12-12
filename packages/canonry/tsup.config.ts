@@ -18,6 +18,12 @@ export default defineConfig({
   platform: 'node',
   splitting: true,
   clean: true,
+  // Keep function and class names for diagnostics while shortening local bindings.
+  minify: true,
+  keepNames: true,
+  esbuildOptions(options) {
+    options.lineLimit = 512
+  },
   dts: {
     entry: { index: 'src/index.ts' },
     // tsup's DTS step invokes tsc internally; `incremental` inherited from
