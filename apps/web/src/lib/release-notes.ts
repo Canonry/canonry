@@ -40,7 +40,7 @@ const releases: { version: string; highlights: (audience: ReleaseAudience) => Re
     // Adding an engine to a project needs write authority and a self-hosted provider connection.
     highlights: ({ whatsNewOnly, canWrite }) => whatsNewOnly || !canWrite ? [] : [{
       title: 'Track Meta AI through cloro',
-      text: 'With a cloro connection, add the cloro:meta-ai engine to a project to record the answers Meta AI gives a logged-out visitor. A query that Meta AI does not answer stays unmeasured and is not billed.',
+      text: 'With a cloro connection, add the cloro:meta-ai engine to a project to record the answers Meta AI gives a logged-out visitor. A query that Meta AI refuses stays unmeasured, is not billed, and does not stop the run.',
     }],
   },
   {

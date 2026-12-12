@@ -1,5 +1,5 @@
 import type { AnswerServiceDefinition } from '../../core/types.js'
-import { CLORO_META_AI_MAX_500_IN_A_ROW, cloroDescriptor } from './descriptor.js'
+import { cloroDescriptor } from './descriptor.js'
 import { cloroErrorMessage, parseCloroMonitorResponse } from './parse.js'
 import { buildCloroMonitorRequest } from './request.js'
 
@@ -9,5 +9,8 @@ export const cloroMonitorService: AnswerServiceDefinition = {
   buildRequest: buildCloroMonitorRequest,
   parseResponse: parseCloroMonitorResponse,
   errorMessage: cloroErrorMessage,
-  ambiguousFailureLimit: (status, profile) => profile.id === 'meta-ai' && status === 500 ? CLORO_META_AI_MAX_500_IN_A_ROW : null,
+  // A 422 is `PROMPT_REFUSED`: the engine refused the prompt. cloro stops at
+  // the first attempt and charges no credits. Meta AI refuses most English
+  // "best X" prompts from a logged-out visitor, and Bing AI Mode some prompts.
+  isPromptRefusal: status => status === 422,
 }

@@ -111,7 +111,7 @@ Let your agent run ChatGPT Ads: sync campaigns and daily results, create and edi
 
 ## Supported Engines
 
-Compare direct model APIs, OpenRouter models, search answers from Exa and Parallel, and logged-out answers from [Cloro](docs/providers/answer-services/cloro.md). Select `cloro:chatgpt`, `cloro:gemini`, `cloro:aimode` (Google AI Mode) or `cloro:bing-aimode` (Bing AI Mode) explicitly. Each route keeps its own history. You can also capture [ChatGPT in a signed-in browser](packages/provider-cdp/AGENTS.md).
+Compare direct model APIs, OpenRouter models, search answers from Exa and Parallel, and logged-out answers from [Cloro](docs/providers/answer-services/cloro.md). Select `cloro:chatgpt`, `cloro:gemini`, `cloro:aimode` (Google AI Mode), `cloro:bing-aimode` (Bing AI Mode) or `cloro:meta-ai` (Meta AI) explicitly. Each route keeps its own history. You can also capture [ChatGPT in a signed-in browser](packages/provider-cdp/AGENTS.md).
 
 Compare those answers with [DataForSEO market rankings](docs/seo-data.md#market-rankings) for the same non-brand queries. A Google organic rank and a citation in an AI answer are separate measurements.
 

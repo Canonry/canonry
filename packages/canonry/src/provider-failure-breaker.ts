@@ -1,4 +1,4 @@
-import { AmbiguousQueryFailureError, describeError, type RunProviderFailure } from '@canonry/canonry-contracts'
+import { describeError, PromptRefusedError, type RunProviderFailure } from '@canonry/canonry-contracts'
 
 /**
  * Stops calling a provider for the rest of one sweep once its calls keep
@@ -7,14 +7,11 @@ import { AmbiguousQueryFailureError, describeError, type RunProviderFailure } fr
  * account (no credits, a revoked key). Each further call would only make the
  * run wait through the same retries before failing the same way.
  *
- * An `AmbiguousQueryFailureError` is not proof that the provider is down (the
- * query alone can be the cause), so it has its own streak and the provider's
- * own limit (`maxInARow`). It does not change the failure streak. A success
- * resets both streaks.
+ * A `PromptRefusedError` is not a provider failure: the engine refused one
+ * query. It changes no streak and is not in the summary.
  */
 export class ProviderFailureBreaker {
   private readonly streaks = new Map<string, number>()
-  private readonly ambiguousStreaks = new Map<string, number>()
   private readonly stopped = new Map<string, string>()
   private readonly failures = new Map<string, { message: string; failedQueries: number }>()
 
@@ -31,25 +28,12 @@ export class ProviderFailureBreaker {
 
   succeeded(provider: string): void {
     this.streaks.set(provider, 0)
-    this.ambiguousStreaks.set(provider, 0)
   }
 
   failed(provider: string, error: string): void {
     const streak = (this.streaks.get(provider) ?? 0) + 1
     this.streaks.set(provider, streak)
     if (streak >= this.threshold && !this.stopped.has(provider)) this.stopped.set(provider, error)
-    this.record(provider, error)
-  }
-
-  /** A failure that does not show whether the query or the provider caused it; `maxInARow` of them stop the provider. */
-  failedAmbiguously(provider: string, error: string, maxInARow: number): void {
-    const streak = (this.ambiguousStreaks.get(provider) ?? 0) + 1
-    this.ambiguousStreaks.set(provider, streak)
-    if (streak >= maxInARow && !this.stopped.has(provider)) this.stopped.set(provider, error)
-    this.record(provider, error)
-  }
-
-  private record(provider: string, error: string): void {
     const seen = this.failures.get(provider)
     this.failures.set(provider, { message: seen?.message ?? error, failedQueries: (seen?.failedQueries ?? 0) + 1 })
     this.onFailure?.(this.summary())
@@ -74,8 +58,7 @@ export class ProviderFailureBreaker {
       this.succeeded(provider)
       return result
     } catch (error) {
-      if (error instanceof AmbiguousQueryFailureError) this.failedAmbiguously(provider, describeError(error), error.maxInARow)
-      else this.failed(provider, describeError(error))
+      if (!(error instanceof PromptRefusedError)) this.failed(provider, describeError(error))
       throw error
     }
   }

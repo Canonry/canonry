@@ -1,5 +1,4 @@
 import {
-  AmbiguousQueryFailureError,
   answerServiceRouteFamily,
   answerServiceRouteName,
   CompletionStatuses,
@@ -8,6 +7,7 @@ import {
   escapeRegExp,
   finalizeLocationTreatment,
   IncompleteAnswerError,
+  PromptRefusedError,
   ProviderKinds,
   resolveLocationTreatment,
   routeSelection,
@@ -106,13 +106,11 @@ export function createAnswerServiceAdapter(definition: AnswerServiceDefinition, 
     ...(options.sleep ? { sleep: options.sleep } : {}),
   })
 
-  // A status the vendor sends both for a query it cannot answer and for an
-  // outage does not prove that the provider is down (`ambiguousFailureLimit`).
-  const classified = (error: unknown, profile: AnswerServiceProfile): unknown => {
-    if (!(error instanceof AnswerServiceHttpError)) return error
-    const limit = definition.ambiguousFailureLimit?.(error.status, profile) ?? null
-    return limit === null ? error : new AmbiguousQueryFailureError(error.message, error.status, limit, { cause: error })
-  }
+  // A refused query is not a failure of the service (`isPromptRefusal`).
+  const classified = (error: unknown): unknown =>
+    error instanceof AnswerServiceHttpError && definition.isPromptRefusal?.(error.status)
+      ? new PromptRefusedError(error.message, { cause: error })
+      : error
 
   async function execute(input: TrackedQueryInput, config: ProviderConfig): Promise<RawQueryResult> {
     const profile = profileOf(descriptor, config.provider)
@@ -148,7 +146,7 @@ export function createAnswerServiceAdapter(definition: AnswerServiceDefinition, 
         requestId = streamed.requestId
         bytes = streamed.bytes
       } catch (error) {
-        if (!(error instanceof AnswerServiceStreamError)) throw classified(error, profile)
+        if (!(error instanceof AnswerServiceStreamError)) throw classified(error)
         events = [...error.events]
         ended = 'aborted'
         requestId = error.requestId
@@ -162,7 +160,7 @@ export function createAnswerServiceAdapter(definition: AnswerServiceDefinition, 
       try {
         response = await requestJson(descriptor, request, transport(config, profile), definition.errorMessage)
       } catch (error) {
-        throw classified(error, profile)
+        throw classified(error)
       }
       parsed = definition.parseResponse(response.body, { profile, headerRequestId: response.requestId })
       raw = response.body

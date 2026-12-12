@@ -95,12 +95,10 @@ export interface AnswerServiceDefinition {
   /** The vendor's error message from an error body, for the failure text. */
   errorMessage?: (body: unknown) => string | null
   /**
-   * For an HTTP status that the vendor sends both when the query cannot be
-   * answered and when the service is down: how many of them in a row stop the
-   * provider for the rest of a sweep. Null for every other status, which the
-   * sweep counts as a provider failure. See `AmbiguousQueryFailureError`.
+   * Whether an HTTP error status means that the engine refused the query, not
+   * that the service failed. The call then throws `PromptRefusedError`.
    */
-  ambiguousFailureLimit?: (status: number, profile: AnswerServiceProfile) => number | null
+  isPromptRefusal?: (status: number) => boolean
   /**
    * Job-based profiles (submit, then poll). Typed now so a job service fits
    * without redesign; the shared factory refuses `execution: 'job'` until the

@@ -409,25 +409,17 @@ export class IncompleteAnswerError extends Error {
 }
 
 /**
- * Thrown when a provider gave no answer for one query, and its response cannot
- * show whether the query or the service caused it. cloro, for example, sends
- * the same unbilled HTTP 500 when Meta AI refuses a prompt and when Meta AI is
- * down. The query stays unmeasured and unbilled, as for any failed call, and
- * the message keeps the upstream status for diagnosis.
- *
- * A sweep does not count it as a provider failure. It counts these failures
- * apart and stops the provider after `maxInARow` of them in a row, so an
- * outage cannot use up a large basket. A success resets that count.
+ * Thrown when the engine refused to answer one query, for example cloro's
+ * HTTP 422 `PROMPT_REFUSED`. The service works and does not bill the call, but
+ * it refuses every retry of the same query too. The query stays unmeasured.
+ * A sweep does not count a refusal as a provider failure, does not retry it,
+ * and goes on to the next query. The message keeps the upstream status and
+ * code for diagnosis.
  */
-export class AmbiguousQueryFailureError extends Error {
-  constructor(
-    message: string,
-    readonly upstreamStatus: number,
-    readonly maxInARow: number,
-    options: { cause?: unknown } = {},
-  ) {
+export class PromptRefusedError extends Error {
+  constructor(message: string, options: { cause?: unknown } = {}) {
     super(message, options.cause === undefined ? undefined : { cause: options.cause })
-    this.name = 'AmbiguousQueryFailureError'
+    this.name = 'PromptRefusedError'
   }
 }
 
