@@ -36,9 +36,8 @@ export function savedPageBudgetLabel(saved: number | null): string {
 }
 
 /**
- * Scan settings' first choice sends no budget, so the server uses the project's
- * saved one. The label reads that saved value from the project; it never works
- * one out. Before the project has loaded it names no number.
+ * Scan settings' first choice follows the saved project budget. Before the
+ * project has loaded it names no number and the scan cannot be launched.
  */
 export function projectDefaultPageBudgetLabel(project: Pick<ProjectDto, 'siteAuditMaxPages'> | undefined): string {
   if (!project) return 'Project default'

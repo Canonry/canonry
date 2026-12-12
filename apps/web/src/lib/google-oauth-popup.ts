@@ -3,7 +3,7 @@ import { googleConnect } from '../api.js'
 /** The message the OAuth callback page posts to its opener (`googleOAuthSuccessHtml`). */
 export const GOOGLE_OAUTH_COMPLETE_MESSAGE = 'canonry:google-oauth-complete'
 
-export type GoogleOAuthConnectionType = 'gsc' | 'gbp'
+export type GoogleOAuthConnectionType = 'gsc' | 'gbp' | 'ga4'
 
 export const UNEXPECTED_OAUTH_URL_MESSAGE = 'Unexpected OAuth redirect URL. Please try again.'
 

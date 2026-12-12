@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { flushSync } from 'react-dom'
 import { renderToString } from 'react-dom/server'
 import { parseColor, parseFontString } from 'sigma/utils'
 import type { SigmaOptions } from 'sigma/types'
@@ -219,7 +220,13 @@ describe('SiteGraphSigma', () => {
       expect(within(legend).getByText(marker)).toBeTruthy()
     }
 
-    fireEvent.change(search, { target: { value: 'page-77' } })
+    // Commit the typed value and press Enter before the deferred search
+    // finishes. The previously highlighted page must never be selected.
+    act(() => {
+      flushSync(() => { fireEvent.change(search, { target: { value: 'page-77' } }) })
+      fireEvent.keyDown(search, { key: 'Enter' })
+    })
+    expect(sigmaMocks.gotoNode).not.toHaveBeenCalled()
     expect(screen.getAllByRole('option')).toHaveLength(1)
     fireEvent.keyDown(search, { key: 'Enter' })
     expect(sigmaMocks.gotoNode).toHaveBeenCalledWith('page-77', expect.any(Object))
@@ -454,7 +461,7 @@ describe('SiteGraphSigma', () => {
     render(<SiteGraphSigma nodes={nodes} edges={edges} />)
 
     expect(await screen.findByText('Interactive map unavailable')).toBeTruthy()
-    expect(screen.getByText(/page inventory remains available/i)).toBeTruthy()
+    expect(screen.getByText(/could not start WebGL/i)).toBeTruthy()
   })
 
   it('shows the unavailable fallback when only WebGL 1 is supported', async () => {

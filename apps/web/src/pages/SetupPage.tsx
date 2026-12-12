@@ -298,7 +298,12 @@ function ReadySetupPage({
     } as OnboardingTelemetryEvent)
   }, [])
 
-  const resumeProject = selectSetupProject(safeDashboard.projects, visibilityProjectName)
+  // Choose once. A completed baseline can make a sibling the next unfinished
+  // project while this wizard still owns the original project's draft.
+  const [createdProjectName, setCreatedProjectName] = useState(() =>
+    selectSetupProject(safeDashboard.projects, visibilityProjectName)?.project.name ?? null,
+  )
+  const resumeProject = createdProjectName ? selectSetupProject(safeDashboard.projects, createdProjectName) : null
   const resumeProjectRuns = resumeProject
     ? safeDashboard.runs
       .filter(run => run.projectId === resumeProject.project.id)
@@ -308,7 +313,7 @@ function ReadySetupPage({
   // while the canonical tracked-query list loads. Always fetch that list:
   // partial runs may contain fewer snapshots than the project's actual basket.
   const snapshotQueryCount = resumeProject?.queryCounts.total ?? 0
-  const resumeProjectName = resumeProject?.project.name
+  const resumeProjectName = createdProjectName ?? undefined
   const resumeQueriesQuery = useQuery({
     queryKey: setupSavedQueriesKey(resumeProjectName),
     queryFn: () => resumeProjectName ? fetchQueries(resumeProjectName) : Promise.resolve([]),
@@ -320,7 +325,7 @@ function ReadySetupPage({
   const latestPersistedRun = resumeProjectRuns.at(0) ?? null
   const hasExistingSuccessfulBaseline = !!resumeProject
     && projectHasSuccessfulBaseline(resumeProject)
-  const resumeLoading = !!resumeProject && resumeQueriesQuery.isPending
+  const resumeLoading = !!resumeProjectName && resumeQueriesQuery.isPending
   const answerVisibilityRunIds = new Set(resumeProjectRuns
     .filter(run => run.kind === RunKinds['answer-visibility'])
     .map(run => run.id))
@@ -374,7 +379,7 @@ function ReadySetupPage({
     }
   }, [step])
   const [resumeApplied, setResumeApplied] = useState(!resumeLoading)
-  const queriesHydrating = isProjectScoped && (resumeLoading || !resumeApplied)
+  const queriesHydrating = resumeLoading || !resumeApplied
 
   const [projectName, setProjectName] = useState(resumeProject?.project.name ?? draft.projectName ?? '')
   const [displayName, setDisplayName] = useState(resumeProject?.project.displayName ?? draft.displayName ?? '')
@@ -382,7 +387,6 @@ function ReadySetupPage({
   const [country, setCountry] = useState(resumeProject?.project.country ?? draft.country ?? 'US')
   const [language, setLanguage] = useState(resumeProject?.project.language ?? draft.language ?? 'en')
   const [autoExtractBacklinks, setAutoExtractBacklinks] = useState(resumeProject?.project.autoExtractBacklinks ?? false)
-  const [createdProjectName, setCreatedProjectName] = useState<string | null>(resumeProject?.project.name ?? null)
   const [projectError, setProjectError] = useState<string | null>(null)
   const [projectSaving, setProjectSaving] = useState(false)
 
@@ -403,8 +407,8 @@ function ReadySetupPage({
 
   const queries = useSetupQueries({
     projectName: createdProjectName,
-    initialText: draft.queriesText ?? durableQueries.map(query => query.query).join('\n'),
-    initialSaved: draft.queriesText === undefined && durableQueryCount > 0,
+    savedQueries: resumeQueriesQuery.data,
+    draft,
     generateProviders: engines.runnableApiProviders,
     research: { projectName: createdProjectName ?? projectName, domain },
     telemetry: { emit: emitOnboardingEvent, onboardingSessionId },
@@ -422,11 +426,11 @@ function ReadySetupPage({
     const activeScope = createdProjectName ? `wizard:${createdProjectName}` : draftScope
     writeOnboardingDraft(activeScope, {
       ...(!createdProjectName ? { projectName, displayName, domain, country, language } : {}),
-      ...(!queries.saved && queries.text !== durableQueries.map(query => query.query).join('\n') ? { queriesText: queries.text } : {}),
+      ...queries.queryDraft,
       ...(!competitorsSaved && competitorsText !== durableCompetitors.join('\n') ? { competitorsText } : {}),
     })
     if (activeScope !== draftScope) clearOnboardingDraft(draftScope)
-  }, [competitorsSaved, competitorsText, country, createdProjectName, displayName, domain, draftScope, durableCompetitors, durableQueries, language, projectName, queries.saved, queries.text, resumeApplied])
+  }, [competitorsSaved, competitorsText, country, createdProjectName, displayName, domain, draftScope, durableCompetitors, language, projectName, queries.queryDraft, resumeApplied])
 
   const resetDraft = () => {
     clearOnboardingDraft(draftScope)
@@ -438,11 +442,9 @@ function ReadySetupPage({
       setCountry('US')
       setLanguage('en')
     }
-    queries.setText(durableQueries.map(query => query.query).join('\n'))
-    queries.setSaved(durableQueryCount > 0)
+    queries.reset()
     setCompetitorsText(durableCompetitors.join('\n'))
     setCompetitorsSaved(durableCompetitors.length > 0)
-    queries.setError(null)
     setCompetitorsError(null)
   }
 
@@ -516,26 +518,23 @@ function ReadySetupPage({
 
   const slug = projectName.toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '')
   const parsedCompetitors = competitorsText.split('\n').map(c => c.trim()).filter(Boolean)
-  const effectiveQueryCount = durableQueryCount
-  const { systemBlockReason, blockedReason: readinessBlockedReason } = firstCheckReadiness(healthSnapshot, settings, engines)
+  const plan = runPreview.data?.mode === 'advanced' ? runPreview.data : undefined
+  const effectiveQueryCount = plan?.queryCount ?? durableQueryCount
+  const { systemBlockReason, blockedReason: readinessBlockedReason } = firstCheckReadiness(healthSnapshot, settings,
+    plan?.canStart ? { providerReadiness: true, providerReadinessFailed: false } : engines)
   const launchBlockedReason = readinessBlockedReason
     ?? (!createdProjectName
       ? 'Create a project before launching the first check.'
-      : effectiveQueryCount === 0
+      : !plan && effectiveQueryCount === 0
         ? 'Add at least one query before launching the first check.'
         : undefined)
 
-  const { setText: setQueriesText, setSaved: setQueriesSaved } = queries
   useEffect(() => {
     if (resumeApplied || resumeLoading) return
     // Query hydration must not reset a user who has already advanced or resumed a run.
     if (!isProjectScoped) setStep(initialResumeStep)
-    if (durableQueries.length > 0 && draft.queriesText === undefined) {
-      setQueriesText(durableQueries.map(query => query.query).join('\n'))
-      setQueriesSaved(true)
-    }
     setResumeApplied(true)
-  }, [draft.queriesText, durableQueries, initialResumeStep, isProjectScoped, resumeApplied, resumeLoading, setQueriesSaved, setQueriesText])
+  }, [initialResumeStep, isProjectScoped, resumeApplied, resumeLoading])
 
   useEffect(() => {
     if (!resumeApplied) return
@@ -1070,7 +1069,7 @@ function ReadySetupPage({
               onRetryLoad={() => { void resumeQueriesQuery.refetch() }}
               onBack={leaveFirstStep}
               skipAction={(
-                <Button type="button" variant="ghost" onClick={skipQueries}>
+                <Button type="button" variant="ghost" disabled={queries.saving} onClick={skipQueries}>
                   {isProjectScoped ? 'Finish without AI Visibility' : 'Skip for now'}
                 </Button>
               )}
@@ -1208,6 +1207,7 @@ function ReadySetupPage({
               />
             ) : !runTriggered ? (
               <FirstCheckReview
+                projectName={createdProjectName}
                 preview={runPreview}
                 details={[
                   { label: 'Website', value: domain },

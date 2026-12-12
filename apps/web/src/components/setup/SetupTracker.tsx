@@ -66,15 +66,16 @@ function RowGlyph({ mark }: { mark: SetupRowMark }) {
   }
 }
 
-/**
- * The setup tracker: every part of a project's setup as one list, in a fixed
- * order, so the same row is always in the same place. One material; rows are
- * divided, never nested cards.
- */
-export function SetupTrackerList({ label, children }: { label: string; children: ReactNode }) {
+/** Each saved job gets its own status and adjacent controls. Keep both
+ * mounted so inspecting a result never drops a draft or a cancel action. */
+export function SetupTrackerList({ label, children, saved = false }: {
+  label: string
+  children: ReactNode
+  saved?: boolean
+}) {
   return (
-    <section className="material-base mt-6" aria-label={label}>
-      <ol className="m-0 list-none p-0">{children}</ol>
+    <section className="material-base mt-6 min-w-0" aria-label={label}>
+      <ol className={saved ? 'setup-saved' : 'setup-create'}>{children}</ol>
     </section>
   )
 }
@@ -126,27 +127,25 @@ export function SetupTrackerRow({
   return (
     <li
       id={id}
-      className="scroll-mt-24 border-t border-default px-4 py-4 first:border-t-0 sm:px-5"
+      className="setup-stage"
       onFocus={(event) => { lastFocused.current = event.target }}
       onBlur={(event) => {
         // A control removed while focused sends no blur, so it stays recorded.
         if (!event.currentTarget.contains(event.relatedTarget)) lastFocused.current = null
       }}
     >
-      <div className="flex items-start justify-between gap-4">
-        <div className="flex min-w-0 items-start gap-3">
-          <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center" aria-hidden="true">
-            <RowGlyph mark={mark} />
-          </span>
-          <div className="min-w-0">
-            <h2 ref={titleRef} tabIndex={-1} className="rounded-sm text-heading-16 text-heading focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400 focus-visible:ring-offset-2 focus-visible:ring-offset-bg">{title}</h2>
-            {summary ? <div className="mt-1 max-w-prose text-copy-14 text-secondary">{summary}</div> : null}
-          </div>
-        </div>
+      <div className="setup-stage-heading">
+        <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center" aria-hidden="true">
+          <RowGlyph mark={mark} />
+        </span>
+        <h2 ref={titleRef} tabIndex={-1} className="min-w-0 scroll-mt-24 rounded-sm text-heading-16 text-heading focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400 focus-visible:ring-offset-2 focus-visible:ring-offset-bg">{title}</h2>
         {trailing}
       </div>
-      {children ? <div className="mt-4 sm:pl-8">{children}</div> : null}
-      {action ? <div ref={actionsRef} className="mt-4 flex flex-wrap items-center justify-end gap-2 max-sm:[&>*]:w-full">{action}</div> : null}
+      <div className="setup-stage-body">
+        {summary ? <div className="max-w-prose text-copy-14 text-secondary">{summary}</div> : null}
+        {children ? <div className={summary ? 'mt-4' : undefined}>{children}</div> : null}
+        {action ? <div ref={actionsRef} className="mt-4 flex flex-wrap items-center justify-end gap-2 max-sm:[&>*]:w-full">{action}</div> : null}
+      </div>
     </li>
   )
 }

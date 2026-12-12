@@ -1,20 +1,15 @@
 import { useAccount } from '../../contexts/account-context.js'
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { MetricsWindowPicker } from '../shared/MetricsWindowPicker.js'
 import { WorkspaceTabs } from '../shared/WorkspaceTabs.js'
 import { Link } from '@tanstack/react-router'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { GscPerformanceDailyDto, MetricsWindow } from '@canonry/canonry-contracts'
+import type { MetricsWindow } from '@canonry/canonry-contracts'
 
 import { Button } from '../ui/button.js'
 import { Card } from '../ui/card.js'
-import {
-  DataTablePagination,
-  DataTableSearch,
-  DEFAULT_TABLE_PAGE_SIZE,
-  MiddleTruncatedText,
-  useClientTable,
-} from '../shared/DataTableControls.js'
+import { DataTableSearch, urlSearchText } from '../shared/DataTableControls.js'
+import { ReportPager, ReportRows, ReportSort, ReportUrl, TrendToggle, reportSelect, useReportTable, type ReportColumn, type ReportOrder } from './GscReportTable.js'
 import { ToneBadge } from '../shared/ToneBadge.js'
 import { ActionMenu } from '../shared/ActionMenu.js'
 import { SitemapsCard } from './SitemapsCard.js'
@@ -23,8 +18,6 @@ import { GscLiveReport } from './GscLiveReport.js'
 import { isGscPlatformProperty } from '@canonry/canonry-contracts'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import {
-  CHART_NEUTRAL,
-  CHART_TONE,
   CHART_SERIES_COLORS,
   MultiAxisTrendChart,
   formatChartDateLabel,
@@ -33,7 +26,7 @@ import {
 } from '../shared/ChartPrimitives.js'
 import { TrendCard, levelTrendChange, sharedLevelBasis, type TrendCardChange, type TrendCardFigure, type TrendCardGroup, type TrendCardTone } from '../shared/TrendCard.js'
 import { calendarDateRange, describeError, formatPercent, formatPointDelta, formatRunErrorOneLine, formatTenthsMagnitude, RunKinds, RunStatuses, type GscPeriodComparison } from '@canonry/canonry-contracts'
-import { formatTimestamp, formatBooleanState, SearchMetric, SEARCH_METRIC_LABELS } from '../../lib/format-helpers.js'
+import { formatTimestamp, formatBooleanState } from '../../lib/format-helpers.js'
 import { addToast } from '../../lib/toast-store.js'
 import { asyncHandler } from '../../lib/async-handler.js'
 import { extractApiErrorInfo } from '../../lib/extract-error-message.js'
@@ -55,7 +48,6 @@ import {
   type ApiGscPerformanceRow,
   type ApiGscInspection,
   type ApiGscDeindexedRow,
-  type ApiGscCoverageSummary,
 } from '../../api.js'
 import {
   getApiV1ProjectsOptions,
@@ -84,7 +76,54 @@ export const GSC_MANAGED_EMPTY_COPY = 'Search Console is not connected yet. Your
 const GSC_WINDOWS: MetricsWindow[] = ['7d', '30d', '90d', 'all']
 const EXPANDED_PERFORMANCE_LIMIT = 500
 
-const COVERAGE_PAGE_SIZE = 25
+const INSPECTION_LIMIT = 100
+const EMPTY_FILTERS = { startDate: '', endDate: '', query: '', page: '' }
+const DEFAULT_ORDER: ReportOrder = { key: 'clicks', dir: 'desc' }
+
+const performanceColumns: ReportColumn<ApiGscPerformanceRow>[] = [
+  { key: 'query', label: 'Query', value: row => row.query },
+  { key: 'page', label: 'Page URL', value: row => row.page, render: row => (
+    <ReportUrl url={row.page} title="Search result" facts={[
+      ['Query', row.query], ['Date', row.date], ['Country', row.country], ['Device', row.device],
+      ...GSC_CHART_METRICS.map(metric => [metric.label, metric.format(row[metric.key])] as const),
+    ]} />
+  ) },
+  { key: 'date', label: 'Date', first: 'desc', value: row => row.date },
+  ...GSC_CHART_METRICS.map((metric): ReportColumn<ApiGscPerformanceRow> => ({
+    key: metric.key, label: metric.label, right: true, value: row => row[metric.key], render: row => metric.format(row[metric.key]),
+  })),
+]
+
+function inspectionUrlCell(row: ApiGscInspection) {
+  return <ReportUrl url={row.url} title="Saved inspection" facts={[
+    ['Inspected', formatTimestamp(row.inspectedAt)], ['Indexing', row.indexingState], ['Coverage', row.coverageState],
+    ['Verdict', row.verdict], ['Robots', row.robotsTxtState], ['Page fetch', row.pageFetchState],
+    ['Last crawl', formatTimestamp(row.crawlTime)], ['Crawl result', row.lastCrawlResult],
+    ['Mobile friendly', formatBooleanState(row.isMobileFriendly ?? null)],
+    ['Referring URLs', row.referringUrls?.join(' · ') || 'None reported'], ['Rich results', row.richResults?.join(', ') || 'None reported'],
+  ]} />
+}
+
+const inspectionColumns: ReportColumn<ApiGscInspection>[] = [
+  { key: 'url', label: 'Page URL', value: row => row.url, render: inspectionUrlCell },
+  { key: 'indexingState', label: 'Indexing', value: row => row.indexingState },
+  { key: 'verdict', label: 'Verdict', value: row => row.verdict },
+  { key: 'coverageState', label: 'Coverage', value: row => row.coverageState },
+  { key: 'mobile', label: 'Mobile', value: row => row.isMobileFriendly == null ? null : Number(row.isMobileFriendly),
+    render: row => formatBooleanState(row.isMobileFriendly ?? null) },
+  { key: 'inspectedAt', label: 'Inspected', first: 'desc', value: row => Date.parse(row.inspectedAt), render: row => formatTimestamp(row.inspectedAt) },
+]
+
+const lossColumns: ReportColumn<ApiGscDeindexedRow>[] = [
+  { key: 'url', label: 'Page URL', value: row => row.url, render: row => (
+    <ReportUrl url={row.url} title="Indexing loss" facts={[
+      ['Lost on', formatTimestamp(row.transitionDate)], ['Previous', row.previousState], ['Current', row.currentState],
+    ]} />
+  ) },
+  { key: 'previousState', label: 'Previous', value: row => row.previousState },
+  { key: 'currentState', label: 'Current', value: row => row.currentState },
+  { key: 'transitionDate', label: 'Lost on', first: 'desc', value: row => Date.parse(row.transitionDate), render: row => formatTimestamp(row.transitionDate) },
+]
 
 /**
  * The trailing period's change against the equal period before it, as a trend
@@ -229,156 +268,160 @@ export function GscSection(props: GscSectionProps) {
 
 function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionProps & { onSiteChange: () => void }) {
   const queryClient = useQueryClient()
-  const { isAdmin } = useAccount()
+  const { isAdmin, canWrite } = useAccount()
   const publicDemo = isPublicDemo()
+  const canManage = canWrite && !publicDemo && !isEmbed()
+  // Property discovery and live reports span the entire Google account.
+  const canQueryGoogle = canManage && isAdmin
   const sectionLoadRevision = useRef(0)
   const [googleConfigured, setGoogleConfigured] = useState(false)
   const [connections, setConnections] = useState<ApiGoogleConnection[]>([])
   const [properties, setProperties] = useState<ApiGoogleProperty[]>([])
-  const [performance, setPerformance] = useState<ApiGscPerformanceRow[]>([])
-  const [performanceDaily, setPerformanceDaily] = useState<GscPerformanceDailyDto | null>(null)
-  const [inspections, setInspections] = useState<ApiGscInspection[]>([])
-  const [deindexed, setDeindexed] = useState<ApiGscDeindexedRow[]>([])
   const [inspectionResult, setInspectionResult] = useState<ApiGscInspection | null>(null)
   const [selectedProperty, setSelectedProperty] = useState('')
   const [inspectionUrl, setInspectionUrl] = useState('')
   const [syncDays, setSyncDays] = useState('30')
   const [fullSync, setFullSync] = useState(false)
   const [gscWindow, setGscWindow] = useState<MetricsWindow>('30d')
-  // The custom Start/End range the chart's daily read last used, or null for the window.
-  const [chartRange, setChartRange] = useState<{ startDate?: string; endDate?: string } | null>(null)
-  // Indexed pages over the same period as the chart, from the stored coverage
-  // trend. A failed read leaves the performance figures standing without them,
-  // and a window change keeps the old figures until the new ones arrive.
+  const [chartMetrics, setChartMetrics] = useState<GscChartKey[]>(['clicks', 'impressions'])
+  const [showTrend, setShowTrend] = useState(true)
+  const [performanceOpen, setPerformanceOpen] = useState(true)
+  const [coverageOpen, setCoverageOpen] = useState(true)
+  // Applying dates changes the whole report. A single-day drill only changes the row query.
+  const [drillDay, setDrillDay] = useState<string | null>(null)
+  const [performanceFilters, setPerformanceFilters] = useState(EMPTY_FILTERS)
+  const [applied, setApplied] = useState(EMPTY_FILTERS)
+  const [position, setPosition] = useState('')
+  const [perfSort, setPerfSort] = useState<ReportOrder>(DEFAULT_ORDER)
+  const [pageSize, setPageSize] = useState(10)
+  const [serverPage, setServerPage] = useState(1)
+  const [inspectionFilterUrl, setInspectionFilterUrl] = useState('')
+  const [exactUrl, setExactUrl] = useState('')
+  const [inspectionState, setInspectionState] = useState('')
+  const [referrer, setReferrer] = useState('')
+  const [coverageTab, setCoverageTab] = useState<'all' | 'indexed' | 'notIndexed' | 'deindexed'>('all')
+  const [selectedReason, setSelectedReason] = useState('')
+  const coverageTabsId = useId()
+  const path = { name: projectName }
+  const dates = {
+    ...(applied.startDate ? { startDate: applied.startDate } : gscWindow === 'all' ? {} : { window: gscWindow }),
+    ...(applied.endDate && { endDate: applied.endDate }),
+  }
   const coverageTrend = useQuery({
     ...getApiV1ProjectsByNameTrendsOptions({
-      client: heyClient,
-      path: { name: projectName },
-      query: chartRange ? { surface: 'index-coverage', ...chartRange } : { surface: 'index-coverage', window: gscWindow },
+      client: heyClient, path,
+      query: applied.startDate || applied.endDate
+        ? { surface: 'index-coverage', startDate: applied.startDate || undefined, endDate: applied.endDate || undefined }
+        : { surface: 'index-coverage', window: gscWindow },
     }),
     staleTime: GSC_STALE_MS,
     placeholderData: keepPreviousData,
   })
-  // Clicks + impressions selected by default, matching Search Console.
-  const [chartMetrics, setChartMetrics] = useState<GscChartKey[]>(['clicks', 'impressions'])
-  const [showTrend, setShowTrend] = useState(true)
-  // The day the table is drilled into, or null for the whole window. Bumping
-  // the nonce is what re-runs the fetch, so re-clicking the same day still
-  // reloads and the effect never reads a stale filter value.
-  const [drillDay, setDrillDay] = useState<string | null>(null)
-  const [drillNonce, setDrillNonce] = useState(0)
-  const [performanceFilters, setPerformanceFilters] = useState({
-    startDate: '',
-    endDate: '',
-    query: '',
-    page: '',
+  const dailyRead = useQuery({
+    ...getApiV1ProjectsByNameGoogleGscPerformanceDailyOptions({ client: heyClient, path, query: dates }),
+    staleTime: GSC_STALE_MS,
+    placeholderData: keepPreviousData,
   })
-  const [performanceOffset, setPerformanceOffset] = useState(0)
-  const [performanceHasMore, setPerformanceHasMore] = useState(false)
-  const [performanceTotalLoaded, setPerformanceTotalLoaded] = useState(0)
-  // Mode the *currently displayed* rows were fetched in. Decoupled from the
-  // live filter inputs so the footer stays consistent with the table until
-  // the user clicks Apply filters.
-  const [performanceDisplayedExpanded, setPerformanceDisplayedExpanded] = useState(false)
-  const [inspectionFilterUrl, setInspectionFilterUrl] = useState('')
+  const performanceDaily = dailyRead.data
+  // Descending clicks, impressions and date can page through every stored row.
+  // Other orderings and position filtering apply to a bounded extract.
+  const serverSort = perfSort.dir === 'desc' && (perfSort.key === 'clicks' || perfSort.key === 'impressions' || perfSort.key === 'date')
+    ? perfSort.key : undefined
+  const expanded = !serverSort || Boolean(position)
+  const performanceRead = useQuery({
+    ...getApiV1ProjectsByNameGoogleGscPerformanceOptions({
+      client: heyClient, path, query: {
+        ...(drillDay ? { startDate: drillDay, endDate: drillDay } : dates),
+        ...(applied.query && { query: applied.query }), ...(applied.page && { page: applied.page }),
+        ...(serverSort && serverSort !== 'clicks' && { orderBy: serverSort }),
+        limit: expanded ? EXPANDED_PERFORMANCE_LIMIT : pageSize,
+        ...(!expanded && serverPage > 1 && { offset: (serverPage - 1) * pageSize }),
+      },
+    }),
+    staleTime: GSC_STALE_MS,
+  })
+  const performance = performanceRead.data?.rows ?? []
+  const performanceTable = useReportTable(
+    position ? performance.filter(row => position === 'beyond' ? row.position > 10 : row.position <= Number(position)) : performance,
+    performanceColumns, {
+      size: pageSize, external: {
+        order: perfSort,
+        sort(next) { setServerPage(1); setPerfSort(next ?? DEFAULT_ORDER) },
+        resize(next) { setServerPage(1); setPageSize(next) },
+      },
+    },
+  )
+  const resultCount = expanded ? performanceTable.totalRows : (performanceRead.data?.totalMatching ?? 0)
+  const lastServerPage = Math.max(1, Math.ceil(resultCount / pageSize))
+  const recoveringPage = !expanded && performanceRead.isSuccess && performanceRead.fetchStatus === 'idle' && serverPage > lastServerPage
+  useEffect(() => {
+    if (recoveringPage) setServerPage(lastServerPage)
+  }, [recoveringPage, lastServerPage])
+
+  function resetPages() {
+    setServerPage(1)
+    performanceTable.setPage(1)
+  }
+  function selectDay(date: string) {
+    setDrillDay(drillDay === date || !date ? null : date)
+    resetPages()
+  }
+  function clearPerformance() {
+    setPerformanceFilters(EMPTY_FILTERS)
+    setApplied(EMPTY_FILTERS)
+    setDrillDay(null)
+    setPosition('')
+    setPerfSort(DEFAULT_ORDER)
+    resetPages()
+  }
+  const inspected = useQuery({
+    ...getApiV1ProjectsByNameGoogleGscInspectionsOptions({ client: heyClient, path, query: { limit: INSPECTION_LIMIT, ...(exactUrl && { url: exactUrl }) } }),
+    staleTime: GSC_STALE_MS,
+  })
+  const inspections = inspected.data ?? []
+  const inspectionTable = useReportTable(inspections.filter(row =>
+    (!inspectionState || row.indexingState === inspectionState) && (!referrer || row.referringUrls?.includes(referrer))),
+    inspectionColumns, { search: row => urlSearchText(row.url), initialOrder: { key: 'inspectedAt', dir: 'desc' } })
+  const coverageRead = useQuery({
+    ...getApiV1ProjectsByNameGoogleGscCoverageOptions({ client: heyClient, path }),
+    staleTime: GSC_STALE_MS,
+  })
+  const historyRead = useQuery({
+    ...getApiV1ProjectsByNameGoogleGscCoverageHistoryOptions({ client: heyClient, path }),
+    staleTime: GSC_STALE_MS,
+  })
+  const losses = useQuery({
+    ...getApiV1ProjectsByNameGoogleGscDeindexedOptions({ client: heyClient, path }),
+    staleTime: GSC_STALE_MS,
+  })
+  const coverage = coverageRead.data
+  const snapshots = historyRead.data ?? []
+  const groups = coverage?.reasonGroups ?? []
+  const group = groups.find(entry => entry.reason === selectedReason)
+  const coverageRows = [
+    ...(coverageTab === 'all' || coverageTab === 'indexed' ? coverage?.indexed ?? [] : []).map(row => ({ ...row, status: 'Indexed' })),
+    ...(coverageTab === 'all' || coverageTab === 'notIndexed' ? coverage?.notIndexed ?? [] : []).map(row => ({ ...row, status: 'Not indexed' })),
+  ]
+  const coverageTable = useReportTable(coverageRows.filter(row => !selectedReason || (row.coverageState ?? 'Unknown') === selectedReason), [
+    { key: 'url', label: 'Page URL', value: row => row.url, render: inspectionUrlCell },
+    { key: 'status', label: 'Status', value: row => row.status, render: row => <ToneBadge tone={row.status === 'Indexed' ? 'positive' : 'caution'}>{row.status}</ToneBadge> },
+    { key: 'reason', label: 'Coverage reason', value: row => row.coverageState },
+    { key: 'inspectedAt', label: 'Last checked', first: 'desc', value: row => Date.parse(row.inspectedAt), render: row => formatTimestamp(row.inspectedAt) },
+  ], { search: row => urlSearchText(row.url), initialOrder: { key: 'inspectedAt', dir: 'desc' } })
+  const lossTable = useReportTable(coverage?.deindexed ?? [], lossColumns,
+    { search: row => urlSearchText(row.url), initialOrder: { key: 'transitionDate', dir: 'desc' } })
+  const exactLossTable = useReportTable(losses.data ?? [], lossColumns,
+    { initialOrder: { key: 'transitionDate', dir: 'desc' } })
+  const activeCoverage = coverageTab === 'deindexed' ? lossTable : coverageTable
   const [loading, setLoading] = useState(true)
   const [connecting, setConnecting] = useState(false)
   const [propertiesLoading, setPropertiesLoading] = useState(false)
   const [savingProperty, setSavingProperty] = useState(false)
-  const [loadingPerformance, setLoadingPerformance] = useState(false)
-  const [loadingInspections, setLoadingInspections] = useState(false)
   const [inspecting, setInspecting] = useState(false)
-  const [coverage, setCoverage] = useState<ApiGscCoverageSummary | null>(null)
-  const [loadingCoverage, setLoadingCoverage] = useState(false)
   const [sitemapSubmissionProgress, setSitemapSubmissionProgress] = useState<{ completed: number; total: number } | null>(null)
   const [savingSitemap, setSavingSitemap] = useState(false)
   const [submittingSitemaps, setSubmittingSitemaps] = useState(false)
   const [setupExpanded, setSetupExpanded] = useState(false)
-  const [coverageHistoryExpanded, setCoverageHistoryExpanded] = useState(false)
-  const [coverageTab, setCoverageTab] = useState<'indexed' | 'notIndexed' | 'deindexed'>('indexed')
-  const coverageTabsId = useId()
-  const [perfSort, setPerfSort] = useState<{ key: SearchMetric; dir: 'asc' | 'desc' } | null>(null)
-
-  // Expanded mode: when any filter or sort is active, fetch up to EXPANDED_PERFORMANCE_LIMIT
-  // rows so client-side sort/filter operates over the full matching set instead of one page.
-  const isPerformanceExpanded = Boolean(
-    performanceFilters.query.trim() ||
-      performanceFilters.page.trim() ||
-      perfSort,
-  )
-  const hasPerfSort = perfSort !== null
-
-  const sortedPerformance = useMemo(() => {
-    if (!perfSort) return performance
-    const { key, dir } = perfSort
-    return [...performance].sort((a, b) => {
-      const av = key === SearchMetric.CTR ? (Number.isFinite(a.ctr) ? a.ctr : 0) : a[key]
-      const bv = key === SearchMetric.CTR ? (Number.isFinite(b.ctr) ? b.ctr : 0) : b[key]
-      return dir === 'asc' ? av - bv : bv - av
-    })
-  }, [performance, perfSort])
-  const performanceTable = useClientTable({
-    rows: sortedPerformance,
-    pageSize: DEFAULT_TABLE_PAGE_SIZE,
-  })
-  const displayedPerformanceRows = performanceDisplayedExpanded ? performanceTable.rows : sortedPerformance
-  const [_coverageHistory, setCoverageHistory] = useState<Array<{ date: string; indexed: number; notIndexed: number; reasonBreakdown: Record<string, number> }>>([])
-  const [selectedReason, setSelectedReason] = useState<string | null>(null)
-  const [coveragePage, setCoveragePage] = useState<number>(1)
-  const coverageHistoryDelta = useMemo(() => {
-    if (_coverageHistory.length < 2) return null
-    const current = _coverageHistory[_coverageHistory.length - 1]!
-    const previous = _coverageHistory[_coverageHistory.length - 2]!
-    return { indexed: current.indexed - previous.indexed, notIndexed: current.notIndexed - previous.notIndexed }
-  }, [_coverageHistory])
-
-  // Reset to page 1 whenever the active URL list changes (tab switch, drill-down
-  // enter/exit, or a fresh coverage sync), so the user doesn't land on a stale
-  // (now empty) page after the underlying slice shrinks or shifts.
-  useEffect(() => {
-    setCoveragePage(1)
-  }, [coverage, coverageTab, selectedReason])
-
-  const activeReasonGroup = useMemo(
-    () => (selectedReason ? (coverage?.reasonGroups ?? []).find((g) => g.reason === selectedReason) : undefined),
-    [coverage, selectedReason],
-  )
-
-  // The active paginated URL list — the one being displayed as a URL table.
-  // The reason-groups summary view (a small roll-up by reason) is intentionally
-  // not paginated; it's a category index, not a URL list.
-  const coverageList = useMemo<readonly unknown[]>(() => {
-    if (!coverage) return []
-    if (coverageTab === 'indexed') return coverage.indexed
-    if (coverageTab === 'deindexed') return coverage.deindexed
-    if (coverageTab === 'notIndexed') {
-      if (selectedReason) return activeReasonGroup?.urls ?? []
-      if ((coverage.reasonGroups ?? []).length === 0) return coverage.notIndexed
-      return []
-    }
-    return []
-  }, [coverage, coverageTab, selectedReason, activeReasonGroup])
-
-  const coverageTotalPages = Math.max(1, Math.ceil(coverageList.length / COVERAGE_PAGE_SIZE))
-  const coverageCurrentPage = Math.min(Math.max(1, coveragePage), coverageTotalPages)
-  const coveragePageStart = (coverageCurrentPage - 1) * COVERAGE_PAGE_SIZE
-
-  const pagedIndexed = useMemo(
-    () => coverage?.indexed.slice(coveragePageStart, coveragePageStart + COVERAGE_PAGE_SIZE) ?? [],
-    [coverage, coveragePageStart],
-  )
-  const pagedNotIndexedFlat = useMemo(
-    () => coverage?.notIndexed.slice(coveragePageStart, coveragePageStart + COVERAGE_PAGE_SIZE) ?? [],
-    [coverage, coveragePageStart],
-  )
-  const pagedDeindexed = useMemo(
-    () => coverage?.deindexed.slice(coveragePageStart, coveragePageStart + COVERAGE_PAGE_SIZE) ?? [],
-    [coverage, coveragePageStart],
-  )
-  const pagedReasonUrls = useMemo(
-    () => (activeReasonGroup?.urls ?? []).slice(coveragePageStart, coveragePageStart + COVERAGE_PAGE_SIZE),
-    [activeReasonGroup, coveragePageStart],
-  )
   const [requestingIndexing, setRequestingIndexing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // First-class remediation for the self-hosted "I used my own OAuth client but
@@ -405,8 +448,8 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
   }
 
   const gscConn = connections.find((c) => c.connectionType === 'gsc')
-  const canUseLiveReport = Boolean(gscConn && !isEmbed() && (publicDemo || isAdmin))
-  const canSaveProperty = !propertiesLoading && !savingProperty && Boolean(selectedProperty)
+  const canUseLiveReport = Boolean(gscConn && (canQueryGoogle || (publicDemo && !isEmbed())))
+  const canSaveProperty = canQueryGoogle && !propertiesLoading && !savingProperty && Boolean(selectedProperty)
     && properties.some(site => site.siteUrl === selectedProperty)
   const canSubmitSitemaps = (gscConn?.scopes ?? []).includes('https://www.googleapis.com/auth/webmasters')
   // Google's stored list (read by every Google sync); null until the first read.
@@ -426,16 +469,13 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
     : preferredIndexCount > 1
       ? 'Resubmit sitemap indexes'
       : 'Resubmit all sitemaps'
-  const hasHistoricalData = performance.length > 0 || inspections.length > 0 || deindexed.length > 0
+  const hasHistoricalData = performance.length > 0 || Boolean(performanceDaily?.daily.length) || inspections.length > 0
+    || Boolean(coverage?.summary.total || losses.data?.length || exactUrl || expanded || drillDay)
   const triggerGscSyncMutation = useTriggerGscSync()
   const triggerInspectSitemapMutation = useTriggerInspectSitemap()
 
   async function loadProperties(currentConn: ApiGoogleConnection | undefined, force = false) {
-    if (publicDemo) {
-      setProperties([])
-      return
-    }
-    if (!currentConn) {
+    if (!canQueryGoogle || !currentConn) {
       setProperties([])
       setSelectedProperty('')
       return
@@ -460,141 +500,6 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
       reportGscError(err, 'Failed to load Search Console properties')
     } finally {
       setPropertiesLoading(false)
-    }
-  }
-
-  async function loadPerformanceRows(offsetOverride?: number) {
-    setLoadingPerformance(true)
-    const offset = offsetOverride ?? performanceOffset
-    try {
-      // Expanded mode (filter or sort active) fetches up to EXPANDED_PERFORMANCE_LIMIT
-      // so client-side sort/filter sees the full matching set, not just one page.
-      // Paged mode fetches pageSize+1 to detect "has more" without a COUNT query.
-      // No sentinel row: `totalMatching` answers "is there more" exactly, so
-      // fetching PAGE_SIZE + 1 and then rendering PAGE_SIZE made the last row
-      // of an exactly-PAGE_SIZE+1 result set unreachable (fetched, counted
-      // toward "no more pages", never displayed).
-      const fetchLimit = isPerformanceExpanded ? EXPANDED_PERFORMANCE_LIMIT : DEFAULT_TABLE_PAGE_SIZE
-      const fetchOffset = isPerformanceExpanded ? 0 : offset
-      // URL-string query params per the spec — empty strings stripped so the
-      // generated cache key only varies on values the server actually sees.
-      const queryParams: Record<string, string> = {
-        limit: String(fetchLimit),
-      }
-      if (performanceFilters.startDate) queryParams.startDate = performanceFilters.startDate
-      if (performanceFilters.endDate) queryParams.endDate = performanceFilters.endDate
-      if (performanceFilters.query) queryParams.query = performanceFilters.query
-      if (performanceFilters.page) queryParams.page = performanceFilters.page
-      if (fetchOffset > 0) queryParams.offset = String(fetchOffset)
-      if (gscWindow && gscWindow !== 'all' && !performanceFilters.startDate) queryParams.window = gscWindow
-      const data = await queryClient.fetchQuery({
-        ...getApiV1ProjectsByNameGoogleGscPerformanceOptions({
-          client: heyClient,
-          path: { name: projectName },
-          query: queryParams as never,
-        }),
-        staleTime: GSC_STALE_MS,
-      })
-      const rows = data.rows
-      if (isPerformanceExpanded) {
-        setPerformanceHasMore(false)
-        setPerformance(rows)
-        setPerformanceTotalLoaded(rows.length)
-        setPerformanceDisplayedExpanded(true)
-      } else {
-        // `totalMatching` is the COUNT over the same WHERE, so "has more" no
-        // longer depends on over-fetching a sentinel row.
-        setPerformanceHasMore(fetchOffset + rows.length < data.totalMatching)
-        setPerformance(rows)
-        setPerformanceTotalLoaded(0)
-        setPerformanceDisplayedExpanded(false)
-      }
-    } catch (err) {
-      setPerformance([])
-      setPerformanceHasMore(false)
-      setPerformanceTotalLoaded(0)
-      setError(err instanceof Error ? err.message : 'Failed to load GSC performance data')
-    } finally {
-      setLoadingPerformance(false)
-    }
-  }
-
-  async function loadPerformanceDaily() {
-    try {
-      const queryParams: Record<string, string> = {}
-      if (performanceFilters.startDate) queryParams.startDate = performanceFilters.startDate
-      if (performanceFilters.endDate) queryParams.endDate = performanceFilters.endDate
-      if (gscWindow && gscWindow !== 'all' && !performanceFilters.startDate) queryParams.window = gscWindow
-      const data = await queryClient.fetchQuery({
-        ...getApiV1ProjectsByNameGoogleGscPerformanceDailyOptions({
-          client: heyClient,
-          path: { name: projectName },
-          query: queryParams as never,
-        }),
-        staleTime: GSC_STALE_MS,
-      })
-      setPerformanceDaily(data)
-      // Indexed pages follow the chart's own period: a custom range when it used one.
-      setChartRange(queryParams.startDate || queryParams.endDate
-        ? { ...(queryParams.startDate ? { startDate: queryParams.startDate } : {}), ...(queryParams.endDate ? { endDate: queryParams.endDate } : {}) }
-        : null)
-    } catch {
-      setPerformanceDaily(null)
-    }
-  }
-
-  async function loadInspectionHistory(force = false) {
-    setLoadingInspections(true)
-    try {
-      const filterUrl = inspectionFilterUrl.trim() || undefined
-      const inspectionsQuery: Record<string, string> = { limit: '20' }
-      if (filterUrl) inspectionsQuery.url = filterUrl
-      const [history, deindexedRows] = await Promise.all([
-        queryClient.fetchQuery({
-          ...getApiV1ProjectsByNameGoogleGscInspectionsOptions({
-            client: heyClient,
-            path: { name: projectName },
-            query: inspectionsQuery as never,
-          }),
-          staleTime: force ? 0 : GSC_STALE_MS,
-        }),
-        queryClient.fetchQuery({
-          ...getApiV1ProjectsByNameGoogleGscDeindexedOptions({ client: heyClient, path: { name: projectName } }),
-          staleTime: force ? 0 : GSC_STALE_MS,
-        }),
-      ])
-      setInspections(history)
-      setDeindexed(deindexedRows)
-    } catch (err) {
-      setInspections([])
-      setDeindexed([])
-      setError(err instanceof Error ? err.message : 'Failed to load GSC inspection history')
-    } finally {
-      setLoadingInspections(false)
-    }
-  }
-
-  async function loadCoverage(force = false) {
-    setLoadingCoverage(true)
-    try {
-      const [data, history] = await Promise.all([
-        queryClient.fetchQuery({
-          ...getApiV1ProjectsByNameGoogleGscCoverageOptions({ client: heyClient, path: { name: projectName } }),
-          staleTime: force ? 0 : GSC_STALE_MS,
-        }),
-        queryClient.fetchQuery({
-          ...getApiV1ProjectsByNameGoogleGscCoverageHistoryOptions({ client: heyClient, path: { name: projectName } }),
-          staleTime: force ? 0 : GSC_STALE_MS,
-        }).catch(() => []),
-      ])
-      setCoverage(data)
-      setCoverageHistory(history)
-    } catch (err) {
-      setCoverage(null)
-      setCoverageHistory([])
-      setError(err instanceof Error ? err.message : 'Failed to load coverage data')
-    } finally {
-      setLoadingCoverage(false)
     }
   }
 
@@ -759,7 +664,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
     setError(null)
     try {
       const [settings, conns] = await Promise.all([
-        publicDemo || !isAdmin ? Promise.resolve(null) : fetchSettings().catch(() => null),
+        canQueryGoogle ? fetchSettings().catch(() => null) : Promise.resolve(null),
         queryClient.fetchQuery({
           ...getApiV1ProjectsByNameGoogleConnectionsOptions({ client: heyClient, path: { name: projectName } }),
           staleTime: refreshConnection ? 0 : GSC_STALE_MS,
@@ -781,12 +686,8 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
         if (!currentConn) setSavedSyncError(null)
       }
       await Promise.all([
-        !publicDemo && currentConn && !currentConn.propertyId ? loadProperties(currentConn) : Promise.resolve(),
+        canQueryGoogle && currentConn && !currentConn.propertyId ? loadProperties(currentConn) : Promise.resolve(),
         !publicDemo && currentConn ? loadSavedSyncStatus(revision) : Promise.resolve(),
-        loadPerformanceRows(),
-        loadPerformanceDaily(),
-        loadInspectionHistory(),
-        loadCoverage(),
       ])
     } finally {
       if (revision === sectionLoadRevision.current) setLoading(false)
@@ -814,57 +715,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
       void coverageTrend.refetch()
     }
     return () => { sectionLoadRevision.current += 1 }
-  }, [projectName, refreshNonce, isAdmin])
-
-  useEffect(() => {
-    setPerformanceOffset(0)
-    // Clear the drill's DATE FILTERS too, not just the highlight. Dropping only
-    // `drillDay` left the request pinned to that one date while the header said
-    // 30d, so the table showed a single day under a month's label.
-    setDrillDay(null)
-    setPerformanceFilters((prev) => (
-      prev.startDate || prev.endDate ? { ...prev, startDate: '', endDate: '' } : prev
-    ))
-    setDrillNonce((n) => n + 1)
-    void loadPerformanceDaily()
-  }, [gscWindow])
-
-  // Drill into (or out of) a single day. Only the table reloads — the chart
-  // keeps the whole window so the selected day stays in context.
-  const drillMountRef = useRef(false)
-  useEffect(() => {
-    if (!drillMountRef.current) {
-      drillMountRef.current = true
-      return
-    }
-    setPerformanceOffset(0)
-    performanceTable.setPage(1)
-    void loadPerformanceRows(0)
-  }, [drillNonce])
-
-  function selectDay(date: string) {
-    const next = drillDay === date ? null : date
-    setDrillDay(next)
-    setPerformanceFilters((prev) => ({
-      ...prev,
-      startDate: next ?? '',
-      endDate: next ?? '',
-    }))
-    setDrillNonce((n) => n + 1)
-  }
-
-  // Refetch when sort toggles between "off" and "on" so the fetched row set
-  // matches the mode (paged vs expanded). Direction flips within "on" don't
-  // refetch — client-side sort handles those over the already-fetched 500.
-  const perfSortMountRef = useRef(false)
-  useEffect(() => {
-    if (!perfSortMountRef.current) {
-      perfSortMountRef.current = true
-      return
-    }
-    setPerformanceOffset(0)
-    void loadPerformanceRows(0)
-  }, [hasPerfSort])
+  }, [projectName, refreshNonce, canQueryGoogle])
 
   async function handleConnect() {
     if (!googleConfigured) {
@@ -968,7 +819,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
   }
 
   async function handleInspect() {
-    if (!inspectionUrl.trim()) return
+    if (!inspectionUrl.trim() || inspecting) return
     setInspecting(true)
     setError(null)
     setNotice(null)
@@ -977,7 +828,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
       await invalidateProjectQueryDomain(queryClient, 'gsc')
       setInspectionResult(result)
       setInspectionUrl('')
-      await loadInspectionHistory()
+
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to inspect URL')
     } finally {
@@ -987,11 +838,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
 
   return (
     <section className="page-section">
-      <div className="section-head section-head-inline">
-        <div>
-          <h2>Google Search Console</h2>
-        </div>
-      </div>
+      {!gscConn && <h2>Google Search Console</h2>}
 
       {savedSyncError && <p role="status" className="mb-3 text-copy-14 text-caution">{savedSyncError}</p>}
 
@@ -1046,9 +893,10 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
       {loading ? (
         <p className="text-copy-14 text-muted">{'Loading\u2026'}</p>
       ) : (
-        <div className="space-y-3">
+        <div className="space-y-2">
           {gscConn ? (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-label-12 text-muted">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-label-12 text-muted">
+              <h2 className="text-label-14-strong text-heading">Google Search Console</h2>
               <span className="flex items-center gap-1.5">
                 <span className="h-1.5 w-1.5 rounded-full bg-positive-500" />
                 <span className="text-neutral">Authorized</span>
@@ -1074,7 +922,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                 Coverage measured{' '}
                 {coverage?.lastInspectedAt ? formatTimestamp(coverage.lastInspectedAt) : 'never'}
               </span>
-              {!publicDemo && <button
+              {canManage && <button
                 type="button"
                 className="ml-auto text-muted transition-colors hover:text-negative-400"
                 onClick={asyncHandler(handleDisconnect)}
@@ -1082,7 +930,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                 Disconnect
               </button>}
             </div>
-          ) : !isAdmin ? (
+          ) : !canQueryGoogle ? (
             <Card className="surface-card"><p className="text-copy-14 text-secondary">{GSC_MANAGED_EMPTY_COPY}</p></Card>
           ) : (
             <Card className="surface-card">
@@ -1127,14 +975,13 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
              projectName={projectName}
              website={gscConn?.propertyId && !isGscPlatformProperty(gscConn.propertyId) ? gscConn.propertyId : undefined}
            >
-            <div className="space-y-3">
-              {/* Performance summary + charts */}
-              <Card className="surface-card">
+            {tab => <div className="min-w-0 space-y-5">
+              {tab === 'performance' && <div data-gsc-report>
                 <div className="section-head section-head-inline flex-wrap">
                   <div>
                     <div className="flex items-center gap-1.5">
                       <h3>Search performance</h3>
-                      <InfoTooltip text={`${gscComparisonBasisText(performanceDaily?.periodComparison)} The optional trend line shows the fitted direction. Click any day to filter the table below to that date. Query and page filters match case-insensitive substrings and run on Apply filters. Filtering and sorting examine up to ${EXPANDED_PERFORMANCE_LIMIT.toLocaleString()} matching rows while the table shows ${DEFAULT_TABLE_PAGE_SIZE} per page.`} />
+                      <InfoTooltip text={`${gscComparisonBasisText(performanceDaily?.periodComparison)} The optional trend line shows the fitted direction. Click any day to filter the table below to that date. Query and page filters match case-insensitive substrings and run on Apply filters. Local filters and sorting examine up to ${EXPANDED_PERFORMANCE_LIMIT.toLocaleString()} matching rows.`} />
                     </div>
                     {/* The window ends where Google's data ends, not today.
                         Naming the real range is what stops a lagging tail
@@ -1160,23 +1007,37 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                       value={gscWindow}
                       onChange={(next) => {
                         setGscWindow(next)
-                        setPerformanceOffset(0)
-                        performanceTable.setPage(1)
+                        setDrillDay(null)
+                        setApplied(current => ({ ...current, startDate: '', endDate: '' }))
+                        setPerformanceFilters(current => ({ ...current, startDate: '', endDate: '' }))
+                        resetPages()
                       }}
                       label="Search Console time period"
                       formatOption={(w) => (w === 'all' ? 'All' : w)}
                     />
-                    <Button type="button" variant="outline" size="sm" disabled={loadingPerformance} onClick={() => { setPerformanceOffset(0); performanceTable.setPage(1); void loadPerformanceRows(0); void loadPerformanceDaily() }}>
-                      {loadingPerformance ? 'Loading\u2026' : 'Apply filters'}
-                    </Button>
+                    {performanceOpen && performanceDaily?.daily.length ? (
+                      <label className="flex min-h-9 cursor-pointer items-center gap-2 text-label-13 text-secondary pointer-coarse:min-h-11">
+                        <input type="checkbox" checked={showTrend} onChange={event => setShowTrend(event.target.checked)}
+                          className="size-4 accent-mono-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400" />
+                        Trend line
+                      </label>
+                    ) : null}
+                    <TrendToggle expanded={performanceOpen} onChange={setPerformanceOpen} />
                   </div>
                 </div>
+                {(dailyRead.isFetching || coverageTrend.isPlaceholderData) && <p role="status" className="text-copy-13 text-secondary">Updating trend…</p>}
+                {dailyRead.isError && <p role="alert" className="text-copy-14 text-negative">
+                  Could not load the daily trend. <Button size="sm" variant="outline" onClick={() => void dailyRead.refetch()}>Retry</Button>
+                </p>}
+                {performanceOpen && dailyRead.isSuccess && !performanceDaily?.daily.length && (
+                  <p className="my-3 text-copy-14 text-secondary">No daily readings in this period. Try a longer period or refresh search data.</p>
+                )}
 
                 {/* Search performance: the figures are the trend card's toggles, as in
                     Search Console, and the chart gives each metric its own axis, driven
                     by the daily aggregate endpoint so it reflects the whole window, not
                     the current page. The dashed fits come from the API. */}
-                {performanceDaily && performanceDaily.daily.length > 0 && (() => {
+                {performanceOpen && performanceDaily && performanceDaily.daily.length > 0 && (() => {
                   // `trends`, `window` and `periodComparison` are optional at RUNTIME: a
                   // server older than the field omits it, and the card must degrade to
                   // plain lines and a stated absence rather than crash.
@@ -1198,11 +1059,17 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                   // It is also the honest x-axis: a six-day quiet stretch should look
                   // like six days. Indexed pages can run past Google's latest data; the
                   // range extends forward only, so every fit index stays put.
+                  const availableKeys = [
+                    ...GSC_CHART_METRICS.filter(m => totalFor(m.key) != null).map(m => m.key),
+                    ...indexed.filter(m => m.figure.value != null).map(m => m.key),
+                  ]
+                  const selected = chartMetrics.filter(key => availableKeys.includes(key))
+                  if (!selected.length && availableKeys.length) selected.push(availableKeys[0]!)
                   const byDate = new Map(daily.map((d) => [d.date, d]))
                   const coverageByDate = new Map(indexed.map((metric) => [metric.key, new Map(metric.figure.series.map((point) => [point.date, point.value]))]))
                   const lastPerformance = daily[daily.length - 1]!.date
                   const lastIndexed = indexed
-                    .filter((metric) => chartMetrics.includes(metric.key))
+                    .filter((metric) => selected.includes(metric.key))
                     .map((metric) => metric.figure.series.at(-1)?.date)
                     .filter((date): date is string => Boolean(date))
                     .sort()
@@ -1214,7 +1081,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                     return row
                   })
                   const series: TrendChartSeries[] = [
-                    ...GSC_CHART_METRICS.filter((m) => chartMetrics.includes(m.key)).map((m) => ({
+                    ...GSC_CHART_METRICS.filter((m) => selected.includes(m.key)).map((m) => ({
                       dataKey: m.key,
                       label: m.label,
                       color: m.color,
@@ -1223,7 +1090,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                       formatValue: m.format,
                       trend: showTrend ? trends?.[m.key] ?? null : null,
                     })),
-                    ...indexed.filter((metric) => chartMetrics.includes(metric.key)).map((metric) => ({
+                    ...indexed.filter((metric) => selected.includes(metric.key)).map((metric) => ({
                       dataKey: metric.key,
                       label: `${metric.label} indexed pages`,
                       color: metric.color,
@@ -1267,75 +1134,33 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                   }
 
                   return (
-                    <div className="mt-3">
+                    <div className="mt-2 sm:[&_button[aria-pressed]]:mt-0">
                       <TrendCard
                         name="Search performance figures"
-                        frame="none"
+                        compact
                         mode="compare"
                         groups={indexedGroup ? [performanceGroup, indexedGroup] : [performanceGroup]}
-                        selected={chartMetrics}
+                        selected={selected}
                         // As in Search Console, pressing a figure adds or removes its
                         // line. The last one cannot be turned off: an empty chart is a
                         // dead end, not a state worth reaching.
-                        onSelect={(key) => setChartMetrics((current) => current.includes(key as GscChartKey)
-                          ? (current.length === 1 ? current : current.filter((k) => k !== key))
-                          : [...current, key as GscChartKey])}
+                        onSelect={key => setChartMetrics(selected.includes(key as GscChartKey)
+                          ? (selected.length === 1 ? selected : selected.filter(k => k !== key))
+                          : [...selected, key as GscChartKey])}
                         chart={(
                           <MultiAxisTrendChart
+                            height={150}
+                            ariaLabel="Google search performance by day"
                             data={chartRows}
                             xKey="date"
                             series={series}
                             xTickFormatter={formatChartDateTick}
                             labelFormatter={formatChartDateLabel}
-                            onSelectX={selectDay}
+                            onSelectX={dailyRead.isPlaceholderData ? undefined : selectDay}
                             selectedX={drillDay}
                           />
                         )}
-                        legendExtra={(
-                          <label className="flex min-h-9 cursor-pointer items-center gap-2 pointer-coarse:min-h-11">
-                            <input
-                              type="checkbox"
-                              className="size-4 accent-mono-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400"
-                              checked={showTrend}
-                              onChange={(e) => setShowTrend(e.target.checked)}
-                            />
-                            Trend line
-                          </label>
-                        )}
                       />
-
-                      {/* Keyboard + screen-reader path to the same drill-in the
-                          chart offers on click. Recharts owns the SVG and gives
-                          no focusable day, so the accessible control is a real
-                          button per day: reachable by Tab, visible on focus. */}
-                      <div role="group" aria-label="Filter the table to a single day">
-                        {daily.map((d) => (
-                          <button
-                            key={d.date}
-                            type="button"
-                            className="sr-only focus:not-sr-only focus:inline-block focus:rounded focus:border focus:border-strong focus:bg-surface-active focus:px-2 focus:py-1 focus:text-button-14 focus:text-strong"
-                            aria-pressed={drillDay === d.date}
-                            onClick={() => selectDay(d.date)}
-                          >
-                            {formatChartDateLabel(d.date)}: {d.clicks} clicks, {d.impressions} impressions
-                          </button>
-                        ))}
-                      </div>
-
-                      {drillDay && (
-                        <div className="mt-1 flex items-center gap-2 text-label-12">
-                          <span className="text-secondary">
-                            Table showing {formatChartDateLabel(drillDay)}
-                          </span>
-                          <button
-                            type="button"
-                            className="text-link hover:underline"
-                            onClick={() => selectDay(drillDay)}
-                          >
-                            Show all {totals.days} days
-                          </button>
-                        </div>
-                      )}
 
                       {totals.position !== null
                         && (totals.positionDays ?? totals.days) < totals.days && (
@@ -1354,467 +1179,176 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                   )
                 })()}
 
-                <div className="mt-3 grid gap-2 lg:grid-cols-4">
-                  <input
-                    className="rounded border border-strong bg-transparent px-2 py-1.5 text-label-14 text-strong placeholder-mono-400 focus:border-mono-500 focus:outline-none"
-                    type="date"
-                    aria-label="Start date"
-                    title="Start date (inclusive). Leave blank to use the window above."
-                    value={performanceFilters.startDate}
-                    onChange={(e) => setPerformanceFilters((prev) => ({ ...prev, startDate: e.target.value }))}
-                  />
-                  <input
-                    className="rounded border border-strong bg-transparent px-2 py-1.5 text-label-14 text-strong placeholder-mono-400 focus:border-mono-500 focus:outline-none"
-                    type="date"
-                    aria-label="End date"
-                    title="End date (inclusive)."
-                    value={performanceFilters.endDate}
-                    onChange={(e) => setPerformanceFilters((prev) => ({ ...prev, endDate: e.target.value }))}
-                  />
-                  <DataTableSearch
-                    value={performanceFilters.query}
-                    onChange={(value) => setPerformanceFilters((prev) => ({ ...prev, query: value }))}
-                    label="Filter search queries"
-                    placeholder="Contains query…"
-                  />
-                  <DataTableSearch
-                    value={performanceFilters.page}
-                    onChange={(value) => setPerformanceFilters((prev) => ({ ...prev, page: value }))}
-                    label="Filter page URLs"
-                    placeholder="Contains page URL…"
-                  />
+                <div className="mt-3 mb-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <h3 className="text-heading-16 text-primary">Queries and pages</h3>
+                  <span className="text-copy-13 text-secondary">Start and end set the report period. Other filters only affect rows.</span>
+                  {performanceRead.isSuccess && <span className="ml-auto text-label-13 tabular-nums text-secondary">{resultCount.toLocaleString()} results</span>}
                 </div>
-                {performance.length > 0 ? (
-                  <>
-                    <div className="mt-3 overflow-x-auto">
-                      <table className="data-table w-full text-label-14">
-                        <thead>
-                          <tr>
-                            <th className="text-left">Date</th>
-                            <th className="text-left">Query</th>
-                            <th className="text-left">Page</th>
-                            {Object.values(SearchMetric).map((col) => (
-                              <th
-                                key={col}
-                                className="text-right"
-                                aria-sort={perfSort?.key === col ? (perfSort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}
-                              >
-                                <button
-                                  type="button"
-                                  className="w-full cursor-pointer select-none text-right hover:text-strong focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-mono-400 rounded px-1 -mx-1"
-                                  onClick={() => {
-                                    performanceTable.setPage(1)
-                                    setPerfSort((prev) =>
-                                      prev?.key === col
-                                        ? prev.dir === 'desc'
-                                          ? { key: col, dir: 'asc' }
-                                          : null
-                                        : { key: col, dir: 'desc' },
-                                    )
-                                  }}
-                                >
-                                  {SEARCH_METRIC_LABELS[col]}
-                                  {perfSort?.key === col ? (perfSort.dir === 'desc' ? ' \u2193' : ' \u2191') : ''}
-                                </button>
-                              </th>
-                            ))}
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {displayedPerformanceRows.map((row, i) => (
-                            <tr key={`${row.date}:${row.query}:${row.page}:${i}`}>
-                              <td className="text-secondary">{row.date}</td>
-                              <td className="max-w-xs truncate text-strong">{row.query}</td>
-                              <td className="max-w-xs text-secondary">
-                                <MiddleTruncatedText value={row.page} />
-                              </td>
-                              <td className="text-right tabular-nums text-neutral">{row.clicks.toLocaleString()}</td>
-                              <td className="text-right tabular-nums text-secondary">{row.impressions.toLocaleString()}</td>
-                              <td className="text-right tabular-nums text-secondary">{formatPercent(row.ctr)}</td>
-                              <td className="text-right tabular-nums text-secondary">{row.position.toFixed(1)}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                    <DataTablePagination
-                      page={performanceDisplayedExpanded
-                        ? performanceTable.page
-                        : Math.floor(performanceOffset / DEFAULT_TABLE_PAGE_SIZE) + 1}
-                      pageSize={DEFAULT_TABLE_PAGE_SIZE}
-                      visibleRows={displayedPerformanceRows.length}
-                      totalRows={performanceDisplayedExpanded ? performanceTotalLoaded : undefined}
-                      hasNextPage={performanceDisplayedExpanded ? undefined : performanceHasMore}
-                      disabled={loadingPerformance}
-                      itemLabel={performanceDisplayedExpanded ? 'matches' : 'rows'}
-                      onPageChange={(nextPage) => {
-                        if (performanceDisplayedExpanded) {
-                          performanceTable.setPage(nextPage)
-                          return
-                        }
-                        const nextOffset = (nextPage - 1) * DEFAULT_TABLE_PAGE_SIZE
-                        setPerformanceOffset(nextOffset)
-                        void loadPerformanceRows(nextOffset)
-                      }}
-                    />
-                    {performanceDisplayedExpanded && performanceTotalLoaded >= EXPANDED_PERFORMANCE_LIMIT ? (
-                      <p className="mt-2 text-copy-13 text-muted">
-                        Results are capped at {EXPANDED_PERFORMANCE_LIMIT.toLocaleString()}; narrow the filters to search beyond this set.
-                      </p>
-                    ) : null}
-                  </>
-                ) : (
-                  <p className="mt-3 text-copy-14 text-muted">No performance rows match the current filters yet.</p>
-                )}
-              </Card>
-
-             <Card className="surface-card">
-                <div className="section-head section-head-inline">
-                  <div>
-                    <div className="flex items-center gap-1.5">
-                      <h3>Index coverage</h3>
-                      <InfoTooltip text="Google's Indexing API is intended for eligible JobPosting and BroadcastEvent pages. Sitemap resubmission is the general-site bulk path." />
-                    </div>
+                <form className="flex flex-wrap items-center gap-2" onSubmit={event => {
+                  event.preventDefault()
+                  setApplied(performanceFilters)
+                  if (performanceFilters.startDate !== applied.startDate || performanceFilters.endDate !== applied.endDate) setDrillDay(null)
+                  resetPages()
+                }}>
+                  <DataTableSearch value={performanceFilters.query} className="min-w-32 flex-[1_1_8rem] [&_input:placeholder-shown]:pr-2"
+                    onChange={query => setPerformanceFilters(current => ({ ...current, query }))} label="Filter search queries" placeholder="Query" />
+                  <DataTableSearch value={performanceFilters.page} className="min-w-32 flex-[1_1_8rem] [&_input:placeholder-shown]:pr-2"
+                    onChange={page => setPerformanceFilters(current => ({ ...current, page }))} label="Filter page URLs" placeholder="Page URL" />
+                  <select aria-label="Position" className={reportSelect} value={position} onChange={event => { setPosition(event.target.value); resetPages() }}>
+                    <option value="">All positions</option>
+                    <option value="3">Top 3</option>
+                    <option value="10">Top 10</option>
+                    <option value="beyond">Beyond 10</option>
+                  </select>
+                  <select aria-label="Filter the table to a single day" disabled={dailyRead.isPlaceholderData} className={`${reportSelect} w-32`} value={drillDay ?? ''} onChange={event => selectDay(event.target.value)}>
+                    <option value="">All dates</option>
+                    {drillDay && !performanceDaily?.daily.some(day => day.date === drillDay) && <option value={drillDay}>{drillDay}</option>}
+                    {performanceDaily?.daily.map(day => <option key={day.date} value={day.date}>{formatChartDateLabel(day.date)} · {day.clicks} clicks · {day.impressions} impressions</option>)}
+                  </select>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="flex min-w-0 items-center gap-1 text-label-13 text-secondary">
+                      Start
+                      <input className={reportSelect} type="date" aria-label="Start date" value={performanceFilters.startDate} max={performanceFilters.endDate}
+                        onChange={event => setPerformanceFilters(current => ({ ...current, startDate: event.target.value }))} />
+                    </label>
+                    <label className="flex min-w-0 items-center gap-1 text-label-13 text-secondary">
+                      End
+                      <input className={reportSelect} type="date" aria-label="End date" value={performanceFilters.endDate} min={performanceFilters.startDate}
+                        onChange={event => setPerformanceFilters(current => ({ ...current, endDate: event.target.value }))} />
+                    </label>
                   </div>
-                  <div className="flex items-center gap-2">
-                    {coverage && coverage.notIndexed.length > 0 && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={requestingIndexing}
-                        onClick={() => void handleRequestIndexingAllUnindexed()}
-                      >
-                        {requestingIndexing ? 'Requesting\u2026' : `Request indexing (${coverage.notIndexed.length})`}
-                      </Button>
-                    )}
-                    <Button type="button" variant="outline" size="sm" disabled={loadingCoverage} onClick={() => void loadCoverage(true)}>
-                      {loadingCoverage ? 'Loading\u2026' : 'Reload saved coverage'}
-                    </Button>
-                  </div>
-                </div>
-
-                {coverage && coverage.summary.total > 0 ? (
-                  <>
-                    {/* Hero donut — centered, front and center */}
-                    <div className="mt-6 flex flex-col items-center">
-                      {(() => {
-                        // The server's shares of the inspected pages. Arc
-                        // lengths are drawn from them; nothing is divided here.
-                        const pct = coverage.summary.indexedShare ?? 0
-                        const notPct = coverage.summary.notIndexedShare ?? 0
-                        const r = 54
-                        const circ = 2 * Math.PI * r
-                        const indexedOffset = circ * (1 - pct)
-                        const notIndexedArc = circ * notPct
-                        const notIndexedStart = circ * pct
-                        return (
-                          <>
-                            <div className="relative h-48 w-48">
-                              <svg viewBox="0 0 128 128" className="h-full w-full" aria-hidden="true">
-                                {/* Background track */}
-                                <circle cx="64" cy="64" r={r} fill="none" stroke={CHART_NEUTRAL.trackSubtle} strokeWidth="14" />
-                                {/* Indexed arc — emerald */}
-                                <circle
-                                  cx="64" cy="64" r={r} fill="none"
-                                  stroke={CHART_TONE.positiveDeep} strokeWidth="14"
-                                  strokeDasharray={circ} strokeDashoffset={indexedOffset}
-                                  strokeLinecap="round"
-                                  transform="rotate(-90 64 64)"
-                                  style={{ transition: 'stroke-dashoffset 0.6s ease' }}
-                                />
-                                {/* Not-indexed arc — zinc */}
-                                {coverage.summary.notIndexed > 0 && (
-                                  <circle
-                                    cx="64" cy="64" r={r} fill="none"
-                                    stroke={CHART_NEUTRAL.textFaint} strokeWidth="14"
-                                    strokeDasharray={`${notIndexedArc} ${circ - notIndexedArc}`}
-                                    strokeDashoffset={-notIndexedStart}
-                                    transform="rotate(-90 64 64)"
-                                    style={{ transition: 'stroke-dasharray 0.6s ease, stroke-dashoffset 0.6s ease' }}
-                                  />
-                                )}
-                              </svg>
-                              <div className="absolute inset-0 flex flex-col items-center justify-center">
-                                <span className="text-heading-32 tabular-nums text-primary">{formatPercent(coverage.summary.indexedShare)}</span>
-                                <span className="text-label-12 normal-case text-muted mt-0.5">Indexed</span>
-                              </div>
-                            </div>
-
-                            {/* Counts row beneath donut */}
-                            <div className="mt-4 flex items-center justify-center gap-8">
-                              <div className="flex items-center gap-2">
-                                <span className="inline-block h-2.5 w-2.5 rounded-full bg-positive-500" />
-                                <div>
-                                  <p className="text-copy-24-strong tabular-nums text-primary">{coverage.summary.indexed.toLocaleString()}</p>
-                                  <p className="text-label-12 normal-case text-muted">Indexed</p>
-                                </div>
-                              </div>
-                              <div className="h-8 w-px bg-mono-800" />
-                              <div className="flex items-center gap-2">
-                                <span className="inline-block h-2.5 w-2.5 rounded-full bg-mono-500" />
-                                <div>
-                                  <p className="text-copy-24-strong tabular-nums text-primary">{coverage.summary.notIndexed.toLocaleString()}</p>
-                                  <p className="text-label-12 normal-case text-muted">
-                                    Not indexed
-                                    {(coverage.reasonGroups ?? []).length > 0 && (
-                                      <span className="ml-1 text-faint">
-                                        · {(coverage.reasonGroups ?? []).length} {(coverage.reasonGroups ?? []).length === 1 ? 'reason' : 'reasons'}
-                                      </span>
-                                    )}
-                                  </p>
-                                </div>
-                              </div>
-                              {coverage.summary.deindexed > 0 && (
-                                <>
-                                  <div className="h-8 w-px bg-mono-800" />
-                                  <div className="flex items-center gap-2">
-                                    <span className="inline-block h-2.5 w-2.5 rounded-full bg-negative-500" />
-                                    <div>
-                                      <p className="text-copy-24-strong tabular-nums text-primary">{coverage.summary.deindexed.toLocaleString()}</p>
-                                      <p className="text-label-12 normal-case text-muted">Deindexed</p>
-                                    </div>
-                                  </div>
-                                </>
-                              )}
-                            </div>
-                          </>
-                        )
-                      })()}
-                    </div>
-
-
-                    <WorkspaceTabs
-                      id={coverageTabsId}
-                      label="Coverage status"
-                      value={coverageTab}
-                      onChange={(tab) => { setCoverageTab(tab); setSelectedReason(null) }}
-                      className="mt-3 flex border-b border-default"
-                      tabClassName="border-b-2 px-3 py-2 text-button-14 transition-colors"
-                      activeTabClassName="border-accent text-heading"
-                      inactiveTabClassName="border-transparent text-secondary hover:border-mono-600 hover:text-strong"
-                      options={[
-                        ['indexed', `Indexed (${coverage.indexed.length})`],
-                        ['notIndexed', `Not Indexed (${coverage.notIndexed.length})`],
-                        ['deindexed', `Deindexed (${coverage.deindexed.length})`],
-                      ]}
-                    />
-
-                    <div id={`${coverageTabsId}-panel`} role="tabpanel" aria-labelledby={`${coverageTabsId}-${coverageTab}`} tabIndex={0} className="mt-3 overflow-x-auto">
-                      {/* Indexed URL table */}
-                      {coverageTab === 'indexed' && coverage.indexed.length > 0 && (
-                        <table className="data-table w-full text-label-14">
-                          <thead>
-                            <tr>
-                              <th className="text-left">URL</th>
-                              <th className="text-left">Verdict</th>
-                              <th className="text-left">Last Crawl</th>
-                              <th className="text-left">Mobile</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {pagedIndexed.map((row) => (
-                              <tr key={row.id}>
-                                <td className="max-w-sm truncate text-strong">{row.url}</td>
-                                <td className="text-secondary">{row.verdict ?? 'Unknown'}</td>
-                                <td className="text-secondary">{row.crawlTime ? row.crawlTime.split('T')[0] : '\u2014'}</td>
-                                <td className="text-secondary">{row.isMobileFriendly === true ? 'Yes' : row.isMobileFriendly === false ? 'No' : '\u2014'}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      )}
-
-                      {/* Not Indexed — reason groups + detail drill-down */}
-                      {coverageTab === 'notIndexed' && !selectedReason && (coverage.reasonGroups ?? []).length > 0 && (
-                        <table className="data-table w-full text-label-14">
-                          <thead>
-                            <tr>
-                              <th className="text-left">Reason</th>
-                              <th className="text-right">Pages</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {(coverage.reasonGroups ?? []).map((group) => (
-                              <tr
-                                key={group.reason}
-                                className="cursor-pointer hover:bg-surface-inset-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400"
-                                onClick={() => setSelectedReason(group.reason)}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter' || e.key === ' ') {
-                                    e.preventDefault()
-                                    setSelectedReason(group.reason)
-                                  }
-                                }}
-                                tabIndex={0}
-                                role="button"
-                                aria-label={`View ${group.reason} pages`}
-                              >
-                                <td className="text-strong">{group.reason}</td>
-                                <td className="text-right tabular-nums text-secondary">{group.count}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      )}
-
-                      {/* Not Indexed — no reason groups, show flat list */}
-                      {coverageTab === 'notIndexed' && !selectedReason && (coverage.reasonGroups ?? []).length === 0 && coverage.notIndexed.length > 0 && (
-                        <table className="data-table w-full text-label-14">
-                          <thead>
-                            <tr>
-                              <th className="text-left">URL</th>
-                              <th className="text-left">Indexing State</th>
-                              <th className="text-left">Coverage</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {pagedNotIndexedFlat.map((row) => (
-                              <tr key={row.id}>
-                                <td className="max-w-sm truncate text-strong">{row.url}</td>
-                                <td className="text-secondary">{row.indexingState ?? 'Unknown'}</td>
-                                <td className="text-secondary">{row.coverageState ?? 'Unknown'}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      )}
-
-                      {/* Reason detail view — drill-down for a specific reason */}
-                      {coverageTab === 'notIndexed' && selectedReason && (() => {
-                        const group = (coverage.reasonGroups ?? []).find((g) => g.reason === selectedReason)
-                        if (!group) return null
-                        return (
-                          <div>
-                            <div className="flex items-center gap-2 mb-3">
-                              <button
-                                type="button"
-                                className="text-button-14 text-secondary hover:text-strong transition-colors"
-                                onClick={() => setSelectedReason(null)}
-                              >
-                                {'\u2190'} Back to reasons
-                              </button>
-                            </div>
-                            <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-                              <div>
-                                <p className="text-copy-14-strong text-strong">{group.reason}</p>
-                                <p className="mt-1 text-copy-13 text-muted">{group.count} affected page{group.count !== 1 ? 's' : ''}</p>
-                              </div>
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                disabled={requestingIndexing}
-                                onClick={() => void handleRequestIndexing(group.urls.map((u) => u.url))}
-                              >
-                                {requestingIndexing ? 'Requesting\u2026' : `Request indexing (${group.count})`}
-                              </Button>
-                            </div>
-
-                            <table className="data-table w-full text-label-14">
-                              <thead>
-                                <tr>
-                                  <th className="text-left">URL</th>
-                                  <th className="text-left">Last Crawl</th>
-                                  <th className="w-8"></th>
-                                </tr>
-                              </thead>
-                              <tbody>
-                                {pagedReasonUrls.map((row) => (
-                                  <tr key={row.id}>
-                                    <td className="max-w-sm truncate text-strong">{row.url}</td>
-                                    <td className="text-secondary">{row.crawlTime ? row.crawlTime.split('T')[0] : '\u2014'}</td>
-                                    <td>
-                                      <button
-                                        type="button"
-                                        className="text-button-14 text-muted hover:text-strong transition-colors"
-                                        disabled={requestingIndexing}
-                                        onClick={() => void handleRequestIndexing([row.url])}
-                                        title="Request indexing"
-                                      >
-                                        Index
-                                      </button>
-                                    </td>
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                          </div>
-                        )
-                      })()}
-
-                      {/* Deindexed table */}
-                      {coverageTab === 'deindexed' && coverage.deindexed.length > 0 && (
-                        <table className="data-table w-full text-label-14">
-                          <thead>
-                            <tr>
-                              <th className="text-left">URL</th>
-                              <th className="text-left">Previous</th>
-                              <th className="text-left">Current</th>
-                              <th className="text-left">Detected</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {pagedDeindexed.map((row, i) => (
-                              <tr key={`${row.url}-${i}`}>
-                                <td className="max-w-sm truncate text-strong">{row.url}</td>
-                                <td className="text-secondary">{row.previousState}</td>
-                                <td className="text-secondary">{row.currentState}</td>
-                                <td className="text-secondary">{row.transitionDate.split('T')[0]}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      )}
-                      {((coverageTab === 'indexed' && coverage.indexed.length === 0) ||
-                        (coverageTab === 'notIndexed' && !selectedReason && coverage.notIndexed.length === 0) ||
-                        (coverageTab === 'deindexed' && coverage.deindexed.length === 0)) && (
-                        <p className="text-copy-14 text-muted">No URLs in this category.</p>
-                      )}
-
-                      <DataTablePagination
-                        page={coverageCurrentPage}
-                        pageSize={COVERAGE_PAGE_SIZE}
-                        visibleRows={Math.min(COVERAGE_PAGE_SIZE, coverageList.length - coveragePageStart)}
-                        totalRows={coverageList.length}
-                        onPageChange={setCoveragePage}
-                        itemLabel="URLs"
-                      />
-                    </div>
-
-                    <div className="mt-4 border-t border-default pt-3">
-                      <button
-                        type="button"
-                        className="flex w-full items-center justify-between text-left text-button-14 text-secondary hover:text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400"
-                        aria-expanded={coverageHistoryExpanded}
-                        onClick={() => setCoverageHistoryExpanded((value) => !value)}
-                      >
-                        <span>Coverage history</span>
-                        <span>{coverageHistoryExpanded ? 'Hide snapshots' : _coverageHistory.length > 0 ? `View ${_coverageHistory.length} snapshots` : 'View history'}</span>
-                      </button>
-                      <p className="mt-1 text-copy-13 text-muted">Current: {coverage.summary.indexed.toLocaleString()} indexed, {coverage.summary.notIndexed.toLocaleString()} not indexed.{coverageHistoryDelta && <> Since the last snapshot: {coverageHistoryDelta.indexed >= 0 ? '+' : ''}{coverageHistoryDelta.indexed.toLocaleString()} indexed, {coverageHistoryDelta.notIndexed >= 0 ? '+' : ''}{coverageHistoryDelta.notIndexed.toLocaleString()} not indexed.</>}</p>
-                      {coverageHistoryExpanded && (
-                        <div className="mt-3 overflow-x-auto">
-                          {_coverageHistory.length > 0 ? (
-                            <table className="data-table w-full text-label-14">
-                              <thead><tr><th className="text-left">Date</th><th className="text-right">Indexed</th><th className="text-right">Not indexed</th></tr></thead>
-                              <tbody>{_coverageHistory.map((snapshot) => <tr key={snapshot.date}><td className="text-secondary">{snapshot.date}</td><td className="text-right tabular-nums text-neutral">{snapshot.indexed.toLocaleString()}</td><td className="text-right tabular-nums text-secondary">{snapshot.notIndexed.toLocaleString()}</td></tr>)}</tbody>
-                            </table>
-                          ) : <p className="text-copy-14 text-muted">No saved coverage snapshots yet.</p>}
-                        </div>
-                      )}
-                    </div>
-                  </>
-                ) : (
-                  <p className="mt-3 text-copy-14 text-muted">
-                    {loadingCoverage ? 'Loading coverage data\u2026' : 'No coverage data yet. Inspect your sitemap to populate this view.'}
+                  <Button type="submit" size="sm" variant="outline">Apply filters</Button>
+                  <Button type="button" size="sm" variant="ghost" onClick={clearPerformance}>Clear filters</Button>
+                  <ReportSort {...performanceTable} />
+                </form>
+                {expanded && performanceRead.data && (
+                  <p className="mt-2 text-copy-13 text-secondary">
+                    Sorting and position filters cover {performance.length.toLocaleString()} loaded rows of {performanceRead.data.totalMatching.toLocaleString()} matches (limit {EXPANDED_PERFORMANCE_LIMIT}).
+                    {performanceRead.data.truncated && ' Narrow the query or URL to see other matches.'}
                   </p>
                 )}
-              </Card>
+                {performanceRead.isError ? (
+                  <p role="alert" className="mt-3 text-copy-14 text-negative">Could not load performance rows. <Button variant="outline" size="sm" onClick={() => void performanceRead.refetch()}>Retry</Button></p>
+                ) : performanceRead.isPending || recoveringPage ? (
+                  <p role="status" className="mt-3 text-copy-14 text-secondary">Loading results…</p>
+                ) : performanceTable.rows.length ? (
+                  <>
+                    <ReportRows table={performanceTable} label="Queries and pages" rowKey={(row, i) => JSON.stringify([row.date, row.query, row.page, row.country, row.device, i])} />
+                    <ReportPager {...performanceTable} visibleRows={performanceTable.rows.length} totalRows={resultCount} label={expanded ? 'matches' : 'rows'}
+                      page={expanded ? performanceTable.page : serverPage} setPage={expanded ? performanceTable.setPage : setServerPage} />
+                  </>
+                ) : (
+                  <p className="mt-3 text-copy-14 text-secondary">No performance rows match the current filters yet.</p>
+                )}
+              </div>}
 
-              {!publicDemo && <>
+              {tab === 'coverage' && <div data-gsc-report>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-heading-16 text-primary">Index coverage</h3>
+                    <InfoTooltip text="Google's Indexing API is intended for eligible JobPosting and BroadcastEvent pages. Sitemap resubmission is the general-site bulk path." />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {canManage && coverage && coverage.notIndexed.length > 0 && (
+                      <Button type="button" variant="outline" size="sm" disabled={requestingIndexing} onClick={() => void handleRequestIndexingAllUnindexed()}>
+                        {requestingIndexing ? 'Requesting…' : `Request indexing for all (${coverage.notIndexed.length})`}
+                      </Button>
+                    )}
+                    <Button type="button" variant="outline" size="sm" disabled={coverageRead.isFetching} onClick={() => {
+                      void coverageRead.refetch()
+                      void historyRead.refetch()
+                      void losses.refetch()
+                    }}>Reload saved coverage</Button>
+                    {snapshots.length > 0 && <TrendToggle expanded={coverageOpen} onChange={setCoverageOpen} />}
+                  </div>
+                </div>
+                {coverageRead.isError && <p role="alert" className="my-3 text-copy-14 text-negative">Could not load saved coverage.</p>}
+                {coverage && coverage.summary.total > 0 ? (
+                  <>
+                    <div className="material-base my-4 p-4">
+                      <div className="flex flex-wrap items-baseline gap-x-5 gap-y-2 text-copy-13 text-secondary">
+                        <span><strong className="text-heading-24 tabular-nums text-primary">{coverage.summary.indexed.toLocaleString()}</strong> of {coverage.summary.total.toLocaleString()} inspected pages indexed</span>
+                        <span>Indexed <strong className="text-primary">{formatPercent(coverage.summary.indexedShare, 'fraction')}</strong></span>
+                        <span>Not indexed <strong className="text-primary">{formatPercent(coverage.summary.notIndexedShare, 'fraction')}</strong></span>
+                        {coverageOpen && snapshots.length > 0 && <span className="ml-auto">{snapshots[0]?.date} to {snapshots.at(-1)?.date}</span>}
+                      </div>
+                      {coverageOpen && snapshots.length > 1 && <MultiAxisTrendChart data={snapshots} xKey="date" height={180}
+                        ariaLabel="Indexed pages by snapshot" labelFormatter={formatChartDateLabel} xTickFormatter={formatChartDateTick}
+                        series={[{ dataKey: 'indexed', label: 'Indexed pages', color: CHART_SERIES_COLORS[0], axisId: 'indexed', formatValue: value => value.toLocaleString() }]} />}
+                      {historyRead.isError && <p role="alert" className="text-copy-13 text-secondary">Coverage history unavailable.</p>}
+                      {coverageOpen && snapshots.length > 0 && <details className="mt-2 text-copy-13 text-secondary">
+                        <summary className="cursor-pointer">Coverage history · {snapshots.length} snapshots</summary>
+                        <table className="data-table mt-3 tabular-nums">
+                          <thead><tr><th>Date</th><th className="text-right">Indexed</th><th className="text-right">Not indexed</th></tr></thead>
+                          <tbody>{snapshots.map(snapshot => <tr key={snapshot.date}><td>{snapshot.date}</td><td className="text-right">{snapshot.indexed.toLocaleString()}</td><td className="text-right">{snapshot.notIndexed.toLocaleString()}</td></tr>)}</tbody>
+                        </table>
+                      </details>}
+                    </div>
+                    <WorkspaceTabs id={coverageTabsId} label="Coverage status" value={coverageTab}
+                      onChange={next => {
+                        setCoverageTab(next)
+                        setSelectedReason('')
+                        coverageTable.setQuery('')
+                        lossTable.setQuery('')
+                      }}
+                      className="mb-3 flex flex-wrap gap-2" tabClassName="rounded-md border px-3 py-2 text-label-13"
+                      activeTabClassName="border-strong bg-surface-active text-primary"
+                      inactiveTabClassName="border-default text-secondary hover:bg-surface-hover"
+                      options={[
+                        ['all', `All (${coverage.summary.total})`],
+                        ['indexed', `Indexed (${coverage.summary.indexed})`],
+                        ['notIndexed', `Not indexed (${coverage.summary.notIndexed})`],
+                        ['deindexed', `Deindexed (${coverage.summary.deindexed})`],
+                      ]} />
+                    <div id={`${coverageTabsId}-panel`} role="tabpanel" aria-labelledby={`${coverageTabsId}-${coverageTab}`}>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <DataTableSearch className="min-w-0 max-w-full" label="Search coverage URLs" placeholder="Search URL" value={activeCoverage.query} onChange={activeCoverage.setQuery} />
+                        {coverageTab !== 'deindexed' && <select className={`${reportSelect} sm:max-w-80`} value={selectedReason} aria-label="Coverage reason"
+                          onChange={event => { setSelectedReason(event.target.value); coverageTable.setPage(1) }}>
+                          <option value="">All reasons</option>
+                          {[...new Set([...coverageRows.map(row => row.coverageState ?? 'Unknown'), ...(selectedReason ? [selectedReason] : [])])].sort().map(reason => {
+                            const match = groups.find(item => item.reason === reason)
+                            return <option key={reason} value={reason}>{reason}{coverageTab === 'notIndexed' && match ? ` (${match.count})` : ''}</option>
+                          })}
+                        </select>}
+                        {canManage && coverageTab === 'notIndexed' && group && (
+                          <Button variant="outline" size="sm" disabled={requestingIndexing} onClick={() => void handleRequestIndexing(group.urls.map(row => row.url))}>
+                            Request indexing for reason ({group.count})
+                          </Button>
+                        )}
+                        <ReportSort {...activeCoverage} />
+                        <Button type="button" variant="ghost" size="sm" onClick={() => { activeCoverage.setQuery(''); setSelectedReason('') }}>Clear filters</Button>
+                        <span className="ml-auto text-label-13 tabular-nums text-secondary">{activeCoverage.totalRows.toLocaleString()} results</span>
+                      </div>
+                      {coverageTab === 'deindexed' && <p className="mt-3 text-copy-13 text-secondary">Previously indexed pages that lost coverage in the latest inspection.</p>}
+                      {!activeCoverage.totalRows ? <p className="my-4 text-copy-14 text-secondary">No matching URLs in this category.</p>
+                        : coverageTab === 'deindexed' ? <ReportRows table={lossTable} label="Recent indexing losses" rowKey={row => row.url} />
+                        : <ReportRows table={coverageTable} label="Index coverage" rowKey={row => row.id}
+                            actions={canManage && coverageTab === 'notIndexed' ? row => (
+                              <Button size="sm" variant="ghost" disabled={requestingIndexing} onClick={() => void handleRequestIndexing([row.url])}>Index</Button>
+                            ) : undefined} />}
+                      <ReportPager {...activeCoverage} label="URLs" visibleRows={activeCoverage.rows.length} />
+                    </div>
+                  </>
+                ) : !coverageRead.isError && (
+                  <p className="mt-3 text-copy-14 text-secondary">{coverageRead.isPending ? 'Loading coverage data…' : 'No coverage data yet. Inspect your sitemap to populate this view.'}</p>
+                )}
+                {(!coverage?.summary.total || coverageTab === 'deindexed') && exactLossTable.totalRows > 0 && (
+                  <details className="my-3 text-copy-13 text-secondary">
+                    <summary className="cursor-pointer">Indexing losses by exact inspected URL ({exactLossTable.totalRows})</summary>
+                    <p className="my-2">These transitions keep different spellings of a URL separate.</p>
+                    <ReportSort {...exactLossTable} />
+                    <ReportRows table={exactLossTable} label="Exact URL indexing losses" rowKey={row => row.url} />
+                    <ReportPager {...exactLossTable} label="URLs" visibleRows={exactLossTable.rows.length} />
+                  </details>
+                )}
+              </div>}
+
+              {/* Keep accepted submissions across tabs until the report's grant or property changes. */}
+              {!publicDemo && <div hidden={tab !== 'sitemaps'}>
               <SitemapsCard
                 engine="Google"
+                readOnly={!canManage}
                 data={sitemapCoverage.isError ? null : sitemapCoverage.isPending && sitemapCoverage.fetchStatus !== 'idle' ? undefined : (sitemapCoverage.data?.google ?? null)}
                 loadError={sitemapCoverage.isError ? describeError(sitemapCoverage.error) : null}
                 label={(url) => sitemapPathLabel(url, gscConn?.propertyId)}
@@ -1822,7 +1356,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                 submitBlocked={gscConn ? (
                   <>
                     <InfoTooltip tone="caution" label="Read-only access" text="Canonry's Google access can read Search Console but not submit sitemaps. Reconnect to allow submitting." />
-                    <Button type="button" variant="outline" size="sm" onClick={asyncHandler(handleConnect)}>Reconnect</Button>
+                    {canQueryGoogle && <Button type="button" variant="outline" size="sm" onClick={asyncHandler(handleConnect)}>Reconnect</Button>}
                   </>
                 ) : undefined}
                 onSubmit={handleSubmitSitemaps}
@@ -1833,7 +1367,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                 onInspect={(url) => void handleInspectSitemap(url)}
                 inspecting={triggerInspectSitemapMutation.isPending}
                 notRead={<p className="text-copy-14 text-secondary">Google&apos;s sitemap list arrives with the next Google sync. Refresh search data to read it now.</p>}
-                bulk={topLevelSitemaps.length > 0 ? (
+                bulk={canManage && topLevelSitemaps.length > 0 ? (
                   <ActionMenu
                     label={sitemapSubmissionProgress ? `Submitting ${sitemapSubmissionProgress.completed} of ${sitemapSubmissionProgress.total}` : 'Resubmit all'}
                     menuLabel="Resubmit sitemaps to Google"
@@ -1856,8 +1390,9 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                   />
                 ) : undefined}
               />
+              </div>}
 
-             {/* URL Inspection */}
+              {tab === 'inspections' && canManage && (
               <Card className="surface-card">
                 <div className="section-head">
                   <div>
@@ -1868,10 +1403,11 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                   <input
                     className="flex-1 rounded border border-strong bg-transparent px-2 py-1.5 text-label-14 text-strong placeholder-mono-400 focus:border-mono-500 focus:outline-none"
                     type="url"
+                    aria-label="URL for a new inspection"
                     placeholder="https://example.com/page"
                     value={inspectionUrl}
                     onChange={(e) => setInspectionUrl(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && void handleInspect()}
+                    onKeyDown={(e) => e.key === 'Enter' && gscConn?.propertyId && void handleInspect()}
                   />
                   <Button type="button" size="sm" disabled={inspecting || !gscConn?.propertyId || !inspectionUrl.trim()} onClick={asyncHandler(handleInspect)}>
                     {inspecting ? 'Inspecting\u2026' : 'Inspect URL'}
@@ -1898,112 +1434,68 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                   </div>
                 )}
               </Card>
-              </>}
+              )}
 
-              {/* Inspection log */}
-              <Card className="surface-card">
-                <div className="section-head section-head-inline">
-                  <div>
-                    <h3>Inspection log</h3>
-                  </div>
-                  <Button type="button" variant="outline" size="sm" disabled={loadingInspections} onClick={() => void loadInspectionHistory(true)}>
-                    {loadingInspections ? 'Loading\u2026' : 'Refresh history'}
-                  </Button>
+              {tab === 'inspections' && <div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-heading-16 text-primary">Inspection log</h3>
+                  <Button type="button" variant="outline" size="sm" disabled={inspected.isFetching} onClick={() => void inspected.refetch()}>Refresh history</Button>
                 </div>
-                <div className="mt-3 flex flex-col gap-2 lg:flex-row">
-                  <label className="flex flex-1 flex-col gap-1 text-label-13 text-secondary">
+                <form className="my-3 flex flex-wrap items-end gap-2" onSubmit={event => {
+                  event.preventDefault()
+                  setExactUrl(inspectionFilterUrl.trim())
+                  setInspectionState('')
+                  setReferrer('')
+                  inspectionTable.setQuery('')
+                }}>
+                  <label className="flex min-w-0 max-w-full flex-col gap-1 text-label-13 text-secondary">
                     Filter exact URL
-                    <input
-                      className="w-full rounded border border-strong bg-transparent px-2 py-1.5 text-label-14 text-strong placeholder-mono-400 focus:border-mono-500 focus:outline-none"
-                      type="text"
-                      placeholder="https://example.com/page"
-                      value={inspectionFilterUrl}
-                      onChange={(e) => setInspectionFilterUrl(e.target.value)}
-                    />
+                    <input className={`${reportSelect} w-80`} type="text" placeholder="https://example.com/page" value={inspectionFilterUrl} onChange={event => setInspectionFilterUrl(event.target.value)} />
                   </label>
-                  <Button type="button" size="sm" variant="outline" className="self-end" disabled={loadingInspections} onClick={() => void loadInspectionHistory(true)}>
-                    Apply filter
-                  </Button>
+                  <Button type="submit" size="sm" variant="outline">Apply filter</Button>
+                  <span className="min-w-0 text-copy-13 text-secondary [overflow-wrap:anywhere]">Latest {INSPECTION_LIMIT} saved inspections{exactUrl && ` for ${exactUrl}`}</span>
+                </form>
+                <div className="flex flex-wrap items-center gap-2">
+                  <DataTableSearch label="Search inspection URLs" className="min-w-0 max-w-full" placeholder="Search URL" value={inspectionTable.query} onChange={inspectionTable.setQuery} />
+                  <select className={reportSelect} aria-label="Indexing state" value={inspectionState} onChange={event => { setInspectionState(event.target.value); inspectionTable.setPage(1) }}>
+                    <option value="">All states</option>
+                    {[...new Set(inspections.map(row => row.indexingState).filter(Boolean))].map(state => <option key={state} value={state ?? ''}>{state}</option>)}
+                  </select>
+                  <select className={`${reportSelect} sm:max-w-64`} aria-label="Referring URL" value={referrer} onChange={event => { setReferrer(event.target.value); inspectionTable.setPage(1) }}>
+                    <option value="">All referring URLs</option>
+                    {[...new Set(inspections.flatMap(row => row.referringUrls ?? []))].map(url => <option key={url} value={url}>{url}</option>)}
+                  </select>
+                  <ReportSort {...inspectionTable} />
+                  <Button variant="ghost" size="sm" onClick={() => {
+                    setInspectionFilterUrl('')
+                    setExactUrl('')
+                    setInspectionState('')
+                    setReferrer('')
+                    inspectionTable.setQuery('')
+                  }}>Clear filters</Button>
+                  {inspected.isSuccess && <span className="ml-auto text-label-13 text-secondary">{inspectionTable.totalRows} results</span>}
                 </div>
-                {inspections.length > 0 ? (
-                  <div className="mt-3 overflow-x-auto">
-                    <table className="data-table w-full text-label-14">
-                      <thead>
-                        <tr>
-                          <th className="text-left">URL</th>
-                          <th className="text-left">Indexing</th>
-                          <th className="text-left">Verdict</th>
-                          <th className="text-left">Coverage</th>
-                          <th className="text-left">Mobile</th>
-                          <th className="text-left">Inspected</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {inspections.map((row) => (
-                          <tr key={row.id}>
-                            <td className="max-w-sm truncate text-strong">{row.url}</td>
-                            <td className="text-neutral">{row.indexingState ?? 'Unknown'}</td>
-                            <td className="text-secondary">{row.verdict ?? 'Unknown'}</td>
-                            <td className="text-secondary">{row.coverageState ?? 'Unknown'}</td>
-                            <td className="text-secondary">{formatBooleanState(row.isMobileFriendly ?? null)}</td>
-                            <td className="text-secondary">{formatTimestamp(row.inspectedAt)}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                ) : (
-                  <p className="mt-3 text-copy-14 text-muted">No inspection history yet.</p>
-                )}
-              </Card>
-
-              {/* Recent indexing losses */}
-              <Card className="surface-card">
-                <div className="section-head">
-                  <div>
-                    <h3>Recent indexing losses</h3>
-                  </div>
-                </div>
-                {deindexed.length > 0 ? (
-                  <div className="mt-3 overflow-x-auto">
-                    <table className="data-table w-full text-label-14">
-                      <thead>
-                        <tr>
-                          <th className="text-left">URL</th>
-                          <th className="text-left">Previous</th>
-                          <th className="text-left">Current</th>
-                          <th className="text-left">Changed at</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {deindexed.map((row) => (
-                          <tr key={`${row.url}:${row.transitionDate}`}>
-                            <td className="max-w-sm truncate text-strong">{row.url}</td>
-                            <td className="text-secondary">{row.previousState ?? 'Unknown'}</td>
-                            <td className="text-neutral">{row.currentState ?? 'Unknown'}</td>
-                            <td className="text-secondary">{formatTimestamp(row.transitionDate)}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                ) : (
-                  <p className="mt-3 text-copy-14 text-muted">No deindexed transitions recorded.</p>
-                )}
-              </Card>
-            </div>
+                {inspected.isError ? <p role="alert" className="mt-3 text-copy-14 text-negative">Could not read inspections. Refresh history to retry.</p>
+                  : inspected.isPending ? <p role="status" className="mt-3 text-copy-14 text-secondary">Loading history…</p>
+                  : !inspectionTable.totalRows ? <p className="mt-3 text-copy-14 text-secondary">No matching inspections.</p>
+                  : <>
+                    <ReportRows table={inspectionTable} label="Inspection log" rowKey={row => row.id} />
+                    <ReportPager {...inspectionTable} visibleRows={inspectionTable.rows.length} label="inspections" />
+                  </>}
+              </div>}
+            </div>}
            </GscLiveReport>
           )}
 
           {/* ── SETUP SECTION (at bottom, collapsible for connected projects) ── */}
-          {gscConn && !publicDemo && (
+          {gscConn && canManage && (
             <>
               <div className="border-t border-default pt-3">
                 <button
                   type="button"
                   className="flex w-full items-center gap-2 text-left"
                   onClick={() => {
-                    if (!setupExpanded) void loadProperties(gscConn)
+                    if (!setupExpanded && canQueryGoogle) void loadProperties(gscConn)
                     setSetupExpanded((prev) => !prev)
                   }}
                 >
@@ -2020,8 +1512,8 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
 
               {setupExpanded && (
                 <div className="space-y-3">
-                  <div className="grid gap-3 xl:grid-cols-2">
-                    <Card className="surface-card">
+                  <div className={canQueryGoogle ? 'grid gap-3 xl:grid-cols-2' : undefined}>
+                    {canQueryGoogle && <Card className="surface-card">
                       <div className="section-head">
                         <div>
                           <div className="flex items-center gap-1.5">
@@ -2059,7 +1551,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                           </Button>
                         </div>
                       </div>
-                    </Card>
+                    </Card>}
 
                     <Card className="surface-card">
                       <div className="section-head">
@@ -2098,7 +1590,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                           {triggerGscSyncMutation.isPending ? 'Queueing\u2026' : 'Queue sync'}
                         </Button>
                         {!gscConn.propertyId && (
-                          <p className="text-copy-13 text-caution-400">Select a Search Console property before queueing a sync.</p>
+                          <p className="text-copy-13 text-caution-400">{canQueryGoogle ? 'Select a Search Console property before queueing a sync.' : 'Ask an administrator to select a Search Console property.'}</p>
                         )}
                       </div>
                     </Card>

@@ -245,6 +245,9 @@ export function useDashboardOverview(initialDashboard?: DashboardVm | null, opti
     isLoading,
     isError,
     pendingProjectIds,
+    // A completed sibling in the same sweep can change a report without
+    // changing the first run ID. Follow the compact summary's exact refresh.
+    overviewRevisions: new Map(projects.map((project, index) => [project.id, projectOverviewQueries[index]!.dataUpdatedAt])),
     setupFailed,
     settingsError: settingsQuery.isError,
     activityLoading: loadActivity && activityQuery.isPending,

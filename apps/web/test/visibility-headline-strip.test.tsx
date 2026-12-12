@@ -178,8 +178,8 @@ describe('headline strip', () => {
     expect(REPORT_CHANGE_COPY.noPreviousRun).toBe('No earlier check to compare')
     expect(REPORT_CHANGE_COPY.definitionChanged(PREVIOUS_DATE)).toBe('Not compared: setup changed since Sep 6')
     expect(REPORT_CHANGE_COPY.definitionChanged(null)).toBe('Not compared: setup changed')
-    expect(REPORT_CHANGE_COPY.modelChanged(PREVIOUS_DATE)).toBe('Not compared: engines or models changed since Sep 6')
-    expect(REPORT_CHANGE_COPY.modelChanged(null)).toBe('Not compared: engines or models changed')
+    expect(REPORT_CHANGE_COPY.modelChanged(PREVIOUS_DATE)).toBe('Not compared with Sep 6. Engines or models changed or could not be verified.')
+    expect(REPORT_CHANGE_COPY.modelChanged(null)).toBe('Not compared. Engines or models changed or could not be verified.')
     expect(REPORT_CHANGE_COPY.legacyUnknown).toBe('Not compared: older check lacks comparison details')
     expect(REPORT_CHANGE_COPY.partialRun).toBe('Not compared: a check was incomplete')
     expect(REPORT_CHANGE_COPY.scopedRun).toBe('Not compared: this check covered part of the project')
@@ -467,7 +467,7 @@ describe('headline strip', () => {
     }
 
     const [, , groupMentioned, groupCited] = cells('Coastal Maine')
-    expect(bar(groupMentioned!)).toEqual({ track: 'report-rate-bar', fill: 'report-rate-bar-fill progress-fill-neutral', width: '66.7%' })
+    expect(bar(groupMentioned!)).toEqual({ track: 'report-rate-bar', fill: 'report-rate-bar-fill', width: '66.7%' })
     expect(groupCited!.textContent).toBe('Not measured')
     expect(bar(groupCited!)).toBeNull()
 

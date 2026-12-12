@@ -1,16 +1,18 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { getApiV1ProjectsByNameQueriesQueryKey } from '@canonry/canonry-api-client/react-query'
+import { getApiV1ProjectsByNameQueriesQueryKey, getApiV1ProjectsByNameSetupQueryKey, getApiV1ProjectsByNameRunPreviewQueryKey } from '@canonry/canonry-api-client/react-query'
 import {
   ONBOARDING_FLOW_VERSION,
   bucketOnboardingCount,
+  describeError,
   normalizeQueryText,
   uniqueQueryTexts,
   type OnboardingTelemetryEvent,
 } from '@canonry/canonry-contracts'
 
-import { generateQueries, heyClient, setQueries } from '../../api.js'
+import { ApiError, generateQueries, heyClient, setQueries, type ApiQuery } from '../../api.js'
 import type { PendingOnboardingTelemetryEvent } from '../../hooks/use-onboarding-telemetry.js'
+import type { OnboardingDraft } from '../../lib/onboarding-draft.js'
 import { onboardingErrorReason } from '../../lib/onboarding-telemetry.js'
 import { isProjectDetailQuery } from '../../queries/mutations.js'
 
@@ -36,6 +38,8 @@ export async function refreshSavedQueries(queryClient: QueryClient, projectName:
         path: { name: projectName },
       }),
     }),
+    queryClient.invalidateQueries({ queryKey: getApiV1ProjectsByNameSetupQueryKey({ client: heyClient, path: { name: projectName } }) }),
+    queryClient.invalidateQueries({ queryKey: getApiV1ProjectsByNameRunPreviewQueryKey({ client: heyClient, path: { name: projectName } }) }),
     queryClient.invalidateQueries({ predicate: isProjectDetailQuery }),
     queryClient.invalidateQueries({ queryKey: setupSavedQueriesKey(projectName) }),
   ])
@@ -84,8 +88,8 @@ function queryResearchPrompt(projectName: string, domain: string): string {
  */
 export function useSetupQueries({
   projectName,
-  initialText,
-  initialSaved,
+  savedQueries,
+  draft,
   generateProviders,
   research,
   telemetry,
@@ -94,10 +98,8 @@ export function useSetupQueries({
 }: {
   /** The project the list saves to; null until the wizard creates it. */
   projectName: string | null
-  /** The list the form opens with: an unsaved draft, else the saved queries. */
-  initialText: string
-  /** Whether that list is the saved one. */
-  initialSaved: boolean
+  savedQueries: readonly ApiQuery[] | undefined
+  draft: Pick<OnboardingDraft, 'queriesText' | 'queriesBase'>
   /** Ready engines that can suggest queries. */
   generateProviders: ReadonlyArray<{ name: string; displayName?: string; model?: string }>
   /** What the agent research prompt names. */
@@ -109,8 +111,21 @@ export function useSetupQueries({
   onContinue: () => void
 }) {
   const queryClient = useQueryClient()
-  const [text, setText] = useState(initialText)
-  const [saved, setSaved] = useState(initialSaved)
+  // Only an edit owns a copy of the list. A refetch updates the read-only
+  // view, but cannot rebase a draft onto queries the operator never reviewed.
+  const current = (savedQueries ?? []).map(row => row.query)
+  const savedText = current.join('\n')
+  const base = JSON.stringify([...new Set(current)].sort())
+  const [edit, setEdit] = useState(() => draft.queriesText === undefined
+    ? null
+    : { text: draft.queriesText, base: draft.queriesBase })
+  const text = edit?.text ?? savedText
+  const saved = !edit && current.length > 0
+  const conflict = edit !== null && edit.base !== base
+  const setText = (value: string) => setEdit(previous => ({ text: value, base: previous ? previous.base : base }))
+  const queryDraft = useMemo(() => edit && edit.text !== savedText
+    ? { queriesText: edit.text, queriesBase: edit.base }
+    : {}, [edit, savedText])
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [generated, setGenerated] = useState(false)
@@ -139,16 +154,15 @@ export function useSetupQueries({
   }, [generateProviders, selectedProvider])
 
   const save = async () => {
-    if (!projectName) return
+    if (!projectName || conflict || saving || generating) return
     const queries = parsed
     if (queries.length === 0) return
     setSaving(true)
     setError(null)
     try {
-      const savedQueries = await setQueries(projectName, queries)
-      queryClient.setQueryData(setupSavedQueriesKey(projectName), savedQueries)
-      setText(savedQueries.map(query => query.query).join('\n'))
-      setSaved(true)
+      const result = await setQueries(projectName, queries, current)
+      queryClient.setQueryData(setupSavedQueriesKey(projectName), result)
+      setEdit(null)
       await refreshAfterSave(projectName)
       telemetry.emit({
         flowVersion: ONBOARDING_FLOW_VERSION,
@@ -156,11 +170,14 @@ export function useSetupQueries({
         event: 'onboarding.step_completed',
         step: 'queries',
         method: generated ? 'generated' : 'manual',
-        countBucket: bucketOnboardingCount(savedQueries.length),
+        countBucket: bucketOnboardingCount(result.length),
       }, 'onboarding.step_completed:queries')
       onContinue()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save queries')
+      setError(describeError(err))
+      if (err instanceof ApiError && err.code === 'CONFLICT') {
+        await queryClient.invalidateQueries({ queryKey: setupSavedQueriesKey(projectName) })
+      }
       telemetry.emit({
         flowVersion: ONBOARDING_FLOW_VERSION,
         onboardingSessionId: telemetry.onboardingSessionId,
@@ -219,9 +236,17 @@ export function useSetupQueries({
     setText,
     /** The list is the saved one, shown read-only until Edit queries. */
     saved,
-    setSaved,
+    queryDraft,
+    conflictingQueries: conflict ? current : null,
+    combine: () => {
+      setEdit({ text: uniqueQueryTexts([...current, ...parsed]).join('\n'), base })
+      setError(null)
+    },
+    reset: () => {
+      setEdit(null)
+      setError(null)
+    },
     error,
-    setError,
     saving,
     /** Each query once, as Save stores them. */
     parsed,

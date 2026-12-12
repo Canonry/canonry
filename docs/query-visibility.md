@@ -38,6 +38,12 @@ The editor preserves existing classifications by default. **Automatic** asks the
 An exact assignment can belong to several markets. The API refuses a classification change that also changes an unselected market.
 New assignments use **Add query**, not **Edit**.
 
+## Keep changes from another editor
+
+Setup keeps your draft if someone changes the saved queries in another tab or device. Review both lists before saving again. Combining the lists keeps new queries from both editors. Check for queries you meant to remove.
+
+For a full replacement through the CLI, run `canonry query replace <project> <query...> --dry-run --format json`. Review the differences. Pass the preview’s `current` array to `--expected-queries` as JSON when applying. For a checked save with `PUT /api/v1/projects/:name/queries`, send the proposed texts in `replacement` and the previous texts in `expectedQueries`. Servers before v8 reject this shape. Text and capitalization must match the saved queries. Order does not matter. A mismatch returns HTTP 409 with `CONFLICT` and leaves the saved list untouched. This check also works for an empty list. The existing `{ "queries": [...] }` body replaces the list unconditionally. The usual protections for assigned queries still apply.
+
 ## Scope definitions
 
 | Scope | Includes |

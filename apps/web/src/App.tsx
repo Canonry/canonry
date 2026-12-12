@@ -80,7 +80,7 @@ import { useProjectDashboard } from './queries/use-project-dashboard.js'
 import { useHealth } from './queries/use-health.js'
 import { useRunDetail } from './queries/use-run-detail.js'
 import { useDrawer } from './hooks/use-drawer.js'
-import { useInitialDashboard } from './contexts/dashboard-context.js'
+import { ProjectNavigationSlot, useInitialDashboard } from './contexts/dashboard-context.js'
 import { Toaster } from './components/layout/Toaster.js'
 import { AvailableUpdateBadge, ReleaseNotesBadge } from './components/layout/ReleaseNotesBadge.js'
 import { DemoNotice } from './components/layout/DemoNotice.js'
@@ -306,6 +306,21 @@ export function RunNotificationObserver() {
    Root layout — renders the shell + <Outlet />
    ──────────────────────────────────────────── */
 
+// The project header may wrap with large type or a narrow viewport.
+// Report controls stick directly below it. Embeds have no header.
+function measureTopbar(header: HTMLElement | null) {
+  const area = header?.parentElement
+  if (!area || !header || typeof ResizeObserver === 'undefined') return
+  const update = () => area.style.setProperty('--topbar-height', `${header.offsetHeight}px`)
+  const observer = new ResizeObserver(update)
+  update()
+  observer.observe(header)
+  return () => {
+    observer.disconnect()
+    area.style.removeProperty('--topbar-height')
+  }
+}
+
 export function RootLayout() {
   // ── Who is signed in ──
   // Full access on an install with no accounts, which is what every screen
@@ -322,8 +337,7 @@ export function RootLayout() {
   const deploymentServesAgentBar = useMemo(shouldShowDashboardAgentBar, [])
   // Two independent conditions: the deployment still serves the agent at all,
   // and this account may use it: an administrator, or a signed-in viewer on an
-  // install that opened Aero to viewers. Combined here rather than only at the
-  // render site so the bottom padding the bar reserves disappears with it.
+  // install that opened Aero to viewers.
   // The public demo has neither, and shows the bar as a scripted preview.
   const agentBarVisible = isAeroPreview() || (deploymentServesAgentBar && aeroAllowedFor({ isAdmin, account }))
   const updateNotificationVisible = useMemo(shouldShowDashboardUpdateNotification, []) && !isPublicDemo()
@@ -376,7 +390,7 @@ export function RootLayout() {
   const updateNoticeKey = `canonry:installed-update:${JSON.stringify([getPublicBase(), account?.name ?? null])}`
 
   // ── Router state ──
-  const { runId, evidenceId, closeDrawer } = useDrawer()
+  const { runId, evidenceId, evidenceTab, closeDrawer } = useDrawer()
   const detailId = evidenceId ?? runId
   const detailOpener = useRef<HTMLElement | null>(null)
   const openDetailId = useRef(detailId)
@@ -394,6 +408,16 @@ export function RootLayout() {
 
   // ── UI state ──
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
+  const [projectSlot, setProjectSlot] = useState<HTMLDivElement | null>(null)
+  const [desktop, setDesktop] = useState(false)
+  useLayoutEffect(() => {
+    if (typeof window.matchMedia !== 'function') return
+    const media = window.matchMedia('(min-width: 64rem)')
+    const resize = () => setDesktop(media.matches)
+    resize()
+    media.addEventListener('change', resize)
+    return () => media.removeEventListener('change', resize)
+  }, [])
   const projectScroll = useRef<ProjectScroll | null>(null)
   const [projectsCollapsed, setProjectsCollapsed] = useState(() => {
     try { return window.localStorage.getItem('canonry:projectsCollapsed') === 'true' } catch { return false }
@@ -537,7 +561,8 @@ export function RootLayout() {
   const isSetupReadinessUnknown = isSetupRoute && safeDashboard === null
   const isFocusedSetup = isSetupRoute
     && (isExplicitFirstRunSetup || isEmptySetup || firstRunSetupLatched || isSetupReadinessUnknown)
-  const shellModifier = sidebarHidden ? 'app-shell-sidebar-hidden' : ''
+  const focusSetup = isFocusedSetup || (isSetupRoute && location.search.experience === 'platform')
+  const shellModifier = sidebarHidden || focusSetup ? 'app-shell-sidebar-hidden' : ''
 
   const selectedRun = runId
     ? (runDetail?.id === runId
@@ -653,7 +678,7 @@ export function RootLayout() {
     </div>
   )
 
-  const navigation = (
+  const navigation = (mobile: boolean) => (
     <div className="sidebar-nav">
       <nav aria-label="Dashboard" className="sidebar-destinations">
         <div className="sidebar-group">
@@ -702,6 +727,7 @@ export function RootLayout() {
       {safeDashboard ? (
         safeDashboard.projects.length > 0 && (
           <TrackedProjects projects={safeDashboard.projects} currentProjectName={currentProjectName}
+            compact={!mobile && desktop && currentProjectName !== null}
             collapsed={projectsCollapsed} onToggle={toggleProjects} scrollPosition={projectScroll} />
         )
       ) : isError || pageShown ? (
@@ -720,6 +746,7 @@ export function RootLayout() {
           ))}
         </div>
       )}
+      {!mobile && desktop && currentProjectName && <div ref={setProjectSlot} className="empty:hidden" />}
     </div>
   )
 
@@ -732,24 +759,24 @@ export function RootLayout() {
     <div className={`app-shell ${shellModifier}${isPublicDemo() ? ' app-shell-demo' : ''}`}>
 
       {/* ── Sidebar (desktop) ── */}
-      {!sidebarHidden && (
+      {!sidebarHidden && !focusSetup && (
       <aside id="desktop-sidebar" className="sidebar" aria-label="Primary navigation">
         <div className="sidebar-brand">
           <BrandLockup version={navigationVersion} />
         </div>
 
-        {navigation}
+        {navigation(false)}
         {accountControls(false)}
         {footer(false)}
       </aside>
       )}
 
       {/* ── Main area ── */}
-      <div className={`main-area ${agentBarVisible && currentProjectName ? 'main-area-agent-bar' : ''}`.trim()}>
+      <div className="main-area">
         {/* Topbar */}
-        <header className="topbar">
+        <header className="topbar" ref={measureTopbar}>
           <div className="topbar-left">
-            {(<Button
+            {!focusSetup && (<Button
                 className="sidebar-privacy-toggle hidden lg:inline-flex"
                 variant="ghost"
                 size="icon"
@@ -767,7 +794,7 @@ export function RootLayout() {
                 )}
               </Button>
             )}
-            <div className="topbar-brand-mobile">
+            <div className={focusSetup ? 'flex items-center gap-2' : 'topbar-brand-mobile'}>
               <BrandLockup compact />
             </div>
             <nav className="breadcrumb" aria-label="Breadcrumb">
@@ -785,6 +812,7 @@ export function RootLayout() {
           </div>
 
           <div className="topbar-actions">
+            {agentBarVisible && currentProjectName ? <Suspense fallback={null}><AeroBarHost /></Suspense> : null}
             {updateNotificationVisible && documentBuild ? (
               <ReleaseNotesBadge
                 key={JSON.stringify([updateNoticeKey, documentBuild.version, resourceLinksVisible, whatsNewOnly, canWrite, feedbackPointersVisible])}
@@ -799,9 +827,12 @@ export function RootLayout() {
             ) : availableUpdateBadge}
             <ThemeSelector />
             <TaskCenter />
-            {(<Dialog.Trigger asChild>
+            {focusSetup && safeDashboard && safeDashboard.projects.length > 0 && (
+              <Button asChild variant="ghost" size="sm"><Link to="/projects">Exit setup</Link></Button>
+            )}
+            <Dialog.Trigger asChild>
               <Button
-                className="nav-toggle lg:hidden"
+                className={focusSetup ? 'nav-toggle lg:inline-flex' : 'nav-toggle lg:hidden'}
                 variant="secondary"
                 size="icon"
                 type="button"
@@ -809,13 +840,12 @@ export function RootLayout() {
                 <Menu className="size-4" />
                 <span className="sr-only">Open navigation</span>
               </Button>
-              </Dialog.Trigger>
-            )}
+            </Dialog.Trigger>
           </div>
         </header>
 
         {/* Mobile nav overlay */}
-        {(<Dialog.Portal>
+        <Dialog.Portal>
           <Dialog.Overlay className="fixed inset-0 z-40" />
           <Dialog.Content className="mobile-nav" aria-describedby={undefined}>
           <Dialog.Title className="sr-only">Navigation</Dialog.Title>
@@ -830,12 +860,11 @@ export function RootLayout() {
             <span className="sr-only">Close navigation</span>
           </Button>
           </Dialog.Close>
-          {navigation}
+          {navigation(true)}
           {accountControls(true)}
           {footer(true)}
           </Dialog.Content>
-          </Dialog.Portal>
-        )}
+        </Dialog.Portal>
 
         {/* Page content */}
         <main
@@ -871,7 +900,7 @@ export function RootLayout() {
               </div>
             </div>
           ) : (
-            <Outlet />
+            <ProjectNavigationSlot value={projectSlot}><Outlet /></ProjectNavigationSlot>
           )}
         </main>
       </div>
@@ -1008,7 +1037,7 @@ export function RootLayout() {
       {evidenceId ? (
         <Suspense fallback={loadingAnswer}>
           {selectedEvidenceContext ? (
-            <EvidenceDetailModal evidence={selectedEvidenceContext.evidence} project={selectedEvidenceContext.project} onClose={closeDrawer} onClosed={restoreDetailFocus} />
+            <EvidenceDetailModal key={JSON.stringify([evidenceId, evidenceTab])} initialTab={evidenceTab} evidence={selectedEvidenceContext.evidence} project={selectedEvidenceContext.project} onClose={closeDrawer} onClosed={restoreDetailFocus} />
           ) : evidenceLoading ? loadingAnswer : (
             <Drawer open title="Answer unavailable" subtitle="Query evidence" onClose={closeDrawer} onClosed={restoreDetailFocus}>
               <p role="alert" className="text-copy-14 text-secondary">{evidenceError || evidenceProjectError ? 'Could not load this answer.' : 'This answer is not in the available query evidence.'}</p>
@@ -1020,7 +1049,6 @@ export function RootLayout() {
 
       <RunNotificationObserver />
       <Toaster />
-      {agentBarVisible && currentProjectName ? <Suspense fallback={null}><AeroBarHost /></Suspense> : null}
     </div>
     </Dialog.Root>
   )

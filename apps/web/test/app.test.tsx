@@ -199,7 +199,7 @@ test('overview route renders the premium portfolio dashboard', async () => {
   const html = await renderApp('/')
 
   expect(html).toContain('Open navigation')
-  expect(html).toMatch(/Visibility across all projects/)
+  expect(html).toMatch(/Latest check for each project/)
   // Every service is healthy, so Infrastructure stays out of the way.
   expect(html).not.toMatch(/Infrastructure/)
   expect(html).toMatch(/Citypoint Dental NYC/)
@@ -250,12 +250,12 @@ test('the sidebar shows the version once, in the brand lockup, and keeps the pro
 })
 
 test('project route renders a concise visibility summary with progressive detail', async () => {
-  const html = await renderApp('/projects/project_citypoint')
+  const html = await renderApp('/projects/project_citypoint', {}, undefined, {}, seedProjectList)
 
   expect(html).toMatch(/Citypoint Dental NYC/)
-  // The compact Aero bar is fixed to the viewport, so project content reserves
-  // a matching bottom lane instead of letting the bar cover the final row.
-  expect(html).toMatch(/<div class="main-area main-area-agent-bar">/)
+  const page = document.createElement('div')
+  page.innerHTML = html
+  expect(within(page.querySelector('header.topbar')!).getByRole('button', { name: 'Ask Aero about Citypoint Dental NYC…' })).toBeTruthy()
   expect(html).toMatch(/<main id="content" class="page-shell">/)
   // The tab is labelled for what it shows. The route id stays `overview` —
   // embed configs pass that id on the wire (CANONRY_EMBED_PROJECT_TABS), so
@@ -339,13 +339,14 @@ test('traffic route offers a source-agnostic connect entry point', async () => {
   expect(html).not.toMatch(/Cloud Run logs or the WordPress Traffic Logger plugin/)
 })
 
-test('settings route renders the shared Google OAuth configuration card', async () => {
-  const html = await renderApp('/settings')
-
+test('settings links open the Google OAuth editor separately from host configuration', async () => {
+  const html = await renderApp('/settings#google')
   expect(html).toMatch(/Google OAuth/)
+  expect(html).toMatch(/Save Google OAuth app/)
   // The config folder is named by how it is chosen, since a server can start with CANONRY_CONFIG_DIR.
-  expect(html).toMatch(/config\.yaml in the config folder: ~\/\.canonry, or the folder CANONRY_CONFIG_DIR names/)
-  expect(html).toMatch(/Configure Google OAuth|Update OAuth app/)
+  const host = await renderApp('/settings#self-hosting')
+  expect(host).toMatch(/config\.yaml in the config folder: ~\/\.canonry, or the folder CANONRY_CONFIG_DIR names/)
+  expect(host).not.toMatch(/Save Google OAuth app/)
 })
 
 test('setup route skips completed health checks and starts at project creation', async () => {

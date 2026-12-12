@@ -43,15 +43,14 @@ test('saving the OpenRouter key offers project model selection without choosing 
   })
   onTestFinished(restore)
   await renderSettings(fixture)
-  // Nothing is connected, so the provider catalog is already open.
-  await screen.findByRole('searchbox', { name: 'Add provider' })
-  const provider = screen.getByText('OpenRouter').closest('#provider-openrouter') as HTMLElement
-  fireEvent.click(within(provider).getByRole('button', { name: 'Configure' }))
+  const router = await screen.findByRole('button', { name: 'Configure OpenRouter' })
+  fireEvent.click(router)
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Selected setting' })))
   expect(screen.queryByRole('textbox', { name: 'Model (optional)' })).toBeNull()
   fireEvent.change(await screen.findByLabelText('API key'), { target: { value: 'openrouter-test-key' } })
   expect(screen.queryByText('Instance model')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Save connection', exact: true }))
-  const destination = await screen.findByRole('link', { name: 'Choose project models' })
+  const destination = await screen.findByRole('link', { name: 'Project settings' })
   expect(destination.getAttribute('href')).toBe(`/projects/${encodeURIComponent(fixture.dashboard.projects[0]!.project.name)}/settings#answer-engines`)
   await waitFor(() => expect(writes).toEqual([{ path: '/api/v1/settings/providers/openrouter', method: 'PUT', body: { apiKey: 'openrouter-test-key', expectedRevision: 'saved-revision' } }]))
 })
@@ -79,18 +78,19 @@ test.each([true, false])('shows saved models for the selected project with conne
   })
   onTestFinished(restore)
   await renderSettings(fixture)
-  expect(await screen.findByText('Gemini 2.5 Flash via OpenRouter · Claude Sonnet 4 via OpenRouter')).toBeTruthy()
+  expect(await screen.findByText('Gemini 2.5 Flash via OpenRouter')).toBeTruthy()
+  expect(screen.getByText('Claude Sonnet 4 via OpenRouter')).toBeTruthy()
   const project = screen.getByRole('combobox', { name: 'Project' })
   fireEvent.change(project, { target: { value: second.name } })
   expect(screen.getByText('Gemini 2.5 Flash via OpenRouter')).toBeTruthy()
   expect(screen.queryByText(/Claude Sonnet 4 via OpenRouter/)).toBeNull()
-  expect(screen.getByRole('link', { name: 'Choose project models' }).getAttribute('href')).toBe(`/projects/${encodeURIComponent(second.name)}/settings#answer-engines`)
+  expect(screen.getByRole('link', { name: 'Project settings' }).getAttribute('href')).toBe(`/projects/${encodeURIComponent(second.name)}/settings#answer-engines`)
   fireEvent.change(project, { target: { value: third.name } })
   expect(screen.getByText('No models selected')).toBeTruthy()
   expect(screen.queryByText('Gemini 2.5 Flash via OpenRouter')).toBeNull()
 })
 
-test.each(['ok', 'error'] as const)('shows every connection and %s service health without opening anything, and links browser connections to the Chrome row', async state => {
+test.each(['ok', 'error'] as const)('opens %s service health and the Chrome editor from the same settings index', async state => {
   const fixture = createDashboardFixture()
   fixture.health.workerStatus = { label: 'Worker', state, detail: state === 'ok' ? 'Worker is healthy.' : 'Worker heartbeat has stopped.' }
   const browser = connectionFixture({ name: 'cdp:chatgpt', displayName: 'ChatGPT (Browser)', mode: 'browser' })
@@ -102,14 +102,11 @@ test.each(['ok', 'error'] as const)('shows every connection and %s service healt
   })
   onTestFinished(restore)
   const router = await renderSettings(fixture)
-  const connections = screen.getByRole('region', { name: 'Search and browser connections' })
-  const health = screen.getByRole('region', { name: 'Service health' })
-  expect(screen.queryByText('Search and browser connections', { selector: 'summary' })).toBeNull()
-  expect(screen.queryByText('Service health', { selector: 'summary' })).toBeNull()
-  expect(within(connections).getByRole('heading', { name: 'Google OAuth' })).toBeTruthy()
-  expect(within(connections).getByRole('heading', { name: 'Bing Webmaster Tools' })).toBeTruthy()
-  const chrome = within(connections).getByRole('heading', { name: 'ChatGPT in Chrome' }).closest('#browser-connection') as HTMLElement
-  expect(within(chrome).getByRole('button', { name: 'Configure' })).toBeTruthy()
+  const index = screen.getByRole('navigation', { name: 'Settings index' })
+  expect(within(index).getByRole('button', { name: 'Google OAuth' })).toBeTruthy()
+  expect(within(index).getByRole('button', { name: 'Bing Webmaster Tools' })).toBeTruthy()
+  fireEvent.click(within(index).getByRole('button', { name: 'Service health' }))
+  const health = await screen.findByRole('region', { name: 'Service health' })
   if (state === 'error') expect(within(health).getByText('Worker heartbeat has stopped.')).toBeTruthy()
   else {
     expect(within(health).getAllByText('Healthy')).toHaveLength(2)
@@ -119,5 +116,94 @@ test.each(['ok', 'error'] as const)('shows every connection and %s service healt
 
   fireEvent.click(await screen.findByRole('link', { name: 'Browser settings' }))
   await waitFor(() => expect(router.state.location.hash).toBe('browser-connection'))
-  expect(document.getElementById('browser-connection')).toBe(chrome)
+  const chrome = await screen.findByRole('heading', { name: 'ChatGPT in Chrome' })
+  expect(chrome.closest('#browser-connection')).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Configure' })).toBeTruthy()
+  expect(screen.queryByRole('region', { name: 'Service health' })).toBeNull()
+})
+
+
+test('editing OpenRouter project defaults keeps other engines, the displayed revision and filtered choices', async () => {
+  const fixture = createDashboardFixture()
+  const project = fixture.dashboard.projects[0]!.project
+  project.configRevision = 8
+  project.providers = ['gemini', 'openrouter:google/gemini-2.5-flash', 'exa:standard']
+  const connection = connectionFixture({ name: 'openrouter', displayName: 'OpenRouter', kind: 'model-gateway', usage: {
+    projectCount: 1, projects: [{ name: project.name, displayName: project.displayName ?? project.name, providers: ['openrouter:google/gemini-2.5-flash'], sources: ['project'] }],
+  } })
+  const settings = settingsFixture([connection])
+  settings.providerCatalog[0]!.knownModels = [
+    { id: 'google/gemini-2.5-flash', displayName: 'Gemini 2.5 Flash', tier: 'standard' },
+    { id: 'anthropic/claude-sonnet-4', displayName: 'Claude Sonnet 4', tier: 'standard' },
+    { id: 'openai/gpt-5-mini', displayName: 'GPT-5 Mini', tier: 'standard' },
+  ]
+  const writes: unknown[] = []
+  onTestFinished(mockFetch((url, init) => {
+    const path = pathOf(url)
+    if (path === '/api/v1/settings') return jsonResponse(settings)
+    if (path === `/api/v1/projects/${encodeURIComponent(project.name)}` && init?.method === 'PATCH') {
+      writes.push(JSON.parse(String(init.body)))
+      connection.usage.projects[0]!.providers = ['openrouter:anthropic/claude-sonnet-4', 'openrouter:openai/gpt-5-mini']
+      return jsonResponse({ ...project, configRevision: 9, providers: ['gemini', 'exa:standard', 'openrouter:anthropic/claude-sonnet-4', 'openrouter:openai/gpt-5-mini'] })
+    }
+    throw new Error(`Unexpected fetch: ${init?.method} ${path}`)
+  }))
+  await renderSettings(fixture)
+  fireEvent.click(await screen.findByRole('button', { name: 'Choose models' }))
+  const drawer = within(await screen.findByRole('dialog', { name: 'Answer engines' }))
+  fireEvent.click(drawer.getByRole('checkbox', { name: 'Gemini 2.5 Flash' }))
+  fireEvent.click(drawer.getByRole('checkbox', { name: 'Claude Sonnet 4' }))
+  fireEvent.change(drawer.getByRole('searchbox', { name: 'Search OpenRouter models' }), { target: { value: 'openai' } })
+  fireEvent.click(drawer.getByRole('checkbox', { name: 'GPT-5 Mini' }))
+  expect(drawer.getByText('Removing Gemini 2.5 Flash')).toBeTruthy()
+  expect(writes).toEqual([])
+  fireEvent.click(drawer.getByRole('button', { name: 'Save engines' }))
+  await waitFor(() => expect(writes).toEqual([{ expectedConfigRevision: 8, providers: ['gemini', 'exa:standard', 'openrouter:anthropic/claude-sonnet-4', 'openrouter:openai/gpt-5-mini'] }]))
+  fireEvent.click(screen.getByText('Shared account usage', { selector: 'summary' }))
+  expect(await screen.findByText('Claude Sonnet 4 via OpenRouter · GPT-5 Mini via OpenRouter')).toBeTruthy()
+})
+
+test('pinning automatic defaults keeps disconnected direct engines with preferences and requires explicit routes', async () => {
+  const fixture = createDashboardFixture()
+  const project = fixture.dashboard.projects[0]!.project
+  project.providers = []
+  project.providerModels = { openai: 'gpt-5-mini', 'openrouter:google/gemini-2.5-flash': 'google/gemini-2.5-flash' }
+  project.providerDispatchModes = { claude: 'batch' }
+  const settings = settingsFixture([
+    connectionFixture({ name: 'openrouter', displayName: 'OpenRouter', kind: 'model-gateway' }),
+    connectionFixture({ name: 'gemini', displayName: 'Gemini' }),
+    connectionFixture({ name: 'openai', displayName: 'OpenAI', configured: false, apiKeyConfigured: false }),
+    connectionFixture({ name: 'claude', displayName: 'Claude', configured: false, apiKeyConfigured: false }),
+    connectionFixture({ name: 'perplexity', displayName: 'Perplexity', configured: false, apiKeyConfigured: false }),
+    connectionFixture({ name: 'exa', displayName: 'Exa', kind: 'answer-service' }),
+  ])
+  settings.providerCatalog[0]!.knownModels = [
+    { id: 'google/gemini-2.5-flash', displayName: 'Gemini 2.5 Flash', tier: 'standard' },
+    { id: 'openai/gpt-5-mini', displayName: 'GPT-5 Mini', tier: 'standard' },
+  ]
+  const writes: unknown[] = []
+  onTestFinished(mockFetch((url, init) => {
+    const path = pathOf(url)
+    if (path === '/api/v1/settings') return jsonResponse(settings)
+    if (path === `/api/v1/projects/${encodeURIComponent(project.name)}` && init?.method === 'PATCH') {
+      const body = JSON.parse(String(init.body))
+      writes.push(body)
+      return jsonResponse({ ...project, configRevision: project.configRevision + 1, providers: body.providers })
+    }
+    throw new Error(`Unexpected fetch: ${init?.method} ${path}`)
+  }))
+  await renderSettings(fixture)
+  fireEvent.click(await screen.findByRole('button', { name: 'Choose models' }))
+  const drawer = within(await screen.findByRole('dialog', { name: 'Answer engines' }))
+  expect(drawer.getByText(/OpenAI, Claude will resume when reconnected/)).toBeTruthy()
+  fireEvent.click(drawer.getByRole('checkbox', { name: 'GPT-5 Mini' }))
+  fireEvent.click(drawer.getByRole('button', { name: 'Save engines' }))
+  expect((await drawer.findByRole('alert')).textContent).toBe('Saving would remove preferences for openrouter:google/gemini-2.5-flash. Review the engines in Project settings.')
+  expect(writes).toEqual([])
+  fireEvent.click(drawer.getByRole('checkbox', { name: 'Gemini 2.5 Flash' }))
+  fireEvent.click(drawer.getByRole('button', { name: 'Save engines' }))
+  await waitFor(() => expect(writes).toEqual([{
+    expectedConfigRevision: project.configRevision,
+    providers: ['gemini', 'openai', 'claude', 'openrouter:openai/gpt-5-mini', 'openrouter:google/gemini-2.5-flash'],
+  }]))
 })

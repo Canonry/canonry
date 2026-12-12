@@ -2,13 +2,15 @@ import { useMemo, useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate, useSearch } from '@tanstack/react-router'
-import { RunKinds, RunStatuses, type RunKind, type RunStatus } from '@canonry/canonry-contracts'
-import { getApiV1ProjectsOptions, getApiV1RunsOptions } from '@canonry/canonry-api-client/react-query'
+import { RunKinds, RunStatuses, RunTriggers, type RunKind, type RunStatus } from '@canonry/canonry-contracts'
+import { getApiV1ProjectsByNameRuns } from '@canonry/canonry-api-client'
+import { getApiV1ProjectsOptions, getApiV1ProjectsByNameRunsQueryKey, getApiV1RunsOptions } from '@canonry/canonry-api-client/react-query'
 
 import { MANAGED_SWEEPS_COPY } from '../components/project/ManagedSweepStatus.js'
 import { Button } from '../components/ui/button.js'
 import { Card } from '../components/ui/card.js'
 import { WriteButton } from '../components/shared/AccessControls.js'
+import { DataTablePagination, useClientTable } from '../components/shared/DataTableControls.js'
 import { RunDetailLink } from '../components/shared/RunDetailLink.js'
 import { StatusBadge } from '../components/shared/StatusBadge.js'
 import { InfoTooltip } from '../components/shared/InfoTooltip.js'
@@ -28,6 +30,12 @@ type RunsSearch = {
   runProject?: string
   runWindow?: string
   runQuery?: string
+}
+
+const RUN_LIMIT = 1000
+
+function pollInterval(rows: readonly { status: RunStatus }[] | undefined) {
+  return rows?.some(run => run.status === RunStatuses.queued || run.status === RunStatuses.running) ? 3000 : RUNS_STALE_MS
 }
 
 const RUN_WINDOWS = {
@@ -106,16 +114,42 @@ export function RunsPage() {
     initialData: initialDashboard?.projects.map(({ project }) => project),
     initialDataUpdatedAt: 0,
   })
-  const runsQuery = useQuery({
-    ...getApiV1RunsOptions({ client: heyClient, query: { limit: 1000, since } }),
-    // The bootstrap model only carries answer-visibility runs. It keeps SSR
-    // and first paint useful, then `initialDataUpdatedAt: 0` forces the live
-    // all-kind history request immediately.
-    initialData: initialDashboard?.runs,
+  const allProjects = projectId === 'all'
+  const project = allProjects ? undefined : projectsQuery.data?.find(item => item.id === projectId)
+  const filters = {
+    limit: RUN_LIMIT,
+    since,
+    kind: kind === 'all' ? undefined : kind,
+    status: status === 'all' ? undefined : status,
+  }
+  const globalRuns = useQuery({
+    ...getApiV1RunsOptions({ client: heyClient, query: filters }),
+    enabled: allProjects,
+    initialData: allProjects && status === 'all' && kind === 'all' && window === '30d' ? initialDashboard?.runs : undefined,
     initialDataUpdatedAt: 0,
     staleTime: RUNS_STALE_MS,
-    refetchInterval: (result) => result.state.data?.some((run) => run.status === RunStatuses.queued || run.status === RunStatuses.running) ? 3000 : RUNS_STALE_MS,
+    refetchInterval: result => pollInterval(result.state.data),
   })
+  const projectRequest = { client: heyClient, path: { name: project?.name ?? '' }, query: filters }
+  const projectRuns = useQuery({
+    queryKey: [...getApiV1ProjectsByNameRunsQueryKey(projectRequest), 'non-probe'],
+    queryFn: async ({ signal }) => {
+      // Project history is oldest first and includes probes. Widen a full
+      // window only when probes have displaced checks that should be shown.
+      for (let limit = RUN_LIMIT; ; limit *= 2) {
+        const { data } = await getApiV1ProjectsByNameRuns({
+          ...projectRequest, query: { ...filters, limit }, signal, throwOnError: true,
+        })
+        const eligible = data.filter(run => run.trigger !== RunTriggers.probe)
+        if (data.length < limit || eligible.length >= RUN_LIMIT) return eligible.slice(-RUN_LIMIT).reverse()
+      }
+    },
+    enabled: !!project,
+    staleTime: RUNS_STALE_MS,
+    refetchInterval: result => pollInterval(result.state.data),
+  })
+  const runsQuery = allProjects ? globalRuns : projectRuns
+  const history = !allProjects && !project && projectsQuery.isError ? projectsQuery : runsQuery
   const triggerAllRunsMutation = useTriggerAllRuns()
   const [runAllOpen, setRunAllOpen] = useState(false)
   const runAllOpener = useRef<HTMLButtonElement | null>(null)
@@ -125,9 +159,11 @@ export function RunsPage() {
     [projectsQuery.data],
   )
   const runs = useMemo(
-    () => (runsQuery.data ?? []).map((run) => 'projectName' in run
-      ? run as RunListItemVm
-      : toRunListItem(run, projectsById.get(run.projectId) ?? 'Unknown project')),
+    () => {
+      return (runsQuery.data ?? []).map((run) => 'projectName' in run
+        ? run as RunListItemVm
+        : toRunListItem(run, projectsById.get(run.projectId) ?? 'Unknown project'))
+    },
     [projectsById, runsQuery.data],
   )
   const normalizedQuery = query.trim().toLowerCase()
@@ -139,6 +175,14 @@ export function RunsPage() {
     return [run.summary, run.projectName, run.kindLabel, run.statusDetail]
       .some((value) => value.toLowerCase().includes(normalizedQuery))
   })
+  const table = useClientTable({ rows: filteredRuns })
+  const tableRef = useRef<HTMLTableElement>(null)
+  const selection = JSON.stringify([window, projectId, kind, status, query])
+  const [previousSelection, setPreviousSelection] = useState(selection)
+  if (previousSelection !== selection) {
+    setPreviousSelection(selection)
+    table.setPage(1)
+  }
   const hasFilters = status !== 'all' || kind !== 'all' || projectId !== 'all' || query.trim() !== '' || window !== '30d'
 
   const setSearch = (patch: RunsSearch) => {
@@ -149,7 +193,7 @@ export function RunsPage() {
     })
   }
 
-  if (projectsQuery.isLoading || runsQuery.isLoading) {
+  if (projectsQuery.isLoading) {
     return (
       <div className="page-skeleton">
         <div className="page-skeleton-header">
@@ -241,6 +285,7 @@ export function RunsPage() {
             className="run-filter-control"
           >
             <option value="all">All projects</option>
+            {!allProjects && !project ? <option value={projectId}>Unavailable project</option> : null}
             {(projectsQuery.data ?? []).map((project) => <option key={project.id} value={project.id}>{project.displayName || project.name}</option>)}
           </select>
           <select
@@ -267,17 +312,22 @@ export function RunsPage() {
           ) : null}
         </div>
 
-        {runsQuery.isError ? (
-          <Card className="surface-card empty-card">
-            <h2>Run history unavailable</h2>
-            <p>{extractErrorMessage(runsQuery.error)}</p>
-            <Button variant="outline" onClick={() => void runsQuery.refetch()}>Try again</Button>
-          </Card>
+        {runsQuery.data?.length === RUN_LIMIT && !history.isError ? (
+          <p className="my-3 text-copy-13 text-secondary">History and search cover only the latest {RUN_LIMIT.toLocaleString('en-US')} runs for these filters. Narrow the date range to see a smaller set.</p>
         ) : null}
 
-          {!runsQuery.isError && filteredRuns.length > 0 ? (
+        {history.isError ? (
+          <Card className="surface-card empty-card">
+            <h2>Run history unavailable</h2>
+            <p>{extractErrorMessage(history.error)}</p>
+            <Button variant="outline" onClick={() => void history.refetch()}>Try again</Button>
+          </Card>
+        ) : runsQuery.isLoading ? (
+          <p className="py-4 text-copy-14 text-secondary" role="status">Loading runs…</p>
+        ) : filteredRuns.length > 0 ? (
+          <>
             <div className="data-table-wrapper">
-              <table className="data-table runs-table">
+              <table ref={tableRef} tabIndex={-1} className="data-table runs-table scroll-mt-24">
                 <caption className="sr-only">Recent runs across projects</caption>
                 <thead><tr>
                   <th scope="col">Run</th>
@@ -287,7 +337,7 @@ export function RunsPage() {
                   <th scope="col">Duration</th>
                   <th scope="col">Trigger</th>
                 </tr></thead>
-                <tbody>{filteredRuns.map((run) => (
+                <tbody>{table.rows.map((run) => (
                   <tr key={run.id}>
                     <td>
                       <RunDetailLink run={run} projectName={projectsQuery.data?.find(project => project.id === run.projectId)?.name}
@@ -311,12 +361,25 @@ export function RunsPage() {
                 ))}</tbody>
               </table>
             </div>
-          ) : !runsQuery.isError ? (
-            <Card className="surface-card empty-card">
-              <h2>{hasFilters ? 'No runs match these filters' : 'No recent runs'}</h2>
-              <p>{hasFilters ? 'Change or clear the filters to see more runs.' : 'Start a check from a project, or choose a wider date range.'}</p>
-            </Card>
-          ) : null}
+            <DataTablePagination
+              page={table.page}
+              pageSize={table.pageSize}
+              visibleRows={table.rows.length}
+              totalRows={table.totalRows}
+              itemLabel="runs"
+              onPageChange={page => {
+                table.setPage(page)
+                tableRef.current?.focus({ preventScroll: true })
+                tableRef.current?.scrollIntoView?.({ block: 'start' })
+              }}
+            />
+          </>
+        ) : (
+          <Card className="surface-card empty-card">
+            <h2>{hasFilters ? 'No runs match these filters' : 'No recent runs'}</h2>
+            <p>{hasFilters ? 'Change or clear the filters to see more runs.' : 'Start a check from a project, or choose a wider date range.'}</p>
+          </Card>
+        )}
       </section>
     </div>
   )

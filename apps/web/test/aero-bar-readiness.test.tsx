@@ -71,7 +71,7 @@ async function renderWithProviderReadiness(data: AgentProvidersResponse | null, 
   return { ...rendered, router }
 }
 
-test('the bar names the project by its display name, not its slug', async () => {
+test('the panel names the project and freezes each prompt’s scope while the report changes', async () => {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   queryClient.setQueryData(getApiV1ProjectsByNameAgentProvidersQueryKey({ client: heyClient, path: { name: PROJECT_NAME } }), {
     providers: [{ id: 'openai', label: 'OpenAI', defaultModel: 'gpt-5.4', configured: true, keySource: 'config' }],
@@ -95,8 +95,28 @@ test('the bar names the project by its display name, not its slug', async () => 
     </QueryClientProvider>,
   )
 
-  expect(await screen.findByRole('button', { name: 'Ask Aero about Citypoint Dental…' })).toBeTruthy()
-  expect(screen.queryByRole('button', { name: /Ask Aero about citypoint/ })).toBeNull()
+  const prompt = vi.spyOn(aero, 'promptAero').mockRejectedValue(new Error('Provider temporarily unavailable'))
+  vi.spyOn(aero, 'fetchAeroTranscript').mockResolvedValue(EMPTY_TRANSCRIPT)
+  const trigger = await screen.findByRole('button', { name: 'Ask Aero about Citypoint Dental…' })
+  await act(async () => { fireEvent.click(trigger) })
+  const input = screen.getByRole('textbox', { name: 'Message Aero' }) as HTMLTextAreaElement
+  fireEvent.click(screen.getByRole('button', { name: /Which queries lost citations/ }))
+  expect(input.value).toContain('Which queries lost citations')
+  expect(prompt).not.toHaveBeenCalled()
+  fireEvent.change(input, { target: { value: 'Show the dates for this comparison' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+  await screen.findByRole('button', { name: 'Retry' })
+  await act(async () => { await router.navigate({ to: '.', search: { queryClass: 'branded' } }) })
+  expect(screen.getByText('Citypoint Dental · Whole site · Branded')).toBeTruthy()
+  expect(screen.getByText('Whole site · All queries')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  await waitFor(() => expect(prompt).toHaveBeenCalledTimes(2))
+  expect(prompt.mock.lastCall?.[0]).toMatchObject({
+    prompt: 'Show the dates for this comparison', scope: 'read-only',
+    context: { view: 'visibility', selection: { scope: 'project', queryClass: 'all' } },
+  })
+  fireEvent.keyDown(input, { key: 'Escape' })
+  await waitFor(() => expect(document.activeElement).toBe(trigger))
 })
 
 test('does not advertise a working Aero prompt when no agent provider is configured', async () => {
@@ -115,13 +135,11 @@ test('does not advertise a working Aero prompt when no agent provider is configu
     defaultProvider: null,
   })
 
+  fireEvent.click(screen.getByRole('button', { name: /Ask Aero/i }))
   const status = screen.getByRole('status')
-  expect(within(status).getByText('Aero')).toBeTruthy()
   const help = 'Aero is the built-in analyst for answer engine optimization (AEO). Connect Anthropic (Claude), OpenAI, Google (Gemini), Z.ai (GLM), or OpenRouter to ask about these results. Other answer engines run AI Visibility checks only.'
-  expect(screen.queryByText(help)).toBeNull()
-  fireEvent.focus(within(status).getByRole('button', { name: help }))
-  expect(screen.getByText(help)).toBeTruthy()
-  expect(screen.queryByRole('button', { name: /Ask Aero/i })).toBeNull()
+  expect(within(status).getByText(help)).toBeTruthy()
+  expect(screen.queryByRole('textbox', { name: 'Message Aero' })).toBeNull()
 
   fireEvent.click(screen.getByRole('link', { name: 'Set up Aero' }))
   await waitFor(() => expect(router.state.location.pathname).toBe('/settings'))
@@ -133,12 +151,11 @@ test('a credential that cannot change settings is told who can set up Aero', asy
     defaultProvider: null,
   }, null, { id: 'reader', scopes: ['read'], projectId: null, readOnly: true })
 
+  fireEvent.click(screen.getByRole('button', { name: /Ask Aero/i }))
   const status = screen.getByRole('status')
   expect(within(status).getByText('Ask an administrator to set up Aero.')).toBeTruthy()
   expect(within(status).queryByRole('link', { name: 'Set up Aero' })).toBeNull()
-  expect(within(status).getByRole('button', {
-    name: 'Aero is the built-in analyst for answer engine optimization (AEO). Connect OpenAI to ask about these results. Other answer engines run AI Visibility checks only.',
-  })).toBeTruthy()
+  expect(within(status).getByText('Aero is the built-in analyst for answer engine optimization (AEO). Connect OpenAI to ask about these results. Other answer engines run AI Visibility checks only.')).toBeTruthy()
 })
 
 test('shows the prompt affordance only after provider readiness is confirmed', async () => {
@@ -163,8 +180,9 @@ test('names the missing key when the default provider is a pin with no key', asy
     defaultProvider: 'openai',
   }, 'admin')
 
+  fireEvent.click(screen.getByRole('button', { name: /Ask Aero/i }))
   expect(screen.getByRole('status').textContent).toContain('Aero is set to OpenAI, which has no API key.')
-  expect(screen.queryByRole('button', { name: /Ask Aero/i })).toBeNull()
+  expect(screen.queryByRole('textbox', { name: 'Message Aero' })).toBeNull()
   // Settings cannot add every agent provider's key, so it is not offered.
   expect(screen.queryByRole('link', { name: 'Set up Aero' })).toBeNull()
 })
@@ -191,11 +209,12 @@ test('does not show a view-only user provider state or administrator settings', 
 
 test('managed sweeps hides the Aero sweep shortcut while retaining read shortcuts', async () => {
   window.__CANONRY_CONFIG__ = { dashboard: { managedSweeps: true } }
+  vi.spyOn(aero, 'fetchAeroTranscript').mockResolvedValue(EMPTY_TRANSCRIPT)
   await renderWithProviderReadiness({
     providers: [{ id: 'openai', label: 'OpenAI', defaultModel: 'gpt-5.4', configured: true, keySource: 'config' }],
     defaultProvider: 'openai',
   })
-  fireEvent.click(screen.getByRole('button', { name: /Ask Aero about citypoint/i }))
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Ask Aero about citypoint/i })) })
   fireEvent.change(screen.getByPlaceholderText('Ask Aero, or / for commands…'), { target: { value: '/' } })
   expect(screen.getByText('/status')).toBeTruthy()
   expect(screen.queryByText('/run-sweep')).toBeNull()
@@ -250,10 +269,7 @@ test.each([
 
 test.each([false, true])('managed=%s uses the effective Aero scope even with a saved write preference', async managed => {
   const { prompt, input } = await openAeroWithSavedWriteScope(managed)
-  // The context strip is gone in every mode, so neither the scope control nor
-  // the project/provider line it carried should render.
-  expect(screen.queryByRole('button', { name: /Can make changes|Read only/ })).toBeNull()
-  expect(screen.queryByText('Read only')).toBeNull()
+  expect(screen.getByText('Read-only')).toBeTruthy()
   // Managed deployments additionally hide the provider picker, and with it the
   // title that named the exact model behind Aero.
   const picker = screen.queryByRole('button', { name: /^Aero model:/ })
@@ -265,7 +281,7 @@ test.each([false, true])('managed=%s uses the effective Aero scope even with a s
   }
   fireEvent.change(input, { target: { value: 'Show the latest check results' } })
   fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-  await waitFor(() => expect(prompt).toHaveBeenCalledWith(expect.objectContaining({ scope: managed ? 'read-only' : 'all' })))
+  await waitFor(() => expect(prompt).toHaveBeenCalledWith(expect.objectContaining({ scope: 'read-only' })))
 })
 
 // react-markdown is CommonMark-only: without remark-gfm a piped table has no
@@ -331,13 +347,13 @@ test.each([false, true])('managed=%s honors a saved provider override only when 
   })))
 })
 
-test('operator mode retains the exact Aero sweep shortcut and saved write scope', async () => {
+test('the operator sweep shortcut routes to project review even with a historical write preference', async () => {
   const { prompt, input } = await openAeroWithSavedWriteScope(false)
   fireEvent.change(input, { target: { value: '/run-sweep' } })
   fireEvent.keyDown(input, { key: 'Enter' })
-  await waitFor(() => expect(prompt).toHaveBeenCalledWith(expect.objectContaining({
-    prompt: 'Run a new AI Visibility check for this project now and tell me when it lands.', scope: 'all',
-  })))
+  expect(screen.getByText('Entire project · citypoint')).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'Open AI Visibility' }).getAttribute('href')).toBe('/projects/citypoint')
+  expect(prompt).not.toHaveBeenCalled()
 })
 
 const READY_AERO = {
@@ -345,6 +361,59 @@ const READY_AERO = {
   defaultProvider: 'openai' as const,
 }
 const EMPTY_TRANSCRIPT = { messages: [], modelProvider: 'openai', modelId: 'model', updatedAt: null }
+
+test.each([null, 'conversation-nyc'])('operator prompts wait for a successful transcript and send its exact identity (%s)', async conversationId => {
+  const pending = gate()
+  vi.spyOn(aero, 'fetchAeroTranscript')
+    .mockImplementationOnce(async () => { await pending.wait; throw new Error('Conversation unavailable') })
+    .mockResolvedValue({ ...EMPTY_TRANSCRIPT, conversationId })
+  const prompt = vi.spyOn(aero, 'promptAero').mockResolvedValue(undefined)
+  await openAero()
+  const input = screen.getByRole('textbox', { name: 'Message Aero' })
+  const send = screen.getByRole('button', { name: 'Send' })
+  const draft = 'Which queries lost citations for Citypoint Dental?'
+  fireEvent.change(input, { target: { value: draft } })
+  expect(send.hasAttribute('disabled')).toBe(true)
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(prompt).not.toHaveBeenCalled()
+
+  await act(async () => { pending.open() })
+  expect(await screen.findByText('Conversation unavailable')).toBeTruthy()
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(send.hasAttribute('disabled')).toBe(true)
+  expect(prompt).not.toHaveBeenCalled()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Reload conversation' }))
+  await waitFor(() => expect(send.hasAttribute('disabled')).toBe(false))
+  expect(screen.queryByText('Conversation unavailable')).toBeNull()
+  fireEvent.click(send)
+  await waitFor(() => expect(prompt).toHaveBeenCalledTimes(1))
+  expect(prompt.mock.calls[0][0]).toMatchObject({ conversationId, prompt: draft })
+})
+
+test.each([null, 'replacement'])('stale operator prompt waits for the current conversation (%s) before resubmission', async conversationId => {
+  const transcript = vi.spyOn(aero, 'fetchAeroTranscript')
+    .mockResolvedValueOnce({ ...EMPTY_TRANSCRIPT, conversationId: 'previous', updatedAt: SAVED_AT, messages: [finalAnswer('Earlier dental results.')] })
+    .mockRejectedValueOnce(new Error('Could not refresh this conversation'))
+    .mockResolvedValue({ ...EMPTY_TRANSCRIPT, conversationId, updatedAt: conversationId ? SAVED_AT : null, messages: conversationId ? [finalAnswer('New dental results.')] : [] })
+  const prompt = vi.spyOn(aero, 'promptAero')
+    .mockRejectedValueOnce(new api.ApiError('The active conversation changed. Reload the conversation before sending.', 400, 'VALIDATION_ERROR'))
+    .mockResolvedValue(undefined)
+  const draft = 'Which queries lost citations for Citypoint Dental?'
+  await askAero(draft)
+  await screen.findByText('Could not refresh this conversation')
+  const input = screen.getByRole('textbox', { name: 'Message Aero' }) as HTMLTextAreaElement
+  expect(input.value).toBe(draft)
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(prompt).toHaveBeenCalledTimes(1)
+  fireEvent.click(screen.getByRole('button', { name: 'Reload conversation' }))
+  await waitFor(() => expect(screen.queryByText('Earlier dental results.')).toBeNull())
+  if (conversationId) expect(screen.getByText('New dental results.')).toBeTruthy()
+  expect(transcript).toHaveBeenCalledTimes(3)
+  expect(prompt).toHaveBeenCalledTimes(1)
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Send' })) })
+  expect(prompt.mock.calls.map(([turn]) => [turn.conversationId, turn.prompt])).toEqual([['previous', draft], [conversationId, draft]])
+})
 
 test('chooses an Aero OpenRouter model independently and includes it in the copied CLI command', async () => {
   vi.spyOn(aero, 'fetchAeroTranscript').mockResolvedValue(EMPTY_TRANSCRIPT)
@@ -522,10 +591,7 @@ test('keeps intermediate responses and renders a completed tool call once, behin
     onEvent({ type: 'aero_turn_status', status: { reason: 'completed', toolCalls: 1, modelCalls: 2, durationMs: 2 } })
     transcript.mockResolvedValue({ ...EMPTY_TRANSCRIPT, messages: [assistant, tool, answer] })
   })
-  await renderWithProviderReadiness(READY_AERO)
-  fireEvent.click(screen.getByRole('button', { name: /Ask Aero/ }))
-  fireEvent.change(screen.getByRole('textbox', { name: 'Message Aero' }), { target: { value: 'Check this market' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+  await askAero('Check this market')
   await screen.findByText('No active insights.')
   expect(screen.getByText('Checking the selected market.')).toBeTruthy()
   // The live event and the persisted call are one step, collapsed under one header.
@@ -662,7 +728,7 @@ function streamScriptedTurn(rounds: ScriptedRound[], answer: string) {
 
 async function openAero() {
   await renderWithProviderReadiness(READY_AERO)
-  fireEvent.click(screen.getByRole('button', { name: /Ask Aero/ }))
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Ask Aero/ })) })
 }
 
 function sendPrompt(prompt: string) {
@@ -1080,10 +1146,7 @@ test('shows an error when a turn ends with an error status and no error event', 
     onEvent({ type: 'aero_turn_status', status: { reason: 'error', toolCalls: 30, modelCalls: 12, durationMs: 9 } })
     await settling.wait
   })
-  await renderWithProviderReadiness(READY_AERO)
-  fireEvent.click(screen.getByRole('button', { name: /Ask Aero/ }))
-  fireEvent.change(screen.getByRole('textbox', { name: 'Message Aero' }), { target: { value: 'Which Properties are most criticized?' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+  await askAero('Which Properties are most criticized?')
   await screen.findByText('Aero could not finish this answer. Retry to ask again.')
   expect(screen.queryByText(/Tool-call limit reached/)).toBeNull()
   expect(screen.queryAllByRole('status')).toHaveLength(0)
@@ -1097,10 +1160,7 @@ test('Stop preserves a partial answer and offers an explicit retry', async () =>
     onEvent({ type: 'message_update', message: { role: 'assistant', content: [{ type: 'text', text: 'The measured change is' }] }, assistantMessageEvent: {} })
     await new Promise<void>((_resolve, reject) => signal?.addEventListener('abort', () => reject(new DOMException('Stopped', 'AbortError')), { once: true }))
   })
-  await renderWithProviderReadiness(READY_AERO)
-  fireEvent.click(screen.getByRole('button', { name: /Ask Aero/ }))
-  fireEvent.change(screen.getByRole('textbox', { name: 'Message Aero' }), { target: { value: 'Explain this change' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+  await askAero('Explain this change')
   await screen.findByText('The measured change is')
   fireEvent.click(screen.getByRole('button', { name: 'Stop Aero' }))
   await screen.findByText(/Stopped. Partial response preserved/)
@@ -1182,7 +1242,7 @@ test('fits the slash palette to the room above the composer so no command is cut
     providers: [{ id: 'openai', label: 'OpenAI', defaultModel: 'gpt-5.4', configured: true, keySource: 'config' }],
     defaultProvider: 'openai',
   }, 'admin')
-  fireEvent.click(screen.getByRole('button', { name: /Ask Aero about citypoint/i }))
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Ask Aero about citypoint/i })) })
   fireEvent.change(screen.getByPlaceholderText('Ask Aero, or / for commands…'), { target: { value: '/' } })
 
   const list = screen.getByRole('listbox')

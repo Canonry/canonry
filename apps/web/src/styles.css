@@ -380,7 +380,7 @@
   }
 
   .sidebar-brand {
-    @apply px-5 pt-5 pb-4;
+    @apply flex h-[60px] shrink-0 items-center px-5;
   }
 
   .brand-lockup {
@@ -396,8 +396,8 @@
   }
 
   .brand-icon {
-    @apply size-10 shrink-0;
-    filter: drop-shadow(0 10px 18px var(--color-shadow-drop));
+    @apply size-8 shrink-0;
+    filter: drop-shadow(0 3px 6px var(--color-shadow-drop));
   }
 
   .brand-lockup-compact .brand-icon {
@@ -605,7 +605,12 @@
   }
 
   .topbar {
-    @apply sticky top-0 z-20 flex flex-wrap items-center justify-between gap-4 border-b border-default bg-bg/95 px-4 py-2.5 backdrop-blur-sm md:flex-nowrap md:px-6;
+    @apply sticky top-0 z-20 flex flex-wrap items-center justify-between gap-4 border-b border-default bg-bg/95 px-4 py-2.5 backdrop-blur-sm md:min-h-[60px] md:flex-nowrap md:px-7 xl:px-12;
+  }
+
+  .report-toolbar {
+    @apply sticky z-10;
+    top: var(--topbar-height, 0px);
   }
 
   .topbar-left {
@@ -633,7 +638,7 @@
   }
 
   .topbar-actions {
-    @apply ml-auto flex shrink-0 items-center gap-2;
+    @apply ml-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2;
   }
 
   @media (width < 40rem) {
@@ -742,6 +747,8 @@
     @apply fixed inset-0 z-40 flex flex-col bg-bg pt-2;
   }
 
+  .mobile-nav .sidebar-nav { @apply mx-auto w-full max-w-lg; }
+
   .mobile-nav-close {
     @apply mr-3 mb-1 shrink-0 self-end;
   }
@@ -768,26 +775,61 @@
   /* ── Page content ── */
 
   .page-shell {
-    @apply min-w-0 flex-1 px-4 py-5 md:px-6;
+    @apply min-w-0 flex-1 px-4 py-5 md:px-7 md:py-7 xl:px-12 xl:py-8;
   }
 
-  /* The floating Aero bar is fixed over the bottom of the viewport. While the
-     layout shows it, the shell keeps a lane below its last control, and the
-     page scroller keeps the same lane clear when focus or scrollIntoView
-     brings a control into view, so the bar never sits on a button the
-     operator is about to press (it once hid Save engines and took the click).
-     RootLayout sets the class on .main-area; pages never pad for the bar.
-     Product links and the version live in navigation, outside this lane. */
-  .main-area-agent-bar {
-    padding-bottom: calc(7rem + env(safe-area-inset-bottom));
+  /* The open Aero dock is a sibling in the shell flex row. Keep a full
+     report column beside it, including when the sidebar is toggled. */
+  .app-shell:has(> .aero-dock) :is(.page-shell, .topbar) {
+    padding-inline: 24px;
   }
 
-  html:has(.main-area-agent-bar) {
-    scroll-padding-bottom: calc(7rem + env(safe-area-inset-bottom));
+  .aero-dock {
+    @apply sticky top-0 flex h-dvh shrink-0 self-start border-l border-default bg-bg;
+  }
+
+  .aero-panel {
+    @apply mx-auto flex h-full w-full min-w-0 max-w-3xl flex-col;
+    overflow-wrap: anywhere;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .aero-panel textarea {
+    max-height: min(30dvh, 100%);
+  }
+
+  .aero-panel summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .aero-panel details[open] > summary > span {
+    @apply line-clamp-none;
+  }
+
+  .aero-panel details[open] > summary > svg {
+    transform: rotate(180deg);
+  }
+
+  @media (width < 40rem) {
+    .topbar:has([data-aero-trigger]) {
+      @apply gap-1 px-2;
+    }
+
+    .topbar:has([data-aero-trigger]) .topbar-brand-mobile .brand-copy {
+      @apply sr-only;
+    }
+
+    .topbar:has([data-aero-trigger]) .topbar-actions {
+      @apply gap-1;
+    }
+
+    .aero-panel textarea {
+      @apply text-copy-16;
+    }
   }
 
   .page-container {
-    @apply mx-auto w-full min-w-0 max-w-6xl;
+    @apply mx-auto w-full min-w-0 max-w-[1250px];
   }
 
   /* ── Page header ── */
@@ -801,7 +843,7 @@
   }
 
   .page-title {
-    @apply text-heading text-heading-20;
+    @apply text-heading text-heading-24;
   }
 
   .page-subtitle {
@@ -833,7 +875,7 @@
   }
 
   .project-context-domain {
-    @apply text-secondary text-label-13;
+    @apply min-w-0 text-secondary text-label-13 [overflow-wrap:anywhere];
   }
 
   .project-context-actions {
@@ -1035,7 +1077,7 @@
   }
 
   .visibility-disclosure-summary {
-    @apply min-h-11 cursor-pointer py-4 text-heading focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400;
+    @apply min-h-11 scroll-mt-24 cursor-pointer py-4 text-heading focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400;
   }
 
   .visibility-disclosure-label {
@@ -2132,6 +2174,8 @@
     @apply relative mt-2 mb-4 flex min-w-0 flex-nowrap items-stretch gap-x-1 border-b border-default;
   }
 
+  .project-context-row .visibility-checks { @apply mb-0 ml-auto; }
+
   .visibility-checks {
     @apply mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 sm:justify-end;
   }
@@ -2187,7 +2231,7 @@
 
   /* Overflow menu surface — floating, so a real shadow is allowed here. */
   .project-subnav-menu {
-    /* Above sticky report controls and the Aero launcher, below dialogs. */
+    /* Above sticky report controls, below dialogs. */
     @apply material-menu absolute right-0 top-full z-45 mt-1 flex w-max min-w-[9rem] max-w-[calc(100vw-2rem)] flex-col gap-0.5 overflow-y-auto p-1;
     max-height: clamp(6rem, 100dvh - var(--project-menu-top, 30dvh) - 1rem - env(safe-area-inset-bottom), 28rem);
   }
@@ -2212,7 +2256,7 @@
   /* ── Overview secondary grid (attention + activity) ── */
 
   .overview-secondary-grid {
-    @apply mt-6 grid gap-6 lg:grid-cols-2;
+    @apply mt-8 grid gap-8 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)];
   }
 
   .overview-secondary-section {
@@ -2305,27 +2349,27 @@
   /* ── Attention items ── */
 
   .attention-list {
-    @apply grid gap-2;
+    @apply grid;
   }
 
   .attention-item {
-    @apply material-base flex items-start justify-between gap-4 px-3.5 py-2.5;
+    @apply flex items-start justify-between gap-4 border-b border-subtle py-3 last:border-0 [overflow-wrap:anywhere];
   }
 
   a.attention-item {
     @apply transition hover:bg-surface-hover;
   }
 
-  .attention-item-negative {
-    @apply bg-negative-soft;
+  .attention-item-negative .attention-title {
+    @apply text-negative;
   }
 
-  .attention-item-caution {
-    @apply bg-caution-soft;
+  .attention-item-caution .attention-title {
+    @apply text-caution;
   }
 
-  .attention-item-positive {
-    @apply bg-positive-soft;
+  .attention-item-positive .attention-title {
+    @apply text-positive;
   }
 
   /* Non-actionable status rows keep their tone when hovered. */
@@ -2351,7 +2395,7 @@
   }
 
   .attention-action {
-    @apply pt-1 normal-case text-secondary text-button-14;
+    @apply shrink-0 pt-1 normal-case text-secondary text-button-14;
   }
 
   /* ── Compact run ── */
@@ -2463,6 +2507,40 @@
   }
 
   /* ── Setup wizard ── */
+
+  /* Outside the setup form, each step keeps the same place before and
+     after the project exists. The saved jobs can be active simultaneously. */
+  .setup-stage-heading {
+    @apply flex min-w-0 items-center gap-2 rounded-md px-3 py-3;
+  }
+  .setup-stage-heading h2 { @apply mr-auto text-label-14-strong; }
+  .setup-stage-body { @apply min-w-0 px-3 py-4; }
+  .setup-saved, .setup-create { @apply m-0 min-w-0 list-none p-3; }
+  .setup-saved > .setup-stage { @apply min-w-0 scroll-mt-24 border-t border-default first:border-t-0; }
+  .setup-saved .setup-stage-body { @apply pt-0; }
+  .setup-create { @apply grid grid-cols-1 gap-1; }
+  .setup-create > li:first-child { display: contents; }
+  .setup-create > li:first-child > .setup-stage-heading { @apply bg-surface-inset; }
+  .setup-create > li:not(:first-child) .setup-stage-body { @apply sr-only; }
+  .setup-create > li:first-child > .setup-stage-body {
+    @apply row-start-4 mt-3 border-t border-default px-1 py-5;
+  }
+  @media (min-width: 48rem) {
+    .setup-create, .setup-saved > .setup-stage {
+      @apply grid grid-cols-[minmax(240px,31%)_minmax(0,1fr)] gap-0 p-0;
+    }
+    .setup-saved { @apply p-0; }
+    .setup-saved .setup-stage-heading { @apply rounded-none border-r border-default bg-surface-inset px-7 py-7; }
+    .setup-saved .setup-stage-body { @apply px-8 py-7; }
+    .setup-create { @apply grid-rows-[auto_auto_auto_1fr]; }
+    .setup-create > li:not(:first-child) { @apply col-start-1 mx-3 mt-1; }
+    .setup-stage-heading { @apply grid grid-cols-[20px_1fr] content-start items-start gap-x-3 gap-y-2; }
+    .setup-stage-heading > :nth-child(3) { @apply col-start-2 justify-self-start; }
+    .setup-create > li:first-child > .setup-stage-heading { @apply col-start-1 mx-3 mt-5; }
+    .setup-create > li:first-child > .setup-stage-body {
+      @apply col-start-2 row-start-1 row-end-5 mt-0 min-h-[460px] border-l border-t-0 px-8 py-10 xl:p-12;
+    }
+  }
 
   .setup-wizard {
     /* Was max-w-xl (576px). On a 1400px+ viewport the card looked stranded
@@ -3200,7 +3278,7 @@
   .tracking-topic-form { @apply mt-3 flex flex-wrap items-end gap-2; }
   /* The query count, and the measurement every query in view shares. */
   .tracking-count-line { @apply mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-copy-13 text-secondary; }
-  /* Under topics, a row's Edit, Move and Remove are icons. */
+  /* Keep Edit discoverable on every row, including before hover. */
   .tracking-row-icons { @apply flex items-center justify-end gap-0.5; }
   .tracking-topic-actions { @apply flex gap-0.5; }
   /* Move is a native select laid over its icon: the platform's own menu
@@ -3214,13 +3292,9 @@
   .tracking-table-grouped tbody tr:hover > td { background-color: var(--color-bg-elevated); }
   /* The icons are taller than a line of text: trim their cell so rows stay compact. */
   .tracking-table-grouped td.measurement-table-actions { @apply py-1; }
-  /* With a fine pointer, the icons wait until their row or heading is pointed
-     at or holds focus; touch screens always show them. */
+  /* Topic management appears on hover or focus, and stays visible on touch. */
   @media (hover: hover) and (pointer: fine) {
-    .tracking-row-icons,
     .tracking-topic-actions { @apply opacity-0 transition-opacity motion-reduce:transition-none; }
-    .tracking-table-grouped tbody tr:hover .tracking-row-icons,
-    .tracking-row-icons:focus-within,
     .tracking-topic-heading:hover .tracking-topic-actions,
     .tracking-topic-actions:focus-within { @apply opacity-100; }
   }
@@ -3246,10 +3320,25 @@
     .tracking-table-advanced .tracking-row-actions { flex-direction: column; align-items: flex-start; gap: 0; }
   }
 
-  @container (max-width: 40rem) {
-    .tracking-row-actions { flex-direction: column; align-items: flex-start; gap: 0; }
-    /* Grouped rows with no Measurement column fit a phone: the query wraps beside its icons. */
-    .tracking-table-grouped .tracking-query-cell { min-width: 0; }
+  /* Sticky actions would cover the query and its assignments on a narrow
+     report. Reflow each row in reading order with the same focus targets. */
+  @container (max-width: 54rem) {
+    .tracking-table, .tracking-table tbody { @apply block w-full min-w-0; }
+    .tracking-table thead { @apply sr-only; }
+    .tracking-table tbody tr {
+      @apply flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-default py-3;
+    }
+    .tracking-table tbody tr.tracking-topic-heading { @apply border-t-0 py-0; }
+    .tracking-table tbody tr.tracking-topic-heading > th { @apply w-full; }
+    .query-tracking-workspace .tracking-table tbody tr > td {
+      @apply min-w-0 max-w-full border-b-0 p-0 whitespace-normal [overflow-wrap:anywhere];
+    }
+    .tracking-table .tracking-query-cell,
+    .tracking-table .tracking-scope-cell { @apply w-full; }
+    .tracking-table [data-label]::before { content: attr(data-label) ' · '; }
+    .tracking-table .measurement-table-actions { @apply static w-full bg-transparent; }
+    .tracking-table .tracking-row-icons,
+    .tracking-table .tracking-row-actions { @apply flex-row flex-wrap items-center justify-start gap-1; }
   }
 
   /* Agent Readiness tables read as prose, not as a spec sheet: sentence-case
@@ -3261,6 +3350,46 @@
 
   .site-health-table td {
     @apply text-label-14;
+  }
+
+  /* The inventory and score share keyboard controls, even in a narrow report
+     beside Aero. Keep one set of links and disclosures in the document. */
+  .readiness-workspace,
+  .readiness-report { container-type: inline-size; }
+  .readiness-report .readiness-sort, .readiness-report .readiness-metrics { display: none; }
+  .readiness-workspace select { max-width: 100%; }
+  .readiness-table th, .readiness-table td { @apply px-3 py-2; }
+  .readiness-table th > button { @apply align-middle; }
+  .readiness-table th > button + * { @apply ml-1 align-middle; }
+  .readiness-table td[colspan] { @apply pb-4; }
+  .readiness-table td[colspan] section { min-width: 0; overflow-wrap: anywhere; }
+  .readiness-table td:first-child:not([colspan]) { min-width: 12rem; }
+  .readiness-table td[data-label] { white-space: nowrap; }
+
+  @container (max-width: 62rem) {
+    .readiness-report .readiness-sort, .readiness-report .readiness-metrics { display: block; }
+    .readiness-report .readiness-table,
+    .readiness-table tbody { @apply block w-full min-w-0; }
+    .readiness-table thead { display: none; }
+    .readiness-table tbody > tr {
+      @apply flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 px-3 py-3;
+    }
+    .readiness-table tbody > tr > td {
+      @apply max-w-full min-w-0 p-0 whitespace-normal;
+    }
+    .readiness-table td:first-child:not([colspan]) {
+      @apply w-full min-w-0;
+    }
+    .readiness-table td[colspan] { @apply w-full; }
+    .readiness-table td[colspan] > div { grid-template-columns: minmax(0, 1fr); }
+    .readiness-table td[data-label] { @apply flex flex-col items-start gap-0.5; }
+    .readiness-table td[data-label]::before { content: attr(data-label); @apply text-label-12 text-muted; }
+  }
+
+  @container (max-width: 48rem) {
+    #site-health-map-explorer > aside > div:last-child { max-height: 10rem; }
+    .readiness-report [role="group"] { @apply w-full; }
+    .readiness-report [role="group"] select { @apply min-w-0 max-w-full grow; }
   }
 
   .evidence-query-cell {
@@ -3334,15 +3463,15 @@
   /* ── Project row (overview) ── */
 
   .project-row {
-    @apply grid gap-3 border-b border-subtle px-4 py-3.5 transition last:border-b-0 hover:bg-surface-hover lg:grid-cols-[minmax(0,1.5fr)_9rem_9rem_auto] lg:items-center no-underline text-inherit;
+    @apply grid grid-cols-2 items-center gap-3 border-b border-subtle py-4 text-inherit no-underline transition last:border-b-0 hover:bg-surface-hover sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_9rem_auto] sm:px-3;
   }
 
   .project-row-with-sentiment {
-    @apply lg:grid-cols-[minmax(0,1.5fr)_9rem_9rem_9rem_auto];
+    @apply sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_9rem_7rem_auto];
   }
 
   .project-row-primary {
-    @apply min-w-0;
+    @apply min-w-0 max-sm:col-span-full max-sm:pr-7;
   }
 
   .project-row-stat {
@@ -3350,7 +3479,7 @@
   }
 
   .project-row-link {
-    @apply justify-self-end;
+    @apply justify-self-end max-sm:absolute max-sm:right-1 max-sm:top-5;
   }
 
   /* Fixed 3-row template (label / value / caption) — every stat cell that
@@ -3367,11 +3496,11 @@
   }
 
   .metric-inline-label {
-    @apply normal-case text-faint text-label-12-strong;
+    @apply normal-case text-secondary text-label-12;
   }
 
   .metric-inline-value {
-    @apply text-heading text-heading-16;
+    @apply text-heading text-heading-16 tabular-nums;
   }
 
   .metric-inline-caption {
@@ -4118,4 +4247,52 @@
   .demo-banner-panel { top: 100%; left: 0; right: 0; border-width: 1px 0; border-radius: 0; padding: 12px 16px 16px; }
   .demo-banner-panel-agent { display: block; margin-bottom: 12px; color: var(--color-text-strong); }
   .demo-banner-features { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; }
+}
+
+/* SEO reports share a frame, including embedded and collapsed-sidebar layouts. */
+.seo-workspace { container: seo / inline-size; }
+.seo-nav > label, .seo-sort { display: none; }
+.seo-workspace :is(select, input, textarea) { max-width: 100%; }
+.seo-table :is(th, td) { padding-inline: 0.75rem; overflow-wrap: anywhere; }
+.seo-table thead { @apply border-b border-subtle bg-surface-inset; }
+.seo-table tbody tr:hover { @apply bg-surface; }
+.seo-table[data-pending=true] tbody { visibility: hidden; }
+.seo-bands {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+  gap: 0.75rem 1rem;
+}
+@container seo (width < 61rem) {
+  .seo-nav > [role=tablist] { display: none; }
+  .seo-nav > label { display: flex; align-items: center; }
+  .seo-nav > label > select { min-width: 0; }
+}
+@container seo (width < 56rem) {
+  .seo-sort { display: block; }
+  .seo-table table, .seo-table tbody { display: block; }
+  .seo-table thead, .seo-table .seo-open { display: none; }
+  .seo-table tbody tr:not([hidden]) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(8.5rem, 100%), 1fr));
+    gap: 0.75rem;
+    padding: 0.875rem;
+  }
+  .seo-table tbody :is(th, td) {
+    min-width: 0;
+    padding: 0;
+    white-space: normal;
+    text-align: left;
+  }
+  .seo-table tbody th, .seo-table td:not([data-label]) { grid-column: 1 / -1; }
+  .seo-table td[data-label]::before {
+    content: attr(data-label);
+    @apply mb-1 block text-label-13 text-secondary;
+  }
+}
+@container seo (width < 30rem) {
+  .seo-workspace .seo-nav { column-gap: 0.5rem; }
+  .seo-nav > label { flex: 1 1 10rem; }
+  .seo-workspace .segmented-option { padding-inline: 0.375rem; }
+  .seo-workspace .segmented { max-width: 100%; }
+  .seo-table tbody tr:not([hidden]) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

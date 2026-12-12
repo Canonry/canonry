@@ -91,6 +91,7 @@ test('connected mount reads the stored sitemap list, never Google live', async (
   for (const suffix of ['/performance', '/performance/daily', '/inspections', '/coverage', '/projects/sample/sitemaps']) {
     expect(requests.some(path => path.endsWith(suffix))).toBe(true)
   }
+  fireEvent.click(await screen.findByRole('tab', { name: 'Sitemaps' }))
   expect(await screen.findByTitle('https://sample.example.com/sitemap.xml')).not.toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Resubmit all' }))
   expect((screen.getByRole('menuitem', { name: /^Resubmit all files/ }) as HTMLButtonElement).disabled).toBe(false)
@@ -130,6 +131,7 @@ test('a missing website requires an explicit choice before replacing saved histo
     },
   })
   await screen.findByRole('heading', { name: 'Search performance' })
+  fireEvent.click(await screen.findByRole('tab', { name: 'Sitemaps' }))
   expect(await screen.findByTitle('https://sample.example.com/sitemap.xml')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Setup & Configuration' }))
   const picker = screen.getByRole('combobox', { name: 'Property URL' })
@@ -138,11 +140,13 @@ test('a missing website requires an explicit choice before replacing saved histo
   expect(save.disabled).toBe(true)
   fireEvent.change(picker, { target: { value: 'sc-domain:example.com' } })
   expect(save.disabled).toBe(false)
+  fireEvent.click(screen.getByRole('tab', { name: 'Performance' }))
   expect(screen.getByText('previous site query')).toBeTruthy()
   siteChanged = true
   fireEvent.click(save)
   await screen.findByText('No performance rows match the current filters yet.')
   expect(screen.queryByText('previous site query')).toBeNull()
+  fireEvent.click(await screen.findByRole('tab', { name: 'Sitemaps' }))
   expect(screen.queryByTitle('https://sample.example.com/sitemap.xml')).toBeNull()
   expect(screen.queryByRole('button', { name: 'Resubmit all' })).toBeNull()
   await act(async () => { replacementSitemaps.resolve() })
@@ -279,7 +283,7 @@ test('dashboard figures stay tied to the whole website window while exploring pa
   fireEvent.click(screen.getByRole('button', { name: 'Impressions 500' }))
   expect(clicks.getAttribute('aria-pressed')).toBe('false')
   expect(screen.getByRole('button', { name: 'Impressions 500' }).getAttribute('aria-pressed')).toBe('true')
-  fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
   await screen.findByText('https://example.com/boots')
   expect(screen.getByRole('button', { name: 'CTR 13.8%' })).toBeTruthy()
   fireEvent.click(screen.getByRole('tab', { name: 'Dates' }))
@@ -384,7 +388,7 @@ test('a stored refresh preserves the live report until a grant changes or discon
   connectionState.result = 'connected'
   connectionState.grantId = '917b2797-9901-46a8-a8c6-db9731104b51'
   refreshStoredData(3)
-  await screen.findByRole('tab', { name: 'Overview', selected: true })
+  await screen.findByRole('tab', { name: 'Performance', selected: true })
   expect(screen.queryByRole('table', { name: 'Live Search Console report' })).toBeNull()
   expect(report).toHaveBeenCalledTimes(liveRequestCount)
 
@@ -503,10 +507,12 @@ test('a late AI response cannot replace overall results after changing scope', a
 
 test('an empty stored list reads as none, and an unread one says when it arrives', async () => {
   mountSection({ sitemapList: 'empty' })
+  fireEvent.click(await screen.findByRole('tab', { name: 'Sitemaps' }))
   expect(await screen.findByText('Google lists no sitemaps for this site, and Canonry found none to add.')).not.toBeNull()
   expect(screen.queryByRole('button', { name: 'Resubmit all' })).toBeNull()
   cleanup()
   mountSection({ sitemapList: 'unread' })
+  fireEvent.click(await screen.findByRole('tab', { name: 'Sitemaps' }))
   expect(await screen.findByText(/Google's sitemap list arrives with the next Google sync/)).not.toBeNull()
 })
 
@@ -518,8 +524,10 @@ test('a saved failed sync remains visible without testing Google access on mount
 
 test('switching projects reads the other project\'s stored list', async () => {
   const { requests, switchProject } = mountSection()
+  fireEvent.click(await screen.findByRole('tab', { name: 'Sitemaps' }))
   expect(await screen.findByTitle('https://sample.example.com/sitemap.xml')).not.toBeNull()
   switchProject('second-sample')
+  fireEvent.click(await screen.findByRole('tab', { name: 'Sitemaps' }))
   expect(await screen.findByTitle('https://second-sample.example.com/sitemap.xml')).not.toBeNull()
   expect(screen.queryByTitle('https://sample.example.com/sitemap.xml')).toBeNull()
   expect(requests.filter(path => path.endsWith('/sitemaps'))).toEqual(['/api/v1/projects/sample/sitemaps', '/api/v1/projects/second-sample/sitemaps'])

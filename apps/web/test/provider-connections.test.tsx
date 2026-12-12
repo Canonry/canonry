@@ -14,12 +14,12 @@ import { getToasts } from '../src/lib/toast-store.js'
 
 afterEach(cleanup)
 
-function renderConnections(initial: ProviderConnectionSettingsDto[], options: { rejectDelete?: boolean; router?: boolean; test?: (name: string) => Response } = {}) {
+function renderConnections(initial: ProviderConnectionSettingsDto[], options: { rejectDelete?: boolean; router?: boolean; test?: (name: string) => Response; afterSave?: () => Response | Promise<Response> } = {}) {
   let connections = initial
   const writes: { method: string; body: unknown; path: string }[] = []
   const restore = mockFetch((url, init) => {
     const path = pathOf(url)
-    if (path === '/api/v1/settings') return jsonResponse(settingsFixture(connections))
+    if (path === '/api/v1/settings') return writes.length && options.afterSave ? options.afterSave() : jsonResponse(settingsFixture(connections))
     const tested = path.match(/^\/api\/v1\/settings\/providers\/([^/]+)\/test$/)
     if (tested && init?.method === 'POST' && options.test) return options.test(decodeURIComponent(tested[1]!))
     const name = path.split('/').at(-1)
@@ -48,8 +48,10 @@ function renderConnections(initial: ProviderConnectionSettingsDto[], options: { 
 }
 
 async function manage() {
-  fireEvent.click(await screen.findByRole('button', { name: 'Manage', exact: true }))
-  return screen.findByRole('form')
+  fireEvent.click(await screen.findByRole('button', { name: /^Manage / }))
+  const editor = await screen.findByRole('form')
+  fireEvent.click(within(editor).getByText('API key · Saved', { selector: 'summary' }))
+  return editor
 }
 
 test('prefills saved nonsecret fields and updates a model without resending credentials', async () => {
@@ -82,26 +84,25 @@ test('with nothing connected the catalog is open, and adding a local connection 
   local.capabilities.clearApiKey = true
   const writes = renderConnections([local])
   expect(await screen.findByText(PROVIDER_CONNECTIONS_COPY.noneConnected)).toBeTruthy()
-  expect(screen.queryByRole('button', { name: 'Add provider' })).toBeNull()
-  fireEvent.change(screen.getByRole('searchbox', { name: 'Add provider' }), { target: { value: 'local' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Configure' }))
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search connections' }), { target: { value: 'local' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Configure Local' }))
   const form = await screen.findByRole('form')
-  expect(screen.queryByRole('searchbox', { name: 'Add provider' })).toBeNull()
+  expect(screen.getByRole('searchbox', { name: 'Search connections' })).toHaveProperty('value', 'local')
   fireEvent.change(within(form).getByLabelText('Endpoint URL'), { target: { value: 'http://localhost:11434/v1' } })
   fireEvent.change(within(form).getByLabelText('API key'), { target: { value: 'local-test-key' } })
   fireEvent.click(within(form).getByRole('button', { name: 'Save connection' }))
   await waitFor(() => expect(writes[0]?.body).toEqual({ expectedRevision: 'saved-revision', apiKey: 'local-test-key', baseUrl: 'http://localhost:11434/v1' }))
 })
 
-test('searching Add provider finds an existing connection and opens its saved settings', async () => {
+test('searching connections finds a saved provider and keeps the filter while editing', async () => {
   const writes = renderConnections([connectionFixture({ model: 'saved-model', effectiveModel: 'saved-model' })])
-  fireEvent.click(await screen.findByRole('button', { name: 'Add provider' }))
-  fireEvent.change(screen.getByRole('searchbox', { name: 'Add provider' }), { target: { value: ' OpenAI ' } })
-  expect(screen.getByText('Already connected')).toBeTruthy()
-  expect(screen.queryByText('No matching providers.')).toBeNull()
+  await screen.findByRole('button', { name: /^Manage / })
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search connections' }), { target: { value: ' OpenAI ' } })
+  expect(screen.getByRole('button', { name: 'Manage OpenAI' })).toBeTruthy()
+  expect(screen.queryByText('No matching connections.')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Manage OpenAI' }))
   const form = await screen.findByRole('form', { name: 'OpenAI connection settings' })
-  expect(screen.queryByRole('searchbox', { name: 'Add provider' })).toBeNull()
+  expect(screen.getByRole('searchbox', { name: 'Search connections' })).toHaveProperty('value', ' OpenAI ')
   expect(within(form).getByLabelText('Model ID')).toHaveProperty('value', 'saved-model')
   expect(within(form).getByLabelText('Replace API key')).toHaveProperty('value', '')
   expect(writes).toEqual([])
@@ -114,14 +115,14 @@ test('keeps unconfigured answer services under Other providers and reveals a del
     connectionFixture({ name: 'exa', displayName: 'Exa', kind, configured: false, apiKeyConfigured: false }),
     connectionFixture({ name: 'parallel', displayName: 'Parallel', kind }),
   ], { router: true })
-  fireEvent.click(await screen.findByRole('button', { name: 'Add provider' }))
-  const search = screen.getByRole('searchbox', { name: 'Add provider' })
+  await screen.findByRole('button', { name: /^Manage / })
+  const search = screen.getByRole('searchbox', { name: 'Search connections' })
   const toggle = screen.getByText('Other providers', { selector: 'summary' })
   const otherProviders = toggle.parentElement!
   expect(otherProviders).toHaveProperty('open', false)
   expect(within(otherProviders).getByText('Exa')).toBeTruthy()
   expect(within(otherProviders).queryByText('OpenAI')).toBeNull()
-  expect(screen.getByText('Parallel')).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Manage Parallel' })).toBeTruthy()
   expect(within(otherProviders).queryByText('Parallel')).toBeNull()
   fireEvent.click(toggle)
   expect(otherProviders).toHaveProperty('open', true)
@@ -130,7 +131,7 @@ test('keeps unconfigured answer services under Other providers and reveals a del
 
   fireEvent.change(search, { target: { value: 'exa' } })
   expect(otherProviders).toHaveProperty('open', true)
-  fireEvent.click(within(otherProviders).getByRole('button', { name: 'Configure' }))
+  fireEvent.click(within(otherProviders).getByRole('button', { name: 'Configure Exa' }))
   const editor = await screen.findByRole('form', { name: 'Exa connection settings' })
   expect(within(editor).getByLabelText('API key')).toBeTruthy()
   expect(writes).toEqual([])
@@ -143,8 +144,8 @@ test('keeps an unsaved key until explicit discard and returns focus after closin
   cancel.focus()
   fireEvent.click(cancel)
   expect(screen.queryByRole('dialog')).toBeNull()
-  expect(screen.queryByRole('form')).toBeNull()
-  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Manage', exact: true })))
+  expect(pristineForm.isConnected).toBe(false)
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Manage / })))
   const form = await manage()
   fireEvent.change(within(form).getByLabelText('Replace API key'), { target: { value: 'unsaved-key' } })
   fireEvent.click(within(form).getByRole('button', { name: 'Cancel' }))
@@ -156,8 +157,8 @@ test('keeps an unsaved key until explicit discard and returns focus after closin
   expect(screen.getByLabelText('Replace API key')).toHaveProperty('value', 'unsaved-key')
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
   fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }))
-  await waitFor(() => expect(screen.queryByRole('form')).toBeNull())
-  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Manage', exact: true })))
+  await waitFor(() => expect(screen.getByLabelText('Replace API key')).toHaveProperty('value', ''))
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Manage / })))
   expect(writes).toEqual([])
 })
 
@@ -205,7 +206,7 @@ test('disconnect previews project impact, including unreadable projects, and sen
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   // Disconnecting the last connection leaves choosing a provider as the next step.
   expect(await screen.findByText(PROVIDER_CONNECTIONS_COPY.noneConnected)).toBeTruthy()
-  expect(screen.getByRole('searchbox', { name: 'Add provider' })).toBeTruthy()
+  expect(screen.getByRole('searchbox', { name: 'Search connections' })).toBeTruthy()
 })
 
 test('a stale disconnect preview stays open and requires a refreshed impact', async () => {
@@ -279,16 +280,15 @@ test('an unreadable host configuration shows the server reason, keeps configured
   expect(within(alert).getByText(unreadable.message)).toBeTruthy()
   // Nothing claims the host has no connections, or that it lacks lifecycle support.
   expect(screen.queryByText(PROVIDER_CONNECTIONS_COPY.noneConnected)).toBeNull()
-  expect(screen.queryByRole('searchbox', { name: 'Add provider' })).toBeNull()
+  expect(screen.queryByRole('form')).toBeNull()
   expect(screen.queryByText(/This host supports connection setup/)).toBeNull()
-  expect(screen.queryByRole('button', { name: 'Add provider' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
   const configured = screen.getByRole('heading', { name: PROVIDER_CONNECTIONS_COPY.configuredOnServer }).parentElement!
   expect(within(configured).getByText('OpenAI')).toBeTruthy()
   expect(within(configured).getByText('saved-model')).toBeTruthy()
   expect(within(configured).getByText(PROVIDER_CONNECTION_TEST_COPY.savedNotVerified)).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Reload from config file' }))
-  expect(await screen.findByRole('button', { name: 'Manage' })).toBeTruthy()
+  expect(await screen.findByRole('button', { name: 'Manage OpenAI' })).toBeTruthy()
   expect(writes).toEqual(['/api/v1/settings/providers/reload'])
   await waitFor(() => expect(getToasts().map(toast => toast.title)).toContain('Connections reloaded from the config file'))
   expect(screen.queryByRole('alert')).toBeNull()
@@ -313,7 +313,7 @@ test('hosts without lifecycle metadata keep the existing provider setup path', a
   const otherProviders = (await screen.findByText('Other providers', { selector: 'summary' })).parentElement!
   expect(otherProviders).toHaveProperty('open', false)
   expect(within(otherProviders).getByText('Exa')).toBeTruthy()
-  fireEvent.click(within(screen.getByText('OpenAI').closest('#provider-openai') as HTMLElement).getByRole('button', { name: 'Configure' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Configure OpenAI' }))
   // A blank model still runs one, so the form names it from the provider list.
   expect(screen.getByRole('textbox', { name: 'Model (optional)', description: 'Default model: gpt-default' })).toBeTruthy()
   fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'legacy-host-test-key' } })
@@ -398,8 +398,8 @@ test('a passing test from the editor reads Connected on the connection until its
   fireEvent.change(within(form).getByLabelText('Model ID'), { target: { value: 'custom-model' } })
   fireEvent.click(within(form).getByRole('button', { name: 'Save connection' }))
   await waitFor(() => expect(writes).toHaveLength(1))
-  await waitFor(() => expect(within(row).getByText(PROVIDER_CONNECTION_TEST_COPY.savedNotVerified)).toBeTruthy())
-  expect(within(row).queryByText(PROVIDER_CONNECTION_TEST_COPY.connected)).toBeNull()
+  expect(await screen.findByRole('button', { name: 'Manage OpenAI', description: PROVIDER_CONNECTION_TEST_COPY.savedNotVerified })).toBeTruthy()
+  expect(within(await connectionRow('openai')).queryByText(PROVIDER_CONNECTION_TEST_COPY.connected)).toBeNull()
 })
 
 test.each([
@@ -413,14 +413,14 @@ test.each([
     response: () => jsonResponse({ error: { code: 'NOT_IMPLEMENTED', message: 'Provider connection tests are not supported in this deployment' } }, 501),
     line: PROVIDER_CONNECTION_TEST_COPY.notRun('Provider connection tests are not supported in this deployment'),
   },
-])('stays Saved, not verified when $case, and the row keeps the reason after the editor closes', async ({ response, line }) => {
+])('stays Saved, not verified when $case, and the reason survives a return to the index', async ({ response, line }) => {
   renderConnections([connectionFixture()], { test: response })
   const form = await manage()
   fireEvent.click(within(form).getByRole('button', { name: PROVIDER_CONNECTION_TEST_COPY.testOne }))
   expect(await within(form).findByText(line)).toBeTruthy()
   fireEvent.click(within(form).getByRole('button', { name: 'Cancel' }))
   const row = await connectionRow('openai')
-  await waitFor(() => expect(within(row).getByText(line)).toBeTruthy())
+  await waitFor(() => expect(within(screen.getByRole('region', { name: 'Selected setting' })).getByText(line)).toBeTruthy())
   expect(within(row).getByText(PROVIDER_CONNECTION_TEST_COPY.savedNotVerified)).toBeTruthy()
 })
 
@@ -451,15 +451,32 @@ test('tests only saved settings: an unsaved edit disables the test until it is s
   expect(tested).not.toHaveBeenCalled()
 })
 
-test('reads a stored passing test as Connected on load, without testing again', async () => {
+test('the default editor reads a stored pass but requires a fresh connection after saving, including after a failed refresh', async () => {
   const tested = vi.fn((_name: string) => jsonResponse(testResult()))
   const stored = { status: 'connected' as const, ok: true, message: 'openai api key verified', model: 'gpt-default', checkedAt: '2026-01-05T09:30:00.000Z', durationMs: 700 }
-  renderConnections([connectionFixture({ lastTest: stored })], { test: tested })
+  const refresh = Promise.withResolvers<Response>()
+  const afterSave = vi.fn<() => Response | Promise<Response>>(() => jsonResponse(settingsFixture([connectionFixture({ revision: 'new-revision' })])))
+    .mockReturnValueOnce(refresh.promise)
+  renderConnections([connectionFixture({ lastTest: stored })], { test: tested, afterSave })
   const row = await connectionRow('openai')
   await waitFor(() => expect(within(row).getByText(PROVIDER_CONNECTION_TEST_COPY.connected)).toBeTruthy())
-  const form = await manage()
+  const form = screen.getByRole('form', { name: 'OpenAI connection settings' })
   expect(within(form).getByText(PROVIDER_CONNECTION_TEST_COPY.connectedLine)).toBeTruthy()
   expect(within(form).getByText(PROVIDER_CONNECTION_TEST_COPY.checkedAt(stored.checkedAt))).toBeTruthy()
+  fireEvent.click(within(form).getByText('API key · Saved', { selector: 'summary' }))
+  fireEvent.change(within(form).getByLabelText('Replace API key'), { target: { value: 'replacement-test-key' } })
+  fireEvent.click(within(form).getByRole('button', { name: 'Save connection' }))
+  await waitFor(() => expect(afterSave).toHaveBeenCalled())
+  const testControl = { name: PROVIDER_CONNECTION_TEST_COPY.testOne }
+  await waitFor(() => expect(screen.queryAllByText(PROVIDER_CONNECTION_TEST_COPY.connected)).toHaveLength(0))
+  expect(screen.queryByRole('button', testControl)).toBeNull()
+  refresh.resolve(jsonResponse({ error: { code: 'INTERNAL', message: 'Settings read failed.' } }, 500))
+  const retry = await screen.findByRole('button', { name: 'Retry' })
+  expect(screen.queryAllByText(PROVIDER_CONNECTION_TEST_COPY.connected)).toHaveLength(0)
+  expect(screen.queryByRole('button', testControl)).toBeNull()
+  fireEvent.click(retry)
+  expect(await screen.findByRole('button', testControl)).toHaveProperty('disabled', false)
+  expect(within(await connectionRow('openai')).getByText(PROVIDER_CONNECTION_TEST_COPY.savedNotVerified)).toBeTruthy()
   expect(tested).not.toHaveBeenCalled()
 })
 
@@ -467,7 +484,7 @@ test('a newer test in this tab replaces an older stored failure', async () => {
   const stored = { status: 'failed' as const, ok: false, message: '401 Incorrect API key provided', model: 'gpt-default', checkedAt: '2026-01-05T09:30:00.000Z', durationMs: 120 }
   renderConnections([connectionFixture({ lastTest: stored })], { test: () => jsonResponse(testResult({ checkedAt: '2026-01-05T10:00:00.000Z' })) })
   const row = await connectionRow('openai')
-  await waitFor(() => expect(within(row).getByText(PROVIDER_CONNECTION_TEST_COPY.failed(stored.message))).toBeTruthy())
+  await waitFor(() => expect(screen.getByText(PROVIDER_CONNECTION_TEST_COPY.failed(stored.message))).toBeTruthy())
   expect(within(row).getByText(PROVIDER_CONNECTION_TEST_COPY.savedNotVerified)).toBeTruthy()
   const form = await manage()
   fireEvent.click(within(form).getByRole('button', { name: PROVIDER_CONNECTION_TEST_COPY.testOne }))

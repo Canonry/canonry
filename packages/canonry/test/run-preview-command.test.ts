@@ -10,6 +10,8 @@ import { invokeCli } from './cli-test-utils.js'
 function fixture(mode: 'simple' | 'advanced'): RunPreviewDto {
   return {
     mode, revision: mode === 'advanced' ? 7 : null, queryCount: 2, assignmentCount: mode === 'advanced' ? 4 : null,
+    plannedQueries: [{ id: 'shared', query: 'homes near Harbor' }, { id: 'brand', query: 'Northstar reviews' }],
+    unassignedQueries: mode === 'advanced' ? [{ id: 'new', query: 'moving services' }] : [],
     queryClasses: [
       { queryClass: 'non-brand', queryCount: 1, assignmentCount: mode === 'advanced' ? 3 : null },
       { queryClass: 'branded', queryCount: 1, assignmentCount: mode === 'advanced' ? 1 : null },
@@ -65,6 +67,7 @@ describe('manual sweep preview transports', () => {
     const cli = await invokeCliRead(['run', 'preview', 'demo'], fixture('advanced'), { pathname: '/prefix/api/v1/projects/demo/run-preview' })
     expect(cli.stdout).toContain('published revision 7')
     expect(cli.stdout).toContain('2 queries · 4 assignments')
+    expect(cli.stdout).toContain('1 saved but unassigned')
     expect(cli.stdout).toContain('2 runnable requests · 4 planned answers')
     expect(cli.stdout).toContain('openai (other-model): 0 requests · unavailable')
     expect(cli.stdout).toContain('Location: Harbor · 2 requests')

@@ -11,7 +11,7 @@ import {
   getApiV1ProjectsByNameAgentReadinessCrawlPagesAuditQueryKey,
   getApiV1ProjectsByNameAgentReadinessCrawlPagesQueryKey,
   getApiV1ProjectsByNameAgentReadinessCrawlQueryKey,
-  getApiV1ProjectsByNameAgentReadinessDeadLinksQueryKey,
+  getApiV1ProjectsByNameAgentReadinessDeadLinksInfiniteQueryKey,
   getApiV1ProjectsByNameAgentReadinessGraphQueryKey,
   getApiV1ProjectsByNameAgentReadinessInternalLinksNeighborsQueryKey,
   getApiV1ProjectsByNameAgentReadinessRunsByRunIdProgressQueryKey,
@@ -597,7 +597,7 @@ test('leads with the map, truthful crawl metrics, and an explicit disabled dead-
   expect(screen.getByText('Broken links: not checked')).not.toBeNull()
   expect(screen.queryByText('0 broken links')).toBeNull()
 
-  const deadLinksKey = getApiV1ProjectsByNameAgentReadinessDeadLinksQueryKey({
+  const deadLinksKey = getApiV1ProjectsByNameAgentReadinessDeadLinksInfiniteQueryKey({
     client: heyClient,
     path: { name: projectName },
     query: { runId: 'run_1', limit: 50 },
@@ -611,6 +611,11 @@ test('leads with the map, truthful crawl metrics, and an explicit disabled dead-
 })
 
 const SCORE_READ_PATH = '/api/v1/projects/citypoint/agent-readiness'
+
+function confirmFullSite() {
+  const review = screen.getByRole('dialog', { name: 'Review scan' })
+  fireEvent.click(within(review).getByRole('button', { name: 'Confirm scan' }))
+}
 
 function scanHeader(): HTMLElement {
   return screen.getByRole('heading', { name: /^(Audit scan|Earlier scan)$/, level: 2 }).parentElement as HTMLElement
@@ -995,6 +1000,7 @@ test('shows a finished rescan started here even when the preferred scan is an ea
   expect(history.value).toBe('')
 
   fireEvent.click(screen.getByRole('button', { name: 'Run scan' }))
+  confirmFullSite()
   expect(screen.getByRole('heading', { name: 'Audit scan', level: 2 })).not.toBeNull()
   for (const status of ['queued', 'running'] as const) {
     const active = { ...manualFinished, status, finishedAt: null, hasCrawlData: false }
@@ -1039,6 +1045,7 @@ test('keeps the preferred scan when a rescan started here fails', async () => {
   renderSection(queryClient)
 
   fireEvent.click(screen.getByRole('button', { name: 'Run scan' }))
+  confirmFullSite()
   act(() => {
     queryClient.setQueryData(scanHistoryKey(), { ...scanHistory(scan('run_failed', 'failed', false), prior), preferredRunId: 'run_1' })
   })
@@ -1181,11 +1188,12 @@ test('keeps dead-link checks off by default when starting a scan', () => {
   expect(checkbox.checked).toBe(false)
 
   fireEvent.click(screen.getByRole('button', { name: 'Run scan' }))
+  confirmFullSite()
 
   expect(mutationMock.mutate).toHaveBeenCalledWith(expect.objectContaining({
     projectName,
     projectId,
-    body: { checkDeadLinks: false },
+    body: { checkDeadLinks: false, maxPages: 50_000, sites: [] },
   }))
 })
 
@@ -1211,6 +1219,7 @@ test('closes Scan settings on an outside click, on Escape, and when a scan start
   // An open panel would cover the new scan's progress.
   settings.open = true
   fireEvent.click(screen.getByRole('button', { name: 'Run scan' }))
+  confirmFullSite()
   expect(mutationMock.mutate).toHaveBeenCalledTimes(1)
   expect(settings.open).toBe(false)
 })
@@ -1219,13 +1228,14 @@ test('names the project by its display name in the scan-queued notice', () => {
   renderSection()
 
   fireEvent.click(screen.getByRole('button', { name: 'Run scan' }))
+  confirmFullSite()
 
   expect(mutationMock.mutate).toHaveBeenCalledWith(expect.objectContaining({ projectLabel: 'Citypoint' }))
 })
 
 test('releases a pinned onboarding scan before the header starts its replacement', async () => {
   const queryClient = makeClient()
-  const onReleaseInitialRun = vi.fn()
+  const onRunChange = vi.fn()
   queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessRunsByRunIdProgressQueryKey({
     client: heyClient,
     path: { name: projectName, runId: 'run_1' },
@@ -1239,18 +1249,19 @@ test('releases a pinned onboarding scan before the header starts its replacement
     error: null,
   })
 
-  renderSection(queryClient, { initialRunId: 'run_1', onReleaseInitialRun })
+  renderSection(queryClient, { initialRunId: 'run_1', onRunChange })
   const history = screen.getByRole('combobox', { name: 'View an Agent Readiness audit scan' }) as HTMLSelectElement
   expect(history.value).toBe('run_1')
 
   fireEvent.click(screen.getByRole('button', { name: 'Run scan' }))
+  confirmFullSite()
 
   expect(mutationMock.mutate).toHaveBeenCalledWith(expect.objectContaining({
     projectName,
     projectId,
-    body: { checkDeadLinks: false },
+    body: { checkDeadLinks: false, maxPages: 50_000, sites: [] },
   }))
-  expect(onReleaseInitialRun).toHaveBeenCalledOnce()
+  expect(onRunChange).toHaveBeenCalledOnce()
   expect(history.value).toBe('')
 
   act(() => {
@@ -1302,7 +1313,7 @@ test('sends the chosen crawl budget and optional checks', () => {
   expect(mutationMock.mutate).toHaveBeenCalledWith(expect.objectContaining({
     projectName,
     projectId,
-    body: { checkDeadLinks: false, includeGeo: true, includeAgentSkills: false, maxPages: 500, maxDepth: 2 },
+    body: { checkDeadLinks: false, includeGeo: true, includeAgentSkills: false, maxPages: 500, maxDepth: 2, sites: [] },
   }))
 })
 
@@ -1312,7 +1323,7 @@ test.each([
   { saved: null, label: 'Default: full site' },
   { saved: 2_500, label: 'Default: 2,500 pages' },
   { saved: 750, label: 'Default: 750 pages' },
-])('the no-budget choice names the saved budget ($saved) and still sends no budget', ({ saved, label }) => {
+])('the default choice names and sends the effective budget ($saved) with the displayed sites', ({ saved, label }) => {
   const queryClient = makeClient()
   queryClient.setQueryData(projectKey(), storedProject(saved))
   renderSection(queryClient)
@@ -1331,8 +1342,8 @@ test.each([
   expect(budget.value).toBe('')
   expect(screen.getByRole('button', { name: 'How many pages one scan may read before it stops. Project default uses your saved budget. Full site checks up to 50,000 pages.' })).not.toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Run scan' }))
-  // The server resolves the saved budget; the dashboard never fills one in.
-  expect(mutationMock.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ projectName, projectId, body: { checkDeadLinks: false } }))
+  if (saved === null) confirmFullSite()
+  expect(mutationMock.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ projectName, projectId, body: { checkDeadLinks: false, maxPages: saved ?? 50_000, sites: [] } }))
 })
 
 test('the no-budget choice follows the cached project after a Settings save', async () => {
@@ -1361,9 +1372,14 @@ test('offers a one-off full-site scan only when the project saved a smaller budg
   expect(within(budget).getAllByRole('option').map(option => option.textContent)).toEqual([
     'Default: 10,000 pages', 'Full site', '100 pages (quick look)', '500 pages', '2,500 pages', '10,000 pages',
   ])
+  expect(screen.getByText('Up to 10,000 pages · citypoint.example · Dead links off')).not.toBeNull()
   fireEvent.change(budget, { target: { value: '50000' } })
+  expect(screen.getByText('Up to 50,000 pages · citypoint.example · Dead links off')).not.toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Run scan' }))
-  expect(mutationMock.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ projectName, projectId, body: { checkDeadLinks: false, maxPages: 50_000 } }))
+  expect(mutationMock.mutate).not.toHaveBeenCalled()
+  expect(screen.getByText(/exceeds the saved limit of 10,000 pages/)).not.toBeNull()
+  confirmFullSite()
+  expect(mutationMock.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ projectName, projectId, body: { checkDeadLinks: false, maxPages: 50_000, sites: [] } }))
 })
 
 test('names no number for the no-budget choice before the project read lands', async () => {
@@ -1463,9 +1479,9 @@ test('uses exact stored progress when the project run list is unavailable', asyn
   expect(requestedPaths.some((path) => path.endsWith('/agent-readiness/crawl'))).toBe(false)
 })
 
-test('releases a stale exact handoff after the stored progress route returns not found', async () => {
+test('keeps a missing scan pinned until the operator explicitly chooses Latest', async () => {
   const queryClient = makeClient()
-  const onReleaseInitialRun = vi.fn()
+  const onRunChange = vi.fn()
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = input instanceof Request ? input.url : String(input)
     if (url.includes('/agent-readiness/runs/run_missing/progress')) {
@@ -1477,15 +1493,16 @@ test('releases a stale exact handoff after the stored progress route returns not
     return new Response('{}', { status: 500, headers: { 'content-type': 'application/json' } })
   }))
 
-  renderSection(queryClient, { initialRunId: 'run_missing', onReleaseInitialRun })
+  renderSection(queryClient, { initialRunId: 'run_missing', onRunChange })
   screen.getByRole('status', { name: 'Current scan progress' })
 
-  await waitFor(() => expect(onReleaseInitialRun).toHaveBeenCalledOnce())
-  // The callback fires inside the effect that clears the selection, before
-  // React re-renders without the progress status, so wait for that render.
-  await waitFor(() => expect(screen.queryByRole('status', { name: 'Current scan progress' })).toBeNull())
-  await screen.findByRole('img', { name: 'Interactive site map' })
-  expect(onReleaseInitialRun).toHaveBeenCalledOnce()
+  expect((await screen.findByRole('alert')).textContent).toContain('not found in this project')
+  expect((screen.getByLabelText('View an Agent Readiness audit scan') as HTMLSelectElement).value).toBe('run_missing')
+  expect(screen.queryByText('Score 84/100')).toBeNull()
+  expect(onRunChange).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'View latest scan' }))
+  expect(await screen.findByText('Score 84/100')).not.toBeNull()
+  expect(onRunChange).toHaveBeenCalledExactlyOnceWith(undefined)
 })
 
 test('releases local exact-run selection when durable handoff state is cleared', () => {
@@ -1755,7 +1772,7 @@ test('waits for arranging-map to finish before loading the large graph payload',
 
 test('offers rerun recovery when a pinned scan is cancelled before a map exists', async () => {
   const queryClient = makeClient()
-  const onReleaseInitialRun = vi.fn()
+  const onRunChange = vi.fn()
   queryClient.setQueryData(scanHistoryKey(), scanHistory(scan('run_handoff', 'cancelled', false)))
   queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessRunsByRunIdProgressQueryKey({
     client: heyClient,
@@ -1780,7 +1797,7 @@ test('offers rerun recovery when a pinned scan is cancelled before a map exists'
 
   renderSection(queryClient, {
     initialRunId: 'run_handoff',
-    onReleaseInitialRun,
+    onRunChange,
   })
 
   expect(fetchMock).not.toHaveBeenCalled()
@@ -1788,12 +1805,13 @@ test('offers rerun recovery when a pinned scan is cancelled before a map exists'
   expect(recovery.textContent).toContain('Scan cancelled')
   expect(recovery.textContent).toContain('before Canonry could publish a site map')
   fireEvent.click(within(recovery).getByRole('button', { name: 'Run scan again' }))
+  confirmFullSite()
   expect(mutationMock.mutate).toHaveBeenCalledWith(expect.objectContaining({
     projectName,
     projectId,
-    body: { checkDeadLinks: false },
+    body: { checkDeadLinks: false, maxPages: 50_000, sites: [] },
   }))
-  expect(onReleaseInitialRun).toHaveBeenCalledOnce()
+  expect(onRunChange).toHaveBeenCalledOnce()
 })
 
 test('keeps measurement-plan setup out of Agent Readiness', () => {
@@ -2192,7 +2210,14 @@ test.each([1, 3])('shows %i recorded crawl errors for a scored run and opens its
   queryClient.setQueryData(scanHistoryKey(), scanHistory(scan('run_1'), scan('run_old')))
   seedRun(queryClient, 'run_old', summary('run_old', 18))
   queryClient.setQueryData(scoreKey('run_old'), { ...scoreResponse('run_old', 81), pagesErrored: errors })
-  const reads = installSiteReads({})
+  const failedPages = Array.from({ length: errors }, (_, index) => ({
+    ...contactPage, nodeKey: `gone-${index}`, path: `/expired-${index}`, url: `https://citypoint.example/expired-${index}`,
+    fetchState: 'fetch-error', httpStatus: 404, auditScore: null, healthState: 'failed',
+  }))
+  const receipts: Record<string, unknown> = {
+    '/crawl/pages': { runId: 'run_old', pages: failedPages, total: errors, healthStateFilter: 'applied', nextCursor: null },
+  }
+  const reads = installSiteReads(receipts)
   renderSection(queryClient)
   expect(screen.queryByRole('button', { name: 'View pages' })).toBeNull()
   fireEvent.change(screen.getByLabelText('View an Agent Readiness audit scan'), { target: { value: 'run_old' } })
@@ -2203,10 +2228,18 @@ test.each([1, 3])('shows %i recorded crawl errors for a scored run and opens its
   const pages = screen.getByRole('tab', { name: 'Pages' })
   expect(pages.getAttribute('aria-selected')).toBe('true')
   expect(document.activeElement).toBe(pages)
-  expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'Filter pages by status' }).value).toBe('all')
-  expect(screen.getByRole('table')).not.toBeNull()
+  expect((await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Filter pages by status' })).value).toBe('failed')
+  expect(within(screen.getByRole('table')).getAllByRole('button', { name: /^\/expired-/ })).toHaveLength(errors)
   expect(screen.getByLabelText<HTMLSelectElement>('View an Agent Readiness audit scan').value).toBe('run_old')
   expect(reads.some(read => read.path.endsWith('/progress'))).toBe(false)
+
+  // The list's failed filter cannot block a healthy selection on the map.
+  receipts['/crawl/pages'] = { runId: 'run_old', pages: [servicesPage], total: 1, nextCursor: null }
+  fireEvent.click(screen.getByRole('tab', { name: 'Map' }))
+  fireEvent.click(within(screen.getByRole('img', { name: 'Interactive site map' })).getByRole('button', { name: servicesPage.path }))
+  await waitFor(() => expect(reads.find(read => read.path.endsWith('/crawl/pages') && read.query.nodeKey === servicesPage.nodeKey)?.query)
+    .toEqual({ runId: 'run_old', nodeKey: servicesPage.nodeKey, limit: '1' }))
+  expect(screen.getByRole('heading', { name: servicesPage.path, level: 3 })).not.toBeNull()
 })
 
 test('keeps the scan counts on every view and removes only map chrome from Score', () => {
@@ -2285,6 +2318,39 @@ test('marks a score-only scan in the history and renders its legacy state, not a
 
 })
 
+test('opens failed pages separately from broken links and preserves multiple referring URLs for one 404', async () => {
+  const client = makeClient()
+  const runId = 'run_1'
+  const missing = { ...servicesPage, fetchState: 'fetch-error', httpStatus: 404, healthState: 'failed' as const, auditScore: null, urlVersionOf: null,
+    indexabilityReasons: ['not-html-or-unavailable'] }
+  const sources = [storedNeighbor('offers', false), storedNeighbor('summer', false)]
+  const broken = { state: 'complete' as const, checked: 40, found: 2, unverified: 0 }
+  seedRun(client, runId, { ...summary(runId, 42), deadLinks: broken }, { nodes: [compactPage(missing), homePage] })
+  client.setQueryData(scoreKey(runId), { ...scoreResponse(runId, 79), pagesErrored: 1 })
+  client.setQueryData(getApiV1ProjectsByNameAgentReadinessInternalLinksNeighborsQueryKey({
+    client: heyClient, path: { name: projectName }, query: { runId, nodeKey: missing.nodeKey, limit: 100 },
+  }), { runId, nodeKey: missing.nodeKey, inbound: sources, outbound: [] })
+  const reads = installSiteReads({
+    '/crawl/pages': { runId, pages: [missing], total: 1, healthStateFilter: 'applied', nextCursor: null },
+    '/dead-links': { ...broken, runId, total: 2, nextCursor: null, deadLinks: sources.map(source => ({
+      ...source, findingKey: source.edgeKey, evidence: { statusCode: 404, reason: 'http-error' },
+    })) },
+  })
+  renderSection(client)
+  fireEvent.click(screen.getByRole('button', { name: 'View pages' }))
+  fireEvent.click(await screen.findByRole('button', { name: missing.path }))
+  expect(reads.some(read => read.path.endsWith('/crawl/pages') && read.query.healthState === 'failed' && read.query.runId === runId)).toBe(true)
+  expect(screen.getByText(/404 · Page not found/)).not.toBeNull()
+  expect(screen.getByText(/Linked from/).textContent).toContain('Roof repair')
+  expect(screen.queryByText(/Not an HTML/)).toBeNull()
+  fireEvent.change(screen.getByLabelText('Filter pages by status'), { target: { value: 'all' } })
+  expect(await screen.findByRole('button', { name: '/' })).not.toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: /Broken links: 2/ }))
+  const detail = within(await screen.findByRole('dialog', { name: 'Broken links' }))
+  expect(detail.getAllByRole('row').slice(1).map(row => within(row).getAllByRole('cell').map(cell => cell.textContent)))
+    .toEqual([['/offers', missing.path, '404'], ['/summer', missing.path, '404']])
+})
+
 test('narrows the page list to hidden pages through the server-side filter', () => {
   const fetchMock = vi.fn(async () => new Response('{}', { status: 500 }))
   vi.stubGlobal('fetch', fetchMock)
@@ -2340,7 +2406,7 @@ test('narrows the page list to hidden pages through the server-side filter', () 
   const filters = screen.getByRole('group', { name: 'Page filters' })
   const status = within(filters).getByRole<HTMLSelectElement>('combobox', { name: 'Filter pages by status' })
   expect(within(filters).getByRole('searchbox', { name: 'Search loaded pages' })).not.toBeNull()
-  expect(Array.from(status.options, option => option.text)).toEqual(['All pages', 'Hidden pages'])
+  expect(Array.from(status.options, option => option.text)).toEqual(['All pages', 'Crawl errors', 'Hidden pages'])
   expect(status.value).toBe('all')
   expect(screen.getByRole('button', { name: '/services/roof-repair' })).not.toBeNull()
 
@@ -2621,7 +2687,7 @@ test('says so when a scan is too old to filter, instead of showing an empty list
   fireEvent.click(screen.getByRole('tab', { name: 'Pages' }))
   fireEvent.change(screen.getByRole('combobox', { name: 'Filter pages by status' }), { target: { value: 'hidden' } })
 
-  expect(screen.getByText('This scan cannot be filtered. Run a new scan to filter its pages.')).not.toBeNull()
+  expect(screen.getByText('This scan cannot be filtered. Choose All pages to see the full list.')).not.toBeNull()
 })
 
 test('leads the site sections list with the root page, which is in no folder', async () => {
@@ -3213,14 +3279,19 @@ test.each(['failed', 'cancelled'] as const)('managed scans hide %s recovery in r
 test('managed scans guard the dispatcher before releasing a pinned run', () => {
   const queryClient = makeClient()
   seedExactProgress(queryClient, 'failed')
-  const onReleaseInitialRun = vi.fn()
-  renderSection(queryClient, { initialRunId: 'run_selected', onReleaseInitialRun }, 'viewer')
-  // Exercise an already-rendered plain Button: dispatch must not trust its visibility.
+  const onRunChange = vi.fn()
+  // A project writer can launch until an administrator turns on managed scans.
+  queryClient.setQueryData(projectKey(), storedProject(25))
+  render(<QueryClientProvider client={queryClient}>
+    <AccountProvider account={null} apiKey={{ id: 'project-writer', projectId, readOnly: false, scopes: ['*'] }}>
+      <SiteHealthSection projectName={projectName} projectId={projectId} initialRunId="run_selected" onRunChange={onRunChange} />
+    </AccountProvider>
+  </QueryClientProvider>)
   const button = screen.getByRole('button', { name: 'Run scan again' })
   window.__CANONRY_CONFIG__ = { dashboard: { managedRunKinds: ['site-audit'] } }
   fireEvent.click(button)
   expect(mutationMock.mutate).not.toHaveBeenCalled()
-  expect(onReleaseInitialRun).not.toHaveBeenCalled()
+  expect(onRunChange).not.toHaveBeenCalled()
   expect(screen.getByRole('alert', { name: 'Audit scan recovery' })).not.toBeNull()
 })
 
@@ -3242,10 +3313,11 @@ test.each(['header', 'failed'] as const)('managed scans preserve admin launches 
     } else {
       expect(buttons.length).toBeGreaterThan(0)
       fireEvent.click(buttons.at(-1)!)
+      confirmFullSite()
       expect(mutationMock.mutate).toHaveBeenCalledWith(expect.objectContaining({
         projectName,
         projectId,
-        body: { checkDeadLinks: false },
+        body: { checkDeadLinks: false, maxPages: 50_000, sites: [] },
       }))
     }
     cleanup()
@@ -3292,11 +3364,11 @@ test('managed viewer retains dead-link results', () => {
   seedRun(queryClient, 'run_1', { ...summary('run_1', 42),
     deadLinks: { state: 'complete', checked: 41, found: 3, unverified: 0 },
   })
-  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessDeadLinksQueryKey({
+  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessDeadLinksInfiniteQueryKey({
     client: heyClient, path: { name: projectName }, query: { runId: 'run_1', limit: 50 },
-  }), { project: projectName, runId: 'run_1', state: 'complete', checkDeadLinks: true,
+  }), { pages: [{ project: projectName, runId: 'run_1', state: 'complete', checkDeadLinks: true,
     checked: 41, found: 3, unverified: 0, total: 3, nextCursor: null, deadLinks: [],
-  })
+  }], pageParams: [null] })
   renderSection(queryClient, {}, 'viewer')
   expect(screen.getByText('Broken links: 3 found')).not.toBeNull()
   expect(screen.queryByRole('checkbox', { name: 'Check dead links' })).toBeNull()
@@ -3310,7 +3382,8 @@ test('the default crawl depth says what it is, and deeper limits exist', async (
   expect(Math.max(...within(depth).getAllByRole('option').map(option => Number(option.getAttribute('value'))))).toBe(100)
   fireEvent.change(depth, { target: { value: '100' } })
   fireEvent.click(screen.getByRole('button', { name: 'Run scan' }))
-  expect(mutationMock.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ projectName, projectId, body: { checkDeadLinks: false, maxDepth: 100 } }))
+  confirmFullSite()
+  expect(mutationMock.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ projectName, projectId, body: { checkDeadLinks: false, maxDepth: 100, maxPages: 50_000, sites: [] } }))
 
 })
 
@@ -3417,12 +3490,14 @@ describe('a scan that covered two sites', () => {
     expect((screen.getByRole('checkbox', { name: 'Scan citypoint-careers.example' }) as HTMLInputElement).checked).toBe(false)
 
     fireEvent.click(screen.getByRole('button', { name: 'Run scan' }))
-    expect(mutationMock.mutate).toHaveBeenLastCalledWith(expect.objectContaining({ body: { checkDeadLinks: false, sites: [LOCATOR] } }))
+    confirmFullSite()
+    expect(mutationMock.mutate).toHaveBeenLastCalledWith(expect.objectContaining({ body: { checkDeadLinks: false, maxPages: 50_000, sites: [LOCATOR] } }))
 
     fireEvent.click(screen.getByText('Scan settings'))
     fireEvent.click(screen.getByRole('checkbox', { name: `Scan ${LOCATOR}` }))
     fireEvent.click(screen.getByRole('button', { name: 'Run scan' }))
-    expect(mutationMock.mutate).toHaveBeenLastCalledWith(expect.objectContaining({ body: { checkDeadLinks: false, sites: [] } }))
+    confirmFullSite()
+    expect(mutationMock.mutate).toHaveBeenLastCalledWith(expect.objectContaining({ body: { checkDeadLinks: false, maxPages: 50_000, sites: [] } }))
 
     // Ticks apply to one scan: the next one starts from the saved choice again.
     fireEvent.click(screen.getByText('Scan settings'))

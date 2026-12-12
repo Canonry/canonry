@@ -11,7 +11,7 @@ afterEach(() => {
 })
 
 // Independent literals, not the exported copy constant: a copy change must show up here.
-const HELP = "Used by every scan, scheduled or manual, unless the scan sets its own. Onboarding's first look always checks 100 pages."
+const HELP = "Used by every scan, scheduled or manual, unless the scan sets its own. The quick scan in setup respects smaller limits and caps the main domain at 100 pages."
 const CUSTOM_ERROR = 'Enter a whole number from 1 to 50,000.'
 const OPTIONS = [
   ['full', 'Full site (up to 50,000 pages)'],

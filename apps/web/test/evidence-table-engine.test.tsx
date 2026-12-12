@@ -62,7 +62,7 @@ test('filters engine evidence before grouping, including counts, history, both s
   expect(within(row).getByTitle('0 of 1 engines cited').textContent).toBe('0/1')
   fireEvent.click(screen.getByRole('button', { name: 'Best widgets', exact: true }))
   fireEvent.click(screen.getByRole('button', { name: 'View', exact: true }))
-  expect(openEvidence).toHaveBeenCalledWith('Best widgets-claude')
+  expect(openEvidence).toHaveBeenCalledWith('Best widgets-claude', 'sources')
   selectEngine('')
   expect(within(row).getByTitle('1 of 2 engines cited').textContent).toBe('1/2')
   expect(screen.getByText('Gemini only')).toBeTruthy()
@@ -145,14 +145,24 @@ test('keeps the engine control recoverable when location or data changes remove 
   expect(screen.getByText('Other widgets')).toBeTruthy()
 })
 
-test('pending queries without an engine do not create a duplicate All engines option', () => {
+test('a saved query before its first check adds no engine, result or answer action', () => {
   render(<EvidenceTable evidence={[
-    evidence('Pending query', '', { citationState: 'pending', visibilityState: 'pending', runHistory: [] }),
+    evidence('Pending query', '', {
+      citationState: 'pending', visibilityState: 'pending', runHistory: [], answerSnippet: '',
+      sourceSnapshotId: null, sourceRunId: null, answerMentioned: undefined,
+    }),
     evidence('Measured query', 'claude'),
   ]} />)
   const selector = screen.getByRole('combobox', { name: 'Answer engine' })
   expect(within(selector).getAllByRole('option').map(option => option.textContent)).toEqual(['All engines', 'Claude'])
-  expect(screen.getByText('Pending query')).toBeTruthy()
+  const pending = screen.getByRole('button', { name: 'Pending query' })
+  fireEvent.click(pending)
+  for (const signal of ['Mentions', 'Citations']) {
+    fireEvent.click(screen.getByRole('tab', { name: signal }))
+    expect(within(pending.closest('tr')!).queryByText('0/1')).toBeNull()
+    expect(screen.getByText(/answers will appear after the first check/i)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'View' })).toBeNull()
+  }
   selectEngine('claude')
   expect(screen.queryByText('Pending query')).toBeNull()
   expect(screen.getByText('Measured query')).toBeTruthy()

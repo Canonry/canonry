@@ -63,7 +63,7 @@ function renderAinyc(window: 'all' | '7d' = 'all', props: { sweepTimes?: readonl
   })
   onTestFinished(restore)
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
+  const page = render(
     <QueryClientProvider client={queryClient}>
       <VisibilityTrendSection
         projectName="ainyc"
@@ -74,6 +74,8 @@ function renderAinyc(window: 'all' | '7d' = 'all', props: { sweepTimes?: readonl
       />
     </QueryClientProvider>,
   )
+  fireEvent.click(screen.getByRole('radio', { name: 'Mentioned' }))
+  return page
 }
 
 function trendCard(): HTMLElement {
@@ -110,7 +112,7 @@ test('reads 25.0% of 100 answers on Sep 29, with its change qualified in view an
   const legend = await screen.findByRole('list', { name: 'Engines' })
   const card = trendCard()
   expect(within(card).getByText('AI answers over time')).toBeTruthy()
-  expect(card.querySelector('.av-card-meta')?.textContent).toBe('Sep 29 · 2 checks')
+  expect(card.querySelector('.av-card-meta')?.textContent).toBe('Latest point · Sep 29 · 2 checks')
   expect(within(card).getByRole('button', {
     name: 'Mentioned = share of answers that name you. Cited = share that link to your site. Mention share = your share of tracked-brand mentions in non-brand answers.',
   })).toBeTruthy()
@@ -214,7 +216,7 @@ test('dates every model change "on or before" Sep 29 on 7 days, bounded by the J
   renderAinyc('7d', {})
   await screen.findByRole('list', { name: 'Engines' })
 
-  expect(trendCard().querySelector('.av-card-meta')?.textContent).toBe('Sep 29 · 2 checks')
+  expect(trendCard().querySelector('.av-card-meta')?.textContent).toBe('Latest point · Sep 29 · 2 checks')
   // One point: no change figure to withhold, but the point still mixes two query sets.
   expect(bullets(trendCard().querySelector(':scope > details.av-details'))).toEqual([
     'Latest point: 25 of 100 answers',

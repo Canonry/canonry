@@ -5,11 +5,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 import {
   getApiV1ProjectsByNameRunsQueryKey,
-  getApiV1ProjectsByNameAgentReadinessPagesQueryKey,
+  getApiV1ProjectsByNameAgentReadinessPagesInfiniteQueryKey,
   getApiV1ProjectsByNameAgentReadinessQueryKey,
   getApiV1ProjectsByNameAgentReadinessTrendQueryKey,
 } from '@canonry/canonry-api-client/react-query'
 
+import { SiteHealthSection } from '../src/components/project/SiteHealthSection.js'
 import { FACTOR_SHARE_NOT_RECORDED, TechnicalAeoSection } from '../src/components/project/TechnicalAeoSection.js'
 import { factorShareOfScoreLabel } from '../src/components/project/PageAuditEvidence.js'
 import { SITE_HEALTH_CHECK_HELP } from '../src/components/project/site-health-check-help.js'
@@ -46,11 +47,12 @@ const trendKey = getApiV1ProjectsByNameAgentReadinessTrendQueryKey({
   path: { name: projectName },
   query: { limit: 30 },
 })
-const pagesKey = getApiV1ProjectsByNameAgentReadinessPagesQueryKey({
+const pagesInput = {
   client: heyClient,
   path: { name: projectName },
   query: { limit: 100, sort: 'score-asc' },
-})
+} as const
+const pagesKey = getApiV1ProjectsByNameAgentReadinessPagesInfiniteQueryKey(pagesInput)
 const auditRunsKey = getApiV1ProjectsByNameRunsQueryKey({
   client: heyClient,
   path: { name: projectName },
@@ -123,13 +125,17 @@ function run(id: string, status: string) {
   }
 }
 
+function seedPages(client: QueryClient, response: { runId: string; project: string; auditedAt: string | null; total: number; pages: unknown[] }) {
+  client.setQueryData(pagesKey, { pages: [response], pageParams: [pagesInput] })
+}
+
 function makeClient() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
   queryClient.setQueryData(scoreKey, score('audit_old'))
   queryClient.setQueryData(trendKey, { project: projectName, points: [] })
-  queryClient.setQueryData(pagesKey, { project: projectName, runId: 'audit_old', auditedAt: null, total: 0, pages: [] })
+  seedPages(queryClient, { project: projectName, runId: 'audit_old', auditedAt: null, total: 0, pages: [] })
   return queryClient
 }
 
@@ -205,7 +211,7 @@ test('refreshes the score, trend, and pages when a newer audit completes', async
 test('loads the scorecard and pages for a selected historical audit', async () => {
   const queryClient = makeClient()
   queryClient.setQueryData(scoreKey, score('audit_new', 90))
-  queryClient.setQueryData(pagesKey, { project: projectName, runId: 'audit_new', auditedAt: null, total: 0, pages: [] })
+  seedPages(queryClient, { project: projectName, runId: 'audit_new', auditedAt: null, total: 0, pages: [] })
   queryClient.setQueryData(trendKey, {
     project: projectName,
     points: [
@@ -276,7 +282,7 @@ test('preserves the crawl error as the tooltip on a truncated page URL', () => {
   const queryClient = makeClient()
   queryClient.setQueryData(scoreKey, { ...score('audit_old'), pagesErrored: 1 })
   const url = `https://citypoint.example/${'long-path-segment-'.repeat(8)}failed`
-  queryClient.setQueryData(pagesKey, {
+  seedPages(queryClient, {
     project: projectName,
     runId: 'audit_old',
     auditedAt: null,
@@ -339,7 +345,7 @@ test('a partial crawl scores the pages it reached, and never claims the site', (
   // request forbids ("never present it as a full-site result").
   const queryClient = makeClient()
   queryClient.setQueryData(scoreKey, { ...score('audit_partial', 86), runStatus: 'partial' })
-  queryClient.setQueryData(pagesKey, { project: projectName, runId: 'audit_partial', auditedAt: '2026-07-14T18:16:33.000Z', total: 0, pages: [] })
+  seedPages(queryClient, { project: projectName, runId: 'audit_partial', auditedAt: '2026-07-14T18:16:33.000Z', total: 0, pages: [] })
 
   render(
     <QueryClientProvider client={queryClient}>
@@ -351,6 +357,58 @@ test('a partial crawl scores the pages it reached, and never claims the site', (
   expect(screen.getByText('Part of the site')).not.toBeNull()
   expect(screen.queryByText('Agent Readiness score')).toBeNull()
   expect(screen.getByLabelText(/from a scan that did not cover the whole site/)).not.toBeNull()
+})
+
+test('Inspect opens the exact check and Back restores the filtered finding and focus', async () => {
+  const runId = 'audit_old'
+  const url = 'https://citypoint.example/services'
+  const page = { nodeKey: 'services', path: '/services', url, inventoryEligible: true, healthState: 'eligible',
+    indexabilityReasons: [], fetchState: 'html', httpStatus: 200, auditScore: 52, auditState: 'complete' }
+  const factor = { ...scoreWithFinding().factors[0], id: 'ai-crawler-access', name: 'AI Crawler Access',
+    applicable: true, score: 30, findings: [{ type: 'missing', code: 'robots', message: 'GPTBot is blocked.' }], recommendations: [] }
+  const receipts: Record<string, unknown> = {
+    '/runs': { scans: [{ runId, status: 'completed', hasCrawlData: true }] },
+    '': scoreWithFinding(),
+    '/crawl': { runId, runStatus: 'completed', complete: true, hasCrawlData: true, detailsAvailable: true, deadLinks: { state: 'disabled' },
+      counts: { pagesDiscovered: 2, pagesFetched: 2, pagesEligible: 2, internalLinks: 1 } },
+    '/crawl/pages': { runId, pages: [page], total: 1, nextCursor: null },
+    '/pages': { runId, total: 2, pages: [{ url, status: 'success', overallScore: 52, factors: [factor] }] },
+    '/crawl/pages/audit': { runId, ...page, state: 'ready', evidenceState: 'complete', criticalDefects: [],
+      factors: [{ ...factor, id: 'freshness', name: 'Freshness', findings: [] }, factor] },
+  }
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const path = new URL(input instanceof Request ? input.url : String(input)).pathname.split('/agent-readiness')[1]
+    return path !== undefined && path in receipts ? jsonResponse(receipts[path]) : new Response('{}', { status: 503 })
+  }))
+  render(<QueryClientProvider client={makeClient()}>
+    <SiteHealthSection projectName={projectName} projectId={projectId} />
+  </QueryClientProvider>)
+  fireEvent.click(screen.getByRole('tab', { name: 'Score' }))
+  await screen.findByText('Score 52/100')
+  const search = await screen.findByRole('searchbox', { name: 'Search checks' })
+  fireEvent.change(search, { target: { value: 'crawler' } })
+  fireEvent.click(screen.getByRole('button', { name: 'AI Crawler Access' }))
+  const trigger = await screen.findByRole('button', { name: `Inspect ${url} in this scan` })
+  fireEvent.click(trigger)
+  const target = (await screen.findByText('GPTBot is blocked.')).closest('details')
+  expect(target?.open).toBe(true)
+  expect(document.activeElement).toBe(target?.querySelector('summary'))
+  expect(screen.getByText('Freshness').closest('details')?.open).toBe(false)
+  fireEvent.click(screen.getByRole('button', { name: 'Back to finding' }))
+  expect(document.activeElement).toBe(trigger)
+  expect((screen.getByRole('searchbox', { name: 'Search checks' }) as HTMLInputElement).value).toBe('crawler')
+})
+
+test('a viewer without a score gets a read-only next action', () => {
+  const client = makeClient()
+  client.setQueryData(scoreKey, { ...score('audit_old'), hasData: false })
+  render(<QueryClientProvider client={client}>
+    <AccountProvider account={{ name: 'Viewer', role: 'viewer' }}>
+      <TechnicalAeoSection integrated projectName={projectName} projectId={projectId} />
+    </AccountProvider>
+  </QueryClientProvider>)
+  expect(screen.queryByText(/Run a new Agent Readiness/)).toBeNull()
+  expect(screen.getByText(/Ask the project administrator/)).not.toBeNull()
 })
 
 test('distills the integrated view to a score and its actionable findings', async () => {
@@ -392,7 +450,7 @@ test('distills the integrated view to a score and its actionable findings', asyn
       topRecommendations: ['Allow GPTBot in robots.txt'],
     }],
   })
-  queryClient.setQueryData(pagesKey, {
+  seedPages(queryClient, {
     project: projectName,
     runId: 'audit_old',
     auditedAt: '2026-07-14T18:16:33.000Z',
@@ -520,9 +578,14 @@ test('keeps the integrated findings table readable while affected pages load', a
   expect(factorButton.getAttribute('aria-expanded')).toBe('false')
   fireEvent.click(factorButton)
   expect(await screen.findByText('Loading affected pages…')).not.toBeNull()
-  expect(screen.getByRole('table').className).toContain('min-w-[42rem]')
+  // Filtering and reopening a check must not mistake pending evidence for a missing result.
+  fireEvent.change(screen.getByRole('combobox', { name: 'Filter checks by worst page' }), { target: { value: 'pass' } })
+  expect(screen.queryByRole('button', { name: 'AI Crawler Access' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Reset' }))
+  fireEvent.click(screen.getByRole('button', { name: 'AI Crawler Access' }))
+  expect(screen.getByText('Loading affected pages…')).not.toBeNull()
   expect(screen.queryByText('Page details are not available in the loaded page sample.')).toBeNull()
-  expect(screen.queryByText(/Showing the worst 0 audited pages/)).toBeNull()
+  expect(screen.queryByText(/Sample from the 0 lowest-scoring pages/)).toBeNull()
 })
 
 test('shows a focused retry when integrated affected pages fail to load', async () => {
@@ -551,7 +614,7 @@ test('shows a focused retry when integrated affected pages fail to load', async 
   fireEvent.click(factorButton)
   expect(await screen.findByText('Affected pages could not load')).not.toBeNull()
   expect(screen.queryByText('Page details are not available in the loaded page sample.')).toBeNull()
-  expect(screen.queryByText(/Showing the worst 0 audited pages/)).toBeNull()
+  expect(screen.queryByText(/Sample from the 0 lowest-scoring pages/)).toBeNull()
 
   const callsBeforeRetry = pageCalls
   fireEvent.click(screen.getByRole('button', { name: 'Retry affected pages' }))

@@ -179,9 +179,10 @@ export function useAiEngineSetup({ settings, project, projectScoped, refresh }: 
 
   // The project's engines, saved through the same project update the Answer
   // engines section uses. The returned project drives provider readiness here.
-  const saveEngines = async (next: Pick<ApiProject, 'providers' | 'providerModels'>) => {
+  const saveEngines = async (next: Pick<ApiProject, 'providers' | 'providerModels'> & { expectedConfigRevision?: number }) => {
     const name = engineProject?.name
     if (!name) throw new Error('Create a project before choosing models.')
+    if (!next.expectedConfigRevision) throw new Error('Reload setup to review the current engines.')
     const saved = await updateProject(name, next)
     setEngineProject(saved)
     await refresh()
@@ -194,6 +195,7 @@ export function useAiEngineSetup({ settings, project, projectScoped, refresh }: 
     setEngineProject,
     saveEngines,
     openRouterConnected,
+    openRouterSettings: openRouterSettingsQuery.data,
     openRouterCatalog,
     openRouterCatalogPending: openRouterSettingsQuery.isPending,
     retryOpenRouterCatalog: () => { void openRouterSettingsQuery.refetch() },

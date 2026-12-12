@@ -75,7 +75,7 @@ export function ProjectsPage() {
       </div>
 
       {projects.length > 0 ? (
-        <div className="data-table-wrapper">
+        <div className="data-table-wrapper relative">
           <table className="data-table">
             <thead>
               <tr>

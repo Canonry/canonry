@@ -6,10 +6,12 @@ export interface OnboardingDraft {
   country?: string
   language?: string
   queriesText?: string
+  /** Exact saved query set the draft started from. Missing on older drafts. */
+  queriesBase?: string
   competitorsText?: string
 }
 
-const FIELDS = ['domain', 'projectName', 'displayName', 'country', 'language', 'queriesText', 'competitorsText'] as const
+const FIELDS = ['domain', 'projectName', 'displayName', 'country', 'language', 'queriesText', 'queriesBase', 'competitorsText'] as const
 
 function storageKey(scope: string): string {
   return `canonry.onboarding-draft.v1:${window.__CANONRY_CONFIG__?.basePath ?? '/'}:${scope}`

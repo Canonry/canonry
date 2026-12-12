@@ -1731,6 +1731,7 @@ test('cached competitor history remains visible when its background refresh fail
     if (url.pathname.endsWith('/sentiment')) return jsonResponse(disabledSentiment)
     if (url.pathname.endsWith('/sentiment/settings')) return jsonResponse(disabledSentimentSettings)
     if (url.pathname.endsWith('/sentiment/jobs')) return jsonResponse({ jobs: [] })
+    if (url.pathname.endsWith('/analytics/metrics')) return jsonResponse(ainycMetrics('all'))
     if (url.pathname.endsWith('/analytics/competitors')) {
       return jsonResponse({ code: 'INTERNAL_ERROR', message: 'temporary failure' }, 500)
     }
@@ -2642,10 +2643,11 @@ test('saving the project provider allowlist refreshes server-owned sweep readine
       })
     }
     if (path.endsWith(`/projects/${project.project.name}`)) {
-      if (request.method === 'PUT') {
+      if (request.method === 'PATCH') {
         savedBody = await request.clone().json() as Record<string, unknown>
         providersUpdated = true
-        updatedProject = { ...updatedProject, ...savedBody }
+        const { expectedConfigRevision: _, ...changes } = savedBody
+        updatedProject = { ...updatedProject, ...changes, configRevision: updatedProject.configRevision + 1 }
       }
       return jsonResponse(updatedProject)
     }
@@ -2677,7 +2679,7 @@ test('saving the project provider allowlist refreshes server-owned sweep readine
   fireEvent.click(await page.findByLabelText('All connected engines'))
   const readsBeforeSave = setupReads
   await act(async () => { fireEvent.click(page.getByRole('button', { name: 'Save engines' })) })
-  await waitFor(() => expect(savedBody?.providers).toEqual([]))
+  await waitFor(() => expect(savedBody).toEqual({ expectedConfigRevision: 1, providers: [], providerModels: {} }))
   await waitFor(() => expect(setupReads).toBeGreaterThan(readsBeforeSave))
   const projectSections = within(page.getByRole('navigation', { name: 'Project sections' }))
   fireEvent.click(projectSections.getByRole('link', { name: 'AI Visibility' }))

@@ -320,3 +320,11 @@ it('limits the owned URL settings note to writers and hides the CLI example on h
   expect(hosted?.highlights[0]?.command).toBeUndefined()
   expect(availableReleaseNotes(build, operator)[0]?.highlights[0]?.command).toContain('--add-owned-url')
 })
+
+it('keeps report navigation visible to everyone and query edits for writers', () => {
+  const version = '8.0.0'
+  const highlights = (canWrite: boolean) => availableReleaseNotes(version, { ...operator, canWrite })[0]?.highlights[0]?.bullets
+  expect(highlights(false)).toContainEqual(expect.stringContaining('Activity → Social'))
+  expect(highlights(false)).not.toContainEqual(expect.stringContaining('edit a query'))
+  expect(highlights(true)).toContainEqual(expect.stringContaining('edit a query'))
+})

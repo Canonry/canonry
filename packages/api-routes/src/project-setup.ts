@@ -3,7 +3,6 @@ import type { FastifyInstance } from 'fastify'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import {
   projects,
-  queries,
   querySnapshots,
   runs,
   simpleMeasurementDefinitions,
@@ -18,6 +17,7 @@ import {
   RunKinds,
   RunPreviewBlockedReasons,
   RunStatuses,
+  SITE_AUDIT_ONBOARDING_PAGE_LIMIT,
   SetupTrackStates,
   formatRunErrorOneLine,
   parseRunError,
@@ -42,7 +42,7 @@ import { notProbeRun, resolveProject } from './helpers.js'
 import { providerRouteFamilies } from './provider-models.js'
 import { readQueryClasses } from './query-class-read.js'
 import { readRunAnswerSignals, summarizeRunQueryCounts } from './run-query-counts.js'
-import { previewManualRun, resolveRunnableProviderSelection } from './run-queue.js'
+import { previewManualRun, readTrackedRunQueries, resolveRunnableProviderSelection } from './run-queue.js'
 import type { ProviderAdapterInfo } from './settings.js'
 import { siteAuditRunPhase, storedPartialCrawl } from './technical-aeo.js'
 import { simpleSweeps } from './visibility-report.js'
@@ -82,9 +82,11 @@ export async function projectSetupRoutes(app: FastifyInstance, opts: ProjectSetu
 
 function readProjectSetup(db: DatabaseClient, project: ProjectRow, readiness: CheckReadiness): ProjectSetupDto {
   const agentReadiness = agentReadinessTrack(db, project.id, latestRun(db, project.id, RunKinds['site-audit']))
+  agentReadiness.quickScanPageLimit = Math.min(SITE_AUDIT_ONBOARDING_PAGE_LIMIT, project.siteAuditMaxPages ?? SITE_AUDIT_ONBOARDING_PAGE_LIMIT)
   // The run preview's own readiness, Simple and Advanced, so the tracker can
   // never claim a check can start that the launch would refuse.
-  const preview = previewManualRun(db, { projectId: project.id, ...readiness })
+  const tracked = readTrackedRunQueries(db, project.id)
+  const preview = previewManualRun(db, { projectId: project.id, ...readiness }, tracked)
   // Whether any engine this project would ask can run, decided as run preflight
   // decides it. The preview cannot say on its own: with no queries it lists no engines.
   const engineReady = resolveRunnableProviderSelection({
@@ -100,6 +102,7 @@ function readProjectSetup(db: DatabaseClient, project: ProjectRow, readiness: Ch
     project,
     latestCheck ? checkRunsOf(db, latestCheck) : [],
     preview,
+    trackedQueryCounts(db, project, tracked),
     engineReady,
     // The baseline is named as the track names a check: its newest run.
     firstCheck ? checkRunsOf(db, firstCheck)[0]!.id : null,
@@ -239,6 +242,7 @@ function aiVisibilityTrack(
   project: ProjectRow,
   checkRuns: readonly RunRow[],
   preview: RunPreviewDto,
+  queries: AiVisibilitySetupTrack['queries'],
   engineReady: boolean,
   baselineRunId: string | null,
 ): AiVisibilitySetupTrack {
@@ -261,7 +265,11 @@ function aiVisibilityTrack(
     mode: preview.mode,
     blockedBy: active ? null : setupBlockerOf(preview.blockedReason, engineReady),
     engines: active && rosters.length > 0 ? sortedUnique(rosters.flat()) : nextCheckEngines,
-    queries: trackedQueryCounts(db, project),
+    queries,
+    ...(preview.revision === null ? {} : {
+      nextCheckQueryCount: preview.queryCount,
+      unassignedQueryCount: preview.unassignedQueries?.length,
+    }),
     progress: active ? checkProgress(db, checkRuns) : null,
     // As the run detail reports them while the check is active.
     providerFailures: active ? checkProviderFailures(checkRuns) : null,
@@ -327,13 +335,11 @@ function checkProviderFailures(checkRuns: readonly RunRow[]): AiVisibilitySetupT
 }
 
 /**
- * What blocks the next check, in the order an operator fixes it: publish the
- * plan, connect an engine, then add queries. The preview reports missing
- * queries before a missing engine, which would ask someone with no engine for
- * queries first and leave the key they need for later.
+ * A missing engine can prevent assigning queries to an unpublished plan.
+ * Resolve it first, without overriding a published plan's frozen roster.
  */
 function setupBlockerOf(reason: RunPreviewBlockedReason | null, engineReady: boolean): AiVisibilitySetupBlocker | null {
-  if (reason === RunPreviewBlockedReasons['no-queries'] && !engineReady) return AiVisibilitySetupBlockers.no_engine
+  if (!engineReady && (reason === RunPreviewBlockedReasons['no-queries'] || reason === RunPreviewBlockedReasons['unpublished-plan'])) return AiVisibilitySetupBlockers.no_engine
   switch (reason) {
     case RunPreviewBlockedReasons['unpublished-plan']:
       return AiVisibilitySetupBlockers.plan_unpublished
@@ -373,10 +379,7 @@ function simpleCheckEngines(db: DatabaseClient, run: RunRow): string[] | null {
 }
 
 /** The tracked queries by the class the query list reports. */
-function trackedQueryCounts(db: DatabaseClient, project: ProjectRow): AiVisibilitySetupTrack['queries'] {
-  const tracked = db.select({ id: queries.id, query: queries.query }).from(queries)
-    .where(eq(queries.projectId, project.id))
-    .all()
+function trackedQueryCounts(db: DatabaseClient, project: ProjectRow, tracked: ReturnType<typeof readTrackedRunQueries>): AiVisibilitySetupTrack['queries'] {
   const classes = readQueryClasses(db, project, tracked)
   const counts = { total: tracked.length, nonBrand: 0, branded: 0, unclassified: 0 }
   for (const query of tracked) {

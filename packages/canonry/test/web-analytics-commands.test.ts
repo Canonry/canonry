@@ -56,6 +56,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   fs.rmSync(tmpDir, { recursive: true, force: true })
 })
 
@@ -80,10 +81,10 @@ describe('canonry web-analytics connect', () => {
     expect(logs.at(-1)).toBe('  Next: canonry web-analytics sync site --provider amplitude')
   })
 
-  it('binds the connection to a Property with --target-key and names it in the next step', async () => {
+  it('requests a new connection only if the Property has none and names it in the next step', async () => {
     mockConnect.mockResolvedValue({ connection: { ...CONNECTION, targetKey: 'harbor' }, verification: { trackedEventSeen: true, notes: [] }, clearedStoredData: false } satisfies WebAnalyticsConnectResponse)
-    await run(['web-analytics', 'connect', 'site', '--provider', 'amplitude', '--target-key', 'harbor', '--credential', 'apiKey=k', '--credential', 'secretKey=s'])
-    expect(mockConnect).toHaveBeenCalledWith('site', { provider: 'amplitude', targetKey: 'harbor', credentials: { apiKey: 'k', secretKey: 's' }, settings: {} })
+    await run(['web-analytics', 'connect', 'site', '--provider', 'amplitude', '--target-key', 'harbor', '--expected-revision', 'absent', '--credential', 'apiKey=k', '--credential', 'secretKey=s'])
+    expect(mockConnect).toHaveBeenCalledWith('site', { provider: 'amplitude', targetKey: 'harbor', expectedRevision: 'absent', credentials: { apiKey: 'k', secretKey: 's' }, settings: {} })
     expect(logs[0]).toBe('Connected Amplitude to site for Property harbor.')
     expect(logs.at(-1)).toBe('  Next: canonry web-analytics sync site --provider amplitude --target-key harbor')
   })
@@ -111,10 +112,46 @@ describe('canonry web-analytics connect', () => {
 })
 
 describe('canonry web-analytics disconnect', () => {
-  it('removes one Property\'s connection with --target-key', async () => {
-    mockDisconnect.mockResolvedValue({ provider: 'amplitude', targetKey: 'harbor', disconnected: true })
-    await run(['web-analytics', 'disconnect', 'site', '--provider', 'amplitude', '--target-key', 'harbor'])
-    expect(mockDisconnect).toHaveBeenCalledWith('site', 'amplitude', 'harbor')
+  it('does not send a conditional delete to a server that ignores revision checks', async () => {
+    const { ApiClient } = await vi.importActual<typeof import('../src/client.js')>('../src/client.js')
+    const methods: string[] = []
+    vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init)
+      methods.push(request.method)
+      if (request.method === 'GET') return Response.json({ connections: [{ ...CONNECTION, targetKey: 'harbor' }] })
+      return Response.json({ provider: 'amplitude', targetKey: 'harbor', disconnected: true })
+    })
+    const client = new ApiClient('https://canonry.test/team', 'cnry_test', { skipProbe: true })
+    await expect(client.webAnalyticsDisconnect('site', 'amplitude', 'harbor', 'absent')).rejects.toMatchObject({ code: 'NOT_IMPLEMENTED' })
+    await expect(client.webAnalyticsDisconnect('site', 'amplitude', 'other', 'outdated')).rejects.toMatchObject({
+      code: 'CONFLICT', details: { reason: 'web-analytics-connection-changed' },
+    })
+    expect(await client.webAnalyticsDisconnect('site', 'amplitude', 'other', 'absent')).toEqual({
+      provider: 'amplitude', targetKey: 'other', disconnected: false,
+    })
+    expect(methods).toEqual(['GET', 'GET', 'GET'])
+  })
+
+  it.each([undefined, 'v1:harbor+2026/12='])('removes only the selected Property with revision %s', async revision => {
+    const { ApiClient } = await vi.importActual<typeof import('../src/client.js')>('../src/client.js')
+    const requests: Request[] = []
+    vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
+      requests.push(input instanceof Request ? input : new Request(input, init))
+      if (requests.at(-1)?.method === 'GET') {
+        return Response.json({ connections: [CONNECTION, { ...CONNECTION, targetKey: 'harbor', revision }] })
+      }
+      return Response.json({ provider: 'amplitude', targetKey: 'harbor', disconnected: true })
+    })
+    const client = new ApiClient('https://canonry.test/team', 'cnry_test', { skipProbe: true })
+    mockDisconnect.mockImplementationOnce(client.webAnalyticsDisconnect.bind(client))
+    const flags = revision ? ['--expected-revision', revision] : []
+    await run(['web-analytics', 'disconnect', 'site', '--provider', 'amplitude', '--target-key', 'harbor', ...flags])
+    expect(requests.map(request => request.method)).toEqual(revision ? ['GET', 'DELETE'] : ['DELETE'])
+    if (revision) expect(new URL(requests[0]!.url).pathname).toBe('/team/api/v1/projects/site/web-analytics/status')
+    const url = new URL(requests.at(-1)!.url)
+    expect(url.pathname).toBe('/team/api/v1/projects/site/web-analytics/connections/amplitude')
+    expect(url.searchParams.get('targetKey')).toBe('harbor')
+    expect(url.searchParams.get('expectedRevision')).toBe(revision ?? null)
     expect(logs).toEqual(['Disconnected amplitude for Property harbor from site and deleted its stored counts.'])
   })
 })

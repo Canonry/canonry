@@ -11,13 +11,14 @@ import { fetchGoogleProperties, fetchGscReport, isPublicDemo } from '../../api.j
 import { extractErrorMessage } from '../../lib/extract-error-message.js'
 import { safeExternalUrl } from '../../lib/safe-url.js'
 import { MultiAxisTrendChart, formatChartDateLabel, formatChartDateTick } from '../shared/ChartPrimitives.js'
-import { DataTablePagination, DEFAULT_TABLE_PAGE_SIZE, MiddleTruncatedText, useClientTable } from '../shared/DataTableControls.js'
+import { DataTableSearch, DEFAULT_TABLE_PAGE_SIZE, MiddleTruncatedText, urlSearchText } from '../shared/DataTableControls.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { MetricsWindowPicker } from '../shared/MetricsWindowPicker.js'
 import { TrendCard, trendSpanLabel, type TrendCardGroup } from '../shared/TrendCard.js'
 import { WorkspaceTabs } from '../shared/WorkspaceTabs.js'
 import { Button } from '../ui/button.js'
 import { Card } from '../ui/card.js'
+import { ReportRows, ReportPager, ReportSort, TrendToggle, useReportTable, type ReportColumn } from './GscReportTable.js'
 import { GSC_CHART_METRICS } from './gsc-chart-metrics.js'
 
 const TYPE_LABELS: Record<GscReportType, string> = {
@@ -65,11 +66,18 @@ async function readReport(project: string, params: GscReportParams, website?: st
   return result
 }
 
+type GoogleReport = 'performance' | 'coverage' | 'sitemaps' | 'inspections' | 'ai'
+
 export function GscLiveReport({ projectName, website, enabled, children }: {
-  projectName: string; website?: string | null; enabled: boolean; children: ReactNode
+  projectName: string; website?: string | null; enabled: boolean; children: (tab: GoogleReport) => ReactNode
 }) {
   const id = useId()
-  const [tab, setTab] = useState<'overview' | 'ai'>('overview')
+  const [tab, setTab] = useState<GoogleReport>('performance')
+  const [showTrend, setShowTrend] = useState(true)
+  const reports: [GoogleReport, string][] = [['performance', 'Performance'], ['coverage', 'Index coverage']]
+  if (!isPublicDemo()) reports.push(['sitemaps', 'Sitemaps'])
+  reports.push(['inspections', 'Inspections'])
+  if (enabled) reports.push(['ai', 'AI performance'])
   const [period, setPeriod] = useState<Period>('28d')
   const [filters, setFilters] = useState<Selection>(() => ({
     ...dates('28d'), scope: GscReportScopes.generativeAi, type: GscReportTypes.web, siteUrl: '',
@@ -91,7 +99,6 @@ export function GscLiveReport({ projectName, website, enabled, children }: {
       ...requestFor(selection), dimension, view: 'dashboard',
     }, website),
   })
-  if (!enabled) return children
 
   const properties = [
     ...(website ? [{ id: '', label: website.replace(/^sc-domain:/, '') }] : []),
@@ -117,17 +124,30 @@ export function GscLiveReport({ projectName, website, enabled, children }: {
     })
   }
 
+  function selectReport(next: GoogleReport) {
+    setTab(next)
+    if (next === 'ai' && enabled) {
+      if (platforms.isIdle) platforms.mutate()
+      if (report.isIdle && website) load()
+    }
+  }
+
   return (
     <>
-      <WorkspaceTabs {...tabs} id={id} label="Google reports" options={[['overview', 'Overview'], ['ai', 'AI performance']]}
-        value={tab} onChange={next => {
-          setTab(next)
-          if (next === 'ai' && platforms.isIdle) platforms.mutate()
-          if (next === 'ai' && report.isIdle && website) load()
-        }} />
+      <WorkspaceTabs {...tabs} className="hidden gap-x-2 border-b border-default md:flex md:flex-wrap"
+        id={id} label="Google reports" options={reports} value={tab} onChange={selectReport} />
+      <label className="flex items-center gap-3 text-label-13 text-secondary md:hidden">
+        Report
+        <select className={`${select} grow`} value={tab} onChange={event => {
+          const choice = reports.find(([key]) => key === event.target.value)
+          if (choice) selectReport(choice[0])
+        }}>
+          {reports.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </select>
+      </label>
       <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${tab}`}>
-        {tab === 'overview' && children}
-        <div hidden={tab !== 'ai'}>
+        {children(tab)}
+        {enabled && !platforms.isIdle && <div hidden={tab !== 'ai'}>
           <Card className="surface-card min-w-0" data-gsc-report>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="grid w-full min-w-0 items-center gap-2 min-[400px]:grid-cols-2 sm:flex sm:w-auto sm:flex-wrap">
@@ -163,10 +183,11 @@ export function GscLiveReport({ projectName, website, enabled, children }: {
             </div>
             {custom && <CustomPeriod filters={filters} apply={range => { setPeriod('custom'); load(range) }} />}
             <div className="mt-2 flex flex-wrap items-center gap-1 text-label-13 text-secondary">
-              {trendSpanLabel({ date: filters.startDate }, { date: filters.endDate })}
+              {isPublicDemo() ? 'Sample' : 'Live'} · Property-wide · {trendSpanLabel({ date: filters.startDate }, { date: filters.endDate })}
               <InfoTooltip text={isPublicDemo()
                 ? 'Fictional sample data. Presets end three days ago. AI Overviews and AI Mode are combined in Web. AI reports omit queries and position.'
                 : 'Finalized Google data in Pacific time. Presets end three days ago. AI Overviews and AI Mode are combined in Web. Google omits queries and position for AI. Platform history starts at verification.'} />
+              {result?.dashboard && <TrendToggle expanded={showTrend} onChange={setShowTrend} />}
             </div>
             {platforms.isError && <p role="alert" className="mt-3 text-copy-14 text-secondary">
               Could not load platform properties. <button className="text-link hover:underline" onClick={() => platforms.mutate()}>Retry platforms</button>
@@ -178,13 +199,13 @@ export function GscLiveReport({ projectName, website, enabled, children }: {
             {report.isError && <p role="alert" className="mt-4 text-copy-14 text-negative">{extractErrorMessage(report.error)} <button className="text-link hover:underline" onClick={() => load()}>Retry</button></p>}
             {result && <>
               {result.dashboard
-                ? <PerformanceChart dashboard={result.dashboard} report={result} selection={metrics} onSelectionChange={setMetrics} />
+                ? showTrend && <PerformanceChart dashboard={result.dashboard} report={result} selection={metrics} onSelectionChange={setMetrics} />
                 : <p role="status" className="my-4 text-copy-14 text-secondary">The dashboard summary is unavailable. Breakdown results are shown below.</p>}
               <Breakdown project={projectName} website={website} properties={properties} filters={filters}
                 initial={result} dimension={dimension} setDimension={setDimension} />
             </>}
           </Card>
-        </div>
+        </div>}
       </div>
     </>
   )
@@ -253,7 +274,7 @@ function PerformanceChart({ dashboard, report, selection, onSelectionChange }: {
         : [...selected, key])}
       chart={daily.length < 2
         ? <p className="text-copy-14 text-secondary">{daily.length ? `Only ${formatChartDateLabel(daily[0]!.date)} has data. Choose a longer period to see a trend.` : 'Daily readings are unavailable for this period.'}</p>
-        : <MultiAxisTrendChart data={chartRows} xKey="date" xTickFormatter={formatChartDateTick} labelFormatter={formatChartDateLabel}
+        : <MultiAxisTrendChart height={200} data={chartRows} xKey="date" xTickFormatter={formatChartDateTick} labelFormatter={formatChartDateLabel}
             ariaLabel="Daily Google performance" series={metrics.filter(m => selected.includes(m.key)).map(m => ({
               dataKey: m.key, label: m.label, color: m.color, axisId: m.key, inverted: m.inverted, formatValue: m.format,
               formatTick: m.key === 'clicks' || m.key === 'impressions' ? value => value >= 1_000 ? compactCount.format(value) : m.format(value) : undefined,
@@ -281,26 +302,20 @@ function Breakdown({ project, website, filters, properties, initial, dimension, 
 
   // The date and total tabs are exact views of the chart response. Reuse
   // them so an intervening Google update cannot make the two disagree.
-  const daily = useClientTable({ rows: initial.dashboard?.daily ?? [] })
-  function show(next: typeof dimension, offset = 0) {
+  const { dashboard } = initial
+  function show(next: typeof dimension) {
     setDimension(next)
-    if (initial.dashboard && (next === GscReportDimensions.date || next === GscReportDimensions.total)) {
-      daily.setPage(1 + offset / DEFAULT_TABLE_PAGE_SIZE)
-      rows.reset()
-    } else if (next === 'properties' || (next === initial.dimension && offset === 0)) {
+    if (next === 'properties' || next === initial.dimension || (dashboard && (next === GscReportDimensions.date || next === GscReportDimensions.total))) {
       rows.reset()
     } else {
-      rows.mutate({ ...requestFor(filters), dimension: next, offset })
+      rows.mutate({ ...requestFor(filters), dimension: next })
     }
   }
-  const { dashboard } = initial
   const result = dimension === GscReportDimensions.date && dashboard
-    ? { rows: daily.rows.map(day => ({ ...day, key: day.date })), limit: daily.pageSize,
-        offset: (daily.page - 1) * daily.pageSize, nextOffset: daily.page < daily.totalPages ? daily.page * daily.pageSize : null }
+    ? { rows: dashboard.daily.map(day => ({ ...day, key: day.date })), nextOffset: null }
     : dimension === GscReportDimensions.total && dashboard
-      ? { rows: dashboard.totals ? [{ ...dashboard.totals, key: null }] : [], limit: 1, offset: 0, nextOffset: null }
+      ? { rows: dashboard.totals ? [{ ...dashboard.totals, key: null }] : [], nextOffset: null }
       : rows.isIdle ? initial : rows.data
-  const position = result?.rows.some(row => row.position !== null)
   return (
     <div className="mt-3">
       <WorkspaceTabs {...tabs} id={id} label="Performance breakdown" options={options} value={dimension}
@@ -321,43 +336,68 @@ function Breakdown({ project, website, filters, properties, initial, dimension, 
           </div>
         )}
         {dimension === 'properties' ? null : rows.isPending ? <p role="status" className="py-3 text-copy-14 text-secondary">Loading results…</p>
-          : rows.isError ? <p role="alert" className="py-3 text-copy-14 text-negative">{extractErrorMessage(rows.error)} <button className="text-link hover:underline" onClick={() => show(dimension, rows.variables.offset)}>Retry</button></p>
-          : result && (result.rows.length === 0 ? (
-            <p role="status" className="py-3 text-copy-14 text-secondary">No results for this breakdown.
-              {result.offset > 0 && <button className="ml-2 text-link hover:underline" onClick={() => show(dimension)}>First page</button>}
-            </p>
-          ) : (
-            <>
-              <div className="overflow-x-auto">
-                <table role="table" aria-label={isPublicDemo() ? 'Sample Search Console report' : 'Live Search Console report'} className="data-table gsc-report-table tabular-nums">
-                  <thead role="rowgroup"><tr role="row">
-                    <th role="columnheader" scope="col">{HEADINGS[dimension]}</th>
-                    <th role="columnheader" scope="col" className="text-right">Clicks</th>
-                    <th role="columnheader" scope="col" className="text-right">Impressions</th>
-                    <th role="columnheader" scope="col" className="text-right">CTR</th>
-                    {position && <th role="columnheader" scope="col" className="text-right">Avg position</th>}
-                  </tr></thead>
-                  <tbody role="rowgroup">{result.rows.map(row => {
-                    const href = dimension === GscReportDimensions.page && safeExternalUrl(row.key)
-                    return (
-                      <tr key={row.key ?? 'total'} role="row">
-                        <td role="cell" className="max-w-sm break-words">{href
-                          ? <a className="text-link hover:underline" href={href} target="_blank" rel="noopener noreferrer"><MiddleTruncatedText value={href} /></a>
-                          : <MiddleTruncatedText value={row.key ?? 'Total'} />}</td>
-                        <MetricCells values={row} />
-                        {position && <td role="cell" data-label="Avg position" className="text-right">{row.position?.toFixed(1) ?? 'Unavailable'}</td>}
-                      </tr>
-                    )
-                  })}</tbody>
-                </table>
-              </div>
-              {(result.offset > 0 || result.nextOffset !== null) && <DataTablePagination
-                page={1 + result.offset / result.limit} pageSize={result.limit} visibleRows={result.rows.length}
-                hasNextPage={result.nextOffset !== null} onPageChange={page => show(dimension, (page - 1) * result.limit)} />}
-            </>
-          ))}
+          : rows.isError ? <p role="alert" className="py-3 text-copy-14 text-negative">{extractErrorMessage(rows.error)} <button className="text-link hover:underline" onClick={() => show(dimension)}>Retry</button></p>
+          : result && <LiveRows key={dimension} project={project} website={website} filters={filters} initial={result} dimension={dimension} />}
       </div>
     </div>
+  )
+}
+
+// Google returns a cursor without a result count. Load additional rows only on
+// request, then sort and paginate the entire loaded set without another read.
+function LiveRows({ project, website, filters, initial, dimension }: BreakdownProps & {
+  initial: Pick<GscReportDto, 'rows' | 'nextOffset'>
+  dimension: GscReportDimension
+}) {
+  const [loaded, setLoaded] = useState(initial)
+  const more = useMutation({
+    ...liveRead,
+    mutationFn: (offset: number) => readReport(project, { ...requestFor(filters), dimension, offset }, website),
+    onSuccess: result => setLoaded(current => ({ rows: [...current.rows, ...result.rows], nextOffset: result.nextOffset })),
+  })
+  type Row = GscReportDto['rows'][number]
+  const columns: ReportColumn<Row>[] = [
+    {
+      key: 'key', label: HEADINGS[dimension], value: row => row.key,
+      render: row => {
+        const href = dimension === GscReportDimensions.page && safeExternalUrl(row.key)
+        return href
+          ? <a className="text-link hover:underline" href={href} target="_blank" rel="noopener noreferrer"><MiddleTruncatedText value={href} /></a>
+          : <MiddleTruncatedText value={row.key ?? 'Total'} />
+      },
+    },
+    ...GSC_CHART_METRICS.filter(metric => metric.key !== 'position' || loaded.rows.some(row => row.position != null)).map((metric): ReportColumn<Row> => ({
+      key: metric.key, label: metric.label, right: true, value: row => row[metric.key],
+      render: row => {
+        const value = row[metric.key]
+        return value == null ? 'Unavailable' : metric.format(value)
+      },
+    })),
+  ]
+  const table = useReportTable(loaded.rows, columns, { search: row => urlSearchText(row.key ?? ''), size: DEFAULT_TABLE_PAGE_SIZE })
+  if (!loaded.rows.length) return <p role="status" className="py-3 text-copy-14 text-secondary">No results for this breakdown.</p>
+  return (
+    <>
+      {dimension !== GscReportDimensions.total && (
+        <div className="flex flex-wrap items-center gap-2">
+          <DataTableSearch className="min-w-0 max-w-full" label="Search loaded results" placeholder="Search loaded results" value={table.query} onChange={table.setQuery} />
+          <ReportSort {...table} />
+          {table.hasQuery && <Button size="sm" variant="ghost" onClick={() => table.setQuery('')}>Clear filters</Button>}
+          <span className="ml-auto text-label-13 text-secondary">{table.totalRows.toLocaleString()} results · Search and sort cover {loaded.rows.length.toLocaleString()} loaded rows</span>
+          {loaded.nextOffset != null && (
+            <Button type="button" variant="outline" size="sm" disabled={more.isPending}
+              onClick={() => { if (loaded.nextOffset != null) more.mutate(loaded.nextOffset) }}>
+              {more.isPending ? 'Loading…' : more.isError ? 'Retry' : 'Load more'}
+            </Button>
+          )}
+        </div>
+      )}
+      {more.isError && <p role="alert" className="text-copy-14 text-negative">{extractErrorMessage(more.error)}</p>}
+      {table.totalRows ? <ReportRows table={table} label={isPublicDemo() ? 'Sample Search Console report' : 'Live Search Console report'}
+        rowKey={(row, index) => JSON.stringify([row.key, index])} />
+        : <p role="status" className="my-3 text-copy-14 text-secondary">No matching results.</p>}
+      {dimension !== GscReportDimensions.total && <ReportPager {...table} visibleRows={table.rows.length} label="rows" />}
+    </>
   )
 }
 

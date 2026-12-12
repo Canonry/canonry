@@ -119,9 +119,10 @@ const MOVED = [
 
 test('explanatory copy is a tooltip trigger, not body prose', async () => {
   renderSection({ connected: true })
-  await waitFor(() => expect(screen.queryByText('Index coverage')).not.toBeNull())
+  await screen.findByRole('heading', { name: 'Search performance' })
 
-  for (const { phrase } of MOVED) {
+  for (const { heading, phrase } of MOVED) {
+    fireEvent.click(screen.getByRole('tab', { name: heading }))
     expect(screen.queryByText(phrase), `${phrase} must not be body copy`).toBeNull()
     expect(screen.getByRole('button', { name: phrase })).not.toBeNull()
   }
@@ -132,9 +133,10 @@ test('each tooltip is a SIBLING of its heading, so it stays out of the heading n
   // never a child, or its help text joins the heading's accessible name and
   // any aria-labelledby landmark that points at it."
   renderSection({ connected: true })
-  await waitFor(() => expect(screen.queryByText('Index coverage')).not.toBeNull())
+  await screen.findByRole('heading', { name: 'Search performance' })
 
   for (const heading of ['Search performance', ...MOVED.map((m) => m.heading)]) {
+    if (heading !== 'Search performance') fireEvent.click(screen.getByRole('tab', { name: heading }))
     const el = screen.getByRole('heading', { name: heading })
     // Exact match: a nested trigger folds its aria-label into the name, so the
     // heading would read as the heading PLUS a paragraph of help text.

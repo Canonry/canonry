@@ -28,7 +28,7 @@ test('retains unavailable selections when every connection is removed and allows
   fireEvent.click(selected)
   fireEvent.click(screen.getByRole('radio', { name: 'All connected engines' }))
   fireEvent.click(screen.getByRole('button', { name: 'Save engines' }))
-  await waitFor(() => expect(onSave).toHaveBeenCalledWith({ providers: [], providerModels: {} }))
+  await waitFor(() => expect(onSave).toHaveBeenCalledWith({ expectedConfigRevision: 4, providers: [], providerModels: {} }))
 })
 
 test('searching engine choices never removes selected models from the saved project', async () => {
@@ -37,7 +37,7 @@ test('searching engine choices never removes selected models from the saved proj
   fireEvent.change(search, { target: { value: 'no matching engine' } })
   expect(screen.getByText('No engines match this filter.')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Save engines' }))
-  await waitFor(() => expect(onSave).toHaveBeenCalledWith({ providers: ['gemini', 'openrouter:google/gemini-model'], providerModels: { gemini: 'gemini-2.5-pro' } }))
+  await waitFor(() => expect(onSave).toHaveBeenCalledWith({ expectedConfigRevision: 4, providers: ['gemini', 'openrouter:google/gemini-model'], providerModels: { gemini: 'gemini-2.5-pro' } }))
 })
 
 test('an empty custom model draft must be corrected before saving', async () => {
@@ -64,7 +64,7 @@ function renderSection(onSave = vi.fn().mockResolvedValue(undefined), project = 
   })
   onTestFinished(restore)
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(<QueryClientProvider client={client}><ProjectEngineSettingsSection project={project} onSave={onSave} /></QueryClientProvider>)
+  render(<QueryClientProvider client={client}><ProjectEngineSettingsSection project={{ ...project, configRevision: 4 }} onSave={onSave} /></QueryClientProvider>)
   return onSave
 }
 
@@ -117,7 +117,7 @@ test('leads with choosing models when OpenRouter is the only connection', async 
   expect(screen.getByRole('button', { name: 'Add models' })).toBeTruthy()
   expect(screen.getByText('Applies on the next check')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Save engines' }))
-  await waitFor(() => expect(onSave).toHaveBeenCalledWith({ providers: ['openrouter:anthropic/claude-model'], providerModels: {} }))
+  await waitFor(() => expect(onSave).toHaveBeenCalledWith({ expectedConfigRevision: 4, providers: ['openrouter:anthropic/claude-model'], providerModels: {} }))
 })
 
 test('shows only the saved OpenRouter models, with Save engines, once some are chosen', async () => {
@@ -146,7 +146,7 @@ test('adds several concrete OpenRouter models beside direct Gemini, without sele
   expect(screen.getByRole('status').textContent).toBe('2 models added, not saved')
   expect(saveEngines.className).toContain('bg-accent')
   fireEvent.click(saveEngines)
-  await waitFor(() => expect(onSave).toHaveBeenCalledWith({ providers: ['gemini', 'openrouter:google/gemini-model', 'openrouter:anthropic/claude-model'], providerModels: {} }))
+  await waitFor(() => expect(onSave).toHaveBeenCalledWith({ expectedConfigRevision: 4, providers: ['gemini', 'openrouter:google/gemini-model', 'openrouter:anthropic/claude-model'], providerModels: {} }))
   // The confirmation takes the "not saved" note's place beside the button, not a corner toast.
   await waitFor(() => expect(screen.getByRole('status').textContent).toBe(ENGINE_SETTINGS_COPY.saved))
   expect(getToasts()).toEqual([])
@@ -160,7 +160,7 @@ test('Save engines confirms beside the button until the next edit', async () => 
   fireEvent.change(model, { target: { value: 'gemini-2.5-pro' } })
   expect(screen.queryByRole('status')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Save engines' }))
-  await waitFor(() => expect(onSave).toHaveBeenCalledWith({ providers: ['gemini'], providerModels: { gemini: 'gemini-2.5-pro' } }))
+  await waitFor(() => expect(onSave).toHaveBeenCalledWith({ expectedConfigRevision: 4, providers: ['gemini'], providerModels: { gemini: 'gemini-2.5-pro' } }))
   const saved = await screen.findByRole('status')
   expect(saved.textContent).toBe(ENGINE_SETTINGS_COPY.saved)
   expect(saved.className).toContain('text-positive')
@@ -197,7 +197,7 @@ test('manual OpenRouter models remain selectable after saving and classifier-onl
   // The saved model is already in use; only the new one waits for Save engines.
   expect(screen.getByRole('status').textContent).toBe('1 model added, not saved')
   fireEvent.click(screen.getByRole('button', { name: 'Save engines' }))
-  await waitFor(() => expect(onSave).toHaveBeenCalledWith({ providers: ['openrouter:vendor/saved-model', 'openrouter:vendor/new-model'], providerModels: {} }))
+  await waitFor(() => expect(onSave).toHaveBeenCalledWith({ expectedConfigRevision: 4, providers: ['openrouter:vendor/saved-model', 'openrouter:vendor/new-model'], providerModels: {} }))
 })
 
 test('automatic providers serialize as an empty list and choose mode materializes configured engines', async () => {
@@ -207,7 +207,7 @@ test('automatic providers serialize as an empty list and choose mode materialize
   act(() => { fireEvent.click(screen.getByLabelText('Choose engines')) })
   expect((screen.getByLabelText('Gemini') as HTMLInputElement).checked).toBe(true)
   act(() => { fireEvent.click(screen.getByRole('button', { name: 'Save engines' })) })
-  await waitFor(() => expect(onSave).toHaveBeenCalledWith({ providers: ['gemini'], providerModels: {} }))
+  await waitFor(() => expect(onSave).toHaveBeenCalledWith({ expectedConfigRevision: 4, providers: ['gemini'], providerModels: {} }))
 })
 
 test('inherit deletes only the selected provider override and custom models remain editable', async () => {
@@ -216,11 +216,11 @@ test('inherit deletes only the selected provider override and custom models rema
   const input = screen.getByLabelText('Gemini custom model ID') as HTMLInputElement
   act(() => { fireEvent.change(input, { target: { value: 'gemini-next' } }) })
   act(() => { fireEvent.click(screen.getByRole('button', { name: 'Save engines' })) })
-  await waitFor(() => expect(onSave).toHaveBeenLastCalledWith({ providers: ['gemini'], providerModels: { gemini: 'gemini-next' } }))
+  await waitFor(() => expect(onSave).toHaveBeenLastCalledWith({ expectedConfigRevision: 4, providers: ['gemini'], providerModels: { gemini: 'gemini-next' } }))
   const select = screen.getByLabelText('Model')
   act(() => { fireEvent.change(select, { target: { value: '__inherit__' } }) })
   act(() => { fireEvent.click(screen.getByRole('button', { name: 'Save engines' })) })
-  await waitFor(() => expect(onSave).toHaveBeenLastCalledWith({ providers: ['gemini'], providerModels: {} }))
+  await waitFor(() => expect(onSave).toHaveBeenLastCalledWith({ expectedConfigRevision: 4, providers: ['gemini'], providerModels: {} }))
 })
 
 test('choosing Custom for a known-model override enters custom mode with an empty draft', async () => {
@@ -240,7 +240,7 @@ test('save drops overrides for engines that are not selected', async () => {
   await screen.findByLabelText('Model')
   act(() => { fireEvent.click(screen.getByRole('button', { name: 'Save engines' })) })
   // openai is not a selected engine, so its lingering override must not persist.
-  await waitFor(() => expect(onSave).toHaveBeenCalledWith({ providers: ['gemini'], providerModels: { gemini: 'gemini-2.5-pro' } }))
+  await waitFor(() => expect(onSave).toHaveBeenCalledWith({ expectedConfigRevision: 4, providers: ['gemini'], providerModels: { gemini: 'gemini-2.5-pro' } }))
 })
 
 test('a background project refetch does not clobber in-progress edits', async () => {
@@ -252,18 +252,20 @@ test('a background project refetch does not clobber in-progress edits', async ()
   onTestFinished(restore)
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const { rerender } = render(
-    <QueryClientProvider client={client}><ProjectEngineSettingsSection project={{ name: 'demo', providers: [], providerModels: {} }} onSave={onSave} /></QueryClientProvider>,
+    <QueryClientProvider client={client}><ProjectEngineSettingsSection project={{ name: 'demo', configRevision: 4, providers: [], providerModels: {} }} onSave={onSave} /></QueryClientProvider>,
   )
   await screen.findByLabelText('Choose engines')
   act(() => { fireEvent.click(screen.getByLabelText('Choose engines')) })
   expect((screen.getByLabelText('Gemini') as HTMLInputElement).checked).toBe(true)
-  // A dashboard poll hands down a fresh project object with identical data.
+  // Another editor saved an unrelated field. Our draft keeps its original revision.
   rerender(
-    <QueryClientProvider client={client}><ProjectEngineSettingsSection project={{ name: 'demo', providers: [], providerModels: {} }} onSave={onSave} /></QueryClientProvider>,
+    <QueryClientProvider client={client}><ProjectEngineSettingsSection project={{ name: 'demo', configRevision: 5, providers: [], providerModels: {} }} onSave={onSave} /></QueryClientProvider>,
   )
   // The in-progress "Choose engines" selection must survive the refetch.
   expect((screen.getByLabelText('Choose engines') as HTMLInputElement).checked).toBe(true)
   expect((screen.getByLabelText('Gemini') as HTMLInputElement).checked).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: 'Save engines' }))
+  await waitFor(() => expect(onSave).toHaveBeenCalledWith({ expectedConfigRevision: 4, providers: ['gemini'], providerModels: {} }))
 })
 
 test.each([
@@ -282,7 +284,7 @@ test.each([
   render(
     <QueryClientProvider client={client}>
       <AccountProvider account={null} apiKey={apiKey}>
-        <ProjectEngineSettingsSection project={{ name: 'demo', providers: [], providerModels: {} }} onSave={vi.fn().mockResolvedValue(undefined)} />
+        <ProjectEngineSettingsSection project={{ name: 'demo', configRevision: 4, providers: [], providerModels: {} }} onSave={vi.fn().mockResolvedValue(undefined)} />
       </AccountProvider>
     </QueryClientProvider>,
   )
@@ -304,12 +306,12 @@ test('the inherited model label uses the configured instance model, even when ab
   onTestFinished(() => client.clear())
   const onSave = vi.fn().mockResolvedValue(undefined)
   render(<QueryClientProvider client={client}><ProjectEngineSettingsSection
-    project={{ name: 'demo', providers: ['gemini'], providerModels: {} }} onSave={onSave}
+    project={{ name: 'demo', configRevision: 4, providers: ['gemini'], providerModels: {} }} onSave={onSave}
   /></QueryClientProvider>)
   const option = await screen.findByRole('option', { name: 'Use instance setting: gemini-configured-alias' })
   expect((option as HTMLOptionElement).selected).toBe(true)
   fireEvent.click(screen.getByRole('button', { name: 'Save engines' }))
-  await waitFor(() => expect(onSave).toHaveBeenCalledWith({ providers: ['gemini'], providerModels: {} }))
+  await waitFor(() => expect(onSave).toHaveBeenCalledWith({ expectedConfigRevision: 4, providers: ['gemini'], providerModels: {} }))
 })
 
 test('a connected answer service never joins automatic choices and offers its sweep profiles as opt-in rows', async () => {
@@ -340,7 +342,7 @@ test('a connected answer service never joins automatic choices and offers its sw
   act(() => { fireEvent.click(screen.getByLabelText('Cited · Fake Answers')) })
   expect(screen.getByRole('button', { name: 'Cited profile.' })).toBeTruthy()
   act(() => { fireEvent.click(screen.getByRole('button', { name: 'Save engines' })) })
-  await waitFor(() => expect(onSave).toHaveBeenCalledWith({ providers: ['gemini', 'fake-answers:cited'], providerModels: {} }))
+  await waitFor(() => expect(onSave).toHaveBeenCalledWith({ expectedConfigRevision: 4, providers: ['gemini', 'fake-answers:cited'], providerModels: {} }))
 })
 
 test('groups connected services and keeps their profile order when choosing engines', async () => {
@@ -375,5 +377,5 @@ test('groups connected services and keeps their profile order when choosing engi
   act(() => { fireEvent.click(screen.getByLabelText('Standard · Fake Answers')) })
   expect(screen.queryByText('Nothing selected to run.')).toBeNull()
   act(() => { fireEvent.click(screen.getByRole('button', { name: 'Save engines' })) })
-  await waitFor(() => expect(onSave).toHaveBeenCalledWith({ providers: ['fake-answers:standard'], providerModels: {} }))
+  await waitFor(() => expect(onSave).toHaveBeenCalledWith({ expectedConfigRevision: 4, providers: ['fake-answers:standard'], providerModels: {} }))
 })

@@ -109,6 +109,7 @@ describe('web analytics connect', () => {
     expect(body).toEqual({
       connection: {
         provider: 'amplitude',
+        revision: expect.any(String),
         targetKey: null,
         displayName: 'Amplitude',
         countUnit: 'page_views',
@@ -124,6 +125,7 @@ describe('web analytics connect', () => {
     })
     expect(amplitude.urls).toEqual(['https://amplitude.com/api/2/events/list'])
     expect(store.entries).toEqual([expect.objectContaining({ projectId, projectName: 'site', provider: 'amplitude', credentials: { apiKey: API_KEY, secretKey: SECRET_KEY } })])
+    for (const part of store.entries[0]!.revision!.split('.')) expect(response.body).not.toContain(part)
     const audit = db.select().from(auditLog).where(eq(auditLog.projectId, projectId)).all()
     expect(audit.map(entry => [entry.action, entry.entityId])).toEqual([['web-analytics.connected', 'amplitude']])
     expect(JSON.stringify(audit)).not.toContain(SECRET_KEY)
@@ -150,7 +152,7 @@ describe('web analytics connect', () => {
     const response = await connectAmplitude(app)
     expect(response.statusCode).toBe(400)
     const error = response.json<{ error: { message: string; details: Record<string, unknown> } }>().error
-    expect(error.message).toBe('Could not verify the Amplitude connection: Amplitude refused the credentials (HTTP 403). Check the key pair and the data region, then reconnect with "canonry web-analytics connect".')
+    expect(error.message).toBe('Could not verify the Amplitude connection: Amplitude refused the credentials (HTTP 403). Check the key pair and the data region, then reconnect. From the CLI: `canonry web-analytics connect site --provider amplitude --credentials-file <path>`.')
     expect(error.details).toMatchObject({ reason: 'web-analytics-credentials-refused', upstreamStatus: 403 })
     expect(store.entries).toEqual([])
   })
@@ -178,6 +180,34 @@ describe('web analytics connect', () => {
 })
 
 describe('web analytics reconnect to another account', () => {
+  it('refuses stale reviews before contacting the provider or clearing a replacement and its counts', async () => {
+    const { app, db, store, amplitude } = await buildApp()
+    const connect = (apiKey: string, expectedRevision: string, secretKey = SECRET_KEY) => app.inject({
+      method: 'POST', url: '/projects/site/web-analytics/connect',
+      payload: { provider: 'amplitude', credentials: { apiKey, secretKey }, expectedRevision },
+    })
+    const disconnect = (expectedRevision: string) => app.inject({
+      method: 'DELETE', url: '/projects/site/web-analytics/connections/amplitude', query: { expectedRevision },
+    })
+    const original = (await connect(API_KEY, 'absent')).json<WebAnalyticsConnectResponse>().connection
+    const replacement = (await connect('replacement', original.revision!)).json<WebAnalyticsConnectResponse>().connection
+    const rotated = (await connect('replacement', replacement.revision!, 'rotated')).json<WebAnalyticsConnectResponse>().connection
+    expect(rotated.revision).not.toBe(replacement.revision)
+    expect((await app.inject({ method: 'POST', url: '/projects/site/web-analytics/sync', payload: { days: 3 } })).statusCode).toBe(200)
+    const calls = amplitude.urls.length
+    for (const stale of [await connect(API_KEY, 'absent'), await connect(API_KEY, original.revision!), await disconnect(rotated.revision!)]) {
+      expect(stale.statusCode).toBe(409)
+      expect(stale.json()).toMatchObject({ error: { code: 'CONFLICT', details: { reason: 'web-analytics-connection-changed' } } })
+    }
+    expect(amplitude.urls).toHaveLength(calls)
+    expect(store.entries[0]?.credentials).toEqual({ apiKey: 'replacement', secretKey: 'rotated' })
+    expect(db.select().from(webAnalyticsAiReferrals).all()).toHaveLength(12)
+    expect(db.select().from(webAnalyticsDailyTotals).all()).toHaveLength(3)
+    const status = (await app.inject({ method: 'GET', url: '/projects/site/web-analytics/status' })).json<WebAnalyticsStatusResponse>()
+    expect((await disconnect(status.connections[0]!.revision!)).json()).toMatchObject({ disconnected: true })
+    expect(db.select().from(webAnalyticsDailyTotals).all()).toEqual([])
+  })
+
   it('isolates a same-clock reconnect from the earlier completed and in-flight runs', async () => {
     const amplitude = fakeAmplitude()
     const started = Promise.withResolvers<void>()
@@ -371,6 +401,35 @@ describe('web analytics sync ownership', () => {
     const response = await app.inject({ method: 'POST', url: '/projects/site/web-analytics/sync', payload: { days: 3 } })
     expect(response.json<{ error: { code: string } }>().error.code).toBe('RUN_CANCELLED')
     expect(segmentationRequests).toBe(1)
+  })
+
+  it('expires a review when an older sync commits behind the latest failed run', async () => {
+    const amplitude = fakeAmplitude()
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    let calls = 0
+    const { app } = await buildApp({
+      fetchImpl: async (input, init) => {
+        if (++calls === 2) {
+          started.resolve()
+          await release.promise
+        } else if (calls === 3) return new Response('Invalid API key', { status: 403 })
+        return amplitude.fetchImpl(input, init)
+      },
+    })
+    await connectAmplitude(app)
+    const sync = () => app.inject({ method: 'POST', url: '/projects/site/web-analytics/sync', payload: { days: 3 } })
+    const read = async () => (await app.inject({ method: 'GET', url: '/projects/site/web-analytics/status' })).json<WebAnalyticsStatusResponse>().connections[0]!
+    const earlier = sync()
+    await started.promise
+    expect((await sync()).statusCode).toBe(400)
+    const before = await read()
+    release.resolve()
+    expect((await earlier).statusCode).toBe(200)
+    const after = await read()
+    expect(before.lastSync?.status).toBe(RunStatuses.failed)
+    expect(after).toMatchObject({ lastSync: before.lastSync, dataThrough: '2026-11-30' })
+    expect(after.revision).not.toBe(before.revision)
   })
 
   it('never lets an older sync overwrite the rows of a newer one', async () => {
@@ -632,22 +691,28 @@ describe('web analytics Properties of an Advanced portfolio', () => {
     expect(unnamed.json<{ error: { message: string } }>().error.message).toBe('Project "site" has one Amplitude connection per Property (bayside, harbor). Pass targetKey.')
 
     // Disconnecting one Property leaves the other's connection and counts.
-    const removed = await app.inject({ method: 'DELETE', url: '/projects/site/web-analytics/connections/amplitude?targetKey=bayside' })
+    const disconnect = (expectedRevision: string) => app.inject({
+      method: 'DELETE', url: '/projects/site/web-analytics/connections/amplitude', query: { targetKey: 'bayside', expectedRevision },
+    })
+    const wrongProperty = await disconnect(status.connections[1]!.revision!)
+    expect(wrongProperty.statusCode).toBe(409)
+    expect(wrongProperty.json()).toMatchObject({ error: { code: 'CONFLICT', details: { reason: 'web-analytics-connection-changed' } } })
+    expect(rowsOf('bayside')).toHaveLength(12)
+    const removed = await disconnect(status.connections[0]!.revision!)
     expect(removed.json()).toEqual({ provider: 'amplitude', targetKey: 'bayside', disconnected: true })
     expect(rowsOf('bayside')).toEqual([])
     expect(rowsOf('harbor')).toHaveLength(12)
     expect(store.entries.map(entry => entry.targetKey)).toEqual(['harbor'])
   })
 
-  async function delayFirstVerification() {
+  async function delayVerification(call = 1) {
     const amplitude = fakeAmplitude()
     const started = Promise.withResolvers<void>()
     const release = Promise.withResolvers<void>()
-    let first = true
+    let calls = 0
     const fixture = await buildApp({
       fetchImpl: async (input, init) => {
-        if (first) {
-          first = false
+        if (++calls === call) {
           started.resolve()
           await release.promise
         }
@@ -658,7 +723,7 @@ describe('web analytics Properties of an Advanced portfolio', () => {
   }
 
   it('cannot replace a newer connection when an older verification finishes late', async () => {
-    const { app, store, started, release } = await delayFirstVerification()
+    const { app, store, started, release } = await delayVerification()
     const pending = connectAmplitude(app)
     await started.promise
     const saved = await connectAmplitude(app, { apiKey: 'replacement', secretKey: SECRET_KEY })
@@ -667,6 +732,28 @@ describe('web analytics Properties of an Advanced portfolio', () => {
     expect((await pending).json()).toMatchObject({ error: { code: 'CONFLICT', details: { reason: 'web-analytics-connection-changed' } } })
     expect(store.entries[0]?.credentials.apiKey).toBe('replacement')
     expect((await connectAmplitude(app)).statusCode).toBe(200)
+  })
+
+  it('keeps Property counts synced while a reviewed replacement is verifying', async () => {
+    const { app, db, projectId, store, started, release } = await delayVerification(2)
+    publishTwoSites(db, projectId)
+    const original = await connectProperty(app, 'harbor', API_KEY)
+    const replace = (expectedRevision: string) => app.inject({
+      method: 'POST', url: '/projects/site/web-analytics/connect',
+      payload: { provider: 'amplitude', targetKey: 'harbor', credentials: { apiKey: 'replacement', secretKey: SECRET_KEY }, expectedRevision },
+    })
+    const pending = replace(original.json<WebAnalyticsConnectResponse>().connection.revision!)
+    await started.promise
+    const synced = await app.inject({ method: 'POST', url: '/projects/site/web-analytics/sync', payload: { targetKey: 'harbor', days: 3 } })
+    release.resolve()
+    expect(synced.statusCode).toBe(200)
+    const stale = await pending
+    expect(stale.statusCode).toBe(409)
+    expect(stale.json()).toMatchObject({ error: { code: 'CONFLICT', details: { reason: 'web-analytics-connection-changed' } } })
+    expect(store.get(projectId, 'amplitude', 'harbor')?.credentials.apiKey).toBe(API_KEY)
+    expect(db.select().from(webAnalyticsDailyTotals).all()).toHaveLength(3)
+    const status = (await app.inject({ method: 'GET', url: '/projects/site/web-analytics/status' })).json<WebAnalyticsStatusResponse>()
+    expect((await replace(status.connections[0]!.revision!)).json()).toMatchObject({ clearedStoredData: true })
   })
 
   it('keeps one account and event unique across mapping changes but resets that connection’s rows', async () => {
@@ -686,7 +773,7 @@ describe('web analytics Properties of an Advanced portfolio', () => {
   })
 
   it('allows only the first verified Property to save a shared source', async () => {
-    const { app, db, projectId, store, started, release } = await delayFirstVerification()
+    const { app, db, projectId, store, started, release } = await delayVerification()
     publishTwoSites(db, projectId)
     const pending = connectProperty(app, 'harbor', API_KEY)
     await started.promise

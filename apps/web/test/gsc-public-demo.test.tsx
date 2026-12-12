@@ -60,6 +60,7 @@ test('public demo opens synthetic AI reports while configuration and live sitema
   )
 
   await waitFor(() => expect(screen.getByRole('heading', { name: 'Search performance' })).not.toBeNull())
+  fireEvent.click(screen.getByRole('tab', { name: 'Inspections' }))
   const inspectionFilter = screen.getByRole('textbox', { name: 'Filter exact URL' })
   fireEvent.change(inspectionFilter, { target: { value: 'https://example.com/saved-page' } })
   expect(screen.getByLabelText('Filter exact URL')).toBe(inspectionFilter)
@@ -82,12 +83,15 @@ test('public demo opens synthetic AI reports while configuration and live sitema
 test.each([
   ['a read-only API key', { account: null, apiKey: { id: 'reader', scopes: ['read'], projectId: null, readOnly: true } }],
   ['a viewer account', { account: { name: 'Viewer', role: 'viewer' as const }, apiKey: null }],
-])('outside the public demo, %s keeps the Google Search Console controls unchanged', async (_label, access) => {
+  ['a project writer', { account: null, apiKey: { id: 'writer', scopes: ['*'], projectId: 'project-1', readOnly: false } }],
+])('outside the demo, %s can read stored history without invoking account-wide Google reads', async (_label, access) => {
+  const requests: string[] = []
   const restoreFetch = mockFetch((url) => {
     const path = pathOf(url)
+    requests.push(path)
     if (path.split('?')[0]?.endsWith('/runs')) return jsonResponse([])
     if (path.endsWith('/google/connections')) return jsonResponse([{
-      id: 'gsc-1', domain: 'example.com', connectionType: 'gsc', propertyId: 'sc-domain:example.com', sitemapUrl: 'https://example.com/sitemap.xml',
+      id: 'gsc-1', domain: 'example.com', connectionType: 'gsc', propertyId: null, sitemapUrl: null,
       scopes: [], createdAt: '2026-07-01T00:00:00.000Z', updatedAt: '2026-07-25T00:00:00.000Z',
     }])
     if (path.includes('/google/properties')) return jsonResponse({ sites: [{ siteUrl: 'sc-domain:example.com', permissionLevel: 'siteOwner' }] })
@@ -114,10 +118,21 @@ test.each([
     </QueryClientProvider>,
   )
 
-  const disconnect = await screen.findByRole('button', { name: 'Disconnect' }) as HTMLButtonElement
-  // This grant cannot submit, so the sitemap card offers Reconnect; the account does not disable it.
-  const reconnect = await screen.findByRole('button', { name: 'Reconnect' }) as HTMLButtonElement
-  await waitFor(() => expect(reconnect.disabled).toBe(false))
-  expect(disconnect.disabled).toBe(false)
+  await screen.findByRole('heading', { name: 'Search performance' })
   expect(screen.queryByRole('tab', { name: 'AI performance' })).toBeNull()
+  fireEvent.click(screen.getByRole('tab', { name: 'Sitemaps' }))
+  expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull()
+  fireEvent.click(screen.getByRole('tab', { name: 'Inspections' }))
+  expect(screen.getByRole('heading', { name: 'Inspection log' })).toBeTruthy()
+  if (access.apiKey?.projectId) {
+    expect(screen.getByRole('button', { name: 'Disconnect' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Setup & Configuration' }))
+    expect(screen.getByRole('button', { name: 'Queue sync' }).hasAttribute('disabled')).toBe(true)
+    expect(screen.queryByRole('combobox', { name: 'Property URL' })).toBeNull()
+  } else {
+    expect(screen.queryByRole('button', { name: 'Inspect URL' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Disconnect' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Setup & Configuration' })).toBeNull()
+  }
+  expect(requests.filter(path => /\/google\/(?:properties|gsc\/report)|\/settings/.test(path))).toEqual([])
 })

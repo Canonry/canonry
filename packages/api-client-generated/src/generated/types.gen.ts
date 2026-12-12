@@ -36,6 +36,10 @@ export type SeoContext = {
         id: string;
         label: string;
         provider: 'dataforseo';
+        locations?: Array<{
+            code: number;
+            label: string;
+        }>;
         capabilities: Array<'keyword-metrics' | 'domain-intelligence' | 'ranked-keywords' | 'market-rankings' | 'competitor-discovery' | 'keyword-gaps'>;
     }>;
     scopes: Array<{
@@ -190,6 +194,10 @@ export type SeoQuote = {
         includeSubdomains: boolean;
     }>;
     capabilities: Array<'keyword-metrics' | 'domain-intelligence' | 'ranked-keywords' | 'market-rankings' | 'competitor-discovery' | 'keyword-gaps'>;
+    marketLocations?: Array<{
+        code: number;
+        label: string;
+    }>;
     availability: 'ready' | 'unavailable';
     reason: string | null;
 };
@@ -12804,6 +12812,14 @@ export type RunPreviewDto = {
     mode: 'simple' | 'advanced';
     revision: number | null;
     queryCount: number;
+    plannedQueries?: Array<{
+        id: string;
+        query: string;
+    }>;
+    unassignedQueries?: Array<{
+        id: string;
+        query: string;
+    }>;
     assignmentCount: number | null;
     queryClasses: Array<{
         queryClass: 'branded' | 'non-brand' | 'unknown';
@@ -19092,6 +19108,7 @@ export type ProjectSetupDto = {
     nextAction: 'run_agent_readiness' | 'retry_agent_readiness' | 'connect_engine' | 'add_queries' | 'publish_plan' | 'run_ai_visibility' | 'repair_ai_visibility' | 'wait' | 'open_project';
     tracks: {
         agentReadiness: {
+            quickScanPageLimit?: number;
             state: 'not_started' | 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
             runId: string | null;
             startedAt: string | null;
@@ -19121,6 +19138,8 @@ export type ProjectSetupDto = {
             mode?: 'simple' | 'advanced';
             blockedBy: 'no_engine' | 'no_queries' | 'plan_unpublished' | 'engines_failing' | null;
             engines: Array<string>;
+            nextCheckQueryCount?: number;
+            unassignedQueryCount?: number;
             queries: {
                 total: number;
                 nonBrand: number;
@@ -24120,6 +24139,7 @@ export type WebAnalyticsAiReferralsResponse = {
 export type WebAnalyticsConnectResponse = {
     connection: {
         provider: string;
+        revision?: string;
         targetKey: string | null;
         displayName: string;
         countUnit: 'page_views' | 'sessions' | 'visits';
@@ -24186,6 +24206,7 @@ export type WebAnalyticsProvidersResponse = {
 export type WebAnalyticsStatusResponse = {
     connections: Array<{
         provider: string;
+        revision?: string;
         targetKey: string | null;
         displayName: string;
         countUnit: 'page_views' | 'sessions' | 'visits';
@@ -27265,7 +27286,13 @@ export type GetApiV1ProjectsByNameSeoProfilesByIdResponses = {
 export type GetApiV1ProjectsByNameSeoProfilesByIdResponse = GetApiV1ProjectsByNameSeoProfilesByIdResponses[keyof GetApiV1ProjectsByNameSeoProfilesByIdResponses];
 
 export type PutApiV1ProjectsByNameSeoProfilesByIdData = {
-    body: SeoProfileInput;
+    body: SeoProfileInput | {
+        profile: SeoProfileInput;
+        /**
+         * Last read profile revision. Zero creates only. A stale edit returns CONFLICT unless identical.
+         */
+        expectedRevision: number;
+    };
     path: {
         /**
          * Project name.
@@ -32768,6 +32795,9 @@ export type PostApiV1ProjectsByNameQueriesResponse = PostApiV1ProjectsByNameQuer
 export type PutApiV1ProjectsByNameQueriesData = {
     body: {
         queries: Array<string>;
+    } | {
+        replacement: Array<string>;
+        expectedQueries: Array<string>;
     };
     path: {
         /**
@@ -32778,6 +32808,15 @@ export type PutApiV1ProjectsByNameQueriesData = {
     query?: never;
     url: '/api/v1/projects/{name}/queries';
 };
+
+export type PutApiV1ProjectsByNameQueriesErrors = {
+    /**
+     * The saved query list changed or a tracked assignment prevents replacement.
+     */
+    409: ErrorEnvelope;
+};
+
+export type PutApiV1ProjectsByNameQueriesError = PutApiV1ProjectsByNameQueriesErrors[keyof PutApiV1ProjectsByNameQueriesErrors];
 
 export type PutApiV1ProjectsByNameQueriesResponses = {
     /**
@@ -45779,6 +45818,10 @@ export type PostApiV1ProjectsByNameWebAnalyticsConnectData = {
          */
         provider: string;
         /**
+         * Revision from web analytics status, or "absent" to require a new connection. Checked before and after verification.
+         */
+        expectedRevision?: string;
+        /**
          * Stable key of the Property this connection belongs to. Omit for the project-wide connection.
          */
         targetKey?: string;
@@ -45814,6 +45857,10 @@ export type PostApiV1ProjectsByNameWebAnalyticsConnectErrors = {
      * Project not found.
      */
     404: ErrorEnvelope;
+    /**
+     * The connection or its sync state changed. Refresh status and review the connection again.
+     */
+    409: ErrorEnvelope;
     /**
      * The provider rate limit held through every retry.
      */
@@ -45852,15 +45899,27 @@ export type DeleteApiV1ProjectsByNameWebAnalyticsConnectionsByProviderData = {
          * Stable key of the Property whose connection to remove. Omit for the project-wide connection.
          */
         targetKey?: string;
+        /**
+         * Revision from web analytics status, or "absent" to require no connection.
+         */
+        expectedRevision?: string;
     };
     url: '/api/v1/projects/{name}/web-analytics/connections/{provider}';
 };
 
 export type DeleteApiV1ProjectsByNameWebAnalyticsConnectionsByProviderErrors = {
     /**
+     * Invalid Property key or revision.
+     */
+    400: ErrorEnvelope;
+    /**
      * Project not found.
      */
     404: ErrorEnvelope;
+    /**
+     * The connection or its sync state changed. Refresh status and review the connection again.
+     */
+    409: ErrorEnvelope;
 };
 
 export type DeleteApiV1ProjectsByNameWebAnalyticsConnectionsByProviderError = DeleteApiV1ProjectsByNameWebAnalyticsConnectionsByProviderErrors[keyof DeleteApiV1ProjectsByNameWebAnalyticsConnectionsByProviderErrors];

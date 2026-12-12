@@ -1,15 +1,22 @@
-import { useEffect, useState } from 'react'
-import { ChevronRight } from 'lucide-react'
-import { Link } from '@tanstack/react-router'
-import { formatDate, formatPercent, RatioUnits } from '@canonry/canonry-contracts'
+import { Suspense, useEffect, useMemo, useState } from 'react'
+import { ChartSpline, ChevronRight, Plus } from 'lucide-react'
+import { lazyRouteComponent, Link } from '@tanstack/react-router'
+import { useQueries } from '@tanstack/react-query'
+import { getApiV1ProjectsByNameVisibilityReport } from '@canonry/canonry-api-client'
+import { getApiV1ProjectsByNameVisibilityReportQueryKey } from '@canonry/canonry-api-client/react-query'
+import { MetricsWindowPicker } from '../components/shared/MetricsWindowPicker.js'
+import { formatDate, formatPercent, RatioUnits, windowCutoff } from '@canonry/canonry-contracts'
 
+import { excludedAnswersLabel, type ExcludedAnswerCounts } from '../lib/format-helpers.js'
 import { Button } from '../components/ui/button.js'
+import { DataTablePagination, DataTableSearch, useClientTable } from '../components/shared/DataTableControls.js'
+import { SegmentedRadioGroup } from '../components/shared/SegmentedRadioGroup.js'
 import { Card } from '../components/ui/card.js'
 import { SentimentOverviewMetric, showsSentimentOverview } from '../components/shared/SentimentOverviewMetric.js'
 import { StatusBadge } from '../components/shared/StatusBadge.js'
 import { ToneBadge } from '../components/shared/ToneBadge.js'
 import { CHECKING_HEALTH_SNAPSHOT, buildSystemHealthCards, serviceStatusTooltip, systemHealthNeedingAttention } from '../lib/health-helpers.js'
-import { isEmbed } from '../api.js'
+import { heyClient, isEmbed, isPublicDemo } from '../api.js'
 import { useDashboardOverview as useDashboard } from '../queries/use-dashboard-overview.js'
 import { useHealth } from '../queries/use-health.js'
 import { RunDetailLink } from '../components/shared/RunDetailLink.js'
@@ -17,12 +24,151 @@ import { useAccount } from '../contexts/account-context.js'
 import { useInitialDashboard } from '../contexts/dashboard-context.js'
 import type { PortfolioProjectVm } from '../view-models.js'
 
+const signals = [
+  { value: 'mentionCoverage', label: 'Mentioned' },
+  { value: 'citationCoverage', label: 'Cited' },
+] as const
+type Signal = typeof signals[number]['value']
+
+function nonBrand(project: PortfolioProjectVm, signal: Signal) {
+  return project.mentionPopulations?.find(population => population.queryClass === 'non-brand')?.[signal]
+}
+
+function Exclusions({ value, signal }: { value?: ExcludedAnswerCounts; signal: Signal }) {
+  const label = value && excludedAnswersLabel(value, signal === 'mentionCoverage' ? 'mentioned' : 'cited')
+  return label ? <span className="block max-w-prose text-copy-13 text-secondary">{label}</span> : null
+}
+
+const periods = ['7d', '30d', '90d', 'all'] as const
+const TrendPlot = lazyRouteComponent(() => import('../components/shared/ChartPrimitives.js'), 'ProjectTrendPlot')
+
+/** History is opt-in. Slots keep their color and never expand to every project on the account. */
+function ProjectTrends({ projects, signal, initial, revisions }: {
+  revisions: ReadonlyMap<string, number>
+  projects: PortfolioProjectVm[]
+  signal: Signal
+  initial: string[]
+}) {
+  const [slots, setSlots] = useState(initial)
+  const [period, setPeriod] = useState<typeof periods[number]>('30d')
+  const from = useMemo(() => windowCutoff(period) ?? undefined, [period])
+  const selected = slots.map(id => projects.find(p => p.project.id === id))
+  const pinned = selected.flatMap((item, slot) => item ? [{ item, slot }] : [])
+  const reports = useQueries({
+    queries: pinned.map(({ item }) => {
+      const request = {
+        client: heyClient, path: { name: item.project.name },
+        query: { scope: 'project', queryClass: 'non-brand', limit: 1, from },
+      } as const
+      return {
+        queryKey: [...getApiV1ProjectsByNameVisibilityReportQueryKey(request), item.project.id, revisions.get(item.project.id)],
+        queryFn: async ({ signal: abort }: { signal: AbortSignal }) =>
+          (await getApiV1ProjectsByNameVisibilityReport({ ...request, signal: abort, throwOnError: true })).data,
+        retry: false,
+      }
+    }),
+  })
+  const series = pinned.map(({ item, slot }, index) => {
+    const read = reports[index]!
+    const report = read.data
+    const unsupported = report?.selection.availability.state === 'unsupported'
+    const history = report && !unsupported && !read.isError
+      ? report.populations.find(population => population.queryClass === 'non-brand')?.trend ?? []
+      : []
+    const label = item.project.displayName || item.project.name
+    return {
+      slot, label, read, unsupported,
+      points: history.map(point => ({
+        time: Date.parse(point.createdAt), ...point[signal],
+        continuity: point.continuity.state, runId: point.runId,
+      })),
+    }
+  })
+  const metric = signal === 'mentionCoverage' ? 'Mentioned' : 'Cited'
+  const title = metric + ' · non-brand queries'
+  return (
+    <section className="material-base my-4 min-w-0 p-4 sm:p-5" aria-label="Project trends">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-heading-16 text-heading">Project trends</h2>
+          <p className="mt-1 text-label-13 text-secondary">{title}</p>
+        </div>
+        <MetricsWindowPicker label="Project trend period" windows={periods} formatOption={window => window === 'all' ? 'Latest 100' : window} value={period} onChange={setPeriod} />
+      </div>
+      <p className="mt-2 text-copy-13 text-secondary">Up to 100 recent runs per project. Gaps mark missing or incomparable results.</p>
+      <div className="my-4 flex flex-wrap items-start gap-x-5 gap-y-3">
+        {slots.map((_, slot) => {
+          const current = selected[slot]
+          const entry = series.find(item => item.slot === slot)
+          const last = entry?.points.at(-1)
+          return <div key={slot} className="min-w-0 max-w-full">
+            <div className="flex min-w-0 items-center gap-2">
+              <span aria-hidden="true" className="size-2.5 shrink-0 rounded-sm" style={{ background: trendColor(slot) }} />
+              <select className="h-8 min-w-0 max-w-48 rounded-md border border-default bg-bg px-2 text-label-13 text-primary"
+                aria-label={`Project for line ${slot + 1}`} value={current?.project.id ?? ''}
+                onChange={event => setSlots(slots.map((id, i) => slot === i ? event.target.value : id))}>
+                <option value="" disabled={Boolean(current) && pinned.length === 1}>{current ? 'Remove line' : 'Choose project'}</option>
+                {projects.map(({ project }) => <option key={project.id} value={project.id} disabled={slots.includes(project.id) && project.id !== current?.project.id}>
+                  {project.displayName || project.name} · {project.canonicalDomain}
+                </option>)}
+              </select>
+              {entry && <span className="text-label-13-strong tabular-nums" aria-live="polite">
+                {entry.read.isPending ? 'Loading…' : entry.read.isError ? <Button variant="ghost" size="sm" onClick={() => { void entry.read.refetch() }}>Retry</Button>
+                  : entry.unsupported ? 'Older plan'
+                  : last?.rate != null ? formatPercent(last.rate, RatioUnits.fraction) : 'Not measured'}
+                <span className="sr-only"> {entry.label} · {title}</span>
+              </span>}
+            </div>
+            {entry?.unsupported && <p className="text-copy-13 text-secondary">This plan does not support trend reports.</p>}
+            <Exclusions value={last} signal={signal} />
+          </div>
+        })}
+      </div>
+      {series.some(entry => entry.points.some(point => point.rate != null)) ? <>
+        <Suspense fallback={<div className="h-48" aria-busy="true" />}>
+          <TrendPlot label={title} series={series.map(entry => ({ ...entry, color: trendColor(entry.slot) }))} />
+        </Suspense>
+        <details className="mt-3 text-copy-13 text-secondary">
+          <summary className="w-fit cursor-pointer text-label-13">Check dates and values</summary>
+          <div className="mt-3 overflow-x-auto">
+            <table className="evidence-table">
+              <thead><tr><th>Project</th><th>Check</th><th>{title}</th><th>Comparison</th></tr></thead>
+              <tbody>{series.map(entry => entry.points.map(point => (
+                <tr key={`${entry.slot}-${point.runId}`}>
+                  <td>{entry.label}</td><td>{new Date(point.time).toLocaleString()}</td>
+                  <td>{point.rate == null ? 'Not measured' : formatPercent(point.rate, RatioUnits.fraction)}
+                    {point.denominator != null && point.numerator != null && ` · ${point.numerator} of ${point.denominator} answers`}
+                    <Exclusions value={point} signal={signal} />
+                  </td>
+                  <td>{point.continuity.replaceAll('-', ' ')}</td>
+                </tr>
+              )))}</tbody>
+            </table>
+          </div>
+        </details>
+      </> : <p role="status" className="text-copy-14 text-secondary">
+        {reports.some(read => read.isPending) ? 'Loading saved checks…'
+          : reports.some(read => read.isError) ? 'Some checks could not be loaded. Retry the affected project.'
+          : !pinned.length ? 'Choose a project to see its trend.'
+          : series.every(entry => entry.unsupported) ? 'Choose a project with a supported plan.'
+          : 'No measured results for this selection.'}
+      </p>}
+    </section>
+  )
+}
+
+function trendColor(slot: number) {
+  return ['var(--chart-series-5)', 'var(--chart-series-2)', 'var(--chart-series-1)'][slot]
+}
+
 function OverviewProjectCard({
+  signal,
   project,
   sentimentColumn,
   competitorsSet,
   pending,
 }: {
+  signal: Signal
   pending: boolean
   project: PortfolioProjectVm
   /** The list reserves the Sentiment column for every row when any row shows it, so Mentioned and Competitor pressure line up across rows. */
@@ -34,9 +180,11 @@ function OverviewProjectCard({
    */
   competitorsSet: boolean | undefined
 }) {
-  const coverage = project.mentionPopulations?.find(population => population.queryClass === 'non-brand')?.mentionCoverage
+  const coverage = nonBrand(project, signal)
+  const mentioned = signal === 'mentionCoverage'
+  const label = mentioned ? 'Mentioned' : 'Cited'
   const otherPopulations = project.mentionPopulations?.filter(population => population.queryClass !== 'non-brand' && population.answerCount > 0) ?? []
-  const counts = coverage?.numerator != null && coverage.denominator != null ? `${coverage.numerator} of ${coverage.denominator} answers` : 'Not measured'
+  const counts = coverage?.numerator != null && coverage.denominator != null && coverage.denominator > 0 ? `${coverage.numerator} of ${coverage.denominator} answers` : 'Not measured'
   const caption = project.providerCoverage ? `${counts} · ${project.providerCoverage}` : counts
   return (
     <div className={`project-row relative${sentimentColumn ? ' project-row-with-sentiment' : ''}`}>
@@ -44,14 +192,16 @@ function OverviewProjectCard({
         <Link
           to="/projects/$projectName"
           params={{ projectName: project.project.name }}
+          aria-label={`Open ${project.project.displayName || project.project.name}`}
           className="after:absolute after:inset-0 after:rounded-md focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-mono-400"
         >
-          <p className="project-name">{project.project.displayName || project.project.name}</p>
-          <p className="project-domain">{project.project.canonicalDomain}</p>
+          <p className="project-name [overflow-wrap:anywhere]">{project.project.displayName || project.project.name}</p>
+          <p className="project-domain [overflow-wrap:anywhere]">{project.project.canonicalDomain}</p>
         </Link>
         {otherPopulations.map(population => <details key={population.queryClass} className="relative z-10 mt-2 w-fit text-copy-13 text-secondary">
           <summary className="cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400">{population.queryClass === 'branded' ? 'Branded queries' : 'Unclassified queries'}</summary>
-          <p className="mt-1">{population.mentionCoverage.rate === null ? 'Not measured' : formatPercent(population.mentionCoverage.rate, RatioUnits.fraction)}<span className="sr-only"> · {population.queryClass} queries</span>{population.mentionCoverage.numerator !== null && population.mentionCoverage.denominator !== null ? ` · ${population.mentionCoverage.numerator} of ${population.mentionCoverage.denominator} answers` : ''}</p>
+          <p className="mt-1">{population[signal].rate === null ? 'Not measured' : formatPercent(population[signal].rate, RatioUnits.fraction)}<span className="sr-only"> · {population.queryClass} queries</span>{population[signal].numerator !== null && population[signal].denominator !== null ? ` · ${population[signal].numerator} of ${population[signal].denominator} answers` : ''}</p>
+          <Exclusions value={population[signal]} signal={signal} />
         </details>)}
       </div>
       {pending ? Array.from({ length: sentimentColumn ? 3 : 2 }, (_, index) => (
@@ -64,14 +214,23 @@ function OverviewProjectCard({
       )) : <>
         <div className="project-row-stat">
           <div className="metric-inline-block">
-            <p className="metric-inline-label">Mentioned · non-brand</p>
-            <p className={`metric-inline-value${project.providerCoverage ? ' text-caution-400' : ''}`}>{coverage?.rate == null ? 'Not measured' : formatPercent(coverage.rate, RatioUnits.fraction)}<span className="sr-only"> · non-brand queries</span></p>
+            <p className="metric-inline-label">{label} · non-brand</p>
+            <p className={`metric-inline-value flex items-center gap-3${project.providerCoverage ? ' text-caution-400' : ''}`}>
+              {coverage?.rate == null ? 'Not measured' : formatPercent(coverage.rate, RatioUnits.fraction)}
+              <span className="sr-only"> · non-brand queries</span>
+              {coverage?.rate != null && (
+                <span className="hidden h-1.5 min-w-12 flex-1 overflow-hidden rounded bg-surface-active sm:block" aria-hidden="true">
+                  <span className={`block h-full origin-left ${mentioned ? 'bg-chart-series-2' : 'bg-positive-400'}`} style={{ transform: `scaleX(${coverage.rate})` }} />
+                </span>
+              )}
+            </p>
             <p
               className={`metric-inline-caption${project.providerCoverage ? ' text-caution' : ''}`}
               title={caption}
             >
               {project.providerCoverage && <span className="sr-only">Partial check: </span>}{caption}
             </p>
+            <Exclusions value={coverage} signal={signal} />
           </div>
         </div>
         <div className="project-row-stat">
@@ -101,10 +260,28 @@ function OverviewProjectCard({
 }
 
 export function OverviewPage() {
-  const { isAdmin } = useAccount()
+  const { isAdmin, canWrite } = useAccount()
+  const canCreate = isAdmin && canWrite && !isEmbed() && !isPublicDemo()
   const contextDashboard = useInitialDashboard()
-  const { dashboard, isLoading, isError, pendingProjectIds, activityLoading, activityError, refetch } = useDashboard()
+  const [signal, setSignal] = useState<Signal>('mentionCoverage')
+  const [sort, setSort] = useState('default')
+  const [trends, setTrends] = useState<string[] | null>(null)
+  const { dashboard, isLoading, isError, pendingProjectIds, overviewRevisions, activityLoading, activityError, refetch } = useDashboard()
   const safeDashboard = dashboard ?? contextDashboard?.dashboard
+
+  const projects = safeDashboard?.portfolioOverview.projects ?? []
+  const sorted = sort === 'default' ? projects : [...projects].sort((a, b) => {
+    if (sort === 'name') return (a.project.displayName || a.project.name).localeCompare(b.project.displayName || b.project.name)
+    const left = nonBrand(a, signal)?.rate
+    const right = nonBrand(b, signal)?.rate
+    if (left == null) return right == null ? 0 : 1
+    if (right == null) return -1
+    return sort === 'high' ? right - left : left - right
+  })
+  const table = useClientTable({
+    rows: sorted, pageSize: 8,
+    getSearchText: ({ project }) => [project.name, project.displayName, project.canonicalDomain].join(' '),
+  })
 
   // Every hook has to run on every render, so they all sit above the skeleton
   // return. React identifies hooks by call order, so a return placed between
@@ -189,17 +366,45 @@ export function OverviewPage() {
       <div className="page-header">
         <div className="page-header-left">
           <h1 className="page-title">Overview</h1>
-          <p className="page-subtitle">Visibility across all projects.</p>
+          <p className="page-subtitle">{projects.length === 1 ? '1 project' : `${projects.length} projects`} · Latest check for each project</p>
         </div>
+        {canCreate && projects.length > 0 && (
+          <Button asChild className="self-start"><Link to="/setup" search={{ experience: 'platform' }}>
+            <Plus className="size-4" aria-hidden="true" />Add project
+          </Link></Button>
+        )}
       </div>
 
       {model.projects.length > 0 ? (
-        <div className="project-list project-list-scrollable">
-          {model.projects.map((project) => {
+        <section aria-label="Compare projects" className="border-y border-default">
+          <div className="flex flex-wrap items-center gap-2 border-b border-subtle py-4">
+            <SegmentedRadioGroup<Signal> label="Compare non-brand queries" value={signal} options={signals}
+              onChange={value => { setSignal(value); table.setPage(1) }} />
+            {!isEmbed() && <Button type="button" variant="ghost" size="sm" aria-expanded={Boolean(trends)}
+              onClick={() => setTrends(trends ? null : Array.from({ length: Math.min(3, projects.length) }, (_, index) => table.rows[index]?.project.id ?? ''))}
+              disabled={!trends && table.rows.length === 0}>
+              <ChartSpline aria-hidden="true" className="size-4" />
+              {trends ? 'Hide trends' : 'Compare trends'}
+            </Button>}
+            <DataTableSearch className="min-w-40 flex-1 max-sm:basis-1/2 sm:ml-auto sm:max-w-64" label="Filter project list"
+              placeholder="Filter projects" value={table.query} onChange={table.setQuery} />
+            <select aria-label="Sort projects" value={sort} className="h-9 rounded-md border border-default bg-bg px-2 text-label-14 text-primary"
+              onChange={event => { setSort(event.target.value); table.setPage(1) }}>
+              <option value="default">Sort by</option>
+              <option value="name">Project name</option>
+              <option value="high">Highest rate</option>
+              <option value="low">Lowest rate</option>
+            </select>
+          </div>
+          {trends && !isEmbed() && <ProjectTrends projects={projects} signal={signal} initial={trends} revisions={overviewRevisions} />}
+          {trends && <h2 className="mt-6 text-heading-16 text-heading">Latest checks</h2>}
+          {table.rows.length === 0 && <p role="status" className="py-6 text-copy-14 text-secondary">No projects match your search.</p>}
+          {table.rows.map((project) => {
             const competitors = competitorsByProject.get(project.project.id)
             return (
               <OverviewProjectCard
                 key={project.project.id}
+                signal={signal}
                 project={project}
                 pending={pendingProjectIds.has(project.project.id)}
                 sentimentColumn={sentimentColumn}
@@ -207,16 +412,19 @@ export function OverviewPage() {
               />
             )
           })}
-        </div>
+          {table.totalPages > 1 && <DataTablePagination page={table.page} pageSize={table.pageSize}
+            visibleRows={table.rows.length} totalRows={table.totalRows} onPageChange={table.setPage}
+            itemLabel="projects" className="mb-3" />}
+        </section>
       ) : (
         <Card className="surface-card empty-card">
           <h3>{model.emptyState?.title ?? 'No projects yet'}</h3>
           <p className="supporting-copy">{model.emptyState?.detail}</p>
-          <Button size="sm" asChild>
+          {canCreate && <Button size="sm" asChild>
             <Link to={model.emptyState?.ctaHref === '/setup' || !model.emptyState?.ctaHref ? '/setup' : '/'}>
               {model.emptyState?.ctaLabel ?? 'Launch setup'}
             </Link>
-          </Button>
+          </Button>}
         </Card>
       )}
 

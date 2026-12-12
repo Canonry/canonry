@@ -35,7 +35,7 @@ import { getApiV1ProjectsByNameGbpLocalPosts, getApiV1ProjectsByNameGbpLocalPost
 import type { TrafficSamplesQuery, TrafficSamplesResponse, TrafficUnrecognizedAgentsQuery, TrafficUnrecognizedAgentsResponse } from '@canonry/canonry-contracts'
 import type { SeoOperatorTask, SeoReconcileInput, SeoReconcileResult } from '@canonry/canonry-contracts'
 import { getApiV1SeoOperatorTasksById, postApiV1SeoOperatorTasksByIdReconcile } from '@canonry/canonry-api-client'
-import type { SeoContext, SeoStatus, SeoProfileList, SeoProfile, SeoQuote, SeoRun, SeoRunList, SeoRunDetail, SeoOverview, SeoKeywordMetricsList, SeoDomainIntelligenceList, SeoRankedKeywordList, SeoRankedKeywordQuery, SeoCompetitorList, SeoCompetitorQuery, SeoKeywordGapList, SeoKeywordGapQuery, SeoMarketRankingList, SeoMarketRankingQuery, SeoMarketRankingSummary, SeoMarketRankingSummaryQuery, SeoProfileInput, SeoRefreshIntentInput, SeoSyncInput, SeoEvidenceQuery } from '@canonry/canonry-contracts'
+import type { SeoContext, SeoStatus, SeoProfileList, SeoProfile, SeoQuote, SeoRun, SeoRunList, SeoRunDetail, SeoOverview, SeoKeywordMetricsList, SeoDomainIntelligenceList, SeoRankedKeywordList, SeoRankedKeywordQuery, SeoCompetitorList, SeoCompetitorQuery, SeoKeywordGapList, SeoKeywordGapQuery, SeoMarketRankingList, SeoMarketRankingQuery, SeoMarketRankingSummary, SeoMarketRankingSummaryQuery, SeoProfileWrite, SeoRefreshIntentInput, SeoSyncInput, SeoEvidenceQuery } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameSeoContext, getApiV1ProjectsByNameSeoStatus, getApiV1ProjectsByNameSeoProfiles, getApiV1ProjectsByNameSeoProfilesById, putApiV1ProjectsByNameSeoProfilesById, postApiV1ProjectsByNameSeoRefreshIntents, postApiV1ProjectsByNameSeoSync, getApiV1ProjectsByNameSeoRuns, getApiV1ProjectsByNameSeoRunsById, postApiV1ProjectsByNameSeoRunsByIdCancel, getApiV1ProjectsByNameSeoOverview, getApiV1ProjectsByNameSeoKeywordMetrics, getApiV1ProjectsByNameSeoDomainIntelligence, getApiV1ProjectsByNameSeoRankedKeywords, getApiV1ProjectsByNameSeoCompetitors, getApiV1ProjectsByNameSeoKeywordGaps, getApiV1ProjectsByNameSeoMarketRankings, getApiV1ProjectsByNameSeoMarketRankingsSummary } from '@canonry/canonry-api-client'
 import type { SeoTrends, SeoTrendsQuery } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameSeoTrends } from '@canonry/canonry-api-client'
@@ -1775,9 +1775,9 @@ export class ApiClient {
 
   // ── Queries / keywords / competitors ────────────────────────────────────
 
-  async putQueries(project: string, queries: string[]): Promise<void> {
+  async putQueries(project: string, queries: string[], expectedQueries?: string[]): Promise<void> {
     await this.invoke<unknown>(() =>
-      putApiV1ProjectsByNameQueries({ client: this.heyClient, path: { name: project }, body: { queries } }),
+      putApiV1ProjectsByNameQueries({ client: this.heyClient, path: { name: project }, body: expectedQueries === undefined ? { queries } : { replacement: queries, expectedQueries } }),
     )
   }
 
@@ -4610,12 +4610,33 @@ export class ApiClient {
     )
   }
 
-  async webAnalyticsDisconnect(project: string, provider: string, targetKey?: string): Promise<WebAnalyticsDisconnectResponse> {
+  async webAnalyticsDisconnect(project: string, provider: string, targetKey?: string, expectedRevision?: string): Promise<WebAnalyticsDisconnectResponse> {
+    // Older servers ignore unknown DELETE query parameters. Verify support on
+    // the exact binding first. The server still checks the pin at write time.
+    if (expectedRevision !== undefined) {
+      const scope = targetKey ?? null
+      const status = await this.webAnalyticsStatus(project)
+      const current = status.connections.find(item => item.provider === provider && item.targetKey === scope)
+      if (!current) {
+        if (expectedRevision === 'absent') return { provider, targetKey: scope, disconnected: false }
+        throw new CliError({
+          code: 'CONFLICT',
+          message: 'This web analytics connection no longer exists. Refresh its status and review it again.',
+          details: { reason: 'web-analytics-connection-changed' },
+        })
+      }
+      if (!current.revision) {
+        throw new CliError({
+          code: 'NOT_IMPLEMENTED',
+          message: 'This server cannot verify a connection revision. Upgrade Canonry before disconnecting.',
+        })
+      }
+    }
     return this.invoke<WebAnalyticsDisconnectResponse>(() =>
       deleteApiV1ProjectsByNameWebAnalyticsConnectionsByProvider({
         client: this.heyClient,
         path: { name: project, provider },
-        ...(targetKey ? { query: { targetKey } } : {}),
+        query: { targetKey, expectedRevision },
       }),
     )
   }
@@ -5059,7 +5080,7 @@ export class ApiClient {
     }))
   }
 
-  async putSeoProfile(project: string, id: string, request: SeoProfileInput): Promise<SeoProfile> {
+  async putSeoProfile(project: string, id: string, request: SeoProfileWrite): Promise<SeoProfile> {
     return this.invoke<SeoProfile>(() => putApiV1ProjectsByNameSeoProfilesById({
       client: this.heyClient, path: { name: project, id }, body: request,
     }))

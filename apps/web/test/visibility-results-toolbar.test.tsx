@@ -461,7 +461,8 @@ describe('URL-bound toolbar controls', () => {
       expect(compiledElementProperty(rules, token, 'border-radius')).toBe('var(--radius-md)')
       expect(compiledElementProperty(rules, token, 'max-width')).toBe('100%')
     }
-    expect(cssLengthPx(compiledElementProperty(rules, queryType, 'min-height')!, rules)).toBe(44)
+    expect(cssLengthPx(compiledElementProperty(rules, queryType, 'min-height')!, rules)).toBe(36)
+    expect(cssLengthPx(compiledElementProperty(rules, queryType, 'min-height', '@media (pointer: coarse)')!, rules)).toBe(44)
     expect(cssLengthPx(compiledElementProperty(rules, queryType, 'font-size')!, rules)).toBe(14)
   })
 

@@ -124,17 +124,19 @@ function checkChipLabels(runs: readonly { createdAt: string }[]): string[] {
 
 export function EvidenceDetailModal({
   evidence,
+  initialTab = 'mentions',
   project,
   onClose,
   onClosed,
 }: {
   evidence: CitationInsightVm
+  initialTab?: 'mentions' | 'sources'
   project: ProjectCommandCenterVm
   onClose: () => void
   onClosed?: () => void
 }) {
   const [showFullAnswer, setShowFullAnswer] = useState(false)
-  const [sidebarTab, setSidebarTab] = useState<'mentions' | 'sources'>('mentions')
+  const [sidebarTab, setSidebarTab] = useState<'mentions' | 'sources'>(initialTab)
   const [selectedRunIdx, setSelectedRunIdx] = useState(-1) // -1 = latest (current)
   const [historicalSnapshot, setHistoricalSnapshot] = useState<EvidenceDisplayData | null>(null)
   const [loadingHistory, setLoadingHistory] = useState(false)
@@ -435,7 +437,7 @@ export function EvidenceDetailModal({
           {/* ── Header ── */}
           <div className="evidence-modal-header">
             <div className="min-w-0 flex-1">
-              <Dialog.Title className="text-heading-20 text-primary truncate">{evidence.query}</Dialog.Title>
+              <Dialog.Title title={evidence.query} className="max-h-[20dvh] overflow-y-auto text-heading-20 text-primary [overflow-wrap:anywhere]">{evidence.query}</Dialog.Title>
             </div>
             <Dialog.Close className="inline-flex size-8 items-center justify-center rounded-md text-muted transition hover:bg-mono-800 hover:text-heading focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400 shrink-0">
               <X className="size-4" />
@@ -604,12 +606,13 @@ export function EvidenceDetailModal({
                 </div>
 
                 {/* Right: leaderboard + sources */}
-                <div className="evidence-modal-sidebar">
+                <div className={`evidence-modal-sidebar min-w-0 ${initialTab === 'sources' ? 'max-md:order-first' : ''}`}>
                   {/* Tabbed sidebar navigation */}
                   {(hasMentionData || hasSourceData) && (
                     <div className="sidebar-tabs">
                       <button
                         className={`sidebar-tab ${sidebarTab === 'mentions' ? 'sidebar-tab--active' : ''}`}
+                        aria-pressed={sidebarTab === 'mentions'}
                         onClick={() => setSidebarTab('mentions')}
                         type="button"
                         title="Whether the answer text names your brand or domain, and any company names found in it."
@@ -618,6 +621,7 @@ export function EvidenceDetailModal({
                       </button>
                       <button
                         className={`sidebar-tab ${sidebarTab === 'sources' ? 'sidebar-tab--active' : ''}`}
+                        aria-pressed={sidebarTab === 'sources'}
                         onClick={() => setSidebarTab('sources')}
                         type="button"
                         title="Links the model used to build the answer. Your domain in these links is what counts as cited."
@@ -699,6 +703,12 @@ export function EvidenceDetailModal({
 
                   {sidebarTab === 'sources' && (
                     <>
+                      {(display.citationState === CitationStates.cited || display.citationState === 'emerging') && (
+                        <p className="text-label-14-strong text-positive">Your domain was cited in the source links.</p>
+                      )}
+                      {(display.citationState === CitationStates['not-cited'] || display.citationState === 'lost') && (
+                        <p className="text-label-14-strong text-heading">Your domain was not cited in the source links.</p>
+                      )}
                       {display.citedDomains.length > 0 && (
                         <div>
                           <div className="drawer-section-label flex items-center">

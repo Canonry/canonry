@@ -2,8 +2,8 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react'
 import type { VisibilityReportScopeOption } from '@canonry/canonry-contracts'
 
-const CONTROL = 'min-h-11 w-full rounded-md border border-default bg-surface px-3 py-2 text-label-14 text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400'
-const ROW = 'flex min-h-11 w-full items-center justify-between gap-3 rounded px-2 text-left text-label-14 text-primary hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400'
+const CONTROL = 'min-h-9 pointer-coarse:min-h-11 w-full rounded-md border border-default bg-surface px-3 py-1.5 text-label-14 text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400'
+const ROW = 'flex min-h-9 pointer-coarse:min-h-11 w-full items-center justify-between gap-3 rounded px-2 text-left text-label-14 text-primary hover:bg-surface-hover aria-current:bg-surface-hover aria-current:text-heading focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400'
 const labelFor = (scope: VisibilityReportScopeOption) => scope.kind === 'project' ? 'Whole site' : scope.label
 export const MARKET_SCOPE_COPY = {
   allMarkets: 'All markets',
@@ -56,9 +56,13 @@ export function VisibilityScopePicker({ options: suppliedOptions, selected, onSe
   const visibleGroups = (allProperties ? [] : current
     ? groups.filter(group => query ? isDescendant(group) : group.parentGroupIds?.includes(current.id))
     : query ? groups : roots).filter(matches)
-  const selectedMarket = options.find(option => option.kind === 'market' && option.id === (marketKey ?? (selected.kind === 'market' ? selected.id : undefined)))
+  const explicitMarketKey = marketKey ?? (selected.kind === 'market' ? selected.id : undefined)
+  const selectedMarket = options.find(option => option.kind === 'market' && option.id === explicitMarketKey)
   const explicitCurrentMarketKey = current && selectedMarket && (current.marketKeys?.includes(selectedMarket.id) || selectedMarket.parentGroupIds?.includes(current.id)) ? selectedMarket.id : undefined
-  const currentMarketKey = allowGroupSelect ? explicitCurrentMarketKey ?? marketForGroup(current) : undefined
+  // A market filter applied above this group outranks its single-market
+  // default, even if their intersection is empty.
+  const activeMarket = selected.kind === 'project' || selected.kind === 'group' ? marketKey : undefined
+  const currentMarketKey = allowGroupSelect ? activeMarket ?? explicitCurrentMarketKey ?? marketForGroup(current) : undefined
   const visibleProperties = (current ? properties.filter(property => property.parentGroupIds?.includes(current.id) && (!currentMarketKey || property.marketKeys?.includes(currentMarketKey)))
     : query || allProperties || groups.length === 0 ? properties : []).filter(matches)
   const markets = options.filter(scope => {
@@ -82,7 +86,10 @@ export function VisibilityScopePicker({ options: suppliedOptions, selected, onSe
 
   const choose = (scope: VisibilityReportScopeOption) => {
     if (picker.current) { picker.current.open = false; picker.current.querySelector('summary')?.focus() }
-    const selectedMarketKey = allowGroupSelect ? scope.kind === 'property' ? currentMarketKey : scope.kind === 'group' && scope.id === current?.id ? explicitCurrentMarketKey : undefined : undefined
+    const selectedMarketKey = !allowGroupSelect ? undefined
+      : scope.kind === 'property' ? (current ? currentMarketKey : explicitMarketKey)
+        : scope.kind === 'group' ? activeMarket ?? (scope.id === current?.id ? explicitCurrentMarketKey : undefined)
+          : undefined
     if (selectedMarketKey) onSelect(scope, selectedMarketKey)
     else onSelect(scope)
   }
@@ -104,7 +111,7 @@ export function VisibilityScopePicker({ options: suppliedOptions, selected, onSe
     })
     const legacyPath = memberPaths.find(value => value.at(-1) === current?.id)
       ?? memberPaths.sort((left, right) => right.length - left.length)[0] ?? []
-    const propertyPath = marketGroup ? groupPath(marketGroup) : selected.marketKeys?.length ? [] : legacyPath
+    const propertyPath = selected.kind === 'project' ? [] : marketGroup ? groupPath(marketGroup) : selected.marketKeys?.length ? [] : legacyPath
     setPath(selectedGroup ? groupPath(selectedGroup) : propertyPath)
     setAllProperties(selected.kind === 'property' && propertyPath.length === 0 && groups.length > 0)
     setSearch('')
@@ -120,7 +127,7 @@ export function VisibilityScopePicker({ options: suppliedOptions, selected, onSe
       aria-current={selected.kind === scope.kind && selected.id === scope.id ? 'true' : undefined}
       onClick={() => scope.kind === 'group' && !allowGroupSelect ? browse(scope) : choose(scope)}
     >
-      <span className="min-w-0 break-words">{displayLabel}{query && parentLabels(scope) ? <span className="block text-label-13 text-secondary">{parentLabels(scope)}</span> : null}</span>
+      <span className="min-w-0 [overflow-wrap:anywhere]">{displayLabel}{query && parentLabels(scope) ? <span className="block text-label-13 text-secondary">{parentLabels(scope)}</span> : null}</span>
       <span className="shrink-0 text-right text-label-13 text-secondary">{scope.kind === 'market' ? allowGroupSelect ? 'Query context' : 'Market' : scope.kind === 'property' ? 'Property' : countFor(scope.targetCount)}</span>
     </button>
     {allowGroupSelect && scope.kind === 'group' && scope.id !== current?.id && options.some(option => option.parentGroupIds?.includes(scope.id)) ? <button type="button" aria-label={MARKET_SCOPE_COPY.browse(scope.label)} title={`Browse ${scope.label}`} className="flex min-h-11 min-w-11 items-center justify-center rounded text-secondary hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400" onClick={() => browse(scope)}><ChevronRight size={18} aria-hidden="true" /></button> : null}
@@ -140,7 +147,7 @@ export function VisibilityScopePicker({ options: suppliedOptions, selected, onSe
     }} onKeyDown={event => {
       if (event.key === 'Escape') { event.preventDefault(); event.currentTarget.open = false; event.currentTarget.querySelector('summary')?.focus() }
     }}>
-      <summary id={`${id}-value`} aria-labelledby={`${id}-label ${id}-value`} className={`${CONTROL} visibility-scope-trigger`} onClick={() => { if (!picker.current?.open) restoreSelection() }}>
+      <summary id={`${id}-value`} aria-labelledby={`${id}-label ${id}-value`} className={`${CONTROL} visibility-scope-trigger [overflow-wrap:anywhere]`} onClick={() => { if (!picker.current?.open) restoreSelection() }}>
         {`${labelFor(selected)}${selected.kind === 'group' ? ` · ${countFor(selected.targetCount)}` : selected.kind === 'property' ? ` · ${options.find(option => option.kind === 'market' && option.id === marketKey)?.label ?? (selected.marketKeys?.length ? MARKET_SCOPE_COPY.allMarkets : 'Property')}` : selected.kind === 'market' ? ' · Market' : ''}`}<ChevronDown size={16} aria-hidden="true" className="shrink-0 text-secondary" />
       </summary>
       <div className="visibility-scope-menu">
@@ -148,7 +155,7 @@ export function VisibilityScopePicker({ options: suppliedOptions, selected, onSe
           <button type="button" className={ROW} aria-label={`Back to ${parent?.label ?? 'all groups'}`} onClick={() => { setPath(path.slice(0, -1)); setAllProperties(false); setSearch(''); searchInput.current?.focus() }}><span className="flex items-center gap-1"><ChevronLeft size={16} aria-hidden="true" />{parent?.label ?? 'All groups'}</span></button>
           <p className="px-2 py-1 text-copy-14-strong text-heading" aria-live="polite">{current?.label ?? 'All properties'}</p>
         </div> : null}
-        <input ref={searchInput} type="search" aria-label="Search scopes" className={CONTROL} placeholder={current ? 'Search within this group' : allProperties ? 'Search properties' : 'Search groups or properties'} value={search} onChange={event => setSearch(event.target.value)} />
+        <input ref={searchInput} type="search" aria-label="Search scopes" className={CONTROL} placeholder={current ? 'Search within this group' : allProperties ? 'Search properties' : 'Search groups, properties or markets'} value={search} onChange={event => setSearch(event.target.value)} />
         <div className="mt-2 max-h-80 overflow-y-auto">
           {allowGroupSelect && current && !query ? row(current, 'All properties in this group') : null}
           {projects.map(scope => row(scope))}

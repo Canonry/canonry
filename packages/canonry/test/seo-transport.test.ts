@@ -56,6 +56,27 @@ function configureCli(url: string, apiKey: string) {
 }
 
 describe('SEO public transport parity', () => {
+  it('preserves the first editor’s SEO changes across a stale CLI and MCP pair, including retry after a lost response', async () => {
+    const h = await fixture()
+    const output = configureCli(h.url, h.root)
+    const mcp = await h.mcp(h.root, ['*'])
+    const file = path.join(process.env.CANONRY_CONFIG_DIR!, 'search.json')
+    const desktop = { ...seoProfileFixture, limit: 50 }
+    fs.writeFileSync(file, JSON.stringify(desktop))
+    const args = ['seo', 'profile', 'set', 'alpha', 'us', '--file', file, '--expect-revision', '1', '--format', 'json']
+    await dispatchRegisteredCommand(args, 'json', SEO_CLI_COMMANDS)
+    expect(JSON.parse(String(output.mock.calls.at(-1)?.[0]))).toMatchObject({ limit: 50, revision: 2 })
+    const write = (profile: typeof seoProfileFixture, expectedRevision: number) => mcp.callTool({
+      name: 'canonry_seo_profile_set', arguments: { project: 'alpha', id: 'us', profile: { profile, expectedRevision } },
+    })
+    expect((await write(desktop, 1)).structuredContent).toMatchObject({ revision: 2, limit: 50 })
+    const rename = { ...seoProfileFixture, name: 'Northstar US rankings' }
+    expect((await write(rename, 1)).structuredContent).toMatchObject({ error: { code: 'CONFLICT' } })
+    expect(await h.api(h.root).getSeoProfile('alpha', 'us')).toMatchObject({ name: seoProfileFixture.name, limit: 50, revision: 2 })
+    expect((await write({ ...rename, limit: 50 }, 2)).structuredContent).toMatchObject({ revision: 3, name: rename.name, limit: 50 })
+    expect(h.requested).toEqual([])
+  })
+
   it('runs an exact narrow-grant refresh through MCP without widening authority', async () => {
     const h = await fixture()
     const client = await h.mcp(h.runner, ['read', 'seo.run'])

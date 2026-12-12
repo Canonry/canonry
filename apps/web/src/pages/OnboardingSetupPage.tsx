@@ -1,7 +1,7 @@
 import { Suspense, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bot, ChevronDown, LoaderCircle } from 'lucide-react'
+import { ArrowRight, Bot, ChevronDown, LoaderCircle } from 'lucide-react'
 import {
   getApiV1ProjectsByNameSetupOptions,
   getApiV1ProjectsOptions,
@@ -147,7 +147,7 @@ function onboardingError(error: unknown, fallback: string): string {
 
 function SetupLoading() {
   return (
-    <div className="page-container max-w-3xl" aria-busy="true" aria-live="polite">
+    <div className="page-container max-w-[922px] md:pt-6" aria-busy="true" aria-live="polite">
       <div className="page-header">
         <div className="page-header-left">
           <h1 className="page-title">Preparing setup</h1>
@@ -164,7 +164,7 @@ function SetupLoading() {
 
 function SetupRetry({ onRetry }: { onRetry: () => void }) {
   return (
-    <div className="page-container max-w-3xl">
+    <div className="page-container max-w-[922px] md:pt-6">
       <div className="page-header">
         <div className="page-header-left">
           <h1 className="page-title">Can’t load projects</h1>
@@ -452,7 +452,7 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
   }
 
   return (
-    <div className="page-container max-w-3xl">
+    <div className="page-container max-w-[922px] md:pt-6">
       <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
         <div className="min-w-0">
           <h1 className="text-heading-24 text-heading">{firstRun ? 'Set up Canonry' : 'Add a project'}</h1>
@@ -476,10 +476,14 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
         <SetupTrackerRow
           id="setup-website"
           title="Website"
-          mark="idle"
+          mark="active"
           trailing={<ToneBadge tone="neutral" className="shrink-0">Required</ToneBadge>}
         >
           <form aria-label="Website" className="space-y-5" onSubmit={asyncHandler(submit)} noValidate>
+            <div>
+              <h3 className="text-heading-20 text-heading">Add your website</h3>
+              <p className="mt-1 text-copy-14 text-secondary">Saving creates the project. You choose when to run each check.</p>
+            </div>
             <div className="grid gap-2">
               <label className="text-label-14-strong text-heading" htmlFor="launchpad-domain">Website URL</label>
               <input
@@ -604,7 +608,7 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
                 </Button>
               )}
               <Button className={TOUCH_TARGET} type="submit" disabled={!identity || !localeValid || creating}>
-                {creating ? <><LoaderCircle className="size-4 motion-safe:animate-spin" aria-hidden="true" /> Creating project…</> : 'Continue'}
+                {creating ? <><LoaderCircle className="size-4 motion-safe:animate-spin" aria-hidden="true" /> Creating project…</> : <>Continue <ArrowRight aria-hidden="true" className="size-4" /></>}
               </Button>
             </div>
           </form>

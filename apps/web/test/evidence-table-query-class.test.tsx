@@ -252,14 +252,16 @@ test('"new query" marks only the latest sweep\'s added queries; an engine new to
   const before = { runId: 'run-1', createdAt: '2026-09-29T09:41:26.139Z' }
   const latest = { runId: 'run-2', createdAt: '2026-09-29T09:59:38.415Z' }
   const mentioned = { citationState: 'not-cited' as const, answerMentioned: true }
+  const claude = { provider: 'claude', model: 'claude-sonnet-4-5' }
+  const gemini = { provider: 'gemini', model: 'gemini-2.5-flash' }
   render(<EvidenceTable
     addedQueries={['canonry reviews']}
     evidence={[
-      evidence('Canonry reviews', 'branded', { id: 'new-claude', provider: 'claude', runHistory: [{ ...latest, ...mentioned }] }),
-      evidence('Canonry reviews', 'branded', { id: 'new-gemini', provider: 'gemini', runHistory: [{ ...latest, ...mentioned }] }),
-      evidence('Best widgets', 'non-brand', { id: 'old-claude', provider: 'claude', runHistory: [{ ...before, ...mentioned }, { ...latest, ...mentioned }] }),
+      evidence('Canonry reviews', 'branded', { id: 'new-claude', ...claude, runHistory: [{ ...latest, ...mentioned }] }),
+      evidence('Canonry reviews', 'branded', { id: 'new-gemini', ...gemini, runHistory: [{ ...latest, ...mentioned }] }),
+      evidence('Best widgets', 'non-brand', { id: 'old-claude', ...claude, runHistory: [{ ...before, ...mentioned }, { ...latest, ...mentioned }] }),
       // Gemini answered this old query for the first time in the latest sweep.
-      evidence('Best widgets', 'non-brand', { id: 'old-gemini', provider: 'gemini', runHistory: [{ ...latest, ...mentioned }] }),
+      evidence('Best widgets', 'non-brand', { id: 'old-gemini', ...gemini, runHistory: [{ ...latest, ...mentioned }] }),
     ]}
   />)
 
@@ -272,11 +274,10 @@ test('"new query" marks only the latest sweep\'s added queries; an engine new to
   expect(within(old).getByText('Still mentioned')).toBeTruthy()
 
   fireEvent.click(screen.getByRole('button', { name: 'Best widgets', exact: true }))
-  const engineRows = [...document.querySelectorAll('tr.query-evidence-engine-row')]
-  expect(engineRows.map(row => [row.querySelector('td')!.textContent, row.querySelector('.evidence-change-cell')!.textContent])).toEqual([
-    ['Claude', 'Still mentionedNo citation'],
-    ['Gemini', 'First mentionNo citation'],
-  ])
+  const engineRows = [...document.querySelectorAll<HTMLTableRowElement>('tr.query-evidence-engine-row')]
+  expect(within(engineRows[0]!).getByRole('cell', { name: 'Claude claude-sonnet-4-5' })).toBeTruthy()
+  expect(within(engineRows[1]!).getByRole('cell', { name: 'Gemini gemini-2.5-flash' })).toBeTruthy()
+  expect(engineRows.map(row => row.querySelector('.evidence-change-cell')!.textContent)).toEqual(['Still mentionedNo citation', 'First mentionNo citation'])
 
   fireEvent.click(screen.getByRole('button', { name: 'Best widgets', exact: true }))
   fireEvent.click(screen.getByRole('button', { name: 'Canonry reviews', exact: true }))

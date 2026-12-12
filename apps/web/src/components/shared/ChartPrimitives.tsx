@@ -5,6 +5,7 @@
  * Do not use custom SVG charts, Chart.js, Highcharts, D3, or any other
  * charting library. See apps/web/AGENTS.md "Charting and graph rendering".
  */
+import { formatPercent, RatioUnits } from '@canonry/canonry-contracts'
 import type { CSSProperties } from 'react'
 import {
   Area,
@@ -435,5 +436,52 @@ export function MultiAxisTrendChart({
         ))}
       </ComposedChart>
     </ResponsiveContainer>
+  )
+}
+
+/** Each project runs at different instants. Connect across other projects'
+ * timestamps only within one continuous, measured series. */
+export function ProjectTrendPlot({ label, series }: {
+  label: string
+  series: {
+    label: string
+    slot: number
+    color: string | undefined
+    points: { time: number; rate: number | null; continuity: string }[]
+  }[]
+}) {
+  const instants = new Map<number, Record<string, number>>()
+  const lines = series.flatMap(({ label: name, slot, points, color }) => {
+    const keys = new Set<string>()
+    let segment = 0
+    for (const point of points) {
+      if (point.continuity !== 'comparable' || point.rate === null) segment++
+      if (point.rate === null) continue
+      const key = `line-${slot}-${segment}`
+      keys.add(key)
+      const instant = instants.get(point.time) ?? { time: point.time }
+      instant[key] = point.rate
+      instants.set(point.time, instant)
+    }
+    return [...keys].map(key => (
+      <Line key={key} type="linear" name={name} dataKey={key} stroke={color} strokeWidth={2}
+        strokeDasharray={[undefined, '6 4', '2 4'][slot]} connectNulls dot={{ r: 3, strokeDasharray: 'none' }} isAnimationActive={false} />
+    ))
+  })
+  const data = [...instants.values()].sort((a, b) => a.time! - b.time!)
+  return (
+    <div role="img" aria-label={label} className="h-48 w-full">
+      <ResponsiveContainer width="100%" height="100%">
+        <ComposedChart accessibilityLayer data={data} margin={{ top: 8, right: 20, bottom: 0, left: 0 }}>
+          <CartesianGrid stroke={CHART_GRID_STROKE} strokeDasharray="3 4" vertical={false} />
+          <XAxis type="number" dataKey="time" scale="time" domain={['dataMin', 'dataMax']} tick={CHART_AXIS_TICK} tickLine={false} minTickGap={28}
+            axisLine={{ stroke: CHART_AXIS_STROKE }} tickFormatter={value => new Date(Number(value)).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} />
+          <YAxis domain={[0, 1]} tick={CHART_AXIS_TICK} tickLine={false} axisLine={false} width={52} tickFormatter={value => formatPercent(Number(value), RatioUnits.fraction)} />
+          <RechartsTooltip {...CHART_TOOLTIP_STYLE} labelFormatter={value => new Date(Number(value)).toLocaleString()}
+            formatter={value => typeof value === 'number' ? formatPercent(value, RatioUnits.fraction) : 'Not measured'} />
+          {lines}
+        </ComposedChart>
+      </ResponsiveContainer>
+    </div>
   )
 }

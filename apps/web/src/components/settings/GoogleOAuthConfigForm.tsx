@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { describeError } from '@canonry/canonry-contracts'
 
 import { Button } from '../ui/button.js'
 import {
@@ -10,13 +11,19 @@ import {
 import { addToast } from '../../lib/toast-store.js'
 import { asyncHandler } from '../../lib/async-handler.js'
 
-export function GoogleOAuthConfigForm({ onSaved }: { onSaved: () => void }) {
+export function GoogleOAuthConfigForm({ onSaved, onCancel, onDirtyChange, onBusyChange }: {
+  onSaved: () => void
+  onCancel?: () => void
+  onDirtyChange?: (dirty: boolean) => void
+  onBusyChange?: (busy: boolean) => void
+}) {
   const [clientId, setClientId] = useState('')
   const [clientSecret, setClientSecret] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState(false)
 
+  useEffect(() => { onDirtyChange?.(Boolean(clientId || clientSecret)) }, [clientId, clientSecret, onDirtyChange])
   const canSave = clientId.trim().length > 0 && clientSecret.trim().length > 0
   const localPublicUrl = typeof window === 'undefined'
     ? undefined
@@ -27,6 +34,7 @@ export function GoogleOAuthConfigForm({ onSaved }: { onSaved: () => void }) {
   async function handleSave() {
     if (!canSave) return
     setSaving(true)
+    onBusyChange?.(true)
     setError(null)
     setSuccess(false)
     try {
@@ -46,9 +54,10 @@ export function GoogleOAuthConfigForm({ onSaved }: { onSaved: () => void }) {
       })
       onSaved()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update Google OAuth credentials')
+      setError(describeError(err))
     } finally {
       setSaving(false)
+      onBusyChange?.(false)
     }
   }
 
@@ -69,7 +78,8 @@ export function GoogleOAuthConfigForm({ onSaved }: { onSaved: () => void }) {
         <input
           id="google-client-id"
           type="text"
-          className="mt-0.5 w-full rounded border border-strong bg-transparent px-2 py-1.5 text-label-14 text-strong placeholder-mono-400 focus:border-mono-500 focus:outline-none"
+          className="setup-input mt-1 w-full"
+          disabled={saving}
           placeholder="Google OAuth client ID"
           value={clientId}
           onChange={(e) => setClientId(e.target.value)}
@@ -79,8 +89,9 @@ export function GoogleOAuthConfigForm({ onSaved }: { onSaved: () => void }) {
         <label className="text-label-14 text-secondary" htmlFor="google-client-secret">Client secret</label>
         <input
           id="google-client-secret"
-          type="password"
-          className="mt-0.5 w-full rounded border border-strong bg-transparent px-2 py-1.5 text-label-14 text-strong placeholder-mono-400 focus:border-mono-500 focus:outline-none"
+          type="password" autoComplete="new-password"
+          className="setup-input mt-1 w-full"
+          disabled={saving}
           placeholder="Google OAuth client secret"
           value={clientSecret}
           onChange={(e) => setClientSecret(e.target.value)}
@@ -91,7 +102,7 @@ export function GoogleOAuthConfigForm({ onSaved }: { onSaved: () => void }) {
           <p className="text-copy-14 text-secondary">Authorized redirect URIs</p>
           <dl className="mt-1 space-y-2 text-label-12">
             <div>
-              <dt className="text-muted">Search Console and Business Profile</dt>
+              <dt className="text-muted">Search Console, Google Analytics 4 and Business Profile</dt>
               <dd><code className="block break-all text-strong">{redirectUri}</code></dd>
             </div>
             <div>
@@ -103,9 +114,12 @@ export function GoogleOAuthConfigForm({ onSaved }: { onSaved: () => void }) {
       )}
       {error && <p className="text-copy-14 text-negative-400">{error}</p>}
       {success && <p className="text-copy-14 text-positive-400">Google OAuth credentials updated.</p>}
-      <Button type="button" size="sm" disabled={!canSave || saving} onClick={asyncHandler(handleSave)}>
+      <div className="flex flex-wrap gap-2">
+      <Button type="button" disabled={!canSave || saving} onClick={asyncHandler(handleSave)}>
         {saving ? 'Saving…' : 'Save Google OAuth app'}
       </Button>
+      {onCancel && <Button type="button" variant="outline" disabled={saving} onClick={onCancel}>Cancel</Button>}
+      </div>
     </div>
   )
 }

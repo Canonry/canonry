@@ -98,16 +98,17 @@ function renderTracker(options: {
   })
   onTestFinished(restore)
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(
+  const tracker = (track: typeof options.track) => (
     <QueryClientProvider client={queryClient}>
       <AccountProvider account={null}>
         <DashboardProvider value={createDashboardFixture()}>
-          <ProjectSetupTracker projectName={PROJECT} firstRun={options.firstRun ?? true} track={options.track} />
+          <ProjectSetupTracker projectName={PROJECT} firstRun={options.firstRun ?? true} track={track} />
         </DashboardProvider>
       </AccountProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   )
-  return { requests, queryClient }
+  const { rerender } = render(tracker(options.track))
+  return { requests, queryClient, changeTrack: (track: typeof options.track) => rerender(tracker(track)) }
 }
 
 function rowOf(heading: HTMLElement, name: string): HTMLElement {
@@ -164,7 +165,7 @@ test('a partial scan with a score gives the recorded depth limit in plain words'
 })
 
 test('a new project leads with the free audit scan and keeps AI Visibility beside it, with no optional or skipped steps', async () => {
-  renderTracker({ setup: setupRead() })
+  const { changeTrack } = renderTracker({ setup: setupRead() })
 
   expect(await screen.findByRole('heading', { level: 1, name: 'Set up Canonry' })).toBeTruthy()
   // The stored domain is raw; the page shows the normalized host.
@@ -179,6 +180,17 @@ test('a new project leads with the free audit scan and keeps AI Visibility besid
   expect(primaryActions().map(action => action.textContent)).toEqual(['Run audit scan'])
   expect(within(ai).getByRole('button', { name: 'Connect an AI engine' }).classList.contains('bg-accent')).toBe(false)
   expect(screen.queryByText(/optional|skipped|skip/i)).toBeNull()
+  fireEvent.click(within(ai).getByRole('button', { name: 'Add queries first' }))
+  changeTrack('ai-visibility')
+  expect((await screen.findByTestId('setup-panel')).getAttribute('data-initial-step')).toBe('queries')
+})
+
+test('the tracker uses the published workload and labels saved queries outside it', async () => {
+  renderTracker({ setup: setupRead({ aiVisibility: {
+    mode: 'advanced', blockedBy: null, engines: ['local'], nextCheckQueryCount: 4, unassignedQueryCount: 1,
+    queries: { total: 5, nonBrand: 3, branded: 1, unclassified: 1 },
+  } }) })
+  expect((await findRow('AI Visibility')).textContent).toContain('4 queries in this check · 1 engine · 1 saved but unassigned')
 })
 
 test('an existing project reads Project setup, not the first setup', async () => {
@@ -544,13 +556,13 @@ test('a check launched from the panel leaves focus on the AI Visibility row, whi
   expect(within(row('AI Visibility')).queryByRole('button', { name: 'Cancel check' })).toBeNull()
 })
 
-test('starting the audit scan sends the first-scan cap, raises no queued toast, and reads setup again', async () => {
+test.each([100, 25])('shows and submits the quick scan with the effective %i-page cap, then reads setup again', async maxPages => {
   let setupReads = 0
   const { requests } = renderTracker({
     setup: () => {
       setupReads += 1
       return jsonResponse(setupReads === 1
-        ? setupRead()
+        ? setupRead({ agentReadiness: { quickScanPageLimit: maxPages } })
         : setupRead({ agentReadiness: { state: 'queued', runId: 'run-scan', progress: null } }))
     },
     onRequest: (path, init) => path === `/api/v1/projects/${PROJECT}/agent-readiness/runs` && init?.method === 'POST'
@@ -559,13 +571,15 @@ test('starting the audit scan sends the first-scan cap, raises no queued toast, 
   })
 
   const button = await findScanStart()
+  expect(row('Agent Readiness').textContent).toContain(`Quick scan · Up to ${maxPages} pages`)
+  expect(row('Agent Readiness').textContent).toContain('canonry.ai only · Dead links on')
   button.focus()
   fireEvent.click(button)
 
   await waitFor(() => expect(within(row('Agent Readiness')).getByText('Queued')).toBeTruthy())
   const start = requests.find(request => request.method === 'POST' && request.path.endsWith('/agent-readiness/runs'))
   // The first look covers the main domain only, whatever extra sites are saved.
-  expect(JSON.parse(String(start?.body))).toEqual({ checkDeadLinks: true, maxPages: 100, sites: [] })
+  expect(JSON.parse(String(start?.body))).toEqual({ checkDeadLinks: true, maxPages, sites: [] })
   expect(setupReads).toBe(2)
   expect(getToasts().some(toast => /queued/i.test(toast.title))).toBe(false)
   // Progress replaced the button that had focus, so focus stays in the row, on its title.

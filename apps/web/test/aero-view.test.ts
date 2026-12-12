@@ -37,7 +37,11 @@ it('does not claim a research workspace displays carried measurement evidence', 
 
 
 it('uses only applied assignment filters for tracked queries', () => {
-  expect(aeroViewFromLocation('/projects/demo/queries', { measurementScope: 'property', measurementScopeKey: 'hotel', measurementMarketKey: 'london', measurementRunId: 'old-run', measurementProvider: 'openai', queryClass: 'branded' })).toEqual({ view: 'queries', selection: { mode: 'auto', scope: 'property', scopeKey: 'hotel', queryClass: 'branded', limit: 25 } })
+  const tracked = { view: 'queries', selection: { mode: 'auto', scope: 'property', scopeKey: 'hotel', queryClass: 'branded', limit: 25 } }
+  const property = { measurementScope: 'property', measurementScopeKey: 'hotel', queryClass: 'branded' }
+  expect(aeroViewFromLocation('/projects/demo/discovery', { ...property, queryWorkspace: 'tracked' })).toEqual(tracked)
+  expect(aeroViewFromLocation('/projects/demo/queries', { ...property, queryWorkspace: 'research' }, false)).toEqual(tracked)
+  expect(aeroViewFromLocation('/projects/demo/queries', { measurementScope: 'property', measurementScopeKey: 'hotel', measurementMarketKey: 'london', measurementRunId: 'old-run', measurementProvider: 'openai', queryClass: 'branded' })).toEqual(tracked)
 })
 
 it('carries the SEO profile, historical refresh and market-rankings drill-in independently of measurement filters', () => {

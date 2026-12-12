@@ -13,6 +13,7 @@ export const PROJECT_QUERY_DOMAINS = {
   gsc: 'getApiV1ProjectsByNameGoogleGsc',
   bing: 'getApiV1ProjectsByNameBing',
   ga: 'getApiV1ProjectsByNameGa',
+  webAnalytics: 'getApiV1ProjectsByNameWebAnalytics',
   gbp: 'getApiV1ProjectsByNameGbp',
   ads: 'getApiV1ProjectsByNameAds',
   googleAds: 'getApiV1ProjectsByNameGoogleAds',

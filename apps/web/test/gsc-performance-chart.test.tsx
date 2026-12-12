@@ -12,6 +12,7 @@ vi.mock('recharts', () => {
     ResponsiveContainer: passthrough,
     ComposedChart: passthrough,
     Line: () => null,
+    ReferenceLine: () => null,
     XAxis: () => null,
     YAxis: () => null,
     Tooltip: () => null,
@@ -448,14 +449,13 @@ test('says so when the position figure covers only part of the window', async ()
 })
 
 test('exposes a keyboard-reachable control for every day the chart can drill into', async () => {
-  // Recharts owns the SVG and gives no focusable day, so the accessible path is
-  // a real button per day inside a labelled group.
   renderSection()
-  await waitFor(() => expect(tile('Clicks')).not.toBeNull())
-  const group = screen.getByRole('group', { name: /Filter the table to a single day/ })
-  const dayButtons = within(group).getAllByRole('button')
-  expect(dayButtons).toHaveLength(DAILY.length)
-  expect(dayButtons[0]!.getAttribute('aria-pressed')).toBe('false')
+  const picker = await screen.findByRole('combobox', { name: 'Filter the table to a single day' }) as HTMLSelectElement
+  expect([...picker.options].map(option => option.value)).toEqual(['', ...DAILY.map(day => day.date)])
+  fireEvent.change(picker, { target: { value: '2026-07-03' } })
+  expect(picker.value).toBe('2026-07-03')
+  fireEvent.click(within(screen.getByRole('group', { name: 'Search Console time period' })).getByRole('button', { name: '7d' }))
+  expect(picker.value).toBe('')
 })
 
 test('plots one row per calendar day, so a quiet gap is not compressed', async () => {
@@ -500,8 +500,8 @@ test('plots one row per calendar day, so a quiet gap is not compressed', async (
   expect(screen.getByText('vs prior 5 days')).not.toBeNull()
   // The drill controls stay on the MEASURED days — an empty day is nothing to
   // drill into — which is how we can tell the two series apart.
-  const group = screen.getByRole('group', { name: /Filter the table to a single day/ })
-  expect(within(group).getAllByRole('button')).toHaveLength(4)
+  const picker = screen.getByRole('combobox', { name: 'Filter the table to a single day' }) as HTMLSelectElement
+  expect([...picker.options].map(option => option.value)).toEqual(['', '2026-04-01', '2026-04-02', '2026-04-03', '2026-04-10'])
 })
 
 // Where the rest of the section's explanatory copy lives is asserted in

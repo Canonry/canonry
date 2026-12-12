@@ -36,6 +36,22 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '8.0.0',
+    highlights: ({ canWrite }) => [{
+      title: 'Find a project and compare results',
+      text: 'On Overview, search by name or domain and switch between mentions and citations for non-brand queries.',
+      bullets: [
+        'On desktop, open project reports from the sidebar. Narrow screens keep the tabs.',
+        'In Activity → Traffic, switch between GA4 sessions and Amplitude page views. Each report keeps its own units.',
+        'In Activity → Social, switch between GA4 sessions and server landings when server data is connected.',
+        'Filter and sort one Google Search Console report at a time.',
+        'In SEO, compare saved rankings and filter search gaps. In Agent Readiness, open the score to find fixes and inspect affected pages.',
+        'Where available, open Ask Aero from a project to discuss the report. On wide screens, the report stays beside the conversation.',
+        ...(canWrite ? ['Open Queries → Tracked to edit a query and review changes before confirming.', 'In Activity, open Manage analytics to connect Google Analytics 4 and choose a sync period.'] : []),
+      ],
+    }],
+  },
+  {
     version: '7.165.0',
     highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
       title: 'AI referrals from Amplitude',
