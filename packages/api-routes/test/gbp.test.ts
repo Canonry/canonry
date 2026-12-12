@@ -4,9 +4,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import Fastify from 'fastify'
-import { eq } from 'drizzle-orm'
+import { eq, gte } from 'drizzle-orm'
 import { createClient, migrate, projects, runs, gbpLocations, gbpDailyMetrics, gbpKeywordImpressions, gbpKeywordMonthly, gbpPlaceActions, gbpLodgingSnapshots, gbpAttributesSnapshots, gbpPlaceDetails, gbpReviews, gbpReviewRatings, auditLog, writeNegativeReviewMaxStars } from '@canonry/canonry-db'
-import { AppError, gbpReviewListResponseSchema, type GoogleConnectionType } from '@canonry/canonry-contracts'
+import { AppError, gbpReviewListResponseSchema, shiftIsoCalendarDate, type GbpSummaryDto, type GoogleConnectionType } from '@canonry/canonry-contracts'
 import { GBP_LOCATION_DATA_TABLES, googleRoutes, type GoogleRoutesOptions } from '../src/google.js'
 import { authPlugin, hashApiKey } from '../src/auth.js'
 import * as db from '@canonry/canonry-db'
@@ -1091,6 +1091,31 @@ describe('GBP routes (Phase 1)', () => {
       // The deselected location's 99 clicks must NOT count; only the selected 10.
       expect(body.performance.totals.WEBSITE_CLICKS).toBe(10)
       expect(body.scope.locationCount).toBe(1)
+    })
+
+    it('reads the newest 30 stored days, so older kept days change neither the totals nor the last active day', async () => {
+      const projectId = ctx.seedProject('hotels', 'hotels.example.com')
+      const now = new Date().toISOString()
+      ctx.db.insert(gbpLocations).values({
+        id: crypto.randomUUID(), projectId, accountName: 'accounts/1', locationName: 'locations/1', displayName: 'One',
+        selected: true, createdAt: now, updatedAt: now,
+      }).run()
+      // 60 stored days: 2 clicks a day in the newest 30, and 100 a day before that.
+      ctx.db.insert(gbpDailyMetrics).values(Array.from({ length: 60 }, (_, i) => ({
+        id: crypto.randomUUID(), projectId, locationName: 'locations/1', date: shiftIsoCalendarDate('2026-05-31', -i),
+        metric: 'WEBSITE_CLICKS', value: i < 30 ? 2 : 100, syncRunId: null,
+      }))).run()
+      const summary = async () => (await ctx.app.inject({ method: 'GET', url: '/projects/hotels/gbp/summary' })).json() as GbpSummaryDto
+
+      const active = await summary()
+      expect(active.performance.totals).toEqual({ WEBSITE_CLICKS: 60 })
+      expect(active.timeseries).toHaveLength(30)
+
+      // 30 quiet days read as quiet, not as the busy days stored before them.
+      ctx.db.update(gbpDailyMetrics).set({ value: 0 }).where(gte(gbpDailyMetrics.date, '2026-05-02')).run()
+      const quiet = await summary()
+      expect(quiet.performance).toEqual({ totals: { WEBSITE_CLICKS: 0 }, recent7d: {}, prior7d: {}, deltaPct: {} })
+      expect(quiet.freshness).toEqual({ dataThroughDate: null, latestStoredDate: '2026-05-31', pendingDays: 0 })
     })
 
     it('reports owner-content profile completeness over the selected locations only', async () => {

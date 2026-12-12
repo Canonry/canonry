@@ -43,6 +43,7 @@ import {
 import { extractPlaceAmenities, type PlaceDetails } from '@canonry/canonry-integration-google-places'
 import { computeGscPeriodComparison, type GscComparisonBasis } from './gsc-period-comparison.js'
 import { readGscReport } from './gsc-report.js'
+import { parseGbpMetricsDays, readGbpDailyMetrics } from './gbp-daily-metrics.js'
 import { buildGbpSummary } from './gbp-summary.js'
 import {
   mergeGscDailyTotalsWithFallback, readGscDailyTotals,
@@ -2800,19 +2801,20 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     return { runId, status: 'running' }
   })
 
-  // GET /projects/:name/gbp/metrics — stored daily performance metrics.
+  // GET /projects/:name/gbp/metrics — stored daily performance metrics for the
+  // newest `days` stored days (default 30).
   app.get<{
     Params: { name: string }
-    Querystring: { locationName?: string; metric?: string }
+    Querystring: { locationName?: string; metric?: string; days?: string }
   }>('/projects/:name/gbp/metrics', async (request) => {
     const project = resolveProject(app.db, request.params.name)
-    const conditions = [eq(gbpDailyMetrics.projectId, project.id)]
-    if (request.query.locationName) conditions.push(eq(gbpDailyMetrics.locationName, request.query.locationName))
-    if (request.query.metric) conditions.push(eq(gbpDailyMetrics.metric, request.query.metric))
-    const rows = app.db.select().from(gbpDailyMetrics)
-      .where(and(...conditions))
-      .orderBy(desc(gbpDailyMetrics.date))
-      .all()
+    const { locationName, metric } = request.query
+    const rows = readGbpDailyMetrics(app.db, {
+      projectId: project.id,
+      locationNames: locationName ? [locationName] : undefined,
+      metric,
+      days: parseGbpMetricsDays(request.query.days),
+    })
     return {
       metrics: rows.map((r) => ({ locationName: r.locationName, date: r.date, metric: r.metric, value: r.value })),
       total: rows.length,
@@ -3087,8 +3089,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       })
     }
 
-    const metricRows = app.db.select().from(gbpDailyMetrics)
-      .where(and(eq(gbpDailyMetrics.projectId, project.id), inArray(gbpDailyMetrics.locationName, locationNames))).all()
+    const metricRows = readGbpDailyMetrics(app.db, { projectId: project.id, locationNames })
     const keywordRows = app.db.select().from(gbpKeywordImpressions)
       .where(and(eq(gbpKeywordImpressions.projectId, project.id), inArray(gbpKeywordImpressions.locationName, locationNames))).all()
     const placeActionRows = app.db.select().from(gbpPlaceActions)

@@ -848,6 +848,7 @@ const gbpMetricsInputSchema = z.object({
   project: projectNameSchema,
   locationName: z.string().optional(),
   metric: z.string().optional(),
+  days: z.number().int().positive().max(3660).optional().describe('Span in days ending at the newest stored day. Default 30.'),
 })
 
 const gbpLocationScopedInputSchema = z.object({
@@ -4248,13 +4249,13 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_gbp_metrics',
     title: 'Get GBP daily metrics',
-    description: 'List stored Google Business Profile daily performance metrics (impressions, direction requests, website/call clicks) for a project.',
+    description: 'List stored Google Business Profile daily performance metrics (impressions, direction requests, website/call clicks) for a project: the newest 30 stored days, or `days` for more of the kept history.',
     access: 'read',
     tier: 'gbp',
     inputSchema: gbpMetricsInputSchema,
     annotations: readAnnotations(),
     openApiOperations: ['GET /api/v1/projects/{name}/gbp/metrics'],
-    handler: (client, input) => client.listGbpMetrics(input.project, compactStringParams(input, ['locationName', 'metric'])),
+    handler: (client, input) => client.listGbpMetrics(input.project, compactStringParams(input, ['locationName', 'metric', 'days'])),
   }),
   defineTool({
     name: 'canonry_gbp_keywords',

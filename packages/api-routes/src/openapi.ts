@@ -5423,9 +5423,11 @@ const routeCatalog: OpenApiOperation[] = [
       nameParameter,
       { in: 'query', name: 'locationName', required: false, description: 'Filter to one location resource name', schema: stringSchema },
       { in: 'query', name: 'metric', required: false, description: 'Filter to one DailyMetric', schema: stringSchema },
+      { in: 'query', name: 'days', required: false, description: 'Span in days ending at the newest stored day. Default 30, maximum 3660.', schema: integerSchema },
     ],
     responses: {
       200: jsonResponse('Daily metrics returned.', 'GbpDailyMetricListResponse'),
+      400: errorResponse('Invalid days.'),
       404: errorResponse('Project not found.'),
     },
   },

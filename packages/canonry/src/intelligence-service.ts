@@ -1,6 +1,6 @@
 import { eq, desc, asc, and, ne, or, inArray, gte, lte, isNull, sql, exists } from 'drizzle-orm'
 import type { DatabaseClient } from '@canonry/canonry-db'
-import { competitors, groupRunsByCreatedAt, gscSearchData, healthSnapshots, insights, projects, queries, querySnapshots, runs, gbpLocations, gbpDailyMetrics, gbpKeywordMonthly, gbpPlaceActions, gbpLodgingSnapshots, gbpPlaceDetails } from '@canonry/canonry-db'
+import { competitors, groupRunsByCreatedAt, gscSearchData, healthSnapshots, insights, projects, queries, querySnapshots, runs, gbpLocations, gbpKeywordMonthly, gbpPlaceActions, gbpLodgingSnapshots, gbpPlaceDetails } from '@canonry/canonry-db'
 import { analyzeRuns, analyzeGbp, classifyRegressionSeverity, compileCompetitiveSignalResolver, oneSnapshotPerKey, PERSISTENT_GAP_THRESHOLD, GBP_INSIGHT_PROVIDER } from '@canonry/canonry-intelligence'
 import type { RunData, Snapshot, AnalysisResult, Insight, GbpLocationSignals, GbpKeywordPoint } from '@canonry/canonry-intelligence'
 import { extractPlaceAmenities, type PlaceDetails } from '@canonry/canonry-integration-google-places'
@@ -9,6 +9,7 @@ import {
   competitorIdentityColumns,
   mergeGscQueryTotalsWithFallback,
   notScopedRun,
+  readGbpDailyMetrics,
   readGscQueryDailyRows,
   readStoredGroundingSources,
   readLatestGscDataDate,
@@ -319,9 +320,9 @@ export class IntelligenceService {
       return []
     }
 
-    const today = new Date().toISOString().slice(0, 10)
+    const runDate = windowEnd.slice(0, 10)
     const signals = selected.map((loc) =>
-      this.buildGbpLocationSignals(projectId, loc.locationName, loc.displayName, today),
+      this.buildGbpLocationSignals(projectId, loc.locationName, loc.displayName, runDate),
     )
     const drafts = analyzeGbp(signals)
 
@@ -351,13 +352,11 @@ export class IntelligenceService {
     projectId: string,
     locationName: string,
     displayName: string,
-    fallbackDate: string,
+    runDate: string,
   ): GbpLocationSignals {
-    const metricRows = this.db
-      .select({ metric: gbpDailyMetrics.metric, date: gbpDailyMetrics.date, value: gbpDailyMetrics.value })
-      .from(gbpDailyMetrics)
-      .where(and(eq(gbpDailyMetrics.projectId, projectId), eq(gbpDailyMetrics.locationName, locationName)))
-      .all()
+    // The days up to this run, not the newest stored ones: a location Google
+    // stopped reporting must not keep raising a drop from its kept history.
+    const metricRows = readGbpDailyMetrics(this.db, { projectId, locationNames: [locationName], endDate: runDate })
     const placeActionRows = this.db
       .select({ placeActionType: gbpPlaceActions.placeActionType, providerType: gbpPlaceActions.providerType })
       .from(gbpPlaceActions)
@@ -396,7 +395,7 @@ export class IntelligenceService {
     const summary = buildGbpSummary({
       locationName,
       locationCount: 1,
-      asOfDate: fallbackDate,
+      asOfDate: runDate,
       dailyMetrics: metricRows,
       keywords: [], // keyword coverage is unused here; the trend uses the monthly series below
       placeActions: placeActionRows.map((r) => ({ placeActionType: r.placeActionType, providerType: r.providerType ?? null })),

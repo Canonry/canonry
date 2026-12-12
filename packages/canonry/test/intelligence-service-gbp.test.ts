@@ -79,10 +79,10 @@ function seed(db: ReturnType<typeof createClient>) {
   ]).run()
 }
 
-function seedRun(db: ReturnType<typeof createClient>, runId: string, projectId = 'proj_gbp') {
+function seedRun(db: ReturnType<typeof createClient>, runId: string, projectId = 'proj_gbp', at = NOW) {
   db.insert(runs).values({
     id: runId, projectId, kind: 'gbp-sync', status: 'completed', trigger: 'manual',
-    createdAt: NOW, startedAt: NOW, finishedAt: NOW,
+    createdAt: at, startedAt: at, finishedAt: at,
   }).run()
 }
 
@@ -296,6 +296,27 @@ describe('IntelligenceService.analyzeAndPersistGbp', () => {
       service.analyzeAndPersistGbp('run_2', 'proj_gbp')
       // No lodging insight remains for A, and no stale duplicate lingers.
       expect(db.select().from(insights).where(eq(insights.id, 'proj_gbp::gbp::locations/A::lodging')).get()).toBeUndefined()
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  test('clears a metric drop once Google stops reporting the location, though older days stay stored', () => {
+    const { db, tmpDir } = createTempDb()
+    try {
+      seed(db)
+      const service = new IntelligenceService(db)
+      const storedTypes = () => db.select().from(insights).where(eq(insights.provider, 'gbp')).all().map((r) => r.type).sort()
+      seedRun(db, 'run_1')
+      service.analyzeAndPersistGbp('run_1', 'proj_gbp')
+      expect(storedTypes()).toEqual(['gbp-cta-gap', 'gbp-keyword-drop', 'gbp-lodging-gap', 'gbp-metric-drop'])
+
+      // Two months on, the sync succeeds but Google returned no days for it.
+      const later = '2026-07-25T00:00:00.000Z'
+      db.update(gbpLocations).set({ syncedAt: later }).run()
+      seedRun(db, 'run_2', 'proj_gbp', later)
+      service.analyzeAndPersistGbp('run_2', 'proj_gbp')
+      expect(storedTypes()).toEqual(['gbp-cta-gap', 'gbp-keyword-drop', 'gbp-lodging-gap'])
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }

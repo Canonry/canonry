@@ -1172,6 +1172,7 @@ export { redactNotificationDiff, redactNotificationUrl } from './notification-re
 export type { SafeWebhookTarget } from './webhooks.js'
 export type { TrafficIngestedEvent, TrafficSyncedEvent } from './traffic.js'
 export type { RunRoutesOptions } from './runs.js'
+export { readGbpDailyMetrics } from './gbp-daily-metrics.js'
 // Pure GBP summary math — reused by the intelligence service to derive
 // per-location signals (window deltas, lodging/CTA flags) for gbp-sync insights.
 export {

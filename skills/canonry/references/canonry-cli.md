@@ -1746,9 +1746,12 @@ cnry gbp locations deselect <project> --location locations/{n}
 cnry gbp sync <project> [--location locations/{n}] [--days N] [--months N] [--wait]
                                                    # fires the gbp-sync run: daily metrics + keyword impressions
                                                    # + place-action links + lodging snapshot per selected location;
+                                                   # --days fetches that many days of daily metrics (default 30,
+                                                   # at most 540) and keeps older stored days;
                                                    # --wait polls to a terminal run status
-cnry gbp metrics <project> [--location locations/{n}] [--metric <DailyMetric>]
-                                                   # stored daily metrics + totals-by-metric
+cnry gbp metrics <project> [--location locations/{n}] [--metric <DailyMetric>] [--days N]
+                                                   # stored daily metrics + totals-by-metric for the newest 30
+                                                   # stored days; --days reads further back
 cnry gbp keywords <project> [--location locations/{n}] [--month YYYY-MM]
                                                    # stored search-keyword impressions over the synced
                                                    # periodStart..periodEnd window; renders exact counts and

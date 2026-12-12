@@ -4013,12 +4013,19 @@ export class ApiClient {
     )
   }
 
-  async listGbpMetrics(project: string, opts?: { locationName?: string; metric?: string }): Promise<GbpDailyMetricListResponse> {
+  async listGbpMetrics(
+    project: string,
+    opts?: { locationName?: string; metric?: string; days?: number | string },
+  ): Promise<GbpDailyMetricListResponse> {
+    const query: Record<string, string> = {}
+    if (opts?.locationName) query.locationName = opts.locationName
+    if (opts?.metric) query.metric = opts.metric
+    if (opts?.days !== undefined) query.days = String(opts.days)
     return this.invoke<GbpDailyMetricListResponse>(() =>
       getApiV1ProjectsByNameGbpMetrics({
         client: this.heyClient,
         path: { name: project },
-        query: (opts && (opts.locationName || opts.metric)) ? opts as never : undefined,
+        query: Object.keys(query).length > 0 ? query as never : undefined,
       }),
     )
   }
