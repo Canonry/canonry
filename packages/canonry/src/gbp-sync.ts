@@ -57,7 +57,8 @@ const LOCATION_CONCURRENCY = 4
 const DEFAULT_DAYS_OF_METRICS = 30
 // The furthest back Google serves daily metrics, about 18 months.
 const MAX_DAYS_OF_METRICS = 540
-// Google fills in the newest days late, so a sync reads this many stored days again.
+// Google fills in the newest days late, so a sync starts this many days before
+// the newest stored one.
 const METRICS_REREAD_DAYS = 7
 const DEFAULT_MONTHS_OF_KEYWORDS = 12
 // How many recent COMPLETE months of per-month keyword impressions to fetch
@@ -81,7 +82,8 @@ function daysAgo(n: number): Date {
 
 /**
  * First day to ask Google for: the start this sync was given, or a week before
- * the newest stored day when that is earlier, so a pause leaves no gap.
+ * the newest stored day when that is earlier. Only a pause longer than Google
+ * serves leaves a gap.
  */
 function metricsStartDate(db: DatabaseClient, projectId: string, locationName: string, given: Date): Date {
   const newest = readGbpDailySpan(db, { projectId, locationNames: [locationName] }).to
