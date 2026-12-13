@@ -185,7 +185,7 @@ For a shared connection, an instance administrator must confirm the affected pro
 
 - **`scope`** — `{ locationName, locationCount }`. `locationName` is null when summarizing across all selected locations.
 - **`performance`** — daily-metric roll-up:
-  - `totals` — sum per `DailyMetric` over the newest 30 stored days, the days `timeseries` covers.
+  - `totals` — sum per `DailyMetric` over the 30 days up to the newest stored day, the days `timeseries` covers.
   - `recent7d` / `prior7d` — per-metric sums for the last 7 days vs the 7 days before, anchored to the **last complete (non-zero) day** (`freshness.dataThroughDate`), not wall-clock and not the max stored date. GBP data lags ~2–3 days and the trailing days can arrive as not-yet-reported zeros; anchoring to the last complete day keeps those lag zeros out of the recent window so a reporting-lag artifact is never shown as a real decline (#658). Both maps are backfilled with the union of metrics as explicit `0`s.
   - `deltaPct` — percent change recent-vs-prior per metric, **over complete days only**; **`null` when the prior window is `0`** (no divide-by-zero, and "appeared from nothing" is not a percentage).
 - **`freshness`** — `{ dataThroughDate, latestStoredDate, pendingDays }` (#658). `dataThroughDate` is the last day with reported activity; `latestStoredDate` is the max stored date (≥ dataThroughDate when the lag tail was stored as zeros); `pendingDays` is how many trailing days are still pending vs today. Renderers show "data through &lt;date&gt; · Nd pending" and never treat the tail as a drop.
@@ -196,7 +196,7 @@ For a shared connection, an instance administrator must confirm the affected pro
 
 ### Daily history
 
-Each sync replaces the days it fetched and keeps the older stored days, so daily history builds up. To load more at once, run `canonry gbp sync <project> --days N` (at most 540). To read it, use `canonry gbp metrics <project> --days N` (API and MCP `days`). Without `--days`, that read covers the newest 30 stored days.
+Each sync updates the days Google sent and never deletes a stored day, so daily history builds up. After a pause, a sync starts a week before the newest stored day, at most 540 days back, so only a longer pause leaves a gap. To load more at once, run `canonry gbp sync <project> --days N` (at most 540). To read it, use `canonry gbp metrics <project> --days N` (API and MCP `days`). Without `--days`, that read covers the 30 days up to the newest stored day.
 
 Deselecting a location, switching accounts or disconnecting deletes the stored history.
 

@@ -427,7 +427,7 @@ export async function gbpSummary(
   }
   console.log('')
 
-  console.log('Performance (totals, last-7d vs prior-7d over complete days):')
+  console.log('Performance (30-day totals, last-7d vs prior-7d over complete days):')
   const metrics = Object.keys(s.performance.totals)
     .sort((a, b) => formatGbpMetricLabel(a).localeCompare(formatGbpMetricLabel(b)))
   if (metrics.length === 0) {

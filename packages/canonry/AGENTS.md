@@ -920,7 +920,7 @@ Date windows and headers:
 - `gbp locations` (list / discover / select / deselect; `discover --account <accounts/{n}>` targets a specific account, `--switch-account` opts into the destructive re-point)
 - Phase 2 performance + local signals:
   - `gbp sync` (fires the `gbp-sync` run; `--wait` polls to terminal)
-  - `gbp metrics` (stored daily metrics with totals-by-metric over the newest 30 stored days, or `--days N`)
+  - `gbp metrics` (stored daily metrics with totals-by-metric over the 30 days up to the newest stored day, or `--days N`)
   - `gbp keywords` (stored search-keyword impressions over the synced `periodStart`..`periodEnd` window with `<N` threshold rendering + thresholded %)
   - `gbp place-actions` (booking / reservation / order CTAs per location with the preferred-CTA flag)
   - `gbp lodging` (latest Lodging API snapshot per hotel location — readable-group count + sync time; 0 groups is a Hotel details verify signal, not proof amenities are absent)
@@ -933,7 +933,7 @@ Date windows and headers:
 `src/gbp-sync.ts`:
 
 - `executeGbpSync` — per selected location (bounded-concurrency 4) pulls daily metrics + search-keyword impressions + place-action links + the lodging resource.
-- Keywords / place-actions are range-replaced for the location in one transaction. Daily metrics replace only the fetched days, so older days **accumulate** with no retention limit; read them through `readGbpDailyMetrics` (api-routes), which always covers one window. Lodging is **snapshot-on-change** (a new `gbp_lodging_snapshots` row is inserted only when the content hash differs from the latest stored snapshot, so unchanged hotels don't accrue duplicate rows).
+- Keywords / place-actions are range-replaced for the location in one transaction. Daily metrics are upserted per (location, date, metric), so they **accumulate** with no retention limit and an empty answer deletes nothing. A sync starts a week before the newest stored day when that is earlier than its own window, at most 540 days back, so only a longer pause leaves a gap; read them through `readGbpDailyMetrics` (api-routes), which always covers one window. Lodging is **snapshot-on-change** (a new `gbp_lodging_snapshots` row is inserted only when the content hash differs from the latest stored snapshot, so unchanged hotels don't accrue duplicate rows).
 - It also fetches the last `KEYWORD_TREND_MONTHS` (3) **complete** months of per-month keyword impressions (one call per month, since the API aggregates a range into a single figure) and **accumulates** them into `gbp_keyword_monthly` (upsert the fetched months, preserve older in-retention months, prune beyond 18 months) — this is the month-over-month series the `gbp-keyword-drop` insight reads, separate from the range-replaced trailing-window snapshot. `monthMinus` anchors to day 1 before shifting months so 29th–31st syncs don't produce duplicate/skipped months.
 - Non-lodging locations (HTTP 400 → null) are skipped.
 - For lodging locations that carry a Maps `placeId`, when a Places API key is configured (top-level `places` config) it also fetches Place Details (New) and snapshot-on-changes them into `gbp_place_details` — gated by a refresh-cadence age check (`refreshIntervalDays`, default 7; the latest snapshot's `syncedAt` is re-stamped on every fetch, even when content is unchanged, so the gate throttles re-fetches of stable listings) to control cost, and best-effort (a Places error is logged, never failing the run; #648).

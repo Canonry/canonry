@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   createClient,
   crawlerEventsHourly,
+  gbpDailyMetrics,
   gbpLocations,
   gbpReviews,
   gscDailyTotals,
@@ -25,7 +26,7 @@ import {
   trafficSources,
   type DatabaseClient,
 } from '@canonry/canonry-db'
-import { answerabilityDtoSchema, answerabilitySignalSchema, canonicalMeasurementPlanV2Json, type AnswerabilityDto, type AnswerabilitySignalDto } from '@canonry/canonry-contracts'
+import { answerabilityDtoSchema, answerabilitySignalSchema, calendarDateRange, canonicalMeasurementPlanV2Json, type AnswerabilityDto, type AnswerabilitySignalDto } from '@canonry/canonry-contracts'
 import { apiRoutes, type ApiRoutesOptions } from '../src/index.js'
 import type { GoogleConnectionStore } from '../src/google.js'
 import { measurementPlanV2Fixture } from './measurement-plan-v2-fixture.js'
@@ -268,6 +269,33 @@ describe('GET /projects/:name/answerability', () => {
     db.insert(runs).values({ id: 'gbp-ok', projectId: PROJECT_ID, kind: 'gbp-sync', status: 'completed', trigger: 'scheduled', createdAt: ago(1), finishedAt: ago(1) }).run()
     const profile = signal((await read('?signals=business-profile', { googleConnectionStore: connectedGoogle(['gbp']) })).body, 'business-profile')
     expect(profile).toMatchObject({ state: 'ready', scope: '1 location selected; 1 review stored.', stored: { from: null, to: null } })
+  })
+
+  it('counts Business Profile days per selected location, so a gap or a location added later is not full coverage', async () => {
+    const store = (locationName: string, from: string, to: string) => db.insert(gbpDailyMetrics).values(calendarDateRange(from, to).flatMap(date =>
+      ['WEBSITE_CLICKS', 'CALL_CLICKS'].map(metric => ({ id: `${locationName}-${date}-${metric}`, projectId: PROJECT_ID, locationName, date, metric, value: 0 })))).run()
+    const select = (n: number) => db.insert(gbpLocations).values({ id: `loc-${n}`, projectId: PROJECT_ID, accountName: 'accounts/1', locationName: `locations/${n}`, displayName: `Shop ${n}`, selected: true, createdAt: ago(30), updatedAt: ago(30) }).run()
+    const covers = async (from: string, to: string) => signal((await read(`?from=${from}&to=${to}&signals=business-profile`, { googleConnectionStore: connectedGoogle(['gbp']) })).body, 'business-profile').period
+
+    // Synced until 10 June, then again from 10 August: nothing in between.
+    select(1)
+    store('locations/1', '2026-05-12', '2026-06-10')
+    store('locations/1', '2026-08-10', '2026-11-28')
+    expect(await covers('2026-10-01', '2026-10-31')).toEqual({ coverage: 'full', checks: null, note: 'Stored data covers the whole period (stored: 2026-05-12 to 2026-11-28).' })
+    expect(await covers('2026-07-01', '2026-07-31')).toEqual({ coverage: 'none', checks: null, note: 'No day in this period is stored (stored: 2026-05-12 to 2026-11-28, with gaps).' })
+    expect(await covers('2026-06-01', '2026-06-30')).toEqual({ coverage: 'partial', checks: null, note: 'Some days in this period are missing for 1 of 1 selected location (stored: 2026-05-12 to 2026-11-28).' })
+
+    // A location selected later starts on 30 October.
+    select(2)
+    store('locations/2', '2026-10-30', '2026-11-28')
+    expect(await covers('2026-10-01', '2026-10-31')).toEqual({ coverage: 'partial', checks: null, note: 'Some days in this period are missing for 1 of 2 selected locations (stored: 2026-05-12 to 2026-11-28).' })
+    // No September at all for it; another project's rows and an unselected location change nothing.
+    db.insert(projects).values({ id: 'other', name: 'other', displayName: 'Other', canonicalDomain: 'other.example', country: 'US', language: 'en', createdAt: ago(30), updatedAt: ago(30) }).run()
+    db.insert(gbpDailyMetrics).values(calendarDateRange('2026-09-01', '2026-09-30').map(date => ({ id: `other-${date}`, projectId: 'other', locationName: 'locations/2', date, metric: 'CALL_CLICKS', value: 1 }))).run()
+    db.insert(gbpLocations).values({ id: 'loc-3', projectId: PROJECT_ID, accountName: 'accounts/1', locationName: 'locations/3', displayName: 'Shop 3', selected: false, createdAt: ago(30), updatedAt: ago(30) }).run()
+    expect(await covers('2026-09-01', '2026-09-30')).toEqual({ coverage: 'partial', checks: null, note: 'Some days in this period are missing for 1 of 2 selected locations (stored: 2026-05-12 to 2026-11-28).' })
+    expect(await covers('2026-11-01', '2026-11-28')).toMatchObject({ coverage: 'full' })
+    expect(await covers('2026-11-01', '2026-11-29')).toMatchObject({ coverage: 'partial', note: 'Stored data covers 2026-05-12 to 2026-11-28, so 2026-11-29 is missing.' })
   })
 
   it('reads sentiment as off, rated, or behind while ratings are still open', async () => {

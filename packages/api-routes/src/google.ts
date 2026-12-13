@@ -2802,7 +2802,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
   })
 
   // GET /projects/:name/gbp/metrics — stored daily performance metrics for the
-  // newest `days` stored days (default 30).
+  // `days` (default 30) up to the newest stored day.
   app.get<{
     Params: { name: string }
     Querystring: { locationName?: string; metric?: string; days?: string }

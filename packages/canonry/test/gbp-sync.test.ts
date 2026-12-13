@@ -389,7 +389,7 @@ describe('executeGbpSync: daily metrics history', () => {
     })
   }
 
-  test('a routine sync replaces the days it fetched and keeps the older days a longer sync stored', async () => {
+  test('a sync updates the days Google sent, never deletes a stored day and leaves no gap after a pause', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     const { db, tmpDir } = createTempDb()
     const sync = async (runId: string, daysOfMetrics?: number) => {
@@ -422,11 +422,14 @@ describe('executeGbpSync: daily metrics history', () => {
       ]
       expect(storedSpans()).toEqual(afterRoutine)
 
+      // A failed fetch loses nothing, and neither does an answer with no days.
       fetchDailyMetricsMock.mockRejectedValueOnce(new GbpApiError('Backend Error', 500, null, {}))
       expect(await sync('run_failed')).toBe('failed')
+      fetchDailyMetricsMock.mockResolvedValueOnce([])
+      expect(await sync('run_empty')).toBe('completed')
       expect(storedSpans()).toEqual(afterRoutine)
 
-      // A sync that started before midnight and saved last replaces its own days
+      // A sync that started before midnight and saved last updates its own days
       // without duplicates, and leaves the newer day it never asked for.
       vi.setSystemTime(new Date('2026-06-10T23:59:00.000Z'))
       googleReports(8)
@@ -437,6 +440,27 @@ describe('executeGbpSync: daily metrics history', () => {
         { value: 7, from: '2026-06-10', to: '2026-06-10', rows: 2 },
         { value: 8, from: '2026-05-11', to: '2026-06-09', rows: 60 },
       ])
+
+      // Two months without a sync, then a short one: it starts a week before this
+      // location's newest stored day, so no day is missing and late numbers are
+      // read again. Another location that kept syncing does not move that start.
+      const now = '2026-08-12T12:50:00.000Z'
+      db.insert(gbpLocations).values({ id: 'loc_2', projectId: 'proj_gbp', accountName: 'accounts/1', locationName: 'locations/67890', displayName: 'Sibling', selected: false, createdAt: now, updatedAt: now }).run()
+      db.insert(gbpDailyMetrics).values({ id: 'sibling-2', projectId: 'proj_gbp', locationName: 'locations/67890', date: '2026-08-10', metric: 'WEBSITE_CLICKS', value: 1, syncRunId: null }).run()
+      vi.setSystemTime(new Date(now))
+      googleReports(9)
+      expect(await sync('run_after_pause', 3)).toBe('completed')
+      expect(storedSpans()).toEqual([
+        { ...sibling, to: '2026-08-10', rows: 2 },
+        { value: 5, from: '2025-12-12', to: '2026-05-10', rows: 300 },
+        { value: 8, from: '2026-05-11', to: '2026-06-02', rows: 46 },
+        { value: 9, from: '2026-06-03', to: '2026-08-11', rows: 140 },
+      ])
+
+      // A longer pause than Google serves asks for the 540 days it does.
+      vi.setSystemTime(new Date('2028-03-01T12:50:00.000Z'))
+      expect(await sync('run_after_years')).toBe('completed')
+      expect(fetchDailyMetricsMock.mock.lastCall![2].startDate.toISOString().slice(0, 10)).toBe('2026-09-08')
     } finally {
       vi.useRealTimers()
       fs.rmSync(tmpDir, { recursive: true, force: true })

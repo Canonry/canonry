@@ -6476,7 +6476,7 @@ export const getApiV1ProjectsByNameGbpReviewsOptions = (options: Options<GetApiV
 export const getApiV1ProjectsByNameGbpSummaryQueryKey = (options: Options<GetApiV1ProjectsByNameGbpSummaryData>) => createQueryKey('getApiV1ProjectsByNameGbpSummary', options);
 
 /**
- * Composite Google Business Profile local-AEO summary (all derived metrics)
+ * Composite Google Business Profile local-AEO summary (all derived metrics). Performance covers the 30 days up to the newest stored day
  */
 export const getApiV1ProjectsByNameGbpSummaryOptions = (options: Options<GetApiV1ProjectsByNameGbpSummaryData>) => queryOptions<GetApiV1ProjectsByNameGbpSummaryResponse, GetApiV1ProjectsByNameGbpSummaryError, GetApiV1ProjectsByNameGbpSummaryResponse, ReturnType<typeof getApiV1ProjectsByNameGbpSummaryQueryKey>>({
     queryFn: async ({ queryKey, signal }) => {

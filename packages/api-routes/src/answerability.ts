@@ -15,6 +15,7 @@ import {
   answerabilityDtoSchema,
   answerabilityQuerySchema,
   answerabilitySignalSchema,
+  inclusiveDayCount,
   isCalendarDate,
   shellQuote,
   truncateUtf16,
@@ -38,7 +39,6 @@ import {
   bingTrafficDaily,
   crawlerEventsHourly,
   gaDailyTotals,
-  gbpDailyMetrics,
   gbpLocations,
   gbpReviews,
   googleAdsRawSnapshots,
@@ -69,6 +69,7 @@ import {
 } from './doctor/checks/integration-sync.js'
 import { RECENT_DATA_WARN_DAYS } from './doctor/checks/traffic-source.js'
 import type { DoctorContext, ProjectInfo } from './doctor/types.js'
+import { countGbpDailyDays, readGbpDailySpan } from './gbp-daily-metrics.js'
 import { notProbeRun, notScopedRun, resolveProject } from './helpers.js'
 import { hasActiveMeasurementPlan } from './run-queue.js'
 import { nextRunFromSchedule } from './schedule-utils.js'
@@ -162,7 +163,7 @@ export const ANSWERABILITY_SIGNAL_CATALOG: Readonly<Record<AnswerabilitySignal, 
     unit: AnswerabilityUnits.day,
     answers: 'Business Profile views, calls, direction requests and website clicks by day, the searches that showed the listing, and reviews with their ratings.',
     readWith: ['canonry_gbp_summary', 'canonry_gbp_metrics', 'canonry_gbp_keywords', 'canonry_gbp_reviews'],
-    caveats: [],
+    caveats: ['Google reports Business Profile days late, and a day it has not reported yet is stored as 0. canonry_gbp_summary gives the last reported day (freshness.dataThroughDate).'],
   },
   'agent-readiness': {
     label: 'Agent Readiness audits',
@@ -480,7 +481,7 @@ function statusRow(ctx: ReadContext, integration: IntegrationStatusRow['integrat
   return ctx.rows.find(row => row.integration === integration)
 }
 
-function dailySpan(db: DatabaseClient, table: typeof gaDailyTotals | typeof gscDailyTotals | typeof bingTrafficDaily | typeof gbpDailyMetrics | typeof adsInsightsDaily, projectId: string): { from: string | null; to: string | null } {
+function dailySpan(db: DatabaseClient, table: typeof gaDailyTotals | typeof gscDailyTotals | typeof bingTrafficDaily | typeof adsInsightsDaily, projectId: string): { from: string | null; to: string | null } {
   const row = db.select({ from: min(table.date), to: max(table.date) }).from(table).where(eq(table.projectId, projectId)).get()
   return { from: dayOf(row?.from), to: dayOf(row?.to) }
 }
@@ -634,15 +635,37 @@ function readServerTraffic(ctx: ReadContext): SignalRead {
   return { ...dailyRead(ctx, graded, from, to, scope), caveats }
 }
 
+/**
+ * Google sends a Business Profile every day, zeros included, so a day with no
+ * row is missing. A long pause between syncs, or a location selected later,
+ * leaves days out that the first and last stored day hide.
+ */
+function profilePeriod(ctx: ReadContext, locationNames: readonly string[], span: { from: string | null; to: string | null }, period: Period): AnswerabilityPeriod {
+  const ends = dailyPeriod(span.from, span.to, period)
+  if (!span.from || !span.to || ends.coverage === AnswerabilityCoverages.none) return ends
+  const from = span.from > period.from ? span.from : period.from
+  const to = span.to < period.to ? span.to : period.to
+  const days = countGbpDailyDays(ctx.db, { projectId: ctx.project.id, locationNames }, from, to)
+  const complete = days.filter(stored => stored === inclusiveDayCount(from, to)).length
+  if (complete === locationNames.length) return ends
+  const stored = `stored: ${dayRange(span.from, span.to)}`
+  const gaps = `${locationNames.length - complete} of ${plural(locationNames.length, 'selected location')}`
+  return days.length === 0
+    ? { coverage: AnswerabilityCoverages.none, checks: null, note: `No day in this period is stored (${stored}, with gaps).` }
+    : { coverage: AnswerabilityCoverages.partial, checks: null, note: ends.coverage === AnswerabilityCoverages.partial ? `${ends.note} Inside that range, some days are missing for ${gaps}.` : `Some days in this period are missing for ${gaps} (${stored}).` }
+}
+
 function readBusinessProfile(ctx: ReadContext): SignalRead {
-  const span = dailySpan(ctx.db, gbpDailyMetrics, ctx.project.id)
-  const selected = ctx.db.select({ value: count() }).from(gbpLocations).where(and(eq(gbpLocations.projectId, ctx.project.id), eq(gbpLocations.selected, true))).get()?.value ?? 0
+  const locationNames = ctx.db.select({ name: gbpLocations.locationName }).from(gbpLocations)
+    .where(and(eq(gbpLocations.projectId, ctx.project.id), eq(gbpLocations.selected, true))).all().map(row => row.name)
+  const selected = locationNames.length
+  const span = readGbpDailySpan(ctx.db, { projectId: ctx.project.id, locationNames })
   const reviews = ctx.db.select({ value: count() }).from(gbpReviews).where(eq(gbpReviews.projectId, ctx.project.id)).get()?.value ?? 0
   const steps = ANSWERABILITY_NEXT_STEPS['business-profile']
   // Reviews alone answer review questions, so they count as stored data.
   const graded = gradeSynced({ label: 'Business Profile', connection: gbpConnection(ctx.doctor, ctx.info), row: statusRow(ctx, StatusIntegrations.gbp), storedThrough: span.to, hasData: span.to !== null || reviews > 0, setUp: steps.setUp(ctx.project.name), refresh: steps.refresh() })
   const scope = selected > 0 || reviews > 0 ? `${plural(selected, 'location')} selected; ${plural(reviews, 'review')} stored.` : null
-  return dailyRead(ctx, graded, span.from, span.to, scope)
+  return { graded, scope, ...span, checks: null, period: ctx.period ? profilePeriod(ctx, locationNames, span, ctx.period) : null }
 }
 
 function readAgentReadiness(ctx: ReadContext): SignalRead {
