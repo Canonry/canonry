@@ -285,10 +285,15 @@ describe('GET /projects/:name/answerability', () => {
     expect(await covers('2026-07-01', '2026-07-31')).toEqual({ coverage: 'none', checks: null, note: 'No day in this period is stored (stored: 2026-05-12 to 2026-11-28, with gaps).' })
     expect(await covers('2026-06-01', '2026-06-30')).toEqual({ coverage: 'partial', checks: null, note: 'Some days in this period are missing for 1 of 1 selected location (stored: 2026-05-12 to 2026-11-28).' })
 
-    // A location selected later holds no October.
+    // A location selected later starts on 30 October.
     select(2)
     store('locations/2', '2026-10-30', '2026-11-28')
     expect(await covers('2026-10-01', '2026-10-31')).toEqual({ coverage: 'partial', checks: null, note: 'Some days in this period are missing for 1 of 2 selected locations (stored: 2026-05-12 to 2026-11-28).' })
+    // No September at all for it; another project's rows and an unselected location change nothing.
+    db.insert(projects).values({ id: 'other', name: 'other', displayName: 'Other', canonicalDomain: 'other.example', country: 'US', language: 'en', createdAt: ago(30), updatedAt: ago(30) }).run()
+    db.insert(gbpDailyMetrics).values(calendarDateRange('2026-09-01', '2026-09-30').map(date => ({ id: `other-${date}`, projectId: 'other', locationName: 'locations/2', date, metric: 'CALL_CLICKS', value: 1 }))).run()
+    db.insert(gbpLocations).values({ id: 'loc-3', projectId: PROJECT_ID, accountName: 'accounts/1', locationName: 'locations/3', displayName: 'Shop 3', selected: false, createdAt: ago(30), updatedAt: ago(30) }).run()
+    expect(await covers('2026-09-01', '2026-09-30')).toEqual({ coverage: 'partial', checks: null, note: 'Some days in this period are missing for 1 of 2 selected locations (stored: 2026-05-12 to 2026-11-28).' })
     expect(await covers('2026-11-01', '2026-11-28')).toMatchObject({ coverage: 'full' })
     expect(await covers('2026-11-01', '2026-11-29')).toMatchObject({ coverage: 'partial', note: 'Stored data covers 2026-05-12 to 2026-11-28, so 2026-11-29 is missing.' })
   })

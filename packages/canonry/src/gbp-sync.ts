@@ -12,9 +12,11 @@ import {
   OutcomeReasonCodes,
   OutcomeStatuses,
   resolveNegativeReviewMaxStars,
+  shiftIsoCalendarDate,
   type GbpReviewsAccess,
   type OutcomeReasonCode,
 } from '@canonry/canonry-contracts'
+import { readGbpDailySpan } from '@canonry/canonry-api-routes'
 import { refreshAccessToken } from '@canonry/canonry-integration-google'
 import {
   listLocations,
@@ -53,6 +55,10 @@ const log = createLogger('GbpSync')
 // flight keeps every host well under its cap even for large chains.
 const LOCATION_CONCURRENCY = 4
 const DEFAULT_DAYS_OF_METRICS = 30
+// The furthest back Google serves daily metrics, about 18 months.
+const MAX_DAYS_OF_METRICS = 540
+// Google fills in the newest days late, so a sync reads this many stored days again.
+const METRICS_REREAD_DAYS = 7
 const DEFAULT_MONTHS_OF_KEYWORDS = 12
 // How many recent COMPLETE months of per-month keyword impressions to fetch
 // each sync for the accumulating monthly series (gbp_keyword_monthly). The
@@ -71,6 +77,17 @@ function daysAgo(n: number): Date {
   const d = new Date()
   d.setUTCDate(d.getUTCDate() - n)
   return d
+}
+
+/**
+ * First day to ask Google for: the start this sync was given, or a week before
+ * the newest stored day when that is earlier, so a pause leaves no gap.
+ */
+function metricsStartDate(db: DatabaseClient, projectId: string, locationName: string, given: Date): Date {
+  const newest = readGbpDailySpan(db, { projectId, locationNames: [locationName] }).to
+  if (!newest) return given
+  const resume = Math.max(Date.parse(shiftIsoCalendarDate(newest, -METRICS_REREAD_DAYS)), daysAgo(MAX_DAYS_OF_METRICS).getTime())
+  return new Date(Math.min(resume, given.getTime()))
 }
 
 function monthMinus(n: number): { year: number; month: number } {
@@ -236,7 +253,7 @@ export async function executeGbpSync(
           const [metricRows, keywordRows, placeActionRows, lodging, attributes, monthlyKeywordResults, reviewFetch] = await Promise.all([
             fetchDailyMetrics(accessToken, loc.locationName, {
               metrics: GBP_DAILY_METRICS,
-              startDate: metricsStart,
+              startDate: metricsStartDate(db, projectId, loc.locationName, metricsStart),
               endDate: metricsEnd,
             }),
             listMonthlyKeywords(accessToken, loc.locationName, {

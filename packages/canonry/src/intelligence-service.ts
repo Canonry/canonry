@@ -354,8 +354,8 @@ export class IntelligenceService {
     displayName: string,
     runDate: string,
   ): GbpLocationSignals {
-    // The days up to this run, not the newest stored ones: a location Google
-    // stopped reporting must not keep raising a drop from its kept history.
+    // The 30 days up to this run, not the newest stored ones: a drop from kept
+    // history clears within a month once Google stops reporting the location.
     const metricRows = readGbpDailyMetrics(this.db, { projectId, locationNames: [locationName], endDate: runDate })
     const placeActionRows = this.db
       .select({ placeActionType: gbpPlaceActions.placeActionType, providerType: gbpPlaceActions.providerType })

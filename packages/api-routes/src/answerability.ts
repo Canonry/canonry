@@ -163,7 +163,7 @@ export const ANSWERABILITY_SIGNAL_CATALOG: Readonly<Record<AnswerabilitySignal, 
     unit: AnswerabilityUnits.day,
     answers: 'Business Profile views, calls, direction requests and website clicks by day, the searches that showed the listing, and reviews with their ratings.',
     readWith: ['canonry_gbp_summary', 'canonry_gbp_metrics', 'canonry_gbp_keywords', 'canonry_gbp_reviews'],
-    caveats: [],
+    caveats: ['Google reports Business Profile days late, and a day it has not reported yet is stored as 0. canonry_gbp_summary gives the last reported day (freshness.dataThroughDate).'],
   },
   'agent-readiness': {
     label: 'Agent Readiness audits',
@@ -649,9 +649,10 @@ function profilePeriod(ctx: ReadContext, locationNames: readonly string[], span:
   const complete = days.filter(stored => stored === inclusiveDayCount(from, to)).length
   if (complete === locationNames.length) return ends
   const stored = `stored: ${dayRange(span.from, span.to)}`
+  const gaps = `${locationNames.length - complete} of ${plural(locationNames.length, 'selected location')}`
   return days.length === 0
     ? { coverage: AnswerabilityCoverages.none, checks: null, note: `No day in this period is stored (${stored}, with gaps).` }
-    : { coverage: AnswerabilityCoverages.partial, checks: null, note: `Some days in this period are missing for ${locationNames.length - complete} of ${plural(locationNames.length, 'selected location')} (${stored}).` }
+    : { coverage: AnswerabilityCoverages.partial, checks: null, note: ends.coverage === AnswerabilityCoverages.partial ? `${ends.note} Inside that range, some days are missing for ${gaps}.` : `Some days in this period are missing for ${gaps} (${stored}).` }
 }
 
 function readBusinessProfile(ctx: ReadContext): SignalRead {
