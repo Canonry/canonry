@@ -169,11 +169,12 @@ describe('apiFetch Content-Type header', () => {
   test('cancelling a save cancels the request that got the embed render token', async () => {
     const caller = new AbortController()
     let sentUrl = ''
-    vi.stubGlobal('fetch', (request: Request) => new Promise((_resolve, reject) => {
+    vi.stubGlobal('fetch', async (request: Request) => {
       sentUrl = request.url
-      request.signal.addEventListener('abort', () => reject(request.signal.reason))
       caller.abort()
-    }))
+      request.signal.throwIfAborted()
+      return jsonResponse({})
+    })
     const restoreConfig = withEmbedRenderToken('render-token-cancel')
     onTestFinished(() => {
       vi.unstubAllGlobals()

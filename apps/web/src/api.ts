@@ -309,8 +309,9 @@ export function appendEmbedRenderToken(url: string): string {
 
 /**
  * Copy a request to another address. The body is copied as bytes, never as the
- * `request.body` stream: Firefox has no `Request.body`, so the copy would be
- * empty, and Safari before 27.3 refuses to send a stream.
+ * `request.body` stream, which many browsers can't send: Firefox before 162 has
+ * no `Request.body`, Safari before 27.3 refuses a stream, and Chrome sends one
+ * only over HTTP/2.
  */
 async function requestWithUrl(request: Request, url: string): Promise<Request> {
   const canHaveBody = request.method !== 'GET' && request.method !== 'HEAD'

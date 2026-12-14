@@ -136,15 +136,15 @@ const NativeRequest = globalThis.Request
 
 /** How each browser treats a request body that is copied as a stream. */
 const browsers: Array<[browser: string, emulate: () => void]> = [
-  ['Chrome', () => {}],
+  ['Chrome over HTTP/2', () => {}],
   // There is no `Request.body` to copy.
-  ['Firefox', () => { vi.spyOn(NativeRequest.prototype, 'body', 'get').mockReturnValue(undefined as never) }],
+  ['Firefox before 162', () => { vi.spyOn(NativeRequest.prototype, 'body', 'get').mockReturnValue(undefined as never) }],
   // `fetch` refuses a stream.
-  ['Safari before 27.3', () => {
+  ['Safari before 27.3 and Chrome over HTTP/1.1', () => {
     vi.stubGlobal('Request', class extends NativeRequest {
       constructor(input: RequestInfo | URL, init?: RequestInit) {
         super(input, init)
-        if (init?.body instanceof ReadableStream) respond = () => { throw new DOMException('ReadableStream uploading is not supported', 'NotSupportedError') }
+        if (init?.body instanceof ReadableStream) respond = () => { throw new TypeError('Load failed') }
       }
     })
   }],
@@ -162,7 +162,7 @@ test.each(browsers)('an embed client saves the exact query in %s', async (_brows
   await screen.findByText('best hvac company in denver')
   await typeAndAdd('Réparation de pompe à chaleur près d’Aurora ?')
 
-  expect(await screen.findByText('4 of 10 queries')).toBeTruthy()
+  expect(await screen.findByText(EMBED_QUERIES_COPY.count(4, 10))).toBeTruthy()
   const review = { additions: [{ input: { source: 'manual', text: 'Réparation de pompe à chaleur près d’Aurora ?' } }], removals: [], expectedWorkspaceVersion: VERSION_A }
   expect(calls.filter(call => call.method === 'POST')).toEqual([
     { path: `${BASE}/preview`, method: 'POST', token: 'render-token', body: review },
