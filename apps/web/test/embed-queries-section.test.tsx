@@ -1,5 +1,5 @@
 import React from 'react'
-import { afterEach, beforeEach, expect, test } from 'vitest'
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
@@ -12,7 +12,7 @@ const TOKEN = `qtp_${'c'.repeat(64)}`
 const REVIEWED_AT = '2026-10-26T12:00:00.000Z'
 const BASE = '/api/v1/projects/summit/query-tracking'
 
-type Call = { path: string; method: string; body?: Record<string, unknown> }
+type Call = { path: string; method: string; token: string | null; body?: Record<string, unknown> }
 
 let questions: string[]
 let version: string
@@ -74,6 +74,7 @@ beforeEach(() => {
     const call: Call = {
       path: pathOf(url).split('?')[0]!,
       method: init?.method ?? 'GET',
+      token: new URL(url, window.location.href).searchParams.get('token'),
       ...(typeof init?.body === 'string' ? { body: JSON.parse(init.body) as Record<string, unknown> } : {}),
     }
     calls.push(call)
@@ -129,6 +130,44 @@ test('adds a question with one review and one save, then clears the field', asyn
   await waitFor(() => expect(input().value).toBe(''))
   expect(screen.getByText('4 of 10 queries')).toBeTruthy()
   expect(window.sessionStorage.getItem('canonry:embed-query-draft:summit')).toBeNull()
+})
+
+const NativeRequest = globalThis.Request
+
+/** How each browser treats a request body that is copied as a stream. */
+const browsers: Array<[browser: string, emulate: () => void]> = [
+  ['Chrome over HTTP/2', () => {}],
+  // There is no `Request.body` to copy.
+  ['Firefox before 162', () => { vi.spyOn(NativeRequest.prototype, 'body', 'get').mockReturnValue(undefined as never) }],
+  // `fetch` refuses a stream.
+  ['Safari before 27.3 and Chrome over HTTP/1.1', () => {
+    vi.stubGlobal('Request', class extends NativeRequest {
+      constructor(input: RequestInfo | URL, init?: RequestInit) {
+        super(input, init)
+        if (init?.body instanceof ReadableStream) respond = () => { throw new TypeError('Load failed') }
+      }
+    })
+  }],
+]
+
+test.each(browsers)('an embed client saves the exact query in %s', async (_browser, emulate) => {
+  onTestFinished(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+    delete window.__CANONRY_CONFIG__
+  })
+  window.__CANONRY_CONFIG__ = { embed: { enabled: true, renderToken: 'render-token' } }
+  emulate()
+  renderSection()
+  await screen.findByText('best hvac company in denver')
+  await typeAndAdd('Réparation de pompe à chaleur près d’Aurora ?')
+
+  expect(await screen.findByText(EMBED_QUERIES_COPY.count(4, 10))).toBeTruthy()
+  const review = { additions: [{ input: { source: 'manual', text: 'Réparation de pompe à chaleur près d’Aurora ?' } }], removals: [], expectedWorkspaceVersion: VERSION_A }
+  expect(calls.filter(call => call.method === 'POST')).toEqual([
+    { path: `${BASE}/preview`, method: 'POST', token: 'render-token', body: review },
+    { path: `${BASE}/commit`, method: 'POST', token: 'render-token', body: { ...review, previewToken: TOKEN, reviewedAt: REVIEWED_AT } },
+  ])
 })
 
 test('says a question is already tracked without saving anything', async () => {
