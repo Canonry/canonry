@@ -1775,6 +1775,8 @@ cnry gbp reviews attempt <project> --attempt UUID --review <resource> --digest S
                                                    # check a saved attempt with gbp.read, without contacting Google
 cnry gbp reviews reply <project> --request <file> --format json
                                                    # publish one approved reply with gbp.reviews.write
+                                                   # when live returns supportsReviewerMatch, copy reviewerName
+                                                   # to expectedReviewerName to stop if the name changed
                                                    # see google-business-profile.md for the request fields
 cnry gbp reviews <project> [--location locations/{n}] [--negative] [--limit N]
                                                    # stored reviews newest first, plus each location's Business Profile
