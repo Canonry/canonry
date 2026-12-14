@@ -240,6 +240,27 @@ export function matchedAliasKeys(
 }
 
 /**
+ * Does the text write one of the aliases word for word, as given?
+ *
+ * Case, accents and punctuation may differ, the word breaks may not: `Vexlo-IQ`
+ * writes `Vexlo IQ`, and `VexloIQ` does not. Stricter than
+ * {@link matcherMatchesText}, for judging a reader that knows only the
+ * spellings it was given: the sentiment evaluator can miss a name spaced
+ * another way, never one written exactly as it was told.
+ */
+export function textWritesAnyBrandAlias(
+  text: string | null | undefined,
+  aliases: readonly string[],
+): boolean {
+  const prepared = prepareBrandMatchText(text)
+  if (!prepared) return false
+  const reachable = aliases.map(brandWords).filter(words => words.length > 0 && prepared.stripped.includes(words.join('')))
+  if (reachable.length === 0) return false
+  const written = ` ${wordsOfPreparedText(prepared).join(' ')} `
+  return reachable.some(words => written.includes(` ${words.join(' ')} `))
+}
+
+/**
  * An apostrophe the word segmenter keeps inside one word: straight, and the
  * curly right and left single quotes (`Joe's`, `Joe’s`, `don't`).
  */

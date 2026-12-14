@@ -1141,6 +1141,8 @@ credentials cannot authorize them. Configuring a project takes explicit `enabled
 credentials stay in local install configuration. Both
 install and project switches default off. Enabling applies to future completions and
 needs a ready install; switching a project off works even while the install is off.
+When an upgrade changes the evaluator, settings report `unsupported-evaluator-definition`
+and nothing new is rated until the project is configured with `enabled: true` again.
 While either switch is off, reads keep operational states but withhold verdicts,
 quotations and outcome counts.
 

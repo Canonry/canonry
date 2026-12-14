@@ -1,9 +1,9 @@
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createClient, migrate, projects, queries, runs, querySnapshots, simpleMeasurementDefinitions, measurementPlanVersions, sentimentWorkItems, type DatabaseClient } from '@canonry/canonry-db'
-import { buildSimpleMeasurementDefinition, canonicalMeasurementPlanV2Json, compileBrandAliases, createSentimentEvaluationDefinition, hostOf, matcherMatchesText, normalizeProjectAliases, sentimentClassifierInputSchema, type MeasurementPlanV2 } from '@canonry/canonry-contracts'
+import { buildSimpleMeasurementDefinition, canonicalMeasurementPlanV2Json, compileBrandAliases, createSentimentEvaluationDefinition, hostOf, matcherMatchesText, normalizeProjectAliases, sentimentClassifierInputSchema, SENTIMENT_NON_BRAND_QUERY_LIMIT, type MeasurementPlanV2 } from '@canonry/canonry-contracts'
 import { SentimentService } from '../src/sentiment-service.js'
-import { selectSentimentSources } from '../src/sentiment-source.js'
+import { selectSentimentSources, type SentimentSourceAssessment } from '../src/sentiment-source.js'
 import { sentimentClassifierInput, sentimentHash } from '../src/sentiment-input.js'
 import { measurementPlanV2Fixture } from './measurement-plan-v2-fixture.js'
 import { buildMeasurementPlanV2Manifest } from '../src/measurement-report-adapter.js'
@@ -216,6 +216,75 @@ describe('sentiment frozen source selection', () => {
       expect(sentimentClassifierInput(item, createSentimentEvaluationDefinition()).subject.qualifiedAliases).toEqual(['Harbor Homes Northbridge'])
     }
     for (const item of bayside) expect(item.subject.identityAliases).toEqual([])
+  })
+
+  it('gives every Simple assessment the run\'s own non-brand queries, whatever the project tracks later', () => {
+    const track = (runId: string, texts: readonly string[]) => {
+      const definition = buildSimpleMeasurementDefinition({ capturedAt: now, identity: { displayName: 'Original', aliases: [], canonicalDomain: 'original.example', ownedDomains: [] }, country: 'US', language: 'en', location: null, engines: [{ provider: 'openai', requestedModel: 'gpt-test' }],
+        queries: ['Original alternatives', ...texts].map(queryText => ({ queryId: queryText, queryText, provenance: null })) })
+      db.insert(runs).values({ id: runId, projectId: 'p', kind: 'answer-visibility', status: 'completed', trigger: 'manual', createdAt: now }).run()
+      db.insert(simpleMeasurementDefinitions).values({ runId, projectId: 'p', definition, checksum: runId, capturedAt: now }).run()
+      for (const query of definition.queries) {
+        db.insert(queries).values({ id: query.queryId, projectId: 'p', query: query.queryText, createdAt: now }).onConflictDoNothing().run()
+        db.insert(querySnapshots).values({ id: `${runId} ${query.queryId}`, runId, queryId: query.queryId, queryText: query.queryText, provider: 'openai', model: 'gpt-test', servedModel: 'gpt-test-v1', answerText: 'Original is sold here.', citationState: 'cited', createdAt: now }).run()
+      }
+      return (queryClass: 'branded' | 'non-brand') => selectSentimentSources(db, 'p', { runId, queryClass }).assessments
+    }
+    const told = (assessment: SentimentSourceAssessment) => sentimentClassifierInput(assessment, createSentimentEvaluationDefinition()).context.nonBrandQueries!
+
+    const short = ['waterproof hiking boots', 'wide trail shoes']
+    const assessed = track('short', short)
+    db.insert(queries).values({ id: 'later', projectId: 'p', query: 'steel valves', createdAt: now }).run()
+    const [branded] = assessed('branded')
+    expect(told(branded!)).toEqual(short)
+    // The non-brand answers are judged with the same list, and it is not part of who the subject is.
+    expect(assessed('non-brand').map(told)).toEqual([short, short])
+    expect(sentimentClassifierInput({ ...branded!, nonBrandQueries: [] }, createSentimentEvaluationDefinition()).subjectHash).toBe(sentimentClassifierInput(branded!, createSentimentEvaluationDefinition()).subjectHash)
+    expect(track('none', [])('branded').map(told)).toEqual([[]])
+
+    // A basket over the limit, grouped by city as baskets are: what is sent still names every city.
+    const cities = ['Austin', 'Boise', 'Tulsa']
+    const long = cities.flatMap(city => Array.from({ length: 10 }, (_, index) => `hiking boots in ${city} style ${index}`))
+    const sent = told(track('long', long)('branded')[0]!)
+    expect(sent).toHaveLength(SENTIMENT_NON_BRAND_QUERY_LIMIT)
+    expect(sent).toEqual(long.filter(text => sent.includes(text)))
+    for (const city of cities) expect(sent.some(text => text.includes(city)), city).toBe(true)
+    // The next run sends the same ones; replacing one of them changes that one only.
+    const edited = long.map(text => text === sent[0] ? 'insulated winter boots' : text)
+    expect(told(track('again', long)('branded')[0]!)).toEqual(sent)
+    expect(told(track('edited', edited)('branded')[0]!).filter(text => sent.includes(text))).toEqual(sent.slice(1))
+  })
+
+  it('gives an Advanced Property only its own non-brand queries, once each and up to the limit, on branded answers too', () => {
+    const plan = measurementPlanV2Fixture()
+    const nearby = plan.executionNodes[0]!
+    const track = (targetKey: string, node: typeof nearby, queryClass: 'branded' | 'non-brand' = 'non-brand') => {
+      if (!plan.executionNodes.includes(node)) plan.executionNodes.push(node)
+      plan.assignments.push({ targetKey, queryId: node.queryId, queryClass, executionNodeKey: node.stableKey })
+      plan.usageEdges.push({ targetKey, queryId: node.queryId, executionNodeKey: node.stableKey })
+    }
+    // Both Properties track `homes near harbor`. Harbor asks it from a second location; Bayside alone also asks about lofts.
+    track('harbor', { ...nearby, stableKey: 'exec-nearby-inland', context: { ...nearby.context, location: { label: 'Inland', city: 'Inland', region: 'EX', country: 'US' } } })
+    const loft = { queryId: 'q-loft', queryText: 'loft apartments by the bay' }
+    plan.querySnapshots.push({ ...loft, provenance: { source: 'manual', sourceId: null, capturedAt: now } })
+    track('bayside', { ...nearby, ...loft, stableKey: 'exec-loft' })
+    // Lakeside has a branded query only, and Hillside more non-brand ones than one request carries.
+    for (const [stableKey, label] of [['lakeside', 'Lakeside Homes'], ['hillside', 'Hillside Homes']] as const) plan.targets.push({ ...plan.targets[0]!, stableKey, label, aliases: [label], urlMatchers: [{ kind: 'host', host: `${stableKey}.example` }] })
+    track('lakeside', plan.executionNodes.find(node => node.stableKey === 'exec-brand')!, 'branded')
+    const many = Array.from({ length: SENTIMENT_NON_BRAND_QUERY_LIMIT + 3 }, (_, index) => ({ queryId: `q-hill-${index}`, queryText: `hillside homes with ${index + 1} rooms` }))
+    for (const query of many) {
+      plan.querySnapshots.push({ ...query, provenance: { source: 'manual', sourceId: null, capturedAt: now } })
+      track('hillside', { ...nearby, ...query, stableKey: `exec-${query.queryId}` })
+    }
+    advancedPlan(plan)
+    advancedRun('advanced', plan, stampedIdentity('en'))
+    const told = (queryClass: 'branded' | 'non-brand') => Object.fromEntries(selectSentimentSources(db, 'p', { runId: 'advanced', queryClass }).assessments
+      .map(item => [item.subject.key, sentimentClassifierInput(item, createSentimentEvaluationDefinition()).context.nonBrandQueries]))
+    const { hillside, ...others } = told('non-brand')
+    expect(others).toEqual({ harbor: ['homes near harbor'], bayside: ['loft apartments by the bay', 'homes near harbor'] })
+    expect(hillside).toHaveLength(SENTIMENT_NON_BRAND_QUERY_LIMIT)
+    for (const text of hillside!) expect(many.map(query => query.queryText)).toContain(text)
+    expect(told('branded')).toEqual({ harbor: ['homes near harbor'], lakeside: [] })
   })
 
   it('never loads raw provider payloads or run manifests while selecting sources', () => {

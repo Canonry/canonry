@@ -292,7 +292,8 @@ try {
   const portfolio = await apiRead('advanced', 'measurement-portfolio-summary', { ...measurementQuery, compact: true })
   assert.equal(portfolio.totalProperties, 2)
   assert.equal(portfolio.metrics.propertiesNeverMentioned.state, 'available')
-  assert.equal(portfolio.metrics.propertiesNeverMentioned.value, absentSubject ? 2 : 0)
+  // A wrong-subject answer does not count as a mention, so zero-judgment mode leaves Bayside never mentioned.
+  assert.equal(portfolio.metrics.propertiesNeverMentioned.value, absentSubject ? 2 : zeroJudgment ? 1 : 0)
   assert(portfolio.markets.every(market => market.propertiesNeverMentioned.state === 'available'))
   assert(portfolio.nextCursor)
   assert(portfolio.detailsOmitted.includes('weakestProperties.answerEvidence'))

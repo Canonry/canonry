@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildSimpleMeasurementDefinition, createSentimentEvaluationDefinition, type SentimentClassifierInput, type SentimentClassifierOutput, type SentimentOutcome } from '@canonry/canonry-contracts'
 import { createClient, dataRepairCompletions, llmUsageEvents, migrate, projects, queries, querySnapshots, recordSentimentCompletion, runs, SentimentRepository, sentimentAttempts, sentimentJobs, sentimentSettings, sentimentWorkItems, simpleMeasurementDefinitions, type DatabaseClient } from '@canonry/canonry-db'
 import { SentimentService, backfillProjectAnswerMentions, selectSentimentSources, sentimentHash } from '@canonry/canonry-api-routes'
+import { createTypeSafeClassifier } from '@canonry/canonry-integration-typesafe'
 import { resolveSentimentInstallConfig, type SentimentInstallConfig } from '@canonry/canonry-config'
 import { SentimentWorker, createSentimentPoller, sentimentRateLimitDelayMs } from '../src/sentiment-worker.js'
 import { repairSentimentMentionIdentityOnStartup } from '../src/startup-sentiment-mention-identity.js'
@@ -454,6 +455,53 @@ describe('sentiment identity verdicts on stored mentions', () => {
     // An alias edit rescores every stored answer; the verdict must survive it.
     backfillProjectAnswerMentions(db, 'p')
     expect(stored()).toEqual({ answerMentioned, mentionIdentity })
+  })
+
+  it('stops counting a branded answer about a same-named product, because the evaluator learns what the brand offers', async () => {
+    // A shoe label, and an answer about water pumps that uses its exact name.
+    const branded = 'do Alder Pumps run small'
+    const offers = ['best block heels for work', 'comfortable leather shoes for wide feet']
+    const answers = {
+      openai: 'Alder pumps are sized by flow rate and head, not by a size chart, so one can look undersized on a long pipe run. Most are cast-iron centrifugal units for irrigation ([pump sizing](https://irrigation.example/pump-sizing)).',
+      gemini: 'Most buyers say Alder Pumps run true to size. Order half a size up if your feet are wide.',
+    }
+    db.update(projects).set({ displayName: 'Alder Pumps', canonicalDomain: 'alderpumps.example' }).where(eq(projects.id, 'p')).run()
+    service.configure('p', { enabled: true })
+    const definition = buildSimpleMeasurementDefinition({
+      capturedAt: time, identity: { displayName: 'Alder Pumps', aliases: [], canonicalDomain: 'alderpumps.example', ownedDomains: [] }, country: 'US', language: 'en', location: null,
+      engines: Object.keys(answers).map(provider => ({ provider, requestedModel: 'source-model' })),
+      queries: [branded, ...offers].map((queryText, index) => ({ queryId: `alder-${index}`, queryText, provenance: null })),
+    })
+    db.insert(runs).values({ id: 'alder', projectId: 'p', kind: 'answer-visibility', trigger: 'manual', status: 'completed', createdAt: time }).run()
+    db.insert(simpleMeasurementDefinitions).values({ runId: 'alder', projectId: 'p', checksum: 'x', capturedAt: time, definition }).run()
+    for (const query of definition.queries) for (const [provider, text] of Object.entries(answers)) {
+      const isBranded = query.queryText === branded
+      db.insert(queries).values({ id: query.queryId, projectId: 'p', query: query.queryText, createdAt: time }).onConflictDoNothing().run()
+      db.insert(querySnapshots).values({ id: `${query.queryId}-${provider}`, runId: 'alder', queryId: query.queryId, queryText: query.queryText, provider, model: 'source-model', servedModel: 'source-model-v1', citationState: 'not-cited', answerText: isBranded ? text : 'Clarks and Naturalizer are popular.', answerMentioned: isBranded, createdAt: time }).run()
+    }
+    recordSentimentCompletion(db, { projectId: 'p', runId: 'alder', completionKey: 'initial', completedAt: time })
+
+    // Knows only what the request says: without the brand's field it takes the exact name for the brand.
+    const sent: { queryText: string; nonBrandQueries?: string[] }[] = []
+    const evaluator = createTypeSafeClassifier({ apiKey: 'synthetic', fetch: async (_url, init) => {
+      const request = JSON.parse(String(init?.body))
+      sent.push(request.state.execution)
+      const sellsShoes = (request.state.execution.nonBrandQueries ?? []).some((query: string) => query.includes('shoes'))
+      const aboutWater = JSON.stringify(request.state.answerSentences).includes('flow rate')
+      const picks: Record<string, string> = { identity: aboutWater && sellsShoes ? 'wrong' : 'correct', judgment: 'factual', stance: 'mixed', conclusion: 'absent', complaint: 'absent' }
+      const decided = Object.entries(request.questions as Record<string, { criteria: Record<string, string> }>).map(([id, question]) => [id, { type: 'choice', choice: picks[id], probabilities: Object.fromEntries(Object.keys(question.criteria).map(key => [key, key === picks[id] ? 1 : 0])) }])
+      return Response.json({ model: request.model, answers: Object.fromEntries(decided), usage: { input_tokens: 900, output_tokens: 40 } })
+    } })
+    const { runtime } = worker(vi.fn(evaluator.classify))
+    while (await runtime.tick()) { /* until nothing is left to rate */ }
+
+    const mentions = db.select({ id: querySnapshots.id, answerMentioned: querySnapshots.answerMentioned, mentionIdentity: querySnapshots.mentionIdentity })
+      .from(querySnapshots).where(eq(querySnapshots.queryText, branded)).all()
+    expect(mentions).toEqual([
+      { id: 'alder-0-openai', answerMentioned: false, mentionIdentity: 'wrong-subject' },
+      { id: 'alder-0-gemini', answerMentioned: true, mentionIdentity: null },
+    ])
+    expect(sent.map(execution => [execution.queryText, execution.nonBrandQueries])).toEqual([[branded, offers], [branded, offers]])
   })
 
   it('applies a verdict stored before answers recorded it once, on startup', async () => {

@@ -1,11 +1,11 @@
 {
   "schemaVersion": 2,
   "evaluatorDefinitionId": "pending-v2-independent-corpus-freeze",
-  "frozenEvaluatorDefinitionId": "8f9ce9e8da2647134551932ebc35fc506e3af1bf37aaa3f60413ba59e8c8c1b3",
+  "frozenEvaluatorDefinitionId": "3fab225abb91b732317cfae105880f7d1db598dcda602c77ec388ee56bc2c2e7",
   "count": 0,
   "releaseEligible": false,
   "blockers": [
-    "The evaluator definition ID must equal the frozen definition hash 8f9ce9e8da2647134551932ebc35fc506e3af1bf37aaa3f60413ba59e8c8c1b3.",
+    "The evaluator definition ID must equal the frozen definition hash 3fab225abb91b732317cfae105880f7d1db598dcda602c77ec388ee56bc2c2e7.",
     "branded: representative sample requires at least 150 independently reviewed answers.",
     "branded: representative sample requires at least two industries.",
     "branded: at least 25 adjudicated favorable examples are required across representative and challenge samples.",

@@ -9,7 +9,7 @@ const firstEnd = sourceText.indexOf(' Parking')
 const base: SentimentClassifierInput = {
   sourceSnapshotId: 'synthetic', sourceText, sourceTextHash: createHash('sha256').update(sourceText).digest('hex'), subjectHash: 'synthetic',
   subject: { id: 'north', displayName: 'North Hall', aliases: ['North Hall'], qualifiedAliases: ['North Hall, Chicago'], urls: ['https://north.example'], mentionNotApplicable: false },
-  context: { queryId: 'synthetic', queryText: 'Is North Hall good?', queryClass: 'branded', provider: 'synthetic', requestedModel: null, servedModel: null, location: 'Chicago', locationContext: null, revision: 1, usageEdges: [] },
+  context: { queryId: 'synthetic', queryText: 'Is North Hall good?', queryClass: 'branded', provider: 'synthetic', requestedModel: null, servedModel: null, location: 'Chicago', locationContext: null, revision: 1, usageEdges: [], nonBrandQueries: ['Which apartment buildings are good in Chicago?'] },
   language: 'en', definition: createSentimentEvaluationDefinition(), sentences: [{ id: 's1', text: sourceText.slice(0, firstEnd), start: 0, end: firstEnd }, { id: 's2', text: sourceText.slice(firstEnd + 1), start: firstEnd + 1, end: sourceText.length }],
 }
 const report = Object.fromEntries((['branded', 'non-brand', 'non-brand-subject-absent'] as const).map(name => {

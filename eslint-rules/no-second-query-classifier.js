@@ -40,6 +40,7 @@ const BRAND_MATCHER_TEXT_ARGUMENT = new Map([
   ['matchedAliasKeys', 1],
   ['textContainsBrandAlias', 0],
   ['textContainsAnyBrandAlias', 0],
+  ['textWritesAnyBrandAlias', 0],
 ])
 const QUERY_TEXT_NAME = /^q$|quer(?:y|ies)|keyword/i
 const MAX_UNWRAP_DEPTH = 8

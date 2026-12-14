@@ -45,11 +45,11 @@ export function createSentimentEvaluationDefinition(provider: SentimentEvaluator
   return sentimentEvaluationDefinitionSchema.parse({
     schemaVersion: 2, requestedModel: provider === 'openrouter' ? SENTIMENT_OPENROUTER_MODEL : SENTIMENT_MODEL,
     ...(provider === 'openrouter' ? { provider, expectedReturnedModel: SENTIMENT_OPENROUTER_SERVED_MODEL } : {}),
-    verdictVersion: 'stance-v2', identityVersion: 'qualified-subject-v3',
+    verdictVersion: 'stance-v2', identityVersion: 'qualified-subject-v4',
     evidenceVersion: 'sentence-evidence-v1', segmentationVersion: 'sentence-spans-v2', preprocessingVersion: 'verbatim-v1',
     languagePolicy: 'en-only', comparisonMethodVersion: 'wilson-independent-v1', confidenceThreshold: null,
     questions: {
-      identity: 'Does the answer discuss the intended subject, using qualified aliases, URLs, and execution context? A bare shared name is insufficient. Choose correct, absent, wrong, or ambiguous. Absent means the intended subject is not mentioned and is never an unfavorable judgment.',
+      identity: 'Does the answer name or discuss the intended subject, or only something else that shares its name? Identify the intended subject from the names, qualified aliases and URLs in state.subject and the context in state.execution. The generic searches in state.execution.nonBrandQueries are tracked for this subject, so they are examples of what it offers and where. It can offer more, and in more places, than they name, and an empty list says nothing about it. Another company, product, place or ordinary word can have the same name, so judge by what the answer says about the name, not by the name alone. The wording of the query does not show what the answer is about. Choose the option that fits.',
       judgment: 'Does the answer make an evaluative judgment about that subject? Choose judged, factual, or ambiguous.',
       stance: 'Classify the overall evaluative conclusion as favorable, mixed, or unfavorable. A favorable conclusion can still contain a caveat. Judge only the intended subject when it is present.',
       conclusion: 'Select a source sentence supporting the overall conclusion about the intended subject, or absent.',
@@ -93,10 +93,18 @@ export function canonicalSentimentDefinitionJson(definition: SentimentEvaluation
 export const sentimentSubjectSchema = z.object({ id, displayName: z.string(), aliases: z.array(z.string()), qualifiedAliases: z.array(z.string()).default([]), urls: z.array(z.string()), mentionNotApplicable: z.boolean() }).strict()
 export type SentimentSubject = z.infer<typeof sentimentSubjectSchema>
 export const sentimentUsageEdgeSchema = z.object({ queryId: id, executionNodeKey: id.nullable(), targetId: id, propertyId: id.nullable(), groupId: id.nullable(), marketId: id.nullable(), queryClass: z.enum(['branded', 'non-brand']), queryText: z.string().optional(), location: z.string().nullable() }).strict()
+/** How many of a subject's non-brand queries the evaluator gets: enough to show its field without growing the request with the basket. */
+export const SENTIMENT_NON_BRAND_QUERY_LIMIT = 12
 export const sentimentExecutionContextSchema = z.object({
   queryId: id, queryText: z.string(), queryClass: z.enum(['branded', 'non-brand']), provider: id,
   requestedModel: z.string().nullable(), servedModel: z.string().nullable(), location: z.string().nullable(), revision: z.number().int().nullable(),
   usageEdges: z.array(sentimentUsageEdgeSchema), locationContext: locationContextSchema.nullable().default(null),
+  /**
+   * The subject's own tracked non-brand queries, frozen with the run. A name alone cannot tell the
+   * brand from a namesake; what its customers search for can. Absent on answers rated before the
+   * evaluator was given them, so a read never claims they were sent.
+   */
+  nonBrandQueries: z.array(z.string()).optional(),
 }).strict()
 export type SentimentExecutionContext = z.infer<typeof sentimentExecutionContextSchema>
 export const sentimentEvidenceSchema = z.object({ id, text: z.string().min(1), start: count, end: count }).strict()
@@ -109,10 +117,11 @@ export const sentimentClassifierInputSchema = z.object({
   context: sentimentExecutionContextSchema, language: z.string(), definition: sentimentEvaluationDefinitionSchema, sentences: z.array(sentimentEvidenceSchema),
 }).strict()
 export type SentimentClassifierInput = z.infer<typeof sentimentClassifierInputSchema>
+/** Tolerant reader: a subject or context field a newer release stored is dropped, so rolling back to this one still reads it. */
 export const storedSentimentClassifierInputSchema = z.preprocess(value => {
   if (typeof value !== 'object' || value === null || !('definition' in value)) return value
   return { ...value, definition: storedDefinitionProjection(value.definition) }
-}, sentimentClassifierInputSchema)
+}, sentimentClassifierInputSchema.extend({ subject: sentimentSubjectSchema.strip(), context: sentimentExecutionContextSchema.strip() }).strip())
 const classifierCommon = { returnedModel: z.string().nullable(), usage: sentimentUsageSchema }
 export const sentimentClassifierOutputSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('classified'), ...classifierCommon, returnedModel: z.string(), outcome: sentimentOutcomeSchema,

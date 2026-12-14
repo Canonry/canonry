@@ -15,9 +15,11 @@ import {
   answerabilityDtoSchema,
   answerabilityQuerySchema,
   answerabilitySignalSchema,
+  hasCurrentSentimentTemplate,
   inclusiveDayCount,
   isCalendarDate,
   shellQuote,
+  storedSentimentEvaluationDefinitionSchema,
   truncateUtf16,
   validationError,
   type AnswerabilityDto,
@@ -50,6 +52,7 @@ import {
   querySnapshots,
   runs,
   schedules,
+  sentimentDefinitions,
   sentimentResults,
   sentimentSettings,
   sentimentWorkItems,
@@ -538,9 +541,16 @@ function readAiAnswers(ctx: ReadContext): SignalRead {
   }
 }
 
+/** The rating worker sends nothing under a definition frozen by an earlier evaluator template. */
+function ratesNewChecks(storedDefinition: unknown): boolean {
+  const definition = storedSentimentEvaluationDefinitionSchema.safeParse(storedDefinition)
+  return definition.success && hasCurrentSentimentTemplate(definition.data)
+}
+
 function readSentiment(ctx: ReadContext): SignalRead {
-  const settings = ctx.db.select({ enabled: sentimentSettings.enabled, installSuspended: sentimentSettings.installSuspended })
-    .from(sentimentSettings).where(eq(sentimentSettings.projectId, ctx.project.id)).get()
+  const settings = ctx.db.select({ enabled: sentimentSettings.enabled, installSuspended: sentimentSettings.installSuspended, definition: sentimentDefinitions.definition })
+    .from(sentimentSettings).leftJoin(sentimentDefinitions, eq(sentimentDefinitions.id, sentimentSettings.evaluationDefinitionId))
+    .where(eq(sentimentSettings.projectId, ctx.project.id)).get()
   const read: SpanReader = within => spanOf(ctx.db.select({ count: countDistinct(runs.createdAt), first: min(checkTime), last: max(checkTime) })
     .from(runs)
     .innerJoin(sentimentWorkItems, and(eq(sentimentWorkItems.runId, runs.id), eq(sentimentWorkItems.projectId, ctx.project.id)))
@@ -557,6 +567,11 @@ function readSentiment(ctx: ReadContext): SignalRead {
     graded = lastAt
       ? { state: AnswerabilityStates.stale, reason: `${off} Earlier ratings stay stored; the latest rated check is from ${dayOf(lastAt)}.`, nextStep: steps.setUp(), lastUpdatedAt: lastAt }
       : { state: AnswerabilityStates['not-set-up'], reason: off, nextStep: steps.setUp(), lastUpdatedAt: null }
+  } else if (!ratesNewChecks(settings.definition)) {
+    const waiting = 'The sentiment evaluator changed, so new checks are not rated until sentiment is turned on again.'
+    graded = lastAt
+      ? { state: AnswerabilityStates.stale, reason: `${waiting} Earlier ratings stay stored; the latest rated check is from ${dayOf(lastAt)}.`, nextStep: steps.setUp(), lastUpdatedAt: lastAt }
+      : { state: AnswerabilityStates.empty, reason: waiting, nextStep: steps.setUp(), lastUpdatedAt: null }
   } else if (!lastAt) {
     graded = { state: AnswerabilityStates.empty, reason: 'No check has been rated yet.', nextStep: steps.refresh(), lastUpdatedAt: null }
   } else {

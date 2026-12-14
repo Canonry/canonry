@@ -9,7 +9,7 @@ export function inputFixture(): SentimentClassifierInput {
   return {
     sourceSnapshotId: 'snapshot', sourceText, sourceTextHash: createHash('sha256').update(sourceText).digest('hex'),
     subject, subjectHash: createHash('sha256').update(canonicalSentimentJson(subject)).digest('hex'),
-    context: { queryId: 'query', queryText: 'Is North Hall good?', queryClass: 'branded', provider: 'openai', requestedModel: 'source-model', servedModel: 'source-model', location: 'Chicago', locationContext: null, revision: 1, usageEdges: [] },
+    context: { queryId: 'query', queryText: 'Is North Hall good?', queryClass: 'branded', provider: 'openai', requestedModel: 'source-model', servedModel: 'source-model', location: 'Chicago', locationContext: null, revision: 1, usageEdges: [], nonBrandQueries: ['Which apartment buildings are good in Chicago?'] },
     language: 'en', definition: createSentimentEvaluationDefinition(),
     sentences: [{ id: 's1', text: 'North Hall is a great place to live.', start: 0, end: sourceText.indexOf(' Parking') }, { id: 's2', text: 'Parking is expensive.', start: sourceText.indexOf('Parking'), end: sourceText.length }],
   }

@@ -1,13 +1,14 @@
 /** Frozen source selection; this module never reads live project identity or calls a provider. */
 import { and, desc, eq, gte, inArray, lte } from 'drizzle-orm'
 import {
-  effectiveBrandNames, frozenSimpleQueryResolver, measurementV2UsageEdgeKey, parseStoredMeasurementPlanAnyVersion,
-  simpleMeasurementDefinitionSchema, validationError,
+  compareText, effectiveBrandNames, frozenSimpleQueryResolver, measurementV2UsageEdgeKey, parseStoredMeasurementPlanAnyVersion,
+  SENTIMENT_NON_BRAND_QUERY_LIMIT, simpleMeasurementDefinitionSchema, uniqueQueryTexts, validationError,
   type LocationContext, type MeasurementPlanV2, type MeasurementV2Assignment, type MeasurementV2ExecutionNode,
   type MeasurementV2Target, type MeasurementV2UsageEdge, type SimpleMeasurementDefinition,
 } from '@canonry/canonry-contracts'
 import { measurementPlanVersions, querySnapshots, runs, simpleMeasurementDefinitions, sentimentCompletionReceipts, type DatabaseClient } from '@canonry/canonry-db'
 import { measurementRunSlotState } from './measurement-run-completeness.js'
+import { sentimentHash } from './sentiment-input.js'
 
 export interface SentimentSourceFilter {
   runId?: string; runIds?: string[]; since?: string; until?: string; revision?: number; mode?: 'auto' | 'simple' | 'advanced'
@@ -25,6 +26,8 @@ export interface SentimentSourceAssessment {
   projectId: string; runId: string; snapshotId: string; sourceText: string
   language: string; queryText: string; revision: number | null
   subject: { key: string; name: string; aliases: string[]; identityAliases: string[]; urls: string[]; mentionNotApplicable: boolean }
+  /** The subject's own frozen non-brand queries. Beside the subject, not in it: editing a query never changes who the subject is. */
+  nonBrandQueries: string[]
   edges: SentimentSourceEdge[]
 }
 export interface SentimentSourceSelection {
@@ -55,7 +58,7 @@ interface IndexedUsage { edge: MeasurementV2UsageEdge; assignment: MeasurementV2
 interface IndexedPlan {
   revision: number; plan: MeasurementPlanV2; usages: IndexedUsage[]
   nodes: Map<string, MeasurementV2ExecutionNode>; targets: Map<string, MeasurementV2Target>
-  usagesByNodeTarget: Map<string, IndexedUsage[]>; groupKeys: Map<string, string[]>
+  usagesByNodeTarget: Map<string, IndexedUsage[]>; groupKeys: Map<string, string[]>; nonBrandQueries: Map<string, string[]>
 }
 type PlanCache = Map<string, IndexedPlan | null>
 const pairKey = (left: string, right: string) => `${left}\0${right}`
@@ -143,7 +146,7 @@ export function selectSentimentSources(db: DatabaseClient, projectId: string, fi
           if (!edges.some(edge => matchesSentimentEdge(edge, filters))) { excluded(edges); continue }
           edges.sort((left, right) => left.queryClass.localeCompare(right.queryClass) || left.queryKey.localeCompare(right.queryKey))
           out.assessments.push({ projectId, runId: run.id, snapshotId: snapshot.id, sourceText: snapshot.answerText ?? '', language, queryText: node.queryText, revision: indexed.revision,
-            subject: { key: target.stableKey, name: target.label, aliases: target.aliases, identityAliases: target.identityAliases ?? [], urls: target.urlMatchers.map(item => item.kind === 'exact' ? item.url : `https://${item.host}${item.kind === 'prefix' ? item.pathPrefix : '/'}`), mentionNotApplicable: target.mentionNotApplicable }, edges })
+            subject: { key: target.stableKey, name: target.label, aliases: target.aliases, identityAliases: target.identityAliases ?? [], urls: target.urlMatchers.map(item => item.kind === 'exact' ? item.url : `https://${item.host}${item.kind === 'prefix' ? item.pathPrefix : '/'}`), mentionNotApplicable: target.mentionNotApplicable }, nonBrandQueries: indexed.nonBrandQueries.get(target.stableKey) ?? [], edges })
         }
       }
     } else {
@@ -174,12 +177,13 @@ export function selectSentimentSources(db: DatabaseClient, projectId: string, fi
       const names = effectiveBrandNames(identity)
       const urls = [identity.canonicalDomain, ...identity.ownedDomains]
       const mentionNotApplicable = !names.length && !urls.some(url => url.trim())
+      const nonBrandQueries = evaluatorNonBrandQueries(definition.queries.flatMap(query => query.queryClass === 'non-brand' ? [query.queryText] : []))
       for (const { snapshot, query } of snapshots) {
         if (!query?.queryClass) { skip('legacy-missing-provenance'); continue }
         const edge: SentimentSourceEdge = { queryKey: query.queryId, queryText: query.queryText, executionNodeKey: null, queryClass: query.queryClass, propertyKey: projectId, groupKeys: [], marketKeys: [], provider: snapshot.provider, sourceModel: snapshot.model, servedModel: snapshot.servedModel, context: definition.location }
         if (!matchesSentimentEdge(edge, filters)) { excluded([edge]); continue }
         out.assessments.push({ projectId, runId: run.id, snapshotId: snapshot.id, sourceText: snapshot.answerText ?? '', language: definition.language, queryText: query.queryText, revision: null,
-          subject: { key: projectId, name: identity.displayName, aliases: [...names], identityAliases: [...qualifiedAliases], urls: [...urls], mentionNotApplicable }, edges: [edge] })
+          subject: { key: projectId, name: identity.displayName, aliases: [...names], identityAliases: [...qualifiedAliases], urls: [...urls], mentionNotApplicable }, nonBrandQueries, edges: [edge] })
       }
     }
     // Complete source admission already proved every frozen slot. Coverage of this
@@ -191,6 +195,19 @@ export function selectSentimentSources(db: DatabaseClient, projectId: string, fi
 
   }
   return out
+}
+
+/**
+ * Each query once, in frozen order. Over the limit, the queries whose text hashes lowest: baskets
+ * list similar queries together, so the first ones can miss whole services or places. The same
+ * basket always sends the same list, and editing one query changes at most one entry.
+ */
+function evaluatorNonBrandQueries(texts: readonly string[]): string[] {
+  const queries = uniqueQueryTexts(texts)
+  if (queries.length <= SENTIMENT_NON_BRAND_QUERY_LIMIT) return queries
+  const byHash = queries.map(text => ({ text, hash: sentimentHash(text) })).sort((left, right) => compareText(left.hash, right.hash))
+  const sent = new Set(byHash.slice(0, SENTIMENT_NON_BRAND_QUERY_LIMIT).map(query => query.text))
+  return queries.filter(text => sent.has(text))
 }
 
 function runSnapshots(db: DatabaseClient, runId: string): SourceSnapshot[] {
@@ -220,13 +237,15 @@ function indexedPlan(db: DatabaseClient, projectId: string, versionId: string, c
   const groupKeys = new Map<string, string[]>(), marketKeys = new Map<string, string[]>()
   for (const group of plan.groups) for (const targetKey of new Set(group.targetKeys)) append(groupKeys, targetKey, group.stableKey)
   for (const scope of plan.reportingScopes ?? []) for (const edgeKey of new Set(scope.usageEdges.map(measurementV2UsageEdgeKey))) append(marketKeys, edgeKey, scope.stableKey)
-  const usages: IndexedUsage[] = [], usagesByNodeTarget = new Map<string, IndexedUsage[]>()
+  const usages: IndexedUsage[] = [], usagesByNodeTarget = new Map<string, IndexedUsage[]>(), nonBrandTexts = new Map<string, string[]>()
   for (const edge of plan.usageEdges) {
     const edgeKey = measurementV2UsageEdgeKey(edge)
     const usage = { edge, assignment: assignments.get(edgeKey), queryText: queryTexts.get(edge.queryId), marketKeys: marketKeys.get(edgeKey) ?? [] }
     usages.push(usage); append(usagesByNodeTarget, pairKey(edge.executionNodeKey, edge.targetKey), usage)
+    if (usage.assignment?.queryClass === 'non-brand') append(nonBrandTexts, edge.targetKey, usage.queryText ?? nodes.get(edge.executionNodeKey)?.queryText ?? '')
   }
-  const indexed: IndexedPlan = { revision: row.revision, plan, usages, nodes, targets, usagesByNodeTarget, groupKeys }
+  const nonBrandQueries = new Map([...nonBrandTexts].map(([targetKey, texts]) => [targetKey, evaluatorNonBrandQueries(texts)]))
+  const indexed: IndexedPlan = { revision: row.revision, plan, usages, nodes, targets, usagesByNodeTarget, groupKeys, nonBrandQueries }
   cache.set(versionId, indexed)
   return indexed
 }

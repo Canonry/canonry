@@ -8,6 +8,7 @@ import {
   prepareBrandMatchText,
   textContainsBrandAlias,
   textContainsAnyBrandAlias,
+  textWritesAnyBrandAlias,
 } from '../src/brand-matching.js'
 import { answerProseForMentions } from '../src/answer-prose.js'
 import { determineAnswerMentioned } from '../src/answer-visibility.js'
@@ -34,6 +35,19 @@ describe('brand identity matching', () => {
   it('normalizes Unicode compatibility and composed forms', () => {
     expect(textContainsBrandAlias('CAFÉ Canon is open.', 'Cafe\u0301 Canon')).toBe(true)
     expect(textContainsAnyBrandAlias('株式会社カノンリーを選ぶ', ['カノンリー'])).toBe(true)
+  })
+
+  it('tells a name written as given from the same name spaced another way', () => {
+    const names = ['Vexlo IQ', 'VIQ', 'vexlo.example']
+    for (const text of ['Vexlo IQ is a lead platform.', 'Is VEXLO-IQ any good?', 'Try **Vexlo IQ** today.', 'The VIQ plan is cheaper.', 'See www.vexlo.example for prices.']) {
+      expect(textWritesAnyBrandAlias(text, names), text).toBe(true)
+    }
+    for (const text of ['VexloIQ is a lead platform.', 'Vexlo sells an IQ test.', 'Vexlo IQs are rising.', 'The vexlo iqaluit office.', '']) {
+      expect(textWritesAnyBrandAlias(text, names), text).toBe(false)
+    }
+    // Mention detection reads the first of those as the brand all the same.
+    expect(textContainsAnyBrandAlias('VexloIQ is a lead platform.', names)).toBe(true)
+    expect(textWritesAnyBrandAlias('Vexlo IQ is a lead platform.', [])).toBe(false)
   })
 
   it('never treats edit-distance neighbors as the same identity', () => {
