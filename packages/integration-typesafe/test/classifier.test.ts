@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { createHash } from 'node:crypto'
 import { canonicalSentimentJson } from '@canonry/canonry-contracts'
 import { buildJevSentimentRequest, createTypeSafeClassifier } from '../src/classifier.js'
+import { frozenSentimentEvaluationDefinitionId } from '../src/evaluation.js'
 import type { JevRequest } from '../src/client.js'
 import { inputFixture, responseFixture } from './fixtures.js'
 
@@ -111,6 +112,21 @@ describe('subject-specific stance and evidence classification', () => {
 })
 
 describe('request budget and evaluator identity', () => {
+  it('pins the questions and identity options sent under this template version', () => {
+    // Different wording is a different evaluator: give it a new identityVersion in both packages, and compare the two live before release.
+    expect(frozenSentimentEvaluationDefinitionId()).toBe('3fab225abb91b732317cfae105880f7d1db598dcda602c77ec388ee56bc2c2e7')
+    const options = (sourceText: string) => {
+      const built = buildJevSentimentRequest({ ...inputFixture(), sourceText, sourceTextHash: createHash('sha256').update(sourceText).digest('hex'), sentences: [{ id: 's1', text: sourceText, start: 0, end: sourceText.length }] })
+      return built.ok ? built.request.questions.identity.criteria : built
+    }
+    const named = {
+      correct: 'The answer names or discusses the intended subject, even briefly, beside others with a similar name, or only to say it found little about it.',
+      wrong: 'The answer uses the name only for something else (a different company, product, place or person, or an ordinary word or term), or covers only others with a similar name.',
+      ambiguous: 'The answer does not make clear whether it means the intended subject.',
+    }
+    expect(options('North Hall is quiet.')).toEqual(named)
+    expect(options('South Hall is quiet.')).toEqual({ ...named, absent: 'The answer does not name or describe the intended subject.' })
+  })
   it.each(['unknown-evidence', 'legacy-schema'] as const)('rejects unsupported evaluator templates before dispatch: %s', async variant => {
     const input = inputFixture()
     if (variant === 'unknown-evidence') input.definition.evidenceVersion = 'unimplemented-v2'
@@ -135,6 +151,53 @@ describe('request budget and evaluator identity', () => {
   })
 })
 
+
+describe('an answer that writes the subject\'s name', () => {
+  // An evaluator with fixed beliefs that, like the real one, can pick only among the options it is offered.
+  function mostly(beliefs: Record<string, number>) {
+    const offered: string[][] = []
+    const instance = createTypeSafeClassifier({ apiKey: 'synthetic-secret', fetch: async (_url, init) => {
+      const request: JevRequest = JSON.parse(String(init?.body))
+      const keys = Object.keys(request.questions.identity.criteria)
+      offered.push(keys)
+      return Response.json(responseFixture(request, { identity: keys.reduce((best, key) => (beliefs[key] ?? 0) > (beliefs[best] ?? 0) ? key : best), judgment: 'factual', complaint: 'absent' }))
+    } })
+    return { instance, offered }
+  }
+  function answer(sourceText: string, queryClass: 'branded' | 'non-brand' = 'branded') {
+    const input = inputFixture()
+    input.subject.aliases = ['North Hall', 'NH']
+    input.subject.qualifiedAliases = ['The Old Mill']
+    input.context.queryClass = queryClass
+    input.sourceText = sourceText
+    input.sourceTextHash = createHash('sha256').update(sourceText).digest('hex')
+    input.sentences = [{ id: 's1', text: sourceText, start: 0, end: sourceText.length }]
+    return input
+  }
+  it.each([
+    ['branded', 'North Hall is a lecture theatre on the university campus.'],
+    ['branded', 'Is **North-Hall** open? The council rents it out for exams ([timetable](https://exams.example/halls)).'],
+    ['non-brand', 'North Hall is a lecture theatre on the university campus.'],
+    ['branded', 'The Old Mill is a museum outside the city.'],
+  ] as const)('is about the subject or a namesake, so a %s verdict is never "not mentioned": %s', async (queryClass, sourceText) => {
+    const { instance, offered } = mostly({ absent: 0.5, wrong: 0.4, correct: 0.1 })
+    expect(await instance.classify(answer(sourceText, queryClass))).toMatchObject({ kind: 'abstained', outcome: 'wrong-subject' })
+    expect(offered).toEqual([['correct', 'wrong', 'ambiguous']])
+  })
+  it.each([
+    ['branded', 'a link address only', 'Try South Hall instead ([listing](https://rentals.example/north-hall)).'],
+    ['branded', 'no name at all', 'I could not find that building.'],
+    // Every Property of a portfolio can share its site, so the address alone names none of them.
+    ['branded', 'its web address only', 'The operator lists its buildings at north.example.'],
+    ['branded', 'an alias too short to count', 'NH is the postal code for New Hampshire.'],
+    // Counted as the brand by mention detection, but not a spelling the evaluator was given.
+    ['non-brand', 'the name spaced another way', 'NorthHall is a good choice in Chicago.'],
+  ] as const)('still lets a %s answer be "not mentioned" when it writes %s', async (queryClass, _label, sourceText) => {
+    const { instance, offered } = mostly({ absent: 0.5, wrong: 0.4, correct: 0.1 })
+    expect(await instance.classify(answer(sourceText, queryClass))).toMatchObject({ kind: 'abstained', outcome: 'subject-not-mentioned' })
+    expect(offered).toEqual([['correct', 'wrong', 'ambiguous', 'absent']])
+  })
+})
 
 describe('non-brand intended-subject boundaries', () => {
   function nonBrand(sourceText?: string) {
@@ -185,7 +248,7 @@ describe('non-brand intended-subject boundaries', () => {
   it.each(['wrong', 'ambiguous', 'absent'])('never counts a provider stance when identity is %s', async identity => {
     const outcomes = { wrong: 'wrong-subject', ambiguous: 'ambiguous-subject', absent: 'subject-not-mentioned' }
     const { instance, requests } = classifier({ identity, stance: 'unfavorable' })
-    expect(await instance.classify(nonBrand())).toMatchObject({ kind: 'abstained', outcome: outcomes[identity as keyof typeof outcomes] })
+    expect(await instance.classify(nonBrand('NorthHall is a poor choice.'))).toMatchObject({ kind: 'abstained', outcome: outcomes[identity as keyof typeof outcomes] })
     expect(requests).toHaveLength(1)
   })
   it('keeps opposite opinions attached to the frozen intended subject', async () => {
@@ -243,9 +306,10 @@ describe('non-brand intended-subject boundaries', () => {
     expect(await instance.classify(input)).toMatchObject({ kind: 'abstained', outcome: 'ambiguous-judgment' })
     expect(requests).toHaveLength(0)
   })
-  it.each([['identityVersion', 'qualified-subject-v2'], ['segmentationVersion', 'sentence-spans-v1']] as const)('refuses a definition frozen before the current %s revision', async (field, previous) => {
+  it.each([['identityVersion', 'qualified-subject-v2'], ['identityVersion', 'qualified-subject-v3'], ['segmentationVersion', 'sentence-spans-v1']] as const)('refuses a definition frozen before the current template: %s %s', async (field, previous) => {
     // v2 identity sent Simple non-brand answers only when they printed an alias or domain, never the
-    // display name alone; v1 segmentation split after abbreviations and list markers.
+    // display name alone; v3 never said what the subject offers; v1 segmentation split after
+    // abbreviations and list markers.
     const input = nonBrand()
     input.definition[field] = previous
     const { instance, requests } = classifier()

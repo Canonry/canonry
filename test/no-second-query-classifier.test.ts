@@ -93,6 +93,7 @@ describe('canonry-guards/no-second-query-classifier', () => {
       },
       { code: 'const isBranded = contracts.textContainsBrandAlias(keyword, alias)', errors: [{ messageId: 'brandMatchOnQueryText' }] },
       { code: 'const keys = matchedAliasKeys(matcher, frozen.queryText ?? "")', errors: [{ messageId: 'brandMatchOnQueryText' }] },
+      { code: 'const isBranded = textWritesAnyBrandAlias(row.query, names)', errors: [{ messageId: 'brandMatchOnQueryText' }] },
     ],
   })
 })

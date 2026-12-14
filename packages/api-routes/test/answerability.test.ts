@@ -26,7 +26,7 @@ import {
   trafficSources,
   type DatabaseClient,
 } from '@canonry/canonry-db'
-import { answerabilityDtoSchema, answerabilitySignalSchema, calendarDateRange, canonicalMeasurementPlanV2Json, type AnswerabilityDto, type AnswerabilitySignalDto } from '@canonry/canonry-contracts'
+import { answerabilityDtoSchema, answerabilitySignalSchema, calendarDateRange, canonicalMeasurementPlanV2Json, createSentimentEvaluationDefinition, type AnswerabilityDto, type AnswerabilitySignalDto } from '@canonry/canonry-contracts'
 import { apiRoutes, type ApiRoutesOptions } from '../src/index.js'
 import type { GoogleConnectionStore } from '../src/google.js'
 import { measurementPlanV2Fixture } from './measurement-plan-v2-fixture.js'
@@ -301,7 +301,8 @@ describe('GET /projects/:name/answerability', () => {
   it('reads sentiment as off, rated, or behind while ratings are still open', async () => {
     expect(signal((await read('?signals=sentiment')).body, 'sentiment')).toMatchObject({ state: 'not-set-up', reason: 'Sentiment is off for this project.' })
 
-    db.insert(sentimentDefinitions).values({ id: 'def-1', contentHash: 'h', requestedModel: 'model', definition: {}, createdAt: ago(10) }).run()
+    const definition = createSentimentEvaluationDefinition()
+    db.insert(sentimentDefinitions).values({ id: 'def-1', contentHash: 'h', requestedModel: definition.requestedModel, definition, createdAt: ago(10) }).run()
     db.insert(sentimentSettings).values({ projectId: PROJECT_ID, enabled: true, evaluationDefinitionId: 'def-1', configuration: {}, updatedAt: ago(10) }).run()
     expect(signal((await read('?signals=sentiment')).body, 'sentiment')).toMatchObject({ state: 'empty', reason: 'No check has been rated yet.' })
 
@@ -322,6 +323,29 @@ describe('GET /projects/:name/answerability', () => {
       state: 'stale',
       reason: `1 answer is still waiting for a rating; the latest rated check is from ${ago(3).slice(0, 10)}.`,
     })
+  })
+
+  it('reads sentiment as behind while the project stays on an earlier evaluator, which rates no new check', async () => {
+    const current = createSentimentEvaluationDefinition()
+    for (const [id, definition] of [['def-old', { ...current, identityVersion: 'qualified-subject-v3' }], ['def-new', current]] as const) {
+      db.insert(sentimentDefinitions).values({ id, contentHash: id, requestedModel: definition.requestedModel, definition, createdAt: ago(10) }).run()
+    }
+    db.insert(sentimentSettings).values({ projectId: PROJECT_ID, enabled: true, evaluationDefinitionId: 'def-old', configuration: {}, updatedAt: ago(10) }).run()
+    const waiting = 'The sentiment evaluator changed, so new checks are not rated until sentiment is turned on again.'
+    const nextStep = 'An operator can turn sentiment on (canonry_sentiment_configure).'
+    expect(signal((await read('?signals=sentiment')).body, 'sentiment')).toMatchObject({ state: 'empty', reason: waiting, nextStep })
+
+    const runId = addRun({ createdAt: ago(3) })
+    addSnapshot(runId, 'w1')
+    db.insert(sentimentWorkItems).values({ id: 'w1', projectId: PROJECT_ID, runId, snapshotId: `snap-${runId}-w1`, sourceTextHash: 's', subjectHash: 'b', evaluationDefinitionId: 'def-old', enablementEpoch: 0, input: {}, edges: [], status: 'completed', createdAt: ago(3), updatedAt: ago(3) }).run()
+    db.insert(sentimentResults).values({ workItemId: 'w1', projectId: PROJECT_ID, outcome: 'favorable', result: {}, completedAt: ago(3) }).run()
+    expect(signal((await read('?signals=sentiment')).body, 'sentiment')).toMatchObject({
+      state: 'stale', reason: `${waiting} Earlier ratings stay stored; the latest rated check is from ${ago(3).slice(0, 10)}.`, nextStep, stored: { checks: 1 }, lastUpdatedAt: ago(3),
+    })
+
+    // Turned on again: the same stored rating is current.
+    db.update(sentimentSettings).set({ evaluationDefinitionId: 'def-new' }).run()
+    expect(signal((await read('?signals=sentiment')).body, 'sentiment')).toMatchObject({ state: 'ready', reason: null, lastUpdatedAt: ago(3) })
   })
 
   it('refuses half a period, a reversed period and an unknown signal', async () => {

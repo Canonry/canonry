@@ -302,6 +302,19 @@ describe('class-separated sentiment headlines', () => {
     expect(comparison.refusalReasons).toContain('source-scope-changed')
   })
 
+  it('shows the non-brand queries an answer was judged with, and none for one judged before the evaluator got them', () => {
+    simple('earlier'); simple('current')
+    admit('earlier', 'branded'); admit('current', 'branded'); finish()
+    const work = db.select().from(sentimentWorkItems).where(eq(sentimentWorkItems.runId, 'earlier')).get()!
+    const input = storedSentimentClassifierInputSchema.parse(work.input)
+    const { nonBrandQueries, ...context } = input.context
+    expect(nonBrandQueries).toEqual(['best service options'])
+    db.update(sentimentWorkItems).set({ input: { ...input, context } }).where(eq(sentimentWorkItems.id, work.id)).run()
+    const shown = (runId: string) => JSON.parse(JSON.stringify(service.evidence('p', sentimentSelectionSchema.parse({ runId, queryClass: 'branded' }), 10).items[0]!.context))
+    expect(shown('current').nonBrandQueries).toEqual(['best service options'])
+    expect(shown('earlier')).not.toHaveProperty('nonBrandQueries')
+  })
+
   it('reads legacy theme-bearing stored definitions without mutating them and explicitly upgrades only current configuration', () => {
     simple('legacy')
     const old = { ...createSentimentEvaluationDefinition(), schemaVersion: 1 as const, verdictVersion: 'stance-v1', identityVersion: 'qualified-subject-v1', themes: [{ id: 'retired', name: 'Retired theme' }], questions: { ...createSentimentEvaluationDefinition().questions, theme: 'Frozen old theme question' } }

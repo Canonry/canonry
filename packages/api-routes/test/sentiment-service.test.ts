@@ -584,7 +584,7 @@ describe('sentiment service reads', () => {
 
   it('discloses every category of data a request sends to TypeSafe', () => {
     const { disclosure } = service.settings('p')
-    for (const sent of ['answer\'s text', 'subject identity', 'qualified aliases', 'tracked query text', 'query class', 'answer engine', 'requested and served models', 'location', 'identifiers']) expect(disclosure).toContain(sent)
+    for (const sent of ['answer\'s text', 'subject identity', 'qualified aliases', 'tracked query text', 'query class', 'up to 12 of the subject\'s tracked non-brand queries', 'answer engine', 'requested and served models', 'location', 'identifiers']) expect(disclosure).toContain(sent)
     expect(disclosure).not.toContain('\u2014')
   })
 

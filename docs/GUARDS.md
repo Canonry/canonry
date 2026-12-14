@@ -26,7 +26,7 @@ A tracked query is branded or non-brand through `compileQueryClassifier(effectiv
 
 1. A conditional that turns something that is not a class into the two class literals: `nameHit ? 'branded' : 'non-brand'`.
 2. A function that produces both class literals without comparing against one, whether it returns them, holds them in a variable (`let cls = 'non-brand'; if (hit) cls = 'branded'`) or writes them onto a row (`row.queryClass = 'branded'` in one branch, `'non-brand'` in the other).
-3. A brand matcher primitive (`matcherMatchesText`, `matchedAliasKeys`, `textContainsBrandAlias`, `textContainsAnyBrandAlias`) whose text argument is named for a query (`query`, `queryText`, `row.query`, `keyword`, `q`).
+3. A brand matcher primitive (`matcherMatchesText`, `matchedAliasKeys`, `textContainsBrandAlias`, `textContainsAnyBrandAlias`, `textWritesAnyBrandAlias`) whose text argument is named for a query (`query`, `queryText`, `row.query`, `keyword`, `q`).
 
 Code that maps a class it was given is left alone: a test that compares against `'branded'` or `'non-brand'`, or a `switch` over a class, reads a class and does not derive one. The two exempt files are the classifier itself and `query-categorize.ts`, which sorts Search Console queries into its own enum (brand, lead-gen, industry, other) and is not the class of a tracked query. `test/no-second-query-classifier.test.ts` pins what the rule reports and what it leaves alone.
 

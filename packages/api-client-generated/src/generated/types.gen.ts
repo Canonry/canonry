@@ -1399,6 +1399,7 @@ export type SentimentEvidencePage = {
                 country: string;
                 timezone?: string;
             } | null;
+            nonBrandQueries?: Array<string>;
         };
         evaluationDefinitionId: string;
         outcome: 'favorable' | 'mixed' | 'unfavorable' | 'factual' | 'subject-not-mentioned' | 'wrong-subject' | 'ambiguous-subject' | 'ambiguous-judgment' | 'subject-not-applicable' | 'unsupported-language' | 'missing-source-text' | 'input-too-large' | 'invalid-conclusion-evidence' | 'pending' | 'running' | 'waiting-to-retry' | 'failed' | 'canceled';

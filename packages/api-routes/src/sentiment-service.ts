@@ -2,7 +2,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
 import { and, desc, eq, inArray, isNotNull, isNull, lt, ne, or, sql, type SQL } from 'drizzle-orm'
 import { rankCriticizedProperties,
   aggregateSentiment, AppError, compareText, canonicalSentimentJson, createSentimentEvaluationDefinition, hasCurrentSentimentTemplate,
-  emptySentimentCounts, notFound, SENTIMENT_ATTEMPT_PAGE_DEFAULT, SENTIMENT_INTERVAL_LIMITATION, SENTIMENT_QUERY_PAGE_DEFAULT, SentimentOutcomes, sentimentEvaluatorProvider,
+  emptySentimentCounts, notFound, SENTIMENT_ATTEMPT_PAGE_DEFAULT, SENTIMENT_INTERVAL_LIMITATION, SENTIMENT_NON_BRAND_QUERY_LIMIT, SENTIMENT_QUERY_PAGE_DEFAULT, SentimentOutcomes, sentimentEvaluatorProvider,
   sentimentBackfillSelectionSchema, sentimentSelectionSchema, storedSentimentClassifierInputSchema, parseStoredMeasurementPlanAnyVersion, storedSentimentClassifierOutputSchema,
   storedSentimentEvaluationDefinitionSchema, sentimentJobSchema, sentimentOutcomeSchema, sentimentSettingsUpdateSchema,
   validationError, type SentimentBackfillPreview, type SentimentBackfillSelection, type SentimentClassifierInput,
@@ -48,7 +48,7 @@ type AttemptCursor = { kind: 'attempt-page'; projectId: string; jobId: string; a
 type AttemptRow = typeof sentimentAttempts.$inferSelect
 type JobTally = { counts: SentimentCounts; selected: number }
 type Aggregate = { summary: Omit<SentimentSummary, 'queries'>; queries: SentimentQueryRow[]; total: number; next: RowKey | null }
-const DISCLOSURE = 'English sentiment classification. Enabling sends each stored answer\'s text to TypeSafe with the frozen subject identity (name, aliases, qualified aliases and URLs), the tracked query text and query class, the answer engine with its requested and served models, the location, and internal query, subject, Property, group and market identifiers.'
+const DISCLOSURE = `English sentiment classification. Enabling sends each stored answer's text to TypeSafe with the frozen subject identity (name, aliases, qualified aliases and URLs), the tracked query text and query class, up to ${SENTIMENT_NON_BRAND_QUERY_LIMIT} of the subject's tracked non-brand queries, the answer engine with its requested and served models, the location, and internal query, subject, Property, group and market identifiers.`
 const FULL_ROWS: RowDetail = { include: new Set(['assessments', 'locations']), limit: null, after: null }
 /** Every query row without per-engine or location detail; that detail stays on the paged summary read. */
 const COMPACT_ROWS: RowDetail = { include: new Set(), limit: null, after: null }
@@ -294,7 +294,8 @@ export class SentimentService {
       const primary = edges[0]!
       // Reads project only the selected usage edges; the canonical frozen input retains all of them.
       const projected = sentimentClassifierIdentity({ ...member, edges }).context
-      const context = { ...input.context, ...projected, queryText: primary.queryText }
+      // The non-brand queries stay the stored ones: an answer rated before the evaluator got them shows none.
+      const context = { ...input.context, ...projected, queryText: primary.queryText, nonBrandQueries: input.context.nonBrandQueries }
       const evidence: SentimentEvidenceItem = { assessmentId: work.id, runId: work.runId, sourceSnapshotId: work.snapshotId, sourceText: input.sourceText, sourceTextHash: work.sourceTextHash, subject: input.subject, subjectHash: work.subjectHash, context, evaluationDefinitionId: work.evaluationDefinitionId, outcome: item.outcome, conclusion: classification?.kind === 'classified' ? classification.conclusion : [], complaint: classification?.kind === 'classified' ? classification.complaint : null, returnedModel: item.returnedModel, reason: item.reason }
       return [{ ...item, input, evidence } satisfies DetailedItem]
     })

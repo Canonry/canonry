@@ -11,7 +11,8 @@ function response(model: string = 'typesafe/jev-1.13-20260917') {
   return {
     model, usage: { input_tokens: 357, output_tokens: 38 },
     answers: {
-      identity: { type: 'choice', choice: 'correct', probabilities: { correct: 1, wrong: 0, absent: 0, ambiguous: 0 }, confidence: 1 },
+      // The fixture answer writes the subject's name, so the request offers no `absent` identity.
+      identity: { type: 'choice', choice: 'correct', probabilities: { correct: 1, wrong: 0, ambiguous: 0 }, confidence: 1 },
       judgment: { type: 'choice', choice: 'judged', probabilities: { judged: 1, factual: 0, ambiguous: 0 }, confidence: 1 },
       stance: { type: 'choice', choice: 'favorable', probabilities: { favorable: 1, mixed: 0, unfavorable: 0 }, confidence: 1 },
       conclusion: { type: 'choice', choice: 's1', probabilities: { absent: 0, s1: 1, s2: 0 }, confidence: 1 },
