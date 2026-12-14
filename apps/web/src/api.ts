@@ -307,10 +307,17 @@ export function appendEmbedRenderToken(url: string): string {
     : `${parsed.pathname}${parsed.search}${parsed.hash}`
 }
 
-function requestWithUrl(request: Request, url: string): Request {
-  const init: RequestInit & { duplex?: 'half' } = {
+/**
+ * Copy a request to another address. The body is copied as bytes, never as the
+ * `request.body` stream: Firefox has no `Request.body`, so the copy would be
+ * empty, and Safari before 27.3 refuses to send a stream.
+ */
+async function requestWithUrl(request: Request, url: string): Promise<Request> {
+  const canHaveBody = request.method !== 'GET' && request.method !== 'HEAD'
+  return new Request(url, {
     method: request.method,
     headers: request.headers,
+    body: canHaveBody ? await request.arrayBuffer() : undefined,
     cache: request.cache,
     credentials: request.credentials,
     integrity: request.integrity,
@@ -320,12 +327,7 @@ function requestWithUrl(request: Request, url: string): Request {
     referrer: request.referrer,
     referrerPolicy: request.referrerPolicy,
     signal: request.signal,
-  }
-  if (request.body) {
-    init.body = request.body
-    init.duplex = 'half'
-  }
-  return new Request(url, init)
+  })
 }
 
 /**
