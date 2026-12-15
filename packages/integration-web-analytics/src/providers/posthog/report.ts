@@ -1,4 +1,4 @@
-import { asRecord, isCalendarDate, normalizeHostname, WebAnalyticsSignals, WEB_ANALYTICS_UNKNOWN_LANDING_PAGE } from '@canonry/canonry-contracts'
+import { asRecord, isCalendarDate, normalizeHostname, validationError, WebAnalyticsSignals, WEB_ANALYTICS_UNKNOWN_LANDING_PAGE } from '@canonry/canonry-contracts'
 import { WebAnalyticsAdapterError } from '../../core/report.js'
 import type { WebAnalyticsDateRange, WebAnalyticsReport, WebAnalyticsReportRow } from '../../core/types.js'
 
@@ -7,45 +7,55 @@ const COLUMNS = ['day', 'signal', 'source', 'host', 'pathname', 'sessions']
 
 /**
  * Fixed rolling report. Avoid creating project variables or sending arbitrary
- * SQL to /query. Two extra dates cover UTC vs project day and cache rollover.
+ * SQL to /query. Pad both ends for the project timezone and cache rollover.
  * All non-candidate traffic shares one anonymous bucket per day. The shared
  * matcher makes the final decision on candidates, including lookalikes.
  */
 export function sessionQuery(fragments: readonly string[], host?: string, omitPages = false): string {
+  if (host !== undefined && normalizeHostname(host) !== host) {
+    throw validationError('Use an exact lowercase entry hostname without a scheme or path.', { field: 'host' })
+  }
   const tokens = fragments.map(value => {
     if (!/^[a-z0-9.-]+$/.test(value)) throw new WebAnalyticsAdapterError('PostHog', 'invalid source fragment')
     return `'${value}'`
   }).join(', ')
+  // path() can mistake a slash in a query or fragment for a homepage path.
+  // Strip the fragment first (it can itself contain '?'). Check for literal
+  // backslashes via unhex so JS, HogQL and ClickHouse agree on the character.
   return `SELECT
   session_day AS day,
   if(candidate, entry_signal, 'other') AS signal,
   if(candidate, entry_source, '') AS source,
-  ${omitPages ? "''" : "if(candidate, entry_host, '')"} AS host,
+  ${omitPages ? "''" : "if(candidate AND entry_path != '', entry_host, '')"} AS host,
   ${omitPages ? "''" : "if(candidate, entry_path, '')"} AS pathname,
   count() AS sessions
 FROM (
-  SELECT session_day, entry_signal, entry_source, entry_host, entry_path,
+  SELECT session_day, entry_signal, entry_source, entry_host,
+    if(raw_path = '' AND entry_host != '', '/',
+      if(NOT startsWith(raw_path, '/') OR position(raw_path, unhex('5C')) > 0
+        OR match(raw_path, '([?#@]|%40|[0-9]{6,}|[0-9a-fA-F-]{24,})'), '', raw_path)) AS entry_path,
     multiSearchAnyCaseInsensitive(entry_source, [${tokens}]) AS candidate
   FROM (
     SELECT
       toString(toDate(started_at)) AS session_day,
       lower(domain(entry_url)) AS entry_host,
-      if(match(raw_path, '(@|%40|[0-9]{6,}|[0-9a-fA-F-]{24,})'), '', raw_path) AS entry_path,
+      path(entry_url) AS raw_path,
       if(no_referrer, 'utm', 'referrer') AS entry_signal,
-      if(no_referrer, campaign, if(match(referring_host, '^[a-z0-9_.-]{1,255}(:[0-9]{1,5})?$'), referring_host, '')) AS entry_source
+      if(no_referrer, if(match(campaign, '^[a-zA-Z0-9_.-]{1,100}$'), campaign, ''),
+        if(match(referring_host, '^[a-z0-9_.-]{1,255}(:[0-9]{1,5})?$'), referring_host, '')) AS entry_source
     FROM (
       SELECT
-        $start_timestamp AS started_at, coalesce($entry_current_url, '') AS entry_url,
-        path(coalesce($entry_current_url, '')) AS raw_path,
+        $start_timestamp AS started_at,
+        cutQueryString(cutFragment(coalesce($entry_current_url, ''))) AS entry_url,
         lower(trim(coalesce($entry_referring_domain, ''))) AS referring_host,
-        if(match(trim(coalesce($entry_utm_source, '')), '^[a-zA-Z0-9_.-]{1,100}$'), trim($entry_utm_source), '') AS campaign,
+        trim(coalesce($entry_utm_source, '')) AS campaign,
         lower(trim(coalesce($entry_referring_domain, ''))) IN ('', '$direct', 'direct', '(direct)') AS no_referrer
       FROM sessions
       WHERE $pageview_count > 0
         AND $start_timestamp >= subtractDays(today(), 31)
-        AND $start_timestamp < today() + INTERVAL 1 DAY${host ? `\n        AND lower(domain(coalesce($entry_current_url, ''))) = '${host}'` : ''}
+        AND $start_timestamp < today() + INTERVAL 2 DAY
     )
-  )
+  )${host ? `\n  WHERE entry_host = '${host}'` : ''}
 )
 GROUP BY day, signal, source, host, pathname
 ORDER BY day, signal, source, host, pathname`
@@ -64,7 +74,7 @@ export function parseSessionReport(input: unknown, name: string, range?: WebAnal
     invalid('unexpected Endpoint version or report columns')
   }
   if (result.hasMore !== false || result.results.length >= REPORT_LIMIT) {
-    invalid('incomplete session breakdown. Check the Endpoint result limit or narrow the entry host.')
+    invalid('incomplete session breakdown. Check the Endpoint result limit, narrow the entry host or reconnect with landingPages=omit.')
   }
   const rows: WebAnalyticsReportRow[] = []
   const counts = new Map<string, number>()
