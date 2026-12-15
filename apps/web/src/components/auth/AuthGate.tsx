@@ -57,22 +57,26 @@ export const SETUP_ROOT_KEY_COPY = {
  * The person in front of it is an agency's client on the agency's own site:
  * those forms are not theirs to use, and nothing in the frame can renew its
  * link, so there is no button. The agency's page has to open it again.
+ *
+ * It names no cause. A hosted frame gets here from a failed first read or a
+ * refused key, never from a link that ran out (the proxy answers those reads
+ * with 403), so a line like "open too long" would be wrong every time.
  */
 export const EMBED_RELOAD_COPY = {
   heading: 'Reload the page to go on',
-  /** Shown only when the view had been open and its session ended. */
-  ended: 'This view has been open too long',
 } as const
 
-/** The reload message, in the embed's own shell and theme, like the dashboard it replaces. */
-function EmbedReload({ ended }: { ended: boolean }) {
+/**
+ * The reload message, in the embed's own shell and theme, like the dashboard it
+ * replaces. Keep it in step with the embed shell in `RootLayout` (`src/App.tsx`).
+ */
+function EmbedReload() {
   const theme = getEmbedConfig()?.theme
   return (
     <div className="app-shell app-shell-embed" data-theme={embedThemeMode(theme)} style={embedThemeStyle(theme)}>
       <main className="page-shell">
         <div className="embed-view-unavailable" role="status">
           <h1 className="text-heading-20 text-primary">{EMBED_RELOAD_COPY.heading}</h1>
-          {ended ? <p className="mt-2">{EMBED_RELOAD_COPY.ended}</p> : null}
         </div>
       </main>
     </div>
@@ -541,9 +545,8 @@ export function AuthGate() {
 
   // An embed that is not signed in never shows a form, whichever way it got
   // here: a first session read that failed or said no, a 401, or a re-check.
-  // The reason line needs a session that ended, so it is absent at first load.
   if (authState !== 'checking' && isEmbed()) {
-    return <EmbedReload ended={sessionExpired} />
+    return <EmbedReload />
   }
 
   const trimmedPassword = password.trim()

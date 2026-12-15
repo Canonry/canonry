@@ -393,10 +393,14 @@ available.
 An embedded dashboard never shows the sign-in, setup or account form. When
 its first session read fails or says nobody is signed in, or a request answers
 401 while it is open, the frame shows "Reload the page to go on" in the embed's
-theme, with no button: the page that holds the frame has to open it again.
-When the view had been open, it adds "This view has been open too long". A 403
+theme, with no button: the page that holds the frame has to open it again. A 403
 does not end the session; the part of the page that could not load shows its
 own error.
+
+If the message comes back after every reload, the engine is not answering, is
+refusing the key behind the embed (a 401), or asks for a sign-in the frame
+cannot give (a dashboard password or named accounts). Check the engine, that
+key and its sign-in settings.
 
 ### Embedded query editing
 

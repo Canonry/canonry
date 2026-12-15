@@ -779,6 +779,12 @@ describe('AuthGate', () => {
       account: { authRequired: boolean; user: typeof CLIENT | null } | 'proxy-403'
       /** `/session`; `unreachable` is the proxy's 502 while the engine restarts. */
       session: { authenticated: boolean; setupRequired?: boolean } | 'unreachable'
+      /**
+       * Every other read. `refused` is the engine's 401 for a revoked or unknown
+       * key, which the proxy passes through. A hosted engine needs no dashboard
+       * password, so its `/session` still says signed in.
+       */
+      data?: 'refused'
     }
 
     type Refusal = {
@@ -810,6 +816,11 @@ describe('AuthGate', () => {
         event: 'accounts are in use and nobody is signed in',
         server: { account: { authRequired: true, user: null }, session: { authenticated: false } },
         form: { heading: 'Sign in to Canonry', field: 'Name' },
+      },
+      {
+        event: 'the engine refuses the key behind the embed',
+        server: { account: 'proxy-403', session: { authenticated: true }, data: 'refused' },
+        form: { heading: 'Sign in to Canonry', field: 'Password' },
       },
       {
         event: 'a request answers 401',
@@ -849,6 +860,9 @@ describe('AuthGate', () => {
             ? jsonResponse({ error: { code: 'UPSTREAM_UNREACHABLE', message: 'dashboard is unavailable' } }, 502)
             : jsonResponse(server.session)
         }
+        if (server.data === 'refused') {
+          return jsonResponse({ error: { code: 'AUTH_INVALID', message: 'Invalid API key' } }, 401)
+        }
         return dashboardFallback(url)
       })
       if (then?.via === 're-check') {
@@ -873,9 +887,9 @@ describe('AuthGate', () => {
       await refuse(refusal)
 
       const heading = await screen.findByRole('heading', { level: 1, name: EMBED_RELOAD_COPY.heading })
-      // The reason shows only when the view had been open; at first load it never was.
-      if (refusal.then) expect(screen.getByText(EMBED_RELOAD_COPY.ended)).toBeTruthy()
-      else expect(screen.queryByText(EMBED_RELOAD_COPY.ended)).toBeNull()
+      // It names no cause. A hosted frame gets here from a failed read or a
+      // refused key, never from a link that ran out (the proxy answers 403).
+      expect(heading.closest('[role="status"]')?.textContent).toBe(EMBED_RELOAD_COPY.heading)
       // Nothing to sign in with or press, no Canonry logo, in the embed's own theme.
       expect(document.body.querySelector('form, input, button')).toBeNull()
       expect(screen.queryByTestId('auth-brand')).toBeNull()
