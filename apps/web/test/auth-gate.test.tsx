@@ -853,6 +853,8 @@ describe('AuthGate', () => {
 
     async function expectReloadMessage() {
       const heading = await screen.findByRole('heading', { level: 1, name: EMBED_RELOAD_COPY.heading })
+      // In a status box, like the embed's other messages.
+      expect(heading.closest('[role="status"]')).not.toBeNull()
       // The page shows the heading and nothing else. No cause: a hosted frame
       // gets here from a failed read or a refused key, never from a link that
       // ran out (the proxy answers 403). Nothing to sign in with or press, and
