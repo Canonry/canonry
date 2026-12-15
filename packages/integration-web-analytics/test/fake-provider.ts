@@ -71,3 +71,4 @@ export function createFakeWebAnalyticsProvider(options: {
 
 /** Amplitude's documentation-derived responses, for other packages' end-to-end tests. */
 export { DATES as AMPLITUDE_FIXTURE_DATES, fakeAmplitude } from './providers/amplitude/fixtures.js'
+export * as posthogFixture from './providers/posthog/fixtures.js'
