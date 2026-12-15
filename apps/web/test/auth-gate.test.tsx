@@ -852,10 +852,11 @@ describe('AuthGate', () => {
 
     async function expectReloadMessage() {
       const heading = await screen.findByRole('heading', { level: 1, name: EMBED_RELOAD_COPY.heading })
-      // It names no cause. A hosted frame gets here from a failed read or a
-      // refused key, never from a link that ran out (the proxy answers 403).
-      expect(heading.closest('[role="status"]')?.textContent).toBe(EMBED_RELOAD_COPY.heading)
-      // Nothing to sign in with or press, and no Canonry logo.
+      // The page shows the heading and nothing else. No cause: a hosted frame
+      // gets here from a failed read or a refused key, never from a link that
+      // ran out (the proxy answers 403). Nothing to sign in with or press, and
+      // no Canonry logo.
+      expect(document.body.textContent).toBe(EMBED_RELOAD_COPY.heading)
       expect(document.body.querySelector('form, input, button')).toBeNull()
       expect(screen.queryByTestId('auth-brand')).toBeNull()
       // The host's theme, like the dashboard it replaces: its mode and its colors.
