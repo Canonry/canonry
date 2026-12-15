@@ -27,9 +27,10 @@ it('sends the approved GBP reply once and refuses a receipt for a different atte
   const request = {
     accountName: 'accounts/123', locationName: 'locations/456',
     reviewName: 'accounts/123/locations/456/reviews/ChZDSUhNMG9nS0VJQ0F',
+    expectedReviewerName: 'Lee Rivera',
     expectedStarRating: 4, expectedUpdateTime: '2026-12-04T08:09:13.000Z',
     expectedComment: 'Great breakfast on the terrace. We appreciated the early check-in after a long flight.',
-    comment: 'Glad you enjoyed breakfast on the terrace. Thanks for staying with us!',
+    comment: 'Lee, glad you enjoyed breakfast on the terrace. Thanks for staying with us!',
     attemptId: '607381bf-0fec-437d-8e44-c039e5f4730f',
   }
   const receipt = {
@@ -48,6 +49,18 @@ it('sends the approved GBP reply once and refuses a receipt for a different atte
   vi.stubEnv('CANONRY_NO_AUTO_SKILLS_SYNC', '1')
   vi.stubGlobal('fetch', async (input: Request | string) => {
     if (typeof input === 'string') return Response.json({ basePath: '/engine/' })
+    if (new URL(input.url).pathname.endsWith('/gbp/reviews/live')) {
+      return Response.json({
+        accountName: request.accountName, locationName: request.locationName,
+        profileUrl: null, complete: true, checkedAt: receipt.updateTime,
+        supportsReviewerMatch: input.headers.get('x-canonry-reviewer-match') === 'true',
+        reviews: [{
+          reviewName: request.reviewName, reviewerName: request.expectedReviewerName,
+          comment: request.expectedComment, starRating: request.expectedStarRating,
+          updateTime: request.expectedUpdateTime, createTime: null, replyComment: null, replyUpdateTime: null,
+        }],
+      })
+    }
     calls.push(input)
     if (input.method === 'GET') return Response.json(calls.length === 6 ? saved : { ...saved, commentDigest: 'f'.repeat(64) })
     if (calls.length === 3) throw new TypeError('connection lost')
@@ -68,6 +81,11 @@ it('sends the approved GBP reply once and refuses a receipt for a different atte
     expect(JSON.parse(denied.stderr).error.code).toBe('STORED_ONLY_REFUSED')
     expect(calls).toHaveLength(0)
     vi.stubEnv('CANONRY_STORED_ONLY', '0')
+    const live = await invokeCli(['gbp', 'reviews', 'live', 'hotel', '--account', request.accountName,
+      '--location', request.locationName, '--format', 'json'])
+    expect(JSON.parse(live.stdout)).toMatchObject({
+      supportsReviewerMatch: true, reviews: [{ reviewerName: 'Lee Rivera' }],
+    })
     const accepted = await invokeCli(args)
     expect(accepted.stderr).toBe('')
     expect(JSON.parse(accepted.stdout)).toEqual(receipt)

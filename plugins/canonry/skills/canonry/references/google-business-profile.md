@@ -31,6 +31,8 @@ Run `cnry gbp reviews live <project> --account accounts/{n} --location locations
 
 Save a private JSON file with `accountName`, `locationName` and `reviewName`. Copy the live review’s `updateTime`, `starRating` and `comment` into `expectedUpdateTime`, `expectedStarRating` and `expectedComment` exactly, including a null comment. Add the approved public reply as `comment` and a new UUID as `attemptId`. Never include medical details or confirm someone is a patient.
 
+If your reply uses a name, first check that `gbp reviews live` returned `supportsReviewerMatch: true`. Copy the full `reviewerName` into `expectedReviewerName` exactly, even if the reply uses only a first name. A null value requires the reviewer to remain unnamed. Omitting the field skips the name check. If the capability is absent, leave the name out of the reply or upgrade both the CLI and server.
+
 Use `cnry gbp reviews reply <project> --request <file> --format json` with `gbp.reviews.write`. Canonry checks the live review again and refuses a changed or answered review. If the outcome is unclear, run `cnry gbp reviews attempt <project> --attempt <uuid> --review <reviewName> --digest <sha256>` with `gbp.read`. Use the lowercase SHA-256 hex digest of the exact UTF-8 reply text. This reads the saved result without contacting Google. If the result is missing or uncertain, check the Business Profile. Do not resend or invent a new attempt ID. MCP can inspect existing replies and saved attempts only.
 
 ## Hard Prerequisite: API Access Approval
