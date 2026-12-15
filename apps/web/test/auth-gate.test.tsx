@@ -870,9 +870,13 @@ describe('AuthGate', () => {
       expect(shell?.style.getPropertyValue('--canonry-embed-bg')).toBe(HOST_THEME.bg)
     }
 
+    /** Opens the gate against `server`, ends the session the way `then` says, and returns a count of reads. */
     async function refuse({ server: start, then }: Refusal) {
       const server = { ...start }
+      let reads = 0
+      const readCount = () => reads
       mockFetch((url) => {
+        reads += 1
         if (url.includes('/api/v1/auth/session')) {
           return server.account === 'proxy-403'
             ? jsonResponse({ error: { code: 'FORBIDDEN' } }, 403)
@@ -891,13 +895,16 @@ describe('AuthGate', () => {
         }
         return dashboardFallback(url)
       })
-      if (then?.via === 're-check') {
+      // Re-checks run on the minute timer, and a refused key's first reads
+      // retry on a timer a second later. Fake time keeps both inside the test:
+      // a timer still pending when it ends never fires into the next one.
+      if (then?.via === 're-check' || server.data === 'refused') {
         vi.useFakeTimers({ shouldAdvanceTime: true })
         onTestFinished(() => { vi.useRealTimers() })
       }
 
       render(<AuthGate />)
-      if (!then) return
+      if (!then) return readCount
 
       // The dashboard shows first; then its session ends.
       expect(await screen.findByRole('heading', { name: 'Overview' })).toBeTruthy()
@@ -906,6 +913,7 @@ describe('AuthGate', () => {
         if (then.via === '401') handleAuthExpired()
         else vi.advanceTimersByTime(65_000)
       })
+      return readCount
     }
 
     test.each(REFUSALS)('in an embed, when $event, it asks for a reload and shows no form', async (refusal) => {
@@ -920,6 +928,25 @@ describe('AuthGate', () => {
       expect(await screen.findByRole('heading', { level: 1, name: refusal.form.heading })).toBeTruthy()
       expect(screen.getByLabelText(refusal.form.field)).toBeTruthy()
       expect(screen.queryByText(EMBED_RELOAD_COPY.heading)).toBeNull()
+    })
+
+    test('in an embed, once the engine refuses the key, the frame stops reading', async () => {
+      const refusedKey = REFUSALS.find((refusal) => refusal.server.data === 'refused')
+      if (!refusedKey) throw new Error('REFUSALS needs a refused-key row')
+      openEmbed()
+      const reads = await refuse(refusedKey)
+      await expectReloadMessage()
+
+      // Its first reads retry once, a second later. After that it asks
+      // nothing more, however long the message stays up.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000)
+      })
+      const readsAfterRetry = reads()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5 * 60_000)
+      })
+      expect(reads()).toBe(readsAfterRetry)
     })
 
     test('in an embed, it does not ask for a reload while the first session read is pending', async () => {
