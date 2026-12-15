@@ -855,9 +855,9 @@ describe('AuthGate', () => {
       const heading = await screen.findByRole('heading', { level: 1, name: EMBED_RELOAD_COPY.heading })
       // In a status box, like the embed's other messages.
       expect(heading.closest('[role="status"]')).not.toBeNull()
-      // The page shows the heading and nothing else. No cause: a hosted frame
-      // gets here from a failed read or a refused key, never from a link that
-      // ran out (the proxy answers 403).
+      // The page shows the heading and nothing else. No cause: whatever brings
+      // a hosted frame here, it is never a link that ran out (the proxy answers
+      // those reads with 403).
       expect(document.body.textContent).toBe(EMBED_RELOAD_COPY.heading)
       // Nothing to sign in with, press or follow, and no logo or other image.
       expect(document.body.querySelector(
@@ -1035,7 +1035,7 @@ describe('AuthGate', () => {
       expect(sessionReads).toBe(readsAtMessage)
     })
 
-    // No real embed reaches the access error: the engine mints a first-run
+    // No hosted embed reaches the access error: the engine mints a first-run
     // session only for a direct request on its own machine, and the hosted
     // proxy refuses the mint. These tests drive the gate there anyway, with a
     // first-run link whose `/keys/self` check is refused, so the guard is

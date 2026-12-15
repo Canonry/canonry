@@ -58,9 +58,10 @@ export const SETUP_ROOT_KEY_COPY = {
  * those forms are not theirs to use, and nothing in the frame can renew its
  * link, so there is no button. The agency's page has to open it again.
  *
- * It names no cause. A hosted frame gets here from a failed first read or a
- * refused key, never from a link that ran out (the proxy answers those reads
- * with 403), so a line like "open too long" would be wrong every time.
+ * It names no cause. Whatever brings a hosted frame here (a failed first read,
+ * a refused key, or a sign-in the engine asks for), it is never a link that ran
+ * out: the proxy answers those reads with 403. So a line like "open too long"
+ * would be wrong every time.
  */
 export const EMBED_RELOAD_COPY = {
   heading: 'Reload the page to go on',
