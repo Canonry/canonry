@@ -648,6 +648,46 @@ describe('Google review replies', () => {
     expect(JSON.stringify(f.db.select().from(auditLog).all())).not.toContain(review.comment)
   })
 
+  it.each([false, true])('binds the public reviewer name through preflight and replay (anonymous %s)', async isAnonymous => {
+    const f = await fixture()
+    const displayName = 'Ana María López'
+    const expectedReviewerName = isAnonymous ? null : displayName
+    const request = { ...input, expectedReviewerName }
+    const different = { ...input, expectedReviewerName: isAnonymous ? displayName : null }
+    let current = { ...review, reviewer: { displayName, isAnonymous } }
+    const fetch = vi.fn(async (url: string, init: RequestInit) => {
+      if (url.includes('/reviews?')) return Response.json({ reviews: [current], totalReviewCount: 1 })
+      return Response.json(init.method === 'PUT' ? ack : current)
+    })
+    vi.stubGlobal('fetch', fetch)
+    expect((await f.request('GET', live)).json()).not.toHaveProperty('supportsReviewerMatch')
+    const result = await f.app.inject({
+      method: 'GET', url: '/api/v1/projects/one/gbp/' + live,
+      headers: { authorization: 'Bearer cnry_root', 'x-canonry-reviewer-match': 'true' },
+    })
+    expect(result.headers.vary).toContain('x-canonry-reviewer-match')
+    expect(result.json()).toMatchObject({
+      supportsReviewerMatch: true, reviews: [{ reviewerName: expectedReviewerName }],
+    })
+    const stale = { code: 'CONFLICT', details: { reason: 'gbp-review-stale' } }
+    expect((await f.request('POST', path, different)).json().error).toMatchObject(stale)
+    // A profile rename can leave the review revision and the first name unchanged.
+    const original = current
+    current = { ...review, reviewer: { displayName: 'Ana María Santos', isAnonymous: false } }
+    expect((await f.request('POST', path, request)).json().error).toMatchObject(stale)
+    current = original
+    const accepted = await f.request('POST', path, request)
+    expect(accepted.json().status).toBe('accepted')
+    expect((await f.request('POST', path, request)).json()).toEqual(accepted.json())
+    for (const mismatch of [different, input]) {
+      expect((await f.request('POST', path, mismatch)).json().error).toMatchObject({
+        code: 'CONFLICT', details: { reason: 'gbp-reply-attempt-conflict' },
+      })
+    }
+    expect(fetch.mock.calls.filter(([, init]) => init.method === 'PUT')).toHaveLength(1)
+    expect(JSON.stringify(f.db.select().from(auditLog).all())).not.toContain(displayName)
+  })
+
   it('exposes live reply evidence and refuses stale, answered, malformed and newly deselected reviews', async () => {
     const f = await fixture()
     let current: object = { ...review, reviewReply: ack }

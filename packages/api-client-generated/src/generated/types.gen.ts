@@ -10110,6 +10110,7 @@ export type GbpLiveReviews = {
     profileUrl: string | null;
     checkedAt: string;
     complete: true;
+    supportsReviewerMatch?: true;
     reviews: Array<{
         reviewName: string;
         starRating: number | null;
@@ -10129,6 +10130,7 @@ export type GbpReviewReplyRequest = {
     expectedUpdateTime: string;
     expectedStarRating: number;
     expectedComment: string | null;
+    expectedReviewerName?: string | null;
     comment: string;
     attemptId: string;
 };
@@ -38836,6 +38838,12 @@ export type GetApiV1ProjectsByNameGbpLocalPostResponse = GetApiV1ProjectsByNameG
 
 export type GetApiV1ProjectsByNameGbpReviewsLiveData = {
     body?: never;
+    headers?: {
+        /**
+         * Send true to request confirmation that replies support expectedReviewerName.
+         */
+        'x-canonry-reviewer-match'?: string;
+    };
     path: {
         /**
          * Project name.

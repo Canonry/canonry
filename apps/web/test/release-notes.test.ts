@@ -78,10 +78,10 @@ it('shows each note only to readers who can act on it', () => {
   expect(availableReleaseNotes('7.122.0', { showResourceLinks: false, whatsNewOnly: true, canWrite: false, showFeedback: true })).toEqual([])
 })
 
-it('limits the IndexNow release to self-hosted operators who can write', () => {
-  expect(availableReleaseNotes('7.163.0', operator)[0]?.version).toBe('7.163.0')
+it.each(['7.163.0', '7.167.0'])('limits the CLI write release %s to self-hosted operators who can write', version => {
+  expect(availableReleaseNotes(version, operator)[0]?.version).toBe(version)
   for (const reader of [{ ...operator, whatsNewOnly: true }, { ...operator, canWrite: false }]) {
-    expect(availableReleaseNotes('7.163.0', reader).map(item => item.version)).not.toContain('7.163.0')
+    expect(availableReleaseNotes(version, reader).map(item => item.version)).not.toContain(version)
   }
 })
 
