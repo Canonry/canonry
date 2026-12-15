@@ -13,7 +13,7 @@
 
 <p align="center">
   <strong>Open-source AI SEO, built from day one for agents and operators.</strong><br/>
-  See where AI mentions your brand, which competitors show up instead, and what to improve.<br/>
+  See where AI mentions your brand and which competitors show up instead. Then take action.<br/>
   <strong>553 CLI commands · 467 MCP tools · 566 REST API operations</strong><br/>
   <sub>MIT licensed · Self-hosted · Bring your own keys</sub>
 </p>
@@ -37,9 +37,7 @@ Canonry started with a CLI. Today the dashboard, CLI, and MCP use the same REST 
 | --- | --- |
 | [CLI](skills/canonry/references/canonry-cli.md) | Run jobs from a shell or CI and pipe JSON into your workflow. |
 | [MCP](docs/mcp.md) · [Plugins](docs/plugins.md) | Give your agent typed tools for stored evidence, research, and approved actions. |
-| [REST API](#self-hosting-and-api) | Connect your own dashboards, pipelines, and operator tools. |
-
-Counts from 7.167.0: unique CLI command paths, the full local MCP catalog (247 in stored-only mode), and HTTP method + path pairs in OpenAPI. Access depends on your connection and permissions.
+| [REST API](docs/architecture.md) | Connect your own dashboards, pipelines, and operator tools. |
 
 ### AI Visibility
 
@@ -364,9 +362,7 @@ For a configured portfolio destination, select one `--market <key>` or `--proper
 <a id="deployment-and-trust-boundary"></a>
 <a id="technical-surface"></a>
 
-## Self-hosting and API
-
-Run one local instance per team. Canonry uses SQLite; no separate database server. The API's schema is at `GET /api/v1/openapi.json`. [Deployment guide →](docs/deployment.md)
+<a id="self-hosting-and-api"></a>
 
 ## Documentation
 
