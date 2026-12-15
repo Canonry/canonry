@@ -857,10 +857,12 @@ describe('AuthGate', () => {
       expect(heading.closest('[role="status"]')).not.toBeNull()
       // The page shows the heading and nothing else. No cause: a hosted frame
       // gets here from a failed read or a refused key, never from a link that
-      // ran out (the proxy answers 403). Nothing to sign in with or press, and
-      // no Canonry logo.
+      // ran out (the proxy answers 403).
       expect(document.body.textContent).toBe(EMBED_RELOAD_COPY.heading)
-      expect(document.body.querySelector('form, input, button')).toBeNull()
+      // Nothing to sign in with, press or follow, and no logo or other image.
+      expect(document.body.querySelector(
+        'form, input, textarea, select, button, a, [role="button"], [role="link"], img, svg, [role="img"]',
+      )).toBeNull()
       expect(screen.queryByTestId('auth-brand')).toBeNull()
       // The host's theme, like the dashboard it replaces: its mode and its colors.
       const shell = heading.closest<HTMLElement>('.app-shell-embed')
