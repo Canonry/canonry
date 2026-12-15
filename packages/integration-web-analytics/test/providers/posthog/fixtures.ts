@@ -2,6 +2,7 @@
  * Documentation-derived, synthetic PostHog Cloud responses. No live project was called.
  * https://posthog.com/docs/api/endpoints
  * https://github.com/PostHog/posthog/blob/master/products/endpoints/backend/presentation/serializers.py
+ * https://github.com/PostHog/posthog/blob/master/posthog/schema.py (HogQLQuery)
  */
 import { createHash } from 'node:crypto'
 import { AI_SOURCE_FRAGMENTS } from '../../../src/index.js'
@@ -29,9 +30,27 @@ type SavedEndpoint = {
   data_freshness_seconds: number
 }
 
-function metadata(saved: SavedEndpoint, versioned: boolean) {
+function metadata(saved: SavedEndpoint, versioned: boolean, queryOverride?: Record<string, unknown>) {
   return {
     ...saved,
+    query: {
+      connectionId: null,
+      executionTarget: null,
+      explain: null,
+      filters: null,
+      limit: null,
+      modifiers: null,
+      name: null,
+      offset: null,
+      response: null,
+      sendRawQuery: null,
+      tags: null,
+      values: null,
+      variables: null,
+      version: null,
+      ...saved.query,
+      ...queryOverride,
+    },
     id: '702b0914-c849-4d75-83ac-05124973267d',
     is_active: true,
     plan_refresh_floor_seconds: null,
@@ -65,7 +84,7 @@ export const REPORT = {
     [DATES[0], 'referrer', 'chatgpt.com', 'docs.example.com', '/pricing', 4],
     [DATES[0], 'referrer', 'chatgpt.com', 'www.example.com', '/pricing', 9],
     [DATES[0], 'referrer', 'notchatgpt.com', 'www.example.com', '/pricing', 7],
-    [DATES[0], 'utm', 'perplexity_ai', 'www.example.com', '', 3],
+    [DATES[0], 'utm', 'perplexity_ai', '', '', 3],
     [DATES[1], 'other', '', '', '', 52],
     [DATES[2], 'other', '', '', '', 62],
     [DATES[2], 'referrer', 'www.perplexity.ai', 'www.example.com', '/guides', 8],
@@ -78,14 +97,16 @@ export const REPORT = {
 
 type FakeOptions = {
   existing?: boolean
+  host?: string
   omitPages?: boolean
-  ambiguousCreate?: 'network' | 'conflict'
+  createOutcome?: 'network' | 'conflict' | 'throttled' | 'invalid' | 'unavailable'
   metadataOverride?: Record<string, unknown>
+  queryOverride?: Record<string, unknown>
   reportOverride?: Record<string, unknown>
 }
 
 export function fakePosthog(options: FakeOptions = {}) {
-  const query = sessionQuery(AI_SOURCE_FRAGMENTS, undefined, options.omitPages)
+  const query = sessionQuery(AI_SOURCE_FRAGMENTS, options.host, options.omitPages)
   const name = `canonry_ai_sessions_v1_${createHash('sha256').update(query).digest('hex').slice(0, 12)}`
   const requests: Array<{ url: string; method: string; authorization: string | null; redirect: RequestRedirect | undefined }> = []
   let saved: SavedEndpoint | undefined = options.existing ? {
@@ -117,15 +138,22 @@ export function fakePosthog(options: FakeOptions = {}) {
       if (submitted.name !== name || submitted.is_materialized !== false || submitted.query?.kind !== 'HogQLQuery' || !submitted.query.query) {
         return Response.json({ type: 'validation_error', code: 'invalid', detail: 'Invalid Endpoint definition', attr: 'query' }, { status: 400 })
       }
-      saved = submitted
-      if (options.ambiguousCreate === 'network') throw new TypeError('fetch failed')
-      if (options.ambiguousCreate === 'conflict') return duplicate()
-      return Response.json(metadata(saved, false), { status: 201 })
+      if (options.createOutcome === 'throttled') {
+        return Response.json({ type: 'throttled', code: 'throttled', detail: 'Request was throttled.', attr: null }, {
+          status: 429, headers: { 'Retry-After': '30' },
+        })
+      }
+      if (options.createOutcome === 'invalid') {
+        return Response.json({ type: 'validation_error', code: 'invalid', detail: 'Invalid query options.', attr: 'query' }, { status: 400 })
+      }
+      if (options.createOutcome !== 'unavailable') saved = submitted
+      if (options.createOutcome === 'network') throw new TypeError('fetch failed')
+      if (options.createOutcome === 'conflict') return duplicate()
+      return Response.json(metadata(submitted, false), { status: 201 })
     }
     if (method === 'GET' && url === `${BASE}${name}/?version=1`) {
       return saved
-        ? Response.json({ ...metadata(saved, true), ...options.metadataOverride,
-          ...(options.metadataOverride?.modifiers ? { query: { ...saved.query, modifiers: options.metadataOverride.modifiers } } : {}) })
+        ? Response.json({ ...metadata(saved, true, options.queryOverride), ...options.metadataOverride })
         : Response.json({ type: 'invalid_request', code: 'not_found', detail: 'Not found.', attr: null }, { status: 404 })
     }
     if (method === 'GET' && saved && url === `${BASE}${name}/run/?version=1&limit=10000`) {

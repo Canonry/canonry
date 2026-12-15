@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { asRecord, normalizeHostname, validationError } from '@canonry/canonry-contracts'
+import { asRecord, validationError } from '@canonry/canonry-contracts'
 import { WebAnalyticsHttpError } from '../../core/http.js'
 import type { WebAnalyticsConnection, WebAnalyticsDateRange, WebAnalyticsProviderDefinition, WebAnalyticsRequestContext } from '../../core/types.js'
 import { posthogDescriptor } from './descriptor.js'
@@ -13,9 +13,6 @@ function endpoint(connection: WebAnalyticsConnection, context: WebAnalyticsReque
   const { apiKey, createEndpointKey } = connection.credentials
   if (!/^[1-9]\d*$/.test(projectId) || !Number.isSafeInteger(Number(projectId))) {
     throw validationError('Use the numeric PostHog project ID.', { field: 'projectId' })
-  }
-  if (host && normalizeHostname(host) !== host) {
-    throw validationError('Use an exact lowercase entry hostname without a scheme or path.', { field: 'host' })
   }
   if (region !== 'us' && region !== 'eu') throw validationError('Use the US or EU PostHog Cloud region.', { field: 'region' })
   if (!apiKey || /\s/.test(apiKey) || (createEndpointKey && (/\s/.test(createEndpointKey) || createEndpointKey === apiKey))) {
@@ -44,11 +41,12 @@ function endpoint(connection: WebAnalyticsConnection, context: WebAnalyticsReque
     }
     const result = asRecord(response)
     const saved = asRecord(result?.query)
-    if (result?.name !== name || (result.version ?? result.current_version) !== 1 || result.is_active !== true
+    if (result?.name !== name || result.version !== 1 || result.is_active !== true
       || typeof result.version_created_at !== 'string' || !Number.isFinite(Date.parse(result.version_created_at))
-      || result.endpoint_is_active === false || result.is_materialized !== false || result.data_freshness_seconds !== FRESHNESS_SECONDS
+      || result.endpoint_is_active !== true || result.is_materialized !== false || result.data_freshness_seconds !== FRESHNESS_SECONDS
       || saved?.kind !== 'HogQLQuery' || saved.query !== query || saved.modifiers != null || saved.connectionId != null
-      || saved.limit != null || saved.offset != null || saved.executionTarget != null || saved.sendRawQuery === true) {
+      || saved.limit != null || saved.offset != null || saved.executionTarget != null || saved.sendRawQuery === true
+      || saved.explain === true || saved.filters != null) {
       throw validationError(`PostHog Endpoint ${name} is inactive or has a different definition. Check version 1 in PostHog, with materialization off and 15-minute freshness. Canonry will not overwrite it.`, { reason: 'posthog-endpoint-mismatch' })
     }
     return result.version_created_at

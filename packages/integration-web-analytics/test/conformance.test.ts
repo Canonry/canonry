@@ -30,6 +30,10 @@ describe.each(WEB_ANALYTICS_PROVIDERS.map(provider => [provider.descriptor.id, p
     expect(descriptor.credentials.every(field => field.kind === 'secret')).toBe(true)
     expect(descriptor.settings.every(field => field.kind !== 'secret')).toBe(true)
     expect(descriptor.credentials.every(field => field.default === undefined)).toBe(true)
+    for (const key of provider.setupCredentialKeys ?? []) {
+      expect(descriptor.credentials.find(field => field.key === key), key)
+        .toMatchObject({ required: false, identifiesSource: false })
+    }
     for (const field of descriptor.settings.filter(setting => setting.kind === 'choice')) {
       expect(field.options?.length, field.key).toBeGreaterThan(0)
       if (field.default !== undefined) expect(field.options).toContain(field.default)
