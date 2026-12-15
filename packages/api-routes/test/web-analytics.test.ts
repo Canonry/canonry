@@ -144,16 +144,89 @@ describe('web analytics connect', () => {
     expect(store.entries).toEqual([])
   })
 
-  it('stores nothing when Amplitude refuses the key pair, and says to check the region', async () => {
+  it('stores nothing when the provider refuses the credentials and gives generic remediation', async () => {
     const refusing = (async () => new Response('Invalid API key', { status: 403 })) as typeof fetch
     const { app, store } = await buildApp({ fetchImpl: refusing })
     const response = await connectAmplitude(app)
     expect(response.statusCode).toBe(400)
     const error = response.json<{ error: { code: string; message: string; details: Record<string, unknown> } }>().error
     expect(error.code).toBe('VALIDATION_ERROR')
-    expect(error.message).toBe('Could not verify the Amplitude connection: Amplitude refused the credentials (HTTP 403). Check the key pair and data region before reconnecting. For connection options, run `canonry web-analytics connect --help`.')
+    expect(error.message).toBe('Could not verify the Amplitude connection: Amplitude refused the credentials (HTTP 403). Check the provider credentials and connection settings before reconnecting. For connection options, run `canonry web-analytics connect --help`.')
     expect(error.details).toMatchObject({ reason: 'web-analytics-credentials-refused', upstreamStatus: 403 })
     expect(store.entries).toEqual([])
+  })
+
+  it('uses an explicit setup credential during connect and preserves existing counts when it rotates or verification fails', async () => {
+    const { provider: fake } = createFakeWebAnalyticsProvider()
+    const provider: WebAnalyticsProviderDefinition = {
+      ...fake,
+      descriptor: {
+        ...fake.descriptor,
+        credentials: [
+          ...fake.descriptor.credentials,
+          { key: 'setupToken', label: 'Setup token', description: 'Used only during setup.', kind: 'secret', required: false, identifiesSource: false },
+        ],
+      },
+      setupCredentialKeys: ['setupToken'],
+      verify: async (connection, context) => {
+        if (connection.credentials.setupToken) {
+          if (!context.createJson) throw new Error('Expected setup transport')
+          await context.createJson({
+            url: 'https://analytics.example/api/session-reports',
+            headers: { Authorization: `Bearer ${connection.credentials.setupToken}` },
+            operation: 'create session report',
+          }, { name: 'example-session-report', dimensions: ['day', 'referrer', 'entry_page'] })
+        }
+        return { trackedEventSeen: true, notes: [] }
+      },
+      fetchAiReferrals: async (connection, range, context) => {
+        expect(connection.credentials).toEqual({ token: 'route-test-read-value' })
+        expect(context.createJson).toBeUndefined()
+        return fake.fetchAiReferrals(connection, range, context)
+      },
+    }
+    const requests: Request[] = []
+    let failure = false
+    const { app, db, projectId, store } = await buildApp({
+      providers: [provider],
+      fetchImpl: async (input, init) => {
+        const request = new Request(input, init)
+        requests.push(request)
+        return failure
+          ? Response.json({ error: `Invalid setup scope for ${request.headers.get('authorization')}` }, { status: 500 })
+          : Response.json({ id: 'example-session-report' }, { status: 201 })
+      },
+    })
+    const connect = (setupToken: string) => app.inject({
+      method: 'POST',
+      url: '/projects/site/web-analytics/connect',
+      payload: { provider: provider.descriptor.id, credentials: { token: 'route-test-read-value', setupToken } },
+    })
+    const initial = await connect('route-initial-setup-secret')
+    expect(initial.statusCode).toBe(200)
+    expect(initial.body).not.toContain('route-initial-setup-secret')
+    expect(requests).toHaveLength(1)
+    expect(requests[0]).toMatchObject({ method: 'POST', redirect: 'manual', url: 'https://analytics.example/api/session-reports' })
+    expect(requests[0]!.headers.get('authorization')).toBe('Bearer route-initial-setup-secret')
+    expect(requests[0]!.headers.get('content-type')).toBe('application/json')
+    expect(await requests[0]!.json()).toEqual({ name: 'example-session-report', dimensions: ['day', 'referrer', 'entry_page'] })
+    expect(store.get(projectId, provider.descriptor.id)?.credentials).toEqual({ token: 'route-test-read-value' })
+    const sync = await app.inject({ method: 'POST', url: '/projects/site/web-analytics/sync', payload: { days: 2 } })
+    expect(sync.statusCode).toBe(200)
+    expect(db.select().from(webAnalyticsDailyTotals).all()).toHaveLength(2)
+    const rotated = await connect('route-replacement-setup-secret')
+    expect(rotated.statusCode).toBe(200)
+    expect(rotated.json()).toMatchObject({ clearedStoredData: false, connection: { lastSync: { status: RunStatuses.completed } } })
+    const saved = store.get(projectId, provider.descriptor.id)
+    expect(saved?.credentials).toEqual({ token: 'route-test-read-value' })
+    failure = true
+    const refused = await connect('route-rejected-setup-secret')
+    expect(refused.statusCode).toBe(502)
+    expect(refused.json()).toMatchObject({ error: { code: 'PROVIDER_ERROR', details: { provider: provider.descriptor.id } } })
+    expect(refused.body).not.toContain('route-rejected-setup-secret')
+    expect(requests).toHaveLength(3)
+    expect(store.get(projectId, provider.descriptor.id)).toEqual(saved)
+    expect(db.select().from(webAnalyticsDailyTotals).all()).toHaveLength(2)
   })
 
   it('keeps stored counts for a rotated secret and clears them for another project key', async () => {

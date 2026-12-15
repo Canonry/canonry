@@ -16,9 +16,8 @@ const RETRY_MAX_DELAY_MS = 60_000
 const MAX_UPSTREAM_MESSAGE_CHARS = 300
 
 /**
- * A non-success response. The message names the provider, the read and the
- * status, plus the provider's own message, bounded. URLs, headers and
- * credentials are never included.
+ * A non-success response. The message names the provider, operation and
+ * status. Some reads include bounded upstream error text.
  */
 export class WebAnalyticsHttpError extends Error {
   constructor(
@@ -106,32 +105,59 @@ async function readBounded(response: Response): Promise<string> {
   return text + decoder.decode()
 }
 
-async function getJsonOnce(provider: string, request: WebAnalyticsHttpRequest, options: WebAnalyticsTransportOptions): Promise<unknown> {
+async function requestJsonOnce(
+  provider: string,
+  request: WebAnalyticsHttpRequest,
+  options: WebAnalyticsTransportOptions,
+  method: 'GET' | 'POST',
+  body?: string,
+): Promise<unknown> {
   if (!request.url.startsWith('https://')) throw new WebAnalyticsProtocolError(`${provider} ${request.operation} must use https`)
   const deadline = AbortSignal.timeout(options.timeoutMs ?? WEB_ANALYTICS_REQUEST_TIMEOUT_MS)
   const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline
+  const redactErrors = method === 'POST' || request.redactErrors
   const fetchImpl = options.fetchImpl ?? fetch
   let response: Response
   try {
+    signal.throwIfAborted()
     response = await fetchImpl(request.url, {
-      method: 'GET',
-      headers: { Accept: 'application/json', ...request.headers },
+      method,
+      headers: { Accept: 'application/json', ...request.headers, ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}) },
+      ...(body !== undefined ? { body } : {}),
+      ...(request.headers || method === 'POST' ? { redirect: 'manual' as const } : {}),
       signal,
     })
   } catch (error) {
-    // Keep the transport cause (DNS, reset, deadline) but never the URL.
+    if (redactErrors) throw new Error(`${provider} ${request.operation} failed during transport`)
     throw new Error(`${provider} ${request.operation} failed: ${describeFetchError(error)}`, { cause: error })
+  }
+  if (response.status >= 300 && response.status < 400) {
+    await response.body?.cancel().catch(() => undefined)
+    throw new WebAnalyticsProtocolError(`${provider} ${request.operation} returned an unexpected redirect (HTTP ${response.status})`)
   }
   if (!response.ok) {
     let message: string | null = null
-    try {
-      message = upstreamErrorMessage(await readBounded(response))
-    } catch {
-      message = null
+    let retryAfter = response.headers.get('retry-after') ?? undefined
+    if (redactErrors) {
+      await response.body?.cancel().catch(() => undefined)
+      const retryDelay = retryAfterDelayMs({ retryAfter })
+      retryAfter = retryDelay === null ? undefined : String(Math.ceil(retryDelay / 1_000))
+    } else {
+      try {
+        message = upstreamErrorMessage(await readBounded(response))
+      } catch {
+        message = null
+      }
     }
-    throw new WebAnalyticsHttpError(provider, request.operation, response.status, message, response.headers.get('retry-after') ?? undefined)
+    throw new WebAnalyticsHttpError(provider, request.operation, response.status, message, retryAfter)
   }
-  const text = await readBounded(response)
+  let text: string
+  try {
+    text = await readBounded(response)
+  } catch (error) {
+    if (!redactErrors || error instanceof WebAnalyticsProtocolError) throw error
+    throw new Error(`${provider} ${request.operation} failed while reading the response`)
+  }
   try {
     return JSON.parse(text) as unknown
   } catch {
@@ -153,13 +179,13 @@ function isRetryableRead(error: unknown, signal: AbortSignal | undefined): boole
 }
 
 /**
- * The one HTTP entry point for every provider: a GET for JSON. Reads are
+ * Read JSON with GET. Reads are
  * idempotent, so a throttle (429 or a `Retry-After`), a 5xx and a dropped
  * connection are retried with backoff, honouring `Retry-After`; an auth or
  * validation refusal fails at once.
  */
 export function getJson(provider: string, request: WebAnalyticsHttpRequest, options: WebAnalyticsTransportOptions = {}): Promise<unknown> {
-  return withRetry(() => getJsonOnce(provider, request, options), {
+  return withRetry(() => requestJsonOnce(provider, request, options, 'GET'), {
     maxRetries: WEB_ANALYTICS_MAX_RETRIES,
     baseDelayMs: RETRY_BASE_DELAY_MS,
     maxDelayMs: RETRY_MAX_DELAY_MS,
@@ -168,4 +194,16 @@ export function getJson(provider: string, request: WebAnalyticsHttpRequest, opti
     ...(options.sleep ? { sleep: options.sleep } : {}),
     ...(options.signal ? { signal: options.signal } : {}),
   })
+}
+
+/** Send one setup write. A failed or ambiguous response must never replay the write. */
+export async function createJson(provider: string, request: WebAnalyticsHttpRequest, body: unknown, options: WebAnalyticsTransportOptions): Promise<unknown> {
+  let json: string | undefined
+  try {
+    json = JSON.stringify(body)
+  } catch {
+    throw new WebAnalyticsProtocolError(`${provider} ${request.operation} requires a JSON body`)
+  }
+  if (!json) throw new WebAnalyticsProtocolError(`${provider} ${request.operation} requires a JSON body`)
+  return requestJsonOnce(provider, request, options, 'POST', json)
 }

@@ -8,7 +8,7 @@ and the provider checklist: `docs/web-analytics.md`.
 - `src/core/` is provider-neutral: the adapter contract (`types.ts`), the one
   HTTP entry point (`http.ts`: `getJson` with `withRetry` for throttles, 5xx and
   dropped connections, a deadline, a size cap, errors that never carry a URL or
-  a secret), the AI source fragments and classification (`ai-sources.ts`, built
+  a secret, and `createJson` for a single setup POST during verification), the AI source fragments and classification (`ai-sources.ts`, built
   from `AI_REFERRAL_ENGINE_DEFINITIONS`), connect-input checks against the
   descriptor (`connection.ts`), report checks and classification
   (`report.ts`) and the verify/fetch wrappers and sync window (`adapter.ts`).
@@ -20,6 +20,7 @@ and the provider checklist: `docs/web-analytics.md`.
   api-routes, canonry or the docs and skill pages shared by every provider. If
   it seems to need one, the shared contract is missing a concept: change it for
   every provider.
+- Mark one-time credential names in `setupCredentialKeys`. Never use them as source identity. Require explicit opt-in for creation, reconcile by read after ambiguous writes and never replay a POST. Sync receives only the read transport.
 - Aggregate only. An adapter asks for counts, never raw events, user or device
   ids, or user properties. Secrets go in request headers, never in URLs.
 - An adapter reports a page as a full URL when the provider has one; the

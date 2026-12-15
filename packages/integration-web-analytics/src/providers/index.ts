@@ -1,5 +1,6 @@
 import type { WebAnalyticsProviderDefinition } from '../core/types.js'
 import { amplitudeProvider } from './amplitude/index.js'
+import { posthogProvider } from './posthog/index.js'
 
 /**
  * The single registration list. A provider adds its folder under
@@ -8,6 +9,7 @@ import { amplitudeProvider } from './amplitude/index.js'
  */
 export const WEB_ANALYTICS_PROVIDERS: readonly WebAnalyticsProviderDefinition[] = [
   amplitudeProvider,
+  posthogProvider,
 ]
 
 /** The provider registered under `id`, or undefined. */

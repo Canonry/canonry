@@ -21,7 +21,7 @@ export interface WebAnalyticsDateRange {
 }
 
 /**
- * One read an adapter asks the shared HTTP layer to make. The adapter builds
+ * One request an adapter asks the shared HTTP layer to make. The adapter builds
  * the URL and its auth headers; the shared layer adds the deadline, size cap,
  * retries and error mapping. Secrets belong in `headers`, never in `url`.
  */
@@ -29,14 +29,18 @@ export interface WebAnalyticsHttpRequest {
   /** Absolute `https://` URL. */
   url: string
   headers?: Readonly<Record<string, string>>
-  /** Names the read in errors and logs (`event segmentation`). Never a secret. */
+  /** Names the operation in errors and logs (`event segmentation`). Never a secret. */
   operation: string
+  /** Omit upstream error text and transport causes from failures. */
+  redactErrors?: boolean
 }
 
 /** What the shared layer hands an adapter for one verify or fetch. */
 export interface WebAnalyticsRequestContext {
   /** GET a JSON body with the shared retries, deadline, size cap and error mapping. */
   getJson: (request: WebAnalyticsHttpRequest) => Promise<unknown>
+  /** POST a JSON body once, during connection verification only. */
+  createJson?: (request: WebAnalyticsHttpRequest, body: unknown) => Promise<unknown>
   /** True when the value names an AI engine, by the shared AI-referrer classification. */
   isAiSource: (value: string) => boolean
   /**
@@ -98,9 +102,11 @@ export interface WebAnalyticsReport {
  */
 export interface WebAnalyticsProviderDefinition {
   descriptor: WebAnalyticsProviderDescriptor
+  /** Optional credentials accepted during verification and omitted from storage and source identity. */
+  setupCredentialKeys?: readonly string[]
   /** Whether two configurations count the same traffic despite different breakdowns. */
   sameTraffic?: (left: WebAnalyticsConnection, right: WebAnalyticsConnection) => boolean
-  /** One cheap read that proves the credentials work. */
+  /** Prove the connection works. An explicitly authorized setup may create a missing resource. */
   verify: (connection: WebAnalyticsConnection, context: WebAnalyticsRequestContext) => Promise<WebAnalyticsVerification>
   /** Daily totals and AI-referral counts for an inclusive date range. */
   fetchAiReferrals: (
@@ -145,6 +151,6 @@ export interface WebAnalyticsTransportOptions {
   sleep?: (ms: number) => Promise<void>
   /** Per-request deadline. */
   timeoutMs?: number
-  /** Called before every provider request; throwing stops the read (a cancelled run, for example). */
+  /** Called before every provider operation; throwing stops it (a cancelled run, for example). */
   beforeRequest?: () => void
 }

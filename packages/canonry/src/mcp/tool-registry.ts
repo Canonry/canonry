@@ -824,7 +824,7 @@ const webAnalyticsSyncInputSchema = z.object({
   targetKey: z.string().min(1).optional()
     .describe('Sync only the connection bound to this Property (stable key from canonry_web_analytics_status).'),
   days: z.number().int().positive().max(365).optional()
-    .describe('Days to refresh, ending today. Defaults to 30; clamped to the provider\'s maxSyncDays (180 for Amplitude).'),
+    .describe('Days to refresh, ending today. Defaults to 30; clamped to the provider\'s maxSyncDays (30 for PostHog, 180 for Amplitude).'),
 })
 
 const webAnalyticsAiReferralsInputSchema = z.object({
@@ -3890,7 +3890,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_web_analytics_sync',
     title: 'Sync web analytics AI referrals',
-    description: 'Pull aggregate AI-referral counts (by day, AI source and page) and each day\'s site total from the project\'s web analytics connections, and wait for it. Calls the provider (Amplitude: a few Event Segmentation requests per connection). It also runs daily in the data refresh, so trigger it when stored data is missing or stale (canonry_web_analytics_status lastSync / dataThrough). Returns one result per connection with the run id, window, rows stored and whether a provider limit cut a breakdown short. Not connected returns INTEGRATION_NOT_CONNECTED.',
+    description: 'Pull aggregate AI-referral counts (by day, AI source and page) and each day\'s site total from the project\'s web analytics connections, and wait for it. Calls the provider for each connection. It also runs daily in the data refresh, so trigger it when stored data is missing or stale (canonry_web_analytics_status lastSync / dataThrough). Returns one result per connection with the run id, window, rows stored and whether a provider limit cut a breakdown short. Not connected returns INTEGRATION_NOT_CONNECTED.',
     access: 'write',
     tier: 'web-analytics',
     inputSchema: webAnalyticsSyncInputSchema,
@@ -3906,7 +3906,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_web_analytics_ai_referrals',
     title: 'Read web analytics AI referrals',
-    description: 'Read stored AI-referral counts from a web analytics provider (Amplitude counts page views): totals with the AI share of all counted traffic, engines, sources (referrer or no-referrer utm_source), every calendar day and landing pages (host and path). A day is measured only when a sync stored its site total; an unmeasured day reads null, never zero. (other) holds counts the provider could not break down by page. targetKey reads one Property of an Advanced portfolio: attribution connection when it has its own connection; attribution url-matchers when the project-wide connection\'s pages are attributed by the plan\'s URL matchers, with no site total or share and unattributedAiReferrals as the lower-bound gap. Stored data only.',
+    description: 'Read stored AI-referral counts from a web analytics provider (PostHog counts sessions, Amplitude counts page views): totals with the AI share of all counted traffic, engines, sources (referrer or no-referrer utm_source), every calendar day and landing pages (host and path). A day is measured only when a sync stored its site total; an unmeasured day reads null, never zero. (other) holds counts the provider could not break down by page. targetKey reads one Property of an Advanced portfolio: attribution connection when it has its own connection; attribution url-matchers when the project-wide connection\'s pages are attributed by the plan\'s URL matchers, with no site total or share and unattributedAiReferrals as the lower-bound gap. Stored data only.',
     access: 'read',
     tier: 'web-analytics',
     inputSchema: webAnalyticsAiReferralsInputSchema,

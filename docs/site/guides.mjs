@@ -51,6 +51,7 @@ export const sections = {
     ['/traffic', 'AI traffic tracking', 'skills/canonry/references/ai-traffic-tracking.md'],
     ['/cloudflare-traffic-setup', 'Cloudflare'], ['/google-search-console-setup', 'Search Console'],
     ['/google-analytics-setup', 'Google Analytics 4'], ['/bing-webmaster-setup', 'Bing Webmaster Tools'],
+    ['/web-analytics', 'Web analytics'], ['/web-analytics/posthog', 'PostHog Cloud'], ['/web-analytics/amplitude', 'Amplitude'],
     ['/indexing', 'Indexing', 'skills/canonry/references/indexing.md'],
   ],
   'Content, local & ads': [
