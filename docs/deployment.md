@@ -388,6 +388,16 @@ All dashboards use the bundled Geist fonts. They do not load Google Fonts or
 fonts from the host page. The `mode`, `bg`, `fg`, and `accent` theme keys remain
 available.
 
+### When an embedded session ends
+
+An embedded dashboard never shows the sign-in, setup or account form. When
+its first session read fails or says nobody is signed in, or a request answers
+401 while it is open, the frame shows "Reload the page to go on" in the embed's
+theme, with no button: the page that holds the frame has to open it again.
+When the view had been open, it adds "This view has been open too long". A 403
+does not end the session; the part of the page that could not load shows its
+own error.
+
 ### Embedded query editing
 
 An embedded dashboard is read-only, with one exception. When the fronting proxy

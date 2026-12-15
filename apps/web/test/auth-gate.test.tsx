@@ -4,7 +4,7 @@ import React from 'react'
 import { render, screen, act, cleanup, fireEvent } from '@testing-library/react'
 
 import { handleAuthExpired } from '../src/api.js'
-import { AuthGate, SETUP_DESCRIPTION, SETUP_ROOT_KEY_COPY } from '../src/components/auth/AuthGate.js'
+import { AuthGate, EMBED_RELOAD_COPY, SETUP_DESCRIPTION, SETUP_ROOT_KEY_COPY } from '../src/components/auth/AuthGate.js'
 import { accountStateForApiKey } from '../src/contexts/account-context.js'
 import { mockFetch as installMockFetch, jsonResponse } from './mock-fetch.js'
 
@@ -764,6 +764,173 @@ describe('AuthGate', () => {
       expect(screen.getAllByText('Overview').length).toBeGreaterThan(0)
 
       vi.useRealTimers()
+    })
+  })
+
+  // An embedded dashboard is an agency's client on the agency's own site. Every
+  // way its session can be refused shows the reload message there, never
+  // Canonry's sign-in, setup or account form. The same input outside an embed
+  // still shows that form.
+  describe('embedded dashboard', () => {
+    const CLIENT = { name: 'client', role: 'viewer' as const }
+
+    type Server = {
+      /** `/auth/session`; the hosted Embed proxy answers 403 because it never forwards it. */
+      account: { authRequired: boolean; user: typeof CLIENT | null } | 'proxy-403'
+      /** `/session`; `unreachable` is the proxy's 502 while the engine restarts. */
+      session: { authenticated: boolean; setupRequired?: boolean } | 'unreachable'
+    }
+
+    type Refusal = {
+      event: string
+      server: Server
+      /** After the dashboard shows: what the server says next, and what asks it. */
+      then?: { server?: Partial<Server>; via: '401' | 're-check' }
+      /** What the same input shows outside an embed. */
+      form: { heading: string; field: 'Password' | 'Name' }
+    }
+
+    const REFUSALS: Refusal[] = [
+      {
+        event: 'the first session read says nobody is signed in',
+        server: { account: 'proxy-403', session: { authenticated: false, setupRequired: false } },
+        form: { heading: 'Sign in to Canonry', field: 'Password' },
+      },
+      {
+        event: 'the first session read asks for a first password',
+        server: { account: 'proxy-403', session: { authenticated: false, setupRequired: true } },
+        form: { heading: 'Create a dashboard password', field: 'Password' },
+      },
+      {
+        event: 'the first session read fails',
+        server: { account: 'proxy-403', session: 'unreachable' },
+        form: { heading: 'Sign in to Canonry', field: 'Password' },
+      },
+      {
+        event: 'accounts are in use and nobody is signed in',
+        server: { account: { authRequired: true, user: null }, session: { authenticated: false } },
+        form: { heading: 'Sign in to Canonry', field: 'Name' },
+      },
+      {
+        event: 'a request answers 401',
+        server: { account: 'proxy-403', session: { authenticated: true } },
+        then: { via: '401' },
+        form: { heading: 'Sign in to Canonry', field: 'Password' },
+      },
+      {
+        event: 'the re-check says the session ended',
+        server: { account: 'proxy-403', session: { authenticated: true } },
+        then: { server: { session: { authenticated: false } }, via: 're-check' },
+        form: { heading: 'Sign in to Canonry', field: 'Password' },
+      },
+      {
+        event: 'the re-check says the account was signed out',
+        server: { account: { authRequired: true, user: CLIENT }, session: { authenticated: false } },
+        then: { server: { account: { authRequired: true, user: null } }, via: 're-check' },
+        form: { heading: 'Sign in to Canonry', field: 'Name' },
+      },
+    ]
+
+    function openEmbed() {
+      window.__CANONRY_CONFIG__ = { embed: { enabled: true, theme: { mode: 'light' } } }
+      onTestFinished(() => { delete window.__CANONRY_CONFIG__ })
+    }
+
+    async function refuse({ server: start, then }: Refusal) {
+      const server = { ...start }
+      mockFetch((url) => {
+        if (url.includes('/api/v1/auth/session')) {
+          return server.account === 'proxy-403'
+            ? jsonResponse({ error: { code: 'FORBIDDEN' } }, 403)
+            : jsonResponse(server.account)
+        }
+        if (url.includes(API_SESSION)) {
+          return server.session === 'unreachable'
+            ? jsonResponse({ error: { code: 'UPSTREAM_UNREACHABLE', message: 'dashboard is unavailable' } }, 502)
+            : jsonResponse(server.session)
+        }
+        return dashboardFallback(url)
+      })
+      if (then?.via === 're-check') {
+        vi.useFakeTimers({ shouldAdvanceTime: true })
+        onTestFinished(() => { vi.useRealTimers() })
+      }
+
+      render(<AuthGate />)
+      if (!then) return
+
+      // The dashboard shows first; then its session ends.
+      expect(await screen.findByRole('heading', { name: 'Overview' })).toBeTruthy()
+      Object.assign(server, then.server)
+      await act(async () => {
+        if (then.via === '401') handleAuthExpired()
+        else vi.advanceTimersByTime(65_000)
+      })
+    }
+
+    test.each(REFUSALS)('in an embed, when $event, it asks for a reload and shows no form', async (refusal) => {
+      openEmbed()
+      await refuse(refusal)
+
+      const heading = await screen.findByRole('heading', { level: 1, name: EMBED_RELOAD_COPY.heading })
+      // The reason shows only when the view had been open; at first load it never was.
+      if (refusal.then) expect(screen.getByText(EMBED_RELOAD_COPY.ended)).toBeTruthy()
+      else expect(screen.queryByText(EMBED_RELOAD_COPY.ended)).toBeNull()
+      // Nothing to sign in with or press, no Canonry logo, in the embed's own theme.
+      expect(document.body.querySelector('form, input, button')).toBeNull()
+      expect(screen.queryByTestId('auth-brand')).toBeNull()
+      expect(heading.closest('.app-shell-embed')?.getAttribute('data-theme')).toBe('light')
+    })
+
+    test.each(REFUSALS)('outside an embed, when $event, it shows the sign-in form', async (refusal) => {
+      await refuse(refusal)
+
+      expect(await screen.findByRole('heading', { level: 1, name: refusal.form.heading })).toBeTruthy()
+      expect(screen.getByLabelText(refusal.form.field)).toBeTruthy()
+      expect(screen.queryByText(EMBED_RELOAD_COPY.heading)).toBeNull()
+    })
+
+    test('in an embed, it does not ask for a reload while the first session read is pending', async () => {
+      openEmbed()
+      let answer!: (response: Response) => void
+      mockFetch((url) => {
+        if (url.includes(API_SESSION)) return new Promise<Response>((resolve) => { answer = resolve })
+        return jsonResponse({ error: { code: 'FORBIDDEN' } }, 403)
+      })
+
+      render(<AuthGate />)
+      expect(screen.queryByText(EMBED_RELOAD_COPY.heading)).toBeNull()
+
+      await act(async () => {
+        answer(jsonResponse({ authenticated: false }))
+      })
+      expect(await screen.findByRole('heading', { name: EMBED_RELOAD_COPY.heading })).toBeTruthy()
+    })
+
+    test('in an embed, a re-check that fails to answer leaves the dashboard open', async () => {
+      openEmbed()
+      let offline = false
+      mockFetch((url) => {
+        if (url.includes('/api/v1/auth/session')) return jsonResponse({ error: { code: 'FORBIDDEN' } }, 403)
+        if (url.includes(API_SESSION)) {
+          if (offline) throw new TypeError('Failed to fetch')
+          return jsonResponse({ authenticated: true })
+        }
+        return dashboardFallback(url)
+      })
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      onTestFinished(() => { vi.useRealTimers() })
+
+      render(<AuthGate />)
+      expect(await screen.findByRole('heading', { name: 'Overview' })).toBeTruthy()
+
+      offline = true
+      await act(async () => {
+        vi.advanceTimersByTime(65_000)
+      })
+
+      expect(screen.queryByText(EMBED_RELOAD_COPY.heading)).toBeNull()
+      expect(screen.getByRole('heading', { name: 'Overview' })).toBeTruthy()
     })
   })
 })

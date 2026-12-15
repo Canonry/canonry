@@ -10,6 +10,7 @@ import {
   fetchAccountSession,
   fetchCurrentApiKey,
   fetchSession,
+  getEmbedConfig,
   hasExplicitBrowserApiKey,
   isEmbed,
   loginWithApiKey,
@@ -22,6 +23,7 @@ import {
   type ApiAccountSession,
 } from '../../api.js'
 import { AccountProvider, type ApiKeyAccess, type SignedInAccount } from '../../contexts/account-context.js'
+import { embedThemeMode, embedThemeStyle } from '../../embed.js'
 import { asyncHandler } from '../../lib/async-handler.js'
 import { consumeChatGptReturn, currentReturnPath } from '../../lib/chatgpt-return.js'
 import { createQueryClient } from '../../queries/query-client.js'
@@ -49,6 +51,33 @@ export const SETUP_ROOT_KEY_COPY = {
   rejected: 'That is not the root API key for this install.',
   show: 'Show passwords and key',
 } as const
+
+/**
+ * What an embedded dashboard shows instead of a sign-in, setup or account form.
+ * The person in front of it is an agency's client on the agency's own site:
+ * those forms are not theirs to use, and nothing in the frame can renew its
+ * link, so there is no button. The agency's page has to open it again.
+ */
+export const EMBED_RELOAD_COPY = {
+  heading: 'Reload the page to go on',
+  /** Shown only when the view had been open and its session ended. */
+  ended: 'This view has been open too long',
+} as const
+
+/** The reload message, in the embed's own shell and theme, like the dashboard it replaces. */
+function EmbedReload({ ended }: { ended: boolean }) {
+  const theme = getEmbedConfig()?.theme
+  return (
+    <div className="app-shell app-shell-embed" data-theme={embedThemeMode(theme)} style={embedThemeStyle(theme)}>
+      <main className="page-shell">
+        <div className="embed-view-unavailable" role="status">
+          <h1 className="text-heading-20 text-primary">{EMBED_RELOAD_COPY.heading}</h1>
+          {ended ? <p className="mt-2">{EMBED_RELOAD_COPY.ended}</p> : null}
+        </div>
+      </main>
+    </div>
+  )
+}
 
 /**
  * `account-login` is the named-account sign-in. `setup` and `login` are the
@@ -508,6 +537,13 @@ export function AuthGate() {
         </QueryClientProvider>
       </AccountProvider>
     )
+  }
+
+  // An embed that is not signed in never shows a form, whichever way it got
+  // here: a first session read that failed or said no, a 401, or a re-check.
+  // The reason line needs a session that ended, so it is absent at first load.
+  if (authState !== 'checking' && isEmbed()) {
+    return <EmbedReload ended={sessionExpired} />
   }
 
   const trimmedPassword = password.trim()
