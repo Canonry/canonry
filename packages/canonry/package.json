@@ -1,7 +1,7 @@
 {
   "name": "@canonry/canonry",
   "mcpName": "io.github.Canonry/canonry",
-  "version": "7.167.0",
+  "version": "7.167.1",
   "type": "module",
   "description": "Self-hosted AI visibility (AEO) platform: track how ChatGPT, Claude, Gemini, and Perplexity cite your domain, join it with Search Console, GA4, server-side traffic, and paid media, and fix what you find through agent tools (CLI, REST, MCP). Local SQLite.",
   "keywords": [
@@ -109,7 +109,6 @@
     "@canonry/canonry-contracts": "workspace:*",
     "@canonry/canonry-db": "workspace:*",
     "@canonry/canonry-integration-bing": "workspace:*",
-    "@canonry/canonry-integration-indexnow": "workspace:*",
     "@canonry/canonry-integration-cloud-run": "workspace:*",
     "@canonry/canonry-integration-cloudflare-queue": "workspace:*",
     "@canonry/canonry-integration-cloudflare-worker": "workspace:*",
@@ -120,6 +119,7 @@
     "@canonry/canonry-integration-google-business-profile": "workspace:*",
     "@canonry/canonry-integration-google-places": "workspace:*",
     "@canonry/canonry-integration-google-tag-manager": "workspace:*",
+    "@canonry/canonry-integration-indexnow": "workspace:*",
     "@canonry/canonry-integration-openai-ads": "workspace:*",
     "@canonry/canonry-integration-traffic": "workspace:*",
     "@canonry/canonry-integration-typesafe": "workspace:*",
