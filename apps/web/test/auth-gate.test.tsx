@@ -844,6 +844,7 @@ describe('AuthGate', () => {
 
     /** A host page's theme: dark, with its own background color. */
     const HOST_THEME = { mode: 'dark', bg: '#0f172a' }
+    const ROUND_TRIP_MS = 5
 
     function openEmbed() {
       window.__CANONRY_CONFIG__ = { embed: { enabled: true, theme: HOST_THEME } }
@@ -879,7 +880,10 @@ describe('AuthGate', () => {
             : jsonResponse(server.session)
         }
         if (server.data === 'refused') {
-          return jsonResponse({ error: { code: 'AUTH_INVALID', message: 'Invalid API key' } }, 401)
+          // After a round trip, as over a network: an answer that lands before
+          // the gate has finished opening would test React's scheduling instead.
+          const refused = jsonResponse({ error: { code: 'AUTH_INVALID', message: 'Invalid API key' } }, 401)
+          return new Promise<Response>((resolve) => { setTimeout(() => resolve(refused), ROUND_TRIP_MS) })
         }
         return dashboardFallback(url)
       })
@@ -1000,8 +1004,11 @@ describe('AuthGate', () => {
       expect(sessionReads).toBe(readsAtMessage)
     })
 
-    // A first-run link signs in, then checks the session's access at `/keys/self`,
-    // which the proxy never forwards. That leaves the gate on its access error.
+    // No real embed reaches the access error: the engine mints a first-run
+    // session only for a direct request on its own machine, and the hosted
+    // proxy refuses the mint. These tests drive the gate there anyway, with a
+    // first-run link whose `/keys/self` check is refused, so the guard is
+    // pinned for every state the gate has.
     function firstRunLinkWithoutAccess() {
       window.history.pushState({}, '', `/setup?token=${'0123456789abcdef'.repeat(4)}`)
       onTestFinished(() => { window.history.pushState({}, '', '/') })
