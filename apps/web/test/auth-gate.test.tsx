@@ -842,9 +842,26 @@ describe('AuthGate', () => {
       },
     ]
 
+    /** A host page's theme: dark, with its own background color. */
+    const HOST_THEME = { mode: 'dark', bg: '#0f172a' }
+
     function openEmbed() {
-      window.__CANONRY_CONFIG__ = { embed: { enabled: true, theme: { mode: 'light' } } }
+      window.__CANONRY_CONFIG__ = { embed: { enabled: true, theme: HOST_THEME } }
       onTestFinished(() => { delete window.__CANONRY_CONFIG__ })
+    }
+
+    async function expectReloadMessage() {
+      const heading = await screen.findByRole('heading', { level: 1, name: EMBED_RELOAD_COPY.heading })
+      // It names no cause. A hosted frame gets here from a failed read or a
+      // refused key, never from a link that ran out (the proxy answers 403).
+      expect(heading.closest('[role="status"]')?.textContent).toBe(EMBED_RELOAD_COPY.heading)
+      // Nothing to sign in with or press, and no Canonry logo.
+      expect(document.body.querySelector('form, input, button')).toBeNull()
+      expect(screen.queryByTestId('auth-brand')).toBeNull()
+      // The host's theme, like the dashboard it replaces: its mode and its colors.
+      const shell = heading.closest<HTMLElement>('.app-shell-embed')
+      expect(shell?.getAttribute('data-theme')).toBe(HOST_THEME.mode)
+      expect(shell?.style.getPropertyValue('--canonry-embed-bg')).toBe(HOST_THEME.bg)
     }
 
     async function refuse({ server: start, then }: Refusal) {
@@ -885,15 +902,7 @@ describe('AuthGate', () => {
     test.each(REFUSALS)('in an embed, when $event, it asks for a reload and shows no form', async (refusal) => {
       openEmbed()
       await refuse(refusal)
-
-      const heading = await screen.findByRole('heading', { level: 1, name: EMBED_RELOAD_COPY.heading })
-      // It names no cause. A hosted frame gets here from a failed read or a
-      // refused key, never from a link that ran out (the proxy answers 403).
-      expect(heading.closest('[role="status"]')?.textContent).toBe(EMBED_RELOAD_COPY.heading)
-      // Nothing to sign in with or press, no Canonry logo, in the embed's own theme.
-      expect(document.body.querySelector('form, input, button')).toBeNull()
-      expect(screen.queryByTestId('auth-brand')).toBeNull()
-      expect(heading.closest('.app-shell-embed')?.getAttribute('data-theme')).toBe('light')
+      await expectReloadMessage()
     })
 
     test.each(REFUSALS)('outside an embed, when $event, it shows the sign-in form', async (refusal) => {
@@ -918,15 +927,23 @@ describe('AuthGate', () => {
       await act(async () => {
         answer(jsonResponse({ authenticated: false }))
       })
-      expect(await screen.findByRole('heading', { name: EMBED_RELOAD_COPY.heading })).toBeTruthy()
+      await expectReloadMessage()
     })
 
-    test('in an embed, a re-check that fails to answer leaves the dashboard open', async () => {
+    test.each([
+      { check: 'session', accounts: false },
+      { check: 'account', accounts: true },
+    ])('in an embed, when the $check re-check fails to answer, the dashboard stays open', async ({ accounts }) => {
       openEmbed()
       let offline = false
       mockFetch((url) => {
-        if (url.includes('/api/v1/auth/session')) return jsonResponse({ error: { code: 'FORBIDDEN' } }, 403)
+        if (url.includes('/api/v1/auth/session')) {
+          if (!accounts) return jsonResponse({ error: { code: 'FORBIDDEN' } }, 403)
+          if (offline) throw new TypeError('Failed to fetch')
+          return jsonResponse({ authRequired: true, user: CLIENT })
+        }
         if (url.includes(API_SESSION)) {
+          if (accounts) return jsonResponse({ authenticated: false })
           if (offline) throw new TypeError('Failed to fetch')
           return jsonResponse({ authenticated: true })
         }
@@ -945,6 +962,70 @@ describe('AuthGate', () => {
 
       expect(screen.queryByText(EMBED_RELOAD_COPY.heading)).toBeNull()
       expect(screen.getByRole('heading', { name: 'Overview' })).toBeTruthy()
+    })
+
+    test('in an embed, once the message shows, the frame stops reading the session', async () => {
+      openEmbed()
+      let sessionReads = 0
+      mockFetch((url) => {
+        if (url.includes('/api/v1/auth/session')) return jsonResponse({ error: { code: 'FORBIDDEN' } }, 403)
+        if (url.includes(API_SESSION)) {
+          sessionReads += 1
+          return jsonResponse({ authenticated: true })
+        }
+        return dashboardFallback(url)
+      })
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      onTestFinished(() => { vi.useRealTimers() })
+
+      render(<AuthGate />)
+      expect(await screen.findByRole('heading', { name: 'Overview' })).toBeTruthy()
+      // While the dashboard is open, the re-check reads the session every minute.
+      const readsWhileOpen = sessionReads
+      await act(async () => {
+        vi.advanceTimersByTime(65_000)
+      })
+      expect(sessionReads).toBe(readsWhileOpen + 1)
+
+      await act(async () => {
+        handleAuthExpired()
+      })
+      await expectReloadMessage()
+      // Nothing in the frame can bring the dashboard back, so it asks nothing more.
+      const readsAtMessage = sessionReads
+      await act(async () => {
+        vi.advanceTimersByTime(3 * 65_000)
+      })
+      expect(sessionReads).toBe(readsAtMessage)
+    })
+
+    // A first-run link signs in, then checks the session's access at `/keys/self`,
+    // which the proxy never forwards. That leaves the gate on its access error.
+    function firstRunLinkWithoutAccess() {
+      window.history.pushState({}, '', `/setup?token=${'0123456789abcdef'.repeat(4)}`)
+      onTestFinished(() => { window.history.pushState({}, '', '/') })
+      mockFetch((url, init) => {
+        if (url.includes('/api/v1/auth/session')) return jsonResponse({ error: { code: 'FORBIDDEN' } }, 403)
+        if (url.endsWith('/session/setup-token') && init?.method === 'POST') return jsonResponse({ authenticated: true })
+        if (url.endsWith('/session')) return jsonResponse({ authenticated: false, setupRequired: true })
+        if (url.includes('/api/v1/keys/self')) return jsonResponse({ error: { code: 'FORBIDDEN' } }, 403)
+        return dashboardFallback(url)
+      })
+    }
+
+    test('in an embed, when a first-run link cannot check its access, it asks for a reload', async () => {
+      openEmbed()
+      firstRunLinkWithoutAccess()
+      render(<AuthGate />)
+      await expectReloadMessage()
+    })
+
+    test('outside an embed, when a first-run link cannot check its access, it shows the access error', async () => {
+      firstRunLinkWithoutAccess()
+      render(<AuthGate />)
+      expect(await screen.findByRole('heading', { level: 1, name: 'Could not verify API key access' })).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
+      expect(screen.queryByText(EMBED_RELOAD_COPY.heading)).toBeNull()
     })
   })
 })
