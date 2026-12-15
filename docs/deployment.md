@@ -399,8 +399,10 @@ part of the page that could not load shows its own error.
 
 If the message comes back after every reload, the engine is most likely
 refusing the key behind the embed (a 401) or asking for a sign-in the frame
-cannot give (a dashboard password or named accounts). Check that key and the
-engine's sign-in settings.
+cannot give. Check that the key is still valid, that the engine runs with
+`dashboard.requirePassword: false` (or `CANONRY_DASHBOARD_REQUIRE_PASSWORD=0`),
+and that it has no named accounts: once any named account exists, the engine
+asks for a sign-in whatever that setting says.
 
 ### Embedded query editing
 
