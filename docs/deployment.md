@@ -388,6 +388,22 @@ All dashboards use the bundled Geist fonts. They do not load Google Fonts or
 fonts from the host page. The `mode`, `bg`, `fg`, and `accent` theme keys remain
 available.
 
+### When an embedded session ends
+
+An embedded dashboard never shows the sign-in, setup or account form. When
+its first session read fails or says nobody is signed in, a request answers
+401, or the session check it runs each minute finds the session ended, the frame
+shows "Reload the page to go on" in the embed's theme, with no button: the page
+that holds the frame has to open it again. A 403 does not end the session; the
+part of the page that could not load shows its own error.
+
+If the message comes back after every reload, the engine is most likely
+refusing the key behind the embed (a 401) or asking for a sign-in the frame
+cannot give. Check that the key is still valid, that the engine runs with
+`dashboard.requirePassword: false` (or `CANONRY_DASHBOARD_REQUIRE_PASSWORD=0`),
+and that it has no named accounts: once any named account exists, the engine
+asks for a sign-in whatever that setting says.
+
 ### Embedded query editing
 
 An embedded dashboard is read-only, with one exception. When the fronting proxy
