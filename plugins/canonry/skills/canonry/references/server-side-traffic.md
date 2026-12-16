@@ -1373,6 +1373,12 @@ The doctor checks are adapter-agnostic. When they fail or warn:
 | `traffic.source.worker-version` | `traffic.worker-version.waiting-for-first-event` | Send a smoke-test request through the Worker. For Queue delivery, run a sync to ingest it. Then run the doctor again. |
 | `traffic.source.worker-version` | `traffic.worker-version.stale` | Regenerate and redeploy the Worker from the credential-owning host with the source's existing delivery mode, then verify the route or Queue binding. |
 
+While `traffic.source.sync-schedule` fails, `traffic.source.sync-lag` and
+`traffic.source.recent-data` report `skipped` with codes ending in
+`.superseded`; `details.supersededCode` keeps the code each would have
+reported. Fix the schedule first: once one syncs the source, both report their
+own findings again.
+
 Cloudflare doctor behavior is capability-driven: only
 `deliveryMode=direct-push` (and legacy Cloudflare rows with no mode) skips
 pull-watermark lag. Both direct and Queue modes enable
