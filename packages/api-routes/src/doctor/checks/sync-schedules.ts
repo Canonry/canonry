@@ -23,9 +23,11 @@ import type { CheckDefinition, CheckOutput, DoctorContext } from '../types.js'
  * the Cloud Run and WordPress connects create none (Vercel and Cloudflare
  * Queue connects do). Search Console, GA4 and Bing connects create none
  * either. A project left with only its `doctor` schedule froze every source
- * after the first sync, and the freshness checks said nothing until the data
- * had aged for days. These two checks read the schedule itself, so the gap
- * shows on the first doctor pass after connecting.
+ * after the first sync. The freshness checks spoke only once the data had aged
+ * (traffic sync lag at 3 hours, GA4 and Search Console data at 5 and 7 days),
+ * and none of their fixes named the missing schedule. These two checks read
+ * the schedule itself, so the gap shows on the first doctor pass after
+ * connecting.
  *
  * Stored state only: no provider call, no scheduler call.
  */

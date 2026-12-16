@@ -11,9 +11,9 @@ import { SYNC_SCHEDULE_CHECKS } from '../src/doctor/checks/sync-schedules.js'
 import { ALL_CHECKS, scheduledHealthCheckIds } from '../src/doctor/registry.js'
 import { apiRoutes } from '../src/index.js'
 import type { CheckDefinition, CheckOutput, DoctorContext, ProjectInfo } from '../src/doctor/types.js'
-import type { GoogleConnectionStore } from '../src/google.js'
-import type { BingConnectionStore } from '../src/bing.js'
-import type { Ga4CredentialStore } from '../src/ga.js'
+import type { GoogleConnectionRecord, GoogleConnectionStore } from '../src/google.js'
+import type { BingConnectionRecord, BingConnectionStore } from '../src/bing.js'
+import type { Ga4CredentialRecord, Ga4CredentialStore } from '../src/ga.js'
 
 const byId = (id: string): CheckDefinition => {
   const found = SYNC_SCHEDULE_CHECKS.find(check => check.id === id)
@@ -53,26 +53,37 @@ const SOURCE_TYPE: Record<SourceKind, string> = {
   'generic-log': 'generic-log',
 }
 
-type StoredConnection = { createdAt?: string }
-function googleStore(connected: Partial<Record<'gsc' | 'gbp' | 'ga4', StoredConnection>>): GoogleConnectionStore {
+const CONNECTED_AT = '2026-11-22T15:00:00.000Z'
+
+// The connection rows each store returns, shaped like what the connect flows
+// write to config.yaml (`GoogleConnectionRecord`, `BingConnectionRecord`,
+// `Ga4CredentialRecord`), with fake secrets.
+function googleRecord(type: 'gsc' | 'gbp' | 'ga4'): GoogleConnectionRecord {
   return {
-    getConnection: (_domain: string, type: 'gsc' | 'gbp' | 'ga4') => {
-      const connection = connected[type]
-      return connection ? ({ connectionType: type, createdAt: '2026-11-22T15:00:00.000Z', ...connection } as never) : undefined
-    },
+    domain: 'acme.example', connectionType: type, propertyId: type === 'gsc' ? 'sc-domain:acme.example' : type === 'ga4' ? '123456789' : null,
+    sitemapUrl: null, accessToken: 'test-access-token', refreshToken: 'test-refresh-token', tokenExpiresAt: '2026-11-22T16:00:00.000Z',
+    scopes: ['https://www.googleapis.com/auth/webmasters.readonly'], createdByProjectId: null, createdAt: CONNECTED_AT, updatedAt: CONNECTED_AT,
+  }
+}
+function googleStore(connected: ReadonlyArray<'gsc' | 'gbp' | 'ga4'>): GoogleConnectionStore {
+  return {
+    getConnection: (domain: string, type: 'gsc' | 'gbp' | 'ga4') => (domain === 'acme.example' && connected.includes(type) ? googleRecord(type) : undefined),
   } as unknown as GoogleConnectionStore
 }
 function bingStore(siteUrl: string | null): BingConnectionStore {
-  return {
-    getConnection: () => ({ domain: 'acme.example', apiKey: 'bing-key', siteUrl, createdAt: '2026-11-22T15:00:00.000Z', updatedAt: '2026-11-22T15:00:00.000Z' }),
-  } as unknown as BingConnectionStore
+  const record: BingConnectionRecord = { domain: 'acme.example', apiKey: 'test-bing-key', siteUrl, createdByProjectId: null, createdAt: CONNECTED_AT, updatedAt: CONNECTED_AT }
+  return { getConnection: (domain: string) => (domain === 'acme.example' ? record : undefined) } as unknown as BingConnectionStore
 }
 function gaServiceAccountStore(connected: boolean): Ga4CredentialStore {
+  const record: Ga4CredentialRecord = {
+    projectName: PROJECT_NAME, propertyId: '123456789', clientEmail: 'canonry@acme-gcp.iam.gserviceaccount.com',
+    privateKey: '-----BEGIN PRIVATE KEY-----\ntest\n-----END PRIVATE KEY-----\n', createdAt: CONNECTED_AT, updatedAt: CONNECTED_AT,
+  }
   return {
-    getConnection: () => (connected ? { projectName: PROJECT_NAME, propertyId: '123456789', createdAt: '2026-11-22T15:00:00.000Z' } : undefined),
-    upsertConnection: record => record,
+    getConnection: (projectName: string) => (connected && projectName === PROJECT_NAME ? record : undefined),
+    upsertConnection: (row: Ga4CredentialRecord) => row,
     deleteConnection: () => true,
-  } as unknown as Ga4CredentialStore
+  }
 }
 
 describe('sync schedule checks', () => {
@@ -128,6 +139,11 @@ describe('sync schedule checks', () => {
 
   describe('traffic.source.sync-schedule', () => {
     it('is skipped when the project has no traffic source', async () => {
+      expect(await run(trafficCheck)).toMatchObject({ status: CheckStatuses.skipped, code: 'traffic.sync-schedule.no-source' })
+    })
+
+    it('treats an archived source as gone, not paused', async () => {
+      source('cloud-run', 'archived')
       expect(await run(trafficCheck)).toMatchObject({ status: CheckStatuses.skipped, code: 'traffic.sync-schedule.no-source' })
     })
 
@@ -313,8 +329,16 @@ describe('sync schedule checks', () => {
 
   describe('data-refresh.schedule', () => {
     it('is skipped when no Search Console, GA4 or Bing connection exists', async () => {
-      const result = await run(dataRefreshCheck, ctx({ googleConnectionStore: googleStore({ gbp: {} }), bingConnectionStore: bingStore(null), ga4CredentialStore: gaServiceAccountStore(false) }))
+      const result = await run(dataRefreshCheck, ctx({ googleConnectionStore: googleStore(['gbp']), bingConnectionStore: bingStore(null), ga4CredentialStore: gaServiceAccountStore(false) }))
       expect(result).toMatchObject({ status: CheckStatuses.skipped, code: 'data-refresh.schedule.not-connected' })
+    })
+
+    it('is skipped as not connected when only the Google store is configured and holds nothing', async () => {
+      // No Bing or GA service-account store: a deployment that never set up Bing.
+      expect(await run(dataRefreshCheck, ctx({ googleConnectionStore: googleStore([]) }))).toMatchObject({
+        status: CheckStatuses.skipped,
+        code: 'data-refresh.schedule.not-connected',
+      })
     })
 
     it('is skipped when the deployment has no connection stores', async () => {
@@ -322,9 +346,9 @@ describe('sync schedule checks', () => {
     })
 
     it.each([
-      { name: 'Search Console', context: () => ({ googleConnectionStore: googleStore({ gsc: {} }) }) },
+      { name: 'Search Console', context: () => ({ googleConnectionStore: googleStore(['gsc']) }) },
       { name: 'GA4', context: () => ({ ga4CredentialStore: gaServiceAccountStore(true) }) },
-      { name: 'GA4', context: () => ({ googleConnectionStore: googleStore({ ga4: {} }) }) },
+      { name: 'GA4', context: () => ({ googleConnectionStore: googleStore(['ga4']) }) },
       { name: 'Bing', context: () => ({ bingConnectionStore: bingStore('https://acme.example/') }) },
     ])('warns when $name is connected and only a doctor schedule exists, and passes with a data-refresh schedule', async ({ name, context }) => {
       schedule('doctor')
@@ -352,7 +376,7 @@ describe('sync schedule checks', () => {
 
     it('names a calendar schedule\'s timing when it refreshes the data', async () => {
       schedule('data-refresh', { recurrence: { everyDays: 1, startDate: '2026-11-01', time: '06:00' } })
-      expect(await run(dataRefreshCheck, ctx({ googleConnectionStore: googleStore({ gsc: {} }) }))).toMatchObject({
+      expect(await run(dataRefreshCheck, ctx({ googleConnectionStore: googleStore(['gsc']) }))).toMatchObject({
         status: CheckStatuses.ok,
         summary: 'The data-refresh schedule refreshes Search Console (every day at 06:00, UTC).',
       })
@@ -360,7 +384,7 @@ describe('sync schedule checks', () => {
 
     it('names every connected integration', async () => {
       const result = await run(dataRefreshCheck, ctx({
-        googleConnectionStore: googleStore({ gsc: {}, ga4: {} }),
+        googleConnectionStore: googleStore(['gsc', 'ga4']),
         bingConnectionStore: bingStore('https://acme.example/'),
       }))
       expect(result.summary).toBe('No data-refresh schedule exists, so Search Console, GA4 and Bing data stops at its last sync.')
@@ -369,7 +393,7 @@ describe('sync schedule checks', () => {
 
     it('warns when the data-refresh schedule is turned off, and passes once it is back on', async () => {
       schedule('data-refresh', { enabled: false })
-      const context = ctx({ googleConnectionStore: googleStore({ gsc: {} }) })
+      const context = ctx({ googleConnectionStore: googleStore(['gsc']) })
       expect(await run(dataRefreshCheck, context)).toMatchObject({
         status: CheckStatuses.warn,
         code: 'data-refresh.schedule.disabled',
@@ -382,10 +406,19 @@ describe('sync schedule checks', () => {
       expect(await run(dataRefreshCheck, context)).toMatchObject({ status: CheckStatuses.ok, code: 'data-refresh.schedule.ok' })
     })
 
+    it('says "their data" when the turned-off schedule refreshes several integrations', async () => {
+      schedule('data-refresh', { enabled: false })
+      const result = await run(dataRefreshCheck, ctx({ googleConnectionStore: googleStore(['gsc', 'ga4']), bingConnectionStore: bingStore('https://acme.example/') }))
+      expect(result.alert?.line).toBe('The schedule that refreshes Search Console, GA4 and Bing is turned off, so their data stops at the last sync.')
+      // Control: one integration reads "its data".
+      const single = await run(dataRefreshCheck, ctx({ googleConnectionStore: googleStore(['gsc']) }))
+      expect(single.alert?.line).toBe('The schedule that refreshes Search Console is turned off, so its data stops at the last sync.')
+    })
+
     it('warns when the turned-on data-refresh schedule can never run, and passes once it can', async () => {
       // February 31 passes validateCron, and the scheduler finds no time to run it.
       schedule('data-refresh', { cronExpr: '0 6 31 2 *' })
-      const context = ctx({ googleConnectionStore: googleStore({ gsc: {} }) })
+      const context = ctx({ googleConnectionStore: googleStore(['gsc']) })
       expect(await run(dataRefreshCheck, context)).toMatchObject({
         status: CheckStatuses.warn,
         code: 'data-refresh.schedule.invalid',
@@ -421,7 +454,7 @@ describe('data-refresh.schedule through the doctor route', () => {
   const cleanups: Array<() => void> = []
   afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup() })
 
-  it('warns after a Search Console connect, passes once the schedule route adds one, and warns again when it is turned off', async () => {
+  it('warns while Search Console is connected with no refresh schedule, passes once the schedule route adds one, and warns again when it is turned off', async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'doctor-data-refresh-route-'))
     cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true }))
     const db = createClient(path.join(tmp, 'test.db'))
@@ -432,7 +465,7 @@ describe('data-refresh.schedule through the doctor route', () => {
       country: 'US', language: 'en', providers: [], createdAt: now, updatedAt: now,
     }).run()
     const app = Fastify()
-    app.register(apiRoutes, { db, skipAuth: true, googleConnectionStore: googleStore({ gsc: {} }) })
+    app.register(apiRoutes, { db, skipAuth: true, googleConnectionStore: googleStore(['gsc']) })
     cleanups.push(() => { void app.close() })
     await app.ready()
 
