@@ -1,0 +1,340 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import Fastify from 'fastify'
+import { eq } from 'drizzle-orm'
+import { createClient, migrate, projects, schedules, trafficSources } from '@canonry/canonry-db'
+import { CheckCategories, CheckStatuses } from '@canonry/canonry-contracts'
+import { SYNC_SCHEDULE_CHECKS } from '../src/doctor/checks/sync-schedules.js'
+import { ALL_CHECKS, scheduledHealthCheckIds } from '../src/doctor/registry.js'
+import { apiRoutes } from '../src/index.js'
+import type { CheckDefinition, CheckOutput, DoctorContext, ProjectInfo } from '../src/doctor/types.js'
+import type { GoogleConnectionStore } from '../src/google.js'
+import type { BingConnectionStore } from '../src/bing.js'
+import type { Ga4CredentialStore } from '../src/ga.js'
+
+const byId = (id: string): CheckDefinition => {
+  const found = SYNC_SCHEDULE_CHECKS.find(check => check.id === id)
+  if (!found) throw new Error(`no check ${id}`)
+  return found
+}
+const trafficCheck = byId('traffic.source.sync-schedule')
+const dataRefreshCheck = byId('data-refresh.schedule')
+
+// A project name that needs quoting, so every printed command is read as a shell would.
+const PROJECT_NAME = 'acme site'
+const QUOTED = `'${PROJECT_NAME}'`
+
+// The config each connect route stores (`traffic.ts`), so a check reads the
+// rows it will meet in production.
+const SOURCE_CONFIGS = {
+  'cloud-run': { gcpProjectId: 'gcp-acme', serviceName: null, location: null, authMode: 'service-account' },
+  wordpress: { baseUrl: 'https://wp.acme.example', username: 'canonry' },
+  vercel: { projectId: 'prj_acme', teamId: 'team_acme', environment: 'production' },
+  'cloudflare-queue': {
+    schemaVersion: 1, deliveryMode: 'queue-pull', workerVersion: '2026-11-01', expectedBotListVersion: '2026-11-01',
+    zoneId: null, forwardPageViews: false, accountId: 'account_acme', queueId: 'queue_acme', queueName: 'canonry-acme', retentionSeconds: 86_400,
+  },
+  'cloudflare-direct': {
+    schemaVersion: 1, deliveryMode: 'direct-push', workerVersion: '2026-11-01', expectedBotListVersion: '2026-11-01',
+    zoneId: 'zone_acme', accountId: 'account_acme', forwardPageViews: false,
+  },
+  'generic-log': {},
+} as const
+type SourceKind = keyof typeof SOURCE_CONFIGS
+const SOURCE_TYPE: Record<SourceKind, string> = {
+  'cloud-run': 'cloud-run',
+  wordpress: 'wordpress',
+  vercel: 'vercel',
+  'cloudflare-queue': 'cloudflare',
+  'cloudflare-direct': 'cloudflare',
+  'generic-log': 'generic-log',
+}
+
+type StoredConnection = { createdAt?: string }
+function googleStore(connected: Partial<Record<'gsc' | 'gbp' | 'ga4', StoredConnection>>): GoogleConnectionStore {
+  return {
+    getConnection: (_domain: string, type: 'gsc' | 'gbp' | 'ga4') => {
+      const connection = connected[type]
+      return connection ? ({ connectionType: type, createdAt: '2026-11-22T15:00:00.000Z', ...connection } as never) : undefined
+    },
+  } as unknown as GoogleConnectionStore
+}
+function bingStore(siteUrl: string | null): BingConnectionStore {
+  return {
+    getConnection: () => ({ domain: 'acme.example', apiKey: 'bing-key', siteUrl, createdAt: '2026-11-22T15:00:00.000Z', updatedAt: '2026-11-22T15:00:00.000Z' }),
+  } as unknown as BingConnectionStore
+}
+function gaServiceAccountStore(connected: boolean): Ga4CredentialStore {
+  return {
+    getConnection: () => (connected ? { projectName: PROJECT_NAME, propertyId: '123456789', createdAt: '2026-11-22T15:00:00.000Z' } : undefined),
+    upsertConnection: record => record,
+    deleteConnection: () => true,
+  } as unknown as Ga4CredentialStore
+}
+
+describe('sync schedule checks', () => {
+  let tmp: string
+  let db: ReturnType<typeof createClient>
+  let project: ProjectInfo
+
+  beforeEach(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'doctor-sync-schedules-'))
+    db = createClient(path.join(tmp, 'test.db'))
+    migrate(db)
+    project = { id: crypto.randomUUID(), name: PROJECT_NAME, displayName: 'Acme', canonicalDomain: 'acme.example' }
+    const now = new Date().toISOString()
+    db.insert(projects).values({
+      id: project.id, name: project.name, displayName: project.displayName, canonicalDomain: project.canonicalDomain,
+      country: 'US', language: 'en', providers: [], createdAt: now, updatedAt: now,
+    }).run()
+  })
+  afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }))
+
+  const ctx = (overrides: Partial<DoctorContext> = {}): DoctorContext => ({ db, project, ...overrides })
+
+  function source(kind: SourceKind, status = 'connected', displayName = `Acme ${kind}`): string {
+    const id = crypto.randomUUID()
+    const now = new Date().toISOString()
+    db.insert(trafficSources).values({
+      id, projectId: project.id, sourceType: SOURCE_TYPE[kind], displayName, status,
+      lastSyncedAt: '2026-11-22T15:05:00.000Z', lastCursor: null, lastError: null, lastEventIds: null,
+      archivedAt: status === 'archived' ? now : null,
+      configJson: { ...SOURCE_CONFIGS[kind] }, createdAt: now, updatedAt: now,
+    }).run()
+    return id
+  }
+
+  // The row `bindTrafficSyncSchedule` (traffic.ts) and the schedule route write.
+  function schedule(kind: 'traffic-sync' | 'data-refresh' | 'doctor', args: { sourceId?: string | null; enabled?: boolean; cronExpr?: string } = {}) {
+    const now = new Date().toISOString()
+    const enabled = args.enabled ?? true
+    db.insert(schedules).values({
+      id: crypto.randomUUID(), projectId: project.id, kind,
+      cronExpr: args.cronExpr ?? (kind === 'traffic-sync' ? '*/30 * * * *' : '30 12 * * *'),
+      preset: null, timezone: 'UTC', enabled, enabledAt: enabled ? now : null, providers: [],
+      sourceId: args.sourceId ?? null, createdAt: now, updatedAt: now,
+    }).run()
+  }
+
+  const run = async (check: CheckDefinition, context: DoctorContext = ctx()): Promise<CheckOutput> => check.run(context)
+
+  describe('traffic.source.sync-schedule', () => {
+    it('is skipped when the project has no traffic source', async () => {
+      expect(await run(trafficCheck)).toMatchObject({ status: CheckStatuses.skipped, code: 'traffic.sync-schedule.no-source' })
+    })
+
+    it('is skipped when every source is paused or archived', async () => {
+      source('cloud-run', 'paused')
+      source('vercel', 'archived')
+      expect(await run(trafficCheck)).toMatchObject({ status: CheckStatuses.skipped, code: 'traffic.sync-schedule.no-active-source' })
+    })
+
+    it.each(['cloudflare-direct', 'generic-log'] as const)('is skipped when a %s source records the project, since it pulls nothing', async (kind) => {
+      source(kind)
+      expect(await run(trafficCheck)).toMatchObject({ status: CheckStatuses.skipped, code: 'traffic.sync-schedule.push-only' })
+    })
+
+    it.each(['cloud-run', 'wordpress', 'vercel', 'cloudflare-queue'] as const)('fails a connected %s source no schedule syncs, and passes once one does', async (kind) => {
+      const id = source(kind)
+      schedule('doctor')
+
+      const missing = await run(trafficCheck)
+      expect(missing).toMatchObject({
+        status: CheckStatuses.fail,
+        code: 'traffic.sync-schedule.missing',
+        remediation: `Add one: \`canonry schedule set ${QUOTED} --kind traffic-sync --source ${id} --cron "*/30 * * * *"\`.`,
+        details: { schedule: null, sources: [expect.objectContaining({ id, sourceType: SOURCE_TYPE[kind], status: 'connected' })] },
+      })
+      expect(missing.summary).toBe(`No schedule syncs the traffic source "Acme ${kind}", so its traffic stops at its last sync (2026-11-22T15:05:00.000Z).`)
+      expect(missing.alert).toEqual({
+        label: 'Traffic sync not scheduled',
+        line: `No schedule syncs "Acme ${kind}", so its traffic stops at its last sync.`,
+        next: `Add one with \`canonry schedule set ${QUOTED} --kind traffic-sync --source ${id} --cron "*/30 * * * *"\`.`,
+      })
+
+      schedule('traffic-sync', { sourceId: id })
+      expect(await run(trafficCheck)).toMatchObject({ status: CheckStatuses.ok, code: 'traffic.sync-schedule.ok' })
+    })
+
+    it('says "never synced" for a source that has not synced yet', async () => {
+      const id = source('cloud-run')
+      db.update(trafficSources).set({ lastSyncedAt: null }).run()
+      const result = await run(trafficCheck)
+      expect(result.code).toBe('traffic.sync-schedule.missing')
+      expect(result.summary).toBe('No schedule syncs the traffic source "Acme cloud-run", so it will not sync on its own (it has never synced).')
+      expect(result.remediation).toContain(`--source ${id}`)
+    })
+
+    it('fails a source whose schedule is turned off, and passes once it is back on', async () => {
+      const id = source('wordpress')
+      schedule('traffic-sync', { sourceId: id, enabled: false })
+
+      const result = await run(trafficCheck)
+      expect(result).toMatchObject({
+        status: CheckStatuses.fail,
+        code: 'traffic.sync-schedule.disabled',
+        summary: 'The traffic-sync schedule for "Acme wordpress" is turned off, so its traffic stops at its last sync (2026-11-22T15:05:00.000Z).',
+        remediation: `Turn it back on: \`canonry schedule enable ${QUOTED} --kind traffic-sync\`.`,
+        details: { schedule: expect.objectContaining({ sourceId: id, enabled: false }) },
+      })
+      expect(result.alert?.label).toBe('Traffic sync turned off')
+
+      db.update(schedules).set({ enabled: true }).run()
+      expect(await run(trafficCheck)).toMatchObject({ status: CheckStatuses.ok, code: 'traffic.sync-schedule.ok' })
+    })
+
+    it('fails when the schedule syncs another source, and keeps its timing in the fix', async () => {
+      const archived = source('vercel', 'archived', 'Old Vercel')
+      const id = source('cloud-run')
+      schedule('traffic-sync', { sourceId: archived, cronExpr: '*/15 * * * *' })
+
+      expect(await run(trafficCheck)).toMatchObject({
+        status: CheckStatuses.fail,
+        code: 'traffic.sync-schedule.other-source',
+        summary: `The traffic-sync schedule syncs source ${archived}, not "Acme cloud-run", so "Acme cloud-run" stops at its last sync (2026-11-22T15:05:00.000Z).`,
+        remediation: `Point it at this source: \`canonry schedule set ${QUOTED} --kind traffic-sync --source ${id} --cron "*/15 * * * *"\`.`,
+      })
+
+      db.update(schedules).set({ sourceId: id }).run()
+      expect(await run(trafficCheck)).toMatchObject({ status: CheckStatuses.ok, code: 'traffic.sync-schedule.ok' })
+    })
+
+    it('asks nothing of a staged source while the connected one is scheduled', async () => {
+      const recording = source('cloud-run')
+      source('vercel', 'paused')
+      schedule('traffic-sync', { sourceId: recording })
+      expect(await run(trafficCheck)).toMatchObject({ status: CheckStatuses.ok, code: 'traffic.sync-schedule.ok' })
+    })
+
+    it('checks a source whose last sync failed, since it still records the project', async () => {
+      const id = source('vercel', 'error')
+      expect(await run(trafficCheck)).toMatchObject({ status: CheckStatuses.fail, code: 'traffic.sync-schedule.missing', details: { sources: [expect.objectContaining({ id })] } })
+    })
+
+    it('asks nothing of a failed pull source once a push source records the project', async () => {
+      source('cloudflare-queue', 'error')
+      const direct = source('cloudflare-direct')
+      expect(await run(trafficCheck)).toMatchObject({ status: CheckStatuses.skipped, code: 'traffic.sync-schedule.push-only' })
+
+      // Control: with the push source gone, the failed pull source records the project again.
+      db.update(trafficSources).set({ status: 'archived', archivedAt: new Date().toISOString() }).where(eq(trafficSources.id, direct)).run()
+      expect(await run(trafficCheck)).toMatchObject({ status: CheckStatuses.fail, code: 'traffic.sync-schedule.missing' })
+    })
+
+    it('is skipped without a project', async () => {
+      expect(await run(trafficCheck, { db, project: null })).toMatchObject({ status: CheckStatuses.skipped, code: 'traffic.no-project' })
+    })
+  })
+
+  describe('data-refresh.schedule', () => {
+    it('is skipped when no Search Console, GA4 or Bing connection exists', async () => {
+      const result = await run(dataRefreshCheck, ctx({ googleConnectionStore: googleStore({ gbp: {} }), bingConnectionStore: bingStore(null), ga4CredentialStore: gaServiceAccountStore(false) }))
+      expect(result).toMatchObject({ status: CheckStatuses.skipped, code: 'data-refresh.schedule.not-connected' })
+    })
+
+    it('is skipped when the deployment has no connection stores', async () => {
+      expect(await run(dataRefreshCheck)).toMatchObject({ status: CheckStatuses.skipped, code: 'data-refresh.schedule.store-unavailable' })
+    })
+
+    it.each([
+      { name: 'Search Console', context: () => ({ googleConnectionStore: googleStore({ gsc: {} }) }) },
+      { name: 'GA4', context: () => ({ ga4CredentialStore: gaServiceAccountStore(true) }) },
+      { name: 'GA4', context: () => ({ googleConnectionStore: googleStore({ ga4: {} }) }) },
+      { name: 'Bing', context: () => ({ bingConnectionStore: bingStore('https://acme.example/') }) },
+    ])('warns when $name is connected and only a doctor schedule exists, and passes with a data-refresh schedule', async ({ name, context }) => {
+      schedule('doctor')
+      const result = await run(dataRefreshCheck, ctx(context()))
+      expect(result).toMatchObject({
+        status: CheckStatuses.warn,
+        code: 'data-refresh.schedule.missing',
+        summary: `No data-refresh schedule exists, so ${name} data stops at its last sync.`,
+        remediation: `Add one: \`canonry schedule set ${QUOTED} --kind data-refresh --preset daily\`.`,
+        details: { schedule: null },
+        alert: {
+          label: 'Data refresh not scheduled',
+          line: `No schedule refreshes ${name}, so its data stops at the last sync.`,
+          next: `Add one with \`canonry schedule set ${QUOTED} --kind data-refresh --preset daily\`.`,
+        },
+      })
+
+      schedule('data-refresh')
+      expect(await run(dataRefreshCheck, ctx(context()))).toMatchObject({ status: CheckStatuses.ok, code: 'data-refresh.schedule.ok' })
+    })
+
+    it('names every connected integration', async () => {
+      const result = await run(dataRefreshCheck, ctx({
+        googleConnectionStore: googleStore({ gsc: {}, ga4: {} }),
+        bingConnectionStore: bingStore('https://acme.example/'),
+      }))
+      expect(result.summary).toBe('No data-refresh schedule exists, so Search Console, GA4 and Bing data stops at its last sync.')
+      expect(result.details).toMatchObject({ connected: ['gsc', 'ga4', 'bing'] })
+    })
+
+    it('warns when the data-refresh schedule is turned off, and passes once it is back on', async () => {
+      schedule('data-refresh', { enabled: false })
+      const context = ctx({ googleConnectionStore: googleStore({ gsc: {} }) })
+      expect(await run(dataRefreshCheck, context)).toMatchObject({
+        status: CheckStatuses.warn,
+        code: 'data-refresh.schedule.disabled',
+        summary: 'The data-refresh schedule is turned off, so Search Console data stops at its last sync.',
+        remediation: `Turn it back on: \`canonry schedule enable ${QUOTED} --kind data-refresh\`.`,
+        alert: expect.objectContaining({ label: 'Data refresh turned off' }),
+      })
+
+      db.update(schedules).set({ enabled: true }).run()
+      expect(await run(dataRefreshCheck, context)).toMatchObject({ status: CheckStatuses.ok, code: 'data-refresh.schedule.ok' })
+    })
+
+    it('is skipped without a project', async () => {
+      expect(await run(dataRefreshCheck, { db, project: null })).toMatchObject({ status: CheckStatuses.skipped, code: 'data-refresh.schedule.no-project' })
+    })
+  })
+
+  it('registers both checks as pageable schedule checks', () => {
+    for (const check of SYNC_SCHEDULE_CHECKS) {
+      expect(ALL_CHECKS).toContain(check)
+      expect(check.category).toBe(CheckCategories.schedules)
+      expect(scheduledHealthCheckIds()).toContain(check.id)
+    }
+  })
+
+})
+
+describe('data-refresh.schedule through the doctor route', () => {
+  const cleanups: Array<() => void> = []
+  afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup() })
+
+  it('warns after a Search Console connect, passes once the schedule route adds one, and warns again when it is turned off', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'doctor-data-refresh-route-'))
+    cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true }))
+    const db = createClient(path.join(tmp, 'test.db'))
+    migrate(db)
+    const now = new Date().toISOString()
+    db.insert(projects).values({
+      id: crypto.randomUUID(), name: 'demo', displayName: 'Demo', canonicalDomain: 'acme.example',
+      country: 'US', language: 'en', providers: [], createdAt: now, updatedAt: now,
+    }).run()
+    const app = Fastify()
+    app.register(apiRoutes, { db, skipAuth: true, googleConnectionStore: googleStore({ gsc: {} }) })
+    cleanups.push(() => { void app.close() })
+    await app.ready()
+
+    const doctor = async () => {
+      const res = await app.inject({ method: 'GET', url: '/api/v1/projects/demo/doctor?check=data-refresh.schedule' })
+      expect(res.statusCode, res.payload).toBe(200)
+      return res.json().checks as Array<{ id: string; status: string; code: string }>
+    }
+    expect(await doctor()).toEqual([expect.objectContaining({ id: 'data-refresh.schedule', status: 'warn', code: 'data-refresh.schedule.missing' })])
+
+    const created = await app.inject({ method: 'PUT', url: '/api/v1/projects/demo/schedule', payload: { kind: 'data-refresh', preset: 'daily' } })
+    expect(created.statusCode, created.payload).toBe(201)
+    expect(await doctor()).toEqual([expect.objectContaining({ status: 'ok', code: 'data-refresh.schedule.ok' })])
+
+    const disabled = await app.inject({ method: 'PUT', url: '/api/v1/projects/demo/schedule', payload: { kind: 'data-refresh', preset: 'daily', enabled: false } })
+    expect(disabled.statusCode, disabled.payload).toBe(200)
+    expect(await doctor()).toEqual([expect.objectContaining({ status: 'warn', code: 'data-refresh.schedule.disabled' })])
+  })
+})

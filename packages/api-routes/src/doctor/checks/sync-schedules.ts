@@ -1,0 +1,272 @@
+import { and, asc, eq, ne } from 'drizzle-orm'
+import {
+  CheckCategories,
+  CheckScopes,
+  CheckStatuses,
+  SchedulableRunKinds,
+  TrafficSourceStatuses,
+  TrafficSourceTypes,
+  shellQuote,
+  type SchedulableRunKind,
+} from '@canonry/canonry-contracts'
+import { schedules, trafficSources } from '@canonry/canonry-db'
+import { isCloudflareDirectPush } from '../../traffic-recording.js'
+import { bingConnection, gaConnection, gscConnection } from './integration-sync.js'
+import type { CheckDefinition, CheckOutput, DoctorContext } from '../types.js'
+
+/**
+ * IS ANYTHING GOING TO SYNC THIS AGAIN?
+ *
+ * Connecting a source syncs it once. Only a schedule syncs it after that, and
+ * the Cloud Run and WordPress connects create none (Vercel and Cloudflare
+ * Queue connects do). Search Console, GA4 and Bing connects create none
+ * either. A project left with only its `doctor` schedule froze every source
+ * after the first sync, and the freshness checks said nothing until the data
+ * had aged for days. These two checks read the schedule itself, so the gap
+ * shows on the first doctor pass after connecting.
+ *
+ * Stored state only: no provider call, no scheduler call.
+ */
+
+/** The cadence `traffic.ts` gives the traffic-sync schedule a connect creates (`DEFAULT_TRAFFIC_SYNC_CRON`). */
+export const TRAFFIC_SYNC_SCHEDULE_CRON = '*/30 * * * *'
+
+type ScheduleRow = typeof schedules.$inferSelect
+type SourceRow = typeof trafficSources.$inferSelect
+
+function projectSchedule(ctx: DoctorContext, projectId: string, kind: SchedulableRunKind): ScheduleRow | undefined {
+  // One schedule per (project, kind): `idx_schedules_project_kind`.
+  return ctx.db.select().from(schedules)
+    .where(and(eq(schedules.projectId, projectId), eq(schedules.kind, kind)))
+    .get()
+}
+
+function scheduleDetails(schedule: ScheduleRow | undefined) {
+  if (!schedule) return null
+  return {
+    id: schedule.id,
+    enabled: schedule.enabled,
+    cronExpr: schedule.cronExpr,
+    preset: schedule.preset,
+    timezone: schedule.timezone,
+    sourceId: schedule.sourceId,
+  }
+}
+
+function sourceDetails(source: SourceRow) {
+  return {
+    id: source.id,
+    sourceType: source.sourceType,
+    displayName: source.displayName,
+    status: source.status,
+    lastSyncedAt: source.lastSyncedAt,
+  }
+}
+
+/** Pushed by a Cloudflare Worker, or imported from access logs: nothing for a schedule to pull. */
+function pullsOnSchedule(source: SourceRow): boolean {
+  return !isCloudflareDirectPush(source) && source.sourceType !== TrafficSourceTypes['generic-log']
+}
+
+/**
+ * The sources that record the project's traffic: the connected one, or else
+ * the ones whose last sync failed, which keep that role until another source
+ * connects. This is the rule the sync route enforces ("Traffic source must be
+ * active before it can sync"), so a failed source beside a connected one is
+ * left out: it cannot sync, scheduled or not.
+ */
+function recordingSources(sources: readonly SourceRow[]): SourceRow[] {
+  const connected = sources.filter(source => source.status === TrafficSourceStatuses.connected)
+  if (connected.length > 0) return connected
+  return sources.filter(source => source.status === TrafficSourceStatuses.error)
+}
+
+function stopsAt(source: SourceRow): string {
+  return source.lastSyncedAt
+    ? `its traffic stops at its last sync (${source.lastSyncedAt})`
+    : 'it will not sync on its own (it has never synced)'
+}
+
+function trafficSyncCommand(projectName: string, source: SourceRow, schedule?: ScheduleRow): string {
+  // Keep the timing of a schedule that only points at the wrong source.
+  const cron = schedule && schedule.recurrence === null ? schedule.cronExpr : TRAFFIC_SYNC_SCHEDULE_CRON
+  const timezone = schedule && schedule.recurrence === null && schedule.timezone !== 'UTC' ? ` --timezone ${shellQuote(schedule.timezone)}` : ''
+  return `canonry schedule set ${shellQuote(projectName)} --kind traffic-sync --source ${shellQuote(source.id)} --cron "${cron}"${timezone}`
+}
+
+const trafficSyncScheduleCheck: CheckDefinition = {
+  id: 'traffic.source.sync-schedule',
+  category: CheckCategories.schedules,
+  scope: CheckScopes.project,
+  title: 'Traffic source sync schedule',
+  run: (ctx): CheckOutput => {
+    if (!ctx.project) {
+      return {
+        status: CheckStatuses.skipped,
+        code: 'traffic.no-project',
+        summary: 'Project context required for traffic source checks.',
+        remediation: 'Run `canonry doctor --project <name>` to scope this check to a project.',
+      }
+    }
+    const project = ctx.project
+    const sources = ctx.db.select().from(trafficSources)
+      .where(and(eq(trafficSources.projectId, project.id), ne(trafficSources.status, TrafficSourceStatuses.archived)))
+      .orderBy(asc(trafficSources.createdAt), asc(trafficSources.id))
+      .all()
+    if (sources.length === 0) {
+      return { status: CheckStatuses.skipped, code: 'traffic.sync-schedule.no-source', summary: 'No traffic source is connected, so no sync schedule is needed.' }
+    }
+    const recording = recordingSources(sources)
+    if (recording.length === 0) {
+      return { status: CheckStatuses.skipped, code: 'traffic.sync-schedule.no-active-source', summary: 'Only paused traffic sources exist, so no sync schedule is needed.' }
+    }
+    const pulled = recording.filter(pullsOnSchedule)
+    if (pulled.length === 0) {
+      return {
+        status: CheckStatuses.skipped,
+        code: 'traffic.sync-schedule.push-only',
+        summary: "The source that records this project's traffic is pushed to Canonry or imported from access logs, so it needs no sync schedule.",
+      }
+    }
+
+    const schedule = projectSchedule(ctx, project.id, SchedulableRunKinds['traffic-sync'])
+    const details = { sources: pulled.map(sourceDetails), schedule: scheduleDetails(schedule) }
+    const name = shellQuote(project.name)
+    const bound = schedule ? pulled.find(source => source.id === schedule.sourceId) : undefined
+
+    if (schedule && bound) {
+      if (schedule.enabled) {
+        return {
+          status: CheckStatuses.ok,
+          code: 'traffic.sync-schedule.ok',
+          summary: `The traffic-sync schedule syncs "${bound.displayName}" (${schedule.cronExpr}, ${schedule.timezone}).`,
+          details,
+        }
+      }
+      const enable = `canonry schedule enable ${name} --kind traffic-sync`
+      return {
+        status: CheckStatuses.fail,
+        code: 'traffic.sync-schedule.disabled',
+        summary: `The traffic-sync schedule for "${bound.displayName}" is turned off, so ${stopsAt(bound)}.`,
+        remediation: `Turn it back on: \`${enable}\`.`,
+        details,
+        alert: {
+          label: 'Traffic sync turned off',
+          line: `The schedule that syncs "${bound.displayName}" is turned off, so its traffic stops at its last sync.`,
+          next: `Turn it back on with \`${enable}\`.`,
+        },
+      }
+    }
+
+    const source = pulled[0]!
+    if (schedule) {
+      const command = trafficSyncCommand(project.name, source, schedule)
+      const target = schedule.sourceId ? `syncs source ${schedule.sourceId}, not "${source.displayName}"` : 'names no source'
+      return {
+        status: CheckStatuses.fail,
+        code: 'traffic.sync-schedule.other-source',
+        summary: `The traffic-sync schedule ${target}, so "${source.displayName}" stops at its last sync (${source.lastSyncedAt ?? 'never synced'}).`,
+        remediation: `Point it at this source: \`${command}\`.`,
+        details,
+        alert: {
+          label: 'Traffic sync points elsewhere',
+          line: `The traffic-sync schedule does not sync "${source.displayName}", so its traffic stops at its last sync.`,
+          next: `Point it here with \`${command}\`.`,
+        },
+      }
+    }
+
+    const command = trafficSyncCommand(project.name, source)
+    return {
+      status: CheckStatuses.fail,
+      code: 'traffic.sync-schedule.missing',
+      summary: `No schedule syncs the traffic source "${source.displayName}", so ${stopsAt(source)}.`,
+      remediation: `Add one: \`${command}\`.`,
+      details,
+      alert: {
+        label: 'Traffic sync not scheduled',
+        line: `No schedule syncs "${source.displayName}", so its traffic stops at its last sync.`,
+        next: `Add one with \`${command}\`.`,
+      },
+    }
+  },
+}
+
+const REFRESHED_INTEGRATIONS = [
+  { key: 'gsc', label: 'Search Console', connection: gscConnection },
+  { key: 'ga4', label: 'GA4', connection: gaConnection },
+  { key: 'bing', label: 'Bing', connection: bingConnection },
+] as const
+
+function listed(labels: readonly string[]): string {
+  return labels.length <= 1 ? labels.join('') : `${labels.slice(0, -1).join(', ')} and ${labels.at(-1)}`
+}
+
+const dataRefreshScheduleCheck: CheckDefinition = {
+  id: 'data-refresh.schedule',
+  category: CheckCategories.schedules,
+  scope: CheckScopes.project,
+  title: 'Data refresh schedule',
+  run: (ctx): CheckOutput => {
+    if (!ctx.project) {
+      return { status: CheckStatuses.skipped, code: 'data-refresh.schedule.no-project', summary: 'Project context required.' }
+    }
+    const project = ctx.project
+    // The connection rules the sync failure checks use (`integration-sync.ts`).
+    const states = REFRESHED_INTEGRATIONS.map(integration => ({ ...integration, state: integration.connection(ctx, project).state }))
+    const connected = states.filter(integration => integration.state === 'connected')
+    if (connected.length === 0) {
+      return states.every(integration => integration.state === 'store-unavailable')
+        ? { status: CheckStatuses.skipped, code: 'data-refresh.schedule.store-unavailable', summary: 'No Search Console, GA4 or Bing connection store is configured for this deployment.' }
+        : { status: CheckStatuses.skipped, code: 'data-refresh.schedule.not-connected', summary: 'Search Console, GA4 and Bing are not connected, so no data-refresh schedule is needed.' }
+    }
+
+    const schedule = projectSchedule(ctx, project.id, SchedulableRunKinds['data-refresh'])
+    const names = listed(connected.map(integration => integration.label))
+    const details = { connected: connected.map(integration => integration.key), schedule: scheduleDetails(schedule) }
+    const name = shellQuote(project.name)
+
+    if (schedule?.enabled) {
+      return {
+        status: CheckStatuses.ok,
+        code: 'data-refresh.schedule.ok',
+        summary: `The data-refresh schedule refreshes ${names} (${schedule.cronExpr}, ${schedule.timezone}).`,
+        details,
+      }
+    }
+    const their = connected.length === 1 ? 'its' : 'their'
+    if (schedule) {
+      const enable = `canonry schedule enable ${name} --kind data-refresh`
+      return {
+        status: CheckStatuses.warn,
+        code: 'data-refresh.schedule.disabled',
+        summary: `The data-refresh schedule is turned off, so ${names} data stops at its last sync.`,
+        remediation: `Turn it back on: \`${enable}\`.`,
+        details,
+        alert: {
+          label: 'Data refresh turned off',
+          line: `The schedule that refreshes ${names} is turned off, so ${their} data stops at the last sync.`,
+          next: `Turn it back on with \`${enable}\`.`,
+        },
+      }
+    }
+    const command = `canonry schedule set ${name} --kind data-refresh --preset daily`
+    return {
+      status: CheckStatuses.warn,
+      code: 'data-refresh.schedule.missing',
+      summary: `No data-refresh schedule exists, so ${names} data stops at its last sync.`,
+      remediation: `Add one: \`${command}\`.`,
+      details,
+      alert: {
+        label: 'Data refresh not scheduled',
+        line: `No schedule refreshes ${names}, so ${their} data stops at the last sync.`,
+        next: `Add one with \`${command}\`.`,
+      },
+    }
+  },
+}
+
+export const SYNC_SCHEDULE_CHECKS: readonly CheckDefinition[] = [
+  trafficSyncScheduleCheck,
+  dataRefreshScheduleCheck,
+]
