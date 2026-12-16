@@ -295,6 +295,45 @@ test('apply refuses a schedule cron the scheduler never runs before any write, a
   }
 })
 
+test('apply keeps a cron the scheduler cannot run on a paused schedule, as the schedule route does, and applies an enabled calendar schedule', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'apply-paused-cron-'))
+  const db = createClient(path.join(directory, 'test.db'))
+  migrate(db)
+  const app = Fastify()
+  app.register(apiRoutes, { db, skipAuth: true })
+  await app.ready()
+  const apply = (name: string, schedule: Record<string, unknown>) => app.inject({ method: 'POST', url: '/api/v1/apply', payload: config(name, { schedule }) })
+  const stored = (name: string) => {
+    const project = db.select({ id: projects.id }).from(projects).where(eq(projects.name, name)).get()
+    return db.select({ cronExpr: schedules.cronExpr, recurrence: schedules.recurrence, enabled: schedules.enabled, nextRunAt: schedules.nextRunAt })
+      .from(schedules).where(eq(schedules.projectId, project!.id)).get()
+  }
+  try {
+    // Paused by the spec: the scheduler never registers it, so its cron is not checked.
+    const paused = await apply('paused-cron', { cron: '0 0 1-7 * 1#5', timezone: 'UTC', enabled: false })
+    expect(paused.statusCode, paused.body).toBe(200)
+    // Already paused, and the spec leaves `enabled` out: it stays paused, unchecked.
+    const kept = await apply('paused-cron', { cron: '0 0 8-14 * 1#1', timezone: 'UTC' })
+    expect(kept.statusCode, kept.body).toBe(200)
+    expect(stored('paused-cron')).toEqual({ cronExpr: '0 0 8-14 * 1#1', recurrence: null, enabled: false, nextRunAt: null })
+    // Control: turning it on needs a cron the scheduler runs.
+    const resumed = await apply('paused-cron', { cron: '0 0 8-14 * 1#1', timezone: 'UTC', enabled: true })
+    expect(resumed.statusCode, resumed.body).toBe(400)
+    expect(resumed.json()).toMatchObject({ error: { code: 'VALIDATION_ERROR', details: { reason: 'cron-never-runs', cron: '0 0 8-14 * 1#1' } } })
+    expect(stored('paused-cron')).toMatchObject({ cronExpr: '0 0 8-14 * 1#1', enabled: false })
+
+    // A calendar schedule has no cron for the scheduler's cron rule to read.
+    const recurrence = { everyDays: 14, startDate: '2027-01-04', time: '09:00' }
+    const calendar = await apply('calendar', { recurrence, timezone: 'America/New_York' })
+    expect(calendar.statusCode, calendar.body).toBe(200)
+    expect(stored('calendar')).toMatchObject({ recurrence, enabled: true, nextRunAt: expect.any(String) })
+  } finally {
+    await app.close()
+    db.$client.close()
+    fs.rmSync(directory, { recursive: true, force: true })
+  }
+})
+
 const rejectedDocuments = [
   { providers: ['missing-provider'] },
   { schedule: { cron: 'not a cron', timezone: 'UTC' } },
