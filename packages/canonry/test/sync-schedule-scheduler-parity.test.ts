@@ -5,30 +5,33 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
 import { apiRoutes } from '@canonry/canonry-api-routes'
-import { createClient, migrate, projects, trafficSources } from '@canonry/canonry-db'
+import { createClient, migrate, projects, schedules, trafficSources } from '@canonry/canonry-db'
 import { addLogListener, type LogEntry } from '../src/logger.js'
 import { Scheduler } from '../src/scheduler.js'
 
 // The doctor calls a turned-on schedule ok only when the scheduler runs it.
 // The doctor lives in api-routes and the scheduler here, and each reads the
-// stored row with its own code, so this stores each timing through the
-// schedule route and asks both.
+// stored row with its own code, so this stores each timing and asks both. The
+// schedule route refuses a timing the scheduler cannot run, so each row is
+// written directly, as an older version could have saved it.
 
 const cleanups: Array<() => void | Promise<void>> = []
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup() })
 
+const REGISTRATIONS = new Set(['cron.registered', 'cron.invalid', 'calendar.registered', 'calendar.invalid'])
+
 it.each([
-  '*/30 * * * *',
+  { cron: '*/30 * * * *' },
   // cron-parser, which computes `nextRunAt`, reads these; node-cron refuses them.
-  '5/15 * * * *',
-  '0 0 31 2 1',
-  '*/30\t* * * *',
+  { cron: '5/15 * * * *' },
+  { cron: '0 0 31 2 1' },
+  { cron: '*/30\t* * * *' },
   // node-cron runs hours that wrap past midnight; cron-parser refuses the range.
-  '*/30 22-6 * * *',
-  // `validateCron` reads each field with `parseInt`, so the route stores these.
-  '*/3O * * * *',
-  '0 6 31 2 *',
-])('the doctor and the scheduler agree on %j', async (cron) => {
+  { cron: '*/30 22-6 * * *' },
+  // `validateCron` reads each field with `parseInt`, so older versions stored these.
+  { cron: '*/3O * * * *' },
+  { cron: '0 6 31 2 *' },
+])('the doctor and the scheduler agree on $cron', async ({ cron }) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cnry-sync-schedule-parity-'))
   cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true }))
   const db = createClient(path.join(tmp, 'test.db'))
@@ -46,32 +49,26 @@ it.each([
     configJson: { gcpProjectId: 'gcp-acme', serviceName: null, location: null, authMode: 'service-account' },
     createdAt: '2026-11-22T15:00:00.000Z', updatedAt: '2026-11-22T15:00:00.000Z',
   }).run()
+  db.insert(schedules).values({
+    id: crypto.randomUUID(), projectId, kind: 'traffic-sync', cronExpr: cron, timezone: 'UTC', sourceId,
+    enabled: true, enabledAt: now, providers: [], createdAt: now, updatedAt: now,
+  }).run()
 
-  const scheduler = new Scheduler(db, {
-    onRunCreated: vi.fn(), onTrafficSyncRequested: vi.fn(), onGbpSyncRequested: vi.fn(), onAdsSyncRequested: vi.fn(),
-    onDataRefreshRequested: vi.fn(), onDoctorRequested: vi.fn(), onBacklinksSyncRequested: vi.fn(),
-    onSiteAuditRequested: vi.fn(), onSeoSyncRequested: vi.fn(),
-  })
+  const scheduler = new Scheduler(db, { onRunCreated: vi.fn(), onTrafficSyncRequested: vi.fn() })
   cleanups.push(() => scheduler.stop())
-  const logs: LogEntry[] = []
-  cleanups.push(addLogListener(entry => { if (entry.module === 'Scheduler') logs.push(entry) }))
-  const app = Fastify()
-  // The server's wiring: a schedule write registers or removes the task.
-  app.register(apiRoutes, {
-    db,
-    skipAuth: true,
-    onScheduleUpdated: (action, id, kind) => { if (action === 'upsert') scheduler.upsert(id, kind); else scheduler.remove(id, kind) },
-  })
-  cleanups.push(() => app.close())
-  await app.ready()
-
-  const stored = await app.inject({ method: 'PUT', url: '/api/v1/projects/demo/schedule', payload: { kind: 'traffic-sync', cron, sourceId } })
-  expect(stored.statusCode, stored.payload).toBe(201)
-  const actions = logs.map(entry => entry.action).filter(action => action === 'cron.registered' || action === 'cron.invalid')
+  const actions: string[] = []
+  cleanups.push(addLogListener((entry: LogEntry) => {
+    if (entry.module === 'Scheduler' && entry.kind === 'traffic-sync' && REGISTRATIONS.has(entry.action)) actions.push(entry.action)
+  }))
+  scheduler.upsert(projectId, 'traffic-sync')
   expect(actions).toHaveLength(1)
 
+  const app = Fastify()
+  app.register(apiRoutes, { db, skipAuth: true })
+  cleanups.push(() => app.close())
+  await app.ready()
   const res = await app.inject({ method: 'GET', url: '/api/v1/projects/demo/doctor?check=traffic.source.sync-schedule' })
   expect(res.statusCode, res.payload).toBe(200)
   const [check] = (res.json() as { checks: Array<{ status: string; code: string }> }).checks
-  expect(`${check!.status} ${check!.code}`).toBe(actions[0] === 'cron.registered' ? 'ok traffic.sync-schedule.ok' : 'fail traffic.sync-schedule.invalid')
+  expect(`${check!.status} ${check!.code}`).toBe(actions[0]!.endsWith('.registered') ? 'ok traffic.sync-schedule.ok' : 'fail traffic.sync-schedule.invalid')
 })

@@ -4,9 +4,10 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import Fastify, { type FastifyInstance } from 'fastify'
+import { and, eq } from 'drizzle-orm'
 import { apiRoutes, toAlertView, type GoogleConnectionRecord, type GoogleConnectionStore } from '@canonry/canonry-api-routes'
 import type { HealthWebhookPayload } from '@canonry/canonry-contracts'
-import { createClient, migrate, notifications, projects, trafficSources } from '@canonry/canonry-db'
+import { createClient, migrate, notifications, projects, schedules, trafficSources } from '@canonry/canonry-db'
 import { Notifier } from '../src/notifier.js'
 
 // A schedule check also stops reporting its problem when the project no
@@ -180,12 +181,12 @@ describe('a schedule finding the schedule route fixes', () => {
     { code: 'traffic.sync-schedule.missing', status: 'fail', line: TRAFFIC_FIXED, broken: null, fixed: (s: Sources) => trafficSync(s.cloudRun) },
     { code: 'traffic.sync-schedule.disabled', status: 'fail', line: TRAFFIC_FIXED, broken: (s: Sources) => trafficSync(s.cloudRun, { enabled: false }), fixed: (s: Sources) => trafficSync(s.cloudRun) },
     { code: 'traffic.sync-schedule.other-source', status: 'fail', line: TRAFFIC_FIXED, broken: (s: Sources) => trafficSync(s.staged), fixed: (s: Sources) => trafficSync(s.cloudRun) },
-    // The route stores this cron; node-cron, which the scheduler registers with, refuses it.
-    { code: 'traffic.sync-schedule.invalid', status: 'fail', line: TRAFFIC_FIXED, broken: (s: Sources) => trafficSync(s.cloudRun, { cron: '5/15 * * * *' }), fixed: (s: Sources) => trafficSync(s.cloudRun) },
+    // The scheduler cannot read a step on a single minute. The route now refuses it, so `stored` writes it the way an older version saved it.
+    { code: 'traffic.sync-schedule.invalid', status: 'fail', line: TRAFFIC_FIXED, broken: (s: Sources) => trafficSync(s.cloudRun), stored: '5/15 * * * *', fixed: (s: Sources) => trafficSync(s.cloudRun) },
     { code: 'data-refresh.schedule.missing', status: 'warn', line: REFRESH_FIXED, broken: null, fixed: () => dataRefresh() },
     { code: 'data-refresh.schedule.disabled', status: 'warn', line: REFRESH_FIXED, broken: () => dataRefresh({ enabled: false }), fixed: () => dataRefresh() },
-    { code: 'data-refresh.schedule.invalid', status: 'warn', line: REFRESH_FIXED, broken: () => dataRefresh({ cron: '5/15 * * * *' }), fixed: () => dataRefresh() },
-  ])('clears $code with its recovery line', async ({ code, status, line, broken, fixed }) => {
+    { code: 'data-refresh.schedule.invalid', status: 'warn', line: REFRESH_FIXED, broken: () => dataRefresh(), stored: '5/15 * * * *', fixed: () => dataRefresh() },
+  ] as Array<{ code: string; status: string; line: string; broken: ((s: Sources) => Record<string, unknown>) | null; stored?: string; fixed: (s: Sources) => Record<string, unknown> }>)('clears $code with its recovery line', async ({ code, status, line, broken, stored, fixed }) => {
     const { db, projectId, cloudRun, sent, healthPass, setSchedule } = await setup()
     // A Vercel source staged beside the connected Cloud Run one.
     const staged = crypto.randomUUID()
@@ -201,6 +202,10 @@ describe('a schedule finding the schedule route fixes', () => {
     // The other schedule check passes throughout, so this one decides each event.
     await setSchedule(traffic ? dataRefresh() : trafficSync(cloudRun))
     if (broken) await setSchedule(broken(sources))
+    if (stored) {
+      const kind = traffic ? 'traffic-sync' : 'data-refresh'
+      db.update(schedules).set({ cronExpr: stored }).where(and(eq(schedules.projectId, projectId), eq(schedules.kind, kind))).run()
+    }
 
     const before = await healthPass('2026-11-23T05:00:00.000Z')
     expect(before.codes[checkId]).toBe(`${status} ${code}`)
