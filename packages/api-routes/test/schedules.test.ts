@@ -722,6 +722,9 @@ describe('native calendar schedule persistence', () => {
   it.each([
     { timing: { preset: 'daily@9', timezone: 'America/New_York' }, cronExpr: '0 9 * * *', nextRunAt: '2026-09-10T13:00:00.000Z' },
     { timing: { cron: '0 9 * * 1-5', timezone: 'America/New_York' }, cronExpr: '0 9 * * 1-5', nextRunAt: '2026-09-10T13:00:00.000Z' },
+    // The scheduler runs 22-6 as 22:00 through 06:00 (here every second hour);
+    // the next-run parser refuses a range that wraps.
+    { timing: { cron: '0 22-6/2 * * *', timezone: 'America/New_York' }, cronExpr: '0 22-6/2 * * *', nextRunAt: '2026-09-10T02:00:00.000Z' },
     { timing: { recurrence, timezone: 'America/New_York' }, cronExpr: '', nextRunAt: '2026-09-23T04:00:00.000Z' },
   ])('previews exact timing without saving, then persists the same next occurrence: $cronExpr', async ({ timing, cronExpr, nextRunAt }) => {
     const preview = await harness.app.inject({ method: 'POST', url: '/api/v1/projects/site-a/schedule/preview', payload: timing })

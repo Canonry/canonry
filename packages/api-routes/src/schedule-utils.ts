@@ -122,6 +122,10 @@ export function isValidTimezone(tz: string): boolean {
  * correct, so the scheduler keeps node-cron for firing and uses cron-parser
  * here for the displayed / catch-up timestamp.
  *
+ * cron-parser refuses a range that wraps past the end of its field (`22-6`),
+ * which node-cron runs as 22:00 through 06:00. Such a field is rewritten as
+ * the values node-cron expands it to before parsing.
+ *
  * @param cronExpr 5-field standard cron expression (e.g. `0 6 * * 1`)
  * @param timezone IANA timezone the cron fields are interpreted in (e.g. `UTC`)
  * @param from     compute the next run strictly after this instant (default: now)
@@ -134,15 +138,40 @@ export function nextRunFromCron(
   timezone: string,
   from: Date = new Date(),
 ): string | null {
+  const next = cronParserNextRun(cronExpr, timezone, from)
+  if (next !== null) return next
+  const expanded = expandWrapAroundRanges(cronExpr)
+  return expanded === null ? null : cronParserNextRun(expanded, timezone, from)
+}
+
+function cronParserNextRun(cronExpr: string, timezone: string, from: Date): string | null {
   try {
-    const interval = CronExpressionParser.parse(cronExpr, {
-      currentDate: from,
-      tz: timezone,
-    })
-    return interval.next().toDate().toISOString()
+    return CronExpressionParser.parse(cronExpr, { currentDate: from, tz: timezone }).next().toDate().toISOString()
   } catch {
     return null
   }
+}
+
+/** A range such as `22-6` or `5-1/2`; it wraps past the end of its field when its start is the larger number. */
+const RANGE_TOKEN = /^(\d+)-(\d+)(?:\/\d+)?$/
+
+/**
+ * The cron with each field that holds a wrap-around range written out as the
+ * values node-cron expands it to (`22-6` becomes `22,23,0,1,2,3,4,5,6`), or
+ * null when no field wraps or node-cron cannot read the cron.
+ */
+function expandWrapAroundRanges(cronExpr: string): string | null {
+  const fields = cronExpr.trim().split(/\s+/)
+  if (fields.length !== 5) return null
+  const wraps = fields.map(field => field.split(',').some((token) => {
+    const range = RANGE_TOKEN.exec(token)
+    return range !== null && Number(range[1]) > Number(range[2])
+  }))
+  if (!wraps.includes(true)) return null
+  const parsed = validateDetailed(cronExpr).fields
+  if (!parsed) return null
+  const values = [parsed.minute, parsed.hour, parsed.dayOfMonth, parsed.month, parsed.dayOfWeek]
+  return fields.map((field, index) => wraps[index] ? values[index]!.join(',') : field).join(' ')
 }
 
 /**
