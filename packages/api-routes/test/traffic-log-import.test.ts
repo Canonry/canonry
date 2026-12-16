@@ -1273,7 +1273,7 @@ describe('readers of a log source', () => {
     // Control: a pulled source with no sync run still reads as never synced, graded by its runs.
     const cloudRunId = await h.connectCloudRun()
     expect((await status()).integrations.find(row => row.sourceId === cloudRunId))
-      .toMatchObject({ state: 'never-synced', doctorChecks: ['traffic.source.sync-lag', 'traffic.source.recent-data'] })
+      .toMatchObject({ state: 'never-synced', doctorChecks: ['traffic.source.sync-lag', 'traffic.source.recent-data', 'traffic.source.sync-schedule'] })
   })
 
   it('tells an agent to import a newer log when the project\'s only source is a log import', async () => {

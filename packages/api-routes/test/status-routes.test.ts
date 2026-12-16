@@ -4,10 +4,11 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createClient, doctorHealthState, gbpLocations, gscDataWatermarks, measurementPlanVersions, measurementPlans, migrate, projects, runs } from '@canonry/canonry-db'
+import { createClient, doctorHealthState, gbpLocations, gscDataWatermarks, measurementPlanVersions, measurementPlans, migrate, projects, runs, trafficSources } from '@canonry/canonry-db'
 import { GBP_NO_SELECTED_LOCATIONS_ERROR, canonicalMeasurementPlanV2Json, instanceStatusDtoSchema, serializeRunError } from '@canonry/canonry-contracts'
 import { apiRoutes, type ApiRoutesOptions } from '../src/index.js'
 import type { GoogleConnectionStore } from '../src/google.js'
+import type { BingConnectionStore } from '../src/bing.js'
 import { measurementPlanV2Fixture } from './measurement-plan-v2-fixture.js'
 
 const cleanups: Array<() => void> = []
@@ -71,6 +72,44 @@ describe('GET /api/v1/status', () => {
     expect(partial).toMatchObject({ state: 'ok', consecutiveFailures: 0, latestStatus: 'partial' })
     await app.close()
     fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('names the schedule check on each row a schedule syncs', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-status-schedules-'))
+    cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }))
+    const db = createClient(path.join(dir, 'status.db'))
+    migrate(db)
+    const projectId = crypto.randomUUID()
+    const now = new Date().toISOString()
+    db.insert(projects).values({
+      id: projectId, name: 'demo', displayName: 'Demo', canonicalDomain: 'example.com', country: 'US', language: 'en',
+      ownedDomains: '[]', tags: '[]', providers: '[]', createdAt: now, updatedAt: now,
+    }).run()
+    db.insert(trafficSources).values({
+      id: crypto.randomUUID(), projectId, sourceType: 'cloud-run', displayName: 'Cloud Run', status: 'connected',
+      configJson: { gcpProjectId: 'gcp-demo', serviceName: null, location: null, authMode: 'service-account' }, createdAt: now, updatedAt: now,
+    }).run()
+    const googleConnectionStore = {
+      getConnection: (_domain: string, type: string) => ['gsc', 'ga4'].includes(type) ? ({ createdAt: now }) : undefined,
+    } as unknown as GoogleConnectionStore
+    const bingConnectionStore = {
+      getConnection: () => ({ domain: 'example.com', apiKey: 'bing-key', siteUrl: 'https://example.com/', createdAt: now, updatedAt: now }),
+    } as unknown as BingConnectionStore
+    const app = Fastify()
+    app.register(apiRoutes, { db, skipAuth: true, googleConnectionStore, bingConnectionStore })
+    cleanups.push(() => { void app.close() })
+    await app.ready()
+
+    const response = await app.inject({ method: 'GET', url: '/api/v1/status?project=demo' })
+    expect(response.statusCode, response.payload).toBe(200)
+    const rows = (JSON.parse(response.payload) as { projects: Array<{ integrations: Array<{ integration: string; doctorChecks: string[] }> }> }).projects[0]!.integrations
+    expect(Object.fromEntries(rows.map(row => [row.integration, row.doctorChecks]))).toEqual({
+      gsc: ['gsc.sync.recent-failures', 'data-refresh.schedule'],
+      ga: ['ga.sync.recent-failures', 'data-refresh.schedule'],
+      bing: ['data-refresh.schedule'],
+      'bing-search': ['bing.sync.recent-failures', 'data-refresh.schedule'],
+      traffic: ['traffic.source.sync-lag', 'traffic.source.recent-data', 'traffic.source.sync-schedule'],
+    })
   })
 
   it('includes stored health failures and warnings in the problems view and summary', async () => {
