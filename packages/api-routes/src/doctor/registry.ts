@@ -12,6 +12,7 @@ import { ADS_CHECKS } from './checks/ads.js'
 import { GA_AUTH_CHECKS } from './checks/ga-auth.js'
 import { DATA_FRESHNESS_CHECKS } from './checks/data-freshness.js'
 import { SEO_REFRESH_CHECKS } from './checks/seo-refresh.js'
+import { SCHEDULE_CHECKS } from './checks/schedules.js'
 import { SITE_REACHABILITY_CHECKS } from './checks/site-reachability.js'
 import { INDEXNOW_CHECKS } from './checks/indexnow.js'
 import { API_HOST_CHECKS } from './checks/api-hosts.js'
@@ -45,6 +46,7 @@ export const ALL_CHECKS: readonly CheckDefinition[] = [
   ...GA_AUTH_CHECKS,
   ...DATA_FRESHNESS_CHECKS,
   ...SEO_REFRESH_CHECKS,
+  ...SCHEDULE_CHECKS,
   reportSweepsCheck,
   reportModelsCheck,
   reportDailyDataCheck,
