@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { SeoRepository, emptySeoResults, queries, seoTasks } from '@canonry/canonry-db'
+import { eq } from 'drizzle-orm'
+import { SeoRepository, emptySeoResults, queries, schedules, seoTasks } from '@canonry/canonry-db'
 import { SeoCapabilities, SeoProviders, validationError, type SeoAdapter, type SeoAdapterResult, type SeoProfileInput, type SeoQuote, type SeoRun } from '@canonry/canonry-contracts'
 import { startScheduledSeoRefreshes } from '../src/index.js'
 import { ALL_CHECKS, scheduledHealthCheckIds } from '../src/doctor/registry.js'
@@ -307,8 +308,10 @@ describe('seo.data.recent-refresh', () => {
 
   it('warns when the schedule has no time it can run', async () => {
     await saveProfile('main')
-    // February 31st passes cron validation, but the scheduler never fires it.
-    await setSchedule({ cron: '0 7 31 2 *' })
+    // The schedule route now refuses February 31st, but older builds saved it
+    // and the scheduler never fires it.
+    const scheduleId = await setSchedule()
+    h.db.update(schedules).set({ cronExpr: '0 7 31 2 *' }).where(eq(schedules.id, scheduleId)).run()
     expect(await grade('2026-10-26T12:00:00.000Z')).toMatchObject({
       status: 'warn',
       code: 'seo.data.schedule-invalid',

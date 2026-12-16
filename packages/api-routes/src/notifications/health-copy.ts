@@ -29,6 +29,7 @@ export const HEALTH_CHECK_LABELS: Readonly<Record<string, string>> = {
   'ga.data.recent-data': 'GA4 data stopped',
   'gsc.data.recent-data': 'Search Console data stopped',
   'seo.data.recent-refresh': 'SEO refresh stalled',
+  'schedules.cron.runnable': 'Schedule never runs',
   'report.sweeps': 'Monthly report sweeps',
   'report.models': 'Monthly report models',
   'report.daily-data': 'Monthly report data gaps',
@@ -105,6 +106,7 @@ export const HEALTH_FIXED_LINES: Readonly<Record<string, string>> = {
   'seo.data.refresh-partial': 'SEO refreshes complete again.',
   'seo.data.overdue': 'SEO data is current again.',
   'seo.data.schedule-invalid': 'The SEO refresh schedule can run again.',
+  'schedules.cron.unrunnable': 'Every enabled schedule can run again.',
   'providers.account.held': "Every AI provider is back in this project's checks.",
   'providers.account.failing': 'AI provider accounts work again.',
 }

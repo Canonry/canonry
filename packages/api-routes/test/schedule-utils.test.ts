@@ -1,6 +1,7 @@
 import { afterEach, test, expect, vi } from 'vitest'
 
 afterEach(() => vi.useRealTimers())
+import { createTask } from 'node-cron'
 import { resolvePreset, validateCron, isValidTimezone, nextRunFromCron, nextRunFromRecurrence, nextRunFromSchedule } from '../src/schedule-utils.js'
 
 // --- resolvePreset ---
@@ -113,6 +114,29 @@ test('nextRunFromCron returns null for an unparseable expression', () => {
 
 test('nextRunFromCron returns null for an invalid timezone', () => {
   expect(nextRunFromCron('0 6 * * *', 'not/a-zone', new Date('2026-06-01T15:33:00Z'))).toBeNull()
+})
+
+// The scheduler (node-cron) runs a range that wraps past the end of its field,
+// such as 22-6 for 22:00 through 06:00. cron-parser refuses one, which left the
+// stored next run empty, so the dashboard showed no next run and could not save it.
+test.each([
+  ['*/30 22-6 * * *', 'UTC'],
+  ['0 22-6/2 * * *', 'America/New_York'],
+  ['0 12 * * 5-1', 'UTC'],
+  ['0 0 28-3 * *', 'Europe/Berlin'],
+  ['0 9 1 11-2 *', 'UTC'],
+])('nextRunFromCron gives the wrap-around range in %s (%s) the time the scheduler next runs it', (cron, timezone) => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  // Mid-year, a year boundary, and the night Europe moves its clocks forward.
+  for (const now of ['2026-06-01T15:33:00Z', '2026-12-31T23:45:00Z', '2027-03-28T00:30:00Z']) {
+    vi.setSystemTime(new Date(now))
+    const task = createTask(cron, () => undefined, { timezone })
+    try {
+      expect(nextRunFromCron(cron, timezone, new Date(now)), now).toBe(task.getNextRuns(1)[0]!.toISOString())
+    } finally {
+      void task.destroy()
+    }
+  }
 })
 
 

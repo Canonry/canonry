@@ -34,7 +34,7 @@ The publishable npm package (`@canonry/canonry`). Bundles the CLI, local Fastify
 | `src/indexnow-config.ts` | IndexNow keys in config.yaml (`indexnow.keys`, one per `projects.id`): the `IndexNowKeyStore` `server.ts` gives the routes (each change is written to disk before memory) and `removeIndexNowKey` in the compensated pre-delete hook. CLI: `canonry indexnow status|set-key|remove-key|submit|submissions` (`cli-commands/indexnow.ts`, `commands/indexnow.ts`); `submit --dry-run` reports `live` access (stored-only refuses it) and the send `write`; both call the same POST route, so a read-only key can run neither |
 | `src/job-runner.ts` | In-process job runner for visibility sweeps (see "Run completion pipeline") |
 | `src/provider-batch-poller.ts` | Polls submitted provider batches, enforces their deadlines, drives ingest and batch-run finalization (see "Run completion pipeline") |
-| `src/scheduler.ts` | Cron runner for all schedule kinds |
+| `src/scheduler.ts` | Cron runner for all schedule kinds. `start()` registers each enabled row on its own: a cron it cannot run (`schedulerRunsCron` from api-routes) logs `cron.invalid`, any other throw logs `schedule.start-failed`, and the row is skipped and kept, so one stored row never stops the others or the server; the doctor's `schedules.cron.runnable` reports it |
 | `src/provider-registry.ts` | `ProviderRegistry` — manages provider adapters (see "Provider registration") |
 | `src/run-coordinator.ts` | Post-run orchestrator — dispatches to intelligence + notifications |
 | `src/intelligence-service.ts` | Runs analysis after sweeps, persists insights + health snapshots |

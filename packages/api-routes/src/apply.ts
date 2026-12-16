@@ -16,7 +16,7 @@ import { marketNameChanges, readMarketCompetitorNames } from './market-competito
 import { assertProviderModelScope, requireQualifiedAliases } from './projects.js'
 import { assertQueryReplacementAllowed, replaceProjectQueries } from './query-replace.js'
 import { activeRevisionProviders } from './run-queue.js'
-import { nextRunFromSchedule, resolvePreset, validateCron, isValidTimezone } from './schedule-utils.js'
+import { assertSchedulerRunsCron, nextRunFromSchedule, resolvePreset, validateCron, isValidTimezone } from './schedule-utils.js'
 import { resolveWebhookTarget } from './webhooks.js'
 import { notificationAuditDiff, planNotificationSet, syncNotificationSet, type NotificationSetPlan } from './notification-writes.js'
 import { readProjectConfigState } from './project-config-state.js'
@@ -462,6 +462,9 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
         const specEnabled = config.spec.schedule?.enabled
         // An omitted enabled value preserves a pause already set outside config-as-code.
         const effectiveEnabled = specEnabled ?? existingSched?.enabled ?? true
+        // Like the schedule route: a paused schedule may keep a cron the
+        // scheduler cannot run, and an enabled one must have a cron it can.
+        if (effectiveEnabled && !resolvedSchedule.recurrence) assertSchedulerRunsCron(resolvedSchedule.cronExpr, resolvedSchedule.timezone)
         const nextRunAt = effectiveEnabled
           ? nextRunFromSchedule(resolvedSchedule)
           : null

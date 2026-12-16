@@ -1,0 +1,89 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import cron from 'node-cron'
+import { afterEach, expect, test, vi } from 'vitest'
+import { createClient, migrate, projects, schedules } from '@canonry/canonry-db'
+import { addLogListener, type LogEntry } from '../src/logger.js'
+import { Scheduler } from '../src/scheduler.js'
+
+const cleanups: Array<() => void> = []
+
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0).reverse()) cleanup()
+  vi.restoreAllMocks()
+})
+
+/** Enabled cron schedules for one project, stored as an older version saved them. */
+function storedSchedules(rows: Array<{ kind: string; cronExpr: string; timezone: string }>) {
+  const now = new Date().toISOString()
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-unrunnable-cron-'))
+  const db = createClient(path.join(directory, 'test.db'))
+  migrate(db)
+  cleanups.push(() => fs.rmSync(directory, { recursive: true, force: true }))
+  cleanups.push(() => db.$client.close())
+  db.insert(projects).values({
+    id: 'project', name: 'example', displayName: 'Example', canonicalDomain: 'example.test',
+    country: 'US', language: 'en', createdAt: now, updatedAt: now,
+  }).run()
+  for (const row of rows) {
+    db.insert(schedules).values({
+      id: `schedule-${row.kind}`, projectId: 'project', kind: row.kind, cronExpr: row.cronExpr, timezone: row.timezone,
+      enabled: true, providers: [], createdAt: now, updatedAt: now,
+    }).run()
+  }
+  const entries: LogEntry[] = []
+  cleanups.push(addLogListener(entry => { if (entry.module === 'Scheduler') entries.push(entry) }))
+  const scheduler = new Scheduler(db, { onRunCreated: vi.fn() })
+  cleanups.push(() => scheduler.stop())
+  const kindsLogged = (action: string) => entries.filter(entry => entry.action === action).map(entry => entry.kind).sort()
+  return { db, scheduler, entries, kindsLogged }
+}
+
+test('start skips each stored cron the scheduler cannot run, keeps its row, and registers the rest', () => {
+  const stored = [
+    { kind: 'data-refresh', cronExpr: '30 12 * * *', timezone: 'UTC' },
+    // node-cron reads these two but no time ever matches them, so its
+    // schedule() threw and start() registered no schedule at all.
+    { kind: 'answer-visibility', cronExpr: '0 0 1-7 * 1#5', timezone: 'UTC' },
+    { kind: 'gbp-sync', cronExpr: '30 2 8-14 3 0', timezone: 'America/New_York' },
+    // A zone Intl does not know made schedule() throw the same way.
+    { kind: 'backlinks-sync', cronExpr: '0 3 * * *', timezone: 'Mars/Olympus_Mons' },
+  ]
+  const { db, scheduler, entries, kindsLogged } = storedSchedules(stored)
+  const tasksBefore = cron.getTasks().size
+
+  scheduler.start()
+
+  expect(kindsLogged('cron.invalid')).toEqual(['answer-visibility', 'backlinks-sync', 'gbp-sync'])
+  expect(entries.find(entry => entry.action === 'cron.invalid' && entry.kind === 'gbp-sync'))
+    .toMatchObject({ projectId: 'project', cronExpr: '30 2 8-14 3 0', timezone: 'America/New_York' })
+  // The project's default health schedule is created and registered too.
+  expect(kindsLogged('cron.registered')).toEqual(['data-refresh', 'doctor'])
+  // Checking a cron leaves no node-cron task behind: only the two registered ones remain.
+  expect(cron.getTasks().size).toBe(tasksBefore + 2)
+  // The rows stay as stored, so the doctor can still report them.
+  const kept = db.select({ kind: schedules.kind, cronExpr: schedules.cronExpr, timezone: schedules.timezone, enabled: schedules.enabled })
+    .from(schedules).all().filter(row => row.kind !== 'doctor')
+  expect(kept).toEqual(stored.map(row => ({ ...row, enabled: true })))
+})
+
+test('a schedule whose registration throws is logged and skipped, and the others still register', () => {
+  const { scheduler, entries, kindsLogged } = storedSchedules([
+    { kind: 'data-refresh', cronExpr: '30 12 * * *', timezone: 'UTC' },
+    { kind: 'answer-visibility', cronExpr: '0 9 * * 1', timezone: 'UTC' },
+  ])
+  // A failure the cron check cannot foresee, such as node-cron refusing the task itself.
+  const schedule = cron.schedule
+  vi.spyOn(cron, 'schedule').mockImplementation((expression, task, options) => {
+    if (expression === '0 9 * * 1') throw new Error('node-cron refused the task')
+    return schedule(expression, task, options)
+  })
+
+  scheduler.start()
+
+  expect(entries.filter(entry => entry.action === 'schedule.start-failed')).toEqual([
+    expect.objectContaining({ projectId: 'project', kind: 'answer-visibility', error: 'node-cron refused the task' }),
+  ])
+  expect(kindsLogged('cron.registered')).toEqual(['data-refresh', 'doctor'])
+})
