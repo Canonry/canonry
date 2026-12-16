@@ -105,12 +105,19 @@ async function setup() {
     const codes = Object.fromEntries(checks.map(check => [check.id, `${check.status} ${check.code}`]))
     return { codes, event: await notifier.onHealthChecked(projectId, { checks: checks as never, checkedAt }) }
   }
-  const setSchedule = async (payload: Record<string, unknown>) => {
+  /** Writes through the schedule route: 201 when it creates the project's schedule of that kind, 200 when it updates it. */
+  const setSchedule = async (payload: Record<string, unknown>, expected: 200 | 201 = 201) => {
     const res = await app.inject({ method: 'PUT', url: '/api/v1/projects/demo/schedule', payload })
-    expect(res.statusCode, res.payload).toBe(201)
+    expect(res.statusCode, res.payload).toBe(expected)
   }
   return { db, app, projectId, cloudRun, sent, healthPass, setSchedule }
 }
+
+const TRAFFIC_FIXED = 'The traffic source has a working sync schedule, or no longer needs one.'
+const REFRESH_FIXED = 'Data refresh is scheduled, or no connected source needs it.'
+const trafficSync = (sourceId: string, extra: Record<string, unknown> = {}) => ({ kind: 'traffic-sync', cron: '*/30 * * * *', sourceId, ...extra })
+const dataRefresh = (extra: Record<string, unknown> = {}) => ({ kind: 'data-refresh', cron: '30 12 * * *', ...extra })
+type Sources = { cloudRun: string; staged: string }
 
 describe('a schedule check that stops applying', () => {
   it('tells the operator the traffic source no longer needs a schedule after a switch to log import', async () => {
@@ -163,5 +170,48 @@ describe('a schedule check that stops applying', () => {
     const recovery = sent.at(-1)!
     expect(recovery.health.cleared).toEqual(['data-refresh.schedule.missing'])
     expect(toAlertView(recovery as never).body).toBe('Data refresh is scheduled, or no connected source needs it.')
+  })
+})
+
+// Each code a schedule check can clear has its own recovery line, so every
+// one is driven from its failing state to ok through the schedule route.
+describe('a schedule finding the schedule route fixes', () => {
+  it.each([
+    { code: 'traffic.sync-schedule.missing', status: 'fail', line: TRAFFIC_FIXED, broken: null, fixed: (s: Sources) => trafficSync(s.cloudRun) },
+    { code: 'traffic.sync-schedule.disabled', status: 'fail', line: TRAFFIC_FIXED, broken: (s: Sources) => trafficSync(s.cloudRun, { enabled: false }), fixed: (s: Sources) => trafficSync(s.cloudRun) },
+    { code: 'traffic.sync-schedule.other-source', status: 'fail', line: TRAFFIC_FIXED, broken: (s: Sources) => trafficSync(s.staged), fixed: (s: Sources) => trafficSync(s.cloudRun) },
+    // The route stores this cron; node-cron, which the scheduler registers with, refuses it.
+    { code: 'traffic.sync-schedule.invalid', status: 'fail', line: TRAFFIC_FIXED, broken: (s: Sources) => trafficSync(s.cloudRun, { cron: '5/15 * * * *' }), fixed: (s: Sources) => trafficSync(s.cloudRun) },
+    { code: 'data-refresh.schedule.missing', status: 'warn', line: REFRESH_FIXED, broken: null, fixed: () => dataRefresh() },
+    { code: 'data-refresh.schedule.disabled', status: 'warn', line: REFRESH_FIXED, broken: () => dataRefresh({ enabled: false }), fixed: () => dataRefresh() },
+    { code: 'data-refresh.schedule.invalid', status: 'warn', line: REFRESH_FIXED, broken: () => dataRefresh({ cron: '5/15 * * * *' }), fixed: () => dataRefresh() },
+  ])('clears $code with its recovery line', async ({ code, status, line, broken, fixed }) => {
+    const { db, projectId, cloudRun, sent, healthPass, setSchedule } = await setup()
+    // A Vercel source staged beside the connected Cloud Run one.
+    const staged = crypto.randomUUID()
+    db.insert(trafficSources).values({
+      id: staged, projectId, sourceType: 'vercel', displayName: 'Demo Vercel', status: 'paused',
+      lastSyncedAt: null, lastCursor: null, lastError: null, lastEventIds: null, archivedAt: null,
+      configJson: { projectId: 'prj_acme', teamId: 'team_acme', environment: 'production' },
+      createdAt: CONNECTED_AT, updatedAt: CONNECTED_AT,
+    }).run()
+    const sources = { cloudRun, staged }
+    const traffic = code.startsWith('traffic.')
+    const checkId = traffic ? 'traffic.source.sync-schedule' : 'data-refresh.schedule'
+    // The other schedule check passes throughout, so this one decides each event.
+    await setSchedule(traffic ? dataRefresh() : trafficSync(cloudRun))
+    if (broken) await setSchedule(broken(sources))
+
+    const before = await healthPass('2026-11-23T05:00:00.000Z')
+    expect(before.codes[checkId]).toBe(`${status} ${code}`)
+    expect(before.event).toBe('health.degraded')
+
+    await setSchedule(fixed(sources), broken ? 200 : 201)
+    const after = await healthPass('2026-11-24T05:00:00.000Z')
+    expect(after.codes[checkId]).toBe(traffic ? 'ok traffic.sync-schedule.ok' : 'ok data-refresh.schedule.ok')
+    expect(after.event).toBe('health.recovered')
+    const recovery = sent.at(-1)!
+    expect(recovery.health.cleared).toEqual([code])
+    expect(toAlertView(recovery as never).body).toBe(line)
   })
 })
