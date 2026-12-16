@@ -281,6 +281,21 @@ describe('sync schedule checks', () => {
       expect(await run(trafficCheck)).toMatchObject({ status: CheckStatuses.fail, code: 'traffic.sync-schedule.missing', details: { sources: [expect.objectContaining({ id })] } })
     })
 
+    it('names the newest failed pull source when none is connected', async () => {
+      // A replacement connected after the first source failed (a failed source holds nothing back), then failed too.
+      const first = source('cloud-run', 'error', 'First Cloud Run')
+      const replacement = source('wordpress', 'error', 'Replacement WordPress')
+      db.update(trafficSources).set({ createdAt: '2026-11-20T10:00:00.000Z' }).where(eq(trafficSources.id, first)).run()
+      db.update(trafficSources).set({ createdAt: '2026-11-25T10:00:00.000Z' }).where(eq(trafficSources.id, replacement)).run()
+
+      const result = await run(trafficCheck)
+      expect(result).toMatchObject({
+        code: 'traffic.sync-schedule.missing',
+        summary: 'No schedule syncs the traffic source "Replacement WordPress", so its traffic stops at its last sync (2026-11-22T15:05:00.000Z).',
+        remediation: `Add one: \`canonry schedule set ${QUOTED} --kind traffic-sync --source ${replacement} --cron "*/30 * * * *"\`.`,
+      })
+    })
+
     it('asks nothing of a failed pull source once a push source records the project', async () => {
       source('cloudflare-queue', 'error')
       const direct = source('cloudflare-direct')

@@ -1,4 +1,4 @@
-import { and, asc, eq, ne } from 'drizzle-orm'
+import { and, desc, eq, ne } from 'drizzle-orm'
 import {
   CheckCategories,
   CheckScopes,
@@ -162,7 +162,9 @@ const trafficSyncScheduleCheck: CheckDefinition = {
     const project = ctx.project
     const sources = ctx.db.select().from(trafficSources)
       .where(and(eq(trafficSources.projectId, project.id), ne(trafficSources.status, TrafficSourceStatuses.archived)))
-      .orderBy(asc(trafficSources.createdAt), asc(trafficSources.id))
+      // Newest first: when several sources could need the schedule, the fix names the one connected last,
+      // which is the replacement when an older source failed.
+      .orderBy(desc(trafficSources.createdAt), desc(trafficSources.id))
       .all()
     if (sources.length === 0) {
       return { status: CheckStatuses.skipped, code: 'traffic.sync-schedule.no-source', summary: 'No traffic source is connected, so no sync schedule is needed.' }
