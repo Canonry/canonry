@@ -217,17 +217,38 @@ describe('sync schedule checks', () => {
     it('fails when the schedule syncs another source, and keeps its timing in the fix', async () => {
       const archived = source('vercel', 'archived', 'Old Vercel')
       const id = source('cloud-run')
-      schedule('traffic-sync', { sourceId: archived, cronExpr: '*/15 * * * *' })
+      schedule('traffic-sync', { sourceId: archived, cronExpr: '*/15 * * * *', timezone: 'America/New_York' })
 
       expect(await run(trafficCheck)).toMatchObject({
         status: CheckStatuses.fail,
         code: 'traffic.sync-schedule.other-source',
         summary: `The traffic-sync schedule syncs source ${archived}, not "Acme cloud-run", so "Acme cloud-run" stops at its last sync (2026-11-22T15:05:00.000Z).`,
-        remediation: `Point it at this source: \`canonry schedule set ${QUOTED} --kind traffic-sync --source ${id} --cron "*/15 * * * *"\`.`,
+        remediation: `Point it at this source: \`canonry schedule set ${QUOTED} --kind traffic-sync --source ${id} --cron "*/15 * * * *" --timezone America/New_York\`.`,
       })
 
       db.update(schedules).set({ sourceId: id }).run()
-      expect(await run(trafficCheck)).toMatchObject({ status: CheckStatuses.ok, code: 'traffic.sync-schedule.ok' })
+      expect(await run(trafficCheck)).toMatchObject({
+        status: CheckStatuses.ok,
+        code: 'traffic.sync-schedule.ok',
+        summary: 'The traffic-sync schedule syncs "Acme cloud-run" (*/15 * * * *, America/New_York).',
+      })
+    })
+
+    it('keeps a calendar schedule\'s timing in the fix and names it once the schedule syncs the source', async () => {
+      const archived = source('vercel', 'archived', 'Old Vercel')
+      const id = source('cloud-run')
+      schedule('traffic-sync', { sourceId: archived, recurrence: { everyDays: 2, startDate: '2026-11-01', time: '09:00' }, timezone: 'America/New_York' })
+
+      expect(await run(trafficCheck)).toMatchObject({
+        code: 'traffic.sync-schedule.other-source',
+        remediation: `Point it at this source: \`canonry schedule set ${QUOTED} --kind traffic-sync --source ${id} --every-days 2 --start-date 2026-11-01 --at 09:00 --timezone America/New_York\`.`,
+      })
+
+      db.update(schedules).set({ sourceId: id }).run()
+      expect(await run(trafficCheck)).toMatchObject({
+        status: CheckStatuses.ok,
+        summary: 'The traffic-sync schedule syncs "Acme cloud-run" (every 2 days at 09:00, America/New_York).',
+      })
     })
 
     it('never puts a stored cron a shell would expand into the fix, and keeps a plain one', async () => {
@@ -307,7 +328,19 @@ describe('sync schedule checks', () => {
       })
 
       schedule('data-refresh')
-      expect(await run(dataRefreshCheck, ctx(context()))).toMatchObject({ status: CheckStatuses.ok, code: 'data-refresh.schedule.ok' })
+      expect(await run(dataRefreshCheck, ctx(context()))).toMatchObject({
+        status: CheckStatuses.ok,
+        code: 'data-refresh.schedule.ok',
+        summary: `The data-refresh schedule refreshes ${name} (30 12 * * *, UTC).`,
+      })
+    })
+
+    it('names a calendar schedule\'s timing when it refreshes the data', async () => {
+      schedule('data-refresh', { recurrence: { everyDays: 1, startDate: '2026-11-01', time: '06:00' } })
+      expect(await run(dataRefreshCheck, ctx({ googleConnectionStore: googleStore({ gsc: {} }) }))).toMatchObject({
+        status: CheckStatuses.ok,
+        summary: 'The data-refresh schedule refreshes Search Console (every day at 06:00, UTC).',
+      })
     })
 
     it('names every connected integration', async () => {

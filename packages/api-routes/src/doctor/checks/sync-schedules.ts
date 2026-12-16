@@ -6,6 +6,7 @@ import {
   SchedulableRunKinds,
   TrafficSourceStatuses,
   TrafficSourceTypes,
+  calendarRecurrenceSchema,
   shellQuote,
   type SchedulableRunKind,
 } from '@canonry/canonry-contracts'
@@ -113,14 +114,35 @@ function reusableCron(schedule: ScheduleRow): string | null {
   return nextRunFromCron(cron, schedule.timezone) === null ? null : cron
 }
 
+/** A calendar schedule's recurrence, or null for a cron schedule or a corrupt row. */
+function calendarRecurrence(schedule: ScheduleRow) {
+  return calendarRecurrenceSchema.safeParse(schedule.recurrence).data ?? null
+}
+
+/** How a schedule's timing reads in a summary: its cron or its calendar recurrence, then its time zone. */
+function timingLabel(schedule: ScheduleRow): string {
+  const recurrence = calendarRecurrence(schedule)
+  const when = recurrence
+    ? `every ${recurrence.everyDays === 1 ? 'day' : `${recurrence.everyDays} days`} at ${recurrence.time}`
+    : schedule.cronExpr
+  return `${when}, ${schedule.timezone}`
+}
+
 function trafficSyncCommand(projectName: string, source: SourceRow, schedule?: ScheduleRow): string {
   const project = shellQuote(projectName)
   const id = shellQuote(source.id)
   // Keep the timing of a schedule that only points at the wrong source.
-  const kept = schedule ? reusableCron(schedule) : null
-  if (!kept || !schedule) return `canonry schedule set ${project} --kind traffic-sync --source ${id} --cron "${TRAFFIC_SYNC_SCHEDULE_CRON}"`
-  const timezone = schedule.timezone === 'UTC' ? '' : ` --timezone ${shellQuote(schedule.timezone)}`
-  return `canonry schedule set ${project} --kind traffic-sync --source ${id} --cron "${kept}"${timezone}`
+  if (schedule && everRuns(schedule)) {
+    const timezone = schedule.timezone === 'UTC' ? '' : ` --timezone ${shellQuote(schedule.timezone)}`
+    // The recurrence schema admits only digits, dashes and a colon in these values.
+    const recurrence = calendarRecurrence(schedule)
+    if (recurrence) {
+      return `canonry schedule set ${project} --kind traffic-sync --source ${id} --every-days ${recurrence.everyDays} --start-date ${recurrence.startDate} --at ${recurrence.time}${timezone}`
+    }
+    const kept = reusableCron(schedule)
+    if (kept) return `canonry schedule set ${project} --kind traffic-sync --source ${id} --cron "${kept}"${timezone}`
+  }
+  return `canonry schedule set ${project} --kind traffic-sync --source ${id} --cron "${TRAFFIC_SYNC_SCHEDULE_CRON}"`
 }
 
 const trafficSyncScheduleCheck: CheckDefinition = {
@@ -168,7 +190,7 @@ const trafficSyncScheduleCheck: CheckDefinition = {
         return {
           status: CheckStatuses.ok,
           code: 'traffic.sync-schedule.ok',
-          summary: `The traffic-sync schedule syncs "${bound.displayName}" (${schedule.cronExpr}, ${schedule.timezone}).`,
+          summary: `The traffic-sync schedule syncs "${bound.displayName}" (${timingLabel(schedule)}).`,
           details,
         }
       }
@@ -274,7 +296,7 @@ const dataRefreshScheduleCheck: CheckDefinition = {
       return {
         status: CheckStatuses.ok,
         code: 'data-refresh.schedule.ok',
-        summary: `The data-refresh schedule refreshes ${names} (${schedule.cronExpr}, ${schedule.timezone}).`,
+        summary: `The data-refresh schedule refreshes ${names} (${timingLabel(schedule)}).`,
         details,
       }
     }
