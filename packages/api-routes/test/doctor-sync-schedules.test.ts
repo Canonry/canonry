@@ -217,17 +217,30 @@ describe('sync schedule checks', () => {
       expect(result).toMatchObject({
         status: CheckStatuses.fail,
         code: 'traffic.sync-schedule.invalid',
-        summary: 'The traffic-sync schedule for "Acme cloud-run" has no time it can run, so its traffic stops at its last sync (2026-11-22T15:05:00.000Z).',
+        summary: 'The traffic-sync schedule for "Acme cloud-run" has a timing the scheduler cannot run, so its traffic stops at its last sync (2026-11-22T15:05:00.000Z).',
         remediation: `Set a timing that runs: \`${command}\`.`,
       })
       expect(result.alert).toEqual({
         label: 'Traffic sync never runs',
-        line: 'The schedule that syncs "Acme cloud-run" has no time it can run, so its traffic stops at its last sync.',
+        line: 'The schedule that syncs "Acme cloud-run" has a timing the scheduler cannot run, so its traffic stops at its last sync.',
         next: `Set a timing that runs with \`${command}\`.`,
       })
 
       db.update(schedules).set({ cronExpr: '*/30 * * * *' }).run()
       expect(await run(trafficCheck)).toMatchObject({ status: CheckStatuses.ok, code: 'traffic.sync-schedule.ok' })
+    })
+
+    it.each([
+      // cron-parser, which computes `nextRunAt`, reads these; node-cron, which the scheduler registers with, refuses them.
+      { cronExpr: '5/15 * * * *', result: 'fail traffic.sync-schedule.invalid' },
+      { cronExpr: '0 0 31 2 1', result: 'fail traffic.sync-schedule.invalid' },
+      // node-cron runs hours that wrap past midnight; cron-parser refuses the range.
+      { cronExpr: '*/30 22-6 * * *', result: 'ok traffic.sync-schedule.ok' },
+    ])('grades $cronExpr by whether the scheduler registers it', async ({ cronExpr, result }) => {
+      const id = source('cloud-run')
+      schedule('traffic-sync', { sourceId: id, cronExpr })
+      const output = await run(trafficCheck)
+      expect(`${output.status} ${output.code}`).toBe(result)
     })
 
     it('fails when the schedule syncs another source, and keeps its timing in the fix', async () => {
@@ -415,6 +428,15 @@ describe('sync schedule checks', () => {
       expect(single.alert?.line).toBe('The schedule that refreshes Search Console is turned off, so its data stops at the last sync.')
     })
 
+    it('passes a data-refresh schedule whose hours wrap past midnight, which the scheduler runs', async () => {
+      schedule('data-refresh', { cronExpr: '0 22-2 * * *' })
+      expect(await run(dataRefreshCheck, ctx({ googleConnectionStore: googleStore(['gsc']) }))).toMatchObject({
+        status: CheckStatuses.ok,
+        code: 'data-refresh.schedule.ok',
+        summary: 'The data-refresh schedule refreshes Search Console (0 22-2 * * *, UTC).',
+      })
+    })
+
     it('warns when the turned-on data-refresh schedule can never run, and passes once it can', async () => {
       // February 31 passes validateCron, and the scheduler finds no time to run it.
       schedule('data-refresh', { cronExpr: '0 6 31 2 *' })
@@ -422,11 +444,11 @@ describe('sync schedule checks', () => {
       expect(await run(dataRefreshCheck, context)).toMatchObject({
         status: CheckStatuses.warn,
         code: 'data-refresh.schedule.invalid',
-        summary: 'The data-refresh schedule has no time it can run, so Search Console data stops at its last sync.',
+        summary: 'The data-refresh schedule has a timing the scheduler cannot run, so Search Console data stops at its last sync.',
         remediation: `Set a timing that runs: \`canonry schedule set ${QUOTED} --kind data-refresh --preset daily\`.`,
         alert: {
           label: 'Data refresh never runs',
-          line: 'The schedule that refreshes Search Console has no time it can run, so its data stops at the last sync.',
+          line: 'The schedule that refreshes Search Console has a timing the scheduler cannot run, so its data stops at the last sync.',
           next: `Set a timing that runs with \`canonry schedule set ${QUOTED} --kind data-refresh --preset daily\`.`,
         },
       })

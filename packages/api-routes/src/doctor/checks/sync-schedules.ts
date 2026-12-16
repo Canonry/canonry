@@ -11,7 +11,8 @@ import {
   type SchedulableRunKind,
 } from '@canonry/canonry-contracts'
 import { schedules, trafficSources } from '@canonry/canonry-db'
-import { nextRunFromCron, nextRunFromSchedule } from '../../schedule-utils.js'
+import { validate as nodeCronAccepts } from 'node-cron'
+import { isValidTimezone, nextRunFromCron, nextRunFromSchedule } from '../../schedule-utils.js'
 import { isCloudflareDirectPush } from '../../traffic-recording.js'
 import { bingConnection, gaConnection, gscConnection } from './integration-sync.js'
 import type { CheckDefinition, CheckOutput, DoctorContext } from '../types.js'
@@ -46,13 +47,17 @@ function projectSchedule(ctx: DoctorContext, projectId: string, kind: Schedulabl
 }
 
 /**
- * The scheduler cannot register a timing with no next run, so the schedule
- * never fires: a cron `validateCron` lets through (`*\/3O * * * *`, February
- * 31) or a corrupt calendar recurrence. `seo.data.schedule-invalid` reads it
- * the same way.
+ * Whether the scheduler runs this schedule, read as `registerCronTask`
+ * (packages/canonry/src/scheduler.ts) decides: a calendar recurrence that
+ * parses, or a cron node-cron accepts. `validateCron` lets through crons
+ * node-cron refuses (`*\/3O * * * *`, `5/15 * * * *`, February 31), and the
+ * scheduler then registers nothing. cron-parser, which computes `nextRunAt`,
+ * is no stand-in: it reads `5/15` and refuses the `22-6` hours node-cron runs.
+ * `sync-schedule-scheduler-parity.test.ts` holds the two reads together.
  */
 function everRuns(schedule: ScheduleRow): boolean {
-  return nextRunFromSchedule(schedule) !== null
+  if (schedule.recurrence) return calendarRecurrence(schedule) !== null && nextRunFromSchedule(schedule) !== null
+  return nodeCronAccepts(schedule.cronExpr) && isValidTimezone(schedule.timezone)
 }
 
 function scheduleDetails(schedule: ScheduleRow | undefined) {
@@ -203,12 +208,12 @@ const trafficSyncScheduleCheck: CheckDefinition = {
         return {
           status: CheckStatuses.fail,
           code: 'traffic.sync-schedule.invalid',
-          summary: `The traffic-sync schedule for "${bound.displayName}" has no time it can run, so ${stopsAt(bound)}.`,
+          summary: `The traffic-sync schedule for "${bound.displayName}" has a timing the scheduler cannot run, so ${stopsAt(bound)}.`,
           remediation: `Set a timing that runs: \`${command}\`.`,
           details,
           alert: {
             label: 'Traffic sync never runs',
-            line: `The schedule that syncs "${bound.displayName}" has no time it can run, so its traffic stops at its last sync.`,
+            line: `The schedule that syncs "${bound.displayName}" has a timing the scheduler cannot run, so its traffic stops at its last sync.`,
             next: `Set a timing that runs with \`${command}\`.`,
           },
         }
@@ -310,12 +315,12 @@ const dataRefreshScheduleCheck: CheckDefinition = {
       return {
         status: CheckStatuses.warn,
         code: 'data-refresh.schedule.invalid',
-        summary: `The data-refresh schedule has no time it can run, so ${names} data stops at its last sync.`,
+        summary: `The data-refresh schedule has a timing the scheduler cannot run, so ${names} data stops at its last sync.`,
         remediation: `Set a timing that runs: \`${setDaily}\`.`,
         details,
         alert: {
           label: 'Data refresh never runs',
-          line: `The schedule that refreshes ${names} has no time it can run, so ${their} data stops at the last sync.`,
+          line: `The schedule that refreshes ${names} has a timing the scheduler cannot run, so ${their} data stops at the last sync.`,
           next: `Set a timing that runs with \`${setDaily}\`.`,
         },
       }
