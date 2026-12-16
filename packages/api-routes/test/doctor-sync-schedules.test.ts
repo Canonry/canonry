@@ -282,10 +282,11 @@ describe('sync schedule checks', () => {
       })
     })
 
-    it('suggests a timing that runs in place of a stored cron the scheduler refuses, such as one a shell would expand', async () => {
+    it('prints the connect cadence, never the stored cron, when the scheduler refuses that cron', async () => {
       const archived = source('vercel', 'archived', 'Old Vercel')
       const id = source('cloud-run')
-      // validateCron reads each field with parseInt (schedule-utils.ts), so the schedule route stores this.
+      // `validateCron` reads each field with parseInt, so older versions of the schedule route stored
+      // this; the scheduler cannot read it, so the fix offers the connect cadence and the cron is never printed.
       schedule('traffic-sync', { sourceId: archived, cronExpr: '0$(id) * * * *' })
 
       const result = await run(trafficCheck)
@@ -321,7 +322,8 @@ describe('sync schedule checks', () => {
     })
 
     it.each([
-      // node-cron runs these; unquoted, a shell would read `#2` as a comment, and the range is one cron-parser refuses.
+      // node-cron runs these. Unquoted, a shell would split each at its spaces and could expand `*` into
+      // file names; the `22-6` range is one cron-parser refuses.
       { cronExpr: '0 0 * * 1#2', timezone: 'UTC', timing: "--cron '0 0 * * 1#2'" },
       { cronExpr: '*/30 22-6 * * *', timezone: 'UTC', timing: "--cron '*/30 22-6 * * *'" },
       // The route stores an offset zone. `--timezone -03:00` would read to the CLI's parser as a missing value.
