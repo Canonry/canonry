@@ -1,5 +1,5 @@
 import { and, asc, eq } from 'drizzle-orm'
-import { CheckCategories, CheckScopes, CheckStatuses, SchedulableRunKinds } from '@canonry/canonry-contracts'
+import { CheckCategories, CheckScopes, CheckStatuses, SchedulableRunKinds, shellQuote } from '@canonry/canonry-contracts'
 import { schedules } from '@canonry/canonry-db'
 import { schedulerCronRefusal } from '../../schedule-utils.js'
 import type { CheckDefinition } from '../types.js'
@@ -46,7 +46,7 @@ const scheduleCronCheck: CheckDefinition = {
         details: { checked: crons.length },
       }
     }
-    const name = project.name
+    const name = shellQuote(project.name)
     const only = refused.length === 1 ? refused[0]! : null
     const kind = only ? only.kind : '<kind>'
     // `schedule set` keeps every setting it is not given, so a stored timezone
