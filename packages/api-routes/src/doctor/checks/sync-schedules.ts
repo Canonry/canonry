@@ -11,8 +11,7 @@ import {
   type SchedulableRunKind,
 } from '@canonry/canonry-contracts'
 import { schedules, trafficSources } from '@canonry/canonry-db'
-import { validate as nodeCronAccepts } from 'node-cron'
-import { isValidTimezone, nextRunFromSchedule, validateCron } from '../../schedule-utils.js'
+import { nextRunFromSchedule, schedulerRunsCron, validateCron } from '../../schedule-utils.js'
 import { isCloudflareDirectPush } from '../../traffic-recording.js'
 import { bingConnection, gaConnection, gscConnection } from './integration-sync.js'
 import type { CheckDefinition, CheckOutput, DoctorContext } from '../types.js'
@@ -47,17 +46,17 @@ function projectSchedule(ctx: DoctorContext, projectId: string, kind: Schedulabl
 }
 
 /**
- * Whether the scheduler runs this schedule, read as `registerCronTask`
- * (packages/canonry/src/scheduler.ts) decides: a calendar recurrence that
- * parses, or a cron node-cron accepts. `validateCron` lets through crons
- * node-cron refuses (`*\/3O * * * *`, `5/15 * * * *`, February 31), and the
- * scheduler then registers nothing. cron-parser, which computes `nextRunAt`,
- * is no stand-in: it reads `5/15` and refuses the `22-6` hours node-cron runs.
- * `sync-schedule-scheduler-parity.test.ts` holds the two reads together.
+ * Whether the scheduler runs this schedule, by the rules it applies before it
+ * registers one (packages/canonry/src/scheduler.ts): a calendar recurrence the
+ * strict schema parses, with a next date, or a cron `schedulerRunsCron`
+ * accepts, which node-cron reads and finds a next run for in the schedule's
+ * zone. node-cron reads some crons no time matches (`0 0 1-7 * 1#5`), and older
+ * versions of the route stored crons it cannot read (`5/15 * * * *`, February
+ * 31). `sync-schedule-scheduler-parity.test.ts` holds the two reads together.
  */
 function everRuns(schedule: ScheduleRow): boolean {
   if (schedule.recurrence) return calendarRecurrence(schedule) !== null && nextRunFromSchedule(schedule) !== null
-  return nodeCronAccepts(schedule.cronExpr) && isValidTimezone(schedule.timezone)
+  return schedulerRunsCron(schedule.cronExpr, schedule.timezone)
 }
 
 function scheduleDetails(schedule: ScheduleRow | undefined) {

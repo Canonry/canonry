@@ -31,7 +31,17 @@ it.each([
   // `validateCron` reads each field with `parseInt`, so older versions stored these.
   { cron: '*/3O * * * *' },
   { cron: '0 6 31 2 *' },
-])('the doctor and the scheduler agree on $cron', async ({ cron }) => {
+  // node-cron reads these, yet no time matches them, so the scheduler cannot start them.
+  { cron: '0 0 1-7 * 1#5' },
+  { cron: '0 0 30W 2 *' },
+  { cron: '0 0 1-7 * 1L' },
+  { cron: '0 0 8-14 * 1#1' },
+  { cron: '0 0 29-31 2 1#1' },
+  // 02:30 on the second Sunday of March is in New York's daylight saving gap; UTC has it.
+  { cron: '30 2 8-14 3 0', timezone: 'America/New_York' },
+  { cron: '30 2 8-14 3 0' },
+  { cron: '0 3 * * *', timezone: 'Mars/Olympus_Mons' },
+].map(row => ({ timezone: 'UTC', ...row })))('the doctor and the scheduler agree on $cron in $timezone', async ({ cron, timezone }) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cnry-sync-schedule-parity-'))
   cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true }))
   const db = createClient(path.join(tmp, 'test.db'))
@@ -50,7 +60,7 @@ it.each([
     createdAt: '2026-11-22T15:00:00.000Z', updatedAt: '2026-11-22T15:00:00.000Z',
   }).run()
   db.insert(schedules).values({
-    id: crypto.randomUUID(), projectId, kind: 'traffic-sync', cronExpr: cron, timezone: 'UTC', sourceId,
+    id: crypto.randomUUID(), projectId, kind: 'traffic-sync', cronExpr: cron, timezone, sourceId,
     enabled: true, enabledAt: now, providers: [], createdAt: now, updatedAt: now,
   }).run()
 
