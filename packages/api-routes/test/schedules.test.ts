@@ -506,6 +506,59 @@ describe('schedule per-kind invariants', () => {
   })
 })
 
+describe('crons the scheduler cannot run', () => {
+  let harness: Harness
+  let registered: SchedulableRunKind[]
+  beforeEach(async () => {
+    registered = []
+    harness = await buildHarness((_action, _projectId, kind) => { registered.push(kind) })
+  })
+  afterEach(async () => { await teardown(harness) })
+
+  const matchStep = 'Change a field so some time matches: the scheduler runs a cron only on days that match both its day of month and its day of week, and only at times that exist in its timezone.'
+  const formatStep = 'Separate its five fields with single spaces, and write each as `*`, a number, a range (`1-5`) or a list (`1,15`), with a step only after `*` or a range (`*/15`), on dates that exist.'
+
+  // `validateCron` reads each field with parseInt, so all three were saved.
+  // node-cron never matches the first two, so the scheduler threw after the
+  // save and on the next server start; it cannot read the third, which never ran.
+  it.each([
+    {
+      cron: '0 0 1-7 * 1#5', timezone: 'UTC',
+      // The first Monday: the scheduler matches day of month and day of week together.
+      allowedCron: '0 0 1-7 * 1', allowedTimezone: 'UTC',
+      message: `Cron \`0 0 1-7 * 1#5\` never runs in UTC: no time matches all of its fields. ${matchStep}`,
+      details: { reason: 'cron-never-runs', cron: '0 0 1-7 * 1#5', timezone: 'UTC', remediation: matchStep },
+    },
+    {
+      // 02:30 on the second Sunday of March falls in New York's daylight saving gap.
+      cron: '30 2 8-14 3 0', timezone: 'America/New_York',
+      allowedCron: '30 2 8-14 3 0', allowedTimezone: 'UTC',
+      message: `Cron \`30 2 8-14 3 0\` never runs in America/New_York: no time matches all of its fields. ${matchStep}`,
+      details: { reason: 'cron-never-runs', cron: '30 2 8-14 3 0', timezone: 'America/New_York', remediation: matchStep },
+    },
+    {
+      cron: '5/15 * * * *', timezone: 'UTC',
+      allowedCron: '*/15 * * * *', allowedTimezone: 'UTC',
+      message: `The scheduler cannot read the minute field \`5/15\` in cron \`5/15 * * * *\`. ${formatStep}`,
+      details: { reason: 'cron-unreadable', cron: '5/15 * * * *', field: 'minute', value: '5/15', remediation: formatStep },
+    },
+  ])('refuses $cron in $timezone before saving it, and saves $allowedCron in $allowedTimezone', async ({ cron, timezone, allowedCron, allowedTimezone, message, details }) => {
+    for (const [method, suffix] of [['POST', '/preview'], ['PUT', '']] as const) {
+      const refused = await harness.app.inject({ method, url: `/api/v1/projects/site-a/schedule${suffix}`, payload: { cron, timezone } })
+      expect(refused.statusCode, refused.body).toBe(400)
+      expect(refused.json()).toEqual({ error: { code: 'VALIDATION_ERROR', message, details } })
+    }
+    expect(harness.db.select().from(schedules).all()).toEqual([])
+    expect(harness.db.select().from(auditLog).all()).toEqual([])
+    expect(registered).toEqual([])
+
+    const saved = await harness.app.inject({ method: 'PUT', url: '/api/v1/projects/site-a/schedule', payload: { cron: allowedCron, timezone: allowedTimezone } })
+    expect(saved.statusCode, saved.body).toBe(201)
+    expect(saved.json()).toMatchObject({ cronExpr: allowedCron, timezone: allowedTimezone, enabled: true })
+    expect(registered).toEqual(['answer-visibility'])
+  })
+})
+
 describe('site-audit schedule checks', () => {
   let harness: Harness
   beforeEach(async () => { harness = await buildHarness() })
