@@ -41,7 +41,13 @@ it.each([
   { cron: '30 2 8-14 3 0', timezone: 'America/New_York' },
   { cron: '30 2 8-14 3 0' },
   { cron: '0 3 * * *', timezone: 'Mars/Olympus_Mons' },
-].map(row => ({ timezone: 'UTC', ...row })))('the doctor and the scheduler agree on $cron in $timezone', async ({ cron, timezone }) => {
+  // The route's cron reader refuses a day name, but the scheduler runs it, so the doctor must too.
+  { cron: '0 0 * * MON' },
+  // A calendar schedule registers only when the strict schema parses its recurrence; an extra key fails it.
+  { cron: '', recurrence: { everyDays: 1, startDate: '2026-11-01', time: '09:00' } },
+  { cron: '', recurrence: { everyDays: 1, startDate: '2026-11-01', time: '09:00', note: 'x' } },
+].map(row => ({ timezone: 'UTC', recurrence: null, ...row }))
+  .map(row => ({ ...row, timing: row.recurrence ? `calendar ${JSON.stringify(row.recurrence)}` : row.cron })))('the doctor and the scheduler agree on $timing in $timezone', async ({ cron, timezone, recurrence }) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cnry-sync-schedule-parity-'))
   cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true }))
   const db = createClient(path.join(tmp, 'test.db'))
@@ -60,7 +66,7 @@ it.each([
     createdAt: '2026-11-22T15:00:00.000Z', updatedAt: '2026-11-22T15:00:00.000Z',
   }).run()
   db.insert(schedules).values({
-    id: crypto.randomUUID(), projectId, kind: 'traffic-sync', cronExpr: cron, timezone, sourceId,
+    id: crypto.randomUUID(), projectId, kind: 'traffic-sync', cronExpr: cron, timezone, recurrence: recurrence as never, sourceId,
     enabled: true, enabledAt: now, providers: [], createdAt: now, updatedAt: now,
   }).run()
 
