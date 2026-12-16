@@ -898,7 +898,7 @@ cnry schedule disable <project>
 cnry schedule remove <project> [--kind <kind>] [--expected-updated-at <timestamp>]
 ```
 
-`schedule preview`, `schedule set`, `schedule enable` and `apply` refuse a cron the scheduler cannot run, so it is never saved: `VALIDATION_ERROR` with `details.reason` `cron-unreadable` or `cron-never-runs`. A cron runs only on days that match both its day of month and its day of week, at times that exist in its timezone. `schedule disable` does not check the cron it keeps. `cnry doctor --project <project> --check schedules.cron.runnable` lists stored schedules the scheduler skips, with each one's reason.
+`schedule preview`, `schedule set`, `schedule enable` and `apply` refuse a cron the scheduler cannot run, so it is never saved: `VALIDATION_ERROR` with `details.reason` `cron-unreadable` or `cron-never-runs`. A cron runs only on days that match both its day of month and its day of week, at times that exist in its timezone. `schedule disable` does not check the cron it keeps. `cnry doctor --project <project> --check schedules.cron.runnable` lists stored schedules the scheduler skips, with each one's reason. It leaves `seo-sync` rows to `seo.data.recent-refresh`, and `traffic-sync` and `data-refresh` rows to `traffic.source.sync-schedule` and `data-refresh.schedule` while the project has something for them to sync; its summary names each row it leaves out.
 
 ```bash
 cnry notify add <project> --webhook <url> --events mention.lost,mention.gained,citation.lost,citation.gained

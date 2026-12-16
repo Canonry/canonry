@@ -14,7 +14,7 @@ import { schedules, trafficSources } from '@canonry/canonry-db'
 import { isValidTimezone, nextRunFromSchedule, schedulerRunsCron, validateCron } from '../../schedule-utils.js'
 import { isCloudflareDirectPush } from '../../traffic-recording.js'
 import { bingConnection, gaConnection, gscConnection } from './integration-sync.js'
-import type { CheckDefinition, CheckOutput, DoctorContext } from '../types.js'
+import type { CheckDefinition, CheckOutput, DoctorContext, ProjectInfo } from '../types.js'
 
 /**
  * IS ANYTHING GOING TO SYNC THIS AGAIN?
@@ -177,6 +177,27 @@ function trafficSyncCommand(projectName: string, source: SourceRow, schedule?: S
   return `canonry schedule set ${project} --kind traffic-sync --source ${id} --cron "${TRAFFIC_SYNC_SCHEDULE_CRON}"${unknownZoneFlag(schedule)}`
 }
 
+/**
+ * The project's traffic sources, newest first, with the ones that record its
+ * traffic and, of those, the ones a schedule pulls. The traffic-sync check
+ * grades the schedule only when some source is pulled.
+ */
+function trafficSyncSources(ctx: DoctorContext, project: ProjectInfo) {
+  const sources = ctx.db.select().from(trafficSources)
+    .where(and(eq(trafficSources.projectId, project.id), ne(trafficSources.status, TrafficSourceStatuses.archived)))
+    // Newest first: when several sources could need the schedule, the fix names the one connected last,
+    // which is the replacement when an older source failed.
+    .orderBy(desc(trafficSources.createdAt), desc(trafficSources.id))
+    .all()
+  const recording = recordingSources(sources)
+  return { sources, recording, pulled: recording.filter(pullsOnSchedule) }
+}
+
+/** Whether `traffic.source.sync-schedule` grades the project's traffic-sync schedule rather than skipping. */
+export function gradesTrafficSyncSchedule(ctx: DoctorContext, project: ProjectInfo): boolean {
+  return trafficSyncSources(ctx, project).pulled.length > 0
+}
+
 const trafficSyncScheduleCheck: CheckDefinition = {
   id: 'traffic.source.sync-schedule',
   category: CheckCategories.schedules,
@@ -192,20 +213,13 @@ const trafficSyncScheduleCheck: CheckDefinition = {
       }
     }
     const project = ctx.project
-    const sources = ctx.db.select().from(trafficSources)
-      .where(and(eq(trafficSources.projectId, project.id), ne(trafficSources.status, TrafficSourceStatuses.archived)))
-      // Newest first: when several sources could need the schedule, the fix names the one connected last,
-      // which is the replacement when an older source failed.
-      .orderBy(desc(trafficSources.createdAt), desc(trafficSources.id))
-      .all()
+    const { sources, recording, pulled } = trafficSyncSources(ctx, project)
     if (sources.length === 0) {
       return { status: CheckStatuses.skipped, code: 'traffic.sync-schedule.no-source', summary: 'No traffic source is connected, so no sync schedule is needed.' }
     }
-    const recording = recordingSources(sources)
     if (recording.length === 0) {
       return { status: CheckStatuses.skipped, code: 'traffic.sync-schedule.no-active-source', summary: 'Only paused traffic sources exist, so no sync schedule is needed.' }
     }
-    const pulled = recording.filter(pullsOnSchedule)
     if (pulled.length === 0) {
       return {
         status: CheckStatuses.skipped,
@@ -306,6 +320,16 @@ function listed(labels: readonly string[]): string {
   return labels.length <= 1 ? labels.join('') : `${labels.slice(0, -1).join(', ')} and ${labels.at(-1)}`
 }
 
+/** Each integration a data-refresh schedule refreshes, by the connection rules the sync failure checks use (`integration-sync.ts`). */
+function refreshedIntegrationStates(ctx: DoctorContext, project: ProjectInfo) {
+  return REFRESHED_INTEGRATIONS.map(integration => ({ ...integration, state: integration.connection(ctx, project).state }))
+}
+
+/** Whether `data-refresh.schedule` grades the project's data-refresh schedule rather than skipping. */
+export function gradesDataRefreshSchedule(ctx: DoctorContext, project: ProjectInfo): boolean {
+  return refreshedIntegrationStates(ctx, project).some(integration => integration.state === 'connected')
+}
+
 const dataRefreshScheduleCheck: CheckDefinition = {
   id: 'data-refresh.schedule',
   category: CheckCategories.schedules,
@@ -316,8 +340,7 @@ const dataRefreshScheduleCheck: CheckDefinition = {
       return { status: CheckStatuses.skipped, code: 'data-refresh.schedule.no-project', summary: 'Project context required.' }
     }
     const project = ctx.project
-    // The connection rules the sync failure checks use (`integration-sync.ts`).
-    const states = REFRESHED_INTEGRATIONS.map(integration => ({ ...integration, state: integration.connection(ctx, project).state }))
+    const states = refreshedIntegrationStates(ctx, project)
     const connected = states.filter(integration => integration.state === 'connected')
     if (connected.length === 0) {
       return states.every(integration => integration.state === 'store-unavailable')
