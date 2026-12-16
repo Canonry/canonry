@@ -116,12 +116,21 @@ it.each([
   { finding: 'a traffic-sync schedule in an unknown zone', check: TRAFFIC, stored: { kind: 'traffic-sync', cronExpr: '*/30 * * * *', timezone: 'Not/AZone' }, before: 'fail traffic.sync-schedule.invalid' },
   { finding: 'a data-refresh schedule in an unknown zone', check: REFRESH, stored: { kind: 'data-refresh', cronExpr: '30 12 * * *', timezone: 'Not/AZone' }, before: 'warn data-refresh.schedule.invalid' },
   { finding: 'another source\'s traffic-sync schedule in an unknown zone', check: TRAFFIC, stored: { kind: 'traffic-sync', cronExpr: '*/30 * * * *', timezone: 'Not/AZone', source: 'staged' }, before: 'fail traffic.sync-schedule.other-source' },
-] as Array<{ finding: string; check: string; stored: StoredSchedule | null; before: string }>)('the printed fix for $finding clears it', async ({ check, stored, before }) => {
+  // Turned off. `schedule enable` resends the stored timing and zone, so it fixes only a row the route would save as it is.
+  { finding: 'a turned-off traffic-sync schedule', check: TRAFFIC, stored: { kind: 'traffic-sync', cronExpr: '*/30 * * * *', timezone: 'UTC', enabled: false }, before: 'fail traffic.sync-schedule.disabled', prints: 'schedule enable' },
+  { finding: 'a turned-off data-refresh schedule', check: REFRESH, stored: { kind: 'data-refresh', cronExpr: '30 12 * * *', timezone: 'UTC', enabled: false }, before: 'warn data-refresh.schedule.disabled', prints: 'schedule enable' },
+  // The scheduler runs this cron, but the route's cron reader refuses the day name.
+  { finding: 'a turned-off traffic-sync cron the route refuses', check: TRAFFIC, stored: { kind: 'traffic-sync', cronExpr: '0 0 * * MON', timezone: 'UTC', enabled: false }, before: 'fail traffic.sync-schedule.disabled', prints: 'schedule set' },
+  { finding: 'a turned-off traffic-sync cron the scheduler cannot read', check: TRAFFIC, stored: { kind: 'traffic-sync', cronExpr: '5/15 * * * *', timezone: 'UTC', enabled: false }, before: 'fail traffic.sync-schedule.disabled', prints: 'schedule set' },
+  { finding: 'a turned-off data-refresh cron the scheduler cannot read', check: REFRESH, stored: { kind: 'data-refresh', cronExpr: '5/15 * * * *', timezone: 'UTC', enabled: false }, before: 'warn data-refresh.schedule.disabled', prints: 'schedule set' },
+  { finding: 'a turned-off data-refresh schedule in an unknown zone', check: REFRESH, stored: { kind: 'data-refresh', cronExpr: '30 12 * * *', timezone: 'Not/AZone', enabled: false }, before: 'warn data-refresh.schedule.disabled', prints: 'schedule set' },
+] as Array<{ finding: string; check: string; stored: StoredSchedule | null; before: string; prints?: string }>)('the printed fix for $finding clears it', async ({ check, stored, before, prints }) => {
   const { grade } = await setup(stored)
   const broken = await grade(check)
   expect(`${broken.status} ${broken.code}`).toBe(before)
   const command = /`(canonry [^`]+)`/.exec(broken.remediation ?? '')?.[1]
   expect(command, broken.remediation).toBeDefined()
+  if (prints) expect(command).toMatch(new RegExp(`^canonry ${prints} `))
 
   const result = await invokeCli(shellWords(command!).slice(1))
   expect(result.exitCode, `${command}\n${result.stderr}`).toBeUndefined()

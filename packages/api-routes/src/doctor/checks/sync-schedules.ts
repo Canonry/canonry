@@ -115,6 +115,17 @@ function keptCron(schedule: ScheduleRow): string | null {
   return validateCron(cron) ? shellQuote(cron) : null
 }
 
+/**
+ * Whether `schedule enable` turns this schedule back on. It resends the stored
+ * timing and zone, and the route saves them only when the scheduler runs them
+ * and, for a cron, `validateCron` reads it. A row an older version saved can
+ * fail either: `5/15 * * * *` or `0 0 * * MON`.
+ */
+function enableResavesTiming(schedule: ScheduleRow): boolean {
+  if (!everRuns(schedule)) return false
+  return schedule.recurrence !== null || schedule.preset !== null || keptCron(schedule) !== null
+}
+
 /** A calendar schedule's recurrence, or null for a cron schedule or a corrupt row. */
 function calendarRecurrence(schedule: ScheduleRow) {
   return calendarRecurrenceSchema.safeParse(schedule.recurrence).data ?? null
@@ -232,17 +243,21 @@ const trafficSyncScheduleCheck: CheckDefinition = {
           },
         }
       }
-      const enable = `canonry schedule enable ${name} --kind traffic-sync`
+      // A `schedule set` the route accepts also turns the schedule back on.
+      const resaves = enableResavesTiming(schedule)
+      const command = resaves ? `canonry schedule enable ${name} --kind traffic-sync` : trafficSyncCommand(project.name, bound, schedule)
       return {
         status: CheckStatuses.fail,
         code: 'traffic.sync-schedule.disabled',
         summary: `The traffic-sync schedule for "${bound.displayName}" is turned off, so ${stopsAt(bound)}.`,
-        remediation: `Turn it back on: \`${enable}\`.`,
+        remediation: resaves
+          ? `Turn it back on: \`${command}\`.`
+          : `Turn it back on with a new timing, because its stored one cannot be saved again: \`${command}\`.`,
         details,
         alert: {
           label: 'Traffic sync turned off',
           line: `The schedule that syncs "${bound.displayName}" is turned off, so its traffic stops at its last sync.`,
-          next: `Turn it back on with \`${enable}\`.`,
+          next: `Turn it back on with \`${command}\`.`,
         },
       }
     }
@@ -340,17 +355,21 @@ const dataRefreshScheduleCheck: CheckDefinition = {
       }
     }
     if (schedule) {
-      const enable = `canonry schedule enable ${name} --kind data-refresh`
+      // A `schedule set` the route accepts also turns the schedule back on.
+      const resaves = enableResavesTiming(schedule)
+      const command = resaves ? `canonry schedule enable ${name} --kind data-refresh` : setDaily
       return {
         status: CheckStatuses.warn,
         code: 'data-refresh.schedule.disabled',
         summary: `The data-refresh schedule is turned off, so ${names} data stops at its last sync.`,
-        remediation: `Turn it back on: \`${enable}\`.`,
+        remediation: resaves
+          ? `Turn it back on: \`${command}\`.`
+          : `Turn it back on with a new timing, because its stored one cannot be saved again: \`${command}\`.`,
         details,
         alert: {
           label: 'Data refresh turned off',
           line: `The schedule that refreshes ${names} is turned off, so ${their} data stops at the last sync.`,
-          next: `Turn it back on with \`${enable}\`.`,
+          next: `Turn it back on with \`${command}\`.`,
         },
       }
     }
