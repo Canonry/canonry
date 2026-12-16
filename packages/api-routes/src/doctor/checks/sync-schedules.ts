@@ -11,7 +11,7 @@ import {
   type SchedulableRunKind,
 } from '@canonry/canonry-contracts'
 import { schedules, trafficSources } from '@canonry/canonry-db'
-import { nextRunFromSchedule, schedulerRunsCron, validateCron } from '../../schedule-utils.js'
+import { isValidTimezone, nextRunFromSchedule, schedulerRunsCron, validateCron } from '../../schedule-utils.js'
 import { isCloudflareDirectPush } from '../../traffic-recording.js'
 import { bingConnection, gaConnection, gscConnection } from './integration-sync.js'
 import type { CheckDefinition, CheckOutput, DoctorContext } from '../types.js'
@@ -130,6 +130,15 @@ function timingLabel(schedule: ScheduleRow): string {
 }
 
 /**
+ * The flag a printed `schedule set` needs for a row stored in a zone the
+ * route refuses. The CLI resends the stored zone of any setting a command
+ * leaves out, so without it the fix is refused as an invalid timezone.
+ */
+function unknownZoneFlag(schedule: ScheduleRow | undefined): string {
+  return schedule && !isValidTimezone(schedule.timezone) ? ' --timezone=UTC' : ''
+}
+
+/**
  * The command that binds the traffic-sync schedule to `source`, keeping the
  * timing of a schedule that runs but points elsewhere. Every flag is written
  * out in full so the remediation guard checks it. The zone goes after `=`:
@@ -154,7 +163,7 @@ function trafficSyncCommand(projectName: string, source: SourceRow, schedule?: S
         : `canonry schedule set ${project} --kind traffic-sync --source ${id} --cron ${cron}`
     }
   }
-  return `canonry schedule set ${project} --kind traffic-sync --source ${id} --cron "${TRAFFIC_SYNC_SCHEDULE_CRON}"`
+  return `canonry schedule set ${project} --kind traffic-sync --source ${id} --cron "${TRAFFIC_SYNC_SCHEDULE_CRON}"${unknownZoneFlag(schedule)}`
 }
 
 const trafficSyncScheduleCheck: CheckDefinition = {
@@ -315,7 +324,7 @@ const dataRefreshScheduleCheck: CheckDefinition = {
       }
     }
     const their = connected.length === 1 ? 'its' : 'their'
-    const setDaily = `canonry schedule set ${name} --kind data-refresh --preset daily`
+    const setDaily = `canonry schedule set ${name} --kind data-refresh --preset daily${unknownZoneFlag(schedule)}`
     if (schedule?.enabled) {
       return {
         status: CheckStatuses.warn,
