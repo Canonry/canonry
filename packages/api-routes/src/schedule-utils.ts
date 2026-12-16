@@ -201,6 +201,7 @@ export function schedulerRunsCron(cronExpr: string, timezone: string): boolean {
 }
 
 const CRON_FORMAT_STEP = 'Separate its five fields with single spaces, and write each as `*`, a number, a range (`1-5`) or a list (`1,15`), with a step only after `*` or a range (`*/15`), on dates that exist.'
+const CRON_TIMEZONE_STEP = 'Use an IANA timezone name, such as `UTC` or `America/New_York`.'
 const CRON_MATCH_STEP = 'Change a field so some time matches: the scheduler runs a cron only on days that match both its day of month and its day of week, and only at times that exist in its timezone.'
 const CRON_FIELD_LABELS: Readonly<Record<string, string>> = {
   minute: 'minute field',
@@ -210,38 +211,58 @@ const CRON_FIELD_LABELS: Readonly<Record<string, string>> = {
   dayOfWeek: 'day-of-week field',
 }
 
+/** Why the scheduler would not run a cron: an error message, and the details a refusal carries. */
+export interface SchedulerCronRefusal {
+  message: string
+  details: {
+    reason: 'cron-unreadable' | 'cron-never-runs' | 'timezone-unknown'
+    cron: string
+    remediation: string
+    [fact: string]: unknown
+  }
+}
+
 /**
- * Refuse a cron the scheduler would not run, before it is saved.
- * `validateCron` reads each field with parseInt, so it passes crons node-cron
- * cannot read (`5/15 * * * *`) and crons no time matches (`0 0 1-7 * 1#5`).
- * The first never ran; the second made the scheduler throw after the save and
- * on every later server start.
+ * Why the scheduler would not run this cron in this timezone, or null when it
+ * would. `validateCron` reads each field with parseInt, so it passes crons
+ * node-cron cannot read (`5/15 * * * *`) and crons no time matches
+ * (`0 0 1-7 * 1#5`). The first never ran; the second made the scheduler throw
+ * after the save and on every later server start.
  */
-export function assertSchedulerRunsCron(cronExpr: string, timezone: string): void {
-  if (!isValidTimezone(timezone)) throw validationError(`Invalid timezone: ${timezone}`)
-  if (schedulerRunsCron(cronExpr, timezone)) return
+export function schedulerCronRefusal(cronExpr: string, timezone: string): SchedulerCronRefusal | null {
+  if (!isValidTimezone(timezone)) {
+    return {
+      message: `The scheduler does not know the timezone \`${timezone}\` of cron \`${cronExpr}\`. ${CRON_TIMEZONE_STEP}`,
+      details: { reason: 'timezone-unknown', cron: cronExpr, timezone, remediation: CRON_TIMEZONE_STEP },
+    }
+  }
+  if (schedulerRunsCron(cronExpr, timezone)) return null
   const read = validateDetailed(cronExpr)
   if (read.valid) {
-    throw validationError(`Cron \`${cronExpr}\` never runs in ${timezone}: no time matches all of its fields. ${CRON_MATCH_STEP}`, {
-      reason: 'cron-never-runs',
-      cron: cronExpr,
-      timezone,
-      remediation: CRON_MATCH_STEP,
-    })
+    return {
+      message: `Cron \`${cronExpr}\` never runs in ${timezone}: no time matches all of its fields. ${CRON_MATCH_STEP}`,
+      details: { reason: 'cron-never-runs', cron: cronExpr, timezone, remediation: CRON_MATCH_STEP },
+    }
   }
   const refused = read.errors[0]
   const label = refused && refused.value !== undefined ? CRON_FIELD_LABELS[refused.field] : undefined
-  throw validationError(
-    label
+  return {
+    message: label
       ? `The scheduler cannot read the ${label} \`${refused!.value}\` in cron \`${cronExpr}\`. ${CRON_FORMAT_STEP}`
       : `The scheduler cannot read cron \`${cronExpr}\`. ${CRON_FORMAT_STEP}`,
-    {
+    details: {
       reason: 'cron-unreadable',
       cron: cronExpr,
       ...(label ? { field: refused!.field, value: refused!.value } : {}),
       remediation: CRON_FORMAT_STEP,
     },
-  )
+  }
+}
+
+/** Refuse a cron the scheduler would not run, before it is saved. */
+export function assertSchedulerRunsCron(cronExpr: string, timezone: string): void {
+  const refusal = schedulerCronRefusal(cronExpr, timezone)
+  if (refusal) throw validationError(refusal.message, refusal.details)
 }
 
 
