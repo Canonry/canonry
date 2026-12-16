@@ -10,6 +10,7 @@ import {
   type SchedulableRunKind,
 } from '@canonry/canonry-contracts'
 import { schedules, trafficSources } from '@canonry/canonry-db'
+import { nextRunFromCron } from '../../schedule-utils.js'
 import { isCloudflareDirectPush } from '../../traffic-recording.js'
 import { bingConnection, gaConnection, gscConnection } from './integration-sync.js'
 import type { CheckDefinition, CheckOutput, DoctorContext } from '../types.js'
@@ -87,11 +88,29 @@ function stopsAt(source: SourceRow): string {
     : 'it will not sync on its own (it has never synced)'
 }
 
+/**
+ * The stored cron a fix command can keep: one the scheduler can run, made only
+ * of the characters a cron needs (digits and `* / , -`). The command prints it
+ * inside double quotes, where `$(…)`, a backtick or a quote would make a shell
+ * run or split it, and `validateCron` reads each field with `parseInt`, so the
+ * schedule route stores such text.
+ */
+function reusableCron(schedule: ScheduleRow): string | null {
+  if (schedule.recurrence) return null
+  const fields = schedule.cronExpr.trim().split(/\s+/)
+  if (fields.length !== 5 || !fields.every(field => /^[\d*/,-]+$/.test(field))) return null
+  const cron = fields.join(' ')
+  return nextRunFromCron(cron, schedule.timezone) === null ? null : cron
+}
+
 function trafficSyncCommand(projectName: string, source: SourceRow, schedule?: ScheduleRow): string {
+  const project = shellQuote(projectName)
+  const id = shellQuote(source.id)
   // Keep the timing of a schedule that only points at the wrong source.
-  const cron = schedule && schedule.recurrence === null ? schedule.cronExpr : TRAFFIC_SYNC_SCHEDULE_CRON
-  const timezone = schedule && schedule.recurrence === null && schedule.timezone !== 'UTC' ? ` --timezone ${shellQuote(schedule.timezone)}` : ''
-  return `canonry schedule set ${shellQuote(projectName)} --kind traffic-sync --source ${shellQuote(source.id)} --cron "${cron}"${timezone}`
+  const kept = schedule ? reusableCron(schedule) : null
+  if (!kept || !schedule) return `canonry schedule set ${project} --kind traffic-sync --source ${id} --cron "${TRAFFIC_SYNC_SCHEDULE_CRON}"`
+  const timezone = schedule.timezone === 'UTC' ? '' : ` --timezone ${shellQuote(schedule.timezone)}`
+  return `canonry schedule set ${project} --kind traffic-sync --source ${id} --cron "${kept}"${timezone}`
 }
 
 const trafficSyncScheduleCheck: CheckDefinition = {

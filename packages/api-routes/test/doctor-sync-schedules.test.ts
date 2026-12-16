@@ -202,6 +202,24 @@ describe('sync schedule checks', () => {
       expect(await run(trafficCheck)).toMatchObject({ status: CheckStatuses.ok, code: 'traffic.sync-schedule.ok' })
     })
 
+    it('never puts a stored cron a shell would expand into the fix, and keeps a plain one', async () => {
+      const archived = source('vercel', 'archived', 'Old Vercel')
+      const id = source('cloud-run')
+      // validateCron reads each field with parseInt (schedule-utils.ts), so the schedule route stores this.
+      schedule('traffic-sync', { sourceId: archived, cronExpr: '0$(id) * * * *' })
+
+      const result = await run(trafficCheck)
+      const command = `canonry schedule set ${QUOTED} --kind traffic-sync --source ${id} --cron "*/30 * * * *"`
+      expect(result).toMatchObject({ code: 'traffic.sync-schedule.other-source', remediation: `Point it at this source: \`${command}\`.` })
+      expect(result.alert?.next).toBe(`Point it here with \`${command}\`.`)
+
+      // Control: a plain cron keeps its timing.
+      db.update(schedules).set({ cronExpr: '*/15 * * * *' }).run()
+      expect((await run(trafficCheck)).remediation).toBe(
+        `Point it at this source: \`canonry schedule set ${QUOTED} --kind traffic-sync --source ${id} --cron "*/15 * * * *"\`.`,
+      )
+    })
+
     it('asks nothing of a staged source while the connected one is scheduled', async () => {
       const recording = source('cloud-run')
       source('vercel', 'paused')
