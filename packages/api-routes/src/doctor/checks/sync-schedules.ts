@@ -12,7 +12,7 @@ import {
 } from '@canonry/canonry-contracts'
 import { schedules, trafficSources } from '@canonry/canonry-db'
 import { validate as nodeCronAccepts } from 'node-cron'
-import { isValidTimezone, nextRunFromCron, nextRunFromSchedule } from '../../schedule-utils.js'
+import { isValidTimezone, nextRunFromSchedule, validateCron } from '../../schedule-utils.js'
 import { isCloudflareDirectPush } from '../../traffic-recording.js'
 import { bingConnection, gaConnection, gscConnection } from './integration-sync.js'
 import type { CheckDefinition, CheckOutput, DoctorContext } from '../types.js'
@@ -107,18 +107,13 @@ function stopsAt(source: SourceRow): string {
 }
 
 /**
- * The stored cron a fix command can keep: one the scheduler can run, made only
- * of the characters a cron needs (digits and `* / , -`). The command prints it
- * inside double quotes, where `$(…)`, a backtick or a quote would make a shell
- * run or split it, and `validateCron` reads each field with `parseInt`, so the
- * schedule route stores such text.
+ * A running cron schedule's cron, shell-quoted as one word, when the schedule
+ * route would save it again. node-cron runs some crons `validateCron` refuses
+ * (`0 0 * * MON`, `@daily`), which a row the route did not write can hold.
  */
-function reusableCron(schedule: ScheduleRow): string | null {
-  if (schedule.recurrence) return null
-  const fields = schedule.cronExpr.trim().split(/\s+/)
-  if (fields.length !== 5 || !fields.every(field => /^[\d*/,-]+$/.test(field))) return null
-  const cron = fields.join(' ')
-  return nextRunFromCron(cron, schedule.timezone) === null ? null : cron
+function keptCron(schedule: ScheduleRow): string | null {
+  const cron = schedule.cronExpr.trim().split(/\s+/).join(' ')
+  return validateCron(cron) ? shellQuote(cron) : null
 }
 
 /** A calendar schedule's recurrence, or null for a cron schedule or a corrupt row. */
@@ -135,19 +130,30 @@ function timingLabel(schedule: ScheduleRow): string {
   return `${when}, ${schedule.timezone}`
 }
 
+/**
+ * The command that binds the traffic-sync schedule to `source`, keeping the
+ * timing of a schedule that runs but points elsewhere. Every flag is written
+ * out in full so the remediation guard checks it. The zone goes after `=`:
+ * the CLI reads `--timezone -03:00` as a flag with no value.
+ */
 function trafficSyncCommand(projectName: string, source: SourceRow, schedule?: ScheduleRow): string {
   const project = shellQuote(projectName)
   const id = shellQuote(source.id)
-  // Keep the timing of a schedule that only points at the wrong source.
   if (schedule && everRuns(schedule)) {
-    const timezone = schedule.timezone === 'UTC' ? '' : ` --timezone ${shellQuote(schedule.timezone)}`
+    const zone = schedule.timezone === 'UTC' ? null : shellQuote(schedule.timezone)
     // The recurrence schema admits only digits, dashes and a colon in these values.
     const recurrence = calendarRecurrence(schedule)
     if (recurrence) {
-      return `canonry schedule set ${project} --kind traffic-sync --source ${id} --every-days ${recurrence.everyDays} --start-date ${recurrence.startDate} --at ${recurrence.time}${timezone}`
+      return zone
+        ? `canonry schedule set ${project} --kind traffic-sync --source ${id} --every-days ${recurrence.everyDays} --start-date ${recurrence.startDate} --at ${recurrence.time} --timezone=${zone}`
+        : `canonry schedule set ${project} --kind traffic-sync --source ${id} --every-days ${recurrence.everyDays} --start-date ${recurrence.startDate} --at ${recurrence.time}`
     }
-    const kept = reusableCron(schedule)
-    if (kept) return `canonry schedule set ${project} --kind traffic-sync --source ${id} --cron "${kept}"${timezone}`
+    const cron = keptCron(schedule)
+    if (cron) {
+      return zone
+        ? `canonry schedule set ${project} --kind traffic-sync --source ${id} --cron ${cron} --timezone=${zone}`
+        : `canonry schedule set ${project} --kind traffic-sync --source ${id} --cron ${cron}`
+    }
   }
   return `canonry schedule set ${project} --kind traffic-sync --source ${id} --cron "${TRAFFIC_SYNC_SCHEDULE_CRON}"`
 }

@@ -236,9 +236,11 @@ describe('sync schedule checks', () => {
       { cronExpr: '0 0 31 2 1', result: 'fail traffic.sync-schedule.invalid' },
       // node-cron runs hours that wrap past midnight; cron-parser refuses the range.
       { cronExpr: '*/30 22-6 * * *', result: 'ok traffic.sync-schedule.ok' },
-    ])('grades $cronExpr by whether the scheduler registers it', async ({ cronExpr, result }) => {
+      // The route refuses this zone, but a row written another way can hold it, and node-cron throws on it.
+      { cronExpr: '*/30 * * * *', timezone: 'Not/AZone', result: 'fail traffic.sync-schedule.invalid' },
+    ])('grades $cronExpr in $timezone by whether the scheduler registers it', async ({ cronExpr, timezone = 'UTC', result }) => {
       const id = source('cloud-run')
-      schedule('traffic-sync', { sourceId: id, cronExpr })
+      schedule('traffic-sync', { sourceId: id, cronExpr, timezone })
       const output = await run(trafficCheck)
       expect(`${output.status} ${output.code}`).toBe(result)
     })
@@ -252,7 +254,7 @@ describe('sync schedule checks', () => {
         status: CheckStatuses.fail,
         code: 'traffic.sync-schedule.other-source',
         summary: `The traffic-sync schedule syncs source ${archived}, not "Acme cloud-run", so "Acme cloud-run" stops at its last sync (2026-11-22T15:05:00.000Z).`,
-        remediation: `Point it at this source: \`canonry schedule set ${QUOTED} --kind traffic-sync --source ${id} --cron "*/15 * * * *" --timezone America/New_York\`.`,
+        remediation: `Point it at this source: \`canonry schedule set ${QUOTED} --kind traffic-sync --source ${id} --cron '*/15 * * * *' --timezone=America/New_York\`.`,
       })
 
       db.update(schedules).set({ sourceId: id }).run()
@@ -270,7 +272,7 @@ describe('sync schedule checks', () => {
 
       expect(await run(trafficCheck)).toMatchObject({
         code: 'traffic.sync-schedule.other-source',
-        remediation: `Point it at this source: \`canonry schedule set ${QUOTED} --kind traffic-sync --source ${id} --every-days 2 --start-date 2026-11-01 --at 09:00 --timezone America/New_York\`.`,
+        remediation: `Point it at this source: \`canonry schedule set ${QUOTED} --kind traffic-sync --source ${id} --every-days 2 --start-date 2026-11-01 --at 09:00 --timezone=America/New_York\`.`,
       })
 
       db.update(schedules).set({ sourceId: id }).run()
@@ -280,7 +282,7 @@ describe('sync schedule checks', () => {
       })
     })
 
-    it('never puts a stored cron a shell would expand into the fix, and keeps a plain one', async () => {
+    it('suggests a timing that runs in place of a stored cron the scheduler refuses, such as one a shell would expand', async () => {
       const archived = source('vercel', 'archived', 'Old Vercel')
       const id = source('cloud-run')
       // validateCron reads each field with parseInt (schedule-utils.ts), so the schedule route stores this.
@@ -291,10 +293,45 @@ describe('sync schedule checks', () => {
       expect(result).toMatchObject({ code: 'traffic.sync-schedule.other-source', remediation: `Point it at this source: \`${command}\`.` })
       expect(result.alert?.next).toBe(`Point it here with \`${command}\`.`)
 
-      // Control: a plain cron keeps its timing.
+      // Control: a cron the scheduler runs keeps its timing.
       db.update(schedules).set({ cronExpr: '*/15 * * * *' }).run()
       expect((await run(trafficCheck)).remediation).toBe(
-        `Point it at this source: \`canonry schedule set ${QUOTED} --kind traffic-sync --source ${id} --cron "*/15 * * * *"\`.`,
+        `Point it at this source: \`canonry schedule set ${QUOTED} --kind traffic-sync --source ${id} --cron '*/15 * * * *'\`.`,
+      )
+    })
+
+    it('fails a calendar schedule whose zone gives it no next run, which the scheduler registers but never fires', async () => {
+      const id = source('cloud-run')
+      schedule('traffic-sync', { sourceId: id, recurrence: { everyDays: 1, startDate: '2026-11-01', time: '09:00' }, timezone: 'Not/AZone' })
+      expect(await run(trafficCheck)).toMatchObject({ status: CheckStatuses.fail, code: 'traffic.sync-schedule.invalid' })
+
+      // Control: the same recurrence in a zone the scheduler reads.
+      db.update(schedules).set({ timezone: 'America/New_York' }).run()
+      expect(await run(trafficCheck)).toMatchObject({ status: CheckStatuses.ok, code: 'traffic.sync-schedule.ok' })
+    })
+
+    it('offers the connect cadence when the schedule route would refuse the stored cron', async () => {
+      const archived = source('vercel', 'archived', 'Old Vercel')
+      const id = source('cloud-run')
+      // node-cron runs day names; `validateCron` refuses them, so a fix that kept this would fail.
+      schedule('traffic-sync', { sourceId: archived, cronExpr: '0 0 * * MON' })
+      expect((await run(trafficCheck)).remediation).toBe(
+        `Point it at this source: \`canonry schedule set ${QUOTED} --kind traffic-sync --source ${id} --cron "*/30 * * * *"\`.`,
+      )
+    })
+
+    it.each([
+      // node-cron runs these; unquoted, a shell would read `#2` as a comment, and the range is one cron-parser refuses.
+      { cronExpr: '0 0 * * 1#2', timezone: 'UTC', timing: "--cron '0 0 * * 1#2'" },
+      { cronExpr: '*/30 22-6 * * *', timezone: 'UTC', timing: "--cron '*/30 22-6 * * *'" },
+      // The route stores an offset zone. `--timezone -03:00` would read to the CLI's parser as a missing value.
+      { cronExpr: '*/15 * * * *', timezone: '-03:00', timing: "--cron '*/15 * * * *' --timezone=-03:00" },
+    ])('keeps $cronExpr in $timezone as the shell and the CLI read it', async ({ cronExpr, timezone, timing }) => {
+      const archived = source('vercel', 'archived', 'Old Vercel')
+      const id = source('cloud-run')
+      schedule('traffic-sync', { sourceId: archived, cronExpr, timezone })
+      expect((await run(trafficCheck)).remediation).toBe(
+        `Point it at this source: \`canonry schedule set ${QUOTED} --kind traffic-sync --source ${id} ${timing}\`.`,
       )
     })
 
