@@ -6,7 +6,7 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { createClient, migrate, projects, schedules, trafficSources } from '@canonry/canonry-db'
-import { CheckCategories, CheckStatuses } from '@canonry/canonry-contracts'
+import { CheckCategories, CheckStatuses, type CalendarRecurrence } from '@canonry/canonry-contracts'
 import { SYNC_SCHEDULE_CHECKS } from '../src/doctor/checks/sync-schedules.js'
 import { ALL_CHECKS, scheduledHealthCheckIds } from '../src/doctor/registry.js'
 import { apiRoutes } from '../src/index.js'
@@ -108,13 +108,18 @@ describe('sync schedule checks', () => {
   }
 
   // The row `bindTrafficSyncSchedule` (traffic.ts) and the schedule route write.
-  function schedule(kind: 'traffic-sync' | 'data-refresh' | 'doctor', args: { sourceId?: string | null; enabled?: boolean; cronExpr?: string } = {}) {
+  function schedule(
+    kind: 'traffic-sync' | 'data-refresh' | 'doctor',
+    args: { sourceId?: string | null; enabled?: boolean; cronExpr?: string; timezone?: string; recurrence?: CalendarRecurrence } = {},
+  ) {
     const now = new Date().toISOString()
     const enabled = args.enabled ?? true
     db.insert(schedules).values({
       id: crypto.randomUUID(), projectId: project.id, kind,
-      cronExpr: args.cronExpr ?? (kind === 'traffic-sync' ? '*/30 * * * *' : '30 12 * * *'),
-      preset: null, timezone: 'UTC', enabled, enabledAt: enabled ? now : null, providers: [],
+      // A calendar schedule stores an empty cron beside its recurrence (`previewScheduleTiming`).
+      cronExpr: args.recurrence ? '' : (args.cronExpr ?? (kind === 'traffic-sync' ? '*/30 * * * *' : '30 12 * * *')),
+      recurrence: args.recurrence ?? null,
+      preset: null, timezone: args.timezone ?? 'UTC', enabled, enabledAt: enabled ? now : null, providers: [],
       sourceId: args.sourceId ?? null, createdAt: now, updatedAt: now,
     }).run()
   }
@@ -183,6 +188,29 @@ describe('sync schedule checks', () => {
       expect(result.alert?.label).toBe('Traffic sync turned off')
 
       db.update(schedules).set({ enabled: true }).run()
+      expect(await run(trafficCheck)).toMatchObject({ status: CheckStatuses.ok, code: 'traffic.sync-schedule.ok' })
+    })
+
+    it('fails a turned-on schedule the scheduler can never run, and passes once its timing runs', async () => {
+      const id = source('cloud-run')
+      // validateCron accepts the letter O (parseInt), but the scheduler cannot read it and never registers the schedule.
+      schedule('traffic-sync', { sourceId: id, cronExpr: '*/3O * * * *' })
+
+      const result = await run(trafficCheck)
+      const command = `canonry schedule set ${QUOTED} --kind traffic-sync --source ${id} --cron "*/30 * * * *"`
+      expect(result).toMatchObject({
+        status: CheckStatuses.fail,
+        code: 'traffic.sync-schedule.invalid',
+        summary: 'The traffic-sync schedule for "Acme cloud-run" has no time it can run, so its traffic stops at its last sync (2026-11-22T15:05:00.000Z).',
+        remediation: `Set a timing that runs: \`${command}\`.`,
+      })
+      expect(result.alert).toEqual({
+        label: 'Traffic sync never runs',
+        line: 'The schedule that syncs "Acme cloud-run" has no time it can run, so its traffic stops at its last sync.',
+        next: `Set a timing that runs with \`${command}\`.`,
+      })
+
+      db.update(schedules).set({ cronExpr: '*/30 * * * *' }).run()
       expect(await run(trafficCheck)).toMatchObject({ status: CheckStatuses.ok, code: 'traffic.sync-schedule.ok' })
     })
 
@@ -303,6 +331,26 @@ describe('sync schedule checks', () => {
       })
 
       db.update(schedules).set({ enabled: true }).run()
+      expect(await run(dataRefreshCheck, context)).toMatchObject({ status: CheckStatuses.ok, code: 'data-refresh.schedule.ok' })
+    })
+
+    it('warns when the turned-on data-refresh schedule can never run, and passes once it can', async () => {
+      // February 31 passes validateCron, and the scheduler finds no time to run it.
+      schedule('data-refresh', { cronExpr: '0 6 31 2 *' })
+      const context = ctx({ googleConnectionStore: googleStore({ gsc: {} }) })
+      expect(await run(dataRefreshCheck, context)).toMatchObject({
+        status: CheckStatuses.warn,
+        code: 'data-refresh.schedule.invalid',
+        summary: 'The data-refresh schedule has no time it can run, so Search Console data stops at its last sync.',
+        remediation: `Set a timing that runs: \`canonry schedule set ${QUOTED} --kind data-refresh --preset daily\`.`,
+        alert: {
+          label: 'Data refresh never runs',
+          line: 'The schedule that refreshes Search Console has no time it can run, so its data stops at the last sync.',
+          next: `Set a timing that runs with \`canonry schedule set ${QUOTED} --kind data-refresh --preset daily\`.`,
+        },
+      })
+
+      db.update(schedules).set({ cronExpr: '0 6 * * *' }).run()
       expect(await run(dataRefreshCheck, context)).toMatchObject({ status: CheckStatuses.ok, code: 'data-refresh.schedule.ok' })
     })
 

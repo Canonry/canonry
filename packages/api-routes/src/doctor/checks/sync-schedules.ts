@@ -10,7 +10,7 @@ import {
   type SchedulableRunKind,
 } from '@canonry/canonry-contracts'
 import { schedules, trafficSources } from '@canonry/canonry-db'
-import { nextRunFromCron } from '../../schedule-utils.js'
+import { nextRunFromCron, nextRunFromSchedule } from '../../schedule-utils.js'
 import { isCloudflareDirectPush } from '../../traffic-recording.js'
 import { bingConnection, gaConnection, gscConnection } from './integration-sync.js'
 import type { CheckDefinition, CheckOutput, DoctorContext } from '../types.js'
@@ -40,6 +40,16 @@ function projectSchedule(ctx: DoctorContext, projectId: string, kind: Schedulabl
   return ctx.db.select().from(schedules)
     .where(and(eq(schedules.projectId, projectId), eq(schedules.kind, kind)))
     .get()
+}
+
+/**
+ * The scheduler cannot register a timing with no next run, so the schedule
+ * never fires: a cron `validateCron` lets through (`*\/3O * * * *`, February
+ * 31) or a corrupt calendar recurrence. `seo.data.schedule-invalid` reads it
+ * the same way.
+ */
+function everRuns(schedule: ScheduleRow): boolean {
+  return nextRunFromSchedule(schedule) !== null
 }
 
 function scheduleDetails(schedule: ScheduleRow | undefined) {
@@ -154,12 +164,27 @@ const trafficSyncScheduleCheck: CheckDefinition = {
     const bound = schedule ? pulled.find(source => source.id === schedule.sourceId) : undefined
 
     if (schedule && bound) {
-      if (schedule.enabled) {
+      if (schedule.enabled && everRuns(schedule)) {
         return {
           status: CheckStatuses.ok,
           code: 'traffic.sync-schedule.ok',
           summary: `The traffic-sync schedule syncs "${bound.displayName}" (${schedule.cronExpr}, ${schedule.timezone}).`,
           details,
+        }
+      }
+      if (schedule.enabled) {
+        const command = trafficSyncCommand(project.name, bound, schedule)
+        return {
+          status: CheckStatuses.fail,
+          code: 'traffic.sync-schedule.invalid',
+          summary: `The traffic-sync schedule for "${bound.displayName}" has no time it can run, so ${stopsAt(bound)}.`,
+          remediation: `Set a timing that runs: \`${command}\`.`,
+          details,
+          alert: {
+            label: 'Traffic sync never runs',
+            line: `The schedule that syncs "${bound.displayName}" has no time it can run, so its traffic stops at its last sync.`,
+            next: `Set a timing that runs with \`${command}\`.`,
+          },
         }
       }
       const enable = `canonry schedule enable ${name} --kind traffic-sync`
@@ -245,7 +270,7 @@ const dataRefreshScheduleCheck: CheckDefinition = {
     const details = { connected: connected.map(integration => integration.key), schedule: scheduleDetails(schedule) }
     const name = shellQuote(project.name)
 
-    if (schedule?.enabled) {
+    if (schedule?.enabled && everRuns(schedule)) {
       return {
         status: CheckStatuses.ok,
         code: 'data-refresh.schedule.ok',
@@ -254,6 +279,21 @@ const dataRefreshScheduleCheck: CheckDefinition = {
       }
     }
     const their = connected.length === 1 ? 'its' : 'their'
+    const setDaily = `canonry schedule set ${name} --kind data-refresh --preset daily`
+    if (schedule?.enabled) {
+      return {
+        status: CheckStatuses.warn,
+        code: 'data-refresh.schedule.invalid',
+        summary: `The data-refresh schedule has no time it can run, so ${names} data stops at its last sync.`,
+        remediation: `Set a timing that runs: \`${setDaily}\`.`,
+        details,
+        alert: {
+          label: 'Data refresh never runs',
+          line: `The schedule that refreshes ${names} has no time it can run, so ${their} data stops at the last sync.`,
+          next: `Set a timing that runs with \`${setDaily}\`.`,
+        },
+      }
+    }
     if (schedule) {
       const enable = `canonry schedule enable ${name} --kind data-refresh`
       return {
@@ -269,17 +309,16 @@ const dataRefreshScheduleCheck: CheckDefinition = {
         },
       }
     }
-    const command = `canonry schedule set ${name} --kind data-refresh --preset daily`
     return {
       status: CheckStatuses.warn,
       code: 'data-refresh.schedule.missing',
       summary: `No data-refresh schedule exists, so ${names} data stops at its last sync.`,
-      remediation: `Add one: \`${command}\`.`,
+      remediation: `Add one: \`${setDaily}\`.`,
       details,
       alert: {
         label: 'Data refresh not scheduled',
         line: `No schedule refreshes ${names}, so ${their} data stops at the last sync.`,
-        next: `Add one with \`${command}\`.`,
+        next: `Add one with \`${setDaily}\`.`,
       },
     }
   },
