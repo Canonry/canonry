@@ -49,12 +49,21 @@ const scheduleCronCheck: CheckDefinition = {
     const name = shellQuote(project.name)
     const only = refused.length === 1 ? refused[0]! : null
     const kind = only ? only.kind : '<kind>'
-    // `schedule set` keeps every setting it is not given, so a stored timezone
-    // the scheduler does not know has to be replaced by name.
-    const fix = refused.some(row => row.reason === 'timezone-unknown')
+    // `schedule set` resends the stored timezone unless given one, `disable`
+    // always does, and the route refuses a timezone the scheduler does not
+    // know. So the fix names a zone, and a schedule stored in an unknown one
+    // is removed, since it cannot be paused.
+    const unknownZone = refused.some(row => row.reason === 'timezone-unknown')
+    const fix = unknownZone
       ? `\`canonry schedule set ${name} --kind ${kind} --cron <expr> --timezone <tz>\``
       : `\`canonry schedule set ${name} --kind ${kind} --cron <expr>\``
     const pause = `\`canonry schedule disable ${name} --kind ${kind}\``
+    const remove = `\`canonry schedule remove ${name} --kind ${kind}\``
+    const stop = only
+      ? (only.reason === 'timezone-unknown' ? `remove it with ${remove}` : `pause it with ${pause}`)
+      : unknownZone
+        ? `pause it with ${pause}; one in an unknown timezone cannot be paused, so remove it with ${remove}`
+        : `pause it with ${pause}`
     return {
       status: CheckStatuses.warn,
       code: 'schedules.cron.unrunnable',
@@ -62,8 +71,8 @@ const scheduleCronCheck: CheckDefinition = {
         ? `The scheduler cannot run the ${only.kind} schedule (cron \`${only.cron}\` in ${only.timezone}), so it never starts.`
         : `The scheduler cannot run ${refused.length} enabled schedules, so they never start: ${refused.map(row => row.kind).join(', ')}.`,
       remediation: only
-        ? `${only.message} Then set it again with ${fix}, or pause it with ${pause}.`
-        : `Each schedule's reason is in details. Set each again with ${fix}, or pause it with ${pause}.`,
+        ? `${only.message} Then set it again with ${fix}, or ${stop}.`
+        : `Each schedule's reason is in details. Set each again with ${fix}, or ${stop}.`,
       details: { checked: crons.length, schedules: refused },
       alert: {
         label: 'Schedule never runs',
