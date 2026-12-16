@@ -286,6 +286,8 @@ const recentDataCheck: CheckDefinition = {
   category: CheckCategories.integrations,
   scope: CheckScopes.project,
   title: 'Traffic source recent data',
+  // With no schedule syncing the source, stale data is that check's symptom, and its fix names the cause.
+  supersededBy: ['traffic.source.sync-schedule'],
   run: (ctx) => {
     if (!ctx.project) return skippedNoProject()
     const sources = loadProbes(ctx)
@@ -681,6 +683,8 @@ const syncLagCheck: CheckDefinition = {
   category: CheckCategories.integrations,
   scope: CheckScopes.project,
   title: 'Traffic source sync lag',
+  // Lag with no schedule syncing the source is that check's symptom; "shorten the sync schedule" would point at nothing.
+  supersededBy: ['traffic.source.sync-schedule'],
   run: (ctx) => {
     if (!ctx.project) return skippedNoProject()
     const allSources = loadProbes(ctx)

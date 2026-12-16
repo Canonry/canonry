@@ -437,3 +437,65 @@ describe('data-refresh.schedule through the doctor route', () => {
     expect(await doctor()).toEqual([expect.objectContaining({ status: 'warn', code: 'data-refresh.schedule.disabled' })])
   })
 })
+
+describe('traffic.source.sync-schedule beside the traffic freshness checks', () => {
+  const cleanups: Array<() => void> = []
+  afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup() })
+
+  it('speaks for sync lag and recent data while it fails, and steps aside once a schedule syncs the source', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'doctor-sync-schedule-supersede-'))
+    cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true }))
+    const db = createClient(path.join(tmp, 'test.db'))
+    migrate(db)
+    const projectId = crypto.randomUUID()
+    const now = new Date().toISOString()
+    db.insert(projects).values({
+      id: projectId, name: 'demo', displayName: 'Demo', canonicalDomain: 'acme.example',
+      country: 'US', language: 'en', providers: [], createdAt: now, updatedAt: now,
+    }).run()
+    // Connected and synced once, four hours ago, with nothing scheduled since: what a Cloud Run connect leaves.
+    const sourceId = crypto.randomUUID()
+    const syncedAt = new Date(Date.now() - 4 * 60 * 60_000).toISOString()
+    db.insert(trafficSources).values({
+      id: sourceId, projectId, sourceType: 'cloud-run', displayName: 'Demo Cloud Run', status: 'connected',
+      lastSyncedAt: syncedAt, lastCursor: null, lastError: null, lastEventIds: null, archivedAt: null,
+      configJson: { ...SOURCE_CONFIGS['cloud-run'] }, createdAt: syncedAt, updatedAt: syncedAt,
+    }).run()
+    const app = Fastify()
+    app.register(apiRoutes, { db, skipAuth: true })
+    cleanups.push(() => { void app.close() })
+    await app.ready()
+
+    const doctor = async () => {
+      const res = await app.inject({
+        method: 'GET',
+        url: '/api/v1/projects/demo/doctor?check=traffic.source.sync-schedule,traffic.source.sync-lag,traffic.source.recent-data',
+      })
+      expect(res.statusCode, res.payload).toBe(200)
+      const checks = res.json().checks as Array<{ id: string; status: string; code: string; details?: Record<string, unknown> }>
+      return Object.fromEntries(checks.map(check => [check.id, check]))
+    }
+
+    const unscheduled = await doctor()
+    expect(unscheduled['traffic.source.sync-schedule']).toMatchObject({ status: 'fail', code: 'traffic.sync-schedule.missing' })
+    // One cause, one alert: the symptoms' own fixes ("shorten the sync schedule") would point at a schedule that does not exist.
+    expect(unscheduled['traffic.source.sync-lag']).toMatchObject({
+      status: 'skipped',
+      code: 'traffic.source.sync-lag.superseded',
+      details: expect.objectContaining({ supersededBy: ['traffic.source.sync-schedule'], supersededStatus: 'warn', supersededCode: 'traffic.sync-lag.behind' }),
+    })
+    expect(unscheduled['traffic.source.recent-data']).toMatchObject({
+      status: 'skipped',
+      code: 'traffic.source.recent-data.superseded',
+      details: expect.objectContaining({ supersededCode: 'traffic.recent-data.stale' }),
+    })
+
+    // Control: once a schedule syncs the source, the freshness checks report their own findings again.
+    const created = await app.inject({ method: 'PUT', url: '/api/v1/projects/demo/schedule', payload: { kind: 'traffic-sync', cron: '*/30 * * * *', sourceId } })
+    expect(created.statusCode, created.payload).toBe(201)
+    const scheduled = await doctor()
+    expect(scheduled['traffic.source.sync-schedule']).toMatchObject({ status: 'ok', code: 'traffic.sync-schedule.ok' })
+    expect(scheduled['traffic.source.sync-lag']).toMatchObject({ status: 'warn', code: 'traffic.sync-lag.behind' })
+    expect(scheduled['traffic.source.recent-data']).toMatchObject({ status: 'warn', code: 'traffic.recent-data.stale' })
+  })
+})
