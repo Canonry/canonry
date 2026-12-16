@@ -5,6 +5,7 @@
  */
 
 import { CronExpressionParser } from 'cron-parser'
+import { createTask, validate as nodeCronReads, validateDetailed } from 'node-cron'
 import { describeError, validationError, type CalendarRecurrence, type SchedulePreviewRequest, type SchedulePreviewDto } from '@canonry/canonry-contracts'
 
 const DAY_MAP: Record<string, string> = {
@@ -144,6 +145,76 @@ export function nextRunFromCron(
   }
 }
 
+/**
+ * Whether the scheduler can run this cron in this timezone. It registers a
+ * cron with node-cron's `schedule`, which needs node-cron to read the
+ * expression, a timezone Intl knows, and a time the cron matches within the
+ * next hundred years; it throws for a cron it reads but never matches
+ * (`0 0 1-7 * 1#5`: no fifth Monday falls on days 1 to 7). The task created to
+ * ask is never started, so it sets no timer, and it is destroyed at once.
+ */
+export function schedulerRunsCron(cronExpr: string, timezone: string): boolean {
+  if (!nodeCronReads(cronExpr) || !isValidTimezone(timezone)) return false
+  let task: ReturnType<typeof createTask>
+  try {
+    task = createTask(cronExpr, () => undefined, { timezone })
+  } catch {
+    return false
+  }
+  try {
+    return task.getNextRuns(1).length === 1
+  } catch {
+    return false
+  } finally {
+    // Teardown of a task that never started; a throw here must not replace the answer.
+    try { void task.destroy() } catch { /* nothing was scheduled to undo */ }
+  }
+}
+
+const CRON_FORMAT_STEP = 'Separate its five fields with single spaces, and write each as `*`, a number, a range (`1-5`) or a list (`1,15`), with a step only after `*` or a range (`*/15`), on dates that exist.'
+const CRON_MATCH_STEP = 'Change a field so some time matches: the scheduler runs a cron only on days that match both its day of month and its day of week, and only at times that exist in its timezone.'
+const CRON_FIELD_LABELS: Readonly<Record<string, string>> = {
+  minute: 'minute field',
+  hour: 'hour field',
+  dayOfMonth: 'day-of-month field',
+  month: 'month field',
+  dayOfWeek: 'day-of-week field',
+}
+
+/**
+ * Refuse a cron the scheduler would not run, before it is saved.
+ * `validateCron` reads each field with parseInt, so it passes crons node-cron
+ * cannot read (`5/15 * * * *`) and crons no time matches (`0 0 1-7 * 1#5`).
+ * The first never ran; the second made the scheduler throw after the save and
+ * on every later server start.
+ */
+export function assertSchedulerRunsCron(cronExpr: string, timezone: string): void {
+  if (!isValidTimezone(timezone)) throw validationError(`Invalid timezone: ${timezone}`)
+  if (schedulerRunsCron(cronExpr, timezone)) return
+  const read = validateDetailed(cronExpr)
+  if (read.valid) {
+    throw validationError(`Cron \`${cronExpr}\` never runs in ${timezone}: no time matches all of its fields. ${CRON_MATCH_STEP}`, {
+      reason: 'cron-never-runs',
+      cron: cronExpr,
+      timezone,
+      remediation: CRON_MATCH_STEP,
+    })
+  }
+  const refused = read.errors[0]
+  const label = refused && refused.value !== undefined ? CRON_FIELD_LABELS[refused.field] : undefined
+  throw validationError(
+    label
+      ? `The scheduler cannot read the ${label} \`${refused!.value}\` in cron \`${cronExpr}\`. ${CRON_FORMAT_STEP}`
+      : `The scheduler cannot read cron \`${cronExpr}\`. ${CRON_FORMAT_STEP}`,
+    {
+      reason: 'cron-unreadable',
+      cron: cronExpr,
+      ...(label ? { field: refused!.field, value: refused!.value } : {}),
+      remediation: CRON_FORMAT_STEP,
+    },
+  )
+}
+
 
 export interface ScheduleTiming {
   cronExpr: string
@@ -270,6 +341,9 @@ export function previewScheduleTiming(input: SchedulePreviewRequest, { requireFu
       cronExpr = input.cron ?? ''
       if (!validateCron(cronExpr)) throw validationError(`Invalid cron expression: ${cronExpr}`)
     }
+    // A paused save may keep a cron the scheduler cannot run, as `schedule
+    // disable` resends the stored one; running it again needs one it can run.
+    if (requireFuture) assertSchedulerRunsCron(cronExpr, input.timezone)
   }
   const nextRunAt = nextRunFromSchedule({ cronExpr, timezone: input.timezone, recurrence: input.recurrence })
   if (requireFuture && input.recurrence && !nextRunAt) throw validationError('Calendar recurrence has no valid future occurrence')
