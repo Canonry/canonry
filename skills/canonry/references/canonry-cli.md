@@ -608,7 +608,7 @@ Site-wide Agent Readiness audit scan (structured data, AI-readable content, AI-c
 
 ```bash
 # Scan
-cnry agent-readiness run <project> [--sitemap-url <url>] [--expected-main-domain <domain>] [--max-pages <n>] [--max-edges <n>] [--max-depth <n>] [--site <domain>...] [--check-dead-links] [--include-geo] [--no-agent-skills] [--wait] [--format json]
+cnry agent-readiness run <project> [--sitemap-url <url>] [--max-pages <n>] [--max-edges <n>] [--max-depth <n>] [--site <domain>...] [--expected-main-domain <domain>] [--check-dead-links] [--include-geo] [--no-agent-skills] [--wait] [--format json]
 cnry agent-readiness run <project> --expected-main-domain <domain>  # require the exact canonicalDomain reviewed before scanning
 cnry agent-readiness run <project> --wait                 # full crawl + audit; without --max-pages uses the project's saved page budget, else the full site (up to 50,000 pages); edges derived from the page count unless --max-edges is set; --wait polls up to 15 minutes, so follow a longer scan with agent-readiness progress
 cnry agent-readiness run <project> --sitemap-url <url> --max-pages 5000 --max-edges 250000 --max-depth 12   # optional crawl seeds and custom budgets; hard caps are 50,000 pages / 1,000,000 edges
