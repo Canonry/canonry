@@ -401,6 +401,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
     staleTime: GSC_STALE_MS,
   })
   const coverage = coverageRead.data
+  const indexingUrls = coverage?.indexingUrls ?? []
   const snapshots = historyRead.data ?? []
   const firstSnapshot = snapshots.at(0)
   const lastSnapshot = snapshots.at(-1)
@@ -528,28 +529,6 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
           : `${succeeded}/${total} submitted successfully, ${failed} failed.`,
         tone: failed === 0 ? 'positive' : 'caution',
         dedupeKey: `gsc:indexing:${projectName}`,
-        dedupeMode: 'replace',
-      })
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to request indexing')
-    } finally {
-      setRequestingIndexing(false)
-    }
-  }
-
-  async function handleRequestIndexingAllUnindexed() {
-    setRequestingIndexing(true)
-    setError(null)
-    try {
-      const result = await requestIndexing(projectName, { urls: [], allUnindexed: true })
-      const { succeeded, failed, total } = result.summary
-      addToast({
-        title: 'Indexing requested',
-        detail: failed === 0
-          ? `${succeeded} unindexed URL${succeeded !== 1 ? 's' : ''} submitted for indexing.`
-          : `${succeeded}/${total} submitted successfully, ${failed} failed.`,
-        tone: failed === 0 ? 'positive' : 'caution',
-        dedupeKey: `gsc:indexing-all:${projectName}`,
         dedupeMode: 'replace',
       })
     } catch (err) {
@@ -1262,9 +1241,9 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                     <InfoTooltip text="Google's Indexing API is intended for eligible JobPosting and BroadcastEvent pages. Sitemap resubmission is the general-site bulk path." />
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    {canManage && coverage && coverage.notIndexed.length > 0 && (
-                      <Button type="button" variant="outline" size="sm" disabled={requestingIndexing} onClick={() => void handleRequestIndexingAllUnindexed()}>
-                        {requestingIndexing ? 'Requesting…' : `Request indexing for all (${coverage.notIndexed.length})`}
+                    {canManage && indexingUrls.length > 0 && (
+                      <Button type="button" variant="outline" size="sm" disabled={requestingIndexing} onClick={() => void handleRequestIndexing(indexingUrls)}>
+                        {requestingIndexing ? 'Requesting…' : `Request indexing for all unindexed project URLs (${indexingUrls.length})`}
                       </Button>
                     )}
                     <Button type="button" variant="outline" size="sm" disabled={coverageRead.isFetching} onClick={() => {

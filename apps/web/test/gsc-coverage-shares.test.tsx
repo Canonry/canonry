@@ -47,8 +47,8 @@ const COVERAGE: GscCoverageSummaryDto = {
   reasonGroups: [],
 }
 
-function renderSection(coverage: GscCoverageSummaryDto) {
-  const restoreFetch = mockFetch((url) => {
+function renderSection(coverage: GscCoverageSummaryDto, requests: unknown[] = []) {
+  const restoreFetch = mockFetch((url, init) => {
     const path = pathOf(url)
     if (path.split('?')[0]?.endsWith('/runs')) return jsonResponse([])
     if (path === '/api/v1/settings') return jsonResponse({ providers: [], providerCatalog: [], google: { configured: true }, bing: { configured: false } })
@@ -66,6 +66,10 @@ function renderSection(coverage: GscCoverageSummaryDto) {
     if (path.includes('/google/gsc/performance/daily')) return jsonResponse({ totals: { clicks: 0, impressions: 0, ctr: 0 }, daily: [] })
     if (path.includes('/google/gsc/performance')) return jsonResponse({ rows: [], totalMatching: 0, truncated: false, latestAvailableDate: null })
     if (path.includes('/google/gsc/inspections') || path.includes('/google/gsc/deindexed') || path.includes('/google/gsc/coverage/history')) return jsonResponse([])
+    if (path.endsWith('/google/indexing/request')) {
+      requests.push(JSON.parse(String(init?.body)))
+      return jsonResponse({ summary: { succeeded: 1, failed: 0, total: 1 }, results: [] })
+    }
     if (path.includes('/google/gsc/coverage')) return jsonResponse(coverage)
     if (path.includes('/google/gsc/sitemaps')) return jsonResponse({ sitemaps: [], summary: { total: 0, indexes: 0, files: 0 }, preferredSubmissionUrls: [] })
     throw new Error(`Unexpected fetch: ${path}`)
@@ -82,6 +86,19 @@ test('the coverage summary prints both server shares, never the counts divided h
   await waitFor(() => expect(screen.getByText('>99.9%')).toBeTruthy())
   expect(screen.getByText('<0.1%')).toBeTruthy()
   expect(screen.queryByText('75.0%')).toBeNull()
+})
+
+test('bulk indexing sends only the project URLs in the displayed preview even when viewing indexed pages', async () => {
+  const requests: unknown[] = []
+  renderSection({
+    ...COVERAGE, summary: { ...COVERAGE.summary, total: 5, notIndexed: 2 },
+    notIndexed: [...COVERAGE.notIndexed, inspection('https://other.example.com/moved', 'BLOCKED')],
+    indexingUrls: ['https://example.com/d'],
+  }, requests)
+  fireEvent.click(await screen.findByRole('tab', { name: 'Index coverage' }))
+  fireEvent.click(await screen.findByRole('tab', { name: 'Indexed (3)' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Request indexing for all unindexed project URLs (1)' }))
+  await waitFor(() => expect(requests).toEqual([{ urls: ['https://example.com/d'] }]))
 })
 
 test('the coverage status tabs take one tab stop and switch lists from the keyboard', async () => {

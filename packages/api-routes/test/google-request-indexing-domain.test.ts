@@ -123,6 +123,20 @@ describe('request-indexing: allUnindexed gathers only submittable URLs', () => {
     fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
   })
 
+  it('submits exactly the project URLs previewed by coverage, preferring HTTPS over duplicate HTTP inspections', async () => {
+    seedInspection(ctx.db, 'http://canonical.example/guide', 'NOT_INDEXED')
+    seedInspection(ctx.db, 'https://canonical.example/guide', 'NOT_INDEXED')
+    seedInspection(ctx.db, 'https://app.canonical.example/guide', 'NOT_INDEXED')
+
+    const preview = await ctx.app.inject({ method: 'GET', url: `/projects/${PROJECT_NAME}/google/gsc/coverage` })
+    expect(preview.statusCode).toBe(200)
+    expect(preview.json().summary.notIndexed).toBe(2)
+    const res = await requestIndexing(ctx.app, { allUnindexed: true })
+    expect(res.statusCode).toBe(200)
+    expect(notifiedUrls).toEqual(['https://canonical.example/guide'])
+    expect(preview.json().indexingUrls).toEqual(notifiedUrls)
+  })
+
   it('skips a previous domain the project migrated away from', async () => {
     seedInspection(ctx.db, 'https://previous.example/blog/one', 'NOT_INDEXED')
     seedInspection(ctx.db, 'https://canonical.example/blog/one', 'NOT_INDEXED')

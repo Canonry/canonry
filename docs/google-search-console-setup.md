@@ -260,7 +260,7 @@ The **Search Console** tab on each project page provides:
 
 - **Connection status** — shows whether GSC is connected and which property is selected
 - **Search performance table** — date, query, page, clicks, impressions, CTR, and position
-- **Index coverage summary** — breakdown of indexed, not indexed, and deindexed pages
+- **Index coverage summary** — breakdown of indexed, not indexed, and deindexed pages. Bulk indexing uses the project-wide list of unindexed URLs on the main host, even under table filters. When HTTP and HTTPS inspections exist for the same page, coverage and bulk indexing both prefer HTTPS.
 - **URL inspection** — inspect individual URLs and view inspection history
 - **Request indexing** — submit URLs to Google directly from the UI
 
