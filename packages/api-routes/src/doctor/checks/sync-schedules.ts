@@ -47,9 +47,9 @@ function projectSchedule(ctx: DoctorContext, projectId: string, kind: Schedulabl
 }
 
 /**
- * Whether the scheduler runs this schedule, by the rules it applies before it
- * registers one (packages/canonry/src/scheduler.ts): a calendar recurrence the
- * strict schema parses, with a next date, or a cron `schedulerRunsCron`
+ * Whether the scheduler ever fires this schedule (packages/canonry/src/scheduler.ts):
+ * a calendar recurrence the strict schema parses, with a next date (it registers
+ * a calendar with none, but never fires it), or a cron `schedulerRunsCron`
  * accepts, which node-cron reads and finds a next run for in the schedule's
  * zone. node-cron reads some crons no time matches (`0 0 1-7 * 1#5`), and older
  * versions of the route stored crons it cannot read (`5/15 * * * *`, February
