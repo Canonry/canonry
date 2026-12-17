@@ -32,6 +32,8 @@ type StoredSchedule = {
   cronExpr: string
   timezone: string
   enabled?: boolean
+  /** A calendar schedule's timing; its `cronExpr` is then empty. */
+  recurrence?: { everyDays: number; startDate: string; time: string }
   /** The traffic source the row syncs: the connected one unless `staged`. */
   source?: 'staged'
 }
@@ -84,6 +86,7 @@ async function setup(stored: StoredSchedule | null) {
     db.insert(schedules).values({
       id: crypto.randomUUID(), projectId, kind: stored.kind, cronExpr: stored.cronExpr, timezone: stored.timezone,
       sourceId: stored.kind === 'traffic-sync' ? (stored.source === 'staged' ? staged : connected) : null,
+      recurrence: stored.recurrence ?? null,
       enabled: stored.enabled ?? true, enabledAt: STORED_AT, providers: [], createdAt: STORED_AT, updatedAt: STORED_AT,
     }).run()
   }
@@ -104,7 +107,8 @@ async function setup(stored: StoredSchedule | null) {
     const [check] = (res.json() as { checks: Array<{ status: string; code: string; remediation?: string }> }).checks
     return check!
   }
-  return { grade }
+  const timing = () => db.select({ cronExpr: schedules.cronExpr, timezone: schedules.timezone, recurrence: schedules.recurrence }).from(schedules).get()
+  return { grade, timing }
 }
 
 it.each([
@@ -119,13 +123,15 @@ it.each([
   // Turned off. `schedule enable` resends the stored timing and zone, so it fixes only a row the route would save as it is.
   { finding: 'a turned-off traffic-sync schedule', check: TRAFFIC, stored: { kind: 'traffic-sync', cronExpr: '*/30 * * * *', timezone: 'UTC', enabled: false }, before: 'fail traffic.sync-schedule.disabled', prints: 'schedule enable' },
   { finding: 'a turned-off data-refresh schedule', check: REFRESH, stored: { kind: 'data-refresh', cronExpr: '30 12 * * *', timezone: 'UTC', enabled: false }, before: 'warn data-refresh.schedule.disabled', prints: 'schedule enable' },
+  { finding: 'a turned-off traffic-sync calendar schedule', check: TRAFFIC, stored: { kind: 'traffic-sync', cronExpr: '', timezone: 'America/New_York', recurrence: { everyDays: 1, startDate: '2026-11-01', time: '06:00' }, enabled: false }, before: 'fail traffic.sync-schedule.disabled', prints: 'schedule enable' },
+  { finding: 'a turned-off data-refresh calendar schedule', check: REFRESH, stored: { kind: 'data-refresh', cronExpr: '', timezone: 'UTC', recurrence: { everyDays: 3650, startDate: '2016-01-04', time: '06:00' }, enabled: false }, before: 'warn data-refresh.schedule.disabled', prints: 'schedule enable' },
   // The scheduler runs this cron, but the route's cron reader refuses the day name.
   { finding: 'a turned-off traffic-sync cron the route refuses', check: TRAFFIC, stored: { kind: 'traffic-sync', cronExpr: '0 0 * * MON', timezone: 'UTC', enabled: false }, before: 'fail traffic.sync-schedule.disabled', prints: 'schedule set' },
   { finding: 'a turned-off traffic-sync cron the scheduler cannot read', check: TRAFFIC, stored: { kind: 'traffic-sync', cronExpr: '5/15 * * * *', timezone: 'UTC', enabled: false }, before: 'fail traffic.sync-schedule.disabled', prints: 'schedule set' },
   { finding: 'a turned-off data-refresh cron the scheduler cannot read', check: REFRESH, stored: { kind: 'data-refresh', cronExpr: '5/15 * * * *', timezone: 'UTC', enabled: false }, before: 'warn data-refresh.schedule.disabled', prints: 'schedule set' },
   { finding: 'a turned-off data-refresh schedule in an unknown zone', check: REFRESH, stored: { kind: 'data-refresh', cronExpr: '30 12 * * *', timezone: 'Not/AZone', enabled: false }, before: 'warn data-refresh.schedule.disabled', prints: 'schedule set' },
 ] as Array<{ finding: string; check: string; stored: StoredSchedule | null; before: string; prints?: string }>)('the printed fix for $finding clears it', async ({ check, stored, before, prints }) => {
-  const { grade } = await setup(stored)
+  const { grade, timing } = await setup(stored)
   const broken = await grade(check)
   expect(`${broken.status} ${broken.code}`).toBe(before)
   const command = /`(canonry [^`]+)`/.exec(broken.remediation ?? '')?.[1]
@@ -137,4 +143,8 @@ it.each([
 
   const fixed = await grade(check)
   expect(`${fixed.status} ${fixed.code}`).toBe(check === TRAFFIC ? 'ok traffic.sync-schedule.ok' : 'ok data-refresh.schedule.ok')
+  // Turning a schedule back on keeps its timing: a calendar stays a calendar.
+  if (prints === 'schedule enable') {
+    expect(timing()).toEqual({ cronExpr: stored!.cronExpr, timezone: stored!.timezone, recurrence: stored!.recurrence ?? null })
+  }
 })
