@@ -10133,6 +10133,7 @@ export type GbpLiveReviews = {
     profileUrl: string | null;
     checkedAt: string;
     complete: true;
+    supportsReviewerMatch?: true;
     reviews: Array<{
         reviewName: string;
         starRating: number | null;
@@ -10152,6 +10153,7 @@ export type GbpReviewReplyRequest = {
     expectedUpdateTime: string;
     expectedStarRating: number;
     expectedComment: string | null;
+    expectedReviewerName?: string | null;
     comment: string;
     attemptId: string;
 };
@@ -38894,6 +38896,12 @@ export type GetApiV1ProjectsByNameGbpLocalPostResponse = GetApiV1ProjectsByNameG
 
 export type GetApiV1ProjectsByNameGbpReviewsLiveData = {
     body?: never;
+    headers?: {
+        /**
+         * Send true to request confirmation that replies support expectedReviewerName.
+         */
+        'x-canonry-reviewer-match'?: string;
+    };
     path: {
         /**
          * Project name.
@@ -39290,11 +39298,19 @@ export type GetApiV1ProjectsByNameGbpMetricsData = {
          * Filter to one DailyMetric
          */
         metric?: string;
+        /**
+         * Span in days ending at the newest stored day. Default 30, maximum 3660.
+         */
+        days?: number;
     };
     url: '/api/v1/projects/{name}/gbp/metrics';
 };
 
 export type GetApiV1ProjectsByNameGbpMetricsErrors = {
+    /**
+     * Invalid days.
+     */
+    400: ErrorEnvelope;
     /**
      * Project not found.
      */

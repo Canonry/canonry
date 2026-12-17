@@ -650,6 +650,7 @@ Use the returned run ID with `canonry_run_get` to check progress.
 
 For one calendar month of saved GBP search terms, pass `month` as `YYYY-MM` to `canonry_gbp_keywords`.
 Omit it for the saved trailing totals.
+`canonry_gbp_metrics` returns the 30 days up to the newest stored day. Pass `days` to read further back.
 
 Some write tools compose existing API calls rather than using a native atomic endpoint. The agent webhook attach/detach tools are best-effort under concurrent calls until the public API grows narrower attach/detach operations for that domain.
 

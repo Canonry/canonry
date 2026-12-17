@@ -15,6 +15,8 @@ import {
   gbpMetrics,
   gbpKeywords,
 } from '../src/commands/gbp.js'
+import { canonryMcpTools } from '../src/mcp/tool-registry.js'
+import { invokeCli } from './cli-test-utils.js'
 
 /** UTC today as YYYY-MM-DD — matches how the summary route anchors `asOfDate`. */
 function todayUtc(): string {
@@ -300,6 +302,21 @@ describe('gbp CLI commands', () => {
       }
       expect(captured).toContain('Website clicks')
       expect(captured).not.toContain('WEBSITE_CLICKS')
+    })
+
+    it('metrics reads further back with --days and the agent tool\'s days', async () => {
+      await seedLocation({ locationName: 'locations/sum', displayName: 'Sum', selected: true })
+      const recent = shiftUtc(todayUtc(), -3)
+      const older = shiftUtc(todayUtc(), -60)
+      seedMetric('locations/sum', recent, 'WEBSITE_CLICKS', 30)
+      seedMetric('locations/sum', older, 'WEBSITE_CLICKS', 12)
+
+      expect((await invokeCli(['gbp', 'metrics', 'hotels'])).stdout).toMatch(new RegExp(`^1 metric row\\(s\\), ${recent} to ${recent}\\..*\\n  Website clicks +30$`))
+      expect((await invokeCli(['gbp', 'metrics', 'hotels', '--days', '90'])).stdout).toMatch(new RegExp(`^2 metric row\\(s\\), ${older} to ${recent}\\..*\\n  Website clicks +42$`))
+
+      const tool = canonryMcpTools.find(item => item.name === 'canonry_gbp_metrics')!
+      expect(await tool.handler(client, tool.inputSchema.parse({ project: 'hotels' }))).toMatchObject({ total: 1 })
+      expect(await tool.handler(client, tool.inputSchema.parse({ project: 'hotels', days: 90 }))).toMatchObject({ total: 2 })
     })
 
     /**

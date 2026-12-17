@@ -88,7 +88,7 @@ The `seo.data.recent-refresh` doctor check watches an enabled `seo-sync` schedul
 - `seo.data.refresh-failed` or `seo.data.refresh-partial`: the refreshes of the latest firing did not all complete. The summary gives each one's reason: the stored reason for a profile the firing could not start, or what the refresh's requests reported. A completed refresh of the same profile afterwards, including a manual retry, clears that profile's failure; a refresh of another profile does not.
 - `seo.data.overdue`: no refresh completed within two days of the firing that was due after the last completed refresh (or after the schedule was last enabled). A refresh that has not finished is named, because scheduled firings wait for it.
 
-A schedule that has no time it can run (for example a cron for February 31) warns `seo.data.schedule-invalid`. A project without an enabled `seo-sync` schedule is skipped. Time a schedule spends disabled never counts: once it is turned on, its first firing gets a full cycle and the firings from before the pause are ignored.
+A schedule the scheduler cannot run warns `seo.data.schedule-invalid`: a cron no time matches, which Canonry now refuses to save but an older version may have saved (for example one for February 31), or a calendar with no future date. A project without an enabled `seo-sync` schedule is skipped. Time a schedule spends disabled never counts: once it is turned on, its first firing gets a full cycle and the firings from before the pause are ignored.
 
 ```bash
 canonry doctor --project example --check seo.data.recent-refresh --format json

@@ -259,6 +259,42 @@ test('preview and apply share the active planless sweep refusal', async () => {
   }
 })
 
+test('apply refuses a schedule cron the scheduler never runs before any write, and applies one it runs', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'apply-unrunnable-cron-'))
+  const db = createClient(path.join(directory, 'test.db'))
+  migrate(db)
+  let registered = 0
+  const app = Fastify()
+  app.register(apiRoutes, { db, skipAuth: true, onScheduleUpdated: () => { registered++ } })
+  await app.ready()
+  const step = 'Change a field so some time matches: the scheduler runs a cron only on days that match both its day of month and its day of week, and only at times that exist in its timezone.'
+  try {
+    // `validateCron` passed this, so apply saved it and the scheduler threw on it.
+    const refused = config('unrunnable-cron', { schedule: { cron: '0 0 1-7 * 1#5', timezone: 'UTC' } })
+    for (const url of ['/api/v1/apply/preview', '/api/v1/apply']) {
+      const response = await app.inject({ method: 'POST', url, payload: refused })
+      expect(response.statusCode, response.body).toBe(400)
+      expect(response.json()).toEqual({ error: {
+        code: 'VALIDATION_ERROR',
+        message: `Cron \`0 0 1-7 * 1#5\` never runs in UTC: no time matches all of its fields. ${step}`,
+        details: { reason: 'cron-never-runs', cron: '0 0 1-7 * 1#5', timezone: 'UTC', remediation: step },
+      } })
+    }
+    expect(db.select().from(projects).all()).toEqual([])
+    expect(db.select().from(schedules).all()).toEqual([])
+    expect(registered).toBe(0)
+
+    const applied = await app.inject({ method: 'POST', url: '/api/v1/apply', payload: config('unrunnable-cron', { schedule: { cron: '0 0 1-7 * 1', timezone: 'UTC' } }) })
+    expect(applied.statusCode, applied.body).toBe(200)
+    expect(db.select({ cronExpr: schedules.cronExpr, enabled: schedules.enabled }).from(schedules).all()).toEqual([{ cronExpr: '0 0 1-7 * 1', enabled: true }])
+    expect(registered).toBe(1)
+  } finally {
+    await app.close()
+    db.$client.close()
+    fs.rmSync(directory, { recursive: true, force: true })
+  }
+})
+
 const rejectedDocuments = [
   { providers: ['missing-provider'] },
   { schedule: { cron: 'not a cron', timezone: 'UTC' } },

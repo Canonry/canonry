@@ -1129,7 +1129,7 @@ export {
 } from './snapshot-competitor-refresh.js'
 export { captureSimpleMeasurementDefinition } from './simple-measurement-definitions.js'
 export { ensureCurrentQueryBasketRevision, latestQueryBasketRevision } from './query-basket.js'
-export { nextRunFromCron, nextRunFromRecurrence, nextRunFromSchedule } from './schedule-utils.js'
+export { nextRunFromCron, nextRunFromRecurrence, nextRunFromSchedule, schedulerRunsCron } from './schedule-utils.js'
 export {
   executeDiscovery,
   classifyProbeBucket,
@@ -1172,6 +1172,7 @@ export { redactNotificationDiff, redactNotificationUrl } from './notification-re
 export type { SafeWebhookTarget } from './webhooks.js'
 export type { TrafficIngestedEvent, TrafficSyncedEvent } from './traffic.js'
 export type { RunRoutesOptions } from './runs.js'
+export { readGbpDailyMetrics, readGbpDailySpan } from './gbp-daily-metrics.js'
 // Pure GBP summary math — reused by the intelligence service to derive
 // per-location signals (window deltas, lodging/CTA flags) for gbp-sync insights.
 export {

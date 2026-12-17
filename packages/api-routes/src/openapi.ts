@@ -7,6 +7,7 @@ import {
   AdsCampaignBiddingTypes,
   AdsOperationStates,
   MIN_PCT_BASE,
+  GBP_REVIEWER_MATCH_HEADER,
   OPERATIONAL_LOG_FIELDS_HEADER,
   PROVIDER_ACCOUNT_FAILURE_STREAK,
   PROVIDER_ACCOUNT_RETRY_HOURS,
@@ -5305,7 +5306,7 @@ const routeCatalog: OpenApiOperation[] = [
   },
   { method: 'get', path: '/api/v1/projects/{name}/gbp/local-posts', summary: 'Read one bounded page of Local Posts', tags: ['gbp'], parameters: [nameParameter, { name: 'accountName', in: 'query', required: true, description: 'Exact selected Google account resource.', schema: { type: 'string' } }, { name: 'locationName', in: 'query', required: true, description: 'Exact selected Google location resource.', schema: { type: 'string' } }, { name: 'pageToken', in: 'query', required: false, description: 'Opaque next-page token; omission starts the scan.', schema: { type: 'string' } }], responses: { 200: jsonResponse('Live Google read returned.', 'GbpLocalPostList'), 400: errorResponse('Invalid scope.'), 403: errorResponse('Live GBP read not authorized.'), 502: errorResponse('Provider result unavailable or incomplete.') } },
   { method: 'get', path: '/api/v1/projects/{name}/gbp/local-post', summary: 'Read one exact Local Post', tags: ['gbp'], parameters: [nameParameter, { name: 'postName', in: 'query', required: true, description: 'Exact existing Google post resource.', schema: { type: 'string' } }], responses: { 200: jsonResponse('Live Google read returned.', 'GbpLocalPost'), 400: errorResponse('Invalid scope.'), 403: errorResponse('Live GBP read not authorized.'), 502: errorResponse('Provider result unavailable or incomplete.') } },
-  { method: 'get', path: '/api/v1/projects/{name}/gbp/reviews/live', summary: 'Read a complete bounded review baseline without changing it', tags: ['gbp'], parameters: [nameParameter, { name: 'accountName', in: 'query', required: true, description: 'Exact selected Google account resource.', schema: { type: 'string' } }, { name: 'locationName', in: 'query', required: true, description: 'Exact selected Google location resource.', schema: { type: 'string' } }], responses: { 200: jsonResponse('Live Google read returned.', 'GbpLiveReviews'), 400: errorResponse('Invalid scope.'), 403: errorResponse('Live GBP read not authorized.'), 502: errorResponse('Provider result unavailable or incomplete.') } },
+  { method: 'get', path: '/api/v1/projects/{name}/gbp/reviews/live', summary: 'Read a complete bounded review baseline without changing it', tags: ['gbp'], parameters: [nameParameter, { name: 'accountName', in: 'query', required: true, description: 'Exact selected Google account resource.', schema: { type: 'string' } }, { name: 'locationName', in: 'query', required: true, description: 'Exact selected Google location resource.', schema: { type: 'string' } }, { name: GBP_REVIEWER_MATCH_HEADER, in: 'header', required: false, description: 'Send true to request confirmation that replies support expectedReviewerName.', schema: { type: 'string' } }], responses: { 200: jsonResponse('Live Google read returned.', 'GbpLiveReviews'), 400: errorResponse('Invalid scope.'), 403: errorResponse('Live GBP read not authorized.'), 502: errorResponse('Provider result unavailable or incomplete.') } },
   {
     method: 'get', path: '/api/v1/projects/{name}/gbp/reviews/attempt',
     summary: 'Read one saved Google review reply attempt without contacting Google',
@@ -5440,9 +5441,11 @@ const routeCatalog: OpenApiOperation[] = [
       nameParameter,
       { in: 'query', name: 'locationName', required: false, description: 'Filter to one location resource name', schema: stringSchema },
       { in: 'query', name: 'metric', required: false, description: 'Filter to one DailyMetric', schema: stringSchema },
+      { in: 'query', name: 'days', required: false, description: 'Span in days ending at the newest stored day. Default 30, maximum 3660.', schema: integerSchema },
     ],
     responses: {
       200: jsonResponse('Daily metrics returned.', 'GbpDailyMetricListResponse'),
+      400: errorResponse('Invalid days.'),
       404: errorResponse('Project not found.'),
     },
   },
@@ -5538,7 +5541,7 @@ const routeCatalog: OpenApiOperation[] = [
   {
     method: 'get',
     path: '/api/v1/projects/{name}/gbp/summary',
-    summary: 'Composite Google Business Profile local-AEO summary (all derived metrics)',
+    summary: 'Composite Google Business Profile local-AEO summary (all derived metrics). Performance covers the 30 days up to the newest stored day',
     tags: ['gbp'],
     parameters: [
       nameParameter,

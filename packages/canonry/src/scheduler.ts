@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import cron, { type ScheduledTask } from 'node-cron'
 import { and, eq, inArray, notExists, sql } from 'drizzle-orm'
-import { queueRunIfProjectIdle, nextRunFromCron, nextRunFromSchedule, ensureCurrentQueryBasketRevision, hasOutstandingProviderBatch, latestQueryBasketRevision } from '@canonry/canonry-api-routes'
+import { queueRunIfProjectIdle, nextRunFromCron, nextRunFromSchedule, ensureCurrentQueryBasketRevision, hasOutstandingProviderBatch, latestQueryBasketRevision, schedulerRunsCron } from '@canonry/canonry-api-routes'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { schedules, projects, runs, siteCrawlRunRequests } from '@canonry/canonry-db'
 import type { CalendarRecurrence, ProviderName, ProviderRouteFamily, LocationContext, SchedulableRunKind } from '@canonry/canonry-contracts'
@@ -306,26 +306,36 @@ export class Scheduler {
       .all()
 
     for (const schedule of allSchedules) {
-      // Capture nextRunAt before registration so the check uses the stored DB
-      // value, not a value that registerCronTask might have modified.
-      const missedRunAt = schedule.nextRunAt
-      const recurrence = scheduleRecurrence(schedule)
-      const registered = this.registerCronTask(schedule, recurrence ? { preserveNextRunAt: true } : {})
-
-      // Catch-up: if the scheduled slot was set but the server was down when
-      // it was supposed to fire, trigger immediately. Calendar answer runs
-      // claim atomically with admission below; callback-only kinds retain the
-      // cron-era at-most-once pre-dispatch claim (a process crash can skip it).
-      if (registered && missedRunAt && new Date(missedRunAt) < new Date()) {
-        const answerRecurrence = recurrence && schedule.kind === SchedulableRunKinds['answer-visibility']
-        if (!recurrence || answerRecurrence || this.claimCalendarOccurrence(schedule, missedRunAt, new Date())) {
-          log.info('run.catch-up', { projectId: schedule.projectId, kind: schedule.kind, missedRunAt })
-          this.triggerRun(schedule.id, schedule.projectId, schedule.kind as SchedulableRunKind, answerRecurrence ? missedRunAt : undefined, OutcomeTriggers.startup)
-        }
+      // One schedule that cannot start must not keep the others, or the
+      // server, from starting: it is logged and skipped.
+      try {
+        this.startSchedule(schedule)
+      } catch (err) {
+        log.error('schedule.start-failed', { projectId: schedule.projectId, kind: schedule.kind, error: describeError(err) })
       }
     }
 
     log.info('started', { scheduleCount: allSchedules.length })
+  }
+
+  private startSchedule(schedule: typeof schedules.$inferSelect): void {
+    // Capture nextRunAt before registration so the check uses the stored DB
+    // value, not a value that registerCronTask might have modified.
+    const missedRunAt = schedule.nextRunAt
+    const recurrence = scheduleRecurrence(schedule)
+    const registered = this.registerCronTask(schedule, recurrence ? { preserveNextRunAt: true } : {})
+
+    // Catch-up: if the scheduled slot was set but the server was down when
+    // it was supposed to fire, trigger immediately. Calendar answer runs
+    // claim atomically with admission below; callback-only kinds retain the
+    // cron-era at-most-once pre-dispatch claim (a process crash can skip it).
+    if (registered && missedRunAt && new Date(missedRunAt) < new Date()) {
+      const answerRecurrence = recurrence && schedule.kind === SchedulableRunKinds['answer-visibility']
+      if (!recurrence || answerRecurrence || this.claimCalendarOccurrence(schedule, missedRunAt, new Date())) {
+        log.info('run.catch-up', { projectId: schedule.projectId, kind: schedule.kind, missedRunAt })
+        this.triggerRun(schedule.id, schedule.projectId, schedule.kind as SchedulableRunKind, answerRecurrence ? missedRunAt : undefined, OutcomeTriggers.startup)
+      }
+    }
   }
 
   /** Stop all cron tasks for graceful shutdown. */
@@ -420,8 +430,10 @@ export class Scheduler {
     const { id: scheduleId, projectId, cronExpr, timezone } = schedule
     const kind = schedule.kind as SchedulableRunKind
 
-    if (!cron.validate(cronExpr)) {
-      log.error('cron.invalid', { projectId, kind, cronExpr })
+    // node-cron's schedule() throws for a cron it reads but never matches, or
+    // for a zone it does not know, so ask first instead of letting it throw.
+    if (!schedulerRunsCron(cronExpr, timezone)) {
+      log.error('cron.invalid', { projectId, kind, cronExpr, timezone })
       return false
     }
 

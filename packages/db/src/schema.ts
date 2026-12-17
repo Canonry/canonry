@@ -3935,8 +3935,8 @@ export const gbpLocations = sqliteTable('gbp_locations', {
 
 // GBP daily performance metrics — one row per (location, date, metric).
 // `value` is the integer count (Google returns string-encoded; the worker
-// parses it, and omitted zero-days are persisted as 0). The sync range-replaces
-// the window so re-runs don't accumulate duplicates.
+// parses it, and omitted zero-days are persisted as 0). Each sync upserts the
+// days Google sent and deletes none, so history builds up.
 export const gbpDailyMetrics = sqliteTable('gbp_daily_metrics', {
   id: text('id').primaryKey(),
   projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),

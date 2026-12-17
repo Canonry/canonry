@@ -848,6 +848,7 @@ const gbpMetricsInputSchema = z.object({
   project: projectNameSchema,
   locationName: z.string().optional(),
   metric: z.string().optional(),
+  days: z.number().int().positive().max(3660).optional().describe('Span in days ending at the newest stored day. Default 30.'),
 })
 
 const gbpLocationScopedInputSchema = z.object({
@@ -4248,13 +4249,13 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_gbp_metrics',
     title: 'Get GBP daily metrics',
-    description: 'List stored Google Business Profile daily performance metrics (impressions, direction requests, website/call clicks) for a project.',
+    description: 'List stored Google Business Profile daily performance metrics (impressions, direction requests, website/call clicks) for a project: the 30 days up to the newest stored day, or `days` for more of the kept history.',
     access: 'read',
     tier: 'gbp',
     inputSchema: gbpMetricsInputSchema,
     annotations: readAnnotations(),
     openApiOperations: ['GET /api/v1/projects/{name}/gbp/metrics'],
-    handler: (client, input) => client.listGbpMetrics(input.project, compactStringParams(input, ['locationName', 'metric'])),
+    handler: (client, input) => client.listGbpMetrics(input.project, compactStringParams(input, ['locationName', 'metric', 'days'])),
   }),
   defineTool({
     name: 'canonry_gbp_keywords',
@@ -4325,7 +4326,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_gbp_summary',
     title: 'Get GBP local-AEO summary',
-    description: 'Composite Google Business Profile summary for a project: performance totals + 7d deltas, keyword thresholded %, place-action CTA presence, Lodging API readable-group counts, and owner-content profile completeness (how many selected locations populate secondary categories / description / service area / hours / phone, plus closed-status counts). All derived numbers computed server-side.',
+    description: 'Composite Google Business Profile summary for a project: performance totals for the 30 days up to the newest stored day + 7d deltas, keyword thresholded %, place-action CTA presence, Lodging API readable-group counts, and owner-content profile completeness (how many selected locations populate secondary categories / description / service area / hours / phone, plus closed-status counts). All derived numbers computed server-side.',
     access: 'read',
     tier: 'gbp',
     inputSchema: gbpLocationScopedInputSchema,

@@ -1,4 +1,4 @@
-name: Publish Canonry 7.147.3 to MCP Registry
+name: Publish Canonry 7.167.0 to MCP Registry
 
 on:
   workflow_dispatch:
@@ -6,7 +6,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: mcp-registry-canonry-7.147.3
+  group: mcp-registry-canonry-7.167.0
   cancel-in-progress: false
 
 jobs:
@@ -25,11 +25,12 @@ jobs:
           trap 'rm -rf "$work"' EXIT
           cd "$work"
           registry='https://registry.modelcontextprotocol.io'
-          entry="$registry/v0.1/servers/io.github.Canonry%2Fcanonry/versions/7.147.3"
+          entry="$registry/v0.1/servers/io.github.Canonry%2Fcanonry/versions/7.167.0"
           check_entry() {
             jq -e '.server.name == "io.github.Canonry/canonry"
-              and .server.version == "7.147.3"
-              and any(.server.packages[]; .identifier == "@canonry/canonry" and .version == "7.147.3")' "$1" > /dev/null
+              and .server.version == "7.167.0"
+              and .server.description == "Find AI visibility gaps, check site and traffic evidence, and build briefs from the findings."
+              and any(.server.packages[]; .identifier == "@canonry/canonry" and .version == "7.167.0")' "$1" > /dev/null
           }
           status="$(curl -sS --max-time 20 -o existing.json -w '%{http_code}' "$entry")"
           case "$status" in
@@ -38,8 +39,8 @@ jobs:
             *) echo "Registry lookup returned HTTP $status" >&2; exit 1 ;;
           esac
 
-          curl -fsS --max-time 30 'https://registry.npmjs.org/@canonry%2Fcanonry/7.147.3' |
-            jq -e '.name == "@canonry/canonry" and .version == "7.147.3"
+          curl -fsS --max-time 30 'https://registry.npmjs.org/@canonry%2Fcanonry/7.167.0' |
+            jq -e '.name == "@canonry/canonry" and .version == "7.167.0"
               and .mcpName == "io.github.Canonry/canonry" and (.bin["canonry-mcp"] | type == "string")' > /dev/null
           archive=mcp-publisher_linux_amd64.tar.gz
           curl -fsSL --max-time 45 -o "$archive" "https://github.com/modelcontextprotocol/registry/releases/download/v1.8.23/$archive"
@@ -50,23 +51,23 @@ jobs:
           {
             "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
             "name": "io.github.Canonry/canonry",
+            "description": "Find AI visibility gaps, check site and traffic evidence, and build briefs from the findings.",
             "title": "Canonry",
-            "version": "7.147.3",
-            "description": "Check which pages AI answers cite by location and which pages AI crawlers visited.",
             "repository": {
               "url": "https://github.com/Canonry/canonry",
               "source": "github",
               "subfolder": "packages/canonry"
             },
+            "version": "7.167.0",
             "packages": [
               {
                 "registryType": "npm",
                 "identifier": "@canonry/canonry",
-                "version": "7.147.3",
+                "version": "7.167.0",
+                "runtimeHint": "npx",
                 "transport": {
                   "type": "stdio"
                 },
-                "runtimeHint": "npx",
                 "runtimeArguments": [
                   {
                     "type": "named",
@@ -88,7 +89,8 @@ jobs:
                   }
                 ]
               }
-            ]
+            ],
+            "websiteUrl": "https://canonry.ai/open-source"
           }
           JSON
           ./mcp-publisher validate

@@ -28,7 +28,7 @@ import { getApiV1ProjectsByNameTrends } from '@canonry/canonry-api-client'
 import type { AgentJourneyDetailResponse, AgentJourneysQuery, AgentJourneysResponse, JourneyDetailQuery, JourneyDetailResponse, JourneySummaryQuery, JourneySummaryResponse, JourneysQuery, JourneysResponse } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameTrafficAgentJourneys, getApiV1ProjectsByNameTrafficAgentJourneysByJourneyId, getApiV1ProjectsByNameJourneys, getApiV1ProjectsByNameJourneysByVisitorKey, getApiV1ProjectsByNameJourneysSummary } from '@canonry/canonry-api-client'
 
-import { gbpReviewReplyAttemptSchema, type GbpReviewReplyAttempt, type GbpReviewReplyLookup, gbpReviewReplyReceiptSchema, type GbpReviewReplyRequest, type GbpReviewReplyReceipt } from '@canonry/canonry-contracts'
+import { GBP_REVIEWER_MATCH_HEADER, gbpReviewReplyAttemptSchema, type GbpReviewReplyAttempt, type GbpReviewReplyLookup, gbpReviewReplyReceiptSchema, type GbpReviewReplyRequest, type GbpReviewReplyReceipt } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameGbpLocalPostAttempt, getApiV1ProjectsByNameGbpReviewsAttempt, postApiV1ProjectsByNameGbpReviewsReply } from '@canonry/canonry-api-client'
 import type { GbpLocalPostList, GbpLocalPostDto, GbpLocalPostCreate, GbpLocalPostAttempt, GbpLiveReviews } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameGbpLocalPosts, getApiV1ProjectsByNameGbpLocalPost, getApiV1ProjectsByNameGbpReviewsLive, postApiV1ProjectsByNameGbpLocalPosts } from '@canonry/canonry-api-client'
@@ -3620,7 +3620,9 @@ export class ApiClient {
     return this.invoke<GbpLocalPostAttempt>(() => postApiV1ProjectsByNameGbpLocalPosts({client:this.heyClient,path:{name:project},body}))
   }
   async readGbpReviewsLive(project: string, query: {accountName:string;locationName:string}): Promise<GbpLiveReviews> {
-    return this.invoke<GbpLiveReviews>(() => getApiV1ProjectsByNameGbpReviewsLive({client:this.heyClient,path:{name:project},query}))
+    return this.invoke<GbpLiveReviews>(() => getApiV1ProjectsByNameGbpReviewsLive({
+      client: this.heyClient, path: { name: project }, query, headers: { [GBP_REVIEWER_MATCH_HEADER]: 'true' },
+    }))
   }
   async getGbpReviewReplyAttempt(project: string, query: GbpReviewReplyLookup): Promise<GbpReviewReplyAttempt> {
     const result = await this.invoke<unknown>(() =>
@@ -4013,12 +4015,19 @@ export class ApiClient {
     )
   }
 
-  async listGbpMetrics(project: string, opts?: { locationName?: string; metric?: string }): Promise<GbpDailyMetricListResponse> {
+  async listGbpMetrics(
+    project: string,
+    opts?: { locationName?: string; metric?: string; days?: number | string },
+  ): Promise<GbpDailyMetricListResponse> {
+    const query: Record<string, string> = {}
+    if (opts?.locationName) query.locationName = opts.locationName
+    if (opts?.metric) query.metric = opts.metric
+    if (opts?.days !== undefined) query.days = String(opts.days)
     return this.invoke<GbpDailyMetricListResponse>(() =>
       getApiV1ProjectsByNameGbpMetrics({
         client: this.heyClient,
         path: { name: project },
-        query: (opts && (opts.locationName || opts.metric)) ? opts as never : undefined,
+        query: Object.keys(query).length > 0 ? query as never : undefined,
       }),
     )
   }

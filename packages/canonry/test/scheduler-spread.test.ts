@@ -7,18 +7,23 @@ import { createClient, migrate, projects, schedules } from '@canonry/canonry-db'
 /**
  * Background syncs start at a fixed offset after their cron minute, so every
  * project's hourly jobs do not hit DNS and Google in the same second. The cron
- * library is stubbed so a test can fire a minute by hand.
+ * library's schedule() is stubbed so a test can fire a minute by hand; the rest
+ * is real, as the scheduler asks it whether a cron can run before scheduling.
  */
 const cron = vi.hoisted(() => ({ tasks: new Map<string, () => void>() }))
-vi.mock('node-cron', () => ({
-  default: {
-    validate: () => true,
-    schedule: (expr: string, fire: () => void) => {
-      cron.tasks.set(`${expr}#${cron.tasks.size}`, fire)
-      return { stop: () => {}, destroy: () => {} }
+vi.mock('node-cron', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node-cron')>()
+  return {
+    ...actual,
+    default: {
+      ...actual.default,
+      schedule: (expr: string, fire: () => void) => {
+        cron.tasks.set(`${expr}#${cron.tasks.size}`, fire)
+        return { stop: () => {}, destroy: () => {} }
+      },
     },
-  },
-}))
+  }
+})
 
 const { SCHEDULE_SPREAD_MS, Scheduler, scheduleSpreadMs } = await import('../src/scheduler.js')
 

@@ -2,13 +2,14 @@ import { describe, test, expect, beforeEach, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { and, eq } from 'drizzle-orm'
+import { and, count, eq, max, min } from 'drizzle-orm'
 import {
   createClient,
   migrate,
   projects,
   runs,
   gbpLocations,
+  gbpDailyMetrics,
   gbpKeywordImpressions,
   gbpKeywordMonthly,
   gbpPlaceDetails,
@@ -20,7 +21,7 @@ import {
 } from '@canonry/canonry-db'
 import { hashPlaceDetails } from '@canonry/canonry-integration-google-places'
 import { hashLodging, countPopulatedGroups, hashAttributes, GbpApiError, type GbpLocation } from '@canonry/canonry-integration-google-business-profile'
-import { GBP_NO_SELECTED_LOCATIONS_ERROR, serializeRunError } from '@canonry/canonry-contracts'
+import { GBP_NO_SELECTED_LOCATIONS_ERROR, serializeRunError, shiftIsoCalendarDate } from '@canonry/canonry-contracts'
 import { executeGbpSync } from '../src/gbp-sync.js'
 import type { CanonryConfig } from '../src/config.js'
 
@@ -370,6 +371,98 @@ describe('executeGbpSync — keyword monthly accumulate', () => {
           .where(and(eq(gbpKeywordMonthly.projectId, 'proj_gbp'), eq(gbpKeywordMonthly.month, preserved))).all(),
       ).toHaveLength(1)
     } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('executeGbpSync: daily metrics history', () => {
+  /** Google answers with every requested day. `value` marks which sync a stored number came from. */
+  function googleReports(value: number): void {
+    fetchDailyMetricsMock.mockImplementation(async (_token: string, _location: string, range: { startDate: Date; endDate: Date }) => {
+      const rows: Array<{ date: string; metric: string; value: number }> = []
+      const lastDay = range.endDate.toISOString().slice(0, 10)
+      for (let date = range.startDate.toISOString().slice(0, 10); date <= lastDay; date = shiftIsoCalendarDate(date, 1)) {
+        rows.push({ date, metric: 'WEBSITE_CLICKS', value }, { date, metric: 'CALL_CLICKS', value })
+      }
+      return rows
+    })
+  }
+
+  test('a sync updates the days Google sent, never deletes a stored day and leaves no gap after a pause', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const { db, tmpDir } = createTempDb()
+    const sync = async (runId: string, daysOfMetrics?: number) => {
+      seedRun(db, runId)
+      await executeGbpSync(db, runId, 'proj_gbp', { config: testConfig(), daysOfMetrics })
+      return db.select({ status: runs.status }).from(runs).where(eq(runs.id, runId)).get()?.status
+    }
+    const storedSpans = () => db
+      .select({ value: gbpDailyMetrics.value, from: min(gbpDailyMetrics.date), to: max(gbpDailyMetrics.date), rows: count() })
+      .from(gbpDailyMetrics).groupBy(gbpDailyMetrics.value).orderBy(gbpDailyMetrics.value).all()
+    try {
+      vi.setSystemTime(new Date('2026-06-10T12:50:00.000Z'))
+      seedProject(db)
+      // A day another location stored, inside every range fetched below.
+      db.insert(gbpDailyMetrics).values({ id: 'sibling', projectId: 'proj_gbp', locationName: 'locations/67890', date: '2026-06-01', metric: 'WEBSITE_CLICKS', value: 1, syncRunId: null }).run()
+      const sibling = { value: 1, from: '2026-06-01', to: '2026-06-01', rows: 1 }
+
+      googleReports(5)
+      expect(await sync('run_long', 180)).toBe('completed')
+      expect(storedSpans()).toEqual([sibling, { value: 5, from: '2025-12-12', to: '2026-06-09', rows: 360 }])
+
+      // The next day's routine sync fetches 30 days, which Google has restated.
+      vi.setSystemTime(new Date('2026-06-11T12:50:00.000Z'))
+      googleReports(7)
+      expect(await sync('run_routine')).toBe('completed')
+      const afterRoutine = [
+        sibling,
+        { value: 5, from: '2025-12-12', to: '2026-05-11', rows: 302 },
+        { value: 7, from: '2026-05-12', to: '2026-06-10', rows: 60 },
+      ]
+      expect(storedSpans()).toEqual(afterRoutine)
+
+      // A failed fetch loses nothing, and neither does an answer with no days.
+      fetchDailyMetricsMock.mockRejectedValueOnce(new GbpApiError('Backend Error', 500, null, {}))
+      expect(await sync('run_failed')).toBe('failed')
+      fetchDailyMetricsMock.mockResolvedValueOnce([])
+      expect(await sync('run_empty')).toBe('completed')
+      expect(storedSpans()).toEqual(afterRoutine)
+
+      // A sync that started before midnight and saved last updates its own days
+      // without duplicates, and leaves the newer day it never asked for.
+      vi.setSystemTime(new Date('2026-06-10T23:59:00.000Z'))
+      googleReports(8)
+      expect(await sync('run_late')).toBe('completed')
+      expect(storedSpans()).toEqual([
+        sibling,
+        { value: 5, from: '2025-12-12', to: '2026-05-10', rows: 300 },
+        { value: 7, from: '2026-06-10', to: '2026-06-10', rows: 2 },
+        { value: 8, from: '2026-05-11', to: '2026-06-09', rows: 60 },
+      ])
+
+      // Two months without a sync, then a short one: it starts a week before this
+      // location's newest stored day, so no day is missing and late numbers are
+      // read again. Another location that kept syncing does not move that start.
+      const now = '2026-08-12T12:50:00.000Z'
+      db.insert(gbpLocations).values({ id: 'loc_2', projectId: 'proj_gbp', accountName: 'accounts/1', locationName: 'locations/67890', displayName: 'Sibling', selected: false, createdAt: now, updatedAt: now }).run()
+      db.insert(gbpDailyMetrics).values({ id: 'sibling-2', projectId: 'proj_gbp', locationName: 'locations/67890', date: '2026-08-10', metric: 'WEBSITE_CLICKS', value: 1, syncRunId: null }).run()
+      vi.setSystemTime(new Date(now))
+      googleReports(9)
+      expect(await sync('run_after_pause', 3)).toBe('completed')
+      expect(storedSpans()).toEqual([
+        { ...sibling, to: '2026-08-10', rows: 2 },
+        { value: 5, from: '2025-12-12', to: '2026-05-10', rows: 300 },
+        { value: 8, from: '2026-05-11', to: '2026-06-02', rows: 46 },
+        { value: 9, from: '2026-06-03', to: '2026-08-11', rows: 140 },
+      ])
+
+      // A longer pause than Google serves asks for the 540 days it does.
+      vi.setSystemTime(new Date('2028-03-01T12:50:00.000Z'))
+      expect(await sync('run_after_years')).toBe('completed')
+      expect(fetchDailyMetricsMock.mock.lastCall![2].startDate.toISOString().slice(0, 10)).toBe('2026-09-08')
+    } finally {
+      vi.useRealTimers()
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }
   })

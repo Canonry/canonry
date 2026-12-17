@@ -12,9 +12,11 @@ import {
   OutcomeReasonCodes,
   OutcomeStatuses,
   resolveNegativeReviewMaxStars,
+  shiftIsoCalendarDate,
   type GbpReviewsAccess,
   type OutcomeReasonCode,
 } from '@canonry/canonry-contracts'
+import { readGbpDailySpan } from '@canonry/canonry-api-routes'
 import { refreshAccessToken } from '@canonry/canonry-integration-google'
 import {
   listLocations,
@@ -53,6 +55,11 @@ const log = createLogger('GbpSync')
 // flight keeps every host well under its cap even for large chains.
 const LOCATION_CONCURRENCY = 4
 const DEFAULT_DAYS_OF_METRICS = 30
+// The furthest back Google serves daily metrics, about 18 months.
+const MAX_DAYS_OF_METRICS = 540
+// Google fills in the newest days late, so a sync starts this many days before
+// the newest stored one.
+const METRICS_REREAD_DAYS = 7
 const DEFAULT_MONTHS_OF_KEYWORDS = 12
 // How many recent COMPLETE months of per-month keyword impressions to fetch
 // each sync for the accumulating monthly series (gbp_keyword_monthly). The
@@ -71,6 +78,18 @@ function daysAgo(n: number): Date {
   const d = new Date()
   d.setUTCDate(d.getUTCDate() - n)
   return d
+}
+
+/**
+ * First day to ask Google for: the start this sync was given, or a week before
+ * the newest stored day when that is earlier. Only a pause longer than Google
+ * serves leaves a gap.
+ */
+function metricsStartDate(db: DatabaseClient, projectId: string, locationName: string, given: Date): Date {
+  const newest = readGbpDailySpan(db, { projectId, locationNames: [locationName] }).to
+  if (!newest) return given
+  const resume = Math.max(Date.parse(shiftIsoCalendarDate(newest, -METRICS_REREAD_DAYS)), daysAgo(MAX_DAYS_OF_METRICS).getTime())
+  return new Date(Math.min(resume, given.getTime()))
 }
 
 function monthMinus(n: number): { year: number; month: number } {
@@ -126,7 +145,7 @@ function reviewsOutcome(access: { ok: number; unavailable: number; error: number
 /**
  * Sync GBP performance data (daily metrics + monthly keyword impressions) for
  * a project's selected locations. Each location is range-replaced so re-runs
- * don't duplicate.
+ * don't duplicate. Daily metrics are updated day by day instead, so they build up.
  *
  * Reviews come from the v4 API, which Google enables per Cloud project only on
  * request, so a 403 there is the normal case and never fails the location.
@@ -236,7 +255,7 @@ export async function executeGbpSync(
           const [metricRows, keywordRows, placeActionRows, lodging, attributes, monthlyKeywordResults, reviewFetch] = await Promise.all([
             fetchDailyMetrics(accessToken, loc.locationName, {
               metrics: GBP_DAILY_METRICS,
-              startDate: metricsStart,
+              startDate: metricsStartDate(db, projectId, loc.locationName, metricsStart),
               endDate: metricsEnd,
             }),
             listMonthlyKeywords(accessToken, loc.locationName, {
@@ -331,9 +350,9 @@ export async function executeGbpSync(
               .get()
             if (!stillSelected) return false
 
-            tx.delete(gbpDailyMetrics)
-              .where(and(eq(gbpDailyMetrics.projectId, projectId), eq(gbpDailyMetrics.locationName, loc.locationName)))
-              .run()
+            // Google sends every day it has, zeros included, so a missing day was
+            // not reported rather than zero. Update the days it sent and never
+            // delete one: a shorter or empty answer keeps the stored history.
             for (const row of metricRows) {
               tx.insert(gbpDailyMetrics).values({
                 id: crypto.randomUUID(),
@@ -343,6 +362,9 @@ export async function executeGbpSync(
                 metric: row.metric,
                 value: row.value,
                 syncRunId: runId,
+              }).onConflictDoUpdate({
+                target: [gbpDailyMetrics.projectId, gbpDailyMetrics.locationName, gbpDailyMetrics.date, gbpDailyMetrics.metric],
+                set: { value: row.value, syncRunId: runId },
               }).run()
             }
 

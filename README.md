@@ -12,9 +12,10 @@
 </p>
 
 <p align="center">
-  <strong>Open-source AI visibility tracker for agents and teams.</strong><br/>
-  Track when ChatGPT, Claude, Gemini and Perplexity mention your brand or cite your site. Give your agent the evidence to investigate gaps, draft fixes for review and check what changed.<br/>
-  <sub>MIT · Self-hosted · Bring your own keys · CLI, REST API and MCP</sub>
+  <strong>Open-source AI SEO, built from day one for agents and operators.</strong><br/>
+  See where AI mentions your brand and which competitors show up instead. Then take action.<br/>
+  <strong>553 CLI commands · 467 MCP tools · 566 REST API operations</strong><br/>
+  <sub>MIT licensed · Self-hosted · Bring your own keys</sub>
 </p>
 
 <h3 align="center"><a href="https://custom-demo.canonry.ai/projects/summit-roofing"><ins>Try the live demo</ins></a> &nbsp;·&nbsp; <a href="#quick-start"><ins>Quick start</ins></a></h3>
@@ -30,29 +31,28 @@
 
 ### Built from the start for Agents
 
-Use Canonry for AEO/GEO + SEO and even performance marketing. Your agent can compare AI answers with Search Console, GA4 and server logs, then propose a change backed by the original answers and links. The dashboard, CLI, MCP server and plugins share one REST API. Available actions depend on the connection and its permissions.
+Canonry started with a CLI. Today the dashboard, CLI, and MCP use the same REST API. An operator can set up a portfolio, schedule checks, and review evidence in the dashboard. An agent can use that evidence to prioritize fixes and rerun the same checks.
 
-- **REST API:** every dashboard number has a typed endpoint under `/api/v1`. The full OpenAPI spec is at `GET /api/v1/openapi.json`. [API →](#self-hosting-and-api)
-- **CLI:** the same calls as `cnry <command> --format json`, for scripts and shell agents. [CLI →](skills/canonry/references/canonry-cli.md)
-- **MCP and plugins:** use the local MCP server with Claude Code or Codex, or read stored evidence from a [connected hosted workspace](plugins/canonry-remote/README.md). [MCP →](docs/mcp.md) · [Plugin →](docs/plugins.md)
+| Interface | What you can do |
+| --- | --- |
+| [CLI](skills/canonry/references/canonry-cli.md) | Run jobs from a shell or CI and pipe JSON into your workflow. |
+| [MCP](docs/mcp.md) · [Plugins](docs/plugins.md) | Give your agent typed tools for stored evidence, research, and approved actions. |
+| [REST API](docs/architecture.md) | Connect your own dashboards, pipelines, and operator tools. |
 
 ### AI Visibility
 
-Track brand mentions and citations by query and answer engine. Compare your share of voice with competitors over time on non-brand queries, then open the answers behind the numbers. [JSON and CSV exports](docs/guides/ai-visibility-json.md#fields-in-each-record) show when an answer referred to a different company with the same name. [Docs →](docs/query-visibility.md)
+See if your brand appears in AI answers and which sites get cited. Compare your share of voice with competitors over time, by query, engine, and market, then open the actual answers. [Docs →](docs/query-visibility.md) · [JSON and CSV →](docs/guides/ai-visibility-json.md#fields-in-each-record)
 
 <a href="https://custom-demo.canonry.ai/projects/summit-roofing"><picture><source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/ai-visibility-mobile.png" /><img src="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/ai-visibility.png" alt="Over 30 days, Summit Roofing earned 32.7% of tracked brand mentions for non-brand queries. Of 120 answers, 53 mention Summit Roofing and 37 cite its site." width="100%" /></picture></a>
 
 ### Google AI Performance
 
-See clicks, impressions, and click-through rate from Google's generative AI features in Search and Discover. Track AI's share of overall traffic and compare your website with verified YouTube, Instagram, TikTok, and X profiles.
-
-After you connect Search Console, open **Search engines → Google → AI performance** in your project. Instance administrators and full-instance wildcard keys can also read the report through `cnry google report`, the REST API, or MCP. [Search Console setup and examples →](docs/google-search-console-setup.md#ai-and-platform-performance)
+See clicks, impressions, and CTR from Google’s AI features in Search and Discover. Compare your site with verified profiles on YouTube, Instagram, TikTok, and X. [Search Console setup →](docs/google-search-console-setup.md#ai-and-platform-performance)
 
 ### Server-Side AI Traffic
 
-Connect a [live traffic source](skills/canonry/references/server-side-traffic.md) or import several nginx or Apache Combined logs at once in **Traffic → Connect a source → Access-log files**. The dashboard reads plain text and gzip files in order and reports duplicates for each file. From the CLI, run `cnry traffic import my-site --file access.log.2.gz` once per file.
+Separate **3 traffic signals**: crawler requests, user-requested AI fetches, and AI referral visits. Compare them with citations by page using live server traffic or nginx and Apache logs. [Docs →](skills/canonry/references/server-side-traffic.md) · [CLI example →](docs/guides/crawlers-citations-referrals.md)
 
-Which pages does ChatGPT cite, crawl, or send visitors to? Run `cnry traffic pages my-site --engine chatgpt` to see crawler visits, assistant fetches, referral arrivals, and cited answers side by side. Omit `--engine` for all engines. [Compare traffic and citations by page →](docs/guides/crawlers-citations-referrals.md)
 
 <a href="skills/canonry/references/server-side-traffic.md"><picture><source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/traffic-mobile.png" /><img src="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/traffic.png" alt="Hourly traffic on a sample site over 24 hours, split into content crawls, AI user fetches and AI referral sessions." width="100%" /></picture></a>
 
@@ -60,7 +60,7 @@ Which pages does ChatGPT cite, crawl, or send visitors to? Run `cnry traffic pag
 
 ### Agent Readiness
 
-A site audit for AI agents. Crawl your site and score how well agents and answer engines can reach, read, and cite each page: AI crawler access, `llms.txt`, structured data, extractable content, and more. Each finding lists the pages it affects, and a map shows the internal links between pages. [Docs →](skills/canonry/references/canonry-cli.md#agent-readiness) · [Audit engine →](https://github.com/Canonry/agent-readiness)
+Find pages agents can’t reach or read. Audit crawler access, structured data, `llms.txt`, and extractable content, then see the affected pages and internal links. [Docs →](skills/canonry/references/canonry-cli.md#agent-readiness) · [Audit engine →](https://github.com/Canonry/agent-readiness)
 
 <a href="skills/canonry/references/canonry-cli.md#agent-readiness"><picture><source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/site-health-mobile.png" /><img src="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/site-health.png" alt="Agent Readiness map of 205 sample pages, highlighting internal links for the guides section." width="100%" /></picture></a>
 
@@ -74,7 +74,7 @@ Keyword volume, difficulty, organic rankings, and search gaps against competitor
 
 ### Ads
 
-Let your agent run ChatGPT Ads: sync campaigns and daily results, create and edit campaigns, and switch them on only after you approve. Track Google Ads spend and conversions, and check each conversion's setup across Google Ads and Tag Manager. Paid results stay separate from organic mentions and citations. [ChatGPT Ads →](skills/canonry/references/canonry-cli.md#openai-ads-chatgpt-ads) · [Google Ads →](docs/google-marketing.md)
+Manage ChatGPT Ads with approval before activation. Track Google Ads spend and check conversion setup against Tag Manager. Paid results stay separate from organic visibility. [ChatGPT Ads →](skills/canonry/references/canonry-cli.md#openai-ads-chatgpt-ads) · [Google Ads →](docs/google-marketing.md)
 
 <a href="docs/google-marketing.md"><picture><source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/ads-mobile.png" /><img src="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/ads.png" alt="Google Ads spend and conversions by day for a sample campaign, with cost per conversion and conversion rate for the week." width="100%" /></picture></a>
 
@@ -83,21 +83,14 @@ Let your agent run ChatGPT Ads: sync campaigns and daily results, create and edi
 
 **Also in the box:**
 
-- **[Aero](skills/aero/SKILL.md)** — A built-in analyst in the dashboard that reads your evidence and explains what changed.
-- **[Portfolios](skills/canonry/references/canonry-cli.md#target-measurement-plans)** — Versioned measurement plans for locations, products, or site sections. Branded and non-brand queries stay separate.
-- **[Competitor landscape](docs/competitor-landscape.md)** — Mention share, mentions, and citations for you and your competitors over time.
-- **[Query discovery and research](skills/canonry/references/canonry-cli.md#discovery-tracked-basket-expansion)** — Find new queries to track, or run one-off research without changing what you track.
-- **[Content engine](skills/canonry/references/canonry-cli.md#content-target-dismissals)** — Finds content gaps and the pages to write or improve next, so your agent can draft them and publish to WordPress for review.
-- **[Publish and index](skills/canonry/references/indexing.md)** — WordPress drafts, JSON-LD, and sitemap and URL submissions to Google and Bing.
-- **[Schedules and webhooks](skills/canonry/references/canonry-cli.md#scheduling--notifications)** — Rerun checks on a schedule and send alerts to Discord, Slack, or your systems.
-- **[Backlinks](skills/canonry/references/canonry-cli.md#backlinks-common-crawl)** — Common Crawl link data, queried locally with DuckDB.
-- **[Sentiment](docs/sentiment.md)** — Off by default. Rates branded answers as favorable, mixed, or unfavorable.
-- **Step-by-step guides** — [mentions and citations as JSON](docs/guides/ai-visibility-json.md), [AI answers by city](docs/guides/multi-location.md), [competitor citation gaps](docs/guides/competitor-citation-gaps.md), and [AI crawlers vs. citations and referrals](docs/guides/crawlers-citations-referrals.md).
-- **And more** — browse the [documentation index](docs/README.md).
+- **Operate across markets:** [portfolios](skills/canonry/references/canonry-cli.md#target-measurement-plans), [competitor trends](docs/competitor-landscape.md), and [question research](skills/canonry/references/canonry-cli.md#discovery-tracked-basket-expansion).
+- **Turn findings into work:** [content briefs](skills/canonry/references/canonry-cli.md#content-target-dismissals), [WordPress drafts and indexing](skills/canonry/references/indexing.md).
+- **Keep watch:** [schedules and webhooks](skills/canonry/references/canonry-cli.md#scheduling--notifications), [Aero analysis](skills/aero/SKILL.md), [backlinks](skills/canonry/references/canonry-cli.md#backlinks-common-crawl), and [sentiment](docs/sentiment.md).
+- **Walkthroughs:** [mentions and citations](docs/guides/ai-visibility-json.md) · [AI answers by city](docs/guides/multi-location.md) · [competitor citation gaps](docs/guides/competitor-citation-gaps.md).
 
 **An example job for your connected agent:**
 
-> Find where competitors get cited and we don't. Use search data and the Agent Readiness audit scan to prepare a pull request or WordPress draft for review. After it ships, rerun checks and report what changed.
+> Find buyer questions where competitors show up and we don’t. Use Search Console, server logs, and the site audit to prepare a brief or WordPress draft for review. Once it ships, rerun the same queries and report what changed.
 
 ## How it works
 
@@ -111,9 +104,7 @@ Let your agent run ChatGPT Ads: sync campaigns and daily results, create and edi
 
 ## Supported Engines
 
-Compare direct model APIs, OpenRouter models, search answers from Exa and Parallel, and logged-out answers from [Cloro](docs/providers/answer-services/cloro.md). Select `cloro:chatgpt`, `cloro:gemini`, `cloro:aimode` (Google AI Mode) or `cloro:bing-aimode` (Bing AI Mode) explicitly. Each route keeps its own history. You can also capture [ChatGPT in a signed-in browser](packages/provider-cdp/AGENTS.md).
-
-Compare those answers with [DataForSEO market rankings](docs/seo-data.md#market-rankings) for the same non-brand queries. A Google organic rank and a citation in an AI answer are separate measurements.
+Compare results from direct model APIs, OpenRouter, Exa, Parallel, [Cloro](docs/providers/answer-services/cloro.md), and a [signed-in ChatGPT browser](packages/provider-cdp/AGENTS.md). Each route keeps its own history. [Google market rankings](docs/seo-data.md#market-rankings) are measured separately.
 
 <p>
   <a href="https://platform.openai.com/api-keys"><kbd><img src="https://www.google.com/s2/favicons?domain=openai.com&amp;sz=64" alt="OpenAI logo" width="16" valign="middle" /> ChatGPT</kbd></a> &nbsp;
@@ -371,14 +362,7 @@ For a configured portfolio destination, select one `--market <key>` or `--proper
 <a id="deployment-and-trust-boundary"></a>
 <a id="technical-surface"></a>
 
-## Self-hosting and API
-
-Canonry is single-tenant. Run one instance for one operator or team. Keep unrelated teams on separate instances.
-
-The CLI and REST API are the primary interfaces. They expose measurements, diagnoses, actions, evidence exports, and schedules.
-OpenAPI is available at `GET /api/v1/openapi.json`.
-
-See the [deployment guide](docs/deployment.md) for reverse proxies, daemon mode, Docker, systemd, and Tailscale.
+<a id="self-hosting-and-api"></a>
 
 ## Documentation
 
