@@ -118,8 +118,8 @@ export function isValidTimezone(tz: string): boolean {
  * is a time the cron fires. cron-parser, used here before, placed some crons
  * differently or not at all: one that limits both its day of month and its day
  * of week (node-cron needs both to match), a `W` day, a value listed twice, and
- * a run due in an hour the clocks skip or repeat (the matcher skips a repeated
- * hour). A stored next run earlier than the real one starts a catch-up run on
+ * a run due in an hour the clocks skip or repeat (the matcher skips the second
+ * pass of a repeated hour). A stored next run earlier than the real one starts a catch-up run on
  * the next restart.
  *
  * node-cron 4.2's `getNextRun()` gave a weekday cron the next January 1st on

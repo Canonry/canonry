@@ -77,14 +77,14 @@ test('isValidTimezone rejects invalid timezone strings', () => {
 // Anchor: 2026-06-01T15:33:00Z is a Monday afternoon.
 
 test('nextRunFromCron resolves a weekday cron to the NEXT matching weekday (node-cron getNextRun regression)', () => {
-  // node-cron@4's getNextRun() returns 2029-01-01 for `0 6 * * 1` here (the
+  // node-cron 4.2's getNextRun() gave 2029-01-01 for `0 6 * * 1` here (the
   // next Jan-1-on-a-Monday). The correct answer is the upcoming Monday 06:00.
   expect(nextRunFromCron('0 6 * * 1', 'UTC', new Date('2026-06-01T15:33:00Z')))
     .toBe('2026-06-08T06:00:00.000Z')
 })
 
 test('nextRunFromCron resolves a Sunday cron correctly', () => {
-  // node-cron@4 returns 2034-01-01 for `0 6 * * 0`; the correct answer is the
+  // node-cron 4.2 gave 2034-01-01 for `0 6 * * 0`; the correct answer is the
   // upcoming Sunday 06:00.
   expect(nextRunFromCron('0 6 * * 0', 'UTC', new Date('2026-06-01T15:33:00Z')))
     .toBe('2026-06-07T06:00:00.000Z')
