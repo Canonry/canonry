@@ -1,5 +1,6 @@
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { buildOpenApiDocument } from '../../api-routes/src/openapi.js'
 import { ApiClient } from '../src/client.js'
 import { createCanonryMcpServerWithCatalog } from '../src/mcp/server.js'
 import { prepareCliReadFixture } from './cli-read-fixture.js'
@@ -49,6 +50,7 @@ describe('reviewed dashboard actions through CLI and MCP', () => {
     const requests: Request[] = []
     vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
       const request = input instanceof Request ? input : new Request(input, init)
+      if (request.url.endsWith('/openapi.json')) return Response.json(buildOpenApiDocument({ routePrefix: '/prefix/api/v1' }))
       if (request.url.endsWith('/ga/status')) return Response.json({ connected: true, revision: expectedRevision })
       requests.push(request)
       return action.response ? Response.json(action.response) : new Response(null, { status: 204 })
@@ -75,6 +77,18 @@ describe('reviewed dashboard actions through CLI and MCP', () => {
       expect(request.url).toBe('https://canonry.test/prefix/api/v1/projects/demo/' + action.path)
       if (action.body) expect(await request.json()).toMatchObject(action.body)
     }
+  })
+
+  it('does not start a check or a scan on a server that would strip the precondition', async () => {
+    const methods: string[] = []
+    vi.stubGlobal('fetch', (request: Request) => {
+      methods.push(request.method)
+      return Response.json({ paths: {} })
+    })
+    const api = new ApiClient('https://canonry.test/prefix', 'cnry_review', { skipProbe: true })
+    await expect(api.triggerRun(project, { previewToken })).rejects.toMatchObject({ code: 'NOT_IMPLEMENTED' })
+    await expect(api.triggerSiteAudit(project, { expectedMainDomain })).rejects.toMatchObject({ code: 'NOT_IMPLEMENTED' })
+    expect(methods).toEqual(['GET', 'GET'])
   })
 
   it('refuses guarded GA4 writes on servers that would discard the revision', async () => {

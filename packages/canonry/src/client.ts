@@ -486,6 +486,7 @@ import {
   // Projects
   getApiV1Projects,
   getApiV1ProjectsByName,
+  getApiV1OpenapiJson,
   getApiV1Status,
   putApiV1ProjectsByName,
   patchApiV1ProjectsByName,
@@ -2007,7 +2008,22 @@ export class ApiClient {
     return this.invoke<TriggerAllRunsResponse>(() => postApiV1Runs({ client: this.heyClient, body }))
   }
 
+  // Old servers strip unknown POST fields. Never let a reviewed write become an
+  // unguarded one. Match the route suffix because proxies can set a base path.
+  private async requireReviewField(field: 'previewToken' | 'expectedMainDomain'): Promise<void> {
+    const suffix = field === 'previewToken' ? '/projects/{name}/runs' : '/projects/{name}/agent-readiness/runs'
+    type Media = { schema?: { properties?: Record<string, unknown> } }
+    type Route = { post?: { requestBody?: { content?: Record<string, Media> } } }
+    const spec = await this.invoke<{ paths?: Record<string, Route> }>(() => getApiV1OpenapiJson({ client: this.heyClient }))
+    const route = Object.entries(spec.paths ?? {}).find(([path]) => path.endsWith(suffix))?.[1]
+    const properties = route?.post?.requestBody?.content?.['application/json']?.schema?.properties
+    if (!properties?.[field]) {
+      throw new CliError({ code: 'NOT_IMPLEMENTED', message: `Upgrade Canonry before submitting a request with ${field}.` })
+    }
+  }
+
   async triggerRun(project: string, body?: Record<string, unknown>): Promise<RunDto | RunDto[]> {
+    if (body?.previewToken !== undefined) await this.requireReviewField('previewToken')
     return this.invoke<RunDto | RunDto[]>(() =>
       postApiV1ProjectsByNameRuns({
         client: this.heyClient,
@@ -5594,6 +5610,7 @@ export class ApiClient {
     project: string,
     body?: Partial<SiteAuditRunRequest>,
   ): Promise<SiteAuditRunResponseDto> {
+    if (body?.expectedMainDomain !== undefined) await this.requireReviewField('expectedMainDomain')
     return this.invoke<SiteAuditRunResponseDto>(() =>
       postApiV1ProjectsByNameAgentReadinessRuns({
         client: this.heyClient,
