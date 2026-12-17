@@ -319,7 +319,8 @@ export function OpenRouterSetupModels({ project, settings, catalog, retry, save 
   </>
 }
 
-export function OpenRouterProjectModels({ project, catalog, providers, entries, disabled, retry }: {
+export function OpenRouterProjectModels({ project, projectLabel, catalog, providers, entries, disabled, retry }: {
+  projectLabel: string
   project: EngineProjectChoice
   catalog: OpenRouterPickerCatalog
   providers: SettingsDto['providers']
@@ -358,7 +359,7 @@ export function OpenRouterProjectModels({ project, catalog, providers, entries, 
 
   return <>
     <Button type="button" ref={trigger} variant="outline" size="sm" disabled={disabled} onClick={open}>Choose models <ArrowRight className="size-4" aria-hidden="true" /></Button>
-    <Drawer title="Answer engines" subtitle={(project.displayName ?? project.name) + ' · Project defaults'} open={Boolean(base)} onClose={close} onClosed={() => trigger.current?.focus()}>
+    <Drawer title="Answer engines" subtitle={projectLabel + ' · Project defaults'} open={Boolean(base)} onClose={close} onClosed={() => trigger.current?.focus()}>
       {base && <div className="space-y-4">
         <h3 className="flex items-center gap-2 text-heading-16 text-heading"><Network className="size-5" aria-hidden="true" />OpenRouter models</h3>
         <p className="text-copy-14 text-secondary">{base.project.providers.length ? 'Choose models for future checks. Other saved engines keep their own results.' : 'Choosing models pins the currently configured direct engines. Future connections must be added manually.'}</p>

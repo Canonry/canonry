@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type ComponentProps } from 'react'
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type ComponentProps } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import * as Dialog from '@radix-ui/react-dialog'
@@ -9,6 +9,7 @@ import { Button } from '../ui/button.js'
 import { disconnectProvider, fetchProviderConnection, fetchSettings, isEmbed, isPublicDemo, reloadProviderConnections, updateProviderConfig } from '../../api.js'
 import { useUnsavedChanges } from '../../hooks/use-unsaved-changes.js'
 import { OpenRouterProjectModels, type EngineProjectChoice } from '../shared/OpenRouterModelPicker.js'
+import { WorkspaceProjectName } from '../../contexts/dashboard-context.js'
 import { useAccount } from '../../contexts/account-context.js'
 import { isAnswerServiceRouteFor, SWEEP_WORKFLOW } from '../../lib/provider-routes.js'
 import { ToneBadge } from '../shared/ToneBadge.js'
@@ -574,7 +575,11 @@ function providerIcon(name: string, kind?: ProviderConnectionSettingsDto['kind']
   return name === ProviderNames.local ? Server : Bot
 }
 
-type ConnectionProject = EngineProjectChoice & Pick<ProjectDto, 'canonicalDomain'>
+type ConnectionProject = EngineProjectChoice & Pick<ProjectDto, 'id' | 'canonicalDomain'>
+
+function projectChoiceLabel(project: ConnectionProject) {
+  return project.displayName && project.displayName !== project.name ? `${project.displayName} · ${project.name}` : project.name
+}
 
 function usageDetails(connection: ProviderConnectionSettingsDto, catalog: ProviderCatalogEntryDto[], projects: ConnectionProject[]) {
   const { usage } = connection
@@ -596,8 +601,10 @@ function usageDetails(connection: ProviderConnectionSettingsDto, catalog: Provid
   </div>
 }
 
-function ProjectChoices({ projects, connection, catalog, providers, disabled, readOnly, retry }: {
-  projects: EngineProjectChoice[]
+function ProjectChoices({ projects, project, onSelect, connection, catalog, providers, disabled, readOnly, retry }: {
+  projects: ConnectionProject[]
+  project?: ConnectionProject
+  onSelect: (id: string) => void
   connection: SettingsDto['providers'][number] | ProviderConnectionSettingsDto
   catalog: ProviderCatalogEntryDto[]
   providers: SettingsDto['providers']
@@ -605,8 +612,6 @@ function ProjectChoices({ projects, connection, catalog, providers, disabled, re
   readOnly: boolean
   retry: () => Promise<unknown>
 }) {
-  const [projectName, setProjectName] = useState(() => projects.at(0)?.name ?? '')
-  const project = projects.find(item => item.name === projectName) ?? projects.at(0)
   const service = connection.kind === ProviderKinds['answer-service']
   const entry = catalog.find(item => item.name === connection.name)
   const profiles = entry?.profiles ?? []
@@ -616,10 +621,14 @@ function ProjectChoices({ projects, connection, catalog, providers, disabled, re
   return <section className="mt-6 border-t border-default pt-5">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <h3 className="text-heading-16 text-heading">{service ? 'Project profiles' : 'Project models'}</h3>
-      {project && <label className="flex min-w-0 items-center gap-2 text-label-14 text-secondary">
+      {projects.length > 0 && <label className="flex min-w-0 items-center gap-2 text-label-14 text-secondary">
         <span className="sr-only">Project</span>
-        <select className="setup-input min-w-0 max-w-64" value={project.name} onChange={event => setProjectName(event.target.value)}>
-          {projects.map(item => <option key={item.name} value={item.name}>{item.displayName ?? item.name}</option>)}
+        <select className="setup-input min-w-0 max-w-64" value={project?.name ?? ''} onChange={event => {
+          const next = projects.find(item => item.name === event.target.value)
+          if (next) onSelect(next.id)
+        }}>
+          {!project && <option value="" disabled>Choose a project</option>}
+          {projects.map(item => <option key={item.id} value={item.name}>{projectChoiceLabel(item)}</option>)}
         </select>
       </label>}
     </div>
@@ -629,13 +638,13 @@ function ProjectChoices({ projects, connection, catalog, providers, disabled, re
         : <p className="my-3 text-copy-14 text-secondary">{service ? 'No profiles selected' : 'No models selected'}</p>}
       {!selectable && <p className="my-3 text-copy-14 text-secondary">No profiles available for AI Visibility checks.</p>}
       <div className="mt-4 flex flex-wrap items-center gap-3">
-        {gateway && entry && !readOnly && <OpenRouterProjectModels key={project.name} project={project} catalog={entry} providers={providers} entries={catalog} disabled={disabled} retry={retry} />}
+        {gateway && entry && !readOnly && <OpenRouterProjectModels key={project.id} project={project} projectLabel={projectChoiceLabel(project)} catalog={entry} providers={providers} entries={catalog} disabled={disabled} retry={retry} />}
         <Link className="inline-flex items-center gap-1 text-label-14 text-link hover:underline" to="/projects/$projectName/settings" params={{ projectName: project.name }} hash="answer-engines">
           Project settings <ArrowUpRight aria-hidden="true" className="size-4" />
         </Link>
       </div>
       <p className="mt-3 text-copy-13 text-secondary">Project defaults apply to future checks. Published portfolio assignments stay unchanged.</p>
-    </> : !readOnly && <Link className="mt-3 inline-block text-label-14 text-link" to="/setup">Create a project</Link>}
+    </> : projects.length === 0 && !readOnly && <Link className="mt-3 inline-block text-label-14 text-link" to="/setup">Create a project</Link>}
   </section>
 }
 
@@ -649,6 +658,12 @@ export function ProviderConnectionsSection({ projects, destinations = [], hash, 
   const readOnly = !canWrite || isPublicDemo() || isEmbed()
   const queryClient = useQueryClient()
   const settings = useQuery<SettingsDto>({ queryKey: ['settings'], queryFn: fetchSettings, staleTime: 60_000 })
+  const workspaceProject = useContext(WorkspaceProjectName)
+  // Keep the explicit selection above the editor, which remounts after a save.
+  const [projectId, setProjectId] = useState<string>()
+  const selectedProject = projectId === undefined
+    ? projects.find(item => item.name === workspaceProject) ?? projects.at(0)
+    : projects.find(item => item.id === projectId)
   const [localSelection, setLocalSelection] = useState('')
   const selected = hash ?? localSelection
   const [search, setSearch] = useState('')
@@ -897,7 +912,7 @@ export function ProviderConnectionsSection({ projects, destinations = [], hash, 
         <p className="mt-4 text-copy-14 text-secondary">This host supports connection setup only. Use the host configuration to reset or disconnect a provider.</p>
         <ProviderConfigForm key={name + epoch} providerName={name} keyUrl={item.keyUrl} modelHint={item.modelHint} defaultModel={item.defaultModel} kind={kind} onDirtyChange={setDirty} onBusyChange={setBusy} onSaved={() => { reset(); void refresh() }} />
       </>}
-      {item.configured && (gateway || service) && <ProjectChoices projects={projects} connection={item} catalog={catalog} providers={settings.data?.providers ?? []} disabled={busy || dirty} readOnly={readOnly} retry={settings.refetch} />}
+      {item.configured && (gateway || service) && <ProjectChoices projects={projects} project={selectedProject} onSelect={setProjectId} connection={item} catalog={catalog} providers={settings.data?.providers ?? []} disabled={busy || dirty} readOnly={readOnly} retry={settings.refetch} />}
       {editing && (gateway || service) && (editing.usage.projects.length > 0 || editing.usage.unknown) && <details className="group/connection mt-5">
         <ConnectionSummary>Shared account usage</ConnectionSummary>
         {usageDetails(editing, catalog, projects)}

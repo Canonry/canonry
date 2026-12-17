@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, expect, onTestFinished, test } from 'vitest'
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router'
 
-import { DashboardProvider } from '../src/contexts/dashboard-context.js'
+import { DashboardProvider, WorkspaceProjectName } from '../src/contexts/dashboard-context.js'
 import { createDashboardFixture } from '../src/mock-data.js'
 import { SettingsPage } from '../src/pages/SettingsPage.js'
 import { jsonResponse, mockFetch, pathOf } from './mock-fetch.js'
@@ -11,7 +11,7 @@ import { connectionFixture, settingsFixture } from './provider-settings-fixtures
 
 afterEach(cleanup)
 
-async function renderSettings(fixture: ReturnType<typeof createDashboardFixture>) {
+async function renderSettings(fixture: ReturnType<typeof createDashboardFixture>, workspaceProject?: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   onTestFinished(() => client.clear())
   const root = createRootRoute()
@@ -20,7 +20,7 @@ async function renderSettings(fixture: ReturnType<typeof createDashboardFixture>
   const setup = createRoute({ getParentRoute: () => root, path: '/setup', component: () => null })
   const router = createRouter({ routeTree: root.addChildren([settings, projectSettings, setup]), history: createMemoryHistory({ initialEntries: ['/settings'] }) })
   await router.load()
-  render(<QueryClientProvider client={client}><DashboardProvider value={fixture}><RouterProvider router={router} /></DashboardProvider></QueryClientProvider>)
+  render(<QueryClientProvider client={client}><DashboardProvider value={fixture}><WorkspaceProjectName value={workspaceProject}><RouterProvider router={router} /></WorkspaceProjectName></DashboardProvider></QueryClientProvider>)
   return router
 }
 
@@ -73,6 +73,7 @@ test.each([true, false])('shows saved models for the selected project with conne
   const restore = mockFetch((url, init) => {
     const path = pathOf(url)
     if (path === '/api/v1/settings') return jsonResponse(settings)
+    if (path === '/api/v1/settings/providers/openrouter') return jsonResponse(connection)
     if (path === '/api/v1/cdp/status' && init?.method === 'GET') return jsonResponse({ connected: false, targets: [] })
     throw new Error(`Unexpected fetch: ${init?.method} ${path}`)
   })
@@ -85,7 +86,13 @@ test.each([true, false])('shows saved models for the selected project with conne
   expect(screen.getByText('Gemini 2.5 Flash via OpenRouter')).toBeTruthy()
   expect(screen.queryByText(/Claude Sonnet 4 via OpenRouter/)).toBeNull()
   expect(screen.getByRole('link', { name: 'Project settings' }).getAttribute('href')).toBe(`/projects/${encodeURIComponent(second.name)}/settings#answer-engines`)
-  fireEvent.change(project, { target: { value: third.name } })
+  if (lifecycle) {
+    fireEvent.change(await screen.findByLabelText('Replace API key'), { target: { value: 'replacement-openrouter-key' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save connection' }))
+    await waitFor(() => expect(screen.getByLabelText('Replace API key')).toHaveProperty('value', ''))
+    expect(screen.getByRole('combobox', { name: 'Project' })).toHaveProperty('value', second.name)
+  }
+  fireEvent.change(screen.getByRole('combobox', { name: 'Project' }), { target: { value: third.name } })
   expect(screen.getByText('No models selected')).toBeTruthy()
   expect(screen.queryByText('Gemini 2.5 Flash via OpenRouter')).toBeNull()
 })
@@ -123,9 +130,10 @@ test.each(['ok', 'error'] as const)('opens %s service health and the Chrome edit
 })
 
 
-test('editing OpenRouter project defaults keeps other engines, the displayed revision and filtered choices', async () => {
+test('OpenRouter opens on the workspace project and saves its revision and engines even with duplicate display names', async () => {
   const fixture = createDashboardFixture()
-  const project = fixture.dashboard.projects[0]!.project
+  const project = fixture.dashboard.projects[1]!.project
+  project.displayName = fixture.dashboard.projects[0]!.project.displayName
   project.configRevision = 8
   project.providers = ['gemini', 'openrouter:google/gemini-2.5-flash', 'exa:standard']
   const connection = connectionFixture({ name: 'openrouter', displayName: 'OpenRouter', kind: 'model-gateway', usage: {
@@ -148,9 +156,14 @@ test('editing OpenRouter project defaults keeps other engines, the displayed rev
     }
     throw new Error(`Unexpected fetch: ${init?.method} ${path}`)
   }))
-  await renderSettings(fixture)
-  fireEvent.click(await screen.findByRole('button', { name: 'Choose models' }))
+  await renderSettings(fixture, project.name)
+  const choose = await screen.findByRole('button', { name: 'Choose models' })
+  const picker = screen.getByRole('combobox', { name: 'Project' }) as HTMLSelectElement
+  expect(picker.value).toBe(project.name)
+  expect(picker.selectedOptions[0]?.textContent).toContain(project.name)
+  fireEvent.click(choose)
   const drawer = within(await screen.findByRole('dialog', { name: 'Answer engines' }))
+  expect(drawer.getByText(/Project defaults$/).textContent).toContain(project.name)
   fireEvent.click(drawer.getByRole('checkbox', { name: 'Gemini 2.5 Flash' }))
   fireEvent.click(drawer.getByRole('checkbox', { name: 'Claude Sonnet 4' }))
   fireEvent.change(drawer.getByRole('searchbox', { name: 'Search OpenRouter models' }), { target: { value: 'openai' } })

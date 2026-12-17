@@ -209,8 +209,8 @@ test('disconnect previews project impact, including unreadable projects, and sen
     unknown: { projectCount: 1, projects: [{ name: 'drafted', displayName: 'Drafted project', sources: [ProviderConnectionUsageSources['measurement-draft']] }] },
   } })
   const writes = renderConnections([connection], { projects: [
-    { name: 'other', displayName: 'Example project', canonicalDomain: 'other.example', providers: [], providerModels: {}, providerDispatchModes: {}, configRevision: 1 },
-    { name: 'example', displayName: 'Example project', canonicalDomain: 'shop.example', providers: ['openai'], providerModels: {}, providerDispatchModes: {}, configRevision: 2 },
+    { id: 'id-other', name: 'other', displayName: 'Example project', canonicalDomain: 'other.example', providers: [], providerModels: {}, providerDispatchModes: {}, configRevision: 1 },
+    { id: 'id-example', name: 'example', displayName: 'Example project', canonicalDomain: 'shop.example', providers: ['openai'], providerModels: {}, providerDispatchModes: {}, configRevision: 2 },
   ] })
   expect(await screen.findByText(`Used by 1 project · ${PROVIDER_CONNECTIONS_COPY.usageUnknown(1)}`)).toBeTruthy()
   await manage()
