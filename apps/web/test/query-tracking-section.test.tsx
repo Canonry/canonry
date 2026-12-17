@@ -852,7 +852,7 @@ test('lets measurement and action columns size to their contents inside the scro
     expect(actionCell.classList.contains('measurement-table-actions')).toBe(true)
     expect(measurementCell.classList.contains('whitespace-nowrap')).toBe(true)
     expect(edit.parentElement?.classList.contains('min-w-max')).toBe(true)
-    expect(within(measurementCell as HTMLElement).getByText(row.state === 'tracked' ? 'Measured' : 'Awaiting check')).toBeTruthy()
+    expect(within(measurementCell as HTMLElement).getByText(row.state === 'tracked' ? 'Measured' : 'Awaiting check for current setup')).toBeTruthy()
     if (row.state === 'tracked' && row.lastMeasuredAt) expect(measurementCell.querySelector('time')?.dateTime).toBe(row.lastMeasuredAt)
   }
 })
@@ -1409,7 +1409,7 @@ test.each(['research', 'discovery'] as const)('tracks a selected saved %s result
   const tracked = within(screen.getByRole('region', { name: 'Tracked queries' }))
   const query = await tracked.findByRole('button', { name: `View history for ${queryText}` })
   expect(query.textContent).toBe(queryText)
-  expect(within(query.closest('tr')!).getByText('Awaiting check')).toBeTruthy()
+  expect(within(query.closest('tr')!).getByText('Awaiting check for current setup')).toBeTruthy()
 }, 15_000)
 
 test.each([false, true])('keeps reused-query classifications collapsed until requested (no-op: %s)', async noOp => {
@@ -1715,7 +1715,7 @@ test('unassigned legacy records remain accessible without promising a future por
   renderWorkspace({ selection: { measurementScope: 'project', queryClass: 'unknown' } })
   const row = (await screen.findByText('Acme pricing')).closest('tr')!
   expect(within(row).getByText('Not in current plan')).toBeTruthy()
-  expect(within(row).queryByText('Awaiting check')).toBeNull()
+  expect(within(row).queryByText('Awaiting check for current setup')).toBeNull()
   expect(screen.queryByText('Best AEO platform')).toBeNull()
 })
 

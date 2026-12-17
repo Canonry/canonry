@@ -594,7 +594,7 @@ function TrackedQueriesWorkspace({
           onClick={event => setHistory({ queryId: row.queryId, trigger: event.currentTarget })}
         >
           <span className="min-w-0 wrap-anywhere">{row.queryText}</span>
-          <ChevronRight aria-hidden="true" size={15} className="hidden shrink-0 text-secondary pointer-coarse:block" />
+          <ChevronRight aria-hidden="true" size={15} className="shrink-0 text-secondary" />
         </button>}
       </td>
     )
@@ -1754,7 +1754,7 @@ function assignmentClasses(row: QueryTrackingTrackedRow, selection: NonNullable<
  */
 function MeasurementStateBadge({ row, outsidePlan = false, dateOnly = false }: { row: QueryTrackingTrackedRow; outsidePlan?: boolean; dateOnly?: boolean }) {
   if (outsidePlan) return <ToneBadge tone="neutral">Not in current plan</ToneBadge>
-  if (row.state !== 'tracked') return <ToneBadge tone="caution">Awaiting check</ToneBadge>
+  if (row.state !== 'tracked') return <ToneBadge tone="caution">Awaiting check for current setup</ToneBadge>
   const day = row.lastMeasuredAt
     ? <time className="text-copy-13 text-secondary" dateTime={row.lastMeasuredAt} title={formatTimestamp(row.lastMeasuredAt)}>{formatSweepDay(row.lastMeasuredAt)}</time>
     : null
