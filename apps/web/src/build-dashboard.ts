@@ -449,6 +449,24 @@ function buildRunModelMap(entry: ApiTimelineEntry, provider: string): Map<string
   return modelsByRunId
 }
 
+// A provider missing from the latest run has one history-only row across
+// locations. Keep that row for All, but split it for filters and comparisons.
+export function evidenceByLocation(items: CitationInsightVm[]): CitationInsightVm[] {
+  return items.flatMap(item => {
+    if (!item.provider || item.sourceRunId !== null || !item.runHistory.length) return [item]
+    const histories = new Map<string | null, RunHistoryPoint[]>()
+    for (const point of item.runHistory) {
+      const location = point.location ?? null
+      const history = histories.get(location) ?? []
+      history.push(point)
+      histories.set(location, history)
+    }
+    return [...histories].map(([location, runHistory]) => ({
+      ...item, location, runHistory, modelsSeen: collectModels(runHistory), modelTransitions: computeModelTransitions(runHistory),
+    }))
+  })
+}
+
 function collectModels(history: RunHistoryPoint[]): string[] {
   const models = new Set<string>()
   for (const point of history) {

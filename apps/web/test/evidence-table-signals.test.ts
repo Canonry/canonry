@@ -6,6 +6,7 @@ import {
   summarizeSignalHistory,
   summarizeSignalsForItems,
 } from '../src/components/project/EvidenceTable.js'
+import { evidenceByLocation } from '../src/build-dashboard.js'
 import type { CitationInsightVm, RunHistoryPoint } from '../src/view-models.js'
 
 function point(overrides: Partial<RunHistoryPoint>): RunHistoryPoint {
@@ -93,6 +94,22 @@ test('summarizeSignalsForItems aggregates provider rows into latest-run chips', 
   expect(summarizeSignalsForItems([completed]).map(signal => signal.label)).toEqual(['New mention', 'New citation'])
   expect(summarizeSignalsForItems([earlier])).toEqual([])
   expect(summarizeSignalsForItems([{ ...completed, runHistory: [cancelled] }])).toEqual([])
+})
+
+test('a previous-only engine contributes its signals only in the locations where they were observed', () => {
+  const earlier = item([
+    point({ runId: 'east1', location: 'East', citationState: 'cited', answerMentioned: true }),
+    point({ runId: 'none1', location: null, citationState: 'not-cited', answerMentioned: false }),
+  ], { provider: 'claude', sourceSnapshotId: null, sourceRunId: null })
+  const current = (location: string | null, prefix: string) => item([
+    point({ runId: prefix + '1', location, citationState: 'not-cited', answerMentioned: false }),
+    point({ runId: prefix + '2', location, citationState: 'cited', answerMentioned: true, createdAt: '2026-06-02T00:00:00Z' }),
+  ], { location, sourceRunId: prefix + '2' })
+  const rows = evidenceByLocation([earlier, current('East', 'east'), current(null, 'none')])
+  const labels = (location: string | null) => summarizeSignalsForItems(rows.filter(row => row.location === location)).map(signal => signal.label)
+  expect(labels('East')).toEqual(['Still mentioned', 'Still cited'])
+  expect(labels(null)).toEqual(['New mention', 'New citation'])
+  expect(earlier.runHistory).toHaveLength(2)
 })
 
 test('answer highlighting consumes mentioned competitors only', () => {

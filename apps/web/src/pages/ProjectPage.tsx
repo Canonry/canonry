@@ -132,6 +132,7 @@ import {
   normalizeProviderName,
   resolveAiVisibilityProviderReadiness,
 } from '../lib/ai-visibility-provider-readiness.js'
+import { evidenceByLocation } from '../build-dashboard.js'
 import type { ProjectCommandCenterVm, RunHistoryPoint } from '../view-models.js'
 
 export type ProjectPageTab = 'overview' | 'portfolio' | 'search-console' | 'seo-data' | 'journeys' | 'conversions' | 'local' | 'queries' | 'client-queries' | 'discovery' | 'activity' | 'traffic' | 'backlinks' | 'agent-readiness' | 'history' | 'settings'
@@ -1761,7 +1762,8 @@ function ProjectPageContent({
     () => (model?.project.locations ?? []).map((loc: { label: string }) => loc.label),
     [model?.project.locations],
   )
-  const locationLabelsInEvidence = useMemo(() => new Set(visibilityEvidence.map(e => e.location ?? '')), [visibilityEvidence])
+  const locationEvidence = useMemo(() => evidenceByLocation(visibilityEvidence), [visibilityEvidence])
+  const locationLabelsInEvidence = useMemo(() => new Set(locationEvidence.map(e => e.location ?? '')), [locationEvidence])
   const hasNullLocationEvidence = locationLabelsInEvidence.has('')
   // The authoritative tracked-query set — every query the project tracks,
   // including ones added but not yet run (build-dashboard seeds a "pending"
@@ -1898,15 +1900,15 @@ function ProjectPageContent({
 
   const filteredEvidence = useMemo(() => {
     const filtered = locationFilter !== undefined
-      ? visibilityEvidence.filter(e => locationFilter === '' ? !e.location : e.location === locationFilter)
-      : visibilityEvidence
+      ? locationEvidence.filter(e => (e.location ?? '') === locationFilter)
+      : compareLocations ? locationEvidence : visibilityEvidence
     if (!locationRunHistoryMap) return filtered
     return filtered.map(item => {
       const history = locationRunHistoryMap.get(`${item.query}::${item.provider}`)
         ?? locationRunHistoryMap.get(`${item.query}::`)
       return history ? { ...item, runHistory: history } : item
     })
-  }, [visibilityEvidence, locationFilter, locationRunHistoryMap])
+  }, [visibilityEvidence, locationEvidence, compareLocations, locationFilter, locationRunHistoryMap])
 
   // `if (!model)` branch removed — the wrapper guarantees `model` is set
   // by the time we render `ProjectPageContent`. The wrapper also owns the
