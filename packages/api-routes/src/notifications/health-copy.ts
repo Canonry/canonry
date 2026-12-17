@@ -106,7 +106,7 @@ export const HEALTH_FIXED_LINES: Readonly<Record<string, string>> = {
   'seo.data.refresh-partial': 'SEO refreshes complete again.',
   'seo.data.overdue': 'SEO data is current again.',
   'seo.data.schedule-invalid': 'The SEO refresh schedule can run again.',
-  'schedules.cron.unrunnable': 'Every enabled schedule can run again.',
+  'schedules.cron.unrunnable': 'Every enabled schedule can run again, or its own check now reports it.',
   'providers.account.held': "Every AI provider is back in this project's checks.",
   'providers.account.failing': 'AI provider accounts work again.',
 }
