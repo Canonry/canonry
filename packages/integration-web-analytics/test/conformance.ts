@@ -2,6 +2,7 @@ import type { AiReferralEngine } from '@canonry/canonry-contracts'
 import type { WebAnalyticsConnection, WebAnalyticsDateRange } from '../src/index.js'
 import { AMPLITUDE_DEFAULT_SETTINGS } from '../src/providers/amplitude/index.js'
 import { DATES as AMPLITUDE_DATES, RANGE as AMPLITUDE_RANGE, fakeAmplitude } from './providers/amplitude/fixtures.js'
+import { CONNECTION as POSTHOG_CONNECTION, DATES as POSTHOG_DATES, RANGE as POSTHOG_RANGE, fakePosthog } from './providers/posthog/fixtures.js'
 
 /**
  * One documentation-derived scenario per registered provider, run by the
@@ -26,6 +27,16 @@ export const PROVIDER_SCENARIOS: Record<string, ProviderScenario> = {
     fake: () => {
       const fake = fakeAmplitude()
       return { fetchImpl: fake.fetchImpl, requests: () => fake.urls }
+    },
+  },
+  posthog: {
+    connection: POSTHOG_CONNECTION,
+    range: POSTHOG_RANGE,
+    dates: [...POSTHOG_DATES],
+    engines: ['chatgpt', 'perplexity'],
+    fake: () => {
+      const fake = fakePosthog({ existing: true })
+      return { fetchImpl: fake.fetchImpl, requests: () => fake.requests.map(request => request.url) }
     },
   },
 }

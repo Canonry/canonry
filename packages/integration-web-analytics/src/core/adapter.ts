@@ -6,7 +6,7 @@ import {
   type WebAnalyticsVerification,
 } from '@canonry/canonry-contracts'
 import { AI_SOURCE_FRAGMENTS, isAiSource } from './ai-sources.js'
-import { getJson } from './http.js'
+import { createJson, getJson } from './http.js'
 import { normalizeWebAnalyticsReport, WebAnalyticsAdapterError } from './report.js'
 import type {
   WebAnalyticsAiReferralReport,
@@ -31,13 +31,17 @@ function createContext(descriptor: WebAnalyticsProviderDescriptor, options: WebA
   return { context, requests: () => requests }
 }
 
-/** Prove a connection works with the provider's one cheap read. */
+/** Prove a connection works before saving it. */
 export async function verifyWebAnalyticsConnection(
   provider: WebAnalyticsProviderDefinition,
   connection: WebAnalyticsConnection,
   options: WebAnalyticsTransportOptions = {},
 ): Promise<WebAnalyticsVerification> {
   const { context } = createContext(provider.descriptor, options)
+  context.createJson = async (request, body) => {
+    options.beforeRequest?.()
+    return createJson(provider.descriptor.displayName, request, body, options)
+  }
   const verification = await provider.verify(connection, context)
   const parsed = webAnalyticsVerificationSchema.safeParse(verification)
   if (!parsed.success) throw new WebAnalyticsAdapterError(provider.descriptor.displayName, 'verify returned an invalid result')

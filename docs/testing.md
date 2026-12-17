@@ -313,6 +313,19 @@ canonry citations visibility test               # view mention and citation resu
 
 ## End-to-End Verification
 
+### PostHog session SQL
+
+Run the saved query against an in-memory ClickHouse database with synthetic sessions. The test checks homepage attribution, path privacy, host filters, date boundaries and aggregate counts through the report parser. It does not contact PostHog or exercise the HogQL compiler.
+
+```bash
+venv=$(mktemp -d)
+python3 -m venv "$venv"
+"$venv/bin/python" -m pip install chdb==4.5.1
+CANONRY_CHDB_PYTHON="$venv/bin/python" pnpm exec vitest run packages/integration-web-analytics/test/providers/posthog
+```
+
+Set `CANONRY_CHDB_PYTHON` for any suite that should run the ClickHouse cases. Without it, only those cases are skipped. The Endpoint, parser and API fixtures require no Python setup.
+
 ### Webflow
 
 Run `pnpm build:cli`. Supply `WEBFLOW_TEST_SITE_ID` and `WEBFLOW_TEST_TOKEN` from the environment for a dedicated disposable site. Then run:

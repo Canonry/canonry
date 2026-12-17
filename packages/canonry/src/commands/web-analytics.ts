@@ -58,7 +58,7 @@ function readCredentialsFile(filePath: string): Record<string, string> {
     throw new CliError({
       code: 'CLI_USAGE_ERROR',
       message: '--credentials-file must hold a JSON object of strings',
-      displayMessage: `Error: ${filePath} must hold a JSON object whose values are strings, such as {"apiKey": "...", "secretKey": "..."}.`,
+      displayMessage: `Error: ${filePath} must hold a JSON object whose values are strings. Run "canonry web-analytics providers" for credential names.`,
       details: { flag: '--credentials-file' },
     })
   }

@@ -6,14 +6,17 @@ import {
   normalizeWebAnalyticsReport,
   resolveWebAnalyticsConnection,
   resolveWebAnalyticsSyncWindow,
+  verifyWebAnalyticsConnection,
   WebAnalyticsAdapterError,
   WebAnalyticsHttpError,
   WebAnalyticsProtocolError,
   webAnalyticsSourceChanged,
   WEB_ANALYTICS_MAX_RETRIES,
+  type WebAnalyticsProviderDefinition,
 } from '../src/index.js'
 import { amplitudeDescriptor } from '../src/providers/amplitude/descriptor.js'
-import { fakeWebAnalyticsDescriptor } from './fake-provider.js'
+import { WEB_ANALYTICS_MAX_RESPONSE_BYTES } from '../src/core/http.js'
+import { createFakeWebAnalyticsProvider, fakeWebAnalyticsDescriptor } from './fake-provider.js'
 
 const range = { startDate: '2026-11-28', endDate: '2026-11-30' }
 const noWait = async () => undefined
@@ -270,5 +273,84 @@ describe('getJson', () => {
     }) as typeof fetch
     await expect(getJson('Example', request, { fetchImpl, sleep: noWait })).resolves.toEqual({ ok: 1 })
     expect(calls).toBe(3)
+  })
+
+  it('keeps retrying marked reads with redacted upstream errors and rate-limit backoff', async () => {
+    const sensitiveText = 'Token c2VjcmV0 is missing a required project scope'
+    const delays: number[] = []
+    let calls = 0
+    const fetchImpl: typeof fetch = async () => {
+      calls += 1
+      if (calls === 1) return Response.json({ error: sensitiveText }, { status: 429, headers: { 'retry-after': '2' } })
+      if (calls === 2) throw new TypeError(sensitiveText)
+      return Response.json({ error: sensitiveText }, { status: 403, headers: { 'retry-after': sensitiveText } })
+    }
+    await expect(getJson('Example', { ...request, redactErrors: true }, {
+      fetchImpl, sleep: async ms => { delays.push(ms) },
+    })).rejects.toMatchObject({
+      name: 'WebAnalyticsHttpError',
+      status: 403,
+      upstreamMessage: null,
+      retryAfter: undefined,
+      message: 'Example report failed (HTTP 403)',
+    })
+    expect(calls).toBe(3)
+    expect(delays).toHaveLength(2)
+    expect(delays[0]).toBe(2_000)
+  })
+
+  it('rejects credentialed redirects without forwarding credentials or retrying', async () => {
+    let calls = 0
+    const fetchImpl: typeof fetch = async (_input, init) => {
+      calls += 1
+      expect(init?.redirect).toBe('manual')
+      return new Response('Internal URL and sensitive headers', {
+        status: 307,
+        headers: { location: 'https://another.example/private', 'retry-after': '1' },
+      })
+    }
+    await expect(getJson('Example', request, { fetchImpl, sleep: noWait })).rejects.toThrow('Example report returned an unexpected redirect (HTTP 307)')
+    expect(calls).toBe(1)
+    await expect(getJson('Example', request, {
+      fetchImpl: async () => Response.json({ result: 'normal response' }),
+    })).resolves.toEqual({ result: 'normal response' })
+  })
+})
+
+describe('verification setup writes', () => {
+  const { provider: fake } = createFakeWebAnalyticsProvider()
+  const provider: WebAnalyticsProviderDefinition = {
+    ...fake,
+    verify: async (_connection, context) => {
+      if (!context.createJson) throw new Error('Expected setup transport')
+      await context.createJson({
+        url: 'https://analytics.example/api/session-reports',
+        operation: 'create session report',
+        headers: { Authorization: 'Bearer provision-fixture-token' },
+      }, { name: 'session-report', dimensions: ['day', 'entry_page', 'referrer'] })
+      return { trackedEventSeen: true, notes: [] }
+    },
+  }
+  const connection = { credentials: { token: 'read-fixture-token' }, settings: { site: 'site-1' } }
+
+  it('does not replay an ambiguous setup write after a connection drops', async () => {
+    let calls = 0
+    const fetchImpl: typeof fetch = async () => {
+      calls += 1
+      throw new TypeError('Disconnected after using provision-fixture-token')
+    }
+    const error = await verifyWebAnalyticsConnection(provider, connection, { fetchImpl, sleep: noWait }).catch((caught: unknown) => caught)
+    expect(error).toMatchObject({ message: 'Fake Analytics create session report failed during transport' })
+    expect(error).not.toHaveProperty('cause')
+    expect(calls).toBe(1)
+  })
+
+  it('bounds the create response with the same cap as a read', async () => {
+    await expect(verifyWebAnalyticsConnection(provider, connection, {
+      fetchImpl: async () => new Response('{}', { headers: { 'content-length': String(WEB_ANALYTICS_MAX_RESPONSE_BYTES + 1) } }),
+    })).rejects.toThrow(`response exceeds ${WEB_ANALYTICS_MAX_RESPONSE_BYTES} bytes`)
+    await expect(verifyWebAnalyticsConnection(provider, connection, {
+      fetchImpl: async () => Response.json({ name: 'session-report' }, { status: 201 }),
+    })).resolves.toEqual({ trackedEventSeen: true, notes: [] })
   })
 })

@@ -8088,7 +8088,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'post',
     path: '/api/v1/projects/{name}/web-analytics/connect',
     summary: 'Connect a web analytics provider to a project',
-    description: 'Checks the credentials with one cheap provider read, then stores them in the host\'s config.yaml (never the database). Settings left out take their defaults. targetKey binds the connection to one Property of the current measurement plan, beside the other Properties\' connections; without it the connection is project-wide. Reconnecting with a different data source (a field the provider marks identifiesSource) deletes that connection\'s stored counts; rotating a secret keeps them. One data source is connected once: connecting it under a second targetKey is refused.',
+    description: 'Verifies credentials before saving durable keys in the host\'s config.yaml (never the database). Supplying an optional one-time creation key authorizes the provider setup described by GET /web-analytics/providers. Setup keys are never saved. Settings left out take their defaults. targetKey binds the connection to one Property of the current measurement plan, beside the other Properties\' connections; without it the connection is project-wide. Reconnecting with a different data source (a field the provider marks identifiesSource) deletes that connection\'s stored counts; rotating a secret keeps them. One data source is connected once: connecting it under a second targetKey is refused.',
     tags: ['web-analytics'],
     parameters: [nameParameter],
     requestBody: {

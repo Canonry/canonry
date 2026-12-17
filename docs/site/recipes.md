@@ -56,7 +56,7 @@ Use a connected source or [import access logs](/guides/crawlers-citations-referr
 cnry --stored-only traffic pages my-site --engine chatgpt --format json
 ```
 
-Compare referral arrivals with branded and non-brand cited answers [by page](/guides/crawlers-citations-referrals). Check coverage before interpreting a zero. A crawler hit alone cannot tell you whether someone clicked through. [GA4](/google-analytics-setup) measures browser sessions separately.
+Compare referral arrivals with branded and non-brand cited answers [by page](/guides/crawlers-citations-referrals). Check coverage before interpreting a zero. A crawler hit alone cannot tell you whether someone clicked through. [GA4](/google-analytics-setup) and [PostHog Cloud](/web-analytics/posthog) measure sessions separately. For PostHog, use `canonry web-analytics ai-referrals my-site --provider posthog --window 30d`.
 
 ## Plan a content change
 

@@ -114,9 +114,9 @@ export const CANONRY_MCP_TOOLKITS: readonly CanonryMcpToolkit[] = [
   },
   {
     name: 'web-analytics',
-    title: 'Web analytics providers (Amplitude)',
-    description: 'Read AI-referral counts a site\'s own analytics tool recorded (Amplitude first): by engine, day, source and landing page, with the AI share of all counted traffic, and run a sync when stored data is stale. For sites that do not run GA4. Connecting carries secrets and stays on the CLI and API.',
-    whenToLoad: 'Load when a project uses Amplitude (or another connected web analytics provider) instead of GA4, to read or refresh its AI-referral visits and landing pages.',
+    title: 'Web analytics providers',
+    description: 'Read AI-referral counts a site\'s own analytics tool recorded (PostHog sessions or Amplitude page views): by engine, day, source and landing page, with the AI share of all counted traffic, and run a sync when stored data is stale. For sites that do not run GA4. Connecting carries secrets and stays on the CLI and API.',
+    whenToLoad: 'Load when a project uses PostHog, Amplitude or another connected web analytics provider, to read or refresh its AI-referral visits and landing pages.',
   },
   {
     name: 'gbp',

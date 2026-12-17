@@ -181,7 +181,7 @@ Each project syncs data from one GA4 property. Sync coverage and Search Console 
 | Table | Purpose |
 |-------|---------|
 | **web_analytics_sync_revisions** | Links each run to the current source revision in config. Replacing a source or disconnecting resets sync history. Rotating a secret keeps it. |
-| **web_analytics_ai_referrals** | AI-referral counts per `(project, provider, target_key, date, signal, source, host, landing page)`, in the provider's count unit (Amplitude: page views). `signal` is `referrer`, `utm` (a `utm_source` on a page view with no referrer) or `source` (a provider's merged source dimension). `source` is the reported host or tag, never a full URL; `engine` comes from the shared AI-referrer classification. `landing_page` is a path without query string or fragment, or `(other)` (counts the provider could not break down by page) or `(not set)`. Unique on that grain. |
+| **web_analytics_ai_referrals** | AI-referral counts per `(project, provider, target_key, date, signal, source, host, landing page)`, in the provider's count unit (Amplitude page views or PostHog sessions). `signal` is `referrer`, `utm` (a `utm_source` on a page view with no referrer) or `source` (a provider's merged source dimension). `source` is the reported host or tag, never a full URL; `engine` comes from the shared AI-referrer classification. `landing_page` is a path without query string or fragment, or `(other)` (counts the provider could not break down by page) or `(not set)`. Unique on that grain. |
 | **web_analytics_daily_totals** | Each synced day's site total in the same unit. A day with no AI rows counts as zero only when `ai_complete` is true. Unique `(project, provider, target_key, date)`. |
 
 ### Integrations — Google Business Profile

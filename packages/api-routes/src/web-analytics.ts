@@ -244,9 +244,9 @@ function providerFailure(provider: WebAnalyticsProviderDefinition, err: unknown,
   if (err instanceof AppError) return err
   const name = provider.descriptor.displayName
   if (err instanceof WebAnalyticsHttpError) {
-    if (err.status === 429) return quotaExceeded(`${name} (rate limited; retries exhausted)`, { provider: provider.descriptor.id })
+    if (err.status === 429) return quotaExceeded(`${name} (rate limited)`, { provider: provider.descriptor.id })
     if (err.isAuthFailure) {
-      const remediation = 'Check the key pair and data region before reconnecting. For connection options, run `canonry web-analytics connect --help`.'
+      const remediation = 'Check the provider credentials and connection settings before reconnecting. For connection options, run `canonry web-analytics connect --help`.'
       return validationError(
         `${context}: ${name} refused the credentials (HTTP ${err.status}). ${remediation}`,
         { reason: 'web-analytics-credentials-refused', provider: provider.descriptor.id, upstreamStatus: err.status, remediation },
@@ -391,6 +391,9 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
     const targetKey = parsed.data.targetKey
     const planVersion = propertyRevision(app.db, project.id, targetKey)
     const connection = resolveWebAnalyticsConnection(provider.descriptor, parsed.data)
+    const credentials = { ...connection.credentials }
+    for (const key of provider.setupCredentialKeys ?? []) delete credentials[key]
+    const persistentConnection = { credentials, settings: connection.settings }
 
     // One data source, one connection: the same source under two Properties
     // (or a Property and the project) would count its traffic twice.
@@ -399,7 +402,7 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
       const candidates = store.sourceCandidates?.(project.id) ?? store.list(project.id)
       const twin = candidates.find(other => other.provider === provider.descriptor.id
         && rowKey(other.targetKey) !== rowKey(targetKey)
-        && (provider.sameTraffic?.(sourceOf(other), connection) ?? !webAnalyticsSourceChanged(provider.descriptor, sourceOf(other), connection)))
+        && (provider.sameTraffic?.(sourceOf(other), persistentConnection) ?? !webAnalyticsSourceChanged(provider.descriptor, sourceOf(other), persistentConnection)))
       if (twin) {
         throw validationError(
           `This ${provider.descriptor.displayName} data source is already connected ${twin.targetKey ? `for Property "${twin.targetKey}"` : 'to the whole project'}. Connect a source once: without a targetKey when it tracks several Properties, whose counts the URL matchers then attribute.`,
@@ -410,7 +413,7 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
     requireUniqueSource()
 
     const expected = store.get(project.id, provider.descriptor.id, targetKey)
-    // Prove the credentials before anything is written.
+    // Verify the connection before writing to Canonry storage.
     let verification: WebAnalyticsConnectResponse['verification']
     try {
       verification = await verifyWebAnalyticsConnection(provider, connection, transport())
@@ -434,14 +437,14 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
     }
     if (existing) attempt.update({ action: 'reauth' })
     // A new data source starts with no counts: the stored rows name no source.
-    const sourceChanged = !existing || !matchesSource(provider, existing) || webAnalyticsSourceChanged(provider.descriptor, sourceOf(existing), connection)
+    const sourceChanged = !existing || !matchesSource(provider, existing) || webAnalyticsSourceChanged(provider.descriptor, sourceOf(existing), persistentConnection)
     const at = now().toISOString()
     const stored: WebAnalyticsStoredConnection = {
       projectId: project.id,
       projectName: project.name,
       provider: provider.descriptor.id,
       ...(targetKey !== undefined ? { targetKey } : {}),
-      credentials: { ...connection.credentials },
+      credentials,
       settings: { ...connection.settings },
       connectedAt: existing && !sourceChanged ? existing.connectedAt : at,
       updatedAt: at,

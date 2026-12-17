@@ -27,7 +27,7 @@ export const WEB_ANALYTICS_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
     path: ['web-analytics', 'connect'],
     usage: CONNECT_USAGE,
-    help: 'Check credentials with one provider read and store them in config.yaml. Prefer --credentials-file (a JSON object of credential keys) so secrets stay out of shell history. --target-key binds the connection to one Property of an Advanced portfolio, beside the other Properties\' connections. Reconnecting to another data source deletes that connection\'s stored counts.',
+    help: 'Verify credentials and save durable keys in config.yaml. A one-time creation key authorizes provider setup and is never saved. See web-analytics providers. Prefer --credentials-file (a JSON object of credential keys) so secrets stay out of shell history. --target-key binds the connection to one Property of an Advanced portfolio, beside the other Properties\' connections. Reconnecting to another data source deletes that connection\'s stored counts.',
     options: {
       provider: stringOption(),
       'target-key': stringOption(),

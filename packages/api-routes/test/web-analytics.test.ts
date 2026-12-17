@@ -7,8 +7,8 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { and, eq, getTableName, type Table } from 'drizzle-orm'
 import { AppError, RunKinds, RunStatuses, type WebAnalyticsAiReferralsResponse, type WebAnalyticsConnectResponse, type WebAnalyticsStatusResponse, type WebAnalyticsSyncResponse } from '@canonry/canonry-contracts'
 import { auditLog, createClient, measurementPlans, measurementPlanVersions, migrate, projects, runs, webAnalyticsAiReferrals, webAnalyticsDailyTotals } from '@canonry/canonry-db'
-import { amplitudeProvider, type WebAnalyticsProviderDefinition } from '@canonry/canonry-integration-web-analytics'
-import { createFakeWebAnalyticsProvider, fakeAmplitude, FAKE_WEB_ANALYTICS_PROVIDER_ID } from '@canonry/canonry-integration-web-analytics/testing'
+import { amplitudeProvider, findWebAnalyticsProvider, type WebAnalyticsProviderDefinition } from '@canonry/canonry-integration-web-analytics'
+import { createFakeWebAnalyticsProvider, fakeAmplitude, FAKE_WEB_ANALYTICS_PROVIDER_ID, posthogFixture } from '@canonry/canonry-integration-web-analytics/testing'
 import { webAnalyticsRoutes, type WebAnalyticsCredentialStore, type WebAnalyticsStoredConnection } from '../src/web-analytics.js'
 import { measurementPlanV2Fixture, publishPlanV2 } from './measurement-plan-v2-fixture.js'
 
@@ -144,16 +144,89 @@ describe('web analytics connect', () => {
     expect(store.entries).toEqual([])
   })
 
-  it('stores nothing when Amplitude refuses the key pair, and says to check the region', async () => {
+  it('stores nothing when the provider refuses the credentials and gives generic remediation', async () => {
     const refusing = (async () => new Response('Invalid API key', { status: 403 })) as typeof fetch
     const { app, store } = await buildApp({ fetchImpl: refusing })
     const response = await connectAmplitude(app)
     expect(response.statusCode).toBe(400)
     const error = response.json<{ error: { code: string; message: string; details: Record<string, unknown> } }>().error
     expect(error.code).toBe('VALIDATION_ERROR')
-    expect(error.message).toBe('Could not verify the Amplitude connection: Amplitude refused the credentials (HTTP 403). Check the key pair and data region before reconnecting. For connection options, run `canonry web-analytics connect --help`.')
+    expect(error.message).toBe('Could not verify the Amplitude connection: Amplitude refused the credentials (HTTP 403). Check the provider credentials and connection settings before reconnecting. For connection options, run `canonry web-analytics connect --help`.')
     expect(error.details).toMatchObject({ reason: 'web-analytics-credentials-refused', upstreamStatus: 403 })
     expect(store.entries).toEqual([])
+  })
+
+  it('uses an explicit setup credential during connect and preserves existing counts when it rotates or verification fails', async () => {
+    const { provider: fake } = createFakeWebAnalyticsProvider()
+    const provider: WebAnalyticsProviderDefinition = {
+      ...fake,
+      descriptor: {
+        ...fake.descriptor,
+        credentials: [
+          ...fake.descriptor.credentials,
+          { key: 'setupToken', label: 'Setup token', description: 'Used only during setup.', kind: 'secret', required: false, identifiesSource: false },
+        ],
+      },
+      setupCredentialKeys: ['setupToken'],
+      verify: async (connection, context) => {
+        if (connection.credentials.setupToken) {
+          if (!context.createJson) throw new Error('Expected setup transport')
+          await context.createJson({
+            url: 'https://analytics.example/api/session-reports',
+            headers: { Authorization: `Bearer ${connection.credentials.setupToken}` },
+            operation: 'create session report',
+          }, { name: 'example-session-report', dimensions: ['day', 'referrer', 'entry_page'] })
+        }
+        return { trackedEventSeen: true, notes: [] }
+      },
+      fetchAiReferrals: async (connection, range, context) => {
+        expect(connection.credentials).toEqual({ token: 'route-test-read-value' })
+        expect(context.createJson).toBeUndefined()
+        return fake.fetchAiReferrals(connection, range, context)
+      },
+    }
+    const requests: Request[] = []
+    let failure = false
+    const { app, db, projectId, store } = await buildApp({
+      providers: [provider],
+      fetchImpl: async (input, init) => {
+        const request = new Request(input, init)
+        requests.push(request)
+        return failure
+          ? Response.json({ error: `Invalid setup scope for ${request.headers.get('authorization')}` }, { status: 500 })
+          : Response.json({ id: 'example-session-report' }, { status: 201 })
+      },
+    })
+    const connect = (setupToken: string) => app.inject({
+      method: 'POST',
+      url: '/projects/site/web-analytics/connect',
+      payload: { provider: provider.descriptor.id, credentials: { token: 'route-test-read-value', setupToken } },
+    })
+    const initial = await connect('route-initial-setup-secret')
+    expect(initial.statusCode).toBe(200)
+    expect(initial.body).not.toContain('route-initial-setup-secret')
+    expect(requests).toHaveLength(1)
+    expect(requests[0]).toMatchObject({ method: 'POST', redirect: 'manual', url: 'https://analytics.example/api/session-reports' })
+    expect(requests[0]!.headers.get('authorization')).toBe('Bearer route-initial-setup-secret')
+    expect(requests[0]!.headers.get('content-type')).toBe('application/json')
+    expect(await requests[0]!.json()).toEqual({ name: 'example-session-report', dimensions: ['day', 'referrer', 'entry_page'] })
+    expect(store.get(projectId, provider.descriptor.id)?.credentials).toEqual({ token: 'route-test-read-value' })
+    const sync = await app.inject({ method: 'POST', url: '/projects/site/web-analytics/sync', payload: { days: 2 } })
+    expect(sync.statusCode).toBe(200)
+    expect(db.select().from(webAnalyticsDailyTotals).all()).toHaveLength(2)
+    const rotated = await connect('route-replacement-setup-secret')
+    expect(rotated.statusCode).toBe(200)
+    expect(rotated.json()).toMatchObject({ clearedStoredData: false, connection: { lastSync: { status: RunStatuses.completed } } })
+    const saved = store.get(projectId, provider.descriptor.id)
+    expect(saved?.credentials).toEqual({ token: 'route-test-read-value' })
+    failure = true
+    const refused = await connect('route-rejected-setup-secret')
+    expect(refused.statusCode).toBe(502)
+    expect(refused.json()).toMatchObject({ error: { code: 'PROVIDER_ERROR', details: { provider: provider.descriptor.id } } })
+    expect(refused.body).not.toContain('route-rejected-setup-secret')
+    expect(requests).toHaveLength(3)
+    expect(store.get(projectId, provider.descriptor.id)).toEqual(saved)
+    expect(db.select().from(webAnalyticsDailyTotals).all()).toHaveLength(2)
   })
 
   it('keeps stored counts for a rotated secret and clears them for another project key', async () => {
@@ -826,6 +899,105 @@ describe('web analytics Properties of an Advanced portfolio', () => {
     const unknown = await app.inject({ method: 'GET', url: '/projects/site/web-analytics/ai-referrals?targetKey=elsewhere' })
     expect(unknown.statusCode).toBe(400)
     expect(unknown.json<{ error: { details: Record<string, unknown> } }>().error.details).toMatchObject({ reason: 'unknown-target' })
+  })
+})
+
+describe('PostHog web analytics routes', () => {
+  const date = '2026-11-30'
+  const { fakePosthog, CONNECTION, SETUP_CONNECTION, ROTATED_KEY } = posthogFixture
+
+  async function buildPostHogApp(fetchImpl: typeof fetch) {
+    const fixture = await buildApp({ providers: [findWebAnalyticsProvider('posthog')!], fetchImpl })
+    const connect = (credentials: Record<string, string>, host?: string, targetKey?: string) => fixture.app.inject({
+      method: 'POST',
+      url: '/projects/site/web-analytics/connect',
+      payload: { provider: 'posthog', credentials, targetKey, settings: { ...CONNECTION.settings, host } },
+    })
+    return { ...fixture, connect }
+  }
+
+  it('attributes shared PostHog sessions by entry page and keeps the history after read-only reconnect', async () => {
+    const remote = fakePosthog({ reportOverride: { results: [
+      [date, 'other', '', '', '', 80],
+      // Aggregated Endpoint rows for https://site.test?utm_source=chatgpt and a scoped landing page.
+      [date, 'utm', 'chatgpt', 'site.test', '/', 9],
+      [date, 'referrer', 'chatgpt.com', 'site.test', '/locations/bayside/menu', 7],
+      [date, 'referrer', 'chatgpt.com', '', '', 4],
+    ] } })
+    let revoked = false
+    const { app, db, projectId, store, connect } = await buildPostHogApp(async (input, init) => {
+      if (revoked && new Headers(init?.headers).get('authorization') !== `Bearer ${ROTATED_KEY}`) {
+        return new Response(null, { status: 403 })
+      }
+      return remote.fetchImpl(input, init)
+    })
+    const plan = measurementPlanV2Fixture()
+    publishPlanV2(db, projectId, measurementPlanV2Fixture({
+      identities: { projectBrand: { canonicalHost: 'site.test', ownedHosts: ['site.test'], names: ['Site'] } },
+      targets: [
+        { ...plan.targets[0]!, urlMatchers: [{ kind: 'exact', url: 'https://site.test/', pathCase: 'sensitive' }] },
+        { ...plan.targets[1]!, urlMatchers: [{ kind: 'prefix', host: 'site.test', pathPrefix: '/locations/bayside', pathCase: 'sensitive' }] },
+      ],
+    }), NOW.toISOString())
+    expect((await connect(SETUP_CONNECTION.credentials)).statusCode).toBe(200)
+    expect(store.entries.map(entry => entry.credentials)).toEqual([CONNECTION.credentials])
+    const sync = () => app.inject({ method: 'POST', url: '/projects/site/web-analytics/sync', payload: { provider: 'posthog', days: 1 } })
+    expect((await sync()).json<WebAnalyticsSyncResponse>().syncs).toMatchObject([{ aiReferralCount: 20 }])
+
+    const read = async (targetKey?: string) => {
+      const response = await app.inject({
+        method: 'GET',
+        url: '/projects/site/web-analytics/ai-referrals',
+        query: { provider: 'posthog', startDate: date, endDate: date, ...(targetKey ? { targetKey } : {}) },
+      })
+      expect(response.statusCode).toBe(200)
+      return response.json<WebAnalyticsAiReferralsResponse>()
+    }
+    const shared = await read()
+    expect(shared).toMatchObject({ countUnit: 'sessions', totals: { aiReferrals: 20, siteTotal: 100 } })
+    expect(shared.landingPages.map(page => [page.host, page.landingPage, page.count])).toEqual([
+      ['site.test', '/', 9], ['site.test', '/locations/bayside/menu', 7], [null, '(not set)', 4],
+    ])
+    for (const [targetKey, landingPage, count] of [['harbor', '/', 9], ['bayside', '/locations/bayside/menu', 7]] as const) {
+      expect(await read(targetKey)).toMatchObject({
+        targetKey, attribution: 'url-matchers', unattributedAiReferrals: 4,
+        totals: { aiReferrals: count, siteTotal: null, aiShare: null },
+        landingPages: [{ host: 'site.test', landingPage, count }],
+      })
+    }
+
+    revoked = true
+    const reconnected = await connect({ apiKey: ROTATED_KEY })
+    expect(reconnected.statusCode).toBe(200)
+    expect(reconnected.json<WebAnalyticsConnectResponse>()).toMatchObject({
+      clearedStoredData: false, connection: { lastSync: { status: RunStatuses.completed } },
+    })
+    expect(store.entries.map(entry => entry.credentials)).toEqual([{ apiKey: ROTATED_KEY }])
+    expect((await read()).landingPages).toEqual(shared.landingPages)
+    expect((await sync()).json<WebAnalyticsSyncResponse>().syncs).toMatchObject([{ aiReferralCount: 20 }])
+  })
+
+  it('refuses overlapping PostHog host scopes and accepts disjoint exact hosts in the same project', async () => {
+    const remotes = ['site.test', 'www.site.test'].map(host => fakePosthog({ existing: true, host, reportOverride: { results: [] } }))
+    const { db, projectId, connect, store } = await buildPostHogApp(async (input, init) => {
+      const remote = remotes.find(fake => String(input).includes(`/${fake.savedEndpoint()!.name}/`))
+      if (!remote) throw new Error('Unexpected PostHog Endpoint')
+      return remote.fetchImpl(input, init)
+    })
+    publishPlanV2(db, projectId, measurementPlanV2Fixture(), NOW.toISOString())
+    const { credentials } = CONNECTION
+    expect((await connect(credentials, 'site.test', 'harbor')).statusCode).toBe(200)
+    for (const host of [undefined, 'site.test']) {
+      const overlap = await connect(credentials, host, 'bayside')
+      expect(overlap.statusCode).toBe(400)
+      expect(overlap.json()).toMatchObject({
+        error: { code: 'VALIDATION_ERROR', details: { reason: 'web-analytics-source-already-connected', provider: 'posthog', targetKey: 'harbor' } },
+      })
+    }
+    expect((await connect(credentials, 'www.site.test', 'bayside')).statusCode).toBe(200)
+    expect(store.entries.map(entry => [entry.targetKey, entry.settings.host])).toEqual([
+      ['harbor', 'site.test'], ['bayside', 'www.site.test'],
+    ])
   })
 })
 

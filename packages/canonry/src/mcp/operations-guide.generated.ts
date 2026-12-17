@@ -778,6 +778,7 @@ export const OPERATIONS_GUIDE = {
         "ads",
         "gtm",
         "amplitude",
+        "posthog",
         "web-analytics"
       ],
       "next": [
