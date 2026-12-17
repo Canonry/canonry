@@ -126,7 +126,7 @@ export function CitationVisibilitySection({ projectName, revision, selectedRunId
     <section className="overview-brief max-w-2xl" aria-labelledby={titleId}>
       <div className="av-card-head">
         <div className="inline-flex flex-wrap items-center">
-          <h2 id={titleId} className="av-card-title">{selectedRunId ? 'Results for selected queries' : 'By engine'}</h2>
+          <h2 id={titleId} className="av-card-title">By engine</h2>
           <InfoTooltip text="Mentioned: the answer names you. Cited: its sources link to your site. Each rate uses this check’s answers in the selected query class. Missing answers are never counted as negative results. Not measured: the engine returns no sources, so its citations cannot be checked." />
           {active && <span className="ml-3 text-label-13 text-secondary">{CLASS_LABEL[active.queryClass]} queries</span>}
         </div>
@@ -147,7 +147,7 @@ export function CitationVisibilitySection({ projectName, revision, selectedRunId
         {body}
         {selectedRunId && active && !visibilityQuery.isError && data?.selection.availability.state === 'available' && active.summary.answerCount > 0 && (
           <p className="mt-3 text-copy-14 text-secondary">
-            {active.summary.answerCount} {active.summary.answerCount === 1 ? 'answer' : 'answers'} saved. Open a query below to read the answer. Trends appear after two comparable checks of all tracked queries.
+            {active.summary.answerCount} {active.summary.answerCount === 1 ? 'answer' : 'answers'} saved for selected queries. Trends appear after two comparable full checks.
           </p>
         )}
       </div>

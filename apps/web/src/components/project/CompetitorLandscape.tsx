@@ -222,12 +222,12 @@ function Share({ percent, state, toneClass }: { percent: number | null; state: M
 }
 
 /** The server ranks names independently of site matches and the mention-share comparison. */
-function MostMentionedCompetitors({ projectName, landscape, onRetry }: {
+function MostMentionedCompetitors({ projectName, landscape, onRetry, details }: {
   projectName: string
   landscape: CompetitorLandscapeData
   onRetry?: () => void
+  details: readonly React.ReactNode[]
 }) {
-  const titleId = useId()
   const options = getApiV1ProjectsByNameCompetitorSuggestionsOptions({
     client: heyClient,
     path: { name: projectName },
@@ -254,42 +254,56 @@ function MostMentionedCompetitors({ projectName, landscape, onRetry }: {
     || data.evidence.sourceResults !== landscape.evidence.sourceResults
     || data.runCount !== landscape.runCount || !landscape.runIds?.length
     || landscape.runIds.some(id => !runs.has(id))) {
-    return <div role="alert" className="flex flex-wrap items-center gap-3 text-copy-14 text-secondary">
-      Could not match competitors to these answers.
-      <Button type="button" size="sm" variant="outline" onClick={() => { onRetry?.(); void suggestions.refetch() }}>Retry</Button>
-    </div>
+    return <>
+      <div role="alert" className="flex flex-wrap items-center gap-3 text-copy-14 text-secondary">
+        Could not match competitors to these answers.
+        <Button type="button" size="sm" variant="outline" onClick={() => { onRetry?.(); void suggestions.refetch() }}>Retry</Button>
+      </div>
+      <Disclosure items={details} />
+    </>
   }
-  if (!data.mostMentioned.length) return <p className="text-copy-14 text-secondary">
-    No competitor names identified in these answers.{landscape.window !== 'all' && ' Try a longer period.'}
-  </p>
-  const queryClass = CLASS_WORD[data.filters.queryClass]
-  return <>
-    <div className="flex items-center">
-      <h3 id={titleId} className="text-heading-14 text-heading">Most mentioned competitors</h3>
-      <InfoTooltip text="Each name counts once per answer. Cited counts answers with source links that include the competitor’s site. This ranking does not change which competitors count toward mention share." />
+  if (!data.mostMentioned.length) return <>
+    <p className="text-copy-14 text-secondary">
+      No competitor names identified in these answers.{landscape.window !== 'all' && ' Try a longer period.'}
+    </p>
+    <Disclosure items={details} />
+  </>
+  const total = data.evidence.answeredResults
+  const sites = data.mostMentioned.filter(row => row.domain && row.citingAnswers !== null)
+  const citations = sites.length > 0 && data.evidence.sourceResults > 0 ? (
+    <div>
+      Sites cited in answers with source links
+      <ul className="mt-1">
+        {sites.map(row => <li key={row.domain} className="wrap-anywhere">
+          {row.name} ({row.domain}) · {row.citingAnswers} of {data.evidence.sourceResults}
+        </li>)}
+      </ul>
     </div>
-    <table className="av-grid av-grid-dense w-full max-w-2xl" aria-labelledby={titleId}>
-      <thead>
+  ) : null
+  return <>
+    <table className="w-full" aria-label="Most mentioned competitors">
+      <thead className="sr-only">
         <tr>
           <th scope="col">Competitor</th>
-          <th scope="col">Mentioned<span className="sr-only"> · {queryClass}</span></th>
-          <th scope="col">Cited<span className="sr-only"> · {queryClass}</span></th>
+          <th aria-hidden="true" />
+          <th scope="col">Answers mentioning the competitor</th>
         </tr>
       </thead>
       <tbody>{data.mostMentioned.map(row => (
-        <tr key={row.domain ?? row.name}>
-          <th scope="row" className="av-row-label whitespace-normal wrap-anywhere">
-            {row.name}{' '}
-            {row.domain && <span className="block text-label-13 text-secondary">{row.domain}</span>}
-          </th>
-          <td><Count count={row.answerCount} of={data.evidence.answeredResults} state="measured" toneClass="text-primary" /></td>
-          {row.domain && row.citingAnswers !== null
-            ? <td><Count count={row.citingAnswers} of={data.evidence.sourceResults} state="measured" toneClass="text-primary" /></td>
-            : <td aria-label="Site unknown" className="text-secondary">–</td>}
+        <tr key={row.domain ?? row.name} className="text-label-14">
+          <th scope="row" className="w-[32%] py-0.75 text-left wrap-anywhere text-label-14 sm:w-44">{row.name}</th>
+          <td aria-hidden="true" className="px-3">
+            <div className="mention-share-bar">
+              <div className="mention-share-bar-fill bg-chart-series-2" style={{ width: `${row.answerCount / total * 100}%` }} />
+            </div>
+          </td>
+          <td className="w-px text-right whitespace-nowrap tabular-nums">
+            {row.answerCount} <span className="text-secondary">of {total}</span>
+          </td>
         </tr>
       ))}</tbody>
     </table>
-    {data.mostMentioned.some(row => !row.domain) && <p className="text-copy-13 text-secondary">A dash means we couldn’t match the name to a site.</p>}
+    <Disclosure items={citations ? [...details, citations] : details} />
   </>
 }
 
@@ -462,7 +476,8 @@ export function CompetitorLandscape({
   const frameRows = observedBasis ? observed.filter(row => row.shareOfVoice !== null) : pinned
   const otherCompetitors = observedBasis ? observed.filter(row => row.shareOfVoice === null) : observed
   const queryClass = landscape?.filters.queryClass
-  const autoCompare = isEmbed && embedProjectName && !advancedPortfolio && landscape?.scope.kind === 'project'
+  const showRanking = isEmbed && embedProjectName && !advancedPortfolio
+  const autoCompare = showRanking && landscape?.scope.kind === 'project'
   const showComparison = frameRows.length > 0 || (landscape && !autoCompare)
   const pendingDraftCompetitorCount = landscape?.marketState?.draft?.pendingCompetitorDomains.length ?? 0
   const truncated = landscape?.truncated === true
@@ -482,12 +497,12 @@ export function CompetitorLandscape({
   }
   const showActions = frameRows.some(row => rowAction(row) !== null)
 
-  const meta = [
+  const meta = showRanking ? (queryClass === 'non-brand' ? 'Non-brand queries' : queryClass && CLASS_WORD[queryClass]) : [
     scopeLabel,
     queryClass ? CLASS_WORD[queryClass] : null,
     WINDOW_PHRASE[window],
     // Which competitors the rows are, in view: the grid has no group headings.
-    landscape?.basis && !autoCompare ? (observedBasis ? 'observed competitors only' : 'tracked competitors only') : null,
+    landscape?.basis ? (observedBasis ? 'observed competitors only' : 'tracked competitors only') : null,
   ].filter(Boolean).join(' · ')
 
   // Lines that qualify the grid's figures, shown without opening Details.
@@ -613,13 +628,64 @@ export function CompetitorLandscape({
     )
   }
 
+  const comparison = showComparison ? (
+    <table className="av-grid av-grid-brands" aria-label="Competitors over time">
+      <thead>
+        <tr>
+          <th scope="col"><span className="sr-only">Brand</span></th>
+          <th scope="col" className="av-brand-type">Type</th>
+          <th scope="col">Mention share</th>
+          <th scope="col">Named</th>
+          <th scope="col">Cited</th>
+          {showActions ? <th scope="col" className="av-brand-actions"><span className="sr-only">Actions</span></th> : null}
+        </tr>
+      </thead>
+      <tbody>
+        {landscape ? (
+          <tr>
+            {/* Named as before the cleanup: "Canonry (you)", or "You" with no name to show. */}
+            <th scope="row" className="av-row-label">
+              {landscape.project.label.trim() ? <>{landscape.project.label.trim()} <span className="av-of">(you)</span></> : 'You'}
+            </th>
+            <td className="av-brand-type text-label-13 text-secondary">Your brand</td>
+            <td><Share percent={landscape.project.shareOfVoice} state={metricState} toneClass={youTone} /></td>
+            <td><Count count={landscape.project.mentionCount} of={named} state={metricState} toneClass={youTone} /></td>
+            <td>
+              <Count count={landscape.project.citationCount} of={cited} state={metricState} toneClass={youTone} />
+              {advancedPortfolio && metricState === 'measured'
+                ? <span className="block text-label-13 text-secondary">{siteCitationLabel(landscape.project.domain, 'cited')}</span>
+                : null}
+            </td>
+            {showActions ? <td className="av-brand-actions" /> : null}
+          </tr>
+        ) : null}
+        {frameRows.map(row => (
+          <tr key={row.domain}>
+            <th scope="row" className="av-row-label"><BrandName row={row} aliases={row.pinned ? competitorAliases[row.domain] : undefined} autoAliases={row.pinned ? competitorAutoAliases[row.domain] : undefined} /></th>
+            <td className="av-brand-type text-label-13 text-secondary">{sourceClassLabel(row.surfaceClass)}</td>
+            <td><Share percent={row.shareOfVoice} state={metricState} toneClass="text-primary" /></td>
+            <td><Count count={row.mentionCount} of={named} state={metricState} toneClass="text-primary" /></td>
+            <td><Count count={row.citationCount} of={cited} state={metricState} toneClass="text-primary" /></td>
+            {showActions ? <td className="av-brand-actions">{rowAction(row)}</td> : null}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  ) : null
+  if (autoCompare && comparison) {
+    details.push(<div className="overflow-x-auto">
+      {observedBasis ? 'Comparison with observed competitors' : 'Comparison with tracked competitors'}
+      {comparison}
+    </div>)
+  }
+
   return (
     <section aria-labelledby={titleId} aria-busy={isLoading} className="overview-brief">
       <div className="av-card-head">
         {/* A sibling of the heading, so the heading's name stays the title. */}
         <div className="inline-flex items-center">
-          <h2 id={titleId} className="av-card-title">Competitors over time</h2>
-          <InfoTooltip text={queryClass ? `${CLASS_NOTE[queryClass]} ${LANDSCAPE_DEFINITIONS}` : LANDSCAPE_DEFINITIONS} />
+          <h2 id={titleId} className="av-card-title">{showRanking ? 'Most mentioned competitors' : 'Competitors over time'}</h2>
+          <InfoTooltip text={showRanking ? 'Each bar shows how many answers mentioned the company. Repeated mentions in one answer count once. A company can be mentioned without a link to its site.' : queryClass ? `${CLASS_NOTE[queryClass]} ${LANDSCAPE_DEFINITIONS}` : LANDSCAPE_DEFINITIONS} />
         </div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <p className="av-card-meta">{meta}</p>
@@ -627,8 +693,7 @@ export function CompetitorLandscape({
         </div>
       </div>
 
-      <div className="av-card-body space-y-3">
-
+      <div className="av-card-body space-y-3 empty:hidden">
         {error ? (
           <div role="alert" className="flex flex-wrap items-center gap-3 border-y border-negative-800/40 bg-negative-950/20 py-3 text-label-14 text-negative">
             <span>{error}</span>
@@ -642,59 +707,12 @@ export function CompetitorLandscape({
           </div>
         ) : null}
 
-        {autoCompare && (named > 0
-          ? <MostMentionedCompetitors projectName={embedProjectName} landscape={landscape} onRetry={onRetry} />
-          : <p className="text-copy-14 text-secondary">Competitors appear automatically when answers are available for this period.</p>)}
-
-        {autoCompare && showComparison && (
-          <h3 className="border-t border-subtle pt-4 text-heading-14 text-heading">
-            {observedBasis ? 'Comparison with observed competitors' : 'Comparison with tracked competitors'}
-          </h3>
+        {!autoCompare && comparison}
+        {autoCompare && named === 0 && !error && (
+          <p className="text-copy-14 text-secondary">
+            {queryClass === 'non-brand' ? 'No non-brand answers in this period.' : 'No answers in this period.'}
+          </p>
         )}
-        {showComparison ? (
-          <table className="av-grid av-grid-brands" aria-label="Competitors over time">
-            <thead>
-              <tr>
-                <th scope="col"><span className="sr-only">Brand</span></th>
-                <th scope="col" className="av-brand-type">Type</th>
-                <th scope="col">Mention share</th>
-                <th scope="col">Named</th>
-                <th scope="col">Cited</th>
-                {showActions ? <th scope="col" className="av-brand-actions"><span className="sr-only">Actions</span></th> : null}
-              </tr>
-            </thead>
-            <tbody>
-              {landscape ? (
-                <tr>
-                  {/* Named as before the cleanup: "Canonry (you)", or "You" with no name to show. */}
-                  <th scope="row" className="av-row-label">
-                    {landscape.project.label.trim() ? <>{landscape.project.label.trim()} <span className="av-of">(you)</span></> : 'You'}
-                  </th>
-                  <td className="av-brand-type text-label-13 text-secondary">Your brand</td>
-                  <td><Share percent={landscape.project.shareOfVoice} state={metricState} toneClass={youTone} /></td>
-                  <td><Count count={landscape.project.mentionCount} of={named} state={metricState} toneClass={youTone} /></td>
-                  <td>
-                    <Count count={landscape.project.citationCount} of={cited} state={metricState} toneClass={youTone} />
-                    {advancedPortfolio && metricState === 'measured'
-                      ? <span className="block text-label-13 text-secondary">{siteCitationLabel(landscape.project.domain, 'cited')}</span>
-                      : null}
-                  </td>
-                  {showActions ? <td className="av-brand-actions" /> : null}
-                </tr>
-              ) : null}
-              {frameRows.map(row => (
-                <tr key={row.domain}>
-                  <th scope="row" className="av-row-label"><BrandName row={row} aliases={row.pinned ? competitorAliases[row.domain] : undefined} autoAliases={row.pinned ? competitorAutoAliases[row.domain] : undefined} /></th>
-                  <td className="av-brand-type text-label-13 text-secondary">{sourceClassLabel(row.surfaceClass)}</td>
-                  <td><Share percent={row.shareOfVoice} state={metricState} toneClass="text-primary" /></td>
-                  <td><Count count={row.mentionCount} of={named} state={metricState} toneClass="text-primary" /></td>
-                  <td><Count count={row.citationCount} of={cited} state={metricState} toneClass="text-primary" /></td>
-                  {showActions ? <td className="av-brand-actions">{rowAction(row)}</td> : null}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        ) : null}
 
         {notes.length > 0 ? (
           <div className="space-y-1 text-label-13 text-secondary">
@@ -703,7 +721,9 @@ export function CompetitorLandscape({
         ) : null}
       </div>
 
-      <Disclosure items={details} />
+      {autoCompare && named > 0
+        ? <MostMentionedCompetitors projectName={embedProjectName} landscape={landscape} onRetry={onRetry} details={details} />
+        : <Disclosure items={details} />}
       {canManage && onAddCompetitor ? (
         <div className="border-t border-subtle px-5 py-3">
           <ManageCompetitors onAddCompetitor={onAddCompetitor} />
