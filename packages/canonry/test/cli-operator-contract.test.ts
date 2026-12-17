@@ -162,12 +162,24 @@ describe('operator CLI contract', () => {
   })
 
   it('supports JSON output for query replace and competitor remove', async () => {
+    const saved = ['Hotels near "Union Square"', 'Is breakfast included?']
+    await client.appendQueries('test-proj', saved)
+    const stale = await invokeCli([
+      'query', 'replace', 'test-proj', 'answer visibility', 'ai citations',
+      '--expected-queries', JSON.stringify(saved.slice(0, 1)), '--format', 'json',
+    ])
+    expect(stale.exitCode).toBe(1)
+    expect(JSON.parse(stale.stderr).error.code).toBe('CONFLICT')
+    expect((await client.listQueries('test-proj')).map(row => row.query).sort()).toEqual(saved)
+
     const replaceResult = await invokeCli([
       'query',
       'replace',
       'test-proj',
       'answer visibility',
       'ai citations',
+      '--expected-queries',
+      JSON.stringify(saved),
       '--format',
       'json',
     ])

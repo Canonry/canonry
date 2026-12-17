@@ -231,7 +231,14 @@ describe('SEO durable API', () => {
     expect(context.scopes.find(scope => scope.kind === 'market' && scope.key === 'north')).toMatchObject({ supported: true, capabilities: ['keyword-metrics'] })
     expect(context.scopes.find(scope => scope.kind === 'group')).toMatchObject({ supported: true, capabilities: ['keyword-metrics'] })
     const scoped = { ...seoProfileFixture, scope: { kind: 'market' as const, key: 'north', expectedPlanRevision: 1 } }
-    await save(h, scoped)
+    const guarded = (expectedRevision: number, name: string) => h.app.inject({
+      method: 'PUT', url: `${base}/profiles/main`, payload: { profile: { ...scoped, name }, expectedRevision },
+    })
+    expect((await guarded(0, scoped.name)).statusCode).toBe(200)
+    const staleCreate = await guarded(0, 'Another market label')
+    expect(staleCreate.statusCode).toBe(409)
+    expect(staleCreate.json().error).toMatchObject({ code: 'CONFLICT', details: { expectedRevision: 0, currentRevision: 1 } })
+    expect((await guarded(1, 'Another market label')).json()).toMatchObject({ revision: 2, scope: scoped.scope })
     const accepted = await sync(h, 'advanced'); expect(accepted.statusCode, accepted.body).toBe(202)
     const stored = h.db.select().from(seoJobs).get()!
     expect(stored.scopeSnapshot.assignments).toEqual([{ targetKey: 'harbor', queryId: 'q-nearby', queryClass: 'non-brand', executionNodeKey: 'exec-nearby' }])

@@ -270,6 +270,7 @@ test('site settings list one value per setting and open a setting to its rows', 
   mountBing()
   expect(await screen.findByText('2 blocked URLs')).not.toBeNull()
   expect(screen.getByRole('button', { name: /Bing is keeping 2 URLs out of its results/ })).not.toBeNull()
+  fireEvent.click(await screen.findByRole('tab', { name: 'Site settings' }))
   const settings = within(await screen.findByRole('list', { name: 'Bing site settings' }))
   await waitFor(() => expect(settings.getByText('Owner key needed')).not.toBeNull())
   expect(settings.getByRole('button', { name: /only to the site owner key/ })).not.toBeNull()
@@ -289,6 +290,7 @@ test('site settings list one value per setting and open a setting to its rows', 
 
 test('a sitemap index starts closed and opens on its sitemaps', async () => {
   mountBing({ sitemapIndex: true })
+  fireEvent.click(await screen.findByRole('tab', { name: 'Sitemaps' }))
   const toggle = await screen.findByRole('button', { name: 'Show the sitemaps in /sitemap_index.xml' })
   expect(screen.getByText('Index \u00b7 1 sitemap')).not.toBeNull()
   expect(screen.queryByTitle(`${SITE}page-sitemap.xml`)).toBeNull()
@@ -299,6 +301,7 @@ test('a sitemap index starts closed and opens on its sitemaps', async () => {
 
 test('a sitemap Bing is missing comes first, with a one-click add', async () => {
   const { requests } = mountBing()
+  fireEvent.click(await screen.findByRole('tab', { name: 'Sitemaps' }))
   const add = await screen.findByRole('button', { name: 'Add to Bing' })
   const row = add.closest('tr') as HTMLElement
   expect(within(row).getByText('Missing')).not.toBeNull()
@@ -313,6 +316,7 @@ test('a sitemap Bing is missing comes first, with a one-click add', async () => 
 
 test('a sitemap Bing refuses stays missing, so it can be added again', async () => {
   const { requests } = mountBing({ submitFails: true })
+  fireEvent.click(await screen.findByRole('tab', { name: 'Sitemaps' }))
   const add = await screen.findByRole('button', { name: 'Add to Bing' })
   const row = add.closest('tr') as HTMLElement
   fireEvent.click(add)
@@ -325,6 +329,7 @@ test('a sitemap Bing refuses stays missing, so it can be added again', async () 
 
 test('crawl figures live in Crawl by day, with errors flagged on the card', async () => {
   mountBing({ crawlErrors: 3 })
+  fireEvent.click(await screen.findByRole('tab', { name: 'Index and crawl' }))
   expect(await screen.findByText('3 crawl errors')).not.toBeNull()
   expect(screen.getByRole('button', { name: /Bingbot got errors from 3 URLs on Oct 31, 2026/ })).not.toBeNull()
   fireEvent.click(screen.getByRole('tab', { name: 'Crawl by day' }))
@@ -383,7 +388,8 @@ test('each Bing tab group takes one tab stop and switches its list from the keyb
   expect([queries.tabIndex, pages.tabIndex]).toEqual([-1, 0])
   expect(await within(screen.getByRole('tabpanel', { name: 'Pages' })).findByTitle(`${SITE}pricing/`)).not.toBeNull()
 
-  const notIndexed = screen.getByRole('tab', { name: 'Not indexed (1)' })
+  fireEvent.click(await screen.findByRole('tab', { name: 'Index and crawl' }))
+  const notIndexed = await screen.findByRole('tab', { name: 'Not indexed (1)' })
   const lists = within(screen.getByRole('tablist', { name: 'Bing index and crawl lists' })).getAllByRole('tab')
   expect(lists.map(tab => [tab.textContent, tab.tabIndex])).toEqual([
     ['Not indexed (1)', 0], ['Status unknown (0)', -1], ['Indexed (0)', -1], ['Inspections (1)', -1], ['Crawl by day', -1],

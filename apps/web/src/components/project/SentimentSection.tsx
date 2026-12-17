@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom'
 import { formatModelName, openRouterRouteModel } from '@canonry/canonry-contracts'
 import { createContext, Suspense, useCallback, useContext, useEffect, useId, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
@@ -88,7 +89,7 @@ function outcomeTone(outcome: string | null | undefined) { return outcome === 'f
 /** Branded is the only sentiment figure; non-brand shows only its unfavorable and mixed answers. */
 const CRITICISM_OUTCOMES: SentimentOutcome[] = ['mixed', 'unfavorable']
 /** The fill each rated outcome draws with: blue favorable, amber mixed, red unfavorable (blue and red stay apart for red-green color blindness). */
-const OUTCOME_FILL: Record<typeof RATED_OUTCOMES[number], string> = { favorable: 'progress-fill-info', mixed: 'progress-fill-caution', unfavorable: 'progress-fill-negative' }
+const OUTCOME_FILL: Record<typeof RATED_OUTCOMES[number], string> = { favorable: 'sentiment-fill-favorable', mixed: 'progress-fill-caution', unfavorable: 'progress-fill-negative' }
 function ratingCount(judged: number) { return `${judged} ${judged === 1 ? 'rating' : 'ratings'}` }
 function hasRatings(value: Pick<SentimentHeadline, 'score' | 'coverage'>) { return value.score.favorableRate !== null && value.coverage.judged > 0 }
 /**
@@ -146,7 +147,7 @@ export function mostCriticizedProperties(summary: Pick<SentimentSummary, 'breakd
 function FavorableCell({ value, label }: { value: Pick<SentimentHeadline, 'score' | 'coverage'>; label: string }) {
   return <div role="group" aria-label={`${label} favorable share`} className="sentiment-class-favorable">
     {drawsSegments(value)
-      ? <span className="sentiment-class-share">{value.score.favorableDisplay}</span>
+      ? <span className="sentiment-class-share text-heading-16">{value.score.favorableDisplay}</span>
       : <><span aria-hidden="true" className="sentiment-class-empty" title={SENTIMENT_COPY.minRated}>{EM_DASH}</span><span className="sr-only">{SENTIMENT_COPY.minRated}</span></>}
   </div>
 }
@@ -258,9 +259,8 @@ function SentimentHeadlineDetails({ value, queryClass, open, setOpenClass }: { v
         <ul>{criticized.map(row => <li key={row.key} className="sentiment-property">
           <button type="button" className="sentiment-property-name" aria-label={`View ${SENTIMENT_COPY.properties.evidence} answers for ${row.label}`} onClick={() => {
             if (!triggerRef.current) return
-            // A market view holds its market in scope/scopeKey; narrowing to the Property keeps it as marketKey, or the sheet would read every market.
             const source = requestSelection(scope, value)
-            scope.openEvidence({ ...source, queryClass, scope: 'property', scopeKey: row.key, marketKey: source.scope === 'market' ? source.scopeKey : source.marketKey, outcome: CRITICISM_OUTCOMES }, `${row.label}, ${SENTIMENT_COPY.properties.evidence}`, triggerRef.current)
+            scope.openEvidence(propertyEvidence({ ...source, queryClass, outcome: CRITICISM_OUTCOMES }, row.key), `${row.label}, ${SENTIMENT_COPY.properties.evidence}`, triggerRef.current)
           }}>{row.label}</button>
           <span className="sentiment-property-count">{row.coverage.counts.favorable} of {row.coverage.judged} favorable</span>
           <PropertyOutcomeBar value={row} label={row.label} />
@@ -277,8 +277,15 @@ function SentimentHeadlineDetails({ value, queryClass, open, setOpenClass }: { v
   </>
 }
 
+// A market view carries its market in scopeKey. Narrowing to a property
+// moves it to marketKey while preserving the check, engine and query class.
+function propertyEvidence(source: SentimentEvidenceSelection, scopeKey: string): SentimentEvidenceSelection {
+  return { ...source, scope: 'property', scopeKey, marketKey: source.scope === 'market' ? source.scopeKey : source.marketKey }
+}
+
 interface ScopeValue {
   projectName: string
+  runLabel?: string
   selection: SentimentSelection
   settings: ReturnType<typeof useSentiment>['settings']
   summaries: Record<QueryClass, UseQueryResult<SentimentSummary>>
@@ -312,7 +319,7 @@ function SentimentScope({ projectName, selection, runOptions, waitForResolvedRun
   const activeSelectionKey = JSON.stringify([projectName, activeSelection])
   const { settings, branded, nonBrand, jobs } = useSentiment(projectName, activeSelection, sourceReady && hasSourceEvidence)
   const [manageOpen, setManageOpen] = useState(false)
-  const [evidence, setEvidence] = useState<{ selection: SentimentEvidenceSelection; label: string } | null>(null)
+  const [evidence, setEvidence] = useState<{ selection: SentimentEvidenceSelection; label: string; properties: SentimentSummary['breakdowns'] } | null>(null)
   const opener = useRef<HTMLButtonElement | null>(null)
   useEffect(() => { setManageOpen(false); setEvidence(null) }, [activeSelectionKey])
   const configured = sourceReady && Boolean(settings.data?.enabled && settings.data.installEnabled)
@@ -321,9 +328,17 @@ function SentimentScope({ projectName, selection, runOptions, waitForResolvedRun
   const resolved: SentimentSelection = { ...activeSelection, ...(effective ? { ...effective, runId: effective.runId ?? undefined, runIds: effective.runId ? undefined : effective.runIds, revision: effective.revision ?? undefined, evaluationDefinitionId: effective.evaluationDefinitionId ?? undefined } : {}) }
   const options = resolved.runId && !runOptions.some(run => run.id === resolved.runId) ? [{ id: resolved.runId, label: 'Displayed check' }, ...runOptions] : runOptions
   const restoreFocus = (event: Event) => { event.preventDefault(); opener.current?.focus() }
-  return <SentimentContext.Provider value={{ projectName, selection: activeSelection, resolveSource, settings, summaries: { branded, 'non-brand': nonBrand }, configured, hasSourceEvidence,
+  return <SentimentContext.Provider value={{ projectName, selection: activeSelection, runLabel: runOptions.find(option => option.id === activeSelection.runId)?.label, resolveSource, settings, summaries: { branded, 'non-brand': nonBrand }, configured, hasSourceEvidence,
     openManage: element => { opener.current = element; setManageOpen(true) },
-    openEvidence: (value, label, element) => { opener.current = element; setEvidence({ selection: value, label }) },
+    openEvidence: (value, label, element) => {
+      opener.current = element
+      const summary = value.queryClass === 'branded' ? branded.data : nonBrand.data
+      const properties = value.mode === 'advanced' && value.scope !== 'property' && value.outcome && !value.queryId && !value.assessmentId
+        ? summary?.breakdowns.filter(row => row.dimension === 'property' && row.queryClass === value.queryClass
+          && (row.coverage.counts.mixed > 0 || row.coverage.counts.unfavorable > 0)) ?? []
+        : []
+      setEvidence({ selection: value, label, properties })
+    },
   }}>
     {children}
     <Sheet open={manageOpen && Boolean(settings.data?.actions.configure)} onOpenChange={setManageOpen}>
@@ -334,7 +349,7 @@ function SentimentScope({ projectName, selection, runOptions, waitForResolvedRun
     </Sheet>
     <Sheet open={evidence !== null} onOpenChange={open => { if (!open) setEvidence(null) }}>
       <SheetContent onCloseAutoFocus={restoreFocus} className="overflow-y-auto"><SheetHeader><SheetTitle>Sentiment evidence{evidence ? `: ${evidence.label}` : ''}</SheetTitle><SheetDescription>Stored judgments and exact quotations for the selected query and scope.</SheetDescription></SheetHeader>
-        {evidence && <SentimentQueryEvidence key={JSON.stringify(evidence.selection)} projectName={projectName} selection={evidence.selection} />}
+        {evidence && <SentimentQueryEvidence key={JSON.stringify(evidence.selection)} projectName={projectName} selection={evidence.selection} properties={evidence.properties} />}
       </SheetContent>
     </Sheet>
   </SentimentContext.Provider>
@@ -342,15 +357,27 @@ function SentimentScope({ projectName, selection, runOptions, waitForResolvedRun
 
 /** Advanced date/run filters must resolve before the two stored class summaries are read. */
 export function useSentimentResolvedSource(runId: string | null | undefined, revision: number | null | undefined) {
-  const resolveSource = useContext(SentimentContext)?.resolveSource
+  const scope = useContext(SentimentContext)
+  const resolveSource = scope?.resolveSource
   useEffect(() => { resolveSource?.(runId ? { runId, revision: revision ?? undefined } : null) }, [resolveSource, runId, revision])
+  // The provider still carries the previous sweep until the effect above runs.
+  return !scope?.configured || (scope.selection.runId === runId
+    && Object.values(scope.summaries).every(({ data }) => !data || data.selection.runId === runId))
 }
 
 /** Controls remain reachable while classification is off; API action permissions govern them. */
+export const SentimentActionTarget = createContext<HTMLElement | null>(null)
+
 export function SentimentControls() {
+  const target = useContext(SentimentActionTarget)
   const scope = useContext(SentimentContext)
   if (!scope?.settings.data?.actions.configure) return null
-  return <WriteButton type="button" variant="outline" size="sm" onClick={event => scope.openManage(event.currentTarget)}>{scope.settings.data.enabled ? 'Manage sentiment' : 'Enable sentiment'}</WriteButton>
+  const label = scope.settings.data.enabled ? 'Manage sentiment' : 'Enable sentiment'
+  if (target) return createPortal(
+    <WriteButton type="button" variant="ghost" size="sm" aria-label={label} title={label} onClick={event => scope.openManage(event.currentTarget)}>
+      Sentiment <ChevronDown size={14} aria-hidden="true" />
+    </WriteButton>, target)
+  return <WriteButton type="button" variant="outline" size="sm" onClick={event => scope.openManage(event.currentTarget)}>{label}</WriteButton>
 }
 
 /**
@@ -370,9 +397,10 @@ function headlineClasses(scope: ScopeValue | null, queryClass: QueryClassView): 
 export function SentimentLegend({ queryClass = 'all' }: { queryClass?: QueryClassView }) {
   const scope = useContext(SentimentContext)
   const classes = headlineClasses(scope, queryClass)
-  if (!scope?.hasSourceEvidence || !classes?.some(value => drawsSegments(scope.summaries[value].data))) return null
+  const branded = scope?.summaries.branded.data
+  if (!scope?.hasSourceEvidence || !classes || !branded || !drawsSegments(branded)) return null
   return <ul className="sentiment-legend" aria-hidden="true">
-    {RATED_OUTCOMES.map(outcome => <li key={outcome}><span className={`sentiment-legend-swatch ${OUTCOME_FILL[outcome]}`} />{outcomeLabel(outcome)}</li>)}
+    {RATED_OUTCOMES.map(outcome => <li key={outcome}><span className={`sentiment-legend-swatch ${OUTCOME_FILL[outcome]}`} />{outcomeLabel(outcome)} · {branded.coverage.counts[outcome]}</li>)}
   </ul>
 }
 
@@ -411,24 +439,24 @@ function NonBrandCriticism({ queryClass }: { queryClass: QueryClassView }) {
         {CRITICISM_OUTCOMES.slice().reverse().filter(outcome => counts[outcome] > 0).map(outcome => <span key={outcome}><span aria-hidden="true" className={`sentiment-legend-swatch ${OUTCOME_FILL[outcome as typeof RATED_OUTCOMES[number]]}`} />{counts[outcome]} {outcome}</span>)}
         {!isFinal(summary) && <span className="text-caution">{SENTIMENT_COPY.partial}</span>}
       </span>
-      <Button type="button" variant="outline" size="sm" onClick={event => scope.openEvidence({ ...requestSelection(scope, summary), queryClass: 'non-brand', outcome: CRITICISM_OUTCOMES }, SENTIMENT_COPY.nonBrand.evidence, event.currentTarget)}>{SENTIMENT_COPY.nonBrand.view}</Button>
+      <Button type="button" variant="ghost" className="ml-auto text-link" size="sm" onClick={event => scope.openEvidence({ ...requestSelection(scope, summary), queryClass: 'non-brand', outcome: CRITICISM_OUTCOMES }, SENTIMENT_COPY.nonBrand.evidence, event.currentTarget)}>{SENTIMENT_COPY.nonBrand.view}</Button>
     </div>
   </div>
 }
 
 /**
- * The Sentiment block: a title row (with Manage sentiment when `manage`), the
- * legend under it (unless `legend={false}`), a small header naming the figure
- * columns, then the Branded line in every class view: the label and ⓘ, a
+ * A title row, column headings, the branded bar and its outcome counts.
+ * In every class view the Branded line contains the label and ⓘ, a
  * stacked bar of the rated outcomes that takes all the remaining space, then
  * Favorable (the share), With opinion (the share of answers rated) and the
  * Details chevron, each in a fixed column. A note under the bar carries a state
  * or partial results. All-queries and non-brand views add the non-brand line
  * ({@link NonBrandCriticism}): its unfavorable and mixed answers, never a share.
  */
-export function SentimentHeadlines({ queryClass = 'all', legend = true, manage = false }: { queryClass?: QueryClassView; legend?: boolean; manage?: boolean }) {
+export function SentimentHeadlines({ queryClass = 'all', legend = true, manage = false, contextLabel }: { queryClass?: QueryClassView; legend?: boolean; manage?: boolean; contextLabel?: string }) {
   const scope = useContext(SentimentContext)
   const classes = headlineClasses(scope, queryClass)
+  const actionTarget = useContext(SentimentActionTarget)
   // Whether the Branded line's Details panel is open.
   const [openClass, setOpenClass] = useState<QueryClass | null>(null)
   if (!scope) return null
@@ -437,13 +465,24 @@ export function SentimentHeadlines({ queryClass = 'all', legend = true, manage =
   if (!classes) {
     const settings = scope.settings.data
     if (!manage || !settings?.actions.configure) return null
+    if (actionTarget) return <SentimentControls />
     return <div className="sentiment-headlines-title"><div><h3 className="sentiment-headlines-heading">{SENTIMENT_COPY.title}</h3>{!(settings.enabled && settings.installEnabled) && <p className="sentiment-headlines-subtitle">{SENTIMENT_COPY.states.disabled}</p>}</div><SentimentControls /></div>
   }
   // The header names columns only a loaded class fills. Each figure also names itself to a screen reader.
+  const { provider, location, runIds } = scope.selection
+  const context = contextLabel ?? [
+    provider && providerDisplayName(provider),
+    location === 'none' ? 'No location' : location,
+    scope.runLabel ?? (runIds?.length ? 'Multiple saved checks' : undefined),
+  ].filter(Boolean).join(' · ')
   const columns = scope.hasSourceEvidence && classes.some(value => scope.summaries[value].data)
   return <div className="sentiment-headlines" role="group" aria-label="Favorable answer scores">
-    <div className="sentiment-headlines-title"><div><h3 className="sentiment-headlines-heading">{SENTIMENT_COPY.title}</h3><p className="sentiment-headlines-subtitle">{SENTIMENT_COPY.subtitle}</p></div>{manage && <SentimentControls />}</div>
-    {legend && <SentimentLegend queryClass={queryClass} />}
+    <div className="sentiment-headlines-title">
+      <h3 className="sentiment-headlines-heading">{SENTIMENT_COPY.title}</h3>
+      <p className="sentiment-headlines-subtitle sr-only">{SENTIMENT_COPY.subtitle}</p>
+      {context && <p className="text-copy-13 text-secondary [overflow-wrap:anywhere]">{context}</p>}
+      {manage && <SentimentControls />}
+    </div>
     {columns && <div className="sentiment-headlines-columns" aria-hidden="true"><span className="sentiment-headlines-favorable">{SENTIMENT_COPY.columns.favorable}</span><span className="sentiment-headlines-ratings" title={SENTIMENT_COPY.rated}>{SENTIMENT_COPY.columns.rated}</span></div>}
     {classes.map(value => {
       const query = scope.summaries[value]
@@ -458,6 +497,7 @@ export function SentimentHeadlines({ queryClass = 'all', legend = true, manage =
         </> : query.isError ? <p role="alert" className="sentiment-class-status">Couldn’t load sentiment. <Button variant="ghost" onClick={() => { void query.refetch() }}>Retry</Button></p> : <p role="status" className="sentiment-class-status">Loading sentiment…</p>}
       </div>
     })}
+    {legend && <SentimentLegend queryClass={queryClass} />}
     {queryClass !== 'branded' && <NonBrandCriticism queryClass={queryClass} />}
   </div>
 }
@@ -482,7 +522,7 @@ export function SentimentQueryScore({ queryId, sourceSnapshotIds = [], queryClas
       const label = showLabel && <span className="block text-label-14 text-secondary">{SENTIMENT_COPY.nonBrand.rowLabel}</span>
       // Only a final read establishes "none"; an unrated, pending, failed, canceled or partial row says its state.
       if (!isFinal(value)) return <span className="text-label-14 text-secondary">{label}<span>{stateText(value)}</span></span>
-      return <span className="text-label-14 text-muted">{label}<span aria-hidden="true" title={SENTIMENT_COPY.nonBrand.rowNone}>{EM_DASH}</span><span className="sr-only">{SENTIMENT_COPY.nonBrand.rowNone}</span></span>
+      return <span className="text-label-14 text-muted">{showLabel ? <span className="sr-only">{SENTIMENT_COPY.nonBrand.rowLabel}</span> : null}<span aria-hidden="true" title={SENTIMENT_COPY.nonBrand.rowNone}>{EM_DASH}</span><span className="sr-only">{SENTIMENT_COPY.nonBrand.rowNone}</span></span>
     }
     return <Button type="button" variant="ghost" className="h-auto pointer-coarse:min-h-11 flex-col items-start gap-0 px-1" aria-label={`View unfavorable and mixed answers for ${row.queryText}`} onKeyDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); scope.openEvidence({ ...selection, outcome: CRITICISM_OUTCOMES }, `${row.queryText}, unfavorable and mixed`, event.currentTarget) }}>
       {showLabel && <span className="text-label-14 text-secondary">{SENTIMENT_COPY.nonBrand.rowLabel}</span>}{unfavorable > 0 && <span className="text-label-14 text-negative">{unfavorable} unfavorable</span>}{mixed > 0 && <span className="text-label-14 text-caution">{mixed} mixed</span>}{value.provisional && <span className="text-label-12 text-caution">Provisional</span>}
@@ -506,9 +546,9 @@ function assessmentLabel(item: SentimentAssessmentSummary): string {
 }
 
 /** Read exact source/subject assessments from the two shared class summaries, never per row. */
-export function SentimentAnswerOutcome({ queryId, sourceSnapshotIds, queryClass, provider, model, location, showSubjects = false, showLabel = false }: {
+export function SentimentAnswerOutcome({ queryId, sourceSnapshotIds, queryClass, provider, model, location, showSubjects = false, sharedSubject, showLabel = false }: {
   queryId?: string | null; sourceSnapshotIds: string[]; queryClass?: QueryClass | null
-  provider: string; model?: string | null; location: string | null; showSubjects?: boolean; showLabel?: boolean
+  provider: string; model?: string | null; location: string | null; showSubjects?: boolean; sharedSubject?: string; showLabel?: boolean
 }) {
   const scope = useContext(SentimentContext)
   if (!scope?.configured) return null
@@ -524,7 +564,9 @@ export function SentimentAnswerOutcome({ queryId, sourceSnapshotIds, queryClass,
     {!assessments.length ? <span>{scope.hasSourceEvidence && query?.isPending && sourceSnapshotIds.length ? 'Loading…' : 'Unavailable'}</span> : assessments.map(item => {
       const label = assessmentLabel(item)
       const tone = outcomeTone(item.outcome)
-      const content = <>{showSubjects && <span>{item.subjectLabel} · </span>}<ToneBadge tone={tone} className="max-w-full shrink-0 rounded-none border-0 bg-transparent p-0 text-label-14 [overflow-wrap:normal]">{label}</ToneBadge></>
+      // Keep a distinct subject visible. A single repeated heading already identifies it.
+      const namedAbove = [row!.queryText, sharedSubject].includes(item.subjectLabel)
+      const content = <>{showSubjects && (assessments.length > 1 || !namedAbove) && <span>{item.subjectLabel} · </span>}<ToneBadge tone={tone} className="max-w-full shrink-0 rounded-none border-0 bg-transparent p-0 text-label-14 [overflow-wrap:normal]">{label}</ToneBadge></>
       const selection: SentimentEvidenceSelection = { ...scope.selection, ...summary!.selection, runId: summary!.selection.runId ?? undefined, runIds: summary!.selection.runId ? undefined : summary!.selection.runIds, revision: summary!.selection.revision ?? undefined, evaluationDefinitionId: summary!.selection.evaluationDefinitionId ?? undefined, queryClass: row!.queryClass, queryId: row!.queryId, executionNodeKey: row!.executionNodeKey ?? undefined, assessmentId: item.assessmentId ?? undefined }
       return <div key={JSON.stringify([item.sourceSnapshotId, item.subjectId, item.assessmentId])} className="flex items-center gap-1">
         {item.assessmentId ? <Button type="button" variant="ghost" className="h-auto pointer-coarse:min-h-11 flex-wrap justify-start whitespace-normal px-1 text-left text-button-14" aria-label={`View ${providerDisplayName(item.provider)} sentiment evidence for ${item.subjectLabel}: ${label}`} onKeyDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); scope.openEvidence(selection, `${row!.queryText} · ${providerDisplayName(item.provider)} · ${item.subjectLabel}`, event.currentTarget) }}>{content}</Button> : <span>{content}</span>}
@@ -536,23 +578,43 @@ export function SentimentAnswerOutcome({ queryId, sourceSnapshotIds, queryClass,
 
 function SentimentEvidenceContent({ item }: { item: SentimentEvidenceItem }) {
   const engine = providerDisplayName(item.context.provider)
-  return <article className="space-y-4 border-b border-default py-5 text-label-14 text-secondary">
+  return <article className="space-y-3 border-b border-default py-5 text-copy-14 text-secondary [overflow-wrap:anywhere]">
+    <h3 className="text-heading-16 text-heading">{item.context.queryText}</h3>
     <div className="flex flex-wrap items-center gap-2"><strong className="text-primary">{item.subject.displayName}</strong><ToneBadge tone={outcomeTone(item.outcome)}>{outcomeLabel(item.outcome)}</ToneBadge><span>{CLASS_LABEL[item.context.queryClass]}</span><span>Answered by <span className="text-primary">{engine}</span>{item.context.servedModel && item.context.servedModel !== openRouterRouteModel(item.context.provider) ? ` (${openRouterRouteModel(item.context.provider) ? formatModelName(item.context.servedModel) : item.context.servedModel})` : ''}</span><span>{item.context.location ?? 'No location'}</span></div>
     {item.reason && <p>{item.reason}</p>}
     <section><h3 className="mb-2 text-heading">Conclusion evidence</h3>{item.conclusion.length ? item.conclusion.map(span => <blockquote className="mb-2 border-l border-strong pl-3 text-primary" key={`${span.id}:${span.start}`}>{span.text}</blockquote>) : <p>No valid conclusion evidence is available.</p>}</section>
     <section><h3 className="mb-2 text-heading">Complaint evidence</h3>{item.complaint?.length ? item.complaint.map(span => <blockquote className="mb-2 border-l border-strong pl-3 text-primary" key={`${span.id}:${span.start}`}>{span.text}</blockquote>) : <p>No complaint was identified.</p>}</section>
     <details>
-      <summary className="cursor-pointer">Original answer from {engine}</summary>
+      <summary className="cursor-pointer py-2 text-label-14-strong text-heading">Original answer from {engine}</summary>
       <div className="mt-2 break-words text-primary">
         <Suspense fallback={<span role="status">Loading answer…</span>}>
           <AnswerMarkdown headingLevel={4}>{item.sourceText}</AnswerMarkdown>
         </Suspense>
       </div>
     </details>
-    <details><summary className="cursor-pointer">Assessment provenance</summary><dl className="mt-3 space-y-2 break-all"><dt>Query</dt><dd>{item.context.queryText}</dd><dt>Subject</dt><dd>{item.subject.displayName} ({item.subject.id})</dd><dt>Run</dt><dd>{item.runId}</dd><dt>Revision</dt><dd>{item.context.revision ?? 'Unavailable'}</dd><dt>Evaluator</dt><dd>{item.returnedModel ?? 'Unavailable'}</dd><dt>Evaluation definition</dt><dd>{item.evaluationDefinitionId}</dd><dt>Source snapshot</dt><dd>{item.sourceSnapshotId}</dd><dt>Source hash</dt><dd>{item.sourceTextHash}</dd>{item.context.usageEdges.map((edge, index) => <div key={index}><dt>Assignment</dt><dd>Target {edge.targetId}; Property {edge.propertyId ?? 'None'}; market {edge.marketId ?? 'None'}; {edge.queryClass}</dd></div>)}</dl></details>
+    <details><summary className="cursor-pointer py-2 text-label-14-strong">Assessment provenance</summary><dl className="mt-3 space-y-2 break-all"><dt>Subject</dt><dd>{item.subject.displayName} ({item.subject.id})</dd><dt>Run</dt><dd>{item.runId}</dd><dt>Revision</dt><dd>{item.context.revision ?? 'Unavailable'}</dd><dt>Evaluator</dt><dd>{item.returnedModel ?? 'Unavailable'}</dd><dt>Evaluation definition</dt><dd>{item.evaluationDefinitionId}</dd><dt>Source snapshot</dt><dd>{item.sourceSnapshotId}</dd><dt>Source hash</dt><dd>{item.sourceTextHash}</dd>{item.context.usageEdges.map((edge, index) => <div key={index}><dt>Assignment</dt><dd>Target {edge.targetId}; Property {edge.propertyId ?? 'None'}; market {edge.marketId ?? 'None'}; {edge.queryClass}</dd></div>)}</dl></details>
   </article>
 }
-function SentimentQueryEvidence({ projectName, selection }: { projectName: string; selection: SentimentEvidenceSelection }) {
+function SentimentQueryEvidence({ projectName, selection, properties }: {
+  projectName: string
+  selection: SentimentEvidenceSelection
+  properties: SentimentSummary['breakdowns']
+}) {
+  const [property, setProperty] = useState('')
+  return <>
+    {properties.length > 0 && <label className="mt-4 grid gap-2 text-label-13 text-secondary">
+      Criticized property
+      <select value={property} onChange={event => setProperty(event.target.value)}
+        className="min-h-9 w-full min-w-0 rounded-md border border-default bg-surface px-3 text-label-14 text-primary pointer-coarse:min-h-11">
+        <option value="">All properties in this view</option>
+        {properties.map(row => <option key={row.key} value={row.key}>{row.label}</option>)}
+      </select>
+    </label>}
+    <SentimentEvidencePage key={property} projectName={projectName} selection={property ? propertyEvidence(selection, property) : selection} />
+  </>
+}
+
+function SentimentEvidencePage({ projectName, selection }: { projectName: string; selection: SentimentEvidenceSelection }) {
   const [cursor, setCursor] = useState<string | undefined>()
   const query = useQuery({ queryKey: sentimentQueryKey(projectName, 'evidence', selection, cursor), queryFn: () => fetchSentimentEvidence(projectName, selection, cursor), retry: false })
   if (query.isPending) return <p role="status" className="mt-4 text-copy-14 text-secondary">Loading sentiment evidence…</p>

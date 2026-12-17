@@ -306,7 +306,7 @@ export function ScheduleSection({ projectName }: { projectName: string }) {
   }
 
   return (
-    <section className="page-section-divider">
+    <section id="scheduled-runs" tabIndex={-1} className="page-section-divider scroll-mt-24">
       <div className="section-head section-head-inline">
         <div>
           <h2>Scheduled runs</h2>

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import { MentionShare, type MentionShareBreakdownVm } from '../src/components/project/MentionShare.js'
 import { METRIC_TONE_TEXT_CLASS } from '../src/lib/tone-helpers.js'
 import type { ProjectCommandCenterVm } from '../src/view-models.js'
@@ -75,25 +75,24 @@ function lopsided(): Summary {
 }
 
 function renderShare(over: Partial<Summary> = {}, competitorDomains = ['rival-one.example']) {
-  return render(
-    <MentionShare
-      summary={{ ...lopsided(), ...over }}
-      projectLabel="Acme Tanks"
-      competitorDomains={competitorDomains}
-    />,
-  )
+  const card = (queryClass: 'non-brand' | 'branded' | 'all' | 'unknown') => <MentionShare
+    summary={{ ...lopsided(), ...over }}
+    projectLabel="Acme Tanks"
+    competitorDomains={competitorDomains}
+    queryClass={queryClass}
+  />
+  const { rerender } = render(card(over.scope === 'pooled' ? 'all' : 'non-brand'))
+  return (queryClass: 'non-brand' | 'branded' | 'all' | 'unknown') => rerender(card(queryClass))
 }
 
 function block(): HTMLElement {
   return document.querySelector('.mention-share') as HTMLElement
 }
 
-describe('MentionShare class control', () => {
+describe('MentionShare report class', () => {
   it('defaults to non-brand and never shows the branded figure beside it', () => {
     renderShare()
-    const group = screen.getByRole('radiogroup')
-    expect(within(group).getByRole('radio', { name: 'Non-brand' }).getAttribute('aria-checked')).toBe('true')
-    expect(within(group).getByRole('radio', { name: 'Branded' }).getAttribute('aria-checked')).toBe('false')
+    expect(screen.queryByRole('radiogroup')).toBeNull()
 
     // The competitive figure, and only it, through the shared percent format.
     expect(block().querySelector('.mention-share-value')?.textContent).toBe('10.0%')
@@ -131,8 +130,8 @@ describe('MentionShare class control', () => {
   })
 
   it('switching to Branded swaps the denominator, the caption word, and the rows together', () => {
-    renderShare()
-    fireEvent.click(screen.getByRole('radio', { name: 'Branded' }))
+    const select = renderShare()
+    select('branded')
 
     expect(block().querySelector('.mention-share-value')?.textContent).toBe('100%')
     expect(block().textContent).toContain('Branded · 20 of 20 brand mentions')
@@ -154,10 +153,10 @@ describe('MentionShare class control', () => {
     // Resolved from the shared tone map so the assertion tracks the design
     // tokens rather than pinning a literal colour class.
     const negative = METRIC_TONE_TEXT_CLASS.negative
-    renderShare()
+    const select = renderShare()
     expect(block().querySelector('.mention-share-value')!.className).toContain(negative)
 
-    fireEvent.click(screen.getByRole('radio', { name: 'Branded' }))
+    select('branded')
     const brandedValue = block().querySelector('.mention-share-value')!
     expect(brandedValue.className).toContain('text-secondary')
     expect(brandedValue.className).not.toContain(negative)
@@ -176,11 +175,14 @@ describe('MentionShare class control', () => {
     expect(block().textContent).not.toContain('Branded')
   })
 
-  it('hides the control when the project has no branded queries at all', () => {
-    renderShare({ branded: breakdown() })
+  it('a link to an empty branded class cannot substitute the non-brand ranking', () => {
+    const select = renderShare({ branded: breakdown() })
     expect(screen.queryByRole('radiogroup')).toBeNull()
     expect(block().querySelector('.mention-share-class')?.textContent).toBe('Non-brand')
     expect(block().textContent).toContain('Non-brand · 1 of 10 brand mentions')
+    select('branded')
+    expect(block().textContent).toContain('No branded queries')
+    expect(screen.queryByRole('table')).toBeNull()
   })
 
   it('renders no share figure and no ranking when there is no competitive frame', () => {
@@ -191,18 +193,14 @@ describe('MentionShare class control', () => {
     expect(block().textContent).toContain('you were named in 1 of 32 answers')
   })
 
-  it('arrow keys move the selection across the two classes and wrap', () => {
-    renderShare()
-    const group = screen.getByRole('radiogroup')
-    const branded = within(group).getByRole('radio', { name: 'Branded' })
-
-    fireEvent.keyDown(group, { key: 'ArrowRight' })
-    expect(branded.getAttribute('aria-checked')).toBe('true')
-    expect(block().textContent).toContain('Branded ·')
-
-    // Wraps back around rather than dead-ending.
-    fireEvent.keyDown(group, { key: 'ArrowRight' })
-    expect(within(group).getByRole('radio', { name: 'Non-brand' }).getAttribute('aria-checked')).toBe('true')
+  it('shows both labeled rankings for All and never reuses a ranking for an unavailable class', () => {
+    const select = renderShare()
+    select('all')
+    expect([...document.querySelectorAll('.mention-share-caption')].map(label => label.textContent))
+      .toEqual(['Non-brand · 1 of 10 brand mentions', 'Branded · 20 of 20 brand mentions'])
+    select('unknown')
+    expect(screen.queryByRole('table')).toBeNull()
+    expect(screen.getByText('Mention share is unavailable for this query type.')).toBeTruthy()
   })
 
   it('distinguishes a failed overview fetch from a project that has never swept', () => {
@@ -229,8 +227,6 @@ describe('MentionShare class control', () => {
     // to be a sibling. Nesting it made the h3 announce the whole methodology.
     expect(heading.textContent).toBe('Mention share')
     expect(heading.querySelector('button')).toBeNull()
-    // And the radiogroup is still labelled by it.
-    expect(screen.getByRole('radiogroup').getAttribute('aria-labelledby')).toBe(heading.id)
   })
 
   it('renders a truthful state instead of vanishing when a run named nobody', () => {
@@ -250,12 +246,12 @@ describe('MentionShare empty-class copy', () => {
     // The default selection is non-brand, which is empty here, but 20 branded
     // snapshots sit one click away. "none tracked" would contradict the control
     // beside it, and the server already names this state.
-    renderShare({ breakdown: breakdown() })
+    const select = renderShare({ breakdown: breakdown() })
     expect(block().querySelector('.mention-share-value-text')?.textContent).toBe('No non-brand queries')
     expect(block().textContent).toContain('every tracked query names your brand')
     expect(block().textContent).not.toContain('none tracked')
     // The branded data is reachable, and reads normally once selected.
-    fireEvent.click(screen.getByRole('radio', { name: 'Branded' }))
+    select('branded')
     expect(block().querySelector('.mention-share-value')?.textContent).toBe('100%')
   })
 
@@ -295,6 +291,10 @@ describe('MentionShare ranking semantics', () => {
     expect(rows.map(row => row.querySelector('.mention-share-count')?.textContent)).toEqual(['1', '9'])
     // formatPercent of the server fraction: a sliver and a near-whole keep their edges.
     expect(rows.map(row => row.querySelector('.mention-share-share')?.textContent)).toEqual(['<0.1%', '>99.9%'])
+    // A positive minimum width would turn a 0.04% share into a much larger mark.
+    const widths = rows.map(row => parseFloat(row.querySelector<HTMLElement>('.mention-share-bar-fill')?.style.width ?? ''))
+    expect(widths[0]).toBeCloseTo(0.04, 5)
+    expect(widths[1]).toBeCloseTo(99.96, 5)
     // The caption's denominator is the server's combined count, not a client sum.
     expect(block().textContent).toContain('Non-brand · 1 of 10 brand mentions')
   })

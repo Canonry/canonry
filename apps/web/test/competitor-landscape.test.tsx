@@ -103,20 +103,20 @@ describe('CompetitorLandscape', () => {
   test('reads ainyc as the approved card: you and the tracked competitor, the rest in a closed Details', () => {
     const { container } = renderLandscape({ landscape: ainycLandscape(), canWrite: false })
 
-    expect(screen.getByRole('heading', { name: 'Competitors over time' })).toBeTruthy()
-    expect(container.querySelector('.av-card-meta')?.textContent).toBe('Non-brand · last 30 days · tracked competitors only')
-    expect(within(grid()).getAllByRole('columnheader').map(cell => cell.textContent)).toEqual(['Brand', 'Type', 'Mention share', 'Named', 'Cited'])
+    expect(screen.getByRole('heading', { name: 'Competitors' })).toBeTruthy()
+    expect(container.querySelector('.av-card-meta')?.textContent).toBe('Non-brand · Tracked competitors · 88 answers')
+    expect(within(grid()).getAllByRole('columnheader').map(cell => cell.textContent)).toEqual(['Brand', 'Mention share', 'Mentioned', 'Cited'])
 
     const you = gridRow(YOU)
-    expect(you.textContent).toBe('Canonry (you)Your brand31.7%13 of 8817 of 88')
+    expect(you.textContent).toBe('Canonry (you)31.7%13 of 8817 of 88')
     const ownHeader = within(you).getByRole('rowheader', { name: 'Canonry (you)' })
     expect(ownHeader.querySelector('.av-of')?.textContent).toBe('(you)')
-    expect(within(you).getAllByRole('cell')[0]!.textContent).toBe('Your brand')
-    // 31.7% sits in the mention-share caution band, and the whole row reads in it.
-    expect(you.querySelectorAll('.text-caution-400')).toHaveLength(3)
+    // 31.7% sits in the mention-share caution band, which applies only to share.
+    expect(you.querySelectorAll('.text-caution-400')).toHaveLength(1)
     const rival = gridRow('pbjmarketing.com')
-    expect(rival.textContent).toBe('pbjmarketing.comCompetitor68.3%28 of 8828 of 88')
-    expect(within(rival).getAllByRole('cell')[0]!.textContent).toBe('Competitor')
+    expect(rival.textContent).toBe('pbjmarketing.com68.3%28 of 8828 of 88')
+    // History sends percentages, unlike the latest-check fractions.
+    expect([you, rival].map(tr => tr.querySelector<HTMLElement>('.mention-share-bar-fill')?.style.width)).toEqual(['31.707317%', '68.292683%'])
     expect(rival.querySelector('.text-caution-400')).toBeNull()
     expect(within(grid()).getAllByRole('rowheader')).toHaveLength(2)
 
@@ -129,10 +129,12 @@ describe('CompetitorLandscape', () => {
       // No other competitor site; the 59 company names are listed separately.
       'Other competitors seen: none',
       'Incomplete source lists: 2 answers, not counted as misses',
+      'Brand types and aliases',
       'Sample pages cited',
       'Company names in answers: top 50 of 59',
       'Other sites cited: top 100',
     ])
+    expect(details.textContent).toContain('Competitor · pbjmarketing.com')
     expect(container.textContent).not.toMatch(/not tracked|Share of voice/)
     expect(bullets).not.toContain('Tracked competitors only')
 
@@ -195,7 +197,11 @@ describe('CompetitorLandscape', () => {
     const onUnpin = vi.fn()
     renderLandscape({ onPin, onUnpin })
 
-    const unpinButton = screen.getByRole('button', { name: 'Unpin pinned.example' })
+    expect(within(grid()).queryByRole('button')).toBeNull()
+    const manage = screen.getByText('Manage competitors').closest('details')!
+    expect(manage.open).toBe(false)
+    fireEvent.click(within(manage).getByText('Manage competitors'))
+    const unpinButton = within(manage).getByRole('button', { name: 'Unpin pinned.example' })
     fireEvent.click(unpinButton)
     await waitFor(() => expect(unpinButton).toHaveProperty('disabled', false))
     expect(onUnpin).toHaveBeenCalledTimes(1)
@@ -209,7 +215,7 @@ describe('CompetitorLandscape', () => {
 
     for (const access of [{ canWrite: false, isEmbed: false }, { canWrite: true, isEmbed: true }]) {
       renderLandscape({ ...access, landscape: landscape({ observed: observedRows(8) }) })
-      expect(within(grid()).getAllByRole('columnheader')).toHaveLength(5)
+      expect(within(grid()).getAllByRole('columnheader')).toHaveLength(4)
       expect(screen.queryByRole('button', { name: /^(Pin|Unpin) / })).toBeNull()
       expect(screen.queryByText('Manage competitors')).toBeNull()
       expect(screen.getByRole('table', { name: 'Other competitors seen' })).toBeTruthy()
@@ -237,7 +243,7 @@ describe('CompetitorLandscape', () => {
     // 20 answers with text plus 2 that kept only a source list.
     renderLandscape()
     const you = gridRow(YOU)
-    expect(you.textContent).toBe('Canonry (you)Your brand50.0%4 of 207 of 22')
+    expect(you.textContent).toBe('Canonry (you)50.0%4 of 207 of 22')
   })
 
   test.each([
@@ -258,6 +264,7 @@ describe('CompetitorLandscape', () => {
 
     const brandRow = gridRow(YOU)
     expect(within(brandRow).getAllByText('Not measured')).toHaveLength(3)
+    expect(brandRow.querySelector('.mention-share-bar')).toBeNull()
     expect(brandRow.textContent).not.toMatch(/(^|[^\d.])0(\.0)?%/)
 
     rerender(<CompetitorLandscape {...props} landscape={landscape({
@@ -266,7 +273,8 @@ describe('CompetitorLandscape', () => {
       evidence: { ...emptyEvidence, answeredResults: 1 },
     })} />)
     // A measured zero share is exact, so it reads 0% with no decimal.
-    expect(gridRow(YOU).textContent).toBe('Canonry (you)Your brand0%0 of 10 of 1')
+    expect(gridRow(YOU).textContent).toBe('Canonry (you)0%0 of 10 of 1')
+    expect(gridRow(YOU).querySelector<HTMLElement>('.mention-share-bar-fill')?.style.width).toBe('0%')
   })
 
   test('shows stored source URLs for other competitors, never a link to latest evidence', () => {
@@ -286,8 +294,9 @@ describe('CompetitorLandscape', () => {
     const onWindowChange = vi.fn()
     const { container } = renderLandscape({ onWindowChange, window: '90d', landscape: landscape({ window: '90d' }) })
 
-    expect(container.querySelector('.av-card-meta')?.textContent).toBe('Non-brand · last 90 days · tracked competitors only')
+    expect(container.querySelector('.av-card-meta')?.textContent).toBe('Non-brand · Tracked competitors')
     const control = screen.getByRole('radiogroup', { name: 'Competitors over time window' })
+    expect(within(control).getByRole('radio', { name: '90 days', checked: true })).toBeTruthy()
     expect(within(control).getAllByRole('radio').map(option => option.textContent)).toEqual(['7 days', '30 days', '90 days', 'All'])
     fireEvent.keyDown(control, { key: 'ArrowLeft' })
     expect(onWindowChange).toHaveBeenCalledWith('30d')
@@ -368,7 +377,7 @@ describe('CompetitorLandscape', () => {
   test('names an Advanced Measurement market in the card meta', () => {
     const { container } = renderLandscape({ scopeLabel: 'North market' })
 
-    expect(container.querySelector('.av-card-meta')?.textContent).toBe('North market · Non-brand · last 30 days · tracked competitors only')
+    expect(container.querySelector('.av-card-meta')?.textContent).toBe('North market · Non-brand · Tracked competitors')
     expect(screen.getAllByRole('table', { name: 'Competitors over time' })).toHaveLength(1)
   })
 
@@ -393,12 +402,13 @@ describe('CompetitorLandscape', () => {
 })
 
 test('explains unmeasured share without hiding counts', () => {
-  const data = landscape({ basis: null, availability: 'not-measured', reason: 'no-competitors', pinned: [], observed: [], project: row({ surfaceClass: 'own', mentionCount: 34, shareOfVoice: null }) })
+  const data = landscape({ basis: null, availability: 'not-measured', reason: 'no-competitors', pinned: [], observed: [], project: row({ surfaceClass: 'own', mentionCount: 34, shareOfVoice: 100 }) })
   const { container } = renderLandscape({ landscape: data })
   expect(screen.getByText('Mention share: no competitors configured')).toBeTruthy()
   expect(within(gridRow(YOU)).getByText('Not measured')).toBeTruthy()
   expect(within(gridRow(YOU)).getByText('34')).toBeTruthy()
   expect(detailsList(container).bullets).not.toContain('Tracked competitors only')
+  expect(grid().querySelector('.mention-share-bar')).toBeNull()
   // Neither the one-decimal nor the exact-100 form of a share may appear.
   expect(screen.queryByText(/100(\.0)?%/)).toBeNull()
 })
@@ -412,8 +422,10 @@ test('an observed basis puts the admitted competitors in the grid and says so', 
   ]) {
     const { container } = renderLandscape({ landscape: landscape({ basis: 'observed', pinned: [], observed: fixture.observed }) })
     expect(within(grid()).getAllByRole('rowheader').map(cell => cell.textContent)).toEqual(['Canonry (you)', 'Rival admitted.example'])
-    expect(screen.getByRole('button', { name: 'Pin admitted.example' })).toBeTruthy()
-    expect(container.querySelector('.av-card-meta')?.textContent).toBe('Non-brand · last 30 days · observed competitors only')
+    const manage = screen.getByText('Manage competitors').closest('details')!
+    fireEvent.click(within(manage).getByText('Manage competitors'))
+    expect(within(manage).getByRole('button', { name: 'Pin admitted.example' })).toBeTruthy()
+    expect(container.querySelector('.av-card-meta')?.textContent).toBe('Non-brand · Observed competitors')
     expect(detailsList(container).bullets).toEqual(expect.arrayContaining([
       'Mention share: you 4, admitted.example 6 of 11 brand mentions',
       fixture.otherNote,
@@ -425,15 +437,15 @@ test('an observed basis puts the admitted competitors in the grid and says so', 
 
 test('explains why a class must be selected, and never tones a pooled share', () => {
   const { container } = renderLandscape({ landscape: landscape({
-    availability: 'not-measured',
+    // A pooled response cannot supply a valid share, even with retained figures.
     reason: 'select-query-class',
-    project: row({ shareOfVoice: null }),
-    pinned: [],
-    observed: [],
     filters: { scope: 'project', groupKey: null, provider: null, queryClass: 'all', location: null, runId: null },
   }) })
   expect(screen.getByText('Mention share: no query type selected')).toBeTruthy()
-  expect(container.querySelector('.av-card-meta')?.textContent).toBe('All queries · last 30 days · tracked competitors only')
+  expect(grid().querySelector('.mention-share-bar')).toBeNull()
+  expect(within(gridRow(YOU)).getByText('Not measured')).toBeTruthy()
+  expect(within(gridRow(YOU)).getByText('4')).toBeTruthy()
+  expect(container.querySelector('.av-card-meta')?.textContent).toBe('All queries · Tracked competitors')
   expect(gridRow(YOU).querySelector('.text-caution-400, .text-negative-400, .text-positive-400')).toBeNull()
 })
 
@@ -473,7 +485,7 @@ describe('CompetitorLandscape restored figures (a cleanup never removes data)', 
 
   test('says in the tooltip that company names are observations', () => {
     renderLandscape()
-    const heading = screen.getByRole('heading', { name: 'Competitors over time' })
+    const heading = screen.getByRole('heading', { name: 'Competitors' })
     const tip = heading.parentElement!.querySelector('button[aria-label]')!.getAttribute('aria-label')!
     expect(tip).toContain('Company names in answers are observations. Only competitor sites count toward mention share.')
   })
@@ -518,9 +530,13 @@ test('shows a pinned competitor\'s curated aliases beside its domain, and only o
     competitorAliases: { 'spoketuneworks.example': ['TuneSpoke', 'Tune Spoke'], 'observed.example': ['Ignored'] },
   })
   const grid = screen.getByRole('table', { name: 'Competitors over time' })
-  const pinnedRow = within(grid).getByRole('rowheader', { name: /spoketuneworks\.example/ })
-  expect(pinnedRow.textContent).toBe('spoketuneworks.exampleAlso named TuneSpoke, Tune Spoke')
-  expect(within(grid).queryByText(/Ignored/)).toBeNull()
+  expect(within(grid).getByRole('rowheader', { name: 'spoketuneworks.example' })).toBeTruthy()
+  const summary = screen.getByText('Brand types and aliases')
+  fireEvent.click(screen.getByText('Details'))
+  fireEvent.click(summary)
+  const pinnedRow = within(summary.closest('details')!).getByRole('listitem')
+  expect(pinnedRow.textContent).toBe('Competitor · spoketuneworks.exampleAlso named TuneSpoke, Tune Spoke')
+  expect(screen.queryByText(/Ignored/)).toBeNull()
 })
 
 test('labels a pinned competitor\'s answer-derived names "auto" after its curated aliases', () => {
@@ -532,8 +548,12 @@ test('labels a pinned competitor\'s answer-derived names "auto" after its curate
     competitorAutoAliases: { 'spoketuneworks.example': ['Spoke Tune Works Co'] },
   })
   const grid = screen.getByRole('table', { name: 'Competitors over time' })
-  const pinnedRow = within(grid).getByRole('rowheader', { name: /spoketuneworks\.example/ })
-  expect(pinnedRow.textContent).toBe('spoketuneworks.exampleAlso named TuneSpoke, Spoke Tune Works Co (auto)')
+  expect(within(grid).getByRole('rowheader', { name: 'spoketuneworks.example' })).toBeTruthy()
+  const summary = screen.getByText('Brand types and aliases')
+  fireEvent.click(screen.getByText('Details'))
+  fireEvent.click(summary)
+  const pinnedRow = within(summary.closest('details')!).getByRole('listitem')
+  expect(pinnedRow.textContent).toBe('Competitor · spoketuneworks.exampleAlso named TuneSpoke, Spoke Tune Works Co (auto)')
   expect(within(pinnedRow).getByTitle("Detected automatically from this project's stored answers").textContent).toBe(' (auto)')
 })
 

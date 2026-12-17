@@ -1,9 +1,13 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback, useId } from 'react'
-import { Check, ChevronDown, RefreshCw, Trash2 } from 'lucide-react'
-import { useNavigate, useParams, useSearch } from '@tanstack/react-router'
+import { Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback, useId } from 'react'
+import { createPortal } from 'react-dom'
+import { SentimentActionTarget } from '../components/project/SentimentSection.js'
+import { ChartNoAxesColumn, Check, ChevronDown, RefreshCw, Settings, Trash2 } from 'lucide-react'
+import { ProjectSidebarLinks, projectNavigation, sectionSearch, type ProjectTabItem } from '../components/layout/ProjectSidebarLinks.js'
+import { ProjectNavigationSlot } from '../contexts/dashboard-context.js'
+import { useLocation, useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { Link } from '@tanstack/react-router'
 
-import { carryVisibilitySearch, measurementViewSearch, parseMeasurementViewSearch, parseVisibilitySelection, patchVisibilitySelection, shouldResetMeasurementView } from '../lib/measurement-view-url.js'
+import { carryVisibilitySearch, measurementViewSearch, parseMeasurementViewSearch, parseVisibilitySelection, patchVisibilitySelection, shouldResetMeasurementView, type VisibilitySelectionState } from '../lib/measurement-view-url.js'
 import {
   canUseResearchWorkspace,
   effectiveQueryWorkspace,
@@ -12,10 +16,10 @@ import {
   projectScopeSlot,
   selectedScopeOption,
   unavailableTrackingScope,
-  type QueryWorkspace,
+  queryWorkspaceFromSearch,
 } from '../lib/project-scope.js'
 import { useQueryClient } from '@tanstack/react-query'
-import { COMPETITOR_BULK_ADD_REFUSAL_REASON, COMPETITOR_BULK_ADD_WINDOW_HOURS, compileQueryClassifier, effectiveBrandNames, normalizeQueryText, parseVisibilityReportScopeErrorDetails, RunKinds, RunStatuses, UserRoles } from '@canonry/canonry-contracts'
+import { COMPETITOR_BULK_ADD_REFUSAL_REASON, COMPETITOR_BULK_ADD_WINDOW_HOURS, compileQueryClassifier, effectiveBrandNames, normalizeQueryText, parseVisibilityReportScopeErrorDetails, providerConnectionName, RunKinds, RunStatuses, untrackedQueryTexts } from '@canonry/canonry-contracts'
 import type { CloudRunTrafficSetup, MeasurementOverviewSort, RunPreviewDto } from '@canonry/canonry-contracts'
 
 import { Button } from '../components/ui/button.js'
@@ -48,6 +52,8 @@ import { ProviderBadge } from '../components/shared/ProviderBadge.js'
 import { ToneBadge } from '../components/shared/ToneBadge.js'
 import { sentimentSelectionFromVisibility, sentimentSelectionForSimpleEvidence } from '../queries/sentiment.js'
 import { useVisibilityReportFirstPage } from '../queries/use-visibility-report-first-page.js'
+import { ProviderSettings } from '../components/project/AnalyticsSources.js'
+import { Ga4Management } from '../components/project/ActivitySection.js'
 import { VisibilityScopePicker } from '../components/project/VisibilityScopePicker.js'
 import {
   advancedMeasurementSetupActionLabel,
@@ -67,6 +73,7 @@ import type { QueryClassLookup } from '../lib/answer-movement.js'
 import { addToast } from '../lib/toast-store.js'
 import { asyncHandler } from '../lib/async-handler.js'
 import { ManagedSweepStatus, managedSweepDate } from '../components/project/ManagedSweepStatus.js'
+import { previewUsesProviderAccount } from '../components/setup/FirstCheckReview.js'
 import { RunAdmissionNoticeView, RunPreviewSummary, useRunAdmission, useRunPreview } from '../components/project/RunAdmissionNotice.js'
 import { providerDisplayName } from '../lib/visibility-trend-helpers.js'
 import {
@@ -92,7 +99,7 @@ import {
   type ApiGoogleConnection,
   type ApiProject,
 } from '../api.js'
-import { effectiveEmbedProjectTabs, embedQueryLimit, isEmbedProjectTabAllowed, resolveProjectPageTab } from '../embed.js'
+import { resolveProjectPageTab } from '../embed.js'
 import {
   getApiV1CdpStatusOptions,
   getApiV1ProjectsByNameBingStatusOptions,
@@ -105,6 +112,8 @@ import {
   getApiV1ProjectsByNameAgentReadinessRunsOptions,
   getApiV1ProjectsByNameMeasurementReportOptions,
   getApiV1ProjectsByNameMeasurementSetupOptions,
+  getApiV1ProjectsByNameSetupQueryKey,
+  getApiV1ProjectsByNameRunPreviewQueryKey,
   getApiV1ProjectsByNameQueriesOptions,
   getApiV1ProjectsByNameQueryTrackingOptions,
   getApiV1ProjectsByNameQueryKey,
@@ -123,12 +132,14 @@ import {
   normalizeProviderName,
   resolveAiVisibilityProviderReadiness,
 } from '../lib/ai-visibility-provider-readiness.js'
+import { evidenceByLocation } from '../build-dashboard.js'
 import type { ProjectCommandCenterVm, RunHistoryPoint } from '../view-models.js'
 
 export type ProjectPageTab = 'overview' | 'portfolio' | 'search-console' | 'seo-data' | 'journeys' | 'conversions' | 'local' | 'queries' | 'client-queries' | 'discovery' | 'activity' | 'traffic' | 'backlinks' | 'agent-readiness' | 'history' | 'settings'
 
-export function ProjectSweepConfirmation({ open, projectLabel, onOpenChange, onConfirm, onClosed, disabled, leftOut = [], preview, previewPending = false, previewFailed = false, onRetryPreview = () => {} }: {
+export function ProjectSweepConfirmation({ open, projectName, projectLabel, onOpenChange, onConfirm, onClosed, disabled, leftOut = [], preview, previewPending = false, previewFailed = false, onRetryPreview = () => {} }: {
   open: boolean
+  projectName?: string
   projectLabel: string
   onOpenChange: (open: boolean) => void
   onConfirm: () => void
@@ -148,13 +159,13 @@ export function ProjectSweepConfirmation({ open, projectLabel, onOpenChange, onC
       <div className="space-y-2">
         <Dialog.Title className="text-heading-20 text-heading">Review AI Visibility check</Dialog.Title>
         <Dialog.Description className="text-copy-14 text-secondary">
-          Checks {projectLabel} using the scope below. View filters do not limit the check. Provider charges apply.
+          Checks {projectLabel} using the scope below. View filters do not limit the check.{previewUsesProviderAccount(preview) ? ' Provider charges may apply.' : null}
           {leftOut.length > 0
             ? ` ${leftOut.map(name => providerDisplayName(name)).join(' and ')} ${leftOut.length === 1 ? 'is' : 'are'} left out: ${leftOut.length === 1 ? 'it keeps failing on its account' : 'they keep failing on their accounts'}.`
             : null}
         </Dialog.Description>
       </div>
-      <div className="mt-5"><RunPreviewSummary preview={preview} pending={previewPending} failed={previewFailed} onRetry={onRetryPreview} /></div>
+      <div className="mt-5"><RunPreviewSummary preview={preview} pending={previewPending} failed={previewFailed} onRetry={onRetryPreview} queryReview={{ projectName }} /></div>
       <p className="mt-4 text-copy-13 text-secondary">Runs once. Your schedule stays unchanged.</p>
       <div className="mt-6 flex flex-wrap gap-3">
         <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
@@ -577,7 +588,7 @@ function OverviewDisclosure({
 }: {
   id?: string
   title: string
-  meta?: string
+  meta?: React.ReactNode
   defaultOpen?: boolean
   children: React.ReactNode
 }) {
@@ -818,45 +829,20 @@ export function ProjectPage(props: { tab: ProjectPageTab }) {
   />
 }
 
-export type ProjectTabItem = { key: ProjectPageTab; label: string; href: string }
-
-/**
- * The project sections in tab-row order. The row keeps the sections an
- * operator returns to, AI Visibility first and Queries last; the rest open
- * from More, and a narrow panel moves the row's later sections into More too.
- * `key` is a wire value for embed allowlists and saved URLs. Journeys reads
- * private visitor evidence, so view-only accounts never get it, and it is
- * absent from the embed allowlist, so embeds drop it too.
- */
-export function projectSectionTabs(projectTabBase: string, { journeys }: { journeys: boolean }): { primary: ProjectTabItem[]; overflow: ProjectTabItem[] } {
-  return {
-    primary: [
-      { key: 'overview', label: 'AI Visibility', href: projectTabBase },
-      { key: 'search-console', label: 'Search engines', href: `${projectTabBase}/search-console` },
-      { key: 'seo-data', label: 'SEO', href: `${projectTabBase}/seo-data` },
-      { key: 'activity', label: 'Activity', href: `${projectTabBase}/activity` },
-      // `agent-readiness` is the route and embed token; the retired `/technical-aeo`
-      // route redirects here, and embeds that still list `technical-aeo` keep the tab.
-      { key: 'agent-readiness', label: 'Agent Readiness', href: `${projectTabBase}/agent-readiness` },
-      ...(journeys ? [{ key: 'journeys' as const, label: 'Journeys', href: `${projectTabBase}/journeys` }] : []),
-      { key: 'traffic', label: 'Server traffic', href: `${projectTabBase}/traffic` },
-      { key: 'queries', label: 'Queries', href: `${projectTabBase}/queries` },
-    ],
-    overflow: [
-      { key: 'conversions', label: 'Conversions', href: `${projectTabBase}/conversions` },
-      { key: 'local', label: 'Local presence', href: `${projectTabBase}/local` },
-      { key: 'backlinks', label: 'Backlinks', href: `${projectTabBase}/backlinks` },
-      { key: 'history', label: 'Change history', href: `${projectTabBase}/history` },
-    ],
-  }
-}
-
-export function ProjectSubnav({ items, overflowItems, settingsItem, activeTab }: {
+type ProjectNavigationProps = {
   items: ProjectTabItem[]
   overflowItems: ProjectTabItem[]
   settingsItem: ProjectTabItem | null
   activeTab: ProjectPageTab
-}) {
+}
+
+export function ProjectSubnav(props: ProjectNavigationProps) {
+  const slot = useContext(ProjectNavigationSlot)
+  if (!slot) return <ProjectTabRow {...props} />
+  return createPortal(<ProjectSidebarLinks {...props} />, slot)
+}
+
+function ProjectTabRow({ items, overflowItems, settingsItem, activeTab }: ProjectNavigationProps) {
   const navRef = useRef<HTMLElement>(null)
   const measurementRef = useRef<HTMLDivElement>(null)
   const [layout, setLayout] = useState<{ visibleKeys: ProjectPageTab[]; settingsInMore: boolean } | null>(null)
@@ -943,7 +929,7 @@ export function ProjectSubnav({ items, overflowItems, settingsItem, activeTab }:
         <Link
           key={item.key}
           to={item.href}
-          search={previous => ({ ...previous, onboarding: undefined })}
+          search={previous => sectionSearch(item.key, previous)}
           // AI Visibility is the project root, the parent of every other
           // section. The router's default prefix match would mark it current
           // on every section too, so only an exact match counts; `activeTab`
@@ -960,7 +946,7 @@ export function ProjectSubnav({ items, overflowItems, settingsItem, activeTab }:
         {settingsItem && !settingsInMore && (
           <Link
             to={settingsItem.href}
-            search={previous => ({ ...previous, onboarding: undefined })}
+            search={carryVisibilitySearch}
             className={`project-subnav-link ${activeTab === 'settings' ? 'project-subnav-link-active' : ''}`}
             aria-current={activeTab === 'settings' ? 'page' : undefined}
           >
@@ -1077,7 +1063,7 @@ function ProjectSubnavMore({ items, activeTab }: { items: ProjectTabItem[]; acti
               {item.key === 'settings' && index > 0 && <hr className="my-1 border-default" />}
               <Link
                 to={item.href}
-                search={previous => ({ ...previous, onboarding: undefined })}
+                search={previous => sectionSearch(item.key, previous)}
                 activeOptions={{ exact: true }}
                 aria-current={item === currentItem ? 'page' : undefined}
                 role="menuitem"
@@ -1104,6 +1090,70 @@ const MAP_SITE_SCAN_HISTORY_LIMIT = 20
 
 /** The newest saved sweeps the sentiment backfill offers. */
 const SENTIMENT_BACKFILL_SWEEP_OPTIONS = 5
+
+function SettingsIndex({ projectName }: { projectName: string }) {
+  const { canWrite, isAdmin } = useAccount()
+  const standalone = !isEmbed()
+  const hash = useLocation({ select: location => location.hash })
+  const navigate = useNavigate()
+  // Cold links can arrive before the forms mount. Keep the destination in
+  // place as earlier sections load, only until the operator takes over.
+  useEffect(() => {
+    if (!hash) return
+    const target = document.getElementById(hash)
+    const forms = target?.closest('[data-project-settings]')
+    if (!target || !forms) return
+    const align = () => target.scrollIntoView({ block: 'start' })
+    target.focus({ preventScroll: true })
+    align()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(align)
+    observer.observe(forms)
+    const events = ['pointerdown', 'keydown', 'wheel', 'touchstart'] as const
+    function stop() {
+      observer.disconnect()
+      for (const event of events) window.removeEventListener(event, stop, true)
+    }
+    for (const event of events) window.addEventListener(event, stop, { capture: true, passive: true })
+    return stop
+  }, [hash, projectName])
+  const sections: [string, string][] = [
+    ['project-details', 'Project details'],
+    ['tracking-results', 'Tracking results'],
+  ]
+  if (standalone && isAdmin) sections.push(['answer-engines', 'Answer engines'])
+  sections.push(['audit-scans', 'Audit scans'])
+  if (standalone && canWrite && !isPublicDemo()) sections.push(['analytics', 'Analytics'])
+  if (standalone && canWrite) sections.push(['measurement', 'Measurement'])
+  sections.push(['scheduled-runs', 'Scheduled runs'], ['notifications', 'Notifications'])
+  if (standalone && canWrite) sections.push(['delete-project', 'Delete project'])
+
+  return <nav aria-label="Project settings sections" className="self-start xl:sticky xl:top-24">
+    <select aria-label="Jump to project settings" className="setup-input w-full text-label-14 pointer-coarse:min-h-11 sm:hidden"
+      value="" onChange={event => {
+        const id = event.currentTarget.value
+        if (id === hash) {
+          const section = document.getElementById(id)
+          section?.focus({ preventScroll: true })
+          section?.scrollIntoView({ block: 'start' })
+        } else {
+          void navigate({ to: '/projects/$projectName/settings', params: { projectName }, search: true, hash: id })
+        }
+      }}>
+      <option value="" disabled>Jump to section</option>
+      {sections.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+    </select>
+    <div className="hidden flex-wrap gap-1 border-b border-default pb-3 sm:flex xl:flex-col xl:border-b-0 xl:pb-0">
+      {sections.map(([id, label]) => (
+        <Link key={id} to="/projects/$projectName/settings" params={{ projectName }} search hash={id}
+          activeOptions={{ includeHash: true }} activeProps={{ className: 'bg-bg-elevated text-heading' }}
+          className="rounded-md px-2 py-2 text-label-14 text-secondary hover:bg-bg-elevated hover:text-heading focus-visible:ring-2 focus-visible:ring-mono-500 pointer-coarse:py-3">
+          {label}
+        </Link>
+      ))}
+    </div>
+  </nav>
+}
 
 function ProjectPageContent({
   tab: requestedTab,
@@ -1144,9 +1194,9 @@ function ProjectPageContent({
   }
   const visibilitySelection = parseVisibilitySelection(projectSearchParams)
   const measurementScoped = isMeasurementScoped(visibilitySelection)
-  const embedProjectTabs = useMemo(() => effectiveEmbedProjectTabs(getEmbedConfig()), [])
-  const queryLimit = useMemo(() => embedQueryLimit(getEmbedConfig()), [])
+  const projectNavSlot = useContext(ProjectNavigationSlot)
   const tab = useMemo(() => resolveProjectPageTab(requestedTab, getEmbedConfig()), [requestedTab])
+  const [sentimentTarget, setSentimentTarget] = useState<HTMLSpanElement | null>(null)
   const showVisibilityChecks = tab === 'overview' && !isEmbed()
   const managedSweeps = isDashboardManagedSweeps()
   const measurementSetupQuery = useQuery({
@@ -1222,22 +1272,29 @@ function ProjectPageContent({
   const [deleting, setDeleting] = useState(false)
   const appendQueries = useAppendQueries()
   const updateVisibilitySearch = useCallback((patch: Record<string, unknown>, options?: { replace?: boolean }) => {
-    void navigate({ to: '.', search: previous => patchVisibilitySelection(previous, patch), replace: options?.replace === true })
+    // The saved answer reader owns focus. Returning to the top here would
+    // strand the analyst away from both the selected engine and its answer.
+    void navigate({
+      to: '.',
+      search: previous => patchVisibilitySelection(previous, patch),
+      replace: options?.replace === true,
+      resetScroll: !('measurementAnswer' in patch),
+    })
   }, [navigate])
   // Tracked Queries take their scope control from the query-tracking workspace.
   // Every role loads it, and the Queries body observes this same key.
-  const requestedQueryWorkspace: QueryWorkspace = projectSearchParams.queryWorkspace === 'research' || (tab === 'discovery' && projectSearchParams.queryWorkspace === undefined) ? 'research' : 'tracked'
+  const requestedQueryWorkspace = queryWorkspaceFromSearch(projectSearchParams.queryWorkspace, tab === 'discovery')
   const queryWorkspace = effectiveQueryWorkspace(requestedQueryWorkspace, canUseResearchWorkspace(account?.role, account?.role === 'viewer' ? getViewerResearchConfig() : null))
   const trackingWorkspaceQuery = useQuery({
     ...getApiV1ProjectsByNameQueryTrackingOptions({ client: heyClient, path: { name: projectName } }),
     enabled: !isEmbed() && (tab === 'queries' || tab === 'discovery') && queryWorkspace === 'tracked',
   })
   const manageQueriesRequested = projectSearchParams.manageQueries === true
-  const releaseInitialSiteHealthRun = useCallback(() => {
+  const selectSiteHealthRun = useCallback((siteHealthRunId?: string) => {
     void navigate({
       to: '.',
-      replace: true,
-      search: (previous: Record<string, unknown>) => ({ ...previous, siteHealthRunId: undefined }),
+      hash: true,
+      search: (previous: Record<string, unknown>) => ({ ...previous, siteHealthRunId }),
     })
   }, [navigate])
   const [managingQueries, setManagingQueries] = useState(manageQueriesRequested)
@@ -1248,8 +1305,6 @@ function ProjectPageContent({
   const [locationFilter, setLocationFilter] = useState<string | undefined>(undefined)
   const [evidenceProvider, setEvidenceProvider] = useState('')
   const [compareLocations, setCompareLocations] = useState(false)
-  const [locationTimeline, setLocationTimeline] = useState<import('../api.js').ApiTimelineEntry[] | null>(null)
-  const [_locationTimelineLoading, setLocationTimelineLoading] = useState(false)
   // Scope and query class come from the URL so a market is a place you can
   // link, bookmark and reload — at hundreds of markets, re-picking one after
   // every navigation IS the interaction. `search` stays local: it changes on
@@ -1471,13 +1526,31 @@ function ProjectPageContent({
     ...model.movementComparison.addedQueries,
     ...model.movementComparison.removedQueries,
   ])], [visibilityEvidence, model.movementComparison])
-  // The trend splits by query class only when there is something on each side
-  // and a brand name the metrics route can classify with.
-  const trendQueryClassSplit = useMemo(() => {
-    if (!compileQueryClassifier(effectiveBrandNames(model.project))) return false
-    const classes = new Set(visibilityEvidence.map(row => classifyQuery(row.query)))
-    return classes.has('branded') && classes.has('non-brand')
-  }, [model.project, visibilityEvidence, classifyQuery])
+  // Resolve the Simple report once, before any table-local engine, location
+  // or text filters. A saved URL wins even when that class is now empty.
+  const simpleClasses = useMemo(() => {
+    const classes = new Set(visibilityEvidence.map(row => row.queryClass ?? null))
+    const share = model.mentionShareSummary
+    if (classes.size === 0 && share.scope !== 'pooled') {
+      if (share.breakdown.snapshotsTotal > 0) classes.add('non-brand')
+      if (share.branded.snapshotsTotal > 0) classes.add('branded')
+    }
+    return classes
+  }, [visibilityEvidence, model.mentionShareSummary])
+  const simpleQueryClass: VisibilitySelectionState['queryClass'] = projectSearchParams.queryClass || projectSearchParams.class
+    ? visibilitySelection.queryClass
+    : simpleClasses.has('non-brand') ? 'non-brand'
+    : simpleClasses.has('branded') ? 'branded'
+    : 'all'
+  const availableQueryClasses: VisibilitySelectionState['queryClass'][] = []
+  if (simpleClasses.has('non-brand') || simpleQueryClass === 'non-brand') availableQueryClasses.push('non-brand')
+  if (simpleClasses.has('branded') || simpleQueryClass === 'branded') availableQueryClasses.push('branded')
+  if ((simpleClasses.has(null) && simpleClasses.size > 1) || simpleQueryClass === 'unknown') availableQueryClasses.push('unknown')
+  // Older engine results can have a different class from today's tracked basket.
+  availableQueryClasses.push('all')
+  const selectSimpleClass = (queryClass: VisibilitySelectionState['queryClass']) => {
+    if (queryClass !== simpleQueryClass) updateVisibilitySearch({ queryClass })
+  }
   // Real sweeps only, to date the sweep before a model or query change. Every
   // one back from the latest, so newer failed runs never leave a gap.
   const recentSweepTimes = useMemo(() => model.visibilitySweeps.map(run => run.createdAt), [model.visibilitySweeps])
@@ -1500,9 +1573,8 @@ function ProjectPageContent({
     path: { name: projectName },
     query: {
       window: competitorLandscapeWindow,
-      // Simple projects have no class control, so the card asks for the one
-      // class a competitive reading can be built on. Pooling branded queries in
-      // would hand the project its own name back as market share.
+      // The Simple competitor history has its own non-brand scope.
+      // Advanced follows the report selection where the endpoint supports it.
       queryClass: activeMeasurementPlanSchemaVersion === 2 && visibilitySelection.queryClass !== 'unknown' ? visibilitySelection.queryClass : 'non-brand' as const,
       ...(competitorLandscapeGroupKey ? { groupKey: competitorLandscapeGroupKey } : {}),
       ...(isAdvancedAllMarkets ? { scope: 'all-markets' as const } : {}),
@@ -1515,31 +1587,15 @@ function ProjectPageContent({
     && !isMeasurementModeUnresolved
     && (isSimpleOverview || (
       (visibilitySelection.measurementScope === 'project' || activeMeasurementPlanSchemaVersion === 2 && visibilitySelection.measurementScope === 'group')
+      && !visibilitySelection.from && !visibilitySelection.to && !visibilitySelection.measurementRunId && !visibilitySelection.revision
+      && !visibilitySelection.provider && !visibilitySelection.model && !visibilitySelection.location
       && visibilitySelection.queryClass !== 'unknown'
       && (activeMeasurementPlanSchemaVersion === 2 || visibilitySelection.queryClass !== 'branded')
     ))
-  const [competitorHistoryOpenForProject, setCompetitorHistoryOpenForProject] = useState<string | null>(null)
-  useEffect(() => {
-    if (!competitorLandscapeAvailable) setCompetitorHistoryOpenForProject(null)
-  }, [competitorLandscapeAvailable])
-  useEffect(() => {
-    setCompetitorHistoryOpenForProject(null)
-  }, [projectName])
-  const competitorHistoryOpen = competitorHistoryOpenForProject === projectName
-  // "Add competitors" in the comparison's empty state opens Competitor history,
-  // where competitors are pinned and added, and moves focus to its toggle once
-  // it is open.
-  const competitorHistoryRef = useRef<HTMLDetailsElement>(null)
-  const [competitorHistoryFocusPending, setCompetitorHistoryFocusPending] = useState(false)
-  useEffect(() => {
-    if (!competitorHistoryFocusPending || !competitorHistoryOpen) return
-    setCompetitorHistoryFocusPending(false)
-    competitorHistoryRef.current?.querySelector<HTMLElement>(':scope > summary')?.focus()
-  }, [competitorHistoryFocusPending, competitorHistoryOpen])
-  const competitiveTitleId = useId()
-  const competitiveMetaId = useId()
-  // Historical evidence is read when its disclosure opens.
-  const competitorLandscapeReadEnabled = competitorLandscapeAvailable && competitorHistoryOpen
+  const competitorHistoryRef = useRef<HTMLElement>(null)
+  const latestCheckId = useId()
+  // Read only saved history for the current, eligible report scope.
+  const competitorLandscapeReadEnabled = competitorLandscapeAvailable
   const competitorLandscapeQuery = useQuery({
     ...getApiV1ProjectsByNameAnalyticsCompetitorsOptions(competitorLandscapeQueryInput),
     enabled: competitorLandscapeReadEnabled,
@@ -1683,8 +1739,10 @@ function ProjectPageContent({
     r => r.kind === RunKinds['answer-visibility'] && (r.status === RunStatuses.running || r.status === RunStatuses.queued),
   )
   // Manual launches use the project roster; schedules may select other providers.
-  const runAdmission = useRunAdmission(projectName, showVisibilityChecks && !managedSweeps, 'manual').data
-  const scheduledRunAdmission = useRunAdmission(projectName, showVisibilityChecks, 'scheduled').data
+  // The sample server exposes saved reports only. There is no live roster to admit.
+  const checkAdmission = showVisibilityChecks && !isPublicDemo()
+  const runAdmission = useRunAdmission(projectName, checkAdmission && !managedSweeps, 'manual').data
+  const scheduledRunAdmission = useRunAdmission(projectName, checkAdmission, 'scheduled').data
   const admissionScopesDiffer = runAdmission && scheduledRunAdmission
     && JSON.stringify(runAdmission) !== JSON.stringify(scheduledRunAdmission)
   const sweepsOnHold = runAdmission?.refused === true
@@ -1704,7 +1762,8 @@ function ProjectPageContent({
     () => (model?.project.locations ?? []).map((loc: { label: string }) => loc.label),
     [model?.project.locations],
   )
-  const locationLabelsInEvidence = useMemo(() => new Set(visibilityEvidence.map(e => e.location ?? '')), [visibilityEvidence])
+  const locationEvidence = useMemo(() => evidenceByLocation(visibilityEvidence), [visibilityEvidence])
+  const locationLabelsInEvidence = useMemo(() => new Set(locationEvidence.map(e => e.location ?? '')), [locationEvidence])
   const hasNullLocationEvidence = locationLabelsInEvidence.has('')
   // The authoritative tracked-query set — every query the project tracks,
   // including ones added but not yet run (build-dashboard seeds a "pending"
@@ -1713,6 +1772,7 @@ function ProjectPageContent({
     () => [...new Set(visibilityEvidence.map(e => e.query))].sort((a, b) => a.localeCompare(b)),
     [visibilityEvidence],
   )
+  const queriesToAdd = useMemo(() => untrackedQueryTexts(trackedQueries, newQueryText.split('\n')), [trackedQueries, newQueryText])
   const hasTrackedQueries = trackedQueries.length > 0 || model.queryCounts.total > 0
   const draftRequiresPublication = measurementSetupQuery.data?.requiresPublication === true
   const hasMeasurementPlanQueries = activeMeasurementPlan !== null
@@ -1793,17 +1853,16 @@ function ProjectPageContent({
     return configuredLocationLabels
   }, [locationLabelsInEvidence, configuredLocationLabels])
 
-  useEffect(() => {
-    if (!needsSimpleEvidence || locationFilter === undefined || locationFilter === '' || !projectName) {
-      setLocationTimeline(null)
-      setLocationTimelineLoading(false)
-      return
-    }
-    setLocationTimelineLoading(true)
-    fetchTimeline(projectName, locationFilter, 20)
-      .then(tl => { setLocationTimeline(tl); setLocationTimelineLoading(false) })
-      .catch(() => { setLocationTimeline(null); setLocationTimelineLoading(false) })
-  }, [locationFilter, projectName, needsSimpleEvidence])
+  // A late read for a previous location or completed sweep belongs only
+  // to that cache entry. Until it settles the snapshot history is already
+  // scoped to each row's location by buildProjectCommandCenter.
+  const timelineLocation = needsSimpleEvidence && projectName ? locationFilter || undefined : undefined
+  const { data: locationTimeline } = useQuery({
+    queryKey: ['project-dashboard-full', model.project.id, latestVisibilityRevision, 'location-timeline', timelineLocation],
+    queryFn: () => fetchTimeline(projectName, timelineLocation, 20),
+    enabled: Boolean(timelineLocation),
+    retry: false,
+  })
 
   // Build a runHistory override map keyed by query::provider from the location-scoped timeline
   const locationRunHistoryMap = useMemo<Map<string, RunHistoryPoint[]> | null>(() => {
@@ -1841,15 +1900,15 @@ function ProjectPageContent({
 
   const filteredEvidence = useMemo(() => {
     const filtered = locationFilter !== undefined
-      ? visibilityEvidence.filter(e => locationFilter === '' ? !e.location : e.location === locationFilter)
-      : visibilityEvidence
+      ? locationEvidence.filter(e => (e.location ?? '') === locationFilter)
+      : compareLocations ? locationEvidence : visibilityEvidence
     if (!locationRunHistoryMap) return filtered
     return filtered.map(item => {
       const history = locationRunHistoryMap.get(`${item.query}::${item.provider}`)
         ?? locationRunHistoryMap.get(`${item.query}::`)
       return history ? { ...item, runHistory: history } : item
     })
-  }, [visibilityEvidence, locationFilter, locationRunHistoryMap])
+  }, [visibilityEvidence, locationEvidence, compareLocations, locationFilter, locationRunHistoryMap])
 
   // `if (!model)` branch removed — the wrapper guarantees `model` is set
   // by the time we render `ProjectPageContent`. The wrapper also owns the
@@ -1860,6 +1919,7 @@ function ProjectPageContent({
     if (runPreview.isError || runPreview.isFetching || runPreview.data?.canStart !== true || sweepConfirmationProject !== projectName || !canWrite || !showVisibilityChecks || managedSweeps || triggerRunMutation.isPending || hasActiveVisibilitySweep || sweepsOnHold || !sweepPrerequisitesReady) return
     try {
       await triggerRunMutation.mutateAsync({
+        opts: { previewToken: runPreview.data.previewToken },
         projectName,
         projectLabel,
         sourceAction: 'project-run',
@@ -1911,11 +1971,10 @@ function ProjectPageContent({
   }
 
   async function handleAddQueries() {
-    const queries = newQueryText.split('\n').map(k => k.trim()).filter(Boolean)
-    if (queries.length === 0) return
+    if (queriesToAdd.length === 0) return
     setQuerySaving(true)
     try {
-      await apiAppendQueries(projectName, queries)
+      await apiAppendQueries(projectName, queriesToAdd)
       setNewQueryText('')
     } finally {
       setQuerySaving(false)
@@ -2057,24 +2116,9 @@ function ProjectPageContent({
     return updated
   }
 
-  // Standalone dashboards keep Project settings in More. Embeds have their
-  // own allowlisted Settings tab, including settings-only views.
-  const projectTabBase = `/projects/${encodeURIComponent(model.project.name)}`
-  const sectionTabs = projectSectionTabs(projectTabBase, { journeys: account?.role !== UserRoles.viewer })
-  // In embed mode the effective allowlist narrows the subnav to the curated
-  // client-facing tabs. Settings also requires write access outside embed/demo.
-  const projectTabItems = [
-    ...sectionTabs.primary.filter((item) => isEmbedProjectTabAllowed(item.key, embedProjectTabs)),
-    ...(queryLimit !== undefined ? [{ key: 'client-queries' as const, label: 'Queries', href: `${projectTabBase}/client-queries` }] : []),
-  ]
-  const projectOverflowTabItems = sectionTabs.overflow.filter((item) =>
-    isEmbedProjectTabAllowed(item.key, embedProjectTabs),
-  )
-  const canViewProjectSettings = canWrite || isEmbed() || isPublicDemo()
-  const projectSettingsTab = canViewProjectSettings && isEmbedProjectTabAllowed('settings', embedProjectTabs)
-    ? { key: 'settings' as const, label: isEmbed() ? 'Settings' : 'Project settings', href: `${projectTabBase}/settings` }
-    : null
-  if (projectSettingsTab && !isEmbed()) projectOverflowTabItems.push(projectSettingsTab)
+  const { items: projectTabItems, overflowItems: projectOverflowTabItems, settingsItem, canViewProjectSettings, queryLimit } =
+    projectNavigation(model.project.name, { account, canWrite })
+  const sectionTitle = projectNavSlot && [...projectTabItems, ...projectOverflowTabItems].find(item => item.key === tab)?.label
 
   function renderVisibilityOverview(overview: React.ReactNode) {
     // Simple keeps its own layout even when a unified report is available.
@@ -2082,6 +2126,10 @@ function ProjectPageContent({
     // The overview keys its results by the selection and keeps its toolbar mounted.
     const content = isSimpleOverview ? overview : (
       <VisibilityOverview
+        competitorHistory={competitorHistory}
+        projectLabel={projectLabel}
+        projectId={model.project.id}
+        scopePicker={scopeInToolbar ? scopeControl : null}
         projectName={projectName}
         selection={visibilitySelection}
         showUnmeasuredFallback={!activeMeasurementPlan && !hasVisibilityBaseline
@@ -2091,7 +2139,7 @@ function ProjectPageContent({
           && !visibilitySelection.from && !visibilitySelection.to && !visibilitySelection.revision
           && !visibilitySelection.measurementRunId && !visibilitySelection.queryKey && !visibilitySelection.marketKey}
         onSelectionChange={updateVisibilitySearch}
-        onManageQueries={!isEmbed() ? () => { void navigate({ to: '/projects/$projectName/queries', params: { projectName }, search: previous => ({ ...previous, queryWorkspace: 'tracked', trackingQueryId: undefined, measurementMarketKey: undefined }) }) } : undefined}
+        onManageQueries={!isEmbed() ? () => { void navigate({ to: '/projects/$projectName/queries', params: { projectName }, search: previous => ({ ...sectionSearch('queries', previous), queryWorkspace: 'tracked', trackingQueryId: undefined }) }) } : undefined}
         renderPropertyLink={!isEmbed() ? ({ id, label }) => (
           <Link to="/projects/$projectName/properties/$targetKey" params={{ projectName, targetKey: id }} search={carryVisibilitySearch} aria-label={`Property details for ${label}`} className="inline-flex min-h-11 items-center text-label-14 text-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400">
             Property details
@@ -2104,13 +2152,13 @@ function ProjectPageContent({
         fallback={overview}
       />
     )
-    if (isEmbed()) return content
-    let sentimentSelection = sentimentSelectionFromVisibility(visibilitySelection, isSimpleOverview ? 'simple' : 'advanced', typeof projectSearchParams.sentimentEvaluationDefinitionId === 'string' ? projectSearchParams.sentimentEvaluationDefinitionId : undefined)
+    if (isEmbed() || isPublicDemo()) return content
+    let sentimentSelection = sentimentSelectionFromVisibility(isSimpleOverview ? { ...visibilitySelection, queryClass: simpleQueryClass } : visibilitySelection, isSimpleOverview ? 'simple' : 'advanced', typeof projectSearchParams.sentimentEvaluationDefinitionId === 'string' ? projectSearchParams.sentimentEvaluationDefinitionId : undefined)
     if (isSimpleOverview) {
       sentimentSelection.location = locationFilter === '' ? 'none' : locationFilter
       sentimentSelection = sentimentSelectionForSimpleEvidence(sentimentSelection, filteredEvidence, evidenceProvider)
     }
-    return <SentimentScopeProvider hasSourceEvidence={!isSimpleOverview || Boolean(sentimentSelection.runId || sentimentSelection.runIds?.length)} evidenceReady={!isSimpleOverview || !(evidenceDashboard.isLoading || evidenceDashboard.evidenceLoading || evidenceDashboard.evidenceError)} waitForResolvedRun={!isSimpleOverview} projectName={projectName} runOptions={model.visibilitySweeps.slice(0, SENTIMENT_BACKFILL_SWEEP_OPTIONS).map(run => ({ id: run.id, label: formatTimestamp(run.finishedAt ?? run.createdAt) }))} selection={sentimentSelection}>{content}</SentimentScopeProvider>
+    return <SentimentScopeProvider hasSourceEvidence={!isSimpleOverview || Boolean(sentimentSelection.runId || sentimentSelection.runIds?.length)} evidenceReady={!isSimpleOverview || !(evidenceDashboard.isLoading || evidenceDashboard.evidenceLoading || evidenceDashboard.evidenceError)} waitForResolvedRun={!isSimpleOverview} projectName={projectName} runOptions={model.visibilitySweeps.slice(0, SENTIMENT_BACKFILL_SWEEP_OPTIONS).map(run => ({ id: run.id, label: formatTimestamp(run.finishedAt ?? run.createdAt) }))} selection={sentimentSelection}><SentimentActionTarget.Provider value={sentimentTarget}>{content}</SentimentActionTarget.Provider></SentimentScopeProvider>
   }
 
   // The context row's measurement scope slot. Each tab owns recovery for a
@@ -2176,8 +2224,14 @@ function ProjectPageContent({
     ? `${visibilitySelection.from?.slice(0, 10) ?? 'First measurement'} to ${visibilitySelection.to?.slice(0, 10) ?? 'Latest measurement'}`
     : null
   const scopeSlotContent = renderScopeSlot()
+  // Keep the picker next to the filters it changes. The mobile project bar
+  // already places it directly above the tabs and embeds own their scope.
+  const scopeInToolbar = sectionTitle && !isSimpleOverview && scopeSlot.kind === 'report-picker'
+  const scopeControl = scopeSlotContent !== null
+    ? <div className={scopeInToolbar ? 'report-scope-control min-w-0 max-w-full' : 'project-context-scope'}>{scopeSlotContent}</div> : null
   const competitorLandscapeCard = competitorLandscapeAvailable ? (
     <CompetitorLandscape
+      key={JSON.stringify([model.project.id, competitorLandscapeGroupKey])}
       window={competitorLandscapeWindow}
       landscape={competitorLandscapeQuery.data}
       pinnedFallback={competitorLandscapePinnedFallback}
@@ -2212,9 +2266,57 @@ function ProjectPageContent({
     />
   ) : null
 
-  // Query evidence's actions sit in a row above the Sentiment block (Manage
-  // sentiment lives in that block's title row), and the query editor they open
-  // sits directly under the block. Embeds are read-only.
+  const competitorHistory = competitorLandscapeCard && (
+    <section id="competitor-comparison" ref={competitorHistoryRef} aria-label="Competitor history" tabIndex={-1} className="page-section-divider scroll-mt-24">
+      {competitorLandscapeCard}
+    </section>
+  )
+
+  const evidenceLocations = isSimpleOverview && tab === 'overview' && model.project.locations.length > 0 && (
+    <div className="filter-row mb-3" role="toolbar" aria-label="Location filters">
+      <button
+        className={`filter-chip ${locationFilter === undefined ? 'filter-chip-active' : ''}`}
+        type="button"
+        aria-pressed={locationFilter === undefined}
+        onClick={() => { setLocationFilter(undefined) }}
+      >
+        All locations
+      </button>
+      {model.project.locations.map((loc: { label: string }) => (
+        <button
+          key={loc.label}
+          className={`filter-chip ${locationFilter === loc.label ? 'filter-chip-active' : ''}`}
+          type="button"
+          aria-pressed={locationFilter === loc.label}
+          onClick={() => { setLocationFilter(loc.label); setCompareLocations(false) }}
+        >
+          {loc.label}
+        </button>
+      ))}
+      {hasNullLocationEvidence && (
+        <button
+          className={`filter-chip ${locationFilter === '' ? 'filter-chip-active' : ''}`}
+          type="button"
+          aria-pressed={locationFilter === ''}
+          onClick={() => { setLocationFilter(''); setCompareLocations(false) }}
+        >
+          No location
+        </button>
+      )}
+      {distinctLocationsForCompare.length > 1 && locationFilter === undefined && (
+        <button
+          className={`filter-chip filter-chip-compare ${compareLocations ? 'filter-chip-active' : ''}`}
+          type="button"
+          aria-pressed={compareLocations}
+          onClick={() => setCompareLocations(v => !v)}
+          title="Side-by-side location comparison"
+        >
+          Compare
+        </button>
+      )}
+    </div>
+  )
+  // Embeds are read-only. The editor opens directly below the query controls.
   const evidenceActions = isEmbed() ? null : (
     <>
       <WriteButton type="button" variant="outline" size="sm" onClick={() => setManagingQueries(!managingQueries)}>
@@ -2253,11 +2355,69 @@ function ProjectPageContent({
         onChange={(e) => setNewQueryText(e.target.value)}
       />
       <div className="mt-2 flex items-center justify-between">
-        <p className="text-copy-13 text-muted">{newQueryText.split('\n').filter(k => k.trim()).length} to add</p>
-        <WriteButton type="button" size="sm" disabled={!newQueryText.trim() || querySaving} onClick={asyncHandler(handleAddQueries)}>
+        <div className="flex items-center gap-3">
+          <p className="text-copy-13 text-muted">{queriesToAdd.length} to add</p>
+          {canWrite && !isPublicDemo() && isSimpleOverview && <Link className="text-label-13 text-link hover:underline" to="/projects/$projectName/queries" params={{ projectName }} search={previous => ({ ...sectionSearch('queries', previous), queryWorkspace: 'tracked', trackingQueryId: undefined })}>Organize topics</Link>}
+        </div>
+        <WriteButton type="button" size="sm" disabled={!queriesToAdd.length || querySaving} onClick={asyncHandler(handleAddQueries)}>
           {querySaving ? 'Adding...' : 'Add queries'}
         </WriteButton>
       </div>
+    </div>
+  ) : null
+
+  const visibilityActions = showVisibilityChecks ? (
+    <div role="group" aria-label="AI Visibility checks" className="visibility-checks">
+      {sectionTitle && <>
+        <span ref={setSentimentTarget} className="empty:hidden" />
+        <InfoTooltip text="Mentioned means the answer names you. Cited means its sources link to you. Branded and non-brand queries are measured separately." />
+        {canViewProjectSettings && <Link to="/projects/$projectName/settings" params={{ projectName }} search={carryVisibilitySearch}
+          className="inline-flex size-9 items-center justify-center rounded-md text-secondary hover:bg-surface hover:text-heading pointer-coarse:size-11"
+          aria-label="Open project settings" title="Project settings"><Settings size={16} aria-hidden="true" /></Link>}
+      </>}
+      {managedSweeps ? <ManagedSweepStatus projectName={projectName} running={hasActiveVisibilitySweep} /> : (
+        <>
+          {nextSweepLabel ? <p className="text-copy-14 text-secondary">{nextSweepLabel}</p> : null}
+          <WriteButton
+            type="button"
+            variant="default"
+            disabled={triggerRunMutation.isPending || hasActiveVisibilitySweep || sweepReadinessPending || (sweepsOnHold && !providerReadinessFailed && !sweepSetupRequired)}
+            onClick={providerReadinessFailed
+              ? () => { void measurementSetupQuery.refetch() }
+              : sweepSetupRequired
+                ? openAiVisibilitySetup
+                : event => { sweepOpener.current = event.currentTarget; setSweepConfirmationProject(projectName) }}
+          >
+            {triggerRunMutation.isPending
+              ? 'Starting…'
+              : hasActiveVisibilitySweep
+                ? 'AI Visibility check running…'
+                : sweepReadinessPending
+                  ? 'Checking AI engines…'
+                  : providerReadinessFailed
+                    ? 'Retry engine check'
+                    : sweepSetupRequired
+                      ? draftRequiresPublication ? 'Review and publish plan' : 'Set up AI Visibility'
+                      : sweepsOnHold
+                        ? 'AI Visibility checks on hold'
+                        : sectionTitle ? <><ChartNoAxesColumn size={16} aria-hidden="true" /><span>Run <span className="sr-only">AI Visibility </span>check</span></> : 'Run AI Visibility check'}
+          </WriteButton>
+          <ProjectSweepConfirmation
+            projectName={projectName}
+            open={sweepConfirmationProject === projectName}
+            projectLabel={projectLabel}
+            onOpenChange={open => setSweepConfirmationProject(open ? projectName : null)}
+            onConfirm={asyncHandler(handleTriggerRun)}
+            onClosed={() => sweepOpener.current?.focus()}
+            disabled={triggerRunMutation.isPending || hasActiveVisibilitySweep || sweepsOnHold || !sweepPrerequisitesReady}
+            leftOut={sweepLeavesOut}
+            preview={runPreview.data}
+            previewPending={runPreview.isFetching}
+            previewFailed={runPreview.isError}
+            onRetryPreview={() => { void runPreview.refetch() }}
+          />
+        </>
+      )}
     </div>
   ) : null
 
@@ -2278,18 +2438,30 @@ function ProjectPageContent({
           </div>
         </div>
       ) : (
-        // The topbar breadcrumb names the project. The row keeps the page's one
-        // h1 for assistive tech and narrow screens.
-        <div className="project-context-row">
-          <h1 className="project-context-title md:sr-only">{model.project.displayName || model.project.name}</h1>
-          {scopeSlotContent !== null ? <div className="project-context-scope">{scopeSlotContent}</div> : null}
-          {model.project.canonicalDomain ? <span className="project-context-domain">{model.project.canonicalDomain}</span> : null}
-          {advancedProjectTag !== null ? (
+        <div className={sectionTitle ? 'project-context-row mb-5' : 'project-context-row'}>
+          {sectionTitle ? (
+            <div className="mr-auto min-w-0">
+              <h1 className="page-title">{sectionTitle}</h1>
+              <p className="page-subtitle wrap-anywhere">
+                {model.project.displayName || model.project.name}
+                {activeMeasurementPlan?.plan.schemaVersion === 2
+                  ? <> · Advanced Measurement · {advancedProjectTagDetail(activeMeasurementPlan.plan)}</>
+                  : model.project.canonicalDomain && model.project.canonicalDomain !== (model.project.displayName || model.project.name)
+                    ? <> · {model.project.canonicalDomain}</> : null}
+              </p>
+            </div>
+          ) : (
+            <h1 className="project-context-title md:sr-only">{model.project.displayName || model.project.name}</h1>
+          )}
+          {!scopeInToolbar && scopeControl}
+          {!sectionTitle && model.project.canonicalDomain ? <span className="project-context-domain">{model.project.canonicalDomain}</span> : null}
+          {!sectionTitle && advancedProjectTag !== null ? (
             <span className="project-mode-tag">
               <span className="project-mode-tag-label">Advanced</span>
               <span className="project-mode-tag-detail">{advancedProjectTag}</span>
             </span>
           ) : null}
+          {sectionTitle && visibilityActions}
           {showMapSite || showViewPageHealth ? (
             <div className="project-context-actions" data-project-actions>
               <WriteButton type="button" onClick={openSiteHealth}>
@@ -2303,7 +2475,7 @@ function ProjectPageContent({
       <ProjectSubnav
         items={projectTabItems}
         overflowItems={projectOverflowTabItems}
-        settingsItem={isEmbed() ? projectSettingsTab : null}
+        settingsItem={settingsItem}
         activeTab={tab}
       />
 
@@ -2320,6 +2492,19 @@ function ProjectPageContent({
           publishedPlan={activeMeasurementPlan}
           sweepActive={hasActiveVisibilitySweep}
           executionProviders={model.project.providers}
+          engineReady={serverProviderReady}
+          engineSettingsLink={isAdmin ? (
+            <>
+              <Link to="/settings" hash={projectProviders[0] ? `provider-${providerConnectionName(projectProviders[0])}` : undefined}
+                target="_blank" rel="noopener noreferrer" className="text-link underline">
+                Connect an engine<span className="sr-only"> (opens in a new tab)</span>
+              </Link>
+              <Link to="/projects/$projectName/settings" params={{ projectName }} hash="answer-engines"
+                target="_blank" rel="noopener noreferrer" className="text-link underline">
+                Choose project engines<span className="sr-only"> (opens in a new tab)</span>
+              </Link>
+            </>
+          ) : null}
           executionProviderModels={model.project.providerModels}
           onCreateQueries={async texts => {
             // The shared mutation carries the write guard and invalidates both
@@ -2347,6 +2532,8 @@ function ProjectPageContent({
           }}
           onPublished={() => {
             void Promise.all([
+              queryClient.invalidateQueries({ queryKey: getApiV1ProjectsByNameSetupQueryKey({ client: heyClient, path: { name: projectName } }) }),
+              queryClient.invalidateQueries({ queryKey: getApiV1ProjectsByNameRunPreviewQueryKey({ client: heyClient, path: { name: projectName } }) }),
               measurementSetupQuery.refetch(),
               activeMeasurementPlanQuery.refetch(),
             ]).finally(() => {
@@ -2356,52 +2543,7 @@ function ProjectPageContent({
         />
       ) : tab === 'overview' ? (
         <>
-        {showVisibilityChecks ? (
-          <div role="group" aria-label="AI Visibility checks" className="visibility-checks">
-            {managedSweeps ? <ManagedSweepStatus projectName={projectName} running={hasActiveVisibilitySweep} /> : (
-              <>
-                {nextSweepLabel ? <p className="text-copy-14 text-secondary">{nextSweepLabel}</p> : null}
-                <WriteButton
-                  type="button"
-                  variant="outline"
-                  disabled={triggerRunMutation.isPending || hasActiveVisibilitySweep || sweepReadinessPending || (sweepsOnHold && !providerReadinessFailed && !sweepSetupRequired)}
-                  onClick={providerReadinessFailed
-                    ? () => { void measurementSetupQuery.refetch() }
-                    : sweepSetupRequired
-                      ? openAiVisibilitySetup
-                      : event => { sweepOpener.current = event.currentTarget; setSweepConfirmationProject(projectName) }}
-                >
-                  {triggerRunMutation.isPending
-                    ? 'Starting…'
-                    : hasActiveVisibilitySweep
-                      ? 'AI Visibility check running…'
-                      : sweepReadinessPending
-                        ? 'Checking AI engines…'
-                        : providerReadinessFailed
-                          ? 'Retry engine check'
-                          : sweepSetupRequired
-                            ? draftRequiresPublication ? 'Review and publish plan' : 'Set up AI Visibility'
-                            : sweepsOnHold
-                              ? 'AI Visibility checks on hold'
-                              : 'Run AI Visibility check'}
-                </WriteButton>
-                <ProjectSweepConfirmation
-                  open={sweepConfirmationProject === projectName}
-                  projectLabel={projectLabel}
-                  onOpenChange={open => setSweepConfirmationProject(open ? projectName : null)}
-                  onConfirm={asyncHandler(handleTriggerRun)}
-                  onClosed={() => sweepOpener.current?.focus()}
-                  disabled={triggerRunMutation.isPending || hasActiveVisibilitySweep || sweepsOnHold || !sweepPrerequisitesReady}
-                  leftOut={sweepLeavesOut}
-                  preview={runPreview.data}
-                  previewPending={runPreview.isFetching}
-                  previewFailed={runPreview.isError}
-                  onRetryPreview={() => { void runPreview.refetch() }}
-                />
-              </>
-            )}
-          </div>
-        ) : null}
+        {!sectionTitle && visibilityActions}
         {/* Above both overviews and their loading state: a refused or partial sweep is the project's state, whichever portfolio it is. */}
         {showVisibilityChecks ? <>
           {scheduledRunAdmission ? <RunAdmissionNoticeView admission={scheduledRunAdmission} canFix={canWrite && isAdmin} selection={admissionScopesDiffer || !runAdmission ? 'scheduled' : undefined} /> : null}
@@ -2433,147 +2575,34 @@ function ProjectPageContent({
             canEdit={canWrite && !isEmbed() && !isActiveMeasurementPlanLoading && !isActiveMeasurementPlanError}
             simpleOverview={(
               <>
-          <section className="mb-6">
+          <section className="mb-5">
             <VisibilityTrendSection
               projectName={model.project.name}
+              projectLabel={projectLabel}
+              queryClass={simpleQueryClass}
+              onQueryClassChange={selectSimpleClass}
+              availableQueryClasses={availableQueryClasses}
+              mentionShareSummary={hasVisibilityBaseline && competitorDomains.length > 0 && simpleQueryClass !== 'unknown' ? model.mentionShareSummary : undefined}
               competitorDomains={competitorDomains}
               competitorAliases={competitorIdentityNames}
               analyticsRevision={latestVisibilityRevision}
               queryTexts={trackedQueryTexts}
               classifyQuery={classifyQuery}
               sweepTimes={recentSweepTimes}
-              queryClassSplit={trendQueryClassSplit}
+              queryClassSplit={simpleClasses.has('non-brand') && simpleClasses.has('branded')}
             />
           </section>
 
-          {hasVisibilityBaseline && <><section className="mb-6"><details className="av-history" open={competitorDomains.length > 0}>
-            {/* The summary is the toggle, so it takes its name from the heading
-                alone; the check it reads is its description. */}
-            <summary className="av-card-head" aria-labelledby={competitiveTitleId} aria-describedby={competitiveMetaId}>
-              <h2 id={competitiveTitleId} className="av-card-title">{competitorDomains.length > 0 ? 'Where competitors are winning' : 'Compare competitors'}</h2>
-              <span className="inline-flex items-center gap-2">
-                <span id={competitiveMetaId} className="av-card-meta">Latest check</span>
-                <ChevronDown className="overview-disclosure-icon" size={16} aria-hidden="true" />
-              </span>
-            </summary>
-
-            <div className="competitive-summary">
-                <MentionShare
-                  key={model.project.name}
-                  summary={model.mentionShareSummary}
-                  projectLabel={model.project.displayName || model.project.name}
-                  competitorDomains={competitorDomains}
-                />
-
-                {competitorDomains.length > 0 ? (
-                  <div className="competitive-gaps">
-                    <p className="competitive-gaps-scope">All queries</p>
-                    <div className="aeo-hero-rows">
-                      <OverviewMetricRow
-                        label="Mention gaps"
-                        summary={model.mentionGaps}
-                        displayValue={<><span className="text-primary">{model.mentionGaps.value}</span><span className="text-secondary"> / {model.queryCounts.total}</span><span className="sr-only"> queries, all queries</span></>}
-                        tooltip="Across all queries, branded and non-brand: a competitor was mentioned in an answer and your brand was not mentioned by any engine. The mention-share query type does not filter these counts."
-                      />
-                      <OverviewMetricRow
-                        label="Citation gaps"
-                        summary={model.gapQueries}
-                        displayValue={citationGapBase(model.queryCounts) === 0
-                          // No answer carries sources, so there is no base to count gaps out of.
-                          ? <><span className="whitespace-nowrap text-label-13 text-secondary">{CITATION_NOT_MEASURED.label}</span><span className="sr-only">, all queries</span></>
-                          : <><span className="text-primary">{model.gapQueries.value}</span><span className="text-secondary"> / {citationGapBase(model.queryCounts)}</span><span className="sr-only"> queries, all queries</span></>}
-                        tooltip="Across all queries, branded and non-brand: a competitor was cited as a source and your domain was not cited by any engine. The mention-share query type does not filter these counts."
-                      />
-                    </div>
-                  </div>
-                ) : (
-                  // A gap counts only tracked competitors, so with none tracked
-                  // both counts are zero whatever the answers said. Zeros with
-                  // bars would read as winning; say what is missing instead.
-                  <div className="competitive-gaps">
-                    <p className="text-label-14-strong text-strong">{COMPETITOR_COMPARISON_COPY.emptyTitle}</p>
-                    <p className="mt-1 text-copy-14 text-secondary">{COMPETITOR_COMPARISON_COPY.emptyDetail}</p>
-                    {competitorLandscapeAvailable && canWrite && !isEmbed() ? (
-                      <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => {
-                        setCompetitorHistoryOpenForProject(projectName)
-                        setCompetitorHistoryFocusPending(true)
-                      }}>
-                        {COMPETITOR_COMPARISON_COPY.add}
-                      </Button>
-                    ) : null}
-                  </div>
-                )}
-              </div>
-          </details></section>
-
-          <div className="mb-6">
-            <CitationVisibilitySection projectName={model.project.name} revision={latestVisibilityRevision} />
-          </div>
-          {/* Topics are an operator surface: embeds show no topic UI. */}
-          {!isEmbed() ? (
-            <div className="mb-6">
-              <TopicVisibilitySection
-                projectName={model.project.name}
-                revision={latestVisibilityRevision}
-                onManageTopics={() => { void navigate({ to: '/projects/$projectName/queries', params: { projectName }, search: previous => ({ ...previous, queryWorkspace: 'tracked', trackingQueryId: undefined }) }) }}
-              />
-            </div>
-          ) : null}
-</>}
           <OverviewDisclosure
             id="evidence-section"
             title="Query evidence"
-            meta={`${model.queryCounts.total} measured ${model.queryCounts.total === 1 ? 'query' : 'queries'}`}
             defaultOpen
           >
-            {model.project.locations.length > 0 && (
-              <div className="filter-row mb-3" role="toolbar" aria-label="Location filters">
-                <button
-                  className={`filter-chip ${locationFilter === undefined ? 'filter-chip-active' : ''}`}
-                  type="button"
-                  aria-pressed={locationFilter === undefined}
-                  onClick={() => { setLocationFilter(undefined) }}
-                >
-                  All locations
-                </button>
-                {model.project.locations.map((loc: { label: string }) => (
-                  <button
-                    key={loc.label}
-                    className={`filter-chip ${locationFilter === loc.label ? 'filter-chip-active' : ''}`}
-                    type="button"
-                    aria-pressed={locationFilter === loc.label}
-                    onClick={() => { setLocationFilter(loc.label); setCompareLocations(false) }}
-                  >
-                    {loc.label}
-                  </button>
-                ))}
-                {hasNullLocationEvidence && (
-                  <button
-                    className={`filter-chip ${locationFilter === '' ? 'filter-chip-active' : ''}`}
-                    type="button"
-                    aria-pressed={locationFilter === ''}
-                    onClick={() => { setLocationFilter(''); setCompareLocations(false) }}
-                  >
-                    No location
-                  </button>
-                )}
-                {distinctLocationsForCompare.length > 1 && locationFilter === undefined && (
-                  <button
-                    className={`filter-chip filter-chip-compare ${compareLocations ? 'filter-chip-active' : ''}`}
-                    type="button"
-                    aria-pressed={compareLocations}
-                    onClick={() => setCompareLocations(v => !v)}
-                    title="Side-by-side location comparison"
-                  >
-                    Compare
-                  </button>
-                )}
-              </div>
-            )}
             {evidenceDashboard.evidenceLoading || evidenceDashboard.evidenceError ? (
               <>
                 {evidenceActions && <QueryEvidenceSummary actions={evidenceActions} />}
                 {evidenceQueryEditor}
+                {evidenceLocations}
                 {evidenceDashboard.evidenceLoading ? (
                   <p role="status" className="text-copy-14 text-secondary">Loading query evidence…</p>
                 ) : (
@@ -2584,9 +2613,71 @@ function ProjectPageContent({
                 )}
               </>
             ) : (
-              <EvidenceTable evidence={filteredEvidence} compareLocations={compareLocations} providerSelection={evidenceProvider} onProviderSelectionChange={setEvidenceProvider} addedQueries={model.movementComparison.addedQueries} actions={evidenceActions} actionPanel={evidenceQueryEditor} />
+              <EvidenceTable defaultDensity="compact" locationFilters={evidenceLocations} queryClass={simpleQueryClass} evidence={filteredEvidence} compareLocations={compareLocations} providerSelection={evidenceProvider} onProviderSelectionChange={setEvidenceProvider} addedQueries={model.movementComparison.addedQueries} actions={evidenceActions} actionPanel={evidenceQueryEditor} />
             )}
           </OverviewDisclosure>
+
+          {isSimpleOverview && competitorHistory}
+
+          {hasVisibilityBaseline && <>
+            <section id={competitorHistory ? undefined : 'competitor-comparison'} tabIndex={-1} className="@container my-6 scroll-mt-24" aria-label={competitorDomains.length ? 'Latest competitor results' : 'Compare competitors'} aria-describedby={latestCheckId}>
+              <span id={latestCheckId} className="sr-only">Latest check</span>
+              <CitationVisibilitySection projectName={model.project.name} projectLabel={projectLabel} revision={latestVisibilityRevision} queryClass={simpleQueryClass} />
+              {competitorDomains.length > 0 ? (
+                <div className="competitive-gaps">
+                  <div className="competitive-gaps-label"><h3 className="text-label-14-strong text-heading">Competitor gaps</h3><span className="competitive-gaps-scope">All queries</span></div>
+                  <div className="aeo-hero-rows">
+                    <OverviewMetricRow
+                      label="Mention gaps"
+                      summary={model.mentionGaps}
+                      displayValue={<><span className="text-primary">{model.mentionGaps.value}</span><span className="text-secondary"> of {model.queryCounts.total} queries</span><span className="sr-only">, all queries</span></>}
+                      tooltip="Queries where at least one engine mentioned a competitor and none mentioned you. Includes branded and non-brand queries."
+                    />
+                    <OverviewMetricRow
+                      label="Citation gaps"
+                      summary={model.gapQueries}
+                      displayValue={citationGapBase(model.queryCounts) === 0
+                        // No answer carries sources, so there is no base to count gaps out of.
+                        ? <><span className="whitespace-nowrap text-label-13 text-secondary">{CITATION_NOT_MEASURED.label}</span><span className="sr-only">, all queries</span></>
+                        : <><span className="text-primary">{model.gapQueries.value}</span><span className="text-secondary"> of {citationGapBase(model.queryCounts)} queries</span><span className="sr-only">, all queries</span></>}
+                      tooltip="Queries where at least one engine cited a competitor and none cited your domain. Includes branded and non-brand queries."
+                    />
+                  </div>
+                </div>
+              ) : (
+                // A gap counts only tracked competitors, so with none tracked
+                // both counts are zero whatever the answers said. Zeros with
+                // bars would read as winning; say what is missing instead.
+                <div className="competitive-gaps">
+                  <h3 className="text-label-14-strong text-strong">{COMPETITOR_COMPARISON_COPY.emptyTitle}</h3>
+                  <p className="mt-1 text-copy-14 text-secondary">{COMPETITOR_COMPARISON_COPY.emptyDetail}</p>
+                  {competitorLandscapeAvailable && canWrite && !isEmbed() ? (
+                    <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => {
+                      const history = competitorHistoryRef.current
+                      history?.focus({ preventScroll: true })
+                      history?.scrollIntoView({ block: 'start' })
+                    }}>
+                      {COMPETITOR_COMPARISON_COPY.add}
+                    </Button>
+                  ) : null}
+                </div>
+              )}
+              {simpleQueryClass !== 'unknown' && (
+                <details className="av-details" open={simpleQueryClass === 'all' || competitorDomains.length === 0}>
+                  <summary>Latest mention breakdown</summary>
+                  <div className="py-3">
+                    <MentionShare queryClass={simpleQueryClass} summary={model.mentionShareSummary} projectLabel={projectLabel} competitorDomains={competitorDomains} />
+                  </div>
+                </details>
+              )}
+            </section>
+            {!isEmbed() && simpleQueryClass !== 'unknown' && <TopicVisibilitySection
+              projectName={model.project.name}
+              queryClass={simpleQueryClass === 'all' ? 'non-brand' : simpleQueryClass}
+              onQueryClassChange={selectSimpleClass}
+              revision={latestVisibilityRevision}
+            />}
+          </>}
 
           {!isEmbed() && (
             <div className="page-section-divider">
@@ -2648,16 +2739,10 @@ function ProjectPageContent({
                 insights={model.insights}
                 suggestedQueries={model.suggestedQueries}
                 siteDomain={model.project.canonicalDomain || undefined}
-                onManageQueries={!isEmbed() ? () => { void navigate({ to: '/projects/$projectName/queries', params: { projectName }, search: previous => ({ ...previous, queryWorkspace: 'tracked', trackingQueryId: undefined }) }) } : undefined}
+                onManageQueries={!isEmbed() ? () => { void navigate({ to: '/projects/$projectName/queries', params: { projectName }, search: previous => ({ ...sectionSearch('queries', previous), queryWorkspace: 'tracked', trackingQueryId: undefined }) }) } : undefined}
               />
             )}
           </details> : null}
-          {competitorLandscapeCard !== null ? (
-            <details ref={competitorHistoryRef} className={`visibility-disclosure${isSimpleOverview ? ' page-section-divider' : ''}`} open={competitorHistoryOpen} onToggle={event => setCompetitorHistoryOpenForProject(event.currentTarget.open ? projectName : null)}>
-              <summary className="visibility-disclosure-summary"><span className="visibility-disclosure-label">Competitor history</span></summary>
-              <div className="visibility-disclosure-panel">{competitorLandscapeCard}</div>
-            </details>
-          ) : null}
         </>
         )}
         </>
@@ -2670,78 +2755,97 @@ function ProjectPageContent({
           </Button>
         </Card>
       ) : (
-        <>
-          <ProjectSettingsSection key={model.project.id} project={{ ...model.project, displayName: model.project.displayName ?? model.project.name, defaultLocation: model.project.defaultLocation ?? null }} onUpdateProject={async (name, updates) => { await handleUpdateProject(name, updates) }} />
-          <ProjectEngineSettingsSection project={model.project} onSave={async next => { await handleUpdateProject(model.project.name, next) }} />
-          <SiteHealthScanSettingsSection key={model.project.id} project={model.project} onSave={async settings => { await handleUpdateProject(model.project.name, settings) }} />
-          {canWrite && !isEmbed() ? (
-            <section className="page-section-divider">
-              <h2 className="text-heading-20 text-heading">Advanced measurement</h2>
-              <p className="supporting-copy mt-1 mb-3">
-                Measure individual properties, locations, or site sections with separate query sets.
-              </p>
-              {measurementSetupDisplayState === 'pending' ? (
-                <p role="status" className="text-copy-14 text-secondary">Loading setup…</p>
-              ) : measurementSetupDisplayState === 'error' ? (
-                <div role="alert" className="flex flex-wrap items-center gap-3 text-label-14 text-negative">
-                  <span>Could not load advanced measurement setup.</span>
-                  <Button type="button" size="sm" variant="outline" onClick={() => { void measurementSetupQuery.refetch() }}>
-                    Retry
+        <div className="grid min-w-0 gap-5 xl:grid-cols-[11rem_minmax(0,1fr)] xl:gap-8">
+          <SettingsIndex projectName={projectName} />
+          <div data-project-settings className="min-w-0">
+            <ProjectSettingsSection hasPageTitle={Boolean(sectionTitle)} key={model.project.id} project={{ ...model.project, displayName: model.project.displayName ?? model.project.name, defaultLocation: model.project.defaultLocation ?? null }} onUpdateProject={async (name, updates) => { await handleUpdateProject(name, updates) }} />
+            <ProjectEngineSettingsSection project={model.project} onSave={async next => { await handleUpdateProject(model.project.name, next) }} />
+            <SiteHealthScanSettingsSection key={`site-health-${model.project.id}`} project={model.project} onSave={async settings => { await handleUpdateProject(model.project.name, settings) }} />
+            {canWrite && !isEmbed() && !isPublicDemo() && (
+              <section id="analytics" tabIndex={-1} aria-labelledby="analytics-heading" className="page-section-divider scroll-mt-24 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 id="analytics-heading" className="text-heading-20 text-heading">Analytics</h2>
+                  <Button asChild variant="ghost" size="sm">
+                    <Link to="/projects/$projectName/activity" params={{ projectName }} search={carryVisibilitySearch}>
+                      View activity
+                    </Link>
                   </Button>
                 </div>
-              ) : (
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => { void navigate({ to: '/projects/$projectName/portfolio', params: { projectName } }) }}
-                >
-                  {advancedMeasurementSetupActionLabel(advancedMeasurementMode.setupAction)}
-                </Button>
-              )}
-            </section>
-          ) : null}
-          <ScheduleSection projectName={model.project.name} />
-          <NotificationsSection projectName={model.project.name} />
-          {/* Deleting the project lives here, at the far end of Settings, rather
-              than as an icon in the page header where it sat one misclick from
-              "Run AI Visibility check". It destroys every query, run and snapshot, and a
-              confirm dialog was the only thing standing between the two. */}
-          {canWrite && !isEmbed() ? (
-            <section className="page-section-divider">
-              <h2 className="text-heading-20 text-negative-400">Delete project</h2>
-              <p className="supporting-copy mt-1 mb-3">
-                Permanently deletes this project and all its queries, competitors, runs, and snapshots.
-              </p>
-              {showDeleteConfirm ? (
-                <Card className="surface-card p-6 bg-negative-soft">
-                  <h3 className="text-heading-16 text-negative-400 mb-2">Delete project?</h3>
-                  <p className="text-copy-14 text-secondary mb-4">
-                    This will permanently delete <strong className="text-strong">{model.project.displayName || model.project.name}</strong> and
-                    all its queries, competitors, runs, and snapshots. This cannot be undone.
-                  </p>
-                  <div className="flex items-center gap-3">
-                    <Button
-                      type="button"
-                      variant="destructive"
-                      disabled={deleting}
-                      onClick={asyncHandler(handleDeleteProject)}
-                    >
-                      {deleting ? 'Deleting...' : 'Yes, delete project'}
-                    </Button>
-                    <Button type="button" variant="outline" disabled={deleting} onClick={() => setShowDeleteConfirm(false)}>
-                      Cancel
+                <Ga4Management key={projectName} projectName={projectName} window={projectSearchParams.activityWindow} />
+                <ProviderSettings key={`providers-${projectName}`} projectName={projectName}
+                  source={projectSearchParams.activitySource} targetKey={projectSearchParams.activityTargetKey}
+                  window={projectSearchParams.activityWindow} />
+              </section>
+            )}
+            {canWrite && !isEmbed() ? (
+              <section id="measurement" tabIndex={-1} className="page-section-divider scroll-mt-24">
+                <h2 className="text-heading-20 text-heading">Advanced measurement</h2>
+                <p className="supporting-copy mt-1 mb-3">
+                  Measure individual properties, locations, or site sections with separate query sets.
+                </p>
+                {measurementSetupDisplayState === 'pending' ? (
+                  <p role="status" className="text-copy-14 text-secondary">Loading setup…</p>
+                ) : measurementSetupDisplayState === 'error' ? (
+                  <div role="alert" className="flex flex-wrap items-center gap-3 text-label-14 text-negative">
+                    <span>Could not load advanced measurement setup.</span>
+                    <Button type="button" size="sm" variant="outline" onClick={() => { void measurementSetupQuery.refetch() }}>
+                      Retry
                     </Button>
                   </div>
-                </Card>
-              ) : (
-                <WriteButton type="button" variant="outline" onClick={() => setShowDeleteConfirm(true)}>
-                  <Trash2 className="h-4 w-4 text-secondary" />
-                  Delete project
-                </WriteButton>
-              )}
-            </section>
-          ) : null}
-        </>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => { void navigate({ to: '/projects/$projectName/portfolio', params: { projectName } }) }}
+                  >
+                    {advancedMeasurementSetupActionLabel(advancedMeasurementMode.setupAction)}
+                  </Button>
+                )}
+              </section>
+            ) : null}
+            <ScheduleSection projectName={model.project.name} />
+            <NotificationsSection projectName={model.project.name} />
+            {/* Deleting the project lives here, at the far end of Settings, rather
+                than as an icon in the page header where it sat one misclick from
+                "Run AI Visibility check". It destroys every query, run and snapshot, and a
+                confirm dialog was the only thing standing between the two. */}
+            {canWrite && !isEmbed() ? (
+              <section id="delete-project" tabIndex={-1} className="page-section-divider scroll-mt-24">
+                <h2 className="text-heading-20 text-negative-400">Delete project</h2>
+                <p className="supporting-copy mt-1 mb-3">
+                  Permanently deletes this project and all its queries, competitors, runs, and snapshots.
+                </p>
+                {showDeleteConfirm ? (
+                  <Card className="surface-card p-6 bg-negative-soft">
+                    <h3 className="text-heading-16 text-negative-400 mb-2">Delete project?</h3>
+                    <p className="text-copy-14 text-secondary mb-4">
+                      This will permanently delete <strong className="text-strong">{model.project.displayName || model.project.name}</strong> and
+                      all its queries, competitors, runs, and snapshots. This cannot be undone.
+                    </p>
+                    <div className="flex items-center gap-3">
+                      <Button
+                        type="button"
+                        variant="destructive"
+                        disabled={deleting}
+                        onClick={asyncHandler(handleDeleteProject)}
+                      >
+                        {deleting ? 'Deleting...' : 'Yes, delete project'}
+                      </Button>
+                      <Button type="button" variant="outline" disabled={deleting} onClick={() => setShowDeleteConfirm(false)}>
+                        Cancel
+                      </Button>
+                    </div>
+                  </Card>
+                ) : (
+                  <WriteButton type="button" variant="outline" onClick={() => setShowDeleteConfirm(true)}>
+                    <Trash2 className="h-4 w-4 text-secondary" />
+                    Delete project
+                  </WriteButton>
+                )}
+              </section>
+            ) : null}
+          </div>
+        </div>
       ) : tab === 'client-queries' && queryLimit !== undefined ? (
         <EmbedQueriesSection projectName={projectName} limit={queryLimit} />
       ) : tab === 'queries' || tab === 'discovery' ? (
@@ -2759,10 +2863,11 @@ function ProjectPageContent({
         />
       ) : tab === 'agent-readiness' ? (
         <SiteHealthSection
+          key={model.project.id}
           projectName={model.project.name}
           projectId={model.project.id}
           initialRunId={projectSearchParams.siteHealthRunId}
-          onReleaseInitialRun={releaseInitialSiteHealthRun}
+          onRunChange={selectSiteHealthRun}
         />
       ) : tab === 'conversions' ? (
         <>
@@ -2779,7 +2884,23 @@ function ProjectPageContent({
       ) : tab === 'history' ? (
         <ProjectHistorySection projectName={model.project.name} />
       ) : tab === 'activity' ? (
-        <ActivitySection key={projectName} projectName={model.project.name} />
+        <ActivitySection
+          key={projectName}
+          projectName={model.project.name}
+          managementLink={canWrite && !isEmbed() && !isPublicDemo() && (
+            <Button asChild variant="ghost" size="sm">
+              <Link to="/projects/$projectName/settings" params={{ projectName }} hash="analytics" search={carryVisibilitySearch}>
+                <Settings className="mr-1.5 size-3.5" aria-hidden="true" />Manage analytics
+              </Link>
+            </Button>
+          )}
+          socialSource={projectSearchParams.activitySocialSource}
+          source={projectSearchParams.activitySource}
+          targetKey={projectSearchParams.activityTargetKey}
+          report={projectSearchParams.activityReport}
+          window={projectSearchParams.activityWindow}
+          onSelectionChange={updateVisibilitySearch}
+        />
       ) : tab === 'traffic' ? (
         <ServerTrafficSection
           key={JSON.stringify([model.project.id, projectSearchParams.connectCloudRun])}
@@ -2792,7 +2913,7 @@ function ProjectPageContent({
       ) : tab === 'backlinks' ? (
         <BacklinksSection projectName={model.project.name} />
       ) : tab === 'seo-data' ? (
-        <SeoDataSection key={model.project.id} projectName={model.project.name} />
+        <SeoDataSection key={model.project.id} projectName={model.project.name} projectDomain={model.project.canonicalDomain} />
       ) : tab === 'journeys' ? (
         <JourneysSection key={model.project.id} projectName={model.project.name} />
       ) : tab === 'local' ? (

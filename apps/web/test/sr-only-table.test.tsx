@@ -102,7 +102,7 @@ test('the Simple trend data table hides inside an sr-only wrapper, not through s
     </QueryClientProvider>,
   )
 
-  const table = (await screen.findByText('Mentioned trend data')).closest('table')!
+  const table = (await screen.findByText('Mentioned and Cited trend data')).closest('table')!
   expect(table).toBeTruthy()
   expect(table.classList.contains('sr-only')).toBe(false)
   expect(table.parentElement!.tagName).toBe('DIV')

@@ -23,6 +23,7 @@ import {
   RunStatuses,
   RunTriggers,
   calendarDateSchema,
+  conflict,
   deriveSiteHealthState,
   deriveSiteHealthReason,
   siteHealthStateSchema,
@@ -2938,8 +2939,6 @@ export async function technicalAeoRoutes(app: FastifyInstance, opts: TechnicalAe
     Params: { name: string }
     Body: Partial<SiteAuditRunRequest>
   }>(path, async (request) => {
-    const project = resolveProject(app.db, request.params.name)
-
     const parsed = siteAuditRunRequestSchema.safeParse(request.body ?? {})
     if (!parsed.success) {
       throw validationError(parsed.error.issues[0]?.message ?? 'Invalid site-audit request')
@@ -2950,20 +2949,26 @@ export async function technicalAeoRoutes(app: FastifyInstance, opts: TechnicalAe
       })
     }
 
-    // The request's own sites must be owned domains; with none named, the
-    // saved list applies, less any domain the project no longer owns.
-    const requestedSites = parsed.data.sites === undefined
-      ? undefined
-      : requireSiteAuditDomains(project, parsed.data.sites, 'sites')
-    const savedSites = resolveSiteAuditDomains(project, project.siteAuditDomains).domains
-    // The project's saved budget applies when the request sets none, before identity is computed.
-    const effectiveRequest = normalizeSiteAuditRunRequest(
-      { ...parsed.data, sites: requestedSites },
-      project.siteAuditMaxPages,
-      savedSites,
-    )
-    const identityKey = siteAuditRequestIdentity(effectiveRequest)
     const result = app.db.transaction((tx) => {
+      const project = tx.select().from(projects).where(eq(projects.name, request.params.name)).get()
+      if (!project) throw notFound('Project', request.params.name)
+      if (parsed.data.expectedMainDomain !== undefined && parsed.data.expectedMainDomain !== project.canonicalDomain) {
+        throw conflict('The main domain changed. Review the scan settings before starting again.', {
+          reason: 'site-audit-domain-changed',
+        })
+      }
+      // Resolve the main domain and all defaults inside admission. They form the
+      // scan identity even when a client omitted the review precondition.
+      const requestedSites = parsed.data.sites === undefined
+        ? undefined
+        : requireSiteAuditDomains(project, parsed.data.sites, 'sites')
+      const savedSites = resolveSiteAuditDomains(project, project.siteAuditDomains).domains
+      const effectiveRequest = normalizeSiteAuditRunRequest(
+        { ...parsed.data, expectedMainDomain: project.canonicalDomain, sites: requestedSites },
+        project.siteAuditMaxPages,
+        savedSites,
+      )
+      const identityKey = siteAuditRequestIdentity(effectiveRequest)
       const existing = tx
         .select({
           id: runs.id,
@@ -2984,7 +2989,7 @@ export async function technicalAeoRoutes(app: FastifyInstance, opts: TechnicalAe
         .get()
       if (existing) {
         if (existing.identityKey === identityKey) {
-          return { runId: existing.id, status: existing.status as RunStatus, created: false }
+          return { runId: existing.id, status: existing.status as RunStatus, created: false } as const
         }
         throw operationInProgress(
           `An Agent Readiness audit scan is already ${existing.status} with different request options.`,
@@ -3014,11 +3019,12 @@ export async function technicalAeoRoutes(app: FastifyInstance, opts: TechnicalAe
         effectiveOptions: effectiveRequest,
         createdAt: now,
       }).run()
-      return { runId, status: RunStatuses.queued, created: true }
+      return { runId, status: RunStatuses.queued, created: true, projectId: project.id, effectiveRequest } as const
     })
 
     if (result.created) {
-      opts.onSiteAuditRequested(result.runId, project.id, {
+      const { effectiveRequest } = result
+      opts.onSiteAuditRequested(result.runId, result.projectId, {
         sitemapUrl: effectiveRequest.sitemapUrl ?? undefined,
         limit: parsed.data.limit,
         maxPages: effectiveRequest.maxPages,

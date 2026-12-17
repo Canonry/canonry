@@ -69,6 +69,7 @@ export interface SiteGraphSigmaProps {
   selectedNodeKey?: string | null
   onSelectNode?: (node: SiteGraphSigmaNode) => void
   onOpenInventory?: () => void
+  canRunScan?: boolean
   ariaLabel?: string
   className?: string
 }
@@ -265,7 +266,7 @@ function GraphUnavailableState({ onOpenInventory }: { onOpenInventory?: () => vo
       <div className="max-w-md">
         <p className="text-copy-14-strong text-heading">Interactive map unavailable</p>
         <p className="mt-1 text-copy-14 text-secondary">
-          This browser could not start WebGL. The page inventory remains available for the complete crawl.
+          This browser could not start WebGL. Try opening Pages to review the crawl.
         </p>
         {onOpenInventory && (
           <Button type="button" variant="secondary" size="sm" className="mt-4" onClick={onOpenInventory}>Open page inventory</Button>
@@ -430,6 +431,7 @@ export function SiteGraphSigma({
   selectedNodeKey,
   onSelectNode,
   onOpenInventory,
+  canRunScan = true,
   ariaLabel,
   className,
 }: SiteGraphSigmaProps) {
@@ -477,10 +479,13 @@ export function SiteGraphSigma({
     ? nodeByKey.get(effectiveSelectedNodeKey) ?? null
     : null
   const hoveredNode = hovered ? nodeByKey.get(hovered.nodeKey) ?? null : null
-  const searchResults = useMemo(
+  const deferredResults = useMemo(
     () => findSiteGraphNodes(nodes, deferredSearchValue),
     [deferredSearchValue, nodes],
   )
+  // An immediate Enter must never navigate to a match for the previous text.
+  const searching = searchValue !== deferredSearchValue
+  const searchResults = searching ? [] : deferredResults
   const hasFinitePosition = nodes.some((node) => Number.isFinite(node.x) && Number.isFinite(node.y))
   const builtGraph = useMemo(
     () => theme ? buildSigmaSiteGraph(nodes, edges, theme, rootNodeKey) : null,
@@ -587,10 +592,6 @@ export function SiteGraphSigma({
     }
   }, [rendererState])
 
-  useEffect(() => {
-    setActiveResultIndex(0)
-  }, [deferredSearchValue])
-
   const handleCameraReady = useCallback((actions: CameraActions | null) => {
     cameraActionsRef.current = actions
     setCameraReady(Boolean(actions))
@@ -626,6 +627,7 @@ export function SiteGraphSigma({
   const chooseSearchResult = (node: SiteGraphSigmaNode) => {
     selectNode(node.nodeKey, true)
     setSearchValue(pageLabel(node))
+    setActiveResultIndex(0)
     setSearchOpen(false)
   }
 
@@ -645,6 +647,7 @@ export function SiteGraphSigma({
   const defaultAriaLabel = `Interactive site map showing ${plural(nodes.length, 'page')} and ${plural(shownEdgeCount, 'internal link')}`
   const optionId = (nodeKey: string) => `${listboxId}-${nodeKey.replaceAll(/[^\w-]/g, '-')}`
   const unavailableLayout = unavailableLayoutMessage(layoutUnavailableReason)
+  const unavailableDetail = canRunScan ? unavailableLayout.detail : 'No interactive map was saved for this scan.'
 
   if (layoutState === 'unavailable') {
     return (
@@ -656,7 +659,7 @@ export function SiteGraphSigma({
       >
         <div className="max-w-md">
           <p className="text-copy-14-strong text-heading">{unavailableLayout.heading}</p>
-          <p className="mt-1 text-copy-14 text-secondary">{unavailableLayout.detail}</p>
+          <p className="mt-1 text-copy-14 text-secondary">{unavailableDetail}</p>
           {onOpenInventory && (
             <Button type="button" variant="secondary" size="sm" className="mt-4" onClick={onOpenInventory}>Open page inventory</Button>
           )}
@@ -693,7 +696,7 @@ export function SiteGraphSigma({
       >
         <div className="max-w-md">
           <p className="text-copy-14-strong text-heading">{unavailableLayout.heading}</p>
-          <p className="mt-1 text-copy-14 text-secondary">{unavailableLayout.detail}</p>
+          <p className="mt-1 text-copy-14 text-secondary">{unavailableDetail}</p>
           {onOpenInventory && (
             <Button type="button" variant="secondary" size="sm" className="mt-4" onClick={onOpenInventory}>Open page inventory</Button>
           )}
@@ -739,6 +742,7 @@ export function SiteGraphSigma({
             onBlur={closeSearchOnBlur}
             onChange={(event) => {
               setSearchValue(event.target.value)
+              setActiveResultIndex(0)
               setSearchOpen(true)
             }}
             onKeyDown={(event) => {
@@ -793,7 +797,9 @@ export function SiteGraphSigma({
                     </button>
                   )
                 }) : (
-                  <p className="px-3 py-4 text-copy-14 text-secondary">No rendered pages match.</p>
+                  <p className="px-3 py-4 text-copy-14 text-secondary">
+                    {searching ? 'Searching pages…' : 'No rendered pages match.'}
+                  </p>
                 )}
               </div>
               {searchResults.length === 50 && (

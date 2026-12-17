@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, expect, onTestFinished, test } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'
 import { CitationStates, RunKinds, RunStatuses, RunTriggers, visibilityReportResponseSchema } from '@canonry/canonry-contracts'
@@ -197,7 +197,7 @@ async function renderEmbedOverview(overview: typeof baselineOverview | null, pro
       if (path === '/api/v1/projects/citypoint/bing/coverage') return jsonResponse(null)
       if (path === '/api/v1/projects/citypoint/insights') return jsonResponse([])
       if (path === '/api/v1/projects/citypoint/overview') return jsonResponse(overview)
-      if (path === '/api/v1/projects/citypoint/analytics/metrics') return jsonResponse(emptyMetrics)
+      if (path === '/api/v1/projects/citypoint/analytics/metrics' || (overview && path === '/api/v1/projects/citypoint/analytics/metrics?queryClass=non-brand')) return jsonResponse(emptyMetrics)
       if (path === '/api/v1/projects/citypoint/analytics/competitors?window=30d&queryClass=non-brand') return jsonResponse(emptyCompetitorLandscape)
       if (new URL(path, window.location.origin).pathname === '/api/v1/projects/citypoint/visibility-report' && overview) return jsonResponse(baselineReport)
 
@@ -236,10 +236,10 @@ test('embed project overview only issues reads covered by the overview server al
   })
   expect(screen.queryByRole('heading', { name: 'By engine' })).toBeNull()
   expect([...observed].some(path => path.includes('/visibility-report') || path.includes('/citations/visibility'))).toBe(false)
-  expect(observed.has('/api/v1/projects/citypoint/analytics/competitors?window=30d&queryClass=non-brand')).toBe(false)
-  fireEvent.click(await screen.findByText('Competitor history', { selector: 'summary, summary > span' }))
   await waitFor(() => expect(observed.has('/api/v1/projects/citypoint/analytics/competitors?window=30d&queryClass=non-brand')).toBe(true))
-  expect(await screen.findByText('Competitors over time', { selector: 'h2' })).toBeTruthy()
+  const history = await screen.findByRole('region', { name: 'Competitor history' })
+  expect(history.closest('details')).toBeNull()
+  expect(within(history).getByRole('heading', { name: 'Competitors' })).toBeTruthy()
 
   expect(disallowed).toEqual([])
   expect(observedMethods.filter(request => request.path.includes('/analytics/competitors'))).toEqual([
@@ -248,13 +248,11 @@ test('embed project overview only issues reads covered by the overview server al
   expect(Array.from(observed).some(path => path.startsWith('/api/v1/settings'))).toBe(false)
 })
 
-test('a completed embed keeps competitor comparison optional and reads engine counts from the canonical report', async () => {
+test('a completed embed shows the read-only comparison and reads engine counts from the canonical report', async () => {
   const { observed, observedMethods, disallowed } = await renderEmbedOverview(baselineOverview)
 
-  const comparison = (await screen.findByRole('heading', { name: 'Compare competitors' })).closest('details')!
-  expect(comparison.open).toBe(false)
-  fireEvent.click(within(comparison).getByRole('heading', { name: 'Compare competitors' }).closest('summary')!)
-  expect(comparison.open).toBe(true)
+  const comparison = await screen.findByRole('region', { name: 'Compare competitors', description: 'Latest check' })
+  expect(comparison.closest('details')).toBeNull()
   // The embed fixture tracks no competitors, so gap rows would always read 0:
   // the empty state replaces them, and a read-only embed offers no add button.
   expect(within(comparison).getByText(COMPETITOR_COMPARISON_COPY.emptyTitle)).toBeTruthy()
@@ -263,6 +261,7 @@ test('a completed embed keeps competitor comparison optional and reads engine co
   const engines = await screen.findByRole('table', { name: 'By engine, non-brand queries' })
   expect(within(engines).getByText('Gemini')).toBeTruthy()
   expect(within(engines).getAllByText('1 of 1 answers')).toHaveLength(2)
+  await waitFor(() => expect(observed.has('/api/v1/projects/citypoint/analytics/metrics?queryClass=non-brand')).toBe(true))
   const reports = observedMethods.filter(request => request.path.includes('/visibility-report'))
   expect(reports).toHaveLength(1)
   expect(reports[0]!.method).toBe('GET')

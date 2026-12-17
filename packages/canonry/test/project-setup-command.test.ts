@@ -129,6 +129,17 @@ describe('project setup transports', () => {
     expect(requests[0]!.headers.get('authorization')).toBe('Bearer cnry_setup-read')
   })
 
+  it('matches the quick scan request and distinguishes the published workload from the saved library', async () => {
+    const setup: ProjectSetupDto = { ...scanning, nextAction: 'run_agent_readiness', tracks: {
+      agentReadiness: { ...scanning.tracks.agentReadiness, state: 'not_started', runId: null, startedAt: null, progress: null, quickScanPageLimit: 25 },
+      aiVisibility: { ...scanning.tracks.aiVisibility, mode: 'advanced', blockedBy: null, engines: ['local'], queries: { total: 3, branded: 1, nonBrand: 1, unclassified: 1 }, nextCheckQueryCount: 2, unassignedQueryCount: 1 },
+    } }
+    const cli = await invokeCliRead(['project', 'setup', 'canonry-ai'], setup, { pathname: SETUP_PATH })
+    expect(cli.stdout).toContain('2 queries in this check · local')
+    expect(cli.stdout).toContain('1 saved but unassigned')
+    expect(cli.stdout).toContain('--max-pages 25 --site canonry.ai --check-dead-links')
+  })
+
   it('prints the partial scan warning when no page was scored', async () => {
     const warning = 'The site returned HTTP 429. Retry after the rate limit clears.'
     const setup: ProjectSetupDto = { ...finished, tracks: { ...finished.tracks, agentReadiness: {

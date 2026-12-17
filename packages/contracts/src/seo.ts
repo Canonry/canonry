@@ -103,6 +103,15 @@ export const seoProfileInputSchema = z.object({
   rankings: seoRankingSettingsSchema.optional(),
 }).strict()
 export type SeoProfileInput = z.infer<typeof seoProfileInputSchema>
+// A distinct shape makes a checked edit fail closed on a server that only understands full replacements.
+export const seoProfileWriteSchema = z.union([
+  seoProfileInputSchema,
+  z.object({
+    profile: seoProfileInputSchema,
+    expectedRevision: z.number().int().nonnegative(),
+  }).strict(),
+])
+export type SeoProfileWrite = z.infer<typeof seoProfileWriteSchema>
 export const seoProfileSchema = seoProfileInputSchema.extend({
   id: z.string(), revision: z.number().int().positive(),
   createdAt: z.string(), updatedAt: z.string(),
@@ -111,8 +120,11 @@ export type SeoProfile = z.infer<typeof seoProfileSchema>
 export const seoProfileListSchema = z.object({ profiles: z.array(seoProfileSchema) }).strict()
 export type SeoProfileList = z.infer<typeof seoProfileListSchema>
 
+const seoLocationOptionSchema = z.object({ code: z.number().int().positive(), label: z.string() }).strict()
+export type SeoLocationOption = z.infer<typeof seoLocationOptionSchema>
 export const seoConnectionSummarySchema = z.object({
   id: z.string(), label: z.string(), provider: seoProviderSchema,
+  locations: z.array(seoLocationOptionSchema).optional(),
   capabilities: z.array(seoCapabilitySchema),
 }).strict()
 export const seoContextSchema = z.object({
@@ -146,6 +158,7 @@ export const seoQuoteSchema = z.object({
   token: z.string(), expiresAt: z.string(), profileId: z.string(),
   profileRevision: z.number().int().positive(), taskCount: z.number().int().nonnegative(),
   targets: z.array(seoTargetSchema), capabilities: z.array(seoCapabilitySchema),
+  marketLocations: z.array(seoLocationOptionSchema).optional(),
   availability: seoAvailabilitySchema, reason: z.string().nullable(),
 }).strict()
 export type SeoQuote = z.infer<typeof seoQuoteSchema>
@@ -763,6 +776,7 @@ export interface SeoAdapter {
   /** Stable non-secret funding identity shared by aliases of the same account. */
   readonly accountKey: string
   readonly capabilities: readonly SeoCapability[]
+  readonly locations?: readonly SeoLocationOption[]
   estimate(request: SeoAdapterRequest): SeoAdapterEstimate
   execute(request: SeoAdapterRequest, options?: { signal?: AbortSignal }): Promise<SeoAdapterResult>
 }

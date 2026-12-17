@@ -114,9 +114,9 @@ describe('TrendCard, one figure charted at a time', () => {
   test('the open tab keeps its filled box and top bar', () => {
     render(<SingleCard groups={[{ key: 'traffic', figures: figures() }]} />)
     const cell = (name: RegExp) => screen.getByRole('tab', { name }).parentElement as HTMLElement
-    expect(cell(/^Sessions/).className).toContain('bg-surface-active')
+    expect(cell(/^Sessions/).className).toContain('bg-link/5')
     expect(cell(/^Sessions/).querySelector('span.absolute')?.className).toContain('opacity-100')
-    expect(cell(/^Avg\. position/).className).not.toContain('bg-surface-active')
+    expect(cell(/^Avg\. position/).className).not.toContain('bg-link/5')
   })
 
   test('a selection that cannot chart leaves the first chartable tab reachable by Tab', () => {
@@ -253,7 +253,7 @@ describe('TrendCard, several figures compared', () => {
     const box = (name: RegExp) => screen.getByRole('button', { name }).parentElement as HTMLElement
     const dot = (cell: HTMLElement) => cell.querySelector('span.rounded-full') as HTMLElement
     for (const cell of [box(/^Clicks/), box(/^CTR/)]) {
-      expect(cell.className).not.toContain('bg-surface-active')
+      expect(cell.className).not.toContain('bg-link/5')
       expect(cell.querySelector('span.absolute')).toBeNull()
     }
     expect(dot(box(/^Clicks/)).style.backgroundColor).toBe('rgb(1, 2, 3)')

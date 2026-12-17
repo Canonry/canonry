@@ -134,7 +134,11 @@ export const MentionTransitions = mentionTransitionSchema.enum
  */
 const operatorTriggerSchema = z.enum([RunTriggers.manual, RunTriggers.probe])
 
+const runPreviewTokenSchema = z.string().regex(/^[0-9a-f]{64}$/)
+
 export const runTriggerRequestSchema = z.object({
+  /** Admission precondition for the unfiltered manual launch described by run-preview. */
+  previewToken: runPreviewTokenSchema.optional(),
   kind: z.literal(RunKinds['answer-visibility']).optional(),
   trigger: operatorTriggerSchema.optional(),
   // Only omission selects the configured roster. An empty selection must
@@ -168,6 +172,10 @@ export const runTriggerRequestSchema = z.object({
 }).refine(
   (data) => Number(Boolean(data.location)) + Number(Boolean(data.allLocations)) + Number(Boolean(data.noLocation)) <= 1,
   { message: 'Only one of "location", "allLocations", or "noLocation" may be provided' },
+).refine(
+  data => !data.previewToken || !(data.trigger === RunTriggers.probe || data.providers || data.queries || data.measurementScope
+    || data.location || data.allLocations || data.noLocation || data.dispatchMode || data.force),
+  { message: 'A reviewed check must use the default manual run settings.', path: ['previewToken'] },
 )
 
 export type RunTriggerRequest = z.infer<typeof runTriggerRequestSchema>
@@ -387,11 +395,19 @@ export const runPreviewBlockedReasonSchema = z.enum(['unpublished-plan', 'no-que
 export type RunPreviewBlockedReason = z.infer<typeof runPreviewBlockedReasonSchema>
 export const RunPreviewBlockedReasons = runPreviewBlockedReasonSchema.enum
 
+const runPreviewQuerySchema = z.object({ id: z.string(), query: z.string() }).strict()
+
 /** Stored-only projection of the next unfiltered manual sweep; it reserves no work. */
 export const runPreviewDtoSchema = z.object({
+  /** Send this back to require the same workload at admission. Absent on blocked checks and older servers. */
+  previewToken: runPreviewTokenSchema.optional(),
   mode: z.enum(['simple', 'advanced']),
   revision: z.number().int().positive().nullable(),
   queryCount: z.number().int().nonnegative(),
+  /** Unique query identities and text, frozen at the published revision in Advanced. */
+  plannedQueries: z.array(runPreviewQuerySchema).optional(),
+  /** Saved queries outside that revision. Absent on older servers. */
+  unassignedQueries: z.array(runPreviewQuerySchema).optional(),
   assignmentCount: z.number().int().nonnegative().nullable(),
   queryClasses: z.array(z.object({
     queryClass: visibilityReportPopulationClassSchema,

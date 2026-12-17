@@ -25,6 +25,8 @@ Select the population by `queryClass`. Its `mentionCoverage` and
 `citationCoverage` each contain a numerator, denominator, and rate. Use the
 reported scope for mention share.
 
+For a competitor trend, use `cnry competitor landscape <project> --query-class non-brand --window 30d --format json`. Match each brand by domain across `trend.points`. Break the line at a null share or when the next check has `comparableToPrevious: false`. Quote the top-level share for the period. Averaging check percentages would give low-volume checks too much weight.
+
 ## What Citation Means
 
 A "cited" query means the client's domain appeared in an AI provider's grounding sources when that query was asked — the structured source list, not the prose. It is the **secondary** signal. It does NOT mean:

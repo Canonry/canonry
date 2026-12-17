@@ -1,5 +1,5 @@
 import { Fragment, useId, useMemo, useState, type ReactNode } from 'react'
-import { ChevronDown, ChevronRight } from 'lucide-react'
+import { ArrowDown, ArrowRight, ArrowUp, ArrowUpDown, ChartColumn, ChevronDown, ChevronRight, Table2 } from 'lucide-react'
 import {
   formatGaOverviewValue,
   formatPercent,
@@ -16,6 +16,7 @@ import {
 } from '@canonry/canonry-contracts'
 import {
   Area,
+  Bar,
   CartesianGrid,
   ComposedChart,
   Line,
@@ -32,6 +33,8 @@ import {
   formatChartDateLabel,
   formatChartDateTick,
 } from '../shared/ChartPrimitives.js'
+import { Button } from '../ui/button.js'
+import { DataTablePagination, DataTableSearch, useClientTable } from '../shared/DataTableControls.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { TrendCard, type TrendCardChange, type TrendCardFigure } from '../shared/TrendCard.js'
 import {
@@ -49,7 +52,7 @@ import {
 export type SortDir = 'asc' | 'desc'
 
 /** Every Activity table header, sortable or not, renders in this one style. */
-export const TABLE_HEAD_TEXT = 'text-label-12-strong normal-case text-muted'
+export const TABLE_HEAD_TEXT = 'text-label-13 normal-case text-secondary'
 
 export function SectionHeading({ id, title, tooltip, meta, actions }: {
   id?: string
@@ -59,15 +62,15 @@ export function SectionHeading({ id, title, tooltip, meta, actions }: {
   actions?: ReactNode
 }) {
   return (
-    <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-      <div>
+    <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
         {/* The tooltip is the heading's sibling: a button inside the heading
             would become part of its accessible name. */}
         <div className="flex items-center gap-1.5">
-          <h2 id={id} className="text-heading-16 text-primary">{title}</h2>
+          <h2 id={id} tabIndex={-1} className="text-heading-16 text-primary">{title}</h2>
           {tooltip && <InfoTooltip text={tooltip} />}
         </div>
-        {meta && <p className="mt-1 text-copy-13 text-secondary">{meta}</p>}
+        {meta && <p className="min-w-0 text-copy-13 text-secondary [overflow-wrap:anywhere]">{meta}</p>}
       </div>
       {actions}
     </div>
@@ -124,12 +127,12 @@ const KPI_COLUMNS: Record<number, string> = {
 export function KpiRow({ items, label }: { items: readonly KpiItem[]; label: string }) {
   // A bare <dl> takes no accessible name, so the named group carries it.
   return (
-    <div role="group" aria-label={label}>
-      <dl className={`grid grid-cols-2 gap-x-6 gap-y-4 border-y border-default py-4 sm:grid-cols-3 ${KPI_COLUMNS[items.length] ?? 'lg:grid-cols-4'}`}>
+    <div role="group" aria-label={label} className="@container">
+      <dl className={`grid grid-cols-2 gap-y-4 border-b border-default pb-4 sm:grid-cols-3 ${KPI_COLUMNS[items.length] ?? 'lg:grid-cols-4'}`}>
         {items.map(item => (
           <div
             key={item.label}
-            className={`min-w-0 rounded-md transition-colors ${item.active ? 'bg-surface-subtle -mx-2 px-2 py-1 -my-1' : ''}`}
+            className={`min-w-0 pr-3 transition-colors lg:not-first:border-l lg:not-first:border-default lg:not-first:pl-4 ${item.active ? 'bg-surface-subtle -mx-2 px-2 py-1 -my-1' : ''}`}
           >
             <dt className="flex items-center gap-1 text-label-13 text-secondary">
               {item.label}
@@ -144,13 +147,16 @@ export function KpiRow({ items, label }: { items: readonly KpiItem[]; label: str
                   title={item.actionHint}
                   className="group block w-full cursor-pointer rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400"
                 >
-                  <span className="block truncate text-label-20-strong text-primary tabular-nums group-hover:underline" title={item.value}>{item.value}</span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="truncate text-heading-20 @min-[940px]:text-heading-24 text-primary tabular-nums group-hover:underline" title={item.value}>{item.value}</span>
+                    <ArrowRight aria-hidden="true" className="size-3.5 shrink-0 text-secondary group-hover:text-link" />
+                  </span>
                   {item.detail && <span className="mt-0.5 block text-label-13 text-secondary tabular-nums">{item.detail}</span>}
                 </button>
               </dd>
             ) : (
               <>
-                <dd className="mt-1 truncate text-label-20-strong text-primary tabular-nums" title={item.value}>{item.value}</dd>
+                <dd className="mt-1 truncate text-heading-20 @min-[940px]:text-heading-24 text-primary tabular-nums" title={item.value}>{item.value}</dd>
                 {item.detail && <dd className="mt-0.5 text-label-13 text-secondary tabular-nums">{item.detail}</dd>}
               </>
             )}
@@ -172,25 +178,26 @@ export function SortHeader<K extends string>({ label, sortKey, current, dir, onS
   help?: string
 }) {
   const active = current === sortKey
+  const Indicator = active ? dir === 'asc' ? ArrowUp : ArrowDown : ArrowUpDown
   const button = (
     // A button does not inherit text-transform, so it repeats the header
     // style; otherwise sortable headers render in mixed case.
     <button
       type="button"
-      className={`${TABLE_HEAD_TEXT} cursor-pointer select-none rounded transition-colors hover:text-neutral focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-mono-400`}
+      className={`${TABLE_HEAD_TEXT} inline-flex ${align === 'right' ? 'flex-row-reverse' : ''} cursor-pointer select-none items-center gap-1 rounded align-middle transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-mono-400`}
       onClick={() => onSort(sortKey)}
     >
       {label}
-      {active && <span aria-hidden="true" className="ml-0.5">{dir === 'asc' ? '↑' : '↓'}</span>}
+      <Indicator aria-hidden="true" className={active ? 'size-3.5 shrink-0 text-primary' : 'size-3.5 shrink-0 text-muted @max-[54rem]:hidden'} />
     </button>
   )
   return (
     <th
-      className={`py-2 ${align === 'right' ? 'pl-4 text-right' : 'text-left'}`}
+      scope="col" className={`py-2 ${align === 'right' ? 'pl-4 text-right' : 'text-left'}`}
       aria-sort={active ? (dir === 'asc' ? 'ascending' : 'descending') : undefined}
     >
       {help
-        ? <span className="inline-flex items-center gap-1">{button}<InfoTooltip text={help} /></span>
+        ? <span className="inline-flex items-center gap-1 align-middle">{button}<InfoTooltip text={help} /></span>
         : button}
     </th>
   )
@@ -236,6 +243,7 @@ export function compareNullsLast<T>(valueOf: (item: T) => number | null, dir: So
 
 export interface ReferralGroup<Row> {
   label: string
+  key?: string
   sessions: number
   organicSessions: number
   paidSessions: number
@@ -243,7 +251,8 @@ export interface ReferralGroup<Row> {
   sources: readonly Row[]
 }
 
-type GroupSortKey = 'label' | 'sessions' | 'organicSessions' | 'paidSessions'
+const GROUP_SORT_KEYS = ['label', 'sessions', 'organicSessions', 'paidSessions', 'share'] as const
+type GroupSortKey = typeof GROUP_SORT_KEYS[number]
 
 /**
  * A column after Share, for a table that carries more API figures per group.
@@ -269,6 +278,7 @@ export interface ReferralGroupColumn<Group> {
 export function GroupedReferralTable<Group extends ReferralGroup<unknown>>({
   groups,
   groupLabel,
+  platforms = false,
   caption,
   childColumns,
   childRowKey,
@@ -277,9 +287,12 @@ export function GroupedReferralTable<Group extends ReferralGroup<unknown>>({
   extraColumns = [],
   defaultSort,
   referenceRow,
+  chartSeries,
+  context,
 }: {
   groups: readonly Group[]
   groupLabel: string
+  platforms?: boolean
   caption: string
   childColumns: ReadonlyArray<{ label: string; align: 'left' | 'right'; help?: string }>
   childRowKey: (row: Group['sources'][number]) => string
@@ -292,10 +305,17 @@ export function GroupedReferralTable<Group extends ReferralGroup<unknown>>({
   defaultSort?: { key: string; dir: SortDir }
   /** A reference row (a site-wide figure) pinned above the groups under every sort. */
   referenceRow?: ReactNode
+  chartSeries?: StackedSeriesInput['series']
+  context?: ReactNode
 }) {
   const baseId = useId()
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
-  const [sort, setSort] = useState<{ key: string; dir: SortDir }>(defaultSort ?? { key: 'sessions', dir: 'desc' })
+  const [selectedSort, setSort] = useState<{ key: string; dir: SortDir }>()
+  // Changing dates can remove Rank. Keep the user's sort for when the column returns.
+  const sort = selectedSort && (
+    GROUP_SORT_KEYS.some(key => key === selectedSort.key)
+    || extraColumns.some(column => column.key === selectedSort.key && column.sortValue)
+  ) ? selectedSort : defaultSort ?? { key: 'sessions', dir: 'desc' as const }
   const sorted = useMemo(() => {
     const extra = extraColumns.find(column => column.key === sort.key)
     const byColumn = extra?.sortValue
@@ -305,11 +325,15 @@ export function GroupedReferralTable<Group extends ReferralGroup<unknown>>({
       Number(pinLast?.(a) ?? false) - Number(pinLast?.(b) ?? false) || byColumn(a, b)
     ))
   }, [groups, sort, pinLast, extraColumns])
-  const onSort = (key: string) => setSort(current => nextSort(
-    current,
-    key,
-    extraColumns.find(column => column.key === key)?.firstDir ?? (key === 'label' ? 'asc' : 'desc'),
-  ))
+  const table = useClientTable({ rows: sorted, getSearchText: group => group.label, pageSize: 10 })
+  const onSort = (key: string) => {
+    table.setPage(1)
+    setSort(nextSort(
+      sort,
+      key,
+      extraColumns.find(column => column.key === key)?.firstDir ?? (key === 'label' ? 'asc' : 'desc'),
+    ))
+  }
   const toggle = (label: string) => setExpanded(current => {
     const next = new Set(current)
     if (next.has(label)) next.delete(label)
@@ -318,16 +342,35 @@ export function GroupedReferralTable<Group extends ReferralGroup<unknown>>({
   })
 
   return (
-    <div className="overflow-x-auto">
-      <table className={`w-full text-label-14 ${extraColumns.length > 0 ? 'min-w-[48rem]' : 'min-w-[36rem]'}`}>
+    <>
+      {platforms && (
+        <div className="mb-3 flex flex-wrap items-center gap-3">
+          <h3 className="text-heading-16 text-heading">Platform performance</h3>
+          <DataTableSearch className="min-w-0 max-w-full sm:w-48" label="Filter platforms" placeholder="Find a platform" value={table.query} onChange={table.setQuery} />
+          <span className="text-label-13 text-secondary">{table.totalRows} {table.totalRows === 1 ? 'platform' : 'platforms'}</span>
+          <select className="setup-input max-w-full sm:hidden" aria-label="Sort platforms" value={sort.key} onChange={event => onSort(event.target.value)}>
+            <option value="label">Platform</option>
+            <option value="sessions">Sessions</option>
+            <option value="organicSessions">Organic</option>
+            <option value="paidSessions">Paid</option>
+            <option value="share">Share</option>
+            {extraColumns.filter(column => column.sortValue).map(column => <option key={column.key} value={column.key}>{column.label}</option>)}
+          </select>
+          <Button type="button" size="sm" variant="outline" className="sm:hidden" onClick={() => onSort(sort.key)}>{sort.dir === 'asc' ? 'Ascending' : 'Descending'}</Button>
+          {table.hasQuery && <Button size="sm" variant="ghost" onClick={() => table.setQuery('')}>Clear filter</Button>}
+          {context && <p className="min-w-0 text-copy-13 text-secondary [overflow-wrap:anywhere] sm:ml-auto">{context}</p>}
+        </div>
+      )}
+      <div className="@container overflow-x-auto">
+      <table className={`w-full text-label-14 ${platforms ? 'gsc-report-table @max-[58rem]:[&_th:not(:first-child)]:pl-2 @max-[58rem]:[&_td:not(:first-child)]:pl-2' : 'min-w-[36rem]'}`}>
         <caption className="sr-only">{caption}</caption>
-        <thead>
+        <thead className={platforms ? 'max-sm:hidden' : undefined}>
           <tr className="border-b border-default">
             <SortHeader label={groupLabel} sortKey="label" current={sort.key} dir={sort.dir} onSort={onSort} align="left" />
             <SortHeader label="Sessions" sortKey="sessions" current={sort.key} dir={sort.dir} onSort={onSort} align="right" />
             <SortHeader label="Organic" sortKey="organicSessions" current={sort.key} dir={sort.dir} onSort={onSort} align="right" />
             <SortHeader label="Paid" sortKey="paidSessions" current={sort.key} dir={sort.dir} onSort={onSort} align="right" />
-            <PlainHeader label="Share" align="right" />
+            <SortHeader label="Share" sortKey="share" current={sort.key} dir={sort.dir} onSort={onSort} align="right" />
             {extraColumns.map(column => (column.sortValue
               ? <SortHeader key={column.key} label={column.label} sortKey={column.key} current={sort.key} dir={sort.dir} onSort={onSort} align="right" help={column.help} />
               : <PlainHeader key={column.key} label={column.label} align="right" help={column.help} />))}
@@ -335,39 +378,55 @@ export function GroupedReferralTable<Group extends ReferralGroup<unknown>>({
         </thead>
         <tbody>
           {referenceRow}
-          {sorted.map((group, index) => {
-            const open = expanded.has(group.label)
+          {platforms && table.hasQuery && table.totalRows === 0 && <tr><td colSpan={5 + extraColumns.length} className="py-6 text-center text-copy-14 text-secondary">No matching platforms.</td></tr>}
+          {(platforms ? table.rows : sorted).map((group, index) => {
+            const groupKey = group.key ?? group.label
+            const seriesIndex = chartSeries?.findIndex(series => series.key === groupKey) ?? -1
+            const color = seriesIndex < 0 ? CHART_NEUTRAL.textDim : seriesColor(groupKey, seriesIndex)
+            const open = expanded.has(groupKey)
             const panelId = `${baseId}-group-${index}`
             const count = group.sources.length
             return (
-              <Fragment key={group.label}>
-                <tr className="border-t border-subtle">
-                  <td className="py-2 pr-3">
+              <Fragment key={groupKey}>
+                <tr className={`border-t border-subtle ${open ? 'bg-surface-subtle' : 'hover:bg-surface-hover/50 focus-within:bg-surface-hover/50'}`}>
+                  <td className="py-1.5 pr-3">
                     <button
                       type="button"
                       aria-expanded={open}
                       aria-controls={open ? panelId : undefined}
-                      onClick={() => toggle(group.label)}
-                      className="inline-flex min-h-8 max-w-full items-center gap-2 rounded text-left text-strong hover:text-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-mono-400"
+                      onClick={() => toggle(groupKey)}
+                      className="inline-flex min-h-8 max-w-full items-center gap-2 rounded text-left text-strong hover:text-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-mono-400 pointer-coarse:min-h-11"
                     >
                       {open
                         ? <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 text-secondary" />
                         : <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted" />}
-                      <span className="truncate" title={group.label}>{group.label}</span>
-                      <span className="shrink-0 text-label-12 text-secondary tabular-nums">{count} {count === 1 ? 'source' : 'sources'}</span>
+                      {platforms && chartSeries?.length ? <span aria-hidden="true" className="size-2.5 shrink-0 rounded-sm" style={{ backgroundColor: color }} /> : null}
+                      <span className="flex min-w-0 flex-wrap items-center gap-x-2">
+                        <span className="min-w-0 text-copy-14-strong [overflow-wrap:anywhere]">{group.label}</span>
+                        <span className="shrink-0 text-label-13 text-secondary tabular-nums">{count} {count === 1 ? 'source' : 'sources'}</span>
+                      </span>
                     </button>
                   </td>
-                  <td className="py-2 pl-4 text-right text-primary tabular-nums">{group.sessions.toLocaleString()}</td>
-                  <td className="py-2 pl-4 text-right text-secondary tabular-nums">{group.organicSessions.toLocaleString()}</td>
-                  <td className="py-2 pl-4 text-right text-secondary tabular-nums">{group.paidSessions.toLocaleString()}</td>
-                  <td className="py-2 pl-4 text-right text-secondary tabular-nums">{formatPercent(group.share)}</td>
+                  <td data-label="Sessions" className="py-2 pl-4 text-right text-primary tabular-nums">{group.sessions.toLocaleString()}</td>
+                  <td data-label="Organic" className="py-2 pl-4 text-right text-secondary tabular-nums">{group.organicSessions.toLocaleString()}</td>
+                  <td data-label="Paid" className="py-2 pl-4 text-right text-secondary tabular-nums">{group.paidSessions.toLocaleString()}</td>
+                  <td data-label="Share" className="py-2 pl-4 text-right text-secondary tabular-nums">
+                    <span className="inline-flex items-center justify-end gap-2">
+                      {platforms && (
+                        <span aria-hidden="true" className="hidden h-1.5 w-12 overflow-hidden rounded-sm bg-surface-inset @min-[58rem]:block @min-[64rem]:w-20">
+                          <span className="block h-full origin-left rounded-sm" style={{ backgroundColor: color, transform: `scaleX(${group.share})` }} />
+                        </span>
+                      )}
+                      <span className="min-w-12">{formatPercent(group.share)}</span>
+                    </span>
+                  </td>
                   {extraColumns.map(column => <Fragment key={column.key}>{column.render(group)}</Fragment>)}
                 </tr>
                 {open && (
                   <tr id={panelId}>
                     <td colSpan={5 + extraColumns.length} className="pb-3 pl-6">
                       <div className="overflow-x-auto material-base px-3 pb-1">
-                        <table className="w-full min-w-[32rem] text-label-13">
+                        <table className={`w-full text-label-13 ${platforms ? 'sm:min-w-[32rem]' : 'min-w-[32rem]'}`}>
                           <caption className="sr-only">{`${group.label} sources`}</caption>
                           <thead>
                             <tr>
@@ -389,7 +448,10 @@ export function GroupedReferralTable<Group extends ReferralGroup<unknown>>({
           })}
         </tbody>
       </table>
-    </div>
+      </div>
+      {platforms && table.totalPages > 1 && <DataTablePagination page={table.page} pageSize={table.pageSize} visibleRows={table.rows.length}
+        totalRows={table.totalRows} onPageChange={table.setPage} itemLabel="platforms" />}
+    </>
   )
 }
 
@@ -403,7 +465,8 @@ function seriesColor(key: string, index: number): string {
  * shows and hides each series. `baseline` is an optional reference line
  * (total sessions), off by default so the stack keeps its own scale.
  */
-export function StackedSeriesChart({ input, baseline, baselineLabel, label, height = 224 }: {
+export function StackedSeriesChart({ input, baseline, baselineLabel, label, height = 224, dailyBars = false }: {
+  dailyBars?: boolean
   input: StackedSeriesInput | undefined
   baseline?: ReadonlyArray<{ date: string; value: number }>
   baselineLabel?: string
@@ -415,22 +478,51 @@ export function StackedSeriesChart({ input, baseline, baselineLabel, label, heig
   // rank (`s0` is the largest), and a new range can reorder the series.
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set())
   const [showBaseline, setShowBaseline] = useState(false)
+  const [tableMode, setTableMode] = useState(false)
+  const table = useClientTable({ rows, pageSize: 10 })
+  const [date, setDate] = useState('')
   if (rows.length === 0) return null
-  const visible = series.filter(entry => !hidden.has(entry.key))
+  const selected = series.filter(entry => !hidden.has(entry.key))
+  // A replacement window may contain only previously hidden series.
+  const visible = selected.length ? selected : series
+  const current = rows.find(row => row.date === date) ?? rows.at(-1)!
   const labels = new Map(series.map(entry => [entry.dataKey, entry.label]))
   const toggle = (key: string) => setHidden(current => {
-    const next = new Set(current)
+    const next = new Set(selected.length ? current : [])
     if (next.has(key)) next.delete(key)
     else next.add(key)
     return next
   })
 
   return (
-    <div>
-      <div role="img" aria-label={label} style={{ height }}>
+    <div className="flex flex-col">
+      {dailyBars && (
+        <div className="order-first flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-heading-16 text-primary">Daily sessions by platform</h3>
+          <Button type="button" size="sm" variant="ghost" onClick={() => setTableMode(value => !value)}>
+            {tableMode ? <ChartColumn aria-hidden="true" className="size-3.5" /> : <Table2 aria-hidden="true" className="size-3.5" />}
+            {tableMode ? 'Chart' : 'Table'}
+          </Button>
+        </div>
+      )}
+      {tableMode ? (
+        <div className="order-2 overflow-x-auto">
+          <table className="data-table tabular-nums" aria-label="Daily sessions by platform">
+            <thead><tr><th>Date</th>{visible.map(item => <th className="text-right" key={item.key}>{item.label}</th>)}</tr></thead>
+            <tbody>{table.rows.map(row => (
+              <tr key={String(row.date)}>
+                <td className="whitespace-nowrap">{formatChartDateLabel(String(row.date))}</td>
+                {visible.map(item => <td className="text-right" key={item.key}>{row[item.dataKey]?.toLocaleString()}</td>)}
+              </tr>
+            ))}</tbody>
+          </table>
+          <DataTablePagination page={table.page} pageSize={table.pageSize} visibleRows={table.rows.length} totalRows={table.totalRows} onPageChange={table.setPage} itemLabel="days" />
+        </div>
+      ) : <>
+      <div role="img" aria-label={label} style={{ height }} className={dailyBars ? 'order-2 min-w-0' : undefined}>
         <ResponsiveContainer width="100%" height="100%">
           <ComposedChart data={rows} margin={{ top: 4, right: 4, bottom: 0, left: 0 }}>
-            <CartesianGrid stroke={CHART_GRID_STROKE} vertical={false} />
+            <CartesianGrid stroke={CHART_GRID_STROKE} strokeDasharray="3 4" vertical={false} />
             <XAxis dataKey="date" tick={CHART_AXIS_TICK} tickLine={false} axisLine={{ stroke: CHART_AXIS_STROKE }} tickFormatter={formatChartDateTick} minTickGap={24} />
             <YAxis tick={CHART_AXIS_TICK} tickLine={false} axisLine={false} allowDecimals={false} width={36} />
             <RechartsTooltip
@@ -443,7 +535,9 @@ export function StackedSeriesChart({ input, baseline, baselineLabel, label, heig
             />
             {visible.map(entry => {
               const color = seriesColor(entry.key, series.indexOf(entry))
-              return (
+              return dailyBars ? (
+                <Bar key={entry.dataKey} dataKey={entry.dataKey} name={entry.dataKey} fill={color} stackId="stack" isAnimationActive={false} />
+              ) : (
                 <Area key={entry.dataKey} type="monotone" dataKey={entry.dataKey} name={entry.dataKey} stackId="stack"
                       stroke={color} fill={color} fillOpacity={0.35} strokeWidth={1.5} />
               )
@@ -455,22 +549,36 @@ export function StackedSeriesChart({ input, baseline, baselineLabel, label, heig
           </ComposedChart>
         </ResponsiveContainer>
       </div>
-      <fieldset className="mt-2 flex flex-wrap gap-x-5 text-label-13 text-secondary">
+      {dailyBars && (
+        <div className="order-3 mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-label-13 text-secondary">
+          <select className="setup-input max-w-full" aria-label="Read platform sessions on date" value={String(current.date)} onChange={event => setDate(event.target.value)}>
+            {rows.map(row => <option key={String(row.date)} value={String(row.date)}>{formatChartDateLabel(String(row.date))}</option>)}
+          </select>
+          <span aria-live="polite" className="min-w-0 tabular-nums [overflow-wrap:anywhere]">
+            {visible.map(entry => `${entry.label} ${current[entry.dataKey]?.toLocaleString()}`).join(' · ')}
+          </span>
+        </div>
+      )}
+      </>}
+      <fieldset className="my-2 flex min-w-0 flex-wrap gap-x-5 text-label-13 text-secondary">
         <legend className="sr-only">{`${label} series`}</legend>
         {series.map((entry, index) => (
-          <label key={entry.key} className="flex min-h-9 items-center gap-2">
+          <label key={entry.key} className="flex min-h-9 min-w-0 items-center gap-2">
             <input
               type="checkbox"
-              className="size-4 accent-mono-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400"
-              checked={!hidden.has(entry.key)}
+              className="size-3.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400"
+              style={{ accentColor: seriesColor(entry.key, index) }}
+              checked={visible.includes(entry)}
+              disabled={visible.length === 1 && visible.includes(entry)}
+              aria-label={entry.label}
               onChange={() => toggle(entry.key)}
             />
-            <span aria-hidden="true" className="inline-block size-2.5 shrink-0 rounded-sm" style={{ backgroundColor: seriesColor(entry.key, index) }} />
-            {entry.label}
+            <span className="min-w-0 [overflow-wrap:anywhere]">{entry.label}</span>
+            {dailyBars && <span className="text-label-13-strong tabular-nums text-primary">{input?.series[index]?.sessions.toLocaleString()}</span>}
           </label>
         ))}
         {baselineLabel && (
-          <label className="flex min-h-9 items-center gap-2">
+          <label className="flex min-h-9 min-w-0 items-center gap-2">
             <input
               type="checkbox"
               className="size-4 accent-mono-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400"
@@ -583,7 +691,11 @@ export function SiteTrafficCard({ overview, refreshing = false }: { overview: Ga
   return (
     <TrendCard
       name="Site traffic figures"
-      groups={[{ key: 'site-traffic', figures }]}
+      compact
+      basisInNotice={Boolean(span)}
+      showChartData
+      chartHeight={200}
+      groups={[{ key: 'site-traffic', figures, basis }]}
       selected={[metric]}
       onSelect={key => { const index = slots.indexOf(key as GaOverviewMetricKey); if (index !== -1) setSelected(index) }}
       span={span}

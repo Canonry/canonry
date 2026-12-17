@@ -89,8 +89,8 @@ export function AdvancedMeasurementSetupWizard({
         ) : null}
       </div>
 
-      <div role="group" aria-label="Advanced measurement setup progress" className="overflow-x-auto border-b border-default">
-        <ol className="flex min-w-max gap-6">
+      <div role="group" aria-label="Advanced measurement setup progress" className="border-b border-default">
+        <ol className="flex flex-wrap gap-x-3 sm:gap-x-6">
           {setupSteps.map(step => (
             <li key={step.id}>
               {onStepChange ? (

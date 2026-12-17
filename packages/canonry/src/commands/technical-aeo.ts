@@ -786,6 +786,7 @@ export async function technicalAeoRun(
     includeGeo: opts.includeGeo === true,
     includeAgentSkills: opts.includeAgentSkills ?? true,
     // Omitted unless given, so the project's saved sites apply.
+    ...(opts.expectedMainDomain !== undefined ? { expectedMainDomain: opts.expectedMainDomain } : {}),
     ...(opts.sites !== undefined ? { sites: opts.sites } : {}),
   })
 

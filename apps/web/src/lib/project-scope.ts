@@ -14,6 +14,10 @@ import type { VisibilitySelectionState } from './measurement-view-url.js'
 
 export type QueryWorkspace = 'tracked' | 'research'
 
+export function queryWorkspaceFromSearch(workspace: unknown, discovery: boolean): QueryWorkspace {
+  return workspace === 'research' || (discovery && workspace === undefined) ? 'research' : 'tracked'
+}
+
 /** The plan-derived overview surface, or `unresolved` while neither plan read has landed. */
 export type ProjectScopeSurface = AdvancedMeasurementSurface | 'unresolved'
 

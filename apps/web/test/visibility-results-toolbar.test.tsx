@@ -325,6 +325,25 @@ describe('URL-bound toolbar controls', () => {
     expect(tokenLabels()).toEqual(['Engine: Gemini'])
   })
 
+  it('shows a linked revision as saved until the operator removes it', async () => {
+    onTestFinished(mockFetch(url => {
+      const pinned = new URL(url).searchParams.get('revision') === '2'
+      const report = toolbarReport({ awaitingSweep: pinned })
+      report.populations[0]!.competitors = [{ domain: 'rival.example', answerCount: 4, mentionCoverage: RATE, citationCoverage: RATE }]
+      if (!pinned) {
+        report.selection.revision = 3
+        report.selection.measurement = { ...report.selection.measurement, measuredRevision: 3, activeRevision: 3 }
+      }
+      return jsonResponse(report)
+    }))
+    renderOverview({ queryClass: 'non-brand', measurementRevision: '2' })
+    expect(await screen.findByRole('heading', { name: 'Saved check' })).toBeTruthy()
+    expect(within(document.querySelector<HTMLElement>(TOOLBAR)!).getByText(/^Saved check ·/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Remove filter Revision 2' }))
+    expect(await screen.findByRole('heading', { name: 'Latest check' })).toBeTruthy()
+    expect(filterTokens()).toEqual([])
+  })
+
   it('labels one removable token for each non-default URL filter', () => {
     renderToolbar(FILTERED)
     const labels = ['Engine: Gemini', 'Model: gpt-5', 'Requested search location: Portland, ME', 'Sep 1 to Sep 8, 2026 (UTC)', 'Results from: Sep 6, 2026']
@@ -371,7 +390,7 @@ describe('URL-bound toolbar controls', () => {
   })
 
   it('Clear filters removes every filter but keeps scope, market, class, the queries workspace and the drawer run', () => {
-    const initial = { ...FILTERED, measurementScope: 'group', measurementScopeKey: 'north', measurementMarketKey: 'coastal-maine', queryClass: 'branded', queryWorkspace: 'tracked', runId: 'drawer-run', tab: 'overview' }
+    const initial = { ...FILTERED, measurementRevision: '2', measurementScope: 'group', measurementScopeKey: 'north', measurementMarketKey: 'coastal-maine', queryClass: 'branded', queryWorkspace: 'tracked', runId: 'drawer-run', tab: 'overview' }
     const patches: Array<Record<string, unknown>> = []
     let current: Record<string, unknown> = initial
     function Harness() {
@@ -387,7 +406,7 @@ describe('URL-bound toolbar controls', () => {
     expect(clear.disabled).toBe(false)
     fireEvent.click(clear)
 
-    expect(patches).toStrictEqual([{ measurementProvider: undefined, measurementModel: undefined, measurementLocation: undefined, measurementFrom: undefined, measurementTo: undefined, measurementRunId: undefined }])
+    expect(patches).toStrictEqual([{ measurementProvider: undefined, measurementModel: undefined, measurementLocation: undefined, measurementFrom: undefined, measurementTo: undefined, measurementRunId: undefined, measurementRevision: undefined }])
     expect(patches.some(patch => 'runId' in patch)).toBe(false)
     expect(Object.fromEntries(Object.entries(current).filter(([, value]) => value !== undefined))).toStrictEqual({
       measurementScope: 'group', measurementScopeKey: 'north', measurementMarketKey: 'coastal-maine', queryClass: 'branded', queryWorkspace: 'tracked', runId: 'drawer-run', tab: 'overview',
@@ -448,8 +467,9 @@ describe('URL-bound toolbar controls', () => {
     renderToolbar(FILTERED, toolbarReport(), { onManageQueries: () => {} })
     fireEvent.click(filtersButton())
     const buttons = [filtersButton(), ...filterTokens(), screen.getByRole('button', { name: 'Clear filters' }), screen.getByRole('button', { name: 'Manage queries' })]
-    const queryType = screen.getByRole('combobox', { name: 'Query type' })
-    const rules = parseCompiledCss(await compileAppStyles([...buttons, queryType].flatMap(element => [...element.classList])))
+    const group = screen.getByRole('radiogroup', { name: 'Query type' })
+    const queryType = within(group).getByRole('radio', { checked: true })
+    const rules = parseCompiledCss(await compileAppStyles([...buttons, group, queryType].flatMap(element => [...element.classList])))
     expect(buttons).toHaveLength(8)
     for (const button of buttons) {
       expect(cssLengthPx(compiledElementProperty(rules, button, 'height')!, rules)).toBe(36)
@@ -461,7 +481,8 @@ describe('URL-bound toolbar controls', () => {
       expect(compiledElementProperty(rules, token, 'border-radius')).toBe('var(--radius-md)')
       expect(compiledElementProperty(rules, token, 'max-width')).toBe('100%')
     }
-    expect(cssLengthPx(compiledElementProperty(rules, queryType, 'min-height')!, rules)).toBe(44)
+    expect(cssLengthPx(compiledElementProperty(rules, group, 'min-height')!, rules)).toBe(36)
+    expect(cssLengthPx(compiledElementProperty(rules, queryType, 'min-height', '@media (pointer: coarse)')!, rules)).toBe(44)
     expect(cssLengthPx(compiledElementProperty(rules, queryType, 'font-size')!, rules)).toBe(14)
   })
 
@@ -475,7 +496,7 @@ describe('URL-bound toolbar controls', () => {
     const toolbar = document.querySelector<HTMLElement>(TOOLBAR)!
     const groups = [...toolbar.children]
     expect(groups).toHaveLength(2)
-    expect(within(groups[0] as HTMLElement).getByRole('combobox', { name: 'Query type' })).toBeTruthy()
+    expect(within(groups[0] as HTMLElement).getByRole('radiogroup', { name: 'Query type' })).toBeTruthy()
     expect(within(groups[1] as HTMLElement).getByRole('button', { name: filtersButton().textContent! })).toBeTruthy()
     for (const group of groups) {
       expect(classes(group)).toEqual(expect.arrayContaining(['flex', 'flex-wrap', 'min-w-0']))
@@ -490,17 +511,16 @@ describe('URL-bound toolbar controls', () => {
   ] as const)('shows Query type from the URL and the %s run state from the displayed report', (measurement, badge) => {
     const { onSelectionChange } = renderToolbar({ queryClass: 'branded' }, toolbarReport({ measurement }))
     const toolbar = document.querySelector<HTMLElement>(TOOLBAR)!
-    const queryType = within(toolbar).getByRole('combobox', { name: 'Query type' }) as HTMLSelectElement
-    expect(within(toolbar).getByText('Query type', { selector: 'span' })).toBeTruthy()
-    expect([...queryType.options].map(option => [option.value, option.text])).toEqual([['non-brand', 'Non-brand'], ['branded', 'Branded'], ['unknown', 'Unclassified']])
+    const queryType = within(within(toolbar).getByRole('radiogroup', { name: 'Query type' }))
+    expect(queryType.getAllByRole('radio').map(option => option.textContent)).toEqual(['Non-brand', 'Branded', 'Unclassified'])
     // The displayed report is non-brand; the URL still decides the control.
-    expect(queryType.value).toBe('branded')
+    expect(queryType.getByRole('radio', { checked: true }).textContent).toBe('Branded')
     expect(within(toolbar).getByText(badge)).toBeTruthy()
     if (measurement === 'not-measured') expect(toolbar.textContent).not.toContain('2026')
     else expect(within(toolbar).getByText('Sep 13, 2026')).toBeTruthy()
     expect(toolbar.textContent).not.toMatch(/\d{1,2}:\d{2}/)
 
-    fireEvent.change(queryType, { target: { value: 'unknown' } })
+    fireEvent.click(queryType.getByRole('radio', { name: 'Unclassified' }))
     expect(onSelectionChange.mock.calls).toStrictEqual([[{ queryClass: 'unknown', measurementQueryKey: undefined }]])
   })
 
@@ -510,8 +530,16 @@ describe('URL-bound toolbar controls', () => {
       population.summary.queryCount = 0
       population.trend = population.trend.map(point => ({ ...point, queryCount: 0 }))
     }
-    renderToolbar({}, report)
-    expect((screen.getByRole('combobox', { name: 'Query type' }) as HTMLSelectElement).value).toBe('unknown')
+    const { onSelectionChange } = renderToolbar({ measurementQueryKey: 'saved-query' }, report)
+    const types = within(screen.getByRole('radiogroup', { name: 'Query type' }))
+    const current = types.getByRole('radio', { checked: true })
+    expect(current.textContent).toBe('Unclassified')
+    // A redundant URL patch would discard the open answer.
+    fireEvent.click(current)
+    fireEvent.keyDown(current, { key: 'End' })
+    expect(onSelectionChange).not.toHaveBeenCalled()
+    fireEvent.click(types.getByRole('radio', { name: 'Non-brand' }))
+    expect(onSelectionChange.mock.calls).toStrictEqual([[{ queryClass: 'non-brand', measurementQueryKey: undefined }]])
   })
 
   it('keeps each URL value selectable when the displayed report does not list it', () => {

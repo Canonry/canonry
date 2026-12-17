@@ -40,12 +40,18 @@ export function seoRefreshSearch<T>(previous: T, runId: string) {
     seoTrendDays: undefined,
     seoTrendMetric: undefined,
     seoTrendKeyword: undefined,
+    seoDemandKeyword: undefined,
+    seoDemandPage: undefined,
     seoRegion: undefined,
     seoMarket: undefined,
     seoShow: undefined,
     seoSort: undefined,
     seoQ: undefined,
+    seoBand: undefined,
+    seoGroup: undefined,
+    seoGapKind: undefined,
     runId: undefined,
     evidenceId: undefined,
+    evidenceTab: undefined,
   }
 }

@@ -34,6 +34,29 @@ project pins + frozen market competitors + stored classifications
 
 Observed competitors sort by mention count, then citation count. Other sources sort by citation count. The server returns at most 100 observed rows and 100 other-source rows and sets `truncated`. Pinned rows are never capped. Each row includes at most three stored sample URLs.
 
+## Share of voice over time
+
+Open **AI Visibility → View competitors** to compare saved checks. The chart shows each brand’s share of mentions at each check. The table shows its share across the entire period. A single check gives you a snapshot. You need at least two comparable checks to see a trend.
+
+For example, the fictional Summit Roofing project earned 14 of 34 brand mentions (41.2%) in its latest non-brand check. Across five checks in 30 days it earned 53 of 162 (32.7%). Checks with more mentions contribute more to the period total.
+
+To read the same figures with the CLI, request one query class and a window.
+
+```bash
+cnry competitor landscape <project> --query-class non-brand --window 30d --format json
+```
+
+The API, CLI JSON and JSONL, and `canonry_competitor_landscape` return the same optional `trend` object. Choose one query class and a period with at least one whole sweep and a measured comparison. Spot checks count toward period totals but have no chart points. Requests for a specific run or only answers that omit your brand leave the trend out.
+
+For Advanced portfolios, use the default all-markets view or select a group. The explicit `scope=project` override can classify a query differently from its saved assignment, so the server omits the trend when that override includes plan runs.
+
+Every point uses the same competitors as the period total. Without tracked competitors, the server selects observed rivals across the entire period. Changing the period can change which rivals qualify and the shares shown for a given date.
+
+- Read `trend.points` from oldest to newest. Each point identifies the check by `runId` and `createdAt`. Simple sweeps that checked several locations at once combine their counts in one point. Its `runIds` lists contributing runs, starting with the representative `runId`. Match brands by `domain`.
+- Each brand’s `mentionCount` uses the point’s `mentionCredits` as its base. `shareOfVoice` is a percentage from 0 to 100. A null share leaves a gap. Zero means the brand earned no mentions while other brands did.
+- Connect a point to its predecessor only when `comparableToPrevious` is true. Model changes, a different set of queries or incomplete checks can break the line.
+- The trend shows up to 50 whole sweeps, 100 competitors alongside the project and 50 run IDs per sweep. `trend.truncated` indicates that a limit left something out. All eligible competitors and locations still count toward each point’s base. Use the top-level rows for period totals.
+
 ## Existing projects
 
 Existing competitors remain pinned. Saved sweeps supply historical mentions and citations without new provider requests or changes to provider settings.

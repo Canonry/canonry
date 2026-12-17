@@ -299,6 +299,16 @@ it('keeps both sweeps in a class-scoped competitor read with the same scope as t
   expect(result).toMatchObject({
     filters: { scope: 'project', queryClass: 'non-brand', runId: null },
     runIds: ['last', 'first'], runCount: 2, evidence: { answeredResults: 6 },
+    trend: { truncated: false, points: [
+      { runId: 'first', mentionCredits: 2, brands: [
+        { domain: 'harborcare.example', mentionCount: 1, shareOfVoice: 50 },
+        { domain: rival, mentionCount: 1, shareOfVoice: 50 },
+      ] },
+      { runId: 'last', mentionCredits: 2, brands: [
+        { domain: 'harborcare.example', mentionCount: 0, shareOfVoice: 0 },
+        { domain: rival, mentionCount: 2, shareOfVoice: 100 },
+      ] },
+    ] },
   })
 })
 

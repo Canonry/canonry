@@ -53,7 +53,7 @@ const FIRST_SCAN_REQUEST: SiteAuditEffectiveRequest = {
   checkDeadLinks: false, includeGeo: false, includeAgentSkills: true,
 }
 const TRACKED = { total: 3, nonBrand: 2, branded: 1, unclassified: 0 }
-const NOT_STARTED_SCAN = { state: 'not_started', runId: null, startedAt: null, finishedAt: null, progress: null, result: null, error: null }
+const NOT_STARTED_SCAN = { quickScanPageLimit: 100, state: 'not_started', runId: null, startedAt: null, finishedAt: null, progress: null, result: null, error: null }
 const READY_CHECK = {
   state: 'not_started', runId: null, runIds: [], startedAt: null, finishedAt: null, baselineRunId: null, mode: 'simple', blockedBy: null,
   engines: ['gemini', 'openai'], queries: TRACKED, progress: null, providerFailures: null, result: null, error: null, failedEngines: null,
@@ -134,6 +134,10 @@ describe('GET /projects/:name/setup', () => {
       nextAction: 'run_agent_readiness',
       tracks: { agentReadiness: NOT_STARTED_SCAN, aiVisibility: READY_CHECK },
     })
+    db.update(projects).set({ siteAuditMaxPages: 25 }).where(eq(projects.id, 'northstar')).run()
+    expect((await setup()).tracks.agentReadiness.quickScanPageLimit).toBe(25)
+    db.update(projects).set({ siteAuditMaxPages: 150 }).where(eq(projects.id, 'northstar')).run()
+    expect((await setup()).tracks.agentReadiness.quickScanPageLimit).toBe(100)
     expect(db.select().from(runs).all()).toEqual([])
     expect(db.select().from(auditLog).all()).toEqual([])
   })
@@ -143,7 +147,7 @@ describe('GET /projects/:name/setup', () => {
     scan('scan', RunStatuses.queued, 0)
     db.insert(siteCrawlRunRequests).values({ runId: 'scan', projectId: 'northstar', identityKey: 'first-scan', effectiveOptions: FIRST_SCAN_REQUEST, createdAt: at(0) }).run()
     expect((await setup()).tracks.agentReadiness).toEqual({
-      state: 'queued', runId: 'scan', startedAt: null, finishedAt: null,
+      quickScanPageLimit: 100, state: 'queued', runId: 'scan', startedAt: null, finishedAt: null,
       progress: { phase: 'queued', pagesFound: null, pagesChecked: 0, pageLimit: 100, linksFound: null, pagesFailed: null },
       result: null, error: null,
     })
@@ -158,7 +162,7 @@ describe('GET /projects/:name/setup', () => {
       pagesDiscovered: 75, pagesFetched: 10, pagesErrored: 1, edgesDiscovered: 414, createdAt: at(2), updatedAt: at(2),
     }).run()
     expect((await setup()).tracks.agentReadiness).toEqual({
-      state: 'running', runId: 'scan', startedAt: at(1), finishedAt: null,
+      quickScanPageLimit: 100, state: 'running', runId: 'scan', startedAt: at(1), finishedAt: null,
       progress: { phase: 'checking', pagesFound: 75, pagesChecked: 10, pageLimit: 100, linksFound: 414, pagesFailed: 1 },
       result: null, error: null,
     })
@@ -169,13 +173,13 @@ describe('GET /projects/:name/setup', () => {
     scan('complete-scan', RunStatuses.completed, 0)
     scorecard('complete-scan', 72, 58)
     expect((await setup()).tracks.agentReadiness).toEqual({
-      state: 'completed', runId: 'complete-scan', startedAt: at(0), finishedAt: at(1), progress: null, result: { score: 72, pagesScored: 58 }, error: null,
+      quickScanPageLimit: 100, state: 'completed', runId: 'complete-scan', startedAt: at(0), finishedAt: at(1), progress: null, result: { score: 72, pagesScored: 58 }, error: null,
     })
 
     // A partial crawl that stopped before scoring a page stores no scorecard: no score, never 0.
     scan('partial-scan', RunStatuses.partial, 10)
     expect((await setup()).tracks.agentReadiness).toEqual({
-      state: 'partial', runId: 'partial-scan', startedAt: at(10), finishedAt: at(11), progress: null, result: { score: null, pagesScored: 0 }, error: null,
+      quickScanPageLimit: 100, state: 'partial', runId: 'partial-scan', startedAt: at(10), finishedAt: at(11), progress: null, result: { score: null, pagesScored: 0 }, error: null,
     })
 
     db.insert(siteCrawlSnapshots).values({
@@ -198,12 +202,12 @@ describe('GET /projects/:name/setup', () => {
 
     scan('failed-scan', RunStatuses.failed, 20, { error: 'Sitemap fetch failed: HTTP 503' })
     expect((await setup()).tracks.agentReadiness).toEqual({
-      state: 'failed', runId: 'failed-scan', startedAt: at(20), finishedAt: at(21), progress: null, result: null, error: 'Sitemap fetch failed: HTTP 503',
+      quickScanPageLimit: 100, state: 'failed', runId: 'failed-scan', startedAt: at(20), finishedAt: at(21), progress: null, result: null, error: 'Sitemap fetch failed: HTTP 503',
     })
 
     scan('cancelled-scan', RunStatuses.cancelled, 30, { error: serializeRunError({ message: 'Cancelled by user' }) })
     expect((await setup()).tracks.agentReadiness).toEqual({
-      state: 'cancelled', runId: 'cancelled-scan', startedAt: at(30), finishedAt: at(31), progress: null, result: null, error: null,
+      quickScanPageLimit: 100, state: 'cancelled', runId: 'cancelled-scan', startedAt: at(30), finishedAt: at(31), progress: null, result: null, error: null,
     })
   })
 
@@ -237,6 +241,11 @@ describe('GET /projects/:name/setup', () => {
       id: 'draft', projectId: 'northstar', etagVersion: 2, createdBy: 'test', updatedBy: 'test', createdAt: AT, updatedAt: AT,
       authoringJson: JSON.stringify({ defaultContext: { providers: ['openai'], locations: [] }, targets: [], assignments: [], groups: [] }),
     }).run()
+    setAvailable([])
+    const blockedDraft = await setup()
+    expect(blockedDraft.tracks.aiVisibility.blockedBy).toBe('no_engine')
+    expect(blockedDraft.nextAction).toBe('connect_engine')
+    setAvailable(['openai'])
     const unpublished = await setup()
     expect(unpublished.tracks.aiVisibility).toEqual({
       ...READY_CHECK, mode: 'advanced', blockedBy: 'plan_unpublished', engines: [], queries: { total: 0, nonBrand: 0, branded: 0, unclassified: 0 },
@@ -513,7 +522,7 @@ describe('GET /projects/:name/setup', () => {
     scorecard('scan', 64, 40)
     const portfolioQueries = { total: 3, nonBrand: 1, branded: 1, unclassified: 1 }
     const ready = await setup()
-    expect(ready.tracks.aiVisibility).toEqual({ ...READY_CHECK, mode: 'advanced', queries: portfolioQueries })
+    expect(ready.tracks.aiVisibility).toEqual({ ...READY_CHECK, mode: 'advanced', nextCheckQueryCount: 2, unassignedQueryCount: 1, queries: portfolioQueries })
     expect(ready.nextAction).toBe('run_ai_visibility')
 
     // Queued through the launch route, so the run freezes the plan's slots and engines.
@@ -524,7 +533,7 @@ describe('GET /projects/:name/setup', () => {
     answer(runId, 'q-nearby', 'gemini', true, 'Northstar Harbor Homes is close by.')
     const running = await setup()
     expect(running.tracks.aiVisibility).toEqual({
-      ...READY_CHECK, mode: 'advanced', queries: portfolioQueries, state: 'running', runId, runIds: [runId], startedAt: at(40),
+      ...READY_CHECK, mode: 'advanced', nextCheckQueryCount: 2, unassignedQueryCount: 1, queries: portfolioQueries, state: 'running', runId, runIds: [runId], startedAt: at(40),
       engines: ['gemini', 'openai'], progress: { answersSaved: 1, answersPlanned: 4 },
     })
     expect(running.nextAction).toBe('wait')
@@ -540,9 +549,9 @@ describe('GET /projects/:name/setup', () => {
       firstResultAt: at(1),
       nextAction: 'open_project',
       tracks: {
-        agentReadiness: { state: 'completed', runId: 'scan', startedAt: at(0), finishedAt: at(1), progress: null, result: { score: 64, pagesScored: 40 }, error: null },
+        agentReadiness: { quickScanPageLimit: 100, state: 'completed', runId: 'scan', startedAt: at(0), finishedAt: at(1), progress: null, result: { score: 64, pagesScored: 40 }, error: null },
         aiVisibility: {
-          ...READY_CHECK, mode: 'advanced', queries: portfolioQueries, state: 'completed', runId, runIds: [runId], startedAt: at(40), finishedAt: at(50), baselineRunId: runId,
+          ...READY_CHECK, mode: 'advanced', nextCheckQueryCount: 2, unassignedQueryCount: 1, queries: portfolioQueries, state: 'completed', runId, runIds: [runId], startedAt: at(40), finishedAt: at(50), baselineRunId: runId,
           result: {
             answers: 4,
             engines: 2,

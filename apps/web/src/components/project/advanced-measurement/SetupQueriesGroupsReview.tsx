@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronRight } from 'lucide-react'
 
 import { ToneBadge } from '../../shared/ToneBadge.js'
@@ -92,6 +92,7 @@ export interface AdvancedMeasurementAssignmentImpact {
   addedAssignments: number
   alreadyPresentAssignments: number
   resolvedPropertyCount: number
+  resolvedPropertyIds?: readonly string[]
   overlapCount: number
   addedProviderCalls: number
   fullRunProviderCalls: number
@@ -148,9 +149,10 @@ export interface AdvancedMeasurementQueriesStepProps {
   marketRoutingError?: string | null
   onRetryMarketRouting?: () => void
   marketRoutingNotice?: string | null
+  needsEngine?: boolean
   assignmentImpact?: AdvancedMeasurementAssignmentImpact | null
   isPreviewingAssignmentImpact?: boolean
-  assignmentImpactError?: string | null
+  assignmentImpactError?: ReactNode
   onRetryAssignmentImpact?: () => void
   assignmentNotice?: string | null
   onReplaceAssignments?: (selection: AdvancedMeasurementReplaceAssignmentsSelection) => void | Promise<void>
@@ -718,6 +720,7 @@ export function AdvancedMeasurementQueriesStep({
   marketRoutingError = null,
   onRetryMarketRouting,
   marketRoutingNotice = null,
+  needsEngine = false,
   assignmentImpact = null,
   isPreviewingAssignmentImpact = false,
   assignmentImpactError = null,
@@ -1133,7 +1136,10 @@ export function AdvancedMeasurementQueriesStep({
             */}
             <div className="min-h-[2.75rem]">
             {isPreviewingAssignmentImpact ? <p role="status" className="text-copy-14 text-secondary">Calculating assignment impact…</p> : null}
-            {assignmentImpact ? (
+            {needsEngine ? (
+              <p className="text-copy-14 text-secondary">Connect an engine to preview assignments.</p>
+            ) : assignmentImpact ? (
+              <>
               <p className="text-copy-14 text-secondary">
                 {selectedQueryIds.length} {selectedQueryIds.length === 1 ? 'query' : 'queries'} → {assignmentImpact.assignmentCount} Property assignment{assignmentImpact.assignmentCount === 1 ? '' : 's'}
                 {' · '}{assignmentImpact.addedAssignments} new, {assignmentImpact.alreadyPresentAssignments} already assigned
@@ -1142,6 +1148,15 @@ export function AdvancedMeasurementQueriesStep({
                 {activeAudience.kind === 'groups' ? ` · ${assignmentImpact.resolvedPropertyCount} unique ${assignmentImpact.resolvedPropertyCount === 1 ? 'Property' : 'Properties'}${assignmentImpact.overlapCount > 0 ? `, ${assignmentImpact.overlapCount} in overlapping groups` : ''}` : ''}
                 . Existing assignments stay in place.
               </p>
+              {assignmentImpact.resolvedPropertyIds?.length ? (
+                <details className="mt-1 text-copy-13 text-secondary">
+                  <summary className="cursor-pointer py-1 text-label-14 text-link">Affected Properties</summary>
+                  <ul className="detail-list max-h-52 overflow-y-auto">
+                    {properties.filter(property => assignmentImpact.resolvedPropertyIds?.includes(property.id)).map(property => <li key={property.id}>{property.label}</li>)}
+                  </ul>
+                </details>
+              ) : null}
+              </>
             ) : assignmentImpactError ? (
               <div className="flex flex-wrap items-center gap-3">
                 <p role="alert" className="text-copy-14 text-negative">{assignmentImpactError}</p>

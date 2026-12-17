@@ -36,6 +36,10 @@ export type SeoContext = {
         id: string;
         label: string;
         provider: 'dataforseo';
+        locations?: Array<{
+            code: number;
+            label: string;
+        }>;
         capabilities: Array<'keyword-metrics' | 'domain-intelligence' | 'ranked-keywords' | 'market-rankings' | 'competitor-discovery' | 'keyword-gaps'>;
     }>;
     scopes: Array<{
@@ -190,6 +194,10 @@ export type SeoQuote = {
         includeSubdomains: boolean;
     }>;
     capabilities: Array<'keyword-metrics' | 'domain-intelligence' | 'ranked-keywords' | 'market-rankings' | 'competitor-discovery' | 'keyword-gaps'>;
+    marketLocations?: Array<{
+        code: number;
+        label: string;
+    }>;
     availability: 'ready' | 'unavailable';
     reason: string | null;
 };
@@ -7728,6 +7736,21 @@ export type CompetitorLandscapeResponse = {
     truncated: boolean;
     runCount?: number;
     runIds?: Array<string>;
+    trend?: {
+        truncated: boolean;
+        points: Array<{
+            runId: string;
+            runIds?: Array<string>;
+            createdAt: string;
+            comparableToPrevious: boolean;
+            mentionCredits: number;
+            brands: Array<{
+                domain: string;
+                mentionCount: number;
+                shareOfVoice: number | null;
+            }>;
+        }>;
+    };
     countUnits?: {
         answers: Array<string>;
         distinctNames: Array<string>;
@@ -9600,6 +9623,7 @@ export type Ga4PropertiesDto = {
 };
 
 export type Ga4StatusDto = {
+    revision?: string;
     connected: boolean;
     propertyId: string | null;
     clientEmail: string | null;
@@ -10869,6 +10893,7 @@ export type GscCoverageSummaryDto = {
         referringUrls: Array<string>;
         inspectedAt: string;
     }>;
+    indexingUrls?: Array<string>;
     deindexed: Array<{
         url: string;
         previousState: string | null;
@@ -12803,9 +12828,18 @@ export type TriggerAllRunsResponse = Array<{
 }>;
 
 export type RunPreviewDto = {
+    previewToken?: string;
     mode: 'simple' | 'advanced';
     revision: number | null;
     queryCount: number;
+    plannedQueries?: Array<{
+        id: string;
+        query: string;
+    }>;
+    unassignedQueries?: Array<{
+        id: string;
+        query: string;
+    }>;
     assignmentCount: number | null;
     queryClasses: Array<{
         queryClass: 'branded' | 'non-brand' | 'unknown';
@@ -19094,6 +19128,7 @@ export type ProjectSetupDto = {
     nextAction: 'run_agent_readiness' | 'retry_agent_readiness' | 'connect_engine' | 'add_queries' | 'publish_plan' | 'run_ai_visibility' | 'repair_ai_visibility' | 'wait' | 'open_project';
     tracks: {
         agentReadiness: {
+            quickScanPageLimit?: number;
             state: 'not_started' | 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
             runId: string | null;
             startedAt: string | null;
@@ -19123,6 +19158,8 @@ export type ProjectSetupDto = {
             mode?: 'simple' | 'advanced';
             blockedBy: 'no_engine' | 'no_queries' | 'plan_unpublished' | 'engines_failing' | null;
             engines: Array<string>;
+            nextCheckQueryCount?: number;
+            unassignedQueryCount?: number;
             queries: {
                 total: number;
                 nonBrand: number;
@@ -24122,6 +24159,8 @@ export type WebAnalyticsAiReferralsResponse = {
 export type WebAnalyticsConnectResponse = {
     connection: {
         provider: string;
+        reconnectRequired?: boolean;
+        revision?: string;
         targetKey: string | null;
         displayName: string;
         countUnit: 'page_views' | 'sessions' | 'visits';
@@ -24188,6 +24227,8 @@ export type WebAnalyticsProvidersResponse = {
 export type WebAnalyticsStatusResponse = {
     connections: Array<{
         provider: string;
+        reconnectRequired?: boolean;
+        revision?: string;
         targetKey: string | null;
         displayName: string;
         countUnit: 'page_views' | 'sessions' | 'visits';
@@ -27267,7 +27308,13 @@ export type GetApiV1ProjectsByNameSeoProfilesByIdResponses = {
 export type GetApiV1ProjectsByNameSeoProfilesByIdResponse = GetApiV1ProjectsByNameSeoProfilesByIdResponses[keyof GetApiV1ProjectsByNameSeoProfilesByIdResponses];
 
 export type PutApiV1ProjectsByNameSeoProfilesByIdData = {
-    body: SeoProfileInput;
+    body: SeoProfileInput | {
+        profile: SeoProfileInput;
+        /**
+         * Last read profile revision. Zero creates only. A stale edit returns CONFLICT unless identical.
+         */
+        expectedRevision: number;
+    };
     path: {
         /**
          * Project name.
@@ -31242,6 +31289,10 @@ export type GetApiV1ProjectsByNameVisibilityReportData = {
          */
         scopeKey?: string;
         /**
+         * Limit project, group, or property results to the exact frozen market edges. Omit when scope is market.
+         */
+        marketKey?: string;
+        /**
          * All returns independent populations, never pooled coverage.
          */
         queryClass?: 'non-brand' | 'branded' | 'unknown' | 'all';
@@ -32770,6 +32821,9 @@ export type PostApiV1ProjectsByNameQueriesResponse = PostApiV1ProjectsByNameQuer
 export type PutApiV1ProjectsByNameQueriesData = {
     body: {
         queries: Array<string>;
+    } | {
+        replacement: Array<string>;
+        expectedQueries: Array<string>;
     };
     path: {
         /**
@@ -32780,6 +32834,15 @@ export type PutApiV1ProjectsByNameQueriesData = {
     query?: never;
     url: '/api/v1/projects/{name}/queries';
 };
+
+export type PutApiV1ProjectsByNameQueriesErrors = {
+    /**
+     * The saved query list changed or a tracked assignment prevents replacement.
+     */
+    409: ErrorEnvelope;
+};
+
+export type PutApiV1ProjectsByNameQueriesError = PutApiV1ProjectsByNameQueriesErrors[keyof PutApiV1ProjectsByNameQueriesErrors];
 
 export type PutApiV1ProjectsByNameQueriesResponses = {
     /**
@@ -33836,6 +33899,10 @@ export type PostApiV1ProjectsByNameRunsData = {
             targets?: Array<string>;
         };
         location?: string;
+        /**
+         * For a default manual check only. Send the token returned by run-preview to reject a changed workload before queueing.
+         */
+        previewToken?: string;
         allLocations?: boolean;
         noLocation?: boolean;
         /**
@@ -33863,7 +33930,7 @@ export type PostApiV1ProjectsByNameRunsErrors = {
      */
     400: ErrorEnvelope;
     /**
-     * Run already in progress.
+     * Run already in progress or the reviewed workload changed.
      */
     409: ErrorEnvelope;
     /**
@@ -45029,6 +45096,10 @@ export type PostApiV1ProjectsByNameGaConnectData = {
     body: {
         propertyId: string;
         keyJson?: string;
+        /**
+         * Opaque revision from GA4 status, including a disconnected state.
+         */
+        expectedRevision?: string;
     };
     path: {
         /**
@@ -45053,6 +45124,10 @@ export type PostApiV1ProjectsByNameGaConnectErrors = {
      * Project not found.
      */
     404: ErrorEnvelope;
+    /**
+     * The reviewed GA4 connection changed.
+     */
+    409: ErrorEnvelope;
 };
 
 export type PostApiV1ProjectsByNameGaConnectError = PostApiV1ProjectsByNameGaConnectErrors[keyof PostApiV1ProjectsByNameGaConnectErrors];
@@ -45076,7 +45151,12 @@ export type DeleteApiV1ProjectsByNameGaDisconnectData = {
          */
         name: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Revision returned by GA4 status.
+         */
+        expectedRevision?: string;
+    };
     url: '/api/v1/projects/{name}/ga/disconnect';
 };
 
@@ -45085,6 +45165,10 @@ export type DeleteApiV1ProjectsByNameGaDisconnectErrors = {
      * Project or connection not found.
      */
     404: ErrorEnvelope;
+    /**
+     * The reviewed GA4 connection changed.
+     */
+    409: ErrorEnvelope;
 };
 
 export type DeleteApiV1ProjectsByNameGaDisconnectError = DeleteApiV1ProjectsByNameGaDisconnectErrors[keyof DeleteApiV1ProjectsByNameGaDisconnectErrors];
@@ -45795,6 +45879,10 @@ export type PostApiV1ProjectsByNameWebAnalyticsConnectData = {
          */
         provider: string;
         /**
+         * Revision from web analytics status, or "absent" to require a new connection. Checked before and after verification.
+         */
+        expectedRevision?: string;
+        /**
          * Stable key of the Property this connection belongs to. Omit for the project-wide connection.
          */
         targetKey?: string;
@@ -45830,6 +45918,10 @@ export type PostApiV1ProjectsByNameWebAnalyticsConnectErrors = {
      * Project not found.
      */
     404: ErrorEnvelope;
+    /**
+     * The connection or its sync state changed. Refresh status and review the connection again.
+     */
+    409: ErrorEnvelope;
     /**
      * The provider rate limit held through every retry.
      */
@@ -45868,15 +45960,27 @@ export type DeleteApiV1ProjectsByNameWebAnalyticsConnectionsByProviderData = {
          * Stable key of the Property whose connection to remove. Omit for the project-wide connection.
          */
         targetKey?: string;
+        /**
+         * Revision from web analytics status, or "absent" to require no connection.
+         */
+        expectedRevision?: string;
     };
     url: '/api/v1/projects/{name}/web-analytics/connections/{provider}';
 };
 
 export type DeleteApiV1ProjectsByNameWebAnalyticsConnectionsByProviderErrors = {
     /**
+     * Invalid Property key or revision.
+     */
+    400: ErrorEnvelope;
+    /**
      * Project not found.
      */
     404: ErrorEnvelope;
+    /**
+     * The connection or its sync state changed. Refresh status and review the connection again.
+     */
+    409: ErrorEnvelope;
 };
 
 export type DeleteApiV1ProjectsByNameWebAnalyticsConnectionsByProviderError = DeleteApiV1ProjectsByNameWebAnalyticsConnectionsByProviderErrors[keyof DeleteApiV1ProjectsByNameWebAnalyticsConnectionsByProviderErrors];
@@ -45898,7 +46002,12 @@ export type GetApiV1ProjectsByNameWebAnalyticsStatusData = {
          */
         name: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Return changed sources for recovery with reconnectRequired and no saved data or sync details.
+         */
+        includeConflicts?: boolean;
+    };
     url: '/api/v1/projects/{name}/web-analytics/status';
 };
 
@@ -45907,6 +46016,10 @@ export type GetApiV1ProjectsByNameWebAnalyticsStatusErrors = {
      * Project not found.
      */
     404: ErrorEnvelope;
+    /**
+     * The source changed or the host must reload configuration.
+     */
+    409: ErrorEnvelope;
 };
 
 export type GetApiV1ProjectsByNameWebAnalyticsStatusError = GetApiV1ProjectsByNameWebAnalyticsStatusErrors[keyof GetApiV1ProjectsByNameWebAnalyticsStatusErrors];
@@ -51043,6 +51156,10 @@ export type GetApiV1ProjectsByNameAgentReadinessRunsResponse = GetApiV1ProjectsB
 export type PostApiV1ProjectsByNameAgentReadinessRunsData = {
     body?: {
         /**
+         * Require the exact reviewed canonicalDomain. The resolved main domain is part of scan identity, even when this check is omitted.
+         */
+        expectedMainDomain?: string;
+        /**
          * Deprecated compatibility alias for the sitemap override.
          */
         sitemapUrl?: string;
@@ -51099,7 +51216,7 @@ export type PostApiV1ProjectsByNameAgentReadinessRunsErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * A crawl with different effective options is already queued or running.
+     * The main domain changed or a crawl with different effective options is already queued or running.
      */
     409: ErrorEnvelope;
     /**
@@ -51157,6 +51274,10 @@ export type GetApiV1ProjectsByNameTechnicalAeoRunsResponse = GetApiV1ProjectsByN
 export type PostApiV1ProjectsByNameTechnicalAeoRunsData = {
     body?: {
         /**
+         * Require the exact reviewed canonicalDomain. The resolved main domain is part of scan identity, even when this check is omitted.
+         */
+        expectedMainDomain?: string;
+        /**
          * Deprecated compatibility alias for the sitemap override.
          */
         sitemapUrl?: string;
@@ -51213,7 +51334,7 @@ export type PostApiV1ProjectsByNameTechnicalAeoRunsErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * A crawl with different effective options is already queued or running.
+     * The main domain changed or a crawl with different effective options is already queued or running.
      */
     409: ErrorEnvelope;
     /**

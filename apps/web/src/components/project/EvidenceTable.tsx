@@ -1,8 +1,10 @@
-import { Fragment, useId, useMemo, useState, type ReactNode } from 'react'
-import { ChevronRight } from 'lucide-react'
-import { CitationStates, hostOf, normalizeQueryText, type QueryClass } from '@canonry/canonry-contracts'
+import type { VisibilitySelectionState } from '../../lib/measurement-view-url.js'
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { ChevronDown, ChevronRight, SlidersHorizontal } from 'lucide-react'
+import { CitationStates, ComputedTransitions, formatModelName, hostOf, normalizeQueryText, openRouterRouteModel, type QueryClass } from '@canonry/canonry-contracts'
 
 import { Button } from '../ui/button.js'
+import { AnswerSignal } from '../shared/AnswerSignal.js'
 import { CitationBadge } from '../shared/CitationBadge.js'
 import {
   DataTablePagination,
@@ -24,12 +26,17 @@ import type { CitationInsightVm, CitationState, RunHistoryPoint } from '../../vi
 export type CoverageMode = 'citations' | 'mentions'
 type Density = 'compact' | 'detailed'
 type QueryClassSelection = 'all' | QueryClass | 'unclassified'
+// Reflow at the pane width, keeping one set of interactive rows.
+const NARROW_ROW = '@max-[48rem]:grid @max-[48rem]:grid-cols-2 @max-[48rem]:items-center @max-[48rem]:border-b @max-[48rem]:border-default @max-[48rem]:py-2 @max-[48rem]:[&>td]:min-w-0 @max-[48rem]:[&>td]:border-0 @max-[48rem]:[&>td]:px-1 @max-[48rem]:[&>td]:py-1'
+const QUERY_CELL = 'evidence-query-cell @max-[48rem]:col-span-full @max-[48rem]:w-full [overflow-wrap:anywhere]'
 type SignalTone = 'positive' | 'negative' | 'neutral' | 'pending'
 
 export interface EvidenceSignalSummary {
   key: CoverageMode
   label: string
   tone: SignalTone
+  /** Both checks measured the signal and agreed on presence. */
+  unchanged?: true
 }
 
 interface EvidenceGroup {
@@ -79,7 +86,7 @@ function deriveStateForMode(
   if (mode === 'citations') return input.citationState as CitationState
   if (input.visibilityState === 'pending') return 'pending'
   if (input.answerMentioned == null && input.visibilityState == null) return 'pending'
-  const mentioned = input.visibilityState === 'visible' || input.answerMentioned === true
+  const mentioned = input.answerMentioned ?? (input.visibilityState === 'visible')
   return mentioned ? 'cited' : 'not-cited'
 }
 
@@ -154,9 +161,9 @@ function summarizeProjectedSignalHistory(projected: RunHistoryPoint[], mode: Cov
     return { key: mode, label: `First ${subject}`, tone: 'positive' }
   }
   if (isPresent) {
-    return { key: mode, label: mode === 'mentions' ? 'Still mentioned' : 'Still cited', tone: 'neutral' }
+    return { key: mode, label: mode === 'mentions' ? 'Still mentioned' : 'Still cited', tone: 'neutral', unchanged: true }
   }
-  return { key: mode, label: `No ${subject}`, tone: 'neutral' }
+  return { key: mode, label: `No ${subject}`, tone: 'neutral', ...(previous !== null && { unchanged: true }) }
 }
 
 export function summarizeSignalHistory(history: RunHistoryPoint[], mode: CoverageMode): EvidenceSignalSummary {
@@ -164,8 +171,32 @@ export function summarizeSignalHistory(history: RunHistoryPoint[], mode: Coverag
 }
 
 export function summarizeSignalsForItems(items: CitationInsightVm[]): EvidenceSignalSummary[] {
-  const mentionHistory = mergeProviderHistories(projectItemsForMode(items, 'mentions'))
-  const citationHistory = mergeProviderHistories(items)
+  // Keep the timeline intact, but give the Latest run column the same
+  // completed answers as the counts. A cancelled or in-progress run can be
+  // newer. If the snapshot has rolled out of history, no change is known.
+  const observed: CitationInsightVm[] = []
+  for (const item of items) {
+    if (historicalOnly(item)) continue
+    if (!item.sourceRunId) {
+      observed.push(item)
+      continue
+    }
+    const end = item.runHistory.findIndex(point => point.runId === item.sourceRunId)
+    if (end === -1) return []
+    observed.push({ ...item, runHistory: item.runHistory.slice(0, end + 1) })
+  }
+  if (observed.length === 0) return []
+  // Earlier engines can establish presence in the comparison check. They
+  // cannot supply results for the current sweep or a later unfinished one.
+  const completedAt = observed.find(item => item.runHistory.length)?.runHistory.at(-1)?.createdAt
+  if (completedAt) {
+    for (const item of items) {
+      if (!historicalOnly(item)) continue
+      observed.push({ ...item, runHistory: item.runHistory.filter(point => point.createdAt < completedAt) })
+    }
+  }
+  const mentionHistory = mergeProviderHistories(projectItemsForMode(observed, 'mentions'))
+  const citationHistory = mergeProviderHistories(observed)
   return [
     summarizeProjectedSignalHistory(mentionHistory, 'mentions'),
     summarizeProjectedSignalHistory(citationHistory, 'citations'),
@@ -187,30 +218,71 @@ function SignalLabel({ signal }: { signal: EvidenceSignalSummary }) {
   )
 }
 
-function SignalStrip({ items }: { items: CitationInsightVm[] }) {
+function SignalStrip({ items, compact = false }: { items: CitationInsightVm[]; compact?: boolean }) {
+  const signals = summarizeSignalsForItems(items)
+  if (!signals.length) return null
+  // Only condense paired, measured results. The expanded query still
+  // shows both signals, and each engine keeps its full accessible labels.
+  const paired = compact && signals.every(signal =>
+    signal.unchanged || signal.tone === 'positive' || signal.tone === 'negative')
+  const stable = (signal: EvidenceSignalSummary) => paired && signal.unchanged
   return (
-    <div className="query-evidence-signals" aria-label="Latest run mention and citation signals">
-      {summarizeSignalsForItems(items).map(signal => (
-        <SignalLabel key={signal.key} signal={signal} />
-      ))}
+    <div className="query-evidence-signals" aria-label="Latest run mention and citation signals"
+      title={signals.some(stable) ? signals.map(signal => signal.label).join(' · ') : undefined}>
+      {signals.every(stable) && <span aria-hidden="true" className="@max-[48rem]:hidden">Unchanged</span>}
+      {signals.map(signal => stable(signal)
+        ? <span key={signal.key} className="@min-[48rem]:sr-only">{signal.label}</span>
+        : <SignalLabel key={signal.key} signal={signal} />)}
     </div>
   )
 }
 
-/**
- * The top of Query evidence: the section's actions on the right, then the
- * Sentiment block at the section's full width, its legend under its title and
- * Manage sentiment in its title row when the section has actions. An embed has
- * no actions row. Without a query class it is the actions alone, for while the
- * evidence loads or after it fails.
- */
-export function QueryEvidenceSummary({ queryClass, actions }: { queryClass?: QueryClassSelection; actions?: ReactNode }) {
+// Historical engine rows keep their last state for the timeline. Only
+// explicit nulls indicate a missing snapshot (older payloads omit both IDs).
+function historicalOnly(item: CitationInsightVm) {
+  return Boolean(item.provider) && (item.sourceSnapshotId === null || item.sourceRunId === null)
+}
+
+/** One engine can answer in several locations. Only measured answers enter each column. */
+function SignalCount({ items, signal }: { items: CitationInsightVm[]; signal: CoverageMode }) {
+  const states = items.filter(item => !historicalOnly(item)).map(item => deriveStateForMode(item, signal))
+  const state = queryCitationState(states)
+  const measured = states.filter(value => value !== 'pending' && value !== CitationStates['not-measured'])
+  const present = measured.filter(value => value === CitationStates.cited || value === 'emerging').length
+  const unavailable = states.filter(value => value === CitationStates['not-measured']).length
+  const label = signal === 'mentions' ? 'Mentioned' : 'Cited'
+  const ratio = `${present} of ${measured.length}`
+  const description = `${label} in ${ratio} ${measured.length === 1 ? 'answer' : 'answers'}${unavailable ? `, ${unavailable} not measured` : ''}`
   return (
-    <>
-      {/* Without a query class (evidence loading or failed) there is no Sentiment block, so Manage sentiment joins the actions. */}
-      {actions ? <div className="query-evidence-toolbar"><div className="query-evidence-actions">{!queryClass && <SentimentControls />}{actions}</div></div> : null}
-      {queryClass ? <SentimentHeadlines queryClass={queryClass} manage={Boolean(actions)} /> : null}
-    </>
+    <td>
+      <span className="hidden @max-[48rem]:block text-label-13 text-secondary">{signal === 'mentions' ? 'Mentioned' : 'Cited'}</span>
+      {states.length === 0 ? <span className="text-label-13 text-secondary">No current answer</span> : measured.length === 0
+        ? <CitationBadge state={state} label={statusLabelForMode(state, signal)} className="rounded-none border-0 bg-transparent p-0 text-label-14" />
+        : <>
+          <span className="text-label-14-strong tabular-nums text-heading" aria-label={description} title={description}>{ratio}</span>
+          {unavailable > 0 && <span className="block text-copy-13 text-secondary">{unavailable} not measured</span>}
+        </>}
+    </td>
+  )
+}
+
+/** Keep query controls next to the section title. The score follows the
+ * evidence it describes. During loading or failure only the actions remain. */
+export function QueryEvidenceSummary({ queryClass, actions, filters, children }: {
+  queryClass?: QueryClassSelection
+  actions?: ReactNode
+  filters?: ReactNode
+  children?: ReactNode
+}) {
+  return (
+    <div className="query-evidence">
+      {(actions || filters) && <div className="query-evidence-toolbar">
+        {filters}
+        {actions && <div className="query-evidence-actions">{!queryClass && <SentimentControls />}{actions}</div>}
+      </div>}
+      {children}
+      {queryClass && <SentimentHeadlines queryClass={queryClass} manage={Boolean(actions)} />}
+    </div>
   )
 }
 
@@ -218,15 +290,18 @@ export function EvidenceTable({
   evidence,
   compareLocations = false,
   defaultDensity = 'detailed',
+  queryClass: reportClass = 'all',
   providerSelection: controlledProvider,
   onProviderSelectionChange,
   addedQueries = [],
   actions,
   actionPanel,
+  locationFilters,
 }: {
   evidence: CitationInsightVm[]
   compareLocations?: boolean
   defaultDensity?: Density
+  queryClass?: VisibilitySelectionState['queryClass']
   providerSelection?: string
   onProviderSelectionChange?: (provider: string) => void
   /**
@@ -235,18 +310,29 @@ export function EvidenceTable({
    * engine new to an old query, a first sweep) keeps its signal labels.
    */
   addedQueries?: readonly string[]
-  /** The section's actions, at the right of the row above the sentiment bars. */
+  /** Query management stays beside the search and filters. */
   actions?: ReactNode
-  /** What an action opens (the query editor), directly under the bars. */
   actionPanel?: ReactNode
+  locationFilters?: ReactNode
 }) {
   const { openEvidence } = useDrawer()
   const panelId = useId()
+  const optionsId = useId()
+  const optionsButton = useRef<HTMLButtonElement>(null)
+  const [optionsOpen, setOptionsOpen] = useState(false)
+  function closeOptionsOnEscape(event: KeyboardEvent<HTMLElement>) {
+    if (!optionsOpen || event.key !== 'Escape') return
+    event.preventDefault()
+    event.stopPropagation()
+    setOptionsOpen(false)
+    optionsButton.current?.focus()
+  }
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set())
   const sentimentConfigured = useSentimentConfigured()
   const [mode, setMode] = useState<CoverageMode>('mentions')
+  const viewAnswer = (id: string) => mode === 'citations' ? openEvidence(id, 'sources') : openEvidence(id)
   const [density, setDensity] = useState<Density>(defaultDensity)
-  const [queryClassSelection, setQueryClassSelection] = useState<QueryClassSelection>('all')
+  const queryClassSelection = reportClass === 'unknown' ? 'unclassified' : reportClass
   const [localProvider, setLocalProvider] = useState('')
   const providerSelection = controlledProvider ?? localProvider
   const setProviderSelection = (provider: string) => { setLocalProvider(provider); onProviderSelectionChange?.(provider) }
@@ -279,6 +365,10 @@ export function EvidenceTable({
     rows: classGroups,
     getSearchText: evidenceGroupSearchText,
   })
+  const { setPage } = groupsTable
+  useEffect(() => {
+    setPage(1)
+  }, [queryClassSelection, setPage])
   // Each class heading counts that class's queries across every page, after the
   // filters; a compared location adds rows, never queries.
   const classQueryCounts = useMemo(() => {
@@ -292,6 +382,9 @@ export function EvidenceTable({
   }, [groupsTable.filteredRows])
   const added = useMemo(() => new Set(addedQueries.map(normalizeQueryText)), [addedQueries])
   const columnCount = sentimentConfigured ? 6 : 5
+  const selectedClass = queryClassSelection === 'unclassified' ? null : queryClassSelection
+  const classHeading = selectedClass === 'all' ? null
+    : `${queryClassLabel(selectedClass)} queries (${classQueryCounts.get(selectedClass)?.size ?? 0})`
   const visibleGroupKeys = groupsTable.rows.map((group) => group.key)
   const visibleGroupsExpanded = visibleGroupKeys.length > 0
     && visibleGroupKeys.every((key) => expandedRows.has(key))
@@ -305,17 +398,42 @@ export function EvidenceTable({
     })
   }
 
-  const presenceVerb = mode === 'mentions' ? 'mentioned' : 'cited'
-  const historyHeader = mode === 'mentions' ? 'Mention History' : 'Citation History'
-  const countNoun = mode === 'mentions' ? 'mentioned' : 'cited'
+  const historyHeader = mode === 'mentions' ? 'Mention history' : 'Citation history'
 
+  const filters = (
+    <div className="query-evidence-filters [&_select]:min-h-9 pointer-coarse:[&_select]:min-h-11 pointer-coarse:[&_input]:min-h-11">
+      <DataTableSearch
+        value={groupsTable.query}
+        onChange={groupsTable.setQuery}
+        label="Find a query"
+        placeholder="Search queries"
+        className="query-evidence-search"
+      />
+      <label className="query-evidence-filter visibility-select">
+        <span className="sr-only">Answer engine</span>
+        <select value={providerSelection} onChange={event => { setProviderSelection(event.target.value); groupsTable.setPage(1) }}>
+          <option value="">All engines</option>
+          {providers.map(provider => <option key={provider} value={provider}>{providerDisplayName(provider)}</option>)}
+        </select>
+        <ChevronDown size={14} aria-hidden="true" />
+      </label>
+      <Button type="button" variant="outline" size="sm" className="gap-1 px-2" ref={optionsButton}
+        aria-label="Evidence options" title="History, previews and row expansion"
+        aria-expanded={optionsOpen} aria-controls={optionsId} onKeyDown={closeOptionsOnEscape} onClick={() => setOptionsOpen(!optionsOpen)}>
+        <SlidersHorizontal size={15} aria-hidden />
+        <ChevronDown className={optionsOpen ? 'rotate-180' : ''} size={14} aria-hidden />
+      </Button>
+    </div>
+  )
   return (
-    <div className="query-evidence">
-      <QueryEvidenceSummary queryClass={queryClassSelection} actions={actions} />
+    <QueryEvidenceSummary queryClass={queryClassSelection} actions={actions} filters={filters}>
       {actionPanel}
-      <div className="query-evidence-view-row">
-        <div className="flex items-center gap-3">
-          <div className="query-evidence-tabs" role="tablist" aria-label="Citation tracking view">
+      {locationFilters}
+      <div className="query-evidence-view-row" id={optionsId} hidden={!optionsOpen}
+        onKeyDown={closeOptionsOnEscape}>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-label-13 text-secondary">History and previews</span>
+          <div className="query-evidence-tabs" role="tablist" aria-label="History and previews">
             {(['mentions', 'citations'] as const).map(value => (
               <button
                 key={value}
@@ -365,76 +483,45 @@ export function EvidenceTable({
           </Button>
         </div>
       </div>
-      {evidence.length > 0 || providerSelection ? (
-        <div className="query-evidence-filters">
-          <DataTableSearch
-            value={groupsTable.query}
-            onChange={groupsTable.setQuery}
-            label="Find a query"
-            placeholder="Find a query"
-            className="query-evidence-search"
-          />
-          <label className="query-evidence-filter">
-            <span className="sr-only">Answer engine</span>
-            <select value={providerSelection} onChange={event => { setProviderSelection(event.target.value); groupsTable.setPage(1) }}>
-              <option value="">All engines</option>
-              {providers.map(provider => <option key={provider} value={provider}>{providerDisplayName(provider)}</option>)}
-            </select>
-          </label>
-          <label className="query-evidence-filter">
-            <span className="sr-only">Query class</span>
-            <select value={queryClassSelection} onChange={event => { setQueryClassSelection(event.target.value as QueryClassSelection); groupsTable.setPage(1) }}>
-              <option value="all">All queries</option>
-              <option value="branded">Branded</option>
-              <option value="non-brand">Non-brand</option>
-              <option value="unclassified">Unclassified</option>
-            </select>
-          </label>
-        </div>
-      ) : null}
       <div id={panelId} role="tabpanel" aria-labelledby={`${panelId}-${mode}`}>
         <div className="query-evidence-table-wrap">
-          <table className="evidence-table query-evidence-table">
-            <thead>
+          {classHeading && <p className="py-2 text-label-13-strong tabular-nums @min-[48rem]:hidden" aria-hidden="true">{classHeading}</p>}
+          <table className="evidence-table query-evidence-table @max-[48rem]:block @max-[48rem]:w-full @max-[48rem]:min-w-0">
+            <thead className="@max-[48rem]:sr-only">
               <tr>
-                <th scope="col">Query</th>
-                <th scope="col">Status</th>
+                <th scope="col" className="tabular-nums">{classHeading ?? 'Query'}</th>
+                <th scope="col">Mentioned</th>
+                <th scope="col">Cited</th>
                 {sentimentConfigured && <th scope="col" aria-label="Sentiment"><span className="inline-flex items-center">Sentiment<InfoTooltip text="Branded query rows show the favorable share of judged answers. Non-brand rows show only their unfavorable and mixed answers. Expanded engine rows show each stored answer’s sentiment; factual and unmentioned answers are not judgments." /></span></th>}
-                <th scope="col">{historyHeader}</th>
-                <th scope="col">Latest run</th>
+                <th scope="col" aria-label="Latest run">
+                  <span className="inline-flex items-center">
+                    Latest run
+                    <span className="@max-[48rem]:hidden">
+                      <InfoTooltip text="For each signal, we compare whether any answer mentioned or cited the project with the previous measured result. Counts can change while both signals stay the same. Expand a query to see both results." />
+                    </span>
+                  </span>
+                </th>
                 <th><span className="sr-only">Answer</span></th>
               </tr>
             </thead>
             {classRuns(groupsTable.rows).map(run => (
-              <tbody key={run.queryClass ?? 'unclassified'}>
-                <tr className="query-evidence-group">
+              <tbody className="@max-[48rem]:block" key={run.queryClass ?? 'unclassified'}>
+                {selectedClass === 'all' && <tr className="query-evidence-group @max-[48rem]:block @max-[48rem]:[&>th]:block">
                   <th scope="rowgroup" colSpan={columnCount}>
-                    {queryClassLabel(run.queryClass)} ({classQueryCounts.get(run.queryClass)?.size ?? 0})
+                    {queryClassLabel(run.queryClass)} <span className="text-secondary text-label-13 tabular-nums">({classQueryCounts.get(run.queryClass)?.size ?? 0})</span>
                   </th>
-                </tr>
+                </tr>}
                 {run.rows.map(({ key: groupKey, phrase, queryClass, location, items, rawItems }) => {
                   const isExpanded = expandedRows.has(groupKey)
                   const groupIndex = visibleGroupKeys.indexOf(groupKey)
                   const metadataId = `${panelId}-query-${groupIndex}`
                   const isNewQuery = added.has(normalizeQueryText(phrase))
-                  // The API's rule over the engine rows in view: not measured
-                  // only when no engine's answer carries sources.
-                  const aggState = queryCitationState(items.map(i => i.citationState))
-
                   const queryIds = [...new Set(rawItems.map(item => item.queryId).filter((id): id is string => Boolean(id)))]
                   const sourceSnapshotIds = rawItems.map(item => item.sourceSnapshotId).filter((id): id is string => Boolean(id))
-                  const mergedHistory = mergeProviderHistories(items)
-                  const presentCount = items.filter(i => i.citationState === CitationStates.cited || i.citationState === 'emerging').length
-                  // Cited is out of the engines whose sources were checked; an
-                  // engine without sources is named apart, never counted as a miss.
-                  const notMeasuredCount = mode === 'citations' ? items.filter(i => i.citationState === 'not-measured').length : 0
-                  const ratioBase = items.length - notMeasuredCount
-                  const ratioText = `${presentCount} of ${ratioBase} engines ${countNoun}${notMeasuredCount > 0 ? `, ${notMeasuredCount} not measured` : ''}`
-
                   return (
                     <Fragment key={groupKey}>
-                      <tr className="query-evidence-row" onClick={() => toggleRow(groupKey)}>
-                        <td className="evidence-query-cell">
+                      <tr className={`query-evidence-row ${NARROW_ROW}`} onClick={() => toggleRow(groupKey)}>
+                        <td className={QUERY_CELL}>
                           <button
                             type="button"
                             className="query-evidence-query"
@@ -443,80 +530,98 @@ export function EvidenceTable({
                             aria-expanded={isExpanded}
                             onClick={event => { event.stopPropagation(); toggleRow(groupKey) }}
                           >
-                            <ChevronRight size={16} aria-hidden="true" className={isExpanded ? 'rotate-90' : ''} />
                             <span className="min-w-0">
-                              <span>{phrase}</span>
-                              <span id={metadataId} className="query-evidence-meta">
+                              <span className="text-copy-14-strong">{phrase}</span>
+                              <span id={metadataId} className={compareLocations ? 'query-evidence-meta' : 'query-evidence-meta sr-only'}>
                                 <span>{queryClassLabel(queryClass)}</span>
                                 {compareLocations && <span>{location ?? 'No location'}</span>}
                               </span>
                             </span>
+                            <ChevronRight size={16} aria-hidden="true" className={`hidden @max-[48rem]:block ${isExpanded ? 'rotate-90' : ''}`} />
                           </button>
                         </td>
-                        <td>
-                          <div className="flex items-center gap-2">
-                            <CitationBadge state={aggState} label={statusLabelForMode(aggState, mode)} className="rounded-none border-0 bg-transparent p-0 text-label-14" />
-                            {ratioBase > 0 ? (
-                              <span
-                                className="text-label-14 text-secondary tabular-nums"
-                                aria-label={ratioText}
-                                title={ratioText}
-                              >
-                                {presentCount}/{ratioBase}
-                              </span>
-                            ) : null}
-                          </div>
-                        </td>
+                        <SignalCount items={rawItems} signal="mentions" />
+                        <SignalCount items={rawItems} signal="citations" />
                         {sentimentConfigured && <td><SentimentQueryScore queryId={queryIds.length === 1 ? queryIds[0] : null} sourceSnapshotIds={queryIds.length > 1 ? [] : sourceSnapshotIds} queryClass={queryClass} location={compareLocations ? location : undefined} /></td>}
-                        <td>
-                          <CitationTimeline history={mergedHistory} signal={mode} />
-                        </td>
                         <td className="evidence-change-cell">
-                          {isNewQuery ? <span className="query-evidence-new">new query</span> : <SignalStrip items={rawItems} />}
+                          {isNewQuery ? <span className="query-evidence-new">new query</span> : <SignalStrip items={rawItems} compact={!isExpanded} />}
                         </td>
-                        <td />
+                        <td className="w-9 @max-[48rem]:hidden">
+                          <ChevronRight size={16} aria-hidden="true" className={isExpanded ? 'rotate-90' : ''} />
+                        </td>
                       </tr>
-                      {isExpanded && items.map((item, index) => (
+                      {isExpanded && items.some(item => item.runHistory.length > 0) && (
+                        <tr className="query-evidence-history @max-[48rem]:block @max-[48rem]:[&>td]:block">
+                          <td colSpan={columnCount}>
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-label-13 text-secondary">
+                              {historyHeader}
+                              <CitationTimeline history={mergeProviderHistories(items)} signal={mode} />
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                      {isExpanded && items.map((item, index) => !item.provider && item.citationState === 'pending' ? (
+                        <tr key={item.id} className="query-evidence-preview-row @max-[48rem]:block @max-[48rem]:[&>td]:block">
+                          <td colSpan={columnCount} className="text-copy-14 text-secondary">
+                            This query is saved. Answers will appear after the first check.
+                          </td>
+                        </tr>
+                      ) : (
                         <Fragment key={item.id}>
-                          <tr className="query-evidence-engine-row">
-                            <td className="evidence-query-cell">
-                              <span className="text-label-14 text-secondary">{item.provider ? providerDisplayName(item.provider) : 'Awaiting engine'}</span>
+                          <tr className={`query-evidence-engine-row ${NARROW_ROW}`}>
+                            <td className={QUERY_CELL}>
+                              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                                <div className="min-w-0 text-copy-13 text-secondary">
+                                  <span className="text-copy-14 text-primary">{item.provider ? providerDisplayName(item.provider) : 'Unknown engine'}</span>{' '}
+                                  {item.model && item.model !== openRouterRouteModel(item.provider) && (
+                                    <span className="ml-1 wrap-anywhere" title={item.model}>{openRouterRouteModel(item.provider) ? formatModelName(item.model) : item.model}</span>
+                                  )}
+                                  {item.location && !compareLocations && <span className="block">{item.location}</span>}
+                                  {historicalOnly(item) && <span className="block">Earlier check</span>}
+                                </div>
+                                {item.runHistory.length > 0 && (
+                                  <div className="query-engine-history min-w-0"><CitationTimeline history={item.runHistory} signal={mode} /></div>
+                                )}
+                              </div>
                             </td>
-                            <td>
-                              <CitationBadge
-                                state={item.citationState}
-                                className="rounded-none border-0 bg-transparent p-0 text-label-14"
-                                label={statusLabelForMode(item.citationState, mode)}
-                              />
-                            </td>
+                            {(['mentions', 'citations'] as const).map(signal => {
+                              // The signal columns describe presence. Changes have their own column.
+                              const result = deriveStateForMode(rawItems[index]!, signal)
+                              const state = result === ComputedTransitions.emerging ? CitationStates.cited
+                                : result === ComputedTransitions.lost ? CitationStates['not-cited'] : result
+                              const label = statusLabelForMode(state, signal)
+                              return <td key={signal}>
+                                {state === CitationStates.cited || state === CitationStates['not-cited'] ? <>
+                                  <span aria-hidden="true" className="@max-[48rem]:hidden"><AnswerSignal present={state === CitationStates.cited} /></span>
+                                  <span className="@min-[48rem]:sr-only">{label}</span>
+                                </> : <CitationBadge state={state} className="rounded-none border-0 bg-transparent p-0 text-label-14" label={label} />}
+                              </td>
+                            })}
                             {sentimentConfigured && <td><SentimentAnswerOutcome queryId={item.queryId} sourceSnapshotIds={item.sourceSnapshotId ? [item.sourceSnapshotId] : []} queryClass={item.queryClass} provider={item.provider} location={item.location ?? null} /></td>}
-                            <td>
-                              <CitationTimeline history={item.runHistory} signal={mode} />
-                            </td>
                             <td className="evidence-change-cell">
                               {/* The query row already says "new query"; every engine is new with it. */}
-                              {isNewQuery ? null : <SignalStrip items={[rawItems[index] ?? item]} />}
+                              {isNewQuery ? null : <SignalStrip items={[rawItems[index] ?? item]} compact />}
                             </td>
                             <td>
-                              <Button
+                              {!historicalOnly(item) && <Button
                                 variant="ghost"
                                 className="pointer-coarse:min-h-11"
                                 type="button"
                                 title={`View ${item.provider ? providerDisplayName(item.provider) : 'saved'} answer for ${item.query}`}
-                                onClick={(e) => { e.stopPropagation(); e.currentTarget.focus({ preventScroll: true }); void openEvidence(item.id) }}
+                                onClick={(e) => { e.stopPropagation(); e.currentTarget.focus({ preventScroll: true }); viewAnswer(item.id) }}
                               >
                                 View
-                              </Button>
+                              </Button>}
                             </td>
                           </tr>
-                          {density === 'detailed' && (
-                            <tr className="query-evidence-preview-row">
+                          {density === 'detailed' && !historicalOnly(item) && (
+                            <tr className="query-evidence-preview-row @max-[48rem]:block @max-[48rem]:[&>td]:block @max-[48rem]:[&>td]:px-3">
                               <td colSpan={columnCount}>
                                 <EvidenceInlinePanel
                                   key={mode}
                                   item={item}
                                   mode={mode}
-                                  onViewFull={() => openEvidence(item.id)}
+                                  onViewFull={() => viewAnswer(item.id)}
                                 />
                               </td>
                             </tr>
@@ -531,7 +636,13 @@ export function EvidenceTable({
           </table>
         </div>
         {groupsTable.totalRows === 0 && (groupsTable.hasQuery || queryClassSelection !== 'all' || providerSelection) ? (
-          <p className="supporting-copy mt-3">No tracked queries match this filter.</p>
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <p className="supporting-copy">No tracked queries match this filter.</p>
+            {(groupsTable.hasQuery || providerSelection) && <Button type="button" variant="ghost" size="sm" onClick={() => {
+              groupsTable.setQuery('')
+              setProviderSelection('')
+            }}>Clear filters</Button>}
+          </div>
         ) : null}
         <DataTablePagination
           page={groupsTable.page}
@@ -539,13 +650,13 @@ export function EvidenceTable({
           visibleRows={groupsTable.rows.length}
           totalRows={groupsTable.totalRows}
           onPageChange={groupsTable.setPage}
-          itemLabel={groupsTable.hasQuery || queryClassSelection !== 'all' || providerSelection ? 'matches' : 'queries'}
+          itemLabel={groupsTable.hasQuery || providerSelection ? 'matches' : 'queries'}
         />
       </div>
       <p className="sr-only" aria-live="polite">
-        Showing {presenceVerb === 'cited' ? 'citations (sources)' : 'mentions (answer text)'}.
+        History and previews show {mode === 'citations' ? 'citations (sources)' : 'mentions (answer text)'}.
       </p>
-    </div>
+    </QueryEvidenceSummary>
   )
 }
 

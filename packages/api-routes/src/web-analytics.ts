@@ -343,32 +343,58 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
     return run ? { runId: run.id, status: run.status, startedAt: run.startedAt, finishedAt: run.finishedAt, error: run.error } : null
   }
 
-  function lastCompletedSyncAt(stored: WebAnalyticsStoredConnection | undefined): string | null {
-    if (!stored) return null
-    return app.db.select({ finishedAt: runs.finishedAt })
+  function lastCompletedSync(stored: WebAnalyticsStoredConnection) {
+    return app.db.select({ runId: runs.id, finishedAt: runs.finishedAt })
       .from(runs)
       .innerJoin(webAnalyticsSyncRevisions, eq(webAnalyticsSyncRevisions.runId, runs.id))
       .where(and(runScope(stored), eq(runs.status, RunStatuses.completed)))
-      .orderBy(desc(runs.finishedAt))
+      .orderBy(desc(runs.finishedAt), desc(sql`${runs}.rowid`))
       .limit(1)
-      .get()?.finishedAt ?? null
+      .get()
   }
 
-  function connectionDto(stored: WebAnalyticsStoredConnection, provider: WebAnalyticsProviderDefinition | undefined): WebAnalyticsConnectionDto {
-    if (provider) checkSource(provider, stored)
-    const span = app.db.select({ from: sql<string | null>`MIN(${webAnalyticsDailyTotals.date})`, through: sql<string | null>`MAX(${webAnalyticsDailyTotals.date})` })
+  function reviewRevision(stored: WebAnalyticsStoredConnection, sync: WebAnalyticsConnectionDto['lastSync']): string {
+    // An older sync can still commit after a newer one fails or is cancelled.
+    const completed = sync && sync.status !== RunStatuses.completed ? lastCompletedSync(stored)?.runId : undefined
+    const provider = findWebAnalyticsProvider(stored.provider, providers)
+    const key = stored.revision?.split('.')[0]
+    // An external edit can leave both the old binding and its timestamp intact.
+    const binding = provider && key ? boundRevision(provider, stored, key) : undefined
+    return crypto.createHash('sha256').update(JSON.stringify([
+      stored.projectId, stored.provider, rowKey(stored.targetKey), sourceRevision(stored), binding,
+      stored.updatedAt, sync?.runId, sync?.status, completed,
+    ])).digest('hex')
+  }
+
+  function checkRevision(stored: WebAnalyticsStoredConnection | undefined, expected: string | undefined) {
+    if (expected === undefined) return
+    const current = stored ? reviewRevision(stored, lastSync(stored)) : 'absent'
+    if (expected !== current) {
+      throw conflict('The web analytics connection changed. Refresh its status and review it again.', {
+        reason: 'web-analytics-connection-changed',
+      })
+    }
+  }
+
+  function connectionDto(stored: WebAnalyticsStoredConnection, provider: WebAnalyticsProviderDefinition | undefined, includeConflicts = false): WebAnalyticsConnectionDto {
+    const reconnectRequired = includeConflicts && provider && !matchesSource(provider, stored)
+    if (provider && !reconnectRequired) checkSource(provider, stored)
+    const sync = lastSync(stored)
+    const span = reconnectRequired ? undefined : app.db.select({ from: sql<string | null>`MIN(${webAnalyticsDailyTotals.date})`, through: sql<string | null>`MAX(${webAnalyticsDailyTotals.date})` })
       .from(webAnalyticsDailyTotals)
       .where(revisionScope(webAnalyticsDailyTotals, stored))
       .get()
     return {
       provider: stored.provider,
+      revision: reviewRevision(stored, sync),
       targetKey: stored.targetKey ?? null,
       displayName: provider?.descriptor.displayName ?? stored.provider,
       countUnit: provider?.descriptor.countUnit ?? 'page_views',
       settings: provider ? publicSettings(provider.descriptor, stored) : {},
       connectedAt: stored.connectedAt,
       updatedAt: stored.updatedAt,
-      lastSync: lastSync(stored),
+      ...(reconnectRequired && { reconnectRequired: true }),
+      lastSync: reconnectRequired ? null : sync,
       dataFrom: span?.from ?? null,
       dataThrough: span?.through ?? null,
     }
@@ -389,6 +415,8 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
     const store = requireStore()
     const provider = requireProvider(parsed.data.provider)
     const targetKey = parsed.data.targetKey
+    const expected = store.get(project.id, provider.descriptor.id, targetKey)
+    checkRevision(expected, parsed.data.expectedRevision)
     const planVersion = propertyRevision(app.db, project.id, targetKey)
     const connection = resolveWebAnalyticsConnection(provider.descriptor, parsed.data)
 
@@ -409,7 +437,6 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
     }
     requireUniqueSource()
 
-    const expected = store.get(project.id, provider.descriptor.id, targetKey)
     // Prove the credentials before anything is written.
     let verification: WebAnalyticsConnectResponse['verification']
     try {
@@ -424,18 +451,21 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
     if (resolveProject(app.db, project.name).id !== project.id) {
       throw validationError('The project changed during verification. Check the project and retry.', { reason: 'project-changed' })
     }
-    propertyRevision(app.db, project.id, targetKey, planVersion)
-    requireUniqueSource()
     const existing = store.get(project.id, provider.descriptor.id, targetKey)
+    checkRevision(existing, parsed.data.expectedRevision)
     if (!isDeepStrictEqual(existing, expected)) {
       throw conflict('The web analytics connection changed during verification. Retry with its current settings.', {
         reason: 'web-analytics-connection-changed',
       })
     }
+    propertyRevision(app.db, project.id, targetKey, planVersion)
+    requireUniqueSource()
     if (existing) attempt.update({ action: 'reauth' })
     // A new data source starts with no counts: the stored rows name no source.
     const sourceChanged = !existing || !matchesSource(provider, existing) || webAnalyticsSourceChanged(provider.descriptor, sourceOf(existing), connection)
     const at = now().toISOString()
+    // Two rotations can share a clock tick and keep the same source binding.
+    const previousUpdate = existing && !sourceChanged ? Date.parse(existing.updatedAt) : NaN
     const stored: WebAnalyticsStoredConnection = {
       projectId: project.id,
       projectName: project.name,
@@ -444,7 +474,7 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
       credentials: { ...connection.credentials },
       settings: { ...connection.settings },
       connectedAt: existing && !sourceChanged ? existing.connectedAt : at,
-      updatedAt: at,
+      updatedAt: previousUpdate >= Date.parse(at) ? new Date(previousUpdate + 1).toISOString() : at,
     }
     stored.revision = existing && !sourceChanged ? existing.revision : boundRevision(provider, stored, crypto.randomUUID())
     // The old source's counts go before the new credential takes effect. If
@@ -465,10 +495,13 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
   }))
 
   // DELETE /projects/:name/web-analytics/connections/:provider
-  app.delete<{ Params: { name: string; provider: string }; Querystring: { targetKey?: string } }>('/projects/:name/web-analytics/connections/:provider', connectionRoute(app, () => ({ integration: 'web_analytics', action: 'disconnect' }), async (request, _reply, attempt): Promise<WebAnalyticsDisconnectResponse> => {
+  app.delete<{ Params: { name: string; provider: string }; Querystring: { targetKey?: string; expectedRevision?: string } }>('/projects/:name/web-analytics/connections/:provider', connectionRoute(app, () => ({ integration: 'web_analytics', action: 'disconnect' }), async (request, _reply, attempt): Promise<WebAnalyticsDisconnectResponse> => {
     const project = resolveProject(app.db, request.params.name)
     const providerId = request.params.provider
     const targetKey = queryTargetKey(request.query.targetKey)
+    const revision = webAnalyticsConnectRequestSchema.shape.expectedRevision.safeParse(request.query.expectedRevision)
+    if (!revision.success) throw validationError('expectedRevision must be a nonempty string.', { field: 'expectedRevision' })
+    if (revision.data !== undefined) checkRevision(opts.webAnalyticsCredentialStore?.get(project.id, providerId, targetKey), revision.data)
     const removed = opts.webAnalyticsCredentialStore?.delete(project.id, providerId, targetKey) ?? false
     let clearedRows = 0
     app.db.transaction((tx) => {
@@ -488,13 +521,13 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
   }))
 
   // GET /projects/:name/web-analytics/status
-  app.get<{ Params: { name: string } }>('/projects/:name/web-analytics/status', async (request): Promise<WebAnalyticsStatusResponse> => {
+  app.get<{ Params: { name: string }; Querystring: { includeConflicts?: string } }>('/projects/:name/web-analytics/status', async (request): Promise<WebAnalyticsStatusResponse> => {
     const project = resolveProject(app.db, request.params.name)
     const stored = opts.webAnalyticsCredentialStore?.list(project.id) ?? []
     return {
       connections: [...stored]
         .sort((a, b) => a.provider.localeCompare(b.provider) || rowKey(a.targetKey).localeCompare(rowKey(b.targetKey)))
-        .map(connection => connectionDto(connection, findWebAnalyticsProvider(connection.provider, providers))),
+        .map(connection => connectionDto(connection, findWebAnalyticsProvider(connection.provider, providers), request.query.includeConflicts === 'true')),
     }
   })
 
@@ -882,7 +915,7 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
       displayName,
       countUnit: provider.descriptor.countUnit,
       range: { startDate: listed[0] ?? null, endDate: lastDay, window: range.window },
-      lastSyncedAt: lastCompletedSyncAt(stored),
+      lastSyncedAt: stored ? lastCompletedSync(stored)?.finishedAt ?? null : null,
       measuredDays: measuredDates.length,
       incompleteDays,
       totals: {

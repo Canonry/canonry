@@ -1196,9 +1196,20 @@ const routeCatalog: OpenApiOperation[] = [
   {
     method: 'put', path: '/api/v1/projects/{name}/seo/profiles/{id}',
     summary: 'Save an SEO profile', tags: ['seo'],
-    description: "Requires seo.write and an administrator session. Saving never starts provider work. Scope, locale, targets, comparison competitors, capabilities, keywords and row limit are identity parameters. Keyword gaps requires one to five explicit competitor root domains; shared and missing datasets are reserved separately for each target/competitor pair. Competitor discovery and keyword gaps support project scope with whole-domain targets only, including Advanced projects.",
+    description: "Requires seo.write and an administrator session. Send profile and expectedRevision to check a save against the last read (0 for creation). A bare profile is an unconditional replacement. Saving never starts provider work. Scope, locale, targets, comparison competitors, capabilities, keywords and row limit are identity parameters. Keyword gaps requires one to five explicit competitor root domains; shared and missing datasets are reserved separately for each target/competitor pair. Competitor discovery and keyword gaps support project scope with whole-domain targets only, including Advanced projects.",
     parameters: [nameParameter, { name: 'id', in: 'path', required: true, description: 'Exact project-scoped identifier.', schema: stringSchema }],
-    requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/SeoProfileInput' } } } },
+    requestBody: { required: true, content: { 'application/json': { schema: {
+      oneOf: [
+        { $ref: '#/components/schemas/SeoProfileInput' },
+        {
+          type: 'object', additionalProperties: false, required: ['profile', 'expectedRevision'],
+          properties: {
+            profile: { $ref: '#/components/schemas/SeoProfileInput' },
+            expectedRevision: { type: 'integer', minimum: 0, description: 'Last read profile revision. Zero creates only. A stale edit returns CONFLICT unless identical.' },
+          },
+        },
+      ],
+    } } } },
     responses: {
       200: jsonResponse('SEO response.', 'SeoProfile'),
       400: errorResponse('Invalid scope or input.'),
@@ -1870,6 +1881,7 @@ const routeCatalog: OpenApiOperation[] = [
       { name: 'mode', in: 'query', description: 'Auto selects the current project measurement mode.', schema: { type: 'string', enum: ['auto', 'simple', 'advanced'], default: 'auto' } },
       { name: 'scope', in: 'query', description: 'A project, property collection, frozen market edge set, or property.', schema: { type: 'string', enum: ['project', 'group', 'market', 'property'], default: 'project' } },
       { name: 'scopeKey', in: 'query', description: 'Stable scope key. Required for non-project scopes.', schema: stringSchema },
+      { name: 'marketKey', in: 'query', description: 'Limit project, group, or property results to the exact frozen market edges. Omit when scope is market.', schema: stringSchema },
       { name: 'queryClass', in: 'query', description: 'All returns independent populations, never pooled coverage.', schema: { type: 'string', enum: ['non-brand', 'branded', 'unknown', 'all'], default: 'non-brand' } },
       ...Object.entries({ provider: 'Exact answer engine.', model: 'Exact observed model.', location: 'Exact location label, or none for no location.', from: 'Inclusive ISO start time.', to: 'Inclusive ISO end time.', runId: 'Exact official measured run, independent of browser drawer state.', queryKey: 'Exact query-context key for answer detail.', queryId: 'Tracked query identity for answer detail; mutually exclusive with queryKey.', cursor: 'Opaque page cursor. Reuse with the identical selection.', search: 'Query list search only. Does not change summary or trend denominators.' }).map(([name, description]) => ({ name, in: 'query' as const, description, schema: stringSchema })),
       { name: 'revision', in: 'query', description: 'Exact frozen measurement revision.', schema: { type: 'integer', minimum: 1 } },
@@ -2416,6 +2428,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'put',
     path: '/api/v1/projects/{name}/queries',
     summary: 'Replace queries',
+    description: 'Send queries for an unconditional replacement. For a checked save, send replacement and expectedQueries. Saved texts must match exactly in any order. An empty expected list requires an empty saved list.',
     tags: ['queries'],
     parameters: [nameParameter],
     requestBody: {
@@ -2423,17 +2436,21 @@ const routeCatalog: OpenApiOperation[] = [
       content: {
         'application/json': {
           schema: {
-            type: 'object',
-            required: ['queries'],
-            properties: {
-              queries: stringArraySchema,
-            },
+            oneOf: [
+              { type: 'object', required: ['queries'], properties: { queries: stringArraySchema } },
+              {
+                type: 'object',
+                required: ['replacement', 'expectedQueries'],
+                properties: { replacement: stringArraySchema, expectedQueries: stringArraySchema },
+              },
+            ],
           },
         },
       },
     },
     responses: {
       200: jsonArrayResponse('Queries replaced.', 'QueryDto'),
+      409: errorResponse('The saved query list changed or a tracked assignment prevents replacement.'),
     },
   },
   {
@@ -3033,6 +3050,7 @@ const routeCatalog: OpenApiOperation[] = [
                 },
               },
               location: stringSchema,
+              previewToken: { ...stringSchema, description: 'For a default manual check only. Send the token returned by run-preview to reject a changed workload before queueing.' },
               allLocations: booleanSchema,
               noLocation: booleanSchema,
               dispatchMode: dispatchModeRequestSchema,
@@ -3065,7 +3083,7 @@ const routeCatalog: OpenApiOperation[] = [
         + 'Saving a new key, model or endpoint in a provider\'s settings lets the next run through at once, a probe is never '
         + 'refused, and `force: true` overrides. When only some providers keep failing, the run is queued without them instead.',
       ),
-      409: errorResponse('Run already in progress.'),
+      409: errorResponse('Run already in progress or the reviewed workload changed.'),
       503: errorResponse('No runnable answer provider is configured.'),
     },
   },
@@ -7784,6 +7802,7 @@ const routeCatalog: OpenApiOperation[] = [
               // connection (canonry google connect --type ga4). Required only
               // for service-account auth.
               keyJson: stringSchema,
+              expectedRevision: { type: 'string', minLength: 1, description: 'Opaque revision from GA4 status, including a disconnected state.' },
             },
           },
         },
@@ -7795,6 +7814,7 @@ const routeCatalog: OpenApiOperation[] = [
       400: errorResponse('Invalid GA4 connection request.'),
       403: errorResponse('Selecting a property on the saved OAuth grant requires an instance administrator. If Google refused the property, details.reason is ga4-permission-missing and details.nextCheckAt gives the next check time.'),
       404: errorResponse('Project not found.'),
+      409: errorResponse('The reviewed GA4 connection changed.'),
     },
   },
   {
@@ -7802,10 +7822,11 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/ga/disconnect',
     summary: 'Disconnect Google Analytics 4',
     tags: ['ga4'],
-    parameters: [nameParameter],
+    parameters: [nameParameter, { name: 'expectedRevision', in: 'query', description: 'Revision returned by GA4 status.', schema: { type: 'string', minLength: 1 } }],
     responses: {
       204: { description: 'GA4 connection deleted.' },
       404: errorResponse('Project or connection not found.'),
+      409: errorResponse('The reviewed GA4 connection changed.'),
     },
   },
   {
@@ -8101,6 +8122,7 @@ const routeCatalog: OpenApiOperation[] = [
             additionalProperties: false,
             properties: {
               provider: { type: 'string', description: 'Provider id from GET /web-analytics/providers.' },
+              expectedRevision: { type: 'string', minLength: 1, description: 'Revision from web analytics status, or "absent" to require a new connection. Checked before and after verification.' },
               targetKey: { type: 'string', description: 'Stable key of the Property this connection belongs to. Omit for the project-wide connection.' },
               credentials: { type: 'object', additionalProperties: stringSchema, description: 'Secret fields by the provider\'s credential keys.' },
               settings: { type: 'object', additionalProperties: stringSchema, description: 'Non-secret fields by the provider\'s setting keys.' },
@@ -8113,6 +8135,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Connected; credentials verified with the provider.', 'WebAnalyticsConnectResponse'),
       400: errorResponse('Invalid request, unknown provider or Property, missing credential, refused credentials, a data source already connected under another targetKey, or credential storage unavailable.'),
       404: errorResponse('Project not found.'),
+      409: errorResponse('The connection or its sync state changed. Refresh status and review the connection again.'),
       429: errorResponse('The provider rate limit held through every retry.'),
       502: errorResponse('The provider could not be reached or answered with an error.'),
     },
@@ -8127,10 +8150,13 @@ const routeCatalog: OpenApiOperation[] = [
       nameParameter,
       { name: 'provider', in: 'path', required: true, description: 'Provider id.', schema: stringSchema },
       { name: 'targetKey', in: 'query', description: 'Stable key of the Property whose connection to remove. Omit for the project-wide connection.', schema: stringSchema },
+      { name: 'expectedRevision', in: 'query', description: 'Revision from web analytics status, or "absent" to require no connection.', schema: { type: 'string', minLength: 1 } },
     ],
     responses: {
       200: jsonResponse('Disconnected.', 'WebAnalyticsDisconnectResponse'),
+      400: errorResponse('Invalid Property key or revision.'),
       404: errorResponse('Project not found.'),
+      409: errorResponse('The connection or its sync state changed. Refresh status and review the connection again.'),
     },
   },
   {
@@ -8139,10 +8165,14 @@ const routeCatalog: OpenApiOperation[] = [
     summary: 'Web analytics connections, settings, last sync and stored date span',
     description: 'One entry per connection: per provider, and per Property for connections bound to one (targetKey). Secrets are never returned. Stored data only.',
     tags: ['web-analytics'],
-    parameters: [nameParameter],
+    parameters: [
+      nameParameter,
+      { name: 'includeConflicts', in: 'query', schema: { type: 'boolean' }, description: 'Return changed sources for recovery with reconnectRequired and no saved data or sync details.' },
+    ],
     responses: {
       200: jsonResponse('Connections returned.', 'WebAnalyticsStatusResponse'),
       404: errorResponse('Project not found.'),
+      409: errorResponse('The source changed or the host must reload configuration.'),
     },
   },
   {
@@ -10116,6 +10146,7 @@ const routeCatalog: OpenApiOperation[] = [
           schema: {
             type: 'object',
             properties: {
+              expectedMainDomain: { ...stringSchema, description: 'Require the exact reviewed canonicalDomain. The resolved main domain is part of scan identity, even when this check is omitted.' },
               sitemapUrl: { ...stringSchema, description: 'Deprecated compatibility alias for the sitemap override.' },
               limit: { ...integerSchema, minimum: 1, maximum: 2_000, description: 'Deprecated compatibility alias for maxPages. Max 2000.' },
               maxPages: { ...integerSchema, minimum: 1, maximum: 50_000, description: 'Crawl page budget. When omitted, the project\'s saved budget (siteAuditMaxPages) applies, else the full site; max 50000.' },
@@ -10138,7 +10169,7 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       200: jsonResponse('Site-audit run queued (or the in-flight run returned).', 'SiteAuditRunResponseDto'),
       400: errorResponse('Invalid site-audit request, or a site that is not one of the project\'s owned domains.'),
-      409: errorResponse('A crawl with different effective options is already queued or running.'),
+      409: errorResponse('The main domain changed or a crawl with different effective options is already queued or running.'),
       422: errorResponse('The site-audit executor is unavailable on this deployment.'),
       404: errorResponse('Project not found.'),
     },

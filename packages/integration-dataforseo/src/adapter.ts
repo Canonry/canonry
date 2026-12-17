@@ -1,3 +1,4 @@
+import { googleLabsLocations } from './locations.js'
 import { createHash } from 'node:crypto'
 import {
   SeoAdapterOutcomes, SeoCapabilities, SeoKeywordGapModes, SeoProviders, SeoTargetKinds,
@@ -186,6 +187,7 @@ export function createDataForSeoAdapter(credentials: DataForSeoCredentials): Seo
     provider: SeoProviders.dataforseo,
     accountKey,
     capabilities: seoProfileInputSchema.shape.capabilities.element.options,
+    locations: googleLabsLocations,
     estimate,
     async execute(request, options): Promise<SeoAdapterResult> {
       const payload = taskPayload(request)

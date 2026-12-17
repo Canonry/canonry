@@ -361,6 +361,7 @@ const EXPECTED_STATUSES: ReadonlyArray<readonly [method: string | '*', template:
   ['GET', /^\/api\/v1\/projects\/\{name\}\/agent-readiness\/runs\/\{runId\}\/progress$/, [404]],
   ['GET', /^\/api\/v1\/projects\/\{name\}\/backlinks\/domains$/, [404]],
   ['POST', /^\/api\/v1\/projects$/, [409]],
+  ['PUT', /^\/api\/v1\/projects\/\{name\}\/seo\/profiles\/\{id\}$/, [409]],
   ['PUT', /^\/api\/v1\/projects\/\{name\}$/, [409]],
   ['PATCH', /^\/api\/v1\/projects\/\{name\}$/, [409]],
 ]

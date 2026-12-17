@@ -42,7 +42,7 @@ import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { ToneBadge } from '../shared/ToneBadge.js'
 import { MetricsWindowPicker } from '../shared/MetricsWindowPicker.js'
 import { WorkspaceTabs } from '../shared/WorkspaceTabs.js'
-import { DataTablePagination, DataTableSearch, MiddleTruncatedText, useClientTable } from '../shared/DataTableControls.js'
+import { DataTablePagination, DataTableSearch, MiddleTruncatedText, urlSearchText, useClientTable } from '../shared/DataTableControls.js'
 import { CHART_SERIES_COLORS, CHART_TONE, MultiAxisTrendChart, formatChartDateLabel, formatChartDateTick, type TrendChartSeries } from '../shared/ChartPrimitives.js'
 import { TrendCard, levelTrendChange, sharedLevelBasis, type TrendCardChange, type TrendCardFigure, type TrendCardGroup } from '../shared/TrendCard.js'
 import { KpiRow, type KpiItem } from './ActivityParts.js'
@@ -493,6 +493,8 @@ function BingWorkspace({
   error: string | null
 }) {
   const [range, setRange] = useState<MetricsWindow>('30d')
+  const reportId = useId()
+  const [report, setReport] = useState('performance')
   const demo = isPublicDemo()
   const path = { name: projectName }
   const traffic = useQuery({
@@ -580,6 +582,14 @@ function BingWorkspace({
       <div className="space-y-3">
         {error && <p className="text-copy-13 text-negative">{error}</p>}
 
+        {synced && <WorkspaceTabs id={reportId} label="Bing reports" value={report} onChange={setReport}
+          options={[['performance', 'Performance'], ['index', 'Index and crawl'], ['sitemaps', 'Sitemaps'], ['demand', 'Search demand'], ['settings', 'Site settings']]}
+          className="flex flex-wrap gap-x-4 border-b border-default"
+          tabClassName="border-b-2 py-2 text-button-14 pointer-coarse:min-h-11"
+          activeTabClassName="border-strong text-heading"
+          inactiveTabClassName="border-transparent text-secondary hover:text-heading" />}
+        <div id={`${reportId}-panel`} role={synced ? 'tabpanel' : undefined}
+          aria-labelledby={synced ? `${reportId}-${report}` : undefined} className="space-y-3">
         {!demo && (loaded && !synced && loadFailure ? (
           <Card className="surface-card">
             <p className="text-copy-14 text-negative">Could not load Bing data: {extractErrorMessage(loadFailure)}</p>
@@ -600,12 +610,18 @@ function BingWorkspace({
         ) : loaded && !synced ? (
           <BingFirstSyncCard projectName={projectName} loadedAt={site.dataUpdatedAt} />
         ) : (
-          <BingPerformanceCard projectName={projectName} siteUrl={siteUrl} range={range} onRangeChange={setRange} />
+          <div hidden={synced && report !== 'performance'}>
+            <BingPerformanceCard projectName={projectName} siteUrl={siteUrl} range={range} onRangeChange={setRange} />
+          </div>
         ))}
-        <BingIndexCard projectName={projectName} siteUrl={siteUrl} snapshots={site.data?.snapshots} />
-        {synced && <BingSitemapsCard projectName={projectName} siteUrl={siteUrl} />}
-        {synced && <BingDemandCard projectName={projectName} />}
-        {synced && <BingSiteSettingsCard siteUrl={siteUrl} snapshots={site.data?.snapshots ?? []} />}
+        {/* Keep the URL draft and in-flight inspection mounted across report switches. */}
+        <div hidden={synced && report !== 'index'}>
+          <BingIndexCard projectName={projectName} siteUrl={siteUrl} snapshots={site.data?.snapshots} />
+        </div>
+        {synced && <div hidden={report !== 'sitemaps'}><BingSitemapsCard projectName={projectName} siteUrl={siteUrl} /></div>}
+        {synced && report === 'demand' && <BingDemandCard projectName={projectName} />}
+        {synced && report === 'settings' && <BingSiteSettingsCard siteUrl={siteUrl} snapshots={site.data?.snapshots ?? []} />}
+        </div>
       </div>
     </BingFrame>
   )
@@ -1257,7 +1273,16 @@ function BingDemandCard({ projectName }: { projectName: string }) {
   })
   const [open, setOpen] = useState<string | null>(null)
   const market = demand.data?.market
-  const rows = demand.data?.rows ?? []
+  const [sort, setSort] = useState('default')
+  const stored = demand.data?.rows ?? []
+  const sorted = sort === 'default' ? stored : [...stored].sort((left, right) => {
+    if (sort === 'query') return left.query.localeCompare(right.query)
+    const field = sort === 'latest' ? 'latestImpressions' : 'avgWeeklyImpressions'
+    // A measured zero still sorts above missing evidence.
+    return (right[field] ?? -1) - (left[field] ?? -1)
+  })
+  const table = useClientTable({ rows: sorted, pageSize: BING_TABLE_PAGE_SIZE, getSearchText: row => row.query })
+  const rows = table.rows
   return (
     <Card className="surface-card">
       <div className="section-head section-head-inline">
@@ -1269,6 +1294,14 @@ function BingDemandCard({ projectName }: { projectName: string }) {
           />
         )}
       </div>
+      {!demand.isError && stored.length > 0 && <div className="mb-3 flex flex-wrap gap-2">
+        <DataTableSearch className="min-w-0 grow sm:max-w-xs" label="Filter search demand" placeholder="Find a tracked query" value={table.query} onChange={table.setQuery} />
+        <select className="h-9 rounded-md border border-default bg-bg px-2 text-label-14 pointer-coarse:min-h-11" aria-label="Sort search demand"
+          value={sort} onChange={event => { setSort(event.target.value); table.setPage(1) }}>
+          <option value="default">Sort by</option><option value="query">Query</option>
+          <option value="average">Most searches per week</option><option value="latest">Most searches in latest week</option>
+        </select>
+      </div>}
       {demand.isError ? (
         <p className="text-copy-14 text-negative">Could not load search demand: {extractErrorMessage(demand.error)}</p>
       ) : (
@@ -1288,7 +1321,7 @@ function BingDemandCard({ projectName }: { projectName: string }) {
               {rows.length === 0 && (
                 <tr>
                   <td colSpan={4} className="py-6 text-center text-secondary">
-                    {demand.isPending ? 'Loading…' : 'No search demand stored yet. It is read weekly for tracked queries.'}
+                    {demand.isPending ? 'Loading…' : table.hasQuery ? 'No queries match this filter.' : 'No search demand stored yet. It is read weekly for tracked queries.'}
                   </td>
                 </tr>
               )}
@@ -1327,6 +1360,8 @@ function BingDemandCard({ projectName }: { projectName: string }) {
           </table>
         </div>
       )}
+      {table.totalPages > 1 && <DataTablePagination page={table.page} pageSize={table.pageSize}
+        visibleRows={rows.length} totalRows={table.totalRows} onPageChange={table.setPage} itemLabel="queries" />}
     </Card>
   )
 }
@@ -1372,6 +1407,8 @@ type IndexTab = 'not-indexed' | 'unknown' | 'indexed' | 'inspections' | 'crawl'
 function BingIndexCard({ projectName, siteUrl, snapshots }: { projectName: string; siteUrl: string; snapshots: readonly BingSiteSnapshotDto[] | undefined }) {
   const queryClient = useQueryClient()
   const demo = isPublicDemo()
+  const { canWrite } = useAccount()
+  const canAct = canWrite && !isEmbed() && !demo
   const path = { name: projectName }
   const coverage = useQuery({
     ...getApiV1ProjectsByNameBingCoverageOptions({ client: heyClient, path }),
@@ -1408,6 +1445,7 @@ function BingIndexCard({ projectName, siteUrl, snapshots }: { projectName: strin
   const inspectionRows = inspections.data ?? []
 
   async function submit(body: { urls: string[] } | { allUnindexed: true }, key: string) {
+    if (!canAct) return
     setSubmitting(true)
     setError(null)
     try {
@@ -1437,7 +1475,7 @@ function BingIndexCard({ projectName, siteUrl, snapshots }: { projectName: strin
   }
 
   async function inspect() {
-    if (!inspectionUrl.trim()) return
+    if (!canAct || !inspectionUrl.trim()) return
     setError(null)
     try {
       const result = await inspectBingUrl(projectName, inspectionUrl.trim())
@@ -1467,18 +1505,23 @@ function BingIndexCard({ projectName, siteUrl, snapshots }: { projectName: strin
       ]
     : []
   const listRows = tab === 'not-indexed' ? notIndexed : tab === 'unknown' ? unknown : tab === 'indexed' ? indexed : []
-  const listTable = useClientTable({ rows: listRows, pageSize: BING_TABLE_PAGE_SIZE })
-  const inspectionTable = useClientTable({ rows: inspectionRows, pageSize: BING_TABLE_PAGE_SIZE })
+  const [order, setOrder] = useState('default')
+  const byUrl = (a: { url: string }, b: { url: string }) => a.url.localeCompare(b.url)
+  const searchUrl = (row: { url: string }) => urlSearchText(row.url)
+  const listTable = useClientTable({ rows: order === 'url' ? [...listRows].sort(byUrl) : listRows, pageSize: BING_TABLE_PAGE_SIZE, getSearchText: searchUrl })
+  const inspectionTable = useClientTable({ rows: order === 'url' ? [...inspectionRows].sort(byUrl) : inspectionRows, pageSize: BING_TABLE_PAGE_SIZE, getSearchText: searchUrl })
+  const urlTable = tab === 'inspections' ? inspectionTable : listTable
   const crawlTable = useClientTable({ rows: crawl.data?.rows ?? [], pageSize: BING_TABLE_PAGE_SIZE })
 
+  const countLabel = (name: string, count: number, available: boolean) => available ? `${name} (${count})` : name
   const tabs: Array<{ key: IndexTab; label: string }> = [
-    { key: 'not-indexed', label: `Not indexed (${notIndexed.length})` },
-    { key: 'unknown', label: `Status unknown (${unknown.length})` },
-    { key: 'indexed', label: `Indexed (${indexed.length})` },
-    { key: 'inspections', label: `Inspections (${inspectionRows.length})` },
+    { key: 'not-indexed', label: countLabel('Not indexed', notIndexed.length, coverage.isSuccess) },
+    { key: 'unknown', label: countLabel('Status unknown', unknown.length, coverage.isSuccess) },
+    { key: 'indexed', label: countLabel('Indexed', indexed.length, coverage.isSuccess) },
+    { key: 'inspections', label: countLabel('Inspections', inspectionRows.length, inspections.isSuccess) },
   ]
   if (!demo) tabs.push({ key: 'crawl', label: 'Crawl by day' })
-  const showSubmit = !isEmbed() && !demo && (tab === 'not-indexed' || tab === 'unknown') && (tab === 'not-indexed' ? notIndexed.length : unknown.length) > 0
+  const showSubmit = canAct && (tab === 'not-indexed' || tab === 'unknown') && (tab === 'not-indexed' ? notIndexed.length : unknown.length) > 0
 
   return (
     <Card className="surface-card">
@@ -1495,11 +1538,16 @@ function BingIndexCard({ projectName, siteUrl, snapshots }: { projectName: strin
           )}
         </div>
         <p className="text-copy-13 text-muted">
-          {coverage.data?.lastInspectedAt ? `Last inspected ${formatTimestamp(coverage.data.lastInspectedAt)}` : 'No inspection history yet'}
+          {coverage.isSuccess && (coverage.data.lastInspectedAt ? `Last inspected ${formatTimestamp(coverage.data.lastInspectedAt)}` : 'No inspection history yet')}
         </p>
       </div>
       <div className="space-y-4">
-        {coverageItems.length > 0 ? (
+        {coverage.isError ? (
+          <p role="alert" className="flex flex-wrap items-center gap-2 text-copy-14 text-negative">
+            Could not load index coverage.
+            <Button size="sm" variant="outline" onClick={() => { void coverage.refetch() }}>Retry</Button>
+          </p>
+        ) : coverage.isPending ? <p role="status" className="text-copy-14 text-secondary">Loading index coverage…</p> : coverageItems.length > 0 ? (
           <KpiRow label="Bing index coverage" items={coverageItems} />
         ) : (
           <p className="text-copy-13 text-muted">{demo ? 'No saved coverage data.' : 'No coverage data yet. Inspect URLs to build coverage data.'}</p>
@@ -1513,7 +1561,9 @@ function BingIndexCard({ projectName, siteUrl, snapshots }: { projectName: strin
           value={tab}
           onChange={(key) => {
             setTab(key)
-            listTable.setPage(1)
+            listTable.setQuery('')
+            inspectionTable.setQuery('')
+            setOrder('default')
           }}
           className="flex flex-wrap gap-1"
           tabClassName="border-b-2 px-3 py-1.5 text-button-14 transition-colors"
@@ -1521,7 +1571,15 @@ function BingIndexCard({ projectName, siteUrl, snapshots }: { projectName: strin
           inactiveTabClassName="border-transparent text-muted hover:text-neutral"
           options={tabs.map((t) => [t.key, t.label] as const)}
         />
-        {showSubmit && (
+        {tab !== 'crawl' && <div className="mb-2 flex min-w-0 flex-wrap gap-2">
+          <DataTableSearch className="min-w-0 grow sm:w-56" value={urlTable.query} onChange={urlTable.setQuery}
+            label="Filter Bing URLs" placeholder="Filter URLs" />
+          <select aria-label="Sort Bing URLs" className="h-9 rounded-md border border-default bg-bg px-2 text-label-14 pointer-coarse:min-h-11"
+            value={order} onChange={event => { setOrder(event.target.value); urlTable.setPage(1) }}>
+            <option value="default">Sort by</option><option value="url">URL A–Z</option>
+          </select>
+        </div>}
+        {coverage.isSuccess && showSubmit && !listTable.hasQuery && (
           <div className="mb-1.5 flex flex-wrap items-center gap-2">
             {quota && <span className="text-label-13 text-secondary">{quota.dailyQuota.toLocaleString()} submissions left today</span>}
             <WriteButton size="sm" variant="outline" disabled={submitting} onClick={asyncHandler(() => submit({ allUnindexed: true }, 'all'))}>
@@ -1533,9 +1591,9 @@ function BingIndexCard({ projectName, siteUrl, snapshots }: { projectName: strin
       {error && <p className="mt-2 text-copy-13 text-negative">{error}</p>}
 
       <div id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${tab}`} tabIndex={0} className="mt-2 overflow-x-auto">
-        {(tab === 'not-indexed' || tab === 'unknown' || tab === 'indexed') &&
+        {coverage.isSuccess && (tab === 'not-indexed' || tab === 'unknown' || tab === 'indexed') &&
           (() => {
-            const canSubmit = tab !== 'indexed' && !isEmbed() && !demo
+            const canSubmit = tab !== 'indexed' && canAct
             return (
               <table className="data-table w-full text-label-14">
                 <thead>
@@ -1553,7 +1611,7 @@ function BingIndexCard({ projectName, siteUrl, snapshots }: { projectName: strin
                   {listTable.totalRows === 0 && (
                     <tr>
                       <td colSpan={canSubmit ? 3 : 2} className="py-6 text-center text-secondary">
-                        {coverage.isPending ? 'Loading…' : 'None.'}
+                        {listTable.hasQuery ? 'No URLs match this filter.' : 'None.'}
                       </td>
                     </tr>
                   )}
@@ -1580,13 +1638,13 @@ function BingIndexCard({ projectName, siteUrl, snapshots }: { projectName: strin
               </table>
             )
           })()}
-        {(tab === 'not-indexed' || tab === 'unknown' || tab === 'indexed') && (
+        {coverage.isSuccess && (tab === 'not-indexed' || tab === 'unknown' || tab === 'indexed') && (
           <DataTablePagination page={listTable.page} pageSize={BING_TABLE_PAGE_SIZE} visibleRows={listTable.rows.length} totalRows={listTable.totalRows} onPageChange={listTable.setPage} itemLabel="URLs" />
         )}
 
         {tab === 'inspections' && (
           <div className="space-y-3 pt-2">
-            {!isEmbed() && !demo && (
+            {canAct && (
               <div className="flex flex-col gap-2 lg:flex-row">
                 <input
                   type="text"
@@ -1624,10 +1682,16 @@ function BingIndexCard({ projectName, siteUrl, snapshots }: { projectName: strin
                 </tr>
               </thead>
               <tbody>
-                {inspectionRows.length === 0 && (
+                {inspections.isError && <tr><td colSpan={4}>
+                  <div role="alert" className="flex flex-wrap items-center gap-2 text-copy-14 text-negative">
+                    Could not load inspections.
+                    <Button size="sm" variant="outline" onClick={() => { void inspections.refetch() }}>Retry</Button>
+                  </div>
+                </td></tr>}
+                {!inspections.isError && inspectionTable.totalRows === 0 && (
                   <tr>
                     <td colSpan={4} className="py-6 text-center text-secondary">
-                      {inspections.isPending ? 'Loading…' : 'No inspections yet.'}
+                      {inspections.isPending ? 'Loading…' : inspectionTable.hasQuery ? 'No URLs match this filter.' : 'No inspections yet.'}
                     </td>
                   </tr>
                 )}

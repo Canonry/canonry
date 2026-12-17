@@ -81,7 +81,7 @@ export function SetupQueriesForm({
           </ul>
           <div className="setup-nav">
             <Button type="button" variant="outline" onClick={onBack}>Back</Button>
-            <Button type="button" variant="outline" onClick={() => queries.setSaved(false)}>Edit queries</Button>
+            <Button type="button" variant="outline" onClick={() => queries.setText(queries.text)}>Edit queries</Button>
             <Button type="button" onClick={queries.continueWithSaved}>Continue</Button>
           </div>
         </div>
@@ -95,9 +95,26 @@ export function SetupQueriesForm({
               rows={6}
               placeholder="One query per line"
               value={queries.text}
+              readOnly={queries.saving}
               onChange={(e) => queries.setText(e.target.value)}
             />
           </div>
+          {queries.conflictingQueries ? (
+            <div className="compact-stack rounded-md border border-caution p-3">
+              <p role="alert" className="text-copy-14 text-primary">
+                Your draft may be out of date. Combine both lists to review them before saving, or use the saved list to discard your draft.
+              </p>
+              {queries.conflictingQueries.length ? (
+                <ul aria-label="Saved queries" className="detail-list max-h-48 overflow-y-auto [overflow-wrap:anywhere]">
+                  {queries.conflictingQueries.map(query => <li key={query}>{query}</li>)}
+                </ul>
+              ) : <p className="text-copy-14 text-secondary">No queries are saved.</p>}
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" variant="outline" disabled={queries.generating || queries.saving} onClick={queries.reset}>Use saved list</Button>
+                <Button type="button" disabled={queries.generating || queries.saving} onClick={queries.combine}>Combine lists</Button>
+              </div>
+            </div>
+          ) : null}
           {note}
           {queries.generateProviders.length > 0 ? (
             <details className="compact-stack"><summary className="cursor-pointer py-2 text-label-14 text-link">Generate query suggestions</summary>
@@ -131,7 +148,7 @@ export function SetupQueriesForm({
                 <Button
                   type="button"
                   variant="outline"
-                  disabled={queries.generating || !queries.selectedProvider}
+                  disabled={queries.generating || queries.saving || !queries.selectedProvider}
                   onClick={asyncHandler(queries.generate)}
                 >
                   {queries.generating ? 'Analyzing site…' : 'Generate'}
@@ -152,11 +169,11 @@ export function SetupQueriesForm({
             </Button>
             {queries.researchCopyError ? <p role="alert" className="text-copy-14 text-negative">Could not copy. Select and copy the prompt above.</p> : null}
           </details>
-          {queries.error ? <p role="alert" className="text-negative-400 text-copy-14">{queries.error}</p> : null}
+          {queries.error && !queries.conflictingQueries ? <p role="alert" className="text-negative-400 text-copy-14">{queries.error}</p> : null}
           <div className="setup-nav">
-            <Button type="button" variant="outline" onClick={onBack}>Back</Button>
+            <Button type="button" variant="outline" disabled={queries.saving} onClick={onBack}>Back</Button>
             {skipAction}
-            <Button type="button" variant={saveVariant} disabled={count === 0 || queries.saving} onClick={asyncHandler(queries.save)}>
+            <Button type="button" variant={saveVariant} disabled={count === 0 || queries.saving || queries.generating || !!queries.conflictingQueries} onClick={asyncHandler(queries.save)}>
               {queries.saving ? 'Saving…' : `Save ${count} quer${count !== 1 ? 'ies' : 'y'}`}
             </Button>
           </div>

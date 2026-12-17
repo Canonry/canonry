@@ -11,7 +11,7 @@ import { test, expect, onTestFinished, describe, afterEach } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import React from 'react'
-import { render, screen, cleanup, fireEvent, act, within } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent, act, waitFor, within } from '@testing-library/react'
 
 import { AuthGate } from '../src/components/auth/AuthGate.js'
 import { handleAuthExpired } from '../src/api.js'
@@ -285,8 +285,13 @@ test('P2.7: one account does not inherit the cached data of the one before it', 
 
   const { container } = render(<AuthGate />)
   await screen.findByRole('heading', { name: 'Overview' })
-  const adminCache = readQueryCacheKeys(container)
-  expect(adminCache.some(key => /settings/i.test(key))).toBe(true)
+  // Open the view that loads the admin's service configuration.
+  fireEvent.click(screen.getByRole('link', { name: 'Runs', exact: true }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Needs attention' }))
+  await waitFor(() => expect(readQueryCacheKeys(container).some(key => /settings/i.test(key))).toBe(true))
+  const sidebar = within(screen.getByRole('complementary', { name: 'Primary navigation' }))
+  fireEvent.click(sidebar.getByRole('link', { name: 'Overview', exact: true }))
+  await screen.findByRole('heading', { name: 'Overview' })
 
   // The administrator's session ends and a viewer signs in on the same tab.
   state.user = { name: 'watcher', role: 'viewer' }

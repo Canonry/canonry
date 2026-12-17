@@ -135,16 +135,16 @@
 :root, [data-theme='dark'] {
   color-scheme: dark;
   --button-accent-hover: hsl(0 0% 80%);
-  --ds-gray-100: hsl(0 0% 10%);
-  --ds-gray-200: hsl(0 0% 12%);
-  --ds-gray-300: hsl(0 0% 16%);
-  --ds-gray-400: hsl(0 0% 18%);
-  --ds-gray-500: hsl(0 0% 27%);
-  --ds-gray-600: hsl(0 0% 53%);
-  --ds-gray-700: hsl(0 0% 56%);
-  --ds-gray-800: hsl(0 0% 49%);
-  --ds-gray-900: hsl(0 0% 63%);
-  --ds-gray-1000: hsl(0 0% 93%);
+  --ds-gray-100: #161a20;
+  --ds-gray-200: #1b2026;
+  --ds-gray-300: #22272e;
+  --ds-gray-400: #292e35;
+  --ds-gray-500: #40454c;
+  --ds-gray-600: #828993;
+  --ds-gray-700: #8b929c;
+  --ds-gray-800: #757c86;
+  --ds-gray-900: #a2a9b3;
+  --ds-gray-1000: #edf0f5;
   --ds-gray-alpha-100: #ffffff0f;
   --ds-gray-alpha-200: #ffffff17;
   --ds-gray-alpha-300: #ffffff21;
@@ -155,7 +155,7 @@
   --ds-gray-alpha-800: #ffffff78;
   --ds-gray-alpha-900: #ffffff9c;
   --ds-gray-alpha-1000: #ffffffeb;
-  --ds-background-100: hsl(0 0% 4%);
+  --ds-background-100: #0b0e12;
   --ds-background-200: hsl(0 0% 0%);
   --ds-blue-100: hsl(216 50% 12%);
   --ds-blue-200: hsl(214 59% 15%);

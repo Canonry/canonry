@@ -221,6 +221,30 @@ function isOnProjectDomain(url: string, projectDomain: string): boolean {
   return urlHost !== null && projectHost !== null && urlHost === projectHost
 }
 
+/** Newest inspections first. Keep the same preferred URL for coverage and bulk indexing. */
+function coverageInspections(allInspections: (typeof gscUrlInspections.$inferSelect)[], domain: string) {
+  const latestByUrl = new Map<string, typeof allInspections[number]>()
+  const historyByUrl = new Map<string, typeof allInspections>()
+  for (const row of allInspections) {
+    const key = row.url.replace(/^http:\/\//, 'https://')
+    const existing = latestByUrl.get(key)
+    if (!existing || (existing.url.startsWith('http://') && row.url.startsWith('https://'))) latestByUrl.set(key, row)
+    const history = historyByUrl.get(key)
+    if (history) history.push(row)
+    else historyByUrl.set(key, [row])
+  }
+  // Site migrations and domain properties can leave inspections on other hosts.
+  const projectDomain = normalizeProjectDomain(domain)
+  const indexingUrls: string[] = []
+  let skippedOtherHost = 0
+  for (const row of latestByUrl.values()) {
+    if (row.indexingState === 'INDEXING_ALLOWED') continue
+    if (isOnProjectDomain(row.url, projectDomain)) indexingUrls.push(row.url)
+    else skippedOtherHost++
+  }
+  return { latestByUrl, historyByUrl, indexingUrls, skippedOtherHost }
+}
+
 /**
  * Scopes requested per connection type. Centralized so all OAuth surface
  * (connect + callback + token refresh) speaks the same language. Add new
@@ -1767,28 +1791,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       .orderBy(desc(gscUrlInspections.inspectedAt))
       .all()
 
-    // Normalize http:// → https:// so both variants collapse into one entry.
-    // Prefer the https inspection; fall back to http if that's all we have.
-    const canonicalUrl = (url: string) => url.replace(/^http:\/\//, 'https://')
-
-    const latestByUrl = new Map<string, typeof allInspections[number]>()
-    const historyByUrl = new Map<string, typeof allInspections>()
-    for (const row of allInspections) {
-      const key = canonicalUrl(row.url)
-      const existing = latestByUrl.get(key)
-      if (!existing) {
-        latestByUrl.set(key, row)
-      } else if (existing.url.startsWith('http://') && row.url.startsWith('https://')) {
-        // Prefer the https variant even if the http one was seen first
-        latestByUrl.set(key, row)
-      }
-      const history = historyByUrl.get(key)
-      if (history) {
-        history.push(row)
-      } else {
-        historyByUrl.set(key, [row])
-      }
-    }
+    const { latestByUrl, historyByUrl, indexingUrls } = coverageInspections(allInspections, project.canonicalDomain)
 
     const indexedUrls: typeof allInspections = []
     const notIndexedUrls: typeof allInspections = []
@@ -1898,6 +1901,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       lastSyncedAt,
       indexed: indexedUrls.map(formatRow),
       notIndexed: notIndexedUrls.map(formatRow),
+      indexingUrls,
       deindexed: deindexedUrls,
       reasonGroups,
     }
@@ -2253,30 +2257,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
         .orderBy(desc(gscUrlInspections.inspectedAt))
         .all()
 
-      const latestByUrl = new Map<string, typeof allInspections[number]>()
-      for (const row of allInspections) {
-        if (!latestByUrl.has(row.url)) {
-          latestByUrl.set(row.url, row)
-        }
-      }
-
-      // Inspection history accumulates hosts the Indexing API will not accept:
-      // URLs from a previous domain the project has since migrated off, and
-      // subdomains that a `sc-domain:` property legitimately reports. Skip them
-      // here rather than letting the canonical-domain check below reject the
-      // whole batch — one stale row must not make this endpoint unusable.
-      const gatherDomain = normalizeProjectDomain(project.canonicalDomain)
-      const unindexedUrls: string[] = []
-      let skippedOtherHost = 0
-      for (const [url, row] of latestByUrl) {
-        if (row.indexingState === 'INDEXING_ALLOWED') continue
-        if (!isOnProjectDomain(url, gatherDomain)) {
-          skippedOtherHost += 1
-          continue
-        }
-        unindexedUrls.push(url)
-      }
-
+      const { indexingUrls: unindexedUrls, skippedOtherHost } = coverageInspections(allInspections, project.canonicalDomain)
       if (unindexedUrls.length === 0) {
         const remediation = `If the sitemap has not been inspected recently, inspect it from the project's Search Console section first. From the CLI: \`canonry google inspect-sitemap ${shellQuote(project.name)}\`.`
         throw validationError(

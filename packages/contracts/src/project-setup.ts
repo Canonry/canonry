@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { providerErrorCodeSchema } from './provider-errors.js'
 import { observedQueryCountsSchema, runPreviewDtoSchema, runProviderFailureSchema, runQueryCountsByClassSchema, runStatusSchema } from './run.js'
-import { describeSiteCrawlTermination, siteAuditRunPhaseSchema } from './technical-aeo.js'
+import { describeSiteCrawlTermination, siteAuditPageBudgetSchema, siteAuditRunPhaseSchema } from './technical-aeo.js'
 
 /**
  * Where one setup track stands: the status of the project's latest non-probe
@@ -47,6 +47,8 @@ const countSchema = z.number().int().nonnegative()
 
 /** The Agent Readiness audit scan track: the latest non-probe `site-audit` run. */
 export const agentReadinessSetupTrackSchema = z.object({
+  /** Budget for the next main-domain quick scan, independent of any recorded progress. */
+  quickScanPageLimit: siteAuditPageBudgetSchema.optional(),
   state: setupTrackStateSchema,
   runId: z.string().nullable(),
   startedAt: z.string().nullable(),
@@ -121,7 +123,7 @@ export const aiVisibilitySetupTrackSchema = z.object({
   mode: runPreviewDtoSchema.shape.mode.optional(),
   /**
    * Why a new check cannot start right now, the first an operator must fix:
-   * an unpublished plan, then no engine, then no queries. Null when a check can
+   * no engine, then an unpublished plan, then no queries. Null when a check can
    * start, and while one is queued or running.
    */
   blockedBy: aiVisibilitySetupBlockerSchema.nullable(),
@@ -133,6 +135,9 @@ export const aiVisibilitySetupTrackSchema = z.object({
    * call. Empty when it would call none.
    */
   engines: z.array(z.string()),
+  /** Published Advanced workload, distinct from the current tracked library. */
+  nextCheckQueryCount: countSchema.optional(),
+  unassignedQueryCount: countSchema.optional(),
   /**
    * The tracked queries by the class the query list reports (text-classified,
    * or stored on an active Advanced plan's assignments). `unclassified` has no

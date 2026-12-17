@@ -92,6 +92,7 @@ function scopeLabel(targetKey: string | null): string {
 export async function webAnalyticsConnect(project: string, opts: {
   provider: string
   targetKey?: string
+  expectedRevision?: string
   credentialsFile?: string
   credentials: readonly string[]
   settings: readonly string[]
@@ -104,6 +105,7 @@ export async function webAnalyticsConnect(project: string, opts: {
   const result = await getClient().webAnalyticsConnect(project, {
     provider: opts.provider,
     ...(opts.targetKey ? { targetKey: opts.targetKey } : {}),
+    ...(opts.expectedRevision !== undefined ? { expectedRevision: opts.expectedRevision } : {}),
     credentials,
     settings: parsePairs(opts.settings, '--setting'),
   })
@@ -119,8 +121,8 @@ export async function webAnalyticsConnect(project: string, opts: {
   console.log(`  Next: canonry web-analytics sync ${project} --provider ${connection.provider}${connection.targetKey ? ` --target-key ${connection.targetKey}` : ''}`)
 }
 
-export async function webAnalyticsDisconnect(project: string, provider: string, opts: { targetKey?: string; format?: string } = {}): Promise<void> {
-  const result = await getClient().webAnalyticsDisconnect(project, provider, opts.targetKey)
+export async function webAnalyticsDisconnect(project: string, provider: string, opts: { targetKey?: string; expectedRevision?: string; format?: string } = {}): Promise<void> {
+  const result = await getClient().webAnalyticsDisconnect(project, provider, opts.targetKey, opts.expectedRevision)
   if (isMachineFormat(opts.format)) {
     printJson(result)
     return
@@ -140,6 +142,7 @@ function describeConnection(connection: WebAnalyticsConnectionDto): string[] {
   const sync = connection.lastSync
   return [
     detailLine('For', scopeLabel(connection.targetKey)),
+    ...(connection.revision ? [detailLine('Revision', connection.revision)] : []),
     detailLine('Counts', UNIT_LABELS[connection.countUnit]),
     ...Object.entries(connection.settings).map(([key, value]) => detailLine(key, value)),
     detailLine('Connected', connection.connectedAt),
@@ -150,8 +153,8 @@ function describeConnection(connection: WebAnalyticsConnectionDto): string[] {
   ]
 }
 
-export async function webAnalyticsStatus(project: string, opts: { format?: string } = {}): Promise<void> {
-  const result = await getClient().webAnalyticsStatus(project)
+export async function webAnalyticsStatus(project: string, opts: { format?: string; includeConflicts?: boolean } = {}): Promise<void> {
+  const result = await getClient().webAnalyticsStatus(project, opts.includeConflicts)
   if (opts.format === 'jsonl') return emitJsonl(result.connections)
   if (isMachineFormat(opts.format)) {
     printJson(result)
@@ -163,6 +166,7 @@ export async function webAnalyticsStatus(project: string, opts: { format?: strin
   }
   for (const connection of result.connections) {
     console.log(`${connection.displayName} (${connection.provider})`)
+    if (connection.reconnectRequired) console.log('  Source changed. Reconnect or disconnect this source.')
     for (const line of describeConnection(connection)) console.log(line)
   }
 }

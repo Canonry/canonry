@@ -79,11 +79,11 @@ This is a one-time setup that tells canonry your Google OAuth app credentials. Y
 ### Web UI
 
 1. Go to **Settings** (gear icon in the sidebar)
-2. Find the **Google Search Console** card
+2. Open **Search and browser → Google OAuth**
 3. Enter your **Client ID** and **Client Secret**
-4. Click **Configure Google OAuth** (or **Update OAuth app** if already configured)
+4. Click **Save Google OAuth app**
 
-The card shows "Ready" when credentials are saved.
+The shared app shows **Configured** once saved. Connect the project and select its Search Console property separately.
 
 ### CLI
 
@@ -123,11 +123,13 @@ Projects with the same connection domain share their selected property. Selectin
 
 ### Web UI
 
-1. Navigate to your project → **Search Console** tab
+1. Open your project and choose **Search engines → Google**
 2. Click **Connect to Google Search Console**
 3. A popup opens with the Google OAuth consent screen
 4. Sign in and grant access
 5. The popup closes automatically and the page refreshes with your connection status
+
+In **Performance**, choose **Custom** to set a date range and select **Apply dates**. Clearing table filters keeps that range. Open **AI performance** beside Performance when available to compare AI clicks and impressions with total Web traffic.
 
 > If the popup is blocked by your browser, canonry falls back to a full-page redirect. Allow popups for your canonry server URL for the smoothest experience.
 
@@ -258,7 +260,7 @@ The **Search Console** tab on each project page provides:
 
 - **Connection status** — shows whether GSC is connected and which property is selected
 - **Search performance table** — date, query, page, clicks, impressions, CTR, and position
-- **Index coverage summary** — breakdown of indexed, not indexed, and deindexed pages
+- **Index coverage summary** — breakdown of indexed, not indexed, and deindexed pages. Bulk indexing uses the project-wide list of unindexed URLs on the main host, even under table filters. When HTTP and HTTPS inspections exist for the same page, coverage and bulk indexing both prefer HTTPS.
 - **URL inspection** — inspect individual URLs and view inspection history
 - **Request indexing** — submit URLs to Google directly from the UI
 

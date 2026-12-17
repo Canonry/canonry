@@ -93,7 +93,7 @@ test('Escape restores focus to the Traffic page control that opened the drawer',
   onTestFinished(mockFetch(url => {
     const path = pathOf(url)
     if (path === '/api/v1/projects') return jsonResponse([project])
-    if (path.endsWith('/traffic/sources')) return jsonResponse({ sources: [] })
+    if (path.endsWith('/traffic/status')) return jsonResponse({ sources: [] })
     throw new Error(`Unexpected request: ${path}`)
   }))
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })

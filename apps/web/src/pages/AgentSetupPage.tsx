@@ -10,6 +10,7 @@ import { agentSetupRequest } from '../lib/agent-setup-request.js'
 import { asyncHandler } from '../lib/async-handler.js'
 import { trackUiAction } from '../lib/ui-telemetry.js'
 import { Button } from '../components/ui/button.js'
+import { WorkspaceTabs } from '../components/shared/WorkspaceTabs.js'
 import { ToneBadge } from '../components/shared/ToneBadge.js'
 
 const MCP_GUIDE = 'https://github.com/Canonry/canonry/blob/main/docs/mcp.md'
@@ -31,8 +32,8 @@ const HOSTED_REQUIREMENTS: Record<HostedMcpUnavailableReason, string> = {
 
 /** The plugin commands as the README's Quick start lists them; a test keeps the two equal. */
 const LOCAL_PLUGIN_COMMANDS = [
-  { client: 'Claude Code', command: 'claude plugin marketplace add Canonry/canonry\nclaude plugin install canonry@canonry' },
-  { client: 'Codex', command: 'codex plugin marketplace add Canonry/canonry\ncodex plugin add canonry@canonry' },
+  { id: 'claude', client: 'Claude Code', command: 'claude plugin marketplace add Canonry/canonry\nclaude plugin install canonry@canonry' },
+  { id: 'codex', client: 'Codex', command: 'codex plugin marketplace add Canonry/canonry\ncodex plugin add canonry@canonry' },
 ] as const
 const LOCAL_MCP_COMMAND = 'canonry-mcp'
 
@@ -261,20 +262,28 @@ ${resources}Preserve existing client connections, credentials, and access. Do no
   const setupRequest = `${agentSetupRequest(showResourceLinks)}
 
 This Canonry dashboard is already running at ${instanceUrl}. Work only with the install that serves it. If \`cnry doctor\` reports no config, or you cannot confirm your config belongs to this dashboard, stop and ask me which config folder it uses, then pass that folder as \`CANONRY_CONFIG_DIR\` on every \`cnry\` command. Do not bootstrap, start, or create another install.`
+  const tabsId = useId()
+  const [client, setClient] = useState('claude')
+  const plugin = LOCAL_PLUGIN_COMMANDS.find(option => option.id === client)
   const pluginSteps = (
     <div className="space-y-5">
-      {LOCAL_PLUGIN_COMMANDS.map(({ client, command }) => (
-        <div key={client} className="space-y-2">
-          <h3 className="text-label-14-strong text-heading">{client}</h3>
-          <CopyText label={`Copy ${client} commands`} value={command} showText secondary />
-        </div>
-      ))}
-      <div className="space-y-2">
-        <h3 className="text-label-14-strong text-heading">Other MCP clients</h3>
-        <p className="max-w-prose text-copy-14 text-secondary">Add this executable as a stdio MCP server in your client.</p>
-        <CopyText label="Copy MCP command" value={LOCAL_MCP_COMMAND} showText secondary />
+      <WorkspaceTabs
+        id={tabsId} label="Local client" value={client} onChange={setClient}
+        options={[['claude', 'Claude Code'], ['codex', 'Codex'], ['other', 'Other MCP clients']]}
+        className="flex flex-wrap gap-x-4 border-b border-default"
+        tabClassName="border-b-2 py-2 text-button-14 pointer-coarse:min-h-11"
+        activeTabClassName="border-strong text-heading"
+        inactiveTabClassName="border-transparent text-secondary hover:text-heading"
+      />
+      <div id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${client}`} className="space-y-3">
+        {plugin ? <CopyText key={client} label={`Copy ${plugin.client} commands`} value={plugin.command} showText secondary /> : (
+          <>
+            <p className="max-w-prose text-copy-14 text-secondary">Add this executable as a stdio MCP server in your client.</p>
+            <CopyText label="Copy MCP command" value={LOCAL_MCP_COMMAND} showText secondary />
+          </>
+        )}
+        <p className="max-w-prose text-copy-14 text-secondary">Reload your client and verify the connection. Keep one connection per instance.</p>
       </div>
-      <p className="max-w-prose text-copy-14 text-secondary">Reload your client after installing the plugin. Keep one Canonry connection per instance.</p>
       {showResourceLinks ? <a href={PLUGIN_GUIDE} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-2 text-label-14 underline">Runtime and plugin instructions <ExternalLink className="size-3.5" aria-hidden="true" /></a> : null}
       <VerificationPrompt target={instanceUrl} local />
     </div>

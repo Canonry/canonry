@@ -1,7 +1,7 @@
 import { formatModelName } from '@canonry/canonry-contracts'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import { AlertTriangle } from 'lucide-react'
+import { AlertTriangle, Bot } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { useUnsavedChanges } from '../../hooks/use-unsaved-changes.js'
 
@@ -13,6 +13,7 @@ import {
   pageCountLabel,
   savedPageBudgetLabel,
 } from '../../lib/site-audit-page-budget.js'
+import { ConnectionMark } from '../settings/ConnectionMark.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { OpenRouterModelPicker } from '../shared/OpenRouterModelPicker.js'
 import { Button } from '../ui/button.js'
@@ -21,8 +22,8 @@ import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
 import { sameSites, scanSiteChoices, toggleSite } from '../../lib/site-audit-sites.js'
 import { catalogRouteFamilies, isAnswerServiceRouteFor, isRoutedConnection, SWEEP_WORKFLOW } from '../../lib/provider-routes.js'
 
-type EngineProject = Pick<ApiProject, 'name' | 'providers' | 'providerModels'>
-type EngineSave = Pick<ApiProject, 'providers' | 'providerModels'>
+type EngineProject = Pick<ApiProject, 'name' | 'providers' | 'providerModels' | 'configRevision'>
+type EngineSave = Pick<ApiProject, 'providers' | 'providerModels'> & { expectedConfigRevision?: number }
 
 function copyModels(models: Record<string, string> | undefined): Record<string, string> {
   return { ...(models ?? {}) }
@@ -47,14 +48,19 @@ export const ENGINE_SETTINGS_COPY = {
  * metadata settings because a provider/model edit changes future execution,
  * not a project’s identity.
  */
-export function ProjectEngineSettingsSection({
-  project,
-  onSave,
-}: {
+interface EngineSettingsProps {
   project: EngineProject
   onSave: (next: EngineSave) => Promise<void>
-}) {
-  const { isAdmin } = useAccount()
+}
+
+export function ProjectEngineSettingsSection(props: EngineSettingsProps) {
+  return <ProjectEngineEditor key={props.project.name} {...props} />
+}
+
+function ProjectEngineEditor({ project, onSave }: EngineSettingsProps) {
+  const { isAdmin, canWrite } = useAccount()
+  const editable = canWrite && !isPublicDemo()
+  const draftRevision = useRef<number | undefined>(undefined)
   // Do not request settings when this section is hidden for non-admins or embeds.
   // Bookmarked Settings tabs must not trigger an unseen 403.
   const settings = useQuery({
@@ -63,11 +69,6 @@ export function ProjectEngineSettingsSection({
     staleTime: 60_000,
     enabled: isAdmin && !isEmbed(),
   })
-  useEffect(() => {
-    if (!settings.isLoading && window.location.hash === '#answer-engines') {
-      document.getElementById('answer-engines')?.scrollIntoView({ block: 'start' })
-    }
-  }, [settings.isLoading, project.name])
   const [automatic, setAutomatic] = useState(project.providers.length === 0)
   const [selected, setSelected] = useState<string[]>(project.providers)
   const [addedRoutes, setAddedRoutes] = useState<string[]>(project.providers.filter(isOpenRouterRoute))
@@ -142,6 +143,7 @@ export function ProjectEngineSettingsSection({
   const guard = useUnsavedChanges(hasUnsavedChanges, saving)
   // Models added through the picker are only staged: they run once Save engines stores them.
   const unsavedModels = draftProviders.filter(provider => isOpenRouterRoute(provider) && !saved.providers.includes(provider)).length
+  const removedModels = saved.providers.filter(provider => isOpenRouterRoute(provider) && !draftProviders.includes(provider))
   const openRouterAvailable = Boolean(openRouterCatalog) && configured.has('openrouter')
 
   useEffect(() => {
@@ -160,6 +162,7 @@ export function ProjectEngineSettingsSection({
   }, [project])
 
   function startEditing() {
+    if (!editing) draftRevision.current = project.configRevision
     setEditing(true)
     setNotice(null)
   }
@@ -197,16 +200,18 @@ export function ProjectEngineSettingsSection({
 
   function cancel() {
     setEditing(false)
-    setAutomatic(saved.providers.length === 0)
-    setSelected(saved.providers)
-    setAddedRoutes(saved.providers.filter(isOpenRouterRoute))
-    setModels(copyModels(saved.providerModels))
+    draftRevision.current = undefined
+    setSaved({ providers: project.providers, providerModels: copyModels(project.providerModels) })
+    setAutomatic(project.providers.length === 0)
+    setSelected(project.providers)
+    setAddedRoutes(project.providers.filter(isOpenRouterRoute))
+    setModels(copyModels(project.providerModels))
     setError(null)
     setNotice(null)
   }
 
   async function save() {
-    if (settings.isError || settings.isLoading || (!automatic && selected.length === 0)) return
+    if (!editable || saving || settings.isError || settings.isLoading || (!automatic && selected.length === 0)) return
     if (Object.entries(models).some(([provider, model]) => (automatic || selected.includes(provider)) && !model.trim())) {
       setError('Enter a custom model ID or use the instance setting.')
       return
@@ -222,8 +227,9 @@ export function ProjectEngineSettingsSection({
         Object.entries(models).filter(([provider, model]) =>
           model.trim() !== '' && (automatic || selected.includes(provider))).map(([provider, model]) => [provider, model.trim()]),
       )
-      const next = { providers: automatic ? [] : selected, providerModels }
+      const next = { providers: automatic ? [] : selected, providerModels, expectedConfigRevision: draftRevision.current ?? project.configRevision }
       await onSave(next)
+      draftRevision.current = undefined
       setSaved({ providers: [...next.providers], providerModels: copyModels(next.providerModels) })
       setEditing(false)
       setNotice(ENGINE_SETTINGS_COPY.saved)
@@ -236,11 +242,11 @@ export function ProjectEngineSettingsSection({
 
   if (isEmbed() || !isAdmin) return null
   if (settings.isLoading) {
-    return <section className="project-engine-settings" aria-busy="true"><p role="status" className="text-copy-14 text-secondary">Loading engine settings…</p></section>
+    return <section id="answer-engines" tabIndex={-1} className="project-engine-settings scroll-mt-24 focus-visible:outline-offset-4" aria-busy="true"><p role="status" className="text-copy-14 text-secondary">Loading engine settings…</p></section>
   }
   if (settings.isError) {
     return (
-      <section className="project-engine-settings">
+      <section id="answer-engines" tabIndex={-1} className="project-engine-settings scroll-mt-24 focus-visible:outline-offset-4">
         <h2>Answer engines</h2>
         <p role="alert" className="text-copy-14 text-negative-400">Could not load the engine catalogue. Saving is disabled until it is available.</p>
         <Button type="button" variant="outline" size="sm" onClick={() => void settings.refetch()}>Retry</Button>
@@ -249,15 +255,23 @@ export function ProjectEngineSettingsSection({
   }
   if (catalog.length === 0) {
     return (
-      <section className="project-engine-settings">
+      <section id="answer-engines" tabIndex={-1} className="project-engine-settings scroll-mt-24 focus-visible:outline-offset-4">
         <h2>Answer engines</h2>
         <p role="alert" className="text-copy-14 text-negative-400">The engine catalogue is incomplete. Saving is disabled so existing project overrides cannot be cleared.</p>
         <Button type="button" variant="outline" size="sm" onClick={() => void settings.refetch()}>Retry</Button>
       </section>
     )
   }
+  if (!editable) {
+    return <section id="answer-engines" tabIndex={-1} className="project-engine-settings scroll-mt-24 focus-visible:outline-offset-4">
+      <h2>Answer engines</h2>
+      <p className="text-copy-14 text-secondary">{project.providers.length
+        ? project.providers.map(name => providerDisplayName(name, catalog)).join(' · ')
+        : 'All configured direct engines'}</p>
+    </section>
+  }
   if (configured.size === 0 && selected.length === 0 && !hasUnsavedChanges) {
-    return <section className="project-engine-settings"><h2>Answer engines</h2><p className="text-copy-14 text-secondary">Configure an answer engine in <Link to="/settings" className="text-link">global Settings</Link> before choosing project engines.</p></section>
+    return <section id="answer-engines" tabIndex={-1} className="project-engine-settings scroll-mt-24 focus-visible:outline-offset-4"><h2>Answer engines</h2><p className="text-copy-14 text-secondary">Configure an answer engine in <Link to="/settings" className="text-link">global Settings</Link> before choosing project engines.</p></section>
   }
 
   // With no direct engine connected, "All connected engines" would run nothing
@@ -287,6 +301,8 @@ export function ProjectEngineSettingsSection({
     setSelected(current => [...new Set([...(automatic ? automaticEngines : current), ...routes])])
   }
 
+  const modelControl = 'setup-input h-9 w-full min-w-0 py-1.5 pointer-coarse:min-h-11'
+
   function engineRow(provider: (typeof rows)[number]) {
     const checked = selected.includes(provider.name)
     const configuredNow = configured.has(rowConnection(provider))
@@ -295,22 +311,42 @@ export function ProjectEngineSettingsSection({
     const model = models[provider.name]
     const known = provider.knownModels.some(item => item.id === model)
     const selectValue = model === undefined ? '__inherit__' : known ? model : '__custom__'
+    const nameId = `project-engine-${provider.name}`
+    const hintId = `project-model-hint-${provider.name}`
     return (
       <div key={provider.name} className="project-engine-row">
-        <label className="project-engine-provider w-full"><input type="checkbox" aria-label={routed ? providerDisplayName(provider.name, catalog) : undefined} checked={checked} disabled={!configuredNow && !checked} onChange={event => toggleProvider(provider.name, event.target.checked)} /> <span title={routed ? provider.defaultModel : undefined}>{routed ? formatModelName(provider.defaultModel, openRouterCatalog?.knownModels) : provider.displayName}</span>{routed && <span className="ml-auto text-label-14 text-secondary">via OpenRouter</span>}{!routed && !provider.modelConfigurable && <InfoTooltip text={routeHelp(provider)} />}{stale && <span className="text-label-12 text-caution-400">Not configured, skipped</span>}</label>
-        {stale && <Link to="/settings" hash={`provider-${rowConnection(provider)}`} className="text-label-12 text-link">Manage connection</Link>}
-        {checked && (provider.modelConfigurable ? (
-          <div className="project-engine-model">
-            <label htmlFor={`project-model-${provider.name}`}>Model</label>
-            <select id={`project-model-${provider.name}`} value={selectValue} onChange={event => setModel(provider.name, event.target.value, known)}>
-              <option value="__inherit__">Use instance setting: {provider.defaultModel || 'default'}</option>
-              {provider.knownModels.map(item => <option key={item.id} value={item.id}>{item.displayName}</option>)}
-              <option value="__custom__">Custom model ID…</option>
-            </select>
-            {selectValue === '__custom__' && <input ref={customInput} aria-label={`${provider.displayName} custom model ID`} value={model ?? ''} onChange={event => { startEditing(); setModels(current => ({ ...current, [provider.name]: event.target.value })) }} aria-describedby={`project-model-hint-${provider.name}`} />}
-            <p id={`project-model-hint-${provider.name}`} className="project-engine-help flex items-center gap-1.5">{model ? 'Project override' : 'Instance setting'} <InfoTooltip text={provider.modelValidationHint} /></p>
+        <div className="min-w-0 space-y-1">
+          <div className="flex items-center gap-1">
+            <label className="project-engine-provider flex-1">
+              <input type="checkbox" aria-label={routed ? providerDisplayName(provider.name, catalog) : undefined}
+                aria-describedby={stale ? `${nameId}-warning` : undefined}
+                checked={checked} disabled={!configuredNow && !checked} onChange={event => toggleProvider(provider.name, event.target.checked)} />
+              {!routed && provider.modelConfigurable && <ConnectionMark id={'provider-' + provider.name} fallback={Bot} />}
+              <span id={nameId} title={routed ? provider.defaultModel : undefined}>{routed ? formatModelName(provider.defaultModel, openRouterCatalog?.knownModels) : provider.displayName}</span>
+              {routed && <span className="ml-auto text-label-14 text-secondary">via OpenRouter</span>}
+            </label>
+            {!routed && !provider.modelConfigurable && <InfoTooltip text={routeHelp(provider)} />}
           </div>
-        ) : null)}
+          {stale && <div className="flex flex-wrap gap-x-2 gap-y-1 pl-5 text-copy-13">
+            <span id={`${nameId}-warning`} className="text-caution-400">Not configured, skipped</span>
+            <Link to="/settings" hash={`provider-${rowConnection(provider)}`} className="text-link hover:underline">Manage connection</Link>
+          </div>}
+        </div>
+        {checked && provider.modelConfigurable && (
+          <div className="project-engine-model">
+            <label htmlFor={`project-model-${provider.name}`} className="text-label-13 text-secondary">Model</label>
+            <div className="grid min-w-0 gap-2">
+              <select id={`project-model-${provider.name}`} aria-describedby={`${nameId} ${hintId}`} className={modelControl}
+                value={selectValue} onChange={event => setModel(provider.name, event.target.value, known)}>
+                <option value="__inherit__">Use instance setting: {provider.defaultModel || 'default'}</option>
+                {provider.knownModels.map(item => <option key={item.id} value={item.id}>{item.displayName}</option>)}
+                <option value="__custom__">Custom model ID…</option>
+              </select>
+              {selectValue === '__custom__' && <input ref={customInput} className={modelControl} aria-label={`${provider.displayName} custom model ID`} value={model} onChange={event => { startEditing(); setModels(current => ({ ...current, [provider.name]: event.target.value })) }} aria-describedby={hintId} />}
+            </div>
+            <p id={hintId} className="flex items-center gap-1 text-copy-13 text-secondary">{model ? 'Project override' : 'Instance setting'} <InfoTooltip text={provider.modelValidationHint} /></p>
+          </div>
+        )}
       </div>
     )
   }
@@ -328,15 +364,28 @@ export function ProjectEngineSettingsSection({
   }
   const engineList = <>
     <div className="mt-3 flex flex-wrap items-center gap-3">
-      <input type="search" aria-label="Search answer engines" className="setup-input min-w-0 flex-1" placeholder="Search engines, models or profiles" value={engineSearch} onChange={event => setEngineSearch(event.target.value)} />
+      <input type="search" aria-label="Search answer engines" className="setup-input min-w-0 flex-1 basis-56" placeholder="Search engines and models" value={engineSearch} onChange={event => setEngineSearch(event.target.value)} />
       <label className="flex items-center gap-2 text-label-14 text-secondary"><input type="checkbox" checked={selectedOnly} onChange={event => setSelectedOnly(event.target.checked)} />Selected only</label>
     </div>
-    {[...groups].map(([label, entries]) => <div key={label} className="mt-4"><h3 className="mb-2 text-label-12 text-secondary">{label}</h3><div className="project-engine-list">{entries.map(engineRow)}</div></div>)}
-    {visibleRows.length === 0 && <p className="py-4 text-copy-14 text-secondary">No engines match this filter.</p>}
+    {[...groups].map(([label, entries]) => (
+      <div key={label} className="mt-4">
+        <div className="project-engine-columns">
+          <h3>{label}</h3>
+          {entries.some(entry => entry.modelConfigurable && selected.includes(entry.name)) && (
+            <div aria-hidden="true"><span>Model</span><span>Source</span></div>
+          )}
+        </div>
+        <div className="project-engine-list">{entries.map(engineRow)}</div>
+      </div>
+    ))}
+    {visibleRows.length === 0 && <div className="flex flex-wrap items-center gap-2 py-3">
+      <p className="text-copy-14 text-secondary">No engines match this filter.</p>
+      {(selectedOnly || engineSearch) && <Button type="button" variant="outline" size="sm" onClick={() => { setEngineSearch(''); setSelectedOnly(false) }}>Clear filters</Button>}
+    </div>}
   </>
 
   return (
-    <section id="answer-engines" className="project-engine-settings scroll-mt-24" aria-busy={saving}>
+    <section id="answer-engines" tabIndex={-1} className="project-engine-settings scroll-mt-24 focus-visible:outline-offset-4" aria-busy={saving}>
       <div className="flex items-center gap-2">
         <h2>Answer engines</h2>
         <InfoTooltip text={engineHelp} />
@@ -349,19 +398,21 @@ export function ProjectEngineSettingsSection({
           {selected.length === 0 && <p className="text-copy-14-strong text-caution-400">{onlyOpenRouter ? 'No models selected.' : 'Nothing selected to run.'}</p>}
           {engineList}
           <div className="space-y-2 pb-2">
-            {openRouterAvailable && openRouterCatalog ? <OpenRouterModelPicker triggerLabel={selected.some(isOpenRouterRoute) ? 'Add models' : onlyOpenRouter ? 'Choose models' : 'Choose OpenRouter models'} catalog={openRouterCatalog} selected={selected} disabled={saving} onAdd={addRoutes} /> : null}
+            {openRouterAvailable && openRouterCatalog ? <OpenRouterModelPicker triggerLabel={selected.some(isOpenRouterRoute) ? 'Add models' : onlyOpenRouter ? 'Choose models' : 'Choose OpenRouter models'} catalog={openRouterCatalog} onRetry={() => { void settings.refetch() }} selected={selected} disabled={saving} onAdd={addRoutes} /> : null}
             {connectLink}
           </div>
         </fieldset>
       ) : (
         <fieldset disabled={saving} className="project-engine-fieldset">
           <legend className="sr-only">Engines to run</legend>
-          <label><input type="radio" checked={automatic} onChange={() => { startEditing(); setAutomatic(true) }} /> All connected engines</label>
-          <label><input type="radio" checked={!automatic} onChange={chooseEngines} /> Choose engines</label>
-          {automatic && <div className="py-2 text-copy-14 text-secondary"><p>{automaticEngines.map(name => settings.data?.providers.find(provider => provider.name === name)?.displayName ?? name).join(' · ')}</p><p className="mt-1 text-label-12 text-muted">Future direct engine connections are included automatically.</p></div>}
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-primary">
+            <label className="flex items-center gap-2"><input type="radio" checked={automatic} onChange={() => { startEditing(); setAutomatic(true) }} /> All connected engines</label>
+            <label className="flex items-center gap-2"><input type="radio" checked={!automatic} onChange={chooseEngines} /> Choose engines</label>
+          </div>
+          {automatic && <div className="py-2 text-copy-14 text-secondary"><p>{automaticEngines.map(name => settings.data?.providers.find(provider => provider.name === name)?.displayName ?? name).join(' · ')}</p><p className="mt-1 text-copy-13 text-secondary">Future direct engine connections are included automatically.</p></div>}
           {!automatic && engineList}
           <div className="space-y-2 pb-2">
-            {openRouterAvailable && openRouterCatalog ? <OpenRouterModelPicker trigger="link" triggerLabel="Add OpenRouter models" catalog={openRouterCatalog} selected={selected} disabled={saving} onAdd={addRoutes} /> : null}
+            {openRouterAvailable && openRouterCatalog ? <OpenRouterModelPicker trigger="link" triggerLabel="Add OpenRouter models" catalog={openRouterCatalog} onRetry={() => { void settings.refetch() }} selected={selected} disabled={saving} onAdd={addRoutes} /> : null}
             {connectLink}
           </div>
         </fieldset>
@@ -370,12 +421,17 @@ export function ProjectEngineSettingsSection({
         {!noDirectEngine && !automatic && selected.length === 0 && <p role="alert" className="text-copy-14 text-negative-400">Choose at least one configured engine.</p>}
         {error && <p role="alert" className="text-copy-14 text-negative-400">{error}</p>}
         {unsavedModels > 0 && !saving && <p role="status" className="text-copy-14 text-secondary">{unsavedModels === 1 ? '1 model added, not saved' : `${unsavedModels} models added, not saved`}</p>}
+        {removedModels.length > 0 && <p className="break-words text-copy-14 text-caution">Removing {removedModels.map(model => providerDisplayName(model, catalog)).join(', ')} from future checks.</p>}
+        {hasUnsavedChanges && <p className="text-copy-13 text-secondary">Unsaved changes to project defaults. Published portfolio assignments stay unchanged.</p>}
         {notice && <p role="status" className="text-copy-14 text-positive">{notice}</p>}
         {hasModelChange && <p className="flex items-center gap-1.5 text-copy-14 text-caution-400"><AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />Model changed <InfoTooltip text="Existing history remains visible. If the recorded model changes, month-to-month comparison may exclude that engine." /></p>}
         {showSave && (
-          <div className="space-y-2">
-            <div className="flex gap-2"><Button type="button" variant={hasUnsavedChanges ? 'default' : 'outline'} onClick={() => void save()} disabled={saving || (!automatic && selected.length === 0)}>{saving ? 'Saving engines…' : 'Save engines'}</Button><Button type="button" variant="outline" onClick={cancel} disabled={saving}>Cancel</Button></div>
-            <p className="text-copy-14 text-secondary">Applies on the next check</p>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" size="sm" variant={hasUnsavedChanges ? 'default' : 'outline'} onClick={() => void save()} disabled={saving || (!automatic && selected.length === 0)}>{saving ? 'Saving engines…' : 'Save engines'}</Button>
+              <Button type="button" size="sm" variant="outline" onClick={cancel} disabled={saving}>Cancel</Button>
+            </div>
+            <p className="text-copy-13 text-secondary">Applies on the next check</p>
           </div>
         )}
       </div>
@@ -393,7 +449,7 @@ function routeHelp(provider: { name: string; kind?: string; defaultModel: string
 /** Visible copy for the Agent Readiness audit scans section, exported so tests assert the shipped strings. */
 export const SITE_HEALTH_SCAN_SETTINGS_COPY = {
   heading: 'Agent Readiness audit scans',
-  help: `Used by every scan, scheduled or manual, unless the scan sets its own. Onboarding's first look always checks ${pageCountLabel(SITE_AUDIT_ONBOARDING_PAGE_LIMIT)}.`,
+  help: `Used by every scan, scheduled or manual, unless the scan sets its own. The quick scan in setup respects smaller limits and caps the main domain at ${pageCountLabel(SITE_AUDIT_ONBOARDING_PAGE_LIMIT)}.`,
   sites: 'Sites scanned',
   mainSite: 'Main domain, always scanned',
   addSites: 'Add a site you own under Project settings, Owned domains.',
@@ -557,10 +613,10 @@ export function SiteHealthScanSettingsSection({
     }
   }
 
-  const fieldClass = 'h-9 w-full rounded-md border border-base bg-bg px-2 text-label-14 text-primary outline-none focus:border-strong focus:ring-2 focus:ring-mono-600 disabled:opacity-60'
+  const fieldClass = 'setup-input h-9 w-full min-w-0 py-1.5 pointer-coarse:min-h-11'
 
   return (
-    <section className="project-engine-settings" aria-labelledby={headingId} aria-busy={saving}>
+    <section id="audit-scans" tabIndex={-1} className="project-engine-settings scroll-mt-24 focus-visible:outline-offset-4" aria-labelledby={headingId} aria-busy={saving}>
       <div className="section-head section-head-inline">
         {/* The tooltip is a SIBLING of the heading so its text stays out of the heading's name. */}
         <div className="flex items-center gap-1.5">
@@ -569,20 +625,20 @@ export function SiteHealthScanSettingsSection({
         </div>
       </div>
       {canEdit ? (
-        <>
+        <div className="grid min-w-0 items-start gap-4 [overflow-wrap:anywhere] @[38rem]/engine-settings:grid-cols-2">
           {siteChoices.main && siteChoices.owned.length === 0 && (
-            <div className="mb-5 grid max-w-md gap-1">
+            <div className="grid min-w-0 gap-1">
               <p className="text-label-14-strong text-heading">{SITE_HEALTH_SCAN_SETTINGS_COPY.sites}</p>
               <p className="text-label-14-mono text-primary">{siteChoices.main}</p>
               <p className="text-copy-13 text-secondary">{SITE_HEALTH_SCAN_SETTINGS_COPY.addSites}</p>
             </div>
           )}
           {siteChoices.main && siteChoices.owned.length > 0 && (
-            <fieldset className="mb-5 grid max-w-md gap-2">
+            <fieldset className="grid min-w-0 gap-2">
               <legend className="mb-2 text-label-14-strong text-heading">{SITE_HEALTH_SCAN_SETTINGS_COPY.sites}</legend>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <label className="flex items-center gap-2">
-                  <input type="checkbox" checked disabled aria-describedby={mainSiteNoteId} className="size-4 rounded border-base accent-mono-200" />
+                  <input type="checkbox" checked disabled aria-describedby={mainSiteNoteId} className="size-4 shrink-0 rounded border-base accent-mono-200" />
                   <span className="text-label-14-mono text-primary">{siteChoices.main}</span>
                 </label>
                 <span id={mainSiteNoteId} className="text-copy-13 text-secondary">{SITE_HEALTH_SCAN_SETTINGS_COPY.mainSite}</span>
@@ -594,7 +650,7 @@ export function SiteHealthScanSettingsSection({
                     checked={scannedSites.includes(site)}
                     disabled={saving}
                     onChange={event => tickSite(site, event.target.checked)}
-                    className="size-4 rounded border-base accent-mono-200 focus-visible:ring-2 focus-visible:ring-mono-400"
+                    className="size-4 shrink-0 rounded border-base accent-mono-200 focus-visible:ring-2 focus-visible:ring-mono-400"
                   />
                   <span className="text-label-14-mono text-primary">{site}</span>
                 </label>
@@ -602,7 +658,7 @@ export function SiteHealthScanSettingsSection({
               <p className="text-copy-13 text-secondary">{SITE_HEALTH_SCAN_SETTINGS_COPY.addSites}</p>
             </fieldset>
           )}
-          <div className="grid max-w-sm gap-1">
+          <div className="grid min-w-0 max-w-sm gap-1">
             <label htmlFor={selectId} className="text-label-14-strong text-heading">{SITE_HEALTH_SCAN_SETTINGS_COPY.pageBudget}</label>
             <select
               id={selectId}
@@ -642,15 +698,15 @@ export function SiteHealthScanSettingsSection({
             )}
             {scannedSites.length > 0 && <p className="text-copy-13 text-secondary">{SITE_HEALTH_SCAN_SETTINGS_COPY.sharedBudget}</p>}
           </div>
-          {error && <p role="alert" className="mt-3 text-copy-14 text-negative">{error}</p>}
-          {notice && <p role="status" className="mt-3 text-copy-14 text-positive">{notice}</p>}
-          <div className="mt-4 flex gap-2">
-            <Button type="button" onClick={() => void save()} disabled={saving || !changed}>
+          {error && <p role="alert" className="col-span-full text-copy-14 text-negative">{error}</p>}
+          {notice && <p role="status" className="col-span-full text-copy-14 text-positive">{notice}</p>}
+          <div className="col-span-full flex flex-wrap gap-2">
+            <Button type="button" size="sm" onClick={() => void save()} disabled={saving || !changed}>
               {saving ? SITE_HEALTH_SCAN_SETTINGS_COPY.saving : SITE_HEALTH_SCAN_SETTINGS_COPY.save}
             </Button>
-            <Button type="button" variant="outline" onClick={cancel} disabled={saving || !editing}>Cancel</Button>
+            <Button type="button" size="sm" variant="outline" onClick={cancel} disabled={saving || !editing}>Cancel</Button>
           </div>
-        </>
+        </div>
       ) : (
         <div className="grid gap-1">
           {siteChoices.main && (
