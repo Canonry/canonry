@@ -76,11 +76,11 @@ function shortestCronGapMs(cronExpr: string, timezone: string, from: Date = new 
   return Number.isFinite(shortest) ? shortest : null
 }
 
-/** Whether a cron fires at `at`: its next run after the millisecond before is `at` itself. */
-function cronFiresAt(cronExpr: string, timezone: string, at: string): boolean {
-  const atMs = Date.parse(at)
-  const next = nextRunFromCron(cronExpr, timezone, new Date(atMs - 1))
-  return next !== null && Date.parse(next) === atMs
+/** Whether a cron fires at `since` or later, before `now`. */
+function cronFiresBetween(cronExpr: string, timezone: string, since: string, now: Date): boolean {
+  // The next run is strictly after its start, so start a millisecond early.
+  const next = nextRunFromCron(cronExpr, timezone, new Date(Date.parse(since) - 1))
+  return next !== null && Date.parse(next) < now.getTime()
 }
 
 
@@ -336,13 +336,15 @@ export class Scheduler {
     // it was supposed to fire, trigger immediately. Calendar answer runs
     // claim atomically with admission below; callback-only kinds retain the
     // cron-era at-most-once pre-dispatch claim (a process crash can skip it).
-    if (registered && missedRunAt && new Date(missedRunAt) < new Date()) {
+    const now = new Date()
+    if (registered && missedRunAt && new Date(missedRunAt) < now) {
       // Older builds stored cron-parser's reading of a cron, which for some
       // crons (both day fields, a `W` day, a value listed twice, a clock
-      // change) is a time the scheduler never fires. Such a time is no missed
-      // run; registration has already stored the real next one.
-      if (!recurrence && !cronFiresAt(schedule.cronExpr, schedule.timezone, missedRunAt)) {
-        log.info('run.catch-up.skipped', { projectId: schedule.projectId, kind: schedule.kind, missedRunAt, reason: 'not-a-cron-time' })
+      // change) is a time the scheduler never fires. A run was missed only if
+      // the cron fired between that time and now; if not, registration has
+      // already stored the real next one.
+      if (!recurrence && !cronFiresBetween(schedule.cronExpr, schedule.timezone, missedRunAt, now)) {
+        log.info('run.catch-up.skipped', { projectId: schedule.projectId, kind: schedule.kind, missedRunAt, reason: 'no-cron-run-since' })
         return
       }
       const answerRecurrence = recurrence && schedule.kind === SchedulableRunKinds['answer-visibility']

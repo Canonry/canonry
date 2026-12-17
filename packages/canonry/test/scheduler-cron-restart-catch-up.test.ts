@@ -64,12 +64,20 @@ it('restarts a "first Monday" cron without a run it never had, and catches up th
   expect(refreshed).toEqual(['restarts at 2027-01-05T09:00:00Z'])
 })
 
-it('does not catch up a past time an older build stored, which the cron never fires at', () => {
+it('does not catch up a past time an older build stored, which the cron never fires at, before the cron has fired', () => {
   // The older build stored cron-parser's 2026-12-21; this one first starts the next day.
   const { boot, refreshed } = firstMondaySchedule('2026-12-21T07:00:00.000Z')
   expect(boot('2026-12-22T09:00:00Z')).toBe('2027-01-04T07:00:00.000Z')
   expect(refreshed).toEqual([])
   // A run the cron does have, missed while the server was down, still catches up.
+  expect(boot('2027-01-05T09:00:00Z')).toBe('2027-02-01T07:00:00.000Z')
+  expect(refreshed).toEqual(['restarts at 2027-01-05T09:00:00Z'])
+})
+
+it('catches up a run the cron missed after a time an older build stored', () => {
+  // The older build stored 2026-12-21, and the server stayed down past the
+  // cron's real run on 2027-01-04.
+  const { boot, refreshed } = firstMondaySchedule('2026-12-21T07:00:00.000Z')
   expect(boot('2027-01-05T09:00:00Z')).toBe('2027-02-01T07:00:00.000Z')
   expect(refreshed).toEqual(['restarts at 2027-01-05T09:00:00Z'])
 })
