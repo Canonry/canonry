@@ -49,13 +49,13 @@ function EngineMetric({ value, queryClass }: { value: VisibilityReportRate; quer
 }
 
 /** The API owns each class and engine denominator, including unavailable evidence. */
-export function CitationVisibilitySection({ projectName, revision }: { projectName: string; revision?: string }) {
+export function CitationVisibilitySection({ projectName, revision, selectedRunId }: { projectName: string; revision?: string; selectedRunId?: string }) {
   const titleId = useId()
-  const [selected, setSelected] = useState<VisibilityReportPopulationClass>('non-brand')
+  const [selected, setSelected] = useState<VisibilityReportPopulationClass>()
   const options = getApiV1ProjectsByNameVisibilityReportOptions({
     client: heyClient,
     path: { name: projectName },
-    query: { queryClass: 'all', limit: 1 },
+    query: { queryClass: 'all', limit: 1, ...(selectedRunId ? { runId: selectedRunId } : {}) },
   })
   const visibilityQuery = useQuery({
     ...options,
@@ -63,13 +63,20 @@ export function CitationVisibilitySection({ projectName, revision }: { projectNa
     queryKey: [{ ...options.queryKey[0], tags: [revision ?? 'no-sweep'] }],
     staleTime: STATIC_VISIBILITY_STALE_MS,
   })
-  const data = visibilityQuery.data
+  const report = visibilityQuery.data
+  const mismatched = selectedRunId && report && (report.selection.run.id !== selectedRunId
+    || !report.selection.run.explicit || report.selection.mode !== 'simple')
+  const data = mismatched ? undefined : report
   const classes = (['non-brand', 'branded', 'unknown'] as const).flatMap(queryClass => {
     const population = data?.populations.find(entry => entry.queryClass === queryClass)
-    return population && (queryClass === 'non-brand' || population.summary.queryCount > 0) ? [population] : []
+    return population && ((!selectedRunId && queryClass === 'non-brand') || population.summary.queryCount > 0) ? [population] : []
   })
-  const active = classes.find(population => population.queryClass === selected) ?? classes[0]
-  const engines = active?.breakdown.providers
+  // An incomplete setup can have planned slots but no answers in the
+  // first class. Show a measured class until the viewer selects one.
+  const active = classes.find(population => population.queryClass === selected)
+    ?? (selectedRunId ? classes.find(population => population.summary.answerCount > 0) : undefined)
+    ?? classes.at(0)
+  const engines = active?.breakdown.providers?.filter(engine => !selectedRunId || engine.answerCount > 0)
   const latestAt = data?.selection.measurement.completedAt
 
   let body: React.ReactNode
@@ -80,12 +87,16 @@ export function CitationVisibilitySection({ projectName, revision }: { projectNa
         <Button type="button" size="sm" variant="outline" onClick={() => { void visibilityQuery.refetch() }}>Retry</Button>
       </div>
     )
+  } else if (mismatched) {
+    body = <p role="alert" className="text-copy-14 text-secondary">Could not match these results to the selected check.</p>
   } else if (!data) {
     body = <p role="status" className="text-copy-14 text-secondary">Loading engine results…</p>
   } else if (data.selection.availability.state !== 'available' || engines === undefined) {
     body = <p className="text-copy-14 text-secondary">Engine breakdown unavailable for this report.</p>
   } else if (!data.selection.run.id) {
     body = <p className="text-copy-14 text-secondary">{isDashboardManagedSweeps() ? MANAGED_SWEEPS_COPY : 'Engine results appear after your first check.'}</p>
+  } else if (selectedRunId && engines.length === 0) {
+    body = <p className="text-copy-14 text-secondary">No saved answers for this query type.</p>
   } else if (engines.length === 0) {
     body = <p className="text-copy-14 text-secondary">No {CLASS_LABEL[active!.queryClass].toLowerCase()} queries in this check.</p>
   } else if (active) {
@@ -115,7 +126,7 @@ export function CitationVisibilitySection({ projectName, revision }: { projectNa
     <section className="overview-brief max-w-2xl" aria-labelledby={titleId}>
       <div className="av-card-head">
         <div className="inline-flex flex-wrap items-center">
-          <h2 id={titleId} className="av-card-title">By engine</h2>
+          <h2 id={titleId} className="av-card-title">{selectedRunId ? 'Results for selected queries' : 'By engine'}</h2>
           <InfoTooltip text="Mentioned: the answer names you. Cited: its sources link to your site. Each rate uses this check’s answers in the selected query class. Missing answers are never counted as negative results. Not measured: the engine returns no sources, so its citations cannot be checked." />
           {active && <span className="ml-3 text-label-13 text-secondary">{CLASS_LABEL[active.queryClass]} queries</span>}
         </div>
@@ -132,7 +143,14 @@ export function CitationVisibilitySection({ projectName, revision }: { projectNa
           ) : null}
         </div>
       </div>
-      <div className="av-card-body">{body}</div>
+      <div className="av-card-body">
+        {body}
+        {selectedRunId && active && !visibilityQuery.isError && data?.selection.availability.state === 'available' && active.summary.answerCount > 0 && (
+          <p className="mt-3 text-copy-14 text-secondary">
+            {active.summary.answerCount} {active.summary.answerCount === 1 ? 'answer' : 'answers'} saved. Open a query below to read the answer. Trends appear after two comparable checks of all tracked queries.
+          </p>
+        )}
+      </div>
     </section>
   )
 }

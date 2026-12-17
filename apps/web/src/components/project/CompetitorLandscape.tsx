@@ -1,7 +1,10 @@
-import { competitorLabelFromDomain, formatPercent, RatioUnits } from '@canonry/canonry-contracts'
+import { competitorLabelFromDomain, CompetitorSuggestionStatuses, formatPercent, RatioUnits } from '@canonry/canonry-contracts'
 import React, { useId, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { getApiV1ProjectsByNameCompetitorSuggestionsOptions } from '@canonry/canonry-api-client/react-query'
 import type { CompetitorLandscapeResponse, CompetitorLandscapeRow as CompetitorLandscapeRowDto, ShareOfVoiceContext } from '@canonry/canonry-contracts'
 
+import { heyClient } from '../../api.js'
 import { splitPercentSign } from '../../lib/format-helpers.js'
 import { siteCitationLabel } from '../../lib/project-evidence.js'
 import { mentionShareTone, METRIC_TONE_TEXT_CLASS } from '../../lib/tone-helpers.js'
@@ -196,7 +199,7 @@ function SourceUrls({ urls }: { urls: readonly string[] }) {
 }
 
 function Count({ count, of, state, toneClass }: { count: number; of: number; state: MetricAvailability; toneClass: string }) {
-  if (state !== 'measured') return <span className="text-label-13 text-secondary">{unavailableMetricLabel(state)}</span>
+  if (state !== 'measured' || of === 0) return <span className="text-label-13 text-secondary">{unavailableMetricLabel(state)}</span>
   // One unit even in a grid's last column, which may otherwise wrap on a phone.
   return (
     <span className="whitespace-nowrap">
@@ -216,6 +219,67 @@ function Share({ percent, state, toneClass }: { percent: number | null; state: M
       {figure}{sign ? <span className="text-faint">{sign}</span> : null}
     </span>
   )
+}
+
+/** A name paired with its site can suggest a competitor on the first check.
+ * Suggestions never change the tracked list or the mention-share denominator. */
+function SuggestedCompetitors({ projectName, landscape, onRetry }: {
+  projectName: string
+  landscape: CompetitorLandscapeData
+  onRetry?: () => void
+}) {
+  const options = getApiV1ProjectsByNameCompetitorSuggestionsOptions({
+    client: heyClient,
+    path: { name: projectName },
+    query: { window: landscape.window, queryClass: landscape.filters.queryClass, minAnswers: 1, limit: 10 },
+  })
+  const suggestions = useQuery({
+    ...options,
+    queryKey: [{ ...options.queryKey[0], tags: landscape.runIds }],
+    staleTime: 0,
+    refetchOnWindowFocus: 'always',
+    retry: false,
+  })
+  const data = suggestions.data
+  if (suggestions.isPending) return <p role="status" className="text-copy-14 text-secondary">Finding competitors in saved answers…</p>
+  // A check can complete between reads. The landscape caps the run list,
+  // while the suggestions endpoint returns all counted runs.
+  const runs = new Set(data?.runIds)
+  if (suggestions.isError || !data || data.project !== projectName || data.window !== landscape.window
+    || data.scope.kind !== 'project' || data.filters.queryClass !== landscape.filters.queryClass
+    || data.runCount !== landscape.runCount || !landscape.runIds?.length
+    || landscape.runIds.some(id => !runs.has(id))) {
+    return <div role="alert" className="flex flex-wrap items-center gap-3 text-copy-14 text-secondary">
+      Could not match competitors to these answers.
+      <Button type="button" size="sm" variant="outline" onClick={() => { onRetry?.(); void suggestions.refetch() }}>Retry</Button>
+    </div>
+  }
+  const matches = data.candidates.filter(row => row.status === CompetitorSuggestionStatuses.suggested && row.pairedAnswers > 0)
+  if (!matches.length) return <p className="text-copy-14 text-secondary">
+    Suggestions appear when an answer names another company and cites its site.
+  </p>
+  return <>
+    <table className="av-grid av-grid-dense" aria-label="Suggested competitors">
+      <thead>
+        <tr>
+          <th scope="col">Suggested competitor</th>
+          <th scope="col">Mentioned</th>
+          <th scope="col">Cited</th>
+        </tr>
+      </thead>
+      <tbody>{matches.map(row => (
+        <tr key={row.domain}>
+          <th scope="row" className="av-row-label">
+            {row.names.find(name => name.pairedAnswers > 0)?.name ?? row.label}
+            <span className="block text-label-13 text-secondary">{row.domain}</span>
+          </th>
+          <td><Count count={row.namingAnswers} of={data.evidence.answeredResults} state="measured" toneClass="text-primary" /></td>
+          <td><Count count={row.citingAnswers} of={data.evidence.sourceResults} state="measured" toneClass="text-primary" /></td>
+        </tr>
+      ))}</tbody>
+    </table>
+    <p className="text-copy-13 text-secondary">Suggested companies were named and cited in the same answer.</p>
+  </>
 }
 
 /** Competitors outside the mention-share frame, with their type and a Pin action. */
@@ -338,6 +402,7 @@ export function CompetitorLandscape({
   competitorAutoAliases = {},
   canWrite,
   isEmbed,
+  embedProjectName,
   onWindowChange,
   onPin,
   onUnpin,
@@ -358,6 +423,7 @@ export function CompetitorLandscape({
   competitorAutoAliases?: Readonly<Record<string, readonly string[]>>
   canWrite: boolean
   isEmbed: boolean
+  embedProjectName?: string
   onWindowChange: (value: CompetitorLandscapeWindow) => void
   onPin?: CompetitorMutation
   onUnpin?: CompetitorMutation
@@ -385,6 +451,8 @@ export function CompetitorLandscape({
   const frameRows = observedBasis ? observed.filter(row => row.shareOfVoice !== null) : pinned
   const otherCompetitors = observedBasis ? observed.filter(row => row.shareOfVoice === null) : observed
   const queryClass = landscape?.filters.queryClass
+  const autoCompare = isEmbed && embedProjectName && !advancedPortfolio && landscape?.scope.kind === 'project'
+    && frameRows.length === 0 && pinned.length === 0
   const pendingDraftCompetitorCount = landscape?.marketState?.draft?.pendingCompetitorDomains.length ?? 0
   const truncated = landscape?.truncated === true
 
@@ -408,14 +476,14 @@ export function CompetitorLandscape({
     queryClass ? CLASS_WORD[queryClass] : null,
     WINDOW_PHRASE[window],
     // Which competitors the rows are, in view: the grid has no group headings.
-    landscape?.basis ? (observedBasis ? 'observed competitors only' : 'tracked competitors only') : null,
+    landscape?.basis && !autoCompare ? (observedBasis ? 'observed competitors only' : 'tracked competitors only') : null,
   ].filter(Boolean).join(' · ')
 
   // Lines that qualify the grid's figures, shown without opening Details.
   const notes: { key: string; text: string; className?: string }[] = []
-  if (landscape && !observedBasis && frameRows.length === 0) notes.push({ key: 'no-pins', text: 'No pinned competitors.' })
-  if (landscape?.reason) notes.push({ key: 'reason', text: `Mention share: ${MENTION_SHARE_REASON[landscape.reason]}` })
-  if (landscape && otherCompetitors.length > 0) {
+  if (!autoCompare && landscape && !observedBasis && frameRows.length === 0) notes.push({ key: 'no-pins', text: 'No pinned competitors.' })
+  if (!autoCompare && landscape?.reason) notes.push({ key: 'reason', text: `Mention share: ${MENTION_SHARE_REASON[landscape.reason]}` })
+  if (!autoCompare && landscape && otherCompetitors.length > 0) {
     const count = otherCompetitors.length
     notes.push({
       key: 'others',
@@ -451,7 +519,14 @@ export function CompetitorLandscape({
       )
     }
     details.push(<>Answers with source links: <strong>{evidence.sourceResults}</strong></>)
-    if (otherCompetitors.length === 0) details.push('Other competitors seen: none')
+    if (autoCompare && named > 0) {
+      details.push(<>Your brand was mentioned in <strong>{landscape.project.mentionCount} of {named}</strong> answers.</>)
+      if (evidence.sourceResults > 0) {
+        details.push(<>Your site was cited in <strong>{landscape.project.citationCount} of {evidence.sourceResults}</strong> answers with source links.</>)
+      }
+      details.push('Suggestions do not count toward mention share.')
+    }
+    if (!autoCompare && otherCompetitors.length === 0) details.push('Other competitors seen: none')
     if (evidence.missingAnswerTextResults > 0) {
       details.push(<>No answer text: <strong>{evidence.missingAnswerTextResults}</strong> {plural(evidence.missingAnswerTextResults, 'answer', 'answers')}, left out of mention share</>)
     }
@@ -482,7 +557,7 @@ export function CompetitorLandscape({
       </details>,
     )
   }
-  if (landscape && otherCompetitors.length > 0) {
+  if (!autoCompare && landscape && otherCompetitors.length > 0) {
     details.push(
       <details className="av-subdetails">
         <summary>Other competitors seen: {listSize(otherCompetitors.length, truncated)}</summary>
@@ -555,6 +630,12 @@ export function CompetitorLandscape({
           <div role="status" aria-live="polite" className="h-24 animate-pulse rounded-md bg-surface">
             <span className="sr-only">Loading competitors over time</span>
           </div>
+        ) : autoCompare ? (
+          otherCompetitors.length > 0
+            ? <OtherCompetitors rows={otherCompetitors} state={metricState} named={named} cited={landscape.evidence.sourceResults} />
+            : named > 0
+              ? <SuggestedCompetitors projectName={embedProjectName} landscape={landscape} onRetry={onRetry} />
+              : <p className="text-copy-14 text-secondary">Competitors appear automatically when answers are available for this period.</p>
         ) : landscape || frameRows.length > 0 ? (
           <table className="av-grid av-grid-brands" aria-label="Competitors over time">
             <thead>

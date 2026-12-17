@@ -97,7 +97,7 @@ export function useProjectDashboard(
   // Mirror the multi-location run-grouping logic from `useDashboard`:
   // pick all sibling runs with the same `createdAt` as the latest, so
   // every location's snapshot lands in `latestRunDetails`.
-  const { latestRunIds, latestRunIdsKey, latestVisibilityRevision } = useMemo(() => {
+  const { latestRunIds, latestRunIdsKey, latestVisibilityRevision, selectedQueriesRunId } = useMemo(() => {
     const completed = projectRuns
       .filter(r =>
         (r.status === 'completed' || r.status === 'partial')
@@ -109,6 +109,14 @@ export function useProjectDashboard(
       ? completed.filter(r => r.createdAt === latestCreatedAt).map(r => r.id)
       : []
     return {
+      // Setup asks only the confirmed queries. Until a whole-project check
+      // exists, its frozen report can be read by ID, never as a trend point.
+      // An explicit ID cannot represent several locations or a plan scope.
+      selectedQueriesRunId: latestIds.length === 1
+        && completed.every(run => run.queries?.length && !run.measurementScope && !run.measurementPlanVersionId)
+        && !projectRuns.some(run => run.kind === 'answer-visibility' && run.trigger !== 'probe'
+          && run.createdAt === latestCreatedAt && run.id !== latestIds[0])
+        ? latestIds[0] : undefined,
       latestRunIds: latestIds,
       latestRunIdsKey: [...latestIds].sort().join(','),
       // The trend response depends on the same completed logical sweep as the
@@ -198,6 +206,7 @@ export function useProjectDashboard(
     evidenceLoading,
     evidenceError: options.evidence === true && evidenceQuery.isError && !evidenceQuery.data,
     latestVisibilityRevision,
+    selectedQueriesRunId,
     competitorHistoryRevision: competitorEvidenceRevision(projectRuns),
     refetch,
   }
