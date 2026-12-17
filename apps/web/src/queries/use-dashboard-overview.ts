@@ -189,7 +189,6 @@ export function useDashboardOverview(initialDashboard?: DashboardVm | null, opti
     if (effectiveInitial) return effectiveInitial
     if (!projectsQuery.data || !runsQuery.data) return null
     if (waitingForSetup) return null
-    const projectsById = new Map(projects.map(project => [project.id, project]))
 
     // Always use current metadata for links and the polled run list for badges.
     const projectDataList = projects.map((project, index) => {
@@ -204,8 +203,8 @@ export function useDashboardOverview(initialDashboard?: DashboardVm | null, opti
 
     const built = buildDashboard(projectDataList, settingsQuery.data ?? null)
     if (loadActivity) {
+      // The authorized feed supplies project names even before the next project poll.
       built.portfolioOverview.recentRuns = (activityQuery.data?.items ?? [])
-        .filter(({ project }) => projectsById.has(project.id))
         .map(({ project, run }) => toRunListItem(run, project.displayName || project.name))
       built.portfolioOverview.activitySince = activityQuery.data?.since
     }
