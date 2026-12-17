@@ -15,7 +15,7 @@ import {
   type QueryWorkspace,
 } from '../lib/project-scope.js'
 import { useQueryClient } from '@tanstack/react-query'
-import { COMPETITOR_BULK_ADD_REFUSAL_REASON, COMPETITOR_BULK_ADD_WINDOW_HOURS, compileQueryClassifier, effectiveBrandNames, normalizeQueryText, parseVisibilityReportScopeErrorDetails, RunKinds, RunStatuses, UserRoles } from '@canonry/canonry-contracts'
+import { COMPETITOR_BULK_ADD_REFUSAL_REASON, COMPETITOR_BULK_ADD_WINDOW_HOURS, compileQueryClassifier, effectiveBrandNames, formatZonedTimestamp, normalizeQueryText, parseVisibilityReportScopeErrorDetails, RunKinds, RunStatuses, UserRoles } from '@canonry/canonry-contracts'
 import type { CloudRunTrafficSetup, MeasurementOverviewSort, RunPreviewDto } from '@canonry/canonry-contracts'
 
 import { Button } from '../components/ui/button.js'
@@ -740,12 +740,16 @@ export function ProjectPage(props: { tab: ProjectPageTab }) {
     commandCenter: model,
     isLoading: dashboardLoading,
     overviewLoading,
+    nextVisibilityCheckAt,
     overviewError,
     isError: dashboardError,
     latestVisibilityRevision,
     competitorHistoryRevision,
     refetch,
-  } = useProjectDashboard(lookupProjectName, { overview: resolvedTab === 'overview' && overviewRequested })
+  } = useProjectDashboard(lookupProjectName, {
+    overview: resolvedTab === 'overview' && overviewRequested,
+    watchVisibilitySchedule: Boolean(embed),
+  })
   const isLoading = (!nameFromContext && projectsListQuery.isLoading) || dashboardLoading
 
   // Not-found state: both context and the projects-list query resolved
@@ -811,6 +815,7 @@ export function ProjectPage(props: { tab: ProjectPageTab }) {
     latestVisibilityRevision={latestVisibilityRevision}
     competitorHistoryRevision={competitorHistoryRevision}
     overviewLoading={overviewLoading}
+    nextVisibilityCheckAt={nextVisibilityCheckAt}
     overviewError={overviewError}
     overviewRequested={overviewRequested}
     onRequestOverview={requestOverview}
@@ -1112,6 +1117,7 @@ function ProjectPageContent({
   latestVisibilityRevision,
   competitorHistoryRevision,
   overviewLoading,
+  nextVisibilityCheckAt,
   overviewError,
   overviewRequested,
   onRequestOverview,
@@ -1122,6 +1128,7 @@ function ProjectPageContent({
   latestVisibilityRevision: string
   competitorHistoryRevision: string
   overviewLoading: boolean
+  nextVisibilityCheckAt: string | null
   overviewError: boolean
   overviewRequested: boolean
   onRequestOverview: () => void
@@ -2440,6 +2447,14 @@ function ProjectPageContent({
             canEdit={canWrite && !isEmbed() && !isActiveMeasurementPlanLoading && !isActiveMeasurementPlanError}
             simpleOverview={(
               <>
+          {isEmbed() && nextVisibilityCheckAt && (
+            <p className="mb-3 text-copy-14 text-secondary">
+              Next scheduled check{' '}
+              <time className="text-heading" dateTime={nextVisibilityCheckAt}>
+                {formatZonedTimestamp(nextVisibilityCheckAt, Intl.DateTimeFormat().resolvedOptions().timeZone)}
+              </time>
+            </p>
+          )}
           <section className="mb-6">
             {selectedRunId ? (
               <CitationVisibilitySection key={selectedRunId} projectName={model.project.name} revision={latestVisibilityRevision} selectedRunId={selectedRunId} />

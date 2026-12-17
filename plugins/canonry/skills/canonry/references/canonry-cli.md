@@ -138,7 +138,8 @@ cnry start --embed --embed-allow-origin https://app.example.com   # daemon form 
 ```
 
 - **Framing:** emits `Content-Security-Policy: frame-ancestors <origins>` on the SPA document, **failing CLOSED to `frame-ancestors 'none'`** when no valid origins are configured (so a misconfigured embed is un-framable, not open to everyone). Origins must be bare `scheme://host[:port]` — paths, wildcards (`*.host`), and non-http(s) schemes are rejected. No `X-Frame-Options` is emitted (CSP is the single source of truth).
-- **Read-only is server-enforced:** embed mode adds NO write surface; the read-only API-key gate (403 on POST/PUT/PATCH/DELETE) is unchanged.
+- Simple dashboards show the next scheduled AI Visibility check in the viewer's local time. Read the same instant with `cnry get <project> nextVisibilityCheckAt`. It is null without a future enabled check.
+- An embed is read-only unless the proxy explicitly grants limited query editing.
 - **Cross-origin auth caveat:** the `SameSite=Lax` session cookie is NOT sent in a cross-site iframe and the shipped bundle has no API key. v1 works for a **same-origin** embed (cookie flows) OR a self-hosted build with a read-only `VITE_API_KEY` baked in (then client-visible). Do not loosen the cookie to `SameSite=None`.
 
 Production managed by PM2:
