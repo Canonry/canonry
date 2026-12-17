@@ -2094,9 +2094,11 @@ describe('same-date site audit selection', () => {
 
   it('scores default reads from the preferred scored crawl when the preferred crawl audited no page', async () => {
     // The fixture dates run A two minutes before the clock and run B one minute
-    // before it. At 00:01:30 UTC they fall on different dates, so each date below
-    // names the scan that answered, whatever time the test runs.
+    // before it. Built at 00:01:30 UTC, they fall on different dates. Read the
+    // next day, no date below is the clock's, so each date names the scan that
+    // answered, whatever time the test runs.
     await rebuildCtxAt('2026-12-17T00:01:30.000Z')
+    vi.setSystemTime(new Date('2026-12-18T12:00:00.000Z'))
     const crawlOnly = seedCrawlOnlyScan('2030-04-12T09:00:00.000Z', 30)
     const score = (await get<SiteAuditScoreDto>('/api/v1/projects/tech-aeo/technical-aeo')).body
     // The reason says this is a fallback, and the date is the scored scan's own.
