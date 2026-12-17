@@ -1714,14 +1714,19 @@ test('keeps the first saved answer mounted while a completed run refreshes the p
 })
 
 
-test.each([false, true])('refuses a stale successful preview after a failed refresh and allows recovery (retry: %s)', async retry => {
+test.each([false, true])('blocks a failed preview refresh and shows the new workload before launch (retry: %s)', async retry => {
   let previewFailed = false
+  let republished = false
+  const plannedQueries = [{ id: 'saved-query', query: 'best local dentist' }, { id: 'new-query', query: 'weekend dental offices' }]
   const { queryClient, projectName, requests } = renderProjectSetup({
     panel: false,
     queryResponse: () => jsonResponse([{ id: 'saved-query', query: 'best local dentist' }]),
     previewResponse: () => previewFailed
       ? jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'Preview unavailable' } }, 503)
-      : jsonResponse(runPreviewFixture(1)),
+      : jsonResponse(republished ? {
+          ...runPreviewFixture(2), mode: 'advanced', revision: 5, assignmentCount: 2, plannedQueries,
+          queryClasses: [{ queryClass: 'non-brand', queryCount: 2, assignmentCount: 2 }], previewToken: 'b'.repeat(64),
+        } : runPreviewFixture(1)),
     runResponse: () => jsonResponse(runDetailDtoSchema.parse({ id: 'failed-run', projectId: 'project_citypoint', kind: 'answer-visibility', status: 'failed', createdAt: '2026-09-05T12:00:00Z', error: { message: 'Provider authentication failed' }, snapshots: [] })),
   })
   fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
@@ -1741,10 +1746,18 @@ test.each([false, true])('refuses a stale successful preview after a failed refr
   expect(launches()).toHaveLength(retry ? 1 : 0)
 
   previewFailed = false
+  republished = true
   fireEvent.click(screen.getByRole('button', { name: 'Refresh check details' }))
   await waitFor(() => expect(screen.getByRole('button', { name: actionName })).toHaveProperty('disabled', false))
+  const review = within(screen.getByRole('region', { name: 'Check details' }))
+  expect(review.getByText(/Published plan · revision 5/)).toBeTruthy()
+  expect(review.getByText((_, element) => element?.tagName === 'P' && element.textContent === '2 answers')).toBeTruthy()
+  fireEvent.click(review.getByText('Review saved queries', { selector: 'summary' }))
+  expect(review.getByText('weekend dental offices')).toBeTruthy()
+  if (retry) expect(screen.getByText('Provider authentication failed')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: actionName }))
   await waitFor(() => expect(launches()).toHaveLength(retry ? 2 : 1))
+  expect(JSON.parse(String(launches().at(-1)?.body))).toEqual({ previewToken: 'b'.repeat(64) })
 })
 
 

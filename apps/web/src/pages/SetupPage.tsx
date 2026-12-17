@@ -1304,7 +1304,15 @@ function ReadySetupPage({
                       ? 'Review the connection, then retry.'
                       : 'Ask an administrator to review the provider and query configuration.'}</p>
                 </div>
-                {runPreview.isError && !isDashboardManagedSweeps() ? <RunPreviewSummary preview={runPreview.data} pending={runPreview.isFetching} failed onRetry={() => { void runPreview.refetch() }} /> : null}
+                {isAdmin && !isDashboardManagedSweeps() ? (
+                  <RunPreviewSummary
+                    preview={runPreview.data}
+                    pending={runPreview.isFetching}
+                    failed={runPreview.isError}
+                    onRetry={() => { void runPreview.refetch() }}
+                    queryReview={{ projectName: createdProjectName, saved: durableQueries }}
+                  />
+                ) : null}
                 <div className="setup-nav">
                   {isAdmin && !isDashboardManagedSweeps() ? (
                     <Button type="button" variant="outline" onClick={engines.repairConnection}>Repair connection</Button>
