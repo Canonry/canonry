@@ -109,8 +109,10 @@ test('the panel names the project and freezes each prompt’s scope while the re
   await act(async () => { await router.navigate({ to: '.', search: { queryClass: 'branded' } }) })
   expect(screen.getByText('Citypoint Dental · Whole site · Branded')).toBeTruthy()
   expect(screen.getByText('Whole site · All queries')).toBeTruthy()
+  fireEvent.change(input, { target: { value: 'A different question for later' } })
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
   await waitFor(() => expect(prompt).toHaveBeenCalledTimes(2))
+  expect(input.value).toBe('A different question for later')
   expect(prompt.mock.lastCall?.[0]).toMatchObject({
     prompt: 'Show the dates for this comparison', scope: 'read-only',
     context: { view: 'visibility', selection: { scope: 'project', queryClass: 'all' } },

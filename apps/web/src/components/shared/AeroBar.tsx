@@ -698,7 +698,8 @@ export function AeroBar({ projectName, projectLabel = projectName, context, prev
     }
   }, [projectName])
 
-  async function send(promptText: string, turnContext = context) {
+  async function send(promptText: string, previousTurn?: NonNullable<typeof retry>) {
+    const turnContext = previousTurn ? previousTurn.context : context
     const trimmed = promptText.trim()
     if (!trimmed || awaitingConversation || historyOpen || streaming || abortRef.current || changingConversation || conversationOperation.current || serverBusy || !ready) return
     if (preview) {
@@ -721,7 +722,7 @@ export function AeroBar({ projectName, projectLabel = projectName, context, prev
     setNotice(null)
     setReviewSweep(false)
     setRetry({ prompt: trimmed, context: turnContext, conversationId })
-    setDraft('')
+    if (!previousTurn) setDraft('')
     setStreaming(true)
     setTurnEnded(false)
     setStreamingText('')
@@ -1119,7 +1120,7 @@ export function AeroBar({ projectName, projectLabel = projectName, context, prev
                 <span className="flex-1">{chatgptError?.text ?? error ?? notice}</span>
                 {chatgptError ? <ChatGptTurnErrorAction kind={chatgptError.kind} plan={chatgpt} /> : null}
                 {retry && retryMatches && !historyOpen && !streaming && (!chatgptError || chatgptError.kind === 'unavailable' || chatgptError.kind === 'failed') && (
-                  <Button variant="outline" size="sm" disabled={busy || awaitingConversation} onClick={() => { void send(retry.prompt, retry.context) }}>Retry</Button>
+                  <Button variant="outline" size="sm" disabled={busy || awaitingConversation} onClick={() => { void send(retry.prompt, retry) }}>Retry</Button>
                 )}
               </div>
             )}
