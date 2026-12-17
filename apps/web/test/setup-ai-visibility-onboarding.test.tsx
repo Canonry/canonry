@@ -48,7 +48,7 @@ function openRouterSettings(models: Array<{ id: string; displayName: string }>) 
 }
 
 function runPreviewFixture(queryCount: number, canStart = true) {
-  return { mode: 'simple', revision: null, queryCount, assignmentCount: null,
+  return { mode: 'simple', revision: null, previewToken: 'a'.repeat(64), queryCount, assignmentCount: null,
     queryClasses: [{ queryClass: 'non-brand', queryCount, assignmentCount: null }],
     requestCount: queryCount, expectedRequestCount: queryCount,
     engines: [{ provider: 'gemini', models: ['gemini-flash-latest'], requestCount: queryCount, expectedRequestCount: queryCount, available: true }],
@@ -426,7 +426,9 @@ test('launching from the tracker panel hands the queued run to the tracker', asy
 
   await waitFor(() => expect(panel.onLaunched).toHaveBeenCalledWith('panel-run'))
   expect(panel.onLaunched).toHaveBeenCalledTimes(1)
-  expect(requests.filter(request => request.method === 'POST' && request.path.endsWith('/runs'))).toHaveLength(1)
+  const launches = requests.filter(request => request.method === 'POST' && request.path.endsWith('/runs'))
+  expect(launches).toHaveLength(1)
+  expect(JSON.parse(String(launches[0]?.body))).toEqual({ previewToken: 'a'.repeat(64) })
   expect(panel.onClose).not.toHaveBeenCalled()
   expect(navigate).not.toHaveBeenCalled()
 })

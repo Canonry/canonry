@@ -263,6 +263,7 @@ function PanelSteps({ project, settings, refresh, initialStep, needsPublication,
     setRunError(null)
     try {
       const run = await triggerRunMutation.mutateAsync({
+        opts: { previewToken: runPreview.data.previewToken },
         projectName,
         projectLabel: brandLabel,
         sourceAction: 'setup-launch',

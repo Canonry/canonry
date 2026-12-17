@@ -3050,6 +3050,7 @@ const routeCatalog: OpenApiOperation[] = [
                 },
               },
               location: stringSchema,
+              previewToken: { ...stringSchema, description: 'For a default manual check only. Send the token returned by run-preview to reject a changed workload before queueing.' },
               allLocations: booleanSchema,
               noLocation: booleanSchema,
               dispatchMode: dispatchModeRequestSchema,
@@ -3082,7 +3083,7 @@ const routeCatalog: OpenApiOperation[] = [
         + 'Saving a new key, model or endpoint in a provider\'s settings lets the next run through at once, a probe is never '
         + 'refused, and `force: true` overrides. When only some providers keep failing, the run is queued without them instead.',
       ),
-      409: errorResponse('Run already in progress.'),
+      409: errorResponse('Run already in progress or the reviewed workload changed.'),
       503: errorResponse('No runnable answer provider is configured.'),
     },
   },

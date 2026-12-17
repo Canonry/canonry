@@ -44,6 +44,7 @@ import {
 } from '@canonry/canonry-api-client/react-query'
 
 const simpleRunPreview = runPreviewDtoSchema.parse({
+  previewToken: 'a'.repeat(64),
   mode: 'simple', revision: null, queryCount: 1, assignmentCount: 1,
   queryClasses: [{ queryClass: 'non-brand', queryCount: 1, assignmentCount: 1 }],
   requestCount: 1, expectedRequestCount: 1,

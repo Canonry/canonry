@@ -1044,8 +1044,9 @@ export async function updateProject(projectName: string, updates: ProjectSetting
   })
 }
 
-export function triggerRun(name: string, opts?: { location?: string; allLocations?: boolean; noLocation?: boolean }): Promise<ApiRun> {
+export function triggerRun(name: string, opts?: { previewToken?: string; location?: string; allLocations?: boolean; noLocation?: boolean }): Promise<ApiRun> {
   const body: Record<string, unknown> = {}
+  if (opts?.previewToken) body.previewToken = opts.previewToken
   if (opts?.location) body.location = opts.location
   if (opts?.allLocations) body.allLocations = true
   if (opts?.noLocation) body.noLocation = true

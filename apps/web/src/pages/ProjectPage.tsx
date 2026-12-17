@@ -1917,6 +1917,7 @@ function ProjectPageContent({
     if (runPreview.isError || runPreview.isFetching || runPreview.data?.canStart !== true || sweepConfirmationProject !== projectName || !canWrite || !showVisibilityChecks || managedSweeps || triggerRunMutation.isPending || hasActiveVisibilitySweep || sweepsOnHold || !sweepPrerequisitesReady) return
     try {
       await triggerRunMutation.mutateAsync({
+        opts: { previewToken: runPreview.data.previewToken },
         projectName,
         projectLabel,
         sourceAction: 'project-run',

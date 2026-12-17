@@ -783,6 +783,7 @@ function ReadySetupPage({
     const plannedRequests = runPreview.data.requestCount
     try {
       const run = await triggerRunMutation.mutateAsync({
+        opts: { previewToken: runPreview.data.previewToken },
         projectName: createdProjectName,
         projectLabel: displayName || projectName || createdProjectName,
         sourceAction: 'setup-launch',

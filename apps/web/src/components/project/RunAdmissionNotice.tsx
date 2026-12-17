@@ -158,6 +158,10 @@ export function useRunPreview(projectName: string | null, enabled: boolean) {
   return useQuery({
     ...getApiV1ProjectsByNameRunPreviewOptions({ client: heyClient, path: { name: projectName ?? '' } }),
     enabled: enabled && Boolean(projectName), staleTime: 0, refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false,
+    select: preview => {
+      if (preview.canStart && !preview.previewToken) throw new Error('Update the server to review and start this check.')
+      return preview
+    },
     refetchInterval: query => nextProviderRetry(query.state.data?.admission),
   })
 }
