@@ -378,6 +378,8 @@ A route that does several items' work and answers 200 with one result each (`POS
 
 Use Zod schemas from `@canonry/canonry-contracts`. Parse with `.safeParse()`, throw `validationError()` on failure.
 
+Project names: `PUT /projects/:name` stores the path name as given (a space is fine; every printed command shell-quotes it), but refuses to create one that starts with `-` (`name-leading-dash`), since the CLI's parser reads it as options and every printed command names the project before its options. A project stored with such a name before still updates. `POST /projects` strips leading dashes, and `apply`'s schema refuses them.
+
 ### Typed responses (Critical)
 
 **Every new route MUST register a Zod schema for its response and reference it via `jsonResponse(...)`.** The SDK (`@canonry/canonry-api-client`) is regenerated from this spec on every `pnpm gen`; routes that return `rawJsonResponse(..., looseObjectSchema)` give web consumers `Record<string, unknown>` and silently break the end-to-end type pipeline.
