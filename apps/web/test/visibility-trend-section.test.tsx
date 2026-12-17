@@ -1100,6 +1100,25 @@ test('opens on non-brand answers with a class toggle, and reads each class from 
   expect(screen.queryByText(/27\.6%/)).toBeNull()
 })
 
+test('All omits an absent query type but retains historical answers outside the current basket', async () => {
+  let brandedHistory = false
+  onTestFinished(mockFetch(url => {
+    const queryClass = new URL(url, 'http://localhost').searchParams.get('queryClass')
+    const buckets = queryClass === 'non-brand' ? TWO_BUCKETS : brandedHistory ? [TWO_BUCKETS[0]!] : []
+    return jsonResponse({ ...metricsDto(buckets), queryClass })
+  }))
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(<QueryClientProvider client={client}>
+    <VisibilityTrendSection projectName="test-project" availableQueryClasses={['non-brand', 'all']} queryClass="all" />
+  </QueryClientProvider>)
+  const results = within(screen.getByRole('table', { name: 'Latest results by query type' }))
+  expect(await results.findByRole('cell', { name: '75.0% · non-brand queries 3 of 4 answers' })).toBeTruthy()
+  await waitFor(() => expect(results.queryByRole('row', { name: /^Branded queries/ })).toBeNull())
+  brandedHistory = true
+  await act(async () => { await client.invalidateQueries() })
+  expect(await results.findByRole('cell', { name: '25.0% · branded queries 1 of 4 answers' })).toBeTruthy()
+})
+
 test('keeps the pooled card, with no class toggle, when the project cannot split its queries', async () => {
   const urls: string[] = []
   const restore = mockFetch((url) => {

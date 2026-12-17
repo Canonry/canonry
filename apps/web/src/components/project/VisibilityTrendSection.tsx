@@ -2647,6 +2647,7 @@ export function VisibilityTrendSection({
             const queryClass = SPLIT_CLASSES[index]!
             const mismatch = read.data && read.data.queryClass !== queryClass
             const latest = !mismatch && !read.isError ? read.data?.buckets.at(-1) : undefined
+            if (read.isSuccess && !mismatch && !latest && availableQueryClasses && !availableQueryClasses.includes(queryClass)) return null
             return <tr key={queryClass} className="border-t border-default align-top">
               <th scope="row" className="py-3 pr-2 text-label-14">{REPORT_CLASS_LABEL[queryClass]}
                 {latest && <span className="block text-copy-13 text-secondary">{formatBucketDateLabel(latest)}</span>}
