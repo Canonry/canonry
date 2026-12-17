@@ -223,16 +223,63 @@ describe('buildCompetitorSuggestions', () => {
     ])
 
     const directory = await buildCompetitorSuggestions({
-      project, minAnswers: 1, mentionRanking: { ownNames: [project.label], limit: 10 },
+      project: { domain: 'harbordental.example', label: 'Harbor Dental' },
+      minAnswers: 1, mentionRanking: { ownNames: ['Harbor Dental'], limit: 10 },
       classifications: new Map(), claimedCompetitorAdds: new Set(), tracked: [],
       answers: [
-        answer('a1', 'run-1', 'Try [Smile Works](https://bestdentists.example/smile) and [Bright Dental](https://bestdentists.example/bright). Compare opening times and accepted insurance before booking.', ['bestdentists.example']),
-        answer('a2', 'run-2', 'I recommend Smile Works for Saturday appointments.', []),
+        answer('a1', 'run-1', [
+          'Try [Smile Works](https://yelp.com/biz/smile) and [Bright Dental](https://yelp.com/biz/bright) for weekend appointments.',
+          'Check the listings on **Yelp** and call to confirm insurance coverage before booking.',
+          '- **Open Now**: Availability depends on the location.',
+          '- **Cost**: Ask the office for a written estimate.',
+          '- **Cons**: Weekend slots fill up quickly.',
+          '**Sources**:',
+          '- [Riverside Dentistry](https://riversidedentistry.example/insurance)',
+        ].join('\n'), ['yelp.com', 'riversidedentistry.example']),
+        answer('a2', 'run-2', [
+          'I recommend Smile Works for Saturday appointments. Harbor Dental is open on weekdays.',
+          '- **Oak Street Dental:** Call ahead for emergency visits.',
+          '  - **Insurance Accepted:** PPO dental plans only.',
+          '  - **Office Hours:** Weekdays only.',
+          '  - **Phone Number:** 212-555-1234.',
+          '  - **Price Range:** $35 to $90.',
+          '  - **Wait Times:** Shorter in the morning.',
+          '  - **Online Booking:** Open to existing patients.',
+          '  - **Wheelchair Accessible:** Entrance on Oak Street.',
+          '  - **Specialties:** Dental implants and restorative dentistry.',
+          'Sources: [Riverside Dentistry](https://riversidedentistry.example/emergencies)',
+        ].join('\n'), ['riversidedentistry.example']),
+        answer('a3', 'run-3', [
+          'If you need a second opinion first, these online services offer video consultations.',
+          '- **Harbor** offers a free initial assessment.',
+          '- **Bright**',
+          '- **Dental Arts**',
+          '### Sources and References',
+          '- [Riverside Dentistry](https://riversidedentistry.example/video)',
+        ].join('\n'), ['riversidedentistry.example']),
+        answer('a4', 'run-3', [
+          'Ask the dentist for a detailed estimate before agreeing to any treatment.',
+          '[{"sources":[{"title":"Smile Works","url":"https://smileworks.example/fees"}]}]',
+          '{',
+          '  "sources": [',
+          '    {',
+          '      "title": "Bright Dental",',
+          '      "url": "https://brightdental.example/fees"',
+          '    }',
+          '  ]',
+          '}',
+          '**Source:**',
+          '- [Riverside Dentistry](https://riversidedentistry.example/fees)',
+        ].join('\n'), ['riversidedentistry.example']),
       ],
     })
     expect(directory.mostMentioned).toEqual([
       { name: 'Smile Works', answerCount: 2, domain: null, citingAnswers: null },
+      { name: 'Bright', answerCount: 1, domain: null, citingAnswers: null },
       { name: 'Bright Dental', answerCount: 1, domain: null, citingAnswers: null },
+      { name: 'Dental Arts', answerCount: 1, domain: null, citingAnswers: null },
+      { name: 'Harbor', answerCount: 1, domain: null, citingAnswers: null },
+      { name: 'Oak Street Dental', answerCount: 1, domain: null, citingAnswers: null },
     ])
 
     const withUnresolved = await buildCompetitorSuggestions({

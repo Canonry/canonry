@@ -3,6 +3,7 @@ import {
   answerProseForMentions,
   brandKeyFromText,
   brandLabelFromDomain,
+  brandWords,
   compareText,
   compileBrandAliases,
   competitorBrandAliases,
@@ -18,6 +19,7 @@ import {
   MIN_BRAND_ALIAS_KEY_LENGTH,
   normalizeCompetitorDomain,
   SOURCE_CATEGORY_RULES,
+  type BrandAliasMatcher,
   type CompetitorSuggestion,
   type MentionedCompetitor,
 } from '@canonry/canonry-contracts'
@@ -32,12 +34,18 @@ const sourceNames = new Set([
 // Bold labels and calls to action frequently repeat across unrelated answers.
 // They can introduce a recommendation, but aren't themselves company names.
 const instruction = /^(?:choose|pick|use|try|consider|avoid|go with|compare|look for|recommended for)\b/iu
-const section = /(?:^|\s)(?:tradeoffs?|features|advantages|disadvantages|drawbacks|highlights|limitations|alternatives|recommendations|pricing|pricing plans|use cases|verdict|winner|pros and cons|steps|reviews|coverage|availability|considerations|benefits|options|costs|tips|summary|checklist|conclusion|overview)$/iu
+const section = /(?:^|\s)(?:tradeoffs?|features|advantages|disadvantages|drawbacks|highlights|limitations|alternatives|recommendations|pricing|pricing plans|use cases|verdict|winner|pros and cons|steps|reviews|coverage|availability|considerations|benefits|options|costs|tips|summary|checklist|conclusion|overview|hours|(?:phone|fax|contact) number|(?:price|cost) range|(?:insurance|plans?) accepted)$/iu
 const recommendation = /\b(?:[Rr]ecommend|[Cc]hoose|[Tt]ry|[Cc]onsider|[Pp]ick|[Uu]se)\s+(\p{Lu}[\p{L}\p{N}'’-]+(?:[ \t]+\p{Lu}[\p{L}\p{N}'’-]+){0,4})/gu
-const field = /^(?:services?|address|phone|rating|contact|hours|location|website|sources?|references|calendar sync|book online|book now|learn more|read more|visit website|click here|contact us|call now|request a quote)$/iu
+const fields = new Set([
+  'service', 'services', 'specialties', 'address', 'phone', 'rating', 'contact', 'location', 'website',
+  'source', 'sources', 'references', 'calendar sync', 'online booking', 'wait time', 'wait times',
+  'wheelchair accessible', 'accessibility', 'book online', 'book now', 'learn more', 'read more',
+  'visit website', 'click here', 'contact us', 'call now', 'request a quote', 'cost', 'pros', 'cons',
+  'free trial', 'open now', 'good fit',
+])
 
 function plausibleName(name: string): boolean {
-  return !instruction.test(name) && !section.test(name) && !field.test(name) && isAutoAliasNameShaped(name)
+  return !instruction.test(name) && !section.test(name) && !fields.has(name.toLowerCase()) && isAutoAliasNameShaped(name)
 }
 
 /** Keep examples, structured source metadata and URLs out of name discovery. */
@@ -51,14 +59,26 @@ function answerBody(text: string | null): string {
   }
   const lines: string[] = []
   let fenced = false
+  let jsonDepth = 0
   for (const line of text.split('\n')) {
     const trimmed = line.trim()
     if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
       fenced = !fenced
       continue
     }
-    if (fenced || (trimmed.startsWith('{') && trimmed.endsWith('}'))) continue
-    if (/^(?:#{1,6}\s+)?(?:\*\*)?(?:sources|references|citations):?(?:\*\*)?$/iu.test(trimmed)) break
+    if (fenced) continue
+    // A response can append a pretty-printed source object after its prose.
+    if (jsonDepth || trimmed.startsWith('{') || /^\[\s*(?:[{"]|$)/u.test(trimmed)) {
+      for (const token of trimmed.match(/"(?:\\.|[^"\\])*"|[{}[\]]/gu) ?? []) {
+        if (token === '{' || token === '[') jsonDepth++
+        if (token === '}' || token === ']') jsonDepth = Math.max(0, jsonDepth - 1)
+      }
+      continue
+    }
+    const heading = trimmed.replace(/^#{1,6}\s+/u, '').replaceAll('**', '').replaceAll('__', '')
+    if (/^(?:sources|references|citations)(?:\s+(?:and|&)\s+(?:sources|references|citations))?\s*(?::|$)/iu.test(heading)) break
+    if (/^source\s*:?$/iu.test(heading)) break
+    if (/^source\s*:/iu.test(heading)) continue
     lines.push(line)
   }
   return lines.join('\n')
@@ -72,13 +92,39 @@ function possibleNames(text: string): string[] {
     const bare = /^(?:[-*•]|\d+[.)])\s+([^*:]{3,52})$/u.exec(line.trim())?.[1]
     if (bare) names.push(bare.trim())
     for (const match of line.matchAll(recommendation)) names.push(match[1]!)
-    const item = line.replace(/^\s*[-*]\s+\*\*([^*]{1,52}):\*\*/u, '')
+    // A list item's separator can sit on either side of the closing bold mark.
+    const item = line.replace(/\*\*([^*]{1,52}):\*\*/gu, '**$1**:')
     names.push(...extractBusinessNameCandidates(item))
   }
   return names
 }
 
 type Site = { name: string; domain: string; citingAnswers: number; trusted: boolean }
+
+/** A short name earns credit only when written independently of a longer
+ * identity, including our own. Keep the canonical matcher's word boundaries. */
+function distinctMentionKeys(matcher: BrandAliasMatcher, prose: string): Set<string> {
+  const found = new Set<string>()
+  for (const line of prose.split('\n')) {
+    const words = brandWords(line)
+    for (let start = 0; start < words.length; start++) {
+      let candidate = ''
+      let match = ''
+      let last = start
+      for (let end = start; end < words.length; end++) {
+        candidate += words[end]
+        if (matcher.keys.has(candidate)) {
+          match = candidate
+          last = end
+        }
+        if (candidate.length >= matcher.longest) break
+      }
+      if (match) found.add(match)
+      start = last
+    }
+  }
+  return found
+}
 
 /** Discover spellings before counting, so an unformatted mention in an earlier
  * answer gets the same credit as a later heading. No guessed domain or pin. */
@@ -108,7 +154,9 @@ export async function rankMentionedCompetitors(
     if (!trusted) {
       if ((surface && surface !== 'unknown') || excluded.has(brandKeyFromText(domainName))
         || candidate?.reason === 'shared-host' || candidate?.reason === 'claimed-by-alias') {
-        for (const alias of [...aliases, ...paired.map(item => item.name)]) excluded.add(brandKeyFromText(alias))
+        // Directory listings name real businesses on a third-party site.
+        // Exclude the host's names, leaving unrelated labels unlinked.
+        for (const alias of aliases) excluded.add(brandKeyFromText(alias))
         continue
       }
     }
@@ -154,18 +202,17 @@ export async function rankMentionedCompetitors(
       names.set(key, name)
     }
   }
-  const matcher = compileBrandAliases([...sites.keys(), ...names.keys()])
+  const matcher = compileBrandAliases([...sites.keys(), ...names.keys(), ...own.keys])
   const rows = new Map<string, MentionedCompetitor>()
   for (const answer of answers) {
     await yieldToEventLoop()
     const seen = new Set<string>()
-    const matches = aliasOccurrencesAsWritten(matcher, answerProseForMentions(answer))
-    for (const [key, occurrences] of matches) {
+    for (const key of distinctMentionKeys(matcher, answerProseForMentions(answer))) {
       const site = sites.get(key)
       const identity = site?.domain ?? key
       if (seen.has(identity) || (!site?.trusted && excluded.has(key)) || own.keys.has(key)) continue
-      const name = site?.name ?? names.get(key) ?? occurrences[0]!.join(' ')
-      if (matcherMatchesText(own, name)) continue
+      const name = site?.name ?? names.get(key)
+      if (!name || matcherMatchesText(own, name)) continue
       seen.add(identity)
       const row = rows.get(identity) ?? {
         name, answerCount: 0, domain: site?.domain ?? null, citingAnswers: site?.citingAnswers ?? null,
