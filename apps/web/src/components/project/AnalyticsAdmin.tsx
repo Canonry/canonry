@@ -107,6 +107,7 @@ function ProviderRow({ projectName, provider, descriptor, connections, propertie
   const connectLabel = (connection ? 'Reconnect ' : 'Connect ') + name
   const disconnectLabel = 'Disconnect ' + name
   const running = (c: WebAnalyticsConnectionDto) => c.lastSync?.status === RunStatuses.running
+  const canSync = available && (selection ? Boolean(connection) : connections.length > 0)
   const syncing = selection ? Boolean(connection && running(connection)) : connections.some(running)
   const action = review?.action
   const requestedDays = initialDays !== undefined && Number.isInteger(initialDays) && initialDays > 0 ? initialDays : WEB_ANALYTICS_DEFAULT_SYNC_DAYS
@@ -236,7 +237,7 @@ function ProviderRow({ projectName, provider, descriptor, connections, propertie
         {fromProject && <p className="max-w-prose text-copy-13 text-secondary">
           This Property uses landing pages matched from the whole project. Select Whole project to manage that connection or connect a separate account here.
         </p>}
-        {connection && available && <label className="flex flex-wrap items-center gap-2 text-label-13 text-secondary">
+        {canSync && <label className="flex flex-wrap items-center gap-2 text-label-13 text-secondary">
           {name} sync period
           <select className="setup-input max-w-full" disabled={busy} value={days} onChange={event => setDays(Number(event.target.value))}>
             {periods.map(value => <option key={value} value={value}>{value} days</option>)}
@@ -249,7 +250,7 @@ function ProviderRow({ projectName, provider, descriptor, connections, propertie
         {connection?.lastSync?.error && <p className="max-w-prose break-words text-copy-13 text-negative">{connection.lastSync.error}</p>}
       </div>
       <div className="flex flex-wrap gap-2">
-        {available && connection && <Button type="button" size="sm" variant="outline" disabled={syncing}
+        {canSync && <Button type="button" size="sm" variant="outline" disabled={syncing}
           aria-label={syncLabel} onClick={e => open('sync', e.currentTarget)}>{syncing ? 'Syncing…' : selection ? 'Sync' : 'Sync all'}</Button>}
         {available && <Button type="button" size="sm" variant="outline" aria-label={connectLabel}
           onClick={e => open('connect', e.currentTarget)}>{connection ? 'Reconnect' : 'Connect'}</Button>}
@@ -272,6 +273,11 @@ function ProviderRow({ projectName, provider, descriptor, connections, propertie
           <Dialog.Description className="mt-2 break-words text-copy-14 text-secondary">
             {projectName} · {action === 'sync' && !selection ? 'All connections, including every linked Property' : scope}
           </Dialog.Description>
+          {action === 'sync' && !selection && !stale && (
+            <ul className="mt-2 list-inside list-disc break-words text-copy-14 text-primary">
+              {connections.map(row => <li key={row.targetKey ?? ''}>{scopes.get(row.targetKey ?? '')}</li>)}
+            </ul>
+          )}
           <form onSubmit={event => { void submit(event) }} autoComplete="off" className="mt-4 space-y-4">
             {stale && !busy ? <p role="alert" className="text-copy-14 text-negative">The connection or Property changed. Close and review the current settings.</p>
               : action === 'connect' && descriptor ? <ConnectionFields descriptor={descriptor} connection={connection} busy={busy} />
