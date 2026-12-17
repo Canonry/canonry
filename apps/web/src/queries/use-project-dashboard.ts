@@ -141,6 +141,9 @@ export function useProjectDashboard(
     // The schedule may have changed while this tab was closed, without
     // changing the latest completed run that keys the cached evidence.
     staleTime: options.watchVisibilitySchedule ? 0 : STATIC_VISIBILITY_STALE_MS,
+    // The due-time read may hit the proxy cache before the scheduler advances.
+    // Reconcile on the visible embed only, even when no new run completes.
+    refetchInterval: options.watchVisibilitySchedule ? 5 * 60_000 : false,
     refetchOnWindowFocus: 'always',
   })
   const overview = overviewQuery.data?.overview
