@@ -356,8 +356,12 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
   function reviewRevision(stored: WebAnalyticsStoredConnection, sync: WebAnalyticsConnectionDto['lastSync']): string {
     // An older sync can still commit after a newer one fails or is cancelled.
     const completed = sync && sync.status !== RunStatuses.completed ? lastCompletedSync(stored)?.runId : undefined
+    const provider = findWebAnalyticsProvider(stored.provider, providers)
+    const key = stored.revision?.split('.')[0]
+    // An external edit can leave both the old binding and its timestamp intact.
+    const binding = provider && key ? boundRevision(provider, stored, key) : undefined
     return crypto.createHash('sha256').update(JSON.stringify([
-      stored.projectId, stored.provider, rowKey(stored.targetKey), sourceRevision(stored),
+      stored.projectId, stored.provider, rowKey(stored.targetKey), sourceRevision(stored), binding,
       stored.updatedAt, sync?.runId, sync?.status, completed,
     ])).digest('hex')
   }
@@ -372,10 +376,11 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
     }
   }
 
-  function connectionDto(stored: WebAnalyticsStoredConnection, provider: WebAnalyticsProviderDefinition | undefined): WebAnalyticsConnectionDto {
-    if (provider) checkSource(provider, stored)
+  function connectionDto(stored: WebAnalyticsStoredConnection, provider: WebAnalyticsProviderDefinition | undefined, includeConflicts = false): WebAnalyticsConnectionDto {
+    const reconnectRequired = includeConflicts && provider && !matchesSource(provider, stored)
+    if (provider && !reconnectRequired) checkSource(provider, stored)
     const sync = lastSync(stored)
-    const span = app.db.select({ from: sql<string | null>`MIN(${webAnalyticsDailyTotals.date})`, through: sql<string | null>`MAX(${webAnalyticsDailyTotals.date})` })
+    const span = reconnectRequired ? undefined : app.db.select({ from: sql<string | null>`MIN(${webAnalyticsDailyTotals.date})`, through: sql<string | null>`MAX(${webAnalyticsDailyTotals.date})` })
       .from(webAnalyticsDailyTotals)
       .where(revisionScope(webAnalyticsDailyTotals, stored))
       .get()
@@ -388,7 +393,8 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
       settings: provider ? publicSettings(provider.descriptor, stored) : {},
       connectedAt: stored.connectedAt,
       updatedAt: stored.updatedAt,
-      lastSync: sync,
+      ...(reconnectRequired && { reconnectRequired: true }),
+      lastSync: reconnectRequired ? null : sync,
       dataFrom: span?.from ?? null,
       dataThrough: span?.through ?? null,
     }
@@ -515,13 +521,13 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
   }))
 
   // GET /projects/:name/web-analytics/status
-  app.get<{ Params: { name: string } }>('/projects/:name/web-analytics/status', async (request): Promise<WebAnalyticsStatusResponse> => {
+  app.get<{ Params: { name: string }; Querystring: { includeConflicts?: string } }>('/projects/:name/web-analytics/status', async (request): Promise<WebAnalyticsStatusResponse> => {
     const project = resolveProject(app.db, request.params.name)
     const stored = opts.webAnalyticsCredentialStore?.list(project.id) ?? []
     return {
       connections: [...stored]
         .sort((a, b) => a.provider.localeCompare(b.provider) || rowKey(a.targetKey).localeCompare(rowKey(b.targetKey)))
-        .map(connection => connectionDto(connection, findWebAnalyticsProvider(connection.provider, providers))),
+        .map(connection => connectionDto(connection, findWebAnalyticsProvider(connection.provider, providers), request.query.includeConflicts === 'true')),
     }
   })
 

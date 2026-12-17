@@ -69,7 +69,7 @@ function Report({ projectName, connection, targetKey, window, revision, property
 
 function useConnections(projectName: string, enabled = true) {
   return useQuery({
-    ...getApiV1ProjectsByNameWebAnalyticsStatusOptions({ client: heyClient, path: { name: projectName } }),
+    ...getApiV1ProjectsByNameWebAnalyticsStatusOptions({ client: heyClient, path: { name: projectName }, query: { includeConflicts: true } }),
     enabled, staleTime: 0, refetchOnWindowFocus: true, retry: false,
   })
 }
@@ -151,7 +151,9 @@ export function AnalyticsSources({ projectName, selected, onChange, window, peri
     {plan.isError && !google && <p role="alert" className="text-copy-14 text-negative">
       Could not check Properties. <Button size="sm" variant="ghost" onClick={() => { void plan.refetch() }}>Retry</Button>
     </p>}
-    {google ? children : conflict ? null : connection ? (
+    {google ? children : conflict ? null : connection?.reconnectRequired ? (
+      <p role="alert" className="text-copy-14 text-negative">The {connection.displayName} source changed. Reconnect it in Project settings to resume reporting.</p>
+    ) : connection ? (
       <Report key={JSON.stringify([active, target, window, connection.updatedAt])} projectName={projectName}
         connection={connection} property={target ? properties.get(target) : undefined} targetKey={target} window={window} revision={plan.data?.active?.revision} />
     ) : target && plan.isLoading ? <p role="status">Loading properties…</p>

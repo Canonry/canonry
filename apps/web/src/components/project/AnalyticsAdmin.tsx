@@ -107,7 +107,8 @@ function ProviderRow({ projectName, provider, descriptor, connections, propertie
   const connectLabel = (connection ? 'Reconnect ' : 'Connect ') + name
   const disconnectLabel = 'Disconnect ' + name
   const running = (c: WebAnalyticsConnectionDto) => c.lastSync?.status === RunStatuses.running
-  const canSync = available && (selection ? Boolean(connection) : connections.length > 0)
+  const syncTargets = selection ? connections.filter(row => row.targetKey === selection) : connections
+  const canSync = available && syncTargets.length > 0 && !syncTargets.some(row => row.reconnectRequired)
   const syncing = selection ? Boolean(connection && running(connection)) : connections.some(running)
   const action = review?.action
   const requestedDays = initialDays !== undefined && Number.isInteger(initialDays) && initialDays > 0 ? initialDays : WEB_ANALYTICS_DEFAULT_SYNC_DAYS
@@ -118,7 +119,7 @@ function ProviderRow({ projectName, provider, descriptor, connections, propertie
   function reviewRevision(operation: Action, rows: WebAnalyticsConnectionDto[]) {
     const all = operation === 'sync' && !selection
     const affected = rows.filter(row => row.provider === provider && (all || (row.targetKey ?? '') === selection))
-      .map(row => JSON.stringify([row.targetKey, row.revision, row.updatedAt, row.lastSync?.runId, row.lastSync?.status]))
+      .map(row => JSON.stringify([row.targetKey, row.revision, row.reconnectRequired, row.updatedAt, row.lastSync?.runId, row.lastSync?.status]))
       .sort()
     return JSON.stringify([planRevision, descriptor, selection, operation, days, affected])
   }
@@ -152,7 +153,7 @@ function ProviderRow({ projectName, provider, descriptor, connections, propertie
       for (const input of form.querySelectorAll<HTMLInputElement>('input[type=password]')) input.value = ''
       const opts = { client: heyClient, path, throwOnError: true, cache: 'no-store', signal: check.signal } as const
       const [status, plan] = await Promise.all([
-        getApiV1ProjectsByNameWebAnalyticsStatus(opts),
+        getApiV1ProjectsByNameWebAnalyticsStatus({ ...opts, query: { includeConflicts: true } }),
         getApiV1ProjectsByNameMeasurementPlan(opts),
       ])
       if (check.signal.aborted || !mounted.current || isEmbed() || isPublicDemo()) return
@@ -223,15 +224,15 @@ function ProviderRow({ projectName, provider, descriptor, connections, propertie
         <div className="flex flex-wrap items-center gap-2">
           <h4 ref={heading} tabIndex={-1} className="text-heading-14 text-heading">{name}</h4>
           {descriptor && <InfoTooltip text={descriptor.description} />}
-          <ToneBadge tone={!available ? 'caution' : connection ? 'positive' : 'neutral'}>
-            {!available ? 'Unavailable' : connection ? 'Connected' : fromProject ? 'Uses project data' : 'Not connected'}
+          <ToneBadge tone={!available || connection?.reconnectRequired ? 'caution' : connection ? 'positive' : 'neutral'}>
+            {!available ? 'Unavailable' : connection?.reconnectRequired ? 'Reconnect required' : connection ? 'Connected' : fromProject ? 'Uses project data' : 'Not connected'}
           </ToneBadge>
         </div>
         {(scopes.size > 1 || selection) && <select aria-label={name + ' scope'} value={selection}
           className="setup-input max-w-full" onChange={event => setSelection(event.target.value)}>
           {!scopes.has(selection) && <option disabled value={selection}>Unavailable Property</option>}
           {Array.from(scopes, ([key, label]) => <option key={key} value={key}>
-            {label}{byScope.has(key) ? ' · Connected' : ''}
+            {label}{byScope.get(key)?.reconnectRequired ? ' · Reconnect required' : byScope.has(key) ? ' · Connected' : ''}
           </option>)}
         </select>}
         {fromProject && <p className="max-w-prose text-copy-13 text-secondary">
@@ -243,7 +244,8 @@ function ProviderRow({ projectName, provider, descriptor, connections, propertie
             {periods.map(value => <option key={value} value={value}>{value} days</option>)}
           </select>
         </label>}
-        {connection && <p className="text-copy-13 text-secondary">
+        {connection?.reconnectRequired ? <p className="text-copy-13 text-caution">The source changed. Reconnect to resume reporting.</p>
+          : connection && <p className="text-copy-13 text-secondary">
           {connection.dataThrough ? 'Data through ' + connection.dataThrough : 'No stored data'}
           {connection.lastSync && ' · Last sync ' + connection.lastSync.status}
         </p>}

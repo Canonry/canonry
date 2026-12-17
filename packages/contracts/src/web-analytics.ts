@@ -145,6 +145,8 @@ export type WebAnalyticsLastSync = z.infer<typeof webAnalyticsLastSyncSchema>
 /** One provider connection of a project. Secrets never appear. */
 export const webAnalyticsConnectionDtoSchema = z.object({
   provider: z.string(),
+  /** Source binding changed. Only review and recovery are available. */
+  reconnectRequired: z.boolean().optional(),
   /** Opaque precondition for connect and disconnect. Older hosts omit it. */
   revision: z.string().min(1).optional(),
   /** The Property the connection is bound to; null for the project-wide connection. */

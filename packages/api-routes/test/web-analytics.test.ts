@@ -663,6 +663,38 @@ describe('web analytics Properties of an Advanced portfolio', () => {
   const connectProperty = (app: Awaited<ReturnType<typeof buildApp>>['app'], targetKey: string, apiKey: string) =>
     app.inject({ method: 'POST', url: '/projects/site/web-analytics/connect', payload: { provider: 'amplitude', targetKey, credentials: { apiKey, secretKey: SECRET_KEY } } })
 
+  it('recovers a changed Property with a fresh revision and keeps sibling reports available', async () => {
+    const { app, db, store, projectId } = await buildApp()
+    publishTwoSites(db, projectId)
+    await connectProperty(app, 'harbor', 'harbor-key')
+    await connectProperty(app, 'bayside', 'bayside-key')
+    const sync = await app.inject({ method: 'POST', url: '/projects/site/web-analytics/sync', payload: { days: 3 } })
+    expect(sync.statusCode).toBe(200)
+    const status = '/projects/site/web-analytics/status'
+    const review = async () => (await app.inject(status + '?includeConflicts=true')).json<WebAnalyticsStatusResponse>()
+    const original = (await review()).connections[1]!
+    store.entries[0]!.credentials.apiKey = 'edited-on-disk'
+    const refused = await app.inject(status)
+    expect(refused.statusCode).toBe(409)
+    expect(refused.json().error).toMatchObject({ code: 'CONFLICT', details: { reason: 'web-analytics-connection-changed' } })
+    const response = await app.inject(status + '?includeConflicts=true')
+    expect(response.statusCode).toBe(200)
+    expect(response.body).not.toContain('edited-on-disk')
+    const [healthy, changed] = response.json<WebAnalyticsStatusResponse>().connections
+    expect(healthy).toMatchObject({ targetKey: 'bayside', dataThrough: '2026-11-30', lastSync: { status: 'completed' } })
+    expect(changed).toMatchObject({ targetKey: 'harbor', reconnectRequired: true, dataThrough: null, dataFrom: null, lastSync: null })
+    const repair = (expectedRevision: string) => app.inject({
+      method: 'POST', url: '/projects/site/web-analytics/connect',
+      payload: { provider: 'amplitude', targetKey: 'harbor', expectedRevision, credentials: { apiKey: 'new-harbor', secretKey: SECRET_KEY } },
+    })
+    const stale = await repair(original.revision!)
+    expect(stale.statusCode).toBe(409)
+    expect(stale.json().error).toMatchObject({ code: 'CONFLICT', details: { reason: 'web-analytics-connection-changed' } })
+    expect((await repair(changed!.revision!)).json()).toMatchObject({ clearedStoredData: true })
+    expect((await app.inject(status)).statusCode).toBe(200)
+    expect((await review()).connections[0]).toEqual(healthy)
+  })
+
   it('only recommends connecting when the host can store credentials', async () => {
     const { app, db, projectId } = await buildApp({ withoutStore: true })
     publishTwoSites(db, projectId)

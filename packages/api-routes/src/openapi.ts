@@ -8162,10 +8162,14 @@ const routeCatalog: OpenApiOperation[] = [
     summary: 'Web analytics connections, settings, last sync and stored date span',
     description: 'One entry per connection: per provider, and per Property for connections bound to one (targetKey). Secrets are never returned. Stored data only.',
     tags: ['web-analytics'],
-    parameters: [nameParameter],
+    parameters: [
+      nameParameter,
+      { name: 'includeConflicts', in: 'query', schema: { type: 'boolean' }, description: 'Return changed sources for recovery with reconnectRequired and no saved data or sync details.' },
+    ],
     responses: {
       200: jsonResponse('Connections returned.', 'WebAnalyticsStatusResponse'),
       404: errorResponse('Project not found.'),
+      409: errorResponse('The source changed or the host must reload configuration.'),
     },
   },
   {
