@@ -607,4 +607,52 @@ describe('traffic.source.sync-schedule beside the traffic freshness checks', () 
     expect(scheduled['traffic.source.sync-lag']).toMatchObject({ status: 'warn', code: 'traffic.sync-lag.behind' })
     expect(scheduled['traffic.source.recent-data']).toMatchObject({ status: 'warn', code: 'traffic.recent-data.stale' })
   })
+  it('speaks for a Queue backlog left while nothing pulls the Queue, and steps aside once a schedule does', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'doctor-sync-schedule-backlog-'))
+    cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true }))
+    const db = createClient(path.join(tmp, 'test.db'))
+    migrate(db)
+    const projectId = crypto.randomUUID()
+    const now = new Date().toISOString()
+    db.insert(projects).values({
+      id: projectId, name: 'demo', displayName: 'Demo', canonicalDomain: 'acme.example',
+      country: 'US', language: 'en', providers: [], createdAt: now, updatedAt: now,
+    }).run()
+    // The last pull left 5,000 messages, and no schedule pulls the Queue again.
+    const sourceId = crypto.randomUUID()
+    const syncedAt = new Date(Date.now() - 60 * 60_000).toISOString()
+    db.insert(trafficSources).values({
+      id: sourceId, projectId, sourceType: 'cloudflare', displayName: 'Demo Cloudflare', status: 'connected',
+      lastSyncedAt: syncedAt, lastCursor: null, lastError: null, lastEventIds: null, archivedAt: null,
+      queueBacklogCount: 5_000, queueBacklogObservedAt: syncedAt,
+      configJson: { ...SOURCE_CONFIGS['cloudflare-queue'] }, createdAt: syncedAt, updatedAt: syncedAt,
+    }).run()
+    const app = Fastify()
+    app.register(apiRoutes, { db, skipAuth: true })
+    cleanups.push(() => { void app.close() })
+    await app.ready()
+
+    const doctor = async () => {
+      const res = await app.inject({ method: 'GET', url: '/api/v1/projects/demo/doctor?check=traffic.source.sync-schedule,traffic.source.queue-backlog' })
+      expect(res.statusCode, res.payload).toBe(200)
+      const checks = res.json().checks as Array<{ id: string; status: string; code: string; details?: Record<string, unknown> }>
+      return Object.fromEntries(checks.map(check => [check.id, check]))
+    }
+
+    const unscheduled = await doctor()
+    expect(unscheduled['traffic.source.sync-schedule']).toMatchObject({ status: 'fail', code: 'traffic.sync-schedule.missing' })
+    // Its own fix ("shorten the traffic-sync schedule interval") would point at a schedule that does not exist.
+    expect(unscheduled['traffic.source.queue-backlog']).toMatchObject({
+      status: 'skipped',
+      code: 'traffic.source.queue-backlog.superseded',
+      details: expect.objectContaining({ supersededBy: ['traffic.source.sync-schedule'], supersededStatus: 'warn', supersededCode: 'traffic.queue-backlog.remaining' }),
+    })
+
+    // Control: once a schedule pulls the Queue, the backlog check reports its own finding again.
+    const created = await app.inject({ method: 'PUT', url: '/api/v1/projects/demo/schedule', payload: { kind: 'traffic-sync', cron: '*/30 * * * *', sourceId } })
+    expect(created.statusCode, created.payload).toBe(201)
+    const scheduled = await doctor()
+    expect(scheduled['traffic.source.sync-schedule']).toMatchObject({ status: 'ok', code: 'traffic.sync-schedule.ok' })
+    expect(scheduled['traffic.source.queue-backlog']).toMatchObject({ status: 'warn', code: 'traffic.queue-backlog.remaining' })
+  })
 })

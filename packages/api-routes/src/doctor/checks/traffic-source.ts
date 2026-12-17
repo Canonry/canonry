@@ -906,6 +906,9 @@ const queueBacklogCheck: CheckDefinition = {
   category: CheckCategories.integrations,
   scope: CheckScopes.project,
   title: 'Cloudflare Queue backlog',
+  // With no schedule pulling the Queue, the backlog is the schedule's
+  // finding, and this check's fix (shorten the schedule) would not apply.
+  supersededBy: ['traffic.source.sync-schedule'],
   run: (ctx) => {
     if (!ctx.project) return skippedNoProject()
 
