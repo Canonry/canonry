@@ -1,4 +1,4 @@
-import { formatModelName, normalizeQueryText, openRouterRouteModel, parseVisibilityReportScopeErrorDetails, QUERY_TOPIC_NAME_MAX_LENGTH, RunKinds, RunStatuses, RunTriggers, UNASSIGNED_TOPIC_NAME, VISIBILITY_DISPLAY_COPY } from '@canonry/canonry-contracts'
+import { CitedUrlCaptureStatuses, formatModelName, hostOf, normalizeQueryText, openRouterRouteModel, parseVisibilityReportScopeErrorDetails, QUERY_TOPIC_NAME_MAX_LENGTH, RunKinds, RunStatuses, RunTriggers, UNASSIGNED_TOPIC_NAME, VISIBILITY_DISPLAY_COPY } from '@canonry/canonry-contracts'
 import * as Dialog from '@radix-ui/react-dialog'
 import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
@@ -907,6 +907,12 @@ export function HistoryAnswer({ observation }: { observation: SavedObservation }
   const urls = answer.sources.length ? answer.sources : snapshot?.citedUrls ?? []
   const sources = urls.length ? urls.map(uri => ({ uri, title: grounding.find(source => source.uri === uri)?.title })) : grounding
   const domains = snapshot?.citedDomains ?? []
+  const partial = snapshot?.captureStatus === CitedUrlCaptureStatuses.partial
+  const linkedHosts = new Set(urls.map(hostOf))
+  const remaining = partial && urls.length ? new Set([
+    ...domains.filter(domain => !linkedHosts.has(hostOf(domain))),
+    ...grounding.flatMap(source => source.title && !urls.includes(source.uri) ? [source.title] : []),
+  ]) : null
   return <article className="min-w-0 space-y-3 [overflow-wrap:anywhere]" aria-label={formatSweepInstant(answer.createdAt)}>
     <div>
       <time dateTime={answer.createdAt} className="text-copy-13 text-secondary">{formatSweepInstant(answer.createdAt)}</time>
@@ -925,9 +931,15 @@ export function HistoryAnswer({ observation }: { observation: SavedObservation }
         : <p className="text-copy-14 text-secondary">Answer text unavailable.</p>}
     {sources.length || domains.length ? <details open className="border-t border-default pt-2">
       <summary className="cursor-pointer py-1 text-label-14-strong text-heading">{urls.length ? ANSWER_SOURCES_LABEL : sources.length ? 'Grounding sources' : 'Cited domains'} ({sources.length || domains.length})</summary>
+      {partial && <p className="text-copy-13 text-caution">
+        {snapshot.resolvedCount != null && snapshot.sourceCount != null
+          ? `${snapshot.resolvedCount} of ${snapshot.sourceCount} source links resolved`
+          : 'Some source links could not be resolved.'}
+      </p>}
       <ul className="mt-2 space-y-2 text-copy-14 text-secondary">
         {sources.length ? sources.map(({ uri, title }, index) => <li key={index}><SourceLink url={uri} title={title} /></li>)
           : domains.map(domain => <li key={domain}>{domain}</li>)}
+        {remaining && Array.from(remaining, label => <li key={label}>{label}</li>)}
       </ul>
     </details> : !run.isPending && <p className="text-copy-13 text-secondary">{answer.citationUnavailableReason === 'citation-not-measured' ? CITATION_NOT_MEASURED.sources : 'No source links saved.'}</p>}
   </article>

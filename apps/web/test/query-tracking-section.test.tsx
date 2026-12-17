@@ -266,7 +266,16 @@ test.each(['simple', 'advanced'] as const)('pairs only matching saved %s observa
     }
     return jsonResponse({ ...run, snapshots: [
       { id: 'another-answer', runId: run.id, provider, answerText: 'Another query in this run' },
-      { id: answerId, runId: run.id, provider, model: latest ? 'gpt-5' : 'gpt-4.1', answerText: latest ? 'Acme has new pricing.' : 'See the earlier price list.' },
+      { id: answerId, runId: run.id, provider, model: latest ? 'gpt-5' : 'gpt-4.1', answerText: latest ? 'Acme has new pricing.' : 'See the earlier price list.',
+        ...(!latest && {
+          captureStatus: 'partial', sourceCount: 2, resolvedCount: 1,
+          citedUrls: ['https://example.org/first'], citedDomains: ['example.org', 'acme.example'],
+          groundingSources: [
+            { uri: 'https://example.org/first', title: 'Pricing comparison' },
+            { uri: 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/unresolved', title: 'Acme pricing guide' },
+          ],
+        }),
+      },
     ] })
   }, [], data)
   renderViewerWorkspace({ selection: advanced
@@ -314,6 +323,10 @@ test.each(['simple', 'advanced'] as const)('pairs only matching saved %s observa
   const after = dialog.getByText('Acme has new pricing.').closest('article')!
   expect(within(before).getByRole('link').getAttribute('href')).toBe('https://example.org/first')
   expect(within(after).getByRole('link').getAttribute('href')).toBe('https://example.org/latest')
+  expect(before.textContent).toContain('1 of 2 source links resolved')
+  expect(before.textContent).toContain('acme.example')
+  expect(before.textContent).toContain('Acme pricing guide')
+  expect(after.textContent).not.toContain('source links resolved')
   expect(before.textContent).toContain('Not mentioned')
   expect(after.textContent).toContain('Requested model · gpt-5')
   expect(after.textContent).toContain('Served model · gpt-5-2026-09-03')
