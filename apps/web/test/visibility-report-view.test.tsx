@@ -1625,6 +1625,26 @@ describe('shared production visibility view', () => {
     expect(breakdown.queryByRole('button', { name: 'Metro Alpha' })).toBeNull()
   })
 
+  it('marks a switch to an overlapping group without attaching its full count to the intersection', () => {
+    const report = reportFixture()
+    report.selection.scope = report.scopeOptions[1]!
+    const boutique = { id: 'boutique', label: 'Boutique', kind: 'group' as const, targetCount: 2 }
+    report.scopeOptions.push(boutique)
+    const breakdown = report.populations[0]!.breakdown
+    const shared = { ...breakdown.groups[0]!, id: 'harbor', label: 'Harbor House' }
+    breakdown.properties = [shared]
+    breakdown.groups.push({ ...shared, id: boutique.id, label: boutique.label })
+    const onSelectionChange = vi.fn()
+    render(<VisibilityReportView report={report} onSelectionChange={onSelectionChange} />)
+    const table = within(screen.getByRole('region', { name: 'Scope breakdown' }))
+    fireEvent.click(table.getByRole('button', { name: 'Groups' }))
+    const link = table.getByRole('button', { name: 'Open full group Boutique' })
+    expect(link.textContent).not.toContain('2 properties')
+    expect(table.getByText('15 properties')).toBeTruthy()
+    fireEvent.click(link)
+    expect(onSelectionChange).toHaveBeenCalledWith({ measurementScope: 'group', measurementScopeKey: 'boutique', measurementMarketKey: undefined })
+  })
+
   it('shows properties when the selected scope has no group breakdown', () => {
     const report = reportFixture()
     report.populations[0]!.breakdown.properties = [{ ...report.populations[0]!.breakdown.groups[0]!, id: 'p1', label: 'Northstar Alpha 01' }]

@@ -1454,13 +1454,17 @@ function ReportScopeBreakdown({ population, selection, projectName, scopeOptions
           <th scope="col" className="w-[18%]">Queries</th><th scope="col">Mentioned</th><th scope="col">Cited</th>
         </tr></thead>
         <tbody>{table.rows.map(row => {
-          const count = kind === 'groups' && !marketKey ? groupOptions.get(row.id)?.targetCount : undefined
+          // Only a declared child is guaranteed to fit inside the selected
+          // group. A peer's rates cover just the properties they share.
+          const peer = kind === 'groups' && scope.kind === 'group' && !hasHierarchy && row.id !== scope.id
+          const count = kind === 'groups' && !marketKey && !peer ? groupOptions.get(row.id)?.targetCount : undefined
+          const action = peer ? marketKey ? 'Switch group' : 'Open full group' : undefined
           return <tr key={`${kind}:${row.id}`} className="relative">
-            <td><button type="button" aria-label={row.label} className="report-breakdown-link"
+            <td><button type="button" aria-label={action ? `${action} ${row.label}` : row.label} className="report-breakdown-link"
               onClick={() => onSelectionChange(kind === 'markets' ? { measurementMarketKey: row.id } :
                 { measurementScope: kind === 'groups' ? 'group' : 'property', measurementScopeKey: row.id, measurementMarketKey: marketKey })}>
               {kind === 'groups' && <Folder size={16} aria-hidden="true" className="shrink-0 text-secondary @max-[36rem]:hidden" />}
-              <span>{row.label}{count !== undefined && <span className="mt-1 block text-label-13 text-secondary">{propertyCountLabel(count)}</span>}</span>
+              <span>{row.label}{(action || count !== undefined) && <span className="mt-1 block text-label-13 text-secondary">{count !== undefined ? propertyCountLabel(count) : action}</span>}</span>
               <ChevronRight size={15} aria-hidden="true" className="absolute right-3 top-1/2 -translate-y-1/2 text-muted @max-[36rem]:hidden" />
             </button></td>
             {'queryCount' in row ? <BreakdownValues row={row} /> : projectName && <MarketValues projectName={projectName} selection={selection} queryClass={population.queryClass} marketKey={row.id} />}
