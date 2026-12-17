@@ -83,7 +83,7 @@ it('warns about each stored schedule the scheduler cannot run until its named fi
     status: 'warn',
     code: 'schedules.cron.unrunnable',
     summary: 'The scheduler cannot run 3 enabled schedules, so they never start: answer-visibility, backlinks-sync, gbp-sync.',
-    remediation: "Each schedule's reason and updatedAt are in details. Set each again with `canonry schedule set example --kind <kind> --cron <expr> --timezone <tz>`, or pause each with `canonry schedule disable example --kind <kind>`; one in an unknown timezone can be paused only once it is set again with a zone, or removed with `canonry schedule remove example --kind <kind> --expected-updated-at <updatedAt>`.",
+    remediation: "Each schedule's reason and updatedAt are in details, which the doctor prints with `--format json`. Set each again with `canonry schedule set example --kind <kind> --cron <expr> --timezone <tz>`, or pause each with `canonry schedule disable example --kind <kind>`; one in an unknown timezone can be paused only once it is set again with a zone, or removed with `canonry schedule remove example --kind <kind> --expected-updated-at <updatedAt>`.",
     details: {
       checked: 4,
       schedules: [

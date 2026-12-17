@@ -78,7 +78,7 @@ const scheduleCronCheck: CheckDefinition = {
         : `The scheduler cannot run ${refused.length} enabled schedules, so they never start: ${refused.map(row => row.kind).join(', ')}.`,
       remediation: only
         ? `${only.message} Then set it again with ${fix}, or ${stop}.`
-        : `Each schedule's reason${unknownZone ? ' and updatedAt are' : ' is'} in details. Set each again with ${fix}, or ${stop}.`,
+        : `Each schedule's reason${unknownZone ? ' and updatedAt are' : ' is'} in details, which the doctor prints with \`--format json\`. Set each again with ${fix}, or ${stop}.`,
       details: { checked: crons.length, schedules: refused },
       alert: {
         label: 'Schedule never runs',
