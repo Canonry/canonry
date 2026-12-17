@@ -116,27 +116,81 @@ test('nextRunFromCron returns null for an invalid timezone', () => {
   expect(nextRunFromCron('0 6 * * *', 'not/a-zone', new Date('2026-06-01T15:33:00Z'))).toBeNull()
 })
 
-// The scheduler (node-cron) runs a range that wraps past the end of its field,
-// such as 22-6 for 22:00 through 06:00. cron-parser refuses one, which left the
-// stored next run empty, so the dashboard showed no next run and could not save it.
+test('nextRunFromCron gives the run strictly after the given instant', () => {
+  expect(nextRunFromCron('0 6 * * *', 'UTC', new Date('2026-12-17T05:59:59.999Z'))).toBe('2026-12-17T06:00:00.000Z')
+  expect(nextRunFromCron('0 6 * * *', 'UTC', new Date('2026-12-17T06:00:00.000Z'))).toBe('2026-12-18T06:00:00.000Z')
+  expect(nextRunFromCron('0 6 * * *', 'UTC', new Date('2026-12-17T06:00:00.500Z'))).toBe('2026-12-18T06:00:00.000Z')
+})
+
+// The time the scheduler fires each cron next. node-cron 4.6's runner arms a
+// timer for its matcher's next match. Each time here was also found by testing
+// every minute with node-cron's `match`, except in the hour New York repeats on
+// 2027-11-07: the matcher skips that hour, so the scheduler does. The comments
+// give what the previous parser, cron-parser, stored.
 test.each([
-  ['*/30 22-6 * * *', 'UTC'],
-  ['0 22-6/2 * * *', 'America/New_York'],
-  ['0 12 * * 5-1', 'UTC'],
-  ['0 0 28-3 * *', 'Europe/Berlin'],
-  ['0 9 1 11-2 *', 'UTC'],
-])('nextRunFromCron gives the wrap-around range in %s (%s) the time the scheduler next runs it', (cron, timezone) => {
+  // Both day fields must match (cron-parser: either, 2026-12-21).
+  ['0 7 1-7 * 1', 'UTC', '2026-12-16T12:00:00Z', '2027-01-04T07:00:00.000Z'],
+  ['0 22-6 1 * 1', 'UTC', '2026-12-16T12:00:00Z', '2027-02-01T00:00:00.000Z'],
+  // The weekday nearest the 2nd, a value listed twice, and a range that
+  // overlaps another (cron-parser: none).
+  ['0 7 2W * *', 'UTC', '2026-12-16T12:00:00Z', '2027-01-01T07:00:00.000Z'],
+  ['0 7,7 2 * *', 'UTC', '2026-12-16T12:00:00Z', '2027-01-02T07:00:00.000Z'],
+  ['0 22-6,0 * * *', 'UTC', '2026-12-16T12:00:00Z', '2026-12-16T22:00:00.000Z'],
+  // The last day, the second Monday, and February 29.
+  ['0 7 L * *', 'UTC', '2026-12-16T12:00:00Z', '2026-12-31T07:00:00.000Z'],
+  ['0 7 * * 1#2', 'UTC', '2026-12-16T12:00:00Z', '2027-01-11T07:00:00.000Z'],
+  ['0 0 29 2 *', 'UTC', '2026-12-16T12:00:00Z', '2028-02-29T00:00:00.000Z'],
+  // 02:00 does not exist in Berlin that night, so the next listed hour, 04:00 (cron-parser: 03:00).
+  ['0 22-6/2 * * *', 'Europe/Berlin', '2027-03-28T00:30:00Z', '2027-03-28T02:00:00.000Z'],
+  // 02:30 does not exist in New York that night, so no run that day (cron-parser: 03:30 that day).
+  ['30 2 * * *', 'America/New_York', '2027-03-14T06:30:00Z', '2027-03-15T06:30:00.000Z'],
+  // New York repeats 01:00 to 02:00 that night, and the repeat is skipped (cron-parser: 01:00 EST).
+  ['*/30 * * * *', 'America/New_York', '2027-11-07T05:30:00Z', '2027-11-07T07:00:00.000Z'],
+])('nextRunFromCron gives %s in %s, from %s, the time the scheduler fires it next', (cron, timezone, from, expected) => {
+  expect(nextRunFromCron(cron, timezone, new Date(from))).toBe(expected)
+})
+
+test('nextRunFromCron gives no next run for a cron no time matches', () => {
+  // No fifth Monday falls on days 1 to 7 (cron-parser: 2027-01-01, a day in the range).
+  expect(nextRunFromCron('0 0 1-7 * 1#5', 'UTC', new Date('2026-12-16T12:00:00Z'))).toBeNull()
+  // node-cron refuses February 31 outright.
+  expect(nextRunFromCron('0 0 31 2 *', 'UTC', new Date('2026-12-16T12:00:00Z'))).toBeNull()
+})
+
+// node-cron gives its matcher's next match only from the current time
+// (`getNextRuns`); nextRunFromCron asks the same matcher from any instant.
+// With the clock set to that instant the two must agree, so an upgrade that
+// moves the matcher fails here rather than leaving every next run empty.
+test('nextRunFromCron agrees with node-cron across crons, zones and instants', () => {
   vi.useFakeTimers({ toFake: ['Date'] })
-  // Mid-year, a year boundary, and the night Europe moves its clocks forward.
-  for (const now of ['2026-06-01T15:33:00Z', '2026-12-31T23:45:00Z', '2027-03-28T00:30:00Z']) {
-    vi.setSystemTime(new Date(now))
-    const task = createTask(cron, () => undefined, { timezone })
-    try {
-      expect(nextRunFromCron(cron, timezone, new Date(now)), now).toBe(task.getNextRuns(1)[0]!.toISOString())
-    } finally {
-      void task.destroy()
+  const crons = ['0 6 * * *', '0 6 * * 1', '0 6,18 * * *', '*/30 * * * *', '30 2 * * *', '30 12 * * *', '0 7 1-7 * 1', '0 7 2W * *', '0 7 L * *', '0 7 * * 5#3', '*/30 22-6 * * *', '0 12 * * 5-1', '0 0 28-3 * *', '0 9 1 11-2 *', '0 22-6,0 * * *']
+  const zones = ['UTC', 'America/New_York', 'Europe/Berlin', 'Australia/Sydney']
+  // Mid-year and a year boundary, then the half hour before each change of
+  // the clocks in 2027: New York forward and back, Europe forward and back,
+  // and Sydney back (inside the hour it repeats) and forward.
+  const instants = [
+    '2026-06-01T15:33:00Z', '2026-12-31T23:45:00Z',
+    '2027-03-14T06:30:00Z', '2027-11-07T05:30:00Z',
+    '2027-03-28T00:30:00Z', '2027-10-31T00:30:00Z',
+    '2027-04-03T15:30:00Z', '2027-10-02T15:30:00Z',
+  ]
+  const mismatches: string[] = []
+  for (const cron of crons) {
+    for (const timezone of zones) {
+      for (const at of instants) {
+        vi.setSystemTime(new Date(at))
+        const task = createTask(cron, () => undefined, { timezone })
+        try {
+          const fires = task.getNextRuns(1)[0]!.toISOString()
+          const stored = nextRunFromCron(cron, timezone, new Date(at))
+          if (stored !== fires) mismatches.push(`${cron} in ${timezone} from ${at}: ${stored} against ${fires}`)
+        } finally {
+          void task.destroy()
+        }
+      }
     }
   }
+  expect(mismatches).toEqual([])
 })
 
 

@@ -722,9 +722,15 @@ describe('native calendar schedule persistence', () => {
   it.each([
     { timing: { preset: 'daily@9', timezone: 'America/New_York' }, cronExpr: '0 9 * * *', nextRunAt: '2026-09-10T13:00:00.000Z' },
     { timing: { cron: '0 9 * * 1-5', timezone: 'America/New_York' }, cronExpr: '0 9 * * 1-5', nextRunAt: '2026-09-10T13:00:00.000Z' },
-    // The scheduler runs 22-6 as 22:00 through 06:00 (here every second hour);
-    // the next-run parser refuses a range that wraps.
+    // The scheduler runs 22-6 as 22:00 through 06:00 (here every second hour).
     { timing: { cron: '0 22-6/2 * * *', timezone: 'America/New_York' }, cronExpr: '0 22-6/2 * * *', nextRunAt: '2026-09-10T02:00:00.000Z' },
+    // The weekday nearest the 2nd, a value listed twice, and the first Monday
+    // on days 1 to 7, as the scheduler fires them. The parser used before gave
+    // the first two no time, so the dashboard would not save them, and the
+    // third Monday 2026-09-14, outside days 1 to 7.
+    { timing: { cron: '0 9 2W * *', timezone: 'America/New_York' }, cronExpr: '0 9 2W * *', nextRunAt: '2026-10-02T13:00:00.000Z' },
+    { timing: { cron: '0 9,9 2 * *', timezone: 'America/New_York' }, cronExpr: '0 9,9 2 * *', nextRunAt: '2026-10-02T13:00:00.000Z' },
+    { timing: { cron: '0 9 1-7 * 1', timezone: 'America/New_York' }, cronExpr: '0 9 1-7 * 1', nextRunAt: '2026-10-05T13:00:00.000Z' },
     { timing: { recurrence, timezone: 'America/New_York' }, cronExpr: '', nextRunAt: '2026-09-23T04:00:00.000Z' },
   ])('previews exact timing without saving, then persists the same next occurrence: $cronExpr', async ({ timing, cronExpr, nextRunAt }) => {
     const preview = await harness.app.inject({ method: 'POST', url: '/api/v1/projects/site-a/schedule/preview', payload: timing })
