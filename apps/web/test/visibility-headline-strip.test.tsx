@@ -426,6 +426,24 @@ describe('headline strip', () => {
     expect(within(table).getByText(new Date(report.populations[0]!.trend[0]!.createdAt).toLocaleDateString())).toBeTruthy()
   })
 
+  it('explains coincident trend lines only while both are visible and every point matches', () => {
+    const report = headlineReport()
+    const first = report.populations[0]!.trend[0]!
+    first.citationCoverage = first.mentionCoverage
+    const view = () => <VisibilityReportView report={report} onSelectionChange={() => {}} />
+    const { rerender } = render(view())
+    const note = () => screen.queryByText('Mention and citation rates match at every point.')
+    expect(note()).toBeTruthy()
+    const cited = screen.getByRole('checkbox', { name: 'Cited' })
+    fireEvent.click(cited)
+    expect(note()).toBeNull()
+    fireEvent.click(cited)
+    expect(note()).toBeTruthy()
+    first.citationCoverage = NOT_MEASURED
+    rerender(view())
+    expect(note()).toBeNull()
+  })
+
   it('toggles trend series from the checkbox legend without ever emptying the chart', () => {
     render(<VisibilityReportView report={headlineReport({ comparison: MOVED })} onSelectionChange={() => {}} />)
     const legend = screen.getByRole('group', { name: 'Trend legend' })

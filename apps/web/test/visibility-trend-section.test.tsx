@@ -165,6 +165,16 @@ function observeInTimezone(timezone: string) {
   })
 }
 
+test('describes coincident Simple series and removes the note for a single signal', async () => {
+  onTestFinished(mockFetch(() => jsonResponse(metricsDto(TWO_BUCKETS.map(bucket => ({
+    ...bucket, citationRate: bucket.mentionRate, cited: bucket.mentionedCount,
+  }))))))
+  renderSection([], 'default')
+  const note = await screen.findByText('Mention and citation rates match at every point.')
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Cited' }))
+  expect(note.isConnected).toBe(false)
+})
+
 test('opens with both signals, protects the last line, then breaks one signal down by engine', async () => {
   const restore = mockFetch((url) => {
     const path = url.split('?')[0]!

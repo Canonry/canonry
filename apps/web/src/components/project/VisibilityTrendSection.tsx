@@ -494,7 +494,7 @@ const REPORT_TREND_SERIES: ReadonlyArray<{ key: ReportTrendSeries; label: string
 ]
 
 /** Keep at least one measured series on, including when a refresh removes a series. */
-function useSignalLegend(available: Record<ReportTrendSeries, boolean>, latest: Record<ReportTrendSeries, number | null>, queryClass: string, help?: string) {
+function useSignalLegend(available: Record<ReportTrendSeries, boolean>, latest: Record<ReportTrendSeries, number | null>, queryClass: string, coincident: boolean, help?: string) {
   const [hidden, setHidden] = useState<ReportTrendSeries | null>(null)
   const canCompare = available.mentioned && available.cited
   const visible = {
@@ -514,6 +514,7 @@ function useSignalLegend(available: Record<ReportTrendSeries, boolean>, latest: 
       </span>
     </label>)}
     {help && <InfoTooltip text={help} />}
+    {keys.length === 2 && coincident && <span>Mention and citation rates match at every point.</span>}
   </fieldset>
   return { visible, keys, legend }
 }
@@ -766,7 +767,8 @@ function ReportTrend(props: ReportTrendProps) {
   const { visible: visibleSeries, keys: visibleKeys, legend } = useSignalLegend({
     mentioned: population.trend.some(point => point.mentionCoverage.rate !== null),
     cited: population.trend.some(point => point.citationCoverage.rate !== null),
-  }, { mentioned: last?.mentionCoverage.rate ?? null, cited: last?.citationCoverage.rate ?? null }, REPORT_CLASS_LABEL[population.queryClass], notes.join(' '))
+  }, { mentioned: last?.mentionCoverage.rate ?? null, cited: last?.citationCoverage.rate ?? null }, REPORT_CLASS_LABEL[population.queryClass],
+  population.trend.every(point => point.mentionCoverage.rate !== null && point.mentionCoverage.rate === point.citationCoverage.rate), notes.join(' '))
   if (points.length === 0) return population.summary.mentionCoverage.rate !== null || population.summary.citationCoverage.rate !== null
     ? null
     : <p className="py-6 text-copy-14 text-secondary">No measured trend for this selection.</p>
@@ -2462,7 +2464,8 @@ export function VisibilityTrendSection({
   const signalLegend = useSignalLegend({
     mentioned: buckets.length > 0,
     cited: Boolean(data && citationMeasuredInWindow(data)),
-  }, { mentioned: last?.mentionRate ?? null, cited: last?.citationRate ?? null }, `${requestedClass} queries`)
+  }, { mentioned: last?.mentionRate ?? null, cited: last?.citationRate ?? null }, `${requestedClass} queries`,
+  buckets.length > 1 && buckets.every(bucket => bucket.mentionRate !== null && bucket.mentionRate === bucket.citationRate))
   // The top-level scope survives an empty response. Falling back to non-brand
   // here would relabel an empty, unclassifiable project as classifiable.
   const mentionShareScope: MentionShareScope = buckets[buckets.length - 1]?.mentionShare.scope
