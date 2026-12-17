@@ -24,7 +24,7 @@ Use [Searchable’s visibility report](https://mobbin.com/screens/aa3e3963-b2b1-
 | --- | --- | --- | --- |
 | Report | Class or scope changes | URL and server selection agree | Update the report and reset mismatched paging and answer selection |
 | Summary | Switching chart or inspecting a brand | Same selected check and class | Presentation only. Keep the same denominator and query results |
-| Advanced check | A link pins a revision | URL includes a revision | Show **Saved check**, label the breakdown **Selected check** and offer a removable revision filter. **Clear filters** also removes the revision |
+| Advanced check | A link pins a revision | URL includes a revision | Show **Saved check** in the toolbar, breakdown and comparison. Offer a removable revision filter. **Clear filters** also removes the revision |
 | Advanced check | Comparison arrives | Run, group or all markets, revision, filters and class still match | Show shares only when the project and every tracked competitor match the report’s mention count and eligible answer count. Otherwise show rates by engine |
 | Advanced check | Unsupported scope, partial identity or late response | Property, market intersection, incompatible filter or different check | Use the selected report’s engine coverage. Never borrow the whole portfolio |
 | Evidence | Search, sort or open an answer | Same report identity | Change only the table or reader. Restore focus on close |

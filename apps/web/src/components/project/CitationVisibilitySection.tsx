@@ -149,7 +149,7 @@ export function LatestCheckBreakdown({ population, projectLabel, advanced = fals
 
   const labelFor = brandLabel ?? brandLabels(competitors, projectLabel)
   const colors = brandColors(competitors.map(row => row.domain))
-  const heading = historical ? 'Selected check' : 'Latest check'
+  const heading = historical ? 'Saved check' : 'Latest check'
   const day = checkedAt ? formatSweepDay(checkedAt) : null
   const tableProps = { queryClass, display, advanced }
   const help = advanced

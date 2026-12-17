@@ -222,7 +222,7 @@ export function AdvancedComparison({ projectName, selection, population, refresh
     if (brands.length === ranked.length) {
       return children(<ShareComparison key={run.id} ranking={{
         scope: queryClass === 'branded' ? 'Branded' : 'Non-brand',
-        check: historical ? 'Selected check' : 'Latest check',
+        check: historical ? 'Saved check' : 'Latest check',
         unit: RatioUnits.percent, total: data.evidence.mentionCredits, brands,
       }} />, false, brandLabels(data.pinned, data.project.label))
     }
