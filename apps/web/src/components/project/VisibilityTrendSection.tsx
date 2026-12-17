@@ -2468,7 +2468,7 @@ export function VisibilityTrendSection({
     mentioned: buckets.length > 0,
     cited: Boolean(data && citationMeasuredInWindow(data)),
   }, { mentioned: last?.mentionRate ?? null, cited: last?.citationRate ?? null }, `${requestedClass} queries`,
-  buckets.length > 1 && buckets.every(bucket => bucket.mentionRate !== null && bucket.mentionRate === bucket.citationRate))
+  buckets.length > 1 && buckets.every(bucket => bucket.mentionRate === bucket.citationRate))
   // The top-level scope survives an empty response. Falling back to non-brand
   // here would relabel an empty, unclassifiable project as classifiable.
   const mentionShareScope: MentionShareScope = buckets[buckets.length - 1]?.mentionShare.scope

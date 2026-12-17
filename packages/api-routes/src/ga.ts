@@ -763,7 +763,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
   // OAuth token from `canonry google connect <project> --type ga4` and registers the property ID.
   app.post<{
     Params: { name: string }
-    Body: { propertyId: string; keyJson?: string; expectedRevision?: string }
+    Body: { propertyId: string; keyJson?: string; expectedRevision?: string } | null | undefined
   }>('/projects/:name/ga/connect', connectionRoute(app, (request) => {
     const body = request.body as { keyJson?: unknown } | undefined
     // A key file connects; without one this picks the property for an OAuth connection.
