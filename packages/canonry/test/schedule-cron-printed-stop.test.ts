@@ -23,6 +23,9 @@ afterEach(async () => {
 })
 
 const STORED_AT = '2026-11-22T15:00:00.000Z'
+// The row was set again after it was created, so the version a printed
+// remove must name is this, not its creation time.
+const EDITED_AT = '2026-11-29T09:30:00.000Z'
 
 async function setup(kind: string, cronExpr: string, timezone: string) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cnry-schedule-stop-'))
@@ -38,7 +41,7 @@ async function setup(kind: string, cronExpr: string, timezone: string) {
   // Written directly: the schedule route refuses this timing now.
   db.insert(schedules).values({
     id: crypto.randomUUID(), projectId, kind, cronExpr, timezone, recurrence: null,
-    enabled: true, enabledAt: STORED_AT, providers: [], createdAt: STORED_AT, updatedAt: STORED_AT,
+    enabled: true, enabledAt: STORED_AT, providers: [], createdAt: STORED_AT, updatedAt: EDITED_AT,
   }).run()
 
   const app = Fastify()
@@ -62,7 +65,7 @@ async function setup(kind: string, cronExpr: string, timezone: string) {
 it.each([
   { finding: 'a cron the scheduler cannot read', kind: 'gbp-sync', cron: '5/15 * * * *', timezone: 'UTC', prints: 'canonry schedule disable demo --kind gbp-sync' },
   { finding: 'a cron no time matches', kind: 'site-audit', cron: '0 0 1-7 * 1#5', timezone: 'UTC', prints: 'canonry schedule disable demo --kind site-audit' },
-  { finding: 'a cron in a timezone the scheduler does not know', kind: 'backlinks-sync', cron: '0 3 * * *', timezone: 'Mars/Olympus_Mons', prints: `canonry schedule remove demo --kind backlinks-sync --expected-updated-at ${STORED_AT}` },
+  { finding: 'a cron in a timezone the scheduler does not know', kind: 'backlinks-sync', cron: '0 3 * * *', timezone: 'Mars/Olympus_Mons', prints: `canonry schedule remove demo --kind backlinks-sync --expected-updated-at ${EDITED_AT}` },
 ])('the printed way to stop $finding stops it', async ({ kind, cron, timezone, prints }) => {
   const grade = await setup(kind, cron, timezone)
   const before = await grade()
