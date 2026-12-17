@@ -14,7 +14,7 @@ Choose **Manage analytics** to open **Project settings → Analytics**. Project 
 
 Before replacing or removing a connection, the dashboard checks the current scope and sends the reviewed revision. CLI users can pass `--expected-revision` with the connection’s `revision` from status or `absent` when creating a new connection. API clients send `expectedRevision` in the connect body or disconnect query. A changed connection or sync produces HTTP 409. Reload status and review it before retrying. A guarded CLI disconnect stops if the server cannot verify the selected connection’s revision.
 
-If a stored source changes outside Canonry, reload the server configuration and choose **Reconnect** on the affected connection. Its saved counts stay hidden until you reconnect. Other Properties remain available. API clients can request `GET /projects/:name/web-analytics/status?includeConflicts=true` to review each source with its revision. A changed source returns `reconnectRequired: true` and no sync history or stored range.
+If a stored source changes outside Canonry, reload the server configuration and choose **Reconnect** on the affected connection. Its saved counts stay hidden until you reconnect. Other Properties remain available. Use `canonry web-analytics status <project> --include-conflicts`, pass `includeConflicts: true` to the status tool, or request `GET /projects/:name/web-analytics/status?includeConflicts=true` to review each source with its revision. A changed source returns `reconnectRequired: true` and no sync history or stored range.
 
 ## Privacy
 
