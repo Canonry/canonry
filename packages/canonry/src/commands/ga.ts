@@ -56,6 +56,7 @@ export async function gaAcquisition(project: string, opts: Omit<GaAcquisitionQue
 
 export async function gaConnect(project: string, opts: {
   propertyId?: string
+  expectedRevision?: string
   keyFile?: string
   keyJson?: string
   format?: string
@@ -69,7 +70,8 @@ export async function gaConnect(project: string, opts: {
     })
   }
 
-  const body: { propertyId: string; keyJson?: string } = {
+  const body: { propertyId: string; keyJson?: string; expectedRevision?: string } = {
+    ...(opts.expectedRevision !== undefined ? { expectedRevision: opts.expectedRevision } : {}),
     propertyId: opts.propertyId,
   }
 
@@ -114,9 +116,9 @@ export async function gaConnect(project: string, opts: {
   }
 }
 
-export async function gaDisconnect(project: string, format?: string): Promise<void> {
+export async function gaDisconnect(project: string, format?: string, expectedRevision?: string): Promise<void> {
   const client = getClient()
-  await client.gaDisconnect(project)
+  await client.gaDisconnect(project, expectedRevision)
 
   if (isMachineFormat(format)) {
     printJson({ project, disconnected: true })

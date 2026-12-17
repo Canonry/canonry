@@ -4537,15 +4537,24 @@ export class ApiClient {
 
   // ── Google Analytics 4 ─────────────────────────────────────────────────
 
-  async gaConnect(project: string, body: { propertyId: string; keyJson?: string }): Promise<GaConnectResponse> {
+  private async requireGaRevisionSupport(project: string): Promise<void> {
+    // Older servers silently ignore unknown request fields, including DELETE query parameters.
+    if (!(await this.gaStatus(project)).revision) {
+      throw new CliError({ code: 'NOT_IMPLEMENTED', message: 'Upgrade Canonry to verify the GA4 connection revision before changing it.' })
+    }
+  }
+
+  async gaConnect(project: string, body: { propertyId: string; keyJson?: string; expectedRevision?: string }): Promise<GaConnectResponse> {
+    if (body.expectedRevision !== undefined) await this.requireGaRevisionSupport(project)
     return this.invoke<GaConnectResponse>(() =>
       postApiV1ProjectsByNameGaConnect({ client: this.heyClient, path: { name: project }, body: body as never }),
     )
   }
 
-  async gaDisconnect(project: string): Promise<void> {
+  async gaDisconnect(project: string, expectedRevision?: string): Promise<void> {
+    if (expectedRevision !== undefined) await this.requireGaRevisionSupport(project)
     await this.invoke<unknown>(() =>
-      deleteApiV1ProjectsByNameGaDisconnect({ client: this.heyClient, path: { name: project } }),
+      deleteApiV1ProjectsByNameGaDisconnect({ client: this.heyClient, path: { name: project }, query: { expectedRevision } }),
     )
   }
 
@@ -4624,7 +4633,7 @@ export class ApiClient {
     // the exact binding first. The server still checks the pin at write time.
     if (expectedRevision !== undefined) {
       const scope = targetKey ?? null
-      const status = await this.webAnalyticsStatus(project)
+      const status = await this.webAnalyticsStatus(project, true)
       const current = status.connections.find(item => item.provider === provider && item.targetKey === scope)
       if (!current) {
         if (expectedRevision === 'absent') return { provider, targetKey: scope, disconnected: false }
@@ -4650,9 +4659,9 @@ export class ApiClient {
     )
   }
 
-  async webAnalyticsStatus(project: string): Promise<WebAnalyticsStatusResponse> {
+  async webAnalyticsStatus(project: string, includeConflicts = false): Promise<WebAnalyticsStatusResponse> {
     return this.invoke<WebAnalyticsStatusResponse>(() =>
-      getApiV1ProjectsByNameWebAnalyticsStatus({ client: this.heyClient, path: { name: project } }),
+      getApiV1ProjectsByNameWebAnalyticsStatus({ client: this.heyClient, path: { name: project }, query: includeConflicts ? { includeConflicts } : undefined }),
     )
   }
 

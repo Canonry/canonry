@@ -6,7 +6,7 @@ const PROVIDERS_USAGE = 'canonry web-analytics providers [--format json]'
 const CONNECT_USAGE = 'canonry web-analytics connect <project> --provider <id> [--target-key <property>] [--expected-revision <revision>] (--credentials-file <path> | --credential <key=value> ...) [--setting <key=value> ...] [--format json]'
 const DISCONNECT_USAGE = 'canonry web-analytics disconnect <project> --provider <id> [--target-key <property>] [--expected-revision <revision>] [--format json]'
 const REVISION_HELP = 'Pass --expected-revision with the revision from status to reject changes since you checked, or "absent" to require no existing connection.'
-const STATUS_USAGE = 'canonry web-analytics status <project> [--format json]'
+const STATUS_USAGE = 'canonry web-analytics status <project> [--include-conflicts] [--format json]'
 const SYNC_USAGE = 'canonry web-analytics sync <project> [--provider <id>] [--target-key <property>] [--days 30] [--format json]'
 const AI_REFERRALS_USAGE = `canonry web-analytics ai-referrals <project> [--provider <id>] [--target-key <property>] [--window ${WEB_ANALYTICS_WINDOWS.join('|')}] [--start YYYY-MM-DD] [--end YYYY-MM-DD] [--limit 50] [--format json|jsonl]`
 
@@ -71,11 +71,12 @@ export const WEB_ANALYTICS_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
     path: ['web-analytics', 'status'],
     usage: STATUS_USAGE,
+    options: { 'include-conflicts': { type: 'boolean' } },
     help: 'Connections (per provider, and per Property when bound to one) with their revisions, settings, last sync and the dates their stored counts cover. Secrets are never shown.',
     run: async (input) => {
       const { webAnalyticsStatus } = await import('../commands/web-analytics.js')
       const project = requireProject(input, 'web-analytics.status', STATUS_USAGE)
-      await webAnalyticsStatus(project, { format: input.format })
+      await webAnalyticsStatus(project, { format: input.format, includeConflicts: input.values['include-conflicts'] === true })
     },
   },
   {

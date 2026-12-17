@@ -153,8 +153,8 @@ function describeConnection(connection: WebAnalyticsConnectionDto): string[] {
   ]
 }
 
-export async function webAnalyticsStatus(project: string, opts: { format?: string } = {}): Promise<void> {
-  const result = await getClient().webAnalyticsStatus(project)
+export async function webAnalyticsStatus(project: string, opts: { format?: string; includeConflicts?: boolean } = {}): Promise<void> {
+  const result = await getClient().webAnalyticsStatus(project, opts.includeConflicts)
   if (opts.format === 'jsonl') return emitJsonl(result.connections)
   if (isMachineFormat(opts.format)) {
     printJson(result)
@@ -166,6 +166,7 @@ export async function webAnalyticsStatus(project: string, opts: { format?: strin
   }
   for (const connection of result.connections) {
     console.log(`${connection.displayName} (${connection.provider})`)
+    if (connection.reconnectRequired) console.log('  Source changed. Reconnect or disconnect this source.')
     for (const line of describeConnection(connection)) console.log(line)
   }
 }

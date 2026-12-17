@@ -1535,6 +1535,7 @@ const technicalAeoDeadLinksInputSchema = z.object({
 })
 
 const technicalAeoRunInputSchema = z.object({
+  expectedMainDomain: siteAuditRunRequestSchema.shape.expectedMainDomain.describe('Require the exact canonicalDomain from the project reviewed before this scan.'),
   project: projectNameSchema,
   sitemapUrl: z.string().url().optional().describe('Override the sitemap URL. Defaults to https://<canonicalDomain>/sitemap.xml.'),
   limit: z.number().int().positive().max(2000).optional().describe('Deprecated compatibility alias for maxPages.'),
@@ -2296,7 +2297,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_run_preview',
     title: 'Preview the next manual sweep',
-    description: 'Preview the default full manual sweep without spending or writing. Returns frozen Advanced revision or Simple saved defaults, separate query-class and assignment counts, engines/models, locations, planned answers, runnable requests, and provider holds. requestCount excludes unavailable and held engines; expectedRequestCount includes their planned slots. Does not preview scoped, forced, or all-location launch overrides and does not reserve work. Use before canonry_run_trigger with the default request.',
+    description: 'Preview the default full manual sweep without spending or writing. Returns frozen Advanced revision or Simple saved defaults, separate query-class and assignment counts, engines/models, locations, planned answers, runnable requests, and provider holds. requestCount excludes unavailable and held engines; expectedRequestCount includes their planned slots. Does not preview scoped, forced, or all-location launch overrides and does not reserve work. Pass previewToken as request.previewToken to canonry_run_trigger to require the reviewed workload.',
     access: 'read',
     tier: 'monitoring',
     inputSchema: projectInputSchema,
@@ -3881,11 +3882,13 @@ const rawCanonryMcpTools = [
     description: 'Read a project\'s web analytics connections: one per provider, or per Property (targetKey) in an Advanced portfolio, each with its settings (event and property names, region), last sync run, and the first and last day its stored counts cover. Secrets are never returned. Stored data only.',
     access: 'read',
     tier: 'web-analytics',
-    inputSchema: projectInputSchema,
+    inputSchema: projectInputSchema.extend({
+      includeConflicts: z.boolean().optional().describe('Include changed sources marked reconnectRequired for recovery.'),
+    }),
     outputSchema: webAnalyticsStatusResponseSchema,
     annotations: readAnnotations(),
     openApiOperations: ['GET /api/v1/projects/{name}/web-analytics/status'],
-    handler: (client, input) => client.webAnalyticsStatus(input.project),
+    handler: (client, input) => client.webAnalyticsStatus(input.project, input.includeConflicts),
   }),
   defineTool({
     name: 'canonry_web_analytics_sync',
@@ -3968,10 +3971,13 @@ const rawCanonryMcpTools = [
     description: 'Verify live access to the selected GA4 property using the saved OAuth grant and save its ID. Requires an instance administrator. Changing properties clears stored GA4 data for projects using the previous property on this shared connection. Check canonry_ga_status for the effective property.',
     access: 'write',
     tier: 'ga',
-    inputSchema: projectInputSchema.extend({ propertyId: z.string().regex(/^\d+$/).describe('Numeric GA4 property ID from canonry_ga_properties.') }).strict(),
+    inputSchema: projectInputSchema.extend({
+      propertyId: z.string().regex(/^\d+$/).describe('Numeric GA4 property ID from canonry_ga_properties.'),
+      expectedRevision: z.string().min(1).optional().describe('Require the shared connection revision returned by canonry_ga_status.'),
+    }).strict(),
     annotations: writeAnnotations({ idempotentHint: true, destructiveHint: true }),
     openApiOperations: ['POST /api/v1/projects/{name}/ga/connect'],
-    handler: (client, input) => client.gaConnect(input.project, { propertyId: input.propertyId }),
+    handler: (client, input) => client.gaConnect(input.project, { propertyId: input.propertyId, ...(input.expectedRevision !== undefined ? { expectedRevision: input.expectedRevision } : {}) }),
   }),
   defineTool({
     name: 'canonry_ga_acquisition',
@@ -5892,6 +5898,7 @@ const rawCanonryMcpTools = [
       checkDeadLinks: input.checkDeadLinks,
       includeGeo: input.includeGeo,
       includeAgentSkills: input.includeAgentSkills,
+      ...(input.expectedMainDomain !== undefined ? { expectedMainDomain: input.expectedMainDomain } : {}),
       ...(input.sites !== undefined ? { sites: input.sites } : {}),
     }),
   }),
