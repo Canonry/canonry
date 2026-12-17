@@ -250,6 +250,8 @@ function MostMentionedCompetitors({ projectName, landscape, onRetry }: {
   const runs = new Set(data?.runIds)
   if (suggestions.isError || !data?.mostMentioned || data.project !== projectName || data.window !== landscape.window
     || data.scope.kind !== 'project' || data.filters.queryClass !== landscape.filters.queryClass
+    || data.evidence.answeredResults !== landscape.evidence.answeredResults
+    || data.evidence.sourceResults !== landscape.evidence.sourceResults
     || data.runCount !== landscape.runCount || !landscape.runIds?.length
     || landscape.runIds.some(id => !runs.has(id))) {
     return <div role="alert" className="flex flex-wrap items-center gap-3 text-copy-14 text-secondary">
@@ -468,7 +470,7 @@ export function CompetitorLandscape({
   // Named counts answers with text; Cited also counts answers that kept a
   // source list without text, the same results the server credits citations on.
   const named = evidence?.answeredResults ?? 0
-  const cited = evidence ? evidence.answeredResults + evidence.missingAnswerTextResults : 0
+  const cited = !evidence ? 0 : autoCompare ? evidence.sourceResults : evidence.answeredResults + evidence.missingAnswerTextResults
   // Only a non-brand share is a competitive read, so only it is tone-coloured.
   const youTone = queryClass === 'non-brand' && landscape?.project.shareOfVoice != null
     ? METRIC_TONE_TEXT_CLASS[mentionShareTone(landscape.project.shareOfVoice)]

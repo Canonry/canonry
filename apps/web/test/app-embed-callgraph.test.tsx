@@ -186,7 +186,7 @@ async function renderEmbedOverview(overview: typeof baselineOverview | null, pro
   const observed = new Set<string>()
   const observedMethods: Array<{ path: string; method: string }> = []
   const disallowed: string[] = []
-  let staleSuggestions = Boolean(overview)
+  let suggestionRead = 0
   const restoreFetch = (() => {
     const realFetch = globalThis.fetch
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -219,10 +219,11 @@ async function renderEmbedOverview(overview: typeof baselineOverview | null, pro
       if (path === '/api/v1/projects/citypoint/analytics/metrics') return jsonResponse(emptyMetrics)
       if (path === '/api/v1/projects/citypoint/analytics/competitors?window=30d&queryClass=non-brand') return jsonResponse(landscape)
       if (path === '/api/v1/projects/citypoint/competitor-suggestions?window=30d&queryClass=non-brand&minAnswers=1&limit=10' && runs.length) {
-        const runIds = [staleSuggestions ? 'run-citypoint-earlier' : completedRun.id, 'run-citypoint-prior']
-        staleSuggestions = false
+        suggestionRead++
+        const runIds = [suggestionRead === 1 ? 'run-citypoint-earlier' : completedRun.id, 'run-citypoint-prior']
         return jsonResponse({
           ...landscape, project: project.name, runIds,
+          evidence: suggestionRead === 2 ? { ...landscape.evidence, answeredResults: 4 } : landscape.evidence,
           mostMentioned: [
             { name: 'Park Slope Dental', answerCount: 2, domain: null, citingAnswers: null },
             { name: 'Smileworks', answerCount: 1, domain: 'smileworks.example', citingAnswers: 1 },
@@ -278,7 +279,7 @@ async function renderEmbedOverview(overview: typeof baselineOverview | null, pro
       <RouterProvider router={router} />
     </QueryClientProvider>,
   )
-  return { observed, observedMethods, disallowed }
+  return { observed, observedMethods, disallowed, queryClient }
 }
 
 test('embed project overview only issues reads covered by the overview server allowlist', async () => {
@@ -302,13 +303,18 @@ test('embed project overview only issues reads covered by the overview server al
 })
 
 test('a completed embed shows the read-only comparison and reads engine counts from the canonical report', async () => {
-  const { observed, observedMethods, disallowed } = await renderEmbedOverview(baselineOverview)
+  const { observed, observedMethods, disallowed, queryClient } = await renderEmbedOverview(baselineOverview)
 
   // Until the run IDs agree, even matching counts cannot prove currency.
   const history = await screen.findByRole('region', { name: 'Competitors over time' })
   const retry = await within(history).findByRole('button', { name: 'Retry' })
   expect(within(history).queryByRole('rowheader', { name: /Park Slope Dental/ })).toBeNull()
   fireEvent.click(retry)
+  // A partial capture can gain an answer while the run IDs stay the same.
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+  const retryCounts = await within(history).findByRole('button', { name: 'Retry' })
+  expect(within(history).queryByRole('rowheader', { name: /Park Slope Dental/ })).toBeNull()
+  fireEvent.click(retryCounts)
   // A site match is optional. Keep the server's order, independent answer
   // and source denominators, and an unknown citation count for the leader.
   const ranking = await within(history).findByRole('table', { name: 'Most mentioned competitors' })

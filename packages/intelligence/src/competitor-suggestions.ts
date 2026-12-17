@@ -168,8 +168,9 @@ export async function buildCompetitorSuggestions(options: BuildCompetitorSuggest
     await yieldToEventLoop()
     const resolvedNameKeys = new Set<string>()
     resolvedNameKeysByAnswer.set(answer.id, resolvedNameKeys)
-    const prose = answerProseForMentions(answer.answerText)
-    if (prose) answeredResults++
+    // Use the landscape's saved-answer population, including source-only
+    // snapshots only in the source count.
+    if (answer.answerText?.trim()) answeredResults++
     const urls = answer.citedUrls ?? []
     const hosts = prefixes.length ? externalCitedDomains(answer.citedDomains, urls, prefixes) : answer.citedDomains
     const sourceValues = [...hosts, ...urls]

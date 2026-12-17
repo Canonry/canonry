@@ -99,6 +99,10 @@ describe('GET competitor suggestions', () => {
       { name: 'Rival', answerCount: 4, domain: 'rival.example', citingAnswers: 4 },
       { name: 'BrightDesk', answerCount: 3, domain: null, citingAnswers: null },
     ])
+    // A source-only snapshot can still credit the site, never dilute the name counts.
+    db.update(querySnapshots).set({ answerText: '  \n ' }).where(eq(querySnapshots.id, 'snapshot_partial')).run()
+    const partial = await app.inject({ method: 'GET', url: '/api/v1/projects/demo/competitor-suggestions?window=all&minAnswers=1' })
+    expect(partial.json().evidence).toMatchObject({ answeredResults: 3, sourceResults: 4 })
   })
 
   it('recovers owned pages and same-host siblings for both competitor reads when capture is incomplete', async () => {
