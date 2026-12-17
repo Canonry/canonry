@@ -76,6 +76,13 @@ function shortestCronGapMs(cronExpr: string, timezone: string, from: Date = new 
   return Number.isFinite(shortest) ? shortest : null
 }
 
+/** Whether a cron fires at `at`: its next run after the millisecond before is `at` itself. */
+function cronFiresAt(cronExpr: string, timezone: string, at: string): boolean {
+  const atMs = Date.parse(at)
+  const next = nextRunFromCron(cronExpr, timezone, new Date(atMs - 1))
+  return next !== null && Date.parse(next) === atMs
+}
+
 
 /**
  * Ensure one default doctor schedule exists for a project.
@@ -330,6 +337,14 @@ export class Scheduler {
     // claim atomically with admission below; callback-only kinds retain the
     // cron-era at-most-once pre-dispatch claim (a process crash can skip it).
     if (registered && missedRunAt && new Date(missedRunAt) < new Date()) {
+      // Older builds stored cron-parser's reading of a cron, which for some
+      // crons (both day fields, a `W` day, a value listed twice, a clock
+      // change) is a time the scheduler never fires. Such a time is no missed
+      // run; registration has already stored the real next one.
+      if (!recurrence && !cronFiresAt(schedule.cronExpr, schedule.timezone, missedRunAt)) {
+        log.info('run.catch-up.skipped', { projectId: schedule.projectId, kind: schedule.kind, missedRunAt, reason: 'not-a-cron-time' })
+        return
+      }
       const answerRecurrence = recurrence && schedule.kind === SchedulableRunKinds['answer-visibility']
       if (!recurrence || answerRecurrence || this.claimCalendarOccurrence(schedule, missedRunAt, new Date())) {
         log.info('run.catch-up', { projectId: schedule.projectId, kind: schedule.kind, missedRunAt })
