@@ -857,6 +857,7 @@ function ReportPager({ paging, collection, nextCursor, total, loading }: {
 }
 
 export interface VisibilityReportViewProps {
+  revisionPinned?: boolean
   competitorHistory?: ReactNode
   projectLabel?: string
   toolbarClass?: VisibilitySelectionState['queryClass']
@@ -915,6 +916,7 @@ export const VISIBILITY_TOOLBAR_COPY = {
   dateThrough: (to: string) => `Through ${to} (UTC)`,
   resultsFrom: (date: string) => `Results from: ${date}`,
   resultsFromSelectedSweep: 'Results from: selected check',
+  revision: (value: number) => `Revision ${value}`,
   /** A missing date reads generically, so the strip never invents one. */
   trackingChanged: (changedOn: string | null, resultsOn: string | null, nextSweepOn: string | null) => [
     changedOn ? `Tracking changed ${changedOn}.` : 'Tracking changed.',
@@ -926,7 +928,7 @@ export const VISIBILITY_TOOLBAR_COPY = {
 /** Clear filters empties exactly the panel's filters. Scope, market, class and every other param stay. */
 const CLEARED_VISIBILITY_FILTERS = {
   measurementProvider: undefined, measurementModel: undefined, measurementLocation: undefined,
-  measurementFrom: undefined, measurementTo: undefined, measurementRunId: undefined,
+  measurementFrom: undefined, measurementTo: undefined, measurementRunId: undefined, measurementRevision: undefined,
 } as const
 
 /** The toolbar select sizes to its content instead of filling a grid cell. */
@@ -935,7 +937,7 @@ const TOOLBAR_SELECT = 'min-h-9 max-w-full rounded-md border border-default bg-s
 interface VisibilityFilterChoice { value: string; label: string }
 
 interface VisibilityFilterToken {
-  key: 'engine' | 'model' | 'location' | 'dates' | 'run'
+  key: 'engine' | 'model' | 'location' | 'dates' | 'run' | 'revision'
   label: string
   /** Removing a token clears only the URL keys it names. */
   patch: Record<string, undefined>
@@ -953,6 +955,7 @@ function dateFilterLabel(from: string | undefined, to: string | undefined): stri
 /** One token per non-default URL filter. Labels read the URL, never the server echo. */
 function visibilityFilterTokens(selection: VisibilitySelectionState, report: VisibilityReportResponse): VisibilityFilterToken[] {
   const tokens: VisibilityFilterToken[] = []
+  if (selection.revision !== undefined) tokens.push({ key: 'revision', label: VISIBILITY_TOOLBAR_COPY.revision(selection.revision), patch: { measurementRevision: undefined } })
   if (selection.provider) tokens.push({ key: 'engine', label: VISIBILITY_TOOLBAR_COPY.engine(selection.provider), patch: { measurementProvider: undefined } })
   if (selection.model) tokens.push({ key: 'model', label: VISIBILITY_TOOLBAR_COPY.model(selection.model), patch: { measurementModel: undefined } })
   if (selection.location) tokens.push({ key: 'location', label: selection.location === 'none' ? VISIBILITY_TOOLBAR_COPY.noLocation : VISIBILITY_TOOLBAR_COPY.location(selection.location), patch: { measurementLocation: undefined } })
@@ -1078,7 +1081,7 @@ export function VisibilityResultsToolbar({ report, selection, onSelectionChange,
       <div className="report-toolbar-filters flex min-w-0 flex-wrap items-center gap-2">
         {reportIsPlaceholder ? <span role="status" className="text-label-13 text-secondary">Updating results…</span> : <div className="flex items-center gap-1 text-label-13 text-secondary">
           {measurement.state === 'measured'
-            ? <><span className="sr-only">Complete</span>{served.run.explicit || selection.to ? 'Saved check' : <>Latest<span className="sr-only"> check</span></>}</>
+            ? <><span className="sr-only">Complete</span>{served.run.explicit || selection.to || selection.revision !== undefined ? 'Saved check' : <>Latest<span className="sr-only"> check</span></>}</>
             : <ToneBadge tone="neutral">{measurement.state === 'partial' ? 'Partial' : 'Not measured'}</ToneBadge>}
           {measurement.completedAt && <> · <time dateTime={measurement.completedAt}>{formatObservedInstantLabel(observedInstant(measurement.completedAt))}</time></>}
         </div>}
@@ -1170,7 +1173,7 @@ function ReportPeriod({ selection, onSelectionChange }: {
 }
 
 /** Presentation only: every displayed count, rate and population comes from the report. */
-export function VisibilityReportView({ competitorHistory, projectLabel, toolbarClass, projectName, projectId, report, sentimentReady = true, isRefreshing = false, retainingEvidencePage = false, onSelectionChange, queryPaging, onSearch, search = '', queryKey, answerSelection, evidenceReport, isEvidenceLoading = false, evidenceError, onRetryEvidence, answerPaging }: VisibilityReportViewProps) {
+export function VisibilityReportView({ revisionPinned = false, competitorHistory, projectLabel, toolbarClass, projectName, projectId, report, sentimentReady = true, isRefreshing = false, retainingEvidencePage = false, onSelectionChange, queryPaging, onSearch, search = '', queryKey, answerSelection, evidenceReport, isEvidenceLoading = false, evidenceError, onRetryEvidence, answerPaging }: VisibilityReportViewProps) {
   const showSentiment = useSentimentConfigured() && sentimentReady
   const reportElement = useRef<HTMLElement>(null)
   const focusedQueryKey = useRef<string | undefined>(undefined)
@@ -1247,6 +1250,7 @@ export function VisibilityReportView({ competitorHistory, projectLabel, toolbarC
     else reportElement.current?.querySelector<HTMLElement>(`details[data-query-results="${selectedPopulation.queryClass}"] > summary`)?.focus()
     onSelectionChange({ measurementQueryKey: undefined, measurementAnswer: undefined })
   }
+  const historical = revisionPinned || selection.run.explicit || Boolean(selection.time.to)
   return <section ref={reportElement} className="visibility-report" aria-label="AI visibility results">
     {selection.provenance.kind === 'legacy-simple' && selection.queryClass !== 'unknown' && selection.queryClass !== 'all' ? <div className="flex flex-wrap items-center justify-between gap-3 border-b border-default py-3 text-label-14 text-secondary"><p>These saved results aren't separated by query type.</p><Button variant="outline" onClick={() => onSelectionChange({ queryClass: 'all', measurementQueryKey: undefined })}>View all saved results</Button></div> : null}
     {[selectedPopulation].map(population => {
@@ -1354,13 +1358,13 @@ export function VisibilityReportView({ competitorHistory, projectLabel, toolbarC
         {!competitorHistory && <div className="flex items-center pb-4"><h3 className="text-heading-20 text-heading">Competitors</h3><span className="visibility-disclosure-meta">{population.competitorAvailability.state === 'unavailable' ? 'Not available' : `${population.competitors.length} measured`}</span></div>}
         <LatestCheckBreakdown population={population} projectLabel={selection.scope.kind === 'property' ? selection.scope.label : projectLabel || projectName || 'You'}
           scopeLabel={!competitorHistory || selection.scope.kind !== 'project' ? scopeLabel : undefined} advanced={selection.mode === 'advanced'}
-          hideEngines={showsEngines} brandLabel={labels} checkedAt={selection.measurement.completedAt} partial={selection.measurement.state === 'partial'} historical={selection.run.explicit || Boolean(selection.time.to)} />
+          hideEngines={showsEngines} brandLabel={labels} checkedAt={selection.measurement.completedAt} partial={selection.measurement.state === 'partial'} historical={historical} />
         {population.observedCompetitors.length > 0 ? <details className="mt-4 text-label-14"><summary className="min-h-11 cursor-pointer py-3 text-heading">Other names in answers</summary><ul className="divide-y divide-default">{population.observedCompetitors.map(row => <li key={row.name} className="flex items-center justify-between gap-4 py-3"><span>{row.name}</span><span className="tabular-nums text-secondary">{row.answerCount} {row.answerCount === 1 ? 'answer' : 'answers'}</span></li>)}</ul><p className="py-2 text-secondary">Observed names, not additions to your tracked competitors.</p></details> : null}
       </section>
         </section>
       )
       return projectName && selection.mode === 'advanced' && population.breakdown.providers?.length
-        ? <AdvancedComparison key={population.queryClass} projectName={projectName} selection={selection} population={population} refreshing={isRefreshing && !retainingEvidencePage}>{renderPopulation}</AdvancedComparison>
+        ? <AdvancedComparison historical={historical} key={population.queryClass} projectName={projectName} selection={selection} population={population} refreshing={isRefreshing && !retainingEvidencePage}>{renderPopulation}</AdvancedComparison>
         : renderPopulation(null, false)
     })}
   </section>
@@ -1579,6 +1583,7 @@ export function VisibilityWorkspace({ competitorHistory, projectLabel, toolbarCl
     projectName={projectName}
     projectId={projectId}
     report={reportQuery.data}
+    revisionPinned={selection.revision !== undefined}
     sentimentReady={sentimentReady}
     isRefreshing={reportQuery.isFetching}
     // Only search and pagination retain the same report. A new aggregate

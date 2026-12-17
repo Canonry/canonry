@@ -170,7 +170,8 @@ export function ComparisonPlaceholder({ silent = false }: { silent?: boolean }) 
   </div>
 }
 
-export function AdvancedComparison({ projectName, selection, population, refreshing, children }: ComparisonProps & {
+export function AdvancedComparison({ projectName, selection, population, refreshing, historical, children }: ComparisonProps & {
+  historical: boolean
   children: (comparison: ReactNode, showsEngines: boolean, labels?: (domain: string) => string) => ReactNode
 }) {
   const { scope, run, revision, measurement } = selection
@@ -221,7 +222,7 @@ export function AdvancedComparison({ projectName, selection, population, refresh
     if (brands.length === ranked.length) {
       return children(<ShareComparison key={run.id} ranking={{
         scope: queryClass === 'branded' ? 'Branded' : 'Non-brand',
-        check: run.explicit || selection.time.to ? 'Selected check' : 'Latest check',
+        check: historical ? 'Selected check' : 'Latest check',
         unit: RatioUnits.percent, total: data.evidence.mentionCredits, brands,
       }} />, false, brandLabels(data.pinned, data.project.label))
     }

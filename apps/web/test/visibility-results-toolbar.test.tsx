@@ -325,6 +325,25 @@ describe('URL-bound toolbar controls', () => {
     expect(tokenLabels()).toEqual(['Engine: Gemini'])
   })
 
+  it('shows a linked revision as saved until the operator removes it', async () => {
+    onTestFinished(mockFetch(url => {
+      const pinned = new URL(url).searchParams.get('revision') === '2'
+      const report = toolbarReport({ awaitingSweep: pinned })
+      report.populations[0]!.competitors = [{ domain: 'rival.example', answerCount: 4, mentionCoverage: RATE, citationCoverage: RATE }]
+      if (!pinned) {
+        report.selection.revision = 3
+        report.selection.measurement = { ...report.selection.measurement, measuredRevision: 3, activeRevision: 3 }
+      }
+      return jsonResponse(report)
+    }))
+    renderOverview({ queryClass: 'non-brand', measurementRevision: '2' })
+    expect(await screen.findByText('Saved check')).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Selected check' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Remove filter Revision 2' }))
+    expect(await screen.findByRole('heading', { name: 'Latest check' })).toBeTruthy()
+    expect(filterTokens()).toEqual([])
+  })
+
   it('labels one removable token for each non-default URL filter', () => {
     renderToolbar(FILTERED)
     const labels = ['Engine: Gemini', 'Model: gpt-5', 'Requested search location: Portland, ME', 'Sep 1 to Sep 8, 2026 (UTC)', 'Results from: Sep 6, 2026']
@@ -371,7 +390,7 @@ describe('URL-bound toolbar controls', () => {
   })
 
   it('Clear filters removes every filter but keeps scope, market, class, the queries workspace and the drawer run', () => {
-    const initial = { ...FILTERED, measurementScope: 'group', measurementScopeKey: 'north', measurementMarketKey: 'coastal-maine', queryClass: 'branded', queryWorkspace: 'tracked', runId: 'drawer-run', tab: 'overview' }
+    const initial = { ...FILTERED, measurementRevision: '2', measurementScope: 'group', measurementScopeKey: 'north', measurementMarketKey: 'coastal-maine', queryClass: 'branded', queryWorkspace: 'tracked', runId: 'drawer-run', tab: 'overview' }
     const patches: Array<Record<string, unknown>> = []
     let current: Record<string, unknown> = initial
     function Harness() {
@@ -387,7 +406,7 @@ describe('URL-bound toolbar controls', () => {
     expect(clear.disabled).toBe(false)
     fireEvent.click(clear)
 
-    expect(patches).toStrictEqual([{ measurementProvider: undefined, measurementModel: undefined, measurementLocation: undefined, measurementFrom: undefined, measurementTo: undefined, measurementRunId: undefined }])
+    expect(patches).toStrictEqual([{ measurementProvider: undefined, measurementModel: undefined, measurementLocation: undefined, measurementFrom: undefined, measurementTo: undefined, measurementRunId: undefined, measurementRevision: undefined }])
     expect(patches.some(patch => 'runId' in patch)).toBe(false)
     expect(Object.fromEntries(Object.entries(current).filter(([, value]) => value !== undefined))).toStrictEqual({
       measurementScope: 'group', measurementScopeKey: 'north', measurementMarketKey: 'coastal-maine', queryClass: 'branded', queryWorkspace: 'tracked', runId: 'drawer-run', tab: 'overview',
