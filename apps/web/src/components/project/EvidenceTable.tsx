@@ -186,6 +186,15 @@ export function summarizeSignalsForItems(items: CitationInsightVm[]): EvidenceSi
     observed.push({ ...item, runHistory: item.runHistory.slice(0, end + 1) })
   }
   if (observed.length === 0) return []
+  // Earlier engines can establish presence in the comparison check. They
+  // cannot supply results for the current sweep or a later unfinished one.
+  const completedAt = observed.find(item => item.runHistory.length)?.runHistory.at(-1)?.createdAt
+  if (completedAt) {
+    for (const item of items) {
+      if (!historicalOnly(item)) continue
+      observed.push({ ...item, runHistory: item.runHistory.filter(point => point.createdAt < completedAt) })
+    }
+  }
   const mentionHistory = mergeProviderHistories(projectItemsForMode(observed, 'mentions'))
   const citationHistory = mergeProviderHistories(observed)
   return [

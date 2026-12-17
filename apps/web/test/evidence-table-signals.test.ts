@@ -80,6 +80,18 @@ test('summarizeSignalsForItems aggregates provider rows into latest-run chips', 
     { key: 'mentions', label: 'New mention', tone: 'positive' },
     { key: 'citations', label: 'New citation', tone: 'positive' },
   ])
+  // Claude contributed both signals before Gemini took over. Only the
+  // Gemini filter gained them. A newer cancelled check must stay out.
+  const earlier = item([
+    point({ runId: 'r1', citationState: 'cited', answerMentioned: true }),
+    cancelled,
+  ], { provider: 'claude', sourceSnapshotId: null, sourceRunId: null })
+  expect(summarizeSignalsForItems([earlier, completed])).toEqual([
+    { key: 'mentions', label: 'Still mentioned', tone: 'neutral', unchanged: true },
+    { key: 'citations', label: 'Still cited', tone: 'neutral', unchanged: true },
+  ])
+  expect(summarizeSignalsForItems([completed]).map(signal => signal.label)).toEqual(['New mention', 'New citation'])
+  expect(summarizeSignalsForItems([earlier])).toEqual([])
   expect(summarizeSignalsForItems([{ ...completed, runHistory: [cancelled] }])).toEqual([])
 })
 
