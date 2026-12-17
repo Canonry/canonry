@@ -1,3 +1,4 @@
+import fs from 'node:fs'
 import { afterEach, test, expect, vi } from 'vitest'
 
 afterEach(() => vi.useRealTimers())
@@ -191,6 +192,16 @@ test('nextRunFromCron agrees with node-cron across crons, zones and instants', (
     }
   }
   expect(mismatches).toEqual([])
+})
+
+// The published CLI bundles this code but loads node-cron from its own
+// dependency, while these tests load it from this package. Both must pin the
+// one version the parity test runs against.
+test('pins node-cron exactly, to the same version in both packages that declare it', () => {
+  const pin = (manifest: string) => (JSON.parse(fs.readFileSync(new URL(manifest, import.meta.url), 'utf-8')) as { dependencies: Record<string, string> }).dependencies['node-cron']
+  const routes = pin('../package.json')
+  expect(routes).toMatch(/^\d+\.\d+\.\d+$/)
+  expect(pin('../../canonry/package.json')).toBe(routes)
 })
 
 
