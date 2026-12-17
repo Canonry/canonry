@@ -378,7 +378,7 @@ A route that does several items' work and answers 200 with one result each (`POS
 
 Use Zod schemas from `@canonry/canonry-contracts`. Parse with `.safeParse()`, throw `validationError()` on failure.
 
-Project names: `PUT /projects/:name` stores the path name as given (a space is fine; every printed command shell-quotes it), but refuses to create one that starts with `-` (`name-leading-dash`), since the CLI's parser reads it as options and every printed command names the project before its options. A project stored with such a name before still updates. `POST /projects` strips leading dashes, and `apply`'s schema refuses them.
+Project names: `PUT /projects/:name` stores the path name as given (a space is fine), but refuses to create one that starts with `-` (`name-leading-dash`): the CLI's parser reads it as options, quoted or not, so the commands the doctor prints for it would fail. A project stored with such a name before still updates; the CLI reaches it after `--`, or as `--project=<name>`. `POST /projects` strips leading dashes, and `apply`'s schema refuses them.
 
 ### Typed responses (Critical)
 
