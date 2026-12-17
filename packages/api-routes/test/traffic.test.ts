@@ -851,6 +851,85 @@ describe('traffic source cutover staging', () => {
     }
   })
 
+  it('flags a pull source no schedule syncs across connect, scheduling, staging, cutover and push takeover', async () => {
+    const syncSchedule = async () => {
+      const res = await h.app.inject({ method: 'GET', url: '/api/v1/projects/test-project/doctor?check=traffic.source.sync-schedule' })
+      expect(res.statusCode, res.payload).toBe(200)
+      const checks = res.json().checks as Array<{ id: string; status: string; code: string; remediation: string | null; details?: Record<string, unknown> }>
+      expect(checks.map(check => check.id)).toEqual(['traffic.source.sync-schedule'])
+      return checks[0]!
+    }
+
+    // 1. A Cloud Run connect creates no schedule: the source syncs once and freezes.
+    const cloudRun = await h.app.inject({
+      method: 'POST',
+      url: '/api/v1/projects/test-project/traffic/connect/cloud-run',
+      payload: { gcpProjectId: 'gcp-unscheduled', keyJson: SA_KEY },
+    })
+    expect(cloudRun.statusCode, cloudRun.payload).toBe(200)
+    const cloudRunId = JSON.parse(cloudRun.payload).id as string
+    expect(h.db.select().from(schedules).where(eq(schedules.kind, SchedulableRunKinds['traffic-sync'])).all()).toEqual([])
+    const missing = await syncSchedule()
+    expect(missing).toMatchObject({ status: 'fail', code: 'traffic.sync-schedule.missing' })
+    expect(missing.remediation).toBe(`Add one: \`canonry schedule set test-project --kind traffic-sync --source ${cloudRunId} --cron "*/30 * * * *"\`.`)
+
+    // 2. The schedule route adds what the remediation names.
+    const scheduled = await h.app.inject({
+      method: 'PUT',
+      url: '/api/v1/projects/test-project/schedule',
+      payload: { kind: 'traffic-sync', cron: '*/30 * * * *', sourceId: cloudRunId },
+    })
+    expect(scheduled.statusCode, scheduled.payload).toBe(201)
+    expect(await syncSchedule()).toMatchObject({ status: 'ok', code: 'traffic.sync-schedule.ok' })
+
+    // 3. A second source connects staged (paused) beside it: nothing changes.
+    const vercel = await h.app.inject({
+      method: 'POST',
+      url: '/api/v1/projects/test-project/traffic/connect/vercel',
+      payload: { projectId: 'prj_staged', teamId: 'team_staged', token: 'vercel-secret' },
+    })
+    expect(vercel.statusCode, vercel.payload).toBe(200)
+    const vercelId = JSON.parse(vercel.payload).id as string
+    expect(JSON.parse(vercel.payload).status).toBe(TrafficSourceStatuses.paused)
+    expect(await syncSchedule()).toMatchObject({ status: 'ok', code: 'traffic.sync-schedule.ok' })
+
+    // 4. Cutover moves the schedule to the source that now records the project.
+    const activated = await h.app.inject({ method: 'POST', url: `/api/v1/projects/test-project/traffic/sources/${vercelId}/activate` })
+    expect(activated.statusCode, activated.payload).toBe(200)
+    expect(h.db.select().from(schedules).where(eq(schedules.kind, SchedulableRunKinds['traffic-sync'])).get())
+      .toEqual(expect.objectContaining({ sourceId: vercelId, cronExpr: '*/30 * * * *' }))
+    expect(await syncSchedule()).toMatchObject({ status: 'ok', code: 'traffic.sync-schedule.ok' })
+
+    // 5. Turning the schedule off freezes the source again.
+    const disabled = await h.app.inject({
+      method: 'PUT',
+      url: '/api/v1/projects/test-project/schedule',
+      payload: { kind: 'traffic-sync', cron: '*/30 * * * *', sourceId: vercelId, enabled: false },
+    })
+    expect(disabled.statusCode, disabled.payload).toBe(200)
+    expect(await syncSchedule()).toMatchObject({ status: 'fail', code: 'traffic.sync-schedule.disabled' })
+
+    // 6. A direct-push source takes over and its connect removes the pull schedule: nothing left to sync.
+    h.db.update(trafficSources).set({ status: TrafficSourceStatuses.error }).where(eq(trafficSources.id, vercelId)).run()
+    const direct = await h.app.inject({ method: 'POST', url: '/api/v1/projects/test-project/traffic/connect/cloudflare', payload: {} })
+    expect(direct.statusCode, direct.payload).toBe(200)
+    expect(h.db.select().from(schedules).where(eq(schedules.kind, SchedulableRunKinds['traffic-sync'])).all()).toEqual([])
+    expect(await syncSchedule()).toMatchObject({ status: 'skipped', code: 'traffic.sync-schedule.push-only' })
+  })
+
+  it('suggests the cadence a connect creates', async () => {
+    const vercel = await h.app.inject({
+      method: 'POST',
+      url: '/api/v1/projects/test-project/traffic/connect/vercel',
+      payload: { projectId: 'prj_cadence', teamId: 'team_cadence', token: 'vercel-secret' },
+    })
+    const vercelId = JSON.parse(vercel.payload).id as string
+    const created = h.db.select().from(schedules).where(eq(schedules.kind, SchedulableRunKinds['traffic-sync'])).get()!
+    h.db.delete(schedules).run()
+    const res = await h.app.inject({ method: 'GET', url: '/api/v1/projects/test-project/doctor?check=traffic.source.sync-schedule' })
+    expect(res.json().checks[0].remediation).toContain(`--source ${vercelId} --cron "${created.cronExpr}"`)
+  })
+
   it('discards an in-flight pull when cutover pauses its source before commit', async () => {
     let sourceId = ''
     const liveHarness: { current?: Awaited<ReturnType<typeof buildHarness>> } = {}

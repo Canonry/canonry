@@ -3,8 +3,8 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, expect, it } from 'vitest'
-import { createClient, migrate, projects, schedules, type DatabaseClient } from '@canonry/canonry-db'
-import { apiRoutes } from '../src/index.js'
+import { createClient, migrate, projects, schedules, trafficSources, type DatabaseClient } from '@canonry/canonry-db'
+import { apiRoutes, type GoogleConnectionRecord, type GoogleConnectionStore } from '../src/index.js'
 
 const STORED_AT = '2026-03-01T00:00:00.000Z'
 const matchStep = 'Change a field so some time matches: the scheduler runs a cron only on days that match both its day of month and its day of week, and only at times that exist in its timezone.'
@@ -14,6 +14,16 @@ const timezoneStep = 'Use an IANA timezone name, such as `UTC` or `America/New_Y
 let directory: string
 let db: DatabaseClient
 let app: FastifyInstance
+let googleConnections: GoogleConnectionRecord[]
+
+/** Google connections a test adds to `googleConnections`; read-only otherwise. */
+const googleStore: GoogleConnectionStore = {
+  listConnections: domain => googleConnections.filter(row => row.domain === domain),
+  getConnection: (domain, type) => googleConnections.find(row => row.domain === domain && row.connectionType === type),
+  upsertConnection: connection => connection,
+  updateConnection: () => undefined,
+  deleteConnection: () => false,
+}
 
 beforeEach(async () => {
   directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-doctor-schedules-'))
@@ -25,8 +35,9 @@ beforeEach(async () => {
       country: 'US', language: 'en', createdAt: STORED_AT, updatedAt: STORED_AT,
     }).run()
   }
+  googleConnections = []
   app = Fastify()
-  app.register(apiRoutes, { db, skipAuth: true })
+  app.register(apiRoutes, { db, skipAuth: true, googleConnectionStore: googleStore })
   await app.ready()
 })
 
@@ -37,9 +48,9 @@ afterEach(async () => {
 })
 
 /** A schedule row as an older version saved it, before the writers refused crons the scheduler cannot run. */
-function stored(projectId: string, kind: string, cronExpr: string, timezone: string, extra: { enabled?: boolean; recurrence?: { everyDays: number; startDate: string; time: string } } = {}) {
+function stored(projectId: string, kind: string, cronExpr: string, timezone: string, extra: { enabled?: boolean; recurrence?: { everyDays: number; startDate: string; time: string }; sourceId?: string } = {}) {
   db.insert(schedules).values({
-    id: `${projectId}-${kind}`, projectId, kind, cronExpr, timezone, recurrence: extra.recurrence ?? null,
+    id: `${projectId}-${kind}`, projectId, kind, cronExpr, timezone, recurrence: extra.recurrence ?? null, sourceId: extra.sourceId ?? null,
     enabled: extra.enabled ?? true, enabledAt: STORED_AT, providers: [], createdAt: STORED_AT, updatedAt: STORED_AT,
   }).run()
 }
@@ -104,16 +115,65 @@ it('warns about each stored schedule the scheduler cannot run until its named fi
   expect(await grade('example')).toEqual(expect.objectContaining({
     status: 'ok',
     code: 'schedules.cron.ok',
-    summary: 'All 3 enabled cron schedules can run.',
-    details: { checked: 3 },
+    // The seo-sync row stored at the start is the SEO check's to grade, so the pass names it.
+    summary: 'All 3 enabled cron schedules checked here can run. The seo-sync schedule has its own check, seo.data.recent-refresh.',
+    details: { checked: 3, gradedElsewhere: [{ kind: 'seo-sync', check: 'seo.data.recent-refresh' }] },
   }))
 })
 
 it('skips a project with no enabled cron schedule to grade', async () => {
   stored('quiet', 'answer-visibility', '0 0 1-7 * 1#5', 'UTC', { enabled: false })
+  expect(await grade('quiet')).toMatchObject({ status: 'skipped', code: 'schedules.cron.none', summary: 'No enabled cron schedule to check.' })
+  // The SEO check grades an enabled seo-sync row, so it is named, not graded.
   stored('quiet', 'seo-sync', '5/15 * * * *', 'UTC')
-  expect(await grade('quiet')).toMatchObject({ status: 'skipped', code: 'schedules.cron.none' })
-  // Control: the same project with one enabled cron is graded.
+  expect(await grade('quiet')).toMatchObject({
+    status: 'skipped',
+    code: 'schedules.cron.none',
+    summary: 'No enabled cron schedule to check here. The seo-sync schedule has its own check, seo.data.recent-refresh.',
+    details: { gradedElsewhere: [{ kind: 'seo-sync', check: 'seo.data.recent-refresh' }] },
+  })
+  // Control: the same project with one enabled cron is graded, and its pass says what it covers.
   stored('quiet', 'doctor', '0 */6 * * *', 'UTC')
-  expect(await grade('quiet')).toMatchObject({ status: 'ok', code: 'schedules.cron.ok', summary: 'The enabled cron schedule can run.' })
+  expect(await grade('quiet')).toMatchObject({
+    status: 'ok',
+    code: 'schedules.cron.ok',
+    summary: 'The enabled cron schedule checked here can run. The seo-sync schedule has its own check, seo.data.recent-refresh.',
+  })
+})
+
+it('leaves a sync schedule to its own check only while that check grades it', async () => {
+  const sourceId = 'example-cloud-run'
+  stored('example', 'traffic-sync', '5/15 * * * *', 'UTC', { sourceId })
+  stored('example', 'data-refresh', '0 0 1-7 * 1#5', 'UTC')
+  // Nothing for either schedule to sync, so their own checks skip and this one reports both rows.
+  expect(await grade('example')).toMatchObject({
+    status: 'warn',
+    code: 'schedules.cron.unrunnable',
+    details: { checked: 2, schedules: [{ kind: 'data-refresh', reason: 'cron-never-runs' }, { kind: 'traffic-sync', reason: 'cron-unreadable' }] },
+  })
+
+  db.insert(trafficSources).values({
+    id: sourceId, projectId: 'example', sourceType: 'cloud-run', displayName: 'Example Cloud Run', status: 'connected',
+    lastSyncedAt: STORED_AT, lastCursor: null, lastError: null, lastEventIds: null, archivedAt: null,
+    configJson: { gcpProjectId: 'gcp-example', serviceName: null, location: null, authMode: 'service-account' },
+    createdAt: STORED_AT, updatedAt: STORED_AT,
+  }).run()
+  googleConnections.push({
+    domain: 'example.test', connectionType: 'gsc', propertyId: 'sc-domain:example.test', sitemapUrl: null,
+    accessToken: 'test-access-token', refreshToken: 'test-refresh-token', tokenExpiresAt: STORED_AT,
+    scopes: ['https://www.googleapis.com/auth/webmasters.readonly'], createdByProjectId: null, createdAt: STORED_AT, updatedAt: STORED_AT,
+  })
+  // Now each row's own check reports it, and this one only names them.
+  expect(await grade('example')).toMatchObject({
+    status: 'skipped',
+    code: 'schedules.cron.none',
+    summary: 'No enabled cron schedule to check here. The data-refresh and traffic-sync schedules have their own checks: data-refresh.schedule and traffic.source.sync-schedule.',
+  })
+  const response = await app.inject({ method: 'GET', url: '/api/v1/projects/example/doctor?check=traffic.source.sync-schedule,data-refresh.schedule' })
+  expect(response.statusCode, response.body).toBe(200)
+  const own = response.json<{ checks: Array<{ id: string; status: string; code: string }> }>().checks
+  expect(Object.fromEntries(own.map(check => [check.id, `${check.status} ${check.code}`]))).toEqual({
+    'traffic.source.sync-schedule': 'fail traffic.sync-schedule.invalid',
+    'data-refresh.schedule': 'warn data-refresh.schedule.invalid',
+  })
 })

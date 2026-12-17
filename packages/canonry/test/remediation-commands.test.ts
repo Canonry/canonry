@@ -5,6 +5,7 @@ import ts from 'typescript'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import type { CliCommandSpec } from '../src/cli-dispatch.js'
 import type { UsageShape } from './helpers/cli-usage-shape.js'
+import { shellWords } from './helpers/shell-words.js'
 
 // The Advanced Measurement operations are probed by running each with no
 // input file, so the client they would call answers every method with `{}`.
@@ -262,36 +263,6 @@ function findCommands(): FoundCommand[] {
     }
   }
   return found
-}
-
-/** Split a command like a shell: quotes group words, and a `<placeholder>` is one word. */
-function shellWords(command: string): string[] {
-  const words: string[] = []
-  let current = ''
-  let quote: string | null = null
-  let inWord = false
-  for (const char of command) {
-    if (quote) {
-      if (char === quote) quote = null
-      else current += char
-      continue
-    }
-    if (char === '\'' || char === '"') {
-      quote = char
-      inWord = true
-      continue
-    }
-    if (/\s/.test(char)) {
-      if (inWord) words.push(current)
-      current = ''
-      inWord = false
-      continue
-    }
-    current += char
-    inWord = true
-  }
-  if (inWord) words.push(current)
-  return words
 }
 
 const SPECS = [...REGISTERED_CLI_COMMANDS].sort((left, right) => right.path.length - left.path.length)
