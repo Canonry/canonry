@@ -225,6 +225,7 @@ export function useTriggerAllRuns() {
 }
 
 export function useTriggerSiteAudit() {
+  const queryClient = useQueryClient()
   const guardWrite = useWriteGuard()
   return useMutation({
     onMutate: guardWrite,
@@ -257,6 +258,10 @@ export function useTriggerSiteAudit() {
       })
     },
     onError: (error, variables) => {
+      if (error instanceof ApiError && error.details?.reason === 'site-audit-domain-changed') {
+        void invalidateProjectQueryDomain(queryClient, 'project', { projectName: variables.projectName })
+        void invalidateProjectQueryDomain(queryClient, 'setup', { projectName: variables.projectName })
+      }
       if (variables.suppressErrorToast) return
       handleTrackedRunError(error, {
         projectKey: variables.projectName,

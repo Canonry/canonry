@@ -579,7 +579,7 @@ test.each([100, 25])('shows and submits the quick scan with the effective %i-pag
   await waitFor(() => expect(within(row('Agent Readiness')).getByText('Queued')).toBeTruthy())
   const start = requests.find(request => request.method === 'POST' && request.path.endsWith('/agent-readiness/runs'))
   // The first look covers the main domain only, whatever extra sites are saved.
-  expect(JSON.parse(String(start?.body))).toEqual({ checkDeadLinks: true, maxPages, sites: [] })
+  expect(JSON.parse(String(start?.body))).toEqual({ expectedMainDomain: 'https://www.Canonry.ai/', checkDeadLinks: true, maxPages, sites: [] })
   expect(setupReads).toBe(2)
   expect(getToasts().some(toast => /queued/i.test(toast.title))).toBe(false)
   // Progress replaced the button that had focus, so focus stays in the row, on its title.

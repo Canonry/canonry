@@ -1193,7 +1193,7 @@ test('keeps dead-link checks off by default when starting a scan', () => {
   expect(mutationMock.mutate).toHaveBeenCalledWith(expect.objectContaining({
     projectName,
     projectId,
-    body: { checkDeadLinks: false, maxPages: 50_000, sites: [] },
+    body: { expectedMainDomain: 'citypoint.example', checkDeadLinks: false, maxPages: 50_000, sites: [] },
   }))
 })
 
@@ -1259,7 +1259,7 @@ test('releases a pinned onboarding scan before the header starts its replacement
   expect(mutationMock.mutate).toHaveBeenCalledWith(expect.objectContaining({
     projectName,
     projectId,
-    body: { checkDeadLinks: false, maxPages: 50_000, sites: [] },
+    body: { expectedMainDomain: 'citypoint.example', checkDeadLinks: false, maxPages: 50_000, sites: [] },
   }))
   expect(onRunChange).toHaveBeenCalledOnce()
   expect(history.value).toBe('')
@@ -1313,7 +1313,7 @@ test('sends the chosen crawl budget and optional checks', () => {
   expect(mutationMock.mutate).toHaveBeenCalledWith(expect.objectContaining({
     projectName,
     projectId,
-    body: { checkDeadLinks: false, includeGeo: true, includeAgentSkills: false, maxPages: 500, maxDepth: 2, sites: [] },
+    body: { expectedMainDomain: 'citypoint.example', checkDeadLinks: false, includeGeo: true, includeAgentSkills: false, maxPages: 500, maxDepth: 2, sites: [] },
   }))
 })
 
@@ -1343,7 +1343,7 @@ test.each([
   expect(screen.getByRole('button', { name: 'How many pages one scan may read before it stops. Project default uses your saved budget. Full site checks up to 50,000 pages.' })).not.toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Run scan' }))
   if (saved === null) confirmFullSite()
-  expect(mutationMock.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ projectName, projectId, body: { checkDeadLinks: false, maxPages: saved ?? 50_000, sites: [] } }))
+  expect(mutationMock.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ projectName, projectId, body: { expectedMainDomain: 'citypoint.example', checkDeadLinks: false, maxPages: saved ?? 50_000, sites: [] } }))
 })
 
 test('the no-budget choice follows the cached project after a Settings save', async () => {
@@ -1379,7 +1379,7 @@ test('offers a one-off full-site scan only when the project saved a smaller budg
   expect(mutationMock.mutate).not.toHaveBeenCalled()
   expect(screen.getByText(/exceeds the saved limit of 10,000 pages/)).not.toBeNull()
   confirmFullSite()
-  expect(mutationMock.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ projectName, projectId, body: { checkDeadLinks: false, maxPages: 50_000, sites: [] } }))
+  expect(mutationMock.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ projectName, projectId, body: { expectedMainDomain: 'citypoint.example', checkDeadLinks: false, maxPages: 50_000, sites: [] } }))
 })
 
 test('names no number for the no-budget choice before the project read lands', async () => {
@@ -1809,7 +1809,7 @@ test('offers rerun recovery when a pinned scan is cancelled before a map exists'
   expect(mutationMock.mutate).toHaveBeenCalledWith(expect.objectContaining({
     projectName,
     projectId,
-    body: { checkDeadLinks: false, maxPages: 50_000, sites: [] },
+    body: { expectedMainDomain: 'citypoint.example', checkDeadLinks: false, maxPages: 50_000, sites: [] },
   }))
   expect(onRunChange).toHaveBeenCalledOnce()
 })
@@ -3317,7 +3317,7 @@ test.each(['header', 'failed'] as const)('managed scans preserve admin launches 
       expect(mutationMock.mutate).toHaveBeenCalledWith(expect.objectContaining({
         projectName,
         projectId,
-        body: { checkDeadLinks: false, maxPages: 50_000, sites: [] },
+        body: { expectedMainDomain: 'citypoint.example', checkDeadLinks: false, maxPages: 50_000, sites: [] },
       }))
     }
     cleanup()
@@ -3383,7 +3383,7 @@ test('the default crawl depth says what it is, and deeper limits exist', async (
   fireEvent.change(depth, { target: { value: '100' } })
   fireEvent.click(screen.getByRole('button', { name: 'Run scan' }))
   confirmFullSite()
-  expect(mutationMock.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ projectName, projectId, body: { checkDeadLinks: false, maxDepth: 100, maxPages: 50_000, sites: [] } }))
+  expect(mutationMock.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ projectName, projectId, body: { expectedMainDomain: 'citypoint.example', checkDeadLinks: false, maxDepth: 100, maxPages: 50_000, sites: [] } }))
 
 })
 
@@ -3491,13 +3491,13 @@ describe('a scan that covered two sites', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Run scan' }))
     confirmFullSite()
-    expect(mutationMock.mutate).toHaveBeenLastCalledWith(expect.objectContaining({ body: { checkDeadLinks: false, maxPages: 50_000, sites: [LOCATOR] } }))
+    expect(mutationMock.mutate).toHaveBeenLastCalledWith(expect.objectContaining({ body: { expectedMainDomain: 'citypoint.example', checkDeadLinks: false, maxPages: 50_000, sites: [LOCATOR] } }))
 
     fireEvent.click(screen.getByText('Scan settings'))
     fireEvent.click(screen.getByRole('checkbox', { name: `Scan ${LOCATOR}` }))
     fireEvent.click(screen.getByRole('button', { name: 'Run scan' }))
     confirmFullSite()
-    expect(mutationMock.mutate).toHaveBeenLastCalledWith(expect.objectContaining({ body: { checkDeadLinks: false, maxPages: 50_000, sites: [] } }))
+    expect(mutationMock.mutate).toHaveBeenLastCalledWith(expect.objectContaining({ body: { expectedMainDomain: 'citypoint.example', checkDeadLinks: false, maxPages: 50_000, sites: [] } }))
 
     // Ticks apply to one scan: the next one starts from the saved choice again.
     fireEvent.click(screen.getByText('Scan settings'))

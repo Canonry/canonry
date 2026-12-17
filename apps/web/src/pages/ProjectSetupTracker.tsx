@@ -228,7 +228,7 @@ export function ProjectSetupTracker({
         <AgentReadinessRow
           projectName={projectName}
           projectId={project?.id ?? null}
-          domain={domain}
+          canonicalDomain={setup.project.canonicalDomain}
           brand={brand}
           track={scan}
           primary={primaryRow === 'agent-readiness'}
@@ -538,7 +538,7 @@ function scanProgressLine(track: AgentReadinessSetupTrack): { phase: string; cou
 function AgentReadinessRow({
   projectName,
   projectId,
-  domain,
+  canonicalDomain,
   brand,
   track,
   primary,
@@ -548,7 +548,7 @@ function AgentReadinessRow({
 }: {
   projectName: string
   projectId: string | null
-  domain: string
+  canonicalDomain: string
   brand: string
   track: AgentReadinessSetupTrack
   primary: boolean
@@ -564,7 +564,7 @@ function AgentReadinessRow({
   const pageLimit = track.quickScanPageLimit ?? SITE_AUDIT_ONBOARDING_PAGE_LIMIT
   const scope = (
     <span className="inline-flex flex-wrap items-center gap-x-1.5 text-copy-13 text-secondary [overflow-wrap:anywhere]">
-      Quick scan · Up to {plural(pageLimit, 'page', 'pages')}{pageLimit < SITE_AUDIT_ONBOARDING_PAGE_LIMIT ? ' (saved limit)' : ''} · {domain} only · Dead links on
+      Quick scan · Up to {plural(pageLimit, 'page', 'pages')}{pageLimit < SITE_AUDIT_ONBOARDING_PAGE_LIMIT ? ' (saved limit)' : ''} · {normalizeProjectDomain(canonicalDomain)} only · Dead links on
       <InfoTooltip text={CRAWL_CONSENT_HELP} />
     </span>
   )
@@ -583,7 +583,7 @@ function AgentReadinessRow({
         suppressQueuedToast: true,
         // The first look reads the main domain only, so its page budget is not
         // split across extra sites a project may have saved.
-        body: { checkDeadLinks: true, maxPages: pageLimit, sites: [] },
+        body: { expectedMainDomain: canonicalDomain, checkDeadLinks: true, maxPages: pageLimit, sites: [] },
       })
       // A crawl has no engines and no queries, so the zero buckets are honest.
       emit({

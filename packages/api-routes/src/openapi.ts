@@ -10143,6 +10143,7 @@ const routeCatalog: OpenApiOperation[] = [
           schema: {
             type: 'object',
             properties: {
+              expectedMainDomain: { ...stringSchema, description: 'Require the exact reviewed canonicalDomain. The resolved main domain is part of scan identity, even when this check is omitted.' },
               sitemapUrl: { ...stringSchema, description: 'Deprecated compatibility alias for the sitemap override.' },
               limit: { ...integerSchema, minimum: 1, maximum: 2_000, description: 'Deprecated compatibility alias for maxPages. Max 2000.' },
               maxPages: { ...integerSchema, minimum: 1, maximum: 50_000, description: 'Crawl page budget. When omitted, the project\'s saved budget (siteAuditMaxPages) applies, else the full site; max 50000.' },
@@ -10165,7 +10166,7 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       200: jsonResponse('Site-audit run queued (or the in-flight run returned).', 'SiteAuditRunResponseDto'),
       400: errorResponse('Invalid site-audit request, or a site that is not one of the project\'s owned domains.'),
-      409: errorResponse('A crawl with different effective options is already queued or running.'),
+      409: errorResponse('The main domain changed or a crawl with different effective options is already queued or running.'),
       422: errorResponse('The site-audit executor is unavailable on this deployment.'),
       404: errorResponse('Project not found.'),
     },

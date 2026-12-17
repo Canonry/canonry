@@ -2001,8 +2001,9 @@ export function SiteHealthSection({
     .filter((site) => nextScanSiteChoices.owned.includes(site))
   const savedLimit = projectQuery.data?.siteAuditMaxPages ?? SITE_AUDIT_MAX_PAGE_LIMIT
   const nextLimit = pageBudget ?? savedLimit
-  const scanScope = nextScanSiteChoices.main
-    ? `Up to ${pageCountLabel(nextLimit)} · ${[nextScanSiteChoices.main, ...nextScanSites].join(', ')} · Dead links ${checkDeadLinks ? 'on' : 'off'}`
+  const expectedMainDomain = projectQuery.data?.canonicalDomain
+  const scanScope = expectedMainDomain
+    ? `Up to ${pageCountLabel(nextLimit)} · ${[expectedMainDomain, ...nextScanSites].join(', ')} · Dead links ${checkDeadLinks ? 'on' : 'off'}`
     : null
   const reviewRequired = nextLimit === SITE_AUDIT_MAX_PAGE_LIMIT || nextLimit > savedLimit
     || nextScanSites.some(site => !projectQuery.data?.siteAuditDomains?.includes(site))
@@ -2230,6 +2231,7 @@ export function SiteHealthSection({
         // Pin the displayed scope, including main-domain-only scans. Omission
         // would let a concurrent Settings save expand the approved crawl.
         maxPages: nextLimit,
+        expectedMainDomain,
         sites: nextScanSites,
         ...(crawlDepth === null ? {} : { maxDepth: crawlDepth }),
       },

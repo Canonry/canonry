@@ -9,6 +9,7 @@ import type { ApiProject, ApiRun } from '../api.js'
  */
 export const PROJECT_QUERY_DOMAINS = {
   project: 'getApiV1ProjectsByName',
+  setup: 'getApiV1ProjectsByNameSetup',
   google: 'getApiV1ProjectsByNameGoogle',
   gsc: 'getApiV1ProjectsByNameGoogleGsc',
   bing: 'getApiV1ProjectsByNameBing',

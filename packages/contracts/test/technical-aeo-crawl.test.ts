@@ -66,7 +66,8 @@ describe('Technical AEO crawl contracts', () => {
     // (pages x 50, floored at 100,000) on any crawl over 2,000 pages, so an
     // omitted maxEdges must stay null all the way to the executor.
     expect(normalizeSiteAuditRunRequest({})).toEqual({
-      schemaVersion: 4,
+      schemaVersion: 5,
+      mainDomain: null,
       sitemapUrl: null,
       maxPages: 50_000,
       maxEdges: null,
@@ -204,7 +205,8 @@ describe('Technical AEO crawl contracts', () => {
 
     // The saved budget changes only the page budget...
     expect(normalizeSiteAuditRunRequest({}, 2_500)).toEqual({
-      schemaVersion: 4,
+      schemaVersion: 5,
+      mainDomain: null,
       sitemapUrl: null,
       maxPages: 2_500,
       maxEdges: null,
