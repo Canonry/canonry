@@ -269,9 +269,22 @@ function buildCtx(): Ctx {
 let ctx: Ctx
 beforeEach(() => { ctx = buildCtx() })
 afterEach(async () => {
+  vi.useRealTimers()
+  await closeCtx()
+})
+
+async function closeCtx(): Promise<void> {
   await ctx.app.close()
   fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-})
+}
+
+/** Rebuilds the fixture with the Date clock pinned at `iso`; the clock stays pinned until the test ends. */
+async function rebuildCtxAt(iso: string): Promise<void> {
+  await closeCtx()
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date(iso))
+  ctx = buildCtx()
+}
 
 async function get<T>(url: string): Promise<{ status: number; body: T }> {
   const res = await ctx.app.inject({ method: 'GET', url })
@@ -2080,13 +2093,18 @@ describe('same-date site audit selection', () => {
   })
 
   it('scores default reads from the preferred scored crawl when the preferred crawl audited no page', async () => {
+    // The fixture dates run A two minutes before the clock and run B one minute
+    // before it. Built at 00:01:30 UTC, they fall on different dates. Read the
+    // next day, no date below is the clock's, so each date names the scan that
+    // answered, whatever time the test runs.
+    await rebuildCtxAt('2026-12-17T00:01:30.000Z')
+    vi.setSystemTime(new Date('2026-12-18T12:00:00.000Z'))
     const crawlOnly = seedCrawlOnlyScan('2030-04-12T09:00:00.000Z', 30)
-    const today = (await get<SiteAuditScoreDto>(`/api/v1/projects/tech-aeo/technical-aeo?runId=${ctx.runB}`)).body.runSelection!.date
     const score = (await get<SiteAuditScoreDto>('/api/v1/projects/tech-aeo/technical-aeo')).body
     // The reason says this is a fallback, and the date is the scored scan's own.
     expect(score).toMatchObject({
       hasData: true, runId: ctx.runB, runStatus: 'completed', aggregateScore: 72,
-      runSelection: { reason: 'latest-scored-scan', date: today, sameDateRunCount: 1, candidates: [{ runId: ctx.runB }] },
+      runSelection: { reason: 'latest-scored-scan', date: '2026-12-17', sameDateRunCount: 1, candidates: [{ runId: ctx.runB }] },
     })
     const pages = (await get<SiteAuditPagesResponseDto>('/api/v1/projects/tech-aeo/technical-aeo/pages')).body
     expect(pages).toMatchObject({ runId: ctx.runB, total: 3 })
@@ -2103,12 +2121,12 @@ describe('same-date site audit selection', () => {
     // With no scored crawl left, legacy score-only audits still answer, still as a fallback.
     ctx.db.delete(siteAuditSnapshots).where(eq(siteAuditSnapshots.runId, ctx.runB)).run()
     expect((await get<SiteAuditScoreDto>('/api/v1/projects/tech-aeo/technical-aeo')).body).toMatchObject({
-      hasData: true, runId: ctx.runA, runSelection: { reason: 'latest-scored-scan', date: today },
+      hasData: true, runId: ctx.runA, runSelection: { reason: 'latest-scored-scan', date: '2026-12-16' },
     })
     // With no crawl at all, the legacy audit is the default itself.
     ctx.db.delete(siteCrawlSnapshots).where(eq(siteCrawlSnapshots.projectId, ctx.projectId)).run()
     expect((await get<SiteAuditScoreDto>('/api/v1/projects/tech-aeo/technical-aeo')).body).toMatchObject({
-      hasData: true, runId: ctx.runA, runSelection: { reason: 'latest-date-complete', date: today },
+      hasData: true, runId: ctx.runA, runSelection: { reason: 'latest-date-complete', date: '2026-12-16' },
     })
     expect((await get<SiteHealthScansResponseDto>('/api/v1/projects/tech-aeo/technical-aeo/runs')).body.preferredRunId).toBe(ctx.runA)
   })
