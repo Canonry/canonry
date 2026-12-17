@@ -828,9 +828,27 @@ function useGaActivity(projectName: string, trafficWindow: GaOverviewWindow | 'a
     setReload(current => current + 1)
   }
 
-  async function refreshConnections() {
+  const refreshConnections = useCallback(async () => {
     await Promise.all([invalidateProjectQueryDomain(queryClient, 'ga'), invalidateProjectQueryDomain(queryClient, 'google')])
-  }
+  }, [queryClient])
+
+  const reloadConnection = useCallback(async () => {
+    setStatus(null)
+    setTraffic(null)
+    setAiDaily(EMPTY_AI_DAILY)
+    setSessionHistory([])
+    setOverview(null)
+    setLoading(true)
+    await refreshConnections()
+    setReload(current => current + 1)
+  }, [refreshConnections])
+
+  const handleGaConflict = useCallback(async () => {
+    if (active.current !== context) return
+    setActionError('The GA4 connection changed. Review the current property before trying again.')
+    setNotice(null)
+    await reloadConnection()
+  }, [context, reloadConnection])
 
   async function handleSync() {
     if (!currentAction()) return
@@ -871,21 +889,19 @@ function useGaActivity(projectName: string, trafficWindow: GaOverviewWindow | 'a
     try {
       const current = await fetchGaStatus(projectName)
       if (!currentAction()) return
-      if (!current.connected || current.propertyId !== reviewed.propertyId || current.authMethod !== reviewed.authMethod
+      if (!reviewed.revision || current.revision !== reviewed.revision || !current.connected
+        || current.propertyId !== reviewed.propertyId || current.authMethod !== reviewed.authMethod
         || current.clientEmail !== reviewed.clientEmail || current.updatedAt !== reviewed.updatedAt) {
-        setActionError('The GA4 connection changed. Review the current property before disconnecting.')
-      } else {
-        await disconnectGa(projectName)
-        setNotice('GA4 disconnected')
+        await handleGaConflict()
+        return
       }
-      setStatus(null)
-      setTraffic(null)
-      setOverview(null)
-      setLoading(true)
-      await refreshConnections()
-      reloadReports()
+      await disconnectGa(projectName, reviewed.revision)
+      if (!currentAction()) return
+      setNotice('GA4 disconnected')
+      await reloadConnection()
     } catch (err) {
-      setActionError(describeError(err))
+      if (extractApiErrorInfo(err).details?.reason === 'ga4-connection-changed') await handleGaConflict()
+      else setActionError(describeError(err))
     } finally {
       setDisconnecting(false)
     }
@@ -915,7 +931,7 @@ function useGaActivity(projectName: string, trafficWindow: GaOverviewWindow | 'a
 
   return {
     status, traffic, loading, syncing, disconnecting, error, notice, actionError, syncError, days,
-    aiDaily, sessionHistory, overview, handleSync, handleDisconnect, handleConnected, reloadReports,
+    aiDaily, sessionHistory, overview, handleSync, handleDisconnect, handleConnected, handleGaConflict, reloadReports,
   }
 }
 
@@ -1079,7 +1095,10 @@ function GaOverview({ ga, projectName, settingsOnly = false }: {
   } else if (!connected) {
     body = !canManage
       ? <p className="report-empty">No Google Analytics 4 property connected.</p>
-      : <Ga4ConnectForm key={projectName} projectName={projectName} days={ga.days} onConnected={ga.handleConnected} />
+      : status?.revision
+        ? <Ga4ConnectForm key={JSON.stringify([projectName, status.revision])} projectName={projectName} days={ga.days}
+            expectedRevision={status.revision} onConnected={ga.handleConnected} onConflict={ga.handleGaConflict} />
+        : <p className="report-empty">Update the Canonry server to connect a GA4 property safely.</p>
   } else if (traffic && ga.overview) {
     body = <SiteTrafficCard overview={ga.overview} refreshing={ga.loading} />
   } else if (traffic) {
@@ -1132,7 +1151,8 @@ function GaOverview({ ga, projectName, settingsOnly = false }: {
               variant="ghost"
               size="sm"
               className="text-secondary hover:text-negative"
-              disabled={disconnecting || syncing || ga.loading}
+              disabled={disconnecting || syncing || ga.loading || !status.revision}
+              title={status.revision ? undefined : 'Update the Canonry server to disconnect this property safely.'}
               ref={disconnectButton}
               onClick={() => setReviewed(status)}
             >
@@ -1929,7 +1949,9 @@ export function GoogleOrganicSearchPagesPanel({
 type Ga4ConnectProps = {
   projectName: string
   days: number
+  expectedRevision: string
   onConnected: GaActivity['handleConnected']
+  onConflict: GaActivity['handleGaConflict']
 }
 
 function Ga4ConnectForm(props: Ga4ConnectProps) {
@@ -1947,9 +1969,10 @@ function Ga4ConnectForm(props: Ga4ConnectProps) {
   )
 }
 
-function GoogleAnalyticsSetup({ projectName, days, onConnected, onCancel }: Ga4ConnectProps & { onCancel: () => void }) {
+function GoogleAnalyticsSetup({ projectName, days, onConnected, onConflict, onCancel }: Ga4ConnectProps & { onCancel: () => void }) {
   const [stage, setStage] = useState<'checking' | 'missing' | 'ready' | 'authorizing' | 'granted' | 'failed'>('checking')
   const [properties, setProperties] = useState<GA4PropertySummaryDto[] | null>(null)
+  const [grantRevision, setGrantRevision] = useState<string>()
   const [propertyId, setPropertyId] = useState('')
   const [listing, setListing] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -1963,17 +1986,24 @@ function GoogleAnalyticsSetup({ projectName, days, onConnected, onCancel }: Ga4C
     setError(null)
     setProperties(null)
     setPropertyId('')
+    setGrantRevision(undefined)
     try {
-      const connections = await fetchGoogleConnections(projectName)
+      // Signing in rotates the grant, so review it again before offering a property.
+      const [connections, reviewed] = await Promise.all([fetchGoogleConnections(projectName), fetchGaStatus(projectName)])
       if (revision.current !== request) return
       const grant = connections.find(item => item.connectionType === 'ga4')
+      if (reviewed.connected || grant?.propertyId || !reviewed.revision) {
+        await onConflict()
+        return
+      }
+      setGrantRevision(reviewed.revision)
       setStage(grant ? 'granted' : 'ready')
     } catch (cause) {
       if (revision.current !== request) return
       setError(describeError(cause))
       setStage('failed')
     }
-  }, [projectName])
+  }, [projectName, onConflict])
 
   useEffect(() => {
     void checkGrant()
@@ -2019,13 +2049,17 @@ function GoogleAnalyticsSetup({ projectName, days, onConnected, onCancel }: Ga4C
 
   async function connect() {
     const id = propertyId.trim()
-    if (!/^\d+$/.test(id) || stage !== 'granted' || saving || listing) return
+    if (!/^\d+$/.test(id) || stage !== 'granted' || !grantRevision || saving || listing) return
     setSaving(true)
     setError(null)
     try {
-      await connectGa(projectName, { propertyId: id })
+      await connectGa(projectName, { propertyId: id, expectedRevision: grantRevision })
       await onConnected(id, 'oauth')
     } catch (cause) {
+      if (extractApiErrorInfo(cause).details?.reason === 'ga4-connection-changed') {
+        await onConflict()
+        return
+      }
       if (extractApiErrorInfo(cause).details?.reason === 'google-oauth-not-configured') {
         setStage('missing')
         return
@@ -2083,7 +2117,7 @@ function GoogleAnalyticsSetup({ projectName, days, onConnected, onCancel }: Ga4C
   )
 }
 
-function Ga4ServiceAccountForm({ projectName, days, onConnected, onGoogle }: Ga4ConnectProps & { onGoogle?: () => void }) {
+function Ga4ServiceAccountForm({ projectName, days, expectedRevision, onConnected, onConflict, onGoogle }: Ga4ConnectProps & { onGoogle?: () => void }) {
   const [propertyId, setPropertyId] = useState('')
   const [fileName, setFileName] = useState<string | null>(null)
   const [keyJson, setKeyJson] = useState<string | null>(null)
@@ -2134,10 +2168,11 @@ function Ga4ServiceAccountForm({ projectName, days, onConnected, onGoogle }: Ga4
     }
     setConnecting(true)
     try {
-      await connectGa(projectName, { propertyId: propertyId.trim(), keyJson })
+      await connectGa(projectName, { propertyId: propertyId.trim(), keyJson, expectedRevision })
       await onConnected(propertyId.trim(), 'service-account')
     } catch (err) {
-      setError(describeError(err))
+      if (extractApiErrorInfo(err).details?.reason === 'ga4-connection-changed') await onConflict()
+      else setError(describeError(err))
     } finally {
       setConnecting(false)
     }

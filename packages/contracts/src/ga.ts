@@ -445,6 +445,8 @@ export interface GaConnectResponse {
  *  - connected: same fields populated, plus optional `createdAt`/`updatedAt` from the SA or OAuth connection row
  */
 export const ga4StatusDtoSchema = z.object({
+  /** Opaque approval for the current grant and service account, including absent connections. */
+  revision: z.string().min(1).optional(),
   connected: z.boolean(),
   propertyId: z.string().nullable(),
   clientEmail: z.string().nullable(),

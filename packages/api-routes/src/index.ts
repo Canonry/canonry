@@ -941,6 +941,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       routePrefix: opts.routePrefix,
     } satisfies CDPRoutesOptions)
     await api.register(ga4Routes, {
+      googleStateSecret: opts.googleStateSecret,
       ga4CredentialStore: opts.ga4CredentialStore,
       googleConnectionStore: opts.googleConnectionStore,
       getGoogleAuthConfig: opts.getGoogleAuthConfig,

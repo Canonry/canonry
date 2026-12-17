@@ -2039,7 +2039,7 @@ export function triggerGaSync(project: string, days?: number): Promise<ApiGaSync
   )
 }
 
-export function connectGa(project: string, body: { propertyId: string; keyJson?: string }): Promise<GaConnectResponse> {
+export function connectGa(project: string, body: { propertyId: string; keyJson?: string; expectedRevision?: string }): Promise<GaConnectResponse> {
   return invokeWeb<GaConnectResponse>(() =>
     postApiV1ProjectsByNameGaConnect({
       client: heyClient,
@@ -2087,9 +2087,9 @@ export function fetchGaSessionHistory(project: string, window?: MetricsWindow): 
   )
 }
 
-export function disconnectGa(project: string): Promise<void> {
+export function disconnectGa(project: string, expectedRevision: string): Promise<void> {
   return invokeWeb<void>(() =>
-    deleteApiV1ProjectsByNameGaDisconnect({ client: heyClient, path: { name: project } }),
+    deleteApiV1ProjectsByNameGaDisconnect({ client: heyClient, path: { name: project }, query: { expectedRevision } }),
   )
 }
 

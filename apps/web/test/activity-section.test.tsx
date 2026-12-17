@@ -99,6 +99,7 @@ import { mockFetch, jsonResponse } from './mock-fetch.js'
 
 const GA_STATUS = {
   connected: true,
+  revision: 'reviewed-version',
   propertyId: '999888',
   clientEmail: 'sa@test.iam.gserviceaccount.com',
   authMethod: 'service-account',
@@ -963,7 +964,7 @@ test('AI traffic history reports a measured-empty window as measured, not unconn
 
 test.each([true, false])('viewer access removes GA4 management from the same report (connected: %s)', async connected => {
   onTestFinished(mockConnectedGa({
-    '/ga/status': () => jsonResponse(connected ? GA_STATUS : { connected: false, propertyId: null, clientEmail: null, lastSyncedAt: null }),
+    '/ga/status': () => jsonResponse(connected ? GA_STATUS : { connected: false, propertyId: null, clientEmail: null, lastSyncedAt: null, revision: 'disconnected' }),
   }))
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const view = (role: 'admin' | 'viewer') => (
@@ -981,13 +982,41 @@ test.each([true, false])('viewer access removes GA4 management from the same rep
   for (const name of actions) expect(screen.queryByRole('button', { name })).toBeNull()
 })
 
+test('the Google picker sends its original review and refreshes the property after a conflict without syncing', async () => {
+  let changed = false
+  const writes: unknown[] = []
+  onTestFinished(mockFetch((url, init) => {
+    const path = new URL(url).pathname
+    if (path.endsWith('/ga/status')) return jsonResponse(changed ? GA_STATUS : {
+      connected: false, propertyId: null, authMethod: null, clientEmail: null, lastSyncedAt: null, revision: 'empty-selection',
+    })
+    if (path.endsWith('/google/connections')) return jsonResponse([{ connectionType: 'ga4', propertyId: null }])
+    if (init?.method === 'POST') {
+      writes.push(JSON.parse(String(init.body)))
+      return jsonResponse({ error: { code: 'CONFLICT', message: 'The GA4 connection changed.', details: { reason: 'ga4-connection-changed' } } }, 409)
+    }
+    throw new Error(`Unexpected analytics request: ${url}`)
+  }))
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <Ga4Management projectName="test-project" />
+  </QueryClientProvider>)
+  fireEvent.click(await screen.findByRole('button', { name: 'Connect with Google' }))
+  fireEvent.change(await screen.findByLabelText('GA4 Property ID'), { target: { value: '123456' } })
+  changed = true
+  fireEvent.click(screen.getByRole('button', { name: 'Connect GA4' }))
+  await waitFor(() => expect(writes).toEqual([{ propertyId: '123456', expectedRevision: 'empty-selection' }]))
+  expect(await screen.findByText(GA_STATUS.propertyId)).toBeTruthy()
+  expect(screen.getByRole('alert').textContent).toContain('The GA4 connection changed')
+  expect(writes).toHaveLength(1)
+})
+
 test('GA4 disconnect reviews the active property again before removing it', async () => {
   let current = GA_STATUS
   const deletes: string[] = []
   onTestFinished(mockFetch((url, init) => {
     if (url.endsWith('/ga/status')) return jsonResponse(current)
-    if (url.endsWith('/ga/disconnect') && init?.method === 'DELETE') {
-      deletes.push(current.propertyId)
+    if (new URL(url).pathname.endsWith('/ga/disconnect') && init?.method === 'DELETE') {
+      deletes.push(new URL(url).searchParams.get('expectedRevision') ?? 'missing')
       return new Response(null, { status: 204 })
     }
     throw new Error(`Unexpected analytics setup request: ${url}`)
@@ -1001,21 +1030,21 @@ test('GA4 disconnect reviews the active property again before removing it', asyn
   const confirm = async () => fireEvent.click(await screen.findByRole('button', { name: 'Disconnect GA4' }))
   await open()
   expect(screen.getByRole('dialog').textContent).toContain(GA_STATUS.propertyId)
-  current = { ...GA_STATUS, propertyId: '733121' }
+  current = { ...GA_STATUS, propertyId: '733121', revision: 'new-version' }
   await confirm()
   await screen.findByText(/The GA4 connection changed/)
   expect(deletes).toEqual([])
   await open()
   expect(screen.getByRole('dialog').textContent).toContain('733121')
   await confirm()
-  await waitFor(() => expect(deletes).toEqual(['733121']))
+  await waitFor(() => expect(deletes).toEqual(['new-version']))
 })
 
 test('the traffic range picker survives a disconnected GA4', async () => {
   const restoreFetch = mockFetch((url) => {
     const urlPath = url.split('?')[0]!
     if (urlPath.endsWith('/ga/status')) {
-      return jsonResponse({ connected: false, propertyId: null, clientEmail: null, lastSyncedAt: null })
+      return jsonResponse({ connected: false, propertyId: null, clientEmail: null, lastSyncedAt: null, revision: 'disconnected' })
     }
     return jsonResponse({})
   })
@@ -1965,7 +1994,7 @@ test('Site traffic charts sessions per day when the site has no AI sessions at a
 
 test('a disconnected GA4 keeps the range picker and the AI traffic history on the tab', async () => {
   onTestFinished(mockConnectedGa({
-    '/ga/status': () => jsonResponse({ connected: false, propertyId: null, clientEmail: null, lastSyncedAt: null }),
+    '/ga/status': () => jsonResponse({ connected: false, propertyId: null, clientEmail: null, lastSyncedAt: null, revision: 'disconnected' }),
   }))
 
   renderActivitySection()

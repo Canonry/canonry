@@ -7802,6 +7802,7 @@ const routeCatalog: OpenApiOperation[] = [
               // connection (canonry google connect --type ga4). Required only
               // for service-account auth.
               keyJson: stringSchema,
+              expectedRevision: { type: 'string', minLength: 1, description: 'Opaque revision from GA4 status, including a disconnected state.' },
             },
           },
         },
@@ -7813,6 +7814,7 @@ const routeCatalog: OpenApiOperation[] = [
       400: errorResponse('Invalid GA4 connection request.'),
       403: errorResponse('Selecting a property on the saved OAuth grant requires an instance administrator. If Google refused the property, details.reason is ga4-permission-missing and details.nextCheckAt gives the next check time.'),
       404: errorResponse('Project not found.'),
+      409: errorResponse('The reviewed GA4 connection changed.'),
     },
   },
   {
@@ -7820,10 +7822,11 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/ga/disconnect',
     summary: 'Disconnect Google Analytics 4',
     tags: ['ga4'],
-    parameters: [nameParameter],
+    parameters: [nameParameter, { name: 'expectedRevision', in: 'query', description: 'Revision returned by GA4 status.', schema: { type: 'string', minLength: 1 } }],
     responses: {
       204: { description: 'GA4 connection deleted.' },
       404: errorResponse('Project or connection not found.'),
+      409: errorResponse('The reviewed GA4 connection changed.'),
     },
   },
   {
