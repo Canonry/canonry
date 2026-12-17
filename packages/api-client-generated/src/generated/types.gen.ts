@@ -9623,6 +9623,7 @@ export type Ga4PropertiesDto = {
 };
 
 export type Ga4StatusDto = {
+    revision?: string;
     connected: boolean;
     propertyId: string | null;
     clientEmail: string | null;
@@ -10892,6 +10893,7 @@ export type GscCoverageSummaryDto = {
         referringUrls: Array<string>;
         inspectedAt: string;
     }>;
+    indexingUrls?: Array<string>;
     deindexed: Array<{
         url: string;
         previousState: string | null;
@@ -12826,6 +12828,7 @@ export type TriggerAllRunsResponse = Array<{
 }>;
 
 export type RunPreviewDto = {
+    previewToken?: string;
     mode: 'simple' | 'advanced';
     revision: number | null;
     queryCount: number;
@@ -24156,6 +24159,7 @@ export type WebAnalyticsAiReferralsResponse = {
 export type WebAnalyticsConnectResponse = {
     connection: {
         provider: string;
+        reconnectRequired?: boolean;
         revision?: string;
         targetKey: string | null;
         displayName: string;
@@ -24223,6 +24227,7 @@ export type WebAnalyticsProvidersResponse = {
 export type WebAnalyticsStatusResponse = {
     connections: Array<{
         provider: string;
+        reconnectRequired?: boolean;
         revision?: string;
         targetKey: string | null;
         displayName: string;
@@ -33894,6 +33899,10 @@ export type PostApiV1ProjectsByNameRunsData = {
             targets?: Array<string>;
         };
         location?: string;
+        /**
+         * For a default manual check only. Send the token returned by run-preview to reject a changed workload before queueing.
+         */
+        previewToken?: string;
         allLocations?: boolean;
         noLocation?: boolean;
         /**
@@ -33921,7 +33930,7 @@ export type PostApiV1ProjectsByNameRunsErrors = {
      */
     400: ErrorEnvelope;
     /**
-     * Run already in progress.
+     * Run already in progress or the reviewed workload changed.
      */
     409: ErrorEnvelope;
     /**
@@ -45087,6 +45096,10 @@ export type PostApiV1ProjectsByNameGaConnectData = {
     body: {
         propertyId: string;
         keyJson?: string;
+        /**
+         * Opaque revision from GA4 status, including a disconnected state.
+         */
+        expectedRevision?: string;
     };
     path: {
         /**
@@ -45111,6 +45124,10 @@ export type PostApiV1ProjectsByNameGaConnectErrors = {
      * Project not found.
      */
     404: ErrorEnvelope;
+    /**
+     * The reviewed GA4 connection changed.
+     */
+    409: ErrorEnvelope;
 };
 
 export type PostApiV1ProjectsByNameGaConnectError = PostApiV1ProjectsByNameGaConnectErrors[keyof PostApiV1ProjectsByNameGaConnectErrors];
@@ -45134,7 +45151,12 @@ export type DeleteApiV1ProjectsByNameGaDisconnectData = {
          */
         name: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Revision returned by GA4 status.
+         */
+        expectedRevision?: string;
+    };
     url: '/api/v1/projects/{name}/ga/disconnect';
 };
 
@@ -45143,6 +45165,10 @@ export type DeleteApiV1ProjectsByNameGaDisconnectErrors = {
      * Project or connection not found.
      */
     404: ErrorEnvelope;
+    /**
+     * The reviewed GA4 connection changed.
+     */
+    409: ErrorEnvelope;
 };
 
 export type DeleteApiV1ProjectsByNameGaDisconnectError = DeleteApiV1ProjectsByNameGaDisconnectErrors[keyof DeleteApiV1ProjectsByNameGaDisconnectErrors];
@@ -45976,7 +46002,12 @@ export type GetApiV1ProjectsByNameWebAnalyticsStatusData = {
          */
         name: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Return changed sources for recovery with reconnectRequired and no saved data or sync details.
+         */
+        includeConflicts?: boolean;
+    };
     url: '/api/v1/projects/{name}/web-analytics/status';
 };
 
@@ -45985,6 +46016,10 @@ export type GetApiV1ProjectsByNameWebAnalyticsStatusErrors = {
      * Project not found.
      */
     404: ErrorEnvelope;
+    /**
+     * The source changed or the host must reload configuration.
+     */
+    409: ErrorEnvelope;
 };
 
 export type GetApiV1ProjectsByNameWebAnalyticsStatusError = GetApiV1ProjectsByNameWebAnalyticsStatusErrors[keyof GetApiV1ProjectsByNameWebAnalyticsStatusErrors];
@@ -51121,6 +51156,10 @@ export type GetApiV1ProjectsByNameAgentReadinessRunsResponse = GetApiV1ProjectsB
 export type PostApiV1ProjectsByNameAgentReadinessRunsData = {
     body?: {
         /**
+         * Require the exact reviewed canonicalDomain. The resolved main domain is part of scan identity, even when this check is omitted.
+         */
+        expectedMainDomain?: string;
+        /**
          * Deprecated compatibility alias for the sitemap override.
          */
         sitemapUrl?: string;
@@ -51177,7 +51216,7 @@ export type PostApiV1ProjectsByNameAgentReadinessRunsErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * A crawl with different effective options is already queued or running.
+     * The main domain changed or a crawl with different effective options is already queued or running.
      */
     409: ErrorEnvelope;
     /**
@@ -51235,6 +51274,10 @@ export type GetApiV1ProjectsByNameTechnicalAeoRunsResponse = GetApiV1ProjectsByN
 export type PostApiV1ProjectsByNameTechnicalAeoRunsData = {
     body?: {
         /**
+         * Require the exact reviewed canonicalDomain. The resolved main domain is part of scan identity, even when this check is omitted.
+         */
+        expectedMainDomain?: string;
+        /**
          * Deprecated compatibility alias for the sitemap override.
          */
         sitemapUrl?: string;
@@ -51291,7 +51334,7 @@ export type PostApiV1ProjectsByNameTechnicalAeoRunsErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * A crawl with different effective options is already queued or running.
+     * The main domain changed or a crawl with different effective options is already queued or running.
      */
     409: ErrorEnvelope;
     /**
