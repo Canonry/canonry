@@ -548,6 +548,26 @@ test('the overview embed tab permits stored competitor history but no competitor
   }
 })
 
+test('the project reader can read competitor suggestions only with the overview tab', async () => {
+  db.update(apiKeys).set({ projectId }).where(eq(apiKeys.keyHash, hashApiKey(READ_KEY))).run()
+  const embedded = await bootEmbedApp(['overview', 'agent-readiness'])
+  try {
+    const read = (tab: string) => embedded.inject({
+      method: 'GET',
+      url: '/api/v1/projects/sample/competitor-suggestions?window=30d&queryClass=non-brand&minAnswers=1',
+      headers: { ...withKey(READ_KEY), 'x-canonry-embed-tabs': tab },
+    })
+    const denied = await read('agent-readiness')
+    expect(denied.statusCode).toBe(403)
+    expect(denied.json().error.code).toBe('FORBIDDEN')
+    const allowed = await read('overview')
+    expect(allowed.statusCode, allowed.body).toBe(200)
+    expect(allowed.json().project).toBe('sample')
+  } finally {
+    await embedded.close()
+  }
+})
+
 test('the overview embed reads measured visibility but cannot read or change the query workspace', async () => {
   const embedded = await bootEmbedApp(['overview'])
   try {

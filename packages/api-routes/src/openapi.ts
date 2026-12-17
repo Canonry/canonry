@@ -2971,7 +2971,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'get',
     path: '/api/v1/projects/{name}/competitor-suggestions',
     summary: 'Suggest competitors from stored evidence',
-    description: 'Returns evidence-backed competitor candidates from stored answer text and same-answer cited domains. This is a stored-evidence read: it never calls a provider, discovery, live classification, or write path. A cited domain without answer naming is excluded as a source, and queryClass defaults to non-brand for Advanced frozen assignments or a usable Simple project brand alias, and pooled all otherwise. Advanced scope defaults to all markets; groupKey selects one market.',
+    description: 'Returns competitor candidates backed by saved answers and sources. Simple projects also return mostMentioned, ranked by distinct answers before the limit. A name can appear without a known site, in which case domain and citingAnswers are null. These observations do not affect mention share. No provider calls or writes. The default query class is non-brand for Advanced frozen assignments or a usable Simple project brand alias, and pooled all otherwise. Advanced scope defaults to all markets. Use groupKey to select one market.',
     tags: ['competitors'],
     parameters: [
       nameParameter,

@@ -46,7 +46,7 @@ import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { Disclosure } from '../shared/Disclosure.js'
 import { SegmentedRadioGroup } from '../shared/SegmentedRadioGroup.js'
 import { excludedAnswersFlag, formatSweepInstant, type CoverageSignal } from '../../lib/format-helpers.js'
-import { fetchAnalyticsMetrics, isDashboardManagedSweeps } from '../../api.js'
+import { fetchAnalyticsMetrics, isDashboardManagedSweeps, isEmbed } from '../../api.js'
 import { MANAGED_SWEEPS_COPY } from './ManagedSweepStatus.js'
 import { DataTablePagination, useClientTable } from '../shared/DataTableControls.js'
 import { useVisibilityReportFirstPage } from '../../queries/use-visibility-report-first-page.js'
@@ -1755,7 +1755,10 @@ export function VisibilityTrendSection({
   queryClassSplit?: boolean
 }) {
   const [window, setWindow] = useState<MetricsWindow>('all')
-  const [metric, setMetric] = useState<MetricChoice>('mentioned')
+  const [selectedMetric, setMetric] = useState<MetricChoice>('mentioned')
+  const embedded = isEmbed()
+  const allowShare = !embedded || competitorDomains.length > 0
+  const metric = !allowShare && selectedMetric === 'mentionShare' ? 'mentioned' : selectedMetric
   const [queryClass, setQueryClass] = useState<QueryClassFilter>('non-brand')
   // Mention share is non-brand by definition, so it reads the unsplit response
   // and the class toggle steps aside, as the series toggle does.
@@ -1878,6 +1881,11 @@ export function VisibilityTrendSection({
   const competitorCount = competitorDomains.length
 
   const trendDetails: ReactNode[] = []
+  if (embedded && !error) {
+    for (const { provider, mismatch } of substitutions) {
+      trendDetails.push(<>{providerDisplayName(provider)} answered with <ModelName state={mismatch.served} />. The check requested <ModelName state={mismatch.configured} />.</>)
+    }
+  }
   if (latestRate !== null && latestPlotted) trendDetails.push(<>Latest point: <strong>{bucketBase(latestPlotted, metric)}</strong></>)
   if (latestPlotted && windowChange !== null && shift && !sameQueries) trendDetails.push(notSameQueriesReason(shift, latestPlotted, basketChanges))
   // One point has no change figure to withhold, but it can still pool sweeps
@@ -1925,7 +1933,7 @@ export function VisibilityTrendSection({
 
   const controls = (
     <div className="visibility-trend-controls">
-      <SegmentedRadioGroup options={METRIC_OPTIONS} value={metric} onChange={setMetric} label="Metric" className="visibility-trend-metric-control" />
+      <SegmentedRadioGroup options={allowShare ? METRIC_OPTIONS : METRIC_OPTIONS.filter(option => option.value !== 'mentionShare')} value={metric} onChange={setMetric} label="Metric" className="visibility-trend-metric-control" />
       {metric !== 'mentionShare' && (
         <SegmentedRadioGroup options={MODE_OPTIONS} value={mode} onChange={setMode} label="Series" />
       )}
@@ -1949,6 +1957,7 @@ export function VisibilityTrendSection({
         <p className="text-copy-14 text-secondary">
           {metric === 'mentionShare'
             ? `No answer-text brand mentions for you or tracked competitors in ${mentionShareScopeLabel(mentionShareScope)} in this window yet.`
+            : embedded ? 'No full checks for these queries in this period. Saved answers appear under Query evidence.'
             : requestedClass !== 'all'
               ? `No ${requestedClass} answers in this window.`
               : isDashboardManagedSweeps() ? MANAGED_SWEEPS_COPY : 'Run a check to start tracking citations and mentions over time.'}
@@ -1958,6 +1967,16 @@ export function VisibilityTrendSection({
       // Answers exist, but every one came from an engine without sources:
       // there is no cited point to draw, and a line at 0% would be a miss.
       body = <p className="text-copy-14 text-secondary">{CITATION_NOT_MEASURED_TREND_COPY.window}</p>
+    } else if (embedded && rows.length === 1 && latestPlotted) {
+      body = <div className="space-y-2 text-copy-14 text-secondary">
+        {byProviderMode && series.length > 0 ? <ul className="flex flex-wrap gap-x-5 gap-y-1">
+          {series.map(provider => {
+            const point = providerMetricCount(latestPlotted, provider, metric)
+            return point && <li key={provider}>{providerDisplayName(provider)} · {spokenPoint(point, metric)}</li>
+          })}
+        </ul> : <p>{bucketBase(latestPlotted, metric)}</p>}
+        <p>This period has one data point. A trend needs two comparable points.</p>
+      </div>
     } else if (byProviderMode && series.length === 0) {
       body = (
         <p className="text-copy-14 text-secondary">
@@ -2106,7 +2125,7 @@ export function VisibilityTrendSection({
             queryName={queryName}
             sweepTimes={sweepTimes}
           />
-          <SubstitutionRows substitutions={substitutions} />
+          {!embedded && <SubstitutionRows substitutions={substitutions} />}
         </>
       ) : null}
     </div>

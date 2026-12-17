@@ -7,7 +7,6 @@ import { CitationStates, RunKinds, RunStatuses, RunTriggers, visibilityReportRes
 import { createAppRouter } from '../src/router/router.js'
 import { preloadAllLazyRoutes } from '../src/router/routes.js'
 import { ainycComparison, ainycMentionShare, ainycMovement } from './ainyc-visibility-fixture.js'
-import { COMPETITOR_COMPARISON_COPY } from '../src/pages/ProjectPage.js'
 
 beforeAll(async () => {
   await preloadAllLazyRoutes()
@@ -162,7 +161,20 @@ const baselineOverview = {
   contextLabel: 'US / EN',
 }
 
-async function renderEmbedOverview(overview: typeof baselineOverview | null, projectTabs = ['overview']) {
+async function renderEmbedOverview(overview: typeof baselineOverview | null, projectTabs = ['overview'], selected = false) {
+  const answer = selected ? { ...completedAnswer, query: 'Does Citypoint Dental NYC offer implants?', answerText: 'Citypoint Dental NYC offers implant consultations. To check availability, ask the practice for the next appointment and whether the clinician who places the implant also fits the crown. Bring your dental records if you have recent X-rays. The visit may include a discussion of treatment time, insurance coverage and the total cost. Ask for a written estimate after the consultation.' } : completedAnswer
+  const runs = selected ? [{ ...completedRun, status: RunStatuses.partial, queries: [answer.query] }] : overview ? [completedRun] : []
+  const landscape = !overview ? emptyCompetitorLandscape : {
+    ...emptyCompetitorLandscape, runIds: [completedRun.id, 'run-citypoint-prior'], runCount: 2,
+    project: { ...emptyCompetitorLandscape.project, mentionCount: 1, citationCount: 1, answeredResults: 3 },
+    // A tracked site should not displace a more frequently named company.
+    basis: 'tracked',
+    pinned: [{
+      ...emptyCompetitorLandscape.project, domain: 'smileworks.example', label: 'Smileworks',
+      surfaceClass: 'direct-competitor', pinned: true, shareOfVoice: 50, mentionCount: 1, citationCount: 1, answeredResults: 3,
+    }],
+    evidence: { ...emptyCompetitorLandscape.evidence, answeredResults: 3, sourceResults: 2 },
+  }
   window.__CANONRY_CONFIG__ = {
     embed: {
       enabled: true,
@@ -174,6 +186,7 @@ async function renderEmbedOverview(overview: typeof baselineOverview | null, pro
   const observed = new Set<string>()
   const observedMethods: Array<{ path: string; method: string }> = []
   const disallowed: string[] = []
+  let suggestionRead = 0
   const restoreFetch = (() => {
     const realFetch = globalThis.fetch
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -186,20 +199,62 @@ async function renderEmbedOverview(overview: typeof baselineOverview | null, pro
 
       if (path === '/health') return jsonResponse({ version: 'test', databaseUrlConfigured: true })
       if (path === '/api/v1/projects') return jsonResponse([project])
-      if (path === '/api/v1/runs?kind=answer-visibility') return jsonResponse(overview ? [completedRun] : [])
+      if (path === '/api/v1/runs?kind=answer-visibility') return jsonResponse(runs)
       if (path === '/api/v1/projects/citypoint') return jsonResponse(project)
-      if (path === '/api/v1/projects/citypoint/runs?kind=answer-visibility') return jsonResponse(overview ? [completedRun] : [])
-      if (path === `/api/v1/runs/${completedRun.id}` && overview) return jsonResponse({ ...completedRun, snapshots: [completedAnswer] })
-      if (path === '/api/v1/projects/citypoint/queries') return jsonResponse([])
+      if (path === '/api/v1/projects/citypoint/runs?kind=answer-visibility') return jsonResponse(runs)
+      if (path === `/api/v1/runs/${completedRun.id}` && runs.length) return jsonResponse({ ...runs[0], snapshots: [answer] })
+      if (path === '/api/v1/projects/citypoint/queries') return jsonResponse(selected ? [
+        { id: answer.queryId, query: answer.query, createdAt: completedRun.createdAt },
+        { id: 'pending', query: 'dental implants near me', createdAt: completedRun.finishedAt },
+      ] : [])
       if (path === '/api/v1/projects/citypoint/competitors') return jsonResponse([])
-      if (path === '/api/v1/projects/citypoint/timeline?limit=20') return jsonResponse([])
+      if (path === '/api/v1/projects/citypoint/timeline?limit=20') {
+        const points = [{ runId: completedRun.id, createdAt: completedRun.createdAt, citationState: answer.citationState, transition: 'new', answerMentioned: true }]
+        return jsonResponse(selected ? [{ query: answer.query, runs: points, providerRuns: { gemini: points } }] : [])
+      }
       if (path === '/api/v1/projects/citypoint/google/gsc/coverage') return jsonResponse(null)
       if (path === '/api/v1/projects/citypoint/bing/coverage') return jsonResponse(null)
       if (path === '/api/v1/projects/citypoint/insights') return jsonResponse([])
       if (path === '/api/v1/projects/citypoint/overview') return jsonResponse(overview)
       if (path === '/api/v1/projects/citypoint/analytics/metrics') return jsonResponse(emptyMetrics)
-      if (path === '/api/v1/projects/citypoint/analytics/competitors?window=30d&queryClass=non-brand') return jsonResponse(emptyCompetitorLandscape)
-      if (new URL(path, window.location.origin).pathname === '/api/v1/projects/citypoint/visibility-report' && overview) return jsonResponse(baselineReport)
+      if (path === '/api/v1/projects/citypoint/analytics/competitors?window=30d&queryClass=non-brand') return jsonResponse(landscape)
+      if (path === '/api/v1/projects/citypoint/competitor-suggestions?window=30d&queryClass=non-brand&minAnswers=1&limit=10' && runs.length) {
+        suggestionRead++
+        const runIds = [suggestionRead === 1 ? 'run-citypoint-earlier' : completedRun.id, 'run-citypoint-prior']
+        return jsonResponse({
+          ...landscape, project: project.name, runIds,
+          evidence: suggestionRead === 2 ? { ...landscape.evidence, answeredResults: 4 } : landscape.evidence,
+          mostMentioned: [
+            { name: 'Park Slope Dental', answerCount: 2, domain: null, citingAnswers: null },
+            { name: 'Smileworks', answerCount: 1, domain: 'smileworks.example', citingAnswers: 1 },
+          ],
+          candidates: [
+            { domain: 'smileworks.example', names: [{ name: 'Smileworks', pairedAnswers: 1 }], namingAnswers: 1, citingAnswers: 1, pairedAnswers: 1, status: 'suggested' },
+            { domain: 'healthline.com', names: [{ name: 'Healthline', pairedAnswers: 1 }], namingAnswers: 1, citingAnswers: 1, pairedAnswers: 1, status: 'excluded', reason: 'non-competitor-surface' },
+          ],
+        })
+      }
+      const url = new URL(path, window.location.origin)
+      if (url.pathname === '/api/v1/projects/citypoint/visibility-report') {
+        if (overview) return jsonResponse(baselineReport)
+        if (selected && url.searchParams.get('runId') === completedRun.id) return jsonResponse({
+          ...baselineReport,
+          selection: {
+            ...baselineReport.selection, run: { id: completedRun.id, explicit: true },
+            measurement: { ...baselineReport.selection.measurement, state: 'partial' },
+          },
+          populations: baselineReport.populations.map(population => {
+            if (population.queryClass === 'branded') return {
+              ...population, queryClass: 'non-brand', summary: { ...population.summary, queryCount: 1, answerCount: 0 },
+            }
+            if (population.queryClass !== 'non-brand') return population
+            const [gemini] = population.breakdown.providers ?? []
+            return { ...population, queryClass: 'branded', breakdown: { ...population.breakdown, providers: [
+              gemini, { ...gemini, provider: 'openai', answerCount: 0 },
+            ] } }
+          }),
+        })
+      }
 
       if (path.startsWith('/api/v1/')) {
         disallowed.push(path)
@@ -224,7 +279,7 @@ async function renderEmbedOverview(overview: typeof baselineOverview | null, pro
       <RouterProvider router={router} />
     </QueryClientProvider>,
   )
-  return { observed, observedMethods, disallowed }
+  return { observed, observedMethods, disallowed, queryClient }
 }
 
 test('embed project overview only issues reads covered by the overview server allowlist', async () => {
@@ -236,10 +291,9 @@ test('embed project overview only issues reads covered by the overview server al
   })
   expect(screen.queryByRole('heading', { name: 'By engine' })).toBeNull()
   expect([...observed].some(path => path.includes('/visibility-report') || path.includes('/citations/visibility'))).toBe(false)
-  expect(observed.has('/api/v1/projects/citypoint/analytics/competitors?window=30d&queryClass=non-brand')).toBe(false)
-  fireEvent.click(await screen.findByText('Competitor history', { selector: 'summary, summary > span' }))
   await waitFor(() => expect(observed.has('/api/v1/projects/citypoint/analytics/competitors?window=30d&queryClass=non-brand')).toBe(true))
-  expect(await screen.findByText('Competitors over time', { selector: 'h2' })).toBeTruthy()
+  const history = await screen.findByRole('region', { name: 'Most mentioned competitors' })
+  expect(history.closest('details')).toBeNull()
 
   expect(disallowed).toEqual([])
   expect(observedMethods.filter(request => request.path.includes('/analytics/competitors'))).toEqual([
@@ -248,18 +302,34 @@ test('embed project overview only issues reads covered by the overview server al
   expect(Array.from(observed).some(path => path.startsWith('/api/v1/settings'))).toBe(false)
 })
 
-test('a completed embed keeps competitor comparison optional and reads engine counts from the canonical report', async () => {
-  const { observed, observedMethods, disallowed } = await renderEmbedOverview(baselineOverview)
+test('a completed embed shows the read-only comparison and reads engine counts from the canonical report', async () => {
+  const { observed, observedMethods, disallowed, queryClient } = await renderEmbedOverview(baselineOverview)
 
-  const comparison = (await screen.findByRole('heading', { name: 'Compare competitors' })).closest('details')!
-  expect(comparison.open).toBe(false)
-  fireEvent.click(within(comparison).getByRole('heading', { name: 'Compare competitors' }).closest('summary')!)
-  expect(comparison.open).toBe(true)
-  // The embed fixture tracks no competitors, so gap rows would always read 0:
-  // the empty state replaces them, and a read-only embed offers no add button.
-  expect(within(comparison).getByText(COMPETITOR_COMPARISON_COPY.emptyTitle)).toBeTruthy()
-  expect(within(comparison).queryByText('Mention gaps')).toBeNull()
-  expect(within(comparison).queryByRole('button', { name: COMPETITOR_COMPARISON_COPY.add })).toBeNull()
+  // Until the run IDs agree, even matching counts cannot prove currency.
+  const history = await screen.findByRole('region', { name: 'Most mentioned competitors' })
+  const retry = await within(history).findByRole('button', { name: 'Retry' })
+  expect(within(history).queryByRole('rowheader', { name: /Park Slope Dental/ })).toBeNull()
+  fireEvent.click(retry)
+  // A partial capture can gain an answer while the run IDs stay the same.
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+  const retryCounts = await within(history).findByRole('button', { name: 'Retry' })
+  expect(within(history).queryByRole('rowheader', { name: /Park Slope Dental/ })).toBeNull()
+  fireEvent.click(retryCounts)
+  // A site match is optional. Keep the server's order, independent answer
+  // and source denominators, and an unknown citation count for the leader.
+  const ranking = await within(history).findByRole('table', { name: 'Most mentioned competitors' })
+  const [leader, runnerUp] = within(ranking).getAllByRole('row').slice(1)
+  expect(within(leader!).getByRole('rowheader', { name: 'Park Slope Dental' })).toBeTruthy()
+  expect(within(leader!).getByRole('cell').textContent).toBe('2 of 3')
+  expect(within(runnerUp!).getByRole('rowheader', { name: 'Smileworks' })).toBeTruthy()
+  expect(within(runnerUp!).getByRole('cell').textContent).toBe('1 of 3')
+  expect(within(ranking).queryByText('Healthline')).toBeNull()
+  fireEvent.click(within(history).getByText('Details'))
+  expect(within(history).getByText(/Smileworks \(smileworks.example\).*1 of 2/)).toBeTruthy()
+  expect(within(history).getAllByText(/Park Slope Dental/)).toHaveLength(1)
+  const comparison = within(history).getByRole('table', { name: 'Competitors over time' })
+  expect(within(comparison).getAllByText('of 2')).toHaveLength(2)
+  expect(screen.queryByText('Mention gaps')).toBeNull()
   const engines = await screen.findByRole('table', { name: 'By engine, non-brand queries' })
   expect(within(engines).getByText('Gemini')).toBeTruthy()
   expect(within(engines).getAllByText('1 of 1 answers')).toHaveLength(2)
@@ -276,6 +346,24 @@ test('a completed embed keeps competitor comparison optional and reads engine co
   expect(screen.queryByRole('heading', { name: 'By topic' })).toBeNull()
   expect(Array.from(observed).some(path => path.includes('/visibility-stats') || path.includes('/topics'))).toBe(false)
   expect(observedMethods.every(request => request.method === 'GET')).toBe(true)
+})
+
+test('setup answers use only the selected run when there is no whole-project baseline', async () => {
+  const { observed, disallowed } = await renderEmbedOverview(null, ['overview'], true)
+  // The pending non-brand query must not hide the only measured class.
+  // A second configured provider returned no answer during this partial run.
+  await screen.findByText('dental implants near me')
+  const engines = await screen.findByRole('table', { name: 'By engine, branded queries' })
+  expect(within(engines).getAllByText('1 of 1 answers')).toHaveLength(2)
+  expect(within(engines).queryByText(/OpenAI|ChatGPT/)).toBeNull()
+  expect(screen.queryByText('0 measured queries')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Does Citypoint Dental NYC offer implants?' }))
+  fireEvent.click(screen.getByRole('button', { name: 'View full answer' }))
+  expect(screen.getByText(/written estimate after the consultation/)).toBeTruthy()
+  const reports = [...observed].filter(path => path.includes('/visibility-report'))
+  expect(reports).toHaveLength(1)
+  expect(new URL(reports[0]!, window.location.origin).searchParams.get('runId')).toBe(completedRun.id)
+  expect(disallowed).toEqual([])
 })
 
 test.each([[['report']], [['report', 'overview']], [['report', 'agent-readiness']], [['report', 'technical-aeo']]])(

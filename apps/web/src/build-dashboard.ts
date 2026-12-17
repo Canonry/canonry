@@ -357,6 +357,7 @@ export function buildEvidenceFromTimeline(
             queryClass: queryClassifier?.classify(entry.query) ?? null,
             provider: snap?.provider ?? provider,
             model: snap?.model ?? null,
+            servedModel: snap?.servedModel ?? null,
             location: snap?.location ?? location,
             citationState: snapState,
             answerMentioned: snap?.answerMentioned,

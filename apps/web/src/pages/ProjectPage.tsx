@@ -1538,8 +1538,9 @@ function ProjectPageContent({
   }, [competitorHistoryFocusPending, competitorHistoryOpen])
   const competitiveTitleId = useId()
   const competitiveMetaId = useId()
-  // Historical evidence is read when its disclosure opens.
-  const competitorLandscapeReadEnabled = competitorLandscapeAvailable && competitorHistoryOpen
+  // The simple embed has no competitor editor. Show saved evidence immediately.
+  const inlineCompetitors = isEmbed() && isSimpleOverview
+  const competitorLandscapeReadEnabled = competitorLandscapeAvailable && (inlineCompetitors || competitorHistoryOpen)
   const competitorLandscapeQuery = useQuery({
     ...getApiV1ProjectsByNameAnalyticsCompetitorsOptions(competitorLandscapeQueryInput),
     enabled: competitorLandscapeReadEnabled,
@@ -1694,6 +1695,7 @@ function ProjectPageContent({
   // presentation slice and can contain five newer failures while a valid
   // baseline still exists.
   const hasVisibilityBaseline = model.queryCounts.total > 0
+  const selectedRunId = isEmbed() && !hasVisibilityBaseline ? evidenceDashboard.selectedQueriesRunId : undefined
 
   // Show every configured location as a filter chip, regardless of whether the
   // current evidence aggregate has rows for it. Multi-location sweeps can land
@@ -2180,6 +2182,7 @@ function ProjectPageContent({
     <CompetitorLandscape
       window={competitorLandscapeWindow}
       landscape={competitorLandscapeQuery.data}
+      embedProjectName={inlineCompetitors ? projectName : undefined}
       pinnedFallback={competitorLandscapePinnedFallback}
       competitorAliases={competitorAliases}
       competitorAutoAliases={competitorAutoAliases}
@@ -2434,7 +2437,9 @@ function ProjectPageContent({
             simpleOverview={(
               <>
           <section className="mb-6">
-            <VisibilityTrendSection
+            {selectedRunId ? (
+              <CitationVisibilitySection key={selectedRunId} projectName={model.project.name} revision={latestVisibilityRevision} selectedRunId={selectedRunId} />
+            ) : <VisibilityTrendSection
               projectName={model.project.name}
               competitorDomains={competitorDomains}
               competitorAliases={competitorIdentityNames}
@@ -2443,10 +2448,12 @@ function ProjectPageContent({
               classifyQuery={classifyQuery}
               sweepTimes={recentSweepTimes}
               queryClassSplit={trendQueryClassSplit}
-            />
+            />}
           </section>
 
-          {hasVisibilityBaseline && <><section className="mb-6"><details className="av-history" open={competitorDomains.length > 0}>
+          {inlineCompetitors && competitorLandscapeCard && <div className="mb-6">{competitorLandscapeCard}</div>}
+          {hasVisibilityBaseline && <>
+          {(!inlineCompetitors || competitorDomains.length > 0) && <section className="mb-6"><details className="av-history" open={competitorDomains.length > 0}>
             {/* The summary is the toggle, so it takes its name from the heading
                 alone; the check it reads is its description. */}
             <summary className="av-card-head" aria-labelledby={competitiveTitleId} aria-describedby={competitiveMetaId}>
@@ -2504,7 +2511,7 @@ function ProjectPageContent({
                   </div>
                 )}
               </div>
-          </details></section>
+          </details></section>}
 
           <div className="mb-6">
             <CitationVisibilitySection projectName={model.project.name} revision={latestVisibilityRevision} />
@@ -2523,7 +2530,7 @@ function ProjectPageContent({
           <OverviewDisclosure
             id="evidence-section"
             title="Query evidence"
-            meta={`${model.queryCounts.total} measured ${model.queryCounts.total === 1 ? 'query' : 'queries'}`}
+            meta={inlineCompetitors && !hasVisibilityBaseline ? undefined : `${model.queryCounts.total} measured ${model.queryCounts.total === 1 ? 'query' : 'queries'}`}
             defaultOpen
           >
             {model.project.locations.length > 0 && (
@@ -2652,7 +2659,7 @@ function ProjectPageContent({
               />
             )}
           </details> : null}
-          {competitorLandscapeCard !== null ? (
+          {!inlineCompetitors && competitorLandscapeCard !== null ? (
             <details ref={competitorHistoryRef} className={`visibility-disclosure${isSimpleOverview ? ' page-section-divider' : ''}`} open={competitorHistoryOpen} onToggle={event => setCompetitorHistoryOpenForProject(event.currentTarget.open ? projectName : null)}>
               <summary className="visibility-disclosure-summary"><span className="visibility-disclosure-label">Competitor history</span></summary>
               <div className="visibility-disclosure-panel">{competitorLandscapeCard}</div>

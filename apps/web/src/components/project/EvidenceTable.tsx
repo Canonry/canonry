@@ -1,6 +1,6 @@
 import { Fragment, useId, useMemo, useState, type ReactNode } from 'react'
 import { ChevronRight } from 'lucide-react'
-import { CitationStates, hostOf, normalizeQueryText, type QueryClass } from '@canonry/canonry-contracts'
+import { CitationStates, hostOf, normalizeQueryText, openRouterRouteModel, type QueryClass } from '@canonry/canonry-contracts'
 
 import { Button } from '../ui/button.js'
 import { CitationBadge } from '../shared/CitationBadge.js'
@@ -15,6 +15,7 @@ import { AnswerMarkdown } from '../shared/AnswerMarkdown.js'
 import { SentimentControls, SentimentHeadlines, SentimentQueryScore, SentimentAnswerOutcome, useSentimentConfigured } from './SentimentSection.js'
 import { CitationTimeline, mergeProviderHistories } from './CitationTimeline.js'
 import { useDrawer } from '../../hooks/use-drawer.js'
+import { isEmbed } from '../../api.js'
 import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
 import { competitorHighlightTerms, type HighlightTermGroup } from '../../lib/highlight.js'
 import { CITATION_NOT_MEASURED } from '../../lib/citation-not-measured-copy.js'
@@ -241,6 +242,7 @@ export function EvidenceTable({
   actionPanel?: ReactNode
 }) {
   const { openEvidence } = useDrawer()
+  const embedded = isEmbed()
   const panelId = useId()
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set())
   const sentimentConfigured = useSentimentConfigured()
@@ -498,7 +500,7 @@ export function EvidenceTable({
                               {isNewQuery ? null : <SignalStrip items={[rawItems[index] ?? item]} />}
                             </td>
                             <td>
-                              <Button
+                              {!embedded && <Button
                                 variant="ghost"
                                 className="pointer-coarse:min-h-11"
                                 type="button"
@@ -506,18 +508,22 @@ export function EvidenceTable({
                                 onClick={(e) => { e.stopPropagation(); e.currentTarget.focus({ preventScroll: true }); void openEvidence(item.id) }}
                               >
                                 View
-                              </Button>
+                              </Button>}
                             </td>
                           </tr>
-                          {density === 'detailed' && (
+                          {(embedded ? item.sourceSnapshotId != null : density === 'detailed') && (
                             <tr className="query-evidence-preview-row">
                               <td colSpan={columnCount}>
-                                <EvidenceInlinePanel
-                                  key={mode}
-                                  item={item}
-                                  mode={mode}
-                                  onViewFull={() => openEvidence(item.id)}
-                                />
+                                {embedded ? (
+                                  <EmbeddedEvidence
+                                    key={JSON.stringify([mode, density, item.provider, item.location, item.sourceSnapshotId])}
+                                    item={item}
+                                    mode={mode}
+                                    density={density}
+                                  />
+                                ) : (
+                                  <EvidenceInlinePanel key={mode} item={item} mode={mode} onViewFull={() => openEvidence(item.id)} />
+                                )}
                               </td>
                             </tr>
                           )}
@@ -565,10 +571,46 @@ export function isCitedCompetitorDomain(item: CitationInsightVm, domain: string)
   )
 }
 
+// The embed has no drawer. Keep the toggle above the saved answer so expanding
+// it leaves both the beginning of the answer and the focused control in view.
+function EmbeddedEvidence({ item, mode, density }: {
+  item: CitationInsightVm
+  mode: CoverageMode
+  density: Density
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const compact = density === 'compact'
+  const showAnswer = mode === 'mentions'
+  if (showAnswer && !item.answerSnippet.trim()) return <AnswerInlinePanel item={item} />
+  const showLabel = showAnswer ? 'View full answer' : 'View sources'
+  const hideLabel = !compact ? 'Show preview' : showAnswer ? 'Hide answer' : 'Hide sources'
+  return (
+    <div className="query-evidence-preview space-y-3">
+      {(compact || (showAnswer && item.answerSnippet.length > ANSWER_PREVIEW_MAX)) && (
+        <Button type="button" variant="outline" size="sm" className="pointer-coarse:min-h-11" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
+          <ChevronRight size={16} aria-hidden="true" className={expanded ? 'rotate-90' : ''} />
+          {expanded ? hideLabel : showLabel}
+        </Button>
+      )}
+      {(expanded || !compact) && (showAnswer
+        ? <AnswerInlinePanel item={item} preview={!expanded} />
+        : <EvidenceInlinePanel item={item} mode={mode} />)}
+      {(expanded || !compact) && item.servedModel && (
+        <details className="av-details text-copy-13 text-secondary wrap-anywhere">
+          <summary>Model details</summary>
+          <p>{providerDisplayName(item.provider)} answered with <strong>{item.servedModel}</strong>.
+            {item.model && item.model !== item.servedModel && item.model !== openRouterRouteModel(item.provider) && <> The check requested {item.model}.</>}
+          </p>
+        </details>
+      )}
+    </div>
+  )
+}
+
 function EvidenceInlinePanel({ item, mode, onViewFull }: {
   item: CitationInsightVm
   mode: CoverageMode
-  onViewFull: () => void
+  onViewFull?: () => void
 }) {
   const [answerExpanded, setAnswerExpanded] = useState(false)
   const [sourcesExpanded, setSourcesExpanded] = useState(false)
@@ -621,10 +663,12 @@ function EvidenceInlinePanel({ item, mode, onViewFull }: {
 function AnswerInlinePanel({
   item,
   onViewFull,
+  preview = Boolean(onViewFull),
   contextOnly = false,
 }: {
   item: CitationInsightVm
-  onViewFull: () => void
+  onViewFull?: () => void
+  preview?: boolean
   contextOnly?: boolean
 }) {
   const { matchedTerms, mentionedCompetitorDomains, mentionedCompetitorTerms, recommendedCompetitors } = item
@@ -646,7 +690,7 @@ function AnswerInlinePanel({
   return (
     <div className="query-evidence-preview space-y-3">
       {!contextOnly && <p className="text-copy-13-strong text-secondary">Answer text</p>}
-      <AnswerMarkdown headingLevel={4} highlightGroups={groups} previewLength={ANSWER_PREVIEW_MAX}>
+      <AnswerMarkdown headingLevel={4} highlightGroups={groups} previewLength={preview ? ANSWER_PREVIEW_MAX : undefined}>
         {item.answerSnippet}
       </AnswerMarkdown>
       {((!contextOnly && item.citedDomains.length > 0) || (item.mentionedCompetitorDomains?.length ?? 0) > 0) && (
@@ -655,7 +699,7 @@ function AnswerInlinePanel({
             <div>
               <dt className="text-label-13-strong">Cited domains</dt>
               <dd className="flex flex-wrap gap-x-3 gap-y-1">
-                {item.citedDomains.slice(0, 6).map(d => (
+                {item.citedDomains.slice(0, onViewFull ? 6 : undefined).map(d => (
                   <span
                     key={`c-${d}`}
                     className="[overflow-wrap:anywhere]"
@@ -663,7 +707,7 @@ function AnswerInlinePanel({
                     {d}{isCitedCompetitorDomain(item, d) ? ' · competitor source' : ''}
                   </span>
                 ))}
-                {item.citedDomains.length > 6 && (
+                {onViewFull && item.citedDomains.length > 6 && (
                   <span>+{item.citedDomains.length - 6} more</span>
                 )}
               </dd>
@@ -673,7 +717,7 @@ function AnswerInlinePanel({
             <div>
               <dt className="text-label-13-strong">Competitors in answer</dt>
               <dd className="flex flex-wrap gap-x-3 gap-y-1">
-                {item.mentionedCompetitorDomains!.slice(0, 4).map(d => (
+                {item.mentionedCompetitorDomains!.slice(0, onViewFull ? 4 : undefined).map(d => (
                   <span
                     key={`co-${d}`}
                     className="[overflow-wrap:anywhere]"
@@ -681,7 +725,7 @@ function AnswerInlinePanel({
                     {d}
                   </span>
                 ))}
-                {item.mentionedCompetitorDomains!.length > 4 && (
+                {onViewFull && item.mentionedCompetitorDomains!.length > 4 && (
                   <span>+{item.mentionedCompetitorDomains!.length - 4} more</span>
                 )}
               </dd>
@@ -689,7 +733,7 @@ function AnswerInlinePanel({
           )}
         </dl>
       )}
-      {truncated && (
+      {truncated && onViewFull && (
         <Button
           type="button"
           variant="ghost"
