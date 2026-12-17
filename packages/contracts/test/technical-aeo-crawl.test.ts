@@ -166,12 +166,12 @@ describe('Technical AEO crawl contracts', () => {
 
     // The identity is positional JSON, so an unset budget must serialize as a
     // readable null rather than collapsing out of the array.
-    expect(JSON.parse(unset)[3]).toBeNull()
-    expect(JSON.parse(explicitOldDefault)[3]).toBe(100_000)
+    expect(JSON.parse(unset)[4]).toBeNull()
+    expect(JSON.parse(explicitOldDefault)[4]).toBe(100_000)
     // A version-1 key (omitted maxEdges stored as 100000) can never be read as
-    // a version-4 request, so a pre-upgrade in-flight run refuses instead of
+    // a version-5 request, so a pre-upgrade in-flight run refuses instead of
     // silently absorbing a crawl with different budget semantics or sites.
-    expect(JSON.parse(unset)[0]).toBe(4)
+    expect(JSON.parse(unset)[0]).toBe(5)
   })
 
   it('accepts a page budget of whole pages from 1 to the 50,000 hard limit, and nothing else', () => {
