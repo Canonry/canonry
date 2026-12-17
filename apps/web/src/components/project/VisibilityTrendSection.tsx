@@ -2649,7 +2649,7 @@ export function VisibilityTrendSection({
             const latest = !mismatch && !read.isError ? read.data?.buckets.at(-1) : undefined
             if (read.isSuccess && !mismatch && !latest && availableQueryClasses && !availableQueryClasses.includes(queryClass)) return null
             return <tr key={queryClass} className="border-t border-default align-top">
-              <th scope="row" className="py-3 pr-2 text-label-14">{REPORT_CLASS_LABEL[queryClass]}
+              <th scope="row" className="py-3 pr-2 text-label-14">{REPORT_CLASS_LABEL[queryClass]}{' '}
                 {latest && <span className="block text-copy-13 text-secondary">{formatBucketDateLabel(latest)}</span>}
               </th>
               {read.isError || mismatch ? <td colSpan={2} className="py-3">
@@ -2660,7 +2660,7 @@ export function VisibilityTrendSection({
                   const { rate } = metricCounts(latest, signal)
                   return <td key={signal} className="py-3 pr-1">
                     {rate === null ? CITATION_NOT_MEASURED_TREND_COPY.value : <>
-                      <span className="text-heading-16">{formatPercent(rate)}<span className="sr-only"> · {queryClass} queries</span></span>{' '}
+                      <span className="text-heading-16">{formatPercent(rate)}{' '}<span className="sr-only">· {queryClass} queries</span></span>{' '}
                       <span className="block text-copy-13 text-secondary">{bucketBase(latest, signal)}
                         {signal === 'cited' && latest.citationNotMeasured > 0 && ` · ${latest.citationNotMeasured} not measured`}
                       </span>
