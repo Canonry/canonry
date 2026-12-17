@@ -61,6 +61,7 @@ async function setup(kind: string, cronExpr: string, timezone: string) {
 
 it.each([
   { finding: 'a cron the scheduler cannot read', kind: 'gbp-sync', cron: '5/15 * * * *', timezone: 'UTC', prints: 'canonry schedule disable demo --kind gbp-sync' },
+  { finding: 'a cron no time matches', kind: 'site-audit', cron: '0 0 1-7 * 1#5', timezone: 'UTC', prints: 'canonry schedule disable demo --kind site-audit' },
   { finding: 'a cron in a timezone the scheduler does not know', kind: 'backlinks-sync', cron: '0 3 * * *', timezone: 'Mars/Olympus_Mons', prints: `canonry schedule remove demo --kind backlinks-sync --expected-updated-at ${STORED_AT}` },
 ])('the printed way to stop $finding stops it', async ({ kind, cron, timezone, prints }) => {
   const grade = await setup(kind, cron, timezone)
@@ -77,13 +78,21 @@ it.each([
   expect(`${after.status} ${after.code}`).toBe('skipped schedules.cron.none')
 })
 
-it('cannot pause a schedule stored in a timezone the scheduler does not know, which is why the check removes it', async () => {
+it('cannot pause a schedule stored in a timezone the scheduler does not know until it is set again with a zone', async () => {
   const grade = await setup('backlinks-sync', '0 3 * * *', 'Mars/Olympus_Mons')
   const result = await invokeCli(['schedule', 'disable', 'demo', '--kind', 'backlinks-sync', '--format', 'json'])
   expect(result.exitCode).toBe(1)
   expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: 'VALIDATION_ERROR', message: 'Invalid timezone: Mars/Olympus_Mons' } })
   const after = await grade()
   expect(`${after.status} ${after.code}`).toBe('warn schedules.cron.unrunnable')
+
+  // Control: the same schedule, set again in a zone the scheduler knows, pauses.
+  const set = await invokeCli(['schedule', 'set', 'demo', '--kind', 'backlinks-sync', '--cron', '0 3 * * *', '--timezone', 'UTC'])
+  expect(set.exitCode, set.stderr).toBeUndefined()
+  const paused = await invokeCli(['schedule', 'disable', 'demo', '--kind', 'backlinks-sync'])
+  expect(paused.exitCode, paused.stderr).toBeUndefined()
+  const stopped = await grade()
+  expect(`${stopped.status} ${stopped.code}`).toBe('skipped schedules.cron.none')
 })
 
 // The printed remove can be run long after the check printed it, from an alert
