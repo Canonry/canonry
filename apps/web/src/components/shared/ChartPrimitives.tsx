@@ -552,8 +552,8 @@ export function ProjectTrendPlot({ label, series, unit = RatioUnits.fraction, hi
         : first.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
     }
     return (
-      <div role="img" aria-label={label} className="visibility-plot h-[216px] w-full" data-columns>
-        <ResponsiveContainer width="100%" height="100%">
+      <div role="img" aria-label={label} className="visibility-plot h-[216px] w-full overflow-x-auto" data-columns>
+        <ResponsiveContainer width="100%" height="100%" minWidth={48 + groups.length * series.length * 14}>
           <BarChart accessibilityLayer data={groups} margin={VISIBILITY_MARGIN} barGap={4} barCategoryGap="18%">
             <VisibilityAxes unit={unit} axis={{ key: 'date', values: ticks.map(row => row.date), label: dateLabel }} />
             <RechartsTooltip {...CHART_TOOLTIP_STYLE} contentStyle={tooltipStyle} labelFormatter={key => groups[Number(key)]?.day}

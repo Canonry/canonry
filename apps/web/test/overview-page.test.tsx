@@ -145,8 +145,8 @@ async function renderOverviewOf(read: {
     }
     if (read.withTrends && path.endsWith('/visibility-report')) return jsonResponse({
       selection: { queryClass: 'non-brand', scope: { kind: 'project' }, location: { kind: 'all' }, availability: { state: 'available' } },
-      populations: [{ queryClass: 'non-brand', trend: ['previous', 'latest'].map((runId, i) => ({
-        runId, createdAt: i ? '2026-12-11T12:00:00Z' : '2026-12-05T12:00:00Z',
+      populations: [{ queryClass: 'non-brand', trend: (path.includes('/beta/') ? ['latest'] : ['previous', 'latest']).map((runId, i) => ({
+        runId, createdAt: runId === 'latest' ? '2026-12-11T12:00:00Z' : '2026-12-05T12:00:00Z',
         continuity: { state: i ? 'comparable' : 'first' },
         mentionCoverage: { rate: 0.75, numerator: 3, denominator: 4 },
         citationCoverage: { rate: 0.5, numerator: 1, denominator: 2 },
@@ -231,11 +231,17 @@ test('filtering a mixed portfolio preserves the chart selection and the separate
   expect(details.textContent).toContain('1 query lost a citation')
   const acmeLine = comparison.getByRole<HTMLInputElement>('checkbox', { name: 'Show Acme Coatings on chart' })
   const betaLine = comparison.getByRole<HTMLInputElement>('checkbox', { name: 'Show Beta Roofing on chart' })
-  fireEvent.click(betaLine)
-  fireEvent.click(acmeLine)
-  expect(acmeLine.checked).toBe(true)
   fireEvent.click(comparison.getByRole('button', { name: 'Check dates and values' }))
   const checks = within(await comparison.findByRole('table', { name: 'Check dates and values' }))
+  await checks.findByText('Beta Roofing')
+  await waitFor(() => expect(checks.getAllByText('Acme Coatings')).toHaveLength(2))
+  // Beta's single check must not force Acme's comparable history into columns.
+  expect(comparison.getByRole('radio', { name: 'Line chart', checked: true })).toBeTruthy()
+  fireEvent.click(comparison.getByRole('radio', { name: 'Column chart' }))
+  fireEvent.click(betaLine)
+  fireEvent.click(acmeLine)
+  expect(comparison.getByRole('radio', { name: 'Column chart', checked: true })).toBeTruthy()
+  expect(acmeLine.checked).toBe(true)
   expect(checks.queryByText('Beta Roofing')).toBeNull()
   expect(checks.getAllByText('Acme Coatings')).toHaveLength(2)
   expect(checks.getAllByText(/3 of 4 answers/)).toHaveLength(2)

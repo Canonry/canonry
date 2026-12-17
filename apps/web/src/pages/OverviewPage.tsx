@@ -47,7 +47,7 @@ function ProjectTrends({ projects, revisions, pending }: {
   projects: PortfolioProjectVm[]
 }) {
   const [signal, setSignal] = useState<Signal>('mentionCoverage')
-  const [chart, setChart] = useState<'line' | 'columns' | null>(null)
+  const [chart, setChart] = useState<'line' | 'columns'>('line')
   const [choices, setChoices] = useState<string[] | null>(null)
   const [hidden, setHidden] = useState<string[]>([])
   const [detail, setDetail] = useState<'projects' | 'checks' | null>(null)
@@ -123,13 +123,8 @@ function ProjectTrends({ projects, revisions, pending }: {
   const plotted = series.filter(entry => enabled.includes(entry.item))
   const comparable = plotted.some(({ points }) => points.some((point, i) =>
     point.rate != null && point.continuity === 'comparable' && points[i - 1]?.rate != null))
-  const isolated = plotted.some(({ points }) => points.some((point, i) => {
-    if (point.rate == null) return false
-    const next = points.at(i + 1)
-    return !(point.continuity === 'comparable' && points[i - 1]?.rate != null)
-      && !(next?.continuity === 'comparable' && next.rate != null)
-  }))
-  const view = !comparable ? 'columns' : chart ?? (isolated ? 'columns' : 'line')
+  const hasMeasurements = plotted.some(({ points }) => points.some(point => point.rate != null))
+  const view = comparable ? chart : 'columns'
   const historyStatus = plotted.some(entry => entry.read.isPending) ? 'Loading saved checks…'
     : plotted.some(entry => entry.read.isError) ? 'Some checks could not be loaded. Retry the affected project.'
     : plotted.every(entry => entry.unsupported) ? 'Choose a project with a supported plan.'
@@ -230,7 +225,7 @@ function ProjectTrends({ projects, revisions, pending }: {
         ))}
       </div>}
       <div className="overview-plot">
-        {comparable || isolated ? (
+        {hasMeasurements ? (
           <Suspense fallback={<div className="h-54" aria-busy="true" />}>
             <TrendPlot label={title} series={plotted} columns={view === 'columns'} />
           </Suspense>
