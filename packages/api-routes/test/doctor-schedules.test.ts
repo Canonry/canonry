@@ -56,6 +56,18 @@ async function putSchedule(payload: Record<string, unknown>) {
   expect(response.statusCode, response.body).toBeLessThan(300)
 }
 
+// `schedule disable` resends the stored zone, which the route refuses when the
+// scheduler does not know it, so with every row in such a zone the check
+// offers no pause at all.
+it('offers only remove, never pause, when every schedule it reports is in an unknown timezone', async () => {
+  stored('example', 'gbp-sync', '0 6 * * *', 'Mars/Olympus_Mons')
+  stored('example', 'backlinks-sync', '0 3 * * *', 'Not/AZone')
+  const check = await grade('example')
+  expect(check).toMatchObject({ status: 'warn', code: 'schedules.cron.unrunnable' })
+  expect(check!.remediation).toContain('remove each with `canonry schedule remove example --kind <kind> --expected-updated-at <updatedAt>`')
+  expect(check!.remediation).not.toContain('schedule disable')
+})
+
 it('warns about each stored schedule the scheduler cannot run until its named fix is applied', async () => {
   stored('example', 'answer-visibility', '0 0 1-7 * 1#5', 'UTC')
   stored('example', 'gbp-sync', '5/15 * * * *', 'UTC')
@@ -71,7 +83,7 @@ it('warns about each stored schedule the scheduler cannot run until its named fi
     status: 'warn',
     code: 'schedules.cron.unrunnable',
     summary: 'The scheduler cannot run 3 enabled schedules, so they never start: answer-visibility, backlinks-sync, gbp-sync.',
-    remediation: "Each schedule's reason and updatedAt are in details. Set each again with `canonry schedule set example --kind <kind> --cron <expr> --timezone <tz>`, or pause it with `canonry schedule disable example --kind <kind>`; one in an unknown timezone cannot be paused, so remove it with `canonry schedule remove example --kind <kind> --expected-updated-at <updatedAt>`.",
+    remediation: "Each schedule's reason and updatedAt are in details. Set each again with `canonry schedule set example --kind <kind> --cron <expr> --timezone <tz>`, or pause each with `canonry schedule disable example --kind <kind>`; one in an unknown timezone can be paused only once it is set again with a zone, or removed with `canonry schedule remove example --kind <kind> --expected-updated-at <updatedAt>`.",
     details: {
       checked: 4,
       schedules: [

@@ -52,8 +52,9 @@ const scheduleCronCheck: CheckDefinition = {
     // `schedule set` resends the stored timezone unless given one, `disable`
     // always does, and the route refuses a timezone the scheduler does not
     // know. So the fix names a zone, and a schedule stored in an unknown one
-    // is removed, since it cannot be paused.
+    // is removed, since it cannot be paused until it is set again with a zone.
     const unknownZone = refused.some(row => row.reason === 'timezone-unknown')
+    const allUnknownZone = refused.every(row => row.reason === 'timezone-unknown')
     const fix = unknownZone
       ? `\`canonry schedule set ${name} --kind ${kind} --cron <expr> --timezone <tz>\``
       : `\`canonry schedule set ${name} --kind ${kind} --cron <expr>\``
@@ -64,9 +65,11 @@ const scheduleCronCheck: CheckDefinition = {
     const remove = `\`canonry schedule remove ${name} --kind ${kind} --expected-updated-at ${only ? shellQuote(only.updatedAt) : '<updatedAt>'}\``
     const stop = only
       ? (only.reason === 'timezone-unknown' ? `remove it with ${remove}` : `pause it with ${pause}`)
-      : unknownZone
-        ? `pause it with ${pause}; one in an unknown timezone cannot be paused, so remove it with ${remove}`
-        : `pause it with ${pause}`
+      : allUnknownZone
+        ? `remove each with ${remove}`
+        : unknownZone
+          ? `pause each with ${pause}; one in an unknown timezone can be paused only once it is set again with a zone, or removed with ${remove}`
+          : `pause each with ${pause}`
     return {
       status: CheckStatuses.warn,
       code: 'schedules.cron.unrunnable',
