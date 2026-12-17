@@ -224,9 +224,13 @@ async function renderEmbedOverview(overview: typeof baselineOverview | null, pro
         return jsonResponse({
           ...landscape, project: project.name, runIds,
           evidence: suggestionRead === 2 ? { ...landscape.evidence, answeredResults: 4 } : landscape.evidence,
+          filters: { ...landscape.filters, minAnswers: 1, limit: 10 },
+          mentionTotals: { projectMentions: 1, totalMentions: 13, competitorCount: 11 },
           mostMentioned: [
             { name: 'Park Slope Dental', answerCount: 2, domain: null, citingAnswers: null },
             { name: 'Smileworks', answerCount: 1, domain: 'smileworks.example', citingAnswers: 1 },
+            ...['Bay Dental', 'Brooklyn Smiles', 'Central Dental', 'Cobble Hill Dental', 'Flatbush Dental', 'Grand Dental', 'Hudson Dental', 'Kings Dental']
+              .map(name => ({ name, answerCount: 1, domain: null, citingAnswers: null })),
           ],
           candidates: [
             { domain: 'smileworks.example', names: [{ name: 'Smileworks', pairedAnswers: 1 }], namingAnswers: 1, citingAnswers: 1, pairedAnswers: 1, status: 'suggested' },
@@ -292,7 +296,7 @@ test('embed project overview only issues reads covered by the overview server al
   expect(screen.queryByRole('heading', { name: 'By engine' })).toBeNull()
   expect([...observed].some(path => path.includes('/visibility-report') || path.includes('/citations/visibility'))).toBe(false)
   await waitFor(() => expect(observed.has('/api/v1/projects/citypoint/analytics/competitors?window=30d&queryClass=non-brand')).toBe(true))
-  const history = await screen.findByRole('region', { name: 'Most mentioned competitors' })
+  const history = await screen.findByRole('region', { name: 'Mention share' })
   expect(history.closest('details')).toBeNull()
 
   expect(disallowed).toEqual([])
@@ -306,7 +310,7 @@ test('a completed embed shows the read-only comparison and reads engine counts f
   const { observed, observedMethods, disallowed, queryClient } = await renderEmbedOverview(baselineOverview)
 
   // Until the run IDs agree, even matching counts cannot prove currency.
-  const history = await screen.findByRole('region', { name: 'Most mentioned competitors' })
+  const history = await screen.findByRole('region', { name: 'Mention share' })
   const retry = await within(history).findByRole('button', { name: 'Retry' })
   expect(within(history).queryByRole('rowheader', { name: /Park Slope Dental/ })).toBeNull()
   fireEvent.click(retry)
@@ -318,11 +322,12 @@ test('a completed embed shows the read-only comparison and reads engine counts f
   // A site match is optional. Keep the server's order, independent answer
   // and source denominators, and an unknown citation count for the leader.
   const ranking = await within(history).findByRole('table', { name: 'Most mentioned competitors' })
-  const [leader, runnerUp] = within(ranking).getAllByRole('row').slice(1)
+  const [leader, client, runnerUp] = within(ranking).getAllByRole('row').slice(1)
   expect(within(leader!).getByRole('rowheader', { name: 'Park Slope Dental' })).toBeTruthy()
-  expect(within(leader!).getByRole('cell').textContent).toBe('2 of 3')
+  expect(within(leader!).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['2', '15.4%'])
+  expect(within(client!).getByRole('rowheader', { name: /Citypoint Dental NYC/ })).toBeTruthy()
+  expect(within(client!).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['1', '7.7%'])
   expect(within(runnerUp!).getByRole('rowheader', { name: 'Smileworks' })).toBeTruthy()
-  expect(within(runnerUp!).getByRole('cell').textContent).toBe('1 of 3')
   expect(within(ranking).queryByText('Healthline')).toBeNull()
   fireEvent.click(within(history).getByText('Details'))
   expect(within(history).getByText(/Smileworks \(smileworks.example\).*1 of 2/)).toBeTruthy()

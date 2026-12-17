@@ -3341,7 +3341,7 @@ export const getApiV1ProjectsByNameCompetitorSuggestionsQueryKey = (options: Opt
 /**
  * Suggest competitors from stored evidence
  *
- * Returns competitor candidates backed by saved answers and sources. Simple projects also return mostMentioned, ranked by distinct answers before the limit. A name can appear without a known site, in which case domain and citingAnswers are null. These observations do not affect mention share. No provider calls or writes. The default query class is non-brand for Advanced frozen assignments or a usable Simple project brand alias, and pooled all otherwise. Advanced scope defaults to all markets. Use groupKey to select one market.
+ * Returns competitor candidates backed by saved answers and sources. Simple projects also return mostMentioned, ranked by distinct answers before the limit. A name can appear without a known site, in which case domain and citingAnswers are null. mentionTotals counts the project and all detected competitors once per brand per answer before limit and minAnswers. The tracked comparison stays separate. No provider calls or writes. The default query class is non-brand for Advanced frozen assignments or a usable Simple project brand alias, and pooled all otherwise. Advanced scope defaults to all markets. Use groupKey to select one market.
  */
 export const getApiV1ProjectsByNameCompetitorSuggestionsOptions = (options: Options<GetApiV1ProjectsByNameCompetitorSuggestionsData>) => queryOptions<GetApiV1ProjectsByNameCompetitorSuggestionsResponse, GetApiV1ProjectsByNameCompetitorSuggestionsError, GetApiV1ProjectsByNameCompetitorSuggestionsResponse, ReturnType<typeof getApiV1ProjectsByNameCompetitorSuggestionsQueryKey>>({
     queryFn: async ({ queryKey, signal }) => {

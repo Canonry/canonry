@@ -24,6 +24,8 @@ import {
 import { rankMentionedCompetitors } from './most-mentioned-competitors.js'
 import { groupStoredCompetitorClassifications, type CompetitorLandscapeSurfaceClass } from './competitor-landscape-history.js'
 
+export { mentionRankingAnswerBody } from './most-mentioned-competitors.js'
+
 export interface CompetitorSuggestionAnswer {
   id: string
   runId: string
@@ -139,6 +141,8 @@ function candidateDto(candidate: MutableCandidate, options: BuildCompetitorSugge
 export async function buildCompetitorSuggestions(options: BuildCompetitorSuggestionsOptions): Promise<{
   candidates: CompetitorSuggestion[]
   mostMentioned?: MentionedCompetitor[]
+  competitorMentions?: number
+  competitorCount?: number
   unresolvedNames: Array<{ name: string; answerCount: number }>
   answeredResults: number
   sourceResults: number
@@ -341,10 +345,10 @@ export async function buildCompetitorSuggestions(options: BuildCompetitorSuggest
   const unresolvedNames = [...unresolved.values()]
     .map(entry => ({ name: entry.name, answerCount: entry.answers.size }))
     .sort((left, right) => right.answerCount - left.answerCount || left.name.localeCompare(right.name))
-  const mostMentioned = options.mentionRanking
+  const ranking = options.mentionRanking
     ? await rankMentionedCompetitors(options, options.mentionRanking, result, classifications, yieldToEventLoop)
     : undefined
-  return { candidates: result, unresolvedNames, answeredResults, sourceResults, ...(mostMentioned ? { mostMentioned } : {}) }
+  return { candidates: result, unresolvedNames, answeredResults, sourceResults, ...ranking }
 }
 
 function unwrapClass(value: CompetitorLandscapeSurfaceClass | CompetitorSuggestionClassification | undefined): CompetitorLandscapeSurfaceClass | undefined {

@@ -7794,6 +7794,11 @@ export type CompetitorSuggestionsResponse = {
         domain: string | null;
         citingAnswers: number | null;
     }>;
+    mentionTotals?: {
+        projectMentions: number;
+        totalMentions: number;
+        competitorCount: number;
+    };
     excludedCounts: {
         [key: string]: number;
     };

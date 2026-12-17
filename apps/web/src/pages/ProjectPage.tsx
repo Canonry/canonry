@@ -1495,15 +1495,20 @@ function ProjectPageContent({
     if (activeMeasurementPlan?.plan.schemaVersion !== 2 || !competitorLandscapeGroupKey) return undefined
     return activeMeasurementPlan.plan.groups.find(group => group.stableKey === competitorLandscapeGroupKey)
   }, [activeMeasurementPlan, competitorLandscapeGroupKey])
+  const inlineCompetitors = isEmbed() && isSimpleOverview
+  const [shareClass, setShareClass] = useState<'non-brand' | 'branded'>('non-brand')
+  // The selected period can include branded answers to queries since removed.
+  const embedClass = inlineCompetitors && compileQueryClassifier(effectiveBrandNames(model.project))
+    ? { value: shareClass, onChange: setShareClass }
+    : undefined
   const competitorLandscapeQueryInput = {
     client: heyClient,
     path: { name: projectName },
     query: {
       window: competitorLandscapeWindow,
-      // Simple projects have no class control, so the card asks for the one
-      // class a competitive reading can be built on. Pooling branded queries in
-      // would hand the project its own name back as market share.
-      queryClass: activeMeasurementPlanSchemaVersion === 2 && visibilitySelection.queryClass !== 'unknown' ? visibilitySelection.queryClass : 'non-brand' as const,
+      queryClass: activeMeasurementPlanSchemaVersion === 2 && visibilitySelection.queryClass !== 'unknown'
+        ? visibilitySelection.queryClass
+        : inlineCompetitors ? embedClass?.value ?? 'all' : 'non-brand',
       ...(competitorLandscapeGroupKey ? { groupKey: competitorLandscapeGroupKey } : {}),
       ...(isAdvancedAllMarkets ? { scope: 'all-markets' as const } : {}),
     },
@@ -1538,8 +1543,6 @@ function ProjectPageContent({
   }, [competitorHistoryFocusPending, competitorHistoryOpen])
   const competitiveTitleId = useId()
   const competitiveMetaId = useId()
-  // The simple embed has no competitor editor. Show saved evidence immediately.
-  const inlineCompetitors = isEmbed() && isSimpleOverview
   const competitorLandscapeReadEnabled = competitorLandscapeAvailable && (inlineCompetitors || competitorHistoryOpen)
   const competitorLandscapeQuery = useQuery({
     ...getApiV1ProjectsByNameAnalyticsCompetitorsOptions(competitorLandscapeQueryInput),
@@ -2183,6 +2186,7 @@ function ProjectPageContent({
       window={competitorLandscapeWindow}
       landscape={competitorLandscapeQuery.data}
       embedProjectName={inlineCompetitors ? projectName : undefined}
+      embedClass={embedClass}
       pinnedFallback={competitorLandscapePinnedFallback}
       competitorAliases={competitorAliases}
       competitorAutoAliases={competitorAutoAliases}
@@ -2453,11 +2457,11 @@ function ProjectPageContent({
 
           {inlineCompetitors && competitorLandscapeCard && <div className="mb-6">{competitorLandscapeCard}</div>}
           {hasVisibilityBaseline && <>
-          {(!inlineCompetitors || competitorDomains.length > 0) && <section className="mb-6"><details className="av-history" open={competitorDomains.length > 0}>
+          {(!inlineCompetitors || competitorDomains.length > 0) && <section className="mb-6"><details className="av-history" open={!inlineCompetitors && competitorDomains.length > 0}>
             {/* The summary is the toggle, so it takes its name from the heading
                 alone; the check it reads is its description. */}
             <summary className="av-card-head" aria-labelledby={competitiveTitleId} aria-describedby={competitiveMetaId}>
-              <h2 id={competitiveTitleId} className="av-card-title">{competitorDomains.length > 0 ? 'Where competitors are winning' : 'Compare competitors'}</h2>
+              <h2 id={competitiveTitleId} className="av-card-title">{inlineCompetitors ? 'Tracked competitors' : competitorDomains.length > 0 ? 'Where competitors are winning' : 'Compare competitors'}</h2>
               <span className="inline-flex items-center gap-2">
                 <span id={competitiveMetaId} className="av-card-meta">Latest check</span>
                 <ChevronDown className="overview-disclosure-icon" size={16} aria-hidden="true" />
