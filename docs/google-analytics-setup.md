@@ -14,6 +14,8 @@ Use a write-capable MCP connection to an instance with Google OAuth configured.
    access with Google. Read `canonry_ga_status` to confirm the effective
    property. A project with a service account uses that account first.
 
+Before changing or disconnecting a shared property, read `revision` from `canonry_ga_status` or `cnry ga status <project> --format json`. Pass it as `expectedRevision` to `canonry_ga_connect` or `canonry_ga_disconnect`, or as `--expected-revision` to `cnry ga connect` or `cnry ga disconnect`. The dashboard sends it automatically. If the connection or the affected projects change, refresh status and review them again.
+
 ## Connect in the dashboard
 
 1. Open the project and choose **Activity → Manage analytics** or **Project settings → Analytics**. Choose the GA4 sync period.

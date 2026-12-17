@@ -255,6 +255,7 @@ cnry snapshot "Acme Corp" --domain acme.example.com --provider-mode browser --qu
 
 cnry run <project>                             # sweep the project's configured measurement scope
 cnry run preview <project> --format json       # stored-only workload/admission for the next default full manual sweep
+cnry run <project> --preview-token <token>     # require the default sweep just reviewed
 cnry run <project> --provider gemini           # single provider only
 cnry run <project> --query "alpha" --query "beta"  # scope sweep to a subset of tracked queries (repeatable; any case or spacing names a tracked query)
 cnry run <project> --wait                      # block until complete (a batch run: until batch-pending, then exit 0); exit 2 if the run failed
@@ -293,7 +294,7 @@ The newest limited rows retain chronological order. Traffic sync rows include
 JSON is the API array; JSONL emits each run with its project. With no second
 positional, `run list` retains the sweep shorthand for a project named `list`.
 
-`run preview` reports query classes, engines/models, locations and Advanced published revision/assignments. `expectedRequestCount` counts planned answer slots; `requestCount` excludes unavailable engines and held provider accounts. It makes no provider calls or writes, reserves no work, and does not preview scoped, forced, or all-location overrides. A draft-only Advanced project must be published before an ordinary sweep.
+`run preview` reports query classes, engines/models, locations and Advanced published revision/assignments. `expectedRequestCount` counts planned answer slots; `requestCount` excludes unavailable engines and held provider accounts. It makes no provider calls or writes, reserves no work, and does not preview scoped, forced, or all-location overrides. A draft-only Advanced project must be published before an ordinary sweep. When ready, pass the returned `previewToken` to `--preview-token` for one project without overrides. Review a fresh preview if admission reports a changed workload.
 
 Run statuses: `queued` → `running` → `completed` / `failed` / `partial`
 
@@ -607,7 +608,8 @@ Site-wide Agent Readiness audit scan (structured data, AI-readable content, AI-c
 
 ```bash
 # Scan
-cnry agent-readiness run <project> [--sitemap-url <url>] [--max-pages <n>] [--max-edges <n>] [--max-depth <n>] [--site <domain>...] [--check-dead-links] [--include-geo] [--no-agent-skills] [--wait] [--format json]
+cnry agent-readiness run <project> [--sitemap-url <url>] [--expected-main-domain <domain>] [--max-pages <n>] [--max-edges <n>] [--max-depth <n>] [--site <domain>...] [--check-dead-links] [--include-geo] [--no-agent-skills] [--wait] [--format json]
+cnry agent-readiness run <project> --expected-main-domain <domain>  # require the exact canonicalDomain reviewed before scanning
 cnry agent-readiness run <project> --wait                 # full crawl + audit; without --max-pages uses the project's saved page budget, else the full site (up to 50,000 pages); edges derived from the page count unless --max-edges is set; --wait polls up to 15 minutes, so follow a longer scan with agent-readiness progress
 cnry agent-readiness run <project> --sitemap-url <url> --max-pages 5000 --max-edges 250000 --max-depth 12   # optional crawl seeds and custom budgets; hard caps are 50,000 pages / 1,000,000 edges
 cnry agent-readiness run <project> --check-dead-links --wait   # opt in to dead-link checks; they are off by default
@@ -1165,7 +1167,7 @@ cnry google inspections <project> --url <url>          # filter by URL
 cnry google deindexed <project>                        # pages that lost indexing
 
 cnry google request-indexing <project> <url>           # push URL to Google
-cnry google request-indexing <project> --all-unindexed # push all unknown pages
+cnry google request-indexing <project> --all-unindexed # submit the latest eligible inspections on the project domain (coverage.indexingUrls)
 ```
 
 **The dimensioned search-data table is valid for RANKING and invalid for TOTALS.** Read
@@ -1587,10 +1589,10 @@ upgrade reads high on that side.
 GA4 integration supports service-account auth and OAuth (`canonry google connect <project> --type ga4`). With OAuth, `ga properties` lists the readable properties so the numeric id `ga connect --property-id` needs can be discovered without leaving canonry. The service account must have Viewer access on the GA4 property. `ga sync` writes the traffic tables (`gaTrafficSnapshots`, `gaAiReferrals`, `gaSocialReferrals`, `gaTrafficSummaries`) plus the GA4 Search Console landing-page snapshot (`gaSearchLandingWindows`, `gaSearchLandingPages`); every subsequent read command queries the local store rather than re-fetching from GA4, so reads are fast and quotaless. AI-referral rows are sessions GA4 puts in its `AI Assistant` channel (medium `ai-assistant`, since 2026-05-13, not retroactive) plus sessions whose source is an AI engine's host or a subdomain of it (`chatgpt.com`, `www.perplexity.ai`, `gemini.google.com`, `claude.ai`, `copilot.microsoft.com`, `grok.com`, `meta.ai`, `you.com`, …), its bare name (`chatgpt`, `gemini`, `grok`), its official Android app id, bare or as `android-app://` (`com.openai.chatgpt`, `com.microsoft.copilot`), or, for ChatGPT, Perplexity, Claude, DeepSeek and Phind, a tag that starts with the name or host (`perplexity_ai`, `chatgpt.com_ads`). These cover older history and AI visits GA4 files elsewhere. An engine name inside another source is never matched, so unrelated tunnel hosts, `philanthropic.org` and the Gemini exchange stay out. A channel row whose source names no engine is kept under its own source and counted in every AI total; visits that send no referrer still land in Direct. Rows are tracked across three GA4 attribution dimensions (`session` / `first_user` / `manual_utm`; the manual UTM lens matches sources only, since GA4 has no channel for it) and joined to landing pages. Social referrals are split Organic vs Paid via GA4's `sessionDefaultChannelGroup`. Synced rows carry no GA4 property, so anything that changes the property a project resolves to (`ga connect` to another property, `ga disconnect`, or `google disconnect --type ga4` with no service account behind it) deletes the project's GA rows; the next `ga sync` refills them from the new property. All commands support `--format json`.
 
 ```bash
-cnry ga connect <project> --property-id <id> --key-file ./sa-key.json
+cnry ga connect <project> --property-id <id> --key-file ./sa-key.json [--expected-revision <revision>]
                                                   # connect via service account (auth method = service_account)
-cnry ga disconnect <project>                  # disconnect; deletes all synced rows for the project
-cnry ga status <project>                      # connected, propertyId, authMethod, lastSyncedAt
+cnry ga disconnect <project> [--expected-revision <revision>]  # removes the shared grant and clears affected reports
+cnry ga status <project>                      # revision for guarded changes, connected, propertyId, authMethod, lastSyncedAt
 cnry ga properties <project>                  # list GA4 properties the connected account can read,
                                                   # with their numeric ids. OAuth connections only —
                                                   # the id cannot be derived from the domain or the grant
@@ -1715,6 +1717,7 @@ cnry web-analytics connect <project> --provider amplitude [--target-key <propert
                                                   # stores the pair in config.yaml; settings: region, eventType,
                                                   # pageProperty, referrerProperty, utmSourceProperty;
                                                   # --target-key binds it to one Property of the measurement plan
+cnry web-analytics status <project> --include-conflicts  # show changed sources marked reconnectRequired
 cnry web-analytics status <project>           # per connection: targetKey, settings, last sync run, first/last stored day; never secrets
 cnry web-analytics sync <project> [--provider amplitude] [--target-key <property>] [--days 30]   # MCP: canonry_web_analytics_sync
                                                   # one web-analytics-sync run per connection; also runs in the daily refresh

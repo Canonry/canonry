@@ -13,7 +13,7 @@ I inspected 21 web and six iOS screen previews returned by Mobbin.
 ## Interaction contract
 
 1. **Desktop.** Open a 400px right panel when at least 760px remains for the report. Keep the report interactive. Show project, New conversation, History, Expand and Close. Keep model controls available to eligible operators. Fold completed tool calls into one disclosure and pin the composer.
-2. **Narrow screens.** Use a full-screen dialog with the composer above the keyboard. Close or Escape restores the report, filters, scroll and trigger focus. Retain the same conversation through resize. Close hides it. Stop interrupts the turn and keeps partial text.
+2. **Narrow screens.** Use a full-screen dialog with the composer above the keyboard. Close or Escape restores the report, filters, scroll and trigger focus. Retain the same conversation through resize. Close hides it. Stop interrupts the turn and keeps partial text. Retry keeps the original report context and any new draft. Remove Retry when a different conversation becomes active.
 3. **Scope.** Above the composer show, for example, **Meridian Hotels · SoHo · US travellers · Non-brand**. Reveal applied engine, model, provider location and dates on demand. Freeze the selection when sent. Filters affect the next turn. Switching project resets the draft. Activity and Search Console get **Project-wide** context.
 4. **Evidence.** Offer an editable starter like “Which queries lost citations but kept a mention?” Send only on request. Give the measurement date, class, counts and comparison limits. Keep report links returned by Aero available for checking the answer. A selected answer’s full prose and sources are outside the current view contract.
 
