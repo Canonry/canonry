@@ -898,7 +898,7 @@ cnry schedule disable <project>
 cnry schedule remove <project> [--kind <kind>] [--expected-updated-at <timestamp>]
 ```
 
-`schedule preview`, `schedule set`, `schedule enable` and `apply` refuse a cron the scheduler cannot run, so it is never saved: `VALIDATION_ERROR` with `details.reason` `cron-unreadable` or `cron-never-runs`. A cron runs only on days that match both its day of month and its day of week, at times that exist in its timezone. `schedule disable` does not check the cron it keeps. `cnry doctor --project <project> --check schedules.cron.runnable` lists stored schedules the scheduler skips, with each one's reason.
+`schedule preview`, `schedule set`, `schedule enable` and `apply` refuse a cron the scheduler cannot run, so it is never saved: `VALIDATION_ERROR` with `details.reason` `cron-unreadable` or `cron-never-runs`. A cron runs only on days that match both its day of month and its day of week, at times that exist in its timezone. `schedule disable` does not check the cron it keeps, but it resends the stored timezone, so a schedule stored in a timezone the scheduler does not know cannot be paused until it is set again: set it with `--cron` and `--timezone`, then pause it, or remove it with `schedule remove`. `cnry doctor --project <project> --check schedules.cron.runnable` lists stored schedules the scheduler skips, with each one's reason.
 
 ```bash
 cnry notify add <project> --webhook <url> --events mention.lost,mention.gained,citation.lost,citation.gained

@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { CheckScopes } from '@canonry/canonry-contracts'
-import { createClient, gbpLocations, migrate, projects } from '@canonry/canonry-db'
+import { createClient, gbpLocations, migrate, projects, schedules } from '@canonry/canonry-db'
 import { ALL_CHECKS } from '../src/doctor/registry.js'
 import { runChecks } from '../src/doctor/runner.js'
 import type { DoctorContext } from '../src/doctor/types.js'
@@ -35,6 +35,18 @@ function context(): DoctorContext {
   db.insert(gbpLocations).values({
     id: 'loc1', projectId: 'p1', accountName: 'accounts/1', locationName: 'locations/1', displayName: 'Acme', selected: true, createdAt: now, updatedAt: now,
   }).run()
+  // Two stored crons the scheduler cannot run, one in a zone it does not know,
+  // so the schedule check prints each of its commands: set, disable and remove.
+  db.insert(schedules).values([
+    {
+      id: 's1', projectId: 'p1', kind: 'answer-visibility', cronExpr: '5/15 * * * *', timezone: 'UTC', recurrence: null,
+      enabled: true, enabledAt: now, providers: [], createdAt: now, updatedAt: now,
+    },
+    {
+      id: 's2', projectId: 'p1', kind: 'gbp-sync', cronExpr: '0 6 * * *', timezone: 'Mars/Olympus_Mons', recurrence: null,
+      enabled: true, enabledAt: now, providers: [], createdAt: now, updatedAt: now,
+    },
+  ]).run()
   return {
     db,
     project: { id: 'p1', name: NAME, canonicalDomain: 'acme.example', displayName: 'Acme' },
@@ -55,6 +67,10 @@ describe('doctor commands quote the project name', () => {
     const report = await runChecks(context(), ALL_CHECKS.filter(check => check.scope === CheckScopes.project))
     const printed = report.checks.flatMap(result => [result.summary, result.remediation ?? '', result.alert?.next ?? ''].flatMap(commands))
     const naming = printed.filter(command => command.includes(NAME))
+    // The fixture stores what makes the schedule check print its fix.
+    const schedule = report.checks.find(result => result.id === 'schedules.cron.runnable')
+    expect(schedule).toMatchObject({ status: 'warn' })
+    for (const verb of ['set', 'disable', 'remove']) expect(schedule!.remediation).toContain(`canonry schedule ${verb} `)
     // Enough commands name the project for this to read the class, not one check.
     expect(naming.length).toBeGreaterThanOrEqual(5)
     expect(naming.filter(command => !command.includes(QUOTED))).toEqual([])
