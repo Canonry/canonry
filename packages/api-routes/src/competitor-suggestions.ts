@@ -15,12 +15,12 @@ import {
   validationError,
 } from '@canonry/canonry-contracts'
 import { domainClassifications } from '@canonry/canonry-db'
-import { buildCompetitorSuggestions, type CompetitorLandscapeSurfaceClass } from '@canonry/canonry-intelligence'
+import { buildCompetitorSuggestions, mentionRankingAnswerBody, type CompetitorLandscapeSurfaceClass } from '@canonry/canonry-intelligence'
 import { claimedCompetitorAdds, readStoredCompetitors } from './competitor-writes.js'
 import { readMarketCompetitorPins } from './plan-competitors.js'
 import { readMarketCompetitorNames } from './market-competitor-names.js'
 import { resolveProject } from './helpers.js'
-import { projectQueryClassifier } from './mention-share-inputs.js'
+import { buildMentionShareInputs, projectQueryClassifier } from './mention-share-inputs.js'
 import { COMPETITOR_SUGGESTION_MAX_ANSWER_ROWS, selectLandscapePinnedIdentities, selectLandscapePopulation } from './competitor-landscape.js'
 import { activeMeasurementPlan } from './measurement-overview.js'
 
@@ -170,6 +170,23 @@ export async function competitorSuggestionRoutes(app: FastifyInstance) {
     ))
     const excludedCounts: Record<string, number> = {}
     for (const candidate of candidates) if (candidate.reason) excludedCounts[candidate.reason] = (excludedCounts[candidate.reason] ?? 0) + 1
+    let mentionTotals: CompetitorSuggestionsResponse['mentionTotals']
+    if (built.competitorMentions !== undefined && built.competitorCount !== undefined) {
+      // Match the landscape's current brand identity, including wrong-subject
+      // exclusions, even if a project was renamed after an answer was saved.
+      const inputs = buildMentionShareInputs({
+        project,
+        competitors: [],
+        snapshots: answers.map(row => ({ ...row, answerText: mentionRankingAnswerBody(row.answerText) })),
+        queryTextById: population.queryTextById,
+      })
+      const projectMentions = inputs.snapshots.filter(row => row.answerText?.trim() && row.projectMentioned).length
+      mentionTotals = {
+        projectMentions,
+        totalMentions: projectMentions + built.competitorMentions,
+        competitorCount: built.competitorCount,
+      }
+    }
     const response: CompetitorSuggestionsResponse = {
       project: project.name,
       window,
@@ -180,7 +197,7 @@ export async function competitorSuggestionRoutes(app: FastifyInstance) {
       thresholds: { minAnswers },
       candidates: candidates.slice(0, limit),
       candidatesTotal: candidates.length,
-      ...(built.mostMentioned ? { mostMentioned: built.mostMentioned } : {}),
+      ...(built.mostMentioned && mentionTotals ? { mostMentioned: built.mostMentioned, mentionTotals } : {}),
       excludedCounts,
       unresolvedNames: built.unresolvedNames,
       evidence: {

@@ -34,14 +34,14 @@ const sourceNames = new Set([
 // Bold labels and calls to action frequently repeat across unrelated answers.
 // They can introduce a recommendation, but aren't themselves company names.
 const instruction = /^(?:choose|pick|use|try|consider|avoid|go with|compare|look for|recommended for)\b/iu
-const section = /(?:^|\s)(?:tradeoffs?|features|advantages|disadvantages|drawbacks|highlights|limitations|alternatives|recommendations|pricing|pricing plans|use cases|verdict|winner|pros and cons|steps|reviews|coverage|availability|considerations|benefits|options|costs|tips|summary|checklist|conclusion|overview|hours|(?:phone|fax|contact) number|(?:price|cost) range|(?:insurance|plans?) accepted)$/iu
+const section = /(?:^|\s)(?:comparisons?(?: table)?|trade[- ]?offs?|add[- ]?ons?|integrations|sync|features|advantages|disadvantages|drawbacks|highlights|limitations|alternatives|recommendations|pricing|pricing plans|use cases|verdict|winner|pros and cons|steps|reviews|coverage|availability|considerations|benefits|options|costs|tips|summary|checklist|conclusion|overview|hours|(?:phone|fax|contact) number|(?:price|cost) range|(?:insurance|plans?) accepted)$/iu
 const recommendation = /\b(?:[Rr]ecommend|[Cc]hoose|[Tt]ry|[Cc]onsider|[Pp]ick|[Uu]se)\s+(\p{Lu}[\p{L}\p{N}'’-]+(?:[ \t]+\p{Lu}[\p{L}\p{N}'’-]+){0,4})/gu
 const fields = new Set([
   'service', 'services', 'specialties', 'address', 'phone', 'rating', 'contact', 'location', 'website',
   'source', 'sources', 'references', 'calendar sync', 'online booking', 'wait time', 'wait times',
   'wheelchair accessible', 'accessibility', 'book online', 'book now', 'learn more', 'read more',
   'visit website', 'click here', 'contact us', 'call now', 'request a quote', 'cost', 'pros', 'cons',
-  'free trial', 'open now', 'good fit',
+  'free trial', 'open now', 'good fit', 'free estimates', 'customer support', 'payment processing', 'cost-saving',
 ])
 
 function plausibleName(name: string): boolean {
@@ -49,7 +49,7 @@ function plausibleName(name: string): boolean {
 }
 
 /** Keep examples, structured source metadata and URLs out of name discovery. */
-function answerBody(text: string | null): string {
+export function mentionRankingAnswerBody(text: string | null): string {
   if (!text) return ''
   if (/^\s*[[{]/u.test(text)) {
     try {
@@ -67,16 +67,16 @@ function answerBody(text: string | null): string {
       continue
     }
     if (fenced) continue
+    const heading = trimmed.replace(/^#{1,6}\s+/u, '').replaceAll('**', '').replaceAll('__', '')
     // A response can append a pretty-printed source object after its prose.
-    if (jsonDepth || trimmed.startsWith('{') || /^\[\s*(?:[{"]|$)/u.test(trimmed)) {
+    if (jsonDepth || /^metadata:\s*[[{]/iu.test(heading) || trimmed.startsWith('{') || /^\[\s*(?:[{"]|$)/u.test(trimmed)) {
       for (const token of trimmed.match(/"(?:\\.|[^"\\])*"|[{}[\]]/gu) ?? []) {
         if (token === '{' || token === '[') jsonDepth++
         if (token === '}' || token === ']') jsonDepth = Math.max(0, jsonDepth - 1)
       }
       continue
     }
-    const heading = trimmed.replace(/^#{1,6}\s+/u, '').replaceAll('**', '').replaceAll('__', '')
-    if (/^(?:sources|references|citations)(?:\s+(?:and|&)\s+(?:sources|references|citations))?\s*(?::|$)/iu.test(heading)) break
+    if (/^(?:sources|references|citations)(?:\s+(?:and|&)\s+(?:sources|references|citations))?(?:\s*\([^)]*\))?\s*(?::|$)/iu.test(heading)) break
     if (/^source\s*:?$/iu.test(heading)) break
     if (/^source\s*:/iu.test(heading)) continue
     lines.push(line)
@@ -94,7 +94,18 @@ function possibleNames(text: string): string[] {
     for (const match of line.matchAll(recommendation)) names.push(match[1]!)
     // A list item's separator can sit on either side of the closing bold mark.
     const item = line.replace(/\*\*([^*]{1,52}):\*\*/gu, '**$1**:')
-    names.push(...extractBusinessNameCandidates(item))
+    // The generic layout detector also accepts a dash as a separator. In
+    // "Built-in financing" it yields "Built", which then matches ordinary prose.
+    const lead = item.trim().replace(/^(?:[-*•]|\d+[.)])\s+(?:\*\*)?/u, '')
+    for (const candidate of extractBusinessNameCandidates(item)) {
+      if (lead.startsWith(candidate + '-') && /^\p{L}/u.test(lead.slice(candidate.length + 1))) {
+        // Keep full hyphenated names such as Bright-Desk, never just Bright.
+        const label = /^([^:*]{3,52}?)(?=\*{2}|:|\s[-–—]\s|$)/u.exec(lead)?.[1]
+        if (label && /-\p{Lu}/u.test(label)) names.push(label)
+        continue
+      }
+      names.push(candidate)
+    }
   }
   return names
 }
@@ -134,7 +145,7 @@ export async function rankMentionedCompetitors(
   candidates: readonly CompetitorSuggestion[],
   classifications: ReadonlyMap<string, CompetitorLandscapeSurfaceClass>,
   yieldToEventLoop: () => Promise<void>,
-): Promise<MentionedCompetitor[]> {
+): Promise<{ mostMentioned: MentionedCompetitor[]; competitorMentions: number; competitorCount: number }> {
   const own = compileBrandAliases(ranking.ownNames)
   const owned = [options.project.domain, ...(options.project.domains ?? [])]
   const excluded = new Set(sourceNames)
@@ -153,13 +164,16 @@ export async function rankMentionedCompetitors(
     const paired = candidate?.names.filter(item => item.pairedAnswers && plausibleName(item.name)) ?? []
     if (!trusted) {
       if ((surface && surface !== 'unknown') || excluded.has(brandKeyFromText(domainName))
-        || candidate?.reason === 'shared-host' || candidate?.reason === 'claimed-by-alias') {
+        || candidate?.reason === 'claimed-by-alias') {
         // Directory listings name real businesses on a third-party site.
         // Exclude the host's names, leaving unrelated labels unlinked.
         for (const alias of aliases) excluded.add(brandKeyFromText(alias))
         continue
       }
     }
+    // Multiple hosts make a site match ambiguous. A recommendation in the
+    // prose can still qualify independently, without a site or citation count.
+    if (!trusted && candidate?.reason === 'shared-host') continue
     // A directory can link many independent companies. An arbitrary link label
     // must neither merge those companies nor rename a tracked business.
     const approved = compileBrandAliases(aliases)
@@ -184,7 +198,7 @@ export async function rankMentionedCompetitors(
   const answers: string[] = []
   for (const answer of options.answers) {
     await yieldToEventLoop()
-    const text = answerBody(answer.answerText)
+    const text = mentionRankingAnswerBody(answer.answerText)
     if (!text) continue
     answers.push(text)
     for (const anchor of extractAnswerTextAnchors(text)) {
@@ -221,8 +235,11 @@ export async function rankMentionedCompetitors(
       rows.set(identity, row)
     }
   }
-  return [...rows.values()]
+  // The threshold and display cap must never boost the visible brands' shares.
+  const all = [...rows.values()]
+  const mostMentioned = all
     .filter(row => row.answerCount >= options.minAnswers)
     .sort((a, b) => b.answerCount - a.answerCount || (b.citingAnswers ?? 0) - (a.citingAnswers ?? 0) || compareText(a.name, b.name))
     .slice(0, ranking.limit)
+  return { mostMentioned, competitorMentions: all.reduce((sum, row) => sum + row.answerCount, 0), competitorCount: all.length }
 }

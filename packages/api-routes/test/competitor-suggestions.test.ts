@@ -62,6 +62,20 @@ describe('GET competitor suggestions', () => {
       'Select [Book Online](https://rival.example/booking) to see the appointment calendar.',
       '- **Patient Reviews**: Look for feedback about follow-up visits.',
       '- **Next Steps**: Get an itemized quote and compare follow-up costs.',
+      '### Quick Comparison',
+      '- **Free Estimates:** Request one before booking.',
+      '- **Cost-saving:** Compare annual plans.',
+      '### Comparison Table',
+      '- **Customer Support:** Contact the vendor by phone.',
+      '- **Payment Processing:** Ask about fees.',
+      '### Essential Measurement Add-Ons',
+      '1. **Multi-option quoting:** Does the estimate include multiple prices?',
+      '2. **Built-in financing:** Can a customer see their monthly costs?',
+      '- **Sales-first teams:** Ask for a same-day estimate.',
+      '- **Flat-rate pricing:** Explain what the estimate includes.',
+      '- **Trade-off:** The free edition omits reminders.',
+      '- **Supplier Integrations:** Live inventory depends on your region.',
+      '- **Bookkeeping Sync:** Copy the estimate to your ledger.',
       '### 1. Best for multi-location practices: **City Dental**',
       '* **Best For:** A practice with several locations, shared intake forms and a central reception team.',
       '* **Standout Features:** Patients can confirm or move a visit from their phone without calling.',
@@ -73,11 +87,12 @@ describe('GET competitor suggestions', () => {
       snapshot_a: '1. **BrightDesk**: BrightDesk has a waitlist. I recommend **BrightDesk** for cancellations.',
       snapshot_b: 'For practices that call patients from a waitlist, Bright Desk can fill open slots.',
       snapshot_c: '### 3. **BrightDesk**\nIt also handles online appointment requests.',
-      snapshot_partial: 'Use BrightDesk if your staff work across time zones.\n```json\n{"sources":[{"title":"Rival"}]}\n```',
+      snapshot_partial: 'Use BrightDesk if your staff work across time zones.\n```json\n{"sources":[{"title":"City Dental and Rival"}]}\n```\nMetadata: {"sources":[{"title":"City Dental"}]}\n**Sources (click to verify)**:\n- [City Dental](https://demo.example)',
       snapshot_failed: '### **FalseLeader**',
       snapshot_probe: '### **FalseLeader**',
     })) {
       db.update(querySnapshots).set({
+        ...(id === 'snapshot_c' ? { provider: 'gemini', mentionIdentity: 'wrong-subject' as const } : {}),
         answerText: id === 'snapshot_partial' ? recommendation : detail + '\n' + recommendation,
         citedDomains: ['rival.example'], citedUrls: ['https://rival.example/scheduling'],
       }).where(eq(querySnapshots.id, id)).run()
@@ -91,6 +106,9 @@ describe('GET competitor suggestions', () => {
     expect(response.json().candidates.map((row: { domain: string }) => row.domain)).toEqual(['rival.example'])
     const top = await app.inject({ method: 'GET', url: '/api/v1/projects/demo/competitor-suggestions?window=all&minAnswers=1&limit=1' })
     expect(top.json().mostMentioned).toEqual([response.json().mostMentioned[0]])
+    // Four answers contain nine brand mentions across three brands. Even with
+    // just the leader visible, the other brand and the project still count.
+    expect(top.json().mentionTotals).toEqual({ projectMentions: 2, totalMentions: 9, competitorCount: 2 })
     db.insert(competitors).values({ id: 'tracked', projectId: 'project_demo', domain: 'rival.example', aliases: ['Harbor Dental'], provenance: 'manual', createdAt: NOW }).run()
     db.update(querySnapshots).set({ answerText: 'Try [Harbor Dental](https://rival.example/), also known as Rival.\n## Sources\n- [BrightDesk](https://reference.example)' })
       .where(eq(querySnapshots.id, 'snapshot_partial')).run()
