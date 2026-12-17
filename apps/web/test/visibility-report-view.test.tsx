@@ -1290,15 +1290,32 @@ describe('shared production visibility view', () => {
         availability: 'measured', basis: 'tracked', runIds: ['run-2'],
         filters: { runId: 'run-2', scope: 'all-markets', queryClass: 'non-brand' },
         marketState: { activeRevision, draft: { etag: 'plan', pendingCompetitorDomains: pending } },
-        project: { domain: 'metro.example', label: 'Metro', mentionCount: 1, shareOfVoice: 25 },
-        pinned: [{ domain, label: 'Other', mentionCount: 3, shareOfVoice: 75 }],
+        project: { domain: 'metro.example', label: 'Metro', answeredResults: 3, mentionCount: 1, shareOfVoice: 25 },
+        pinned: [{ domain, label: 'Other', answeredResults: 3, mentionCount: 3, shareOfVoice: 75 }],
         evidence: { answeredResults: 3, mentionCredits: 4 },
       })
     }))
-    render(<QueryClientProvider client={client}><VisibilityReportView projectName="demo" report={report} onSelectionChange={vi.fn()} /></QueryClientProvider>)
+    const view = (value: VisibilityReportResponse) => <QueryClientProvider client={client}><VisibilityReportView projectName="demo" report={value} onSelectionChange={vi.fn()} /></QueryClientProvider>
+    const { rerender } = render(view(report))
     const share = () => screen.queryByRole('heading', { name: 'Share of voice' })
     await waitFor(() => expect(share()).toBeTruthy())
     expect(screen.getByRole('button', { name: /Metro.*25\.0%/ })).toBeTruthy()
+    // Same run, class and pins. This rival is eligible for only one of
+    // the three answers, while the all-markets matcher counted all three.
+    const scoped = structuredClone(report)
+    const rival = scoped.populations[0]!.competitors[0]!
+    rival.answerCount = 1
+    rival.mentionCoverage = { numerator: 1, denominator: 1, rate: 1 }
+    rerender(view(scoped))
+    expect(share()).toBeNull()
+    expect(screen.getByRole('heading', { name: 'By engine' })).toBeTruthy()
+    // A whole-project match also need not name any assigned property.
+    const differentIdentity = structuredClone(report)
+    differentIdentity.populations[0]!.summary.mentionCoverage = { numerator: 0, denominator: 3, rate: 0 }
+    rerender(view(differentIdentity))
+    expect(share()).toBeNull()
+    rerender(view(report))
+    expect(share()).toBeTruthy()
     for (const reason of ['draft', 'other revision', 'other competitor']) {
       domain = reason === 'other competitor' ? 'new.example' : 'other.example'
       activeRevision = reason === 'other revision' ? 3 : 2

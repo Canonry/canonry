@@ -197,7 +197,11 @@ export function AdvancedComparison({ projectName, selection, population, refresh
     enabled: Boolean(eligible),
     retry: false,
   })
-  const measuredDomains = new Set(population.competitors.map(row => row.domain))
+  // A market-specific pin can have fewer eligible answers than the project.
+  // The landscape also matches the project brand independently of properties.
+  const measured = new Map(population.competitors.map(row => [row.domain, row.mentionCoverage]))
+  const confirmed = (brand: { answeredResults: number; mentionCount: number }, coverage?: VisibilityReportPopulation['summary']['mentionCoverage']) =>
+    coverage?.denominator === brand.answeredResults && coverage.numerator === brand.mentionCount
   if (refreshing || (eligible && isFetching)) return children(<ComparisonPlaceholder />, false)
   if (eligible && !isError && data?.availability === 'measured' && data.basis === 'tracked' && !data.reason
     && data.marketState?.activeRevision === revision && !data.marketState.draft?.pendingCompetitorDomains.length
@@ -207,7 +211,8 @@ export function AdvancedComparison({ projectName, selection, population, refresh
     && (scope.kind === 'group' ? data.filters.groupKey === scope.id : data.filters.scope === 'all-markets')
     && data.evidence.answeredResults === population.summary.answerCount && data.evidence.mentionCredits > 0
     && data.pinned.length === population.competitors.length
-    && data.pinned.every(pin => measuredDomains.has(pin.domain))) {
+    && confirmed(data.project, population.summary.mentionCoverage)
+    && data.pinned.every(pin => confirmed(pin, measured.get(pin.domain)))) {
     const ranked = [data.project, ...data.pinned]
     const brands = ranked.flatMap(row => row.shareOfVoice === null ? [] : [{
       project: row === data.project, domain: row.domain, label: row.label || row.domain,
