@@ -1,4 +1,4 @@
-import { competitorLabelFromDomain, CompetitorSuggestionStatuses, formatPercent, RatioUnits } from '@canonry/canonry-contracts'
+import { competitorLabelFromDomain, formatPercent, RatioUnits } from '@canonry/canonry-contracts'
 import React, { useId, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { getApiV1ProjectsByNameCompetitorSuggestionsOptions } from '@canonry/canonry-api-client/react-query'
@@ -221,13 +221,13 @@ function Share({ percent, state, toneClass }: { percent: number | null; state: M
   )
 }
 
-/** A name paired with its site can suggest a competitor on the first check.
- * Suggestions never change the tracked list or the mention-share denominator. */
-function SuggestedCompetitors({ projectName, landscape, onRetry }: {
+/** The server ranks names independently of site matches and the mention-share comparison. */
+function MostMentionedCompetitors({ projectName, landscape, onRetry }: {
   projectName: string
   landscape: CompetitorLandscapeData
   onRetry?: () => void
 }) {
+  const titleId = useId()
   const options = getApiV1ProjectsByNameCompetitorSuggestionsOptions({
     client: heyClient,
     path: { name: projectName },
@@ -235,7 +235,10 @@ function SuggestedCompetitors({ projectName, landscape, onRetry }: {
   })
   const suggestions = useQuery({
     ...options,
-    queryKey: [{ ...options.queryKey[0], tags: landscape.runIds }],
+    queryKey: [{ ...options.queryKey[0], tags: [
+      ...(landscape.runIds ?? []),
+      String(landscape.runCount), String(landscape.evidence.answeredResults), String(landscape.evidence.sourceResults),
+    ] }],
     staleTime: 0,
     refetchOnWindowFocus: 'always',
     retry: false,
@@ -245,7 +248,7 @@ function SuggestedCompetitors({ projectName, landscape, onRetry }: {
   // A check can complete between reads. The landscape caps the run list,
   // while the suggestions endpoint returns all counted runs.
   const runs = new Set(data?.runIds)
-  if (suggestions.isError || !data || data.project !== projectName || data.window !== landscape.window
+  if (suggestions.isError || !data?.mostMentioned || data.project !== projectName || data.window !== landscape.window
     || data.scope.kind !== 'project' || data.filters.queryClass !== landscape.filters.queryClass
     || data.runCount !== landscape.runCount || !landscape.runIds?.length
     || landscape.runIds.some(id => !runs.has(id))) {
@@ -254,31 +257,37 @@ function SuggestedCompetitors({ projectName, landscape, onRetry }: {
       <Button type="button" size="sm" variant="outline" onClick={() => { onRetry?.(); void suggestions.refetch() }}>Retry</Button>
     </div>
   }
-  const matches = data.candidates.filter(row => row.status === CompetitorSuggestionStatuses.suggested && row.pairedAnswers > 0)
-  if (!matches.length) return <p className="text-copy-14 text-secondary">
-    Suggestions appear when an answer names another company and cites its site.
+  if (!data.mostMentioned.length) return <p className="text-copy-14 text-secondary">
+    No competitor names identified in these answers.{landscape.window !== 'all' && ' Try a longer period.'}
   </p>
+  const queryClass = CLASS_WORD[data.filters.queryClass]
   return <>
-    <table className="av-grid av-grid-dense" aria-label="Suggested competitors">
+    <div className="flex items-center">
+      <h3 id={titleId} className="text-heading-14 text-heading">Most mentioned competitors</h3>
+      <InfoTooltip text="Each name counts once per answer. Cited counts answers with source links that include the competitor’s site. This ranking does not change which competitors count toward mention share." />
+    </div>
+    <table className="av-grid av-grid-dense w-full max-w-2xl" aria-labelledby={titleId}>
       <thead>
         <tr>
-          <th scope="col">Suggested competitor</th>
-          <th scope="col">Mentioned</th>
-          <th scope="col">Cited</th>
+          <th scope="col">Competitor</th>
+          <th scope="col">Mentioned<span className="sr-only"> · {queryClass}</span></th>
+          <th scope="col">Cited<span className="sr-only"> · {queryClass}</span></th>
         </tr>
       </thead>
-      <tbody>{matches.map(row => (
-        <tr key={row.domain}>
-          <th scope="row" className="av-row-label">
-            {row.names.find(name => name.pairedAnswers > 0)?.name ?? row.label}
-            <span className="block text-label-13 text-secondary">{row.domain}</span>
+      <tbody>{data.mostMentioned.map(row => (
+        <tr key={row.domain ?? row.name}>
+          <th scope="row" className="av-row-label whitespace-normal wrap-anywhere">
+            {row.name}{' '}
+            {row.domain && <span className="block text-label-13 text-secondary">{row.domain}</span>}
           </th>
-          <td><Count count={row.namingAnswers} of={data.evidence.answeredResults} state="measured" toneClass="text-primary" /></td>
-          <td><Count count={row.citingAnswers} of={data.evidence.sourceResults} state="measured" toneClass="text-primary" /></td>
+          <td><Count count={row.answerCount} of={data.evidence.answeredResults} state="measured" toneClass="text-primary" /></td>
+          {row.domain && row.citingAnswers !== null
+            ? <td><Count count={row.citingAnswers} of={data.evidence.sourceResults} state="measured" toneClass="text-primary" /></td>
+            : <td aria-label="Site unknown" className="text-secondary">–</td>}
         </tr>
       ))}</tbody>
     </table>
-    <p className="text-copy-13 text-secondary">Suggested companies were named and cited in the same answer.</p>
+    {data.mostMentioned.some(row => !row.domain) && <p className="text-copy-13 text-secondary">A dash means we couldn’t match the name to a site.</p>}
   </>
 }
 
@@ -452,7 +461,7 @@ export function CompetitorLandscape({
   const otherCompetitors = observedBasis ? observed.filter(row => row.shareOfVoice === null) : observed
   const queryClass = landscape?.filters.queryClass
   const autoCompare = isEmbed && embedProjectName && !advancedPortfolio && landscape?.scope.kind === 'project'
-    && frameRows.length === 0 && pinned.length === 0
+  const showComparison = frameRows.length > 0 || (landscape && !autoCompare)
   const pendingDraftCompetitorCount = landscape?.marketState?.draft?.pendingCompetitorDomains.length ?? 0
   const truncated = landscape?.truncated === true
 
@@ -482,7 +491,7 @@ export function CompetitorLandscape({
   // Lines that qualify the grid's figures, shown without opening Details.
   const notes: { key: string; text: string; className?: string }[] = []
   if (!autoCompare && landscape && !observedBasis && frameRows.length === 0) notes.push({ key: 'no-pins', text: 'No pinned competitors.' })
-  if (!autoCompare && landscape?.reason) notes.push({ key: 'reason', text: `Mention share: ${MENTION_SHARE_REASON[landscape.reason]}` })
+  if (showComparison && landscape?.reason) notes.push({ key: 'reason', text: `Mention share: ${MENTION_SHARE_REASON[landscape.reason]}` })
   if (!autoCompare && landscape && otherCompetitors.length > 0) {
     const count = otherCompetitors.length
     notes.push({
@@ -519,12 +528,11 @@ export function CompetitorLandscape({
       )
     }
     details.push(<>Answers with source links: <strong>{evidence.sourceResults}</strong></>)
-    if (autoCompare && named > 0) {
+    if (autoCompare && !showComparison && named > 0) {
       details.push(<>Your brand was mentioned in <strong>{landscape.project.mentionCount} of {named}</strong> answers.</>)
       if (evidence.sourceResults > 0) {
         details.push(<>Your site was cited in <strong>{landscape.project.citationCount} of {evidence.sourceResults}</strong> answers with source links.</>)
       }
-      details.push('Suggestions do not count toward mention share.')
     }
     if (!autoCompare && otherCompetitors.length === 0) details.push('Other competitors seen: none')
     if (evidence.missingAnswerTextResults > 0) {
@@ -568,7 +576,7 @@ export function CompetitorLandscape({
     )
   }
   const observedNames = landscape?.observedNames ?? []
-  if (observedNames.length > 0) {
+  if (!autoCompare && observedNames.length > 0) {
     const total = landscape?.observedNamesTotal ?? observedNames.length
     details.push(
       <details className="av-subdetails">
@@ -630,13 +638,18 @@ export function CompetitorLandscape({
           <div role="status" aria-live="polite" className="h-24 animate-pulse rounded-md bg-surface">
             <span className="sr-only">Loading competitors over time</span>
           </div>
-        ) : autoCompare ? (
-          otherCompetitors.length > 0
-            ? <OtherCompetitors rows={otherCompetitors} state={metricState} named={named} cited={landscape.evidence.sourceResults} />
-            : named > 0
-              ? <SuggestedCompetitors projectName={embedProjectName} landscape={landscape} onRetry={onRetry} />
-              : <p className="text-copy-14 text-secondary">Competitors appear automatically when answers are available for this period.</p>
-        ) : landscape || frameRows.length > 0 ? (
+        ) : null}
+
+        {autoCompare && (named > 0
+          ? <MostMentionedCompetitors projectName={embedProjectName} landscape={landscape} onRetry={onRetry} />
+          : <p className="text-copy-14 text-secondary">Competitors appear automatically when answers are available for this period.</p>)}
+
+        {autoCompare && showComparison && (
+          <h3 className="border-t border-subtle pt-4 text-heading-14 text-heading">
+            {observedBasis ? 'Comparison with observed competitors' : 'Comparison with tracked competitors'}
+          </h3>
+        )}
+        {showComparison ? (
           <table className="av-grid av-grid-brands" aria-label="Competitors over time">
             <thead>
               <tr>

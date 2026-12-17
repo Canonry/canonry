@@ -164,9 +164,16 @@ const baselineOverview = {
 async function renderEmbedOverview(overview: typeof baselineOverview | null, projectTabs = ['overview'], selected = false) {
   const answer = selected ? { ...completedAnswer, query: 'Does Citypoint Dental NYC offer implants?', answerText: 'Citypoint Dental NYC offers implant consultations. To check availability, ask the practice for the next appointment and whether the clinician who places the implant also fits the crown. Bring your dental records if you have recent X-rays. The visit may include a discussion of treatment time, insurance coverage and the total cost. Ask for a written estimate after the consultation.' } : completedAnswer
   const runs = selected ? [{ ...completedRun, status: RunStatuses.partial, queries: [answer.query] }] : overview ? [completedRun] : []
-  const landscape = !runs.length ? emptyCompetitorLandscape : {
-    ...emptyCompetitorLandscape, runIds: [completedRun.id], runCount: 1,
-    evidence: { ...emptyCompetitorLandscape.evidence, answeredResults: 1, sourceResults: 1 },
+  const landscape = !overview ? emptyCompetitorLandscape : {
+    ...emptyCompetitorLandscape, runIds: [completedRun.id, 'run-citypoint-prior'], runCount: 2,
+    project: { ...emptyCompetitorLandscape.project, mentionCount: 1, citationCount: 1, answeredResults: 3 },
+    // A tracked site should not displace a more frequently named company.
+    basis: 'tracked',
+    pinned: [{
+      ...emptyCompetitorLandscape.project, domain: 'smileworks.example', label: 'Smileworks',
+      surfaceClass: 'direct-competitor', pinned: true, shareOfVoice: 50, mentionCount: 1, citationCount: 1, answeredResults: 3,
+    }],
+    evidence: { ...emptyCompetitorLandscape.evidence, answeredResults: 3, sourceResults: 2 },
   }
   window.__CANONRY_CONFIG__ = {
     embed: {
@@ -212,10 +219,15 @@ async function renderEmbedOverview(overview: typeof baselineOverview | null, pro
       if (path === '/api/v1/projects/citypoint/analytics/metrics') return jsonResponse(emptyMetrics)
       if (path === '/api/v1/projects/citypoint/analytics/competitors?window=30d&queryClass=non-brand') return jsonResponse(landscape)
       if (path === '/api/v1/projects/citypoint/competitor-suggestions?window=30d&queryClass=non-brand&minAnswers=1&limit=10' && runs.length) {
-        const runIds = [staleSuggestions ? 'run-citypoint-earlier' : completedRun.id]
+        const runIds = [staleSuggestions ? 'run-citypoint-earlier' : completedRun.id, 'run-citypoint-prior']
         staleSuggestions = false
         return jsonResponse({
-          ...landscape, project: project.name, runIds, candidates: [
+          ...landscape, project: project.name, runIds,
+          mostMentioned: [
+            { name: 'Park Slope Dental', answerCount: 2, domain: null, citingAnswers: null },
+            { name: 'Smileworks', answerCount: 1, domain: 'smileworks.example', citingAnswers: 1 },
+          ],
+          candidates: [
             { domain: 'smileworks.example', names: [{ name: 'Smileworks', pairedAnswers: 1 }], namingAnswers: 1, citingAnswers: 1, pairedAnswers: 1, status: 'suggested' },
             { domain: 'healthline.com', names: [{ name: 'Healthline', pairedAnswers: 1 }], namingAnswers: 1, citingAnswers: 1, pairedAnswers: 1, status: 'excluded', reason: 'non-competitor-surface' },
           ],
@@ -295,12 +307,19 @@ test('a completed embed shows the read-only comparison and reads engine counts f
   // Until the run IDs agree, even matching counts cannot prove currency.
   const history = await screen.findByRole('region', { name: 'Competitors over time' })
   const retry = await within(history).findByRole('button', { name: 'Retry' })
-  expect(within(history).queryByText('Smileworks')).toBeNull()
+  expect(within(history).queryByRole('rowheader', { name: /Park Slope Dental/ })).toBeNull()
   fireEvent.click(retry)
-  // A cited publisher remains excluded and suggestions never create gaps.
-  const suggestions = await screen.findByRole('table', { name: 'Suggested competitors' })
-  expect(within(suggestions).getByText('Smileworks')).toBeTruthy()
-  expect(within(suggestions).queryByText('Healthline')).toBeNull()
+  // A site match is optional. Keep the server's order, independent answer
+  // and source denominators, and an unknown citation count for the leader.
+  const ranking = await within(history).findByRole('table', { name: 'Most mentioned competitors' })
+  const [leader, runnerUp] = within(ranking).getAllByRole('row').slice(1)
+  expect(within(leader!).getByRole('rowheader', { name: 'Park Slope Dental' })).toBeTruthy()
+  expect(within(leader!).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['2 of 3', '–'])
+  expect(within(runnerUp!).getByRole('rowheader', { name: 'Smileworks smileworks.example' })).toBeTruthy()
+  expect(within(runnerUp!).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['1 of 3', '1 of 2'])
+  expect(within(ranking).queryByText('Healthline')).toBeNull()
+  const comparison = within(history).getByRole('table', { name: 'Competitors over time' })
+  expect(within(comparison).getByRole('rowheader', { name: /smileworks/i })).toBeTruthy()
   expect(screen.queryByText('Mention gaps')).toBeNull()
   const engines = await screen.findByRole('table', { name: 'By engine, non-brand queries' })
   expect(within(engines).getByText('Gemini')).toBeTruthy()

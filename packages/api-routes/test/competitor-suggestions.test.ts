@@ -51,6 +51,56 @@ afterEach(async () => {
 })
 
 describe('GET competitor suggestions', () => {
+  it('ranks uncited alternatives by distinct eligible answers before applying the row limit', async () => {
+    db.update(projects).set({ aliases: ['City Dental'] }).where(eq(projects.id, 'project_demo')).run()
+    const detail = [
+      'Choosing a scheduler depends on how many clinics share your calendar and whether patients book online.',
+      'Check availability with [LocalClinic](https://demo.example/book) and your insurance carrier.',
+      '- **Insurance Coverage**: Check your plan before choosing a practice.',
+      '- **Hours**: Call for the next available slot.',
+      '- Address: Visit our downtown office for weekend visits.',
+      'Select [Book Online](https://rival.example/booking) to see the appointment calendar.',
+      '- **Patient Reviews**: Look for feedback about follow-up visits.',
+      '- **Next Steps**: Get an itemized quote and compare follow-up costs.',
+      '### 1. Best for multi-location practices: **City Dental**',
+      '* **Best For:** A practice with several locations, shared intake forms and a central reception team.',
+      '* **Standout Features:** Patients can confirm or move a visit from their phone without calling.',
+      '* **The Tradeoff:** It takes time to configure the insurance and recall workflows correctly.',
+      '### 2. Best for independent offices: **Rival Dental Care**',
+      'Rival can send appointment reminders and handle patient intake. **Choose Rival** for simple bookings.',
+    ].join('\n')
+    for (const [id, recommendation] of Object.entries({
+      snapshot_a: '1. **BrightDesk**: BrightDesk has a waitlist. I recommend **BrightDesk** for cancellations.',
+      snapshot_b: 'For practices that call patients from a waitlist, Bright Desk can fill open slots.',
+      snapshot_c: '### 3. **BrightDesk**\nIt also handles online appointment requests.',
+      snapshot_partial: 'Use BrightDesk if your staff work across time zones.\n```json\n{"sources":[{"title":"Rival"}]}\n```',
+      snapshot_failed: '### **FalseLeader**',
+      snapshot_probe: '### **FalseLeader**',
+    })) {
+      db.update(querySnapshots).set({
+        answerText: id === 'snapshot_partial' ? recommendation : detail + '\n' + recommendation,
+        citedDomains: ['rival.example'], citedUrls: ['https://rival.example/scheduling'],
+      }).where(eq(querySnapshots.id, id)).run()
+    }
+    const response = await app.inject({ method: 'GET', url: '/api/v1/projects/demo/competitor-suggestions?window=all&minAnswers=1&limit=10' })
+    expect(response.statusCode).toBe(200)
+    expect(response.json().mostMentioned).toEqual([
+      { name: 'BrightDesk', answerCount: 4, domain: null, citingAnswers: null },
+      { name: 'Rival', answerCount: 3, domain: 'rival.example', citingAnswers: 4 },
+    ])
+    expect(response.json().candidates.map((row: { domain: string }) => row.domain)).toEqual(['rival.example'])
+    const top = await app.inject({ method: 'GET', url: '/api/v1/projects/demo/competitor-suggestions?window=all&minAnswers=1&limit=1' })
+    expect(top.json().mostMentioned).toEqual([response.json().mostMentioned[0]])
+    db.insert(competitors).values({ id: 'tracked', projectId: 'project_demo', domain: 'rival.example', aliases: ['Harbor Dental'], provenance: 'manual', createdAt: NOW }).run()
+    db.update(querySnapshots).set({ answerText: 'Try [Harbor Dental](https://rival.example/), also known as Rival.\n## Sources\n- [BrightDesk](https://reference.example)' })
+      .where(eq(querySnapshots.id, 'snapshot_partial')).run()
+    const pinned = await app.inject({ method: 'GET', url: '/api/v1/projects/demo/competitor-suggestions?window=all&minAnswers=1' })
+    expect(pinned.json().mostMentioned).toEqual([
+      { name: 'Rival', answerCount: 4, domain: 'rival.example', citingAnswers: 4 },
+      { name: 'BrightDesk', answerCount: 3, domain: null, citingAnswers: null },
+    ])
+  })
+
   it('recovers owned pages and same-host siblings for both competitor reads when capture is incomplete', async () => {
     const repo = 'https://github.com/Demo/catalog'
     const fork = repo + '-fork'

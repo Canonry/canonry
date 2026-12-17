@@ -193,6 +193,7 @@ describe('buildCompetitorSuggestions', () => {
     const result = await buildCompetitorSuggestions({
       project,
       minAnswers: 1,
+      mentionRanking: { ownNames: [project.label], limit: 10 },
       answers: [answer(
         'a1',
         'run-1',
@@ -216,6 +217,23 @@ describe('buildCompetitorSuggestions', () => {
       { name: 'Blue Harbor', answerCount: 1, pairedAnswers: 1 },
     ]))
     expect(result.unresolvedNames).toEqual([])
+    expect(result.mostMentioned).toEqual([
+      { name: 'Blue Harbor', answerCount: 1, domain: 'blue.example', citingAnswers: 1 },
+      { name: 'Red Peak', answerCount: 1, domain: 'red.example', citingAnswers: 1 },
+    ])
+
+    const directory = await buildCompetitorSuggestions({
+      project, minAnswers: 1, mentionRanking: { ownNames: [project.label], limit: 10 },
+      classifications: new Map(), claimedCompetitorAdds: new Set(), tracked: [],
+      answers: [
+        answer('a1', 'run-1', 'Try [Smile Works](https://bestdentists.example/smile) and [Bright Dental](https://bestdentists.example/bright). Compare opening times and accepted insurance before booking.', ['bestdentists.example']),
+        answer('a2', 'run-2', 'I recommend Smile Works for Saturday appointments.', []),
+      ],
+    })
+    expect(directory.mostMentioned).toEqual([
+      { name: 'Smile Works', answerCount: 2, domain: null, citingAnswers: null },
+      { name: 'Bright Dental', answerCount: 1, domain: null, citingAnswers: null },
+    ])
 
     const withUnresolved = await buildCompetitorSuggestions({
       project,

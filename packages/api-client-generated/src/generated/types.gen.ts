@@ -7788,6 +7788,12 @@ export type CompetitorSuggestionsResponse = {
         sampleUrls: Array<string>;
     }>;
     candidatesTotal: number;
+    mostMentioned?: Array<{
+        name: string;
+        answerCount: number;
+        domain: string | null;
+        citingAnswers: number | null;
+    }>;
     excludedCounts: {
         [key: string]: number;
     };

@@ -19,7 +19,9 @@ import {
   type CompetitorIdentityInput,
   type CompetitorSuggestion,
   type CompetitorSuggestionReason,
+  type MentionedCompetitor,
 } from '@canonry/canonry-contracts'
+import { rankMentionedCompetitors } from './most-mentioned-competitors.js'
 import { groupStoredCompetitorClassifications, type CompetitorLandscapeSurfaceClass } from './competitor-landscape-history.js'
 
 export interface CompetitorSuggestionAnswer {
@@ -46,6 +48,7 @@ export interface BuildCompetitorSuggestionsOptions {
   tracked: readonly CompetitorIdentityInput[]
   claimedCompetitorAdds: ReadonlySet<string>
   marketKeys?: ReadonlyMap<string, readonly string[]>
+  mentionRanking?: { limit: number; ownNames: readonly string[] }
 }
 
 interface MutableCandidate {
@@ -135,6 +138,7 @@ function candidateDto(candidate: MutableCandidate, options: BuildCompetitorSugge
  */
 export async function buildCompetitorSuggestions(options: BuildCompetitorSuggestionsOptions): Promise<{
   candidates: CompetitorSuggestion[]
+  mostMentioned?: MentionedCompetitor[]
   unresolvedNames: Array<{ name: string; answerCount: number }>
   answeredResults: number
   sourceResults: number
@@ -336,7 +340,10 @@ export async function buildCompetitorSuggestions(options: BuildCompetitorSuggest
   const unresolvedNames = [...unresolved.values()]
     .map(entry => ({ name: entry.name, answerCount: entry.answers.size }))
     .sort((left, right) => right.answerCount - left.answerCount || left.name.localeCompare(right.name))
-  return { candidates: result, unresolvedNames, answeredResults, sourceResults }
+  const mostMentioned = options.mentionRanking
+    ? await rankMentionedCompetitors(options, options.mentionRanking, result, classifications, yieldToEventLoop)
+    : undefined
+  return { candidates: result, unresolvedNames, answeredResults, sourceResults, ...(mostMentioned ? { mostMentioned } : {}) }
 }
 
 function unwrapClass(value: CompetitorLandscapeSurfaceClass | CompetitorSuggestionClassification | undefined): CompetitorLandscapeSurfaceClass | undefined {

@@ -6,6 +6,7 @@ import {
   COMPETITOR_SUGGESTION_COUNT_UNITS,
   competitorAliasProjectIdentity,
   competitorIdentityAliases,
+  effectiveBrandNames,
   hostOf,
   normalizeCompetitorDomain,
   parseWindow,
@@ -155,6 +156,7 @@ export async function competitorSuggestionRoutes(app: FastifyInstance) {
       project: { domain: project.canonicalDomain, label: project.displayName ?? project.name, domains: project.ownedDomains, ownedUrlPrefixes: project.ownedUrlPrefixes },
       answers: scopedAnswers,
       minAnswers,
+      ...(!advanced ? { mentionRanking: { limit, ownNames: effectiveBrandNames(project) } } : {}),
       classifications,
       tracked,
       claimedCompetitorAdds: new Set(claimed.keys()),
@@ -178,6 +180,7 @@ export async function competitorSuggestionRoutes(app: FastifyInstance) {
       thresholds: { minAnswers },
       candidates: candidates.slice(0, limit),
       candidatesTotal: candidates.length,
+      ...(built.mostMentioned ? { mostMentioned: built.mostMentioned } : {}),
       excludedCounts,
       unresolvedNames: built.unresolvedNames,
       evidence: {
