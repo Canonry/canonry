@@ -1652,8 +1652,9 @@ const MODE_OPTIONS: Array<{ value: TrendSeriesMode; label: string }> = [
 const QUERY_CLASS_OPTIONS: Array<{ value: QueryClassFilter; label: string; description: string }> = [
   { value: 'non-brand', label: 'Non-brand', description: 'Queries that do not name you.' },
   { value: 'branded', label: 'Branded', description: 'Queries that name you, where a mention is nearly certain.' },
-  { value: 'all', label: 'All', description: 'Branded and non-brand queries pooled.' },
+  { value: 'all', label: 'All', description: 'Show results for each query type separately.' },
 ]
+const SPLIT_CLASSES = ['non-brand', 'branded'] as const
 type TrendView = MetricChoice | 'both'
 const METRIC_OPTIONS: Array<{ value: TrendView; label: string; description: string }> = [
   { value: 'both', label: 'Both signals', description: 'Compare mentions in answer text with citations in sources across engines.' },
@@ -2354,7 +2355,7 @@ export function VisibilityTrendSection({
   /**
    * The project tracks both branded and non-brand queries and has a brand name
    * to tell them apart: the card opens on non-brand with a class toggle.
-   * Without it every rate pools both, as it always has.
+   * All keeps the two denominators separate when the basket can be classified.
    */
   queryClassSplit?: boolean
   queryClass?: VisibilitySelectionState['queryClass']
@@ -2371,6 +2372,7 @@ export function VisibilityTrendSection({
     ...visibilityReportFirstPageQuery({ measurementScope: 'project', queryClass: activeClass }), mode: 'simple',
   } })
   const unclassified = activeClass === 'unknown'
+  const separateClasses = activeClass === 'all' && (queryClassSplit || SPLIT_CLASSES.some(value => availableQueryClasses?.includes(value)))
   const classOptions = availableQueryClasses
     ? [...QUERY_CLASS_OPTIONS, { value: 'unknown' as const, label: 'Unclassified', description: 'Saved without a query class.' }]
         .filter(option => availableQueryClasses.includes(option.value))
@@ -2390,16 +2392,17 @@ export function VisibilityTrendSection({
   const metricDescriptionId = useId()
   const metricsFrameKey = useMemo(() => competitorFrameKey(competitorDomains, competitorAliases), [competitorDomains, competitorAliases])
 
-  const metricsQuery = useQuery({
+  const metricsOptions = (queryClass: QueryClassFilter) => ({
     // The class rides last, so the frame key and revision keep their places.
-    queryKey: ['analytics-metrics', projectName, window, metricsFrameKey, analyticsRevision, requestedClass],
-    queryFn: () => fetchAnalyticsMetrics(projectName, window, requestedClass),
-    enabled: !unclassified,
+    queryKey: ['analytics-metrics', projectName, window, metricsFrameKey, analyticsRevision, queryClass],
+    queryFn: () => fetchAnalyticsMetrics(projectName, window, queryClass),
     staleTime: STATIC_VISIBILITY_STALE_MS,
   })
+  const metricsQuery = useQuery({ ...metricsOptions(requestedClass), enabled: !unclassified && !separateClasses })
+  const classMetrics = useQueries({ queries: separateClasses ? SPLIT_CLASSES.map(metricsOptions) : [] })
   // The Simple metrics endpoint has no unclassified instrument. A shared
   // link must never substitute the cached all-queries result.
-  const data = unclassified ? null : metricsQuery.data ?? null
+  const data = unclassified || separateClasses ? null : metricsQuery.data ?? null
   const error = metricsQuery.error
 
   const effectiveMode: TrendSeriesMode = both || metric === 'mentionShare' ? 'overall' : mode
@@ -2615,7 +2618,7 @@ export function VisibilityTrendSection({
   const controls = (
     <div className="visibility-trend-controls">
       {showsClassControl && <SegmentedRadioGroup options={classOptions} value={activeClass} onChange={onQueryClassChange ?? setLocalClass} label="Query type" />}
-      {!unclassified && !both && metric !== 'mentionShare' && (
+      {!unclassified && !separateClasses && !both && metric !== 'mentionShare' && (
         <SegmentedRadioGroup options={MODE_OPTIONS} value={mode} onChange={setMode} label="Series" />
       )}
       {!unclassified && <div className="flex w-full flex-wrap items-center justify-between gap-2 sm:ml-auto sm:w-auto sm:justify-end">
@@ -2630,6 +2633,45 @@ export function VisibilityTrendSection({
       </div>}
     </div>
   )
+
+  if (separateClasses) {
+    const nonBrandRanking = mentionShareSummary?.scope === 'non-brand'
+      ? latestRanking(mentionShareSummary, projectLabel || projectName, false) : undefined
+    return <div className="visibility-trend-stack">
+      {controls}
+      <ReportFrame className="visibility-frame" comparison={nonBrandRanking && <ShareComparison ranking={nonBrandRanking} />}>
+        <table className="w-full table-fixed text-left text-copy-14 tabular-nums [overflow-wrap:anywhere]">
+          <caption className="mb-4 text-left text-heading-16 text-heading">Latest results by query type</caption>
+          <thead><tr>{['Query type', 'Mentioned', 'Cited'].map(label => <th key={label} scope="col" className="pb-2 text-label-13 text-secondary">{label}</th>)}</tr></thead>
+          <tbody>{classMetrics.map((read, index) => {
+            const queryClass = SPLIT_CLASSES[index]!
+            const mismatch = read.data && read.data.queryClass !== queryClass
+            const latest = !mismatch && !read.isError ? read.data?.buckets.at(-1) : undefined
+            return <tr key={queryClass} className="border-t border-default align-top">
+              <th scope="row" className="py-3 pr-2 text-label-14">{REPORT_CLASS_LABEL[queryClass]}
+                {latest && <span className="block text-copy-13 text-secondary">{formatBucketDateLabel(latest)}</span>}
+              </th>
+              {read.isError || mismatch ? <td colSpan={2} className="py-3">
+                <span role="alert">{read.isError ? describeError(read.error) : 'The result has a different query type.'}</span>
+                <Button type="button" variant="outline" disabled={read.isFetching} onClick={() => { void read.refetch() }}>Retry {queryClass} results</Button>
+              </td> : !latest ? <td colSpan={2} className="py-3 text-secondary">{read.isPending ? 'Loading…' : 'No answers in this window.'}</td>
+                : (['mentioned', 'cited'] as const).map(signal => {
+                  const { rate } = metricCounts(latest, signal)
+                  return <td key={signal} className="py-3 pr-1">
+                    {rate === null ? CITATION_NOT_MEASURED_TREND_COPY.value : <>
+                      <span className="text-heading-16">{formatPercent(rate)}<span className="sr-only"> · {queryClass} queries</span></span>{' '}
+                      <span className="block text-copy-13 text-secondary">{bucketBase(latest, signal)}
+                        {signal === 'cited' && latest.citationNotMeasured > 0 && ` · ${latest.citationNotMeasured} not measured`}
+                      </span>
+                    </>}
+                  </td>
+                })}
+            </tr>
+          })}</tbody>
+        </table>
+      </ReportFrame>
+    </div>
+  }
 
   let body: React.ReactNode
   if (unclassified) {

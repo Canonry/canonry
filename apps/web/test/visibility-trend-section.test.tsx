@@ -1021,13 +1021,14 @@ test('names a query removed and added back inside a point of more than two sweep
 test('opens on non-brand answers with a class toggle, and reads each class from its own server response', async () => {
   // The server splits the answers; the card only asks for a class and prints
   // what comes back. Each class gets its own latest rate and base.
-  const point = (mentioned: number, total: number) => ({
-    ...TWO_BUCKETS[1]!, mentionedCount: mentioned, total, mentionRate: mentioned / total, byProvider: { gemini: { ...provider(0.5, mentioned / total), mentionedCount: mentioned, total } },
+  const point = (mentioned: number, cited: number, total: number) => ({
+    ...TWO_BUCKETS[1]!, mentionedCount: mentioned, total, mentionRate: mentioned / total, cited, citationRate: cited / total,
+    byProvider: { gemini: { ...provider(cited / total, mentioned / total), cited, mentionedCount: mentioned, total } },
   })
   const byClass: Record<string, unknown> = {
-    'non-brand': { ...metricsDto([point(21, 132)]), queryClass: 'non-brand' },
-    branded: { ...metricsDto([point(22, 24)]), queryClass: 'branded' },
-    all: { ...metricsDto([point(43, 156)]), queryClass: 'all' },
+    'non-brand': { ...metricsDto([point(21, 33, 132)]), queryClass: 'non-brand' },
+    branded: { ...metricsDto([point(22, 12, 24)]), queryClass: 'branded' },
+    all: { ...metricsDto([point(43, 45, 156)]), queryClass: 'all' },
   }
   const requested: string[] = []
   const restore = mockFetch((url) => {
@@ -1076,9 +1077,14 @@ test('opens on non-brand answers with a class toggle, and reads each class from 
   expect(trendDetails()[0]).toBe('Latest mentioned: 22 of 24 answers')
 
   await act(async () => { fireEvent.click(within(classes).getByRole('radio', { name: 'All' })) })
-  await waitFor(() => expect(document.querySelector('.visibility-trend-current-value')?.textContent).toBe('27.6% · all queries'))
-  expect(trendDetails()[0]).toBe('Latest mentioned: 43 of 156 answers')
-  expect(requested).toEqual(['non-brand', 'branded', 'all'])
+  const results = within(await screen.findByRole('table', { name: 'Latest results by query type' }))
+  const nonBrand = within(results.getByRole('row', { name: /^Non-brand queries/ }))
+  expect(nonBrand.getByRole('cell', { name: '15.9% · non-brand queries 21 of 132 answers' })).toBeTruthy()
+  expect(nonBrand.getByRole('cell', { name: '25% · non-brand queries 33 of 132 answers' })).toBeTruthy()
+  const branded = within(results.getByRole('row', { name: /^Branded queries/ }))
+  expect(branded.getByRole('cell', { name: '91.7% · branded queries 22 of 24 answers' })).toBeTruthy()
+  expect(branded.getByRole('cell', { name: '50% · branded queries 12 of 24 answers' })).toBeTruthy()
+  expect(requested).toEqual(['non-brand', 'branded'])
 
   // The chart has its own non-brand instrument. Evidence still needs the report selector.
   await act(async () => { fireEvent.click(within(classes).getByRole('radio', { name: 'Non-brand' })) })
@@ -1090,7 +1096,8 @@ test('opens on non-brand answers with a class toggle, and reads each class from 
   expect(headlineText()).not.toContain('all queries')
   await act(async () => { fireEvent.click(within(classes).getByRole('radio', { name: 'All' })) })
   expect(within(classes).getByRole('radio', { name: 'All', checked: true })).toBeTruthy()
-  expect(within(card).getByRole('heading', { name: 'Non-brand queries' })).toBeTruthy()
+  expect(screen.getByRole('table', { name: 'Latest results by query type' })).toBeTruthy()
+  expect(screen.queryByText(/27\.6%/)).toBeNull()
 })
 
 test('keeps the pooled card, with no class toggle, when the project cannot split its queries', async () => {
