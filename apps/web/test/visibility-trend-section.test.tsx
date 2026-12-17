@@ -1080,10 +1080,10 @@ test('opens on non-brand answers with a class toggle, and reads each class from 
   const results = within(await screen.findByRole('table', { name: 'Latest results by query type' }))
   const nonBrand = within(results.getByRole('row', { name: /^Non-brand queries/ }))
   expect(nonBrand.getByRole('cell', { name: '15.9% · non-brand queries 21 of 132 answers' })).toBeTruthy()
-  expect(nonBrand.getByRole('cell', { name: '25% · non-brand queries 33 of 132 answers' })).toBeTruthy()
+  expect(nonBrand.getByRole('cell', { name: '25.0% · non-brand queries 33 of 132 answers' })).toBeTruthy()
   const branded = within(results.getByRole('row', { name: /^Branded queries/ }))
   expect(branded.getByRole('cell', { name: '91.7% · branded queries 22 of 24 answers' })).toBeTruthy()
-  expect(branded.getByRole('cell', { name: '50% · branded queries 12 of 24 answers' })).toBeTruthy()
+  expect(branded.getByRole('cell', { name: '50.0% · branded queries 12 of 24 answers' })).toBeTruthy()
   expect(requested).toEqual(['non-brand', 'branded'])
 
   // The chart has its own non-brand instrument. Evidence still needs the report selector.
