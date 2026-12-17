@@ -425,7 +425,15 @@ export function AeroBar({ projectName, projectLabel = projectName, context, prev
     // re-read their plan: the bar then offers the connect step.
     if (chatgptError?.kind === 'connect' || chatgptError?.kind === 'reconnect') chatgptRefresh?.()
   }, [chatgptError?.kind, chatgptRefresh])
-  const [retry, setRetry] = useState<{ prompt: string; context?: AgentViewContext } | null>(null)
+  const [retry, setRetry] = useState<{ prompt: string; context?: AgentViewContext; conversationId?: string | null } | null>(null)
+  const retryMatches = preview || viewerMode || retry?.conversationId === conversationId
+  useEffect(() => {
+    if (!retry || retryMatches) return
+    setRetry(null)
+    setError(null)
+    setLiveTrail([])
+    setNotice('The active conversation changed. Review your prompt before sending again.')
+  }, [retry, retryMatches])
   const mounted = useRef(true)
   const [preferredProviderOverride, setProviderOverride] = useState<AgentProviderId | null>(() => {
     const stored = readPreference(PROVIDER_PREF_KEY(projectName))
@@ -712,7 +720,7 @@ export function AeroBar({ projectName, projectLabel = projectName, context, prev
     setError(null)
     setNotice(null)
     setReviewSweep(false)
-    setRetry({ prompt: trimmed, context: turnContext })
+    setRetry({ prompt: trimmed, context: turnContext, conversationId })
     setDraft('')
     setStreaming(true)
     setTurnEnded(false)
@@ -1110,7 +1118,7 @@ export function AeroBar({ projectName, projectLabel = projectName, context, prev
               <div role={error ? 'alert' : 'status'} className="mx-3 my-2 flex max-h-[20dvh] flex-wrap items-center gap-2 overflow-auto material-base px-3 py-2 text-copy-14 text-secondary">
                 <span className="flex-1">{chatgptError?.text ?? error ?? notice}</span>
                 {chatgptError ? <ChatGptTurnErrorAction kind={chatgptError.kind} plan={chatgpt} /> : null}
-                {retry && !historyOpen && !streaming && (!chatgptError || chatgptError.kind === 'unavailable' || chatgptError.kind === 'failed') && (
+                {retry && retryMatches && !historyOpen && !streaming && (!chatgptError || chatgptError.kind === 'unavailable' || chatgptError.kind === 'failed') && (
                   <Button variant="outline" size="sm" disabled={busy || awaitingConversation} onClick={() => { void send(retry.prompt, retry.context) }}>Retry</Button>
                 )}
               </div>

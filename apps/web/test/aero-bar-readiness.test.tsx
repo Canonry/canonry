@@ -1154,18 +1154,28 @@ test('shows an error when a turn ends with an error status and no error event', 
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop Aero' })).toBeNull())
 })
 
-test('Stop preserves a partial answer and offers an explicit retry', async () => {
-  vi.spyOn(aero, 'fetchAeroTranscript').mockResolvedValue(EMPTY_TRANSCRIPT)
+test('Stop keeps Retry only for the original conversation and polling preserves a new draft', async () => {
+  const transcript = vi.spyOn(aero, 'fetchAeroTranscript').mockResolvedValue({ ...EMPTY_TRANSCRIPT, conversationId: 'original' })
   const prompt = vi.spyOn(aero, 'promptAero').mockImplementation(async ({ onEvent, signal }) => {
     onEvent({ type: 'message_update', message: { role: 'assistant', content: [{ type: 'text', text: 'The measured change is' }] }, assistantMessageEvent: {} })
     await new Promise<void>((_resolve, reject) => signal?.addEventListener('abort', () => reject(new DOMException('Stopped', 'AbortError')), { once: true }))
   })
   await askAero('Explain this change')
   await screen.findByText('The measured change is')
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  onTestFinished(() => { vi.useRealTimers() })
   fireEvent.click(screen.getByRole('button', { name: 'Stop Aero' }))
   await screen.findByText(/Stopped. Partial response preserved/)
   expect(screen.getByText('The measured change is')).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy()
+  const input = screen.getByRole('textbox', { name: 'Message Aero' }) as HTMLTextAreaElement
+  fireEvent.change(input, { target: { value: 'Show the new market' } })
+  transcript.mockResolvedValue({ ...EMPTY_TRANSCRIPT, conversationId: 'replacement', messages: [finalAnswer('Another saved conversation')] })
+  await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
+  expect(screen.getByText('Another saved conversation')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+  expect(screen.queryByText(/Stopped. Partial response preserved/)).toBeNull()
+  expect(input.value).toBe('Show the new market')
   expect(prompt).toHaveBeenCalledTimes(1)
 })
 
