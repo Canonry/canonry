@@ -61,7 +61,7 @@ async function setup(kind: string, cronExpr: string, timezone: string) {
 
 it.each([
   { finding: 'a cron the scheduler cannot read', kind: 'gbp-sync', cron: '5/15 * * * *', timezone: 'UTC', prints: 'canonry schedule disable demo --kind gbp-sync' },
-  { finding: 'a cron in a timezone the scheduler does not know', kind: 'backlinks-sync', cron: '0 3 * * *', timezone: 'Mars/Olympus_Mons', prints: 'canonry schedule remove demo --kind backlinks-sync' },
+  { finding: 'a cron in a timezone the scheduler does not know', kind: 'backlinks-sync', cron: '0 3 * * *', timezone: 'Mars/Olympus_Mons', prints: `canonry schedule remove demo --kind backlinks-sync --expected-updated-at ${STORED_AT}` },
 ])('the printed way to stop $finding stops it', async ({ kind, cron, timezone, prints }) => {
   const grade = await setup(kind, cron, timezone)
   const before = await grade()
@@ -84,4 +84,21 @@ it('cannot pause a schedule stored in a timezone the scheduler does not know, wh
   expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: 'VALIDATION_ERROR', message: 'Invalid timezone: Mars/Olympus_Mons' } })
   const after = await grade()
   expect(`${after.status} ${after.code}`).toBe('warn schedules.cron.unrunnable')
+})
+
+// The printed remove can be run long after the check printed it, from an alert
+// or a log. It names the version of the row it was printed for, so it deletes
+// nothing someone has repaired since.
+it('refuses a printed remove run after the schedule was set again, and keeps the repaired schedule', async () => {
+  const grade = await setup('backlinks-sync', '0 3 * * *', 'Mars/Olympus_Mons')
+  const printed = /`(canonry schedule remove [^`]+)`/.exec((await grade()).remediation ?? '')?.[1]
+  expect(printed).toBeDefined()
+  const repaired = await invokeCli(['schedule', 'set', 'demo', '--kind', 'backlinks-sync', '--cron', '0 3 * * *', '--timezone', 'UTC'])
+  expect(repaired.exitCode, repaired.stderr).toBeUndefined()
+  expect(`${(await grade()).status} ${(await grade()).code}`).toBe('ok schedules.cron.ok')
+
+  const stale = await invokeCli([...printed!.split(' ').slice(1), '--format', 'json'])
+  expect(stale.exitCode).toBe(1)
+  expect(JSON.parse(stale.stderr)).toMatchObject({ error: { code: 'SCHEDULE_VERSION_CONFLICT' } })
+  expect(`${(await grade()).status} ${(await grade()).code}`).toBe('ok schedules.cron.ok')
 })

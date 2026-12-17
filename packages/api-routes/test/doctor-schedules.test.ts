@@ -71,7 +71,7 @@ it('warns about each stored schedule the scheduler cannot run until its named fi
     status: 'warn',
     code: 'schedules.cron.unrunnable',
     summary: 'The scheduler cannot run 3 enabled schedules, so they never start: answer-visibility, backlinks-sync, gbp-sync.',
-    remediation: "Each schedule's reason is in details. Set each again with `canonry schedule set example --kind <kind> --cron <expr> --timezone <tz>`, or pause it with `canonry schedule disable example --kind <kind>`; one in an unknown timezone cannot be paused, so remove it with `canonry schedule remove example --kind <kind>`.",
+    remediation: "Each schedule's reason and updatedAt are in details. Set each again with `canonry schedule set example --kind <kind> --cron <expr> --timezone <tz>`, or pause it with `canonry schedule disable example --kind <kind>`; one in an unknown timezone cannot be paused, so remove it with `canonry schedule remove example --kind <kind> --expected-updated-at <updatedAt>`.",
     details: {
       checked: 4,
       schedules: [
@@ -95,8 +95,8 @@ it('warns about each stored schedule the scheduler cannot run until its named fi
     status: 'warn',
     code: 'schedules.cron.unrunnable',
     summary: 'The scheduler cannot run the backlinks-sync schedule (cron `0 3 * * *` in Mars/Olympus_Mons), so it never starts.',
-    remediation: `The scheduler does not know the timezone \`Mars/Olympus_Mons\` of cron \`0 3 * * *\`. ${timezoneStep} Then set it again with \`canonry schedule set example --kind backlinks-sync --cron <expr> --timezone <tz>\`, or remove it with \`canonry schedule remove example --kind backlinks-sync\`.`,
-    details: { checked: 3, schedules: [{ kind: 'backlinks-sync', reason: 'timezone-unknown' }] },
+    remediation: `The scheduler does not know the timezone \`Mars/Olympus_Mons\` of cron \`0 3 * * *\`. ${timezoneStep} Then set it again with \`canonry schedule set example --kind backlinks-sync --cron <expr> --timezone <tz>\`, or remove it with \`canonry schedule remove example --kind backlinks-sync --expected-updated-at ${STORED_AT}\`.`,
+    details: { checked: 3, schedules: [{ kind: 'backlinks-sync', reason: 'timezone-unknown', updatedAt: STORED_AT }] },
     alert: { line: 'The scheduler cannot run the backlinks-sync schedule, so it never starts.', next: 'Set it again with `canonry schedule set example --kind backlinks-sync --cron <expr> --timezone <tz>`.' },
   })
 
