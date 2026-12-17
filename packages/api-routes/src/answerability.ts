@@ -356,25 +356,31 @@ function checkPeriod(all: Span, inPeriod: Span): AnswerabilityPeriod {
  * Why a series of checks is behind, or null when it is current. With an
  * enabled schedule, a check is behind once a scheduled one is a day past due
  * with nothing newer saved. Without one, after `unscheduledStaleDays`, or
- * never when that is null.
+ * never when that is null. An enabled schedule the scheduler cannot run (a
+ * stored cron it cannot read or no time matches, an unknown zone) has no next
+ * run, so it counts as none.
  */
 function checkStaleness(db: DatabaseClient, projectId: string, kind: RunKind, lastAt: string, now: Date, unscheduledStaleDays: number | null, noun = 'check'): string | null {
   const enabled = db.select().from(schedules)
     .where(and(eq(schedules.projectId, projectId), eq(schedules.kind, kind), eq(schedules.enabled, true)))
     .all()
-  if (enabled.length > 0) {
-    for (const schedule of enabled) {
-      const since = latestOf([lastAt, instantOf(schedule.enabledAt), instantOf(schedule.createdAt)]) ?? lastAt
-      const due = nextRunFromSchedule(schedule, new Date(since))
-      if (due && now.getTime() - Date.parse(due) > SCHEDULE_GRACE_MS) {
-        return `A scheduled ${noun} was due ${dayOf(due)}, and none has finished since ${dayOf(lastAt)}.`
-      }
+  let runs = false
+  for (const schedule of enabled) {
+    const since = latestOf([lastAt, instantOf(schedule.enabledAt), instantOf(schedule.createdAt)]) ?? lastAt
+    const due = nextRunFromSchedule(schedule, new Date(since))
+    if (!due) continue
+    runs = true
+    if (now.getTime() - Date.parse(due) > SCHEDULE_GRACE_MS) {
+      return `A scheduled ${noun} was due ${dayOf(due)}, and none has finished since ${dayOf(lastAt)}.`
     }
-    return null
   }
-  if (unscheduledStaleDays === null) return null
+  if (runs || unscheduledStaleDays === null) return null
   const ageDays = Math.floor((now.getTime() - Date.parse(lastAt)) / DAY_MS)
-  return ageDays > unscheduledStaleDays ? `No ${noun} is scheduled, and the latest is ${plural(ageDays, 'day')} old (${dayOf(lastAt)}).` : null
+  if (ageDays <= unscheduledStaleDays) return null
+  const age = `${plural(ageDays, 'day')} old (${dayOf(lastAt)})`
+  return enabled.length > 0
+    ? `The enabled schedule cannot run, and the latest ${noun} is ${age}.`
+    : `No ${noun} is scheduled, and the latest is ${age}.`
 }
 
 // ---------------------------------------------------------------------------

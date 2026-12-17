@@ -56,10 +56,6 @@ export default defineConfig({
     // artifact so the worker receives real filesystem module paths.
     'graphology',
     'graphology-layout-forceatlas2',
-    // cron-parser computes the scheduler's nextRunAt (node-cron's own
-    // getNextRun() is broken for weekday crons). Keep external in lockstep
-    // with the entry in `packages/canonry/package.json`.
-    'cron-parser',
     'yaml',
     'pino-pretty',
     'zod',

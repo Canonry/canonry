@@ -4,8 +4,7 @@
  * not shared data shapes.
  */
 
-import { CronExpressionParser } from 'cron-parser'
-import { createTask, validate as nodeCronReads, validateDetailed } from 'node-cron'
+import { createTask, validate as nodeCronReads, validateDetailed, type ScheduledTask } from 'node-cron'
 import { describeError, validationError, type CalendarRecurrence, type SchedulePreviewRequest, type SchedulePreviewDto } from '@canonry/canonry-contracts'
 
 const DAY_MAP: Record<string, string> = {
@@ -111,67 +110,62 @@ export function isValidTimezone(tz: string): boolean {
 }
 
 /**
- * Compute the next fire time of a 5-field cron expression as an ISO-8601 string.
+ * The next time the scheduler fires a 5-field cron, as an ISO-8601 string.
  *
- * This exists because node-cron's own `task.getNextRun()` is broken for
- * day-of-week-constrained expressions: e.g. `0 6 * * 1` (every Monday at 06:00)
- * returns the next January 1st that happens to fall on a Monday — years out —
- * instead of next Monday. A future timestamp corrupts the stored `nextRunAt`
- * AND silently disables the scheduler's downtime catch-up, because a missed
- * slot then never reads as "in the past". node-cron's firing matcher is
- * correct, so the scheduler keeps node-cron for firing and uses cron-parser
- * here for the displayed / catch-up timestamp.
+ * The scheduler fires each cron with node-cron 4.6, whose runner arms a timer
+ * for its matcher's next match (`TimeMatcher.getNextMatch`) and plans every
+ * later firing with it. This asks that same matcher, so the stored `nextRunAt`
+ * is a time the cron fires. cron-parser, used here before, placed some crons
+ * differently or not at all: one that limits both its day of month and its day
+ * of week (node-cron needs both to match), a `W` day, a value listed twice, and
+ * a run due in an hour the clocks skip or repeat (the matcher skips the second
+ * pass of a repeated hour). A stored next run earlier than the real one starts a catch-up run on
+ * the next restart.
  *
- * cron-parser refuses a range that wraps past the end of its field (`22-6`),
- * which node-cron runs as 22:00 through 06:00. Such a field is rewritten as
- * the values node-cron expands it to before parsing.
+ * node-cron 4.2's `getNextRun()` gave a weekday cron the next January 1st on
+ * that weekday; 4.6 does not, and the tests pin the upcoming weekday.
  *
  * @param cronExpr 5-field standard cron expression (e.g. `0 6 * * 1`)
  * @param timezone IANA timezone the cron fields are interpreted in (e.g. `UTC`)
  * @param from     compute the next run strictly after this instant (default: now)
- * @returns ISO-8601 string, or null when the expression or timezone can't be
- *          parsed (callers fall back to null, preserving the prior `?? null`
- *          behavior of `getNextRun()?.toISOString() ?? null`).
+ * @returns ISO-8601 string, or null when node-cron cannot read the expression,
+ *          the timezone is unknown, or no time matches.
  */
 export function nextRunFromCron(
   cronExpr: string,
   timezone: string,
   from: Date = new Date(),
 ): string | null {
-  const next = cronParserNextRun(cronExpr, timezone, from)
-  if (next !== null) return next
-  const expanded = expandWrapAroundRanges(cronExpr)
-  return expanded === null ? null : cronParserNextRun(expanded, timezone, from)
-}
-
-function cronParserNextRun(cronExpr: string, timezone: string, from: Date): string | null {
+  if (!isValidTimezone(timezone)) return null
+  let task: ScheduledTask
   try {
-    return CronExpressionParser.parse(cronExpr, { currentDate: from, tz: timezone }).next().toDate().toISOString()
+    task = createTask(cronExpr, () => undefined, { timezone })
   } catch {
     return null
   }
+  try {
+    return taskMatcher(task)?.getNextMatch(from).toISOString() ?? null
+  } catch {
+    // The matcher gives up on a cron no time matches (`0 0 1-7 * 1#5`).
+    return null
+  } finally {
+    // Teardown of a task that never started; a throw here must not replace the answer.
+    try { void task.destroy() } catch { /* nothing was scheduled to undo */ }
+  }
 }
 
-/** A range such as `22-6` or `5-1/2`; it wraps past the end of its field when its start is the larger number. */
-const RANGE_TOKEN = /^(\d+)-(\d+)(?:\/\d+)?$/
-
 /**
- * The cron with each field that holds a wrap-around range written out as the
- * values node-cron expands it to (`22-6` becomes `22,23,0,1,2,3,4,5,6`), or
- * null when no field wraps or node-cron cannot read the cron.
+ * The matcher a node-cron task fires from. node-cron exports no way to ask it
+ * for the next match after a given time (`getNextRuns` starts from now), so
+ * this reads the task's own. If an upgrade moves it, this returns null and the
+ * next-run tests fail rather than the scheduler.
  */
-function expandWrapAroundRanges(cronExpr: string): string | null {
-  const fields = cronExpr.trim().split(/\s+/)
-  if (fields.length !== 5) return null
-  const wraps = fields.map(field => field.split(',').some((token) => {
-    const range = RANGE_TOKEN.exec(token)
-    return range !== null && Number(range[1]) > Number(range[2])
-  }))
-  if (!wraps.includes(true)) return null
-  const parsed = validateDetailed(cronExpr).fields
-  if (!parsed) return null
-  const values = [parsed.minute, parsed.hour, parsed.dayOfMonth, parsed.month, parsed.dayOfWeek]
-  return fields.map((field, index) => wraps[index] ? values[index]!.join(',') : field).join(' ')
+function taskMatcher(task: ScheduledTask): { getNextMatch(date: Date): Date } | null {
+  const matcher: unknown = Reflect.get(task, 'timeMatcher')
+  if (typeof matcher !== 'object' || matcher === null) return null
+  const getNextMatch: unknown = Reflect.get(matcher, 'getNextMatch')
+  if (typeof getNextMatch !== 'function') return null
+  return { getNextMatch: (date: Date) => Reflect.apply(getNextMatch, matcher, [date]) as Date }
 }
 
 /**

@@ -182,6 +182,22 @@ describe('GET /projects/:name/answerability', () => {
     expect(signal((await read()).body, 'ai-answers')).toMatchObject({ state: 'ready', reason: null })
   })
 
+  // Saved by an older build: node-cron cannot read `5/15`, and a fifth Monday
+  // never falls on days 1 to 7, so the scheduler never runs either schedule.
+  it.each(['5/15 * * * *', '0 0 1-7 * 1#5'])('counts an enabled %s schedule, which the scheduler cannot run, as no schedule', async cronExpr => {
+    db.insert(queries).values({ id: 'q1', projectId: PROJECT_ID, query: 'best roofer', createdAt: ago(60) }).run()
+    db.insert(schedules).values({ id: 's1', projectId: PROJECT_ID, kind: 'answer-visibility', cronExpr, timezone: 'UTC', enabled: true, createdAt: ago(60), updatedAt: ago(60) }).run()
+    addRun({ createdAt: ago(40) })
+    expect(signal((await read()).body, 'ai-answers')).toMatchObject({
+      state: 'stale',
+      reason: `The enabled schedule cannot run, and the latest check is 40 days old (${ago(40).slice(0, 10)}).`,
+    })
+
+    // The 30-day rule applies, so a recent check is current.
+    addRun({ createdAt: ago(2) })
+    expect(signal((await read()).body, 'ai-answers')).toMatchObject({ state: 'ready', reason: null })
+  })
+
   it('says how many checks fall in a requested period, and that one check cannot show a change', async () => {
     db.insert(queries).values({ id: 'q1', projectId: PROJECT_ID, query: 'best roofer', createdAt: ago(60) }).run()
     addRun({ createdAt: '2026-11-03T10:00:00.000Z' })

@@ -50,7 +50,8 @@ it('reports a fired slot on schedule, and a missed one caught up at startup', ()
   const h = harness({ onDataRefreshRequested: name => refreshed.push(name) })
   h.schedule('refresh', 'data-refresh')
   h.fire('refresh', 'data-refresh')
-  h.schedule('missed', 'traffic-sync', { sourceId: 'src', nextRunAt: new Date(Date.now() - 60_000).toISOString() })
+  // A 06:00 UTC run of `0 6 * * *` that the server was down for.
+  h.schedule('missed', 'traffic-sync', { sourceId: 'src', nextRunAt: '2026-12-01T06:00:00.000Z' })
   h.scheduler.start()
 
   expect(refreshed).toEqual(['slots'])
