@@ -388,6 +388,12 @@ All dashboards use the bundled Geist fonts. They do not load Google Fonts or
 fonts from the host page. The `mode`, `bg`, `fg`, and `accent` theme keys remain
 available.
 
+### Embedded AI Visibility
+
+The Simple dashboard shows the next scheduled check in the viewer’s local time.
+The overview supplies only the future time of an enabled AI Visibility check.
+The embed cannot read or change schedule settings.
+
 ### Embedded query editing
 
 An embedded dashboard is read-only, with one exception. When the fronting proxy

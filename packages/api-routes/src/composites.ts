@@ -20,6 +20,7 @@ import {
   researchRunQueries,
   researchRuns,
   runs,
+  schedules,
   scanProjectSearchCandidates,
   socialMentions,
   type ProjectSearchCandidate,
@@ -41,6 +42,7 @@ import {
   competitorAutoAliasNames,
   formatPercent,
   PROJECT_OVERVIEW_QUERY_CLASS_SCOPE,
+  projectOverviewDtoSchema,
   parseRunError,
   RatioUnits,
   roundRatio,
@@ -520,7 +522,17 @@ export async function compositeRoutes(app: FastifyInstance, options: {
       location: coverage.selection.location,
       since: sinceIso,
     })
+    // The overview is readable by embedded clients. Keep the schedule itself
+    // private and expose only this project's next enabled visibility check.
+    const nextRunAt = app.db.select({ nextRunAt: schedules.nextRunAt }).from(schedules)
+      .where(and(
+        eq(schedules.projectId, project.id),
+        eq(schedules.kind, RunKinds['answer-visibility']),
+        eq(schedules.enabled, true),
+      )).get()?.nextRunAt
+    const nextCheck = projectOverviewDtoSchema.shape.nextVisibilityCheckAt.safeParse(nextRunAt)
     const result: ProjectOverviewDto = {
+      nextVisibilityCheckAt: nextCheck.success && nextCheck.data && Date.parse(nextCheck.data) > Date.now() ? nextCheck.data : null,
       mentionCoverage: coverage,
       project: formatProject(project, readNegativeReviewMaxStars(app.db, project.id)),
       latestRun,

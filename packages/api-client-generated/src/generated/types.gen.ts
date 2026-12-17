@@ -5598,6 +5598,7 @@ export type GapAnalysisDto = {
 };
 
 export type ProjectOverviews = Array<{
+    nextVisibilityCheckAt?: string | null;
     sentiment?: {
         configured: boolean;
         branded: {
@@ -17402,6 +17403,7 @@ export type ProjectConfigExport = {
 };
 
 export type ProjectOverviewDto = {
+    nextVisibilityCheckAt?: string | null;
     sentiment?: {
         configured: boolean;
         branded: {

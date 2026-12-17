@@ -5,8 +5,8 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createClient, migrate, apiKeys, auditLog, doctorHealthState, projects, queries, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
-import { CitationStates } from '@canonry/canonry-contracts'
+import { createClient, migrate, apiKeys, auditLog, doctorHealthState, projects, queries, querySnapshots, runs, schedules, type DatabaseClient } from '@canonry/canonry-db'
+import { CitationStates, projectOverviewDtoSchema } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 import { hashApiKey } from '../src/auth.js'
 
@@ -124,6 +124,31 @@ function authed(method: 'GET' | 'POST', url: string, token: string, body?: unkno
 describe('project-scoped API keys', () => {
   it('a scoped key reads its OWN project (200)', async () => {
     expect((await authed('GET', '/api/v1/projects/project-a', SCOPED_KEY)).statusCode).toBe(200)
+  })
+
+  it('only reports a future enabled visibility check for this dashboard project', async () => {
+    const read = async () => {
+      const response = await app.inject({
+        method: 'GET', url: '/api/v1/projects/project-a/overview',
+        headers: { authorization: `Bearer ${SCOPED_KEY}`, 'x-canonry-embed-tabs': 'overview' },
+      })
+      expect(response.statusCode, response.body).toBe(200)
+      return projectOverviewDtoSchema.parse(response.json()).nextVisibilityCheckAt
+    }
+    const next = new Date(Date.now() + 7 * 86_400_000).toISOString()
+    const earlier = new Date(Date.now() + 86_400_000).toISOString()
+    const weekly = { kind: 'answer-visibility', cronExpr: '11 8 * * 3', createdAt: NOW, updatedAt: NOW }
+    db.insert(schedules).values([
+      { ...weekly, id: 'other', projectId: projectBId, nextRunAt: earlier },
+      { ...weekly, id: 'health', projectId: projectAId, kind: 'doctor', cronExpr: '0 0 * * *', nextRunAt: earlier },
+    ]).run()
+    expect(await read()).toBeNull()
+    db.insert(schedules).values({ ...weekly, id: 'weekly', projectId: projectAId, nextRunAt: next }).run()
+    expect(await read()).toBe(next)
+    db.update(schedules).set({ enabled: false }).where(eq(schedules.id, 'weekly')).run()
+    expect(await read()).toBeNull()
+    db.update(schedules).set({ enabled: true, nextRunAt: NOW }).where(eq(schedules.id, 'weekly')).run()
+    expect(await read()).toBeNull()
   })
 
   it('an overview embed reads its own summary while project and tab boundaries still refuse other reads', async () => {

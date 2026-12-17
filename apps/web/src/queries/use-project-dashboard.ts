@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   fetchQueries,
@@ -23,6 +23,8 @@ const DASHBOARD_TIMELINE_RUN_LIMIT = 20
 interface ProjectDashboardOptions {
   /** Summary metrics are only consumed by AI Visibility. */
   overview?: boolean
+  /** Show the scheduled check on the embedded overview without loading schedule settings. */
+  watchVisibilitySchedule?: boolean
   /** Full answer history is needed by Simple evidence and the answer drawer. */
   evidence?: boolean
 }
@@ -136,9 +138,41 @@ export function useProjectDashboard(
     queryKey: ['project-dashboard-full', project?.id ?? null, latestRunIdsKey || 'none', 'overview'] as const,
     queryFn: async () => ({ project: project!, overview: await fetchProjectOverview(projectName!) }),
     enabled: ready && options.overview === true,
-    staleTime: STATIC_VISIBILITY_STALE_MS,
+    // The schedule may have changed while this tab was closed, without
+    // changing the latest completed run that keys the cached evidence.
+    staleTime: options.watchVisibilitySchedule ? 0 : STATIC_VISIBILITY_STALE_MS,
+    // The due-time read may hit the proxy cache before the scheduler advances.
+    // Reconcile on the visible embed only, even when no new run completes.
+    refetchInterval: options.watchVisibilitySchedule ? 5 * 60_000 : false,
     refetchOnWindowFocus: 'always',
   })
+  const overview = overviewQuery.data?.overview
+  const nextCheck = ready && options.watchVisibilitySchedule && options.overview && overviewQuery.isSuccess
+    && overview?.project.id === project.id
+    ? overview.nextVisibilityCheckAt : undefined
+  const { refetch: refreshOverview } = overviewQuery
+  const [elapsedCheck, setElapsedCheck] = useState<string>()
+  // A dashboard may stay open through the scheduled instant. Immediately retire
+  // the old date and ask once for its replacement, even if no new run finishes.
+  useEffect(() => {
+    if (!nextCheck) return
+    const due = Date.parse(nextCheck)
+    if (!Number.isFinite(due)) return
+    let timer: number
+    const checkClock = () => {
+      const delay = due - Date.now()
+      if (delay > 0) {
+        // Monthly schedules may be farther away than a browser timer permits.
+        timer = window.setTimeout(checkClock, Math.min(delay, 2_147_483_647))
+      } else {
+        setElapsedCheck(nextCheck)
+        void refreshOverview({ cancelRefetch: false })
+      }
+    }
+    checkClock()
+    return () => window.clearTimeout(timer)
+  }, [nextCheck, refreshOverview])
+
   const evidenceQuery = useQuery({
     queryKey: ['project-dashboard-full', project?.id ?? null, latestRunIdsKey || 'none', 'evidence'] as const,
     queryFn: async () => {
@@ -202,6 +236,8 @@ export function useProjectDashboard(
     isLoading,
     isError,
     overviewLoading,
+    nextVisibilityCheckAt: !overviewQuery.isFetching && nextCheck && nextCheck !== elapsedCheck && Date.parse(nextCheck) > Date.now()
+      ? nextCheck : null,
     overviewError: options.overview === true && overviewQuery.isError && !overviewQuery.data,
     evidenceLoading,
     evidenceError: options.evidence === true && evidenceQuery.isError && !evidenceQuery.data,
