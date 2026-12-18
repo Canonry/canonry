@@ -45,7 +45,7 @@ import { getPlacesConfig } from './places-config.js'
 import { fetchLocationReviews, persistReviewObservation } from './gbp-reviews.js'
 import type { ReviewFetchContext } from './gbp-reviews.js'
 import { createLogger } from './logger.js'
-import { claimSyncRun, requireRunningSync, syncRunInState } from './sync-claim.js'
+import { claimSyncRun, requireRunningSync, syncRunInState, SyncRunStopped } from './sync-claim.js'
 import { googleRunFailure, startRunOutcome, withOutcomeReason, type RunOutcome } from './sync-outcome.js'
 
 const MS_PER_DAY = 86_400_000
@@ -577,6 +577,7 @@ export async function executeGbpSync(
           if (access.status === 'unavailable') reviewsUnavailableReason = reviewsAccessReason(access.status, access.reason)
           if (access.status === 'error') reviewsErrorReason = reviewsAccessReason(access.status, access.reason)
         } catch (err) {
+          if (err instanceof SyncRunStopped || !db.select({ id: runs.id }).from(runs).where(running).get()) return
           lastLocationError = err
           errors.set(loc.locationName, describeError(err))
           log.error('location.failed', { runId, location: loc.locationName, error: describeError(err) })
@@ -598,6 +599,7 @@ export async function executeGbpSync(
     if (reviews) reportReviews(reviews)
     return true
   } catch (err) {
+    if (err instanceof SyncRunStopped) return false
     const errorMsg = describeError(err)
     const finished = db.update(runs)
       .set({ status: RunStatuses.failed, error: serializeRunError({ message: errorMsg }), finishedAt: new Date().toISOString() })
@@ -632,8 +634,8 @@ async function refreshSelectedLocationProfiles(
 
   const refreshedRows = new Map<string, GbpLocationRow>()
   for (const [accountName, accountRows] of byAccount.entries()) {
-    const remoteLocations = await listLocations(accessToken, accountName)
     requireRunningSync(db, running)
+    const remoteLocations = await listLocations(accessToken, accountName)
     const remoteByName = new Map(remoteLocations.map((loc) => [loc.name, loc]))
     const missing = accountRows.filter((row) => !remoteByName.has(row.locationName))
     if (missing.length > 0) {
@@ -644,26 +646,29 @@ async function refreshSelectedLocationProfiles(
     }
 
     const updatedAt = new Date().toISOString()
-    for (const row of accountRows) {
-      const remote = remoteByName.get(row.locationName)!
-      const profile = buildLocationProfileFields(remote)
-      const update = {
-        accountName,
-        displayName: remote.title ?? row.displayName,
-        primaryCategoryDisplayName: remote.categories?.primaryCategory?.displayName ?? null,
-        storefrontAddress: formatStorefrontAddress(remote),
-        websiteUri: remote.websiteUri ?? null,
-        placeId: remote.metadata?.placeId ?? null,
-        mapsUri: remote.metadata?.mapsUri ?? null,
-        ...profile,
-        updatedAt,
+    db.transaction((tx) => {
+      requireRunningSync(tx, running)
+      for (const row of accountRows) {
+        const remote = remoteByName.get(row.locationName)!
+        const profile = buildLocationProfileFields(remote)
+        const update = {
+          accountName,
+          displayName: remote.title ?? row.displayName,
+          primaryCategoryDisplayName: remote.categories?.primaryCategory?.displayName ?? null,
+          storefrontAddress: formatStorefrontAddress(remote),
+          websiteUri: remote.websiteUri ?? null,
+          placeId: remote.metadata?.placeId ?? null,
+          mapsUri: remote.metadata?.mapsUri ?? null,
+          ...profile,
+          updatedAt,
+        }
+        tx.update(gbpLocations)
+          .set(update)
+          .where(and(eq(gbpLocations.projectId, projectId), eq(gbpLocations.id, row.id)))
+          .run()
+        refreshedRows.set(row.id, { ...row, ...update })
       }
-      db.update(gbpLocations)
-        .set(update)
-        .where(and(eq(gbpLocations.projectId, projectId), eq(gbpLocations.id, row.id)))
-        .run()
-      refreshedRows.set(row.id, { ...row, ...update })
-    }
+    })
   }
 
   return locationRows.map((row) => refreshedRows.get(row.id) ?? row)

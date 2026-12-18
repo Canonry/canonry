@@ -22,6 +22,7 @@ import {
 import { hashPlaceDetails } from '@canonry/canonry-integration-google-places'
 import { hashLodging, countPopulatedGroups, hashAttributes, GbpApiError, type GbpLocation } from '@canonry/canonry-integration-google-business-profile'
 import { RunStatuses, GBP_NO_SELECTED_LOCATIONS_ERROR, serializeRunError, shiftIsoCalendarDate } from '@canonry/canonry-contracts'
+import { addLogListener } from '../src/logger.js'
 import { executeGbpSync } from '../src/gbp-sync.js'
 import type { CanonryConfig } from '../src/config.js'
 
@@ -242,7 +243,7 @@ describe('executeGbpSync — selected location profile refresh', () => {
   })
 })
 
-test.each(['grant', 'selection', 'domain', 'sibling', 'persist-error', 'unchanged'] as const)('binds a GBP sync to its scope while OAuth refreshes (%s)', async change => {
+test.each(['cancelled', 'grant', 'selection', 'domain', 'sibling', 'persist-error', 'unchanged'] as const)('binds a GBP sync to its scope while OAuth refreshes (%s)', async change => {
   const { db, tmpDir } = createTempDb()
   try {
     seedProject(db)
@@ -254,6 +255,9 @@ test.each(['grant', 'selection', 'domain', 'sibling', 'persist-error', 'unchange
       if (change === 'persist-error') throw new Error('disk full')
     })
     refreshAccessTokenMock.mockImplementationOnce(async () => {
+      if (change === 'cancelled') {
+        db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: new Date().toISOString() }).where(eq(runs.id, 'refresh')).run()
+      }
       if (change === 'grant') config.google!.connections![0] = { ...current, grantId: 'replacement', accessToken: 'new-grant' }
       if (change === 'selection') {
         db.update(gbpLocations).set({ selected: false }).run()
@@ -285,6 +289,11 @@ test.each(['grant', 'selection', 'domain', 'sibling', 'persist-error', 'unchange
       }
       expect(listLocationsMock).toHaveBeenCalledWith(expectedToken, 'accounts/1')
       expect(fetchDailyMetricsMock).toHaveBeenCalledOnce()
+    } else if (change === 'cancelled') {
+      await expect(result).resolves.toBe(false)
+      expect(config.google!.connections![0]!.accessToken).toBe('tok')
+      expect(saveConfigPatch).not.toHaveBeenCalled()
+      expect(listLocationsMock).not.toHaveBeenCalled()
     } else if (change === 'persist-error') {
       await expect(result).rejects.toThrow('disk full')
       expect(db.select().from(runs).get()?.status).toBe('failed')
@@ -305,7 +314,51 @@ test.each(['grant', 'selection', 'domain', 'sibling', 'persist-error', 'unchange
   }
 })
 
-test('a cancelled GBP request cannot replace data saved by its successor', async () => {
+test.each(['write failure', 'cancelled', 'cancelled during fetch', 'active'] as const)('GBP profile updates are atomic per account and stop between accounts (%s)', async scenario => {
+  const { db, tmpDir } = createTempDb()
+  try {
+    seedProject(db, { description: 'Original' })
+    seedRun(db, 'profiles')
+    const first = db.select().from(gbpLocations).get()!
+    db.insert(gbpLocations).values([
+      { ...first, id: 'loc_2', locationName: 'locations/67890' },
+      { ...first, id: 'loc_3', accountName: 'accounts/2', locationName: 'locations/99999' },
+    ]).run()
+    const updated = listedLocation({ description: 'Updated' })
+    listLocationsMock.mockImplementation(async (_token: string, account: string) => {
+      if (scenario === 'cancelled during fetch') {
+        db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: new Date().toISOString() }).where(eq(runs.id, 'profiles')).run()
+      }
+      return account === 'accounts/1'
+        ? [updated, { ...updated, name: 'locations/67890' }]
+        : [{ ...updated, name: 'locations/99999' }]
+    })
+    if (scenario === 'write failure') {
+      db.$client.exec(`CREATE TRIGGER reject_profile BEFORE UPDATE OF description ON gbp_locations
+        WHEN NEW.id = 'loc_2' BEGIN SELECT RAISE(ABORT, 'profile rejected'); END`)
+    } else if (scenario === 'cancelled') {
+      db.$client.exec(`CREATE TRIGGER cancel_after_account AFTER UPDATE OF description ON gbp_locations
+        WHEN NEW.id = 'loc_2' BEGIN UPDATE runs SET status = 'cancelled' WHERE id = 'profiles'; END`)
+    }
+    const sync = executeGbpSync(db, 'profiles', 'proj_gbp', { config: testConfig() })
+    if (scenario === 'write failure') await expect(sync).rejects.toThrow('profile rejected')
+    else await expect(sync).resolves.toBe(scenario === 'active')
+
+    expect(listLocationsMock.mock.calls.map(call => call[1])).toEqual(scenario === 'active' ? ['accounts/1', 'accounts/2'] : ['accounts/1'])
+    const descriptions = db.select().from(gbpLocations).orderBy(gbpLocations.id).all().map(loc => loc.description)
+    const firstAccount = scenario === 'write failure' || scenario === 'cancelled during fetch' ? 'Original' : 'Updated'
+    expect(descriptions).toEqual([firstAccount, firstAccount, scenario === 'active' ? 'Updated' : 'Original'])
+  } finally {
+    db.$client.close()
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+})
+
+test.for(['late response', 'late rejection'])('a cancelled GBP request cannot replace its successor or report a location failure (%s)', async (outcome, { onTestFinished }) => {
+  const errors: string[] = []
+  onTestFinished(addLogListener(entry => {
+    if (entry.module === 'GbpSync' && entry.level === 'error') errors.push(entry.action)
+  }))
   const { db, tmpDir } = createTempDb()
   try {
     seedProject(db)
@@ -317,9 +370,11 @@ test('a cancelled GBP request cannot replace data saved by its successor', async
       seedRun(db, 'replacement')
       fetchDailyMetricsMock.mockResolvedValueOnce([metric])
       await executeGbpSync(db, 'replacement', 'proj_gbp', { config })
+      if (outcome === 'late rejection') throw new Error('Metrics request timed out')
       return [{ ...metric, value: 1 }]
     })
     await expect(executeGbpSync(db, 'first', 'proj_gbp', { config })).resolves.toBe(false)
+    expect(errors).toEqual([])
     expect(db.select().from(gbpDailyMetrics).all()).toMatchObject([{ syncRunId: 'replacement', value: 7 }])
     expect(db.select().from(gbpKeywordMonthly).where(eq(gbpKeywordMonthly.syncRunId, 'first')).all()).toEqual([])
   } finally {
