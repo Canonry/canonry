@@ -632,7 +632,7 @@ export function CompetitorLandscape({
         <ul className="av-subdetails-body">
           {otherSources.map(source => (
             <li key={source.domain}>
-              <span>{brandText(source)} · {sourceClassLabel(source.surfaceClass)} · {source.citationCount} {plural(source.citationCount, 'citation', 'citations')}</span>
+              <span>{brandText(source)}{!isEmbed && <> · {sourceClassLabel(source.surfaceClass)}</>} · {source.citationCount} {plural(source.citationCount, 'citation', 'citations')}</span>
               {source.sampleUrls.length > 0 ? (
                 <ul className="mt-1 space-y-1 text-label-12-mono text-muted">
                   {source.sampleUrls.map(url => <li key={url} className="break-all">{url}</li>)}
@@ -650,7 +650,7 @@ export function CompetitorLandscape({
       <thead>
         <tr>
           <th scope="col"><span className="sr-only">Brand</span></th>
-          <th scope="col" className="av-brand-type">Type</th>
+          {!isEmbed && <th scope="col" className="av-brand-type">Type</th>}
           {!showRanking && <th scope="col">Mention share</th>}
           <th scope="col">Named</th>
           <th scope="col">Cited</th>
@@ -664,7 +664,7 @@ export function CompetitorLandscape({
             <th scope="row" className="av-row-label">
               {landscape.project.label.trim() ? <>{landscape.project.label.trim()} <span className="av-of">(you)</span></> : 'You'}
             </th>
-            <td className="av-brand-type text-label-13 text-secondary">Your brand</td>
+            {!isEmbed && <td className="av-brand-type text-label-13 text-secondary">Your brand</td>}
             {!showRanking && <td><Share percent={landscape.project.shareOfVoice} state={metricState} toneClass={youTone} /></td>}
             <td><Count count={landscape.project.mentionCount} of={named} state={metricState} toneClass={youTone} /></td>
             <td>
@@ -679,7 +679,7 @@ export function CompetitorLandscape({
         {frameRows.map(row => (
           <tr key={row.domain}>
             <th scope="row" className="av-row-label"><BrandName row={row} aliases={row.pinned ? competitorAliases[row.domain] : undefined} autoAliases={row.pinned ? competitorAutoAliases[row.domain] : undefined} /></th>
-            <td className="av-brand-type text-label-13 text-secondary">{sourceClassLabel(row.surfaceClass)}</td>
+            {!isEmbed && <td className="av-brand-type text-label-13 text-secondary">{sourceClassLabel(row.surfaceClass)}</td>}
             {!showRanking && <td><Share percent={row.shareOfVoice} state={metricState} toneClass="text-primary" /></td>}
             <td><Count count={row.mentionCount} of={named} state={metricState} toneClass="text-primary" /></td>
             <td><Count count={row.citationCount} of={cited} state={metricState} toneClass="text-primary" /></td>

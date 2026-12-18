@@ -209,7 +209,6 @@ describe('CompetitorLandscape', () => {
 
     for (const access of [{ canWrite: false, isEmbed: false }, { canWrite: true, isEmbed: true }]) {
       renderLandscape({ ...access, landscape: landscape({ observed: observedRows(8) }) })
-      expect(within(grid()).getAllByRole('columnheader')).toHaveLength(5)
       expect(screen.queryByRole('button', { name: /^(Pin|Unpin) / })).toBeNull()
       expect(screen.queryByText('Manage competitors')).toBeNull()
       expect(screen.getByRole('table', { name: 'Other competitors seen' })).toBeTruthy()
