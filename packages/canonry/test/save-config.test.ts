@@ -161,6 +161,26 @@ test('atomic config replacement preserves the prior config and cleans its tempor
   expect(fs.readdirSync(tmpDir)).toEqual(['config.yaml'])
 })
 
+test('a Google token patch leaves unreadable settings intact and succeeds after repair', () => {
+  const config = baseConfig({ dashboardPasswordHash: 'saved-hash', providers: { gemini: { apiKey: 'saved-key' } } })
+  const google: CanonryConfig['google'] = { connections: [{
+    domain: 'hotel.example', connectionType: 'gbp', accessToken: 'refreshed', refreshToken: 'original',
+    createdAt: '2026-11-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z',
+  }] }
+  const refresh = () => saveConfigPatch({ google })
+  for (const damaged of [undefined, stringify(config) + 'google: [\n', stringify([config]), '']) {
+    if (damaged !== undefined) fs.writeFileSync(getConfigPath(), damaged)
+    expect(refresh).toThrow(expect.objectContaining({
+      code: 'CONFLICT', details: { reason: 'config-invalid' },
+    }))
+    if (damaged === undefined) expect(fs.existsSync(getConfigPath())).toBe(false)
+    else expect(fs.readFileSync(getConfigPath(), 'utf8')).toBe(damaged)
+  }
+  fs.writeFileSync(getConfigPath(), stringify(config))
+  refresh()
+  expect(readOnDisk()).toEqual({ ...config, google })
+})
+
 test('saveConfig merges targeted provider update without clobbering database', () => {
   // Simulate production config on disk
   const prodConfig = baseConfig({

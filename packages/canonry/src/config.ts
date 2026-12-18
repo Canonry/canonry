@@ -1211,9 +1211,10 @@ export function saveConfigPatch(
   // missing from it mean "no password": an absent, empty, or unreadable file
   // says nothing, and the patch stands.
   let baseRead = false
-  if (fs.existsSync(configPath)) {
+  const fileExists = fs.existsSync(configPath)
+  if (fileExists) {
+    const raw = fs.readFileSync(configPath, 'utf-8')
     try {
-      const raw = fs.readFileSync(configPath, 'utf-8')
       const parsed: unknown = parse(raw)
       base = (parsed as Partial<CanonryConfig> | null) ?? {}
       baseRead = typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
@@ -1254,6 +1255,12 @@ export function saveConfigPatch(
     // An unrelated server patch can carry a stale startup snapshot.
     if (base.webAnalytics) merged.webAnalytics = base.webAnalytics
     else delete merged.webAnalytics
+  }
+
+  // A startup snapshot can restore a damaged file. A token refresh must
+  // never replace it or recreate a missing config with only Google settings.
+  if (!baseRead && (fileExists || patch.google) && (!patch.apiUrl || !patch.database || !patch.apiKey)) {
+    throw conflict('Cannot read the server configuration. Repair the file and retry.', { reason: 'config-invalid' })
   }
 
   // Always preserve these critical production settings if they exist on disk.

@@ -374,6 +374,7 @@ test.for(['late response', 'late rejection'])('a cancelled GBP request cannot re
       return [{ ...metric, value: 1 }]
     })
     await expect(executeGbpSync(db, 'first', 'proj_gbp', { config })).resolves.toBe(false)
+    expect(db.select().from(runs).where(eq(runs.id, 'first')).get()?.status).toBe(RunStatuses.cancelled)
     expect(errors).toEqual([])
     expect(db.select().from(gbpDailyMetrics).all()).toMatchObject([{ syncRunId: 'replacement', value: 7 }])
     expect(db.select().from(gbpKeywordMonthly).where(eq(gbpKeywordMonthly.syncRunId, 'first')).all()).toEqual([])
@@ -620,6 +621,26 @@ describe('executeGbpSync — Places enrichment (#648)', () => {
   function placeRows(db: ReturnType<typeof createClient>) {
     return db.select().from(gbpPlaceDetails).where(eq(gbpPlaceDetails.projectId, 'proj_gbp')).all()
   }
+
+  test('discards the entire location write if cancelled during Place Details', async () => {
+    const { db, tmpDir } = createTempDb()
+    try {
+      seedProject(db, { placeId: PLACE_ID })
+      seedRun(db, 'stopped')
+      getLodgingMock.mockResolvedValue(LODGING)
+      getPlaceDetailsMock.mockImplementationOnce(async () => {
+        db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: new Date().toISOString() }).where(eq(runs.id, 'stopped')).run()
+        return { id: PLACE_ID, servesBreakfast: true }
+      })
+      const result = await executeGbpSync(db, 'stopped', 'proj_gbp', { config: placesConfig({ apiKey: 'K', tier: 'atmosphere' }) })
+      expect(placeRows(db)).toEqual([])
+      expect(db.select().from(gbpLodgingSnapshots).all()).toEqual([])
+      expect(result).toBe(false)
+    } finally {
+      db.$client.close()
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
 
   test('snapshots Place Details for a lodging location with a placeId + key', async () => {
     const { db, tmpDir } = createTempDb()

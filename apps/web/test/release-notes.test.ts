@@ -6,9 +6,18 @@ const operator: ReleaseAudience = { showResourceLinks: true, whatsNewOnly: false
 it('shows separate refresh schedules only to people who can edit them', () => {
   for (const whatsNewOnly of [true, false]) {
     const audience = { ...operator, whatsNewOnly }
-    expect(availableReleaseNotes('7.173.0', audience)[0]?.highlights[0]?.title).toBe('Separate refresh schedules')
+    expect(availableReleaseNotes('7.174.0', audience)[0]?.highlights[0]?.title).toBe('Separate refresh schedules')
     const viewer = { ...audience, canWrite: false }
-    expect(availableReleaseNotes('7.173.0', viewer)).toEqual(availableReleaseNotes('7.172.0', viewer))
+    expect(availableReleaseNotes('7.174.0', viewer)).toEqual(availableReleaseNotes('7.173.0', viewer))
+  }
+})
+
+it('shows the AI Visibility performance update to hosted and self-hosted viewers from its stable release', () => {
+  for (const whatsNewOnly of [true, false]) {
+    const viewer = { whatsNewOnly, canWrite: false, showResourceLinks: false, showFeedback: false }
+    const latest = (build: string) => filterReleaseNotes(availableReleaseNotes(build, viewer), 'AI Visibility')[0]?.version
+    expect(latest('7.173.0-rc.1')).not.toBe('7.173.0')
+    expect(latest('7.173.0')).toBe('7.173.0')
   }
 })
 

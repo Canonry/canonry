@@ -47,7 +47,7 @@ async function main() {
       const { createClient } = await import('@hey-api/openapi-ts')
       await createClient({
         input: spec,
-        output: { path: tempOutput, postProcess: [], printer: { indentSize: 4 } },
+        output: { path: tempOutput, postProcess: [] },
         plugins: ['@hey-api/client-fetch', '@hey-api/sdk', '@hey-api/typescript', '@tanstack/react-query'],
       })
     },
