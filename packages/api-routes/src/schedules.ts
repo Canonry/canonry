@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import { and, asc, eq } from 'drizzle-orm'
+import { and, asc, eq, inArray } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { schedules, seoProfiles, trafficSources } from '@canonry/canonry-db'
 import {
@@ -268,7 +268,7 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
     return reply.status(mutation.existed ? 200 : 201).send(formatSchedule(schedule))
   })
 
-  // GET /projects/:name/schedules — list every configured schedule.
+  // GET /projects/:name/schedules — list schedules supported by this release.
   // An empty project returns [] rather than a 404 so discovery callers can
   // distinguish "none configured" without treating expected absence as a
   // failed resource load. The singular route below keeps its legacy contract.
@@ -277,7 +277,7 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
     const rows = app.db
       .select()
       .from(schedules)
-      .where(eq(schedules.projectId, project.id))
+      .where(and(eq(schedules.projectId, project.id), inArray(schedules.kind, schedulableRunKindSchema.options)))
       .orderBy(asc(schedules.kind))
       .all()
 

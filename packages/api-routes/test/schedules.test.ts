@@ -145,6 +145,13 @@ describe('schedule per-kind invariants', () => {
     })
     expect(foreign.statusCode).toBe(201)
 
+    // A newer server may have left a kind that this release's MCP schema rejects.
+    const now = new Date().toISOString()
+    harness.db.insert(schedules).values({
+      id: 'future', projectId: harness.projectId, kind: 'future-sync', enabled: false,
+      cronExpr: '0 4 * * *', createdAt: now, updatedAt: now,
+    }).run()
+
     const listRes = await harness.app.inject({
       method: 'GET',
       url: '/api/v1/projects/site-a/schedules',
