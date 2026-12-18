@@ -68,13 +68,12 @@ function runSweepSlots<T>(
   stopped: () => boolean,
 ): Promise<void> {
   if (!items.length) return Promise.resolve()
-  if (cancelled.aborted) {
-    return Promise.reject(
-      cancelled.reason instanceof Error
-        ? cancelled.reason
-        : new DOMException('Sweep canceled', 'AbortError'),
-    )
-  }
+  const cancelReason = () => (
+    cancelled.reason instanceof Error
+      ? cancelled.reason
+      : new DOMException('Sweep canceled', 'AbortError')
+  )
+  if (cancelled.aborted) return Promise.reject(cancelReason())
   const breaker = new AbortController()
   const signal = AbortSignal.any([cancelled, breaker.signal])
   return new Promise<void>((resolve, reject) => {
@@ -110,7 +109,10 @@ function runSweepSlots<T>(
       void worker(items[cursor++]!, queue).then(() => {
         // Guard against a worker returning without calling queue.run().
         if (!advanced && !signal.aborted) advance()
-        if (--pending === 0) resolve()
+        if (--pending === 0) {
+          if (cancelled.aborted) reject(cancelReason())
+          else resolve()
+        }
       }, reject)
     }
     pull()
