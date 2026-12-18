@@ -68,33 +68,48 @@ function runSweepSlots<T>(
   stopped: () => boolean,
 ): Promise<void> {
   if (!items.length) return Promise.resolve()
+  if (cancelled.aborted) {
+    return Promise.reject(
+      cancelled.reason instanceof Error
+        ? cancelled.reason
+        : new DOMException('Sweep canceled', 'AbortError'),
+    )
+  }
   const breaker = new AbortController()
   const signal = AbortSignal.any([cancelled, breaker.signal])
   return new Promise<void>((resolve, reject) => {
     let cursor = 0
     let pending = 0
-    const queue: SweepQueue = {
-      async run(task) {
-        try {
-          await gate.run(async () => {
-            pull()
-            try {
-              await task()
-            } finally {
-              // Remove the waiter before the gate charges another minute slot.
-              // Already dispatched calls still finish and record their results.
-              if (stopped()) breaker.abort()
-            }
-          }, signal, admit)
-        } catch (error) {
-          if (!breaker.signal.aborted || error !== breaker.signal.reason) throw error
-        }
-      },
-    }
     function pull() {
-      if (cursor === items.length) return
+      if (cursor === items.length || signal.aborted) return
+      let advanced = false
+      const advance = () => {
+        if (advanced) return
+        advanced = true
+        pull()
+      }
+      const queue: SweepQueue = {
+        async run(task) {
+          try {
+            await gate.run(async () => {
+              advance()
+              try {
+                await task()
+              } finally {
+                // Remove the waiter before the gate charges another minute slot.
+                // Already dispatched calls still finish and record their results.
+                if (stopped()) breaker.abort()
+              }
+            }, signal, admit)
+          } catch (error) {
+            if (!breaker.signal.aborted || error !== breaker.signal.reason) throw error
+          }
+        },
+      }
       pending++
       void worker(items[cursor++]!, queue).then(() => {
+        // Guard against a worker returning without calling queue.run().
+        if (!advanced && !signal.aborted) advance()
         if (--pending === 0) resolve()
       }, reject)
     }
