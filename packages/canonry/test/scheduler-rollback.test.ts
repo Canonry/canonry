@@ -14,18 +14,18 @@ const bundle = SchedulableRunKinds['data-refresh']
 
 // The calendar timer fires on the minute. Real cron callbacks are still
 // waiting for their project-specific spread when the server stops.
-function setup(first: string) {
+function setup(first: string, projectId = 'p', spreadMs = 60_000) {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
   vi.setSystemTime(Date.parse(due) - 1_000)
   const now = new Date().toISOString()
   const db = createClient(':memory:')
   migrate(db)
   db.insert(projects).values({
-    id: 'p', name: 'example', displayName: 'Example', canonicalDomain: 'example.com',
+    id: projectId, name: 'example', displayName: 'Example', canonicalDomain: 'example.com',
     country: 'US', language: 'en', createdAt: now, updatedAt: now,
   }).run()
   const timer = (kind: string) => ({
-    id: kind, kind, projectId: 'p', timezone: 'UTC', createdAt: now, updatedAt: now, nextRunAt: due,
+    id: kind, kind, projectId, timezone: 'UTC', createdAt: now, updatedAt: now, nextRunAt: due,
     cronExpr: first === kind ? '' : '0 4 * * *',
     recurrence: first === kind ? { startDate: '2026-09-23', everyDays: 1, time: '04:00' } : null,
   })
@@ -46,7 +46,7 @@ function setup(first: string) {
   const scheduler = new Scheduler(db, {
     onRunCreated: vi.fn(), onDataRefreshRequested: queue.wake, getRefreshRevision: revision,
     onAdsSyncRequested: direct(ads), onGbpSyncRequested: direct(gbp),
-  }, { spreadMs: 60_000 })
+  }, { spreadMs })
   onTestFinished(() => {
     scheduler.stop()
     queue.stop()
@@ -160,4 +160,22 @@ test('a predicted cron time that the live scheduler rejects cannot dispatch thro
   await vi.waitFor(() => expect(sent).toEqual([ga]))
   expect(legacyCatchUp()).toEqual([])
   expect(db.select().from(scheduledRefreshes).all().map(row => row.kind)).toEqual([ga])
+})
+
+test('a delayed callback cannot retire a real tick already waiting behind a false prediction', async () => {
+  const { db, scheduler, sent, drain } = setup('', 'client', 120_000)
+  const forecast = '2026-09-23T23:59:00.000Z'
+  const midnight = '2026-09-24T00:00:00.000Z'
+  vi.setSystemTime(Date.parse(forecast) - 1_000)
+  db.update(schedules).set({ enabled: false }).run()
+  db.update(schedules).set({ enabled: true, cronExpr: '0,59 0,23 23,24 * 4', nextRunAt: forecast }).where(eq(schedules.kind, bundle)).run()
+  db.update(integrationSchedules).set({ cronExpr: '59 23 * * *', nextRunAt: forecast }).run()
+  scheduler.start()
+  // GA4 runs ~74s after 23:59. The Thursday bundle runs ~16s after midnight.
+  await vi.advanceTimersByTimeAsync(80_000)
+  expect(sent).toContain(ga)
+  expect(await drain()).toEqual([...refreshKinds].sort())
+  const receipts = db.select().from(scheduledRefreshes).all()
+  expect(receipts.find(row => row.kind === ga)?.dueAt).toBe(forecast)
+  expect(receipts.filter(row => row.dueAt === midnight)).toHaveLength(refreshKinds.length - 1)
 })

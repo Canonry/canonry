@@ -207,7 +207,7 @@ function taskKey(projectId: string, kind: SchedulableRunKind): string {
   return `${projectId}::${kind}`
 }
 
-type SchedulerTask = Pick<ScheduledTask, 'stop' | 'destroy'> & Partial<Pick<ScheduledTask, 'match' | 'getNextRuns'>>
+type SchedulerTask = Pick<ScheduledTask, 'stop' | 'destroy'> & Partial<Pick<ScheduledTask, 'match'>>
 type Timer = typeof schedules.$inferSelect
 type CalendarSlot = Pick<Timer, 'nextRunAt' | 'updatedAt'>
 
@@ -624,6 +624,7 @@ export class Scheduler {
     const bundle = SchedulableRunKinds['data-refresh']
     const handoffs: Array<() => void> = []
     const admitted = this.db.transaction((tx) => {
+      const instant = new Date(occurrence)
       const predictions = new Map<Timer, string>()
       const peers = tx.select().from(allSchedules).where(and(
         eq(allSchedules.projectId, projectId), lte(allSchedules.nextRunAt, occurrence),
@@ -635,10 +636,12 @@ export class Scheduler {
         // A missed tick can leave an older token. Conversely cron-parser can
         // predict a day-of-month OR weekday that node-cron won't actually fire.
         const task = this.tasks.get(taskKey(projectId, row.kind as SchedulableRunKind))
-        if (task?.match?.(new Date(occurrence))) return true
-        if (row.nextRunAt === occurrence) {
-          const actual = task?.getNextRuns?.(1)[0]
-          if (actual) predictions.set(row, actual.toISOString())
+        if (task?.match?.(instant)) return true
+        if (task?.match && row.nextRunAt === occurrence) {
+          // Advance just one prediction. A later valid tick may already be
+          // waiting for its spread delay when this callback runs.
+          const following = nextRunFromCron(row.cronExpr, row.timezone, instant)
+          if (following) predictions.set(row, following)
         }
         return false
       })
@@ -649,7 +652,8 @@ export class Scheduler {
         const ads = row.kind === SchedulableRunKinds['ads-sync']
         const direct = gbp ? this.callbacks.onGbpSyncRequested : ads ? this.callbacks.onAdsSyncRequested : undefined
         if (gbp || ads ? !direct : !this.callbacks.onDataRefreshRequested) return slotFailed(OutcomeReasonCodes.UNSUPPORTED)
-        const nextRunAt = row === current ? next : nextRunFromSchedule(row)
+        const following = row !== current && live && !row.recurrence ? nextRunFromCron(row.cronExpr, row.timezone, instant) : null
+        const nextRunAt = row === current ? next : following ?? nextRunFromSchedule(row)
         if (!nextRunAt) continue
         const updatedAt = nextScheduleUpdatedAt(row.updatedAt)
         slots.push({ row, table: scheduleTableForKind(row.kind), direct, advanced: { ...row, lastRunAt: now, nextRunAt, updatedAt } })
