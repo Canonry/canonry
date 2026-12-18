@@ -35,6 +35,9 @@ export const schedulableRunKindSchema = z.enum([
 export type SchedulableRunKind = z.infer<typeof schedulableRunKindSchema>
 export const SchedulableRunKinds = schedulableRunKindSchema.enum
 
+/** A stdio schedule list reader accepts the seven new integration kinds. */
+export const INTEGRATION_SCHEDULES_HEADER = 'x-canonry-integration-schedules'
+
 /** Integration jobs dispatched by data-refresh, in dispatch order. */
 export const refreshKinds = [
   SchedulableRunKinds['gsc-sync'], SchedulableRunKinds['bing-sync'], SchedulableRunKinds['bing-inspect-sitemap'],

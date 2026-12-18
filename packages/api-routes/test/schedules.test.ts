@@ -156,6 +156,31 @@ describe('schedule per-kind invariants', () => {
     ])
   })
 
+  it('keeps a mixed schedule list readable by legacy stdio MCP without hiding timers from other clients', async () => {
+    const url = '/api/v1/projects/site-a/schedule'
+    for (const kind of ['gbp-sync', 'ads-sync', 'ga-sync', 'gsc-sync']) {
+      const saved = await harness.app.inject({
+        method: 'PUT', url, payload: { kind, preset: 'daily', enabled: kind !== SchedulableRunKinds['ga-sync'] },
+      })
+      expect(saved.statusCode).toBe(201)
+    }
+    const list = (headers: Record<string, string>) => harness.app.inject({ method: 'GET', url: `${url}s`, headers })
+    const stdio = {
+      'user-agent': 'canonry-mcp',
+      'x-canonry-surface': 'mcp-stdio',
+      'x-canonry-mcp-tool': 'canonry_schedules_list',
+    }
+    const legacy = await list(stdio)
+    expect(legacy.statusCode).toBe(200)
+    expect(legacy.json()).toMatchObject([{ kind: 'ads-sync' }, { kind: 'gbp-sync' }])
+    expect(String(legacy.headers.vary).toLowerCase().split(/, */)).toEqual(expect.arrayContaining(['user-agent', 'x-canonry-integration-schedules']))
+
+    const all = [{ kind: 'ads-sync' }, { kind: 'ga-sync', enabled: false }, { kind: 'gbp-sync' }, { kind: 'gsc-sync', enabled: true }]
+    expect((await list({ ...stdio, 'x-canonry-integration-schedules': 'true' })).json()).toMatchObject(all)
+    expect((await list({ 'user-agent': 'canonry-cli/7.172.0', 'x-canonry-surface': 'cli' })).json()).toMatchObject(all)
+    expect((await list({ 'user-agent': 'canonry-mcp/7.173.0', 'x-canonry-surface': 'mcp-http' })).json()).toMatchObject(all)
+  })
+
   it('round-trips a dedicated timer while keeping older schedulers from picking it up', async () => {
     const url = '/api/v1/projects/site-a/schedule'
     const kind = 'gsc-sync'

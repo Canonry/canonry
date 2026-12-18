@@ -6,6 +6,7 @@ import {
   ADS_WRITE_SCOPE,
   GOOGLE_MARKETING_LIVE_READ_SCOPE,
   GOOGLE_MARKETING_WRITE_SCOPE,
+  INTEGRATION_SCHEDULES_HEADER,
   ProviderWorkflows,
   SEO_RUN_SCOPE,
   type ScheduleDto,
@@ -316,7 +317,13 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
       .orderBy(asc(schedules.kind))
       .all()
 
-    return reply.send(rows.map(formatSchedule))
+    // Older stdio adapters send an unversioned user agent and reject the
+    // entire list on one unknown kind. CLI and hosted MCP keep the full list.
+    reply.header('vary', `User-Agent, ${INTEGRATION_SCHEDULES_HEADER}`)
+    const legacyStdio = request.headers['user-agent'] === 'canonry-mcp'
+      && request.headers[INTEGRATION_SCHEDULES_HEADER] !== 'true'
+    const listed = legacyStdio ? rows.filter(row => !isIndependentRefreshKind(row.kind)) : rows
+    return reply.send(listed.map(formatSchedule))
   })
 
   // GET /projects/:name/schedule[?kind=...] — get one schedule.
