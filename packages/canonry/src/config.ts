@@ -1257,9 +1257,9 @@ export function saveConfigPatch(
     else delete merged.webAnalytics
   }
 
-  // A startup snapshot can restore a damaged file. A token refresh must
-  // never replace it or recreate a missing config with only Google settings.
-  if (!baseRead && (fileExists || patch.google) && (!patch.apiUrl || !patch.database || !patch.apiKey)) {
+  // A full startup snapshot can restore a damaged file. Only first-time
+  // setup without a server-bound path may create a file from a partial patch.
+  if (!baseRead && (fileExists || options.configPath !== undefined) && (!patch.apiUrl || !patch.database || !patch.apiKey)) {
     throw conflict('Cannot read the server configuration. Repair the file and retry.', { reason: 'config-invalid' })
   }
 

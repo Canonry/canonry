@@ -167,7 +167,7 @@ test('a Google token patch leaves unreadable settings intact and succeeds after 
     domain: 'hotel.example', connectionType: 'gbp', accessToken: 'refreshed', refreshToken: 'original',
     createdAt: '2026-11-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z',
   }] }
-  const refresh = () => saveConfigPatch({ google })
+  const refresh = () => saveConfigPatch({ google }, { configPath: getConfigPath() })
   for (const damaged of [undefined, stringify(config) + 'google: [\n', stringify([config]), '']) {
     if (damaged !== undefined) fs.writeFileSync(getConfigPath(), damaged)
     expect(refresh).toThrow(expect.objectContaining({
