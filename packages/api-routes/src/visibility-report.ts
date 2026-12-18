@@ -1227,7 +1227,12 @@ export async function visibilityReportRoutes(app: FastifyInstance) {
     async (request, reply) => {
       const project = resolveProject(app.db, request.params.name)
       if (queue && !app.db.$client.inTransaction && largeReport(app.db, project.id)) {
-        return queue.read({ projectId: project.id, name: project.name, query: request.query }, reply.raw)
+        const result = await queue.read({ projectId: project.id, name: project.name, query: request.query }, reply.raw)
+        if (result === undefined) {
+          reply.hijack()
+          return
+        }
+        return result
       }
       return readVisibilityReport(app.db, project, request.query)
     },

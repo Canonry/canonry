@@ -22,6 +22,10 @@ it('drops disconnected waiters and never follows a reused name to a different pr
     }).run()
     const current = { name, projectId: 'current', query: {} }
     const first = queue.read(current, response())
+    const alreadyEnded = response()
+    alreadyEnded.end()
+    expect(alreadyEnded.destroyed).toBe(false)
+    await expect(queue.read(current, alreadyEnded)).resolves.toBeUndefined()
     const closed = response()
     const cancelled = queue.read(current, closed)
     const stale = queue.read({ ...current, projectId: 'previous' }, response())

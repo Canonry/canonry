@@ -38,7 +38,7 @@ export class VisibilityReportQueue {
   read(request: ReportRequest, response: ServerResponse): Promise<VisibilityReportResponse | undefined> {
     return new Promise((resolve, reject) => {
       if (this.closed) throw internalError('Visibility report reader closed.')
-      if (response.destroyed) return resolve(undefined)
+      if (response.destroyed || response.closed || response.writableEnded) return resolve(undefined)
       if (this.waiting.length >= MAX_WAITING) {
         throw quotaExceeded('visibility-report', { limit: MAX_WAITING }, 'The visibility report queue is full. Retry shortly.')
       }

@@ -1,12 +1,13 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
+import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import type { Worker } from 'node:worker_threads'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   type AnswerMentionsResponse,
   snapshotListResponseSchema,
@@ -298,6 +299,73 @@ it('isolates large reports, bounds admission and refreshes the read snapshot aft
   expect(await report(selection)).toMatchObject({
     status: 200, body: { selection: { run: { id: latest } } },
   })
+}, 30_000)
+
+it('frees the queue slot without sending an empty 200 when a queued HTTP client disconnects', async () => {
+  const frozen = plan()
+  const versionId = seedVersion(1, frozen)
+  activate(versionId)
+  db.transaction(() => {
+    for (let i = 0; i < 70; i++) {
+      seedAdvancedRun({ versionId, frozenPlan: frozen, createdAt: new Date(Date.parse(FIRST) + i * 60_000).toISOString() })
+    }
+  })
+
+  const server = Fastify()
+  const logError = vi.spyOn(server.log, 'error')
+  const undefinedPayloads: number[] = []
+  let abortQueued: (() => void) | undefined
+  const activeQueued = Promise.withResolvers<void>()
+  const serverClosedAborted = Promise.withResolvers<void>()
+  server.addHook('onSend', async (_request, reply, payload) => {
+    if (payload === undefined) undefinedPayloads.push(reply.statusCode)
+    return payload
+  })
+  server.addHook('preHandler', async (request, reply) => {
+    if (request.headers['x-role'] === 'active') setImmediate(() => activeQueued.resolve())
+    if (request.headers['x-role'] === 'aborted') {
+      reply.raw.once('close', () => serverClosedAborted.resolve())
+      // Destroy the client socket on the next tick, right after queue.read enqueues it.
+      setImmediate(() => abortQueued?.())
+    }
+  })
+  server.register(apiRoutes, { db })
+  await server.listen({ host: '127.0.0.1', port: 0 })
+  try {
+    const address = server.server.address()
+    const port = typeof address === 'object' && address ? address.port : 0
+    const pathUrl = '/api/v1/projects/northstar/visibility-report?scope=property&scopeKey=harbor&queryClass=non-brand'
+    const get = (extraHeaders: Record<string, string> = {}) => new Promise<number>((resolve, reject) => {
+      const req = http.get({
+        host: '127.0.0.1', port, path: pathUrl,
+        headers: { authorization: `Bearer ${READ_KEY}`, ...extraHeaders },
+      }, (res) => {
+        res.resume()
+        res.on('end', () => resolve(res.statusCode ?? 0))
+      })
+      req.on('error', reject)
+    })
+    const active = get({ 'x-role': 'active' })
+    await activeQueued.promise
+    // Queue a second request and abort its TCP socket while the first occupies the worker.
+    const aborted = new Promise<void>((resolve) => {
+      const req = http.get({
+        host: '127.0.0.1', port, path: pathUrl,
+        headers: { authorization: `Bearer ${READ_KEY}`, 'x-role': 'aborted' },
+      })
+      abortQueued = () => req.destroy()
+      req.on('error', () => resolve())
+      req.on('close', () => resolve())
+    })
+    await Promise.all([aborted, serverClosedAborted.promise])
+    // All 16 waiting slots must remain available after the disconnected client is dropped.
+    const statuses = await Promise.all([active, ...Array.from({ length: 16 }, () => get())])
+    expect(statuses).toEqual(Array(17).fill(200))
+    expect(undefinedPayloads).toEqual([])
+    expect(logError).not.toHaveBeenCalled()
+  } finally {
+    await server.close()
+  }
 }, 30_000)
 
 async function snapshotHistory(suffix = '') {
