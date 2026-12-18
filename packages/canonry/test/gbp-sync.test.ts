@@ -242,35 +242,54 @@ describe('executeGbpSync — selected location profile refresh', () => {
   })
 })
 
-test.each(['grant', 'selection', 'unchanged'])('binds a GBP sync to its scope while OAuth refreshes (%s)', async change => {
+test.each(['grant', 'selection', 'domain', 'sibling', 'persist-error', 'unchanged'] as const)('binds a GBP sync to its scope while OAuth refreshes (%s)', async change => {
   const { db, tmpDir } = createTempDb()
   try {
     seedProject(db)
     seedRun(db, 'refresh')
     const config = testConfig()
-    const connections = config.google!.connections!
-    const current = connections[0]!
+    const current = config.google!.connections![0]!
     current.tokenExpiresAt = '2000-01-01T00:00:00.000Z'
-    const saveConfigPatch = vi.fn()
+    const saveConfigPatch = vi.fn(() => {
+      if (change === 'persist-error') throw new Error('disk full')
+    })
     refreshAccessTokenMock.mockImplementationOnce(async () => {
-      if (change === 'grant') connections[0] = { ...current, grantId: 'replacement', accessToken: 'new-grant' }
+      if (change === 'grant') config.google!.connections![0] = { ...current, grantId: 'replacement', accessToken: 'new-grant' }
       if (change === 'selection') {
         db.update(gbpLocations).set({ selected: false }).run()
         const first = db.select().from(gbpLocations).get()!
         db.insert(gbpLocations).values({ ...first, id: 'other', locationName: 'locations/67890', selected: true }).run()
       }
+      if (change === 'domain') {
+        db.update(projects).set({ canonicalDomain: 'moved.example.com' }).where(eq(projects.id, 'proj_gbp')).run()
+      }
+      if (change === 'sibling') {
+        config.google!.connections![0] = {
+          ...current,
+          accessToken: 'sibling-grant',
+          tokenExpiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+        }
+      }
       return { access_token: 'old-grant', expires_in: 3600 }
     })
     const result = executeGbpSync(db, 'refresh', 'proj_gbp', { config, saveConfigPatch })
-    if (change === 'unchanged') {
+    if (change === 'unchanged' || change === 'sibling') {
       await expect(result).resolves.toBe(true)
-      expect(connections[0]!.accessToken).toBe('old-grant')
-      expect(saveConfigPatch).toHaveBeenCalledOnce()
+      const expectedToken = change === 'sibling' ? 'sibling-grant' : 'old-grant'
+      expect(config.google!.connections![0]!.accessToken).toBe(expectedToken)
+      expect(saveConfigPatch).toHaveBeenCalledTimes(change === 'sibling' ? 0 : 1)
+      expect(listLocationsMock).toHaveBeenCalledWith(expectedToken, 'accounts/1')
       expect(fetchDailyMetricsMock).toHaveBeenCalledOnce()
+    } else if (change === 'persist-error') {
+      await expect(result).rejects.toThrow('disk full')
+      expect(db.select().from(runs).get()?.status).toBe('failed')
+      expect(config.google!.connections![0]!.accessToken).toBe('tok')
+      expect(listLocationsMock).not.toHaveBeenCalled()
+      expect(fetchDailyMetricsMock).not.toHaveBeenCalled()
     } else {
       await expect(result).rejects.toThrow('Business Profile connection or locations changed during authorization')
       expect(db.select().from(runs).get()?.status).toBe('failed')
-      expect(connections[0]!.accessToken).toBe(change === 'grant' ? 'new-grant' : 'tok')
+      expect(config.google!.connections![0]!.accessToken).toBe(change === 'grant' ? 'new-grant' : 'tok')
       expect(saveConfigPatch).not.toHaveBeenCalled()
       expect(listLocationsMock).not.toHaveBeenCalled()
       expect(fetchDailyMetricsMock).not.toHaveBeenCalled()

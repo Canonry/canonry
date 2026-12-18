@@ -3,6 +3,7 @@ import { eq, and, desc, inArray, isNull, lt } from 'drizzle-orm'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { runs, projects, gbpLocations, gbpDailyMetrics, gbpKeywordImpressions, gbpKeywordMonthly, gbpPlaceActions, gbpLodgingSnapshots, gbpPlaceDetails, gbpAttributesSnapshots, readNegativeReviewMaxStars } from '@canonry/canonry-db'
 import {
+  AppError,
   buildRunErrorFromMessages,
   serializeRunError,
   describeError,
@@ -19,7 +20,7 @@ import {
   type OutcomeReasonCode,
 } from '@canonry/canonry-contracts'
 import { readGbpDailySpan } from '@canonry/canonry-api-routes'
-import { refreshAccessToken } from '@canonry/canonry-integration-google'
+import { commitGoogleTokenRefresh, refreshAccessToken } from '@canonry/canonry-integration-google'
 import {
   listLocations,
   formatStorefrontAddress,
@@ -201,24 +202,37 @@ export async function executeGbpSync(
     let accessToken = conn.accessToken!
     const expiresAt = conn.tokenExpiresAt ? new Date(conn.tokenExpiresAt).getTime() : 0
     if (Date.now() > expiresAt - 5 * 60 * 1000) {
-      const grant = conn.grantId ?? conn.createdAt
-      const refreshToken = conn.refreshToken
-      const tokens = await refreshAccessToken(clientId, clientSecret, refreshToken)
-      const current = getGoogleConnection(opts.config, project.canonicalDomain, 'gbp')
+      const before = { ...conn }
+      const tokens = await refreshAccessToken(clientId, clientSecret, before.refreshToken!)
+      const currentProject = db.select({ canonicalDomain: projects.canonicalDomain })
+        .from(projects).where(eq(projects.id, projectId)).get()
       const latest = selectedLocations()
-      if (!current || (current.grantId ?? current.createdAt) !== grant || current.refreshToken !== refreshToken
+      if (!currentProject || currentProject.canonicalDomain !== project.canonicalDomain
         || latest.length !== locationRows.length || latest.some((row, i) => row.id !== locationRows[i]?.id
           || row.accountName !== locationRows[i]?.accountName || row.locationName !== locationRows[i]?.locationName)) {
         throw withOutcomeReason(new Error('Business Profile connection or locations changed during authorization'), OutcomeReasonCodes.NOT_CONNECTED)
       }
-      accessToken = tokens.access_token
-      patchGoogleConnection(opts.config, project.canonicalDomain, 'gbp', {
-        accessToken: tokens.access_token,
-        tokenExpiresAt: new Date(Date.now() + tokens.expires_in * 1000).toISOString(),
-        updatedAt: new Date().toISOString(),
-      })
-      const persistConfigPatch = opts.saveConfigPatch ?? saveConfigPatch
-      persistConfigPatch(opts.config)
+      const current = getGoogleConnection(opts.config, project.canonicalDomain, 'gbp')
+      try {
+        accessToken = commitGoogleTokenRefresh(before, current, tokens, patch => {
+          const draft = { ...opts.config, google: structuredClone(opts.config.google) }
+          const updated = patchGoogleConnection(draft, project.canonicalDomain, 'gbp', patch)
+          if (updated) {
+            const persistConfigPatch = opts.saveConfigPatch ?? saveConfigPatch
+            persistConfigPatch({ google: draft.google })
+            opts.config.google = draft.google
+          }
+          return updated
+        }).accessToken
+      } catch (err) {
+        if (err instanceof AppError && err.code === 'OPERATION_IN_PROGRESS') {
+          throw withOutcomeReason(
+            new Error('Business Profile connection or locations changed during authorization', { cause: err }),
+            OutcomeReasonCodes.NOT_CONNECTED,
+          )
+        }
+        throw err
+      }
     }
 
     locationRows = await refreshSelectedLocationProfiles(db, projectId, accessToken, locationRows)
