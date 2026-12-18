@@ -318,7 +318,7 @@ test('an embed keeps its page header, with no Simple date range and no project c
     '<div class="page-header"><div class="page-header-left">'
     + '<h1 class="page-title">Citypoint Dental NYC</h1>'
     + '<p class="page-subtitle">citypointdental.com · US / English / Local-intent monitoring</p>'
-    + '</div><div class="page-header-right"></div></div>',
+    + '</div></div>',
   )
 })
 
