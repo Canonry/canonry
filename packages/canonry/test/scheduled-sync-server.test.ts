@@ -5,12 +5,14 @@ import path from 'node:path'
 import cron from 'node-cron'
 import { eq } from 'drizzle-orm'
 import { afterEach, expect, it, vi } from 'vitest'
-import { RunKinds, RunStatuses, RunTriggers, type SchedulableRunKind } from '@canonry/canonry-contracts'
-import { createClient, migrate, projects, runs, schedules, scheduledRefreshes, apiKeys } from '@canonry/canonry-db'
+import { OutcomeReasonCodes, RunKinds, RunStatuses, RunTriggers, type SchedulableRunKind } from '@canonry/canonry-contracts'
+import { createClient, migrate, projects, runs, schedules, scheduledRefreshes, apiKeys, googleAdsConnections, gtmConnections } from '@canonry/canonry-db'
 import { dailyAmplitude, EVENTS_LIST, fakeAmplitude } from '../../integration-web-analytics/test/providers/amplitude/fixtures.js'
 import { measurementPlanV2Fixture, publishPlanV2 } from '../../api-routes/test/measurement-plan-v2-fixture.js'
 import { createServer, waitForServerRuntimeStartup } from '../src/server.js'
 import type { CanonryConfig } from '../src/config.js'
+import * as marketingSync from '../src/google-marketing-sync.js'
+import { withOutcomeReason } from '../src/sync-outcome.js'
 import { invokeCli } from './cli-test-utils.js'
 
 const apiKey = 'cnry_synthetic_scheduler_key'
@@ -276,4 +278,52 @@ it('keeps scheduled GSC admission request-local and holds its queue slot until O
     admission.resolve()
     worker.resolve()
   }
+})
+
+it.each([
+  ['google-ads', 'executeGoogleAdsMarketingSync', 'Google Ads sync failed'],
+  ['gtm', 'executeGtmMarketingSync', 'GTM sync failed'],
+] as const)('logs %s failures and stays quiet on cancellation', async (provider, execute, message) => {
+  const { app, config, db } = await host([], undefined)
+  const connection = { id: 'conn', projectId: 'project', scopes: [], createdAt: start, updatedAt: start }
+  const credentials = { connections: [{
+    projectId: 'project', projectName: 'example', accessToken: 'test-access', createdAt: start, updatedAt: start,
+  }] }
+  if (provider === 'gtm') {
+    db.insert(gtmConnections).values(connection).run()
+    config.gtm = credentials
+  } else {
+    db.insert(googleAdsConnections).values(connection).run()
+    config.googleAds = credentials
+  }
+  const log = vi.spyOn(app.log, 'error')
+  const worker = vi.spyOn(marketingSync, execute).mockImplementationOnce(async (_db, _runtime, runId) => {
+    db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: start }).where(eq(runs.id, runId)).run()
+    throw withOutcomeReason(new Error('Run stopped'), OutcomeReasonCodes.CANCELLED_BY_USER)
+  })
+  worker.mockImplementationOnce(async (_db, _runtime, runId) => {
+    db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: start }).where(eq(runs.id, runId)).run()
+    throw new Error('Provider timed out after cancellation')
+  })
+  worker.mockImplementationOnce(async (_db, _runtime, runId) => {
+    db.update(runs).set({ status: RunStatuses.failed, finishedAt: start }).where(eq(runs.id, runId)).run()
+    throw withOutcomeReason(new Error('Selection changed'), OutcomeReasonCodes.CANCELLED_BY_USER)
+  })
+  const sync = () => app.inject({
+    method: 'POST', url: `/api/v1/projects/example/${provider}/sync`, headers: { authorization: `Bearer ${apiKey}` },
+  })
+  const cancelled = await sync()
+  expect(cancelled.statusCode, cancelled.body).toBe(200)
+  const timedOut = await sync()
+  expect(timedOut.statusCode, timedOut.body).toBe(200)
+  const changed = await sync()
+  expect(changed.statusCode, changed.body).toBe(200)
+  // No selected account, so the real worker rejects.
+  const failed = await sync()
+  expect(failed.statusCode, failed.body).toBe(200)
+  expect(worker).toHaveBeenCalledTimes(4)
+  expect(log.mock.calls.filter(call => call[1] === message)).toEqual([
+    [{ runId: changed.json().id, projectId: 'project' }, message],
+    [{ runId: failed.json().id, projectId: 'project' }, message],
+  ])
 })

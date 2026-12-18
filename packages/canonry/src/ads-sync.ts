@@ -36,7 +36,7 @@ import type {
 import type { CanonryConfig } from './config.js'
 import { getOpenAiAdsConnection } from './ads-config.js'
 import { createLogger } from './logger.js'
-import { claimSyncRun, syncRunInState } from './sync-claim.js'
+import { claimSyncRun, requireRunningSync, SyncRunStopped, syncRunInState } from './sync-claim.js'
 import { runFailure, startRunOutcome, withOutcomeReason } from './sync-outcome.js'
 
 const log = createLogger('AdsSync')
@@ -315,8 +315,10 @@ export async function executeAdsSync(
     // All async I/O happens before the write transaction (better-sqlite3
     // transactions must be synchronous). Per-campaign failures are collected
     // so one bad campaign degrades the run to partial instead of failed.
+    const beforeRequest = () => requireRunningSync(db, running)
+    beforeRequest()
     const account = await getAdAccount(apiKey)
-    const campaigns = await listCampaigns(apiKey)
+    const campaigns = await listCampaigns(apiKey, beforeRequest)
     // One anchor for the whole walk: the range and the "which date is still
     // open" question must agree, or a walk that crosses local midnight would
     // ask for closed days up to one date and look for the open day at another.
@@ -334,9 +336,9 @@ export async function executeAdsSync(
     for (const campaign of campaigns) {
       try {
         const [adGroups, campaignInsights] = await Promise.all([
-          listAdGroups(apiKey, campaign.id),
+          listAdGroups(apiKey, campaign.id, beforeRequest),
           readInsightDays({
-            read: (options) => getCampaignInsights(apiKey, campaign.id, options),
+            read: (options) => getCampaignInsights(apiKey, campaign.id, options, beforeRequest),
             rangedFields: CAMPAIGN_INSIGHT_FIELDS,
             inProgressFields: CAMPAIGN_IN_PROGRESS_INSIGHT_FIELDS,
             timeRanges: insightTimeRanges,
@@ -345,9 +347,9 @@ export async function executeAdsSync(
         ])
         const groupResults = await Promise.all(adGroups.map(async (group) => ({
           group,
-          ads: await listAds(apiKey, group.id),
+          ads: await listAds(apiKey, group.id, beforeRequest),
           insights: await readInsightDays({
-            read: (options) => getAdGroupInsights(apiKey, group.id, options),
+            read: (options) => getAdGroupInsights(apiKey, group.id, options, beforeRequest),
             rangedFields: AD_GROUP_INSIGHT_FIELDS,
             inProgressFields: AD_GROUP_IN_PROGRESS_INSIGHT_FIELDS,
             timeRanges: insightTimeRanges,
@@ -363,6 +365,8 @@ export async function executeAdsSync(
           insightUpserts.push(...toDailyUpserts('ad_group', group.id, insights))
         }
       } catch (err) {
+        if (err instanceof SyncRunStopped) return false
+        requireRunningSync(db, running)
         lastCampaignError = err
         errors.set(campaign.name, describeError(err))
         log.error('campaign.failed', { runId, campaignId: campaign.id, error: describeError(err) })
@@ -540,6 +544,7 @@ export async function executeAdsSync(
     }
     return true
   } catch (err) {
+    if (err instanceof SyncRunStopped) return false
     const errorMsg = describeError(err)
     const finished = db.update(runs)
       .set({ status: RunStatuses.failed, error: serializeRunError({ message: errorMsg }), finishedAt: new Date().toISOString() })

@@ -1579,10 +1579,21 @@ export async function createServer(opts: {
     ) => googleMarketingRuntime.listGtmWorkspaces(project, accountId, containerId),
   };
 
+  // A selection change and a cancelled run can share an outcome reason.
+  // The run row distinguishes failed work from a user cancellation.
+  const marketingRunCancelled = (runId: string) => {
+    try {
+      return opts.db.select({ status: runs.status }).from(runs).where(eq(runs.id, runId)).get()?.status === RunStatuses.cancelled;
+    } catch {
+      // Keep the failure visible if the database is already closed.
+      return false;
+    }
+  };
   const runGoogleAdsMarketingSync = (runId: string, projectId: string): void => {
     refreshQueue.track(executeGoogleAdsMarketingSync(opts.db, googleMarketingRuntime, runId, projectId)
       .then(() => runCoordinator.onRunCompleted(runId, projectId))
       .catch(() => {
+        if (marketingRunCancelled(runId)) return;
         app.log.error({ runId, projectId }, "Google Ads sync failed");
       }));
   };
@@ -1590,6 +1601,7 @@ export async function createServer(opts: {
     refreshQueue.track(executeGtmMarketingSync(opts.db, googleMarketingRuntime, runId, projectId)
       .then(() => runCoordinator.onRunCompleted(runId, projectId))
       .catch(() => {
+        if (marketingRunCancelled(runId)) return;
         app.log.error({ runId, projectId }, "GTM sync failed");
       }));
   };
