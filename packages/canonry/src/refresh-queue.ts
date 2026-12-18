@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { and, eq, inArray, isNotNull, isNull, lte, ne, notInArray, or, type SQL } from 'drizzle-orm'
-import { conflict, describeError, isRefreshKind, isScheduleEnabled, refreshKinds, serializeRunError, RunStatuses, RunTriggers, SchedulableRunKinds, type RefreshKind, type RunKind } from '@canonry/canonry-contracts'
+import { conflict, describeError, isRefreshKind, isScheduleEnabled, refreshKinds, serializeRunError, RunStatuses, RunTriggers, SchedulableRunKinds, type RefreshKind, type RunKind, type SchedulableRunKind } from '@canonry/canonry-contracts'
 import { projects, runs, scheduledRefreshes as receipts, schedules, type DatabaseClient } from '@canonry/canonry-db'
 import { deferUntilBingLaneIdle } from './bing-job-lane.js'
 import type { CanonryConfig } from './config.js'
@@ -21,18 +21,34 @@ function busy(db: Reader, projectId: string, kind: RefreshKind) {
   )).get() !== undefined
 }
 
-function hasExclusiveTimer(db: Reader, bundle: typeof schedules.$inferSelect, kind: RefreshKind) {
-  const row = db.select().from(schedules).where(and(eq(schedules.projectId, bundle.projectId), eq(schedules.kind, kind))).get()
-  // Before migration 237 a GBP or Ads timer added to the combined cadence.
-  // Keep both while the original pair exists, even if one cron cannot start.
-  return row && isScheduleEnabled(row) && (bundle.integrationEnabled !== null || row.integrationEnabled !== null)
+type Timer = typeof schedules.$inferSelect
+
+function timer(db: Reader, projectId: string, kind: SchedulableRunKind) {
+  return db.select().from(schedules).where(and(eq(schedules.projectId, projectId), eq(schedules.kind, kind))).get()
+}
+
+// Before migration 237 GBP and Ads timers added to the combined cadence.
+function legacyPair(owner: Timer, other: Timer | undefined): boolean {
+  return owner.integrationEnabled === null && other?.integrationEnabled === null
+}
+
+function coveredByOtherTimer(db: Reader, owner: Timer, other: Timer | undefined, dueAt: string): boolean {
+  if (!other) return false
+  if (owner.kind === SchedulableRunKinds['data-refresh'] && isScheduleEnabled(other) && !legacyPair(owner, other)) return true
+  if (!other.lastRunAt || other.lastRunAt < dueAt) return false
+  // 7.172 recorded only the firing time. A modern timer leaves a receipt
+  // at its revision or, after an edit, at the shared UTC slot.
+  return !db.select({ id: receipts.id }).from(receipts).where(and(
+    eq(receipts.projectId, owner.projectId), eq(receipts.scheduleId, other.id),
+    or(eq(receipts.scheduleVersion, other.updatedAt), eq(receipts.dueAt, dueAt)),
+  )).get()
 }
 
 /** Called inside the same write transaction that advances the schedule. A receipt
  * outlives its schedule so changing owners cannot dispatch a slot a second time. */
 export function reserveRefreshes(
   tx: Pick<DatabaseClient, 'select' | 'insert' | 'update'>,
-  schedule: typeof schedules.$inferSelect,
+  schedule: Timer,
   domain: string,
   dueAt: string,
   previousVersion: string,
@@ -50,9 +66,15 @@ export function reserveRefreshes(
   )).run()
   let reserved = false
   for (const kind of kinds) {
-    if (bundle && hasExclusiveTimer(tx, schedule, kind)) continue
+    const other = timer(tx, projectId, bundle ? kind : SchedulableRunKinds['data-refresh'])
+    if (coveredByOtherTimer(tx, schedule, other, dueAt)) continue
     const previous = tx.select().from(receipts).where(and(eq(receipts.projectId, projectId), eq(receipts.kind, kind))).get()
-    if (previous && (previous.dueAt >= dueAt || (previous.startedAt && !previous.finishedAt))) continue
+    if (previous && (previous.dueAt > dueAt || (previous.startedAt && !previous.finishedAt))) continue
+    if (previous?.dueAt === dueAt) {
+      // A direct callback can take its own slot from an unstarted bundle.
+      // The atomic replacement invalidates the pending receipt before any POST.
+      if (!directRunId || previous.startedAt || previous.finishedAt || !legacyPair(schedule, other) || previous.scheduleId !== other?.id) continue
+    }
     if (busy(tx, projectId, kind)) continue
     const currentRevision = revision?.(projectId, kind, domain) ?? ''
     if (previous && !previous.finishedAt && previous.scheduleId === schedule.id
@@ -112,6 +134,14 @@ export class RefreshQueue {
       isNotNull(receipts.startedAt),
       inArray(receipts.scheduleId, this.db.select({ id: schedules.id }).from(schedules).where(lte(schedules.nextRunAt, now))),
     ))).run()
+    // Reconcile before scheduler.start() can advance a rolled-back bundle.
+    const overlaps = this.db.select({ row: receipts }).from(receipts).innerJoin(schedules, and(
+      eq(schedules.projectId, receipts.projectId), eq(schedules.kind, SchedulableRunKinds['data-refresh']),
+      ne(schedules.id, receipts.scheduleId), lte(receipts.dueAt, schedules.lastRunAt),
+    )).where(pending).all()
+    for (const { row } of overlaps) {
+      if (!this.current(row)) this.db.update(receipts).set({ finishedAt: now }).where(and(eq(receipts.id, row.id), pending)).run()
+    }
     this.wake()
   }
 
@@ -125,7 +155,10 @@ export class RefreshQueue {
       eq(schedules.updatedAt, receipts.scheduleVersion),
     )).where(and(eq(receipts.id, row.id), isNull(receipts.finishedAt))).get()?.owner
     if (!schedule || !isScheduleEnabled(schedule) || !schedule.nextRunAt || !Number.isFinite(Date.parse(schedule.nextRunAt))) return
-    if (schedule.kind !== kind && (schedule.kind !== SchedulableRunKinds['data-refresh'] || hasExclusiveTimer(this.db, schedule, kind))) return
+    const bundle = schedule.kind === SchedulableRunKinds['data-refresh']
+    if (!bundle && schedule.kind !== kind) return
+    const other = timer(this.db, projectId, bundle ? kind : SchedulableRunKinds['data-refresh'])
+    if (coveredByOtherTimer(this.db, schedule, other, row.dueAt)) return
     const project = this.db.select({ name: projects.name, domain: projects.canonicalDomain }).from(projects)
       .where(eq(projects.id, projectId)).get()
     if (project && this.revision(projectId, kind, project.domain) === row.revision) return project.name

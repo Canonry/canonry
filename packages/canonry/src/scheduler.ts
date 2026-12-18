@@ -314,6 +314,8 @@ export class Scheduler {
       .select()
       .from(schedules)
       .where(or(eq(schedules.enabled, true), eq(schedules.integrationEnabled, true)))
+      // Check older slots before a later catch-up overwrites 7.172 firing times.
+      .orderBy(schedules.nextRunAt)
       .all()
 
     for (const schedule of allSchedules) {

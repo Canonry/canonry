@@ -122,10 +122,12 @@ test('upgraded GBP and Ads keep their combined refreshes and share one dispatch 
     },
     onAdsSyncRequested: vi.fn(),
   })
-  const recover = async (slot: string) => {
+  const recover = async (slot: string, pauseBundle = false) => {
     vi.setSystemTime(Date.parse(slot) + 1)
     scheduler.start()
     scheduler.stop()
+    // A later bundle pause must not cancel the still-enabled direct occurrence.
+    if (pauseBundle) db.update(schedules).set({ enabled: false }).where(eq(schedules.id, 'all')).run()
     // Restart between admission and the first bundled POST.
     const queue = new RefreshQueue(db, revision, async (_name, kind) => {
       if (kind === gbp || kind === ads) sent.push(kind)
@@ -140,8 +142,83 @@ test('upgraded GBP and Ads keep their combined refreshes and share one dispatch 
   }
   expect(await recover(due)).toEqual([ads, gbp])
   expect(await recover(separate)).toEqual([gbp])
-  expect(await recover(next)).toEqual([ads, gbp])
+  expect(await recover(next, true)).toEqual([gbp])
   expect(await recover(next)).toEqual([])
+})
+
+test.each(['overdue', 'pending'])('a 7.172 rollback bundle covers the %s GA4 slot only once', async state => {
+  const { db, scheduler, revision, config, bundle } = setup()
+  if (state === 'pending') {
+    scheduler.start()
+    scheduler.stop()
+  }
+  bundle()
+  db.update(schedules).set({ lastRunAt: now, nextRunAt: next, integrationEnabled: false }).where(eq(schedules.id, 'all')).run()
+  const sent: RefreshKind[] = []
+  const queue = new RefreshQueue(db, revision, async (_name, kind) => { sent.push(kind) }, config)
+  try {
+    queue.recover()
+    scheduler.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(sent).toEqual([])
+    scheduler.stop()
+    // A current combined timer excludes GA4. Fire it first at the next
+    // occurrence to prove that the dedicated callback still owns that slot.
+    vi.setSystemTime(Date.parse(next) + 1)
+    db.update(schedules).set({ nextRunAt: '2026-10-21T04:00:00.000Z' }).where(eq(schedules.id, 'ga')).run()
+    scheduler.start()
+    scheduler.stop()
+    queue.wake()
+    await vi.waitFor(() => expect(sent.sort()).toEqual(refreshKinds.filter(kind => kind !== SchedulableRunKinds['ga-sync']).sort()))
+    // A later bundle edit changes its revision without changing what ran.
+    db.update(schedules).set({ updatedAt: new Date(Date.parse(next) + 2).toISOString() }).where(eq(schedules.id, 'all')).run()
+    db.update(schedules).set({ nextRunAt: next }).where(eq(schedules.id, 'ga')).run()
+    scheduler.start()
+    queue.wake()
+    await vi.waitFor(() => expect(sent.sort()).toEqual([...refreshKinds].sort()))
+  } finally { queue.stop() }
+})
+
+test.each(['overdue', 'pending'])('a later combined catch-up cannot replay the %s GA4 slot covered by 7.172', async state => {
+  const { db, scheduler, revision, config, bundle, schedule } = setup()
+  // The combined timer was created first and is due again before GA4.
+  db.delete(schedules).where(eq(schedules.id, 'ga')).run()
+  bundle()
+  db.insert(schedules).values(schedule).run()
+  db.update(schedules).set({ nextRunAt: '2026-09-24T04:00:00.000Z', integrationEnabled: false }).where(eq(schedules.id, 'all')).run()
+  if (state === 'pending') {
+    scheduler.start()
+    scheduler.stop()
+  }
+  db.update(schedules).set({ lastRunAt: now }).where(eq(schedules.id, 'all')).run()
+  vi.setSystemTime(new Date('2026-09-24T04:00:01.000Z'))
+  const sent: RefreshKind[] = []
+  const queue = new RefreshQueue(db, revision, async (_name, kind) => { sent.push(kind) }, config)
+  try {
+    queue.recover()
+    scheduler.start()
+    await vi.waitFor(() => expect(db.select().from(scheduledRefreshes).all().filter(row => !row.finishedAt)).toEqual([]))
+    expect(sent.sort()).toEqual(refreshKinds.filter(kind => kind !== SchedulableRunKinds['ga-sync']).sort())
+  } finally { queue.stop() }
+})
+
+test.each(['all', 'gbp'])('upgrade between matching legacy callbacks respects the prior %s dispatch', first => {
+  const { db, bundle, schedule } = setup()
+  bundle()
+  db.insert(schedules).values({ ...schedule, id: 'gbp', kind: 'gbp-sync', enabled: true, integrationEnabled: null }).run()
+  // 7.172.0 advanced one timer, then stopped before the other callback.
+  db.update(schedules).set({ lastRunAt: now, nextRunAt: next }).where(eq(schedules.id, first)).run()
+  const scheduler = new Scheduler(db, { onRunCreated: vi.fn(), onDataRefreshRequested: vi.fn(), onGbpSyncRequested: vi.fn() })
+  scheduler.start()
+  scheduler.stop()
+  const gbp = () => db.select().from(scheduledRefreshes).where(eq(scheduledRefreshes.kind, SchedulableRunKinds['gbp-sync'])).get()
+  expect(gbp()).toBeUndefined()
+  expect(db.select().from(runs).all()).toEqual([])
+  vi.setSystemTime(Date.parse(next) + 1)
+  scheduler.start()
+  scheduler.stop()
+  expect(gbp()?.dueAt).toBe(next)
+  expect(db.select().from(runs).all().map(row => row.kind)).toEqual(['gbp-sync'])
 })
 
 test.each(['all', 'gbp'])('a newly created timer (%s) makes GBP exclusive until paused', created => {
