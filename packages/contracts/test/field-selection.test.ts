@@ -318,6 +318,7 @@ const NOT_PAGE_CONTEXT: Readonly<Record<string, string>> = {
   totalEstimatedTraffic: 'a ranked-keyword page metric: the estimated traffic of its keywords, summed',
   totalHosts: 'a backlink summary metric',
   totalLinkingDomains: 'a backlink summary metric',
+  totalMentions: 'the mention share denominator across the project and all detected competitors',
   totalOrganicSessions: 'a traffic metric',
   totalPaidSessions: 'a traffic metric',
   totalPairs: 'the health denominator: query and provider pairs',
