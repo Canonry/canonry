@@ -1,6 +1,6 @@
 import crypto from 'node:crypto'
 import cron, { type ScheduledTask } from 'node-cron'
-import { and, eq, inArray, isNotNull, isNull, notExists, or, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, isNull, lte, notExists, or, sql } from 'drizzle-orm'
 import { queueRunIfProjectIdle, nextRunFromCron, nextRunFromSchedule, ensureCurrentQueryBasketRevision, hasOutstandingProviderBatch, latestQueryBasketRevision, schedulerRunsCron } from '@canonry/canonry-api-routes'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { allSchedules, gbpLocations, schedules, scheduleTableForKind, projects, runs, siteCrawlRunRequests } from '@canonry/canonry-db'
@@ -207,7 +207,7 @@ function taskKey(projectId: string, kind: SchedulableRunKind): string {
   return `${projectId}::${kind}`
 }
 
-type SchedulerTask = Pick<ScheduledTask, 'stop' | 'destroy'>
+type SchedulerTask = Pick<ScheduledTask, 'stop' | 'destroy'> & Partial<Pick<ScheduledTask, 'match' | 'getNextRuns'>>
 type Timer = typeof schedules.$inferSelect
 type CalendarSlot = Pick<Timer, 'nextRunAt' | 'updatedAt'>
 
@@ -614,6 +614,97 @@ export class Scheduler {
     })
   }
 
+  /** A rolled-back scheduler sees nextRunAt but cannot read receipts. Claim
+   * coincident timers together before any callback can leave the process. */
+  private fireRefreshSlot(
+    current: Timer, next: string, occurrence: string, now: string, live: boolean,
+    project: Pick<typeof projects.$inferSelect, 'name' | 'canonicalDomain'>,
+  ): SlotOutcome {
+    const { projectId } = current
+    const bundle = SchedulableRunKinds['data-refresh']
+    const handoffs: Array<() => void> = []
+    const admitted = this.db.transaction((tx) => {
+      const predictions = new Map<Timer, string>()
+      const peers = tx.select().from(allSchedules).where(and(
+        eq(allSchedules.projectId, projectId), lte(allSchedules.nextRunAt, occurrence),
+      )).all().filter(row => {
+        if (row.kind === current.kind || !refreshSchedule(row.kind) || !isScheduleEnabled(row)) return false
+        if (row.recurrence) return row.nextRunAt === occurrence && !!scheduleRecurrence(row)
+        // At boot, later rows may not be registered yet. Catch up the stored slot only.
+        if (!live) return row.nextRunAt === occurrence && schedulerRunsCron(row.cronExpr, row.timezone)
+        // A missed tick can leave an older token. Conversely cron-parser can
+        // predict a day-of-month OR weekday that node-cron won't actually fire.
+        const task = this.tasks.get(taskKey(projectId, row.kind as SchedulableRunKind))
+        if (task?.match?.(new Date(occurrence))) return true
+        if (row.nextRunAt === occurrence) {
+          const actual = task?.getNextRuns?.(1)[0]
+          if (actual) predictions.set(row, actual.toISOString())
+        }
+        return false
+      })
+      const timers = current.kind === bundle || peers.some(row => row.kind === bundle) ? [current, ...peers] : [current]
+      const slots = []
+      for (const row of timers) {
+        const gbp = row.kind === SchedulableRunKinds['gbp-sync']
+        const ads = row.kind === SchedulableRunKinds['ads-sync']
+        const direct = gbp ? this.callbacks.onGbpSyncRequested : ads ? this.callbacks.onAdsSyncRequested : undefined
+        if (gbp || ads ? !direct : !this.callbacks.onDataRefreshRequested) return slotFailed(OutcomeReasonCodes.UNSUPPORTED)
+        const nextRunAt = row === current ? next : nextRunFromSchedule(row)
+        if (!nextRunAt) continue
+        const updatedAt = nextScheduleUpdatedAt(row.updatedAt)
+        slots.push({ row, table: scheduleTableForKind(row.kind), direct, advanced: { ...row, lastRunAt: now, nextRunAt, updatedAt } })
+      }
+
+      for (const { row, table, advanced } of slots) {
+        const claim = tx.update(table).set({
+          nextRunAt: advanced.nextRunAt, updatedAt: advanced.updatedAt, calendarDispatch: null,
+        }).where(and(
+          eq(table.id, row.id), eq(table.projectId, projectId), eq(table.kind, row.kind),
+          eq(table.updatedAt, row.updatedAt), eq(table.enabled, row.enabled),
+          row.integrationEnabled === null ? isNull(table.integrationEnabled) : eq(table.integrationEnabled, row.integrationEnabled),
+          row.nextRunAt === null ? isNull(table.nextRunAt) : eq(table.nextRunAt, row.nextRunAt),
+        )).run()
+        if (claim.changes) continue
+        if (row === current) return slotSkipped(OutcomeReasonCodes.NOT_DUE)
+        throw new Error('Refresh schedule changed during admission')
+      }
+
+      // Retire false predictions before an older server can catch them up.
+      // No occurrence fired, so keep the owner's version and pending work.
+      for (const [row, nextRunAt] of predictions) {
+        const table = scheduleTableForKind(row.kind)
+        tx.update(table).set({ nextRunAt }).where(and(eq(table.id, row.id), eq(table.updatedAt, row.updatedAt))).run()
+      }
+
+      // A legacy GBP/Ads pair normally shares the bundle. At the same instant
+      // reserve the dedicated run first, including its calendar recovery key.
+      let wake = false
+      slots.sort((a, b) => Number(a.row.kind === bundle) - Number(b.row.kind === bundle))
+      for (const { row, table, advanced, direct } of slots) {
+        const runId = direct ? crypto.randomUUID() : undefined
+        if (!reserveRefreshes(tx, advanced, project.canonicalDomain, occurrence, row.updatedAt, this.callbacks.getRefreshRevision, runId)) continue
+        tx.update(table).set({
+          lastRunAt: now, lastRefreshReservedAt: now,
+          calendarDispatch: row.kind === SchedulableRunKinds['gbp-sync'] && row.recurrence && runId
+            ? this.gbpDispatchKey(advanced, runId, project.canonicalDomain)
+            : null,
+        }).where(eq(table.id, row.id)).run()
+        if (direct && runId) handoffs.push(() => direct(runId, projectId))
+        else wake = true
+      }
+      if (wake) handoffs.push(() => this.callbacks.onDataRefreshRequested?.(project.name))
+      return handoffs.length ? SLOT_FIRED : slotSkipped(OutcomeReasonCodes.OPERATION_IN_PROGRESS)
+    })
+    let outcome = admitted
+    for (const dispatch of handoffs) {
+      try { dispatch() } catch (err) {
+        log.error('refresh.dispatch-failed', { projectId, error: describeError(err) })
+        outcome = { status: OutcomeStatuses.failed, ...outcomeFailure(err) }
+      }
+    }
+    return outcome
+  }
+
   /** Fire one slot and report a `schedules.slot` outcome; a catch-up slot at boot is triggered by `startup`. */
   private triggerRun(
     scheduleId: string,
@@ -623,7 +714,7 @@ export class Scheduler {
     trigger: OutcomeTrigger = OutcomeTriggers.scheduled,
     tick?: Date,
   ): void {
-    const slot = this.fireSlot(scheduleId, projectId, kind, calendar, tick)
+    const slot = this.fireSlot(scheduleId, projectId, kind, trigger, calendar, tick)
     const sampled = this.sampleSlot(`${slot.status}:${slot.reasonCode ?? ''}`)
     if (!sampled.send) return
     trackFeatureCompleted({
@@ -636,7 +727,7 @@ export class Scheduler {
     })
   }
 
-  private fireSlot(scheduleId: string, projectId: string, kind: SchedulableRunKind, calendar?: CalendarSlot, tick?: Date): SlotOutcome {
+  private fireSlot(scheduleId: string, projectId: string, kind: SchedulableRunKind, trigger: OutcomeTrigger, calendar?: CalendarSlot, tick?: Date): SlotOutcome {
     try {
       const now = new Date().toISOString()
       const table = scheduleTableForKind(kind)
@@ -697,43 +788,9 @@ export class Scheduler {
         if (!nextRunAt || (recurrence && !claimedOccurrence) || !(Date.parse(dueAt) <= Math.min(Date.now(), tick?.getTime() ?? Date.now()))) {
           return slotSkipped(OutcomeReasonCodes.NOT_DUE)
         }
-        const gbp = kind === SchedulableRunKinds['gbp-sync']
-        const ads = kind === SchedulableRunKinds['ads-sync']
-        const direct = gbp ? this.callbacks.onGbpSyncRequested : ads ? this.callbacks.onAdsSyncRequested : undefined
-        if (gbp || ads ? !direct : !this.callbacks.onDataRefreshRequested) return slotFailed(OutcomeReasonCodes.UNSUPPORTED)
-        const runId = direct ? crypto.randomUUID() : undefined
-        const admitted = this.db.transaction((tx) => {
-          const updatedAt = nextScheduleUpdatedAt(currentSchedule.updatedAt)
-          const advanced = { ...currentSchedule, lastRunAt: now, nextRunAt, updatedAt }
-          const claim = tx.update(table).set({
-            nextRunAt, updatedAt, calendarDispatch: null,
-          }).where(and(
-            eq(table.id, scheduleId), eq(table.projectId, projectId), eq(table.kind, kind),
-            eq(table.updatedAt, currentSchedule.updatedAt),
-            eq(table.enabled, currentSchedule.enabled),
-            currentSchedule.integrationEnabled === null ? isNull(table.integrationEnabled) : eq(table.integrationEnabled, currentSchedule.integrationEnabled),
-            currentSchedule.nextRunAt === null ? isNull(table.nextRunAt) : eq(table.nextRunAt, dueAt),
-          )).run()
-          if (!claim.changes) return slotSkipped(OutcomeReasonCodes.NOT_DUE)
-          // After a missed cron tick, nextRunAt is still the CAS token but the
-          // live callback shares its actual slot with any other timer.
-          const occurrence = tick?.toISOString() ?? dueAt
-          if (!reserveRefreshes(tx, advanced, project.canonicalDomain, occurrence, currentSchedule.updatedAt, this.callbacks.getRefreshRevision, runId)) {
-            return slotSkipped(OutcomeReasonCodes.OPERATION_IN_PROGRESS)
-          }
-          tx.update(table).set({
-            lastRunAt: now, lastRefreshReservedAt: now,
-            calendarDispatch: gbp && claimedOccurrence && runId
-              ? this.gbpDispatchKey(advanced, runId, project.canonicalDomain)
-              : null,
-          }).where(eq(table.id, scheduleId)).run()
-          return SLOT_FIRED
-        })
-        if (admitted === SLOT_FIRED) {
-          if (direct && runId) direct(runId, projectId)
-          else this.callbacks.onDataRefreshRequested?.(project.name)
-        }
-        return admitted
+        // A delayed live cron callback uses its tick, even if the stored CAS
+        // token is still an earlier occurrence missed while the server ran.
+        return this.fireRefreshSlot(currentSchedule, nextRunAt, tick?.toISOString() ?? dueAt, now, trigger === OutcomeTriggers.scheduled, project)
       }
 
       if (kind === SchedulableRunKinds['seo-sync']) {

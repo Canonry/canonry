@@ -1,0 +1,163 @@
+import { eq } from 'drizzle-orm'
+import { expect, onTestFinished, test, vi } from 'vitest'
+import { refreshKinds, RunStatuses, SchedulableRunKinds, type RefreshKind } from '@canonry/canonry-contracts'
+import { createClient, integrationSchedules, migrate, projects, runs, scheduledRefreshes, schedules } from '@canonry/canonry-db'
+import { RefreshQueue } from '../src/refresh-queue.js'
+import { Scheduler } from '../src/scheduler.js'
+
+const due = '2026-09-23T04:00:00.000Z'
+const next = '2026-09-24T04:00:00.000Z'
+const ga = SchedulableRunKinds['ga-sync']
+const gbp = SchedulableRunKinds['gbp-sync']
+const ads = SchedulableRunKinds['ads-sync']
+const bundle = SchedulableRunKinds['data-refresh']
+
+// The calendar timer fires on the minute. Real cron callbacks are still
+// waiting for their project-specific spread when the server stops.
+function setup(first: string) {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  vi.setSystemTime(Date.parse(due) - 1_000)
+  const now = new Date().toISOString()
+  const db = createClient(':memory:')
+  migrate(db)
+  db.insert(projects).values({
+    id: 'p', name: 'example', displayName: 'Example', canonicalDomain: 'example.com',
+    country: 'US', language: 'en', createdAt: now, updatedAt: now,
+  }).run()
+  const timer = (kind: string) => ({
+    id: kind, kind, projectId: 'p', timezone: 'UTC', createdAt: now, updatedAt: now, nextRunAt: due,
+    cronExpr: first === kind ? '' : '0 4 * * *',
+    recurrence: first === kind ? { startDate: '2026-09-23', everyDays: 1, time: '04:00' } : null,
+  })
+  db.insert(schedules).values([timer(bundle), timer(gbp), timer(ads)]).run()
+  db.insert(integrationSchedules).values({ ...timer(ga), enabled: false, integrationEnabled: true }).run()
+  const sent: RefreshKind[] = []
+  const inTransaction: boolean[] = []
+  const revision = () => 'grant'
+  const queue: RefreshQueue = new RefreshQueue(db, revision, async (name, kind) => {
+    if (queue.claim(name, kind)) sent.push(kind)
+  }, { database: ':memory:', apiUrl: 'http://localhost', apiKey: 'cnry_test', providers: {} })
+  const direct = (kind: RefreshKind) => (id: string) => {
+    inTransaction.push(db.$client.inTransaction)
+    const updated = db.update(runs).set({ status: RunStatuses.completed, finishedAt: new Date().toISOString() })
+      .where(eq(runs.id, id)).returning().get()
+    if (updated?.kind === kind) sent.push(kind)
+  }
+  const scheduler = new Scheduler(db, {
+    onRunCreated: vi.fn(), onDataRefreshRequested: queue.wake, getRefreshRevision: revision,
+    onAdsSyncRequested: direct(ads), onGbpSyncRequested: direct(gbp),
+  }, { spreadMs: 60_000 })
+  onTestFinished(() => {
+    scheduler.stop()
+    queue.stop()
+    db.$client.close()
+    vi.useRealTimers()
+  })
+  // 7.172 snapshots enabled timers and runs every stored missed slot on boot.
+  const legacyCatchUp = () => db.$client.prepare(
+    'SELECT kind FROM schedules WHERE enabled = 1 AND next_run_at < ? ORDER BY kind',
+  ).pluck().all(new Date().toISOString())
+  const drain = async () => {
+    await vi.waitFor(() => expect(db.select().from(scheduledRefreshes).all().filter(row => row.finishedAt)).toHaveLength(refreshKinds.length))
+    return sent.splice(0).sort()
+  }
+  return { db, scheduler, queue, sent, inTransaction, legacyCatchUp, drain }
+}
+
+test.each([ga, bundle, gbp, ads])('a 7.172 restart after %s fires first cannot repeat the same slot', async first => {
+  const { db, scheduler, queue, inTransaction, legacyCatchUp, drain } = setup(first)
+  scheduler.start()
+  await vi.advanceTimersByTimeAsync(1_001)
+  scheduler.stop()
+  expect(legacyCatchUp()).toEqual([])
+  expect(await drain()).toEqual([...refreshKinds].sort())
+  expect(inTransaction).toEqual([false, false])
+  const receipts = db.select().from(scheduledRefreshes).all()
+  for (const kind of [ga, gbp, ads]) {
+    expect(receipts.find(row => row.kind === kind)).toMatchObject({ scheduleId: kind, dueAt: due })
+  }
+
+  queue.recover()
+  scheduler.start()
+  await vi.advanceTimersByTimeAsync(60_000)
+  scheduler.stop()
+  expect(db.select().from(scheduledRefreshes).all()).toEqual(receipts)
+  vi.setSystemTime(Date.parse(next) + 1)
+  scheduler.start()
+  expect(await drain()).toEqual([...refreshKinds].sort())
+  expect(legacyCatchUp()).toEqual([])
+  expect(db.select().from(scheduledRefreshes).all().every(row => row.dueAt === next)).toBe(true)
+})
+
+test('a bundle reservation failure rolls back the direct runs, timer claims and queued siblings together', async () => {
+  const { db, scheduler, sent, legacyCatchUp, drain } = setup(ga)
+  db.$client.exec(`CREATE TEMP TRIGGER reject_bundle BEFORE INSERT ON scheduled_refreshes
+    WHEN NEW.schedule_id = 'data-refresh' BEGIN SELECT RAISE(ABORT, 'busy'); END`)
+  scheduler.start()
+  await vi.advanceTimersByTimeAsync(1_001)
+  scheduler.stop()
+  expect(legacyCatchUp()).toEqual([ads, bundle, gbp])
+  expect(db.select().from(integrationSchedules).get()?.nextRunAt).toBe(due)
+  expect(db.select().from(runs).all()).toEqual([])
+  expect(db.select().from(scheduledRefreshes).all()).toEqual([])
+  expect(sent).toEqual([])
+  db.$client.exec('DROP TRIGGER reject_bundle')
+  scheduler.start()
+  expect(await drain()).toEqual([...refreshKinds].sort())
+  expect(legacyCatchUp()).toEqual([])
+})
+
+test('a matching bundle leaves adjacent timers alone and cannot fire an invalid dedicated cron', async () => {
+  const { db, scheduler, sent, inTransaction, drain } = setup(ga)
+  const earlier = '2026-09-23T03:59:00.000Z'
+  const later = '2026-09-23T04:01:00.000Z'
+  const gsc = SchedulableRunKinds['gsc-sync']
+  db.insert(integrationSchedules).values({
+    ...db.select().from(integrationSchedules).get()!, id: gsc, kind: gsc,
+    recurrence: null, cronExpr: '59 3 * * *', nextRunAt: earlier,
+  }).run()
+  db.update(schedules).set({ cronExpr: '1 4 * * *', nextRunAt: later }).where(eq(schedules.kind, ads)).run()
+  db.update(schedules).set({ timezone: 'Mars/Olympus_Mons' }).where(eq(schedules.kind, gbp)).run()
+  scheduler.start()
+  await vi.advanceTimersByTimeAsync(1_001)
+  scheduler.stop()
+  expect(await drain()).toEqual([...refreshKinds].sort())
+  expect(inTransaction).toEqual([])
+  const receipts = db.select().from(scheduledRefreshes).all()
+  expect(receipts.find(row => row.kind === gsc)).toMatchObject({ dueAt: earlier, scheduleId: gsc })
+  expect(receipts.find(row => row.kind === gbp)).toMatchObject({ dueAt: due, scheduleId: bundle })
+  expect(db.select().from(schedules).where(eq(schedules.kind, ads)).get()?.nextRunAt).toBe(later)
+
+  vi.setSystemTime(Date.parse(later) + 1)
+  scheduler.start()
+  expect(sent).toEqual([ads])
+  expect(inTransaction).toEqual([false])
+})
+
+test('a missed bundle tick cannot reopen a matching live slot on rollback', async () => {
+  const { db, scheduler, legacyCatchUp, drain } = setup(ga)
+  db.update(schedules).set({ cronExpr: '0,59 3,4 * * *' }).where(eq(schedules.kind, bundle)).run()
+  scheduler.start()
+  // The 03:59 tick was missed while the server was running.
+  db.update(schedules).set({ nextRunAt: '2026-09-23T03:59:00.000Z' }).where(eq(schedules.kind, bundle)).run()
+  await vi.advanceTimersByTimeAsync(1_001)
+  scheduler.stop()
+  expect(legacyCatchUp()).toEqual([])
+  expect(await drain()).toEqual([...refreshKinds].sort())
+  expect(db.select().from(schedules).where(eq(schedules.kind, bundle)).get()?.nextRunAt).toBe('2026-09-23T04:59:00.000Z')
+})
+
+test('a predicted cron time that the live scheduler rejects cannot dispatch through a sibling', async () => {
+  const { db, scheduler, legacyCatchUp, sent } = setup(ga)
+  // The 23rd is a Wednesday. cron-parser predicts the 23rd OR a Monday,
+  // but node-cron requires BOTH fields to match.
+  db.update(schedules).set({ cronExpr: '0 4 23 * 1' }).where(eq(schedules.kind, bundle)).run()
+  db.update(schedules).set({ enabled: false }).where(eq(schedules.kind, gbp)).run()
+  db.update(schedules).set({ enabled: false }).where(eq(schedules.kind, ads)).run()
+  scheduler.start()
+  await vi.advanceTimersByTimeAsync(1_001)
+  scheduler.stop()
+  await vi.waitFor(() => expect(sent).toEqual([ga]))
+  expect(legacyCatchUp()).toEqual([])
+  expect(db.select().from(scheduledRefreshes).all().map(row => row.kind)).toEqual([ga])
+})

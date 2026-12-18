@@ -46,18 +46,19 @@ After a successful bind, the existing stale-run scan checks queued calendar sync
 
 ### Independent integration schedules
 
-Each of the nine integrations in `data-refresh` can run on its own timer. An enabled dedicated timer takes precedence unless both timers predate migration 237. Pausing or removing it leaves the job on the combined schedule. The seven new kinds use `integration_enabled` and keep `enabled` false so an older binary skips them. Existing cron expressions, calendar recurrences and direct sync responses stay unchanged.
+Each of the nine integrations in `data-refresh` can run on its own timer. An enabled dedicated timer takes precedence unless both timers predate migration 237. Pausing or removing it leaves the job on the combined schedule. Migration 239 stores the seven new kinds in `integration_schedules`. On rollback, older servers list and run only supported timers. Upgrading again restores the independent timers with their settings intact. Existing cron expressions, calendar recurrences and direct sync responses stay unchanged.
 
 | State and event | Action |
 | --- | --- |
 | Google Business Profile or ChatGPT Ads and combined timers both predate migration 237 | Keep both times across edits. Recreating either timer gives the dedicated schedule precedence. |
 | Due, unchanged schedule, idle integration | Advance the schedule and reserve each eligible child in one SQLite transaction. Use the live cron tick or the stored due instant for catch-up. Keep that UTC instant per project and child across edits and deletions. |
+| Combined and dedicated timers due at the same UTC instant | Advance them together before dispatch. A rollback during cron jitter then sees the next occurrence. |
 | Duplicate or older occurrence, or work already running | Skip that integration. Other children can proceed. |
 | Newer occurrence while waiting | Keep the oldest pending request if its schedule and connection still match. Otherwise replace it with the new occurrence. |
 | Another web analytics Property is ready | Recheck the schedule, active plan and connections before starting the next run. |
 | Edit or pause a sibling timer | Keep pending work on its original timer. A successful reservation stamps `last_refresh_reserved_at` and `last_run_at` together, and edits preserve both. |
 | Upgrade after a 7.172.0 timer fired | The old server changed only the firing time, so the reservation timestamp is missing or differs. If that time covers a pending or overdue sibling slot, skip the ambiguous dispatch. A delayed old timer can cover the following minute. The `ScheduledRefresh` warning `skip.ambiguous-legacy-dispatch` records the project, integration, due time and the other timer’s firing time. If the older server deletes that timer, SQLite keeps its firing time as a closed receipt for each surviving sibling integration. The next eligible slot runs normally. |
-| Pending at restart | After binding, recheck the owning schedule, connection and selection. Resume only if they still match and the next slot is in the future. |
+| Pending at restart | After binding, recheck the owning schedule, connection and selection. Resume only if they still match and the next slot is in the future. A rollback can rewrite an unchanged cron’s version, so unstarted work with a stale version is skipped on upgrade. |
 | Request started, even if its result is unknown | Close the receipt on restart. Never replay the request. |
 
 The [queue](../packages/canonry/src/refresh-queue.ts) dispatches up to three integrations per server through authenticated in-process requests. A queued response holds its place until the worker settles. GA4 and web analytics complete within their existing requests. Dedicated GBP and OpenAI Ads keep their direct run handoffs and share the same occurrence check. The guarantee covers dispatch per scheduled occurrence on one server. Manual syncs and provider-level HTTP retries remain separate.
