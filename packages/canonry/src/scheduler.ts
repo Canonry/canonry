@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import cron, { type ScheduledTask } from 'node-cron'
 import { and, eq, inArray, isNotNull, notExists, sql } from 'drizzle-orm'
-import { queueRunIfProjectIdle, nextRunFromCron, nextRunFromSchedule, ensureCurrentQueryBasketRevision, hasOutstandingProviderBatch, latestQueryBasketRevision, schedulerRunsCron } from '@canonry/canonry-api-routes'
+import { queueRunIfProjectIdle, reconciledRunAt, nextRunFromCron, nextRunFromSchedule, ensureCurrentQueryBasketRevision, hasOutstandingProviderBatch, latestQueryBasketRevision, schedulerRunsCron } from '@canonry/canonry-api-routes'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { gbpLocations, schedules, projects, runs, siteCrawlRunRequests } from '@canonry/canonry-db'
 import type { CalendarRecurrence, ProviderName, ProviderRouteFamily, LocationContext, SchedulableRunKind } from '@canonry/canonry-contracts'
@@ -356,7 +356,7 @@ export class Scheduler {
   private startSchedule(schedule: typeof schedules.$inferSelect): void {
     // Capture nextRunAt before registration so the check uses the stored DB
     // value, not a value that registerCronTask might have modified.
-    const missedRunAt = schedule.nextRunAt
+    const missedRunAt = reconciledRunAt(schedule)
     const recurrence = scheduleRecurrence(schedule)
     const registered = this.registerCronTask(schedule, recurrence ? { preserveNextRunAt: true } : {})
 
