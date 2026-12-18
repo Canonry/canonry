@@ -87,8 +87,18 @@ export function mentionRankingAnswerBody(text: string | null): string {
 function possibleNames(text: string): string[] {
   // A line break can separate two recommendations. Never join adjacent bullets.
   const names: string[] = []
+  let serviceList = false
   for (const line of text.split('\n')) {
     if (!line.trim()) continue
+    // A service menu has the same markdown as a list of businesses. Its
+    // labels alone cannot establish a new identity. Known names still match
+    // the full prose below, as do names established by other recommendations.
+    const bullet = /^\s*(?:[-*•]|\d+[.)])\s+/u.test(line)
+    if (!bullet) {
+      const heading = line.replaceAll('**', '').trim()
+      serviceList = /(?:^#{0,6}\s*|\b(?:following|available|our|these|offers|provides|typical|common)\s+)(?:services|procedures|treatments|features|fees|prices|pricing|rates|packages)(?: include)?[.:]?$/iu.test(heading)
+    }
+    if (bullet && serviceList) continue
     const bare = /^(?:[-*•]|\d+[.)])\s+([^*:]{3,52})$/u.exec(line.trim())?.[1]
     if (bare) names.push(bare.trim())
     for (const match of line.matchAll(recommendation)) names.push(match[1]!)
@@ -148,7 +158,10 @@ export async function rankMentionedCompetitors(
 ): Promise<{ mostMentioned: MentionedCompetitor[]; competitorMentions: number; competitorCount: number }> {
   const own = compileBrandAliases(ranking.ownNames)
   const owned = [options.project.domain, ...(options.project.domains ?? [])]
-  const excluded = new Set(sourceNames)
+  // A rejected spelling must not return via a new link label or as an
+  // uncited competitor. Explicit aliases and canonical domain names still win.
+  const blocked = new Set(options.tracked.flatMap(row => (row.blockedAliases ?? []).map(brandKeyFromText)))
+  const excluded = new Set([...sourceNames, ...blocked])
   const sites = new Map<string, Site>()
   const byDomain = new Map(candidates.map(row => [row.domain, row]))
   const tracked = new Map(options.tracked.map(row => [normalizeCompetitorDomain(row.domain), row]))
@@ -178,7 +191,7 @@ export async function rankMentionedCompetitors(
     // must neither merge those companies nor rename a tracked business.
     const approved = compileBrandAliases(aliases)
     const aligned = paired.filter(item => approved.keys.has(brandKeyFromText(item.name))
-      || hasDomainLabelAffinity(item.name, domain, identityKeys))
+      || (!blocked.has(brandKeyFromText(item.name)) && hasDomainLabelAffinity(item.name, domain, identityKeys)))
     if (!trusted && !aligned.length) continue
     aliases.push(...aligned.map(item => item.name))
     const name = (trusted ? aligned.at(0) : aligned.find(item => brandKeyFromText(item.name) !== brandKeyFromText(domainName)))?.name
@@ -215,6 +228,17 @@ export async function rankMentionedCompetitors(
       if (!sites.has(key) && aliasOccurrencesAsWritten(known, name).size) continue
       names.set(key, name)
     }
+  }
+  // A product heading (e.g. GAF Present) often repeats its brand in
+  // prose. Fold only independently discovered, cited brands. A
+  // shared word such as Bright in Bright Dental is insufficient on its own.
+  const citedLabels = new Set(candidates.map(row => brandKeyFromText(brandLabelFromDomain(row.domain))))
+  for (const [key, name] of names) {
+    if (sites.has(key)) continue
+    const [first, second] = name.split(/\s+/u)
+    if (!first || !second) continue
+    const prefix = brandKeyFromText(first)
+    if (names.has(prefix) && citedLabels.has(prefix)) names.delete(key)
   }
   const matcher = compileBrandAliases([...sites.keys(), ...names.keys(), ...own.keys])
   const rows = new Map<string, MentionedCompetitor>()

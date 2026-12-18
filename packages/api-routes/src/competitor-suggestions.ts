@@ -11,6 +11,7 @@ import {
   normalizeCompetitorDomain,
   parseWindow,
   surfaceClassFromCompetitorType,
+  type CompetitorIdentityInput,
   type CompetitorSuggestionsResponse,
   validationError,
 } from '@canonry/canonry-contracts'
@@ -96,11 +97,11 @@ export async function competitorSuggestionRoutes(app: FastifyInstance) {
     }))
     const pins = readMarketCompetitorPins(app.db, project.id)
     const marketNames = readMarketCompetitorNames(app.db, project.id)
-    const trackedByDomain = new Map<string, { domain: string; aliases: string[] }>()
-    for (const competitor of storedTracked) trackedByDomain.set(competitor.domain, { domain: competitor.domain, aliases: [...competitor.aliases] })
+    const trackedByDomain = new Map<string, CompetitorIdentityInput>()
+    for (const { domain, aliases, blockedAliases } of storedTracked) trackedByDomain.set(domain, { domain, aliases, blockedAliases })
     for (const pin of pins) {
       const existing = trackedByDomain.get(pin.domain)
-      if (existing) existing.aliases = [...new Set([...existing.aliases, ...pin.names])]
+      if (existing) existing.aliases = [...new Set([...(existing.aliases ?? []), ...pin.names])]
       else trackedByDomain.set(pin.domain, { domain: pin.domain, aliases: [...pin.names] })
     }
     const tracked = [...trackedByDomain.values()]

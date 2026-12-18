@@ -189,6 +189,34 @@ describe('buildCompetitorSuggestions', () => {
     expect(result.unresolvedNames).toEqual([])
   })
 
+  it('keeps independently recommended businesses even when priced or sharing a prefix', async () => {
+    const result = await buildCompetitorSuggestions({
+      project, minAnswers: 1, mentionRanking: { ownNames: [project.label], limit: 10 },
+      classifications: new Map(), claimedCompetitorAdds: new Set(), tracked: [],
+      answers: [
+        answer('a1', 'run-1', '1. **Park Dental**: $199 for new patients.\n2. **Ross Dentistry**: $189 for new patients.', []),
+        answer('a2', 'run-1', 'I recommend **AAA** for roadside assistance.', []),
+        answer('a3', 'run-2', 'I recommend **AAA Dental** for emergency care.', []),
+      ],
+    })
+    expect(result.mostMentioned.map(row => row.name).sort()).toEqual(['AAA', 'AAA Dental', 'Park Dental', 'Ross Dentistry'])
+    expect(result.competitorMentions).toBe(4)
+  })
+
+  it('counts products under their independently named brand once per answer', async () => {
+    const result = await buildCompetitorSuggestions({
+      project, minAnswers: 1, mentionRanking: { ownNames: [project.label], limit: 10 },
+      classifications: new Map(), claimedCompetitorAdds: new Set(), tracked: [],
+      answers: [
+        answer('a1', 'run-1', '1. **GAF Present** helps roofing teams present estimates in the home. ([gaf.com](https://www.gaf.com/en-us/contractors))', ['gaf.com']),
+        answer('a2', 'run-1', '* **GAF Present:** If you install GAF materials, you can include product information in the proposal.', []),
+        answer('a3', 'run-2', 'I recommend **GAF** for contractors who need measurements. **GAF QuickMeasure** provides roof reports.', []),
+      ],
+    })
+    expect(result.mostMentioned.map(row => [row.name, row.answerCount])).toEqual([['GAF', 3]])
+    expect(result.competitorMentions).toBe(3)
+  })
+
   it('keeps anchored names on their own domains and leaves unrelated names unresolved', async () => {
     const result = await buildCompetitorSuggestions({
       project,
