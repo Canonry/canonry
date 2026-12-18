@@ -309,11 +309,15 @@ test('outside the public demo an advanced project renders no tag', async () => {
 // ── Embed ──
 
 test('an embed identifies the requested project and keeps operator actions hidden', async () => {
-  const { doc } = await renderAt('/projects/project_harbor', { embed: true, configureFixture: withDisplayNames })
+  const path = '/projects/project_harbor'
+  const checks = { name: 'AI Visibility checks' }
+  const operator = await renderAt(path, { configureFixture: withDisplayNames })
+  expect(renderedRoles(operator.doc).getByRole('group', checks)).toBeTruthy()
+  const { doc } = await renderAt(path, { embed: true, configureFixture: withDisplayNames })
 
   expect([...doc.querySelectorAll('h1')].map(heading => heading.textContent)).toEqual(['Harbor Legal Group'])
   expect(doc.querySelector('.page-header')?.textContent).toContain('harborlegal.com')
-  expect(doc.querySelector('[data-project-actions]')).toBeNull()
+  expect(renderedRoles(doc).queryByRole('group', checks)).toBeNull()
 })
 
 // ── Section tabs ──
