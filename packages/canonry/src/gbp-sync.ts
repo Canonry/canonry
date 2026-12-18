@@ -186,11 +186,31 @@ export async function executeGbpSync(
       )
     }
 
+    // Resolve the admitted selection before OAuth yields. A reconnect or edit
+    // during refresh must never redirect this run or receive the old token.
+    const wanted = opts.locationNames?.length ? new Set(opts.locationNames) : undefined
+    const selectedLocations = () => db.select().from(gbpLocations)
+      .where(and(eq(gbpLocations.projectId, projectId), eq(gbpLocations.selected, true)))
+      .orderBy(gbpLocations.id).all().filter(row => !wanted || wanted.has(row.locationName))
+    let locationRows = selectedLocations()
+    if (!locationRows.length) {
+      throw withOutcomeReason(new Error(GBP_NO_SELECTED_LOCATIONS_ERROR), OutcomeReasonCodes.PROPERTY_NOT_FOUND)
+    }
+
     // Refresh the access token if it's within 5 minutes of expiry.
     let accessToken = conn.accessToken!
     const expiresAt = conn.tokenExpiresAt ? new Date(conn.tokenExpiresAt).getTime() : 0
     if (Date.now() > expiresAt - 5 * 60 * 1000) {
-      const tokens = await refreshAccessToken(clientId, clientSecret, conn.refreshToken)
+      const grant = conn.grantId ?? conn.createdAt
+      const refreshToken = conn.refreshToken
+      const tokens = await refreshAccessToken(clientId, clientSecret, refreshToken)
+      const current = getGoogleConnection(opts.config, project.canonicalDomain, 'gbp')
+      const latest = selectedLocations()
+      if (!current || (current.grantId ?? current.createdAt) !== grant || current.refreshToken !== refreshToken
+        || latest.length !== locationRows.length || latest.some((row, i) => row.id !== locationRows[i]?.id
+          || row.accountName !== locationRows[i]?.accountName || row.locationName !== locationRows[i]?.locationName)) {
+        throw withOutcomeReason(new Error('Business Profile connection or locations changed during authorization'), OutcomeReasonCodes.NOT_CONNECTED)
+      }
       accessToken = tokens.access_token
       patchGoogleConnection(opts.config, project.canonicalDomain, 'gbp', {
         accessToken: tokens.access_token,
@@ -201,19 +221,6 @@ export async function executeGbpSync(
       persistConfigPatch(opts.config)
     }
 
-    // Resolve which locations to sync: selected rows, optionally narrowed to
-    // an explicit locationNames subset (used for retrying a failed location).
-    let locationRows = db.select().from(gbpLocations)
-      .where(and(eq(gbpLocations.projectId, projectId), eq(gbpLocations.selected, true)))
-      .all()
-    if (opts.locationNames?.length) {
-      const wanted = new Set(opts.locationNames)
-      locationRows = locationRows.filter((l) => wanted.has(l.locationName))
-    }
-
-    if (locationRows.length === 0) {
-      throw withOutcomeReason(new Error(GBP_NO_SELECTED_LOCATIONS_ERROR), OutcomeReasonCodes.PROPERTY_NOT_FOUND)
-    }
     locationRows = await refreshSelectedLocationProfiles(db, projectId, accessToken, locationRows)
 
     const daysOfMetrics = opts.daysOfMetrics ?? DEFAULT_DAYS_OF_METRICS

@@ -242,6 +242,45 @@ describe('executeGbpSync — selected location profile refresh', () => {
   })
 })
 
+test.each(['grant', 'selection', 'unchanged'])('binds a GBP sync to its scope while OAuth refreshes (%s)', async change => {
+  const { db, tmpDir } = createTempDb()
+  try {
+    seedProject(db)
+    seedRun(db, 'refresh')
+    const config = testConfig()
+    const connections = config.google!.connections!
+    const current = connections[0]!
+    current.tokenExpiresAt = '2000-01-01T00:00:00.000Z'
+    const saveConfigPatch = vi.fn()
+    refreshAccessTokenMock.mockImplementationOnce(async () => {
+      if (change === 'grant') connections[0] = { ...current, grantId: 'replacement', accessToken: 'new-grant' }
+      if (change === 'selection') {
+        db.update(gbpLocations).set({ selected: false }).run()
+        const first = db.select().from(gbpLocations).get()!
+        db.insert(gbpLocations).values({ ...first, id: 'other', locationName: 'locations/67890', selected: true }).run()
+      }
+      return { access_token: 'old-grant', expires_in: 3600 }
+    })
+    const result = executeGbpSync(db, 'refresh', 'proj_gbp', { config, saveConfigPatch })
+    if (change === 'unchanged') {
+      await expect(result).resolves.toBe(true)
+      expect(connections[0]!.accessToken).toBe('old-grant')
+      expect(saveConfigPatch).toHaveBeenCalledOnce()
+      expect(fetchDailyMetricsMock).toHaveBeenCalledOnce()
+    } else {
+      await expect(result).rejects.toThrow('Business Profile connection or locations changed during authorization')
+      expect(db.select().from(runs).get()?.status).toBe('failed')
+      expect(connections[0]!.accessToken).toBe(change === 'grant' ? 'new-grant' : 'tok')
+      expect(saveConfigPatch).not.toHaveBeenCalled()
+      expect(listLocationsMock).not.toHaveBeenCalled()
+      expect(fetchDailyMetricsMock).not.toHaveBeenCalled()
+    }
+  } finally {
+    db.$client.close()
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+})
+
 describe('executeGbpSync when a location is deselected mid-sync', () => {
   test('writes nothing for it, so a deselect that already cleared its data stays cleared', async () => {
     const { db, tmpDir } = createTempDb()
