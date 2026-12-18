@@ -400,8 +400,8 @@ test('migrate v43 backfills bing_url_inspections.in_index from stored crawl sign
     },
   ]).run()
 
-  // With version tracking, migrations don't replay.  Delete v43+
-  // records so only the backfill (v43) and later versions re-run.
+  // Rewind to before v43. The v239 view cannot exist when v53 rebuilds schedules.
+  db.run(sql`DROP VIEW all_schedules`)
   db.run(sql.raw(`DELETE FROM _migrations WHERE version >= 43`))
 
   migrate(db)
