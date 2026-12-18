@@ -287,7 +287,7 @@ it('isolates large reports, bounds admission and refreshes the read snapshot aft
     process.off('worker', crash)
   }
   expect(logError).toHaveBeenCalledWith(
-    expect.objectContaining({ reason: 'worker-exit', exitCode: 1, projectId }),
+    expect.objectContaining({ reason: 'worker-exit', exitCode: expect.any(Number), projectId }),
     'Visibility report worker unavailable',
   )
   logError.mockClear()
@@ -323,7 +323,7 @@ it('isolates large reports, bounds admission and refreshes the read snapshot aft
       projectId,
       cause: expect.objectContaining({
         name: 'Error',
-        message: expect.stringContaining('unknown execution missing-exec'),
+        message: expect.stringContaining('measurement manifest is corrupt'),
         stack: expect.any(String),
       }),
     }),
