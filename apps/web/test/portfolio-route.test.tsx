@@ -830,7 +830,7 @@ test.each([false, true])('a Simple project retains its overview with or without 
   expect(html).not.toContain('Latest signals')
 })
 
-test.each([false, true])('Simple query evidence stays open with its class and signal controls (embed: %s)', async embed => {
+test.each([false, true])('Simple query evidence stays open with both signals (embed: %s)', async embed => {
   const html = await renderAt(
     '/projects/project_citypoint',
     embed ? { enabled: true } : undefined,
@@ -843,7 +843,6 @@ test.each([false, true])('Simple query evidence stays open with its class and si
   expect(section!.querySelector('.evidence-table')).not.toBeNull()
   expect(section!.textContent).toContain('Mentions')
   expect(section!.textContent).toContain('Citations')
-  expect(section!.textContent).toContain('All queries')
   if (embed) expect(section!.textContent).not.toContain('Manage queries')
 })
 
@@ -919,9 +918,9 @@ test.each([false, true])('a clean Simple dashboard shows older saved results imm
   const doc = new DOMParser().parseFromString(html, 'text/html')
   const evidence = doc.querySelector<HTMLDetailsElement>('#evidence-section')
   expect(evidence?.open).toBe(true)
-  expect((within(evidence!).getByLabelText('Query class') as HTMLSelectElement).value).toBe('all')
+  if (!embed) expect((within(evidence!).getByLabelText('Query class') as HTMLSelectElement).value).toBe('all')
   expect(evidence?.querySelector('.evidence-table')?.textContent).toContain('Older saved query')
-  expect(evidence?.querySelector('.evidence-table')?.textContent).toContain('Unclassified')
+  if (!embed) expect(evidence?.querySelector('.evidence-table')?.textContent).toContain('Unclassified')
   expectTrendChartFirst(html)
   expect(doc.querySelector('select[aria-label="Query type"]')).toBeNull()
   expect(html).not.toContain('frozen query classification')
@@ -2004,7 +2003,7 @@ test.each([false, true])('ainyc\'s Simple overview opens on the trend chart, wit
   expectTrendChartFirst(html)
   // The trend is the first evidence card, then the other cards in page order.
   const at = (title: string) => html.indexOf(`class="av-card-title">${title}<`)
-  const competitive = at('Where competitors are winning')
+  const competitive = at(embed ? 'Mention share' : 'Where competitors are winning')
   expect(at('AI answers over time')).toBeGreaterThan(-1)
   expect(at('AI answers over time')).toBeLessThan(competitive)
   expect(competitive).toBeLessThan(html.indexOf('Query evidence'))
@@ -3794,7 +3793,10 @@ test('Property details is offered only for a published Advanced Property scope o
   expect(wholeSite).not.toContain('/properties/')
 
   const embedded = await renderAt(propertyPath, { enabled: true, projectTabs: ['overview'] }, { plan: measurementPlanV2Response(4), visibilityReport: propertyScopeReport() })
-  expect(embedded).toContain('aria-label="AI visibility results"')
+  // A cached operator plan and a property link must not replace the embedded
+  // project overview with a single property's report.
+  expectTrendChartFirst(embedded)
+  expect(embedded).not.toContain('aria-label="AI visibility results"')
   expect(embedded).not.toContain('/properties/')
 
   // Simple projects keep their own overview; there is no Property to open.

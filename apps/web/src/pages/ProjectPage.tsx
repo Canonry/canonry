@@ -1262,7 +1262,7 @@ function ProjectPageContent({
   // link, bookmark and reload — at hundreds of markets, re-picking one after
   // every navigation IS the interaction. `search` stays local: it changes on
   // every keystroke and belongs in neither the URL nor the history stack.
-  const urlMeasurementView = parseMeasurementViewSearch(projectSearchParams)
+  const urlMeasurementView = parseMeasurementViewSearch(isEmbed() ? {} : projectSearchParams)
   const [advancedMeasurementSearch, setAdvancedMeasurementSearch] = useState<string | undefined>(undefined)
   // Sort is a within-view refinement, not what the page is ABOUT, so it stays
   // in component state rather than the URL alongside scope and class.
@@ -1307,7 +1307,9 @@ function ProjectPageContent({
     staleTime: 0,
     refetchOnMount: 'always',
   })
-  const activeMeasurementPlan = activeMeasurementPlanQuery.data?.active ?? null
+  // Disabled plan reads can still return cached operator data. The embedded
+  // view must use the same project-wide scope on warm and cold loads.
+  const activeMeasurementPlan = isEmbed() ? null : activeMeasurementPlanQuery.data?.active ?? null
 
   // A bookmark outlives the group it names. Once the plan has actually loaded
   // and we can see which groups exist, a URL naming one that does not is
@@ -1411,9 +1413,10 @@ function ProjectPageContent({
   const isPortfolioQueriesLoading = portfolioQueriesQuery.isPending && !hasCachedPortfolioQueries
   const isPortfolioQueriesError = portfolioQueriesQuery.isError && !hasCachedPortfolioQueries
   const hasCachedAdvancedMeasurementReport = advancedMeasurementReportQuery.data !== undefined
+  const measurementSetup = isEmbed() ? undefined : measurementSetupQuery.data
   const advancedMeasurementMode = resolveAdvancedMeasurementMode({
-    activePlanSchemaVersion: measurementSetupQuery.data?.activeSchemaVersion ?? activeMeasurementPlanSchemaVersion,
-    hasDraft: measurementSetupQuery.data?.draft !== null && measurementSetupQuery.data?.draft !== undefined,
+    activePlanSchemaVersion: measurementSetup?.activeSchemaVersion ?? activeMeasurementPlanSchemaVersion,
+    hasDraft: measurementSetup?.draft !== null && measurementSetup?.draft !== undefined,
   })
   const isSimpleOverview = advancedMeasurementMode.surface === 'simple-overview'
   // Demo only: it tells a visitor switching projects why this one looks different.
@@ -2175,14 +2178,6 @@ function ProjectPageContent({
     }
   }
 
-  // Overview's date range: only an Advanced portfolio's explicit historical
-  // range, shown in the embed header. Simple shows no range label: its cards
-  // read different windows (latest sweep, the chart's own window), so no one
-  // label is true of the page. An Advanced range is a filter token in the
-  // operator's results toolbar.
-  const overviewRangeLabel = tab === 'overview' && !isSimpleOverview && (visibilitySelection.from || visibilitySelection.to)
-    ? `${visibilitySelection.from?.slice(0, 10) ?? 'First measurement'} to ${visibilitySelection.to?.slice(0, 10) ?? 'Latest measurement'}`
-    : null
   const scopeSlotContent = renderScopeSlot()
   const competitorLandscapeCard = competitorLandscapeAvailable ? (
     <CompetitorLandscape
@@ -2281,9 +2276,6 @@ function ProjectPageContent({
             <p className="page-subtitle">
               {model.project.canonicalDomain} · {model.contextLabel}
             </p>
-          </div>
-          <div className={managedSweeps ? 'page-header-right min-w-0 flex-wrap sm:shrink sm:justify-end' : 'page-header-right'}>
-            {overviewRangeLabel !== null ? <p className="text-copy-14 text-muted">{overviewRangeLabel}</p> : null}
           </div>
         </div>
       ) : (
