@@ -37,7 +37,7 @@ export const SchedulableRunKinds = schedulableRunKindSchema.enum
 
 /** Integration jobs dispatched by data-refresh, in dispatch order. */
 export const refreshKinds = [
-  SchedulableRunKinds['gsc-sync'], SchedulableRunKinds['bing-inspect-sitemap'], SchedulableRunKinds['bing-sync'],
+  SchedulableRunKinds['gsc-sync'], SchedulableRunKinds['bing-sync'], SchedulableRunKinds['bing-inspect-sitemap'],
   SchedulableRunKinds['ga-sync'], SchedulableRunKinds['gbp-sync'], SchedulableRunKinds['ads-sync'],
   SchedulableRunKinds['google-ads-sync'], SchedulableRunKinds['gtm-sync'], SchedulableRunKinds['web-analytics-sync'],
 ] as const

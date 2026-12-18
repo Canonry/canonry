@@ -1321,7 +1321,7 @@ export async function createServer(opts: {
   const getRefreshRevision: RefreshRevision = (projectId, kind, domain) =>
     refreshRevision(opts.db, projectId, kind, domain, opts.config);
   const refreshQueue = new RefreshQueue(opts.db, getRefreshRevision, (name, kind, now) =>
-    refreshIntegration(refreshClient, name, kind, now));
+    refreshIntegration(refreshClient, name, kind, now), opts.config);
   // Releases the backlinks schedule asked POST /backlinks/syncs for, so the
   // release sync that request starts reports a scheduled trigger.
   const scheduledBacklinkReleases = new Set<string>();
@@ -2189,7 +2189,7 @@ export async function createServer(opts: {
       })();
     },
     getRefreshRevision,
-    onDataRefreshRequested: () => refreshQueue.wake(),
+    onDataRefreshRequested: refreshQueue.wake,
     onBacklinksSyncRequested: (projectName) => {
       void syncLatestReleaseOnSchedule(projectName, {
         db: opts.db,
@@ -3899,6 +3899,7 @@ export async function createServer(opts: {
             finished?.status === RunStatuses.completed ||
             finished?.status === RunStatuses.partial
           ) {
+            refreshQueue.releaseBingKey();
             return maybeRefreshGscCoverage(
               opts.db,
               opts.config,

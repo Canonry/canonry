@@ -1,8 +1,11 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
-import { and, eq, inArray, isNotNull, isNull, lte, or } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, isNull, lte, ne, notInArray, or, type SQL } from 'drizzle-orm'
 import { conflict, describeError, isRefreshKind, isScheduleEnabled, refreshKinds, serializeRunError, RunStatuses, RunTriggers, SchedulableRunKinds, type RefreshKind, type RunKind } from '@canonry/canonry-contracts'
 import { projects, runs, scheduledRefreshes as receipts, schedules, type DatabaseClient } from '@canonry/canonry-db'
+import { deferUntilBingLaneIdle } from './bing-job-lane.js'
+import type { CanonryConfig } from './config.js'
+import { credentialGateKey } from './inspect-rate-gate.js'
 import { syncRunInState } from './sync-claim.js'
 import { createLogger } from './logger.js'
 
@@ -77,14 +80,19 @@ interface Dispatch {
   name: string
   claimed: boolean
   worker?: Promise<unknown>
+  bingKey?: string
 }
 
+const bingSync = SchedulableRunKinds['bing-sync']
+const bingInspect = SchedulableRunKinds['bing-inspect-sitemap']
 const pending = and(isNull(receipts.startedAt), isNull(receipts.finishedAt))
 
 /** One bounded queue per server. SQLite holds the backlog. Only the injected
  * request can consume its own claim, even during a concurrent manual POST. */
 export class RefreshQueue {
   private readonly scope = new AsyncLocalStorage<Dispatch>()
+  private readonly activeBingKeys = new Set<string>()
+  private wakeQueued = false
   private active = 0
   private stopped = false
 
@@ -92,6 +100,7 @@ export class RefreshQueue {
     private readonly db: DatabaseClient,
     private readonly revision: RefreshRevision,
     private readonly dispatch: (project: string, kind: RefreshKind, now: Date) => Promise<void>,
+    private readonly config: CanonryConfig,
   ) {}
 
   recover(): void {
@@ -136,6 +145,15 @@ export class RefreshQueue {
     if (context?.claimed) context.worker = worker
   }
 
+  /** Follow-up Google coverage keeps the global slot but no longer uses Bing. */
+  releaseBingKey(): void {
+    const context = this.scope.getStore()
+    if (!context?.bingKey) return
+    this.activeBingKeys.delete(context.bingKey)
+    delete context.bingKey
+    this.wake()
+  }
+
   /** Recheck the owner and selection between sources or after waiting for a Bing lane. */
   canStart(runId?: string): boolean {
     const context = this.scope.getStore()
@@ -148,17 +166,72 @@ export class RefreshQueue {
     return false
   }
 
-  wake(): void {
+  private oldestPending(filter?: SQL) {
+    return this.db.select({ row: receipts, domain: projects.canonicalDomain }).from(receipts)
+      .innerJoin(projects, eq(projects.id, receipts.projectId)).where(and(pending, filter))
+      .orderBy(receipts.dueAt).limit(1).get()
+  }
+
+  private nextReceipt(keys: ReadonlyMap<string, string>) {
+    const blocked = [...keys].filter(([, key]) => this.activeBingKeys.has(key)).map(([domain]) => domain)
+    const laneFree = blocked.length ? or(
+      notInArray(receipts.kind, [bingSync, bingInspect]), notInArray(projects.canonicalDomain, blocked),
+    ) : undefined
+    const deferredInspections: string[] = []
+    for (;;) {
+      const next = this.oldestPending(and(laneFree, deferredInspections.length ? or(
+        ne(receipts.kind, bingInspect), notInArray(projects.canonicalDomain, deferredInspections),
+      ) : undefined))
+      if (!next) return
+      const { row, domain } = next
+      const key = row.kind === bingSync || row.kind === bingInspect ? keys.get(domain) : undefined
+      if (key && row.kind === bingInspect) {
+        // Keep inspections pending while the lane is busy. A sync may join a
+        // manual job's lane so it goes ahead of other waiting inspections.
+        const domains = [...keys].filter(([, candidate]) => candidate === key).map(([host]) => host)
+        if (deferUntilBingLaneIdle(key, this.wake)
+          || this.oldestPending(and(eq(receipts.kind, bingSync), inArray(projects.canonicalDomain, domains)))) {
+          deferredInspections.push(...domains)
+          continue
+        }
+      }
+      return { row, key }
+    }
+  }
+
+  // Let timers firing together reserve their receipts before choosing a job.
+  readonly wake = (): void => {
+    if (this.wakeQueued || this.stopped || this.active >= 3) return
+    this.wakeQueued = true
+    setImmediate(() => {
+      this.wakeQueued = false
+      if (this.stopped) return
+      try {
+        this.drain()
+      } catch (err) {
+        log.error('queue.failed', { error: describeError(err) })
+      }
+    })
+  }
+
+  private drain(): void {
+    // Match runBingJob's first connection for the project's exact canonical domain.
+    const keys = new Map<string, string>()
+    for (const { domain, apiKey } of this.config.bing?.connections ?? []) {
+      if (!keys.has(domain)) keys.set(domain, apiKey && credentialGateKey('bing', apiKey))
+    }
     while (!this.stopped && this.active < 3) {
-      const row = this.db.select().from(receipts).where(pending).orderBy(receipts.dueAt).get()
-      if (!row) return
+      const next = this.nextReceipt(keys)
+      if (!next) return
+      const { row, key } = next
       const name = this.current(row)
       const now = new Date()
       const start = !!name && !busy(this.db, row.projectId, row.kind)
       const claimed = this.db.update(receipts).set(start ? { startedAt: now.toISOString() } : { finishedAt: now.toISOString() })
         .where(and(eq(receipts.id, row.id), pending)).run()
       if (!claimed.changes || !start || !name) continue
-      const context: Dispatch = { receipt: row, name, claimed: false }
+      const context: Dispatch = { receipt: row, name, claimed: false, bingKey: key }
+      if (key) this.activeBingKeys.add(key)
       this.active++
       void this.scope.run(context, async () => {
         try {
@@ -167,10 +240,11 @@ export class RefreshQueue {
           await context.worker
         }
       }).finally(() => {
+        if (context.bingKey) this.activeBingKeys.delete(context.bingKey)
         this.active--
         if (this.stopped) return
         this.db.update(receipts).set({ finishedAt: new Date().toISOString() }).where(eq(receipts.id, row.id)).run()
-        setImmediate(() => this.wake())
+        this.wake()
       }).catch((err: unknown) => log.error('dispatch.failed', { kind: row.kind, error: describeError(err) }))
     }
   }
