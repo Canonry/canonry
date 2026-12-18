@@ -829,7 +829,15 @@ function breakdown(
         citationCoverage: citations,
       }
     }).sort((left, right) => compareText(left.label, right.label) || compareText(left.id, right.id))
-  const providers = [...new Set(candidates.map(candidate => candidate.slot.provider))].sort(compareText).map(provider => {
+  return { properties, groups, providers: providerBreakdown(candidates, definition, targets) }
+}
+
+function providerBreakdown(
+  candidates: readonly Candidate[],
+  definition: VisibilityReportDefinitionInput,
+  targets = targetMap(definition),
+) {
+  return [...new Set(candidates.map(candidate => candidate.slot.provider))].sort(compareText).map(provider => {
     const metrics = coverageSummary(candidates.filter(candidate => candidate.slot.provider === provider), definition, targets)
     return {
       provider,
@@ -839,7 +847,6 @@ function breakdown(
       citationCoverage: metrics.citationCoverage,
     }
   })
-  return { properties, groups, providers }
 }
 
 function fingerprint(value: unknown): string {
@@ -1131,7 +1138,8 @@ export function buildVisibilityReport(input: VisibilityReportReaderInput): Visib
     runCandidates.set(run.id, byClass)
   }
 
-  // Every class population gets its own comparison; nothing is pooled.
+  const selectedCandidates = selectedRun && runCandidates.get(selectedRun.id)
+  // Every class population gets its own comparison.
   const basis = input.previous === undefined ? undefined : comparisonBasis(selectedRun, input.previous, input.selection, classes)
   const populations = classes.map(queryClass => {
     if (!selectedRun) {
@@ -1140,7 +1148,7 @@ export function buildVisibilityReport(input: VisibilityReportReaderInput): Visib
         ? empty
         : { ...empty, comparison: populationComparison(basis, empty.summary, input.selection, queryClass) }
     }
-    const selected = runCandidates.get(selectedRun.id)?.get(queryClass) ?? []
+    const selected = selectedCandidates?.get(queryClass) ?? []
     const trend = runs.map((run, index) => {
       const candidates = runCandidates.get(run.id)?.get(queryClass) ?? []
       // Trend points expose only answer/query coverage. Do not rebuild the
@@ -1204,6 +1212,11 @@ export function buildVisibilityReport(input: VisibilityReportReaderInput): Visib
     scopeOptions: definition.scopeOptions,
     filterOptions: filterOptions(definition, input.selection, selectedRun),
     populations,
+    // Simple slots belong to one class. Advanced assignments can share an
+    // answer across classes and give it different target identities.
+    ...(input.mode === 'simple' && input.selection.queryClass === 'all' && selectedCandidates
+      ? { allQueryProviders: providerBreakdown([...selectedCandidates.values()].flat(), definition) }
+      : {}),
   })
 }
 

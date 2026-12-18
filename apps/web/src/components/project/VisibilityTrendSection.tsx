@@ -1155,9 +1155,9 @@ function spokenMetricLabel(metric: MetricChoice, scope: MentionShareScope): stri
 }
 
 /** The title's ⓘ: what each metric counts, in one line apiece. */
-function trendTitleHelp(scope: MentionShareScope): string {
-  return 'Mentioned = share of answers that name you. Cited = share that link to your site. '
-    + `Mention share = your share of tracked-brand mentions in ${scope === 'non-brand' ? 'non-brand answers' : 'all answers'}.`
+function trendTitleHelp(scope?: MentionShareScope): string {
+  const coverage = 'Mentioned = share of answers that name you. Cited = share that link to your site.'
+  return scope ? `${coverage} Mention share = your share of tracked-brand mentions in ${mentionShareScopeLabel(scope)}.` : coverage
 }
 
 /**
@@ -1757,12 +1757,12 @@ export function VisibilityTrendSection({
   const [window, setWindow] = useState<MetricsWindow>('all')
   const [selectedMetric, setMetric] = useState<MetricChoice>('mentioned')
   const embedded = isEmbed()
-  const allowShare = !embedded || competitorDomains.length > 0
-  const metric = !allowShare && selectedMetric === 'mentionShare' ? 'mentioned' : selectedMetric
+  // The metrics API keeps mention share class-specific even on an all-query read.
+  const metric = embedded && selectedMetric === 'mentionShare' ? 'mentioned' : selectedMetric
   const [queryClass, setQueryClass] = useState<QueryClassFilter>('non-brand')
   // Mention share is non-brand by definition, so it reads the unsplit response
   // and the class toggle steps aside, as the series toggle does.
-  const showsClassControl = queryClassSplit && metric !== 'mentionShare'
+  const showsClassControl = !embedded && queryClassSplit && metric !== 'mentionShare'
   const requestedClass: QueryClassFilter = showsClassControl ? queryClass : 'all'
   // Default to the per-engine breakdown: the blended line hides that engines
   // disagree wildly (a brand cited heavily by one engine and ignored by
@@ -1912,14 +1912,14 @@ export function VisibilityTrendSection({
     ...buckets.filter(bucket => basketChangesInBucket(bucket, basketChanges).length > 0).map(bucket => bucket.startDate),
   ])].sort()
 
-  // The figure names its class once. Without the class control the label shows
+  // Outside embeds, the figure names its class once. Without the class control the label shows
   // it ("Mentioned · all queries"), and mention share's label carries its scope;
   // only beside the control, where the label is the bare metric, does the value
   // add the class for a screen reader.
   const readout = latestRate !== null && latestPlotted && (
     <div className="visibility-trend-current">
       <span className="visibility-trend-current-dot" style={{ backgroundColor: headlineDotColor }} aria-hidden="true" />
-      <span className="visibility-trend-current-label">{spokenLabel}{!showsClassControl && metric !== 'mentionShare' ? ` · ${requestedClass} queries` : ''}</span>
+      <span className="visibility-trend-current-label">{spokenLabel}{!embedded && !showsClassControl && metric !== 'mentionShare' ? ` · ${requestedClass} queries` : ''}</span>
       <span className="visibility-trend-current-value">{formatPercent(latestRate)}{showsClassControl ? <span className="sr-only"> · {requestedClass} queries</span> : null}</span>
       {trend?.rows.length === 1 && <InfoTooltip text="This view has one measurement point. A trend needs at least two comparable points." placement="bottom" />}
       {pointChange !== null && (
@@ -1933,7 +1933,7 @@ export function VisibilityTrendSection({
 
   const controls = (
     <div className="visibility-trend-controls">
-      <SegmentedRadioGroup options={allowShare ? METRIC_OPTIONS : METRIC_OPTIONS.filter(option => option.value !== 'mentionShare')} value={metric} onChange={setMetric} label="Metric" className="visibility-trend-metric-control" />
+      <SegmentedRadioGroup options={embedded ? METRIC_OPTIONS.filter(option => option.value !== 'mentionShare') : METRIC_OPTIONS} value={metric} onChange={setMetric} label="Metric" className="visibility-trend-metric-control" />
       {metric !== 'mentionShare' && (
         <SegmentedRadioGroup options={MODE_OPTIONS} value={mode} onChange={setMode} label="Series" />
       )}
@@ -2092,7 +2092,7 @@ export function VisibilityTrendSection({
           {/* A sibling of the heading, so the heading's name stays the title. */}
           <div className="inline-flex items-center">
             <h2 id={titleId} className="av-card-title">AI answers over time</h2>
-            <InfoTooltip text={trendTitleHelp(mentionShareScope)} />
+            <InfoTooltip text={trendTitleHelp(embedded ? undefined : mentionShareScope)} />
           </div>
           {latestPlotted ? <p className="av-card-meta">{formatBucketDateLabel(latestPlotted)}</p> : null}
         </div>

@@ -1149,7 +1149,8 @@ function ProjectPageContent({
     scope?: string
     class?: string
   }
-  const visibilitySelection = parseVisibilitySelection(projectSearchParams)
+  // Old links can carry operator filters. An embed always covers the whole site.
+  const visibilitySelection = parseVisibilitySelection(isEmbed() ? { queryClass: 'all' } : projectSearchParams)
   const measurementScoped = isMeasurementScoped(visibilitySelection)
   const embedProjectTabs = useMemo(() => effectiveEmbedProjectTabs(getEmbedConfig()), [])
   const queryLimit = useMemo(() => embedQueryLimit(getEmbedConfig()), [])
@@ -1481,7 +1482,7 @@ function ProjectPageContent({
   // The trend splits by query class only when there is something on each side
   // and a brand name the metrics route can classify with.
   const trendQueryClassSplit = useMemo(() => {
-    if (!compileQueryClassifier(effectiveBrandNames(model.project))) return false
+    if (isEmbed() || !compileQueryClassifier(effectiveBrandNames(model.project))) return false
     const classes = new Set(visibilityEvidence.map(row => classifyQuery(row.query)))
     return classes.has('branded') && classes.has('non-brand')
   }, [model.project, visibilityEvidence, classifyQuery])
@@ -1503,19 +1504,14 @@ function ProjectPageContent({
     return activeMeasurementPlan.plan.groups.find(group => group.stableKey === competitorLandscapeGroupKey)
   }, [activeMeasurementPlan, competitorLandscapeGroupKey])
   const inlineCompetitors = isEmbed() && isSimpleOverview
-  const [shareClass, setShareClass] = useState<'non-brand' | 'branded'>('non-brand')
-  // The selected period can include branded answers to queries since removed.
-  const embedClass = inlineCompetitors && compileQueryClassifier(effectiveBrandNames(model.project))
-    ? { value: shareClass, onChange: setShareClass }
-    : undefined
   const competitorLandscapeQueryInput = {
     client: heyClient,
     path: { name: projectName },
     query: {
       window: competitorLandscapeWindow,
-      queryClass: activeMeasurementPlanSchemaVersion === 2 && visibilitySelection.queryClass !== 'unknown'
+      queryClass: isEmbed() ? 'all' : activeMeasurementPlanSchemaVersion === 2 && visibilitySelection.queryClass !== 'unknown'
         ? visibilitySelection.queryClass
-        : inlineCompetitors ? embedClass?.value ?? 'all' : 'non-brand',
+        : 'non-brand',
       ...(competitorLandscapeGroupKey ? { groupKey: competitorLandscapeGroupKey } : {}),
       ...(isAdvancedAllMarkets ? { scope: 'all-markets' as const } : {}),
     },
@@ -2193,7 +2189,6 @@ function ProjectPageContent({
       window={competitorLandscapeWindow}
       landscape={competitorLandscapeQuery.data}
       embedProjectName={inlineCompetitors ? projectName : undefined}
-      embedClass={embedClass}
       pinnedFallback={competitorLandscapePinnedFallback}
       competitorAliases={competitorAliases}
       competitorAutoAliases={competitorAutoAliases}
@@ -2472,11 +2467,11 @@ function ProjectPageContent({
 
           {inlineCompetitors && competitorLandscapeCard && <div className="mb-6">{competitorLandscapeCard}</div>}
           {hasVisibilityBaseline && <>
-          {(!inlineCompetitors || competitorDomains.length > 0) && <section className="mb-6"><details className="av-history" open={!inlineCompetitors && competitorDomains.length > 0}>
+          {!isEmbed() && <section className="mb-6"><details className="av-history" open={competitorDomains.length > 0}>
             {/* The summary is the toggle, so it takes its name from the heading
                 alone; the check it reads is its description. */}
             <summary className="av-card-head" aria-labelledby={competitiveTitleId} aria-describedby={competitiveMetaId}>
-              <h2 id={competitiveTitleId} className="av-card-title">{inlineCompetitors ? 'Tracked competitors' : competitorDomains.length > 0 ? 'Where competitors are winning' : 'Compare competitors'}</h2>
+              <h2 id={competitiveTitleId} className="av-card-title">{competitorDomains.length > 0 ? 'Where competitors are winning' : 'Compare competitors'}</h2>
               <span className="inline-flex items-center gap-2">
                 <span id={competitiveMetaId} className="av-card-meta">Latest check</span>
                 <ChevronDown className="overview-disclosure-icon" size={16} aria-hidden="true" />
@@ -2552,7 +2547,7 @@ function ProjectPageContent({
             meta={inlineCompetitors && !hasVisibilityBaseline ? undefined : `${model.queryCounts.total} measured ${model.queryCounts.total === 1 ? 'query' : 'queries'}`}
             defaultOpen
           >
-            {model.project.locations.length > 0 && (
+            {!isEmbed() && model.project.locations.length > 0 && (
               <div className="filter-row mb-3" role="toolbar" aria-label="Location filters">
                 <button
                   className={`filter-chip ${locationFilter === undefined ? 'filter-chip-active' : ''}`}

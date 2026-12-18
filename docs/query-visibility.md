@@ -81,7 +81,8 @@ Query search changes the list, not the summary denominator.
 The API returns counts, rates, and unavailable states. The browser does not derive rates.
 
 Branded and non-brand queries remain separate populations.
-**All classes** shows separate sections, not a pooled score.
+**All classes** shows separate sections in the operator dashboard.
+For a Simple project with a measured run, `queryClass=all` also returns `allQueryProviders` with per-engine coverage across every query, including unclassified answers. Pagination leaves these totals unchanged.
 Historical simple results without a frozen classification appear under **Unclassified**.
 Unknown or incomplete evidence is not a measured zero.
 
@@ -158,7 +159,7 @@ The CLI accepts `research list --cursor <cursor>`. Its JSON output preserves the
 
 The operator's project-wide **Run AI sweep** remains admin-gated.
 Group and property selection does not start a scoped sweep.
-Embeds expose measured results, not query publication or saved research administration.
+Simple embedded dashboards show one set of results across all queries. The trend and competitor ranking use their selected periods. **By engine** shows the latest check. Open any query to read the saved answers. Query type, location comparisons and sentiment are available in the operator dashboard.
 
 ## CLI and MCP
 

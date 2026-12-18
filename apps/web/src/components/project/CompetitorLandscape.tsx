@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { getApiV1ProjectsByNameCompetitorSuggestionsOptions } from '@canonry/canonry-api-client/react-query'
 import type { CompetitorLandscapeResponse, CompetitorLandscapeRow as CompetitorLandscapeRowDto, ShareOfVoiceContext } from '@canonry/canonry-contracts'
 
-import { MENTION_CLASS_OPTIONS, MentionShareFigure, MentionShareTable } from './MentionShare.js'
+import { MentionShareFigure, MentionShareTable } from './MentionShare.js'
 import { heyClient } from '../../api.js'
 import { splitPercentSign } from '../../lib/format-helpers.js'
 import { siteCitationLabel } from '../../lib/project-evidence.js'
@@ -232,7 +232,7 @@ function MostMentionedCompetitors({ projectName, landscape, onRetry, details }: 
   const options = getApiV1ProjectsByNameCompetitorSuggestionsOptions({
     client: heyClient,
     path: { name: projectName },
-    query: { window: landscape.window, queryClass: landscape.filters.queryClass, minAnswers: 1, limit: 10 },
+    query: { window: landscape.window, queryClass: 'all', minAnswers: 1, limit: 10 },
   })
   const suggestions = useQuery({
     ...options,
@@ -252,7 +252,7 @@ function MostMentionedCompetitors({ projectName, landscape, onRetry, details }: 
   const totals = data?.mentionTotals
   if (suggestions.isError || !data?.mostMentioned || !totals
     || data.filters.minAnswers !== 1 || data.filters.limit !== 10 || data.project !== projectName || data.window !== landscape.window
-    || data.scope.kind !== 'project' || data.filters.queryClass !== landscape.filters.queryClass
+    || data.scope.kind !== 'project' || data.filters.queryClass !== 'all' || data.filters.groupKey !== null
     || data.evidence.answeredResults !== landscape.evidence.answeredResults
     || data.evidence.sourceResults !== landscape.evidence.sourceResults
     || data.runCount !== landscape.runCount || !landscape.runIds?.length
@@ -267,12 +267,12 @@ function MostMentionedCompetitors({ projectName, landscape, onRetry, details }: 
   }
   if (!data.mostMentioned.length || totals.totalMentions === 0) return <>
     <MentionShareFigure
-      scopeLabel={CLASS_WORD[data.filters.queryClass]}
+      scopeLabel="Your mentions"
       toneClass="text-secondary"
       figures={{
-        headline: 'No comparison',
+        headline: 'No competitors identified',
         numeric: false,
-        detail: `Your brand was mentioned in ${totals.projectMentions} of ${data.evidence.answeredResults} answers. No competitors identified.`,
+        detail: `${totals.projectMentions} of ${data.evidence.answeredResults} answers`,
       }}
     />
     <Disclosure items={details} />
@@ -285,7 +285,6 @@ function MostMentionedCompetitors({ projectName, landscape, onRetry, details }: 
       label: row.name, mentions: row.answerCount, isYou: false, share: row.answerCount / totalMentions,
     })),
   ].sort((a, b) => b.mentions - a.mentions)
-  const tone = data.filters.queryClass === 'non-brand' ? METRIC_TONE_TEXT_CLASS[mentionShareTone(projectShare * 100)] : 'text-secondary'
   const sites = data.mostMentioned.filter(row => row.domain && row.citingAnswers !== null)
   const citations = sites.length > 0 && data.evidence.sourceResults > 0 ? (
     <div>
@@ -300,8 +299,8 @@ function MostMentionedCompetitors({ projectName, landscape, onRetry, details }: 
   return <>
     <div className="mention-share">
       <MentionShareFigure
-        scopeLabel={CLASS_WORD[data.filters.queryClass]}
-        toneClass={tone}
+        scopeLabel="Your share"
+        toneClass="text-secondary"
         figures={{
           headline: formatPercent(projectShare),
           numeric: true,
@@ -431,19 +430,18 @@ function ManageCompetitors({ onAddCompetitor }: { onAddCompetitor: CompetitorMut
  */
 export function CompetitorLandscape({
   window,
-  landscape,
+  landscape: result,
   pinnedFallback = [],
   competitorAliases = {},
   competitorAutoAliases = {},
   canWrite,
   isEmbed,
   embedProjectName,
-  embedClass,
   onWindowChange,
   onPin,
   onUnpin,
   onAddCompetitor,
-  error,
+  error: loadError,
   onRetry,
   isLoading = false,
   scopeLabel,
@@ -460,7 +458,6 @@ export function CompetitorLandscape({
   canWrite: boolean
   isEmbed: boolean
   embedProjectName?: string
-  embedClass?: { value: 'non-brand' | 'branded'; onChange: (value: 'non-brand' | 'branded') => void }
   onWindowChange: (value: CompetitorLandscapeWindow) => void
   onPin?: CompetitorMutation
   onUnpin?: CompetitorMutation
@@ -479,7 +476,17 @@ export function CompetitorLandscape({
 }) {
   const titleId = useId()
   const canManage = canWrite && !isEmbed
-  const pinned = landscape?.pinned ?? pinnedFallback
+  const showRanking = isEmbed && embedProjectName && !advancedPortfolio
+  // Suggestions cover the whole project. Never attach them to a narrower
+  // history read or show that read as the selected period's totals.
+  const mismatch = showRanking && result && (
+    result.window !== window || result.scope.kind !== 'project' || result.filters.queryClass !== 'all'
+    || result.filters.groupKey !== null || result.filters.location !== null || result.filters.provider !== null
+    || result.filters.runId !== null || result.filters.model !== undefined || result.filters.answers === 'not-mentioned'
+  )
+  const landscape = mismatch ? undefined : result
+  const error = mismatch ? 'Could not match competitors to this period.' : loadError
+  const pinned = landscape?.pinned ?? (showRanking && !error ? [] : pinnedFallback)
   const observed = landscape?.observed ?? []
   const otherSources = landscape?.otherSources ?? []
   const evidence = landscape?.evidence
@@ -488,8 +495,7 @@ export function CompetitorLandscape({
   const frameRows = observedBasis ? observed.filter(row => row.shareOfVoice !== null) : pinned
   const otherCompetitors = observedBasis ? observed.filter(row => row.shareOfVoice === null) : observed
   const queryClass = landscape?.filters.queryClass
-  const showRanking = isEmbed && embedProjectName && !advancedPortfolio
-  const autoCompare = showRanking && landscape?.scope.kind === 'project'
+  const autoCompare = showRanking && landscape !== undefined
   const showComparison = frameRows.length > 0 || (landscape && !autoCompare)
   const pendingDraftCompetitorCount = landscape?.marketState?.draft?.pendingCompetitorDomains.length ?? 0
   const truncated = landscape?.truncated === true
@@ -530,7 +536,7 @@ export function CompetitorLandscape({
         : `${count} other ${plural(count, 'competitor', 'competitors')} seen`,
     })
   }
-  if (pendingDraftCompetitorCount > 0) {
+  if (!isEmbed && pendingDraftCompetitorCount > 0) {
     notes.push({
       key: 'pending',
       text: `${landscape?.scope.kind === 'all-markets' ? 'Pending publication across markets' : 'Pending publication'}: ${pendingDraftCompetitorCount} ${plural(pendingDraftCompetitorCount, 'competitor', 'competitors')}`,
@@ -645,7 +651,7 @@ export function CompetitorLandscape({
         <tr>
           <th scope="col"><span className="sr-only">Brand</span></th>
           <th scope="col" className="av-brand-type">Type</th>
-          <th scope="col">Mention share</th>
+          {!showRanking && <th scope="col">Mention share</th>}
           <th scope="col">Named</th>
           <th scope="col">Cited</th>
           {showActions ? <th scope="col" className="av-brand-actions"><span className="sr-only">Actions</span></th> : null}
@@ -659,7 +665,7 @@ export function CompetitorLandscape({
               {landscape.project.label.trim() ? <>{landscape.project.label.trim()} <span className="av-of">(you)</span></> : 'You'}
             </th>
             <td className="av-brand-type text-label-13 text-secondary">Your brand</td>
-            <td><Share percent={landscape.project.shareOfVoice} state={metricState} toneClass={youTone} /></td>
+            {!showRanking && <td><Share percent={landscape.project.shareOfVoice} state={metricState} toneClass={youTone} /></td>}
             <td><Count count={landscape.project.mentionCount} of={named} state={metricState} toneClass={youTone} /></td>
             <td>
               <Count count={landscape.project.citationCount} of={cited} state={metricState} toneClass={youTone} />
@@ -674,7 +680,7 @@ export function CompetitorLandscape({
           <tr key={row.domain}>
             <th scope="row" className="av-row-label"><BrandName row={row} aliases={row.pinned ? competitorAliases[row.domain] : undefined} autoAliases={row.pinned ? competitorAutoAliases[row.domain] : undefined} /></th>
             <td className="av-brand-type text-label-13 text-secondary">{sourceClassLabel(row.surfaceClass)}</td>
-            <td><Share percent={row.shareOfVoice} state={metricState} toneClass="text-primary" /></td>
+            {!showRanking && <td><Share percent={row.shareOfVoice} state={metricState} toneClass="text-primary" /></td>}
             <td><Count count={row.mentionCount} of={named} state={metricState} toneClass="text-primary" /></td>
             <td><Count count={row.citationCount} of={cited} state={metricState} toneClass="text-primary" /></td>
             {showActions ? <td className="av-brand-actions">{rowAction(row)}</td> : null}
@@ -696,12 +702,10 @@ export function CompetitorLandscape({
         {/* A sibling of the heading, so the heading's name stays the title. */}
         <div className="inline-flex items-center">
           <h2 id={titleId} className="av-card-title">{showRanking ? 'Mention share' : 'Competitors over time'}</h2>
-          <InfoTooltip text={showRanking ? 'Each brand counts once per answer. Share is the percentage of all mentions of your brand and competitors identified in the answer text for this period. Source links alone do not count.' : queryClass ? `${CLASS_NOTE[queryClass]} ${LANDSCAPE_DEFINITIONS}` : LANDSCAPE_DEFINITIONS} />
+          <InfoTooltip text={showRanking ? 'Your share is the percentage of brand mentions that were yours across all answers in this period. Each brand counts once per answer. Source links alone do not count.' : queryClass && !isEmbed ? `${CLASS_NOTE[queryClass]} ${LANDSCAPE_DEFINITIONS}` : LANDSCAPE_DEFINITIONS} />
         </div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          {showRanking && embedClass ? (
-            <SegmentedRadioGroup label="Mention share query class" options={MENTION_CLASS_OPTIONS} value={embedClass.value} onChange={embedClass.onChange} />
-          ) : !showRanking && <p className="av-card-meta">{meta}</p>}
+          {!isEmbed && <p className="av-card-meta">{meta}</p>}
           <SegmentedRadioGroup label="Competitors over time window" className="flex-wrap" options={WINDOW_OPTIONS} value={window} onChange={onWindowChange} />
         </div>
       </div>
@@ -721,13 +725,8 @@ export function CompetitorLandscape({
         ) : null}
 
         {!autoCompare && comparison}
-        {autoCompare && queryClass === 'all' && !error && (
-          <p className="text-copy-14 text-secondary">Set a brand name to split branded from non-brand answers and see mention share.</p>
-        )}
-        {autoCompare && queryClass !== 'all' && named === 0 && !error && (
-          <p className="text-copy-14 text-secondary">
-            {queryClass === 'branded' ? 'No branded answers in this period.' : 'No non-brand answers in this period.'}
-          </p>
+        {autoCompare && named === 0 && !error && (
+          <p className="text-copy-14 text-secondary">No answers in this period. Try a different time range.</p>
         )}
 
         {notes.length > 0 ? (
@@ -737,7 +736,7 @@ export function CompetitorLandscape({
         ) : null}
       </div>
 
-      {autoCompare && queryClass !== 'all' && named > 0
+      {autoCompare && named > 0
         ? <MostMentionedCompetitors projectName={embedProjectName} landscape={landscape} onRetry={onRetry} details={details} />
         : <Disclosure items={details} />}
       {canManage && onAddCompetitor ? (
