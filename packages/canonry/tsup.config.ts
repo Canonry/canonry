@@ -75,8 +75,9 @@ export default defineConfig({
     // Opt-in plugin resolved at runtime via createRequire against ~/.canonry/plugins/
     '@duckdb/node-api',
   ],
-  // Workspace packages — bundle into dist/
   noExternal: [
+    // Keep the renderer and fonts in the lazy snapshot PDF chunk.
+    'pdf-lib',
     '@canonry/canonry-api-client',
     '@canonry/canonry-contracts',
     '@canonry/canonry-config',

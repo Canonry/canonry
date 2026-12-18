@@ -27,6 +27,13 @@ runs:
         consumer="${PACKAGE_ROOT%/node_modules/@canonry/canonry}/packaged-types.mts"
         cp test/fixtures/packaged-types.mts "$consumer"
         pnpm exec tsc --ignoreConfig --noEmit --strict --skipLibCheck --target es2022 --module nodenext "$consumer"
+    - name: Render a snapshot PDF with the installed CLI
+      shell: bash
+      env:
+        CANONRY_SMOKE_PACKAGE_ROOT: ${{ steps.install.outputs.package_root }}
+      run: |
+        test -n "$CANONRY_SMOKE_PACKAGE_ROOT"
+        pnpm exec vitest run packages/canonry/test/snapshot-command.test.ts
     - name: Run synthetic packaged sentiment scenario
       shell: bash
       env:

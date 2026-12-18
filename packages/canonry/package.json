@@ -98,7 +98,6 @@
     "graphology-layout-noverlap": "0.4.2",
     "node-cron": "^4.6.0",
     "openai": "^7.40.0",
-    "pdf-lib": "^1.17.1",
     "pino-pretty": "^13.2.0",
     "undici": "^8.12.3",
     "yaml": "^2.9.1",
@@ -141,6 +140,7 @@
     "@modelcontextprotocol/sdk": "^1.32.1",
     "rolldown": "1.2.14",
     "rolldown-plugin-dts": "0.30.5",
+    "pdf-lib": "^1.17.1",
     "tsup": "^9.0.0",
     "tsx": "^4.23.15"
   }
