@@ -276,6 +276,7 @@ it('isolates large reports, bounds admission and refreshes the read snapshot aft
     }
   })
 
+  const logError = vi.spyOn(app.log, 'error')
   // Terminate the actual reader before it can reply. Serving the request on
   // the main thread instead would hide the crash and block unrelated work.
   const crash = (worker: Worker) => { void worker.terminate() }
@@ -285,6 +286,11 @@ it('isolates large reports, bounds admission and refreshes the read snapshot aft
   } finally {
     process.off('worker', crash)
   }
+  expect(logError).toHaveBeenCalledWith(
+    expect.objectContaining({ reason: 'worker-exit', exitCode: 1, projectId }),
+    'Visibility report worker unavailable',
+  )
+  logError.mockClear()
 
   const selection = 'scope=property&scopeKey=harbor&queryClass=non-brand'
   const results = await Promise.all(Array.from({ length: 18 }, () => report(selection)))
@@ -299,6 +305,30 @@ it('isolates large reports, bounds admission and refreshes the read snapshot aft
   expect(await report(selection)).toMatchObject({
     status: 200, body: { selection: { run: { id: latest } } },
   })
+  expect(logError).not.toHaveBeenCalled()
+
+  // An unexpected worker exception must be logged server-side without leaking internals to the caller.
+  db.update(runs).set({
+    measurementManifest: {
+      schemaVersion: 1,
+      expectedSlots: [{ executionId: 'missing-exec', provider: 'openai', queryText: 'broken' }],
+    },
+  }).where(eq(runs.id, pinned)).run()
+  expect(await report(`runId=${pinned}`)).toMatchObject({
+    status: 500,
+    body: { error: { code: 'INTERNAL_ERROR', message: 'Could not read the visibility report.' } },
+  })
+  expect(logError).toHaveBeenCalledWith(
+    expect.objectContaining({
+      projectId,
+      cause: expect.objectContaining({
+        name: 'Error',
+        message: expect.stringContaining('unknown execution missing-exec'),
+        stack: expect.any(String),
+      }),
+    }),
+    'Visibility report worker read failed',
+  )
 }, 30_000)
 
 it('frees the queue slot without sending an empty 200 when a queued HTTP client disconnects', async () => {
