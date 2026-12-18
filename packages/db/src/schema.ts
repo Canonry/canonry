@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm'
 import { blob, check, foreignKey, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 import type { AgentProviderBackgroundPause, AiReferralEngine, WebAnalyticsSignal, IndexNowSubmissionOutcome, IndexNowSubmissionSource } from '@canonry/canonry-contracts'
 import type { AgentJourneyCorrelationBasis, AgentTrustReason, StoredAgentTrust, CompetitorAutoAlias as StoredCompetitorAutoAlias, CompetitorAutoAliasMode, ConfigSource, ProviderAccountStreak, ProviderBatchRequestOutcome, ProviderBatchStatus, ProviderDispatchMode, ProviderDispatchModesMap, RunProviderFailure, RunSyncSummary, SiteCrawlIssueEvidence, SiteCrawlSiteDto, SnapshotUsage, SocialMonitorPlatform, SocialPlatform, VerificationStatus } from '@canonry/canonry-contracts'
-import type { CalendarRecurrence, AdsActivationEntityType, AdsActivationGrantState, AdsActivationManifest, AdsOperationStepState, AdsReconcileFields, BacklinkSource, ContentBriefDto, ConversionTrackingContract, DiscoveryCompetitorMapEntry, DiscoveryCompetitorType, AiReferralTrafficClass, LocationContext, ProviderModels, ProviderName, SiteAuditCrossCuttingIssueDto, SiteAuditEffectiveRequest, SiteAuditFactorSummaryDto, SiteAuditPageFactorDto, SiteAuditScheduleChecks, MeasurementConfig, GaLeadAttributionScope, GaMeasurementComponentStatus, GaSearchLandingStatus, GaSearchLandingWindow, GoogleAdsCustomerStatus, GoogleAdsSnapshotKind, GoogleAdsSnapshotPayload, GtmSnapshotKind, GtmSnapshotPayload, GbpReviewAlertState, GbpReviewOrigin, GbpReviewsAccess, SimpleMeasurementDefinition, TrafficVerificationManifest } from '@canonry/canonry-contracts'
+import type { RefreshKind, CalendarRecurrence, AdsActivationEntityType, AdsActivationGrantState, AdsActivationManifest, AdsOperationStepState, AdsReconcileFields, BacklinkSource, ContentBriefDto, ConversionTrackingContract, DiscoveryCompetitorMapEntry, DiscoveryCompetitorType, AiReferralTrafficClass, LocationContext, ProviderModels, ProviderName, SiteAuditCrossCuttingIssueDto, SiteAuditEffectiveRequest, SiteAuditFactorSummaryDto, SiteAuditPageFactorDto, SiteAuditScheduleChecks, MeasurementConfig, GaLeadAttributionScope, GaMeasurementComponentStatus, GaSearchLandingStatus, GaSearchLandingWindow, GoogleAdsCustomerStatus, GoogleAdsSnapshotKind, GoogleAdsSnapshotPayload, GtmSnapshotKind, GtmSnapshotPayload, GbpReviewAlertState, GbpReviewOrigin, GbpReviewsAccess, SimpleMeasurementDefinition, TrafficVerificationManifest } from '@canonry/canonry-contracts'
 
 export const projects = sqliteTable('projects', {
   id: text('id').primaryKey(),
@@ -1120,6 +1120,8 @@ export const schedules = sqliteTable('schedules', {
   nextRunAt: text('next_run_at'),
   // Only the last calendar admission can be resumed. Older schedules have no proof.
   calendarDispatch: text('calendar_dispatch'),
+  // A rolled-back scheduler would run an unknown enabled kind as an answer sweep.
+  integrationEnabled: integer('integration_enabled', { mode: 'boolean' }),
   /**
    * When the schedule last turned on (created enabled, or changed from disabled to enabled);
    * null while it is disabled. Rows written before migration 196 hold null while enabled:
@@ -1130,6 +1132,22 @@ export const schedules = sqliteTable('schedules', {
   updatedAt: text('updated_at').notNull(),
 }, (table) => [
   uniqueIndex('idx_schedules_project_kind').on(table.projectId, table.kind),
+])
+
+// Keep the last slot even across schedule deletion/recreation or a change of owner.
+export const scheduledRefreshes = sqliteTable('scheduled_refreshes', {
+  id: text('id').primaryKey(),
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  kind: text('kind').$type<RefreshKind>().notNull(),
+  dueAt: text('due_at').notNull(),
+  scheduleId: text('schedule_id').notNull(),
+  scheduleVersion: text('schedule_version').notNull(),
+  revision: text('revision').notNull(),
+  startedAt: text('started_at'),
+  finishedAt: text('finished_at'),
+}, (table) => [
+  uniqueIndex('idx_scheduled_refresh_owner').on(table.projectId, table.kind),
+  index('idx_scheduled_refresh_pending').on(table.dueAt).where(sql`${table.startedAt} IS NULL AND ${table.finishedAt} IS NULL`),
 ])
 
 /**

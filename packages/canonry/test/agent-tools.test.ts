@@ -367,7 +367,7 @@ describe('run cancel on a managed install', () => {
 })
 
 // Aero cannot start a paid SEO refresh, so it must not be able to schedule one either.
-describe('seo-sync schedules from Aero', () => {
+describe('operator-owned schedules from Aero', () => {
   function scheduleTool(calls: CallLog[]) {
     const tool = buildAeroStateTools(ctxFor(recordingClient(calls)), { scope: AeroToolScopes.all, managedSweeps: false })
       .find((t) => t.name === CanonryMcpToolNames.canonry_schedule_set)
@@ -380,6 +380,24 @@ describe('seo-sync schedules from Aero', () => {
     await expect(scheduleTool(calls).execute('call-1', { schedule: { kind: 'seo-sync', cron: '0 7 2 * *' } })).rejects.toThrow(SEO_SCHEDULE_REFUSAL)
     await expect(scheduleTool(calls).execute('call-2', { schedule: { kind: 'seo-sync', cron: '0 7 2 * *', enabled: true } })).rejects.toThrow(SEO_SCHEDULE_REFUSAL)
     expect(calls.map((c) => c.method)).not.toContain('putSchedule')
+  })
+
+  it('keeps Bing sitemap schedules with the operator, including combined refreshes and transfers back to the bundle', async () => {
+    const calls: CallLog[] = []
+    const tools = buildAeroStateTools(ctxFor(recordingClient(calls)), { scope: AeroToolScopes.all, managedSweeps: false })
+    const set = tools.find(t => t.name === CanonryMcpToolNames.canonry_schedule_set)!
+    const remove = tools.find(t => t.name === CanonryMcpToolNames.canonry_schedule_delete)!
+    const denied = { code: 'FORBIDDEN', details: { reason: 'operator-schedule-required' } }
+    for (const schedule of [{ kind: 'data-refresh' }, { kind: 'bing-inspect-sitemap' }, { kind: 'bing-inspect-sitemap', enabled: false }]) {
+      await expect(set.execute('set', { schedule: { ...schedule, preset: 'daily' } })).rejects.toMatchObject(denied)
+    }
+    await expect(remove.execute('delete', { kind: 'bing-inspect-sitemap' })).rejects.toMatchObject(denied)
+    expect(calls).toEqual([])
+    await set.execute('pause', { schedule: { kind: 'data-refresh', enabled: false, preset: 'daily' } })
+    const deleted = await remove.execute('delete', { kind: 'data-refresh' })
+    expect(deleted.content).toEqual([{ type: 'text', text: 'null' }])
+    await set.execute('set', { schedule: { kind: 'bing-sync', preset: 'daily' } })
+    expect(calls.map(c => c.method)).toEqual(['putSchedule', 'deleteSchedule', 'putSchedule'])
   })
 
   it('still disables a seo-sync schedule and sets other kinds', async () => {

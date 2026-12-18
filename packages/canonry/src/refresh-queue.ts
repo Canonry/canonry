@@ -1,0 +1,177 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { randomUUID } from 'node:crypto'
+import { and, eq, inArray, isNotNull, isNull, lte, or } from 'drizzle-orm'
+import { conflict, describeError, isRefreshKind, isScheduleEnabled, refreshKinds, serializeRunError, RunStatuses, RunTriggers, SchedulableRunKinds, type RefreshKind, type RunKind } from '@canonry/canonry-contracts'
+import { projects, runs, scheduledRefreshes as receipts, schedules, type DatabaseClient } from '@canonry/canonry-db'
+import { syncRunInState } from './sync-claim.js'
+import { createLogger } from './logger.js'
+
+const log = createLogger('ScheduledRefresh')
+type Receipt = typeof receipts.$inferSelect
+type Reader = Pick<DatabaseClient, 'select'>
+export type RefreshRevision = (projectId: string, kind: RefreshKind, domain: string) => string
+
+function busy(db: Reader, projectId: string, kind: RefreshKind) {
+  return db.select({ id: runs.id }).from(runs).where(and(
+    eq(runs.projectId, projectId), eq(runs.kind, kind),
+    inArray(runs.status, [RunStatuses.queued, RunStatuses.running]),
+  )).get() !== undefined
+}
+
+function dedicated(db: Reader, projectId: string, kind: RefreshKind) {
+  const row = db.select().from(schedules).where(and(eq(schedules.projectId, projectId), eq(schedules.kind, kind))).get()
+  return row && isScheduleEnabled(row)
+}
+
+/** Called inside the same write transaction that advances the schedule. A receipt
+ * outlives its schedule so changing owners cannot dispatch a slot a second time. */
+export function reserveRefreshes(
+  tx: Pick<DatabaseClient, 'select' | 'insert' | 'update'>,
+  schedule: typeof schedules.$inferSelect,
+  domain: string,
+  dueAt: string,
+  previousVersion: string,
+  revision: RefreshRevision | undefined,
+  directRunId?: string,
+): boolean {
+  const { projectId } = schedule
+  const bundle = schedule.kind === SchedulableRunKinds['data-refresh']
+  const kinds = isRefreshKind(schedule.kind) ? [schedule.kind] : refreshKinds
+  // Timer bookkeeping is not an operator edit. Keep the oldest outstanding
+  // request in its queue position while coalescing ticks from this same timer.
+  tx.update(receipts).set({ scheduleVersion: schedule.updatedAt }).where(and(
+    eq(receipts.scheduleId, schedule.id), eq(receipts.projectId, projectId),
+    eq(receipts.scheduleVersion, previousVersion), isNull(receipts.finishedAt),
+  )).run()
+  let reserved = false
+  for (const kind of kinds) {
+    if (bundle && dedicated(tx, projectId, kind)) continue
+    const previous = tx.select().from(receipts).where(and(eq(receipts.projectId, projectId), eq(receipts.kind, kind))).get()
+    if (previous && (previous.dueAt >= dueAt || (previous.startedAt && !previous.finishedAt))) continue
+    if (busy(tx, projectId, kind)) continue
+    const currentRevision = revision?.(projectId, kind, domain) ?? ''
+    if (previous && !previous.finishedAt && previous.scheduleId === schedule.id
+      && previous.scheduleVersion === schedule.updatedAt && previous.revision === currentRevision) continue
+    // Dedicated GBP and OpenAI Ads already hand off a real run in this transaction.
+    const direct = directRunId ? schedule.lastRunAt : null
+    const receipt = {
+      id: randomUUID(), projectId, kind, dueAt, scheduleId: schedule.id, scheduleVersion: schedule.updatedAt,
+      revision: currentRevision, startedAt: direct, finishedAt: direct,
+    }
+    tx.insert(receipts).values(receipt).onConflictDoUpdate({
+      target: [receipts.projectId, receipts.kind], set: receipt,
+    }).run()
+    if (directRunId) {
+      tx.insert(runs).values({
+        id: directRunId, projectId, kind, status: RunStatuses.queued,
+        trigger: RunTriggers.scheduled, createdAt: schedule.lastRunAt!,
+      }).run()
+    }
+    reserved = true
+  }
+  return reserved
+}
+
+interface Dispatch {
+  receipt: Receipt
+  name: string
+  claimed: boolean
+  worker?: Promise<unknown>
+}
+
+const pending = and(isNull(receipts.startedAt), isNull(receipts.finishedAt))
+
+/** One bounded queue per server. SQLite holds the backlog. Only the injected
+ * request can consume its own claim, even during a concurrent manual POST. */
+export class RefreshQueue {
+  private readonly scope = new AsyncLocalStorage<Dispatch>()
+  private active = 0
+  private stopped = false
+
+  constructor(
+    private readonly db: DatabaseClient,
+    private readonly revision: RefreshRevision,
+    private readonly dispatch: (project: string, kind: RefreshKind, now: Date) => Promise<void>,
+  ) {}
+
+  recover(): void {
+    // A POST may already have reached a provider. Never retry this handoff.
+    const now = new Date().toISOString()
+    this.db.update(receipts).set({ finishedAt: now }).where(and(isNull(receipts.finishedAt), or(
+      isNotNull(receipts.startedAt),
+      inArray(receipts.scheduleId, this.db.select({ id: schedules.id }).from(schedules).where(lte(schedules.nextRunAt, now))),
+    ))).run()
+    this.wake()
+  }
+
+  stop(): void { this.stopped = true }
+
+  private current(row: Receipt) {
+    const { projectId, kind } = row
+    if (!isRefreshKind(kind)) return
+    const schedule = this.db.select({ owner: schedules }).from(receipts).innerJoin(schedules, and(
+      eq(schedules.id, receipts.scheduleId), eq(schedules.projectId, projectId),
+      eq(schedules.updatedAt, receipts.scheduleVersion),
+    )).where(and(eq(receipts.id, row.id), isNull(receipts.finishedAt))).get()?.owner
+    if (!schedule || !isScheduleEnabled(schedule) || !schedule.nextRunAt || !Number.isFinite(Date.parse(schedule.nextRunAt))) return
+    if (schedule.kind !== kind && (schedule.kind !== SchedulableRunKinds['data-refresh'] || dedicated(this.db, projectId, kind))) return
+    const project = this.db.select({ name: projects.name, domain: projects.canonicalDomain }).from(projects)
+      .where(eq(projects.id, projectId)).get()
+    if (project && this.revision(projectId, kind, project.domain) === row.revision) return project.name
+  }
+
+  claim(project: string, kind: RunKind): boolean {
+    const context = this.scope.getStore()
+    if (!context) return false
+    const { receipt } = context
+    if (context.claimed || receipt.kind !== kind || project !== context.name || this.current(receipt) !== project
+      || busy(this.db, receipt.projectId, receipt.kind)) throw conflict('Scheduled refresh is no longer current')
+    context.claimed = true
+    return true
+  }
+
+  /** The endpoint may acknowledge a queued run long before provider I/O finishes. */
+  track(worker: Promise<unknown>): void {
+    const context = this.scope.getStore()
+    if (context?.claimed) context.worker = worker
+  }
+
+  /** Recheck the owner and selection between sources or after waiting for a Bing lane. */
+  canStart(runId?: string): boolean {
+    const context = this.scope.getStore()
+    if (!context || this.current(context.receipt) === context.name) return true
+    if (runId === undefined) return false
+    this.db.update(runs).set({
+      status: RunStatuses.failed, finishedAt: new Date().toISOString(),
+      error: serializeRunError({ message: 'Scheduled refresh changed while waiting' }),
+    }).where(syncRunInState(runId, context.receipt.projectId, context.receipt.kind, RunStatuses.queued)).run()
+    return false
+  }
+
+  wake(): void {
+    while (!this.stopped && this.active < 3) {
+      const row = this.db.select().from(receipts).where(pending).orderBy(receipts.dueAt).get()
+      if (!row) return
+      const name = this.current(row)
+      const now = new Date()
+      const start = !!name && !busy(this.db, row.projectId, row.kind)
+      const claimed = this.db.update(receipts).set(start ? { startedAt: now.toISOString() } : { finishedAt: now.toISOString() })
+        .where(and(eq(receipts.id, row.id), pending)).run()
+      if (!claimed.changes || !start || !name) continue
+      const context: Dispatch = { receipt: row, name, claimed: false }
+      this.active++
+      void this.scope.run(context, async () => {
+        try {
+          await this.dispatch(name, row.kind, now)
+        } finally {
+          await context.worker
+        }
+      }).finally(() => {
+        this.active--
+        if (this.stopped) return
+        this.db.update(receipts).set({ finishedAt: new Date().toISOString() }).where(eq(receipts.id, row.id)).run()
+        setImmediate(() => this.wake())
+      }).catch((err: unknown) => log.error('dispatch.failed', { kind: row.kind, error: describeError(err) }))
+    }
+  }
+}

@@ -84,7 +84,6 @@ import {
   GoogleMarketingProviders,
   FeatureNames,
   OutcomeReasonCodes,
-  OutcomeSurfaces,
   OPERATION_ACCESS_HEADER,
   OperationAccesses,
   type AdsCampaignBiddingType,
@@ -301,7 +300,10 @@ import { startUnrecognizedAgentAlertLoop } from "./unrecognized-agent-alerts.js"
 import { startSentimentAlertLoop } from "./sentiment-alerts.js";
 import { startTrafficReclassification } from "./traffic-reclassify.js";
 import { startProviderBatchPoller } from "./provider-batch-poller.js";
-import { refreshAllIntegrations } from "./data-refresh.js";
+import { refreshIntegration } from "./data-refresh.js";
+import { RefreshQueue, type RefreshRevision } from "./refresh-queue.js";
+import { refreshRevision } from "./refresh-revision.js";
+import { createScheduledRefreshClient, schedulerClientOptions } from "./scheduled-refresh-client.js";
 import { Notifier } from "./notifier.js";
 import { IntelligenceService } from "./intelligence-service.js";
 import { RunCoordinator } from "./run-coordinator.js";
@@ -1315,16 +1317,19 @@ export async function createServer(opts: {
   // that real agent requests need. Usage telemetry skips them like the CLI;
   // the jobs report through their own events (`traffic.synced`, ...). The
   // `system` label lets outcome telemetry report this work as scheduled.
-  const schedulerClient = new ApiClient(opts.config.apiUrl, opts.config.apiKey, {
-    skipProbe: true,
-    surface: OutcomeSurfaces.system,
-  });
+  const schedulerClient = new ApiClient(opts.config.apiUrl, opts.config.apiKey, schedulerClientOptions);
+  const getRefreshRevision: RefreshRevision = (projectId, kind, domain) =>
+    refreshRevision(opts.db, projectId, kind, domain, opts.config);
+  const refreshQueue = new RefreshQueue(opts.db, getRefreshRevision, (name, kind, now) =>
+    refreshIntegration(refreshClient, name, kind, now));
   // Releases the backlinks schedule asked POST /backlinks/syncs for, so the
   // release sync that request starts reports a scheduled trigger.
   const scheduledBacklinkReleases = new Set<string>();
   const scheduledSyncClaims = new Set<string>();
   const claimScheduledSync = (projectName: string, kind: RunKind, sourceId?: string): boolean =>
-    scheduledSyncClaims.delete(syncRunClaimKey(projectName, kind, sourceId));
+    kind === RunKinds["traffic-sync"]
+      ? scheduledSyncClaims.delete(syncRunClaimKey(projectName, kind, sourceId))
+      : refreshQueue.claim(projectName, kind);
   // Built-in Aero agent kill-switch. When disabled (config `agent.mode:
   // 'disabled'` or env CANONRY_AGENT_DISABLED=1) we skip the SessionRegistry,
   // the proactive wake on run completion, and the interactive agent routes —
@@ -1575,18 +1580,18 @@ export async function createServer(opts: {
   };
 
   const runGoogleAdsMarketingSync = (runId: string, projectId: string): void => {
-    executeGoogleAdsMarketingSync(opts.db, googleMarketingRuntime, runId, projectId)
+    refreshQueue.track(executeGoogleAdsMarketingSync(opts.db, googleMarketingRuntime, runId, projectId)
       .then(() => runCoordinator.onRunCompleted(runId, projectId))
       .catch(() => {
         app.log.error({ runId, projectId }, "Google Ads sync failed");
-      });
+      }));
   };
   const runGtmMarketingSync = (runId: string, projectId: string): void => {
-    executeGtmMarketingSync(opts.db, googleMarketingRuntime, runId, projectId)
+    refreshQueue.track(executeGtmMarketingSync(opts.db, googleMarketingRuntime, runId, projectId)
       .then(() => runCoordinator.onRunCompleted(runId, projectId))
       .catch(() => {
         app.log.error({ runId, projectId }, "GTM sync failed");
-      });
+      }));
   };
 
   // OpenClaw gateway was removed in the native-agent-loop rewrite. If the user
@@ -1617,13 +1622,12 @@ export async function createServer(opts: {
     const { clientId: googleClientId, clientSecret: googleClientSecret } =
       getGoogleAuthConfig(opts.config);
     if (!googleClientId || !googleClientSecret) {
-      app.log.error(
-        "GBP sync requested but Google OAuth credentials are not configured in the local config",
-      );
-      reportUnstartedRun(opts.db, runId, FeatureNames.gbp, "sync", OutcomeReasonCodes.NOT_CONNECTED);
+      const message = "GBP sync requested but Google OAuth credentials are not configured in the local config";
+      app.log.error(message);
+      reportUnstartedRun(opts.db, runId, projectId, RunKinds["gbp-sync"], FeatureNames.gbp, "sync", OutcomeReasonCodes.NOT_CONNECTED, message);
       return;
     }
-    executeGbpSync(opts.db, runId, projectId, {
+    refreshQueue.track(executeGbpSync(opts.db, runId, projectId, {
       ...syncOpts,
       config: opts.config,
       saveConfigPatch: persistConfigPatch,
@@ -1633,7 +1637,7 @@ export async function createServer(opts: {
       })
       .catch((err: unknown) => {
         app.log.error({ runId, err }, "GBP sync failed");
-      });
+      }));
   };
 
   // Shared ads-sync worker entry point. Used by the scheduled `ads-sync`
@@ -1641,11 +1645,11 @@ export async function createServer(opts: {
   // created by the caller (scheduler / route handler), this only runs the
   // sync and hands off to the post-run coordinator on completion.
   const runAdsSync = (runId: string, projectId: string): void => {
-    executeAdsSync(opts.db, runId, projectId, { config: opts.config })
-      .then(() => runCoordinator.onRunCompleted(runId, projectId))
+    refreshQueue.track(executeAdsSync(opts.db, runId, projectId, { config: opts.config })
+      .then((claimed) => { if (claimed) return runCoordinator.onRunCompleted(runId, projectId); })
       .catch((err: unknown) => {
         app.log.error({ runId, err }, "Ads sync failed");
-      });
+      }));
   };
 
   // Shared Agent Readiness site-audit worker. Used by BOTH the manual
@@ -2184,12 +2188,8 @@ export async function createServer(opts: {
         }
       })();
     },
-    onDataRefreshRequested: (projectName) => {
-      // Fan out to every connected data integration (GSC, Bing, GA, GBP) via
-      // the same in-process client. refreshAllIntegrations isolates each
-      // integration's failure with Promise.allSettled and never rejects.
-      void refreshAllIntegrations(schedulerClient, projectName, new Date(), scheduledSyncClaims);
-    },
+    getRefreshRevision,
+    onDataRefreshRequested: () => refreshQueue.wake(),
     onBacklinksSyncRequested: (projectName) => {
       void syncLatestReleaseOnSchedule(projectName, {
         db: opts.db,
@@ -2536,6 +2536,7 @@ export async function createServer(opts: {
     : undefined;
   const basePath: string | undefined =
     normalizedBasePath === "/" ? undefined : normalizedBasePath;
+  const refreshClient = createScheduledRefreshClient(app, new URL(basePath ?? "/", opts.config.apiUrl).href, opts.config.apiKey);
 
   // Read-only embed mode (#716). Resolve once at boot (env over config.yaml).
   // When disabled, the injected SPA config stays byte-for-byte unchanged and no
@@ -3455,6 +3456,7 @@ export async function createServer(opts: {
     onOutcome: handleRouteOutcome,
     db: opts.db,
     claimScheduledSync,
+    canContinueScheduledWebAnalyticsSync: () => refreshQueue.canStart(),
     sentiment: {
       install: sentimentInstall,
       previewSecret: opts.config.apiKey,
@@ -3639,13 +3641,12 @@ export async function createServer(opts: {
       const { clientId: googleClientId, clientSecret: googleClientSecret } =
         getGoogleAuthConfig(opts.config);
       if (!googleClientId || !googleClientSecret) {
-        app.log.error(
-          "GSC sync requested but Google OAuth credentials are not configured in the local config",
-        );
-        reportUnstartedRun(opts.db, runId, FeatureNames.search_console, "sync", OutcomeReasonCodes.NOT_CONNECTED);
+        const message = "GSC sync requested but Google OAuth credentials are not configured in the local config";
+        app.log.error(message);
+        reportUnstartedRun(opts.db, runId, projectId, RunKinds["gsc-sync"], FeatureNames.search_console, "sync", OutcomeReasonCodes.NOT_CONNECTED, message);
         return;
       }
-      executeGscSync(opts.db, runId, projectId, {
+      refreshQueue.track(executeGscSync(opts.db, runId, projectId, {
         ...syncOpts,
         config: opts.config,
         saveConfigPatch: persistConfigPatch,
@@ -3655,14 +3656,15 @@ export async function createServer(opts: {
         // itself inspects NO URLs, so this chain is the only thing that can
         // move index coverage — which is why a user-initiated sync is not
         // subject to the hour-long scheduled spacing.
-        .then(() =>
-          maybeRefreshGscCoverage(opts.db, opts.config, projectId, coverageRefreshDeps, Date.now(), {
+        .then((claimed) => {
+          if (!claimed) return;
+          return maybeRefreshGscCoverage(opts.db, opts.config, projectId, coverageRefreshDeps, Date.now(), {
             userInitiated: runWasUserInitiated(opts.db, runId),
-          }),
-        )
+          });
+        })
         .catch((err: unknown) => {
           app.log.error({ runId, err }, "GSC sync failed");
-        });
+        }));
     },
     onInspectSitemapRequested: (
       runId: string,
@@ -3672,10 +3674,9 @@ export async function createServer(opts: {
       const { clientId: googleClientId, clientSecret: googleClientSecret } =
         getGoogleAuthConfig(opts.config);
       if (!googleClientId || !googleClientSecret) {
-        app.log.error(
-          "Inspect sitemap requested but Google OAuth credentials are not configured",
-        );
-        reportUnstartedRun(opts.db, runId, FeatureNames.search_console, "inspect", OutcomeReasonCodes.NOT_CONNECTED);
+        const message = "Inspect sitemap requested but Google OAuth credentials are not configured";
+        app.log.error(message);
+        reportUnstartedRun(opts.db, runId, projectId, RunKinds["inspect-sitemap"], FeatureNames.search_console, "inspect", OutcomeReasonCodes.NOT_CONNECTED, message);
         return;
       }
       executeInspectSitemap(opts.db, runId, projectId, {
@@ -3876,13 +3877,15 @@ export async function createServer(opts: {
       inspectOpts?: { sitemapUrl?: string },
     ) => {
       // One Bing job per API key at a time, syncs first: see bing-job-lane.ts.
-      runBingJob(opts.db, opts.config, projectId, "inspect", () =>
-        executeBingInspectSitemap(opts.db, runId, projectId, {
+      refreshQueue.track(runBingJob(opts.db, opts.config, projectId, "inspect", async () => {
+        if (!refreshQueue.canStart(runId)) return false;
+        return executeBingInspectSitemap(opts.db, runId, projectId, {
           ...inspectOpts,
           config: opts.config,
-        }),
-      )
-        .then(() => {
+        });
+      })
+        .then((claimed) => {
+          if (!claimed) return null;
           // Unlike executeGscSync, the Bing executor resolves even when the run
           // ends `failed` (every URL errored), so gate the cross-engine GSC
           // coverage refresh on the run actually completing. maybeRefreshGscCoverage
@@ -3909,14 +3912,15 @@ export async function createServer(opts: {
         })
         .catch((err: unknown) => {
           app.log.error({ runId, err }, "Bing inspect sitemap failed");
-        });
+        }));
     },
     onBingSyncRequested: (runId: string, projectId: string) => {
-      runBingJob(opts.db, opts.config, projectId, "sync", () =>
-        executeBingSync(opts.db, runId, projectId, { config: opts.config }),
-      ).catch((err: unknown) => {
+      refreshQueue.track(runBingJob(opts.db, opts.config, projectId, "sync", async () => {
+        if (!refreshQueue.canStart(runId)) return false;
+        return executeBingSync(opts.db, runId, projectId, { config: opts.config });
+      }).catch((err: unknown) => {
         app.log.error({ runId, err }, "Bing sync failed");
-      });
+      }));
     },
     wordpressConnectionStore,
     webflowConnectionStore,
@@ -4609,6 +4613,7 @@ export async function createServer(opts: {
     try {
       jobRunner.recoverStaleRuns((runId, projectId) => scheduler.resumeGbpSync(runId, projectId));
       seoRuntime.start();
+      refreshQueue.recover();
       scheduler.start();
       stopSiteLiveness = startSiteLivenessLoop({
         db: opts.db,
@@ -4685,6 +4690,7 @@ export async function createServer(opts: {
     stopInstallState?.();
     stopInstallState = null;
     scheduler.stop();
+    refreshQueue.stop();
     await closeAllCdpConnections();
   });
 

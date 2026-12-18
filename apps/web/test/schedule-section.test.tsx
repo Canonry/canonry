@@ -60,7 +60,18 @@ test.each(['absent', 'active', 'paused'] as const)('managed %s schedule stays re
   expect(await screen.findByText(MANAGED_SWEEPS_COPY)).toBeTruthy()
   expect(screen.queryByRole('button', { name: /Set schedule|Edit schedule|Pause|Resume|Remove|Save schedule/ })).toBeNull()
   expect(screen.queryByText(/Set one to automatically trigger/)).toBeNull()
-  expect(screen.queryByRole('combobox')).toBeNull()
+  expect(screen.queryByRole('combobox', { name: 'Frequency' })).toBeNull()
+})
+
+test('a managed integration stays read-only while another job can be scheduled', async () => {
+  window.__CANONRY_CONFIG__ = { dashboard: { managedRunKinds: ['ga-sync'] } }
+  onTestFinished(mockFetch(() => jsonResponse([makeSchedule({ kind: 'ga-sync' })])))
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(<QueryClientProvider client={client}><ScheduleSection projectName="citypoint" /></QueryClientProvider>)
+  expect(await screen.findByRole('button', { name: '+ Set schedule' })).toBeTruthy()
+  fireEvent.change(screen.getByLabelText('Scheduled job'), { target: { value: 'ga-sync' } })
+  expect(await screen.findByText('Active')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /Edit schedule|Pause|Remove/ })).toBeNull()
 })
 
 test('discovers an existing schedule through the zero-noise collection read', async () => {
@@ -238,7 +249,7 @@ test('refreshes the mounted schedule on focus before editing is available', asyn
   expect(scheduleReads).toBe(2)
 
   fireEvent.click(screen.getByRole('button', { name: 'Edit schedule' }))
-  expect((screen.getAllByRole('combobox')[0] as HTMLSelectElement).value).toBe('weekly@wed')
+  expect((screen.getByRole('combobox', { name: 'Frequency' }) as HTMLSelectElement).value).toBe('weekly@wed')
 })
 
 test('blocks an open editor when focus finds a newer schedule', async () => {
@@ -266,7 +277,7 @@ test('blocks an open editor when focus finds a newer schedule', async () => {
 
   expect(await screen.findByText('0 6 * * *')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Edit schedule' }))
-  const frequency = screen.getAllByRole('combobox')[0] as HTMLSelectElement
+  const frequency = screen.getByRole('combobox', { name: 'Frequency' }) as HTMLSelectElement
   fireEvent.change(frequency, { target: { value: 'weekly@fri' } })
 
   await act(async () => {
@@ -362,7 +373,7 @@ test('does not call its own successful save an external change while the respons
   render(<QueryClientProvider client={queryClient}><ScheduleSection projectName="citypoint" /></QueryClientProvider>)
 
   fireEvent.click(await screen.findByRole('button', { name: SCHEDULE_COPY.edit }))
-  fireEvent.change(screen.getAllByRole('combobox')[1]!, { target: { value: '9' } })
+  fireEvent.change(screen.getByRole('combobox', { name: /^Time ·/ }), { target: { value: '9' } })
   await waitFor(() => expect((screen.getByRole('button', { name: SCHEDULE_COPY.save }) as HTMLButtonElement).disabled).toBe(false))
   fireEvent.click(screen.getByRole('button', { name: SCHEDULE_COPY.save }))
 
@@ -375,7 +386,7 @@ test('does not call its own successful save an external change while the respons
   expect(await screen.findByText('0 9 * * *')).toBeTruthy()
   expect(prematureConflict).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: SCHEDULE_COPY.edit }))
-  expect((screen.getAllByRole('combobox')[1] as HTMLSelectElement).value).toBe('9')
+  expect((screen.getByRole('combobox', { name: /^Time ·/ }) as HTMLSelectElement).value).toBe('9')
   expect(screen.queryByRole('alert')).toBeNull()
 })
 
@@ -426,8 +437,8 @@ test('sends the editor version and reloads accessibly after an atomic save confl
   expect(scheduleWrites).toBe(1)
 
   fireEvent.click(screen.getByRole('button', { name: 'Load latest schedule' }))
-  expect((screen.getAllByRole('combobox')[0] as HTMLSelectElement).value).toBe('weekly@mon')
-  expect((screen.getAllByRole('combobox')[1] as HTMLSelectElement).value).toBe('10')
+  expect((screen.getByRole('combobox', { name: 'Frequency' }) as HTMLSelectElement).value).toBe('weekly@mon')
+  expect((screen.getByRole('combobox', { name: /^Time ·/ }) as HTMLSelectElement).value).toBe('10')
 })
 
 test('sends the displayed version when toggling and deleting a schedule', async () => {
@@ -477,6 +488,46 @@ test('sends the displayed version when toggling and deleting a schedule', async 
   expect(scheduleDeletes).toBe(1)
 })
 
+test('keeps an integration edit, pause and deletion scoped to the selected project and job', async () => {
+  const sweep = makeSchedule()
+  const ga = makeSchedule({ id: 'ga', kind: 'ga-sync', preset: 'daily@11', cronExpr: '0 11 * * *', updatedAt: '2026-10-02T00:00:00.000Z' })
+  const paused = { ...ga, enabled: false, updatedAt: '2026-10-03T00:00:00.000Z' }
+  const rows = [sweep, ga]
+  onTestFinished(mockFetch((url, init) => {
+    if (url.includes('/projects/second/')) return jsonResponse([])
+    if (init?.method === 'GET') return jsonResponse(rows)
+    if (init?.method === 'PUT') {
+      expect(JSON.parse(String(init.body))).toMatchObject({ kind: 'ga-sync', enabled: false, expectedUpdatedAt: ga.updatedAt })
+      rows[1] = paused
+      return jsonResponse(paused)
+    }
+    expect(init?.method).toBe('DELETE')
+    expect(Object.fromEntries(new URL(url).searchParams)).toEqual({ kind: 'ga-sync', expectedUpdatedAt: paused.updatedAt })
+    rows.pop()
+    return new Response(null, { status: 204 })
+  }))
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  onTestFinished(() => client.clear())
+  const section = (projectName: string) => <QueryClientProvider client={client}><ScheduleSection projectName={projectName} /></QueryClientProvider>
+  const view = render(section('first'))
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit schedule' }))
+  const job = screen.getByLabelText('Scheduled job')
+  job.focus()
+  fireEvent.change(job, { target: { value: 'ga-sync' } })
+  expect(document.activeElement === screen.getByLabelText('Scheduled job')).toBe(true)
+  expect(screen.queryByLabelText('Frequency')).toBeNull()
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit schedule' }))
+  view.rerender(section('second'))
+  expect(await screen.findByText('No schedule configured.')).toBeTruthy()
+  expect(screen.queryByLabelText('Frequency')).toBeNull()
+  view.rerender(section('first'))
+  fireEvent.click(await screen.findByRole('button', { name: 'Pause' }))
+  expect(await screen.findByText('Paused')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+  expect(await screen.findByText('No schedule configured.')).toBeTruthy()
+  expect(client.getQueryData(getApiV1ProjectsByNameSchedulesQueryKey({ client: heyClient, path: { name: 'first' } }))).toEqual([sweep])
+})
+
 test('creates a native calendar schedule with its local-day anchor and time', async () => {
   const recurrence = { everyDays: 14, startDate: '2026-09-23', time: '00:00' }
   const saved = makeSchedule({ cronExpr: '', preset: null, recurrence, timezone: 'America/New_York', nextRunAt: '2026-09-23T04:00:00.000Z' })
@@ -501,7 +552,7 @@ test('creates a native calendar schedule with its local-day anchor and time', as
   expect(await screen.findByText(/No schedule configured/)).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: '+ Set schedule' }))
   fireEvent.change(screen.getByRole('combobox', { name: 'Frequency' }), { target: { value: 'calendar' } })
-  expect(screen.getAllByRole('combobox')).toHaveLength(2)
+  expect(screen.queryByRole('combobox', { name: /^Time ·/ })).toBeNull()
   fireEvent.change(screen.getByRole('spinbutton', { name: 'Repeat every days' }), { target: { value: '14' } })
   fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2026-09-23' } })
   fireEvent.change(screen.getByLabelText('Recurrence time'), { target: { value: '00:00' } })

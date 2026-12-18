@@ -140,7 +140,9 @@ canonry bing disconnect <project>
 
 ### Stored Bing data
 
-`canonry bing sync <project>` reads every data method Bing's API has and stores the results. The daily `data-refresh` schedule runs it for every connected project, so most operators never run it by hand.
+`canonry bing sync <project>` reads and stores Bing Webmaster Tools data. The combined `data-refresh` runs both the data sync and the sitemap inspection by default. In **Settings → Scheduled runs**, set a dedicated schedule for either job. Use `--kind bing-sync` for data or `--kind bing-inspect-sitemap` for coverage with `canonry schedule set`.
+
+An enabled dedicated schedule takes that job out of the combined refresh, even when it runs at a different time. Pause or remove it to return the job to the next enabled `data-refresh`.
 
 | Read | What it holds | Source method |
 |------|---------------|---------------|

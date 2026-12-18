@@ -6120,6 +6120,26 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
     name: 'calendar-dispatch',
     statements: [`ALTER TABLE schedules ADD COLUMN calendar_dispatch TEXT`],
   },
+  {
+    version: 237,
+    name: 'independent-integration-schedules',
+    statements: [
+      'ALTER TABLE schedules ADD COLUMN integration_enabled INTEGER',
+      `CREATE TABLE IF NOT EXISTS scheduled_refreshes (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        due_at TEXT NOT NULL,
+        schedule_id TEXT NOT NULL,
+        schedule_version TEXT NOT NULL,
+        revision TEXT NOT NULL,
+        started_at TEXT,
+        finished_at TEXT
+      )`,
+      'CREATE UNIQUE INDEX IF NOT EXISTS idx_scheduled_refresh_owner ON scheduled_refreshes(project_id, kind)',
+      'CREATE INDEX IF NOT EXISTS idx_scheduled_refresh_pending ON scheduled_refreshes(due_at) WHERE started_at IS NULL AND finished_at IS NULL',
+    ],
+  },
 ]
 
 function sqlJsonStringArrayText(expr: string): string {

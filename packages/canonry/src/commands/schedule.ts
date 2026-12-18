@@ -1,7 +1,7 @@
-import { schedulePreviewRequestSchema, formatZonedTimestamp, type SchedulePreviewRequest } from '@canonry/canonry-contracts'
+import { isIndependentRefreshKind, schedulePreviewRequestSchema, formatZonedTimestamp, type SchedulePreviewRequest } from '@canonry/canonry-contracts'
 import type { ScheduleDto, SiteAuditScheduleChecks } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
-import { isMachineFormat, usageError } from '../cli-error.js'
+import { CliError, isMachineFormat, usageError } from '../cli-error.js'
 import { emitJsonl, printJson } from '../cli-output.js'
 
 export async function previewSchedule(project: string, timing: Partial<SchedulePreviewRequest>, format?: string): Promise<void> {
@@ -37,11 +37,9 @@ async function readCurrentSchedule(
 ): Promise<ScheduleDto | undefined> {
   try {
     return await client.getSchedule(project, kind)
-  } catch {
-    // No schedule yet: this is a create, not a failure. Any other read error
-    // also lands here, which is why the caller must still send an explicit
-    // timezone/providers when it has them: a swallowed read must never
-    // silently reintroduce the flag-only body this function exists to avoid.
+  } catch (error) {
+    if (kind && isIndependentRefreshKind(kind) && !(error instanceof CliError && error.code === 'NOT_FOUND')) throw error
+    // Legacy schedule kinds also attempt an upsert after any failed read.
     return undefined
   }
 }
@@ -101,8 +99,12 @@ export async function setSchedule(project: string, opts: {
   // Omitted, the server keeps the schedule's current checks.
   if (opts.siteAudit !== undefined) body.siteAudit = opts.siteAudit
 
-  // Only guard when there is a row to guard; a create must stay a create.
-  if (current) body.expectedUpdatedAt = current.updatedAt
+  if (opts.kind && isIndependentRefreshKind(opts.kind)) {
+    body.enabled = current?.enabled ?? true
+    body.expectedUpdatedAt = current?.updatedAt ?? null
+  } else if (current) {
+    body.expectedUpdatedAt = current.updatedAt
+  }
 
   const result: ScheduleDto = await client.putSchedule(project, body)
   if (isMachineFormat(opts.format)) {

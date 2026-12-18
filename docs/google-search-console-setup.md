@@ -264,6 +264,8 @@ The **Search Console** tab on each project page provides:
 
 ### CLI
 
+For a separate Search Console cadence, use `canonry schedule set <project> --kind gsc-sync --preset daily`. While enabled, it takes over the Search Console sync from the combined `data-refresh`.
+
 ```bash
 # Sync search analytics data (default: last 28 days)
 canonry google sync <project>

@@ -390,10 +390,12 @@ const COVERAGE: Record<string, CoverageEntry> = {
       wrongSubjectTargetKeys: 'Advanced per-Property sentiment verdicts; read through the measurement report, where each Property\'s answer evidence carries `mentionIdentity`, and listed as stored on each results export record.',
     },
   },
+  scheduledRefreshes: { kind: 'internal-only', reason: 'The scheduler retains one dispatch receipt per integration. Each integration exposes its own run history.' },
   schedules: {
     kind: 'dto',
     dto: scheduleDtoSchema,
     internal: {
+      integrationEnabled: 'Exposed as enabled for new integration kinds so older schedulers cannot run them as answer sweeps.',
       calendarDispatch: 'Only the scheduler checks this digest to resume a never-started run after restart.',
       enabledAt: 'When the schedule last turned on; the SEO refresh doctor check grades only that enabled period, so time spent disabled is never overdue.',
       siteAuditChecks: 'Exposed as `siteAudit` on the schedule DTO, with the defaults filled in (null for kinds other than site-audit).',

@@ -1333,6 +1333,7 @@ export function previewSchedule(project: string, body: SchedulePreviewRequest): 
 }
 
 export function saveSchedule(project: string, body: {
+  kind?: SchedulableRunKind
   preset?: string
   cron?: string
   recurrence?: CalendarRecurrence
@@ -1345,17 +1346,17 @@ export function saveSchedule(project: string, body: {
     putApiV1ProjectsByNameSchedule({
       client: heyClient,
       path: { name: project },
-      body: body as never,
+      body,
     }),
   )
 }
 
-export async function removeSchedule(project: string, expectedUpdatedAt?: string): Promise<void> {
+export async function removeSchedule(project: string, expectedUpdatedAt?: string, kind?: SchedulableRunKind): Promise<void> {
   await invokeWeb<unknown>(() =>
     deleteApiV1ProjectsByNameSchedule({
       client: heyClient,
       path: { name: project },
-      query: expectedUpdatedAt === undefined ? undefined : { expectedUpdatedAt },
+      query: { expectedUpdatedAt, kind },
     }),
   )
 }

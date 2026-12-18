@@ -156,6 +156,34 @@ describe('schedule per-kind invariants', () => {
     ])
   })
 
+  it('round-trips a dedicated timer while keeping older schedulers from picking it up', async () => {
+    const url = '/api/v1/projects/site-a/schedule'
+    const kind = 'gsc-sync'
+    const write = (enabled: boolean, expectedUpdatedAt: string | null) => harness.app.inject({
+      method: 'PUT', url, payload: { kind, enabled, expectedUpdatedAt, preset: 'daily' },
+    })
+    const stored = () => harness.db.select().from(schedules).where(eq(schedules.kind, kind)).get()!
+    const created = await write(true, null)
+    expect(created.statusCode).toBe(201)
+    expect(created.json()).toMatchObject({ kind, enabled: true, nextRunAt: expect.any(String) })
+    expect(stored()).toMatchObject({ enabled: false, integrationEnabled: true, enabledAt: created.json().updatedAt })
+
+    const edited = await write(true, created.json().updatedAt)
+    expect(edited.statusCode).toBe(200)
+    expect(stored().enabledAt).toBe(created.json().updatedAt)
+    const paused = await write(false, edited.json().updatedAt)
+    expect(paused.json()).toMatchObject({ kind, enabled: false, nextRunAt: null })
+    expect(stored()).toMatchObject({ enabled: false, integrationEnabled: false, enabledAt: null })
+    const resumed = await write(true, paused.json().updatedAt)
+    expect(resumed.statusCode).toBe(200)
+    expect(stored().enabledAt).toBe(resumed.json().updatedAt)
+
+    const listed = await harness.app.inject({ method: 'GET', url: '/api/v1/projects/site-a/schedules' })
+    expect(listed.json()).toEqual([resumed.json()])
+    const invalid = await harness.app.inject({ method: 'PUT', url, payload: { kind, preset: 'daily', providers: ['openai'] } })
+    expect(invalid.json().error).toMatchObject({ code: 'VALIDATION_ERROR', message: '"providers" is not valid for kind "gsc-sync"' })
+  })
+
   it('preserves the singular schedule 404 contract when the collection is empty', async () => {
     const res = await harness.app.inject({
       method: 'GET',
@@ -825,5 +853,60 @@ it('allows a scoped read key to preview timing without granting schedule writes 
     expect(harness.db.select().from(schedules).all()).toEqual([])
     expect(harness.db.select().from(auditLog).all()).toEqual([])
     expect(changed).not.toHaveBeenCalled()
+  } finally { await teardown(harness) }
+})
+
+it('requires manual sync privileges alongside schedule writes for advertising and Tag Manager', async () => {
+  const harness = await buildHarness(undefined, true)
+  try {
+    const key = 'cnry_schedule_write'
+    harness.db.insert(apiKeys).values({
+      id: 'writer', name: 'writer', keyHash: hashApiKey(key), keyPrefix: key.slice(0, 9),
+      scopes: ['write'], projectId: harness.projectId, createdAt: new Date().toISOString(),
+    }).run()
+    const save = (kind: string, scopes: string[], enabled = true) => {
+      harness.db.update(apiKeys).set({ scopes }).where(eq(apiKeys.id, 'writer')).run()
+      return harness.app.inject({
+        method: 'PUT', url: '/api/v1/projects/site-a/schedule',
+        headers: { authorization: `Bearer ${key}` }, payload: { kind, preset: 'daily', enabled },
+      })
+    }
+    for (const kind of ['google-ads-sync', 'gtm-sync']) {
+      for (const [held, missing] of [['google-marketing.write', 'google-marketing.read-live'], ['google-marketing.read-live', 'google-marketing.write']] as const) {
+        const denied = await save(kind, ['write', held])
+        expect(denied.statusCode).toBe(403)
+        expect(denied.json().error).toMatchObject({ code: 'FORBIDDEN', message: `This action requires the "${missing}" scope on your API key.` })
+      }
+      const granted = await save(kind, ['write', 'google-marketing.write', 'google-marketing.read-live'])
+      expect(granted.statusCode, granted.body).toBe(201)
+    }
+    const denied = await save('ads-sync', ['write'])
+    expect(denied.json().error).toMatchObject({ code: 'FORBIDDEN', message: 'This action requires the "ads.write" scope on your API key.' })
+    expect((await save('ads-sync', ['write', 'ads.write'])).statusCode).toBe(201)
+
+    const all = ['write', 'ads.write', 'google-marketing.write', 'google-marketing.read-live']
+    for (const missing of all.slice(1)) {
+      const absent = await save('data-refresh', all.filter(scope => scope !== missing))
+      expect(absent.json().error).toMatchObject({ code: 'FORBIDDEN', message: `This action requires the "${missing}" scope on your API key.` })
+    }
+    expect((await save('data-refresh', all)).statusCode).toBe(201)
+    const remove = (kind: string) => harness.app.inject({
+      method: 'DELETE', url: `/api/v1/projects/site-a/schedule?kind=${kind}`, headers: { authorization: `Bearer ${key}` },
+    })
+    for (const [kind, grant] of [['ads-sync', 'ads.write'], ['google-ads-sync', 'google-marketing.write'], ['gtm-sync', 'google-marketing.read-live']] as const) {
+      const denial = { code: 'FORBIDDEN', message: `This action requires the "${grant}" scope on your API key.` }
+      const paused = await save(kind, all.filter(scope => scope !== grant), false)
+      expect(paused.json().error).toMatchObject(denial)
+      expect((await remove(kind)).json().error).toMatchObject(denial)
+      const permitted = await save(kind, all, false)
+      expect(permitted.json()).toMatchObject({ kind, enabled: false })
+      await save(kind, all)
+      expect((await remove(kind)).statusCode).toBe(204)
+    }
+    // Stopping the bundle stops provider work. With the bundle paused, removing
+    // a dedicated timer does too, so ordinary schedule writers can do both.
+    expect((await save('ads-sync', all)).statusCode).toBe(201)
+    expect((await save('data-refresh', ['write'], false)).json()).toMatchObject({ kind: 'data-refresh', enabled: false })
+    expect((await remove('ads-sync')).statusCode).toBe(204)
   } finally { await teardown(harness) }
 })

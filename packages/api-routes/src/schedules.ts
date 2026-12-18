@@ -1,8 +1,11 @@
 import crypto from 'node:crypto'
 import { and, asc, eq } from 'drizzle-orm'
-import type { FastifyInstance } from 'fastify'
-import { schedules, seoProfiles, trafficSources } from '@canonry/canonry-db'
+import type { FastifyInstance, FastifyRequest } from 'fastify'
+import { schedules, seoProfiles, trafficSources, type DatabaseClient } from '@canonry/canonry-db'
 import {
+  ADS_WRITE_SCOPE,
+  GOOGLE_MARKETING_LIVE_READ_SCOPE,
+  GOOGLE_MARKETING_WRITE_SCOPE,
   ProviderWorkflows,
   SEO_RUN_SCOPE,
   type ScheduleDto,
@@ -12,6 +15,8 @@ import {
   type SiteAuditScheduleChecks,
   SchedulableRunKinds,
   TrafficSourceTypes,
+  isIndependentRefreshKind,
+  isScheduleEnabled,
   siteAuditScheduleChecks,
   schedulableRunKindSchema,
   nextScheduleUpdatedAt,
@@ -48,6 +53,34 @@ function parseExpectedUpdatedAtParam(raw: unknown): string | undefined {
   const parsed = scheduleExpectedUpdatedAtSchema.safeParse(raw)
   if (!parsed.success) throw validationError('Invalid expectedUpdatedAt timestamp')
   return parsed.data
+}
+
+/** Authorize the job that this write will schedule, including a transfer back to the bundle. */
+function requireRefreshAuthority(
+  tx: Pick<DatabaseClient, 'select'>,
+  request: FastifyRequest,
+  projectId: string,
+  kind: SchedulableRunKind,
+  enabled: boolean,
+  existing: typeof schedules.$inferSelect | undefined,
+): void {
+  const bundle = kind === SchedulableRunKinds['data-refresh']
+  const googleMarketing = bundle || kind === SchedulableRunKinds['google-ads-sync'] || kind === SchedulableRunKinds['gtm-sync']
+  const openAiAds = bundle || kind === SchedulableRunKinds['ads-sync']
+  if (!googleMarketing && !openAiAds) return
+  if (!enabled) {
+    if (bundle || !existing || !isScheduleEnabled(existing)) return
+    const activeBundle = tx.select({ id: schedules.id }).from(schedules).where(and(
+      eq(schedules.projectId, projectId), eq(schedules.kind, SchedulableRunKinds['data-refresh']), eq(schedules.enabled, true),
+    )).get()
+    if (!activeBundle) return
+  }
+  if (googleMarketing) {
+    requireAdminSession(request)
+    requireScope(request, GOOGLE_MARKETING_LIVE_READ_SCOPE)
+    requireScope(request, GOOGLE_MARKETING_WRITE_SCOPE)
+  }
+  if (openAiAds) requireScope(request, ADS_WRITE_SCOPE)
 }
 
 export interface ScheduleRoutesOptions {
@@ -122,6 +155,9 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
       throw validationError(`"sourceId" is only valid when kind is "traffic-sync"`)
     }
 
+    if (isIndependentRefreshKind(kind) && providers.length > 0) {
+      throw validationError(`"providers" is not valid for kind "${kind}"`)
+    }
     // backlinks-sync is workspace-global (re-probes Common Crawl): no providers.
     if (kind === SchedulableRunKinds['backlinks-sync'] && providers && providers.length > 0) {
       throw validationError('"providers" is not valid for kind "backlinks-sync"')
@@ -179,6 +215,7 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
         throw scheduleVersionConflict(expectedUpdatedAt, actualUpdatedAt)
       }
 
+      requireRefreshAuthority(tx, request, project.id, kind, enabledBool, existing)
       const now = nextScheduleUpdatedAt(existing?.updatedAt)
       const scheduleId = existing?.id ?? crypto.randomUUID()
       // Omitted keeps the current checks, so a client that only moves, pauses or
@@ -197,8 +234,9 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
         providers: (providers ?? []) as ProviderName[],
         sourceId: sourceId ?? null,
         siteAuditChecks,
-        enabled: enabledBool,
-        enabledAt: scheduleEnabledAt(existing, enabledBool, now),
+        enabled: !isIndependentRefreshKind(kind) && enabledBool,
+        integrationEnabled: isIndependentRefreshKind(kind) ? enabledBool : null,
+        enabledAt: scheduleEnabledAt(existing && { enabled: isScheduleEnabled(existing), enabledAt: existing.enabledAt }, enabledBool, now),
         updatedAt: now,
       }
 
@@ -307,6 +345,7 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
         throw scheduleVersionConflict(expectedUpdatedAt, schedule.updatedAt)
       }
 
+      requireRefreshAuthority(tx, request, project.id, kind, false, schedule)
       const deleted = tx.delete(schedules).where(
         expectedUpdatedAt === undefined
           ? eq(schedules.id, schedule.id)
@@ -342,7 +381,7 @@ function formatSchedule(row: typeof schedules.$inferSelect): ScheduleDto {
     recurrence: row.recurrence,
     preset: row.preset,
     timezone: row.timezone,
-    enabled: row.enabled,
+    enabled: isScheduleEnabled(row),
     providers: row.providers,
     sourceId: row.sourceId,
     siteAudit: row.kind === SchedulableRunKinds['site-audit'] ? siteAuditScheduleChecks(row.siteAuditChecks) : null,

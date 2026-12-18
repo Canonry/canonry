@@ -23,7 +23,7 @@ The standalone [Cloud Run API](deployment.md#standalone-cloud-run-api) opens its
 
 | Owner | Contract to preserve |
 | --- | --- |
-| [Scheduler](../packages/canonry/src/scheduler.ts) and [run admission](../packages/api-routes/src/run-queue.ts) | One schedule per project and kind. After a successful bind, startup handles a missed due slot. Calendar answer sweeps and Google Business Profile syncs advance the occurrence inside admission. Callback-only calendar jobs can crash between advancing the schedule and starting work. |
+| [Scheduler](../packages/canonry/src/scheduler.ts) and [run admission](../packages/api-routes/src/run-queue.ts) | One schedule per project and kind. After a successful bind, startup handles a missed due slot. Calendar answer sweeps and integration refreshes advance the occurrence inside admission. Callback-only calendar jobs can crash between advancing the schedule and starting work. |
 | [JobRunner](../packages/canonry/src/job-runner.ts) | Different kinds can overlap. Simple sweeps capture inputs at dispatch. Advanced sweeps pin the plan at admission. On restart, ordinary unfinished runs fail. Interrupted fills retain saved answers on the partial parent. SEO has separate receipt recovery. |
 | [Provider gate](../packages/canonry/src/provider-execution-gate.ts) | Sweeps and research share process-wide concurrency and rolling-minute limits per connection. Bounded producers control pending sweep work. Browser tab reuse stays serial. [Daily reservations](../packages/canonry/src/usage-quota.ts) survive restarts. |
 | [Batch poller](../packages/canonry/src/provider-batch-poller.ts) | Resume accepted batches by upstream ID. A crash during submission leaves an unknown outcome. Never resubmit or refund uncertain spend. Cancellation keeps committed answers and blocks later ingestion. |
@@ -44,11 +44,20 @@ After a successful bind, the existing stale-run scan checks queued calendar sync
 | Crash after claim | Fail the interrupted run even if the process might have stopped before the request reached Google. Never retry an uncertain request. |
 | Cancelled, superseded, unmarked or ineligible | Preserve terminal states. Close stale runs without calling Google. Manual syncs, cron jobs and data refreshes have no calendar recovery key. |
 
-The guarantee applies per admitted run. A separate data refresh can intentionally create another GBP run.
-
 ### Independent integration schedules
 
-Nine schedule kinds already exist. To split the bundled data refresh, add opt-in schedules for Search Console, Bing sitemap inspection, Bing sync, Google Ads and Tag Manager. Keep the existing schedule as the fallback and define which schedule owns each operation before enabling overlapping timing. Analytics and web analytics currently complete inside the HTTP request. Provider batches and paid jobs need their own receipt handling. Older schedulers must skip unknown kinds before any new kinds are persisted, as their default path can start an answer sweep.
+Each of the nine integrations in `data-refresh` can run on its own timer. An enabled dedicated timer takes precedence at every hour. Pausing or removing it restores the combined schedule. The seven new kinds use `integration_enabled` and keep `enabled` false so an older binary skips them. Existing cron expressions, calendar recurrences and direct sync responses stay unchanged.
+
+| State and event | Action |
+| --- | --- |
+| Due, unchanged schedule, idle integration | Advance the schedule and reserve each eligible child in one SQLite transaction. Use the live cron tick or the stored due instant for catch-up. Keep that UTC instant per project and child across edits and deletions. |
+| Duplicate or older occurrence, or work already running | Skip that integration. Other children can proceed. |
+| Newer occurrence while waiting | Keep the oldest pending request if its schedule and connection still match. Otherwise replace it with the new occurrence. |
+| Another web analytics Property is ready | Recheck the schedule, active plan and connections before starting the next run. |
+| Pending at restart | After binding, recheck the owning schedule, connection and selection. Resume only if they still match and the next slot is in the future. |
+| Request started, even if its result is unknown | Close the receipt on restart. Never replay the request. |
+
+The [queue](../packages/canonry/src/refresh-queue.ts) dispatches up to three integrations per server through authenticated in-process requests. A queued response holds its place until the worker settles. GA4 and web analytics complete within their existing requests. Dedicated GBP and OpenAI Ads keep their direct run handoffs and share the same occurrence check. The guarantee covers dispatch per scheduled occurrence on one server. Manual syncs and provider-level HTTP retries remain separate.
 
 [Traffic pulls](../packages/api-routes/src/traffic.ts) need a separate step. They create a running row inside the HTTP handler and own the source lease there. Share admission with that handler and pin the source generation before adding recovery. A schedule edit, reconnect or backfill must not allow a stale worker to commit a watermark or release its successor's lease. Add a durable occurrence record only if recovery needs several outstanding slots or an independent lease history.
 

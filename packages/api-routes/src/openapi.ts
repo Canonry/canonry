@@ -4059,7 +4059,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'put',
     path: '/api/v1/projects/{name}/schedule',
     summary: 'Create or update a schedule',
-    description: 'Provide exactly one of preset, cron, or recurrence. Calendar recurrence repeats every N local calendar days from startDate at time in the IANA timezone; it retains the anchor across daylight-saving changes.',
+    description: 'Provide exactly one of preset, cron, or recurrence. Calendar recurrence repeats every N local calendar days from startDate at time in the IANA timezone; it retains the anchor across daylight-saving changes. An enabled integration schedule handles that job independently of data-refresh. Pausing or removing it returns that job to the next scheduled data-refresh.',
     tags: ['schedules'],
     parameters: [nameParameter, scheduleKindQueryParameter],
     requestBody: {

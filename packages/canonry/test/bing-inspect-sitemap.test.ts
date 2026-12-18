@@ -9,6 +9,7 @@ import { RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
 import { bingCoverageSnapshots, bingUrlInspections, createClient, migrate, projects, runs } from '@canonry/canonry-db'
 import { BingApiError } from '@canonry/canonry-integration-bing'
 import { BING_INSPECT_RUN_MAX_URLS, executeBingInspectSitemap } from '../src/bing-inspect-sitemap.js'
+import { runBingJob } from '../src/bing-job-lane.js'
 import type { CanonryConfig } from '../src/config.js'
 
 const trackEvent = vi.hoisted(() => vi.fn())
@@ -124,6 +125,57 @@ describe('executeBingInspectSitemap', () => {
     }).run()
     return runId
   }
+
+  it('claims receipts after the Bing lane wait and skips cancelled or repeated dispatches', async () => {
+    const url = 'https://harborline-coatings.example.com/'
+    const sitemap = await startSitemapServer({ '/sitemap.xml': `<urlset><url><loc>${url}</loc></url></urlset>` })
+    server = sitemap.server
+    const bing = await import('@canonry/canonry-integration-bing')
+    const getUrlInfo = vi.spyOn(bing, 'getUrlInfo').mockResolvedValue({ Url: url, HttpStatus: 200 })
+    const config = buildConfig('harborline-coatings.example.com', sitemap.baseUrl)
+    const cancelledRun = await queueRun()
+    const liveRun = await queueRun()
+    const gate = Promise.withResolvers<void>()
+    const lane = runBingJob(db, config, projectId, 'sync', () => gate.promise)
+    const dispatch = (runId: string) => runBingJob(db, config, projectId, 'inspect', () =>
+      executeBingInspectSitemap(db, runId, projectId, {
+        config,
+        sitemapUrl: `${sitemap.baseUrl}/sitemap.xml`,
+        pacedDeps: { sleep: async () => {}, jitter: () => 0 },
+      }),
+    )
+    const work = Promise.all([dispatch(cancelledRun), dispatch(liveRun), dispatch(liveRun)])
+    const finishedAt = new Date().toISOString()
+    db.update(runs).set({ status: RunStatuses.cancelled, finishedAt }).where(eq(runs.id, cancelledRun)).run()
+    gate.resolve()
+    await lane
+    await expect(work).resolves.toEqual([false, true, false])
+    expect(getUrlInfo).toHaveBeenCalledExactlyOnceWith('bing-test-key', sitemap.baseUrl, url)
+    expect(db.select().from(runs).where(eq(runs.id, cancelledRun)).get()).toMatchObject({
+      status: RunStatuses.cancelled, startedAt: null, finishedAt,
+    })
+    expect(db.select().from(bingCoverageSnapshots).all()).toMatchObject([{ syncRunId: liveRun }])
+  })
+
+  it('stops a cancelled inspection before saving a late response or requesting another URL', async () => {
+    const sitemap = await startSitemapServer({
+      '/sitemap.xml': '<urlset><url><loc>https://harborline-coatings.example.com/</loc></url><url><loc>https://harborline-coatings.example.com/about</loc></url></urlset>',
+    })
+    server = sitemap.server
+    const runId = await queueRun()
+    const bing = await import('@canonry/canonry-integration-bing')
+    const getUrlInfo = vi.spyOn(bing, 'getUrlInfo').mockImplementation(async (_key, _site, url) => {
+      db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: new Date().toISOString() }).where(eq(runs.id, runId)).run()
+      return { Url: url, HttpStatus: 200 }
+    })
+    await expect(executeBingInspectSitemap(db, runId, projectId, {
+      config: buildConfig('harborline-coatings.example.com', sitemap.baseUrl),
+      sitemapUrl: sitemap.baseUrl + '/sitemap.xml', pacedDeps: { sleep: async () => {}, jitter: () => 0 },
+    })).resolves.toBe(false)
+    expect(getUrlInfo).toHaveBeenCalledOnce()
+    expect(db.select().from(bingUrlInspections).all()).toEqual([])
+    expect(db.select().from(bingCoverageSnapshots).all()).toEqual([])
+  })
 
   it('discovers sitemap URLs missing from the tracked set, inspects each, and writes a coverage snapshot', async () => {
     // Seed: only 2 of the 4 sitemap URLs are tracked (issue #352 scenario —

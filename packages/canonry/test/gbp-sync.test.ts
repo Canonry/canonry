@@ -21,7 +21,7 @@ import {
 } from '@canonry/canonry-db'
 import { hashPlaceDetails } from '@canonry/canonry-integration-google-places'
 import { hashLodging, countPopulatedGroups, hashAttributes, GbpApiError, type GbpLocation } from '@canonry/canonry-integration-google-business-profile'
-import { GBP_NO_SELECTED_LOCATIONS_ERROR, serializeRunError, shiftIsoCalendarDate } from '@canonry/canonry-contracts'
+import { RunStatuses, GBP_NO_SELECTED_LOCATIONS_ERROR, serializeRunError, shiftIsoCalendarDate } from '@canonry/canonry-contracts'
 import { executeGbpSync } from '../src/gbp-sync.js'
 import type { CanonryConfig } from '../src/config.js'
 
@@ -275,6 +275,29 @@ test.each(['grant', 'selection', 'unchanged'])('binds a GBP sync to its scope wh
       expect(listLocationsMock).not.toHaveBeenCalled()
       expect(fetchDailyMetricsMock).not.toHaveBeenCalled()
     }
+  } finally {
+    db.$client.close()
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+})
+
+test('a cancelled GBP request cannot replace data saved by its successor', async () => {
+  const { db, tmpDir } = createTempDb()
+  try {
+    seedProject(db)
+    seedRun(db, 'first')
+    const config = testConfig()
+    const metric = { date: '2026-05-01', metric: 'WEBSITE_CLICKS', value: 7 }
+    fetchDailyMetricsMock.mockImplementationOnce(async () => {
+      db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: new Date().toISOString() }).where(eq(runs.id, 'first')).run()
+      seedRun(db, 'replacement')
+      fetchDailyMetricsMock.mockResolvedValueOnce([metric])
+      await executeGbpSync(db, 'replacement', 'proj_gbp', { config })
+      return [{ ...metric, value: 1 }]
+    })
+    await expect(executeGbpSync(db, 'first', 'proj_gbp', { config })).resolves.toBe(false)
+    expect(db.select().from(gbpDailyMetrics).all()).toMatchObject([{ syncRunId: 'replacement', value: 7 }])
+    expect(db.select().from(gbpKeywordMonthly).where(eq(gbpKeywordMonthly.syncRunId, 'first')).all()).toEqual([])
   } finally {
     db.$client.close()
     fs.rmSync(tmpDir, { recursive: true, force: true })
@@ -1111,6 +1134,28 @@ describe('executeGbpSync — reviews', () => {
       expect(reviewsByName(db).get('p1')).toMatchObject({ origin: 'places', alertState: 'baseline', reviewUri: 'https://www.google.com/maps/reviews/p1' })
       expect(ratingRows(db)).toMatchObject([{ origin: 'places', rating: 4.6, reviewCount: 212, alertState: 'baseline' }])
     } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  test('does not start a paid Places fallback after cancellation during a reviews request', async () => {
+    const { db, tmpDir } = createTempDb()
+    try {
+      seedProject(db, { placeId: PLACE_ID })
+      seedRun(db, 'first')
+      listReviewsMock.mockImplementationOnce(async () => {
+        db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: new Date().toISOString() }).where(eq(runs.id, 'first')).run()
+        throw serviceDisabled()
+      })
+      await expect(executeGbpSync(db, 'first', 'proj_gbp', { config: placesOn() })).resolves.toBe(false)
+      expect(getPlaceReviewSignalsMock).not.toHaveBeenCalled()
+      expect(ratingRows(db)).toEqual([])
+
+      seedRun(db, 'current')
+      await executeGbpSync(db, 'current', 'proj_gbp', { config: placesOn() })
+      expect(getPlaceReviewSignalsMock).toHaveBeenCalledExactlyOnceWith(PLACE_ID, 'K')
+    } finally {
+      db.$client.close()
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }
   })

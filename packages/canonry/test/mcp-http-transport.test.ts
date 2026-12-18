@@ -871,6 +871,30 @@ describe('MCP over Streamable HTTP', () => {
     expect(stored.json()).toEqual(before.json())
   })
 
+  it('edits a paused integration schedule through the CLI and reads it back through MCP', async () => {
+    routeMcpClientToListener(built)
+    const project = 'scheduled-project'
+    const headers = { authorization: `Bearer ${built.wildcardKey}` }
+    const created = await request(built, { method: 'PUT', url: `/api/v1/projects/${project}`, headers,
+      payload: { displayName: 'Scheduled', canonicalDomain: 'scheduled.example', country: 'US', language: 'en' } })
+    expect(created.statusCode).toBe(201)
+    const mcp = new Client({ name: 'schedule-test', version: '1' })
+    await mcp.connect(new StreamableHTTPClientTransport(new URL(built.origin + '/api/v1/mcp/x/setup'), { requestInit: { headers } }))
+    try {
+      const schedule = { kind: 'ga-sync', enabled: false, preset: 'daily@7', timezone: 'America/Chicago', expectedUpdatedAt: null }
+      const result = await mcp.callTool({ name: 'canonry_schedule_set', arguments: { project, schedule } })
+      expect(result.structuredContent).toMatchObject({ kind: 'ga-sync', enabled: false, timezone: 'America/Chicago' })
+
+      const client = new ApiClient(built.origin, built.wildcardKey, { skipProbe: true })
+      vi.spyOn(clientModule, 'createApiClient').mockReturnValue(client)
+      const log = vi.spyOn(console, 'log').mockImplementation(() => undefined)
+      await dispatchRegisteredCommand(['schedule', 'set', project, '--kind', 'ga-sync', '--preset', 'weekly@wed@11'], 'json', SCHEDULE_CLI_COMMANDS)
+      const saved = await mcp.callTool({ name: 'canonry_schedule_get', arguments: { project, kind: 'ga-sync' } })
+      expect(saved.structuredContent).toMatchObject({ kind: 'ga-sync', enabled: false, preset: 'weekly@wed@11', timezone: 'America/Chicago', nextRunAt: null })
+      expect(JSON.parse(String(log.mock.calls.at(-1)?.[0]))).toEqual(saved.structuredContent)
+    } finally { await mcp.close() }
+  })
+
   it('automatically narrows a logs.read-only credential to read tools', async () => {
     const created = await request(built, {
       method: 'POST', url: '/api/v1/keys', headers: { authorization: `Bearer ${built.wildcardKey}` },

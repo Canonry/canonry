@@ -1,4 +1,4 @@
-import { and, count, eq, gte, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm'
+import { and, count, eq, gte, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm'
 import {
   adsConnections,
   auditLog,
@@ -114,7 +114,7 @@ function buildInstallState(sources: InstallStateSources, now: number, startedAt:
     queries: total(db.select({ value: count() }).from(queries)),
     competitors: total(db.select({ value: count() }).from(competitors)),
     locations: total(db.select({ value: sql<number>`coalesce(sum(json_array_length(${projects.locations})), 0)` }).from(projects)),
-    schedules: total(db.select({ value: count() }).from(schedules).where(eq(schedules.enabled, true))),
+    schedules: total(db.select({ value: count() }).from(schedules).where(or(eq(schedules.enabled, true), eq(schedules.integrationEnabled, true)))),
     webhooks,
     agentWebhooks,
     trafficSources: trafficByType.reduce((sum, row) => sum + whole(row.value), 0),

@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import { eq, and, desc, inArray, isNull, lt } from 'drizzle-orm'
+import { eq, and, desc, inArray, lt } from 'drizzle-orm'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { runs, projects, gbpLocations, gbpDailyMetrics, gbpKeywordImpressions, gbpKeywordMonthly, gbpPlaceActions, gbpLodgingSnapshots, gbpPlaceDetails, gbpAttributesSnapshots, readNegativeReviewMaxStars } from '@canonry/canonry-db'
 import {
@@ -44,6 +44,7 @@ import { getPlacesConfig } from './places-config.js'
 import { fetchLocationReviews, persistReviewObservation } from './gbp-reviews.js'
 import type { ReviewFetchContext } from './gbp-reviews.js'
 import { createLogger } from './logger.js'
+import { claimSyncRun, requireRunningSync, syncRunInState } from './sync-claim.js'
 import { googleRunFailure, startRunOutcome, withOutcomeReason, type RunOutcome } from './sync-outcome.js'
 
 const MS_PER_DAY = 86_400_000
@@ -161,11 +162,9 @@ export async function executeGbpSync(
   projectId: string,
   opts: GbpSyncOptions,
 ): Promise<boolean> {
-  const claim = db.update(runs).set({ status: RunStatuses.running, startedAt: new Date().toISOString() }).where(and(
-    eq(runs.id, runId), eq(runs.projectId, projectId), eq(runs.kind, RunKinds['gbp-sync']),
-    eq(runs.status, RunStatuses.queued), isNull(runs.startedAt), isNull(runs.finishedAt),
-  )).run()
-  if (claim.changes !== 1) return false
+  const kind = RunKinds['gbp-sync']
+  if (!claimSyncRun(db, runId, projectId, kind)) return false
+  const running = syncRunInState(runId, projectId, kind, RunStatuses.running)
   const reportOutcome = startRunOutcome(db, runId, FeatureNames.gbp, 'sync')
   const reportReviews = startRunOutcome(db, runId, FeatureNames.gbp, 'reviews')
 
@@ -204,6 +203,7 @@ export async function executeGbpSync(
       const grant = conn.grantId ?? conn.createdAt
       const refreshToken = conn.refreshToken
       const tokens = await refreshAccessToken(clientId, clientSecret, refreshToken)
+      requireRunningSync(db, running)
       const current = getGoogleConnection(opts.config, project.canonicalDomain, 'gbp')
       const latest = selectedLocations()
       if (!current || (current.grantId ?? current.createdAt) !== grant || current.refreshToken !== refreshToken
@@ -221,7 +221,7 @@ export async function executeGbpSync(
       persistConfigPatch(opts.config)
     }
 
-    locationRows = await refreshSelectedLocationProfiles(db, projectId, accessToken, locationRows)
+    locationRows = await refreshSelectedLocationProfiles(db, projectId, accessToken, locationRows, running)
 
     const daysOfMetrics = opts.daysOfMetrics ?? DEFAULT_DAYS_OF_METRICS
     const monthsOfKeywords = opts.monthsOfKeywords ?? DEFAULT_MONTHS_OF_KEYWORDS
@@ -261,6 +261,7 @@ export async function executeGbpSync(
 
     // Process locations in bounded-concurrency batches.
     for (let i = 0; i < locationRows.length; i += LOCATION_CONCURRENCY) {
+      requireRunningSync(db, running)
       const batch = locationRows.slice(i, i + LOCATION_CONCURRENCY)
       await Promise.all(batch.map(async (loc) => {
         try {
@@ -292,6 +293,7 @@ export async function executeGbpSync(
             fetchLocationReviews(db, projectId, loc, reviewContext),
           ])
 
+          requireRunningSync(db, running)
           // Lodging snapshot-on-change: only insert a new row when the content
           // hash differs from the latest stored snapshot for this location.
           const lodgingHash = lodging ? hashLodging(lodging) : null
@@ -355,6 +357,7 @@ export async function executeGbpSync(
           // Range-replace the per-sync surfaces for this location in one
           // transaction so a re-sync never leaves stale or duplicate rows.
           const written = db.transaction((tx) => {
+            requireRunningSync(tx, running)
             // A deselect during the Google calls above has cleared this
             // location's data; writing now would put it back.
             const stillSelected = tx.select({ id: gbpLocations.id }).from(gbpLocations)
@@ -567,22 +570,10 @@ export async function executeGbpSync(
       }))
     }
 
-    const finishedAt = new Date().toISOString()
-    if (errors.size === 0) {
-      db.update(runs).set({ status: 'completed', finishedAt }).where(eq(runs.id, runId)).run()
-    } else if (okCount > 0) {
-      db.update(runs).set({
-        status: 'partial',
-        error: serializeRunError(buildRunErrorFromMessages(errors)),
-        finishedAt,
-      }).where(eq(runs.id, runId)).run()
-    } else {
-      db.update(runs).set({
-        status: 'failed',
-        error: serializeRunError(buildRunErrorFromMessages(errors)),
-        finishedAt,
-      }).where(eq(runs.id, runId)).run()
-    }
+    const status = errors.size === 0 ? RunStatuses.completed : okCount > 0 ? RunStatuses.partial : RunStatuses.failed
+    const error = errors.size === 0 ? null : serializeRunError(buildRunErrorFromMessages(errors))
+    const finished = db.update(runs).set({ status, error, finishedAt: new Date().toISOString() }).where(running).run()
+    if (finished.changes !== 1) return false
 
     log.info('sync.done', { runId, projectId, ok: okCount, failed: errors.size })
     const counts = { rows: rowsWritten, items: okCount, failures: errors.size }
@@ -594,10 +585,10 @@ export async function executeGbpSync(
     return true
   } catch (err) {
     const errorMsg = describeError(err)
-    db.update(runs)
-      .set({ status: 'failed', error: serializeRunError({ message: errorMsg }), finishedAt: new Date().toISOString() })
-      .where(eq(runs.id, runId))
-      .run()
+    const finished = db.update(runs)
+      .set({ status: RunStatuses.failed, error: serializeRunError({ message: errorMsg }), finishedAt: new Date().toISOString() })
+      .where(running).run()
+    if (finished.changes !== 1) return false
     log.error('sync.failed', { runId, projectId, error: errorMsg })
     reportOutcome({ status: OutcomeStatuses.failed, ...gbpRunFailure(err) })
     throw err
@@ -616,6 +607,7 @@ async function refreshSelectedLocationProfiles(
   projectId: string,
   accessToken: string,
   locationRows: GbpLocationRow[],
+  running: ReturnType<typeof syncRunInState>,
 ): Promise<GbpLocationRow[]> {
   const byAccount = new Map<string, GbpLocationRow[]>()
   for (const row of locationRows) {
@@ -627,6 +619,7 @@ async function refreshSelectedLocationProfiles(
   const refreshedRows = new Map<string, GbpLocationRow>()
   for (const [accountName, accountRows] of byAccount.entries()) {
     const remoteLocations = await listLocations(accessToken, accountName)
+    requireRunningSync(db, running)
     const remoteByName = new Map(remoteLocations.map((loc) => [loc.name, loc]))
     const missing = accountRows.filter((row) => !remoteByName.has(row.locationName))
     if (missing.length > 0) {

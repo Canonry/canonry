@@ -5,7 +5,7 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { apiRoutes } from '@canonry/canonry-api-routes'
-import { type ScheduleDto, type SchedulableRunKind, SchedulableRunKinds } from '@canonry/canonry-contracts'
+import { isIndependentRefreshKind, isRefreshKind, type ScheduleDto, type SchedulableRunKind, SchedulableRunKinds } from '@canonry/canonry-contracts'
 import { createClient, migrate, projects, schedules, trafficSources } from '@canonry/canonry-db'
 import { Scheduler } from '../src/scheduler.js'
 
@@ -120,7 +120,8 @@ test.each(Object.values(SchedulableRunKinds))('%s ticks and active-run skips nev
   }
   db.insert(schedules).values({
     id: 'schedule', projectId: 'project', kind, cronExpr: '0 6 * * *',
-    timezone: 'UTC', enabled: true, providers: [], sourceId: kind === 'traffic-sync' ? 'source' : null,
+    timezone: 'UTC', enabled: !isIndependentRefreshKind(kind), integrationEnabled: isIndependentRefreshKind(kind) || null,
+    providers: [], sourceId: kind === 'traffic-sync' ? 'source' : null,
     createdAt: NOW, updatedAt: NOW,
   }).run()
   freezeClock()
@@ -138,5 +139,15 @@ test.each(Object.values(SchedulableRunKinds))('%s ticks and active-run skips nev
   vi.setSystemTime(NOW_MS - 60_000)
   trigger()
   const second = db.select().from(schedules).where(eq(schedules.id, 'schedule')).get()!
-  expect(second.updatedAt).toBe('2026-09-05T12:00:00.002Z')
+  if (isRefreshKind(kind) || kind === SchedulableRunKinds['data-refresh']) {
+    // A callback repeated before the next due instant cannot consume another version.
+    expect(second).toEqual(first)
+    vi.setSystemTime(Date.parse(first.nextRunAt!))
+    trigger()
+    const later = db.select().from(schedules).where(eq(schedules.id, 'schedule')).get()!
+    expect(later.updatedAt).toBe(first.nextRunAt)
+    expect(later.nextRunAt).toBe('2026-09-07T06:00:00.000Z')
+  } else {
+    expect(second.updatedAt).toBe('2026-09-05T12:00:00.002Z')
+  }
 })

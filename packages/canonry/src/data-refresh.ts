@@ -1,6 +1,5 @@
 import { createLogger } from './logger.js'
-import { asRecord, describeError, formatRunErrorOneLine, inclusiveDayCount, reportMonthsForDoctor, RunKinds, type RunErrorDto, type RunKind } from '@canonry/canonry-contracts'
-import { syncRunClaimKey } from '@canonry/canonry-api-routes'
+import { asRecord, describeError, formatRunErrorOneLine, inclusiveDayCount, reportMonthsForDoctor, RunKinds, type RefreshKind, type RunErrorDto, type RunKind } from '@canonry/canonry-contracts'
 
 const log = createLogger('DataRefresh')
 
@@ -35,11 +34,6 @@ export interface FailedRunSummary {
   id: string
   error: RunErrorDto | null
   createdAt: string
-}
-
-export interface ScheduledSyncClaims {
-  add(key: string): void
-  delete(key: string): void
 }
 
 /**
@@ -134,93 +128,42 @@ async function failedRunInWindow(
   return run
 }
 
-/**
- * Refresh every data integration for a project in one shot: GSC, Bing (index
- * coverage and the full data sync), GA,
- * GBP, OpenAI / ChatGPT Ads, Google Ads, Google Tag Manager, and every
- * connected web analytics provider.
- *
- * Each integration's sync endpoint owns its own run-row lifecycle and self-gates
- * when that integration isn't connected (a clear error, logged here rather than
- * thrown). Per-integration isolation is via `Promise.allSettled`, so one failure
- * never blocks the others — mirroring the external cron this replaces. This
- * function never rejects: the caller treats it as fire-and-forget.
- *
- * Logs `integration.refreshed` only for a sync that completed before its
- * endpoint answered, `integration.queued` (with the run id) for one that was
- * only accepted, and `integration.refresh-failed` for an endpoint that refused.
- * An endpoint that refuses because the integration was never connected logs
- * `integration.skipped` instead, and a synchronous sync that failed
- * server-side names the run it failed in on its `integration.refresh-failed`
- * line (`runId` plus its stored error, truncated to 300 characters).
- */
-export async function refreshAllIntegrations(
+/** A queued acknowledgement and a completed synchronous refresh have different receipts. */
+export async function refreshIntegration(
   client: DataRefreshClient,
   projectName: string,
-  now: Date = new Date(),
-  claims?: ScheduledSyncClaims,
+  kind: RefreshKind,
+  now: Date,
 ): Promise<void> {
-  const integrations: Array<{ name: string; kind: RunKind; completion: RefreshCompletion; run: () => Promise<unknown> }> = [
-    { name: 'gsc', kind: RunKinds['gsc-sync'], completion: 'queued', run: () => client.gscSync(projectName, {}) },
-    { name: 'bing', kind: RunKinds['bing-inspect-sitemap'], completion: 'queued', run: () => client.bingInspectSitemap(projectName, {}) },
-    { name: 'bing-sync', kind: RunKinds['bing-sync'], completion: 'queued', run: () => client.bingSync(projectName) },
-    { name: 'ga', kind: RunKinds['ga-sync'], completion: 'synchronous', run: () => client.gaSync(projectName, { days: gaRefreshDays(now) }) },
-    { name: 'gbp', kind: RunKinds['gbp-sync'], completion: 'queued', run: () => client.triggerGbpSync(projectName, {}) },
-    // `ads` remains the OpenAI / ChatGPT Ads integration. For scheduled
-    // refreshes, Google providers have explicit names and fan out only here.
-    { name: 'ads', kind: RunKinds['ads-sync'], completion: 'queued', run: () => client.triggerAdsSync(projectName) },
-    { name: 'google-ads', kind: RunKinds['google-ads-sync'], completion: 'queued', run: () => client.triggerGoogleAdsSync(projectName) },
-    { name: 'gtm', kind: RunKinds['gtm-sync'], completion: 'queued', run: () => client.triggerGtmSync(projectName) },
+  const adapters: Record<RefreshKind, { name: string; completion: RefreshCompletion; run: () => Promise<unknown> }> = {
+    [RunKinds['gsc-sync']]: { name: 'gsc', completion: 'queued', run: () => client.gscSync(projectName, {}) },
+    [RunKinds['bing-inspect-sitemap']]: { name: 'bing', completion: 'queued', run: () => client.bingInspectSitemap(projectName, {}) },
+    [RunKinds['bing-sync']]: { name: 'bing-sync', completion: 'queued', run: () => client.bingSync(projectName) },
+    [RunKinds['ga-sync']]: { name: 'ga', completion: 'synchronous', run: () => client.gaSync(projectName, { days: gaRefreshDays(now) }) },
+    [RunKinds['gbp-sync']]: { name: 'gbp', completion: 'queued', run: () => client.triggerGbpSync(projectName, {}) },
+    [RunKinds['ads-sync']]: { name: 'ads', completion: 'queued', run: () => client.triggerAdsSync(projectName) },
+    [RunKinds['google-ads-sync']]: { name: 'google-ads', completion: 'queued', run: () => client.triggerGoogleAdsSync(projectName) },
+    [RunKinds['gtm-sync']]: { name: 'gtm', completion: 'queued', run: () => client.triggerGtmSync(projectName) },
     // Every connected web analytics provider, the last 30 days (the sync's default).
-    { name: 'web-analytics', kind: RunKinds['web-analytics-sync'], completion: 'synchronous', run: () => client.webAnalyticsSync(projectName, {}) },
-  ]
+    [RunKinds['web-analytics-sync']]: { name: 'web-analytics', completion: 'synchronous', run: () => client.webAnalyticsSync(projectName, {}) },
+  }
 
-  const results = await Promise.allSettled(integrations.map(async (integration) => {
-    const key = syncRunClaimKey(projectName, integration.kind)
-    claims?.add(key)
-    try {
-      return await integration.run()
-    } finally {
-      claims?.delete(key)
+  const { name: integration, completion, run } = adapters[kind]
+  try {
+    const result = await run()
+    if (completion === 'synchronous') log.info('integration.refreshed', { projectName, integration })
+    else log.info('integration.queued', { projectName, integration, ...queuedRun(result) })
+  } catch (reason) {
+    if (errorCodeOf(reason) === 'INTEGRATION_NOT_CONNECTED') {
+      log.info('integration.skipped', { projectName, integration, reason: 'not-connected' })
+      return
     }
-  }))
-
-  const finishedAt = new Date()
-  for (let idx = 0; idx < results.length; idx++) {
-    const result = results[idx]!
-    const { name: integration, kind, completion } = integrations[idx]!
-    if (result.status === 'rejected') {
-      const reason: unknown = result.reason
-      // Never connected is not a failure: it is the expected state of an
-      // integration the project never set up, so it logs as skipped.
-      if (errorCodeOf(reason) === 'INTEGRATION_NOT_CONNECTED') {
-        log.info('integration.skipped', { projectName, integration, reason: 'not-connected' })
-        continue
-      }
-      const message = describeError(reason)
-      // A synchronous sync that failed server-side names the run it failed in.
-      if (completion === 'synchronous' && isServerError(reason)) {
-        const run = await failedRunInWindow(client, projectName, kind, reason, now, finishedAt)
-        if (run) {
-          log.warn('integration.refresh-failed', { projectName, integration, error: message, runId: run.id, runError: runErrorText(run.error) })
-          continue
-        }
-      }
-      log.warn('integration.refresh-failed', { projectName, integration, error: message })
-      continue
-    }
-    switch (completion) {
-      case 'synchronous':
-        log.info('integration.refreshed', { projectName, integration })
-        break
-      case 'queued':
-        log.info('integration.queued', { projectName, integration, ...queuedRun(result.value) })
-        break
-      default: {
-        const _exhaustive: never = completion
-        void _exhaustive
-        break
-      }
-    }
+    const failed = completion === 'synchronous' && isServerError(reason)
+      ? await failedRunInWindow(client, projectName, kind, reason, now, new Date())
+      : null
+    log.warn('integration.refresh-failed', {
+      projectName, integration, error: describeError(reason),
+      ...(failed ? { runId: failed.id, runError: runErrorText(failed.error) } : {}),
+    })
   }
 }

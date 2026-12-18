@@ -183,6 +183,37 @@ describe('executeBingSync', () => {
     expect(demand.filter((row) => row.query === 'garage floor coating')).toHaveLength(3)
   })
 
+  it('keeps the replacement Bing data when a cancelled traffic request returns late', async () => {
+    const replacementCalls = mockBing()
+    const replacementFetch = globalThis.fetch
+    const pending = Promise.withResolvers<Response>()
+    const requested = Promise.withResolvers<string>()
+    globalThis.fetch = (input) => {
+      requested.resolve(new URL(String(input)).pathname.split('/').pop()!)
+      return pending.promise
+    }
+
+    const first = queueRun()
+    const opts = { config: buildConfig(), sleep: instantSleep }
+    const work = executeBingSync(db, first, projectId, opts)
+    expect(await Promise.race([requested.promise, work])).toBe('GetRankAndTrafficStats')
+    const finishedAt = new Date().toISOString()
+    db.update(runs).set({ status: RunStatuses.cancelled, finishedAt }).where(eq(runs.id, first)).run()
+    globalThis.fetch = replacementFetch
+
+    const replacement = queueRun()
+    await expect(executeBingSync(db, replacement, projectId, opts)).resolves.toBe(true)
+    const calls = replacementCalls.length
+    pending.resolve(new Response(fixture('GetRankAndTrafficStats.json'), { status: 200 }))
+    await expect(work).resolves.toBe(false)
+
+    expect(replacementCalls).toHaveLength(calls)
+    expect(run(first)).toMatchObject({ status: RunStatuses.cancelled, finishedAt })
+    const traffic = db.select().from(bingTrafficDaily).all()
+    expect(traffic).toHaveLength(4)
+    expect(new Set(traffic.map(row => row.syncRunId))).toEqual(new Set([replacement]))
+  })
+
   it('upserts on a re-sync and drops a sitemap Bing stopped listing', async () => {
     mockBing()
     await executeBingSync(db, queueRun(), projectId, { config: buildConfig(), sleep: instantSleep })

@@ -5286,7 +5286,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_schedule_set',
     title: 'Set schedule',
-    description: 'Create or replace the scheduled run configuration for a Canonry project. For kind "site-audit", `siteAudit` sets what each scheduled scan checks ({ checkDeadLinks, includeGeo, includeAgentSkills }); omit it to keep the current checks, or pass null to reset them to the defaults.',
+    description: 'Create or replace a project schedule. An enabled integration schedule handles that job independently of data-refresh. Pausing or removing it returns that job to the next scheduled data-refresh. For kind "site-audit", `siteAudit` sets what each scheduled scan checks ({ checkDeadLinks, includeGeo, includeAgentSkills }); omit it to keep the current checks, or pass null to reset them to the defaults.',
     access: 'write',
     tier: 'setup',
     inputSchema: scheduleSetInputSchema,

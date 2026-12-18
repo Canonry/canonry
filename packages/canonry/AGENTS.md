@@ -39,7 +39,7 @@ The publishable npm package (`@canonry/canonry`). Bundles the CLI, local Fastify
 | `src/run-coordinator.ts` | Post-run orchestrator — dispatches to intelligence + notifications |
 | `src/intelligence-service.ts` | Runs analysis after sweeps, persists insights + health snapshots |
 | `src/execute-site-audit.ts` | `executeSiteAudit` — the Agent Readiness audit scan: site crawl and page audit (see "Agent Readiness") |
-| `src/data-refresh.ts` | `refreshAllIntegrations` — fires GSC + Bing + GA + GBP + ads syncs for a project (see "Data refresh") |
+| `src/refresh-queue.ts`, `src/data-refresh.ts` | Reserve and dispatch integration syncs (see "Data refresh") |
 | `src/gbp-sync.ts` | `executeGbpSync` — Google Business Profile sync (see "Google Business Profile") |
 | `src/ads-sync.ts` | `executeAdsSync` — OpenAI ads sync worker and insight-range builders (see "Ads sync") |
 | `src/discovery-run.ts` | `executeDiscoveryRun` — Gemini-backed discovery run (see "Discovery") |
@@ -621,7 +621,11 @@ Bing coverage uses `abortOnError` to stop on the first account throttle that sur
 
 ### Data refresh
 
-`src/data-refresh.ts`: `refreshAllIntegrations` fires GSC + Bing + GA + GBP + ads syncs for a project via the in-process API client, `Promise.allSettled` for per-integration isolation. Wired to the scheduler's `data-refresh` kind in `server.ts`. The host claims each scheduled integration before calling its endpoint and clears the claim in `finally`; the route consumes the claim when it inserts the run, so scheduled data-refresh and traffic-sync rows store `trigger: scheduled` while ordinary CLI and API calls remain manual. Only GA syncs before its endpoint answers, so only GA logs `integration.refreshed`; every other endpoint only queues a run and logs `integration.queued` with its `runId`, and its real outcome lands on that run row. The `<integration>.sync.recent-failures` doctor checks grade the run rows of Google Ads, GTM, GBP, GSC, GA and Bing (`bing-sync`). Bing `bing-inspect-sitemap` runs are not graded, and OpenAI Ads is covered only by `ads.data.recent-sync`. `src/bing-sync.ts` (`executeBingSync`) shares the `bing:<key digest>` rate gate with the inspection sweep, so the two never exceed one Bing request start per 2 s per account. A refused endpoint logs `integration.refresh-failed` and releases its claim. A GA server failure returns its exact saved `runId`; the refresh reads that run, verifies its project, kind, failed status and time window, and logs its stored error. A missing or unusable receipt leaves the original error without substituting another run.
+The scheduler advances each timer and reserves the eligible `refreshKinds` in one transaction. An enabled dedicated timer owns its integration. Pausing or removing it restores the combined `data-refresh`. Both paths share one receipt per project and integration, keyed by the UTC due time. Keep an older pending request only if its schedule and connection revision still match. Dedicated GBP and OpenAI Ads reserve their run directly.
+
+`RefreshQueue` holds up to three slots through worker completion. It calls `refreshIntegration` through an authenticated in-process request whose claim stays local to that request. Recheck ownership before starting another Property or leaving the Bing lane. After the listener binds, recover only current, unstarted requests. Never replay an uncertain dispatch.
+
+GA4 and web analytics finish before replying and log `integration.refreshed`. Other endpoints log `integration.queued` with the run ID. For GA4 failures, read the exact saved run only after checking project, kind, failure status and time window. Keep the original error if the run is unavailable. The `<integration>.sync.recent-failures` doctor checks grade the run rows of Google Ads, GTM, GBP, GSC, GA and Bing (`bing-sync`). Bing `bing-inspect-sitemap` runs are not graded, and OpenAI Ads is covered only by `ads.data.recent-sync`.
 
 ### Backfill behavior
 

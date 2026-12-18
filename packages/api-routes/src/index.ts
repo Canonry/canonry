@@ -202,6 +202,7 @@ export interface ApiRoutesOptions {
   getMcpHealth?: StatusRoutesOptions['getMcpHealth']
   /** Consumes a host-owned scheduler claim at a sync run insert. */
   claimScheduledSync?: ScheduledSyncClaim
+  canContinueScheduledWebAnalyticsSync?: WebAnalyticsRoutesOptions['canContinueScheduledSync']
   /** Host-approved direct bearer IDs, never inferred from customer roles or scopes. */
   operatorApiKeyIds?: readonly string[]
   /**
@@ -957,6 +958,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       webAnalyticsProviders: opts.webAnalyticsProviders,
       webAnalyticsTransport: opts.webAnalyticsTransport,
       claimScheduledSync: opts.claimScheduledSync,
+      canContinueScheduledSync: opts.canContinueScheduledWebAnalyticsSync,
     } satisfies WebAnalyticsRoutesOptions)
     await api.register(trafficRoutes, {
       dashboardPath: opts.dashboardPath,
