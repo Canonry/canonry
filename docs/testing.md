@@ -218,7 +218,7 @@ For a focused check, use the package's `typecheck` script. It calls
 the workspace compiler. Focused checks and editors resolve contracts from
 source without a prior build. The CLI and dashboard source scans use the
 compiler's native file reader through `test-setup/typescript.ts`.
-The SDK generator uses its own printer. Run `pnpm gen:check --force` after changing it.
+Only the SDK generator uses TypeScript 6.0.3 as a private development dependency. Hey API 0.99.0 needs its JavaScript compiler API. Run `pnpm gen:check --force` after changing it.
 
 The CLI build uses tsup for JavaScript. TypeScript checks and emits the public graph in one pass into a fresh temporary directory. Rolldown then bundles those declarations.
 `pnpm build:cli:dev` clears the previous CLI output and skips declarations.
