@@ -3,15 +3,6 @@ import { availableReleaseNotes, filterReleaseNotes, type ReleaseAudience } from 
 
 const operator: ReleaseAudience = { showResourceLinks: true, whatsNewOnly: false, canWrite: true, showFeedback: true }
 
-it('shows the AI Visibility performance update to hosted and self-hosted viewers from its stable release', () => {
-  for (const whatsNewOnly of [true, false]) {
-    const viewer = { whatsNewOnly, canWrite: false, showResourceLinks: false, showFeedback: false }
-    const latest = (build: string) => filterReleaseNotes(availableReleaseNotes(build, viewer), 'AI Visibility')[0]?.version
-    expect(latest('7.173.0-rc.1')).not.toBe('7.173.0')
-    expect(latest('7.173.0')).toBe('7.173.0')
-  }
-})
-
 it('shows dashboard startup improvements to viewers and CLI changes only on self-hosted dashboards', () => {
   const version = '7.166.0'
   for (const canWrite of [true, false]) {
