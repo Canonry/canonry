@@ -430,7 +430,7 @@ export function EvidenceTable({
                   // Cited is out of the engines whose sources were checked; an
                   // engine without sources is named apart, never counted as a miss.
                   const notMeasuredCount = mode === 'citations' ? items.filter(i => i.citationState === 'not-measured').length : 0
-                  const ratioBase = items.length - notMeasuredCount
+                  const ratioBase = aggState === 'pending' ? 0 : items.length - notMeasuredCount
                   const ratioText = `${presentCount} of ${ratioBase} engines ${countNoun}${notMeasuredCount > 0 ? `, ${notMeasuredCount} not measured` : ''}`
 
                   return (

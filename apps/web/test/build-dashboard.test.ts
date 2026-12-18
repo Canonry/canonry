@@ -625,7 +625,7 @@ test('buildProjectCommandCenter keeps historical-only provider badges on their o
         id: 'run_2',
         projectId: 'proj_history',
         kind: 'answer-visibility',
-        status: 'completed',
+        status: 'partial',
         trigger: 'manual',
         startedAt: '2026-03-22T00:00:00Z',
         finishedAt: '2026-03-22T00:00:10Z',
@@ -656,7 +656,7 @@ test('buildProjectCommandCenter keeps historical-only provider badges on their o
       id: 'run_2',
       projectId: 'proj_history',
       kind: 'answer-visibility',
-      status: 'completed',
+      status: 'partial',
       trigger: 'manual',
       startedAt: '2026-03-22T00:00:00Z',
       finishedAt: '2026-03-22T00:00:10Z',
@@ -670,7 +670,8 @@ test('buildProjectCommandCenter keeps historical-only provider badges on their o
         provider: 'openai',
         model: 'gpt-5.4',
         citationState: 'not-cited',
-        answerText: null,
+        answerMentioned: false,
+        answerText: 'Local search agencies can help with regional SEO.',
         citedDomains: [],
         competitorOverlap: [],
         groundingSources: [],
@@ -690,6 +691,21 @@ test('buildProjectCommandCenter keeps historical-only provider badges on their o
   expect(geminiEvidence?.changeLabel).toBe('First observation')
   expect(geminiEvidence?.runHistory).toHaveLength(1)
   expect(openaiEvidence?.citationState).toBe('not-cited')
+
+  // A partial check omitted one engine and an entire query. Neither previous
+  // result may count toward the latest check or offer an empty answer.
+  data.queries.push({ id: 'kw_2', query: 'best local seo firm', createdAt: data.queries[0]!.createdAt })
+  data.timeline.push({
+    query: 'best local seo firm',
+    runs: [data.timeline[0]!.runs[0]!],
+    providerRuns: { gemini: data.timeline[0]!.providerRuns!.gemini! },
+    modelRuns: {},
+  })
+  const embedded = buildProjectCommandCenter(data, 'latest').visibilityEvidence
+  expect(embedded.map(row => [row.queryId, row.provider, row.sourceSnapshotId, row.citationState])).toEqual([
+    ['kw_1', 'openai', 'snap_2', 'not-cited'],
+    ['kw_2', '', null, 'pending'],
+  ])
 })
 
 test('buildProjectCommandCenter populates score gauges from the overview DTO when provided', () => {
@@ -1474,7 +1490,7 @@ test('the latest completed sweep\'s answer keeps its own state when cancelled ru
   const cancelled = [run('run_cancel_1', 'cancelled', '2026-09-21T00:00:00Z'), run('run_cancel_2', 'cancelled', '2026-09-22T00:00:00Z')]
   // The second query only has a check from a different location in the window.
   const offsite = { ...entry(1, [{ runId: 'run_cancel_2', cited: true, createdAt: cancelled[1]!.createdAt }]).runs[0]!, location: 'Florida' }
-  const cc = buildProjectCommandCenter({
+  const data: ProjectData = {
     project,
     runs: [okRun, ...failed, ...cancelled],
     queries: queries.map((query, index) => ({ id: `q_${index}`, query, createdAt: '2026-08-01T00:00:00Z' })),
@@ -1485,7 +1501,10 @@ test('the latest completed sweep\'s answer keeps its own state when cancelled ru
     ],
     latestRunDetails: [{ ...okRun, snapshots: [snapshot('run_ok', 0, true, '2026-09-01T00:00:10Z'), snapshot('run_ok', 1, false, '2026-09-01T00:00:10Z')] }],
     previousRunDetails: [],
-  })
+  }
+  const cc = buildProjectCommandCenter(data)
+  const embedded = buildProjectCommandCenter(data, 'latest')
+  expect(embedded.visibilityEvidence.map(row => row.runHistory.map(point => point.runId))).toEqual([['run_ok'], ['run_ok']])
 
   expect(cc.visibilityEvidence.map(row => row.runHistory.map(point => point.runId))).toEqual([
     ['run_cancel_1', 'run_cancel_2'], [],

@@ -1,13 +1,13 @@
 import { compileQueryClassifier, effectiveBrandNames, normalizeProjectDomain } from '@canonry/canonry-contracts'
-import { buildEvidenceFromTimeline, projectRunItems, projectSummary, type ProjectData } from '../build-dashboard.js'
+import { buildEvidenceFromTimeline, projectRunItems, projectSummary, type EvidenceScope, type ProjectData } from '../build-dashboard.js'
 import type { CitationInsightVm, CitationState, DashboardVm, ProjectCommandCenterVm } from '../view-models.js'
 
-export function buildProjectCommandCenter(data: ProjectData): ProjectCommandCenterVm {
+export function buildProjectCommandCenter(data: ProjectData, scope: EvidenceScope = 'history'): ProjectCommandCenterVm {
   // The project-wide timeline has no Target assignments. Advanced Measurement
   // uses the frozen assignment classes in its scoped overview adapters.
   const evidence = data.queries.length || data.timeline.length || data.latestRunDetails.length
     ? buildEvidenceFromTimeline(data.project.name, data.timeline, data.latestRunDetails, data.queries,
-        compileQueryClassifier(effectiveBrandNames(data.project)))
+        compileQueryClassifier(effectiveBrandNames(data.project)), scope)
     : []
   return projectSummary(data, projectRunItems(data), evidence)
 }
