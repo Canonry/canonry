@@ -208,6 +208,7 @@ function taskKey(projectId: string, kind: SchedulableRunKind): string {
 }
 
 type SchedulerTask = Pick<ScheduledTask, 'stop' | 'destroy'>
+interface CronRegistration { preserveNextRunAt?: boolean; caughtUpAt?: number }
 type CalendarSlot = Pick<typeof schedules.$inferSelect, 'nextRunAt' | 'updatedAt'>
 
 function claimsOnAdmission(kind: SchedulableRunKind): boolean {
@@ -358,16 +359,18 @@ export class Scheduler {
     // value, not a value that registerCronTask might have modified.
     const missedRunAt = reconciledRunAt(schedule)
     const recurrence = scheduleRecurrence(schedule)
-    const registered = this.registerCronTask(schedule, recurrence ? { preserveNextRunAt: true } : {})
+    const registration: CronRegistration = { preserveNextRunAt: !!recurrence }
+    const registered = this.registerCronTask(schedule, registration)
 
     // Catch-up: if the scheduled slot was set but the server was down when
     // it was supposed to fire, trigger immediately. Calendar sweeps and GBP
     // claim atomically with admission below; callback-only kinds retain the
     // cron-era at-most-once pre-dispatch claim (a process crash can skip it).
-    if (registered && missedRunAt && new Date(missedRunAt) < new Date()) {
+    if (registered && missedRunAt && Date.parse(missedRunAt) <= Date.now()) {
       const kind = schedule.kind as SchedulableRunKind
       const slot = recurrence && claimsOnAdmission(kind) ? schedule : undefined
       if (!recurrence || slot || this.claimCalendarOccurrence(schedule, missedRunAt, new Date())) {
+        registration.caughtUpAt = Date.parse(missedRunAt)
         log.info('run.catch-up', { projectId: schedule.projectId, kind: schedule.kind, missedRunAt })
         this.triggerRun(schedule.id, schedule.projectId, kind, slot, OutcomeTriggers.startup)
       }
@@ -452,7 +455,7 @@ export class Scheduler {
     })
   }
 
-  private registerCronTask(schedule: typeof schedules.$inferSelect, options: { preserveNextRunAt?: boolean } = {}): boolean {
+  private registerCronTask(schedule: typeof schedules.$inferSelect, options: CronRegistration = {}): boolean {
     const recurrence = scheduleRecurrence(schedule)
     if (recurrence) {
       this.registerCalendarTask(schedule, recurrence, options)
@@ -478,7 +481,9 @@ export class Scheduler {
     // schedule's start lands well before its next tick and every occurrence runs.
     const gapMs = this.spreadMs > 0 && !UNSPREAD_KINDS.has(kind) ? shortestCronGapMs(cronExpr, timezone) : null
     const spreadMs = gapMs === null ? 0 : scheduleSpreadMs(projectId, kind, Math.min(this.spreadMs, Math.floor(gapMs / 2)))
-    const task = cron.schedule(cronExpr, () => {
+    const task = cron.schedule(cronExpr, (context) => {
+      // A tick crossed during registration may already be queued by node-cron.
+      if (options.caughtUpAt !== undefined && context?.date?.getTime() === options.caughtUpAt) return
       if (spreadMs === 0) {
         this.triggerRun(scheduleId, projectId, kind)
         return

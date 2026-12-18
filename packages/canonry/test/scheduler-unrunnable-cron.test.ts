@@ -105,8 +105,44 @@ test.each([true, false])('an older first-Monday prediction catches up once even 
     expect(restart()).toMatchObject({ nextRunAt: '2026-09-07T04:00:00.000Z', lastRunAt: null })
     expect(refresh).not.toHaveBeenCalled()
   }
-  vi.setSystemTime(new Date('2026-09-07T04:00:30Z'))
+  vi.setSystemTime(new Date(earlyBoot ? '2026-09-07T04:00:30Z' : '2026-09-07T04:00:00Z'))
   expect(restart()?.nextRunAt).toBe('2026-10-05T04:00:00.000Z')
   restart()
+  expect(refresh).toHaveBeenCalledExactlyOnceWith('example')
+})
+
+test('a restart between the two London 01:30s keeps exactly the live cron occurrence', () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  vi.setSystemTime(new Date('2026-10-25T01:10:00Z'))
+  const { db, scheduler, refresh } = storedSchedules([{
+    kind: 'data-refresh', cronExpr: '30 1 25-31 * 0', timezone: 'Europe/London', nextRunAt: '2026-10-25T00:30:00.000Z',
+  }])
+  scheduler.start()
+  scheduler.stop()
+  expect(refresh).not.toHaveBeenCalled()
+  expect(db.select().from(schedules).all().find(row => row.id === 'schedule-data-refresh')?.nextRunAt)
+    .toBe('2026-10-25T01:30:00.000Z')
+  vi.setSystemTime(new Date('2026-10-25T01:31:00Z'))
+  scheduler.start()
+  scheduler.stop()
+  scheduler.start()
+  expect(refresh).toHaveBeenCalledExactlyOnceWith('example')
+})
+
+test.each(['before', 'after'])('a tick crossing registration fires once when the clock moves %s arming', async when => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  const nextRunAt = '2026-09-07T04:00:00.000Z'
+  vi.setSystemTime(Date.parse(nextRunAt) - 1)
+  const cronExpr = '0 4 1-7 * 1'
+  const { scheduler, refresh } = storedSchedules([{ kind: 'data-refresh', cronExpr, timezone: 'UTC', nextRunAt }])
+  const schedule = cron.schedule
+  vi.spyOn(cron, 'schedule').mockImplementation((expression, task, options) => {
+    if (expression === cronExpr && when === 'before') vi.setSystemTime(Date.parse(nextRunAt))
+    const live = schedule(expression, task, options)
+    if (expression === cronExpr && when === 'after') vi.setSystemTime(Date.parse(nextRunAt))
+    return live
+  })
+  scheduler.start()
+  await vi.advanceTimersByTimeAsync(125_000)
   expect(refresh).toHaveBeenCalledExactlyOnceWith('example')
 })

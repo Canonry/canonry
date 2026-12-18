@@ -2,7 +2,7 @@ import { afterEach, test, expect, vi } from 'vitest'
 
 afterEach(() => vi.useRealTimers())
 import { createTask } from 'node-cron'
-import { previewScheduleTiming, resolvePreset, validateCron, isValidTimezone, nextRunFromCron, nextRunFromRecurrence, nextRunFromSchedule } from '../src/schedule-utils.js'
+import { previewScheduleTiming, reconciledRunAt, resolvePreset, validateCron, isValidTimezone, nextRunFromCron, nextRunFromRecurrence, nextRunFromSchedule } from '../src/schedule-utils.js'
 
 // --- resolvePreset ---
 
@@ -215,4 +215,19 @@ test('nextRunFromRecurrence picks the same fall-back instant regardless of the h
   expect(nextRunFromRecurrence(fold, 'America/New_York')).toBe('2026-11-01T05:30:00.000Z')
   vi.setSystemTime(new Date('2026-07-15T00:00:00.000Z'))
   expect(nextRunFromRecurrence(fold, 'America/New_York')).toBe('2026-11-01T05:30:00.000Z')
+})
+
+test('overlapping cron ranges retain the first matching day on replay', () => {
+  expect(nextRunFromCron('0 1 1-7,5-9 * 1', 'UTC', new Date('2026-01-15T00:00:00Z')))
+    .toBe('2026-02-02T01:00:00.000Z')
+})
+
+test('recovery keeps a real occurrence at the very start of the repeated hour', () => {
+  const nextRunAt = '2026-10-25T01:00:00.000Z'
+  expect(reconciledRunAt({ cronExpr: '0 1 25-31 * 0', timezone: 'Europe/London', nextRunAt })).toBe(nextRunAt)
+})
+
+test('a half-hour DST jump keeps the first matching local minute', () => {
+  expect(nextRunFromCron('30 * 4 * 0', 'Australia/Lord_Howe', new Date('2026-10-03T15:00:00Z')))
+    .toBe('2026-10-03T15:30:00.000Z')
 })

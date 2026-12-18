@@ -4,7 +4,7 @@
  * not shared data shapes.
  */
 
-import { CronExpressionParser } from 'cron-parser'
+import { CronDate, CronExpressionParser } from 'cron-parser'
 import { createTask, parse as parseCron, validate as nodeCronReads, validateDetailed } from 'node-cron'
 import { describeError, validationError, type CalendarRecurrence, type SchedulePreviewRequest, type SchedulePreviewDto } from '@canonry/canonry-contracts'
 
@@ -120,7 +120,7 @@ function jointDayCron(expr: string): boolean {
 export function reconciledRunAt(schedule: ScheduleTiming & { nextRunAt: string | null }): string | null {
   const { cronExpr, timezone, nextRunAt } = schedule
   if (!nextRunAt || schedule.recurrence || !jointDayCron(cronExpr)) return nextRunAt
-  return nextRunFromCron(cronExpr, timezone, new Date(Date.parse(nextRunAt) - 1))
+  return schedulerNextRun(cronExpr, timezone, new Date(nextRunAt), true)
 }
 
 /** Next occurrence strictly after the reference time. Only node-cron implements
@@ -180,7 +180,7 @@ export function schedulerRunsCron(cronExpr: string, timezone: string): boolean {
   return schedulerNextRun(cronExpr, timezone) !== null
 }
 
-function schedulerNextRun(cronExpr: string, timezone: string, from?: Date): string | null {
+function schedulerNextRun(cronExpr: string, timezone: string, from?: Date, inclusive = false): string | null {
   if (!nodeCronReads(cronExpr) || !isValidTimezone(timezone)) return null
   let task: ReturnType<typeof createTask>
   try {
@@ -191,21 +191,32 @@ function schedulerNextRun(cronExpr: string, timezone: string, from?: Date): stri
   try {
     const next = task.getNextRuns(1)[0]
     if (!from || !next) return next?.toISOString() ?? null
-    // getNextRuns starts at wall time. For a historical reference, let
-    // cron-parser propose local times and node-cron decide which days fire.
+    // getNextRuns starts at wall time. For historical dates, enumerate
+    // local minutes in UTC so DST cannot skip or repeat a candidate.
+    const wallTime = (date: CronDate) => date.getTime() + date.getUTCOffset() * 60_000
+    const start = wallTime(new CronDate(from, timezone))
     const fields = parseCron(cronExpr)
-    const days = fields.dayOfMonth.every(day => typeof day === 'number') ? fields.dayOfMonth.join(',') : '*'
-    const times = [fields.minute.join(','), fields.hour.join(','), days, fields.month.join(','), '*'].join(' ')
-    const candidates = CronExpressionParser.parse(times, { currentDate: from, tz: timezone })
+    const list = (values: (string | number)[]) => [...new Set(values)].join(',')
+    const days = fields.dayOfMonth.every(day => typeof day === 'number') ? list(fields.dayOfMonth) : '*'
+    const times = [list(fields.minute), list(fields.hour), days, list(fields.month), '*'].join(' ')
+    const currentDate = new Date(inclusive ? start - 1 : start)
+    const candidates = CronExpressionParser.parse(times, { currentDate, tz: 'UTC' })
     for (let i = 0; i < 366 * 100; i++) {
-      const candidate = candidates.next()
-      if (task.match(candidate.toDate())) return candidate.toISOString()
-      // A DST gap can shift a candidate outside the requested hours while
-      // a later time on the same date still matches.
-      if (!fields.hour.includes(candidate.getHours()) || !fields.minute.includes(candidate.getMinutes())) continue
+      const minute = candidates.next()
+      const wall = minute.getTime()
+      // Like node-cron, try the offset at the wall minute read as UTC
+      // first. This picks one instant in a fold and skips nonexistent times.
+      const offset = new CronDate(wall, timezone).getUTCOffset()
+      let fire = new CronDate(wall - offset * 60_000, timezone)
+      if (wallTime(fire) !== wall) fire = new CronDate(wall - fire.getUTCOffset() * 60_000, timezone)
+      if (wallTime(fire) !== wall) continue
+      if (task.match(fire.toDate())) {
+        if (fire.getTime() > from.getTime() || (inclusive && wall === start)) return fire.toISOString()
+        continue
+      }
       // Skip rejected local dates as a unit even for an every-minute timer.
-      candidate.setEndOfDay()
-      candidates.reset(candidate)
+      minute.setEndOfDay()
+      candidates.reset(minute)
     }
     return null
   } catch {
