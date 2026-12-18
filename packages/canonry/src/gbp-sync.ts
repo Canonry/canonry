@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import { eq, and, desc, inArray, lt } from 'drizzle-orm'
+import { eq, and, desc, inArray, isNull, lt } from 'drizzle-orm'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { runs, projects, gbpLocations, gbpDailyMetrics, gbpKeywordImpressions, gbpKeywordMonthly, gbpPlaceActions, gbpLodgingSnapshots, gbpPlaceDetails, gbpAttributesSnapshots, readNegativeReviewMaxStars } from '@canonry/canonry-db'
 import {
@@ -11,6 +11,8 @@ import {
   googleOAuthSetupSteps,
   OutcomeReasonCodes,
   OutcomeStatuses,
+  RunKinds,
+  RunStatuses,
   resolveNegativeReviewMaxStars,
   shiftIsoCalendarDate,
   type GbpReviewsAccess,
@@ -158,11 +160,14 @@ export async function executeGbpSync(
   runId: string,
   projectId: string,
   opts: GbpSyncOptions,
-): Promise<void> {
+): Promise<boolean> {
+  const claim = db.update(runs).set({ status: RunStatuses.running, startedAt: new Date().toISOString() }).where(and(
+    eq(runs.id, runId), eq(runs.projectId, projectId), eq(runs.kind, RunKinds['gbp-sync']),
+    eq(runs.status, RunStatuses.queued), isNull(runs.startedAt), isNull(runs.finishedAt),
+  )).run()
+  if (claim.changes !== 1) return false
   const reportOutcome = startRunOutcome(db, runId, FeatureNames.gbp, 'sync')
   const reportReviews = startRunOutcome(db, runId, FeatureNames.gbp, 'reviews')
-  const now = new Date().toISOString()
-  db.update(runs).set({ status: 'running', startedAt: now }).where(eq(runs.id, runId)).run()
 
   try {
     const { clientId, clientSecret } = getGoogleAuthConfig(opts.config)
@@ -579,6 +584,7 @@ export async function executeGbpSync(
       : { status: okCount > 0 ? OutcomeStatuses.partial : OutcomeStatuses.failed, ...gbpRunFailure(lastLocationError), counts })
     const reviews = reviewsOutcome(reviewAccess, reviewsObserved, reviewsErrorReason ?? reviewsUnavailableReason)
     if (reviews) reportReviews(reviews)
+    return true
   } catch (err) {
     const errorMsg = describeError(err)
     db.update(runs)

@@ -19,8 +19,12 @@ const workflow = parse(fs.readFileSync(new URL('../.github/workflows/ci.yml', im
   jobs: Record<string, { needs?: string | string[]; steps: Step[] }>
 }
 const smokeJob = workflow.jobs['publish-smoke-test']!
-const install = smokeJob.steps.find(step => step.name === 'Install canonry from tarball into scratch project')!
-const smoke = smokeJob.steps.find(step => step.name === 'Run synthetic packaged sentiment scenario')!
+const action = parse(fs.readFileSync(new URL('../.github/actions/smoke-package/action.yml', import.meta.url), 'utf8')) as {
+  runs: { steps: Step[] }
+}
+const install = action.runs.steps.find(step => step.name === 'Install canonry from tarball into scratch project')!
+const compile = action.runs.steps.find(step => step.name === 'Compile a consumer of the installed package')!
+const smoke = action.runs.steps.find(step => step.name === 'Run synthetic packaged sentiment scenario')!
 const temporary: string[] = []
 afterEach(() => { for (const dir of temporary.splice(0)) fs.rmSync(dir, { recursive: true, force: true }) })
 
@@ -51,6 +55,10 @@ test('packaged scenario consumes the build artifact installed outside the checko
   const uploaded = workflow.jobs.build!.steps.find(step => step.uses?.startsWith('actions/upload-artifact@'))!
   const downloaded = smokeJob.steps.find(step => step.uses?.startsWith('actions/download-artifact@'))!
   expect(downloaded.with?.name).toBe(uploaded.with?.name)
+  const check = smokeJob.steps.find(step => step.uses === './.github/actions/smoke-package')!
+  expect(smokeJob.steps.indexOf(check)).toBeGreaterThan(smokeJob.steps.indexOf(downloaded))
+  expect(check.if).toBeUndefined()
+  expect(check['continue-on-error']).toBeUndefined()
   const context = fixture()
   const result = context.run(install.run!)
   expect(result.status, result.stderr).toBe(0)
@@ -58,6 +66,16 @@ test('packaged scenario consumes the build artifact installed outside the checko
   expect(packageRoot.startsWith(`${context.runner}/`)).toBe(true)
   expect(packageRoot.startsWith(`${context.cwd}/`)).toBe(false)
   expect(fs.readFileSync(context.env.NPM_LOG, 'utf8')).toContain(`|install ${context.runner}/canonry-package/candidate-0.tgz`)
+  fs.mkdirSync(path.join(context.cwd, 'test/fixtures'), { recursive: true })
+  fs.copyFileSync(new URL('fixtures/packaged-types.mts', import.meta.url), path.join(context.cwd, 'test/fixtures/packaged-types.mts'))
+  expect(compile.env?.PACKAGE_ROOT).toBe(smoke.env?.CANONRY_SMOKE_PACKAGE_ROOT)
+  expect(compile.if).toBeUndefined()
+  expect(compile['continue-on-error']).toBeUndefined()
+  expect(context.run(compile.run!, { PACKAGE_ROOT: packageRoot, SMOKE_EXIT: '2' }).status).toBe(2)
+  expect(context.run(compile.run!, { PACKAGE_ROOT: packageRoot }).status).toBe(0)
+  const args = fs.readFileSync(context.env.SMOKE_ARGS, 'utf8').trim().split('\n')
+  expect(args.slice(0, 2)).toEqual(['exec', 'tsc'])
+  expect(args.at(-1)).toBe(path.resolve(packageRoot, '../../../packaged-types.mts'))
   expect(smoke.env?.CANONRY_SMOKE_PACKAGE_ROOT).toBe(`\${{ steps.${install.id}.outputs.package_root }}`)
   expect(smoke.env?.TMPDIR).toBe('${{ runner.temp }}')
   expect(context.run(smoke.run!, { CANONRY_SMOKE_PACKAGE_ROOT: packageRoot, TMPDIR: context.runner }).status).toBe(0)

@@ -42,6 +42,7 @@ import {
   measurementPlanVersions,
   projects,
   querySnapshots,
+  readerFile,
   runs,
   simpleMeasurementDefinitions,
   type DatabaseClient,
@@ -55,6 +56,7 @@ import {
 } from './measurement-report-adapter.js'
 import { buildMeasurementObservationSignals } from './measurement-report.js'
 import { planScopeOptions, simpleScopeOptions } from './measurement-scope-options.js'
+import { VisibilityReportQueue } from './visibility-report-queue.js'
 import {
   buildVisibilityReport,
   locationMatches,
@@ -439,6 +441,7 @@ function frozenSimpleRun(
   const competitors = definition.competitors === undefined
     ? null
     : frozenCompetitorMatchers(definition.competitors)
+  const competitorDomains = definition.competitors?.map(competitor => competitor.domain) ?? []
   const slots = definition.queries.flatMap(query => definition.engines.map(engine => ({
     id: `slot:simple:${query.queryId}:${normalizedText(engine.provider)}`,
     executionId: `simple:${query.queryId}`,
@@ -518,7 +521,7 @@ function frozenSimpleRun(
         queryClass: query.queryClass ?? 'unknown',
         groupKeys: [],
         marketKeys: [],
-        competitorDomains: definition.competitors?.map(competitor => competitor.domain) ?? [],
+        competitorDomains,
       })),
     },
     definitionId: stableSimpleDefinitionId(definition),
@@ -531,9 +534,26 @@ function frozenSimpleRun(
 function legacySimpleRun(
   project: { displayName: string; canonicalDomain: string },
   run: typeof runs.$inferSelect,
-  snapshots: readonly VisibilitySnapshot[],
-  includeEvidence = true,
+  db: DatabaseClient,
+  detail?: VisibilityReportQuery,
 ): VisibilityReportRunInput {
+  // No identity can be reconstructed for these rows. Read the stored
+  // verdicts directly and only fetch bodies/links for an evidence page.
+  const snapshots = db.select({
+    id: querySnapshots.id,
+    queryId: querySnapshots.queryId,
+    queryText: querySnapshots.queryText,
+    provider: querySnapshots.provider,
+    location: querySnapshots.location,
+    servedModel: querySnapshots.servedModel,
+    answerMentioned: querySnapshots.answerMentioned,
+    citationState: querySnapshots.citationState,
+    retrievalStatus: querySnapshots.retrievalStatus,
+    createdAt: querySnapshots.createdAt,
+    recommendedCompetitors: detail ? querySnapshots.recommendedCompetitors : sql<null>`null`,
+    answerText: detail?.queryKey !== undefined ? querySnapshots.answerText : sql<null>`null`,
+    citedUrls: detail?.queryKey !== undefined || detail?.queryId !== undefined ? querySnapshots.citedUrls : sql<null>`null`,
+  }).from(querySnapshots).where(eq(querySnapshots.runId, run.id)).all()
   const slots = snapshots.map(snapshot => ({
     id: `slot:legacy:${snapshot.id}`,
     executionId: `legacy:${snapshot.id}`,
@@ -572,7 +592,7 @@ function legacySimpleRun(
       slotId: `slot:legacy:${snapshot.id}`,
       answerId: snapshot.id,
       model: snapshot.servedModel?.trim() || null,
-      answerText: includeEvidence ? snapshot.answerText : null,
+      answerText: snapshot.answerText,
       // A legacy answer body cannot be matched against today's identity. Only
       // the stored boolean is a frozen mention fact; null stays incomplete.
       mentionComplete: snapshot.answerMentioned !== null,
@@ -584,8 +604,8 @@ function legacySimpleRun(
       retrievalStatus: snapshot.retrievalStatus ?? null,
       competitorMentionDomains: [],
       competitorCitationDomains: [],
-      observedCompetitorNames: includeEvidence ? observedCompetitorNames(snapshot.recommendedCompetitors) : [],
-      sources: includeEvidence ? snapshot.citedUrls ?? [] : [],
+      observedCompetitorNames: observedCompetitorNames(snapshot.recommendedCompetitors),
+      sources: snapshot.citedUrls ?? [],
       createdAt: snapshot.createdAt,
     })),
   }
@@ -760,8 +780,11 @@ function comparableChainHeads(
   return heads
 }
 
-function assignmentSignature(plan: MeasurementPlanV2, assignment: MeasurementPlanV2['assignments'][number]): string {
-  const node = plan.executionNodes.find(candidate => candidate.stableKey === assignment.executionNodeKey)
+function assignmentSignature(
+  nodes: ReadonlyMap<string, MeasurementPlanV2['executionNodes'][number]>,
+  assignment: MeasurementPlanV2['assignments'][number],
+): string {
+  const node = nodes.get(assignment.executionNodeKey)
   if (!node) throw new Error(`Frozen assignment references missing execution node ${assignment.executionNodeKey}`)
   return JSON.stringify({
     targetKey: assignment.targetKey,
@@ -780,11 +803,13 @@ function pendingAssignments(
   measuredDefinition: VisibilityReportDefinitionInput | undefined,
 ): number {
   if (!measuredPlan || !measuredDefinition) return activePlan.assignments.length
+  const measuredNodes = new Map(measuredPlan.executionNodes.map(node => [node.stableKey, node]))
+  const activeNodes = new Map(activePlan.executionNodes.map(node => [node.stableKey, node]))
   const measuredEdges = new Set(measuredDefinition.edges.map(edge => [edge.executionId, edge.targetKey, edge.queryId].join('\u0000')))
   const measuredSignatures = new Set(measuredPlan.assignments
     .filter(assignment => measuredEdges.has([assignment.executionNodeKey, assignment.targetKey, assignment.queryId].join('\u0000')))
-    .map(assignment => assignmentSignature(measuredPlan, assignment)))
-  return activePlan.assignments.filter(assignment => !measuredSignatures.has(assignmentSignature(activePlan, assignment))).length
+    .map(assignment => assignmentSignature(measuredNodes, assignment)))
+  return activePlan.assignments.filter(assignment => !measuredSignatures.has(assignmentSignature(activeNodes, assignment))).length
 }
 
 function advancedReaderInput(
@@ -908,12 +933,12 @@ function simpleRunInput(
   project: { displayName: string; canonicalDomain: string },
   run: typeof runs.$inferSelect,
   definition: SimpleMeasurementDefinition | undefined,
-  includeEvidence: boolean,
+  detail?: VisibilityReportQuery,
 ): VisibilityReportRunInput {
+  if (!definition) return legacySimpleRun(project, run, db, detail)
+  const includeEvidence = detail !== undefined
   const snapshots = loadVisibilitySnapshots(db, [run.id], includeEvidence).get(run.id) ?? []
-  return definition
-    ? frozenSimpleRun(run, definition, snapshots, includeEvidence)
-    : legacySimpleRun(project, run, snapshots, includeEvidence)
+  return frozenSimpleRun(run, definition, snapshots, includeEvidence)
 }
 
 /**
@@ -1029,7 +1054,7 @@ function simpleReaderInput(
     sweep: readonly (typeof runs.$inferSelect)[],
     definitions: ReturnType<typeof frozenSimpleDefinitions>,
     includeEvidence: boolean,
-  ) => mergeSimpleSweep(sweep.map(run => ({ run, input: simpleRunInput(db, project, run, definitions.get(run.id), includeEvidence) })))
+  ) => mergeSimpleSweep(sweep.map(run => ({ run, input: simpleRunInput(db, project, run, definitions.get(run.id), includeEvidence ? query : undefined) })))
   const candidates = materializedSweeps.map(sweep => readSweep(sweep, frozen, selectedEvidence && sweep === selectedSweep))
   if (pinned && !candidates.some(run => run.id === query.runId)) {
     throw validationError(`Measurement run "${query.runId}" is not an eligible simple result.`)
@@ -1181,10 +1206,31 @@ function readReport(
   }
 }
 
+// Even a pinned or date-filtered sweep can pull in a large predecessor.
+// Estimate the whole portfolio via indexes. A run with no saved answers
+// still contributes one row, so sparse histories reach the limit too.
+const WORKER_THRESHOLD = 256
+function largeReport(db: DatabaseClient, projectId: string) {
+  return db.select({ id: runs.id }).from(runs)
+    .leftJoin(querySnapshots, eq(querySnapshots.runId, runs.id))
+    .where(and(eq(runs.projectId, projectId), eq(runs.kind, RunKinds['answer-visibility']), notProbeRun()))
+    .limit(1).offset(WORKER_THRESHOLD - 1).get() !== undefined
+}
+
 export async function visibilityReportRoutes(app: FastifyInstance) {
+  const file = readerFile(app.db)
+  const queue = file && new VisibilityReportQueue(file)
+  // Fastify waits for connected clients before onClose. Release waiters first.
+  if (queue) app.addHook('preClose', async () => queue.close())
   app.get<{ Params: { name: string }; Querystring: Record<string, unknown> }>(
     '/projects/:name/visibility-report',
-    async request => readVisibilityReport(app.db, resolveProject(app.db, request.params.name), request.query),
+    async (request, reply) => {
+      const project = resolveProject(app.db, request.params.name)
+      if (queue && !app.db.$client.inTransaction && largeReport(app.db, project.id)) {
+        return queue.read({ projectId: project.id, name: project.name, query: request.query }, reply.raw)
+      }
+      return readVisibilityReport(app.db, project, request.query)
+    },
   )
 }
 

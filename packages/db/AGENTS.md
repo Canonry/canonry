@@ -10,7 +10,7 @@ Drizzle ORM schema, migrations, and client. Both `canonry serve` and `apps/api` 
 |------|------|
 | `src/schema.ts` | All table definitions (`sqliteTable`) with indexes and constraints |
 | `src/migrate.ts` | Migration runner — `MIGRATION_SQL` (initial bootstrap) + `MIGRATION_VERSIONS` array (versioned, incremental) plus the `_migrations` tracking table |
-| `src/client.ts` | `createClient()` factory — WAL journal, foreign keys, 5s busy timeout |
+| `src/client.ts` | `createClient()` opens the writer with WAL, foreign keys and a 5s busy timeout. For a report worker pass its `readerFile()` identity to `openReader()`. The worker must never migrate or create the database. |
 | `src/sentiment-repository.ts` | Transactional sentiment definitions, enablement epochs, completion receipts, job admission, leases, attempt and result storage |
 | `src/json.ts` | `parseJsonColumn<T>(value, fallback)` — safe JSON deserialization for DB columns |
 | `src/index.ts` | Re-exports all public API |

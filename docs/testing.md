@@ -46,6 +46,8 @@ A custom version list, or a database that already holds a table, runs the real m
 
 ### Shared workers
 
+The root test run shares Vite transforms across Node projects. Each project keeps its own discovery directory. A workspace or package environment file keeps the affected projects on separate Vite servers.
+
 Projects in `SHARED_WORKER_PROJECTS` (`vitest.config.ts`) run their test files in shared workers, so each worker imports the package graph once instead of once per file. Before each file, the shared setup file restores the environment, stubbed globals, the working directory, real timers, and the network guards. Module state persists between files, so a test that changes a module-level cache resets it.
 Vitest keeps module mocks across a shared worker's files, so a file that calls `vi.mock` or `vi.doMock` runs in its own process: `api-routes` runs as `api-routes:shared` and `api-routes:isolated`. Select both with `--project 'api-routes:*'`.
 `canonry` and `web` keep one process per file. Canonry holds process-wide state, such as the provider rate-limit gates, and web tests would share one jsdom document.
@@ -82,7 +84,7 @@ After another edit or rebase, defer affected checks until the changes are ready 
 Generated SDK type contracts live in `packages/api-client-generated/test/*.test-d.ts`.
 Run `pnpm --filter @canonry/canonry-api-client typecheck` to compile the SDK,
 its runtime test code, and these contracts through `tsconfig.test.json`.
-CI runs the same package script through the root typecheck.
+The root typecheck includes both SDK projects in CI.
 Vitest owns the SDK's runtime request-wiring tests; it does not execute the
 compiler-only contracts or validate their `expectTypeOf` assertions.
 
@@ -122,7 +124,8 @@ For a fresh generator run, use `pnpm gen:check --force`. To update the SDK, use 
 Use the build command for the affected surface:
 
 ```bash
-pnpm build:cli              # CLI/server bundle, without the SPA
+pnpm build:cli:dev          # Local CLI/server JavaScript and agent assets only
+pnpm build:cli              # CLI/server bundle and checked declarations
 pnpm build:web              # SPA build and package asset copy
 pnpm build                  # Complete publishable package
 pnpm build:web --force      # Fresh SPA build
@@ -139,6 +142,7 @@ pnpm --filter @canonry/canonry-web build --mode staging --base /preview/ --sourc
 
 These options participate in cache identity. Other Vite flags pass through to the native CLI without caching.
 Cached builds leave previous output intact if compilation fails. Asset copies retain agent files and do not rewrite identical SPA files.
+TypeScript incremental metadata leaves the bundle cache intact. The packaging step verifies the source and shipped files before reusing Brotli and gzip output. `pnpm build:web --force` refreshes both stages.
 Recursive builds order the dashboard before Canonry, which reuses its output.
 
 ## Full Workspace Checks
@@ -178,48 +182,73 @@ Docs/comment-only changes use diff and documentation checks. Workflow configurat
 `arberx` changes skip automatic validation; outside or unknown authorship runs full CI.
 The shared metadata policy checks PR and commit authors, so merging an outside PR as the owner does not exempt it.
 All release workflows stay enabled: npm, Homebrew, Docker, and WordPress. GitHub handles merge conflicts.
-Owner releases build and pack directly in Publish; outside releases use the exact validated CI artifact.
+Publish builds owner releases in a read-only job and checks the installed tarball
+before handing it to the npm job. Outside releases use the exact validated CI artifact.
 For owner changes, report local checks instead of treating skipped CI as a pass.
 
 Separate jobs in `ci.yml` cover the checks in `pnpm verify`:
 
 - `pnpm gen:check`
 - `pnpm plugin:check` (CI also supplies `--base-ref`)
-- `pnpm run typecheck` and `pnpm run typecheck:tsc` (the two legs of the `typecheck` matrix job)
+- `pnpm run typecheck`
+- `pnpm run typecheck:source`
 - `pnpm run lint`
 - `pnpm run test`
 
 CI also runs build and release guards. `pnpm verify` does not replace those additional checks.
 
-### Typecheck compilers
+### TypeScript checks
 
-Every `typecheck` script runs `scripts/typecheck.mjs`, which takes tsc's arguments and picks the compiler:
+`pnpm typecheck` runs TypeScript 7.1 in build mode with up to four parallel
+projects and one checker per project. It checks every `tsconfig*.json` directly
+under each app and package, plus the root scripts, tests and test setup.
+The workspace build extends each config under its own `.tmp/typecheck/`.
+Only the contracts package emits declarations. Project references and the
+`canonry-typecheck` export condition let consumers reuse those declarations
+after implementation-only edits. A content hash ties the declarations to the
+last successful compiler state. A missing or mismatched cache triggers a rebuild.
+If another check or watcher owns the cache, the next check reads source directly.
 
-- By default, tsrs, the Rust port of TypeScript 7. Platforms without a native tsrs binary, such as Intel macOS, run its WebAssembly build, which reports the same diagnostics more slowly.
-- With `CANONRY_TYPECHECKER=tsc` (`pnpm typecheck:tsc` for the whole workspace), the `typescript` package's own `tsc`. This uses the upstream native TypeScript 7 compiler.
+`pnpm typecheck:source` forces a fresh check of all original project configs
+with `--noEmit`. It bypasses workspace declarations. Both `pnpm verify` and CI
+run this check independently of the incremental pass.
 
-`pnpm verify` and CI run both, so code stays valid for each. A package's `typecheck` script calls `node ../../scripts/typecheck.mjs`, never bare `tsc`. After switching compilers, the next run rebuilds the incremental state once.
+For a focused check, use the package's `typecheck` script. It calls
+`node ../../scripts/typecheck.mjs --noEmit -p tsconfig.json` so it always uses
+the workspace compiler. Focused checks and editors resolve contracts from
+source without a prior build. The CLI and dashboard source scans use the
+compiler's native file reader through `test-setup/typescript.ts`.
+The SDK generator uses its own printer. Run `pnpm gen:check --force` after changing it.
+
+The CLI build uses tsup for JavaScript. TypeScript checks and emits the public graph in one pass into a fresh temporary directory. Rolldown then bundles those declarations.
+`pnpm build:cli:dev` clears the previous CLI output and skips declarations.
+Run `pnpm build` before packing. The prepack hook rejects missing or empty
+entry points, including the public declaration file.
+The build-only config under `packages/canonry/scripts/` limits declaration emit to
+the public entry and its dependencies. The packaged smoke job compiles
+`test/fixtures/packaged-types.mts` next to the scratch installation so local
+workspace types cannot mask missing declarations. The installed JavaScript
+consumer loads configuration with the HTTP server dependency blocked, then
+starts the server and requests its health endpoint under a base path.
 
 ### CI caches
 
-Lint and typechecks use four concurrent package processes without dependency ordering.
-They read workspace source directly and produce no artifacts needed by another package's check.
+Lint reads workspace source directly and runs four package processes at a time.
 Builds retain dependency ordering.
 
 Typechecks reuse TypeScript incremental state, including the root `scripts/`, `test/` and `test-setup/` projects (`test-setup/tsconfig.json` also covers the root Vitest configs).
-CI collects the `.tsbuildinfo` files with shallow shell globs and caches a single archive.
+CI caches the workspace `.tsbuildinfo` files, contracts declarations and their checksum together.
 This avoids scanning `node_modules` during cache uploads. TypeScript still validates the current inputs on every run.
 
 Tests run in six shards on each patched Node 22, 24, and 26 release. All supported majors run the complete suite.
-CI persists Vitest's experimental module-transform cache and Node's compile cache.
+CI persists Vitest's module-transform cache and Node's compile cache.
 These caches reuse compilation work; they never skip test assertions or reuse a passing test result.
 Cache keys separate the OS, architecture, Node major, shard, lockfiles, manifests, and configuration.
 Adding or removing tracked files also invalidates the cache because it can change import resolution.
 Vitest checks module contents before reusing a transform. Changes to transform plugins or their external inputs must also invalidate the CI cache key.
 
 Successful `main` runs warm caches that PRs can restore. Each PR can also reuse its own caches.
-A cache miss runs the checks normally. Local test commands keep their existing behavior.
-To bypass the test compilation caches in CI, omit the two `--experimental` flags and set `NODE_DISABLE_COMPILE_CACHE=1`.
+A cache miss runs the checks normally. To bypass both compilation caches, run `NODE_DISABLE_COMPILE_CACHE=1 pnpm test --no-fsModuleCache`.
 
 For outside contributions, npm publishing waits for the `validate` job of the `ci.yml` push run on the exact release commit and branch.
 `validate` requires typecheck, tests, lint, the drift checks, the WordPress plugin suite, the package build, and the install smoke test.
@@ -238,10 +267,11 @@ If a tag update fails after the images have been pushed, run **Publish** on `mai
 This reuses the image from the last commit that changed Docker inputs. Check that its digest matches
 `latest` on each registry. Missing labels or different candidate digests stop promotion.
 
-The build job includes the root README, packs Canonry once, and uploads the tarball for the install smoke test and npm publication.
-The smoke job installs that artifact in a scratch directory outside the checkout and checks `canonry --version`.
-It then runs `scripts/smoke-sentiment.mjs` against the installed package. Checkout dependencies only seed synthetic data and run the harness;
-the server, CLI, HTTP MCP, and stdio MCP behavior comes from the installed binaries.
+The build job includes the root README and packs Canonry once.
+Both release paths install the tarball in a scratch directory outside the checkout,
+check `canonry --version` and compile a TypeScript consumer against the installed package.
+The shared action then runs `scripts/smoke-sentiment.mjs` against the installed package. Checkout dependencies only seed synthetic data and run the harness.
+The server, CLI, HTTP MCP, and stdio MCP behavior comes from the installed binaries.
 The scenario covers Simple and Advanced portfolios, credential scopes, idempotent replay, and exact stored results.
 Provider requests go to a bounded loopback stub; CI uses no live provider credentials.
 Reports, provider receipts, and redacted failure logs are uploaded as `packaged-sentiment-smoke` artifacts.
@@ -357,8 +387,3 @@ Offline replay denies external DNS and socket access. The controlled check compa
 - When testing CLI commands, capture stdout/stderr and assert on output rather than only checking side effects.
 - Use temp directories (`os.tmpdir()`) for file-system tests; clean up in `afterEach`.
 - **Test default-value propagation end-to-end.** When a feature stores a default that another feature consumes, write a test that exercises the full path with no explicit override.
-
-The workspace uses TypeScript 7. SDK generation, tsup declaration builds, and
-the web's JSX guard tests still require the JavaScript compiler API, which
-TypeScript 7 removed. Their four owning packages pin TypeScript 6.0.3 as a private development dependency;
-all workspace typechecks continue through the root compiler launcher.

@@ -28,21 +28,47 @@ function oxlintBin(cwd) {
   return path.join(path.dirname(manifestPath), typeof bin === 'string' ? bin : bin.oxlint)
 }
 
+// Only pinned object IDs cross Git's line-oriented input. Output is a header,
+// the stated number of raw bytes, then LF, even for empty and repeated blobs.
+function writeStagedBlobs(cwd, root, entries) {
+  let batch
+  try {
+    batch = execFileSync('git', ['cat-file', '--batch'], {
+      cwd, input: entries.map(([, id]) => id + '\n').join(''),
+      maxBuffer: 32 * 1024 * 1024 + 128, // The previous per-file limit plus framing.
+    })
+  } catch (error) {
+    if (error.code !== 'ENOBUFS' || entries.length < 2) throw error
+    const mid = Math.floor(entries.length / 2)
+    writeStagedBlobs(cwd, root, entries.slice(0, mid))
+    writeStagedBlobs(cwd, root, entries.slice(mid))
+    return
+  }
+  let offset = 0
+  for (const [file, id] of entries) {
+    const newline = batch.indexOf(10, offset)
+    const header = /^([a-f0-9]+) blob (\d+)$/.exec(batch.toString('ascii', offset, newline))
+    const end = newline + 1 + Number(header?.[2])
+    // --batch reports a missing object in-band and still exits successfully.
+    if (newline < 0 || header?.[1] !== id || batch[end] !== 10) {
+      throw new Error(`Cannot read staged blob ${id} for ${file}`)
+    }
+    const target = path.join(root, file)
+    fs.mkdirSync(path.dirname(target), { recursive: true })
+    fs.writeFileSync(target, batch.subarray(newline + 1, end))
+    offset = end + 1
+  }
+}
+
 // oxlint reads files from disk, so staged content is written at its repository
 // path under a temporary root. The config copy resolves its globs against that
 // root and loads plugins through links back to this checkout.
-function stageTree(cwd, blobs) {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-lint-staged-')))
+function stageTree(cwd, root, blobs) {
   fs.copyFileSync(path.join(cwd, CONFIG), path.join(root, CONFIG))
   for (const link of ['node_modules', 'eslint-rules']) {
     if (fs.existsSync(path.join(cwd, link))) fs.symlinkSync(path.join(cwd, link), path.join(root, link))
   }
-  for (const [file, blob] of blobs) {
-    const target = path.join(root, file)
-    fs.mkdirSync(path.dirname(target), { recursive: true })
-    fs.writeFileSync(target, execFileSync('git', ['cat-file', 'blob', blob], { cwd, maxBuffer: 32 * 1024 * 1024 }))
-  }
-  return root
+  writeStagedBlobs(cwd, root, [...blobs])
 }
 
 function main() {
@@ -99,8 +125,9 @@ function main() {
 
   console.log(`lint: checking ${files.length} ${staged ? 'staged' : 'changed'} file(s)`)
   const bin = oxlintBin(cwd)
-  const root = staged ? stageTree(cwd, blobs) : cwd
+  const root = staged ? fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-lint-staged-'))) : cwd
   try {
+    if (staged) stageTree(cwd, root, blobs)
     // The config is passed relative to the working directory: oxlint 1.89 silently
     // skips JS plugin rules (every repository guard) when `-c` is an absolute path
     // through a symlink, such as macOS's /tmp -> /private/tmp.

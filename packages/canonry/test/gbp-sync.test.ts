@@ -1269,7 +1269,7 @@ describe('executeGbpSync outcome telemetry', () => {
     }
   })
 
-  test('reports a scheduled sync as the server acting on its schedule', async () => {
+  test('executes and reports a scheduled sync once across concurrent and late delivery', async () => {
     const { db, tmpDir } = createTempDb()
     try {
       seedProject(db)
@@ -1277,8 +1277,14 @@ describe('executeGbpSync outcome telemetry', () => {
         id: 'run_scheduled', projectId: 'proj_gbp', kind: 'gbp-sync', status: 'queued', trigger: 'scheduled', createdAt: new Date().toISOString(),
       }).run()
 
-      await executeGbpSync(db, 'run_scheduled', 'proj_gbp', { config: testConfig() })
+      const dispatch = () => executeGbpSync(db, 'run_scheduled', 'proj_gbp', { config: testConfig() })
+      const claims = await Promise.all([dispatch(), dispatch()])
+      const replay = await dispatch()
+      expect(fetchDailyMetricsMock).toHaveBeenCalledTimes(1)
+      expect(claims).toEqual([true, false])
+      expect(replay).toBe(false)
 
+      expect(outcomes()).toHaveLength(2) // One sync and one reviews outcome.
       expect(outcomes()[0]).toEqual([
         {
           operationId: expect.stringMatching(/^[0-9a-f-]{36}$/), feature: 'gbp', operation: 'sync', trigger: 'scheduled', surface: 'system', status: 'succeeded',

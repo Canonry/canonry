@@ -1628,7 +1628,9 @@ export async function createServer(opts: {
       config: opts.config,
       saveConfigPatch: persistConfigPatch,
     })
-      .then(() => runCoordinator.onRunCompleted(runId, projectId))
+      .then((claimed) => {
+        if (claimed) return runCoordinator.onRunCompleted(runId, projectId);
+      })
       .catch((err: unknown) => {
         app.log.error({ runId, err }, "GBP sync failed");
       });
@@ -2135,6 +2137,12 @@ export async function createServer(opts: {
           "Scheduled traffic sync failed",
         );
       });
+    },
+    getGbpGrantId: (domain) => {
+      const { clientId, clientSecret } = getGoogleAuthConfig(opts.config);
+      const grant = getGoogleConnection(opts.config, domain, "gbp");
+      if (!clientId || !clientSecret || !grant?.refreshToken) return undefined;
+      return grant.grantId ?? grant.createdAt;
     },
     onGbpSyncRequested: (runId, projectId) => {
       // The scheduler already created the gbp-sync run row; run the same
@@ -4599,7 +4607,7 @@ export async function createServer(opts: {
   app.addHook("onListen", () => {
     if (runtimeStartupSettled) return;
     try {
-      jobRunner.recoverStaleRuns();
+      jobRunner.recoverStaleRuns((runId, projectId) => scheduler.resumeGbpSync(runId, projectId));
       seoRuntime.start();
       scheduler.start();
       stopSiteLiveness = startSiteLivenessLoop({

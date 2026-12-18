@@ -25,38 +25,33 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        # Exercise both the default checker and upstream TypeScript 7.
-        typechecker: [tsrs, tsc]
-    env:
-      CANONRY_TYPECHECKER: ${{ matrix.typechecker }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
       - name: Restore TypeScript incremental cache
         uses: actions/cache@v4
         with:
-          # Cache one archive: a recursive glob walks node_modules during save
-          # and has cost over a minute for less than 1 MB of compiler state.
-          # One archive per compiler: each discards the other's tsbuildinfo.
+          # Archive the declarations together with the build state that references them.
+          # A recursive workspace glob walks node_modules during save.
           path: .tmp/ci/tsbuildinfo.tar
-          key: tsbuildinfo-v3-${{ matrix.typechecker }}-${{ runner.os }}-${{ runner.arch }}-node26-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.run_id }}
+          key: tsbuildinfo-v6-${{ runner.os }}-${{ runner.arch }}-node26-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.run_id }}
           restore-keys: |
-            tsbuildinfo-v3-${{ matrix.typechecker }}-${{ runner.os }}-${{ runner.arch }}-node26-${{ hashFiles('pnpm-lock.yaml') }}-
+            tsbuildinfo-v6-${{ runner.os }}-${{ runner.arch }}-node26-${{ hashFiles('pnpm-lock.yaml') }}-
       - name: Unpack TypeScript incremental state
         run: |
           if [ -f .tmp/ci/tsbuildinfo.tar ]; then
             tar -xf .tmp/ci/tsbuildinfo.tar
           fi
       - run: pnpm run typecheck
+      - run: pnpm run typecheck:source
       - name: Collect TypeScript incremental state
         shell: bash
         run: |
           mkdir -p .tmp/ci
           shopt -s nullglob
-          files=(packages/*/*.tsbuildinfo apps/*/*.tsbuildinfo scripts/*.tsbuildinfo test/*.tsbuildinfo test-setup/*.tsbuildinfo)
+          files=({packages/*,apps/*,scripts,test,test-setup}/.tmp/typecheck/*.tsbuildinfo)
+          cache=packages/contracts/.tmp/typecheck
+          if [ -d "$cache/types" ]; then files+=("$cache/types" "$cache/declarations.sha256"); fi
           tar -cf .tmp/ci/tsbuildinfo.tar --files-from /dev/null "${files[@]}"
 
   test_shards:
@@ -125,7 +120,7 @@ jobs:
             test-compilation-v1-${{ runner.os }}-${{ runner.arch }}-node${{ matrix.node }}-${{ matrix.shard }}-${{ steps.test-cache-key.outputs.value }}-
       # Reuse compiled modules only. Vitest still executes every test, and
       # invalidates transforms when their source content changes.
-      - run: pnpm run test --shard=${{ matrix.shard }} --experimental.fsModuleCache --experimental.fsModuleCachePath=.tmp/ci/test-compilation/vitest
+      - run: pnpm run test --shard=${{ matrix.shard }} --fsModuleCache --fsModuleCachePath="$GITHUB_WORKSPACE/.tmp/ci/test-compilation/vitest"
         env:
           NODE_COMPILE_CACHE: ${{ github.workspace }}/.tmp/ci/test-compilation/node
 
@@ -344,37 +339,7 @@ jobs:
         with:
           name: canonry-package
           path: ${{ runner.temp }}/canonry-package
-      - name: Install canonry from tarball into scratch project
-        id: install
-        shell: bash
-        run: |
-          shopt -s nullglob
-          tarballs=("$RUNNER_TEMP"/canonry-package/*.tgz)
-          if [ "${#tarballs[@]}" -ne 1 ]; then
-            echo "Expected exactly one Canonry package tarball" >&2
-            exit 1
-          fi
-          SCRATCH=$(mktemp -d "$RUNNER_TEMP/canonry-install.XXXXXX")
-          cd "$SCRATCH"
-          npm init -y > /dev/null
-          npm install "${tarballs[0]}"
-          ./node_modules/.bin/canonry --version
-          echo "package_root=$SCRATCH/node_modules/@canonry/canonry" >> "$GITHUB_OUTPUT"
-      - name: Run synthetic packaged sentiment scenario
-        env:
-          CANONRY_SMOKE_PACKAGE_ROOT: ${{ steps.install.outputs.package_root }}
-          TMPDIR: ${{ runner.temp }}
-        run: pnpm exec tsx scripts/smoke-sentiment.mjs --package-root "$CANONRY_SMOKE_PACKAGE_ROOT"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: packaged-sentiment-smoke
-          path: |
-            ${{ runner.temp }}/canonry-sentiment-stub-*/report.json
-            ${{ runner.temp }}/canonry-sentiment-stub-*/provider-receipts.jsonl
-            ${{ runner.temp }}/canonry-sentiment-stub-*/server-redacted.log
-          if-no-files-found: ignore
-          retention-days: 7
+      - uses: ./.github/actions/smoke-package
 
   validate:
     runs-on: ubuntu-latest

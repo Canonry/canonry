@@ -6115,6 +6115,11 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
       `CREATE INDEX IF NOT EXISTS idx_web_analytics_daily_totals_run ON web_analytics_daily_totals(sync_run_id)`,
     ],
   },
+  {
+    version: 236,
+    name: 'calendar-dispatch',
+    statements: [`ALTER TABLE schedules ADD COLUMN calendar_dispatch TEXT`],
+  },
 ]
 
 function sqlJsonStringArrayText(expr: string): string {

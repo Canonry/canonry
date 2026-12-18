@@ -1880,6 +1880,7 @@ const routeCatalog: OpenApiOperation[] = [
       400: errorResponse('Invalid selection. mode=simple without runId on a project with an active v2 plan is 400; use mode advanced or omit mode.'),
       404: errorResponse('Project, scope, revision, or run not found.'),
       409: errorResponse('The evidence changed while paging.'),
+      429: errorResponse('The large visibility report queue is full. Retry shortly.'),
     },
   },
   {

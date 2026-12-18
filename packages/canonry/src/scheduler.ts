@@ -1,9 +1,9 @@
 import crypto from 'node:crypto'
 import cron, { type ScheduledTask } from 'node-cron'
-import { and, eq, inArray, notExists, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, notExists, sql } from 'drizzle-orm'
 import { queueRunIfProjectIdle, nextRunFromCron, nextRunFromSchedule, ensureCurrentQueryBasketRevision, hasOutstandingProviderBatch, latestQueryBasketRevision, schedulerRunsCron } from '@canonry/canonry-api-routes'
 import type { DatabaseClient } from '@canonry/canonry-db'
-import { schedules, projects, runs, siteCrawlRunRequests } from '@canonry/canonry-db'
+import { gbpLocations, schedules, projects, runs, siteCrawlRunRequests } from '@canonry/canonry-db'
 import type { CalendarRecurrence, ProviderName, ProviderRouteFamily, LocationContext, SchedulableRunKind } from '@canonry/canonry-contracts'
 import {
   SchedulableRunKinds,
@@ -133,6 +133,8 @@ export interface SchedulerCallbacks {
    * Fire-and-forget: errors are logged by the host, not by the scheduler.
    */
   onTrafficSyncRequested?: (projectName: string, sourceId: string) => void
+  /** Stable grant identity only. A missing or replaced grant invalidates recovery. */
+  getGbpGrantId?: (domain: string) => string | undefined
   /**
    * Fired when a gbp-sync schedule triggers. Unlike traffic-sync (which has the
    * endpoint own run-row creation), the scheduler creates the `gbp-sync` run
@@ -206,6 +208,11 @@ function taskKey(projectId: string, kind: SchedulableRunKind): string {
 }
 
 type SchedulerTask = Pick<ScheduledTask, 'stop' | 'destroy'>
+type CalendarSlot = Pick<typeof schedules.$inferSelect, 'nextRunAt' | 'updatedAt'>
+
+function claimsOnAdmission(kind: SchedulableRunKind): boolean {
+  return kind === SchedulableRunKinds['answer-visibility'] || kind === SchedulableRunKinds['gbp-sync']
+}
 
 function scheduleRecurrence(schedule: typeof schedules.$inferSelect): CalendarRecurrence | null {
   if (!schedule.recurrence) return null
@@ -318,6 +325,34 @@ export class Scheduler {
     log.info('started', { scheduleCount: allSchedules.length })
   }
 
+  private gbpDispatchKey(schedule: typeof schedules.$inferSelect, runId: string, domain: string): string | null {
+    const grant = this.callbacks.getGbpGrantId?.(domain)
+    if (!grant) return null
+    const selected = this.db.select({ id: gbpLocations.id, account: gbpLocations.accountName, name: gbpLocations.locationName }).from(gbpLocations)
+      .where(and(eq(gbpLocations.projectId, schedule.projectId), eq(gbpLocations.selected, true)))
+      .orderBy(gbpLocations.id).all()
+    if (!selected.length) return null
+    // Bind one admission to the authorization and scope it had before the crash.
+    return crypto.createHash('sha256').update(JSON.stringify([
+      1, schedule.id, runId, schedule.updatedAt, schedule.nextRunAt, domain, grant, selected,
+    ])).digest('hex')
+  }
+
+  resumeGbpSync(runId: string, projectId: string): boolean {
+    const row = this.db.select({ schedule: schedules, domain: projects.canonicalDomain }).from(schedules)
+      .innerJoin(projects, eq(projects.id, schedules.projectId)).where(and(
+        eq(schedules.projectId, projectId), eq(schedules.kind, SchedulableRunKinds['gbp-sync']),
+        eq(schedules.enabled, true), isNotNull(schedules.calendarDispatch),
+      )).get()
+    const schedule = row?.schedule
+    if (!row || !schedule?.calendarDispatch || !scheduleRecurrence(schedule)
+      || !schedule.nextRunAt || !(Date.parse(schedule.nextRunAt) > Date.now())
+      || schedule.calendarDispatch !== this.gbpDispatchKey(schedule, runId, row.domain)
+      || !this.callbacks.onGbpSyncRequested) return false
+    this.callbacks.onGbpSyncRequested(runId, projectId)
+    return true
+  }
+
   private startSchedule(schedule: typeof schedules.$inferSelect): void {
     // Capture nextRunAt before registration so the check uses the stored DB
     // value, not a value that registerCronTask might have modified.
@@ -326,14 +361,15 @@ export class Scheduler {
     const registered = this.registerCronTask(schedule, recurrence ? { preserveNextRunAt: true } : {})
 
     // Catch-up: if the scheduled slot was set but the server was down when
-    // it was supposed to fire, trigger immediately. Calendar answer runs
+    // it was supposed to fire, trigger immediately. Calendar sweeps and GBP
     // claim atomically with admission below; callback-only kinds retain the
     // cron-era at-most-once pre-dispatch claim (a process crash can skip it).
     if (registered && missedRunAt && new Date(missedRunAt) < new Date()) {
-      const answerRecurrence = recurrence && schedule.kind === SchedulableRunKinds['answer-visibility']
-      if (!recurrence || answerRecurrence || this.claimCalendarOccurrence(schedule, missedRunAt, new Date())) {
+      const kind = schedule.kind as SchedulableRunKind
+      const slot = recurrence && claimsOnAdmission(kind) ? schedule : undefined
+      if (!recurrence || slot || this.claimCalendarOccurrence(schedule, missedRunAt, new Date())) {
         log.info('run.catch-up', { projectId: schedule.projectId, kind: schedule.kind, missedRunAt })
-        this.triggerRun(schedule.id, schedule.projectId, schedule.kind as SchedulableRunKind, answerRecurrence ? missedRunAt : undefined, OutcomeTriggers.startup)
+        this.triggerRun(schedule.id, schedule.projectId, kind, slot, OutcomeTriggers.startup)
       }
     }
   }
@@ -515,8 +551,8 @@ export class Scheduler {
         if (nextRunAt) this.updateScheduleTiming(current.id, { nextRunAt })
       }
       if (nextRunAt && Date.parse(nextRunAt) <= now.getTime()) {
-        if (kind === SchedulableRunKinds['answer-visibility']) {
-          this.triggerRun(scheduleId, projectId, kind, nextRunAt)
+        if (claimsOnAdmission(kind)) {
+          this.triggerRun(scheduleId, projectId, kind, current)
         } else if (this.claimCalendarOccurrence(current, nextRunAt, now)) {
           this.triggerRun(scheduleId, projectId, kind)
         }
@@ -564,10 +600,10 @@ export class Scheduler {
     scheduleId: string,
     projectId: string,
     kind: SchedulableRunKind,
-    claimedOccurrence?: string,
+    calendar?: CalendarSlot,
     trigger: OutcomeTrigger = OutcomeTriggers.scheduled,
   ): void {
-    const slot = this.fireSlot(scheduleId, projectId, kind, claimedOccurrence)
+    const slot = this.fireSlot(scheduleId, projectId, kind, calendar)
     const sampled = this.sampleSlot(`${slot.status}:${slot.reasonCode ?? ''}`)
     if (!sampled.send) return
     trackFeatureCompleted({
@@ -580,7 +616,7 @@ export class Scheduler {
     })
   }
 
-  private fireSlot(scheduleId: string, projectId: string, kind: SchedulableRunKind, claimedOccurrence?: string): SlotOutcome {
+  private fireSlot(scheduleId: string, projectId: string, kind: SchedulableRunKind, calendar?: CalendarSlot): SlotOutcome {
     try {
       const now = new Date().toISOString()
       const currentSchedule = this.db.select().from(schedules).where(eq(schedules.id, scheduleId)).get()
@@ -591,7 +627,8 @@ export class Scheduler {
       }
 
       const recurrence = scheduleRecurrence(currentSchedule)
-      if (claimedOccurrence && (!recurrence || currentSchedule.nextRunAt !== claimedOccurrence)) {
+      const claimedOccurrence = calendar?.nextRunAt
+      if (calendar && (!recurrence || !claimedOccurrence || currentSchedule.nextRunAt !== claimedOccurrence || currentSchedule.updatedAt !== calendar.updatedAt)) {
         log.info('calendar.stale-claim', { projectId, scheduleId, kind })
         return slotSkipped(OutcomeReasonCodes.NOT_DUE)
       }
@@ -642,19 +679,28 @@ export class Scheduler {
           log.warn('gbp-sync.no-callback', { scheduleId, projectId, msg: 'host did not register onGbpSyncRequested' })
           return slotFailed(OutcomeReasonCodes.UNSUPPORTED)
         }
+        if (recurrence && (!claimedOccurrence || !nextRunAt)) return slotSkipped(OutcomeReasonCodes.NOT_DUE)
         const runId = crypto.randomUUID()
-        this.db.insert(runs).values({
-          id: runId,
-          projectId,
-          kind: RunKinds['gbp-sync'],
-          status: RunStatuses.queued,
-          trigger: RunTriggers.scheduled,
-          createdAt: now,
-        }).run()
-        this.updateScheduleTiming(currentSchedule.id, {
-          lastRunAt: now,
-          nextRunAt,
+        const admitted = this.db.transaction((tx) => {
+          const updatedAt = nextScheduleUpdatedAt(currentSchedule.updatedAt)
+          const claim = tx.update(schedules).set({
+            lastRunAt: now, nextRunAt, updatedAt,
+            calendarDispatch: claimedOccurrence
+              ? this.gbpDispatchKey({ ...currentSchedule, updatedAt, nextRunAt }, runId, project.canonicalDomain)
+              : null,
+          }).where(and(
+            eq(schedules.id, scheduleId), eq(schedules.projectId, projectId), eq(schedules.kind, kind),
+            eq(schedules.enabled, true), eq(schedules.updatedAt, currentSchedule.updatedAt),
+            claimedOccurrence ? eq(schedules.nextRunAt, claimedOccurrence) : undefined,
+          )).run()
+          if (claim.changes !== 1) return false
+          tx.insert(runs).values({
+            id: runId, projectId, kind: RunKinds['gbp-sync'],
+            status: RunStatuses.queued, trigger: RunTriggers.scheduled, createdAt: now,
+          }).run()
+          return true
         })
+        if (!admitted) return slotSkipped(OutcomeReasonCodes.NOT_DUE)
         log.info('gbp-sync.triggered', { runId, projectName: project.name })
         this.callbacks.onGbpSyncRequested(runId, projectId)
         return SLOT_FIRED

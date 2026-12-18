@@ -25,9 +25,8 @@
   "dependencies": {},
   "devDependencies": {
     "@canonry/canonry-api-routes": "workspace:*",
-    "@hey-api/openapi-ts": "^0.99.0",
-    "@tanstack/react-query": "^5.104.5",
-    "typescript": "6.0.3"
+    "@hey-api/openapi-ts": "0.0.0-next-20260930190945",
+    "@tanstack/react-query": "^5.104.5"
   },
   "peerDependencies": {
     "@tanstack/react-query": "^5.0.0"

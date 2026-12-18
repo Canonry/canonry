@@ -21,7 +21,8 @@
 import React from 'react'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
-import ts from 'typescript'
+import * as ts from 'typescript/ast'
+import { parseSourceFile } from '../../../test-setup/typescript.js'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
@@ -133,7 +134,7 @@ function classNameText(initializer: ts.Node | undefined): string {
       }
       return
     }
-    ts.forEachChild(node, collect)
+    node.forEachChild(collect)
   }
   collect(initializer)
   return fragments.join(' ')
@@ -145,8 +146,7 @@ function classNameText(initializer: ts.Node | undefined): string {
  * class. Parsed, not pattern-matched, so arrow props and nested braces in the
  * opening tag cannot hide one. `md:sr-only` counts, since it breaks at that width.
  */
-function srOnlyTableLines(source: string): number[] {
-  const file = ts.createSourceFile('scan.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+function srOnlyTableLines(file: ts.SourceFile): number[] {
   const lines: number[] = []
   const visit = (node: ts.Node): void => {
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
@@ -158,7 +158,7 @@ function srOnlyTableLines(source: string): number[] {
         lines.push(file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1)
       }
     }
-    ts.forEachChild(node, visit)
+    node.forEachChild(visit)
   }
   visit(file)
   return lines
@@ -180,7 +180,7 @@ function srOnlyTableSelectors(css: string): string[] {
 }
 
 test('the JSX scan recognizes every form of the pattern it guards against', () => {
-  const scan = (markup: string) => srOnlyTableLines(`const view = ${markup}`)
+  const scan = (markup: string) => srOnlyTableLines(parseSourceFile('scan.tsx', `const view = ${markup}`))
   expect(scan('<table className="sr-only" />')).toEqual([1])
   expect(scan("<table className='sr-only' />")).toEqual([1])
   expect(scan('(\n  <table\n    aria-label="t"\n    className={cn(\'sr-only\', extra)}\n  />\n)')).toEqual([2])
@@ -221,7 +221,7 @@ function tsxFiles(dir: string): string[] {
 
 test('no dashboard element that lays out as a table is hidden with sr-only', () => {
   const offenders = tsxFiles(SRC_DIR).flatMap(file =>
-    srOnlyTableLines(readFileSync(file, 'utf8')).map(line => `${relative(SRC_DIR, file)}:${line}`),
+    srOnlyTableLines(parseSourceFile(file)).map(line => `${relative(SRC_DIR, file)}:${line}`),
   )
   expect(offenders).toEqual([])
 })

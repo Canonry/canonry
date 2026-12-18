@@ -2,6 +2,8 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import process from 'node:process'
+import type { Worker } from 'node:worker_threads'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -258,8 +260,45 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await app.close()
+  db.$client.close()
   fs.rmSync(directory, { recursive: true, force: true })
 })
+
+it('isolates large reports, bounds admission and refreshes the read snapshot after a worker crash', async () => {
+  const frozen = plan()
+  const versionId = seedVersion(1, frozen)
+  activate(versionId)
+  const pinned = seedAdvancedRun({ versionId, frozenPlan: frozen, createdAt: SECOND })
+  db.transaction(() => {
+    for (let i = 0; i < 70; i++) {
+      seedAdvancedRun({ versionId, frozenPlan: frozen, createdAt: new Date(Date.parse(FIRST) + i * 60_000).toISOString() })
+    }
+  })
+
+  // Terminate the actual reader before it can reply. Serving the request on
+  // the main thread instead would hide the crash and block unrelated work.
+  const crash = (worker: Worker) => { void worker.terminate() }
+  process.once('worker', crash)
+  try {
+    expect(await report(`runId=${pinned}`)).toMatchObject({ status: 500, body: { error: { code: 'INTERNAL_ERROR' } } })
+  } finally {
+    process.off('worker', crash)
+  }
+
+  const selection = 'scope=property&scopeKey=harbor&queryClass=non-brand'
+  const results = await Promise.all(Array.from({ length: 18 }, () => report(selection)))
+  expect(results.filter(r => r.status === 429)).toEqual([
+    expect.objectContaining({ body: { error: { code: 'QUOTA_EXCEEDED', message: expect.any(String), details: { limit: 16 } } } }),
+  ])
+  expect(results.filter(r => r.status === 200)).toHaveLength(17)
+  expect(await report('scope=property&scopeKey=removed')).toMatchObject({
+    status: 400, body: { error: { code: 'VALIDATION_ERROR', details: { reason: 'retired-scope', kind: 'property', key: 'removed' } } },
+  })
+  const latest = seedAdvancedRun({ versionId, frozenPlan: frozen, createdAt: THIRD })
+  expect(await report(selection)).toMatchObject({
+    status: 200, body: { selection: { run: { id: latest } } },
+  })
+}, 30_000)
 
 async function snapshotHistory(suffix = '') {
   const response = await app.inject({

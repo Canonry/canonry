@@ -59,6 +59,9 @@ The `createClient` helper applies Bearer auth and a base URL; everything else is
 
 ## When to regenerate
 
+The pinned Hey API prerelease uses its own printer. Version 0.99.0 relies on the legacy compiler API removed in TypeScript 7.
+Keep four-space indentation to match the committed SDK. Run `gen:check --force` when upgrading the generator.
+
 `gen:check` never changes generated files or the Git index. Review and stage generated changes before this check.
 Every check compares the SDK with the index, including cache hits. Unstaged or untracked generated files fail.
 `gen:check --committed` compares with `HEAD` instead. Pre-push uses this mode to catch generated files missing from the commit.
