@@ -142,6 +142,36 @@ it('keeps a scheduler-supported nearest-weekday cron firing exactly once per occ
   expect(db.select().from(scheduledRefreshes).all().map(row => row.dueAt)).toEqual(Array(9).fill(slot))
 })
 
+it('does not revive pending bundled work when a dedicated timer takes over and is removed', async () => {
+  const blocked = Promise.withResolvers<void>()
+  const { app, db, fireTwice, responses } = await host([bundle], undefined, () => blocked.promise)
+  const kind = RunKinds['web-analytics-sync']
+  const receipt = () => db.select().from(scheduledRefreshes).where(eq(scheduledRefreshes.kind, kind)).get()
+  const url = '/api/v1/projects/example/schedule'
+  const headers = { authorization: `Bearer ${apiKey}` }
+  const slot = '2026-12-01T00:17:00.000Z'
+  try {
+    fireTwice(bundle.kind, slot)
+    await vi.waitFor(() => expect(db.select().from(scheduledRefreshes).all().filter(row => row.startedAt)).toHaveLength(3))
+    expect(receipt()).toMatchObject({ dueAt: slot, startedAt: null, finishedAt: null })
+    const saved = await app.inject({ method: 'PUT', url, headers, payload: { kind, preset: 'daily' } })
+    expect(saved.statusCode, saved.body).toBe(201)
+    const removed = await app.inject({ method: 'DELETE', url: `${url}?kind=${kind}`, headers })
+    expect(removed.statusCode).toBe(204)
+  } finally {
+    blocked.resolve()
+  }
+  const finished = () => db.select().from(scheduledRefreshes).all().filter(row => row.finishedAt)
+  await vi.waitFor(() => expect(finished()).toHaveLength(9))
+  expect(receipt()).toMatchObject({ dueAt: slot, startedAt: null, finishedAt: expect.any(String) })
+  expect(responses).toHaveLength(8)
+  const next = '2026-12-01T06:17:00.000Z'
+  fireTwice(bundle.kind, next)
+  await vi.waitFor(() => expect(finished()).toHaveLength(9))
+  expect(receipt()).toMatchObject({ dueAt: next, startedAt: expect.any(String) })
+  expect(responses).toHaveLength(17)
+})
+
 it('a missed cron tick cannot dispatch again through the bundle after a same-slot handoff', async () => {
   const kind = RunKinds['gsc-sync']
   const { app, db, fireTwice } = await host([bundle, { kind, minute: 16 }], { connections: [{

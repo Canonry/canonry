@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
-import { and, asc, eq } from 'drizzle-orm'
+import { and, asc, eq, isNull, ne } from 'drizzle-orm'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
-import { schedules, seoProfiles, trafficSources, type DatabaseClient } from '@canonry/canonry-db'
+import { scheduledRefreshes, schedules, seoProfiles, trafficSources, type DatabaseClient } from '@canonry/canonry-db'
 import {
   ADS_WRITE_SCOPE,
   GOOGLE_MARKETING_LIVE_READ_SCOPE,
@@ -16,6 +16,7 @@ import {
   SchedulableRunKinds,
   TrafficSourceTypes,
   isIndependentRefreshKind,
+  isRefreshKind,
   isScheduleEnabled,
   siteAuditScheduleChecks,
   schedulableRunKindSchema,
@@ -266,6 +267,16 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
             .where(and(eq(schedules.projectId, project.id), eq(schedules.kind, kind))).get()
           throw scheduleVersionConflict(null, actual?.updatedAt ?? null)
         }
+      }
+
+      // A later pause or deletion hands the job back on the next bundle
+      // occurrence. Keep the old receipt so the same slot cannot be replayed.
+      if (enabledBool && isRefreshKind(kind)) {
+        tx.update(scheduledRefreshes).set({ finishedAt: now }).where(and(
+          eq(scheduledRefreshes.projectId, project.id), eq(scheduledRefreshes.kind, kind),
+          ne(scheduledRefreshes.scheduleId, scheduleId),
+          isNull(scheduledRefreshes.startedAt), isNull(scheduledRefreshes.finishedAt),
+        )).run()
       }
 
       writeAuditLog(tx, {
