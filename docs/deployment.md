@@ -390,6 +390,10 @@ available.
 
 ### Embedded AI Visibility
 
+Embedded queries accept up to 300 characters after trimming. Include a city or
+service area in the question when local intent matters. The editor does not
+infer a location from the viewer’s browser.
+
 The Simple dashboard shows the next scheduled check in the viewer’s local time.
 The overview supplies only the future time of an enabled AI Visibility check.
 The embed cannot read or change schedule settings.
