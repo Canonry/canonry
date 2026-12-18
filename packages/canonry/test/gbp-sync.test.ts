@@ -277,7 +277,12 @@ test.each(['grant', 'selection', 'domain', 'sibling', 'persist-error', 'unchange
       await expect(result).resolves.toBe(true)
       const expectedToken = change === 'sibling' ? 'sibling-grant' : 'old-grant'
       expect(config.google!.connections![0]!.accessToken).toBe(expectedToken)
-      expect(saveConfigPatch).toHaveBeenCalledTimes(change === 'sibling' ? 0 : 1)
+      if (change === 'sibling') {
+        expect(saveConfigPatch).not.toHaveBeenCalled()
+      } else {
+        expect(saveConfigPatch).toHaveBeenCalledOnce()
+        expect(saveConfigPatch).toHaveBeenCalledWith({ google: config.google })
+      }
       expect(listLocationsMock).toHaveBeenCalledWith(expectedToken, 'accounts/1')
       expect(fetchDailyMetricsMock).toHaveBeenCalledOnce()
     } else if (change === 'persist-error') {
