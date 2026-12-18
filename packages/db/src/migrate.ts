@@ -6140,6 +6140,33 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
       'CREATE INDEX IF NOT EXISTS idx_scheduled_refresh_pending ON scheduled_refreshes(due_at) WHERE started_at IS NULL AND finished_at IS NULL',
     ],
   },
+  {
+    version: 238,
+    name: 'refresh-reservation-time',
+    statements: [
+      'ALTER TABLE schedules ADD COLUMN last_refresh_reserved_at TEXT',
+      // A rolled-back binary can delete its timer before the next upgrade.
+      // Fence only overlapping sibling work, leaving later slots untouched.
+      `CREATE TRIGGER IF NOT EXISTS preserve_legacy_refresh AFTER DELETE ON schedules
+       WHEN OLD.last_run_at IS NOT NULL AND OLD.last_run_at IS NOT OLD.last_refresh_reserved_at
+         AND OLD.kind IN ('data-refresh','gbp-sync','ads-sync')
+         AND EXISTS (SELECT 1 FROM projects WHERE id = OLD.project_id)
+       BEGIN
+         INSERT INTO scheduled_refreshes (id, project_id, kind, due_at, schedule_id, schedule_version, revision, finished_at)
+         SELECT lower(hex(randomblob(16))), OLD.project_id,
+           CASE WHEN OLD.kind = 'data-refresh' THEN s.kind ELSE OLD.kind END,
+           OLD.last_run_at, OLD.id, OLD.updated_at, '', OLD.last_run_at
+         FROM schedules s WHERE s.project_id = OLD.project_id AND (
+           (OLD.kind = 'data-refresh' AND (s.integration_enabled IS NOT NULL OR s.kind IN ('gbp-sync','ads-sync')))
+           OR (OLD.kind <> 'data-refresh' AND s.kind = 'data-refresh')
+         )
+         ON CONFLICT(project_id, kind) DO UPDATE SET
+           id = excluded.id, due_at = excluded.due_at, schedule_id = excluded.schedule_id,
+           schedule_version = excluded.schedule_version, revision = '', started_at = NULL, finished_at = excluded.finished_at
+           WHERE scheduled_refreshes.due_at <= excluded.due_at;
+       END`,
+    ],
+  },
 ]
 
 function sqlJsonStringArrayText(expr: string): string {

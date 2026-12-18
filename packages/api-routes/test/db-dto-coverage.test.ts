@@ -395,6 +395,7 @@ const COVERAGE: Record<string, CoverageEntry> = {
     kind: 'dto',
     dto: scheduleDtoSchema,
     internal: {
+      lastRefreshReservedAt: 'The scheduler compares this with lastRunAt to detect a legacy dispatch after rollback.',
       integrationEnabled: 'Exposed as enabled for new integration kinds so older schedulers cannot run them as answer sweeps.',
       calendarDispatch: 'Only the scheduler checks this digest to resume a never-started run after restart.',
       enabledAt: 'When the schedule last turned on; the SEO refresh doctor check grades only that enabled period, so time spent disabled is never overdue.',

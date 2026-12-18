@@ -55,7 +55,8 @@ Each of the nine integrations in `data-refresh` can run on its own timer. An ena
 | Duplicate or older occurrence, or work already running | Skip that integration. Other children can proceed. |
 | Newer occurrence while waiting | Keep the oldest pending request if its schedule and connection still match. Otherwise replace it with the new occurrence. |
 | Another web analytics Property is ready | Recheck the schedule, active plan and connections before starting the next run. |
-| Upgrade after a 7.172.0 timer fired | The old server recorded the start time without a slot receipt. If that time covers a pending or overdue sibling slot, skip the ambiguous dispatch. A delayed old timer can cover the following minute. The `ScheduledRefresh` warning `skip.ambiguous-legacy-dispatch` records the project, integration, due time and the other timer’s firing time. The next eligible slot runs normally. |
+| Edit or pause a sibling timer | Keep pending work on its original timer. A successful reservation stamps `last_refresh_reserved_at` and `last_run_at` together, and edits preserve both. |
+| Upgrade after a 7.172.0 timer fired | The old server changed only the firing time, so the reservation timestamp is missing or differs. If that time covers a pending or overdue sibling slot, skip the ambiguous dispatch. A delayed old timer can cover the following minute. The `ScheduledRefresh` warning `skip.ambiguous-legacy-dispatch` records the project, integration, due time and the other timer’s firing time. If the older server deletes that timer, SQLite keeps its firing time as a closed receipt for each surviving sibling integration. The next eligible slot runs normally. |
 | Pending at restart | After binding, recheck the owning schedule, connection and selection. Resume only if they still match and the next slot is in the future. |
 | Request started, even if its result is unknown | Close the receipt on restart. Never replay the request. |
 

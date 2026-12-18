@@ -1120,6 +1120,8 @@ export const schedules = sqliteTable('schedules', {
   nextRunAt: text('next_run_at'),
   // Only the last calendar admission can be resumed. Older schedules have no proof.
   calendarDispatch: text('calendar_dispatch'),
+  // Legacy schedulers update lastRunAt without reserving integration work.
+  lastRefreshReservedAt: text('last_refresh_reserved_at'),
   // A rolled-back scheduler would run an unknown enabled kind as an answer sweep.
   integrationEnabled: integer('integration_enabled', { mode: 'boolean' }),
   /**

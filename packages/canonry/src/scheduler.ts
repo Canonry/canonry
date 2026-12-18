@@ -717,7 +717,7 @@ export class Scheduler {
             return slotSkipped(OutcomeReasonCodes.OPERATION_IN_PROGRESS)
           }
           tx.update(schedules).set({
-            lastRunAt: now,
+            lastRunAt: now, lastRefreshReservedAt: now,
             calendarDispatch: gbp && claimedOccurrence && runId
               ? this.gbpDispatchKey(advanced, runId, project.canonicalDomain)
               : null,
