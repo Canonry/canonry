@@ -881,6 +881,37 @@ it('allows a scoped read key to preview timing without granting schedule writes 
   } finally { await teardown(harness) }
 })
 
+it('keeps paused refreshes paused on 7.172 timing edits and checks grants on explicit resume', async () => {
+  const changed = vi.fn()
+  const harness = await buildHarness(changed, true)
+  try {
+    const key = 'cnry_legacy_schedule_writer'
+    const { db, projectId } = harness
+    const scopes = ['read', 'write']
+    db.insert(apiKeys).values({
+      id: 'legacy', name: 'legacy', keyHash: hashApiKey(key), keyPrefix: key.slice(0, 9),
+      scopes, projectId, createdAt: new Date().toISOString(),
+    }).run()
+    const headers = { authorization: `Bearer ${key}`, 'user-agent': 'canonry-cli/7.172.0' }
+    const save = (payload: object) => harness.app.inject({ method: 'PUT', url: '/api/v1/projects/site-a/schedule', headers, payload })
+    for (const kind of ['gbp-sync', 'ads-sync', 'data-refresh']) {
+      const paused = await save({ kind, preset: 'daily', enabled: false })
+      expect(paused.statusCode).toBe(201)
+      const edited = await save({ kind, preset: 'weekly', expectedUpdatedAt: paused.json().updatedAt })
+      expect(edited.json()).toMatchObject({ kind, enabled: false, preset: 'weekly', nextRunAt: null })
+    }
+    const payload = { kind: 'data-refresh', preset: 'weekly', enabled: true }
+    const denied = await save(payload)
+    expect(denied.statusCode).toBe(403)
+    expect(denied.json().error).toMatchObject({ code: 'FORBIDDEN', message: 'This action requires the "google-marketing.read-live" scope on your API key.' })
+    expect(changed).toHaveBeenCalledTimes(6)
+    expect(db.select().from(auditLog).all()).toHaveLength(6)
+    expect(db.select().from(schedules).where(eq(schedules.enabled, true)).all()).toEqual([])
+    db.update(apiKeys).set({ scopes: [...scopes, 'ads.write', 'google-marketing.write', 'google-marketing.read-live'] }).run()
+    expect((await save(payload)).json()).toMatchObject({ kind: 'data-refresh', enabled: true })
+  } finally { await teardown(harness) }
+})
+
 it('requires manual sync privileges alongside schedule writes for advertising and Tag Manager', async () => {
   const harness = await buildHarness(undefined, true)
   try {

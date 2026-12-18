@@ -202,10 +202,6 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
     }
 
     assertProviderRouteScope(request, providers ?? [], project.providers, routeFamilies)
-    const enabledBool = enabled !== false
-    const timing = previewScheduleTiming({ preset, cron, recurrence, timezone }, { requireFuture: enabledBool })
-    const { cronExpr } = timing
-    const nextRunAt = enabledBool ? timing.nextRunAt : null
     const mutation = app.db.transaction((tx) => {
       const existing = tx
         .select()
@@ -217,7 +213,14 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
         throw scheduleVersionConflict(expectedUpdatedAt, actualUpdatedAt)
       }
 
+      // Older CLI timing edits omit enabled. Resolve it against the same row
+      // we authorize and update, after checking its version.
+      const refresh = isRefreshKind(kind) || kind === SchedulableRunKinds['data-refresh']
+      const enabledBool = enabled ?? (refresh && existing ? isScheduleEnabled(existing) : true)
       requireRefreshAuthority(tx, request, project.id, kind, enabledBool, existing)
+      const timing = previewScheduleTiming({ preset, cron, recurrence, timezone }, { requireFuture: enabledBool })
+      const { cronExpr } = timing
+      const nextRunAt = enabledBool ? timing.nextRunAt : null
       const now = nextScheduleUpdatedAt(existing?.updatedAt)
       const scheduleId = existing?.id ?? crypto.randomUUID()
       // Omitted keeps the current checks, so a client that only moves, pauses or

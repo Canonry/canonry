@@ -894,6 +894,9 @@ describe('MCP over Streamable HTTP', () => {
       const saved = await mcp.callTool({ name: 'canonry_schedule_get', arguments: { project, kind: 'ga-sync' } })
       expect(saved.structuredContent).toMatchObject({ kind: 'ga-sync', enabled: false, preset: 'weekly@wed@11', timezone: 'America/Chicago', nextRunAt: null })
       expect(JSON.parse(String(log.mock.calls.at(-1)?.[0]))).toEqual(saved.structuredContent)
+
+      const edited = await mcp.callTool({ name: 'canonry_schedule_set', arguments: { project, schedule: { kind: 'ga-sync', preset: 'daily@8' } } })
+      expect(edited.structuredContent).toMatchObject({ kind: 'ga-sync', enabled: false, preset: 'daily@8', nextRunAt: null })
     } finally { await mcp.close() }
   })
 

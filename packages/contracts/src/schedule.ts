@@ -167,7 +167,8 @@ export const scheduleUpsertRequestSchema = z.object({
   cron: z.string().min(1).optional(),
   recurrence: calendarRecurrenceSchema.optional(),
   timezone: z.string().optional().default('UTC'),
-  enabled: z.boolean().optional().default(true),
+  // Omission preserves paused refreshes. The server supplies the creation default.
+  enabled: z.boolean().optional(),
   providers: z.array(providerNameSchema).optional().default([]),
   /** Required when kind === 'traffic-sync'. Forbidden for other kinds. Validated server-side. */
   sourceId: z.string().optional(),
