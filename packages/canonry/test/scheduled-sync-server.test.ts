@@ -125,6 +125,23 @@ it('stores one host refresh per slot and manual CLI syncs, including after a ref
   expect(gscRuns().map(row => row.trigger).sort()).toEqual([RunTriggers.manual, RunTriggers.manual, RunTriggers.scheduled])
 })
 
+it('keeps a scheduler-supported nearest-weekday cron firing exactly once per occurrence', async () => {
+  const { app, db, fireTwice, responses } = await host([bundle], undefined)
+  // May 15 is a Saturday. The nearest weekday is Friday.
+  vi.setSystemTime(new Date('2027-05-01T00:00:00.000Z'))
+  const saved = await app.inject({
+    method: 'PUT', url: '/api/v1/projects/example/schedule', headers: { authorization: `Bearer ${apiKey}` },
+    payload: { kind: bundle.kind, cron: '0 9 15W * *' },
+  })
+  expect(saved.statusCode, saved.body).toBe(200)
+  const slot = '2027-05-14T09:00:00.000Z'
+  expect(saved.json().nextRunAt).toBe(slot)
+  fireTwice(bundle.kind, slot)
+  await vi.waitFor(() => expect(responses).toHaveLength(9))
+  expect(db.select().from(schedules).where(eq(schedules.id, bundle.kind)).get()?.nextRunAt).toBe('2027-06-15T09:00:00.000Z')
+  expect(db.select().from(scheduledRefreshes).all().map(row => row.dueAt)).toEqual(Array(9).fill(slot))
+})
+
 it('a missed cron tick cannot dispatch again through the bundle after a same-slot handoff', async () => {
   const kind = RunKinds['gsc-sync']
   const { app, db, fireTwice } = await host([bundle, { kind, minute: 16 }], { connections: [{

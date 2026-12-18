@@ -136,12 +136,17 @@ export function isValidTimezone(tz: string): boolean {
 export function nextRunFromCron(
   cronExpr: string,
   timezone: string,
-  from: Date = new Date(),
+  from?: Date,
 ): string | null {
-  const next = cronParserNextRun(cronExpr, timezone, from)
+  const now = from ?? new Date()
+  const next = cronParserNextRun(cronExpr, timezone, now)
   if (next !== null) return next
   const expanded = expandWrapAroundRanges(cronExpr)
-  return expanded === null ? null : cronParserNextRun(expanded, timezone, from)
+  const wrapped = expanded === null ? null : cronParserNextRun(expanded, timezone, now)
+  // node-cron accepts timing such as 15W that cron-parser cannot read.
+  // Its next run is relative to wall time, never an explicit historical date.
+  if (wrapped !== null || from) return wrapped
+  return schedulerNextRun(cronExpr, timezone)
 }
 
 function cronParserNextRun(cronExpr: string, timezone: string, from: Date): string | null {
@@ -183,17 +188,21 @@ function expandWrapAroundRanges(cronExpr: string): string | null {
  * ask is never started, so it sets no timer, and it is destroyed at once.
  */
 export function schedulerRunsCron(cronExpr: string, timezone: string): boolean {
-  if (!nodeCronReads(cronExpr) || !isValidTimezone(timezone)) return false
+  return schedulerNextRun(cronExpr, timezone) !== null
+}
+
+function schedulerNextRun(cronExpr: string, timezone: string): string | null {
+  if (!nodeCronReads(cronExpr) || !isValidTimezone(timezone)) return null
   let task: ReturnType<typeof createTask>
   try {
     task = createTask(cronExpr, () => undefined, { timezone })
   } catch {
-    return false
+    return null
   }
   try {
-    return task.getNextRuns(1).length === 1
+    return task.getNextRuns(1)[0]?.toISOString() ?? null
   } catch {
-    return false
+    return null
   } finally {
     // Teardown of a task that never started; a throw here must not replace the answer.
     try { void task.destroy() } catch { /* nothing was scheduled to undo */ }
@@ -372,7 +381,7 @@ export function nextRunFromRecurrence(
 }
 
 /** Resolve the next run for either a legacy cron row or a calendar recurrence. */
-export function nextRunFromSchedule(schedule: ScheduleTiming, from: Date = new Date()): string | null {
+export function nextRunFromSchedule(schedule: ScheduleTiming, from?: Date): string | null {
   return schedule.recurrence
     ? nextRunFromRecurrence(schedule.recurrence, schedule.timezone, from)
     : nextRunFromCron(schedule.cronExpr, schedule.timezone, from)
