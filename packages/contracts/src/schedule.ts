@@ -38,6 +38,11 @@ export const SchedulableRunKinds = schedulableRunKindSchema.enum
 /** The adapter accepts independent schedules and preserves omitted enablement. */
 export const INTEGRATION_SCHEDULES_HEADER = 'x-canonry-integration-schedules'
 
+/** Refresh timers supported by servers that default omitted enabled to true. */
+export function isLegacyRefreshSchedule(kind: string | undefined): boolean {
+  return kind === SchedulableRunKinds['gbp-sync'] || kind === SchedulableRunKinds['ads-sync'] || kind === SchedulableRunKinds['data-refresh']
+}
+
 /** Integration jobs dispatched by data-refresh, in dispatch order. */
 export const refreshKinds = [
   SchedulableRunKinds['gsc-sync'], SchedulableRunKinds['bing-sync'], SchedulableRunKinds['bing-inspect-sitemap'],
@@ -52,7 +57,7 @@ export function isRefreshKind(kind: string): kind is RefreshKind {
 
 /** These seven kinds were unknown to legacy schedulers. GBP and OpenAI Ads already had dedicated timers. */
 export function isIndependentRefreshKind(kind: string): boolean {
-  return isRefreshKind(kind) && kind !== SchedulableRunKinds['gbp-sync'] && kind !== SchedulableRunKinds['ads-sync']
+  return isRefreshKind(kind) && !isLegacyRefreshSchedule(kind)
 }
 
 /** Keep unknown kinds disabled for older schedulers, which otherwise treat them as answer sweeps. */

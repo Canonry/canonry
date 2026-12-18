@@ -1247,7 +1247,7 @@ Agent Readiness audit scans (`canonry_agent_readiness_run`) accept `includeGeo` 
 
 ### Integration refresh schedules
 
-Use `canonry_schedules_list` to inspect project schedules. The 7.172.0 stdio adapter sees only the kinds it supports. Upgrade it to manage the seven new integration kinds.
+Use `canonry_schedules_list` to inspect project schedules. The 7.172.0 and 7.173.0 stdio adapters see only the kinds they support. Upgrade it to manage the seven new integration kinds.
 
 Use `canonry_schedule_set` with `schedule.kind` to save a timer. Set `enabled: false` to pause it and `enabled: true` to resume it. The current adapter keeps an existing refresh paused when you omit `enabled`, including on a 7.172.0 server. To reject edits based on an outdated schedule, pass its `updatedAt` as `expectedUpdatedAt`.
 

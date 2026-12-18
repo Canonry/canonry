@@ -463,7 +463,15 @@ describe('operator CLI contract', () => {
     expect(removeParsed.removed).toBe(true)
   })
 
-  it('changes refresh schedule timing while keeping each paused schedule paused', async () => {
+  it('changes refresh schedule timing while keeping each paused schedule paused', async ({ onTestFinished }) => {
+    const forward = globalThis.fetch
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (!(input instanceof Request) || input.method !== 'PUT') return forward(input, init)
+      // A 7.172.0 server defaults omitted enabled to true, including on edits.
+      const body = await input.clone().json() as Record<string, unknown>
+      return forward(input, { body: JSON.stringify({ enabled: true, ...body }) })
+    })
+    onTestFinished(() => { spy.mockRestore() })
     for (const kind of [...refreshKinds, SchedulableRunKinds['data-refresh']]) {
       const previous = await client.putSchedule('test-proj', { kind, preset: 'daily', timezone: 'America/New_York', enabled: false })
       const result = await invokeCli(['schedule', 'set', 'test-proj', '--kind', kind, '--preset', 'weekly', '--format', 'json'])

@@ -91,7 +91,7 @@ import {
   organicEvidencePeriodSchema,
   trafficAnalyticsPeriodSchema,
   schedulableRunKindSchema,
-  SchedulableRunKinds,
+  isLegacyRefreshSchedule,
   scheduleVersionConflict,
   scheduleUpsertRequestSchema,
   scheduleDtoSchema,
@@ -5296,9 +5296,7 @@ const rawCanonryMcpTools = [
     openApiOperations: ['GET /api/v1/projects/{name}/schedules', 'PUT /api/v1/projects/{name}/schedule'],
     handler: async (client, { project, schedule }) => {
       const { kind, enabled, expectedUpdatedAt } = schedule
-      const legacyRefresh = kind === SchedulableRunKinds['gbp-sync'] || kind === SchedulableRunKinds['ads-sync']
-        || kind === SchedulableRunKinds['data-refresh']
-      if (!legacyRefresh || enabled !== undefined || expectedUpdatedAt === null) return client.putSchedule(project, schedule)
+      if (!isLegacyRefreshSchedule(kind) || enabled !== undefined || expectedUpdatedAt === null) return client.putSchedule(project, schedule)
 
       // 7.172.0 defaults omitted enabled to true. Bind the state to the revision we read, including absence.
       const current = (await client.listSchedules(project)).find(row => row.kind === kind)

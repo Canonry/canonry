@@ -168,7 +168,7 @@ test('a Google token patch leaves unreadable settings intact and succeeds after 
     createdAt: '2026-11-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z',
   }] }
   const refresh = () => saveConfigPatch({ google }, { configPath: getConfigPath() })
-  for (const damaged of [undefined, stringify(config) + 'google: [\n', stringify([config]), '']) {
+  for (const damaged of [undefined, stringify(config) + 'google: [\n', stringify([config]), '', stringify({ apiUrl: config.apiUrl })]) {
     if (damaged !== undefined) fs.writeFileSync(getConfigPath(), damaged)
     expect(refresh).toThrow(expect.objectContaining({
       code: 'CONFLICT', details: { reason: 'config-invalid' },

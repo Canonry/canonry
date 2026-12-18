@@ -928,7 +928,8 @@ describe('MCP over Streamable HTTP', () => {
       await expect(edit(kind, paused.updatedAt)).rejects.toMatchObject(conflict)
     }
 
-    await operator.putSchedule(project, { kind: 'ads-sync', preset: 'daily', enabled: true })
+    const resumed = await adapter.putSchedule(project, { kind: 'ads-sync', preset: 'daily', enabled: true })
+    expect(resumed).toMatchObject({ enabled: true, nextRunAt: expect.any(String) })
     await operator.deleteSchedule(project, 'gbp-sync')
     pauseBeforeSave = true
     for (const kind of ['ads-sync', 'gbp-sync']) {
