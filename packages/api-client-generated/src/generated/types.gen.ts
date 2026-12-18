@@ -2583,6 +2583,29 @@ export type VisibilityReportResponse = {
             }>;
         };
     }>;
+    allQueryProviders?: Array<{
+        provider: string;
+        queryCount: number;
+        answerCount: number;
+        mentionCoverage: {
+            numerator: number | null;
+            denominator: number | null;
+            rate: number | null;
+            reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+            unattributed?: number;
+            unchecked?: number;
+            citationNotMeasured?: number;
+        };
+        citationCoverage: {
+            numerator: number | null;
+            denominator: number | null;
+            rate: number | null;
+            reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+            unattributed?: number;
+            unchecked?: number;
+            citationNotMeasured?: number;
+        };
+    }>;
 };
 
 export type QueryTrackingWorkspaceResponse = {
@@ -31255,7 +31278,7 @@ export type GetApiV1ProjectsByNameVisibilityReportData = {
          */
         scopeKey?: string;
         /**
-         * All returns independent populations, never pooled coverage.
+         * All returns separate populations and, for a selected Simple sweep, engine totals across all queries.
          */
         queryClass?: 'non-brand' | 'branded' | 'unknown' | 'all';
         /**

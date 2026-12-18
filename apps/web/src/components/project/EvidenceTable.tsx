@@ -201,9 +201,8 @@ function SignalStrip({ items }: { items: CitationInsightVm[] }) {
 /**
  * The top of Query evidence: the section's actions on the right, then the
  * Sentiment block at the section's full width, its legend under its title and
- * Manage sentiment in its title row when the section has actions. An embed has
- * no actions row. Without a query class it is the actions alone, for while the
- * evidence loads or after it fails.
+ * Manage sentiment in its title row when the section has actions. While
+ * evidence loads or after it fails, the actions appear on their own.
  */
 export function QueryEvidenceSummary({ queryClass, actions }: { queryClass?: QueryClassSelection; actions?: ReactNode }) {
   return (
@@ -245,10 +244,11 @@ export function EvidenceTable({
   const embedded = isEmbed()
   const panelId = useId()
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set())
-  const sentimentConfigured = useSentimentConfigured()
+  const sentimentConfigured = useSentimentConfigured() && !embedded
   const [mode, setMode] = useState<CoverageMode>('mentions')
   const [density, setDensity] = useState<Density>(defaultDensity)
-  const [queryClassSelection, setQueryClassSelection] = useState<QueryClassSelection>('all')
+  const [selectedClass, setSelectedClass] = useState<QueryClassSelection>('all')
+  const queryClassSelection = embedded ? 'all' : selectedClass
   const [localProvider, setLocalProvider] = useState('')
   const providerSelection = controlledProvider ?? localProvider
   const setProviderSelection = (provider: string) => { setLocalProvider(provider); onProviderSelectionChange?.(provider) }
@@ -262,17 +262,18 @@ export function EvidenceTable({
     for (const rawItem of evidence) {
       if (providerSelection && rawItem.provider !== providerSelection) continue
       const phrase = rawItem.query
-      const queryClass = rawItem.queryClass ?? null
-      const location = compareLocations ? (rawItem.location ?? null) : null
+      // Each query gets one row in the embed. Keep every saved answer under it.
+      const queryClass = embedded ? null : (rawItem.queryClass ?? null)
+      const location = !embedded && compareLocations ? (rawItem.location ?? null) : null
       const key = JSON.stringify([phrase, queryClass, location])
       const existing = map.get(key) ?? { key, phrase, queryClass, location, items: [], rawItems: [] }
       existing.items.push(projectItemForMode(rawItem, mode))
       existing.rawItems.push(rawItem)
       map.set(key, existing)
     }
-    // A stable sort, so rows keep their order within a class.
-    return [...map.values()].sort((a, b) => queryClassRank(a.queryClass) - queryClassRank(b.queryClass))
-  }, [evidence, mode, compareLocations, providerSelection])
+    const rows = [...map.values()]
+    return embedded ? rows : rows.sort((a, b) => queryClassRank(a.queryClass) - queryClassRank(b.queryClass))
+  }, [evidence, mode, compareLocations, providerSelection, embedded])
   const classGroups = useMemo(() => groups.filter(group =>
     queryClassSelection === 'all'
     || (queryClassSelection === 'unclassified' ? group.queryClass === null : group.queryClass === queryClassSelection),
@@ -285,13 +286,14 @@ export function EvidenceTable({
   // filters; a compared location adds rows, never queries.
   const classQueryCounts = useMemo(() => {
     const phrases = new Map<QueryClass | null, Set<string>>()
+    if (embedded) return phrases
     for (const group of groupsTable.filteredRows) {
       const set = phrases.get(group.queryClass) ?? new Set<string>()
       set.add(group.phrase)
       phrases.set(group.queryClass, set)
     }
     return phrases
-  }, [groupsTable.filteredRows])
+  }, [groupsTable.filteredRows, embedded])
   const added = useMemo(() => new Set(addedQueries.map(normalizeQueryText)), [addedQueries])
   const columnCount = sentimentConfigured ? 6 : 5
   const visibleGroupKeys = groupsTable.rows.map((group) => group.key)
@@ -313,8 +315,8 @@ export function EvidenceTable({
 
   return (
     <div className="query-evidence">
-      <QueryEvidenceSummary queryClass={queryClassSelection} actions={actions} />
-      {actionPanel}
+      {!embedded && <QueryEvidenceSummary queryClass={queryClassSelection} actions={actions} />}
+      {!embedded && actionPanel}
       <div className="query-evidence-view-row">
         <div className="flex items-center gap-3">
           <div className="query-evidence-tabs" role="tablist" aria-label="Citation tracking view">
@@ -383,15 +385,17 @@ export function EvidenceTable({
               {providers.map(provider => <option key={provider} value={provider}>{providerDisplayName(provider)}</option>)}
             </select>
           </label>
-          <label className="query-evidence-filter">
-            <span className="sr-only">Query class</span>
-            <select value={queryClassSelection} onChange={event => { setQueryClassSelection(event.target.value as QueryClassSelection); groupsTable.setPage(1) }}>
-              <option value="all">All queries</option>
-              <option value="branded">Branded</option>
-              <option value="non-brand">Non-brand</option>
-              <option value="unclassified">Unclassified</option>
-            </select>
-          </label>
+          {!embedded && (
+            <label className="query-evidence-filter">
+              <span className="sr-only">Query class</span>
+              <select value={queryClassSelection} onChange={event => { setSelectedClass(event.target.value as QueryClassSelection); groupsTable.setPage(1) }}>
+                <option value="all">All queries</option>
+                <option value="branded">Branded</option>
+                <option value="non-brand">Non-brand</option>
+                <option value="unclassified">Unclassified</option>
+              </select>
+            </label>
+          )}
         </div>
       ) : null}
       <div id={panelId} role="tabpanel" aria-labelledby={`${panelId}-${mode}`}>
@@ -409,15 +413,17 @@ export function EvidenceTable({
             </thead>
             {classRuns(groupsTable.rows).map(run => (
               <tbody key={run.queryClass ?? 'unclassified'}>
-                <tr className="query-evidence-group">
-                  <th scope="rowgroup" colSpan={columnCount}>
-                    {queryClassLabel(run.queryClass)} ({classQueryCounts.get(run.queryClass)?.size ?? 0})
-                  </th>
-                </tr>
+                {!embedded && (
+                  <tr className="query-evidence-group">
+                    <th scope="rowgroup" colSpan={columnCount}>
+                      {queryClassLabel(run.queryClass)} ({classQueryCounts.get(run.queryClass)?.size ?? 0})
+                    </th>
+                  </tr>
+                )}
                 {run.rows.map(({ key: groupKey, phrase, queryClass, location, items, rawItems }) => {
                   const isExpanded = expandedRows.has(groupKey)
                   const groupIndex = visibleGroupKeys.indexOf(groupKey)
-                  const metadataId = `${panelId}-query-${groupIndex}`
+                  const metadataId = embedded ? undefined : `${panelId}-query-${groupIndex}`
                   const isNewQuery = added.has(normalizeQueryText(phrase))
                   // The API's rule over the engine rows in view: not measured
                   // only when no engine's answer carries sources.
@@ -431,7 +437,8 @@ export function EvidenceTable({
                   // engine without sources is named apart, never counted as a miss.
                   const notMeasuredCount = mode === 'citations' ? items.filter(i => i.citationState === 'not-measured').length : 0
                   const ratioBase = aggState === 'pending' ? 0 : items.length - notMeasuredCount
-                  const ratioText = `${presentCount} of ${ratioBase} engines ${countNoun}${notMeasuredCount > 0 ? `, ${notMeasuredCount} not measured` : ''}`
+                  // One engine can supply multiple answers for the same query.
+                  const ratioText = `${presentCount} of ${ratioBase} ${embedded ? 'answers' : 'engines'} ${countNoun}${notMeasuredCount > 0 ? `, ${notMeasuredCount} not measured` : ''}`
 
                   return (
                     <Fragment key={groupKey}>
@@ -448,10 +455,12 @@ export function EvidenceTable({
                             <ChevronRight size={16} aria-hidden="true" className={isExpanded ? 'rotate-90' : ''} />
                             <span className="min-w-0">
                               <span>{phrase}</span>
-                              <span id={metadataId} className="query-evidence-meta">
-                                <span>{queryClassLabel(queryClass)}</span>
-                                {compareLocations && <span>{location ?? 'No location'}</span>}
-                              </span>
+                              {metadataId && (
+                                <span id={metadataId} className="query-evidence-meta">
+                                  <span>{queryClassLabel(queryClass)}</span>
+                                  {compareLocations && <span>{location ?? 'No location'}</span>}
+                                </span>
+                              )}
                             </span>
                           </button>
                         </td>

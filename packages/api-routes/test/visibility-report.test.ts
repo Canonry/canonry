@@ -521,7 +521,7 @@ it('counts shared answers once and applies mention filters to the same frozen Pr
 })
 
 describe('visibility report route', () => {
-  it('keeps overview non-brand coverage separate from branded recall and ignores newer unfinished and probe sweeps', async () => {
+  it('keeps class summaries separate while counting all answers per engine on the latest eligible Simple sweep', async () => {
     const tracked = [
       { queryId: 'category-a', queryText: 'Best category service' },
       { queryId: 'category-b', queryText: 'Find a nearby service' },
@@ -559,6 +559,14 @@ describe('visibility report route', () => {
     // The old field remains byte-compatible for callers that still ask for it.
     expect(overview.scores.mention.value).toBe('33.3%')
     expect(overview.queryCounts).toMatchObject({ totalQueries: 3, mentionedQueries: 1 })
+
+    // One branded hit and two other answers, including the one past the page limit.
+    const all = await read<VisibilityReportResponse>('visibility-report', 'queryClass=all&limit=1')
+    expect(all.allQueryProviders).toEqual([{
+      provider: 'openai', queryCount: 3, answerCount: 3,
+      mentionCoverage: { numerator: 1, denominator: 3, rate: 1 / 3 },
+      citationCoverage: { numerator: 0, denominator: 3, rate: 0 },
+    }])
   })
 
   it('reports zero measured answers for saved Advanced assignments until their first sweep', async () => {

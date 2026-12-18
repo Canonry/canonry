@@ -123,7 +123,7 @@ const emptyCompetitorLandscape = {
     scope: 'project',
     groupKey: null,
     provider: null,
-    queryClass: 'non-brand',
+    queryClass: 'all',
     location: null,
     runId: null,
   },
@@ -171,7 +171,7 @@ async function renderEmbedOverview(overview: typeof baselineOverview | null, pro
     basis: 'tracked',
     pinned: [{
       ...emptyCompetitorLandscape.project, domain: 'smileworks.example', label: 'Smileworks',
-      surfaceClass: 'direct-competitor', pinned: true, shareOfVoice: 50, mentionCount: 1, citationCount: 1, answeredResults: 3,
+      surfaceClass: 'direct-competitor', pinned: true, shareOfVoice: null, mentionCount: 1, citationCount: 1, answeredResults: 3,
     }],
     evidence: { ...emptyCompetitorLandscape.evidence, answeredResults: 3, sourceResults: 2 },
   }
@@ -217,8 +217,8 @@ async function renderEmbedOverview(overview: typeof baselineOverview | null, pro
       if (path === '/api/v1/projects/citypoint/insights') return jsonResponse([])
       if (path === '/api/v1/projects/citypoint/overview') return jsonResponse(overview)
       if (path === '/api/v1/projects/citypoint/analytics/metrics') return jsonResponse(emptyMetrics)
-      if (path === '/api/v1/projects/citypoint/analytics/competitors?window=30d&queryClass=non-brand') return jsonResponse(landscape)
-      if (path === '/api/v1/projects/citypoint/competitor-suggestions?window=30d&queryClass=non-brand&minAnswers=1&limit=10' && runs.length) {
+      if (path === '/api/v1/projects/citypoint/analytics/competitors?window=30d&queryClass=all') return jsonResponse(landscape)
+      if (path === '/api/v1/projects/citypoint/competitor-suggestions?window=30d&queryClass=all&minAnswers=1&limit=10' && runs.length) {
         suggestionRead++
         const runIds = [suggestionRead === 1 ? 'run-citypoint-earlier' : completedRun.id, 'run-citypoint-prior']
         return jsonResponse({
@@ -240,24 +240,45 @@ async function renderEmbedOverview(overview: typeof baselineOverview | null, pro
       }
       const url = new URL(path, window.location.origin)
       if (url.pathname === '/api/v1/projects/citypoint/visibility-report') {
-        if (overview) return jsonResponse(baselineReport)
-        if (selected && url.searchParams.get('runId') === completedRun.id) return jsonResponse({
-          ...baselineReport,
-          selection: {
-            ...baselineReport.selection, run: { id: completedRun.id, explicit: true },
-            measurement: { ...baselineReport.selection.measurement, state: 'partial' },
-          },
-          populations: baselineReport.populations.map(population => {
-            if (population.queryClass === 'branded') return {
-              ...population, queryClass: 'non-brand', summary: { ...population.summary, queryCount: 1, answerCount: 0 },
-            }
-            if (population.queryClass !== 'non-brand') return population
-            const [gemini] = population.breakdown.providers ?? []
-            return { ...population, queryClass: 'branded', breakdown: { ...population.breakdown, providers: [
-              gemini, { ...gemini, provider: 'openai', answerCount: 0 },
-            ] } }
-          }),
-        })
+        if (overview) {
+          // The same engine answered two questions. Only the first named and
+          // cited the business. Showing either population alone would give 0% or 100%.
+          const missed = { numerator: 0, denominator: 1, rate: 0 }
+          const combined = { numerator: 1, denominator: 2, rate: 0.5 }
+          return jsonResponse(visibilityReportResponseSchema.parse({
+            ...baselineReport,
+            allQueryProviders: [{ provider: 'gemini', queryCount: 2, answerCount: 2, mentionCoverage: combined, citationCoverage: combined }],
+            populations: baselineReport.populations.map(population => population.queryClass !== 'branded' ? population : {
+              ...population,
+              summary: { ...population.summary, queryCount: 1, answerCount: 1, mentionCoverage: missed, citationCoverage: missed,
+                outcomes: { ...population.summary.outcomes, neither: 1, total: 1 } },
+              breakdown: { ...population.breakdown, providers: [{ provider: 'gemini', queryCount: 1, answerCount: 1, mentionCoverage: missed, citationCoverage: missed }] },
+            }),
+          }))
+        }
+        if (selected && url.searchParams.get('runId') === completedRun.id) {
+          const [empty, answered, unknown] = baselineReport.populations
+          const missing = { rate: null, numerator: null, denominator: null, reason: 'evidence-incomplete' }
+          const pending = { provider: 'openai', queryCount: 1, answerCount: 0, mentionCoverage: missing, citationCoverage: missing }
+          return jsonResponse(visibilityReportResponseSchema.parse({
+            ...baselineReport,
+            selection: {
+              ...baselineReport.selection, run: { id: completedRun.id, explicit: true },
+              measurement: { ...baselineReport.selection.measurement, state: 'partial' },
+            },
+            filterOptions: { ...baselineReport.filterOptions, providers: ['gemini', 'openai'] },
+            allQueryProviders: [...answered!.breakdown.providers!, pending],
+            populations: [
+              { ...answered, queryClass: 'branded' },
+              {
+                ...empty, queryClass: 'non-brand',
+                summary: { ...empty!.summary, queryCount: 1, mentionCoverage: missing, citationCoverage: missing },
+                breakdown: { ...empty!.breakdown, providers: [pending] },
+              },
+              unknown,
+            ],
+          }))
+        }
       }
 
       if (path.startsWith('/api/v1/')) {
@@ -275,7 +296,7 @@ async function renderEmbedOverview(overview: typeof baselineOverview | null, pro
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-  const router = createAppRouter(queryClient, { initialEntries: ['/projects/citypoint'] })
+  const router = createAppRouter(queryClient, { initialEntries: [overview ? '/projects/citypoint?queryClass=branded&measurementMarketKey=legacy&measurementLocation=Denver' : '/projects/citypoint'] })
   await router.load()
 
   render(
@@ -295,13 +316,13 @@ test('embed project overview only issues reads covered by the overview server al
   })
   expect(screen.queryByRole('heading', { name: 'By engine' })).toBeNull()
   expect([...observed].some(path => path.includes('/visibility-report') || path.includes('/citations/visibility'))).toBe(false)
-  await waitFor(() => expect(observed.has('/api/v1/projects/citypoint/analytics/competitors?window=30d&queryClass=non-brand')).toBe(true))
+  await waitFor(() => expect(observed.has('/api/v1/projects/citypoint/analytics/competitors?window=30d&queryClass=all')).toBe(true))
   const history = await screen.findByRole('region', { name: 'Mention share' })
   expect(history.closest('details')).toBeNull()
 
   expect(disallowed).toEqual([])
   expect(observedMethods.filter(request => request.path.includes('/analytics/competitors'))).toEqual([
-    { path: '/api/v1/projects/citypoint/analytics/competitors?window=30d&queryClass=non-brand', method: 'GET' },
+    { path: '/api/v1/projects/citypoint/analytics/competitors?window=30d&queryClass=all', method: 'GET' },
   ])
   expect(Array.from(observed).some(path => path.startsWith('/api/v1/settings'))).toBe(false)
 })
@@ -335,9 +356,9 @@ test('a completed embed shows the read-only comparison and reads engine counts f
   const comparison = within(history).getByRole('table', { name: 'Competitors over time' })
   expect(within(comparison).getAllByText('of 2')).toHaveLength(2)
   expect(screen.queryByText('Mention gaps')).toBeNull()
-  const engines = await screen.findByRole('table', { name: 'By engine, non-brand queries' })
+  const engines = await screen.findByRole('table', { name: 'By engine' })
   expect(within(engines).getByText('Gemini')).toBeTruthy()
-  expect(within(engines).getAllByText('1 of 1 answers')).toHaveLength(2)
+  expect(within(engines).getAllByText('1 of 2 answers')).toHaveLength(2)
   const reports = observedMethods.filter(request => request.path.includes('/visibility-report'))
   expect(reports).toHaveLength(1)
   expect(reports[0]!.method).toBe('GET')
@@ -358,7 +379,7 @@ test('setup answers use only the selected run when there is no whole-project bas
   // The pending non-brand query must not hide the only measured class.
   // A second configured provider returned no answer during this partial run.
   await screen.findByText('dental implants near me')
-  const engines = await screen.findByRole('table', { name: 'By engine, branded queries' })
+  const engines = await screen.findByRole('table', { name: 'By engine' })
   expect(within(engines).getAllByText('1 of 1 answers')).toHaveLength(2)
   expect(within(engines).queryByText(/OpenAI|ChatGPT/)).toBeNull()
   expect(screen.queryByText('0 measured queries')).toBeNull()

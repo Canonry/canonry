@@ -49,7 +49,7 @@ function OverviewProjectCard({
           <p className="project-name">{project.project.displayName || project.project.name}</p>
           <p className="project-domain">{project.project.canonicalDomain}</p>
         </Link>
-        {otherPopulations.map(population => <details key={population.queryClass} className="relative z-10 mt-2 w-fit text-copy-13 text-secondary">
+        {!isEmbed() && otherPopulations.map(population => <details key={population.queryClass} className="relative z-10 mt-2 w-fit text-copy-13 text-secondary">
           <summary className="cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400">{population.queryClass === 'branded' ? 'Branded queries' : 'Unclassified queries'}</summary>
           <p className="mt-1">{population.mentionCoverage.rate === null ? 'Not measured' : formatPercent(population.mentionCoverage.rate, RatioUnits.fraction)}<span className="sr-only"> · {population.queryClass} queries</span>{population.mentionCoverage.numerator !== null && population.mentionCoverage.denominator !== null ? ` · ${population.mentionCoverage.numerator} of ${population.mentionCoverage.denominator} answers` : ''}</p>
         </details>)}
@@ -63,7 +63,10 @@ function OverviewProjectCard({
         </div>
       )) : <>
         <div className="project-row-stat">
-          <div className="metric-inline-block">
+          {isEmbed() ? <div className="metric-inline-block">
+            <p className="metric-inline-label">Last run</p>
+            {project.lastRun.createdAt ? <StatusBadge status={project.lastRun.status} /> : <p className="text-label-14 text-secondary">No runs yet</p>}
+          </div> : <div className="metric-inline-block">
             <p className="metric-inline-label">Mentioned · non-brand</p>
             <p className={`metric-inline-value${project.providerCoverage ? ' text-caution-400' : ''}`}>{coverage?.rate == null ? 'Not measured' : formatPercent(coverage.rate, RatioUnits.fraction)}<span className="sr-only"> · non-brand queries</span></p>
             <p
@@ -72,7 +75,7 @@ function OverviewProjectCard({
             >
               {project.providerCoverage && <span className="sr-only">Partial check: </span>}{caption}
             </p>
-          </div>
+          </div>}
         </div>
         <div className="project-row-stat">
           <div className="metric-inline-block">
@@ -281,7 +284,7 @@ export function OverviewPage() {
                   <div>
                     <p className="compact-run-title">{run.projectName}</p>
                     {/* Each location's sweep is its own job, so its row names the location. */}
-                    <p className="compact-run-detail">{run.location ? `${run.summary} · ${run.location}` : run.summary}</p>
+                    <p className="compact-run-detail">{!isEmbed() && run.location ? `${run.summary} · ${run.location}` : run.summary}</p>
                   </div>
                   <StatusBadge status={run.status} />
                 </RunDetailLink>
