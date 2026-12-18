@@ -1249,9 +1249,9 @@ Agent Readiness audit scans (`canonry_agent_readiness_run`) accept `includeGeo` 
 
 Use `canonry_schedules_list` to inspect project schedules. The 7.172.0 stdio adapter sees only the kinds it supports. Upgrade it to manage the seven new integration kinds.
 
-Use `canonry_schedule_set` with `schedule.kind` to save a timer. Set `enabled: false` to pause it and `enabled: true` to resume it. With the current adapter and server, omitting `enabled` keeps the state of an existing refresh. With either side on 7.172.0, pass `enabled: false` explicitly when editing a paused timer.
+Use `canonry_schedule_set` with `schedule.kind` to save a timer. Set `enabled: false` to pause it and `enabled: true` to resume it. The current adapter keeps an existing refresh paused when you omit `enabled`, including on a 7.172.0 server. To reject edits based on an outdated schedule, pass its `updatedAt` as `expectedUpdatedAt`.
 
-The 7.172.0 stdio adapter sends `true` even when you omit `enabled`. The current server returns `409 CONFLICT` (`legacy-mcp-resume`) for either form on a paused refresh. Nothing changes. To resume, upgrade the adapter or run `canonry schedule enable <project> --kind <kind>` with the required grants. Use `canonry_schedule_delete` with the same `kind` to remove it. See [integration refresh schedules](../skills/canonry/references/canonry-cli.md#integration-refresh-schedules) for permissions and how existing schedules interact.
+With the 7.172.0 stdio adapter, pass `enabled: false` to keep a timer paused. That adapter sends `true` even when you omit `enabled`. The current server returns `409 CONFLICT` (`legacy-mcp-resume`) if that adapter sends `true` for a paused refresh. Nothing changes. To resume, upgrade the adapter or run `canonry schedule enable <project> --kind <kind>` with the required grants. Use `canonry_schedule_delete` with the same `kind` to remove it. See [integration refresh schedules](../skills/canonry/references/canonry-cli.md#integration-refresh-schedules) for permissions and how existing schedules interact.
 
 ### Preview schedule timing
 

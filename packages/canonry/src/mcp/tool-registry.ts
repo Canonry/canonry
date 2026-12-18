@@ -91,6 +91,8 @@ import {
   organicEvidencePeriodSchema,
   trafficAnalyticsPeriodSchema,
   schedulableRunKindSchema,
+  SchedulableRunKinds,
+  scheduleVersionConflict,
   scheduleUpsertRequestSchema,
   scheduleDtoSchema,
   siteAuditPageBudgetSchema,
@@ -5291,8 +5293,22 @@ const rawCanonryMcpTools = [
     tier: 'setup',
     inputSchema: scheduleSetInputSchema,
     annotations: writeAnnotations({ idempotentHint: true }),
-    openApiOperations: ['PUT /api/v1/projects/{name}/schedule'],
-    handler: (client, input) => client.putSchedule(input.project, input.schedule),
+    openApiOperations: ['GET /api/v1/projects/{name}/schedules', 'PUT /api/v1/projects/{name}/schedule'],
+    handler: async (client, { project, schedule }) => {
+      const { kind, enabled, expectedUpdatedAt } = schedule
+      const legacyRefresh = kind === SchedulableRunKinds['gbp-sync'] || kind === SchedulableRunKinds['ads-sync']
+        || kind === SchedulableRunKinds['data-refresh']
+      if (!legacyRefresh || enabled !== undefined || expectedUpdatedAt === null) return client.putSchedule(project, schedule)
+
+      // 7.172.0 defaults omitted enabled to true. Bind the state to the revision we read, including absence.
+      const current = (await client.listSchedules(project)).find(row => row.kind === kind)
+      const revision = current?.updatedAt ?? null
+      if (expectedUpdatedAt !== undefined && expectedUpdatedAt !== revision) {
+        const err = scheduleVersionConflict(expectedUpdatedAt, revision)
+        throw new CliError({ code: err.code, message: err.message, details: { ...err.details, httpStatus: err.statusCode } })
+      }
+      return client.putSchedule(project, { ...schedule, enabled: current ? z.boolean().parse(current.enabled) : true, expectedUpdatedAt: revision })
+    },
   }),
   defineTool({
     name: 'canonry_schedule_delete',
