@@ -482,7 +482,10 @@ export class Scheduler {
     // The window never exceeds half the gap between ticks, so a frequent
     // schedule's start lands well before its next tick and every occurrence runs.
     const gapMs = this.spreadMs > 0 && !UNSPREAD_KINDS.has(kind) ? shortestCronGapMs(cronExpr, timezone) : null
-    const spreadMs = gapMs === null ? 0 : scheduleSpreadMs(projectId, kind, Math.min(this.spreadMs, Math.floor(gapMs / 2)))
+    // Legacy combined and dedicated timers share a receipt. Never let jitter
+    // reorder adjacent cron minutes, even if each timer runs only once a day.
+    const windowMs = refreshSchedule(kind) && schedule.integrationEnabled === null ? Math.min(this.spreadMs, 60_000) : this.spreadMs
+    const spreadMs = gapMs === null ? 0 : scheduleSpreadMs(projectId, kind, Math.min(windowMs, Math.floor(gapMs / 2)))
     const task = cron.schedule(cronExpr, (context) => {
       if (this.tasks.get(key) !== task) return
       const fire = () => {
