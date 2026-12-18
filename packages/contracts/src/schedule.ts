@@ -35,7 +35,7 @@ export const schedulableRunKindSchema = z.enum([
 export type SchedulableRunKind = z.infer<typeof schedulableRunKindSchema>
 export const SchedulableRunKinds = schedulableRunKindSchema.enum
 
-/** A stdio schedule list reader accepts the seven new integration kinds. */
+/** The adapter accepts independent schedules and preserves omitted enablement. */
 export const INTEGRATION_SCHEDULES_HEADER = 'x-canonry-integration-schedules'
 
 /** Integration jobs dispatched by data-refresh, in dispatch order. */

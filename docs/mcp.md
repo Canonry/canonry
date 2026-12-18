@@ -1249,7 +1249,9 @@ Agent Readiness audit scans (`canonry_agent_readiness_run`) accept `includeGeo` 
 
 Use `canonry_schedules_list` to inspect project schedules. The 7.172.0 stdio adapter sees only the kinds it supports. Upgrade it to manage the seven new integration kinds.
 
-Use `canonry_schedule_set` with `schedule.kind` to save a timer. Set `enabled: false` to pause it and `enabled: true` to resume it. The current adapter keeps the state of an existing refresh when you omit `enabled`. The 7.172.0 adapter sends `true` by default, so pass `false` explicitly when editing a paused timer. Use `canonry_schedule_delete` with the same `kind` to remove it. See [integration refresh schedules](../skills/canonry/references/canonry-cli.md#integration-refresh-schedules) for permissions and how existing schedules interact.
+Use `canonry_schedule_set` with `schedule.kind` to save a timer. Set `enabled: false` to pause it and `enabled: true` to resume it. With the current adapter and server, omitting `enabled` keeps the state of an existing refresh. With either side on 7.172.0, pass `enabled: false` explicitly when editing a paused timer.
+
+The 7.172.0 stdio adapter sends `true` even when you omit `enabled`. The current server returns `409 CONFLICT` (`legacy-mcp-resume`) for either form on a paused refresh. Nothing changes. To resume, upgrade the adapter or run `canonry schedule enable <project> --kind <kind>` with the required grants. Use `canonry_schedule_delete` with the same `kind` to remove it. See [integration refresh schedules](../skills/canonry/references/canonry-cli.md#integration-refresh-schedules) for permissions and how existing schedules interact.
 
 ### Preview schedule timing
 

@@ -893,22 +893,38 @@ it('keeps paused refreshes paused on 7.172 timing edits and checks grants on exp
       scopes, projectId, createdAt: new Date().toISOString(),
     }).run()
     const headers = { authorization: `Bearer ${key}`, 'user-agent': 'canonry-cli/7.172.0' }
-    const save = (payload: object) => harness.app.inject({ method: 'PUT', url: '/api/v1/projects/site-a/schedule', headers, payload })
+    const save = (payload: object, client = headers) => harness.app.inject({ method: 'PUT', url: '/api/v1/projects/site-a/schedule', headers: client, payload })
     for (const kind of ['gbp-sync', 'ads-sync', 'data-refresh']) {
       const paused = await save({ kind, preset: 'daily', enabled: false })
       expect(paused.statusCode).toBe(201)
       const edited = await save({ kind, preset: 'weekly', expectedUpdatedAt: paused.json().updatedAt })
       expect(edited.json()).toMatchObject({ kind, enabled: false, preset: 'weekly', nextRunAt: null })
     }
-    const payload = { kind: 'data-refresh', preset: 'weekly', enabled: true }
-    const denied = await save(payload)
-    expect(denied.statusCode).toBe(403)
-    expect(denied.json().error).toMatchObject({ code: 'FORBIDDEN', message: 'This action requires the "google-marketing.read-live" scope on your API key.' })
+    const stdio = { ...headers, 'user-agent': 'canonry-mcp' }
+    const current = { ...stdio, 'x-canonry-integration-schedules': 'true' }
+    const paused = db.select().from(schedules).where(eq(schedules.kind, SchedulableRunKinds['data-refresh'])).get()!
+    const payload = { kind: 'data-refresh', preset: 'daily', enabled: true, expectedUpdatedAt: paused.updatedAt }
+    for (const client of [headers, stdio, current]) {
+      const denied = await save(payload, client)
+      expect(denied.statusCode).toBe(403)
+      expect(denied.json().error).toMatchObject({ code: 'FORBIDDEN', message: 'This action requires the "google-marketing.read-live" scope on your API key.' })
+    }
+    db.update(apiKeys).set({ scopes: [...scopes, 'ads.write', 'google-marketing.write', 'google-marketing.read-live'] }).run()
+    const ambiguous = await save(payload, stdio)
+    expect(ambiguous.statusCode).toBe(409)
+    expect(ambiguous.json().error.message).toContain('canonry schedule enable site-a --kind data-refresh')
+    expect(ambiguous.json().error).toMatchObject({ code: 'CONFLICT', details: { reason: 'legacy-mcp-resume', kind: 'data-refresh' } })
+    expect(db.select().from(schedules).where(eq(schedules.id, paused.id)).get()).toEqual(paused)
     expect(changed).toHaveBeenCalledTimes(6)
     expect(db.select().from(auditLog).all()).toHaveLength(6)
     expect(db.select().from(schedules).where(eq(schedules.enabled, true)).all()).toEqual([])
-    db.update(apiKeys).set({ scopes: [...scopes, 'ads.write', 'google-marketing.write', 'google-marketing.read-live'] }).run()
-    expect((await save(payload)).json()).toMatchObject({ kind: 'data-refresh', enabled: true })
+    expect((await save({ ...payload, enabled: false }, stdio)).json()).toMatchObject({ enabled: false, preset: 'daily' })
+    expect((await save(payload, stdio)).json().error.code).toBe('SCHEDULE_VERSION_CONFLICT')
+    const resume = { ...payload, expectedUpdatedAt: undefined }
+    expect((await save(resume)).json()).toMatchObject({ kind: 'data-refresh', enabled: true })
+    expect((await save({ ...resume, enabled: false }, stdio)).json()).toMatchObject({ enabled: false })
+    expect((await save(resume, current)).json()).toMatchObject({ kind: 'data-refresh', enabled: true })
+    expect((await save(resume, stdio)).json()).toMatchObject({ kind: 'data-refresh', enabled: true })
   } finally { await teardown(harness) }
 })
 

@@ -4103,7 +4103,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Schedule updated.', 'ScheduleDto'),
       201: jsonResponse('Schedule created.', 'ScheduleDto'),
       400: errorResponse('Invalid payload (e.g. sourceId missing for kind=traffic-sync, providers set for kind=traffic-sync, or siteAudit set for a kind other than site-audit).'),
-      409: errorResponse('The schedule changed since the caller loaded it.'),
+      409: errorResponse('The schedule changed since it was loaded or a legacy MCP adapter tried to resume a paused refresh.'),
     },
   },
   {

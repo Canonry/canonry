@@ -3185,6 +3185,7 @@ export class ApiClient {
       putApiV1ProjectsByNameSchedule({
         client: this.heyClient,
         path: { name: project },
+        headers: { [INTEGRATION_SCHEDULES_HEADER]: 'true' },
         body: body as never,
       }),
     )

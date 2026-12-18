@@ -897,6 +897,8 @@ describe('MCP over Streamable HTTP', () => {
 
       const edited = await mcp.callTool({ name: 'canonry_schedule_set', arguments: { project, schedule: { kind: 'ga-sync', preset: 'daily@8' } } })
       expect(edited.structuredContent).toMatchObject({ kind: 'ga-sync', enabled: false, preset: 'daily@8', nextRunAt: null })
+      const resumed = await stdio.putSchedule(project, { kind: 'ga-sync', preset: 'daily@8', enabled: true })
+      expect(resumed).toMatchObject({ kind: 'ga-sync', enabled: true, nextRunAt: expect.any(String) })
     } finally { await mcp.close() }
   })
 

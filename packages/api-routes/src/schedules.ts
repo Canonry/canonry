@@ -27,6 +27,8 @@ import {
   scheduleUpsertRequestSchema,
   schedulePreviewRequestSchema,
   scheduleVersionConflict,
+  conflict,
+  shellQuote,
   validationError,
   notFound,
 } from '@canonry/canonry-contracts'
@@ -55,6 +57,12 @@ function parseExpectedUpdatedAtParam(raw: unknown): string | undefined {
   const parsed = scheduleExpectedUpdatedAtSchema.safeParse(raw)
   if (!parsed.success) throw validationError('Invalid expectedUpdatedAt timestamp')
   return parsed.data
+}
+
+// Stdio adapters before independent schedules reject new kinds and turn
+// an omitted enabled field into true. This identifies behavior, never grants.
+function legacyScheduleAdapter(request: FastifyRequest): boolean {
+  return request.headers['user-agent'] === 'canonry-mcp' && request.headers[INTEGRATION_SCHEDULES_HEADER] !== 'true'
 }
 
 /** Authorize the job that this write will schedule, including a transfer back to the bundle. */
@@ -218,6 +226,12 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
       const refresh = isRefreshKind(kind) || kind === SchedulableRunKinds['data-refresh']
       const enabledBool = enabled ?? (refresh && existing ? isScheduleEnabled(existing) : true)
       requireRefreshAuthority(tx, request, project.id, kind, enabledBool, existing)
+      if (refresh && enabled && existing && !isScheduleEnabled(existing) && legacyScheduleAdapter(request)) {
+        const resume = `canonry schedule enable ${shellQuote(project.name)} --kind ${kind}`
+        throw conflict(`This MCP adapter defaults to enabled=true. Send enabled=false to keep the schedule paused. To resume, upgrade the adapter or run ${resume}`, {
+          reason: 'legacy-mcp-resume', kind,
+        })
+      }
       const timing = previewScheduleTiming({ preset, cron, recurrence, timezone }, { requireFuture: enabledBool })
       const { cronExpr } = timing
       const nextRunAt = enabledBool ? timing.nextRunAt : null
@@ -328,12 +342,8 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
       .orderBy(asc(schedules.kind))
       .all()
 
-    // Older stdio adapters send an unversioned user agent and reject the
-    // entire list on one unknown kind. CLI and hosted MCP keep the full list.
     reply.header('vary', `User-Agent, ${INTEGRATION_SCHEDULES_HEADER}`)
-    const legacyStdio = request.headers['user-agent'] === 'canonry-mcp'
-      && request.headers[INTEGRATION_SCHEDULES_HEADER] !== 'true'
-    const listed = legacyStdio ? rows.filter(row => !isIndependentRefreshKind(row.kind)) : rows
+    const listed = legacyScheduleAdapter(request) ? rows.filter(row => !isIndependentRefreshKind(row.kind)) : rows
     return reply.send(listed.map(formatSchedule))
   })
 

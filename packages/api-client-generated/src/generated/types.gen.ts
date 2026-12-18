@@ -36011,7 +36011,7 @@ export type PutApiV1ProjectsByNameScheduleErrors = {
      */
     400: ErrorEnvelope;
     /**
-     * The schedule changed since the caller loaded it.
+     * The schedule changed since it was loaded or a legacy MCP adapter tried to resume a paused refresh.
      */
     409: ErrorEnvelope;
 };
