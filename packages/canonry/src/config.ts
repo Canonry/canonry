@@ -1259,7 +1259,8 @@ export function saveConfigPatch(
 
   // A full startup snapshot can restore a damaged file. Only first-time
   // setup without a server-bound path may create a file from a partial patch.
-  if (!baseRead && (fileExists || options.configPath !== undefined) && (!patch.apiUrl || !patch.database || !patch.apiKey)) {
+  const incompleteServerConfig = options.configPath !== undefined && (!base.apiUrl || !base.database || !base.apiKey)
+  if (((fileExists && !baseRead) || incompleteServerConfig) && (!patch.apiUrl || !patch.database || !patch.apiKey)) {
     throw conflict('Cannot read the server configuration. Repair the file and retry.', { reason: 'config-invalid' })
   }
 
