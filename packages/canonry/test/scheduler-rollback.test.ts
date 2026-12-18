@@ -171,11 +171,71 @@ test('a delayed callback cannot retire a real tick already waiting behind a fals
   db.update(schedules).set({ enabled: true, cronExpr: '0,59 0,23 23,24 * 4', nextRunAt: forecast }).where(eq(schedules.kind, bundle)).run()
   db.update(integrationSchedules).set({ cronExpr: '59 23 * * *', nextRunAt: forecast }).run()
   scheduler.start()
-  // GA4 runs ~74s after 23:59. The Thursday bundle runs ~16s after midnight.
+  // Simulate an older writer restoring the false token after startup repaired it.
+  db.update(schedules).set({ nextRunAt: forecast }).where(eq(schedules.kind, bundle)).run()
+  // GA4 runs ~74s after 23:59. The real Thursday bundle runs ~46s after midnight.
   await vi.advanceTimersByTimeAsync(80_000)
-  expect(sent).toContain(ga)
+  expect(sent).toEqual([ga])
+  expect(db.select().from(schedules).where(eq(schedules.kind, bundle)).get()?.nextRunAt).toBe(midnight)
+  await vi.advanceTimersByTimeAsync(30_000)
   expect(await drain()).toEqual([...refreshKinds].sort())
   const receipts = db.select().from(scheduledRefreshes).all()
   expect(receipts.find(row => row.kind === ga)?.dueAt).toBe(forecast)
   expect(receipts.filter(row => row.dueAt === midnight)).toHaveLength(refreshKinds.length - 1)
+})
+
+test.each([ga, bundle])('a stale %s forecast cannot be claimed by a real sibling on restart', async stale => {
+  const { db, scheduler, sent, legacyCatchUp } = setup('')
+  db.update(schedules).set({ enabled: false }).where(eq(schedules.kind, gbp)).run()
+  db.update(schedules).set({ enabled: false }).where(eq(schedules.kind, ads)).run()
+  const table = stale === ga ? integrationSchedules : schedules
+  // The 23rd is a Wednesday in September and a Monday in November.
+  db.update(table).set({ cronExpr: '0 4 23 * 1' }).where(eq(table.kind, stale)).run()
+  vi.setSystemTime(Date.parse(due) + 1_000)
+  scheduler.start()
+  scheduler.stop()
+  scheduler.start()
+  expect(legacyCatchUp()).toEqual([])
+  expect(db.select().from(table).where(eq(table.kind, stale)).get())
+    .toMatchObject({ lastRunAt: null, nextRunAt: '2026-11-23T04:00:00.000Z' })
+  const expected = stale === ga ? refreshKinds.filter(kind => kind !== ga).sort() : [ga]
+  expect(db.select().from(scheduledRefreshes).all().map(row => row.kind).sort()).toEqual(expected)
+  await vi.waitFor(() => expect([...sent].sort()).toEqual(expected))
+})
+
+test('repairing a legacy forecast keeps the previous real slot pending until its first dispatch', async () => {
+  const { db, scheduler, queue, sent } = setup('')
+  db.update(schedules).set({ enabled: false }).run()
+  db.update(integrationSchedules).set({ cronExpr: '0 4 23 * 3' }).run()
+  vi.setSystemTime(Date.parse(due) + 1_000)
+  scheduler.start()
+  scheduler.stop()
+  // A previous scheduler left next Wednesday on disk, but only the 23rd qualifies.
+  const forecast = '2026-09-30T04:00:00.000Z'
+  db.update(integrationSchedules).set({ nextRunAt: forecast }).run()
+  expect(db.select().from(scheduledRefreshes).get()).toMatchObject({ dueAt: due, startedAt: null })
+  vi.setSystemTime(Date.parse(forecast) + 1_000)
+  scheduler.start(() => queue.recover())
+  expect(db.select().from(integrationSchedules).get()?.nextRunAt).toBe('2026-12-23T04:00:00.000Z')
+  expect(db.select().from(scheduledRefreshes).get()).toMatchObject({ dueAt: due, finishedAt: null })
+  await vi.waitFor(() => expect(sent).toEqual([ga]))
+  expect(db.select().from(scheduledRefreshes).all().map(row => row.dueAt)).toEqual([due])
+})
+
+test('a failed forecast repair cannot block a due sibling or dispatch through it', async () => {
+  const { db, scheduler, queue, sent } = setup('')
+  db.update(schedules).set({ enabled: false }).run()
+  db.update(schedules).set({ enabled: true, cronExpr: '0 4 23 * 1' }).where(eq(schedules.kind, bundle)).run()
+  db.$client.exec(`CREATE TEMP TRIGGER reject_repair BEFORE UPDATE OF next_run_at ON schedules
+    WHEN OLD.kind = 'data-refresh' BEGIN SELECT RAISE(ABORT, 'busy'); END`)
+  vi.setSystemTime(Date.parse(due) + 1_000)
+  scheduler.start(() => queue.recover())
+  await vi.waitFor(() => expect(sent).toEqual([ga]))
+  expect(db.select().from(scheduledRefreshes).all().map(row => row.kind)).toEqual([ga])
+  expect(db.select().from(schedules).where(eq(schedules.kind, bundle)).get()?.nextRunAt).toBe(due)
+  scheduler.stop()
+  db.$client.exec('DROP TRIGGER reject_repair')
+  scheduler.start(() => queue.recover())
+  expect(db.select().from(schedules).where(eq(schedules.kind, bundle)).get()?.nextRunAt).toBe('2026-11-23T04:00:00.000Z')
+  expect(sent).toEqual([ga])
 })

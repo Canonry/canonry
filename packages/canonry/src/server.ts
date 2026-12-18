@@ -4644,8 +4644,7 @@ export async function createServer(opts: {
     try {
       jobRunner.recoverStaleRuns((runId, projectId) => scheduler.resumeGbpSync(runId, projectId));
       seoRuntime.start();
-      refreshQueue.recover();
-      scheduler.start();
+      scheduler.start(() => refreshQueue.recover());
       stopSiteLiveness = startSiteLivenessLoop({
         db: opts.db,
         // In-process, so a pass writes no HTTP request logs, and the check is

@@ -2,7 +2,7 @@ import { afterEach, test, expect, vi } from 'vitest'
 
 afterEach(() => vi.useRealTimers())
 import { createTask } from 'node-cron'
-import { resolvePreset, validateCron, isValidTimezone, nextRunFromCron, nextRunFromRecurrence, nextRunFromSchedule } from '../src/schedule-utils.js'
+import { previewScheduleTiming, reconciledRunAt, resolvePreset, validateCron, isValidTimezone, nextRunFromCron, nextRunFromRecurrence, nextRunFromSchedule } from '../src/schedule-utils.js'
 
 // --- resolvePreset ---
 
@@ -81,6 +81,22 @@ test('nextRunFromCron resolves a weekday cron to the NEXT matching weekday (node
   // next Jan-1-on-a-Monday). The correct answer is the upcoming Monday 06:00.
   expect(nextRunFromCron('0 6 * * 1', 'UTC', new Date('2026-06-01T15:33:00Z')))
     .toBe('2026-06-08T06:00:00.000Z')
+})
+
+test('a first-Monday forecast requires both day fields in the scheduled timezone', () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-08-31T21:00:00Z'))
+  const cron = '0 4 1-7 * 1'
+  expect(previewScheduleTiming({ cron, timezone: 'UTC' }).nextRunAt).toBe('2026-09-07T04:00:00.000Z')
+  // Midnight Monday in Tokyo still falls on Sunday in UTC.
+  expect(nextRunFromCron('0 0 1-7 * 1', 'Asia/Tokyo', new Date('2026-09-01T00:00:00Z')))
+    .toBe('2026-09-06T15:00:00.000Z')
+  expect(nextRunFromCron(cron, 'UTC', new Date('2026-09-07T04:00:00Z'))).toBe('2026-10-05T04:00:00.000Z')
+  // 02:30 falls in the spring gap. The same Sunday still has a 04:30.
+  expect(nextRunFromCron('30 2,4 8 * 0', 'America/New_York', new Date('2026-03-08T05:01:00Z')))
+    .toBe('2026-03-08T08:30:00.000Z')
+  expect(nextRunFromCron('* * 1-7 * 1', 'UTC', new Date('2026-09-01T00:00:00Z')))
+    .toBe('2026-09-07T00:00:00.000Z')
 })
 
 test('nextRunFromCron resolves a Sunday cron correctly', () => {
@@ -199,4 +215,19 @@ test('nextRunFromRecurrence picks the same fall-back instant regardless of the h
   expect(nextRunFromRecurrence(fold, 'America/New_York')).toBe('2026-11-01T05:30:00.000Z')
   vi.setSystemTime(new Date('2026-07-15T00:00:00.000Z'))
   expect(nextRunFromRecurrence(fold, 'America/New_York')).toBe('2026-11-01T05:30:00.000Z')
+})
+
+test('overlapping cron ranges retain the first matching day on replay', () => {
+  expect(nextRunFromCron('0 1 1-7,5-9 * 1', 'UTC', new Date('2026-01-15T00:00:00Z')))
+    .toBe('2026-02-02T01:00:00.000Z')
+})
+
+test('recovery keeps a real occurrence at the very start of the repeated hour', () => {
+  const nextRunAt = '2026-10-25T01:00:00.000Z'
+  expect(reconciledRunAt({ cronExpr: '0 1 25-31 * 0', timezone: 'Europe/London', nextRunAt })).toBe(nextRunAt)
+})
+
+test('a half-hour DST jump keeps the first matching local minute', () => {
+  expect(nextRunFromCron('30 * 4 * 0', 'Australia/Lord_Howe', new Date('2026-10-03T15:00:00Z')))
+    .toBe('2026-10-03T15:30:00.000Z')
 })

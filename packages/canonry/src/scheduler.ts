@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import cron, { type ScheduledTask } from 'node-cron'
 import { and, eq, inArray, isNotNull, isNull, lte, notExists, or, sql } from 'drizzle-orm'
-import { queueRunIfProjectIdle, nextRunFromCron, nextRunFromSchedule, ensureCurrentQueryBasketRevision, hasOutstandingProviderBatch, latestQueryBasketRevision, schedulerRunsCron } from '@canonry/canonry-api-routes'
+import { queueRunIfProjectIdle, reconciledRunAt, nextRunFromCron, nextRunFromSchedule, ensureCurrentQueryBasketRevision, hasOutstandingProviderBatch, latestQueryBasketRevision, schedulerRunsCron } from '@canonry/canonry-api-routes'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { allSchedules, gbpLocations, schedules, scheduleTableForKind, projects, runs, siteCrawlRunRequests } from '@canonry/canonry-db'
 import type { CalendarRecurrence, ProviderName, ProviderRouteFamily, LocationContext, SchedulableRunKind } from '@canonry/canonry-contracts'
@@ -209,6 +209,7 @@ function taskKey(projectId: string, kind: SchedulableRunKind): string {
 
 type SchedulerTask = Pick<ScheduledTask, 'stop' | 'destroy'> & Partial<Pick<ScheduledTask, 'match'>>
 type Timer = typeof schedules.$inferSelect
+interface CronRegistration { preserveNextRunAt?: boolean; caughtUpAt?: number }
 type CalendarSlot = Pick<Timer, 'nextRunAt' | 'updatedAt'>
 
 function refreshSchedule(kind: string): boolean {
@@ -307,20 +308,41 @@ export class Scheduler {
   }
 
   /** Load all enabled schedules from DB and register cron jobs. */
-  start(): void {
+  start(beforeCatchUp?: () => void): void {
     this.ensureHealthSchedules()
     this.ensureQueryBaskets()
 
-    const enabled = this.db
+    const query = this.db
       .select()
       .from(allSchedules)
       .where(or(eq(allSchedules.enabled, true), eq(allSchedules.integrationEnabled, true)))
       // Check older slots before a later catch-up overwrites 7.172 firing times.
       .orderBy(allSchedules.nextRunAt)
-      .all()
+    let enabled = query.all()
+    // Repair both tables before queue recovery or a sibling can claim a
+    // false slot. A prediction correction keeps the pending receipt's revision.
+    let repaired = false
+    const failed = new Set<string>()
+    for (const row of enabled) {
+      if (!isScheduleEnabled(row) || !row.nextRunAt) continue
+      try {
+        const nextRunAt = reconciledRunAt(row)
+        if (!nextRunAt || row.nextRunAt === nextRunAt) continue
+        const table = scheduleTableForKind(row.kind)
+        this.db.update(table).set({ nextRunAt }).where(and(
+          eq(table.id, row.id), eq(table.updatedAt, row.updatedAt), eq(table.nextRunAt, row.nextRunAt),
+        )).run()
+        repaired = true
+      } catch (err) {
+        failed.add(row.id)
+        log.error('schedule.start-failed', { projectId: row.projectId, kind: row.kind, error: describeError(err) })
+      }
+    }
+    if (repaired) enabled = query.all()
+    beforeCatchUp?.()
 
     for (const schedule of enabled) {
-      if (!isScheduleEnabled(schedule) || !schedulableRunKindSchema.safeParse(schedule.kind).success) continue
+      if (failed.has(schedule.id) || !isScheduleEnabled(schedule) || !schedulableRunKindSchema.safeParse(schedule.kind).success) continue
       // One schedule that cannot start must not keep the others, or the
       // server, from starting: it is logged and skipped.
       try {
@@ -366,16 +388,18 @@ export class Scheduler {
     // value, not a value that registerCronTask might have modified.
     const missedRunAt = schedule.nextRunAt
     const recurrence = scheduleRecurrence(schedule)
-    const registered = this.registerCronTask(schedule, { preserveNextRunAt: !!recurrence || refreshSchedule(schedule.kind) })
+    const registration: CronRegistration = { preserveNextRunAt: !!recurrence || refreshSchedule(schedule.kind) }
+    const registered = this.registerCronTask(schedule, registration)
 
     // Catch-up: if the scheduled slot was set but the server was down when
     // it was supposed to fire, trigger immediately. Calendar sweeps and refreshes
     // claim atomically with admission below; callback-only kinds retain the
     // cron-era at-most-once pre-dispatch claim (a process crash can skip it).
-    if (registered && missedRunAt && new Date(missedRunAt) < new Date()) {
+    if (registered && missedRunAt && Date.parse(missedRunAt) <= Date.now()) {
       const kind = schedule.kind as SchedulableRunKind
       const slot = recurrence && claimsOnAdmission(kind) ? schedule : undefined
       if (!recurrence || slot || this.claimCalendarOccurrence(schedule, missedRunAt, new Date())) {
+        registration.caughtUpAt = Date.parse(missedRunAt)
         log.info('run.catch-up', { projectId: schedule.projectId, kind: schedule.kind, missedRunAt })
         this.triggerRun(schedule.id, schedule.projectId, kind, slot, OutcomeTriggers.startup)
       }
@@ -462,7 +486,7 @@ export class Scheduler {
     })
   }
 
-  private registerCronTask(schedule: typeof schedules.$inferSelect, options: { preserveNextRunAt?: boolean } = {}): boolean {
+  private registerCronTask(schedule: typeof schedules.$inferSelect, options: CronRegistration = {}): boolean {
     const recurrence = scheduleRecurrence(schedule)
     if (recurrence) {
       this.registerCalendarTask(schedule, recurrence, options)
@@ -492,6 +516,8 @@ export class Scheduler {
     const windowMs = refreshSchedule(kind) && schedule.integrationEnabled === null ? Math.min(this.spreadMs, 60_000) : this.spreadMs
     const spreadMs = gapMs === null ? 0 : scheduleSpreadMs(projectId, kind, Math.min(windowMs, Math.floor(gapMs / 2)))
     const task = cron.schedule(cronExpr, (context) => {
+      // A tick crossed during registration may already be queued by node-cron.
+      if (options.caughtUpAt !== undefined && context?.date?.getTime() === options.caughtUpAt) return
       if (this.tasks.get(key) !== task) return
       const fire = () => {
         if (this.tasks.get(key) !== task) return
@@ -632,7 +658,7 @@ export class Scheduler {
         if (row.kind === current.kind || !refreshSchedule(row.kind) || !isScheduleEnabled(row)) return false
         if (row.recurrence) return row.nextRunAt === occurrence && !!scheduleRecurrence(row)
         // At boot, later rows may not be registered yet. Catch up the stored slot only.
-        if (!live) return row.nextRunAt === occurrence && schedulerRunsCron(row.cronExpr, row.timezone)
+        if (!live) return row.nextRunAt === occurrence && reconciledRunAt(row) === occurrence && schedulerRunsCron(row.cronExpr, row.timezone)
         // A missed tick can leave an older token. Conversely cron-parser can
         // predict a day-of-month OR weekday that node-cron won't actually fire.
         const task = this.tasks.get(taskKey(projectId, row.kind as SchedulableRunKind))

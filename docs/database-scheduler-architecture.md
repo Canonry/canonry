@@ -35,6 +35,8 @@ The [scheduler](../packages/canonry/src/scheduler.ts) commits the Google Busines
 
 ### Restart recovery
 
+A cron that specifies both day of month and weekday requires both to match in its timezone. For example, `0 4 1-7 * 1` runs at 04:00 on the first Monday. At startup, Canonry corrects older predictions before checking for a missed occurrence.
+
 After a successful bind, the existing stale-run scan checks queued calendar syncs before starting timers. One nullable digest on the schedule identifies its latest admission. It binds the schedule ID, run ID, revision, next due instant, project domain, grant identity and selected locations. A new admission replaces the old digest. No credentials are stored in SQLite.
 
 | Event | Result |

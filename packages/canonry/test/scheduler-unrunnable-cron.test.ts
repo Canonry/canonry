@@ -12,10 +12,11 @@ const cleanups: Array<() => void> = []
 afterEach(() => {
   for (const cleanup of cleanups.splice(0).reverse()) cleanup()
   vi.restoreAllMocks()
+  vi.useRealTimers()
 })
 
 /** Enabled cron schedules for one project, stored as an older version saved them. */
-function storedSchedules(rows: Array<{ kind: string; cronExpr: string; timezone: string }>) {
+function storedSchedules(rows: Array<{ kind: string; cronExpr: string; timezone: string; nextRunAt?: string }>) {
   const now = new Date().toISOString()
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-unrunnable-cron-'))
   const db = createClient(path.join(directory, 'test.db'))
@@ -28,16 +29,18 @@ function storedSchedules(rows: Array<{ kind: string; cronExpr: string; timezone:
   }).run()
   for (const row of rows) {
     db.insert(schedules).values({
-      id: `schedule-${row.kind}`, projectId: 'project', kind: row.kind, cronExpr: row.cronExpr, timezone: row.timezone,
+      id: `schedule-${row.kind}`, projectId: 'project', kind: row.kind, cronExpr: row.cronExpr, timezone: row.timezone, nextRunAt: row.nextRunAt,
       enabled: true, providers: [], createdAt: now, updatedAt: now,
     }).run()
   }
   const entries: LogEntry[] = []
   cleanups.push(addLogListener(entry => { if (entry.module === 'Scheduler') entries.push(entry) }))
-  const scheduler = new Scheduler(db, { onRunCreated: vi.fn() })
+  const refresh = vi.fn()
+  const doctor = vi.fn()
+  const scheduler = new Scheduler(db, { onRunCreated: vi.fn(), onDataRefreshRequested: refresh, onDoctorRequested: doctor })
   cleanups.push(() => scheduler.stop())
   const kindsLogged = (action: string) => entries.filter(entry => entry.action === action).map(entry => entry.kind).sort()
-  return { db, scheduler, entries, kindsLogged }
+  return { db, scheduler, entries, kindsLogged, refresh, doctor }
 }
 
 test('start skips each stored cron the scheduler cannot run, keeps its row, and registers the rest', () => {
@@ -86,4 +89,61 @@ test('a schedule whose registration throws is logged and skipped, and the others
     expect.objectContaining({ projectId: 'project', kind: 'answer-visibility', error: 'node-cron refused the task' }),
   ])
   expect(kindsLogged('cron.registered')).toEqual(['data-refresh', 'doctor'])
+})
+
+test.each([true, false])('an older first-Monday prediction catches up once even after an off-day restart (%s)', earlyBoot => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  vi.setSystemTime(new Date('2026-09-01T04:00:30Z'))
+  const { db, scheduler, refresh } = storedSchedules([{
+    kind: 'data-refresh', cronExpr: '0 4 1-7 * 1', timezone: 'UTC', nextRunAt: '2026-09-01T04:00:00.000Z',
+  }])
+  const restart = () => {
+    scheduler.start()
+    scheduler.stop()
+    return db.select().from(schedules).all().find(row => row.id === 'schedule-data-refresh')
+  }
+  if (earlyBoot) {
+    expect(restart()).toMatchObject({ nextRunAt: '2026-09-07T04:00:00.000Z', lastRunAt: null })
+    expect(refresh).not.toHaveBeenCalled()
+  }
+  vi.setSystemTime(new Date(earlyBoot ? '2026-09-07T04:00:30Z' : '2026-09-07T04:00:00Z'))
+  expect(restart()?.nextRunAt).toBe('2026-10-05T04:00:00.000Z')
+  restart()
+  expect(refresh).toHaveBeenCalledExactlyOnceWith('example')
+})
+
+test('a restart between the two London 01:30s keeps exactly the live cron occurrence', () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  vi.setSystemTime(new Date('2026-10-25T01:10:00Z'))
+  const { db, scheduler, refresh } = storedSchedules([{
+    kind: 'data-refresh', cronExpr: '30 1 25-31 * 0', timezone: 'Europe/London', nextRunAt: '2026-10-25T00:30:00.000Z',
+  }])
+  scheduler.start()
+  scheduler.stop()
+  expect(refresh).not.toHaveBeenCalled()
+  expect(db.select().from(schedules).all().find(row => row.id === 'schedule-data-refresh')?.nextRunAt)
+    .toBe('2026-10-25T01:30:00.000Z')
+  vi.setSystemTime(new Date('2026-10-25T01:31:00Z'))
+  scheduler.start()
+  scheduler.stop()
+  scheduler.start()
+  expect(refresh).toHaveBeenCalledExactlyOnceWith('example')
+})
+
+test.each(['before', 'after'])('a tick crossing registration fires once when the clock moves %s arming', async when => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  const nextRunAt = '2026-09-07T04:00:00.000Z'
+  vi.setSystemTime(Date.parse(nextRunAt) - 1)
+  const cronExpr = '0 4 1-7 * 1'
+  const { scheduler, doctor } = storedSchedules([{ kind: 'doctor', cronExpr, timezone: 'UTC', nextRunAt }])
+  const schedule = cron.schedule
+  vi.spyOn(cron, 'schedule').mockImplementation((expression, task, options) => {
+    if (expression === cronExpr && when === 'before') vi.setSystemTime(Date.parse(nextRunAt))
+    const live = schedule(expression, task, options)
+    if (expression === cronExpr && when === 'after') vi.setSystemTime(Date.parse(nextRunAt))
+    return live
+  })
+  scheduler.start()
+  await vi.advanceTimersByTimeAsync(125_000)
+  expect(doctor).toHaveBeenCalledExactlyOnceWith('example')
 })

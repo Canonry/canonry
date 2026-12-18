@@ -4,8 +4,8 @@
  * not shared data shapes.
  */
 
-import { CronExpressionParser } from 'cron-parser'
-import { createTask, validate as nodeCronReads, validateDetailed } from 'node-cron'
+import { CronDate, CronExpressionParser } from 'cron-parser'
+import { createTask, parse as parseCron, validate as nodeCronReads, validateDetailed } from 'node-cron'
 import { describeError, validationError, type CalendarRecurrence, type SchedulePreviewRequest, type SchedulePreviewDto } from '@canonry/canonry-contracts'
 
 const DAY_MAP: Record<string, string> = {
@@ -110,34 +110,27 @@ export function isValidTimezone(tz: string): boolean {
   }
 }
 
-/**
- * Compute the next fire time of a 5-field cron expression as an ISO-8601 string.
- *
- * This exists because node-cron's own `task.getNextRun()` is broken for
- * day-of-week-constrained expressions: e.g. `0 6 * * 1` (every Monday at 06:00)
- * returns the next January 1st that happens to fall on a Monday — years out —
- * instead of next Monday. A future timestamp corrupts the stored `nextRunAt`
- * AND silently disables the scheduler's downtime catch-up, because a missed
- * slot then never reads as "in the past". node-cron's firing matcher is
- * correct, so the scheduler keeps node-cron for firing and uses cron-parser
- * here for the displayed / catch-up timestamp.
- *
- * cron-parser refuses a range that wraps past the end of its field (`22-6`),
- * which node-cron runs as 22:00 through 06:00. Such a field is rewritten as
- * the values node-cron expands it to before parsing.
- *
- * @param cronExpr 5-field standard cron expression (e.g. `0 6 * * 1`)
- * @param timezone IANA timezone the cron fields are interpreted in (e.g. `UTC`)
- * @param from     compute the next run strictly after this instant (default: now)
- * @returns ISO-8601 string, or null when the expression or timezone can't be
- *          parsed (callers fall back to null, preserving the prior `?? null`
- *          behavior of `getNextRun()?.toISOString() ?? null`).
- */
+function jointDayCron(expr: string): boolean {
+  const fields = expr.trim().split(/\s+/)
+  return fields.length === 5 && fields[2] !== '*' && fields[4] !== '*'
+}
+
+/** Older versions stored the first matching day OR weekday. Keep an actual
+ * occurrence, or advance from the old prediction so downtime never hides it. */
+export function reconciledRunAt(schedule: ScheduleTiming & { nextRunAt: string | null }): string | null {
+  const { cronExpr, timezone, nextRunAt } = schedule
+  if (!nextRunAt || schedule.recurrence || !jointDayCron(cronExpr)) return nextRunAt
+  return schedulerNextRun(cronExpr, timezone, new Date(nextRunAt), true)
+}
+
+/** Next occurrence strictly after the reference time. Only node-cron implements
+ * the scheduler's intersection of day-of-month and day-of-week restrictions. */
 export function nextRunFromCron(
   cronExpr: string,
   timezone: string,
   from?: Date,
 ): string | null {
+  if (jointDayCron(cronExpr)) return schedulerNextRun(cronExpr, timezone, from)
   const now = from ?? new Date()
   const next = cronParserNextRun(cronExpr, timezone, now)
   if (next !== null) return next
@@ -191,7 +184,7 @@ export function schedulerRunsCron(cronExpr: string, timezone: string): boolean {
   return schedulerNextRun(cronExpr, timezone) !== null
 }
 
-function schedulerNextRun(cronExpr: string, timezone: string): string | null {
+function schedulerNextRun(cronExpr: string, timezone: string, from?: Date, inclusive = false): string | null {
   if (!nodeCronReads(cronExpr) || !isValidTimezone(timezone)) return null
   let task: ReturnType<typeof createTask>
   try {
@@ -200,7 +193,36 @@ function schedulerNextRun(cronExpr: string, timezone: string): string | null {
     return null
   }
   try {
-    return task.getNextRuns(1)[0]?.toISOString() ?? null
+    const next = task.getNextRuns(1)[0]
+    if (!from || !next) return next?.toISOString() ?? null
+    // getNextRuns starts at wall time. For historical dates, enumerate
+    // local minutes in UTC so DST cannot skip or repeat a candidate.
+    const wallTime = (date: CronDate) => date.getTime() + date.getUTCOffset() * 60_000
+    const start = wallTime(new CronDate(from, timezone))
+    const fields = parseCron(cronExpr)
+    const list = (values: (string | number)[]) => [...new Set(values)].join(',')
+    const days = fields.dayOfMonth.every(day => typeof day === 'number') ? list(fields.dayOfMonth) : '*'
+    const times = [list(fields.minute), list(fields.hour), days, list(fields.month), '*'].join(' ')
+    const currentDate = new Date(inclusive ? start - 1 : start)
+    const candidates = CronExpressionParser.parse(times, { currentDate, tz: 'UTC' })
+    for (let i = 0; i < 366 * 100; i++) {
+      const minute = candidates.next()
+      const wall = minute.getTime()
+      // Like node-cron, try the offset at the wall minute read as UTC
+      // first. This picks one instant in a fold and skips nonexistent times.
+      const offset = new CronDate(wall, timezone).getUTCOffset()
+      let fire = new CronDate(wall - offset * 60_000, timezone)
+      if (wallTime(fire) !== wall) fire = new CronDate(wall - fire.getUTCOffset() * 60_000, timezone)
+      if (wallTime(fire) !== wall) continue
+      if (task.match(fire.toDate())) {
+        if (fire.getTime() > from.getTime() || (inclusive && wall === start)) return fire.toISOString()
+        continue
+      }
+      // Skip rejected local dates as a unit even for an every-minute timer.
+      minute.setEndOfDay()
+      candidates.reset(minute)
+    }
+    return null
   } catch {
     return null
   } finally {
