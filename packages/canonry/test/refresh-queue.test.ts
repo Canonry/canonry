@@ -6,6 +6,7 @@ import { expect, onTestFinished, test, vi } from 'vitest'
 import { createClient, migrate, projects, runs, scheduledRefreshes, schedules } from '@canonry/canonry-db'
 import { refreshKinds, RunStatuses, SchedulableRunKinds, type RefreshKind } from '@canonry/canonry-contracts'
 import { runBingJob, runInBingLane } from '../src/bing-job-lane.js'
+import { addLogListener, type LogEntry } from '../src/logger.js'
 import { RefreshQueue, type RefreshRevision } from '../src/refresh-queue.js'
 import type { CanonryConfig } from '../src/config.js'
 import { Scheduler } from '../src/scheduler.js'
@@ -148,12 +149,17 @@ test('upgraded GBP and Ads keep their combined refreshes and share one dispatch 
 
 test.each(['overdue', 'pending'])('a 7.172 rollback bundle covers the %s GA4 slot only once', async state => {
   const { db, scheduler, revision, config, bundle } = setup()
+  const warnings: LogEntry[] = []
+  onTestFinished(addLogListener(entry => {
+    if (entry.module === 'ScheduledRefresh' && entry.level === 'warn') warnings.push(entry)
+  }))
   if (state === 'pending') {
     scheduler.start()
     scheduler.stop()
   }
   bundle()
   db.update(schedules).set({ lastRunAt: now, nextRunAt: next, integrationEnabled: false }).where(eq(schedules.id, 'all')).run()
+  vi.setSystemTime(Date.parse(now) + 60_000)
   const sent: RefreshKind[] = []
   const queue = new RefreshQueue(db, revision, async (_name, kind) => { sent.push(kind) }, config)
   try {
@@ -176,6 +182,9 @@ test.each(['overdue', 'pending'])('a 7.172 rollback bundle covers the %s GA4 slo
     scheduler.start()
     queue.wake()
     await vi.waitFor(() => expect(sent.sort()).toEqual([...refreshKinds].sort()))
+    expect(warnings).toMatchObject([{
+      action: 'skip.ambiguous-legacy-dispatch', projectId: 'p', kind: 'ga-sync', dueAt: due, otherLastRunAt: now,
+    }])
   } finally { queue.stop() }
 })
 

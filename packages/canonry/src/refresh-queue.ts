@@ -32,16 +32,22 @@ function legacyPair(owner: Timer, other: Timer | undefined): boolean {
   return owner.integrationEnabled === null && other?.integrationEnabled === null
 }
 
-function coveredByOtherTimer(db: Reader, owner: Timer, other: Timer | undefined, dueAt: string): boolean {
+function coveredByOtherTimer(db: Reader, owner: Timer, other: Timer | undefined, kind: RefreshKind, dueAt: string): boolean {
   if (!other) return false
   if (owner.kind === SchedulableRunKinds['data-refresh'] && isScheduleEnabled(other) && !legacyPair(owner, other)) return true
   if (!other.lastRunAt || other.lastRunAt < dueAt) return false
   // 7.172 recorded only the firing time. A modern timer leaves a receipt
   // at its revision or, after an edit, at the shared UTC slot.
-  return !db.select({ id: receipts.id }).from(receipts).where(and(
+  const receipt = db.select({ id: receipts.id }).from(receipts).where(and(
     eq(receipts.projectId, owner.projectId), eq(receipts.scheduleId, other.id),
     or(eq(receipts.scheduleVersion, other.updatedAt), eq(receipts.dueAt, dueAt)),
   )).get()
+  if (receipt) return false
+  log.warn('skip.ambiguous-legacy-dispatch', {
+    projectId: owner.projectId, kind, dueAt, otherLastRunAt: other.lastRunAt,
+    msg: `Skipped ${kind} due at ${dueAt}. Another timer fired at ${other.lastRunAt} without a matching receipt. Check run history before retrying.`,
+  })
+  return true
 }
 
 /** Called inside the same write transaction that advances the schedule. A receipt
@@ -67,7 +73,7 @@ export function reserveRefreshes(
   let reserved = false
   for (const kind of kinds) {
     const other = timer(tx, projectId, bundle ? kind : SchedulableRunKinds['data-refresh'])
-    if (coveredByOtherTimer(tx, schedule, other, dueAt)) continue
+    if (coveredByOtherTimer(tx, schedule, other, kind, dueAt)) continue
     const previous = tx.select().from(receipts).where(and(eq(receipts.projectId, projectId), eq(receipts.kind, kind))).get()
     if (previous && (previous.dueAt > dueAt || (previous.startedAt && !previous.finishedAt))) continue
     if (previous?.dueAt === dueAt) {
@@ -158,7 +164,7 @@ export class RefreshQueue {
     const bundle = schedule.kind === SchedulableRunKinds['data-refresh']
     if (!bundle && schedule.kind !== kind) return
     const other = timer(this.db, projectId, bundle ? kind : SchedulableRunKinds['data-refresh'])
-    if (coveredByOtherTimer(this.db, schedule, other, row.dueAt)) return
+    if (coveredByOtherTimer(this.db, schedule, other, kind, row.dueAt)) return
     const project = this.db.select({ name: projects.name, domain: projects.canonicalDomain }).from(projects)
       .where(eq(projects.id, projectId)).get()
     if (project && this.revision(projectId, kind, project.domain) === row.revision) return project.name
