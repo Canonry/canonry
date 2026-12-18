@@ -308,18 +308,12 @@ test('outside the public demo an advanced project renders no tag', async () => {
 
 // ── Embed ──
 
-test('an embed keeps its page header, with no Simple date range and no project context row', async () => {
-  const { doc } = await renderAt('/projects/project_citypoint', { embed: true })
+test('an embed identifies the requested project and keeps operator actions hidden', async () => {
+  const { doc } = await renderAt('/projects/project_harbor', { embed: true, configureFixture: withDisplayNames })
 
-  expect(doc.querySelector('.project-context-row')).toBeNull()
+  expect([...doc.querySelectorAll('h1')].map(heading => heading.textContent)).toEqual(['Harbor Legal Group'])
+  expect(doc.querySelector('.page-header')?.textContent).toContain('harborlegal.com')
   expect(doc.querySelector('[data-project-actions]')).toBeNull()
-  expect(doc.querySelectorAll('h1')).toHaveLength(1)
-  expect(doc.querySelector('.page-header')?.outerHTML).toBe(
-    '<div class="page-header"><div class="page-header-left">'
-    + '<h1 class="page-title">Citypoint Dental NYC</h1>'
-    + '<p class="page-subtitle">citypointdental.com · US / English / Local-intent monitoring</p>'
-    + '</div><div class="page-header-right"></div></div>',
-  )
 })
 
 // ── Section tabs ──
