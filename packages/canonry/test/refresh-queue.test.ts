@@ -3,8 +3,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import { expect, onTestFinished, test, vi } from 'vitest'
-import { createClient, migrate, projects, scheduledRefreshes, schedules } from '@canonry/canonry-db'
-import { refreshKinds, SchedulableRunKinds, type RefreshKind } from '@canonry/canonry-contracts'
+import { createClient, migrate, projects, runs, scheduledRefreshes, schedules } from '@canonry/canonry-db'
+import { refreshKinds, RunStatuses, SchedulableRunKinds, type RefreshKind } from '@canonry/canonry-contracts'
 import { runBingJob, runInBingLane } from '../src/bing-job-lane.js'
 import { RefreshQueue, type RefreshRevision } from '../src/refresh-queue.js'
 import type { CanonryConfig } from '../src/config.js'
@@ -100,6 +100,68 @@ test.each(['pending', 'started', 'reconnected', 'edited', 'disabled', 'deleted']
     queue.stop()
     reopened.$client.close()
   }
+})
+
+test('upgraded GBP and Ads keep their combined refreshes and share one dispatch at a matching UTC slot', async () => {
+  const { db, bundle, revision, config } = setup()
+  bundle()
+  const gbp = SchedulableRunKinds['gbp-sync']
+  const ads = SchedulableRunKinds['ads-sync']
+  const separate = '2026-10-06T04:00:00.000Z'
+  const legacy = { projectId: 'p', enabled: true, timezone: 'UTC', createdAt: now, updatedAt: now }
+  db.insert(schedules).values([
+    { ...legacy, id: 'gbp', kind: gbp, cronExpr: '0 4 6,7 * *', nextRunAt: separate },
+    { ...legacy, id: 'ads', kind: ads, cronExpr: '5/15 * * * *', nextRunAt: null },
+  ]).run()
+  const sent: RefreshKind[] = []
+  const scheduler = new Scheduler(db, {
+    onRunCreated: vi.fn(), onDataRefreshRequested: vi.fn(), getRefreshRevision: revision,
+    onGbpSyncRequested: id => {
+      sent.push(gbp)
+      db.update(runs).set({ status: RunStatuses.completed }).where(eq(runs.id, id)).run()
+    },
+    onAdsSyncRequested: vi.fn(),
+  })
+  const recover = async (slot: string) => {
+    vi.setSystemTime(Date.parse(slot) + 1)
+    scheduler.start()
+    scheduler.stop()
+    // Restart between admission and the first bundled POST.
+    const queue = new RefreshQueue(db, revision, async (_name, kind) => {
+      if (kind === gbp || kind === ads) sent.push(kind)
+    }, config)
+    try {
+      queue.recover()
+      await vi.waitFor(() => expect(db.select().from(scheduledRefreshes).all().filter(row => !row.finishedAt)).toEqual([]))
+      return sent.splice(0).sort()
+    } finally {
+      queue.stop()
+    }
+  }
+  expect(await recover(due)).toEqual([ads, gbp])
+  expect(await recover(separate)).toEqual([gbp])
+  expect(await recover(next)).toEqual([ads, gbp])
+  expect(await recover(next)).toEqual([])
+})
+
+test.each(['all', 'gbp'])('a newly created timer (%s) makes GBP exclusive until paused', created => {
+  const { db, scheduler, bundle, schedule } = setup()
+  bundle()
+  const kind = SchedulableRunKinds['gbp-sync']
+  db.insert(schedules).values({
+    ...schedule, kind, id: 'gbp', enabled: true, integrationEnabled: null,
+    recurrence: { ...schedule.recurrence, startDate: '2026-09-24' }, nextRunAt: '2026-09-24T04:00:00.000Z',
+  }).run()
+  db.update(schedules).set({ integrationEnabled: false }).where(eq(schedules.id, created)).run()
+  const read = () => db.select().from(scheduledRefreshes).where(eq(scheduledRefreshes.kind, kind)).get()
+  scheduler.start()
+  scheduler.stop()
+  expect(read()).toBeUndefined()
+  // A rolled-back scheduler can pause a known timer by writing only enabled.
+  db.update(schedules).set({ enabled: false }).where(eq(schedules.id, 'gbp')).run()
+  vi.setSystemTime(Date.parse(next) + 1)
+  scheduler.start()
+  expect(read()).toMatchObject({ dueAt: next, scheduleId: 'all' })
 })
 
 test('a dedicated slot survives deletion, and the bundle takes over on the next occurrence only', () => {

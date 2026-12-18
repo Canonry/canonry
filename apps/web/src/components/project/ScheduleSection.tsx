@@ -349,8 +349,10 @@ function ScheduleEditor({ projectName, kind }: {
   const details = (
     <div className="min-w-0 basis-full">
       {kind !== SchedulableRunKinds['answer-visibility'] && <p className="supporting-copy mb-3">{kind === SchedulableRunKinds['data-refresh']
-        ? 'Refreshes connected integrations that have no active schedule of their own.'
-        : 'An active schedule runs this job independently. Pausing or removing it lets the combined data refresh include it again.'}</p>}
+        ? 'Refreshes connected integrations. New individual schedules take over their jobs while active.'
+        : kind === SchedulableRunKinds['gbp-sync'] || kind === SchedulableRunKinds['ads-sync']
+          ? 'If both schedules existed before the upgrade, both times still run. A shared time runs once.'
+          : 'An active schedule runs this job independently. Pausing or removing it lets the combined data refresh include it again.'}</p>}
 
       {scheduleLoading && <p className="supporting-copy">Loading…</p>}
 

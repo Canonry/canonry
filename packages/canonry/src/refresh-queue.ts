@@ -21,9 +21,11 @@ function busy(db: Reader, projectId: string, kind: RefreshKind) {
   )).get() !== undefined
 }
 
-function dedicated(db: Reader, projectId: string, kind: RefreshKind) {
-  const row = db.select().from(schedules).where(and(eq(schedules.projectId, projectId), eq(schedules.kind, kind))).get()
-  return row && isScheduleEnabled(row)
+function hasExclusiveTimer(db: Reader, bundle: typeof schedules.$inferSelect, kind: RefreshKind) {
+  const row = db.select().from(schedules).where(and(eq(schedules.projectId, bundle.projectId), eq(schedules.kind, kind))).get()
+  // Before migration 237 a GBP or Ads timer added to the combined cadence.
+  // Keep both while the original pair exists, even if one cron cannot start.
+  return row && isScheduleEnabled(row) && (bundle.integrationEnabled !== null || row.integrationEnabled !== null)
 }
 
 /** Called inside the same write transaction that advances the schedule. A receipt
@@ -48,7 +50,7 @@ export function reserveRefreshes(
   )).run()
   let reserved = false
   for (const kind of kinds) {
-    if (bundle && dedicated(tx, projectId, kind)) continue
+    if (bundle && hasExclusiveTimer(tx, schedule, kind)) continue
     const previous = tx.select().from(receipts).where(and(eq(receipts.projectId, projectId), eq(receipts.kind, kind))).get()
     if (previous && (previous.dueAt >= dueAt || (previous.startedAt && !previous.finishedAt))) continue
     if (busy(tx, projectId, kind)) continue
@@ -123,7 +125,7 @@ export class RefreshQueue {
       eq(schedules.updatedAt, receipts.scheduleVersion),
     )).where(and(eq(receipts.id, row.id), isNull(receipts.finishedAt))).get()?.owner
     if (!schedule || !isScheduleEnabled(schedule) || !schedule.nextRunAt || !Number.isFinite(Date.parse(schedule.nextRunAt))) return
-    if (schedule.kind !== kind && (schedule.kind !== SchedulableRunKinds['data-refresh'] || dedicated(this.db, projectId, kind))) return
+    if (schedule.kind !== kind && (schedule.kind !== SchedulableRunKinds['data-refresh'] || hasExclusiveTimer(this.db, schedule, kind))) return
     const project = this.db.select({ name: projects.name, domain: projects.canonicalDomain }).from(projects)
       .where(eq(projects.id, projectId)).get()
     if (project && this.revision(projectId, kind, project.domain) === row.revision) return project.name

@@ -621,7 +621,7 @@ Bing coverage uses `abortOnError` to stop on the first account throttle that sur
 
 ### Data refresh
 
-The scheduler advances each timer and reserves the eligible `refreshKinds` in one transaction. An enabled dedicated timer owns its integration. Pausing or removing it restores the combined `data-refresh`. Both paths share one receipt per project and integration, keyed by the UTC due time. Keep an older pending request only if its schedule and connection revision still match. Dedicated GBP and OpenAI Ads reserve their run directly.
+The scheduler advances each timer and reserves the eligible `refreshKinds` in one transaction. An enabled dedicated timer owns its integration unless both it and the combined timer have null `integrationEnabled` (legacy GBP or Ads). Pausing or removing it restores the combined `data-refresh`. Both paths share one receipt per project and integration, keyed by the UTC due time. Keep an older pending request only if its schedule and connection revision still match. Dedicated GBP and OpenAI Ads reserve their run directly.
 
 `RefreshQueue` holds up to three slots through worker completion. Admit at most one scheduled Bing job per API key. Choose pending scheduled syncs before scheduled inspections on that key. Manual requests join the Bing lane directly, which prioritizes syncs already waiting there. Follow-up GSC work keeps the global slot and releases the Bing key. It calls `refreshIntegration` through an authenticated in-process request whose claim stays local to that request. Recheck ownership before starting another Property or leaving the Bing lane. After the listener binds, recover only current, unstarted requests. Never replay an uncertain dispatch.
 

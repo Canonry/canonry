@@ -5,7 +5,7 @@ import path from 'node:path'
 import cron from 'node-cron'
 import { eq } from 'drizzle-orm'
 import { afterEach, expect, it, vi } from 'vitest'
-import { OutcomeReasonCodes, RunKinds, RunStatuses, RunTriggers, type SchedulableRunKind } from '@canonry/canonry-contracts'
+import { isIndependentRefreshKind, OutcomeReasonCodes, RunKinds, RunStatuses, RunTriggers, type SchedulableRunKind } from '@canonry/canonry-contracts'
 import { createClient, migrate, projects, runs, schedules, scheduledRefreshes, apiKeys, googleAdsConnections, gtmConnections } from '@canonry/canonry-db'
 import { dailyAmplitude, EVENTS_LIST, fakeAmplitude } from '../../integration-web-analytics/test/providers/amplitude/fixtures.js'
 import { measurementPlanV2Fixture, publishPlanV2 } from '../../api-routes/test/measurement-plan-v2-fixture.js'
@@ -48,7 +48,7 @@ async function host(
     return cron.createTask(expr, task, options)
   })
   for (const { kind, minute } of timers) {
-    const dedicated = kind !== bundle.kind
+    const dedicated = isIndependentRefreshKind(kind)
     db.insert(schedules).values({
       id: kind, projectId: 'project', kind, cronExpr: `${minute} */6 * * *`, timezone: 'UTC',
       enabled: !dedicated, integrationEnabled: dedicated ? true : null,
@@ -140,6 +140,30 @@ it('keeps a scheduler-supported nearest-weekday cron firing exactly once per occ
   await vi.waitFor(() => expect(responses).toHaveLength(9))
   expect(db.select().from(schedules).where(eq(schedules.id, bundle.kind)).get()?.nextRunAt).toBe('2027-06-15T09:00:00.000Z')
   expect(db.select().from(scheduledRefreshes).all().map(row => row.dueAt)).toEqual(Array(9).fill(slot))
+})
+
+it('keeps queued GBP work across a legacy edit and switches to dedicated runs on recreation', async () => {
+  const blocked = Promise.withResolvers<void>()
+  const kind = RunKinds['gbp-sync']
+  const { app, db, fireTwice, responses } = await host([bundle, { kind, minute: 23 }], undefined, () => blocked.promise)
+  const url = '/api/v1/projects/example/schedule'
+  const headers = { authorization: `Bearer ${apiKey}` }
+  const save = () => app.inject({ method: 'PUT', url, headers, payload: { kind, preset: 'daily' } })
+  const receipt = () => db.select().from(scheduledRefreshes).where(eq(scheduledRefreshes.kind, kind)).get()
+  const slot = '2026-12-01T00:17:00.000Z'
+  try {
+    fireTwice(bundle.kind, slot)
+    await vi.waitFor(() => expect(db.select().from(scheduledRefreshes).all().filter(row => row.startedAt)).toHaveLength(3))
+    expect(receipt()).toMatchObject({ dueAt: slot, startedAt: null, finishedAt: null })
+    expect((await save()).statusCode).toBe(200)
+  } finally { blocked.resolve() }
+  await vi.waitFor(() => expect(responses).toHaveLength(9))
+  expect(receipt()).toMatchObject({ dueAt: slot, startedAt: expect.any(String) })
+  expect((await app.inject({ method: 'DELETE', url: `${url}?kind=${kind}`, headers })).statusCode).toBe(204)
+  expect((await save()).statusCode).toBe(201)
+  fireTwice(bundle.kind, '2026-12-01T06:17:00.000Z')
+  await vi.waitFor(() => expect(responses).toHaveLength(17))
+  expect(receipt()?.dueAt).toBe(slot)
 })
 
 it('does not revive pending bundled work when a dedicated timer takes over and is removed', async () => {

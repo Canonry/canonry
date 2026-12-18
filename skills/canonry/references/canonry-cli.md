@@ -886,7 +886,7 @@ does not execute providers.
 ```bash
 cnry schedule set <project> --preset daily     # or: weekly, twice-daily, daily@09
 cnry schedule set <project> --cron "0 9 * * *" --timezone America/New_York
-cnry schedule set <project> --kind data-refresh --preset daily   # refresh connected integrations without an enabled schedule of their own
+cnry schedule set <project> --kind data-refresh --preset daily   # refresh connected integrations on one schedule
 cnry schedule set <project> --kind backlinks-sync --preset weekly # re-probe Common Crawl; sync only when a newer rolling window is published (no --source/--provider)
 cnry doctor --project <project> --check site.reachability   # probe the homepage now; the server also probes every 10 min and pages health.degraded after two failed passes
 cnry schedule set <project> --kind site-audit --preset weekly     # Agent Readiness audit scan: bounded full-site crawl and audit (no --source/--provider)
@@ -918,7 +918,9 @@ Set one schedule per job in **Settings → Scheduled runs** for a Simple or Adva
 | Google Tag Manager sync | `gtm-sync` |
 | Web analytics sync | `web-analytics-sync` |
 
-An enabled dedicated schedule takes over its job from the combined `data-refresh`, even when the two are due at different times. Pausing or removing it returns the job to the next enabled combined refresh.
+A new dedicated schedule takes over its job from the combined `data-refresh` while enabled. Pause or remove it to return the job to the next combined refresh.
+
+If you already had both `data-refresh` and a Google Business Profile or ChatGPT Ads schedule in 7.172.0, both times still run. A shared time runs the job once. Editing either schedule keeps this behavior. To use only the dedicated time for that job, delete and recreate its dedicated schedule.
 
 `schedule set` keeps the enabled or paused state of an existing dedicated integration or `data-refresh` schedule. Use `schedule enable` to resume a paused schedule. The command aborts if it cannot read the current state or if the schedule changes before the save.
 
@@ -929,7 +931,7 @@ cnry schedule disable <project> --kind bing-sync
 cnry schedule enable <project> --kind bing-sync
 ```
 
-Schedule changes require write access to the project. Enabling `google-ads-sync` or `gtm-sync` requires an administrator account or a key with `google-marketing.read-live` and `google-marketing.write`. Enabling `ads-sync` requires `ads.write`. Setting an active `data-refresh` needs all three scopes. Pausing or deleting one of those dedicated schedules while a combined refresh is active requires the same privileges as enabling that job. Existing timers keep running. Aero leaves Bing sitemap scheduling and enabling the combined refresh to an operator.
+Schedule changes require write access to the project. Enabling `google-ads-sync` or `gtm-sync` requires an administrator account or a key with `google-marketing.read-live` and `google-marketing.write`. Enabling `ads-sync` requires `ads.write`. Setting an active `data-refresh` needs all three scopes. Pausing or deleting one of those dedicated schedules while a combined refresh is active requires the same privileges as enabling that job. Existing timers keep running. If an older key receives `403 FORBIDDEN`, check `cnry key whoami` and ask an operator for a replacement with the same project boundary and the required scopes. Aero leaves Bing sitemap scheduling and enabling the combined refresh to an operator.
 
 ### Notifications
 

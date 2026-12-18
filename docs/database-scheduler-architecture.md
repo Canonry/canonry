@@ -46,10 +46,11 @@ After a successful bind, the existing stale-run scan checks queued calendar sync
 
 ### Independent integration schedules
 
-Each of the nine integrations in `data-refresh` can run on its own timer. An enabled dedicated timer takes precedence at every hour. Pausing or removing it restores the combined schedule. The seven new kinds use `integration_enabled` and keep `enabled` false so an older binary skips them. Existing cron expressions, calendar recurrences and direct sync responses stay unchanged.
+Each of the nine integrations in `data-refresh` can run on its own timer. An enabled dedicated timer takes precedence unless both timers predate migration 237. Pausing or removing it leaves the job on the combined schedule. The seven new kinds use `integration_enabled` and keep `enabled` false so an older binary skips them. Existing cron expressions, calendar recurrences and direct sync responses stay unchanged.
 
 | State and event | Action |
 | --- | --- |
+| Google Business Profile or ChatGPT Ads and combined timers both predate migration 237 | Keep both times across edits. Recreating either timer gives the dedicated schedule precedence. |
 | Due, unchanged schedule, idle integration | Advance the schedule and reserve each eligible child in one SQLite transaction. Use the live cron tick or the stored due instant for catch-up. Keep that UTC instant per project and child across edits and deletions. |
 | Duplicate or older occurrence, or work already running | Skip that integration. Other children can proceed. |
 | Newer occurrence while waiting | Keep the oldest pending request if its schedule and connection still match. Otherwise replace it with the new occurrence. |

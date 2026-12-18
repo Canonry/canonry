@@ -2468,7 +2468,7 @@ export const getApiV1ProjectsByNameSchedule = <ThrowOnError extends boolean = fa
 /**
  * Create or update a schedule
  *
- * Provide exactly one of preset, cron, or recurrence. Calendar recurrence repeats every N local calendar days from startDate at time in the IANA timezone; it retains the anchor across daylight-saving changes. An enabled integration schedule handles that job independently of data-refresh. Pausing or removing it returns that job to the next scheduled data-refresh.
+ * Provide exactly one of preset, cron, or recurrence. Calendar recurrence repeats every N local calendar days from startDate at time in the IANA timezone; it retains the anchor across daylight-saving changes. Omit enabled to keep the state of an existing refresh. A new integration schedule takes over its job from data-refresh while enabled. Pre-upgrade GBP and ChatGPT Ads pairs keep both times.
  */
 export const putApiV1ProjectsByNameSchedule = <ThrowOnError extends boolean = false>(options: Options<PutApiV1ProjectsByNameScheduleData, ThrowOnError>): RequestResult<PutApiV1ProjectsByNameScheduleResponses, PutApiV1ProjectsByNameScheduleErrors, ThrowOnError> => (options.client ?? client).put<PutApiV1ProjectsByNameScheduleResponses, PutApiV1ProjectsByNameScheduleErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],

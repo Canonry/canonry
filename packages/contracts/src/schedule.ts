@@ -8,7 +8,7 @@ import { providerNameSchema } from './provider.js'
  * - `answer-visibility` — citation/mention sweep across configured providers (the original schedulable kind).
  * - `traffic-sync` — server-side traffic-source pull (Cloud Run today; future adapters slot in here too).
  * - `gbp-sync` — Google Business Profile performance + local-signal pull over the project's selected locations.
- * - `data-refresh` — refresh every connected data integration for the project without an enabled dedicated schedule.
+ * - `data-refresh` — refresh connected integrations without an exclusive timer.
  * - `backlinks-sync` — re-probe Common Crawl for the latest hyperlink-graph release and, when a newer rolling
  *   window is published, run the workspace-level release sync (which auto-extracts per-project backlinks for
  *   projects with `autoExtractBacklinks`). Workspace-global: no `sourceId`, no `providers`.

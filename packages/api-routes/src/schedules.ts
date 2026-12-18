@@ -230,6 +230,9 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
         : siteAudit === undefined
           ? existing?.siteAuditChecks ?? null
           : siteAudit === null ? null : siteAuditScheduleChecks(siteAudit)
+      // Only pre-upgrade GBP, Ads and combined timers keep a NULL marker.
+      // They still use enabled, even when an older server edits them.
+      const marker = existing ? existing.integrationEnabled : refresh ? false : null
       const values = {
         cronExpr,
         recurrence: recurrence ?? null,
@@ -240,7 +243,7 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
         sourceId: sourceId ?? null,
         siteAuditChecks,
         enabled: !isIndependentRefreshKind(kind) && enabledBool,
-        integrationEnabled: isIndependentRefreshKind(kind) ? enabledBool : null,
+        integrationEnabled: isIndependentRefreshKind(kind) ? enabledBool : marker,
         enabledAt: scheduleEnabledAt(existing && { enabled: isScheduleEnabled(existing), enabledAt: existing.enabledAt }, enabledBool, now),
         updatedAt: now,
       }
@@ -275,7 +278,12 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
 
       // A later pause or deletion hands the job back on the next bundle
       // occurrence. Keep the old receipt so the same slot cannot be replayed.
-      if (enabledBool && isRefreshKind(kind)) {
+      const takesOver = enabledBool && isRefreshKind(kind) && (
+        values.integrationEnabled !== null || tx.select({ id: schedules.id }).from(schedules).where(and(
+          eq(schedules.projectId, project.id), eq(schedules.kind, SchedulableRunKinds['data-refresh']), eq(schedules.integrationEnabled, false),
+        )).get()
+      )
+      if (takesOver) {
         tx.update(scheduledRefreshes).set({ finishedAt: now }).where(and(
           eq(scheduledRefreshes.projectId, project.id), eq(scheduledRefreshes.kind, kind),
           ne(scheduledRefreshes.scheduleId, scheduleId),
