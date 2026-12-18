@@ -1,5 +1,5 @@
 import { parentPort, workerData } from 'node:worker_threads'
-import { AppError, internalError, notFound } from '@canonry/canonry-contracts'
+import { AppError, describeError, internalError, notFound } from '@canonry/canonry-contracts'
 import { openReader, type ReaderFile } from '@canonry/canonry-db'
 import { resolveProject } from './helpers.js'
 import { readVisibilityReport } from './visibility-report.js'
@@ -21,9 +21,16 @@ port.on('message', (request: ReportRequest) => {
     reply = { value: read(request) }
   } catch (error) {
     // Structured cloning an Error drops its application code and details.
-    const { code, statusCode, message, details } = error instanceof AppError
-      ? error : internalError('Could not read the visibility report.')
-    reply = { error: { code, statusCode, message, details } }
+    if (error instanceof AppError) {
+      const { code, statusCode, message, details } = error
+      reply = { error: { code, statusCode, message, details } }
+    } else {
+      const { code, statusCode, message, details } = internalError('Could not read the visibility report.')
+      const cause = error instanceof Error
+        ? { name: error.name, message: error.message, ...(error.stack ? { stack: error.stack } : {}) }
+        : { name: 'Error', message: describeError(error) }
+      reply = { error: { code, statusCode, message, details }, cause }
+    }
   }
   port.postMessage(reply)
 })

@@ -70,6 +70,16 @@ test('workspace checks reuse unchanged contracts and reject missing or mismatche
   expect(build().status).toBe(0)
   expect(fs.existsSync(declaration)).toBe(true)
 
+  // Orphaned declarations must be purged on cache mismatch or missing buildinfo.
+  const orphan = path.join(contracts, '.tmp/typecheck/types/obsolete.d.ts')
+  fs.writeFileSync(orphan, 'export declare const stale: string')
+  expect(build().status).toBe(0)
+  expect(fs.existsSync(orphan)).toBe(false)
+  fs.unlinkSync(path.join(contracts, '.tmp/typecheck/tsconfig.tsbuildinfo'))
+  fs.writeFileSync(orphan, 'export declare const stale: string')
+  expect(build().status).toBe(0)
+  expect(fs.existsSync(orphan)).toBe(false)
+
   fs.writeFileSync(source, "export const count = 'one'")
   // A focused check must see the edit before the workspace refreshes its declarations.
   const direct = focused()

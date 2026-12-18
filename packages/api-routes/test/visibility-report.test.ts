@@ -1,12 +1,13 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
+import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import type { Worker } from 'node:worker_threads'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   type AnswerMentionsResponse,
   snapshotListResponseSchema,
@@ -275,6 +276,7 @@ it('isolates large reports, bounds admission and refreshes the read snapshot aft
     }
   })
 
+  const logError = vi.spyOn(app.log, 'error')
   // Terminate the actual reader before it can reply. Serving the request on
   // the main thread instead would hide the crash and block unrelated work.
   const crash = (worker: Worker) => { void worker.terminate() }
@@ -284,6 +286,11 @@ it('isolates large reports, bounds admission and refreshes the read snapshot aft
   } finally {
     process.off('worker', crash)
   }
+  expect(logError).toHaveBeenCalledWith(
+    expect.objectContaining({ reason: 'worker-exit', exitCode: expect.any(Number), projectId }),
+    'Visibility report worker unavailable',
+  )
+  logError.mockClear()
 
   const selection = 'scope=property&scopeKey=harbor&queryClass=non-brand'
   const results = await Promise.all(Array.from({ length: 18 }, () => report(selection)))
@@ -298,6 +305,126 @@ it('isolates large reports, bounds admission and refreshes the read snapshot aft
   expect(await report(selection)).toMatchObject({
     status: 200, body: { selection: { run: { id: latest } } },
   })
+  expect(logError).not.toHaveBeenCalled()
+
+  // An unexpected worker exception must be logged server-side without leaking internals to the caller.
+  db.update(runs).set({
+    measurementManifest: {
+      schemaVersion: 1,
+      expectedSlots: [{ executionId: 'missing-exec', provider: 'openai', queryText: 'broken' }],
+    },
+  }).where(eq(runs.id, pinned)).run()
+  const corrupt = await report(`runId=${pinned}`)
+  expect(corrupt.status).toBe(500)
+  expect(corrupt.body).toEqual({
+    error: { code: 'INTERNAL_ERROR', message: 'Could not read the visibility report.' },
+  })
+  expect(logError).toHaveBeenCalledWith(
+    expect.objectContaining({
+      projectId,
+      cause: expect.objectContaining({
+        name: 'Error',
+        message: expect.stringContaining('measurement manifest is corrupt'),
+        stack: expect.any(String),
+      }),
+    }),
+    'Visibility report worker read failed',
+  )
+}, 30_000)
+
+it('hijacks closed queued responses without sending an empty 200 and frees aborted TCP slots', async () => {
+  const frozen = plan()
+  const versionId = seedVersion(1, frozen)
+  activate(versionId)
+  db.transaction(() => {
+    for (let i = 0; i < 70; i++) {
+      seedAdvancedRun({ versionId, frozenPlan: frozen, createdAt: new Date(Date.parse(FIRST) + i * 60_000).toISOString() })
+    }
+  })
+
+  const server = Fastify()
+  const logError = vi.spyOn(server.log, 'error')
+  const undefinedPayloads: number[] = []
+  let abortQueued: (() => void) | undefined
+  let closeStreamClient: (() => void) | undefined
+  const activeQueued = Promise.withResolvers<void>()
+  const streamClosedOnLiveSocket = Promise.withResolvers<void>()
+  const serverClosedAborted = Promise.withResolvers<void>()
+  server.addHook('onSend', async (_request, reply, payload) => {
+    if (payload === undefined) undefinedPayloads.push(reply.statusCode)
+    return payload
+  })
+  server.addHook('preHandler', async (request, reply) => {
+    if (request.headers['x-role'] === 'active') setImmediate(() => activeQueued.resolve())
+    if (request.headers['x-role'] === 'close-stream') {
+      // Simulate a response closing while the underlying socket stays live (e.g. HTTP/2 stream reset).
+      // Without reply.hijack(), Fastify sends an empty 200 (payload === undefined) through onSend.
+      setImmediate(() => {
+        reply.raw.emit('close')
+        setImmediate(() => streamClosedOnLiveSocket.resolve())
+      })
+    }
+    if (request.headers['x-role'] === 'aborted') {
+      reply.raw.once('close', () => serverClosedAborted.resolve())
+      setImmediate(() => abortQueued?.())
+    }
+  })
+  server.register(apiRoutes, { db })
+  await server.listen({ host: '127.0.0.1', port: 0 })
+  try {
+    const address = server.server.address()
+    const port = typeof address === 'object' && address ? address.port : 0
+    const pathUrl = '/api/v1/projects/northstar/visibility-report?scope=property&scopeKey=harbor&queryClass=non-brand'
+    const get = (extraHeaders: Record<string, string> = {}) => new Promise<number>((resolve, reject) => {
+      const req = http.get({
+        host: '127.0.0.1', port, path: pathUrl,
+        headers: { authorization: `Bearer ${READ_KEY}`, ...extraHeaders },
+      }, (res) => {
+        res.resume()
+        res.on('end', () => resolve(res.statusCode ?? 0))
+      })
+      req.on('error', reject)
+    })
+    const active = get({ 'x-role': 'active' })
+    await activeQueued.promise
+
+    // 1. Response stream closes while socket is still open: reply.hijack() must suppress empty 200 / onSend.
+    const streamReset = new Promise<void>((resolve) => {
+      const req = http.get({
+        host: '127.0.0.1', port, path: pathUrl,
+        headers: { authorization: `Bearer ${READ_KEY}`, 'x-role': 'close-stream' },
+      }, (res) => {
+        res.resume()
+        res.on('end', () => resolve())
+      })
+      closeStreamClient = () => req.destroy()
+      req.on('error', () => resolve())
+      req.on('close', () => resolve())
+    })
+    await streamClosedOnLiveSocket.promise
+    expect(undefinedPayloads).toEqual([])
+    closeStreamClient?.()
+    await streamReset
+
+    // 2. TCP client aborts while queued behind active: its waiting slot is released.
+    const aborted = new Promise<void>((resolve) => {
+      const req = http.get({
+        host: '127.0.0.1', port, path: pathUrl,
+        headers: { authorization: `Bearer ${READ_KEY}`, 'x-role': 'aborted' },
+      })
+      abortQueued = () => req.destroy()
+      req.on('error', () => resolve())
+      req.on('close', () => resolve())
+    })
+    await Promise.all([aborted, serverClosedAborted.promise])
+
+    const statuses = await Promise.all([active, ...Array.from({ length: 16 }, () => get())])
+    expect(statuses).toEqual(Array(17).fill(200))
+    expect(undefinedPayloads).toEqual([])
+    expect(logError).not.toHaveBeenCalled()
+  } finally {
+    await server.close()
+  }
 }, 30_000)
 
 async function snapshotHistory(suffix = '') {

@@ -63,12 +63,16 @@ async function workspaceBuild(projects, args) {
     if (anotherBuildActive()) return runCompiler([...args, '--force', '--noEmit', ...projects])
 
     // Build mode trusts .tsbuildinfo even if declarations have been replaced.
-    // Bind the exact emitted tree to the producer state after successful builds.
+    // Bind the exact emitted tree to the producer state after successful builds,
+    // and wipe orphaned declarations whenever the cache is missing or invalid.
     const state = join(contractsCache, 'tsconfig.tsbuildinfo')
+    const types = join(contractsCache, 'types')
     const stamp = join(contractsCache, 'declarations.sha256')
-    const digest = () => fingerprint([state, join(contractsCache, 'types')])
-    if (existsSync(state) && (!existsSync(stamp) || readFileSync(stamp, 'utf8') !== digest())) {
+    const digest = () => fingerprint([state, types])
+    const cacheValid = existsSync(state) && existsSync(stamp) && readFileSync(stamp, 'utf8') === digest()
+    if (!cacheValid) {
       rmSync(state, { force: true })
+      rmSync(types, { recursive: true, force: true })
     }
     const status = runCompiler([...args, ...projects.map(workspaceConfig)])
     if (status === 0 && existsSync(state)) writeChanged(stamp, digest())
