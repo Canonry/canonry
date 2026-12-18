@@ -808,6 +808,47 @@ describe('native calendar schedule persistence', () => {
 })
 
 
+it('keeps paused refreshes paused on 7.172 timing edits and rejects ambiguous MCP resumes', async () => {
+  const changed = vi.fn()
+  const harness = await buildHarness(changed, true)
+  try {
+    const key = 'cnry_legacy_schedule_writer'
+    const { db, projectId } = harness
+    const scopes = ['read', 'write']
+    db.insert(apiKeys).values({
+      id: 'legacy', name: 'legacy', keyHash: hashApiKey(key), keyPrefix: key.slice(0, 9),
+      scopes, projectId, createdAt: new Date().toISOString(),
+    }).run()
+    const headers = { authorization: `Bearer ${key}`, 'user-agent': 'canonry-cli/7.172.0' }
+    const save = (payload: object, client = headers) => harness.app.inject({ method: 'PUT', url: '/api/v1/projects/site-a/schedule', headers: client, payload })
+    for (const kind of ['gbp-sync', 'ads-sync', 'data-refresh']) {
+      const paused = await save({ kind, preset: 'daily', enabled: false })
+      expect(paused.statusCode).toBe(201)
+      const edited = await save({ kind, preset: 'weekly', expectedUpdatedAt: paused.json().updatedAt })
+      expect(edited.json()).toMatchObject({ kind, enabled: false, preset: 'weekly', nextRunAt: null })
+    }
+    const stdio = { ...headers, 'user-agent': 'canonry-mcp' }
+    const current = { ...stdio, 'x-canonry-integration-schedules': 'true' }
+    const paused = db.select().from(schedules).where(eq(schedules.kind, SchedulableRunKinds['data-refresh'])).get()!
+    const payload = { kind: 'data-refresh', preset: 'daily', enabled: true, expectedUpdatedAt: paused.updatedAt }
+    const ambiguous = await save(payload, stdio)
+    expect(ambiguous.statusCode).toBe(409)
+    expect(ambiguous.json().error.message).toContain('canonry schedule enable site-a --kind data-refresh')
+    expect(ambiguous.json().error).toMatchObject({ code: 'CONFLICT', details: { reason: 'legacy-mcp-resume', kind: 'data-refresh' } })
+    expect(db.select().from(schedules).where(eq(schedules.id, paused.id)).get()).toEqual(paused)
+    expect(changed).toHaveBeenCalledTimes(6)
+    expect(db.select().from(auditLog).all()).toHaveLength(6)
+    expect(db.select().from(schedules).where(eq(schedules.enabled, true)).all()).toEqual([])
+    expect((await save({ ...payload, enabled: false }, stdio)).json()).toMatchObject({ enabled: false, preset: 'daily' })
+    expect((await save(payload, stdio)).json().error.code).toBe('SCHEDULE_VERSION_CONFLICT')
+    const resume = { ...payload, expectedUpdatedAt: undefined }
+    expect((await save(resume)).json()).toMatchObject({ kind: 'data-refresh', enabled: true })
+    expect((await save({ ...resume, enabled: false }, stdio)).json()).toMatchObject({ enabled: false })
+    expect((await save(resume, current)).json()).toMatchObject({ kind: 'data-refresh', enabled: true })
+    expect((await save(resume, stdio)).json()).toMatchObject({ kind: 'data-refresh', enabled: true })
+  } finally { await teardown(harness) }
+})
+
 it('allows a scoped read key to preview timing without granting schedule writes or another project', async () => {
   const changed = vi.fn()
   const harness = await buildHarness(changed, true)

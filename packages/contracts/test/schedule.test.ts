@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { calendarRecurrenceSchema, nextScheduleUpdatedAt, schedulableRunKindSchema, scheduleEnabledAt, scheduleUpsertRequestSchema, SchedulableRunKinds } from '../src/schedule.js'
+import { calendarRecurrenceSchema, isLegacyRefreshSchedule, nextScheduleUpdatedAt, schedulableRunKindSchema, scheduleEnabledAt, scheduleUpsertRequestSchema, SchedulableRunKinds } from '../src/schedule.js'
 
 describe('schedulableRunKindSchema', () => {
   it('accepts all nine public schedulable run kinds', () => {
@@ -24,6 +24,16 @@ describe('schedulableRunKindSchema', () => {
 })
 
 describe('scheduleUpsertRequestSchema', () => {
+  it('distinguishes timing-only refresh edits from explicit resume and other schedule kinds', () => {
+    const timing = { kind: 'gbp-sync', preset: 'weekly' }
+    const edit = scheduleUpsertRequestSchema.parse(timing)
+    expect(edit.enabled).toBeUndefined()
+    expect(isLegacyRefreshSchedule(edit.kind)).toBe(true)
+    expect(isLegacyRefreshSchedule('seo-sync')).toBe(false)
+    expect(isLegacyRefreshSchedule(undefined)).toBe(false)
+    expect(scheduleUpsertRequestSchema.parse({ ...timing, enabled: true }).enabled).toBe(true)
+  })
+
   it('accepts exact and create-only guards and rejects malformed timestamps', () => {
     expect(scheduleUpsertRequestSchema.safeParse({ preset: 'daily', expectedUpdatedAt: '2026-09-02T12:00:00.000Z' }).success).toBe(true)
     expect(scheduleUpsertRequestSchema.safeParse({ preset: 'daily', expectedUpdatedAt: null }).success).toBe(true)

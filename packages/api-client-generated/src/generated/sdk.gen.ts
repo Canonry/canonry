@@ -2468,7 +2468,7 @@ export const getApiV1ProjectsByNameSchedule = <ThrowOnError extends boolean = fa
 /**
  * Create or update a schedule
  *
- * Provide exactly one of preset, cron, or recurrence. Calendar recurrence repeats every N local calendar days from startDate at time in the IANA timezone; it retains the anchor across daylight-saving changes.
+ * Provide exactly one of preset, cron, or recurrence. Calendar recurrence repeats every N local calendar days from startDate at time in the IANA timezone; it retains the anchor across daylight-saving changes. Omit enabled to keep the state of an existing refresh.
  */
 export const putApiV1ProjectsByNameSchedule = <ThrowOnError extends boolean = false>(options: Options<PutApiV1ProjectsByNameScheduleData, ThrowOnError>): RequestResult<PutApiV1ProjectsByNameScheduleResponses, PutApiV1ProjectsByNameScheduleErrors, ThrowOnError> => (options.client ?? client).put<PutApiV1ProjectsByNameScheduleResponses, PutApiV1ProjectsByNameScheduleErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],

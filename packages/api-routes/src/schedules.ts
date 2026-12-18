@@ -3,6 +3,10 @@ import { and, asc, eq } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { schedules, seoProfiles, trafficSources } from '@canonry/canonry-db'
 import {
+  INTEGRATION_SCHEDULES_HEADER,
+  isLegacyRefreshSchedule,
+  conflict,
+  shellQuote,
   ProviderWorkflows,
   SEO_RUN_SCOPE,
   type ScheduleDto,
@@ -164,10 +168,6 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
     }
 
     assertProviderRouteScope(request, providers ?? [], project.providers, routeFamilies)
-    const enabledBool = enabled !== false
-    const timing = previewScheduleTiming({ preset, cron, recurrence, timezone }, { requireFuture: enabledBool })
-    const { cronExpr } = timing
-    const nextRunAt = enabledBool ? timing.nextRunAt : null
     const mutation = app.db.transaction((tx) => {
       const existing = tx
         .select()
@@ -179,6 +179,20 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
         throw scheduleVersionConflict(expectedUpdatedAt, actualUpdatedAt)
       }
 
+      // Older CLI timing edits omit enabled. Resolve it against the same row
+      // we authorize and update, after checking its version.
+      const refresh = isLegacyRefreshSchedule(kind)
+      const enabledBool = enabled ?? (refresh && existing ? existing.enabled : true)
+      if (refresh && enabled && existing && !existing.enabled && request.headers['user-agent'] === 'canonry-mcp'
+        && request.headers[INTEGRATION_SCHEDULES_HEADER] !== 'true') {
+        const resume = `canonry schedule enable ${shellQuote(project.name)} --kind ${kind}`
+        throw conflict(`This MCP adapter defaults to enabled=true. Send enabled=false to keep the schedule paused. To resume, upgrade the adapter or run ${resume}`, {
+          reason: 'legacy-mcp-resume', kind,
+        })
+      }
+      const timing = previewScheduleTiming({ preset, cron, recurrence, timezone }, { requireFuture: enabledBool })
+      const { cronExpr } = timing
+      const nextRunAt = enabledBool ? timing.nextRunAt : null
       const now = nextScheduleUpdatedAt(existing?.updatedAt)
       const scheduleId = existing?.id ?? crypto.randomUUID()
       // Omitted keeps the current checks, so a client that only moves, pauses or
