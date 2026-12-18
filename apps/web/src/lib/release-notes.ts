@@ -36,6 +36,13 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.171.0',
+    highlights: ({ whatsNewOnly }) => whatsNewOnly ? [] : [{
+      title: 'Clearer answers in embedded dashboards',
+      text: 'See which engines answered the latest check and compare competitors by their share of mentions. When adding a local query, include the city or service area.',
+    }],
+  },
+  {
     version: '7.170.0',
     highlights: ({ whatsNewOnly }) => whatsNewOnly ? [] : [{
       title: 'Next check in embedded dashboards',
