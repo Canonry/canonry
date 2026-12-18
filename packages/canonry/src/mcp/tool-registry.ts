@@ -5297,7 +5297,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_schedule_delete',
     title: 'Delete schedule',
-    description: 'Delete the scheduled run configuration for a Canonry project. Pass `kind` to delete a non-default schedule (e.g. "traffic-sync"); defaults to "answer-visibility".',
+    description: 'Delete a project schedule. Pass `kind` to select the schedule. The default is "answer-visibility". Deleting a dedicated integration schedule returns its job to the next run of an enabled data-refresh schedule.',
     access: 'write',
     tier: 'setup',
     inputSchema: scheduleReadInputSchema.extend({ expectedUpdatedAt: z.string().min(1).optional().describe('Refuse deletion if the schedule has changed since this saved timestamp.') }),

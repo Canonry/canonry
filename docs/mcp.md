@@ -1247,7 +1247,7 @@ Agent Readiness audit scans (`canonry_agent_readiness_run`) accept `includeGeo` 
 
 ### Integration refresh schedules
 
-Use `canonry_schedules_list` to inspect project schedules and `canonry_schedule_set` to save one with `schedule.kind`. Use `enabled: false` in the schedule payload to pause it or `canonry_schedule_delete` with the same `kind` to remove it. An enabled dedicated schedule takes that job out of the combined `data-refresh`, even if the times differ. See [integration refresh schedules](../skills/canonry/references/canonry-cli.md#integration-refresh-schedules) for kinds and permissions.
+Use `canonry_schedules_list` to inspect project schedules and `canonry_schedule_set` to save one with `schedule.kind`. Use `enabled: false` in the schedule payload to pause it or `canonry_schedule_delete` with the same `kind` to remove it. An enabled dedicated schedule takes that job out of the combined `data-refresh`, even if the times differ. Pausing or deleting the dedicated schedule returns the job to the next run of an enabled `data-refresh` schedule. See [integration refresh schedules](../skills/canonry/references/canonry-cli.md#integration-refresh-schedules) for kinds and permissions.
 
 ### Preview schedule timing
 

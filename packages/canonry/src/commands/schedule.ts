@@ -1,4 +1,4 @@
-import { isIndependentRefreshKind, schedulePreviewRequestSchema, formatZonedTimestamp, type SchedulePreviewRequest } from '@canonry/canonry-contracts'
+import { isRefreshKind, SchedulableRunKinds, schedulePreviewRequestSchema, formatZonedTimestamp, type SchedulePreviewRequest } from '@canonry/canonry-contracts'
 import type { ScheduleDto, SiteAuditScheduleChecks } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { CliError, isMachineFormat, usageError } from '../cli-error.js'
@@ -26,24 +26,6 @@ function getClient() {
   return createApiClient()
 }
 
-/**
- * Current schedule for `kind`, or undefined when none exists yet. A create must
- * not fail just because there is nothing to read.
- */
-async function readCurrentSchedule(
-  client: ReturnType<typeof getClient>,
-  project: string,
-  kind?: string,
-): Promise<ScheduleDto | undefined> {
-  try {
-    return await client.getSchedule(project, kind)
-  } catch (error) {
-    if (kind && isIndependentRefreshKind(kind) && !(error instanceof CliError && error.code === 'NOT_FOUND')) throw error
-    // Legacy schedule kinds also attempt an upsert after any failed read.
-    return undefined
-  }
-}
-
 export async function setSchedule(project: string, opts: {
   kind?: string
   sourceId?: string
@@ -65,7 +47,12 @@ export async function setSchedule(project: string, opts: {
   // falls back to the project's provider list on the next run. Read the current
   // schedule and carry forward everything the caller did not explicitly set,
   // exactly as enableSchedule/disableSchedule already do.
-  const current = await readCurrentSchedule(client, project, opts.kind)
+  const refreshSchedule = opts.kind !== undefined && (opts.kind === SchedulableRunKinds['data-refresh'] || isRefreshKind(opts.kind))
+  const current = await client.getSchedule(project, opts.kind).catch((error: unknown) => {
+    // Refresh schedules require a successful read or confirmed absence before writing.
+    if (refreshSchedule && !(error instanceof CliError && error.code === 'NOT_FOUND')) throw error
+    return undefined
+  })
   const timingGiven = Boolean(opts.everyDays || opts.startDate || opts.at || opts.preset || opts.cron)
   if (!current && !timingGiven) {
     // Check flags alone keep the current timing, so there has to be one.
@@ -99,7 +86,7 @@ export async function setSchedule(project: string, opts: {
   // Omitted, the server keeps the schedule's current checks.
   if (opts.siteAudit !== undefined) body.siteAudit = opts.siteAudit
 
-  if (opts.kind && isIndependentRefreshKind(opts.kind)) {
+  if (refreshSchedule) {
     body.enabled = current?.enabled ?? true
     body.expectedUpdatedAt = current?.updatedAt ?? null
   } else if (current) {

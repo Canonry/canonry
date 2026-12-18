@@ -920,6 +920,8 @@ Set one schedule per job in **Settings → Scheduled runs** for a Simple or Adva
 
 An enabled dedicated schedule takes over its job from the combined `data-refresh`, even when the two are due at different times. Pausing or removing it returns the job to the next enabled combined refresh.
 
+`schedule set` keeps the enabled or paused state of an existing dedicated integration or `data-refresh` schedule. Use `schedule enable` to resume a paused schedule. The command aborts if it cannot read the current state or if the schedule changes before the save.
+
 ```bash
 cnry schedule set <project> --kind bing-sync --preset weekly
 cnry schedule show <project> --kind bing-sync --format json
