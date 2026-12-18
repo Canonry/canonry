@@ -6,6 +6,7 @@ import {
   fetchRunDetail,
   fetchProjectOverview,
   heyClient,
+  isEmbed,
 } from '../api.js'
 import {
   getApiV1ProjectsByNameOptions,
@@ -201,7 +202,7 @@ export function useProjectDashboard(
       competitors: [],
       overview: options.overview ? overviewQuery.data?.overview ?? null : null,
     }
-    const built = buildProjectCommandCenter(data)
+    const built = buildProjectCommandCenter(data, isEmbed() ? 'latest' : 'history')
     // Keep injected first-paint metrics while only project metadata refreshes.
     // A settings save must not turn a known baseline into an empty shell.
     if (initialCommandCenter && !(options.overview && overviewQuery.data)) {

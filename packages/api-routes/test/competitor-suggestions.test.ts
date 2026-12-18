@@ -56,6 +56,11 @@ describe('GET competitor suggestions', () => {
     const detail = [
       'Choosing a scheduler depends on how many clinics share your calendar and whether patients book online.',
       'Check availability with [LocalClinic](https://demo.example/book) and your insurance carrier.',
+      'City Dental offers the following services.',
+      '- **Dental Implants**: $1,000 to $3,000 per tooth.',
+      '- **Teeth Whitening**: $500 for an in-office visit.',
+      '- **Root Canal**: $750 to $1,500 depending on the tooth.',
+      '- **Emergency Care**: $400 for an initial consultation.',
       '- **Insurance Coverage**: Check your plan before choosing a practice.',
       '- **Hours**: Call for the next available slot.',
       '- Address: Visit our downtown office for weekend visits.',
@@ -121,6 +126,28 @@ describe('GET competitor suggestions', () => {
     db.update(querySnapshots).set({ answerText: '  \n ' }).where(eq(querySnapshots.id, 'snapshot_partial')).run()
     const partial = await app.inject({ method: 'GET', url: '/api/v1/projects/demo/competitor-suggestions?window=all&minAnswers=1' })
     expect(partial.json().evidence).toMatchObject({ answeredResults: 3, sourceResults: 4 })
+  })
+
+  it('does not rediscover a rejected competitor alias from links or formatted recommendations', async () => {
+    db.insert(competitors).values({
+      id: 'tracked', projectId: 'project_demo', domain: 'parkdentaloffice.example',
+      aliases: ['Park Dental Group'], blockedAliases: ['Park Dental'], provenance: 'manual', createdAt: NOW,
+    }).run()
+    db.update(querySnapshots).set({
+      answerText: 'I recommend **Park Dental** for evening visits. Confirm hours with the office before booking.',
+      citedDomains: [], citedUrls: [],
+    }).run()
+    db.update(querySnapshots).set({
+      answerText: 'Try [Park Dental](https://parkdentaloffice.example/) for weekend appointments.',
+      citedDomains: ['parkdentaloffice.example'], citedUrls: ['https://parkdentaloffice.example/'],
+    }).where(eq(querySnapshots.id, 'snapshot_a')).run()
+    db.update(querySnapshots).set({ answerText: 'Park Dental Group is another option that takes walk-ins.' })
+      .where(eq(querySnapshots.id, 'snapshot_partial')).run()
+    const response = await app.inject({ method: 'GET', url: '/api/v1/projects/demo/competitor-suggestions?window=all&minAnswers=1' })
+    expect(response.statusCode).toBe(200)
+    expect(response.json().mostMentioned).toEqual([
+      { name: 'Park Dental Group', answerCount: 1, domain: 'parkdentaloffice.example', citingAnswers: 1 },
+    ])
   })
 
   it('recovers owned pages and same-host siblings for both competitor reads when capture is incomplete', async () => {
