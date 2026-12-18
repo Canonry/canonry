@@ -314,9 +314,10 @@ it('isolates large reports, bounds admission and refreshes the read snapshot aft
       expectedSlots: [{ executionId: 'missing-exec', provider: 'openai', queryText: 'broken' }],
     },
   }).where(eq(runs.id, pinned)).run()
-  expect(await report(`runId=${pinned}`)).toMatchObject({
-    status: 500,
-    body: { error: { code: 'INTERNAL_ERROR', message: 'Could not read the visibility report.' } },
+  const corrupt = await report(`runId=${pinned}`)
+  expect(corrupt.status).toBe(500)
+  expect(corrupt.body).toEqual({
+    error: { code: 'INTERNAL_ERROR', message: 'Could not read the visibility report.' },
   })
   expect(logError).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -331,7 +332,7 @@ it('isolates large reports, bounds admission and refreshes the read snapshot aft
   )
 }, 30_000)
 
-it('frees the queue slot without sending an empty 200 when a queued HTTP client disconnects', async () => {
+it('hijacks closed queued responses without sending an empty 200 and frees aborted TCP slots', async () => {
   const frozen = plan()
   const versionId = seedVersion(1, frozen)
   activate(versionId)
@@ -345,7 +346,9 @@ it('frees the queue slot without sending an empty 200 when a queued HTTP client 
   const logError = vi.spyOn(server.log, 'error')
   const undefinedPayloads: number[] = []
   let abortQueued: (() => void) | undefined
+  let closeStreamClient: (() => void) | undefined
   const activeQueued = Promise.withResolvers<void>()
+  const streamClosedOnLiveSocket = Promise.withResolvers<void>()
   const serverClosedAborted = Promise.withResolvers<void>()
   server.addHook('onSend', async (_request, reply, payload) => {
     if (payload === undefined) undefinedPayloads.push(reply.statusCode)
@@ -353,9 +356,16 @@ it('frees the queue slot without sending an empty 200 when a queued HTTP client 
   })
   server.addHook('preHandler', async (request, reply) => {
     if (request.headers['x-role'] === 'active') setImmediate(() => activeQueued.resolve())
+    if (request.headers['x-role'] === 'close-stream') {
+      // Simulate a response closing while the underlying socket stays live (e.g. HTTP/2 stream reset).
+      // Without reply.hijack(), Fastify sends an empty 200 (payload === undefined) through onSend.
+      setImmediate(() => {
+        reply.raw.emit('close')
+        setImmediate(() => streamClosedOnLiveSocket.resolve())
+      })
+    }
     if (request.headers['x-role'] === 'aborted') {
       reply.raw.once('close', () => serverClosedAborted.resolve())
-      // Destroy the client socket on the next tick, right after queue.read enqueues it.
       setImmediate(() => abortQueued?.())
     }
   })
@@ -377,7 +387,26 @@ it('frees the queue slot without sending an empty 200 when a queued HTTP client 
     })
     const active = get({ 'x-role': 'active' })
     await activeQueued.promise
-    // Queue a second request and abort its TCP socket while the first occupies the worker.
+
+    // 1. Response stream closes while socket is still open: reply.hijack() must suppress empty 200 / onSend.
+    const streamReset = new Promise<void>((resolve) => {
+      const req = http.get({
+        host: '127.0.0.1', port, path: pathUrl,
+        headers: { authorization: `Bearer ${READ_KEY}`, 'x-role': 'close-stream' },
+      }, (res) => {
+        res.resume()
+        res.on('end', () => resolve())
+      })
+      closeStreamClient = () => req.destroy()
+      req.on('error', () => resolve())
+      req.on('close', () => resolve())
+    })
+    await streamClosedOnLiveSocket.promise
+    expect(undefinedPayloads).toEqual([])
+    closeStreamClient?.()
+    await streamReset
+
+    // 2. TCP client aborts while queued behind active: its waiting slot is released.
     const aborted = new Promise<void>((resolve) => {
       const req = http.get({
         host: '127.0.0.1', port, path: pathUrl,
@@ -388,7 +417,7 @@ it('frees the queue slot without sending an empty 200 when a queued HTTP client 
       req.on('close', () => resolve())
     })
     await Promise.all([aborted, serverClosedAborted.promise])
-    // All 16 waiting slots must remain available after the disconnected client is dropped.
+
     const statuses = await Promise.all([active, ...Array.from({ length: 16 }, () => get())])
     expect(statuses).toEqual(Array(17).fill(200))
     expect(undefinedPayloads).toEqual([])

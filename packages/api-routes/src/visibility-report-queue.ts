@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import type { ServerResponse } from 'node:http'
 import { Worker } from 'node:worker_threads'
 import { AppError, describeError, internalError, quotaExceeded, type ErrorCode, type VisibilityReportResponse } from '@canonry/canonry-contracts'
@@ -31,6 +32,7 @@ interface PendingRead {
   resolve: (value: VisibilityReportResponse | undefined) => void
   reject: (error: Error) => void
   detach: () => void
+  runInScope: <T>(fn: () => T) => T
 }
 
 const MAX_WAITING = 16
@@ -45,6 +47,9 @@ export class VisibilityReportQueue {
   private readonly waiting: PendingRead[] = []
   private timer?: NodeJS.Timeout
   private closed = false
+  // Capture the server registration scope so lazy worker creation never pins
+  // the first caller's AsyncLocalStorage request context to later requests.
+  private readonly workerScope = AsyncLocalStorage.snapshot()
 
   constructor(
     private readonly file: ReaderFile,
@@ -58,12 +63,13 @@ export class VisibilityReportQueue {
       if (this.waiting.length >= MAX_WAITING) {
         throw quotaExceeded('visibility-report', { limit: MAX_WAITING }, 'The visibility report queue is full. Retry shortly.')
       }
+      const runInScope = AsyncLocalStorage.snapshot()
       const cancel = () => {
         const index = this.waiting.indexOf(job)
         if (index >= 0) this.waiting.splice(index, 1)
         resolve(undefined)
       }
-      const job = { request, resolve, reject, detach: () => response.off('close', cancel) }
+      const job: PendingRead = { request, resolve, reject, detach: () => response.off('close', cancel), runInScope }
       response.once('close', cancel)
       this.waiting.push(job)
       this.pump()
@@ -118,14 +124,14 @@ export class VisibilityReportQueue {
 
   private start() {
     const entry = import.meta.filename.endsWith('.ts') ? './visibility-report-worker.dev.mjs' : './visibility-report-worker.js'
-    const worker = new Worker(new URL(entry, import.meta.url), { workerData: this.file, execArgv: [] })
+    const worker = this.workerScope(() => new Worker(new URL(entry, import.meta.url), { workerData: this.file, execArgv: [] }))
     worker.on('message', (reply: ReportReply) => {
       if (this.worker !== worker || !this.active) return
       const job = this.active
       this.active = undefined
       if ('error' in reply) {
         if (reply.cause) {
-          this.log?.error({ projectId: job.request.projectId, cause: reply.cause }, 'Visibility report worker read failed')
+          job.runInScope(() => this.log?.error({ projectId: job.request.projectId, cause: reply.cause }, 'Visibility report worker read failed'))
         }
         const { code, statusCode, message, details } = reply.error
         job.reject(new AppError(code, message, statusCode, details))
@@ -144,13 +150,16 @@ export class VisibilityReportQueue {
   private failed(worker: Worker | undefined, context: Record<string, unknown>) {
     // An error can be followed by exit after the next read has already started.
     if (this.worker !== worker) return
-    this.log?.error({
+    const active = this.active
+    const logFailure = () => this.log?.error({
       ...context,
-      ...(this.active ? { projectId: this.active.request.projectId } : {}),
+      ...(active ? { projectId: active.request.projectId } : {}),
     }, 'Visibility report worker unavailable')
+    if (active) active.runInScope(logFailure)
+    else this.workerScope(logFailure)
     this.worker = undefined
     void worker?.terminate()
-    this.active?.reject(internalError('Visibility report reader unavailable. Retry shortly.'))
+    active?.reject(internalError('Visibility report reader unavailable. Retry shortly.'))
     this.active = undefined
     this.pump()
   }
