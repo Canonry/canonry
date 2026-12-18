@@ -11,6 +11,8 @@ describe('calendar recurrence migration', () => {
     db.insert(schedules).values({ id: 's', projectId: 'p', cronExpr: '0 6 * * *', preset: 'daily', nextRunAt: '2026-09-10T06:00:00.000Z', createdAt: now, updatedAt: now }).run()
     // Reconstruct the previous release's schedule table, then exercise upgrade.
     db.run(sql`DROP TRIGGER preserve_legacy_refresh`)
+    db.run(sql`DROP VIEW all_schedules`)
+    db.run(sql`DROP TABLE integration_schedules`)
     db.run(sql`ALTER TABLE schedules DROP COLUMN recurrence`)
     db.run(sql`ALTER TABLE schedules DROP COLUMN calendar_dispatch`)
     db.run(sql`ALTER TABLE schedules DROP COLUMN integration_enabled`)

@@ -1,6 +1,6 @@
 import { asc, eq } from 'drizzle-orm'
 import { CheckCategories, CheckScopes, CheckStatuses, isScheduleEnabled, SchedulableRunKinds } from '@canonry/canonry-contracts'
-import { schedules } from '@canonry/canonry-db'
+import { allSchedules as schedules } from '@canonry/canonry-db'
 import { schedulerCronRefusal } from '../../schedule-utils.js'
 import type { CheckDefinition } from '../types.js'
 

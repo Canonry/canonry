@@ -3,7 +3,7 @@ import cron, { type ScheduledTask } from 'node-cron'
 import { and, eq, inArray, isNotNull, isNull, notExists, or, sql } from 'drizzle-orm'
 import { queueRunIfProjectIdle, nextRunFromCron, nextRunFromSchedule, ensureCurrentQueryBasketRevision, hasOutstandingProviderBatch, latestQueryBasketRevision, schedulerRunsCron } from '@canonry/canonry-api-routes'
 import type { DatabaseClient } from '@canonry/canonry-db'
-import { gbpLocations, schedules, projects, runs, siteCrawlRunRequests } from '@canonry/canonry-db'
+import { allSchedules, gbpLocations, schedules, scheduleTableForKind, projects, runs, siteCrawlRunRequests } from '@canonry/canonry-db'
 import type { CalendarRecurrence, ProviderName, ProviderRouteFamily, LocationContext, SchedulableRunKind } from '@canonry/canonry-contracts'
 import {
   SchedulableRunKinds,
@@ -208,7 +208,8 @@ function taskKey(projectId: string, kind: SchedulableRunKind): string {
 }
 
 type SchedulerTask = Pick<ScheduledTask, 'stop' | 'destroy'>
-type CalendarSlot = Pick<typeof schedules.$inferSelect, 'nextRunAt' | 'updatedAt'>
+type Timer = typeof schedules.$inferSelect
+type CalendarSlot = Pick<Timer, 'nextRunAt' | 'updatedAt'>
 
 function refreshSchedule(kind: string): boolean {
   return kind === SchedulableRunKinds['data-refresh'] || isRefreshKind(kind)
@@ -310,15 +311,15 @@ export class Scheduler {
     this.ensureHealthSchedules()
     this.ensureQueryBaskets()
 
-    const allSchedules = this.db
+    const enabled = this.db
       .select()
-      .from(schedules)
-      .where(or(eq(schedules.enabled, true), eq(schedules.integrationEnabled, true)))
+      .from(allSchedules)
+      .where(or(eq(allSchedules.enabled, true), eq(allSchedules.integrationEnabled, true)))
       // Check older slots before a later catch-up overwrites 7.172 firing times.
-      .orderBy(schedules.nextRunAt)
+      .orderBy(allSchedules.nextRunAt)
       .all()
 
-    for (const schedule of allSchedules) {
+    for (const schedule of enabled) {
       if (!isScheduleEnabled(schedule) || !schedulableRunKindSchema.safeParse(schedule.kind).success) continue
       // One schedule that cannot start must not keep the others, or the
       // server, from starting: it is logged and skipped.
@@ -329,7 +330,7 @@ export class Scheduler {
       }
     }
 
-    log.info('started', { scheduleCount: allSchedules.length })
+    log.info('started', { scheduleCount: enabled.length })
   }
 
   private gbpDispatchKey(schedule: typeof schedules.$inferSelect, runId: string, domain: string): string | null {
@@ -402,10 +403,11 @@ export class Scheduler {
       this.tasks.delete(key)
     }
 
+    const table = scheduleTableForKind(kind)
     const schedule = this.db
       .select()
-      .from(schedules)
-      .where(and(eq(schedules.projectId, projectId), eq(schedules.kind, kind)))
+      .from(table)
+      .where(and(eq(table.projectId, projectId), eq(table.kind, kind)))
       .get()
 
     if (schedule && isScheduleEnabled(schedule)) {
@@ -443,19 +445,20 @@ export class Scheduler {
 
   /** Runtime timing writes must not restore a version already issued to a settings caller. */
   private updateScheduleTiming(
-    scheduleId: string,
+    schedule: Timer,
     timing: Pick<typeof schedules.$inferInsert, 'nextRunAt' | 'lastRunAt'>,
   ): void {
+    const table = scheduleTableForKind(schedule.kind)
     this.db.transaction((tx) => {
       // Read at the write boundary rather than using the row captured before
       // cron registration or run queueing. A newer persisted version wins.
-      const current = tx.select({ updatedAt: schedules.updatedAt }).from(schedules)
-        .where(eq(schedules.id, scheduleId)).get()
+      const current = tx.select({ updatedAt: table.updatedAt }).from(table)
+        .where(eq(table.id, schedule.id)).get()
       if (!current) return
-      tx.update(schedules).set({
+      tx.update(table).set({
         ...timing,
         updatedAt: nextScheduleUpdatedAt(current.updatedAt),
-      }).where(eq(schedules.id, scheduleId)).run()
+      }).where(eq(table.id, schedule.id)).run()
     })
   }
 
@@ -515,7 +518,7 @@ export class Scheduler {
 
     this.tasks.set(key, task)
     if (!options.preserveNextRunAt || !schedule.nextRunAt) {
-      this.updateScheduleTiming(scheduleId, {
+      this.updateScheduleTiming(schedule, {
         nextRunAt: nextRunFromCron(cronExpr, timezone),
       })
     }
@@ -536,6 +539,7 @@ export class Scheduler {
     const { id: scheduleId, projectId, timezone } = schedule
     const kind = schedule.kind as SchedulableRunKind
     const key = taskKey(projectId, kind)
+    const table = scheduleTableForKind(kind)
     let timer: ReturnType<typeof setTimeout> | undefined
     let stopped = false
     const task: SchedulerTask = {
@@ -554,7 +558,7 @@ export class Scheduler {
     }
     const tick = () => {
       if (stopped) return
-      const current = this.db.select().from(schedules).where(eq(schedules.id, scheduleId)).get()
+      const current = this.db.select().from(table).where(eq(table.id, scheduleId)).get()
       if (!current || !isScheduleEnabled(current) || !scheduleRecurrence(current)) {
         this.remove(projectId, kind)
         return
@@ -563,7 +567,7 @@ export class Scheduler {
       let nextRunAt = current.nextRunAt
       if (!nextRunAt || Number.isNaN(Date.parse(nextRunAt))) {
         nextRunAt = nextRunFromSchedule({ cronExpr: current.cronExpr, timezone: current.timezone, recurrence: scheduleRecurrence(current) }, now)
-        if (nextRunAt) this.updateScheduleTiming(current.id, { nextRunAt })
+        if (nextRunAt) this.updateScheduleTiming(current, { nextRunAt })
       }
       if (nextRunAt && Date.parse(nextRunAt) <= now.getTime()) {
         if (claimsOnAdmission(kind)) {
@@ -572,14 +576,14 @@ export class Scheduler {
           this.triggerRun(scheduleId, projectId, kind)
         }
       }
-      arm(this.db.select({ nextRunAt: schedules.nextRunAt }).from(schedules).where(eq(schedules.id, scheduleId)).get()?.nextRunAt)
+      arm(this.db.select({ nextRunAt: table.nextRunAt }).from(table).where(eq(table.id, scheduleId)).get()?.nextRunAt)
     }
 
     this.tasks.set(key, task)
     let registeredNextRunAt = schedule.nextRunAt
     if (!options.preserveNextRunAt || !registeredNextRunAt) {
       registeredNextRunAt = nextRunFromSchedule({ cronExpr: schedule.cronExpr, timezone, recurrence }, new Date())
-      if (registeredNextRunAt) this.updateScheduleTiming(scheduleId, { nextRunAt: registeredNextRunAt })
+      if (registeredNextRunAt) this.updateScheduleTiming(schedule, { nextRunAt: registeredNextRunAt })
     }
     // Startup owns catch-up below. An overdue row retries in one minute; a
     // future row arms precisely at its due wall-clock instant.
@@ -635,7 +639,8 @@ export class Scheduler {
   private fireSlot(scheduleId: string, projectId: string, kind: SchedulableRunKind, calendar?: CalendarSlot, tick?: Date): SlotOutcome {
     try {
       const now = new Date().toISOString()
-      const currentSchedule = this.db.select().from(schedules).where(eq(schedules.id, scheduleId)).get()
+      const table = scheduleTableForKind(kind)
+      const currentSchedule = this.db.select().from(table).where(eq(table.id, scheduleId)).get()
       if (currentSchedule && (currentSchedule.projectId !== projectId || currentSchedule.kind !== kind
         || !schedulableRunKindSchema.safeParse(kind).success)) return slotSkipped(OutcomeReasonCodes.NOT_DUE)
       if (!currentSchedule || !isScheduleEnabled(currentSchedule)) {
@@ -678,7 +683,7 @@ export class Scheduler {
           log.warn('traffic-sync.no-callback', { scheduleId, projectId, msg: 'host did not register onTrafficSyncRequested' })
           return slotFailed(OutcomeReasonCodes.UNSUPPORTED)
         }
-        this.updateScheduleTiming(currentSchedule.id, {
+        this.updateScheduleTiming(currentSchedule, {
           lastRunAt: now,
           nextRunAt,
         })
@@ -700,14 +705,14 @@ export class Scheduler {
         const admitted = this.db.transaction((tx) => {
           const updatedAt = nextScheduleUpdatedAt(currentSchedule.updatedAt)
           const advanced = { ...currentSchedule, lastRunAt: now, nextRunAt, updatedAt }
-          const claim = tx.update(schedules).set({
+          const claim = tx.update(table).set({
             nextRunAt, updatedAt, calendarDispatch: null,
           }).where(and(
-            eq(schedules.id, scheduleId), eq(schedules.projectId, projectId), eq(schedules.kind, kind),
-            eq(schedules.updatedAt, currentSchedule.updatedAt),
-            eq(schedules.enabled, currentSchedule.enabled),
-            currentSchedule.integrationEnabled === null ? isNull(schedules.integrationEnabled) : eq(schedules.integrationEnabled, currentSchedule.integrationEnabled),
-            currentSchedule.nextRunAt === null ? isNull(schedules.nextRunAt) : eq(schedules.nextRunAt, dueAt),
+            eq(table.id, scheduleId), eq(table.projectId, projectId), eq(table.kind, kind),
+            eq(table.updatedAt, currentSchedule.updatedAt),
+            eq(table.enabled, currentSchedule.enabled),
+            currentSchedule.integrationEnabled === null ? isNull(table.integrationEnabled) : eq(table.integrationEnabled, currentSchedule.integrationEnabled),
+            currentSchedule.nextRunAt === null ? isNull(table.nextRunAt) : eq(table.nextRunAt, dueAt),
           )).run()
           if (!claim.changes) return slotSkipped(OutcomeReasonCodes.NOT_DUE)
           // After a missed cron tick, nextRunAt is still the CAS token but the
@@ -716,12 +721,12 @@ export class Scheduler {
           if (!reserveRefreshes(tx, advanced, project.canonicalDomain, occurrence, currentSchedule.updatedAt, this.callbacks.getRefreshRevision, runId)) {
             return slotSkipped(OutcomeReasonCodes.OPERATION_IN_PROGRESS)
           }
-          tx.update(schedules).set({
+          tx.update(table).set({
             lastRunAt: now, lastRefreshReservedAt: now,
             calendarDispatch: gbp && claimedOccurrence && runId
               ? this.gbpDispatchKey(advanced, runId, project.canonicalDomain)
               : null,
-          }).where(eq(schedules.id, scheduleId)).run()
+          }).where(eq(table.id, scheduleId)).run()
           return SLOT_FIRED
         })
         if (admitted === SLOT_FIRED) {
@@ -751,10 +756,10 @@ export class Scheduler {
           .get()
         if (activeSeoRun) {
           log.info('seo-sync.skipped-active', { projectName: project.name, activeRunId: activeSeoRun.id })
-          this.updateScheduleTiming(currentSchedule.id, { nextRunAt })
+          this.updateScheduleTiming(currentSchedule, { nextRunAt })
           return slotSkipped(OutcomeReasonCodes.OPERATION_IN_PROGRESS)
         }
-        this.updateScheduleTiming(currentSchedule.id, {
+        this.updateScheduleTiming(currentSchedule, {
           lastRunAt: now,
           nextRunAt,
         })
@@ -771,7 +776,7 @@ export class Scheduler {
           log.warn('doctor.no-callback', { scheduleId, projectId, msg: 'host did not register onDoctorRequested' })
           return slotFailed(OutcomeReasonCodes.UNSUPPORTED)
         }
-        this.updateScheduleTiming(currentSchedule.id, {
+        this.updateScheduleTiming(currentSchedule, {
           lastRunAt: now,
           nextRunAt,
         })
@@ -790,7 +795,7 @@ export class Scheduler {
           log.warn('backlinks-sync.no-callback', { scheduleId, projectId, msg: 'host did not register onBacklinksSyncRequested' })
           return slotFailed(OutcomeReasonCodes.UNSUPPORTED)
         }
-        this.updateScheduleTiming(currentSchedule.id, {
+        this.updateScheduleTiming(currentSchedule, {
           lastRunAt: now,
           nextRunAt,
         })
@@ -819,7 +824,7 @@ export class Scheduler {
           .get()
         if (active) {
           log.info('site-audit.skipped-active', { projectName: project.name, activeRunId: active.id })
-          this.updateScheduleTiming(currentSchedule.id, { nextRunAt })
+          this.updateScheduleTiming(currentSchedule, { nextRunAt })
           return slotSkipped(OutcomeReasonCodes.OPERATION_IN_PROGRESS)
         }
         const runId = crypto.randomUUID()
@@ -847,7 +852,7 @@ export class Scheduler {
             createdAt: now,
           }).run()
         })
-        this.updateScheduleTiming(currentSchedule.id, {
+        this.updateScheduleTiming(currentSchedule, {
           lastRunAt: now,
           nextRunAt,
         })
@@ -926,7 +931,7 @@ export class Scheduler {
           activeRunId: queueResult.activeRunId,
           ...(batchPending ? { reason: 'batch-pending' } : {}),
         })
-        if (!claimedOccurrence) this.updateScheduleTiming(currentSchedule.id, { nextRunAt })
+        if (!claimedOccurrence) this.updateScheduleTiming(currentSchedule, { nextRunAt })
         return slotSkipped(OutcomeReasonCodes.OPERATION_IN_PROGRESS)
       }
       if (queueResult.refused) {
@@ -948,7 +953,7 @@ export class Scheduler {
             location: locationLabel,
           }), { errorCode: 'PROVIDERS_FAILING' })
         }
-        if (!claimedOccurrence) this.updateScheduleTiming(currentSchedule.id, { nextRunAt })
+        if (!claimedOccurrence) this.updateScheduleTiming(currentSchedule, { nextRunAt })
         return slotSkipped(OutcomeReasonCodes.GATE_REFUSED)
       }
 
@@ -963,7 +968,7 @@ export class Scheduler {
           message: `${provider} is set to batch for this project but runs sync on this sweep: ${describeBatchIneligibility(provider, reason)}`,
         })
       }
-      this.updateScheduleTiming(currentSchedule.id, claimedOccurrence ? {
+      this.updateScheduleTiming(currentSchedule, claimedOccurrence ? {
         lastRunAt: now,
       } : {
         lastRunAt: now,

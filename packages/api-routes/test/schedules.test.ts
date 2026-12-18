@@ -5,7 +5,7 @@ import path from 'node:path'
 import os from 'node:os'
 import Fastify from 'fastify'
 import { and, eq } from 'drizzle-orm'
-import { apiKeys, auditLog, createClient, migrate, projects, schedules, trafficSources } from '@canonry/canonry-db'
+import { apiKeys, auditLog, createClient, migrate, integrationSchedules, projects, schedules, trafficSources } from '@canonry/canonry-db'
 import { SchedulableRunKinds, TrafficSourceStatuses, TrafficSourceTypes, type SchedulableRunKind } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 import { hashApiKey } from '../src/auth.js'
@@ -177,6 +177,8 @@ describe('schedule per-kind invariants', () => {
       'x-canonry-surface': 'mcp-stdio',
       'x-canonry-mcp-tool': 'canonry_schedules_list',
     }
+    // Rolled-back servers read this table directly without capability negotiation.
+    expect(harness.db.select().from(schedules).all().map(row => row.kind).sort()).toEqual(['ads-sync', 'gbp-sync'])
     const legacy = await list(stdio)
     expect(legacy.statusCode).toBe(200)
     expect(legacy.json()).toMatchObject([{ kind: 'ads-sync' }, { kind: 'gbp-sync' }])
@@ -194,7 +196,7 @@ describe('schedule per-kind invariants', () => {
     const write = (enabled: boolean, expectedUpdatedAt: string | null) => harness.app.inject({
       method: 'PUT', url, payload: { kind, enabled, expectedUpdatedAt, preset: 'daily' },
     })
-    const stored = () => harness.db.select().from(schedules).where(eq(schedules.kind, kind)).get()!
+    const stored = () => harness.db.select().from(integrationSchedules).where(eq(integrationSchedules.kind, kind)).get()!
     const created = await write(true, null)
     expect(created.statusCode).toBe(201)
     expect(created.json()).toMatchObject({ kind, enabled: true, nextRunAt: expect.any(String) })

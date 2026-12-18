@@ -1,8 +1,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
-import { and, eq, inArray, isNotNull, isNull, lte, ne, notInArray, or, type SQL } from 'drizzle-orm'
+import { and, eq, getViewSelectedFields, inArray, isNotNull, isNull, lte, ne, notInArray, or, type SQL } from 'drizzle-orm'
 import { conflict, describeError, isRefreshKind, isScheduleEnabled, refreshKinds, serializeRunError, RunStatuses, RunTriggers, SchedulableRunKinds, type RefreshKind, type RunKind, type SchedulableRunKind } from '@canonry/canonry-contracts'
-import { projects, runs, scheduledRefreshes as receipts, schedules, type DatabaseClient } from '@canonry/canonry-db'
+import { allSchedules, projects, runs, scheduledRefreshes as receipts, schedules, scheduleTableForKind, type DatabaseClient } from '@canonry/canonry-db'
 import { deferUntilBingLaneIdle } from './bing-job-lane.js'
 import type { CanonryConfig } from './config.js'
 import { credentialGateKey } from './inspect-rate-gate.js'
@@ -24,7 +24,8 @@ function busy(db: Reader, projectId: string, kind: RefreshKind) {
 type Timer = typeof schedules.$inferSelect
 
 function timer(db: Reader, projectId: string, kind: SchedulableRunKind) {
-  return db.select().from(schedules).where(and(eq(schedules.projectId, projectId), eq(schedules.kind, kind))).get()
+  const table = scheduleTableForKind(kind)
+  return db.select().from(table).where(and(eq(table.projectId, projectId), eq(table.kind, kind))).get()
 }
 
 // Before migration 237 GBP and Ads timers added to the combined cadence.
@@ -134,7 +135,7 @@ export class RefreshQueue {
     const now = new Date().toISOString()
     this.db.update(receipts).set({ finishedAt: now }).where(and(isNull(receipts.finishedAt), or(
       isNotNull(receipts.startedAt),
-      inArray(receipts.scheduleId, this.db.select({ id: schedules.id }).from(schedules).where(lte(schedules.nextRunAt, now))),
+      inArray(receipts.scheduleId, this.db.select({ id: allSchedules.id }).from(allSchedules).where(lte(allSchedules.nextRunAt, now))),
     ))).run()
     // Reconcile before scheduler.start() can advance a rolled-back bundle.
     const overlaps = this.db.select({ row: receipts }).from(receipts).innerJoin(schedules, and(
@@ -152,9 +153,9 @@ export class RefreshQueue {
   private current(row: Receipt) {
     const { projectId, kind } = row
     if (!isRefreshKind(kind)) return
-    const schedule = this.db.select({ owner: schedules }).from(receipts).innerJoin(schedules, and(
-      eq(schedules.id, receipts.scheduleId), eq(schedules.projectId, projectId),
-      eq(schedules.updatedAt, receipts.scheduleVersion),
+    const schedule = this.db.select({ owner: getViewSelectedFields(allSchedules) }).from(receipts).innerJoin(allSchedules, and(
+      eq(allSchedules.id, receipts.scheduleId), eq(allSchedules.projectId, projectId),
+      eq(allSchedules.updatedAt, receipts.scheduleVersion),
     )).where(and(eq(receipts.id, row.id), isNull(receipts.finishedAt))).get()?.owner
     if (!schedule || !isScheduleEnabled(schedule) || !schedule.nextRunAt || !Number.isFinite(Date.parse(schedule.nextRunAt))) return
     const bundle = schedule.kind === SchedulableRunKinds['data-refresh']

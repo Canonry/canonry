@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import { and, asc, eq, inArray, isNull, ne } from 'drizzle-orm'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
-import { scheduledRefreshes, schedules, seoProfiles, trafficSources, type DatabaseClient } from '@canonry/canonry-db'
+import { allSchedules, scheduledRefreshes, schedules as legacySchedules, scheduleTableForKind, seoProfiles, trafficSources, type DatabaseClient } from '@canonry/canonry-db'
 import {
   ADS_WRITE_SCOPE,
   GOOGLE_MARKETING_LIVE_READ_SCOPE,
@@ -72,7 +72,7 @@ function requireRefreshAuthority(
   projectId: string,
   kind: SchedulableRunKind,
   enabled: boolean,
-  existing: typeof schedules.$inferSelect | undefined,
+  existing: typeof legacySchedules.$inferSelect | undefined,
 ): void {
   const bundle = kind === SchedulableRunKinds['data-refresh']
   const googleMarketing = bundle || kind === SchedulableRunKinds['google-ads-sync'] || kind === SchedulableRunKinds['gtm-sync']
@@ -80,8 +80,8 @@ function requireRefreshAuthority(
   if (!googleMarketing && !openAiAds) return
   if (!enabled) {
     if (bundle || !existing || !isScheduleEnabled(existing)) return
-    const activeBundle = tx.select({ id: schedules.id }).from(schedules).where(and(
-      eq(schedules.projectId, projectId), eq(schedules.kind, SchedulableRunKinds['data-refresh']), eq(schedules.enabled, true),
+    const activeBundle = tx.select({ id: legacySchedules.id }).from(legacySchedules).where(and(
+      eq(legacySchedules.projectId, projectId), eq(legacySchedules.kind, SchedulableRunKinds['data-refresh']), eq(legacySchedules.enabled, true),
     )).get()
     if (!activeBundle) return
   }
@@ -210,6 +210,7 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
     }
 
     assertProviderRouteScope(request, providers ?? [], project.providers, routeFamilies)
+    const schedules = scheduleTableForKind(kind)
     const mutation = app.db.transaction((tx) => {
       const existing = tx
         .select()
@@ -293,8 +294,8 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
       // A later pause or deletion hands the job back on the next bundle
       // occurrence. Keep the old receipt so the same slot cannot be replayed.
       const takesOver = enabledBool && isRefreshKind(kind) && (
-        values.integrationEnabled !== null || tx.select({ id: schedules.id }).from(schedules).where(and(
-          eq(schedules.projectId, project.id), eq(schedules.kind, SchedulableRunKinds['data-refresh']), eq(schedules.integrationEnabled, false),
+        values.integrationEnabled !== null || tx.select({ id: legacySchedules.id }).from(legacySchedules).where(and(
+          eq(legacySchedules.projectId, project.id), eq(legacySchedules.kind, SchedulableRunKinds['data-refresh']), eq(legacySchedules.integrationEnabled, false),
         )).get()
       )
       if (takesOver) {
@@ -337,9 +338,9 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
     const project = resolveProject(app.db, request.params.name)
     const rows = app.db
       .select()
-      .from(schedules)
-      .where(and(eq(schedules.projectId, project.id), inArray(schedules.kind, schedulableRunKindSchema.options)))
-      .orderBy(asc(schedules.kind))
+      .from(allSchedules)
+      .where(and(eq(allSchedules.projectId, project.id), inArray(allSchedules.kind, schedulableRunKindSchema.options)))
+      .orderBy(asc(allSchedules.kind))
       .all()
 
     reply.header('vary', `User-Agent, ${INTEGRATION_SCHEDULES_HEADER}`)
@@ -354,6 +355,7 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
   app.get<{ Params: { name: string }; Querystring: { kind?: string } }>('/projects/:name/schedule', async (request, reply) => {
     const project = resolveProject(app.db, request.params.name)
     const kind = parseKindParam(request.query?.kind)
+    const schedules = scheduleTableForKind(kind)
 
     const schedule = app.db
       .select()
@@ -371,6 +373,7 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
   app.delete<{ Params: { name: string }; Querystring: { kind?: string; expectedUpdatedAt?: string } }>('/projects/:name/schedule', async (request, reply) => {
     const project = resolveProject(app.db, request.params.name)
     const kind = parseKindParam(request.query?.kind)
+    const schedules = scheduleTableForKind(kind)
     const expectedUpdatedAt = parseExpectedUpdatedAtParam(request.query?.expectedUpdatedAt)
 
     app.db.transaction((tx) => {
@@ -411,7 +414,7 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
   })
 }
 
-function formatSchedule(row: typeof schedules.$inferSelect): ScheduleDto {
+function formatSchedule(row: typeof legacySchedules.$inferSelect): ScheduleDto {
   return {
     id: row.id,
     projectId: row.projectId,

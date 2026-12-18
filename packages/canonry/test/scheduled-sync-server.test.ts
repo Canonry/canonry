@@ -6,7 +6,7 @@ import cron from 'node-cron'
 import { eq } from 'drizzle-orm'
 import { afterEach, expect, it, vi } from 'vitest'
 import { isIndependentRefreshKind, OutcomeReasonCodes, RunKinds, RunStatuses, RunTriggers, type SchedulableRunKind } from '@canonry/canonry-contracts'
-import { createClient, migrate, projects, runs, schedules, scheduledRefreshes, apiKeys, googleAdsConnections, gtmConnections } from '@canonry/canonry-db'
+import { createClient, migrate, projects, runs, schedules, scheduleTableForKind, scheduledRefreshes, apiKeys, googleAdsConnections, gtmConnections } from '@canonry/canonry-db'
 import { dailyAmplitude, EVENTS_LIST, fakeAmplitude } from '../../integration-web-analytics/test/providers/amplitude/fixtures.js'
 import { measurementPlanV2Fixture, publishPlanV2 } from '../../api-routes/test/measurement-plan-v2-fixture.js'
 import { createServer, waitForServerRuntimeStartup } from '../src/server.js'
@@ -49,7 +49,7 @@ async function host(
   })
   for (const { kind, minute } of timers) {
     const dedicated = isIndependentRefreshKind(kind)
-    db.insert(schedules).values({
+    db.insert(scheduleTableForKind(kind)).values({
       id: kind, projectId: 'project', kind, cronExpr: `${minute} */6 * * *`, timezone: 'UTC',
       enabled: !dedicated, integrationEnabled: dedicated ? true : null,
       nextRunAt: `2026-12-01T00:${minute}:00.000Z`, providers: [], createdAt: start, updatedAt: start,
@@ -79,7 +79,8 @@ async function host(
   await waitForServerRuntimeStartup(app)
 
   const fireTwice = (kind: SchedulableRunKind, slot: string, expectedDue = slot) => {
-    const row = db.select().from(schedules).where(eq(schedules.id, kind)).get()!
+    const table = scheduleTableForKind(kind)
+    const row = db.select().from(table).where(eq(table.id, kind)).get()!
     expect(row.nextRunAt).toBe(expectedDue)
     const tick = new Date(slot)
     vi.setSystemTime(tick)

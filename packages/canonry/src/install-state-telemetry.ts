@@ -17,7 +17,7 @@ import {
   querySnapshots,
   researchRuns,
   runs,
-  schedules,
+  allSchedules as schedules,
   trafficSources,
   type DatabaseClient,
 } from '@canonry/canonry-db'

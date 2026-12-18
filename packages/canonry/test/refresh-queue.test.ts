@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import { expect, onTestFinished, test, vi } from 'vitest'
-import { createClient, migrate, projects, runs, scheduledRefreshes, schedules } from '@canonry/canonry-db'
+import { createClient, integrationSchedules, migrate, projects, runs, scheduledRefreshes, schedules } from '@canonry/canonry-db'
 import { refreshKinds, RunStatuses, SchedulableRunKinds, type RefreshKind } from '@canonry/canonry-contracts'
 import { runBingJob, runInBingLane } from '../src/bing-job-lane.js'
 import { addLogListener, type LogEntry } from '../src/logger.js'
@@ -31,7 +31,7 @@ function setup() {
     cronExpr: '', recurrence: { everyDays: 14, startDate: '2026-09-23', time: '00:00' },
     timezone: 'America/New_York', nextRunAt: due, createdAt: now, updatedAt: now,
   }
-  db.insert(schedules).values(schedule).run()
+  db.insert(integrationSchedules).values(schedule).run()
   const bundle = () => db.insert(schedules).values({
     ...schedule, id: 'all', kind: 'data-refresh', enabled: true, integrationEnabled: null,
   }).run()
@@ -52,7 +52,7 @@ test('rollback retains the calendar slot, then either scheduler can wake exactly
   const { db, scheduler, revision, wake, config } = setup()
   db.$client.exec("CREATE TEMP TRIGGER reject_receipt BEFORE INSERT ON scheduled_refreshes BEGIN SELECT RAISE(ABORT, 'busy'); END")
   scheduler.start()
-  const ga = () => db.select().from(schedules).where(eq(schedules.id, 'ga')).get()
+  const ga = () => db.select().from(integrationSchedules).where(eq(integrationSchedules.id, 'ga')).get()
   expect(ga()).toMatchObject({ nextRunAt: due, updatedAt: now, lastRunAt: null })
   expect(wake).not.toHaveBeenCalled()
   db.$client.exec('DROP TRIGGER reject_receipt')
@@ -84,9 +84,9 @@ test.each(['pending', 'started', 'reconnected', 'edited', 'disabled', 'deleted']
   expect(db.update(schedules).set({ updatedAt: next }).where(eq(schedules.kind, 'doctor')).run().changes).toBe(1)
   if (state === 'started') db.update(scheduledRefreshes).set({ startedAt: now }).run()
   if (state === 'reconnected') revision.mockReturnValue('grant-2')
-  if (state === 'edited') db.update(schedules).set({ updatedAt: next }).where(eq(schedules.id, 'ga')).run()
-  if (state === 'disabled') db.update(schedules).set({ integrationEnabled: false }).where(eq(schedules.id, 'ga')).run()
-  if (state === 'deleted') db.delete(schedules).where(eq(schedules.id, 'ga')).run()
+  if (state === 'edited') db.update(integrationSchedules).set({ updatedAt: next }).where(eq(integrationSchedules.id, 'ga')).run()
+  if (state === 'disabled') db.update(integrationSchedules).set({ integrationEnabled: false }).where(eq(integrationSchedules.id, 'ga')).run()
+  if (state === 'deleted') db.delete(integrationSchedules).where(eq(integrationSchedules.id, 'ga')).run()
 
   const reopened = createClient(file)
   const dispatch = vi.fn(async () => {})
@@ -203,14 +203,14 @@ test.each(['overdue', 'pending'])('a 7.172 rollback bundle covers the %s GA4 slo
     // A current combined timer excludes GA4. Fire it first at the next
     // occurrence to prove that the dedicated callback still owns that slot.
     vi.setSystemTime(Date.parse(next) + 1)
-    db.update(schedules).set({ nextRunAt: '2026-10-21T04:00:00.000Z' }).where(eq(schedules.id, 'ga')).run()
+    db.update(integrationSchedules).set({ nextRunAt: '2026-10-21T04:00:00.000Z' }).where(eq(integrationSchedules.id, 'ga')).run()
     scheduler.start()
     scheduler.stop()
     queue.wake()
     await vi.waitFor(() => expect(sent.sort()).toEqual(refreshKinds.filter(kind => kind !== SchedulableRunKinds['ga-sync']).sort()))
     // A later bundle edit changes its revision without changing what ran.
     db.update(schedules).set({ updatedAt: new Date(Date.parse(next) + 2).toISOString() }).where(eq(schedules.id, 'all')).run()
-    db.update(schedules).set({ nextRunAt: next }).where(eq(schedules.id, 'ga')).run()
+    db.update(integrationSchedules).set({ nextRunAt: next }).where(eq(integrationSchedules.id, 'ga')).run()
     scheduler.start()
     queue.wake()
     await vi.waitFor(() => expect(sent.sort()).toEqual([...refreshKinds].sort()))
@@ -252,9 +252,9 @@ test.each(['pending', 'overdue', 'recreated'])('deleting a fired 7.172 bundle ca
 test.each(['overdue', 'pending'])('a later combined catch-up cannot replay the %s GA4 slot covered by 7.172', async state => {
   const { db, scheduler, revision, config, bundle, schedule } = setup()
   // The combined timer was created first and is due again before GA4.
-  db.delete(schedules).where(eq(schedules.id, 'ga')).run()
+  db.delete(integrationSchedules).where(eq(integrationSchedules.id, 'ga')).run()
   bundle()
-  db.insert(schedules).values(schedule).run()
+  db.insert(integrationSchedules).values(schedule).run()
   db.update(schedules).set({ nextRunAt: '2026-09-24T04:00:00.000Z', integrationEnabled: false }).where(eq(schedules.id, 'all')).run()
   if (state === 'pending') {
     scheduler.start()
@@ -322,7 +322,7 @@ test('a dedicated slot survives deletion, and the bundle takes over on the next 
   const admitted = read()
   expect(admitted).toMatchObject({ dueAt: due, scheduleId: 'ga' })
   db.update(scheduledRefreshes).set({ startedAt: now, finishedAt: now }).run()
-  db.delete(schedules).where(eq(schedules.id, 'ga')).run()
+  db.delete(integrationSchedules).where(eq(integrationSchedules.id, 'ga')).run()
   bundle()
   scheduler.start()
   expect(read()).toEqual({ ...admitted, startedAt: now, finishedAt: now })
@@ -382,9 +382,9 @@ test.each(['free', 'manual job'] as const)('a shared Bing key admits its waiting
     db.insert(projects).values({
       id, name: id, displayName: id, canonicalDomain: id, country: 'US', language: 'en', createdAt: now, updatedAt: now,
     }).run()
-    db.insert(schedules).values({ ...schedule, id, projectId: id, kind: inspect, nextRunAt: id === 'alpha.test' ? '2026-09-23T03:58:00.000Z' : earlier }).run()
+    db.insert(integrationSchedules).values({ ...schedule, id, projectId: id, kind: inspect, nextRunAt: id === 'alpha.test' ? '2026-09-23T03:58:00.000Z' : earlier }).run()
   }
-  db.insert(schedules).values({ ...schedule, id: 'sync', projectId: 'alpha.test', kind: sync }).run()
+  db.insert(integrationSchedules).values({ ...schedule, id: 'sync', projectId: 'alpha.test', kind: sync }).run()
 
   const manual = Promise.withResolvers<void>()
   const held = lane === 'manual job' ? runInBingLane('shared-key', 'inspect', () => manual.promise) : undefined
@@ -447,7 +447,7 @@ test('a scheduled inspection stays pending behind manual Bing work and wakes whe
   const { db, scheduler, config, revision } = setup()
   config.bing = { connections: [{ domain: 'example.com', apiKey: 'occupied', createdAt: now, updatedAt: now }] }
   const kind = SchedulableRunKinds['bing-inspect-sitemap']
-  db.update(schedules).set({ kind }).where(eq(schedules.id, 'ga')).run()
+  db.update(integrationSchedules).set({ kind }).where(eq(integrationSchedules.id, 'ga')).run()
   const manual = Promise.withResolvers<void>()
   const held = runInBingLane('occupied', 'sync', () => manual.promise)
   const dispatch = vi.fn(async () => {})
