@@ -1098,6 +1098,8 @@ not write to the active config. Never print the secret.
 - Resolve managed run kinds at boot: new environment list, legacy environment
   boolean, new YAML list, legacy YAML boolean. Validate `managedRunKinds` against
   `schedulableRunKindSchema`; an unknown kind names the key and refuses boot.
+  Keep independent integration kinds in `dashboard.managedIntegrationKinds` on disk
+  for older clients. Combine them with the YAML settings below both environment overrides.
   The legacy boolean maps to answer-visibility only. Inject `managedRunKinds`
   only when non-empty so an unset deployment's client config stays identical.
   Otherwise this is presentation only: managed sweeps hide all dashboard

@@ -6,7 +6,7 @@ import { isIP } from "node:net";
 import { fileURLToPath } from "node:url";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { and, eq, isNotNull, isNull, lte, max, ne, or, sql } from "drizzle-orm";
-import { dashboardManagedRunKindsSchema, resolveOperatorApiKeyIds, sentimentInstallReadiness } from "@canonry/canonry-config";
+import { dashboardManagedIntegrationKindsSchema, dashboardManagedRunKindsSchema, resolveOperatorApiKeyIds, sentimentInstallReadiness } from "@canonry/canonry-config";
 import { CliError } from "./cli-error.js";
 import { isManagedCanonryInstall } from "./support-links.js";
 import { SeoRuntime } from "./seo-runtime.js";
@@ -70,6 +70,7 @@ import {
   frameAncestorsHeaderValue,
   RunKinds,
   SchedulableRunKinds,
+  isIndependentRefreshKind,
   type SchedulableRunKind,
   RunStatuses,
   RunTriggers,
@@ -435,6 +436,10 @@ function resolveDashboardManagedRunKinds(env: NodeJS.ProcessEnv, config: Canonry
   if (!configured.success) {
     throw new CliError({ code: 'CONFIG_INVALID', message: 'dashboard.managedRunKinds must be a list of schedulable run kinds.' });
   }
+  const integrations = dashboardManagedIntegrationKindsSchema.safeParse(config.dashboard?.managedIntegrationKinds);
+  if (!integrations.success) {
+    throw new CliError({ code: 'CONFIG_INVALID', message: 'dashboard.managedIntegrationKinds must list independent integration kinds.' });
+  }
   const envValue = env.CANONRY_DASHBOARD_MANAGED_RUN_KINDS?.trim();
   if (envValue) {
     const parsed = dashboardManagedRunKindsSchema.safeParse(envValue.split(',').map(kind => kind.trim()));
@@ -447,7 +452,8 @@ function resolveDashboardManagedRunKinds(env: NodeJS.ProcessEnv, config: Canonry
   // each source the explicit list wins; an empty YAML list disables management.
   const legacyEnv = parseBooleanEnv(env.CANONRY_DASHBOARD_MANAGED_SWEEPS);
   if (legacyEnv !== undefined) return legacyEnv ? [SchedulableRunKinds['answer-visibility']] : [];
-  return [...new Set(configured.data ?? (config.dashboard?.managedSweeps ? [SchedulableRunKinds['answer-visibility']] : []))];
+  const kinds = configured.data ?? (config.dashboard?.managedSweeps ? [SchedulableRunKinds['answer-visibility']] : []);
+  return [...new Set([...kinds, ...(integrations.data ?? [])])];
 }
 
 function resolveResearchAllowViewers(env: NodeJS.ProcessEnv, config: CanonryConfig): boolean {
@@ -1156,6 +1162,18 @@ export async function createServer(opts: {
   const embed = resolveEmbedConfig(process.env, opts.config);
   const operatorApiKeyIds = resolveOperatorApiKeyIds(process.env);
   const dashboardManagedRunKinds = resolveDashboardManagedRunKinds(process.env, opts.config);
+  // Split hand-edited lists in the server's own file before older clients connect.
+  if (persistedConfigPath && opts.config.dashboard?.managedRunKinds?.some(isIndependentRefreshKind)) {
+    try {
+      const file = fs.lstatSync(persistedConfigPath, { throwIfNoEntry: false });
+      if (file?.isFile() && (file.mode & 0o222) !== 0) persistConfigPatch({});
+    } catch (error) {
+      log.warn("dashboard.config-migration-failed", {
+        msg: "For older clients, move independent timers to dashboard.managedIntegrationKinds.",
+        error: describeError(error),
+      });
+    }
+  }
   const operationalLogs = new OperationalLogStore(opts.db, {
     retention: opts.config.database === ':memory:' ? 'process' : 'durable',
   });

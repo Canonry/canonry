@@ -69,7 +69,7 @@ describe('createServer config persistence', () => {
    * config is built in memory unless it is handed a `configPath` or read back
    * from a file with `loadConfig` (`loadFrom`).
    */
-  async function startDashboard(source: { configPath?: string, loadFrom?: string, wordpress?: CanonryConfig['wordpress'] } = {}) {
+  async function startDashboard(source: { configPath?: string, loadFrom?: string, readOnly?: boolean, dashboard?: CanonryConfig['dashboard'], wordpress?: CanonryConfig['wordpress'] } = {}) {
     const database = path.join(root, 'scratch.db')
     db = createClient(database)
     migrate(db)
@@ -86,12 +86,13 @@ describe('createServer config persistence', () => {
       apiUrl: 'http://127.0.0.1:47700',
       database,
       apiKey,
-      dashboard: { showResourceLinks: true },
+      dashboard: source.dashboard ?? { showResourceLinks: true },
       wordpress: source.wordpress,
     }
     if (source.loadFrom) {
       fs.mkdirSync(path.dirname(source.loadFrom), { recursive: true })
       fs.writeFileSync(source.loadFrom, stringify(config))
+      if (source.readOnly) fs.chmodSync(source.loadFrom, 0o444)
       config = loadConfig(source.loadFrom)
     }
     app = await createServer({
@@ -122,6 +123,21 @@ describe('createServer config persistence', () => {
     })
     expect(google.statusCode).toBe(200)
   }
+
+  it.each(['existing', 'new', 'read-only'])('keeps managed integrations across %s server config startup', async mode => {
+    const file = path.join(root, 'managed', 'config.yaml')
+    const dashboard: CanonryConfig['dashboard'] = { managedSweeps: true, managedRunKinds: ['ga-sync'] }
+    const { authorization } = await startDashboard(mode === 'new'
+      ? { configPath: file, dashboard }
+      : { loadFrom: file, readOnly: mode === 'read-only', dashboard })
+    if (mode === 'read-only') {
+      expect(fs.statSync(file).mode & 0o777).toBe(0o444)
+      expect(loadConfig(file).dashboard).toEqual(dashboard)
+      return
+    }
+    if (mode === 'new') await useDashboard(authorization)
+    expect(loadConfig(file).dashboard).toEqual({ managedSweeps: true, managedRunKinds: [], managedIntegrationKinds: ['ga-sync'] })
+  })
 
   it('preserves current IndexNow keys across a delayed dashboard save', async () => {
     const file = path.join(root, 'indexnow', 'config.yaml')

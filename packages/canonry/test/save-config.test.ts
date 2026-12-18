@@ -372,6 +372,33 @@ test.each([undefined, null, [], ['site-audit'], ['answer-visibility', 'site-audi
   expect(fs.readFileSync(getConfigPath(), 'utf8')).toBe(original)
 })
 
+test('saves keep integration timers out of the list parsed by 7.172.0 without losing dashboard settings', () => {
+  const dashboard = {
+    extension: { label: 'preserve' }, managedSweeps: true,
+    managedRunKinds: ['site-audit', 'ga-sync'], managedIntegrationKinds: ['web-analytics-sync'],
+  }
+  fs.writeFileSync(getConfigPath(), stringify({ ...baseConfig(), dashboard }))
+  const snapshot = loadConfig()
+  const expected = { ...dashboard, managedRunKinds: ['site-audit'], managedIntegrationKinds: ['web-analytics-sync', 'ga-sync'] }
+  saveConfigPatch({}, { configPath: getConfigPath() })
+  expect(loadConfigRaw()?.dashboard).toEqual(expected)
+  saveConfig(snapshot)
+  expect(loadConfig().dashboard).toEqual(expected)
+
+  const edited = { ...expected, managedIntegrationKinds: ['gtm-sync'] }
+  fs.writeFileSync(getConfigPath(), stringify({ ...baseConfig(), dashboard: edited }))
+  saveConfigPatch(snapshot, { configPath: getConfigPath() })
+  expect(loadConfigRaw()?.dashboard).toEqual(edited)
+})
+
+test.each([{ managedIntegrationKinds: ['answer-visibility'] }, { managedIntegrationKinds: 'gtm-sync' }])('rejects invalid managedIntegrationKinds=%j without changing shared YAML', ({ managedIntegrationKinds }) => {
+  const original = stringify({ ...baseConfig(), dashboard: { managedRunKinds: ['ga-sync'], managedIntegrationKinds } })
+  fs.writeFileSync(getConfigPath(), original)
+  saveConfigPatch({})
+  expect(loadConfig).toThrow(expect.objectContaining({ code: 'CONFIG_INVALID', message: expect.stringContaining('dashboard.managedIntegrationKinds') }))
+  expect(fs.readFileSync(getConfigPath(), 'utf8')).toBe(original)
+})
+
 test.each([['site-audti'], ['research'], 'site-audit', true, [1]])('invalid managedRunKinds=%j names the key without modifying YAML', managedRunKinds => {
   const original = stringify({ ...baseConfig(), dashboard: { managedRunKinds } })
   fs.writeFileSync(getConfigPath(), original)
