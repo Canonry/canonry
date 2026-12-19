@@ -97,4 +97,11 @@ test('an input arriving is not a change: a first load reads competitor history o
   rerender({ revision: ['history-1', ['rival.example=Rival'], 'draft-none'] })
   await act(async () => {})
   expect(fetchLandscape).toHaveBeenCalledTimes(2)
+  // But one that comes back different is: the overview reloads after a
+  // competitor edit and names a new list. The hook compares it with the last
+  // known list, not with the unknown in between.
+  rerender({ revision: ['history-1', undefined, 'draft-none'] })
+  await act(async () => {})
+  rerender({ revision: ['history-1', ['other.example=Other', 'rival.example=Rival'], 'draft-none'] })
+  await waitFor(() => expect(fetchLandscape).toHaveBeenCalledTimes(3))
 })
