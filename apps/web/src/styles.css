@@ -3586,7 +3586,8 @@
   }
 
   /* An iframe can be phone-width on a desktop. Keep each saved answer
-     aligned with its query and let only a long history scroll horizontally. */
+     aligned with its query. Cells after the query keep their order: Mentioned
+     beside Cited, then the latest change, so none is pinned to a position. */
   @container (max-width: 47.5rem) {
     .app-shell-embed .query-evidence-table,
     .app-shell-embed .query-evidence-table tbody,
@@ -3599,8 +3600,6 @@
     }
     .app-shell-embed .query-evidence-table :is(td, th) { @apply block min-w-0 px-2 py-1; }
     .app-shell-embed .query-evidence-table .evidence-query-cell { @apply col-span-full w-full wrap-anywhere; }
-    .app-shell-embed .query-evidence-table .evidence-change-cell { @apply col-start-2 row-start-2; }
-    .app-shell-embed .query-evidence-table td:has(> [role="img"]) { @apply col-span-full overflow-x-auto; }
     .app-shell-embed .query-evidence-table td:last-child:empty { @apply hidden; }
     .app-shell-embed .query-evidence-preview { @apply max-w-full; }
   }
