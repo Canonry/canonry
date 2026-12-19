@@ -185,6 +185,7 @@ export async function executeGscSync(
     const rows = await fetchSearchAnalytics(accessToken, conn.propertyId, {
       startDate,
       endDate,
+      beforeRequest: assertRunning,
     })
 
     log.info('fetch.complete', { runId, projectId, rowCount: rows.length })
@@ -244,6 +245,7 @@ export async function executeGscSync(
       startDate,
       endDate,
       dimensions: ['date'],
+      beforeRequest: assertRunning,
     })
 
     // Advance the monotonic data watermark.
@@ -326,6 +328,7 @@ export async function executeGscSync(
       startDate,
       endDate,
       dimensions: ['date', 'query'],
+      beforeRequest: assertRunning,
     })
 
     const queryTotalsNow = new Date().toISOString()
