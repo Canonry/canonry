@@ -250,7 +250,8 @@ test.each([
 test.each([
   { createdAt: '2026-11-01T06:10:00Z' },
   { createdAt: '2026-10-30T05:00:00Z', enabledAt: '2026-11-01T06:10:00Z' },
-])('a corrected occurrence cannot predate creation or re-enabling at %o', timing => {
+  { createdAt: '2026-10-30T05:00:00Z', enabledAt: '2026-10-30T05:00:00Z', updatedAt: '2026-11-01T06:10:00Z' },
+])('a corrected occurrence cannot predate creation, re-enabling or a timing edit at %o', timing => {
   expect(reconciledRunAt({
     cronExpr: '30 1 * * *', timezone: 'America/New_York', nextRunAt: '2026-11-01T06:30:00.000Z', ...timing,
   })).toBe('2026-11-02T06:30:00.000Z')

@@ -115,6 +115,7 @@ export function isValidTimezone(tz: string): boolean {
 export function reconciledRunAt(schedule: ScheduleTiming & {
   nextRunAt: string | null
   createdAt?: string
+  updatedAt?: string
   enabledAt?: string | null
   lastRunAt?: string | null
   calendarDispatch?: string | null
@@ -127,26 +128,37 @@ export function reconciledRunAt(schedule: ScheduleTiming & {
   if (timezone === 'UTC' && (fields[2] === '*' || fields[4] === '*')) return nextRunAt
   const last = schedule.lastRunAt ? Date.parse(schedule.lastRunAt) : 0
   const legacyLast = schedule.calendarDispatch === schedule.lastRunAt ? 0 : last
-  const corrected = schedulerNextRun(cronExpr, timezone, new Date(nextRunAt), true, legacyLast)
+  let corrected = schedulerNextRun(cronExpr, timezone, new Date(nextRunAt), true, legacyLast)
   if (!corrected || timezone === 'UTC') return corrected
+  const active = schedule.enabledAt ?? schedule.createdAt
+  const floor = Math.max(last, active ? Date.parse(active) : 0, schedule.updatedAt ? Date.parse(schedule.updatedAt) : 0)
+  const offset = (time: number) => new CronDate(time, timezone).getUTCOffset()
+  // A legacy save in the first copy can predict tomorrow even though
+  // an earlier wall minute is still ahead in the second copy.
+  if (floor && floor < Date.parse(corrected)) {
+    const fold = (offset(floor) - offset(floor + MS_PER_CALENDAR_DAY)) * 60_000
+    if (fold > 0 && offset(floor + fold) < offset(floor)) {
+      const pending = nextRunFromCron(cronExpr, timezone, new Date(floor))
+      if (pending && pending < corrected && Date.parse(pending) <= floor + fold) corrected = pending
+    }
+  }
   const due = Date.parse(corrected)
   // A rollback may rewrite only the forecast to the second copy of a
-  // minute. Moving back to the first copy cannot predate activation or
-  // replay a recorded firing, even when this server made that firing.
-  if (due < Date.parse(nextRunAt)) {
-    const active = schedule.enabledAt ?? schedule.createdAt
-    const floor = Math.max(last, active ? Date.parse(active) : 0)
-    if (due <= floor) return nextRunFromCron(cronExpr, timezone, new Date(floor))
-  }
+  // minute. A timing edit keeps enabledAt, so the first copy must also
+  // postdate the saved revision and any previous firing.
+  if (due < Date.parse(nextRunAt) && due <= floor) return nextRunFromCron(cronExpr, timezone, new Date(floor))
   if (!legacyLast || due - last > MS_PER_CALENDAR_DAY) return corrected
   if (last >= due) return nextRunFromCron(cronExpr, timezone, new Date(last))
   // An older server could catch up the first copy of a repeated minute
   // and then save its second copy. Only unmarked firings are ambiguous.
-  const offset = (time: number) => new CronDate(time, timezone).getUTCOffset()
   const before = offset(due - MS_PER_CALENDAR_DAY)
-  const earlier = due - (before - offset(due)) * 60_000
-  if (earlier <= last && offset(earlier) === before && offset(last) !== before) {
-    return nextRunFromCron(cronExpr, timezone, new Date(due))
+  const fold = (before - offset(due)) * 60_000
+  const earlier = due - fold
+  if (earlier <= last && offset(earlier) === before) {
+    // Another legacy restart can rewrite the forecast after a catch-up.
+    // Keep all first-copy minutes through that firing closed.
+    const through = offset(last) === before ? last + fold : due
+    return nextRunFromCron(cronExpr, timezone, new Date(through))
   }
   return corrected
 }
