@@ -366,6 +366,19 @@ describe('run cancel on a managed install', () => {
   })
 })
 
+// A successful DELETE returns no body. The tool must still report success.
+describe('Aero operations that return no body', () => {
+  it('report a JSON null result after the write succeeds', async () => {
+    const calls: CallLog[] = []
+    const remove = buildAeroStateTools(ctxFor(recordingClient(calls)), { scope: AeroToolScopes.all, managedSweeps: false })
+      .find((t) => t.name === CanonryMcpToolNames.canonry_schedule_delete)
+    if (!remove) throw new Error('canonry_schedule_delete missing')
+    const result = await remove.execute('call-1', { kind: 'data-refresh' })
+    expect(calls.map((c) => c.method)).toEqual(['deleteSchedule'])
+    expect(result.content).toEqual([{ type: 'text', text: 'null' }])
+  })
+})
+
 // Aero cannot start a paid SEO refresh, so it must not be able to schedule one either.
 describe('seo-sync schedules from Aero', () => {
   function scheduleTool(calls: CallLog[]) {
