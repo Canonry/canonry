@@ -401,6 +401,53 @@ describe('CompetitorLandscape', () => {
   })
 })
 
+/** Two comparable checks of you and three pinned rivals, newest last. */
+function trendLandscape(): CompetitorLandscapeData {
+  const domains = ['canonry.example', 'alpha.example', 'beta.example', 'gamma.example']
+  const point = (runId: string, createdAt: string, shares: number[]) => ({
+    runId, createdAt, comparableToPrevious: runId !== 'run-1', mentionCredits: 20,
+    brands: domains.map((domain, index) => ({ domain, mentionCount: shares[index]! / 5, shareOfVoice: shares[index]! })),
+  })
+  return {
+    ...landscape({
+      pinned: [
+        row({ domain: 'alpha.example', label: 'Alpha', pinned: true, mentionCount: 6, shareOfVoice: 30 }),
+        row({ domain: 'beta.example', label: 'Beta', pinned: true, mentionCount: 4, shareOfVoice: 20 }),
+        row({ domain: 'gamma.example', label: 'Gamma', pinned: true, mentionCount: 2, shareOfVoice: 10 }),
+      ],
+      observed: [],
+    }),
+    trend: { truncated: false, points: [
+      point('run-1', '2026-11-21T14:00:00.000Z', [40, 30, 20, 10]),
+      point('run-2', '2026-12-05T14:00:00.000Z', [50, 25, 15, 10]),
+    ] },
+  }
+}
+
+test('charts only your line until a competitor is picked, then that one competitor beside you', () => {
+  renderLandscape({ landscape: trendLandscape() })
+  const lines = () => screen.getByRole('img', { name: /^Share of voice over time/ }).getAttribute('aria-label')!.split(', ').slice(2)
+  expect(lines()).toEqual(['Canonry'])
+  // Your line is always drawn, so your row names it and is not a control.
+  expect(within(gridRow(YOU)).queryByRole('button')).toBeNull()
+  expect(screen.getByText('Select a brand to compare its line with yours.')).toBeTruthy()
+
+  const beta = within(grid()).getByRole('button', { name: 'beta' })
+  fireEvent.click(beta)
+  expect(beta.getAttribute('aria-pressed')).toBe('true')
+  expect(lines()).toEqual(['Canonry', 'beta'])
+  // A competitor is gray; you stay blue.
+  expect(beta.querySelector<HTMLElement>('span[aria-hidden]')!.style.backgroundColor).toContain('--chart-neutral-text')
+  expect(gridRow(YOU).querySelector<HTMLElement>('span[aria-hidden]')!.style.backgroundColor).toContain('--chart-series-2')
+
+  // One competitor at a time: picking another swaps it in, picking it again clears it.
+  fireEvent.click(within(grid()).getByRole('button', { name: 'alpha' }))
+  expect(lines()).toEqual(['Canonry', 'alpha'])
+  expect(beta.getAttribute('aria-pressed')).toBe('false')
+  fireEvent.click(within(grid()).getByRole('button', { name: 'alpha' }))
+  expect(lines()).toEqual(['Canonry'])
+})
+
 test('explains unmeasured share without hiding counts', () => {
   const data = landscape({ basis: null, availability: 'not-measured', reason: 'no-competitors', pinned: [], observed: [], project: row({ surfaceClass: 'own', mentionCount: 34, shareOfVoice: 100 }) })
   const { container } = renderLandscape({ landscape: data })

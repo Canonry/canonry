@@ -31,6 +31,10 @@
     @apply text-link;
   }
 
+  .competitor-brand-static {
+    @apply cursor-default hover:text-inherit;
+  }
+
   @container (width > 57rem) {
     .competitor-frame {
       @apply grid-cols-[1.02fr_1fr] divide-x divide-y-0;

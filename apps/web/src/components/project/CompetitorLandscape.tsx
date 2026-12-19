@@ -8,7 +8,7 @@ import { mentionShareTone, METRIC_TONE_TEXT_CLASS } from '../../lib/tone-helpers
 import { Disclosure } from '../shared/Disclosure.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { DataTablePagination, useClientTable } from '../shared/DataTableControls.js'
-import { formatObservedInstantMonthDay, observedInstant } from '../shared/ChartPrimitives.js'
+import { CHART_NEUTRAL, formatObservedInstantMonthDay, observedInstant } from '../shared/ChartPrimitives.js'
 import { brandColors, brandLabels } from './brand-colors.js'
 import { CompetitorTrend } from './CompetitorTrend.js'
 import { MentionShareBar } from './MentionShareBar.js'
@@ -428,32 +428,33 @@ export function CompetitorLandscape({
   const palette = brandColors(frameRows.map(row => row.domain))
   const available = new Set(trend?.points[0]?.brands.map(brand => brand.domain))
   const eligible = frameRows.filter(row => available.has(row.domain))
+  // You are always on the chart, in blue. A competitor is gray, and drawn only
+  // once someone picks it from the table, one at a time.
   const allBrands = landscape && trend ? [landscape.project, ...eligible].map((row, index) => ({
     domain: row.domain,
     label: index ? labelFor(row.domain) : row.label.trim() || 'You',
-    color: palette(index ? row.domain : null),
+    color: index ? CHART_NEUTRAL.text : palette(null),
   })) : []
-  const selected = allBrands.find(brand => brand.domain === selectedDomain)
-  const plotted = selected && allBrands.indexOf(selected) > 2 ? [...allBrands.slice(0, 2), selected] : allBrands.slice(0, 3)
-  // A larger set may cycle the palette. The two lines on screen must never match.
-  if (plotted[2] && plotted[1]?.color === plotted[2].color) {
-    plotted[2] = { ...plotted[2], color: allBrands.find((brand, index) => index > 1 && brand.color !== plotted[1]?.color)?.color }
-  }
+  const selected = allBrands.find((brand, index) => index > 0 && brand.domain === selectedDomain)
+  const plotted = selected ? [allBrands[0]!, selected] : allBrands.slice(0, 1)
   const chartColor = (domain: string) => plotted.find(brand => brand.domain === domain)?.color
   function brandCell(row: CompetitorLandscapeRow, project = false) {
     const brand = allBrands.find(item => item.domain === row.domain)
     if (!brand) return project ? (row.label.trim() ? <>{row.label.trim()} <span className="av-of">(you)</span></> : 'You') : <BrandName row={row} />
+    const swatch = <span aria-hidden="true" style={{ backgroundColor: chartColor(row.domain) }} />
+    const name = <span>{brand.label}{project && brand.label !== 'You' ? <span className="av-of"> (you)</span> : null}</span>
+    // Your line is always drawn, so your row only names it.
+    if (project) return <span className="competitor-brand competitor-brand-static">{swatch}{name}</span>
     return (
       <button
         type="button"
         className="competitor-brand"
-        title={`Highlight ${row.domain} in the chart`}
+        title={`Compare ${row.domain} with you in the chart`}
         onKeyDown={event => { if (event.key === 'Escape') selectDomain(undefined) }}
         aria-pressed={selected?.domain === row.domain}
         onClick={() => selectDomain(selected?.domain === row.domain ? undefined : row.domain)}
       >
-        <span aria-hidden="true" style={{ backgroundColor: chartColor(row.domain) }} />
-        <span>{brand.label}{project && brand.label !== 'You' ? <span className="av-of"> (you)</span> : null}</span>
+        {swatch}{name}
       </button>
     )
   }
@@ -632,7 +633,7 @@ export function CompetitorLandscape({
           </div>
         ) : landscape || frameRows.length > 0 ? (
           <div className={trend ? 'competitor-frame' : undefined}>
-            {trend && <CompetitorTrend trend={trend} brands={plotted} scope={meta} highlighted={selected?.domain} />}
+            {trend && <CompetitorTrend trend={trend} brands={plotted} scope={meta} />}
             <div className={trend ? 'competitor-period' : undefined}>
               {trend && evidence && (
                 <div className="mb-4">
@@ -681,7 +682,7 @@ export function CompetitorLandscape({
               </table>
               {page.totalPages > 1 && <DataTablePagination page={page.page} pageSize={page.pageSize} visibleRows={page.rows.length}
                 totalRows={page.totalRows} onPageChange={page.setPage} itemLabel="competitors" />}
-              {allBrands.length > 3 && <p className="av-card-meta mt-3">Select a brand to compare its line with yours.</p>}
+              {allBrands.length > 1 && <p className="av-card-meta mt-3">Select a brand to compare its line with yours.</p>}
             </div>
           </div>
         ) : null}

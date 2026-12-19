@@ -14,11 +14,10 @@ const views = [
   { value: 'table', label: 'Check values', icon: <Table2 size={16} /> },
 ] as const
 
-export function CompetitorTrend({ trend, brands, scope, highlighted }: {
+export function CompetitorTrend({ trend, brands, scope }: {
   trend: History
   brands: Brand[]
   scope: string
-  highlighted?: string
 }) {
   const [view, setView] = useState<'chart' | 'table'>('chart')
   const points = trend.points
@@ -32,7 +31,6 @@ export function CompetitorTrend({ trend, brands, scope, highlighted }: {
   }))
   const first = points[0]!
   const last = points[points.length - 1]!
-  const highlight = brands.findIndex(brand => brand.domain === highlighted)
   const label = `Share of voice over time, ${scope}, ${brands.map(brand => brand.label).join(', ')}`
   return (
     <div className="competitor-trend">
@@ -44,7 +42,7 @@ export function CompetitorTrend({ trend, brands, scope, highlighted }: {
         <SegmentedRadioGroup label="Share history view" options={views} value={view} onChange={setView} />
       </div>
       {view === 'chart' ? (
-        <ProjectTrendPlot series={series} unit={RatioUnits.percent} highlight={highlight < 0 ? undefined : highlight} label={label} />
+        <ProjectTrendPlot series={series} unit={RatioUnits.percent} label={label} />
       ) : (
         <div className="competitor-values" tabIndex={0} role="region" aria-label="Check values">
           <table className="engine-comparison" aria-label={label}>

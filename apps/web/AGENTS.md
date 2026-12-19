@@ -1217,7 +1217,7 @@ than five brands and link to the full comparison below the evidence.
   `comparableToPrevious: false` check stays on the line and says why on hover. Offer exact values by date. Without a comparable pair show totals
   alone. The trend covers up to 50 full checks. Spot checks can still
   contribute to the period table. Simple multi-location runs form one check.
-  Show the selected project and two rivals on the chart. Keep all tracked
+  Show your line alone, in blue; a competitor's line, in gray, appears only once picked from the table, one at a time. Keep all tracked
   or eligible observed brands accessible in the paged totals table. Show the
   answer count once in the caption when both signals share it. Otherwise keep
   each count with its own base. The selected period stays in the window control.

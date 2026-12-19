@@ -516,10 +516,9 @@ export function visibilityDot(color: string | undefined, hollow = false, markers
 
 /** Each project runs at different instants. Each series is one line through
  * its own measured checks, across other projects' timestamps and setup changes. */
-export function ProjectTrendPlot({ label, series, unit = RatioUnits.fraction, highlight, columns = false }: {
+export function ProjectTrendPlot({ label, series, unit = RatioUnits.fraction, columns = false }: {
   columns?: boolean
   unit?: RatioUnit
-  highlight?: number
   label: string
   series: {
     label: string
@@ -605,8 +604,8 @@ export function ProjectTrendPlot({ label, series, unit = RatioUnits.fraction, hi
       instants.set(point.time, instant)
     }
     return (
-      <Line key={key} type="linear" name={name} dataKey={key} stroke={color} strokeOpacity={highlight == null || highlight === slot ? 1 : 0.18} strokeWidth={2.25} strokeLinecap="round" strokeLinejoin="round"
-        strokeDasharray={[undefined, '6 4', '2 4'][slot]} connectNulls dot={highlight != null && highlight !== slot ? false : visibilityDot(color, unit === RatioUnits.percent && slot !== 0, markers)} isAnimationActive={false} />
+      <Line key={key} type="linear" name={name} dataKey={key} stroke={color} strokeWidth={2.25} strokeLinecap="round" strokeLinejoin="round"
+        strokeDasharray={[undefined, '6 4', '2 4'][slot]} connectNulls dot={visibilityDot(color, unit === RatioUnits.percent && slot !== 0, markers)} isAnimationActive={false} />
     )
   })
   const data = [...instants.values()].sort((a, b) => a.time! - b.time!)
