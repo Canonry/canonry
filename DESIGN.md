@@ -55,7 +55,9 @@ Use a line for repeated checks, a ring for shares of one complete whole and
 bars for independent rates. Pair the line with totals for the same period.
 Keep the project first, names readable and units in the headings. A narrower
 layout stacks these views in reading order. The graph needs at least one
-comparable pair. Leave genuine gaps in the series and retain a table of
+comparable pair. A trend line never breaks: draw one line through every
+measured check, give a missing check no point, mark a setup change where it
+happened and say on hover why a check can't be compared. Retain a table of
 observations. Keep blue for mentions and teal for citations across Overview,
 AI Visibility and the check tables. Bar lengths always use the full scale.
 

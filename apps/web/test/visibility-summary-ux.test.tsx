@@ -187,8 +187,8 @@ test.each(['simple', 'advanced'] as const)('keeps %s comparison warnings beside 
   render(<VisibilityReportView report={report} onSelectionChange={() => {}} />)
   const chart = screen.getByRole('img', { name: /mention and citation trend/ })
   const description = document.getElementById(chart.getAttribute('aria-describedby')!)!
-  expect(description.textContent).toContain('Gaps mark changes to what was measured.')
-  expect(description.textContent).toContain('Gaps mark checks where engines or models changed or could not be verified.')
+  expect(description.textContent).toContain('Dashed marks show changes to what was measured.')
+  expect(description.textContent).toContain('Dashed marks show checks where engines or models changed or could not be verified.')
   expect(description.textContent).toContain('Older runs lack the details needed for comparison.')
   const data = screen.getByRole('table', { name: 'Non-brand queries trend data' })
   expect(within(data).getAllByRole('row')).toHaveLength(5)

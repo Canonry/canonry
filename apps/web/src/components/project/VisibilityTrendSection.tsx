@@ -735,25 +735,24 @@ function ScopedReportChanges(props: ReportTrendProps) {
 function ReportTrend(props: ReportTrendProps) {
   const { population } = props
   const descriptionId = useId()
-  const gaps: number[] = []
-  let segment = 0
+  // A trend line never breaks: each signal is one line through every measured
+  // check. A dashed mark stands where the setup changed between two checks.
+  const changes: number[] = []
   const points = population.trend.map((point, index) => {
     if (index > 0 && point.continuity.state !== 'comparable') {
-      segment += 1
-      gaps.push((Date.parse(population.trend[index - 1]!.createdAt) + Date.parse(point.createdAt)) / 2)
+      changes.push((Date.parse(population.trend[index - 1]!.createdAt) + Date.parse(point.createdAt)) / 2)
     }
     return {
       createdAt: Date.parse(point.createdAt),
-      [`mentioned-${segment}`]: point.mentionCoverage.rate,
-      [`cited-${segment}`]: point.citationCoverage.rate,
+      mentioned: point.mentionCoverage.rate,
+      cited: point.citationCoverage.rate,
     }
   })
-  const segments = Array.from({ length: segment + 1 }, (_, index) => index)
   const boundaries = new Set(population.trend.slice(1).map(point => point.continuity.state))
   const notes = [
     ...(points.length === 1 ? ['This view has one measurement point. A trend needs at least two comparable points.'] : []),
-    ...(boundaries.has('definition-changed') ? ['Gaps mark changes to what was measured.'] : []),
-    ...(boundaries.has('model-changed') ? [`Gaps mark checks where ${MODEL_BOUNDARY.toLowerCase()}`] : []),
+    ...(boundaries.has('definition-changed') ? ['Dashed marks show changes to what was measured.'] : []),
+    ...(boundaries.has('model-changed') ? [`Dashed marks show checks where ${MODEL_BOUNDARY.toLowerCase()}`] : []),
     ...(boundaries.has('legacy-unknown') ? ['Older runs lack the details needed for comparison.'] : []),
     ...(population.trend.some(point => point.citationCoverage.reason === 'evidence-incomplete') ? ['Missing citation results mean the saved evidence is incomplete.'] : []),
     // A plotted Cited point may leave out answers whose sources could not be checked; the chart says so, the table counts them.
@@ -783,16 +782,14 @@ function ReportTrend(props: ReportTrendProps) {
         <ResponsiveContainer width="100%" height="100%">
           <ComposedChart accessibilityLayer data={points} margin={VISIBILITY_MARGIN}>
             <VisibilityAxes axis={{ key: 'createdAt', values: points.map(point => point.createdAt) }} />
-            <RechartsTooltip {...CHART_TOOLTIP_STYLE} isAnimationActive={false} formatter={value => typeof value === 'number' ? formatPercent(value) : 'Not measured'} labelFormatter={value => new Date(Number(value)).toLocaleDateString()} />
-            {gaps.map((time, index) => <ReferenceLine key={index} x={time} stroke={CHART_NEUTRAL.text} strokeDasharray="3 4" />)}
-            {segments.map(index => <Fragment key={index}>
-              {leading && <VisibilityArea dataKey={`${leading.key}-${index}`} color={leading.color} segmented={segments.length > 1} />}
-              {REPORT_TREND_SERIES.map(({ key, color, label }) => visibleSeries[key] && (
-                <Line key={key} type="linear" dataKey={`${key}-${index}`} name={label} stroke={color} strokeWidth={2.25}
-                  strokeLinecap="round" strokeLinejoin="round" strokeDasharray={key === 'cited' ? '6 4' : undefined}
-                  connectNulls={false} isAnimationActive={false} dot={visibilityDot(color, key === 'cited')} />
-              ))}
-            </Fragment>)}
+            <RechartsTooltip {...CHART_TOOLTIP_STYLE} isAnimationActive={false} formatter={value => typeof value === 'number' ? formatPercent(value) : 'Not measured'} labelFormatter={value => formatSweepInstant(new Date(Number(value)).toISOString())} />
+            {changes.map((time, index) => <ReferenceLine key={index} x={time} stroke={CHART_NEUTRAL.text} strokeDasharray="3 4" />)}
+            {leading && <VisibilityArea dataKey={leading.key} color={leading.color} />}
+            {REPORT_TREND_SERIES.map(({ key, color, label }) => visibleSeries[key] && (
+              <Line key={key} type="linear" dataKey={key} name={label} stroke={color} strokeWidth={2.25}
+                strokeLinecap="round" strokeLinejoin="round" strokeDasharray={key === 'cited' ? '6 4' : undefined}
+                connectNulls isAnimationActive={false} dot={visibilityDot(color, key === 'cited')} />
+            ))}
           </ComposedChart>
         </ResponsiveContainer>
       </div>
@@ -2772,7 +2769,7 @@ export function VisibilityTrendSection({
                     strokeLinejoin="round"
                     dot={visibilityDot(color, key === MENTION_SHARE_KEY || key === CITED_KEY)}
                     activeDot={{ r: 4, strokeWidth: 2, stroke: ACTIVE_DOT_RING }}
-                    connectNulls={false}
+                    connectNulls
                     isAnimationActive={false}
                   />
                 })}

@@ -32,10 +32,13 @@ vi.mock('recharts', () => {
     // A `dot` RENDERER is invoked once per row and its output mounted, so a test
     // can prove an isolated reading is actually drawn. Recharts does this into
     // SVG that jsdom cannot meaningfully assert on; object/false dots stay inert.
-    Line: ({ dataKey, dot }: { dataKey?: string; dot?: unknown }) =>
+    // The plotted values and whether the line joins across a missing one stay
+    // observable too: a trend line never breaks.
+    Line: ({ dataKey, dot, connectNulls }: { dataKey?: string; dot?: unknown; connectNulls?: boolean }) =>
       typeof dot === 'function'
         ? (
-          <div data-testid={`dots-${dataKey}`}>
+          <div data-testid={`dots-${dataKey}`} data-connect-nulls={String(connectNulls === true)}
+            data-values={chartRows.map((row) => String(row[dataKey!] ?? '')).join(',')}>
             {chartRows.map((_, i) =>
               (dot as (p: Record<string, unknown>) => React.ReactNode)({ cx: i, cy: 1, index: i, key: `dot-${i}` }))}
           </div>
@@ -1768,6 +1771,63 @@ test('AI traffic history draws isolated GA4 readings without speckling runs', as
     // mean the run got speckled too.
     expect(dots.querySelectorAll('circle').length).toBe(1)
   })
+})
+
+/**
+ * GA4 lists only days with AI referrals. A day the API names in
+ * `measuredZeroDates` was measured as zero and plots 0, so the line runs
+ * through it instead of breaking around the next reading. A day absent from
+ * both was not measured: it gets no point, and the line joins across it.
+ */
+test('AI traffic history draws GA4 measured zero days as 0 on an unbroken line', async () => {
+  const days = ['2026-08-01', '2026-08-02', '2026-08-03', '2026-08-04', '2026-08-05', '2026-08-06', '2026-08-07']
+  const restoreFetch = mockFetch((url) => {
+    const path = url.split('?')[0]!
+    if (path.endsWith('/ga/status')) return jsonResponse({ connected: true, propertyId: 'p', clientEmail: null, lastSyncedAt: null })
+    if (path.endsWith('/ga/ai-referral-daily')) {
+      // 08-04 measured zero; 08-06 not measured at all (GA4 reported no site total).
+      return jsonResponse({
+        days: [
+          { date: '2026-08-01', sessions: 4 },
+          { date: '2026-08-02', sessions: 4 },
+          { date: '2026-08-03', sessions: 4 },
+          { date: '2026-08-05', sessions: 9 },
+          { date: '2026-08-07', sessions: 2 },
+        ],
+        measuredZeroDates: ['2026-08-04'],
+      })
+    }
+    if (path.endsWith('/projects/test-project/traffic/events')) {
+      return jsonResponse({
+        events: [], eventRows: { total: 0, returned: 0, truncated: false },
+        totals: { crawlerHits: 35, crawlerContentHits: 35, aiUserFetchHits: 7, aiReferralHits: 7, aiReferralLandedHits: 7 },
+        series: {
+          granularity: 'day', coverageStart: '2026-07-01T00:00:00.000Z',
+          trends: { crawlerContentHits: null, aiUserFetchHits: null, aiReferralLandedHits: null },
+          points: days.map((bucket) => ({
+            bucket, crawlerHits: 5, crawlerContentHits: 5, aiUserFetchHits: 1,
+            aiReferralHits: 1, aiReferralLandedHits: 1, measured: true,
+          })),
+        },
+      })
+    }
+    return jsonResponse({ sources: [{ id: 's1', status: 'connected' }] })
+  })
+  onTestFinished(restoreFetch)
+
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <QueryClientProvider client={queryClient}>
+      <AiTrafficHistoryPanel projectName="test-project" sinceMinutes={43200} />
+    </QueryClientProvider>,
+  )
+
+  await waitFor(() => expect(screen.getByTestId('dots-ga4Visits').getAttribute('data-values')).toBe('4,4,4,0,9,,2'))
+  const line = screen.getByTestId('dots-ga4Visits')
+  expect(line.getAttribute('data-connect-nulls')).toBe('true')
+  // 9 sits beside the measured zero, so it is on the line, not a lone dot. 2
+  // stands alone beside the unmeasured day and keeps its dot.
+  expect(line.querySelectorAll('circle')).toHaveLength(1)
 })
 
 /**

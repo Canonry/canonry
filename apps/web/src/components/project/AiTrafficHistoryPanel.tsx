@@ -372,7 +372,7 @@ function VisitsPanel({ source, rows, monthly, height, showXAxis, showTrend, unme
                   stroke={color} strokeWidth={1.3} strokeDasharray="5 4" connectNulls />
           )}
           {!server && (
-            <Line type="monotone" dataKey="ga4Visits" name={GA4_VISITS_NAME} connectNulls={false}
+            <Line type="monotone" dataKey="ga4Visits" name={GA4_VISITS_NAME} connectNulls
                   stroke={color} strokeWidth={2}
                   dot={isolatedPointDot(valuesOf('ga4Visits'), color)} />
           )}
@@ -463,11 +463,15 @@ export function AiTrafficHistoryPanel({
     return raw ?? []
   }, [events.data])
 
-  // GA4 days with no referrals are ABSENT, not zero, so a missing day is null
-  // rather than 0: the line breaks instead of implying a measured zero.
+  // GA4 lists only days with referrals. The API names the absent days it
+  // measured as zero, which read 0. Any other absent day was not measured: it
+  // gets no point, and the line runs on past it (a trend line never breaks).
   const gaByDate = useMemo(() => {
     const dto = gaConnected ? gaDaily.data as GA4AiReferralDailyDto | undefined : undefined
-    return new Map((dto?.days ?? []).map((d) => [d.date, d.sessions]))
+    return new Map([
+      ...(dto?.measuredZeroDates ?? []).map((date) => [date, 0] as const),
+      ...(dto?.days ?? []).map((d) => [d.date, d.sessions] as const),
+    ])
   }, [gaConnected, gaDaily.data])
   // Fitted server side over complete GA4 days. GA4 counted the same way the
   // whole time, so its line can span days the server count cannot.

@@ -848,7 +848,6 @@ function BingPerformanceCard({
         inverted: 'inverted' in metric ? metric.inverted : undefined,
         formatValue: metric.format,
         trend: showTrend && metric.key !== 'position' ? data.trends[metric.key] : null,
-        connectNulls: metric.key === 'position',
       })),
       ...(selected.includes(BING_INDEXED_KEY) && bingIndexed
         ? [

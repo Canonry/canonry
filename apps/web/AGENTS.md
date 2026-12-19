@@ -1212,9 +1212,9 @@ than five brands and link to the full comparison below the evidence.
   a historical row into the latest-only `EvidenceTable`; use its returned
   `sampleUrls` when showing source evidence.
 - The comparison pairs the server's dated `trend.points` with period totals.
-  Use `ProjectTrendPlot` in percent units, oldest first, with gaps for
-  `comparableToPrevious: false` and null values. Never interpolate an empty
-  period. Offer exact values by date. Without a comparable pair show totals
+  Use `ProjectTrendPlot` in percent units, oldest first, as one unbroken line
+  per brand: a null value gets no point and the line runs on, and a
+  `comparableToPrevious: false` check stays on the line and says why on hover. Offer exact values by date. Without a comparable pair show totals
   alone. The trend covers up to 50 full checks. Spot checks can still
   contribute to the period table. Simple multi-location runs form one check.
   Show the selected project and two rivals on the chart. Keep all tracked

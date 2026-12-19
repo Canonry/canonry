@@ -1,0 +1,68 @@
+import { RatioUnits } from '@canonry/canonry-contracts'
+import { cleanup, render, screen } from '@testing-library/react'
+import type { ReactNode } from 'react'
+import { afterEach, expect, test, vi } from 'vitest'
+
+// Recharts draws nothing measurable in jsdom. The stub keeps what this chart
+// decides observable: which lines it draws, the values on each, and the hover
+// label for every check.
+vi.mock('recharts', async importOriginal => {
+  const actual = await importOriginal<Record<string, unknown>>()
+  const { createContext, useContext } = await import('react')
+  type Row = Record<string, number>
+  const Rows = createContext<Row[]>([])
+  const nul = () => null
+  return {
+    ...actual,
+    ResponsiveContainer: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+    ComposedChart: ({ children, data = [] }: { children?: ReactNode; data?: Row[] }) =>
+      <Rows.Provider value={data}><svg>{children}</svg></Rows.Provider>,
+    CartesianGrid: nul,
+    XAxis: nul,
+    YAxis: nul,
+    Tooltip: function Tooltip({ labelFormatter }: { labelFormatter?: (value: unknown) => ReactNode }) {
+      return <foreignObject>{useContext(Rows).map(row => <p key={row.time} data-hover={row.time}>{labelFormatter?.(row.time)}</p>)}</foreignObject>
+    },
+    Line: function Line({ dataKey }: { dataKey: string }) {
+      const values = useContext(Rows).flatMap(row => row[dataKey] === undefined ? [] : [row[dataKey]])
+      return <g data-line={dataKey} data-values={values.join(',')} />
+    },
+  }
+})
+
+import { ProjectTrendPlot } from '../src/components/shared/ChartPrimitives.js'
+
+afterEach(cleanup)
+
+const at = (iso: string) => Date.parse(iso)
+const checks = ['2026-11-07T14:05:00Z', '2026-11-21T14:02:00Z', '2026-12-05T14:10:00Z', '2026-12-19T14:01:00Z'].map(at)
+
+test('draws each series as one unbroken line through every measured check, and says on hover why a check is not compared', () => {
+  render(<ProjectTrendPlot label="Share of voice over time" unit={RatioUnits.percent} series={[
+    // You: the second check came with new AI models; the third measured nothing.
+    { label: 'You', slot: 0, color: 'var(--chart-series-1)', points: [
+      { time: checks[0]!, rate: 12.5, continuity: 'comparable' },
+      { time: checks[1]!, rate: 20, continuity: 'model-changed' },
+      { time: checks[2]!, rate: null, continuity: 'comparable' },
+      { time: checks[3]!, rate: 25, continuity: 'comparable' },
+    ] },
+    // A competitor measured on every check, with a changed query set on the last.
+    { label: 'toteme.com', slot: 1, color: 'var(--chart-neutral-text)', points: [
+      { time: checks[0]!, rate: 30, continuity: 'comparable' },
+      { time: checks[1]!, rate: 27.5, continuity: 'model-changed' },
+      { time: checks[2]!, rate: 25, continuity: 'comparable' },
+      { time: checks[3]!, rate: 22.5, continuity: 'definition-changed' },
+    ] },
+  ]} />)
+
+  const chart = screen.getByRole('img', { name: 'Share of voice over time' })
+  const lines = [...chart.querySelectorAll<SVGGElement>('[data-line]')].map(line => [line.dataset.line, line.dataset.values])
+  // One line per series. The missing check gets no point; the line runs on to the next one.
+  expect(lines).toEqual([['line-0', '12.5,20,25'], ['line-1', '30,27.5,25,22.5']])
+
+  const hover = (time: number) => chart.querySelector(`[data-hover="${time}"]`)!.textContent
+  expect(hover(checks[1]!)).toMatch(/· New AI models, so not compared with the check before$/)
+  expect(hover(checks[3]!)).toMatch(/· Queries changed, so not compared with the check before$/)
+  expect(hover(checks[0]!)).not.toContain('not compared')
+  expect(hover(checks[2]!)).not.toContain('not compared')
+})

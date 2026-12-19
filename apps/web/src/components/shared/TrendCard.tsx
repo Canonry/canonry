@@ -545,14 +545,14 @@ export function TrendCard({
                   />
                   {showPrevious && (
                     <Line type={lineType} dataKey={SERIES.previous} stroke={LINE} strokeOpacity={0.65} strokeWidth={1.5} strokeDasharray="4 4"
-                          dot={false} activeDot={{ r: 3, strokeWidth: 0, fill: LINE }} connectNulls={false}
+                          dot={false} activeDot={{ r: 3, strokeWidth: 0, fill: LINE }} connectNulls
                           isAnimationActive={animate} animationDuration={320} animationEasing="ease-out" />
                   )}
                   {showCurrent && (
                     <Line type={lineType} dataKey={SERIES.current} stroke={LINE} strokeWidth={2.25}
                           dot={lineType === 'linear' ? { r: 3, strokeWidth: 0, fill: LINE } : false}
                           activeDot={{ r: 5, strokeWidth: 2, stroke: LINE, fill: 'var(--color-bg)' }}
-                          connectNulls={false} isAnimationActive={animate} animationDuration={320} animationEasing="ease-out" />
+                          connectNulls isAnimationActive={animate} animationDuration={320} animationEasing="ease-out" />
                   )}
                 </ComposedChart>
               </ResponsiveContainer>

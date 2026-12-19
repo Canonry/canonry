@@ -544,7 +544,7 @@ export function StackedSeriesChart({ input, baseline, baselineLabel, label, heig
             })}
             {showBaseline && baselineLabel && (
               <Line type="monotone" dataKey={BASELINE_DATA_KEY} name={BASELINE_DATA_KEY} stroke={CHART_NEUTRAL.textFaint}
-                    strokeWidth={1.5} strokeDasharray="5 4" dot={false} connectNulls={false} />
+                    strokeWidth={1.5} strokeDasharray="5 4" dot={false} connectNulls />
             )}
           </ComposedChart>
         </ResponsiveContainer>

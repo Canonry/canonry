@@ -2,9 +2,9 @@ import { formatPercent, RatioUnits, type CompetitorLandscapeResponse } from '@ca
 import { ChartLine, Table2 } from 'lucide-react'
 import { useState } from 'react'
 
-import { formatObservedInstantMonthDay, observedInstant, ProjectTrendPlot } from '../shared/ChartPrimitives.js'
+import { ProjectTrendPlot } from '../shared/ChartPrimitives.js'
 import { SegmentedRadioGroup } from '../shared/SegmentedRadioGroup.js'
-import { formatSweepInstant } from '../../lib/format-helpers.js'
+import { formatSweepDay, formatSweepInstant } from '../../lib/format-helpers.js'
 
 type History = NonNullable<CompetitorLandscapeResponse['trend']>
 type Brand = { domain: string; label: string; color?: string }
@@ -32,7 +32,6 @@ export function CompetitorTrend({ trend, brands, scope, highlighted }: {
   }))
   const first = points[0]!
   const last = points[points.length - 1]!
-  const date = (value: string) => formatObservedInstantMonthDay(observedInstant(value))
   const highlight = brands.findIndex(brand => brand.domain === highlighted)
   const label = `Share of voice over time, ${scope}, ${brands.map(brand => brand.label).join(', ')}`
   return (
@@ -40,7 +39,7 @@ export function CompetitorTrend({ trend, brands, scope, highlighted }: {
       <div className="flex items-start justify-between gap-2">
         <div>
           <h3 className="text-heading-16 text-heading">Share of voice over time</h3>
-          <p className="av-card-meta mt-1">{trend.truncated ? 'Last ' : ''}{points.length} checks · {date(first.createdAt)} – {date(last.createdAt)}</p>
+          <p className="av-card-meta mt-1">{trend.truncated ? 'Last ' : ''}{points.length} checks · {formatSweepDay(first.createdAt)} to {formatSweepDay(last.createdAt)}</p>
         </div>
         <SegmentedRadioGroup label="Share history view" options={views} value={view} onChange={setView} />
       </div>
@@ -63,7 +62,7 @@ export function CompetitorTrend({ trend, brands, scope, highlighted }: {
         </div>
       )}
       {trend.truncated && <p className="av-card-meta">History is limited to the latest 50 checks and 100 competitors. Shares include the full comparison set.</p>}
-      {points.some((point, index) => index > 0 && !point.comparableToPrevious) && <p className="av-card-meta">Gaps separate checks that can’t be compared.</p>}
+      {points.some((point, index) => index > 0 && !point.comparableToPrevious) && <p className="av-card-meta">Some checks can’t be compared with the one before. Hover a point to see which.</p>}
     </div>
   )
 }

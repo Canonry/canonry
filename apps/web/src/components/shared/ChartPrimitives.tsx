@@ -28,7 +28,18 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import type { ObservedInstant } from '../../lib/format-helpers.js'
+import { formatSweepInstant, type ObservedInstant } from '../../lib/format-helpers.js'
+
+/** Why a check can't be compared with the one before, in the words the hover box uses. */
+const CONTINUITY_REASONS: Record<string, string> = {
+  'model-changed': 'New AI models',
+  'definition-changed': 'Queries changed',
+  'legacy-unknown': 'Older check without its setup',
+}
+
+function continuityReason(continuity: string): string {
+  return CONTINUITY_REASONS[continuity] ?? 'Setup changed'
+}
 
 // Re-export Recharts components that pages may need directly
 export {
@@ -267,7 +278,7 @@ export interface TrendChartSeries {
   inverted?: boolean
   formatValue?: (value: number) => string
   formatTick?: (value: number) => string
-  /** A standing level (indexed pages) persists across a missed reading, so its line bridges the gap. */
+  /** A trend line never breaks: it joins across a missed reading unless this is `false`. */
   connectNulls?: boolean
   /** Preserve isolated readings when missing neighbors leave no line segment. */
   showPoints?: boolean
@@ -436,7 +447,7 @@ export function MultiAxisTrendChart({
             strokeWidth={2}
             dot={s.showPoints ? { r: 2, strokeWidth: 0, fill: s.color } : false}
             activeDot={{ r: 3 }}
-            connectNulls={s.connectNulls ?? false}
+            connectNulls={s.connectNulls ?? true}
             isAnimationActive={false}
           />
         ))}
@@ -472,18 +483,19 @@ export function VisibilityAxes({ axis, unit, rateTicks }: {
 }
 
 /** Fill only the leading visible signal, with the same missing points as its line. */
-export function VisibilityArea({ dataKey, color, segmented = false }: { dataKey: string; color: string; segmented?: boolean }) {
+export function VisibilityArea({ dataKey, color }: { dataKey: string; color: string }) {
   const id = useId()
+  // The fill follows its line, which never breaks, so it connects across missing checks too.
   return <>
-    {!segmented && <defs>
+    <defs>
       <linearGradient id={id} x1="0" x2="0" y1="0" y2="1">
         <stop offset="0" stopColor={color} stopOpacity={0.18} />
         <stop offset="1" stopColor={color} stopOpacity={0.008} />
       </linearGradient>
-    </defs>}
-    <Area type="linear" dataKey={dataKey} stroke="none" baseValue={0} fill={segmented ? color : `url(#${id})`}
-      fillOpacity={segmented ? 0.075 : 1} dot={false} activeDot={false} tooltipType="none" legendType="none"
-      connectNulls={false} isAnimationActive={false} />
+    </defs>
+    <Area type="linear" dataKey={dataKey} stroke="none" baseValue={0} fill={`url(#${id})`}
+      dot={false} activeDot={false} tooltipType="none" legendType="none"
+      connectNulls isAnimationActive={false} />
   </>
 }
 
@@ -502,8 +514,8 @@ export function visibilityDot(color: string | undefined, hollow = false, markers
   }
 }
 
-/** Each project runs at different instants. Connect across other projects'
- * timestamps only within one continuous, measured series. */
+/** Each project runs at different instants. Each series is one line through
+ * its own measured checks, across other projects' timestamps and setup changes. */
 export function ProjectTrendPlot({ label, series, unit = RatioUnits.fraction, highlight, columns = false }: {
   columns?: boolean
   unit?: RatioUnit
@@ -573,35 +585,43 @@ export function ProjectTrendPlot({ label, series, unit = RatioUnits.fraction, hi
     )
   }
   const instants = new Map<number, Record<string, number>>()
-  const lines = series.flatMap(({ label: name, slot, points, color }) => {
-    const keys = new Set<string>()
+  // One unbroken line per series through every measured check: a trend line
+  // never breaks. A missing check gets no point, and a check that can't be
+  // compared with the one before stays on the line and says why on hover.
+  const unlike = new Map<number, string[]>()
+  const lines = series.map(({ label: name, slot, points, color }) => {
     const markers = new Map<number, 'last' | 'gap'>()
-    let segment = 0
+    const key = `line-${slot}`
+    const measured = points.filter(point => point.rate !== null)
     for (const [index, point] of points.entries()) {
-      if (point.continuity !== 'comparable' || point.rate === null) segment++
       if (point.rate === null) continue
-      const next = points.at(index + 1)
-      if (!next) markers.set(point.time, 'last')
-      else if (unit === RatioUnits.percent && points.length <= 10) markers.set(point.time, 'gap')
-      else if (next.continuity !== 'comparable' || next.rate === null || (index > 0 && (point.continuity !== 'comparable' || points[index - 1]?.rate === null))) markers.set(point.time, 'gap')
-      const key = `line-${slot}-${segment}`
-      keys.add(key)
+      if (point === measured.at(-1)) markers.set(point.time, 'last')
+      else if (unit === RatioUnits.percent && measured.length <= 10) markers.set(point.time, 'gap')
+      if (index > 0 && point.continuity !== 'comparable') {
+        unlike.set(point.time, [...(unlike.get(point.time) ?? []), continuityReason(point.continuity)])
+      }
       const instant = instants.get(point.time) ?? { time: point.time }
       instant[key] = point.rate
       instants.set(point.time, instant)
     }
-    return [...keys].map(key => (
+    return (
       <Line key={key} type="linear" name={name} dataKey={key} stroke={color} strokeOpacity={highlight == null || highlight === slot ? 1 : 0.18} strokeWidth={2.25} strokeLinecap="round" strokeLinejoin="round"
         strokeDasharray={[undefined, '6 4', '2 4'][slot]} connectNulls dot={highlight != null && highlight !== slot ? false : visibilityDot(color, unit === RatioUnits.percent && slot !== 0, markers)} isAnimationActive={false} />
-    ))
+    )
   })
   const data = [...instants.values()].sort((a, b) => a.time! - b.time!)
+  const hoverLabel = (value: unknown) => {
+    const time = Number(value)
+    const when = formatSweepInstant(new Date(time).toISOString())
+    const reasons = [...new Set(unlike.get(time) ?? [])]
+    return reasons.length > 0 ? `${when} · ${reasons.join(', ')}, so not compared with the check before` : when
+  }
   return (
     <div role="img" aria-label={label} className="visibility-plot h-[216px] w-full">
       <ResponsiveContainer width="100%" height="100%">
         <ComposedChart accessibilityLayer data={data} margin={VISIBILITY_MARGIN}>
           <VisibilityAxes unit={unit} rateTicks={rateTicks} axis={{ key: 'time', values: data.map(point => point.time!) }} />
-          <RechartsTooltip {...CHART_TOOLTIP_STYLE} contentStyle={tooltipStyle} labelFormatter={value => new Date(Number(value)).toLocaleString()}
+          <RechartsTooltip {...CHART_TOOLTIP_STYLE} contentStyle={tooltipStyle} labelFormatter={hoverLabel}
             formatter={value => typeof value === 'number' ? formatPercent(value, unit) : 'Not measured'} />
           {lines}
         </ComposedChart>

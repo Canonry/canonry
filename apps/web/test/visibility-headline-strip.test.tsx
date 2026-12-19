@@ -465,9 +465,9 @@ describe('headline strip', () => {
     expect([mentioned.checked, mentioned.disabled, cited.checked, cited.disabled]).toEqual([false, false, true, true])
   })
 
-  it('omits an unchecked series from every continuity segment and draws Cited dashed with hollow dots', () => {
+  it('keeps each signal one unbroken line across a model change, omits an unchecked series and draws Cited dashed with hollow dots', () => {
     const report = headlineReport({ comparison: MOVED })
-    // A model change between the two sweeps splits the trend into two segments.
+    // A model change between the two sweeps is marked on the chart, never a break in its lines.
     report.populations[0]!.trend[1]!.continuity = { state: 'model-changed', comparedRunId: 'run-1' }
     render(<VisibilityReportView report={report} onSelectionChange={() => {}} />)
     const chart = screen.getByRole('img', { name: 'Non-brand queries mention and citation trend' })
@@ -476,20 +476,20 @@ describe('headline strip', () => {
       return { ...line.dataset, dotFill: dot.getAttribute('fill'), dotDasharray: dot.getAttribute('stroke-dasharray') }
     })
     const fills = () => [...chart.querySelectorAll('[data-fill]')].map(area => area.getAttribute('data-fill'))
-    const mentioned = (segment: number) => ({ line: `mentioned-${segment}`, stroke: CHART_SERIES_COLORS[1], dasharray: '', dotFill: CHART_SERIES_COLORS[1], dotDasharray: 'none' })
-    const cited = (segment: number) => ({ line: `cited-${segment}`, stroke: CHART_TONE.positive, dasharray: '6 4', dotFill: 'var(--chart-tooltip-bg)', dotDasharray: 'none' })
-    expect(lines()).toEqual([mentioned(0), cited(0), mentioned(1), cited(1)])
-    expect(fills()).toEqual(['mentioned-0', 'mentioned-1'])
+    const mentioned = { line: 'mentioned', stroke: CHART_SERIES_COLORS[1], dasharray: '', dotFill: CHART_SERIES_COLORS[1], dotDasharray: 'none' }
+    const cited = { line: 'cited', stroke: CHART_TONE.positive, dasharray: '6 4', dotFill: 'var(--chart-tooltip-bg)', dotDasharray: 'none' }
+    expect(lines()).toEqual([mentioned, cited])
+    expect(fills()).toEqual(['mentioned'])
     expect(chart.querySelector('[data-break]')?.getAttribute('data-break')).toBe(String(Date.parse('2026-09-10T00:00:00Z')))
 
     const legend = screen.getByRole('group', { name: 'Trend legend' })
     fireEvent.click(within(legend).getByRole('checkbox', { name: 'Cited' }))
-    expect(lines()).toEqual([mentioned(0), mentioned(1)])
+    expect(lines()).toEqual([mentioned])
 
     fireEvent.click(within(legend).getByRole('checkbox', { name: 'Cited' }))
     fireEvent.click(within(legend).getByRole('checkbox', { name: 'Mentioned' }))
-    expect(lines()).toEqual([cited(0), cited(1)])
-    expect(fills()).toEqual(['cited-0', 'cited-1'])
+    expect(lines()).toEqual([cited])
+    expect(fills()).toEqual(['cited'])
   })
 
   it('draws breakdown bars at the server rate and omits them for a null rate', () => {
@@ -547,8 +547,8 @@ describe('headline strip', () => {
     const chart = screen.getByRole('img', { name: 'Non-brand queries mention and citation trend' })
     // Before the rule, the displayed sweep's citation rate was withheld and drew no point.
     expect(JSON.parse(chart.querySelector<HTMLElement>('[data-points]')!.dataset.points!)).toEqual([
-      { createdAt: Date.parse(PREVIOUS_RUN.createdAt), 'mentioned-0': 0.75, 'cited-0': earlierPlotted },
-      { createdAt: Date.parse(DISPLAYED_RUN_AT), 'mentioned-0': 0.5, 'cited-0': 0.5 },
+      { createdAt: Date.parse(PREVIOUS_RUN.createdAt), mentioned: 0.75, cited: earlierPlotted },
+      { createdAt: Date.parse(DISPLAYED_RUN_AT), mentioned: 0.5, cited: 0.5 },
     ])
     const note = 'Missing citation results mean the saved evidence is incomplete.'
     const describedBy = chart.getAttribute('aria-describedby')
