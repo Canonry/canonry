@@ -46,7 +46,7 @@ import { fetchLocationReviews, persistReviewObservation } from './gbp-reviews.js
 import type { ReviewFetchContext } from './gbp-reviews.js'
 import { createLogger } from './logger.js'
 import { claimSyncRun, requireRunningSync, syncRunInState, SyncRunStopped } from './sync-claim.js'
-import { googleRunFailure, startRunOutcome, withOutcomeReason, type RunOutcome } from './sync-outcome.js'
+import { googleRunFailure, startRunOutcome, syncStopped, withOutcomeReason, type RunOutcome } from './sync-outcome.js'
 
 const MS_PER_DAY = 86_400_000
 
@@ -588,7 +588,7 @@ export async function executeGbpSync(
     const status = errors.size === 0 ? RunStatuses.completed : okCount > 0 ? RunStatuses.partial : RunStatuses.failed
     const error = errors.size === 0 ? null : serializeRunError(buildRunErrorFromMessages(errors))
     const finished = db.update(runs).set({ status, error, finishedAt: new Date().toISOString() }).where(running).run()
-    if (finished.changes !== 1) return false
+    if (finished.changes !== 1) return syncStopped(reportOutcome)
 
     log.info('sync.done', { runId, projectId, ok: okCount, failed: errors.size })
     const counts = { rows: rowsWritten, items: okCount, failures: errors.size }
@@ -599,12 +599,12 @@ export async function executeGbpSync(
     if (reviews) reportReviews(reviews)
     return true
   } catch (err) {
-    if (err instanceof SyncRunStopped) return false
+    if (err instanceof SyncRunStopped) return syncStopped(reportOutcome)
     const errorMsg = describeError(err)
     const finished = db.update(runs)
       .set({ status: RunStatuses.failed, error: serializeRunError({ message: errorMsg }), finishedAt: new Date().toISOString() })
       .where(running).run()
-    if (finished.changes !== 1) return false
+    if (finished.changes !== 1) return syncStopped(reportOutcome)
     log.error('sync.failed', { runId, projectId, error: errorMsg })
     reportOutcome({ status: OutcomeStatuses.failed, ...gbpRunFailure(err) })
     throw err

@@ -1375,6 +1375,59 @@ describe('executeGbpSync outcome telemetry', () => {
     }
   })
 
+  // Each case stops at a different place: the profile write's run check, a
+  // request that fails after the cancel, and the final run write.
+  test.each([
+    ['while Google lists its locations', 'answers'],
+    ['while Google lists its locations', 'fails'],
+    ['while a location loads', 'answers'],
+  ] as const)('reports a sync cancelled %s as cancelled, once, when the request %s', async (when, answer) => {
+    const { db, tmpDir } = createTempDb()
+    try {
+      seedProject(db)
+      seedRun(db, 'run_1')
+      const cancel = () => db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: new Date().toISOString() }).where(eq(runs.id, 'run_1')).run()
+      if (when === 'while a location loads') {
+        fetchDailyMetricsMock.mockImplementationOnce(async () => {
+          cancel()
+          return []
+        })
+      } else {
+        listLocationsMock.mockImplementationOnce(async () => {
+          cancel()
+          if (answer === 'fails') throw new GbpApiError('Backend Error', 500, null, {})
+          return [listedLocation()]
+        })
+      }
+
+      await expect(executeGbpSync(db, 'run_1', 'proj_gbp', { config: testConfig() })).resolves.toBe(false)
+
+      expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({ status: RunStatuses.cancelled, error: null })
+      expect(outcomes()).toEqual([[
+        { operationId: expect.stringMatching(/^[0-9a-f-]{36}$/), feature: 'gbp', operation: 'sync', trigger: 'manual', status: 'cancelled', reasonCode: 'CANCELLED_BY_USER', durationBucket: 'under_1s' },
+        { errorCode: 'CANCELLED_BY_USER' },
+      ]])
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  test('reports nothing for a sync cancelled before it started', async () => {
+    const { db, tmpDir } = createTempDb()
+    try {
+      seedProject(db)
+      seedRun(db, 'run_1')
+      db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: new Date().toISOString() }).where(eq(runs.id, 'run_1')).run()
+
+      await expect(executeGbpSync(db, 'run_1', 'proj_gbp', { config: testConfig() })).resolves.toBe(false)
+
+      expect(listLocationsMock).not.toHaveBeenCalled()
+      expect(outcomes()).toEqual([])
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+
   test('reports the reviews Business Profile returned, and a transient v4 failure by its HTTP class', async () => {
     const { db, tmpDir } = createTempDb()
     try {
