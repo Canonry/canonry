@@ -197,6 +197,27 @@ describe('search_console sync outcome', () => {
     ])
   })
 
+  it.each([0, 1, 2])('stops paging Search Console once its run is cancelled during request %i of 3', async (cancelAt) => {
+    const db = setup()
+    let call = 0
+    fetchSearchAnalyticsMock.mockImplementation(async (_token: string, _property: string, opts: { dimensions?: string[]; beforeRequest?: () => void }) => {
+      if (!opts.beforeRequest) throw new Error('Each Search Console request must check its run before every page')
+      opts.beforeRequest()
+      if (call++ === cancelAt) {
+        db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: NOW }).where(eq(runs.id, 'run_1')).run()
+        // The next page of the same request.
+        opts.beforeRequest()
+      }
+      return opts.dimensions ? [] : [searchRow('https://harborline.example.com/')]
+    })
+    await expect(executeGscSync(db, 'run_1', 'proj_gsc', { config: config() })).resolves.toBe(false)
+    expect(fetchSearchAnalyticsMock).toHaveBeenCalledTimes(cancelAt + 1)
+    expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({ status: RunStatuses.cancelled, finishedAt: NOW })
+    expect(featureCompleted()).toEqual([
+      expect.objectContaining({ status: 'cancelled', reasonCode: 'CANCELLED_BY_USER' }), { errorCode: 'CANCELLED_BY_USER' },
+    ])
+  })
+
   it('reports a property with no search data as skipped', async () => {
     const db = setup({ trigger: 'scheduled' })
     fetchSearchAnalyticsMock.mockResolvedValue([])
