@@ -776,7 +776,9 @@ function useGaActivity(projectName: string, trafficWindow: GaOverviewWindow | 'a
       // stop before the days GA4 is still filling. Channels and landing pages
       // read those same days, so one page never shows two different "last 30
       // days". An explicit range sums daily rows, so its users total is null;
-      // the page shows the overview's users instead.
+      // the page shows the overview's users instead. The window goes with the
+      // dates: dates alone read as all history, which /ga/traffic answers over
+      // the whole sync period on the day a property is first synced.
       // The GA4 overview has no 'all' window; the page never offers one.
       // A server too old for the read leaves the plain figures in its place.
       const overviewRead = queryClient.fetchQuery({
@@ -794,7 +796,7 @@ function useGaActivity(projectName: string, trafficWindow: GaOverviewWindow | 'a
             client: heyClient,
             path: { name: projectName },
             query: span?.startDate && span.endDate
-              ? { startDate: span.startDate, endDate: span.endDate }
+              ? { window: windowParam, startDate: span.startDate, endDate: span.endDate }
               : windowParam ? { window: windowParam } : undefined,
           }),
           staleTime: TRAFFIC_STALE_MS,

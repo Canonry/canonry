@@ -431,8 +431,10 @@ test('channels and landing pages read the same complete days the Site traffic ca
   renderActivitySection()
 
   const channels = await waitFor(() => sectionByHeading('Traffic by channel'))
-  // One period on the page: the overview's complete days, Mar 1 to Mar 30.
-  expect(trafficReads).toEqual([{ startDate: '2026-03-01', endDate: '2026-03-30' }])
+  // One period on the page: the overview's complete days, Mar 1 to Mar 30. The
+  // window rides along: dates alone read as all history, which the server can
+  // answer over the whole sync period on a property's first sync day.
+  expect(trafficReads).toEqual([{ window: '30d', startDate: '2026-03-01', endDate: '2026-03-30' }])
   const span = `Mar 1 to ${shownDay('Mar 30', 2026)}`
   expect(within(channels).getByText(span)).toBeTruthy()
   expect(within(sectionByHeading('Landing pages')).getByText(span)).toBeTruthy()
