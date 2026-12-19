@@ -388,6 +388,22 @@ test('the client Queries route renders the client query list only under the gran
   expect(fallback).toContain('AI answers over time')
 })
 
+test('the embedded project list names only the columns it shows, with no query class', async () => {
+  const heading = (page: HTMLElement) => page.querySelector('.overview-project-heading h2')?.textContent
+  const help = (page: HTMLElement) => page.querySelector('.overview-project-heading .info-tooltip-trigger')?.getAttribute('aria-label') ?? ''
+  const app = document.createElement('div')
+  app.innerHTML = await renderAt('/')
+  // The app's list shows non-brand rates, so it names that class.
+  expect(heading(app)).toBe('Projects · Non-brand queries')
+  expect(help(app)).toContain('Mentioned and cited rates use non-brand queries.')
+
+  const embed = document.createElement('div')
+  embed.innerHTML = await renderAt('/', { enabled: true })
+  expect(within(embed).getByText('Last run')).toBeTruthy()
+  expect(heading(embed)).toBe('Projects')
+  expect(help(embed)).toBe('Latest check for each project. Last run shows how that check finished. Competitors cited is how often answers cite a tracked competitor\'s site, across all queries. A dash means unmeasured. Expand a row for its query changes.')
+})
+
 test('embed hides the overview competitor and query managers', async () => {
   const embed = await renderAt('/projects/project_citypoint', { enabled: true })
   const operator = await renderAt('/projects/project_citypoint')

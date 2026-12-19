@@ -550,8 +550,11 @@ export function OverviewPage() {
               }
             }}>
               <div className="overview-project-heading">
-                <h2>Projects <span className="text-label-13 text-secondary">· Non-brand queries</span></h2>
-                <InfoTooltip text="Latest check for each project. Mentioned and cited rates use non-brand queries. Competitors cited is how often answers cite a tracked competitor's site, across all queries. A dash means unmeasured. Expand a row for other query classes and changes." />
+                {/* An embed shows no rates or query classes, only Last run and Competitors cited. */}
+                <h2>Projects{!isEmbed() && <> <span className="text-label-13 text-secondary">· Non-brand queries</span></>}</h2>
+                <InfoTooltip text={isEmbed()
+                  ? "Latest check for each project. Last run shows how that check finished. Competitors cited is how often answers cite a tracked competitor's site, across all queries. A dash means unmeasured. Expand a row for its query changes."
+                  : "Latest check for each project. Mentioned and cited rates use non-brand queries. Competitors cited is how often answers cite a tracked competitor's site, across all queries. A dash means unmeasured. Expand a row for other query classes and changes."} />
                 <Button className="ml-auto text-label-13" type="button" size="sm" variant="outline" ref={filterTrigger} aria-expanded={filtersOpen}
                   title="Search, filter and sort projects" onClick={() => setFiltersOpen(!filtersOpen)}>
                   {filtersActive ? `${table.totalRows} of ${projects.length} projects` : 'All projects'}
