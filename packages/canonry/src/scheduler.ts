@@ -25,6 +25,7 @@ import {
   siteAuditRequestIdentity,
   siteAuditScheduleChecks,
   describeError,
+  FeatureNames,
   type FeatureCompletedProperties,
   type OutcomeReasonCode,
   type OutcomeTrigger,
@@ -33,6 +34,7 @@ import { reserveRefreshes, type RefreshRevision } from './refresh-queue.js'
 import { createLogger } from './logger.js'
 import { createOutcomeSampler, outcomeFailure, trackFeatureCompleted } from './outcome-telemetry.js'
 import { buildRunRefusedProps } from './run-telemetry.js'
+import { failUnclaimedRun } from './sync-outcome.js'
 import { trackEvent } from './telemetry.js'
 
 const log = createLogger('Scheduler')
@@ -350,19 +352,42 @@ export class Scheduler {
     ])).digest('hex')
   }
 
-  resumeGbpSync(runId: string, projectId: string): boolean {
+  /** Whether a queued calendar GBP run is still bound to the grant, locations
+   * and occurrence it was admitted for, so a restart can resume it. */
+  private canResumeGbpSync(runId: string, projectId: string): boolean {
     const row = this.db.select({ schedule: schedules, domain: projects.canonicalDomain }).from(schedules)
       .innerJoin(projects, eq(projects.id, schedules.projectId)).where(and(
         eq(schedules.projectId, projectId), eq(schedules.kind, SchedulableRunKinds['gbp-sync']),
         eq(schedules.enabled, true), isNotNull(schedules.calendarDispatch),
       )).get()
     const schedule = row?.schedule
-    if (!row || !schedule?.calendarDispatch || !scheduleRecurrence(schedule)
-      || !schedule.nextRunAt || !(Date.parse(schedule.nextRunAt) > Date.now())
-      || schedule.calendarDispatch !== this.gbpDispatchKey(schedule, runId, row.domain)
-      || !this.callbacks.onGbpSyncRequested) return false
+    return !!row && !!schedule?.calendarDispatch && !!scheduleRecurrence(schedule)
+      && !!schedule.nextRunAt && Date.parse(schedule.nextRunAt) > Date.now()
+      && schedule.calendarDispatch === this.gbpDispatchKey(schedule, runId, row.domain)
+  }
+
+  resumeGbpSync(runId: string, projectId: string): boolean {
+    if (!this.callbacks.onGbpSyncRequested || !this.canResumeGbpSync(runId, projectId)) return false
     this.callbacks.onGbpSyncRequested(runId, projectId)
     return true
+  }
+
+  /**
+   * A GBP or Ads sync whose start threw left its run queued, and a queued run
+   * blocks every later occurrence of the timer. Fail it, unless it is a
+   * calendar GBP run that a restart can still resume (see resumeGbpSync).
+   */
+  failUnstartedSync(runId: string, projectId: string, kind: typeof RunKinds['gbp-sync'] | typeof RunKinds['ads-sync'], err: unknown): void {
+    if (kind === RunKinds['ads-sync']) {
+      failUnclaimedRun(this.db, runId, projectId, kind, FeatureNames.openai_ads, 'sync', err)
+      return
+    }
+    try {
+      if (this.canResumeGbpSync(runId, projectId)) return
+    } catch (check) {
+      log.warn('gbp-sync.resume-check-failed', { projectId, runId, error: describeError(check) })
+    }
+    failUnclaimedRun(this.db, runId, projectId, kind, FeatureNames.gbp, 'sync', err)
   }
 
   private startSchedule(schedule: typeof schedules.$inferSelect): void {
@@ -733,8 +758,15 @@ export class Scheduler {
             ? this.gbpDispatchKey(advanced, runId, project.canonicalDomain)
             : row.recurrence ? null : now,
         }).where(eq(table.id, row.id)).run()
-        if (direct && runId) handoffs.push(() => direct(runId, projectId))
-        else wake = true
+        if (direct && runId) {
+          const kind = row.kind === SchedulableRunKinds['gbp-sync'] ? RunKinds['gbp-sync'] : RunKinds['ads-sync']
+          handoffs.push(() => {
+            try { direct(runId, projectId) } catch (err) {
+              this.failUnstartedSync(runId, projectId, kind, err)
+              throw err
+            }
+          })
+        } else wake = true
       }
       if (wake) handoffs.push(() => this.callbacks.onDataRefreshRequested?.(project.name))
       return handoffs.length ? SLOT_FIRED : slotSkipped(OutcomeReasonCodes.OPERATION_IN_PROGRESS)

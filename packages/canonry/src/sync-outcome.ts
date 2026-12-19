@@ -10,6 +10,7 @@ import {
   OutcomeTriggers,
   RunStatuses,
   RunTriggers,
+  describeError,
   serializeRunError,
   type RunKind,
   type FeatureName,
@@ -114,6 +115,29 @@ export function reportUnstartedRun<F extends FeatureName>(
     .where(syncRunInState(runId, projectId, kind, RunStatuses.queued)).run()
   if (finished.changes !== 1) return
   startRunOutcome(db, runId, feature, operation)({ status: OutcomeStatuses.failed, reasonCode })
+}
+
+/**
+ * A scheduled GBP or Ads handoff that threw before its worker claimed the run
+ * left the run queued, and a queued run blocks every later sync of its kind.
+ * Fail it; a run the worker already claimed is the worker's to finish.
+ */
+export function failUnclaimedRun<F extends FeatureName>(
+  db: DatabaseClient,
+  runId: string,
+  projectId: string,
+  kind: RunKind,
+  feature: F,
+  operation: FeatureOperation<F>,
+  err: unknown,
+): void {
+  try {
+    reportUnstartedRun(db, runId, projectId, kind, feature, operation, runFailure(err).reasonCode, describeError(err))
+  } catch (cleanup) {
+    // The fault that stopped the handoff can stop this write too. Never throw
+    // from the handler that caught the first one.
+    log.error('unclaimed-run.cleanup-failed', { runId, kind, error: describeError(cleanup) })
+  }
 }
 
 const knownReasons = new WeakMap<object, OutcomeReasonCode>()

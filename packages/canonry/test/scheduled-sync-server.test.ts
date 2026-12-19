@@ -11,6 +11,7 @@ import { dailyAmplitude, EVENTS_LIST, fakeAmplitude } from '../../integration-we
 import { measurementPlanV2Fixture, publishPlanV2 } from '../../api-routes/test/measurement-plan-v2-fixture.js'
 import { createServer, waitForServerRuntimeStartup } from '../src/server.js'
 import type { CanonryConfig } from '../src/config.js'
+import * as adsSync from '../src/ads-sync.js'
 import * as bingInspect from '../src/bing-inspect-sitemap.js'
 import * as bingSync from '../src/bing-sync.js'
 import * as marketingSync from '../src/google-marketing-sync.js'
@@ -246,6 +247,21 @@ it('boots and dispatches scheduled refreshes when the saved apiUrl is not a URL'
   await vi.waitFor(() => expect(responses).toHaveLength(9))
   expect(responses.map(row => row.url).filter(url => !url.startsWith('/canonry/api/v1/projects/example/'))).toEqual([])
   expect(responses.map(row => row.status).filter(status => status === 404)).toEqual([])
+})
+
+it('fails a scheduled Ads run whose worker rejects before claiming it, so the next slot still runs', async () => {
+  const worker = vi.spyOn(adsSync, 'executeAdsSync').mockRejectedValueOnce(new Error('SQLITE_BUSY: database is locked'))
+  const kind = RunKinds['ads-sync']
+  const { db, fireTwice } = await host([{ kind, minute: 16 }], undefined)
+  const adsRuns = () => db.select().from(runs).where(eq(runs.kind, kind)).orderBy(runs.createdAt).all()
+  fireTwice(kind, '2026-12-01T00:16:00.000Z')
+  await vi.waitFor(() => expect(adsRuns()).toEqual([expect.objectContaining({
+    status: RunStatuses.failed, finishedAt: expect.any(String), error: expect.stringContaining('SQLITE_BUSY'),
+  })]))
+  fireTwice(kind, '2026-12-01T06:16:00.000Z')
+  // The real worker runs this time and fails on the missing Ads connection.
+  await vi.waitFor(() => expect(adsRuns().map(row => row.status)).toEqual([RunStatuses.failed, RunStatuses.failed]))
+  expect(worker).toHaveBeenCalledTimes(2)
 })
 
 it('does not run a waiting combined Bing sync when a dedicated schedule is created and removed', async () => {

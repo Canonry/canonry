@@ -563,3 +563,28 @@ test.each([true, false])('a dedicated Ads timer logs the run it skips for (activ
   expect(entries.filter(entry => entry.action === 'refresh.skipped-active'))
     .toEqual(active ? [expect.objectContaining({ projectId: 'p', kind, dueAt: due, activeRunId: 'manual' })] : [])
 })
+
+test.each([SchedulableRunKinds['gbp-sync'], SchedulableRunKinds['ads-sync']] as const)(
+  'a %s handoff that throws fails its run, so the next occurrence still runs',
+  kind => {
+    const { db, revision } = setup()
+    db.insert(schedules).values({
+      id: 'direct', projectId: 'p', kind, enabled: true, integrationEnabled: false, cronExpr: '0 4 * * *',
+      timezone: 'UTC', nextRunAt: due, createdAt: now, updatedAt: now,
+    }).run()
+    const handoff = vi.fn().mockImplementationOnce(() => { throw new Error('SQLITE_BUSY: database is locked') })
+    const callbacks = kind === SchedulableRunKinds['gbp-sync'] ? { onGbpSyncRequested: handoff } : { onAdsSyncRequested: handoff }
+    const scheduler = new Scheduler(db, { onRunCreated: vi.fn(), onDataRefreshRequested: vi.fn(), getRefreshRevision: revision, ...callbacks })
+    const directRuns = () => db.select().from(runs).where(eq(runs.kind, kind)).orderBy(runs.createdAt).all()
+    scheduler.start()
+    scheduler.stop()
+    expect(directRuns()).toEqual([expect.objectContaining({
+      status: RunStatuses.failed, finishedAt: expect.any(String), error: expect.stringContaining('SQLITE_BUSY'),
+    })])
+    vi.setSystemTime(Date.parse('2026-09-24T04:00:00.000Z') + 1)
+    scheduler.start()
+    scheduler.stop()
+    expect(handoff).toHaveBeenCalledTimes(2)
+    expect(directRuns().map(row => row.status)).toEqual([RunStatuses.failed, RunStatuses.queued])
+  },
+)

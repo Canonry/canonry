@@ -1667,6 +1667,7 @@ export async function createServer(opts: {
       })
       .catch((err: unknown) => {
         app.log.error({ runId, err }, "GBP sync failed");
+        scheduler.failUnstartedSync(runId, projectId, RunKinds["gbp-sync"], err);
       }));
   };
 
@@ -1679,6 +1680,7 @@ export async function createServer(opts: {
       .then((claimed) => { if (claimed) return runCoordinator.onRunCompleted(runId, projectId); })
       .catch((err: unknown) => {
         app.log.error({ runId, err }, "Ads sync failed");
+        scheduler.failUnstartedSync(runId, projectId, RunKinds["ads-sync"], err);
       }));
   };
 
