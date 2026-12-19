@@ -543,25 +543,61 @@ describe('search_console inspect outcome', () => {
     expect(outcomes()).toEqual([cancelledOutcome[0], expect.objectContaining({ status: 'succeeded' })])
   })
 
-  it('reports an inspection whose last request fails after a cancel as cancelled, and writes no coverage', async () => {
+  it('stops the worker whose request fails after a cancel, and reports the run as cancelled', async () => {
     const db = setup({ kind: 'inspect-sitemap' })
+    // One worker, so the page after the failed one is that worker's next request.
+    paced.concurrency = 1
     const pages = urls(3)
     fetchAndParseSitemapMock.mockResolvedValue(pages)
     let cancelled = 0
     inspectUrlMock.mockImplementation(async (_token: string, url: string) => {
-      if (url !== pages[2]) return indexed
-      // The slowest lookup answers last, after the other pages are saved.
-      await settle()
+      if (url !== pages[1]) return indexed
       cancelled = cancelRun(db, 'run_1')
       throw new GoogleApiError('GSC API error (400): invalid url', 400)
+    })
+    const failedPages: unknown[] = []
+    const removeListener = addLogListener((entry) => {
+      if (entry.module === 'InspectSitemap' && entry.action === 'inspect.url-failed') failedPages.push(entry.url)
+    })
+    onTestFinished(() => {
+      removeListener()
+    })
+
+    await expect(executeInspectSitemap(db, 'run_1', 'proj_gsc', { config: config() })).resolves.toBe(false)
+    await settle()
+    expect(cancelled).toBe(1)
+    // The worker stops at the failure: no slot and no request for the last page,
+    // and the cancelled run logs no failed page.
+    expect(inspectUrlMock.mock.calls.map(([, url]) => url)).toEqual(pages.slice(0, 2))
+    expect(paced.waits).toEqual([INSPECT_BASE_DELAY_MS, INSPECT_BASE_DELAY_MS])
+    expect(failedPages).toEqual([])
+    expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({ status: RunStatuses.cancelled, finishedAt: NOW, error: CANCEL_ERROR })
+    // The page inspected before the cancel stays saved; the run's coverage snapshot is never written.
+    expect(db.select({ url: gscUrlInspections.url }).from(gscUrlInspections).all().map((row) => row.url)).toEqual(pages.slice(0, 1))
+    expect(db.select().from(gscCoverageSnapshots).all()).toEqual([])
+    expect(featureCompleted()).toEqual(cancelledOutcome)
+  })
+
+  it('reports an inspection cancelled after its last page is saved as cancelled, and writes no coverage', async () => {
+    const db = setup({ kind: 'inspect-sitemap' })
+    const pages = urls(3)
+    fetchAndParseSitemapMock.mockResolvedValue(pages)
+    inspectUrlMock.mockResolvedValue(indexed)
+    // The cancel lands once the last page is saved, before the run records its result.
+    let saved = 0
+    let cancelled = 0
+    const removeListener = addLogListener((entry) => {
+      if (entry.module === 'InspectSitemap' && entry.action === 'inspect.url-done' && ++saved === pages.length) cancelled = cancelRun(db, 'run_1')
+    })
+    onTestFinished(() => {
+      removeListener()
     })
 
     await expect(executeInspectSitemap(db, 'run_1', 'proj_gsc', { config: config() })).resolves.toBe(false)
     expect(cancelled).toBe(1)
-    expect(inspectUrlMock).toHaveBeenCalledTimes(3)
     expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({ status: RunStatuses.cancelled, finishedAt: NOW, error: CANCEL_ERROR })
-    // The pages inspected before the cancel stay saved; the run's coverage snapshot is never written.
-    expect(db.select({ url: gscUrlInspections.url }).from(gscUrlInspections).all().map((row) => row.url).sort()).toEqual(pages.slice(0, 2))
+    // Every page was saved before the cancel and stays saved; the run's coverage snapshot is never written.
+    expect(db.select({ url: gscUrlInspections.url }).from(gscUrlInspections).all().map((row) => row.url).sort()).toEqual(pages)
     expect(db.select().from(gscCoverageSnapshots).all()).toEqual([])
     expect(featureCompleted()).toEqual(cancelledOutcome)
   })
