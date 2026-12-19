@@ -247,9 +247,8 @@ describe('scheduled integration requests', () => {
         deleteConnection: () => false,
       },
     })
-    const apiUrl = 'http://scheduler.invalid/canonry'
-    const api = createScheduledRefreshClient(app, apiUrl, token)
-    const invalid = createScheduledRefreshClient(app, apiUrl, 'revoked-key')
+    const api = createScheduledRefreshClient(app, '/canonry/', token)
+    const invalid = createScheduledRefreshClient(app, '/canonry/', 'revoked-key')
     await expect(invalid.getProject('proj')).rejects.toMatchObject({ code: 'AUTH_INVALID', details: { httpStatus: 401 } })
     await expect(api.getProject('proj')).resolves.toMatchObject({ id: 'proj' })
     let responseError: unknown

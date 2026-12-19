@@ -36,6 +36,7 @@ async function host(
   google: CanonryConfig['google'],
   beforeScheduledPost?: () => Promise<void>,
   bing?: CanonryConfig['bing'],
+  server: Pick<CanonryConfig, 'apiUrl' | 'basePath'> = { apiUrl: 'http://127.0.0.1' },
 ) {
   vi.setSystemTime(new Date(start))
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-scheduled-sync-server-'))
@@ -65,7 +66,7 @@ async function host(
   vi.stubEnv('CANONRY_DISABLE_UPDATE_CHECK', '1')
   vi.stubEnv('CANONRY_AGENT_DISABLED', '1')
   const configPath = path.join(tmp, 'config.yaml')
-  const config: CanonryConfig = { apiUrl: 'http://127.0.0.1', database, apiKey, providers: {}, google, ...(bing ? { bing } : {}) }
+  const config: CanonryConfig = { ...server, database, apiKey, providers: {}, google, ...(bing ? { bing } : {}) }
   fs.writeFileSync(configPath, JSON.stringify(config))
   const app = await createServer({ config, configPath, db, logger: false, scheduleSpreadMs: 0 })
   cleanup.push(() => app.close())
@@ -236,6 +237,16 @@ it.each([RunKinds['gsc-sync'], RunKinds['bing-inspect-sitemap']] as const)(
     }
   },
 )
+
+it('boots and dispatches scheduled refreshes when the saved apiUrl is not a URL', async () => {
+  // loadConfig leaves an unparseable apiUrl as it is, and scheduled requests
+  // never leave the process, so they need only the base path.
+  const { fireTwice, responses } = await host([bundle], undefined, undefined, undefined, { apiUrl: 'localhost:4100', basePath: 'canonry' })
+  fireTwice(bundle.kind, '2026-12-01T00:17:00.000Z')
+  await vi.waitFor(() => expect(responses).toHaveLength(9))
+  expect(responses.map(row => row.url).filter(url => !url.startsWith('/canonry/api/v1/projects/example/'))).toEqual([])
+  expect(responses.map(row => row.status).filter(status => status === 404)).toEqual([])
+})
 
 it('does not run a waiting combined Bing sync when a dedicated schedule is created and removed', async () => {
   const blocked = Promise.withResolvers<void>()

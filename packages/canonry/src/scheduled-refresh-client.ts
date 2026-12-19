@@ -4,9 +4,13 @@ import { ApiClient } from './client.js'
 
 export const schedulerClientOptions = { skipProbe: true, surface: OutcomeSurfaces.system }
 
-/** Preserve the scheduler's async context across the authenticated API request. */
-export function createScheduledRefreshClient(app: FastifyInstance, apiUrl: string, apiKey: string): ApiClient {
-  return new ApiClient(apiUrl, apiKey, {
+/**
+ * Preserve the scheduler's async context across the authenticated API request.
+ * Requests go through `app.inject`, so only the base path matters: the saved
+ * apiUrl can be a proxy address, or not a URL at all, and is never read.
+ */
+export function createScheduledRefreshClient(app: FastifyInstance, basePath: string | undefined, apiKey: string): ApiClient {
+  return new ApiClient(new URL(basePath ?? '/', 'http://127.0.0.1').href, apiKey, {
     ...schedulerClientOptions,
     sdkFetch: async (input, init) => {
       const request = new Request(input, init)

@@ -2566,7 +2566,7 @@ export async function createServer(opts: {
     : undefined;
   const basePath: string | undefined =
     normalizedBasePath === "/" ? undefined : normalizedBasePath;
-  const refreshClient = createScheduledRefreshClient(app, new URL(basePath ?? "/", opts.config.apiUrl).href, opts.config.apiKey);
+  const refreshClient = createScheduledRefreshClient(app, basePath, opts.config.apiKey);
 
   // Read-only embed mode (#716). Resolve once at boot (env over config.yaml).
   // When disabled, the injected SPA config stays byte-for-byte unchanged and no
