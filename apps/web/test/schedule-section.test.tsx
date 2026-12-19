@@ -63,6 +63,42 @@ test.each(['absent', 'active', 'paused'] as const)('managed %s schedule stays re
   expect(screen.queryByRole('combobox', { name: 'Frequency' })).toBeNull()
 })
 
+test.each([
+  ['tue', 'Tuesday', 2, '04', 'resume'],
+  ['thu', 'Thursday', 4, '06', 'edit'],
+  ['sat', 'Saturday', 6, '08', 'resume'],
+  ['sun', 'Sunday', 0, '09', 'edit'],
+] as const)('keeps the CLI %s preset visible through preview and save', async (day, label, weekday, date, action) => {
+  const timing = { preset: `weekly@${day}@7`, timezone: 'America/New_York' }
+  const nextRunAt = `2026-08-${date}T11:00:00.000Z`
+  const job = makeSchedule({ ...timing, kind: 'gbp-sync', cronExpr: `0 7 * * ${weekday}`, enabled: action === 'edit', nextRunAt: action === 'edit' ? nextRunAt : null })
+  let preview: unknown
+  let saved: unknown
+  onTestFinished(baseMockFetch((url, init) => {
+    if (url.endsWith('/schedule/preview')) {
+      preview = JSON.parse(String(init?.body))
+      return jsonResponse({ cronExpr: job.cronExpr, recurrence: null, timezone: job.timezone, nextRunAt })
+    }
+    if (init?.method === 'PUT') {
+      saved = JSON.parse(String(init.body))
+      return jsonResponse({ ...job, enabled: true, nextRunAt })
+    }
+    return jsonResponse([job])
+  }))
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  onTestFinished(() => client.clear())
+  render(<QueryClientProvider client={client}><ScheduleSection projectName="citypoint" /></QueryClientProvider>)
+  fireEvent.change(screen.getByLabelText('Scheduled job'), { target: { value: job.kind } })
+  fireEvent.click(await screen.findByRole('button', { name: SCHEDULE_COPY[action] }))
+  const frequency = screen.getByRole('combobox', { name: 'Frequency' }) as HTMLSelectElement
+  expect(frequency.selectedOptions[0]?.label).toBe(`Every ${label}`)
+  const submit = screen.getByRole('button', { name: action === 'resume' ? 'Enable schedule' : SCHEDULE_COPY.save })
+  await waitFor(() => expect(submit).toHaveProperty('disabled', false))
+  expect(preview).toEqual(timing)
+  fireEvent.click(submit)
+  await waitFor(() => expect(saved).toMatchObject({ ...timing, kind: job.kind, enabled: true, expectedUpdatedAt: job.updatedAt }))
+})
+
 test('a managed integration stays read-only while another job can be scheduled', async () => {
   window.__CANONRY_CONFIG__ = { dashboard: { managedRunKinds: ['ga-sync'] } }
   onTestFinished(mockFetch(() => jsonResponse([makeSchedule({ kind: 'ga-sync' })])))

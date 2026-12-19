@@ -19,8 +19,12 @@ export const SCHEDULE_COPY = { edit: 'Edit schedule', pause: 'Pause', resume: 'R
 const FREQ_OPTIONS = [
   { value: 'daily', label: 'Every day' },
   { value: 'weekly@mon', label: 'Every Monday' },
+  { value: 'weekly@tue', label: 'Every Tuesday' },
   { value: 'weekly@wed', label: 'Every Wednesday' },
+  { value: 'weekly@thu', label: 'Every Thursday' },
   { value: 'weekly@fri', label: 'Every Friday' },
+  { value: 'weekly@sat', label: 'Every Saturday' },
+  { value: 'weekly@sun', label: 'Every Sunday' },
   { value: 'twice-daily', label: 'Twice a day (6am & 6pm)' },
   { value: 'calendar', label: 'Every N days' },
   { value: 'custom', label: 'Custom cron expression' },
