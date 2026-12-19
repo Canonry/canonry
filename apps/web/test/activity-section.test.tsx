@@ -442,6 +442,51 @@ test('channels and landing pages read the same complete days the Site traffic ca
   expect(screen.queryByText(/Mar 2 to Mar 31/)).toBeNull()
 })
 
+test('the AI figure and AI sessions by engine count the same complete days', async () => {
+  const reads: Record<string, Record<string, string>[]> = { 'ai-referral-daily': [], 'session-history': [] }
+  // GA4 is still filling Mar 31, outside the overview's complete days: 5 AI
+  // sessions land there that the AI figure above, read for Mar 1 to Mar 30,
+  // does not count.
+  const aiDays = [{ date: '2026-03-30', sessions: 40 }, { date: '2026-03-31', sessions: 5 }]
+  const between = (url: URL, date: string) =>
+    date >= (url.searchParams.get('startDate') ?? '2026-03-02') && date <= (url.searchParams.get('endDate') ?? '2026-03-31')
+  onTestFinished(mockConnectedGa({
+    '/ga/traffic': () => jsonResponse(gaTrafficResponse(AI_TRAFFIC)),
+    '/ga/ai-referral-daily': (url) => {
+      reads['ai-referral-daily']!.push(Object.fromEntries(url.searchParams))
+      const days = aiDays.filter(day => between(url, day.date))
+      const total = days.reduce((sum, day) => sum + day.sessions, 0)
+      return jsonResponse({
+        ...EMPTY_AI_DAILY_RESPONSE,
+        days: days.map(day => ({ ...day, paidSessions: 0, organicSessions: day.sessions, bySource: [] })),
+        totalSessions: total,
+        totalOrganicSessions: total,
+        byEngine: {
+          series: [{ key: 'chatgpt', label: 'ChatGPT', sessions: total }],
+          otherCount: 0,
+          days: days.map(day => ({ date: day.date, sessions: day.sessions, values: { chatgpt: day.sessions } })),
+        },
+      })
+    },
+    '/ga/session-history': (url) => {
+      reads['session-history']!.push(Object.fromEntries(url.searchParams))
+      return jsonResponse([])
+    },
+  }))
+
+  renderActivitySection()
+
+  const channels = within(await screen.findByLabelText('Sessions by channel'))
+  expect(channels.getByText('40 sessions · 4 paid')).toBeTruthy()
+  const row = await screen.findByText(ACTIVITY_COPY.aiChartLabel, { selector: 'summary > span' })
+  expect(row.nextElementSibling?.textContent).toBe('40 sessions')
+  const span = { window: '30d', startDate: '2026-03-01', endDate: '2026-03-30' }
+  // AI traffic history reads its own rolling window for its daily chart; the
+  // channel card's AI chart and sessions baseline read the overview's days.
+  expect(reads['ai-referral-daily']).toContainEqual(span)
+  expect(reads['session-history']).toEqual([span])
+})
+
 test('renders the five disjoint channel figures the API sent, AI share from the channel breakdown', async () => {
   onTestFinished(mockConnectedGa({ '/ga/traffic': () => jsonResponse(gaTrafficResponse(AI_TRAFFIC)) }))
 

@@ -773,12 +773,14 @@ function useGaActivity(projectName: string, trafficWindow: GaOverviewWindow | 'a
       // construction.
       const windowParam = trafficWindow === 'all' ? undefined : trafficWindow
       // The GA4 overview names the page's period: GA4's complete days, which
-      // stop before the days GA4 is still filling. Channels and landing pages
-      // read those same days, so one page never shows two different "last 30
-      // days". An explicit range sums daily rows, so its users total is null;
-      // the page shows the overview's users instead. The window goes with the
-      // dates: dates alone read as all history, which /ga/traffic answers over
-      // the whole sync period on the day a property is first synced.
+      // stop before the days GA4 is still filling. Channels, landing pages,
+      // AI sessions by engine and the sessions baseline read those same days,
+      // so one page never shows two different "last 30 days" and the AI
+      // figure matches the AI chart under it. An explicit range sums daily
+      // rows, so its users total is null; the page shows the overview's users
+      // instead. The window goes with the dates: dates alone read as all
+      // history, which /ga/traffic answers over the whole sync period on the
+      // day a property is first synced.
       // The GA4 overview has no 'all' window; the page never offers one.
       // A server too old for the read leaves the plain figures in its place.
       const overviewRead = queryClient.fetchQuery({
@@ -789,37 +791,25 @@ function useGaActivity(projectName: string, trafficWindow: GaOverviewWindow | 'a
         }),
         staleTime: TRAFFIC_STALE_MS,
       }).catch(() => null)
-      const trafficRead = overviewRead.then((overviewData) => {
+      const spanRead = overviewRead.then((overviewData) => {
         const span = windowParam ? overviewData?.current : null
-        return queryClient.fetchQuery({
-          ...getApiV1ProjectsByNameGaTrafficOptions({
-            client: heyClient,
-            path: { name: projectName },
-            query: span?.startDate && span.endDate
-              ? { window: windowParam, startDate: span.startDate, endDate: span.endDate }
-              : windowParam ? { window: windowParam } : undefined,
-          }),
-          staleTime: TRAFFIC_STALE_MS,
-        })
+        return span?.startDate && span.endDate
+          ? { window: windowParam, startDate: span.startDate, endDate: span.endDate }
+          : windowParam ? { window: windowParam } : undefined
       })
       const [trafficData, aiDailyData, sessionHistoryData, overviewData] = await Promise.all([
-        trafficRead,
-        queryClient.fetchQuery({
-          ...getApiV1ProjectsByNameGaAiReferralDailyOptions({
-            client: heyClient,
-            path: { name: projectName },
-            query: windowParam ? { window: windowParam } : undefined,
-          }),
+        spanRead.then(query => queryClient.fetchQuery({
+          ...getApiV1ProjectsByNameGaTrafficOptions({ client: heyClient, path: { name: projectName }, query }),
           staleTime: TRAFFIC_STALE_MS,
-        }).catch(() => EMPTY_AI_DAILY),
-        queryClient.fetchQuery({
-          ...getApiV1ProjectsByNameGaSessionHistoryOptions({
-            client: heyClient,
-            path: { name: projectName },
-            query: windowParam ? { window: windowParam } : undefined,
-          }),
+        })),
+        spanRead.then(query => queryClient.fetchQuery({
+          ...getApiV1ProjectsByNameGaAiReferralDailyOptions({ client: heyClient, path: { name: projectName }, query }),
           staleTime: TRAFFIC_STALE_MS,
-        }).catch(() => [] as GA4SessionHistoryEntry[]),
+        })).catch(() => EMPTY_AI_DAILY),
+        spanRead.then(query => queryClient.fetchQuery({
+          ...getApiV1ProjectsByNameGaSessionHistoryOptions({ client: heyClient, path: { name: projectName }, query }),
+          staleTime: TRAFFIC_STALE_MS,
+        })).catch(() => [] as GA4SessionHistoryEntry[]),
         overviewRead,
       ])
       if (cancelled()) return
