@@ -319,6 +319,9 @@ test('"new query" marks only the latest sweep\'s added queries; an engine new to
   fireEvent.click(screen.getByRole('button', { name: 'Canonry reviews', exact: true }))
   // Every engine is new with the query, so its rows repeat no "First mention".
   expect([...document.querySelectorAll('tr.query-evidence-engine-row .evidence-change-cell')].map(cell => cell.textContent)).toEqual(['', ''])
+  // A narrow embed hides an empty change cell by :empty, so it holds no nodes at all.
+  expect([...document.querySelectorAll('tr.query-evidence-engine-row .evidence-change-cell')].map(cell => cell.matches(':empty'))).toEqual([true, true])
+  expect(document.querySelector('tr.query-evidence-row .evidence-change-cell')!.matches(':empty')).toBe(false)
   expect(screen.queryAllByText('new query')).toHaveLength(1)
 })
 

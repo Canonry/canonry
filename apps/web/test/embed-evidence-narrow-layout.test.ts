@@ -20,3 +20,16 @@ test('the narrow embed evidence layout pins only the query cell to a grid positi
     .map(([property, value]) => `${rule.selector} { ${property}: ${value} }`))
   expect(placements).toEqual(['.app-shell-embed .query-evidence-table .evidence-query-cell { grid-column: 1 / -1 }'])
 })
+
+// An engine row under a new query, or one with no signals, has an empty change
+// cell. Hidden, it takes no line of its own below Mentioned and Cited.
+test('the narrow embed evidence layout hides an empty latest-change cell', async () => {
+  const rules = parseCompiledCss(await compileAppStyles([]))
+  const hidden = rules.filter(rule =>
+    rule.context.some(context => context.startsWith('@container') && context.includes('47.5rem'))
+    && rule.declarations.some(([property, value]) => property === 'display' && value === 'none'))
+    .map(rule => rule.selector)
+  expect(hidden).toContain('.app-shell-embed .query-evidence-table .evidence-change-cell:empty')
+  // Control: the last-cell rule beside it is found the same way.
+  expect(hidden).toContain('.app-shell-embed .query-evidence-table td:last-child:empty')
+})

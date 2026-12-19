@@ -3601,6 +3601,7 @@
     .app-shell-embed .query-evidence-table :is(td, th) { @apply block min-w-0 px-2 py-1; }
     .app-shell-embed .query-evidence-table .evidence-query-cell { @apply col-span-full w-full wrap-anywhere; }
     .app-shell-embed .query-evidence-table td:last-child:empty { @apply hidden; }
+    .app-shell-embed .query-evidence-table .evidence-change-cell:empty { @apply hidden; }
     .app-shell-embed .query-evidence-preview { @apply max-w-full; }
   }
 
