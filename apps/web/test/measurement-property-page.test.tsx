@@ -23,7 +23,7 @@ import {
 import { visibilityReportResponseSchema } from '@canonry/canonry-contracts'
 import { jsonResponse, mockFetch, pathOf } from './mock-fetch.js'
 import { compileAppStyles, compiledElementProperty, parseCompiledCss } from './compiled-app-css.js'
-import { shownDay } from './date-display.js'
+import { pinClockIn2026 } from './date-display.js'
 
 const TARGET_KEY = 'harbor-house'
 const RUN_ID = 'run-synthetic'
@@ -1213,6 +1213,7 @@ describe('Property coverage comparison', () => {
 
 describe('Property facts and market link', () => {
   it('states each count once, in the section that owns it, not also in a card above it', async () => {
+    pinClockIn2026()
     await renderPropertyPage({
       branded: overviewResponse('branded', {
         mentionCoverage: available(4, 4),
@@ -1238,7 +1239,8 @@ describe('Property facts and market link', () => {
     expect(document.querySelectorAll('.metric-card')).toHaveLength(0)
 
     // Provenance is the one fact no section states, so it survives as a line.
-    expect(screen.getByText(`Measured ${shownDay('Aug 2', 2026)}`, { exact: false })).toBeTruthy()
+    // Anchored on what follows the date: "Measured Aug 2" is also the start of "Measured Aug 2, 2026".
+    expect(screen.getByText(/^Measured Aug 2 · /)).toBeTruthy()
     expect(screen.queryByText(/No completed sweep yet/)).toBeNull()
   })
 

@@ -9,7 +9,7 @@ import { parseVisibilitySelection, patchVisibilitySelection } from '../src/lib/m
 import { VISIBILITY_TOOLBAR_COPY, VisibilityOverview, VisibilityResultsToolbar } from '../src/components/project/VisibilityTrendSection.js'
 import { jsonResponse, mockFetch } from './mock-fetch.js'
 import { compileAppStyles, compiledElementProperty, cssLengthPx, parseCompiledCss } from './compiled-app-css.js'
-import { shownDay } from './date-display.js'
+import { pinClockIn2026 } from './date-display.js'
 import { formatSweepInstant } from '../src/lib/format-helpers.js'
 
 afterEach(cleanup)
@@ -347,8 +347,9 @@ describe('URL-bound toolbar controls', () => {
   })
 
   it('labels one removable token for each non-default URL filter', () => {
+    pinClockIn2026()
     renderToolbar(FILTERED)
-    const labels = ['Engine: Gemini', 'Model: gpt-5', 'Requested search location: Portland, ME', `Sep 1 to ${shownDay('Sep 8', 2026)} (UTC)`, `Results from: ${shownDay('Sep 6', 2026)}`]
+    const labels = ['Engine: Gemini', 'Model: gpt-5', 'Requested search location: Portland, ME', 'Sep 1 to Sep 8 (UTC)', 'Results from: Sep 6']
     expect(tokenLabels()).toEqual(labels)
     expect(filterTokens().map(token => token.getAttribute('aria-label'))).toEqual(labels.map(label => `Remove filter ${label}`))
     for (const token of filterTokens()) expect(token.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true')
@@ -358,31 +359,34 @@ describe('URL-bound toolbar controls', () => {
   it.each([
     { filters: {}, labels: [] },
     { filters: { measurementLocation: 'none' }, labels: ['No location requested'] },
-    { filters: { measurementFrom: '2026-09-01T00:00:00.000Z' }, labels: [`From ${shownDay('Sep 1', 2026)} (UTC)`] },
-    { filters: { measurementTo: '2026-09-08T23:59:59.999Z' }, labels: [`Through ${shownDay('Sep 8', 2026)} (UTC)`] },
-    { filters: { measurementFrom: '2025-12-28T00:00:00.000Z', measurementTo: '2026-01-04T23:59:59.999Z' }, labels: [`Dec 28, 2025 to ${shownDay('Jan 4', 2026)} (UTC)`] },
+    { filters: { measurementFrom: '2026-09-01T00:00:00.000Z' }, labels: ['From Sep 1 (UTC)'] },
+    { filters: { measurementTo: '2026-09-08T23:59:59.999Z' }, labels: ['Through Sep 8 (UTC)'] },
+    { filters: { measurementFrom: '2025-12-28T00:00:00.000Z', measurementTo: '2026-01-04T23:59:59.999Z' }, labels: ['Dec 28, 2025 to Jan 4 (UTC)'] },
     { filters: { measurementRunId: 'run-9' }, labels: ['Results from: selected check'] },
   ])('labels $filters as $labels', ({ filters, labels }) => {
+    pinClockIn2026()
     renderToolbar({ queryClass: 'non-brand', ...filters })
     expect(tokenLabels()).toEqual(labels)
     expect(filtersButton().textContent).toBe(labels.length === 0 ? 'Filters' : `Filters · ${labels.length}`)
   })
 
   it('names a pinned sweep by its trend date once the displayed report includes it', () => {
+    pinClockIn2026()
     const selection = parseVisibilitySelection({ queryClass: 'non-brand', measurementRunId: 'run-1' })
     const { rerender } = render(<VisibilityResultsToolbar report={toolbarReport({ trendRuns: ['run-2'] })} selection={selection} onSelectionChange={() => {}} />)
     expect(tokenLabels()).toEqual(['Results from: selected check'])
     rerender(<VisibilityResultsToolbar report={toolbarReport({ trendRuns: ['run-1'] })} selection={selection} onSelectionChange={() => {}} />)
-    expect(tokenLabels()).toEqual([`Results from: ${shownDay('Sep 6', 2026)}`])
+    expect(tokenLabels()).toEqual(['Results from: Sep 6'])
   })
 
   it.each([
     ['Engine: Gemini', { measurementProvider: undefined }],
     ['Model: gpt-5', { measurementModel: undefined }],
     ['Requested search location: Portland, ME', { measurementLocation: undefined }],
-    [`Sep 1 to ${shownDay('Sep 8', 2026)} (UTC)`, { measurementFrom: undefined, measurementTo: undefined }],
-    [`Results from: ${shownDay('Sep 6', 2026)}`, { measurementRunId: undefined }],
+    ['Sep 1 to Sep 8 (UTC)', { measurementFrom: undefined, measurementTo: undefined }],
+    ['Results from: Sep 6', { measurementRunId: undefined }],
   ])('removing %s patches only its own keys and moves focus to Filters', (label, patch) => {
+    pinClockIn2026()
     const { onSelectionChange } = renderToolbar(FILTERED)
     const token = screen.getByRole('button', { name: `Remove filter ${label}` })
     act(() => token.focus())
@@ -511,6 +515,7 @@ describe('URL-bound toolbar controls', () => {
     ['partial', 'Partial'],
     ['not-measured', 'Not measured'],
   ] as const)('shows Query type from the URL and the %s run state from the displayed report', (measurement, badge) => {
+    pinClockIn2026()
     const { onSelectionChange } = renderToolbar({ queryClass: 'branded' }, toolbarReport({ measurement }))
     const toolbar = document.querySelector<HTMLElement>(TOOLBAR)!
     const queryType = within(within(toolbar).getByRole('radiogroup', { name: 'Query type' }))
@@ -519,7 +524,7 @@ describe('URL-bound toolbar controls', () => {
     expect(queryType.getByRole('radio', { checked: true }).textContent).toBe('Branded')
     expect(within(toolbar).getByText(badge)).toBeTruthy()
     if (measurement === 'not-measured') expect(toolbar.textContent).not.toContain('2026')
-    else expect(within(toolbar).getByText(shownDay('Sep 13', 2026))).toBeTruthy()
+    else expect(within(toolbar).getByText('Sep 13')).toBeTruthy()
     expect(toolbar.textContent).not.toMatch(/\d{1,2}:\d{2}/)
 
     fireEvent.click(queryType.getByRole('radio', { name: 'Unclassified' }))

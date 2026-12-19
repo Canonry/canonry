@@ -42,7 +42,7 @@ import {
   getApiV1ProjectsByNameRunAdmissionQueryKey,
   getApiV1ProjectsByNameVisibilityReportQueryKey,
 } from '@canonry/canonry-api-client/react-query'
-import { shownDay } from './date-display.js'
+import { pinClockIn2026 } from './date-display.js'
 
 const simpleRunPreview = runPreviewDtoSchema.parse({
   previewToken: 'a'.repeat(64),
@@ -3880,6 +3880,7 @@ test.each(['simple', 'advanced'] as const)('managed sweeps replaces the %s AI Vi
 })
 
 test('an Advanced explicit historical range is a results filter token, not context-row meta', async () => {
+  pinClockIn2026()
   const html = await renderAt('/projects/project_citypoint?measurementFrom=2026-09-01T00:00:00.000Z&measurementTo=2026-09-08T23:59:59.999Z', undefined,
     { plan: measurementPlanV2Response(2), overview: measurementOverviewResponse() },
     { managedSweeps: true, schedule: managedSchedule },
@@ -3888,7 +3889,7 @@ test('an Advanced explicit historical range is a results filter token, not conte
   expect(page.querySelector('.project-context-meta')).toBeNull()
   const toolbar = page.querySelector('.visibility-filter-container')!
   expect([...toolbar.querySelectorAll('button[aria-label^="Remove filter "]')].map(token => [token.textContent, token.getAttribute('aria-label')])).toEqual([
-    [`Sep 1 to ${shownDay('Sep 8', 2026)} (UTC)`, `Remove filter Sep 1 to ${shownDay('Sep 8', 2026)} (UTC)`],
+    ['Sep 1 to Sep 8 (UTC)', 'Remove filter Sep 1 to Sep 8 (UTC)'],
   ])
   expect(toolbar.querySelector('button[aria-controls]')?.textContent).toBe('Filters · 1')
   expect(page.textContent).not.toContain('2026-09-01 to 2026-09-08')

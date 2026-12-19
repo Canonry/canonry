@@ -99,7 +99,7 @@ function renderActivitySection() {
 }
 
 import { mockFetch, jsonResponse } from './mock-fetch.js'
-import { shownDay } from './date-display.js'
+import { pinClockIn2026 } from './date-display.js'
 
 const GA_STATUS = {
   connected: true,
@@ -419,6 +419,7 @@ test('Server activity shows AI hits without likely fakes and names the excluded 
 })
 
 test('channels and landing pages read the same complete days the Site traffic card names', async () => {
+  pinClockIn2026()
   const trafficReads: Record<string, string>[] = []
   onTestFinished(mockConnectedGa({
     '/ga/traffic': (url) => {
@@ -438,7 +439,7 @@ test('channels and landing pages read the same complete days the Site traffic ca
   // window rides along: dates alone read as all history, which the server can
   // answer over the whole sync period on a property's first sync day.
   expect(trafficReads).toEqual([{ window: '30d', startDate: '2026-03-01', endDate: '2026-03-30' }])
-  const span = `Mar 1 to ${shownDay('Mar 30', 2026)}`
+  const span = 'Mar 1 to Mar 30'
   expect(within(channels).getByText(span)).toBeTruthy()
   expect(within(sectionByHeading('Landing pages')).getByText(span)).toBeTruthy()
   expect(screen.getAllByText(span, { exact: false }).length).toBeGreaterThanOrEqual(3)
@@ -823,6 +824,7 @@ test.each(['too few sessions', 'sessions before leads'])('social platforms withh
 })
 
 test('the site traffic span names a year wherever it leaves the current one', async () => {
+  pinClockIn2026()
   // A 90-day window that starts on New Year's Eve, against the 91 days before
   // it, which all fall in the year before.
   onTestFinished(mockConnectedGa({
@@ -832,10 +834,11 @@ test('the site traffic span names a year wherever it leaves the current one', as
   }))
   renderActivitySection()
   const site = within(await waitFor(() => sectionByHeading('Site traffic')))
-  expect(await site.findByText(`${shownDay('Dec 31', 2025)} to ${shownDay('Mar 30', 2026)} vs Oct 1 to ${shownDay('Dec 30', 2025)}`)).toBeTruthy()
+  expect(await site.findByText('Dec 31, 2025 to Mar 30 vs Oct 1 to Dec 30, 2025')).toBeTruthy()
 })
 
 test('a completed external sync refreshes Amplitude counts on return without a reconnect', async () => {
+  pinClockIn2026()
   const source = { provider: 'amplitude', displayName: 'Amplitude', countUnit: 'page_views', targetKey: null }
   const connectedAt = '2026-03-31T09:00:00Z'
   const date = '2026-03-31'
@@ -872,7 +875,7 @@ test('a completed external sync refreshes Amplitude counts on return without a r
   const label = await screen.findByText('AI-referred page views', { selector: 'dt' })
   expect(label.nextElementSibling?.textContent).toBe('37')
   // The period reads in calendar days and the sync as a moment, in the one date style.
-  expect(screen.getByText(`${shownDay('Mar 2', 2026)} to ${shownDay('Mar 31', 2026)} · Last sync ${shownDay('Mar 31', 2026)}`)).toBeTruthy()
+  expect(screen.getByText('Mar 2 to Mar 31 · Last sync Mar 31')).toBeTruthy()
   expect(screen.queryByRole('heading', { name: 'Site traffic' })).toBeNull()
 })
 
@@ -2302,6 +2305,7 @@ test('channel clicks drill into Landing pages, row expansion loads GA4 acquisiti
  * recording began, and the latest-day strip says so instead of reading 0.
  */
 test('AI traffic history bands the days after the last sync as not measured', async () => {
+  pinClockIn2026()
   const days = ['2026-11-12', '2026-11-13', '2026-11-14', '2026-11-15', '2026-11-16', '2026-11-17', '2026-11-18', '2026-11-19', '2026-11-20']
   // Two unmeasured edges: recording began on Nov 14, and the last sync was Nov 17.
   const measured = (i: number) => i >= 2 && i <= 5
@@ -2335,7 +2339,7 @@ test('AI traffic history bands the days after the last sync as not measured', as
     </QueryClientProvider>,
   )
 
-  const stopped = shownDay('Nov 17', 2026)
+  const stopped = 'Nov 17'
   expect(await screen.findByText(`No new data since ${stopped}.`, { exact: false })).toBeTruthy()
   expect(screen.getByText('Not measured.')).toBeTruthy()
   // The strip no longer reads the unmeasured day as zero crawls.
@@ -2357,6 +2361,7 @@ test('AI traffic history bands the days after the last sync as not measured', as
 })
 
 test('AI traffic history says recording stopped when the whole window is past the last sync', async () => {
+  pinClockIn2026()
   const days = ['2026-11-18', '2026-11-19', '2026-11-20']
   const restoreFetch = mockFetch((url) => {
     const path = url.split('?')[0]!
@@ -2383,7 +2388,7 @@ test('AI traffic history says recording stopped when the whole window is past th
     </QueryClientProvider>,
   )
 
-  const stopped = shownDay('Nov 17', 2026)
+  const stopped = 'Nov 17'
   expect(await screen.findByText(`No AI activity recorded, and no new data since ${stopped}.`)).toBeTruthy()
   // Not the measured-empty message, which would claim the window was measured.
   expect(screen.queryByText('No AI activity recorded in this period.')).toBeNull()

@@ -38,7 +38,7 @@ vi.mock('recharts', async importOriginal => {
 })
 
 import { ProjectTrendPlot } from '../src/components/shared/ChartPrimitives.js'
-import { shownDay } from './date-display.js'
+import { pinClockIn2026 } from './date-display.js'
 
 afterEach(cleanup)
 
@@ -110,6 +110,7 @@ test('a setup change on a check that measured nothing still names its reason whe
 })
 
 test('a column names its check day in the one date style on hover', () => {
+  pinClockIn2026()
   render(<ProjectTrendPlot label="Mention coverage by check" unit={RatioUnits.percent} columns series={[
     { label: 'You', slot: 0, color: 'var(--chart-series-1)', points: [
       { time: checks[0]!, rate: 12.5, continuity: 'comparable' },
@@ -118,5 +119,5 @@ test('a column names its check day in the one date style on hover', () => {
   ]} />)
   const chart = screen.getByRole('img', { name: 'Mention coverage by check' })
   // "Nov 7", never the browser's "Sat Nov 07 2026".
-  expect([...chart.querySelectorAll('[data-hover]')].map(row => row.textContent)).toEqual([shownDay('Nov 7', 2026), shownDay('Nov 21', 2026)])
+  expect([...chart.querySelectorAll('[data-hover]')].map(row => row.textContent)).toEqual(['Nov 7', 'Nov 21'])
 })

@@ -79,7 +79,7 @@ import { ServerSocial } from '../src/components/project/ServerSocial.js'
 import { formatChartDateLabel, formatChartDateMonthDay, formatChartDateTick, formatObservedInstantLabel, formatObservedInstantTick, observedInstant } from '../src/components/shared/ChartPrimitives.js'
 import { formatTimestamp } from '../src/lib/format-helpers.js'
 import { mockFetch, jsonResponse, pathOf } from './mock-fetch.js'
-import { shownDay } from './date-display.js'
+import { pinClockIn2026 } from './date-display.js'
 
 afterEach(() => {
   cleanup()
@@ -190,6 +190,7 @@ function installTechnicalAeoApi() {
 }
 
 test('the site-score trend dates an audit by when it ran, in the viewer timezone', async () => {
+  pinClockIn2026()
   installTechnicalAeoApi()
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
@@ -200,14 +201,15 @@ test('the site-score trend dates an audit by when it ran, in the viewer timezone
   await waitFor(() => expect(captured.data.length).toBe(2))
 
   const dates = renderedDates()
-  expect(dates[1]).toEqual({ tick: 'Jul 19', label: shownDay('Jul 19', 2026) })
-  expect(dates[0]).toEqual({ tick: 'Jul 14', label: shownDay('Jul 14', 2026) })
+  expect(dates[1]).toEqual({ tick: 'Jul 19', label: 'Jul 19' })
+  expect(dates[0]).toEqual({ tick: 'Jul 14', label: 'Jul 14' })
 
   expect(dates[1]!.tick).not.toBe('Jul 20')
-  expect(dates[1]!.label).not.toBe(shownDay('Jul 20', 2026))
+  expect(dates[1]!.label).not.toBe('Jul 20')
 })
 
 test('the Agent Readiness trend card dates a scan by when it ran, in the viewer timezone', async () => {
+  pinClockIn2026()
   const restore = mockFetch((url) => {
     const path = pathOf(url).split('?')[0]!
     if (path === '/api/v1/projects/test-project/trends') {
@@ -236,10 +238,10 @@ test('the Agent Readiness trend card dates a scan by when it ran, in the viewer 
     </QueryClientProvider>,
   )
 
-  const span = `Jul 13 to ${shownDay('Jul 19', 2026)}`
+  const span = 'Jul 13 to Jul 19'
   expect(await trendCardDates(new RegExp(`^${span}$`))).toEqual({
     ticks: ['Jul 13', 'Jul 19'],
-    rows: [shownDay('Jul 13', 2026), shownDay('Jul 19', 2026)],
+    rows: ['Jul 13', 'Jul 19'],
     span,
   })
   expect(screen.getByText('since Jul 13')).not.toBeNull()
@@ -248,14 +250,15 @@ test('the Agent Readiness trend card dates a scan by when it ran, in the viewer 
 // ------------------------------------------------------- the date-only sites
 
 test('a date-only value still renders unshifted through the calendar formatters', () => {
+  pinClockIn2026()
   // GbpSection (`timeseries[].date`, `freshness.dataThroughDate`) and
   // ActivitySection (GA4 `date`, normalized to YYYY-MM-DD in ga4-client) are
   // day stamps with no clock reading. They correctly stay on the calendar
   // formatters, and must NOT localize — pinned here so a later sweep of these
   // call sites can't quietly convert them.
-  expect(formatChartDateLabel('2026-07-20')).toBe(shownDay('Jul 20', 2026))
+  expect(formatChartDateLabel('2026-07-20')).toBe('Jul 20')
   expect(formatChartDateTick('2026-07-20')).toBe('Jul 20')
-  expect(formatChartDateLabel('2026-01-01')).toBe(shownDay('Jan 1', 2026))
+  expect(formatChartDateLabel('2026-01-01')).toBe('Jan 1')
   expect(formatChartDateTick('2026-01-01')).toBe('Jan 1')
 })
 
@@ -288,6 +291,7 @@ test('a same-year range start drops only the year and stays unshifted', () => {
 })
 
 test('the converted charts are the only remaining consumers of the raw axis value', async () => {
+  pinClockIn2026()
   // Belt-and-braces on the wiring: the tooltip label formatter must be the same
   // localizing one the tick formatter is, or the axis and the tooltip disagree
   // about which day a point is.
@@ -302,10 +306,11 @@ test('the converted charts are the only remaining consumers of the raw axis valu
   const tick = captured.tickFormatters[0]!
   const label = captured.labelFormatters[0]!
   expect(tick(INSTANT)).toBe('Jul 19')
-  expect(label(INSTANT)).toBe(shownDay('Jul 19', 2026))
+  expect(label(INSTANT)).toBe('Jul 19')
 })
 
 test('a day-only chart hover names its calendar day in the one date style', async () => {
+  pinClockIn2026()
   // Analytics report days and server social days are calendar days with no
   // clock reading. A hover reads like the dates around it: "Mar 31" in the
   // current year, never "Mar 31, 2026" inside 2026, and never the day before
@@ -326,8 +331,8 @@ test('a day-only chart hover names its calendar day in the one date style', asyn
   }
   const { unmount } = render(<AnalyticsReport report={report} />)
   // The sync ran at 9:30 PM on Mar 31 in New York.
-  expect(screen.getByText(`${shownDay('Mar 30', 2026)} to ${shownDay('Mar 31', 2026)} · Last sync ${shownDay('Mar 31', 2026)}`)).toBeTruthy()
-  expect([...new Set(captured.labelFormatters.map(label => label('2026-03-31')))]).toEqual([shownDay('Mar 31', 2026)])
+  expect(screen.getByText('Mar 30 to Mar 31 · Last sync Mar 31')).toBeTruthy()
+  expect([...new Set(captured.labelFormatters.map(label => label('2026-03-31')))]).toEqual(['Mar 31'])
   unmount()
   captured.labelFormatters = []
 
@@ -350,6 +355,6 @@ test('a day-only chart hover names its calendar day in the one date style', asyn
   </QueryClientProvider>)
   await screen.findByText('Daily social arrivals')
   const hover = captured.labelFormatters.at(-1)!
-  expect(hover('2026-03-30')).toBe(shownDay('Mar 30', 2026))
-  expect(hover('2026-03-31')).toBe(`${shownDay('Mar 31', 2026)} · Partial`)
+  expect(hover('2026-03-30')).toBe('Mar 30')
+  expect(hover('2026-03-31')).toBe('Mar 31 · Partial')
 })

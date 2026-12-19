@@ -5,7 +5,7 @@ import {
   adaptVersionOneMeasurementReport,
   indexVersionOneEvidenceByTarget,
 } from '../src/components/project/advanced-measurement/v1-report-adapter.js'
-import { shownDay } from './date-display.js'
+import { pinClockIn2026 } from './date-display.js'
 
 const activePlan = {
   revision: 3,
@@ -84,11 +84,12 @@ const report = {
 
 describe('version-one advanced measurement adapter', () => {
   it('preserves bridged Property evidence as Historical while marking class reporting unavailable', () => {
+    pinClockIn2026()
     const adapted = adaptVersionOneMeasurementReport(activePlan, report)
 
     expect(adapted.classReporting).toBe('plan-v1')
     expect(adapted.latestMeasurement.status.label).toBe('Complete')
-    expect(adapted.latestMeasurement.date).toBe(shownDay('Aug 2', 2026))
+    expect(adapted.latestMeasurement.date).toBe('Aug 2')
     expect(adapted.overall.aggregate.properties[0]).toMatchObject({
       id: 'harbor-house',
       name: 'Harbor House',

@@ -8,7 +8,7 @@ import { SeoDataSection } from '../src/components/project/SeoDataSection.js'
 import { AeroViewProvider, useAeroView } from '../src/contexts/aero-view-context.js'
 import { AccountProvider } from '../src/contexts/account-context.js'
 import { createQueryClient } from '../src/queries/query-client.js'
-import { shownDay } from './date-display.js'
+import { pinClockIn2026 } from './date-display.js'
 
 // These tests own the browser transport/lifecycle boundary. Provider arithmetic
 // and permission enforcement belong to the API tests; no SDK hooks are mocked.
@@ -840,6 +840,7 @@ test('an ambiguous refresh retry reuses its identity and a failed status read ke
 })
 
 test('read-only access keeps source evidence available, exposes scope refusal, and cannot create or refresh', async () => {
+  pinClockIn2026()
   const methods: string[] = []
   vi.stubGlobal('fetch', async (request: Request) => {
     methods.push(request.method)
@@ -868,7 +869,7 @@ test('read-only access keeps source evidence available, exposes scope refusal, a
   expect(evidence.querySelector('td')?.colSpan).toBe(within(table).getAllByRole('columnheader').length)
   // The dataset is named by its kind; the vendor behind the host's source never reaches the client.
   expect(within(evidence).getByText('Dataset').nextElementSibling!.textContent).toBe('Searches you rank for')
-  expect(within(evidence).getByText('Source updated').nextElementSibling!.textContent).toBe(shownDay('Oct 19', 2026))
+  expect(within(evidence).getByText('Source updated').nextElementSibling!.textContent).toBe('Oct 19')
   fireEvent.click(trigger)
   expect(within(table).queryByRole('row', { name: /\$2\.31/ })).toBeNull()
   expect(document.body.textContent).not.toMatch(/request cost|budget|billing|receipt|spend|dataforseo/i)

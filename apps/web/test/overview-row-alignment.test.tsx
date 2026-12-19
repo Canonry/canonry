@@ -12,7 +12,7 @@ import { createDashboardFixture } from '../src/mock-data.js'
 import { createAppRouter } from '../src/router/router.js'
 import { preloadAllLazyRoutes } from '../src/router/routes.js'
 import { jsonResponse, mockFetch } from './mock-fetch.js'
-import { shownDay } from './date-display.js'
+import { pinClockIn2026 } from './date-display.js'
 
 // Regression coverage for the "Mentioned" / "Competitor pressure" stat-cell
 // alignment defect on the Overview rows: all stat cells in a
@@ -361,6 +361,7 @@ test('an unjudged branded score leaves no sentiment metric or grid slot, even wi
 })
 
 test('opening Needs attention loads jobs on demand and preserves the viewer’s run filters through a retry', async () => {
+  pinClockIn2026()
   const projects = createDashboardFixture().dashboard.projects.map(item => item.project)
   const reads: string[] = []
   let queue: 'unavailable' | 'empty' | 'reopening' = 'unavailable'
@@ -400,10 +401,10 @@ test('opening Needs attention loads jobs on demand and preserves the viewer’s 
   expect(screen.queryByText(/No jobs need attention/)).toBeNull()
   queue = 'empty'
   fireEvent.click(retry)
-  await screen.findByText(`No jobs need attention since ${shownDay('Oct 27', 2026)}`)
+  await screen.findByText('No jobs need attention since Oct 27')
   await waitFor(() => expect(client.isFetching()).toBe(0))
   expect(failedHistoryRefresh).toBe(true)
-  expect(screen.getByText(`No jobs need attention since ${shownDay('Oct 27', 2026)}`)).toBeTruthy()
+  expect(screen.getByText('No jobs need attention since Oct 27')).toBeTruthy()
   expect(reads).not.toContain('/api/v1/settings')
   expect(reads.filter(path => /\/overview(?:-summary)?$/.test(path))).toEqual([])
   fireEvent.click(screen.getByRole('button', { name: 'All runs' }))
@@ -422,6 +423,7 @@ test('opening Needs attention loads jobs on demand and preserves the viewer’s 
 })
 
 test('embedded jobs keep the read window and never offer unavailable run links or drawers', async () => {
+  pinClockIn2026()
   window.__CANONRY_CONFIG__ = { embed: { enabled: true } } as typeof window.__CANONRY_CONFIG__
   onTestFinished(() => { delete window.__CANONRY_CONFIG__ })
   const embedded = attentionOf(await renderAttention(fixture => {
@@ -430,14 +432,14 @@ test('embedded jobs keep the read window and never offer unavailable run links o
   }))
   // Whole lines, so a date that still carries this year's number fails.
   const lines = (section: Element) => [...section.querySelectorAll('p')].map(line => line.textContent)
-  expect(lines(embedded)).toContain(`No jobs need attention since ${shownDay('Oct 27', 2026)}`)
+  expect(lines(embedded)).toContain('No jobs need attention since Oct 27')
   expect(embedded.querySelectorAll('a')).toHaveLength(0)
   const active = attentionOf(await renderAttention(fixture => {
     fixture.dashboard.portfolioOverview.recentRuns = [fixture.dashboard.portfolioOverview.recentRuns[0]!]
     fixture.dashboard.portfolioOverview.activitySince = '2026-10-27T12:00:00.000Z'
   }))
   expect(active.textContent).toContain('Citypoint Dental NYC')
-  expect(lines(active)).toContain(`Latest run per job since ${shownDay('Oct 27', 2026)}`)
+  expect(lines(active)).toContain('Latest run per job since Oct 27')
   expect(active.querySelectorAll('a, button')).toHaveLength(0)
 })
 

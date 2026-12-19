@@ -5,7 +5,7 @@ import type { GaSearchLandingPagesResponse } from '@canonry/canonry-contracts'
 
 import { GoogleOrganicSearchPagesPanel, SEARCH_LANDING_COPY } from '../src/components/project/ActivitySection.js'
 import { jsonResponse, mockFetch, pathOf } from './mock-fetch.js'
-import { shownDay } from './date-display.js'
+import { pinClockIn2026 } from './date-display.js'
 
 afterEach(cleanup)
 
@@ -18,7 +18,7 @@ const SYNCED_AT = '2026-10-08T15:00:00.000Z'
  * Total, never a sum of what it shows. All values are synthetic.
  */
 /** The default 28d window's span. One year, so it shows once, at the end, and only outside the current year. */
-const SPAN_28D = `Sep 10 to ${shownDay('Oct 7', 2026)} (America/Los_Angeles)`
+const SPAN_28D = 'Sep 10 to Oct 7 (America/Los_Angeles)'
 
 function readyWindow(overrides: Partial<GaSearchLandingPagesResponse> = {}): GaSearchLandingPagesResponse {
   return {
@@ -114,6 +114,7 @@ test('shows a loading line while the stored report is read', async () => {
 })
 
 test('prints GA4\'s Total first and the API rows as served, never a sum of them', async () => {
+  pinClockIn2026()
   const requests = serve(() => jsonResponse(readyWindow()))
 
   renderPanel()
@@ -184,11 +185,12 @@ test('says the filter searched only the loaded pages when more are stored', asyn
 })
 
 test.each([
-  { window: '7d', start: '2026-10-01', end: '2026-10-07', days: 7, span: `Oct 1 to ${shownDay('Oct 7', 2026)}` },
-  { window: '180d', start: '2026-04-11', end: '2026-10-07', days: 180, span: `Apr 11 to ${shownDay('Oct 7', 2026)}` },
+  { window: '7d', start: '2026-10-01', end: '2026-10-07', days: 7, span: 'Oct 1 to Oct 7' },
+  { window: '180d', start: '2026-04-11', end: '2026-10-07', days: 180, span: 'Apr 11 to Oct 7' },
   // A span across New Year names both years, each only outside the current one.
-  { window: '90d', start: '2025-11-20', end: '2026-02-17', days: 90, span: `${shownDay('Nov 20', 2025)} to ${shownDay('Feb 17', 2026)}` },
+  { window: '90d', start: '2025-11-20', end: '2026-02-17', days: 90, span: 'Nov 20, 2025 to Feb 17' },
 ] as const)('requests the picked $window window and shows that window\'s own Total', async ({ window, start, end, days, span }) => {
+  pinClockIn2026()
   const requests = serve((requestedWindow) => jsonResponse(requestedWindow === window
     ? readyWindow({
         window,
@@ -400,6 +402,7 @@ test('shows an alert with a retry when the read fails', async () => {
 })
 
 test('keeps the previous table and date range mounted while a newly picked window is loading', async () => {
+  pinClockIn2026()
   let resolveNext!: (response: Response) => void
   serve((requestedWindow) => {
     if (requestedWindow === '7d') {

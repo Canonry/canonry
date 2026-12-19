@@ -10,7 +10,7 @@ import { AccountProvider } from '../src/contexts/account-context.js'
 import { createAppRouter } from '../src/router/router.js'
 import { preloadAllLazyRoutes } from '../src/router/routes.js'
 import { jsonResponse, mockFetch, pathOf } from './mock-fetch.js'
-import { shownDay } from './date-display.js'
+import { pinClockIn2026 } from './date-display.js'
 
 beforeAll(async () => {
   await preloadAllLazyRoutes()
@@ -215,21 +215,22 @@ test('What changed lists the rows each project\'s overview reports, in order', a
 })
 
 test('Overview dates each check in the one date style, with no year inside the current one', async () => {
+  pinClockIn2026()
   // Noon UTC, so the check falls on the same day in any zone a test runs in.
   await renderOverviewOf({
     projects: [ACME, BETA], runs: () => [], withTrends: true,
     whatChanged: project => ({ ...whatChanged(project), latestCheck: { runIds: ['run_latest'], createdAt: '2026-09-08T12:00:00.000Z' } }),
   })
   const comparison = within(await screen.findByRole('region', { name: 'Compare projects' }))
-  expect(await screen.findByText(`2 projects · Latest check on ${shownDay('Sep 8', 2026)}`)).toBeTruthy()
+  expect(await screen.findByText('2 projects · Latest check on Sep 8')).toBeTruthy()
   const details = comparison.getByText('Check details for Acme Coatings').closest('details')!
   fireEvent.click(details.querySelector('summary')!)
   const checked = [...details.querySelectorAll('p')].find(line => line.textContent?.startsWith('Latest check'))
-  expect(checked?.textContent).toBe(`Latest check ${shownDay('Sep 8', 2026)}`)
+  expect(checked?.textContent).toBe('Latest check Sep 8')
   // The legend names each line's newest check, for the eye and for a screen reader.
   const legend = comparison.getByRole('checkbox', { name: 'Show Acme Coatings on chart' }).closest('label')!
-  await waitFor(() => expect(legend.title).toBe(`Acme Coatings · ${shownDay('Dec 11', 2026)}`))
-  expect(legend.parentElement!.querySelector('.sr-only')?.textContent).toContain(` · ${shownDay('Dec 11', 2026)} · `)
+  await waitFor(() => expect(legend.title).toBe('Acme Coatings · Dec 11'))
+  expect(legend.parentElement!.querySelector('.sr-only')?.textContent).toContain(' · Dec 11 · ')
 })
 
 test('filtering a mixed portfolio preserves the chart selection and the separate changes for each query signal', async () => {

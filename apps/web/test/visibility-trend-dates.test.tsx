@@ -51,7 +51,7 @@ import {
   readBucketObservedRange,
 } from '../src/lib/visibility-trend-helpers.js'
 import { mockFetch, jsonResponse } from './mock-fetch.js'
-import { shownDay } from './date-display.js'
+import { pinClockIn2026 } from './date-display.js'
 
 // The reported production case: 66 days of history → 14-day buckets anchored at
 // UTC midnight of the earliest run, so the final boundary is 2026-07-10 while
@@ -142,12 +142,13 @@ test('a bucket from an older API is reported as unavailable, never dated from th
 })
 
 test('the calendar formatters never shift a UTC-stamped value a day early', () => {
+  pinClockIn2026()
   // These take day-stamped values, which have no clock reading to localize.
   // 2026-07-10T00:00:00Z used to render "Jul 9, 2026" for a New York viewer.
-  expect(formatChartDateLabel(BOUNDARY)).toBe(shownDay('Jul 10', 2026))
+  expect(formatChartDateLabel(BOUNDARY)).toBe('Jul 10')
   expect(formatChartDateTick(BOUNDARY)).toBe('Jul 10')
   // Date-only input is unchanged.
-  expect(formatChartDateLabel('2026-03-15')).toBe(shownDay('Mar 15', 2026))
+  expect(formatChartDateLabel('2026-03-15')).toBe('Mar 15')
   expect(formatChartDateTick('2026-03-15')).toBe('Mar 15')
 })
 
