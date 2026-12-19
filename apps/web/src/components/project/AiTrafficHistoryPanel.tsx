@@ -126,6 +126,13 @@ const PAGE_FETCHES_NAME = 'Page fetches'
 
 /** The totals strip and the machines chart's page fetch labels. */
 export const AI_TRAFFIC_HISTORY_COPY = {
+  /**
+   * The content-crawl total counts every known crawler, search engines
+   * included (on a busy site Googlebot is most of it), so it is never named
+   * "AI crawlers". Landing pages, AI crawlers lists the AI crawlers alone.
+   */
+  crawlers: 'All crawlers',
+  crawlersTooltip: 'Requests for a real content page from every known crawler, AI and search engines alike: Googlebot and Bingbot count here. Robots.txt and sitemap re-fetches are excluded, because they are not a page an engine read. Landing pages, AI crawlers, shows the AI crawlers alone.',
   pageFetches: 'AI page fetches',
   pageFetchesDetail: 'reading a page to answer',
   pageFetchesOlderDetail: 'older days counted differently',
@@ -719,10 +726,10 @@ export function AiTrafficHistoryPanel({
           label="AI traffic totals"
           items={[
             {
-              label: 'AI crawlers',
+              label: AI_TRAFFIC_HISTORY_COPY.crawlers,
               value: formatNumber(totals.crawlers),
               detail: 'pages crawled',
-              tooltip: 'Requests from AI crawlers for a real content page. Robots.txt and sitemap re-fetches are excluded, because they are not a page an engine read.',
+              tooltip: AI_TRAFFIC_HISTORY_COPY.crawlersTooltip,
             },
             {
               label: AI_TRAFFIC_HISTORY_COPY.pageFetches,

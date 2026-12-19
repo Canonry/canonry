@@ -882,7 +882,7 @@ test('AI traffic history renders server data even when the GA4 overlay fails', a
     </QueryClientProvider>,
   )
 
-  expect(await screen.findByText('AI crawlers')).toBeTruthy()
+  expect(await screen.findByText(AI_TRAFFIC_HISTORY_COPY.crawlers)).toBeTruthy()
 
   // The tiles must read the HONEST fields: content crawls (12), not the 30 that
   // counts robots and sitemaps; landed visits (4), not the 5 that counts
@@ -890,7 +890,9 @@ test('AI traffic history renders server data even when the GA4 overlay fails', a
   // same figures for the newest day and an unscoped query is ambiguous.
   const tileFor = (label: string) =>
     screen.getByText(label).closest('div') as HTMLElement
-  expect(within(tileFor('AI crawlers')).getByText('12')).toBeTruthy()
+  expect(within(tileFor(AI_TRAFFIC_HISTORY_COPY.crawlers)).getByText('12')).toBeTruthy()
+  // That total counts search engine crawlers too, so its name never claims AI alone.
+  expect(screen.queryByText('AI crawlers')).toBeNull()
   expect(within(tileFor('AI page fetches')).getByText('7')).toBeTruthy()
   expect(within(tileFor('AI visitors')).getByText('4')).toBeTruthy()
   // The inflated figures must appear nowhere: not in a tile, not in the strip.
@@ -1153,7 +1155,7 @@ test('AI traffic charts name their series and keep every y label whole', async (
     </QueryClientProvider>,
   )
 
-  await screen.findByText('AI crawlers')
+  await screen.findByText(AI_TRAFFIC_HISTORY_COPY.crawlers)
   // The machines chart carries a legend; each visits panel names its count.
   expect(screen.getAllByTestId('chart-legend').length).toBe(1)
   expect(within(screen.getByRole('group', { name: 'Visits, server' })).getByText('Visits, server')).toBeTruthy()
@@ -1419,7 +1421,7 @@ test('AI traffic history shows visits by month', async () => {
       <AiTrafficHistoryPanel projectName="test-project" sinceMinutes={43200} />
     </QueryClientProvider>,
   )
-  await screen.findByText('AI crawlers')
+  await screen.findByText(AI_TRAFFIC_HISTORY_COPY.crawlers)
 
   fireEvent.click(screen.getByRole('button', { name: 'Months' }))
   const strip = (await screen.findByText('October 2026')).parentElement as HTMLElement
@@ -1514,7 +1516,7 @@ test('monthly history draws adjacent partial months for both sources', async () 
       { month: '2026-11', sessions: 7, complete: false, engines: [] },
     ] }),
   })
-  await screen.findByText('AI crawlers')
+  await screen.findByText(AI_TRAFFIC_HISTORY_COPY.crawlers)
   fireEvent.click(screen.getByRole('button', { name: 'Months' }))
   await waitFor(() => {
     expect(screen.getByTestId('dots-serverPartial').querySelectorAll('circle[fill="none"]')).toHaveLength(2)
@@ -1534,7 +1536,7 @@ test('monthly summary follows the selected source when GA4 history ends earlier'
     ] } }),
     ga: () => jsonResponse({ months: [{ month: '2026-09', sessions: 23, complete: true, engines: [] }] }),
   })
-  await screen.findByText('AI crawlers')
+  await screen.findByText(AI_TRAFFIC_HISTORY_COPY.crawlers)
   fireEvent.click(screen.getByRole('button', { name: 'Months' }))
   await screen.findByText('September 2026')
   fireEvent.click(screen.getByRole('button', { name: 'Server' }))
@@ -1555,7 +1557,7 @@ test.each(['server', 'ga', 'status'] as const)('monthly history reports and retr
     return lane === 'server' ? server() : ga()
   }
   renderMonthlyHistory({ server: () => read('server'), ga: () => read('ga'), gaStatus: () => read('status') })
-  await screen.findByText('AI crawlers')
+  await screen.findByText(AI_TRAFFIC_HISTORY_COPY.crawlers)
   fireEvent.click(screen.getByRole('button', { name: 'Months' }))
   const loading = source === 'status' ? 'Checking the GA4 connection…' : source === 'server' ? 'Loading monthly server visits…' : 'Loading monthly GA4 visits…'
   expect(await screen.findByText(loading)).toBeTruthy()
@@ -1697,7 +1699,7 @@ test('monthly history keeps the older server count apart from the newer one', as
     } }),
     ga: () => jsonResponse({ months: [] }),
   })
-  await screen.findByText('AI crawlers')
+  await screen.findByText(AI_TRAFFIC_HISTORY_COPY.crawlers)
   fireEvent.click(screen.getByRole('button', { name: 'Months' }))
   const serverPanel = await screen.findByRole('group', { name: 'Visits, server' })
   const circles = (dataKey: string) => [...within(serverPanel).getByTestId(`dots-${dataKey}`).querySelectorAll('circle')]
