@@ -6,8 +6,10 @@ import { expect, onTestFinished, test, vi } from 'vitest'
 import { createClient, integrationSchedules, migrate, projects, runs, scheduledRefreshes, schedules } from '@canonry/canonry-db'
 import { refreshKinds, RunStatuses, SchedulableRunKinds, type RefreshKind } from '@canonry/canonry-contracts'
 import { runBingJob, runInBingLane } from '../src/bing-job-lane.js'
+import { patchGoogleConnection } from '../src/google-config.js'
 import { addLogListener, type LogEntry } from '../src/logger.js'
 import { RefreshQueue, type RefreshRevision } from '../src/refresh-queue.js'
+import { refreshRevision } from '../src/refresh-revision.js'
 import type { CanonryConfig } from '../src/config.js'
 import { Scheduler } from '../src/scheduler.js'
 
@@ -97,6 +99,39 @@ test.each(['pending', 'started', 'reconnected', 'edited', 'disabled', 'deleted']
     queue.recover()
     expect(dispatch).toHaveBeenCalledTimes(state === 'pending' ? 1 : 0)
     expect(reopened.select().from(scheduledRefreshes).get()).toMatchObject({ dueAt: due, finishedAt: now })
+  } finally {
+    queue.stop()
+    reopened.$client.close()
+  }
+})
+
+test.each([
+  [null, null, true],
+  [null, 'https://example.com/sitemap.xml', true],
+  ['https://example.com/news.xml', 'https://example.com/products.xml', false],
+] as const)('restart checks the effective GSC sitemap (%s → %s) across token rotation', async (before, after, current) => {
+  const { db, file, scheduler, revision, config } = setup()
+  const kind = SchedulableRunKinds['gsc-sync']
+  db.update(integrationSchedules).set({ kind }).run()
+  config.google = { connections: [{
+    domain: 'example.com', connectionType: 'gsc', propertyId: 'sc-domain:example.com', sitemapUrl: before,
+    refreshToken: 'synthetic-refresh', createdAt: now, updatedAt: now,
+  }] }
+  revision.mockImplementation((...args) => refreshRevision(db, ...args, config))
+  scheduler.start()
+  scheduler.stop()
+  patchGoogleConnection(config, 'example.com', 'gsc', { sitemapUrl: after, accessToken: 'rotated', updatedAt: next })
+
+  const reopened = createClient(file)
+  const dispatch = vi.fn(async () => {})
+  const queue = new RefreshQueue(reopened, (...args) => refreshRevision(reopened, ...args, config), dispatch, config)
+  try {
+    queue.recover()
+    await vi.advanceTimersByTimeAsync(0)
+    queue.recover()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(dispatch.mock.calls).toEqual(current ? [['example', kind, new Date(now)]] : [])
+    expect(reopened.select().from(scheduledRefreshes).get()).toMatchObject({ kind, startedAt: current ? now : null, finishedAt: now })
   } finally {
     queue.stop()
     reopened.$client.close()
