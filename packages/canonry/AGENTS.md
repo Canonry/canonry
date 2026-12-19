@@ -617,6 +617,8 @@ Bing coverage uses `abortOnError` to stop on the first account throttle that sur
 
 `executeInspectSitemap` drives its `inspectUrl` calls through `inspectUrlsPaced` (`src/gsc-inspect-paced.ts`), which paces ~1 req/sec with jitter, retries transient rate responses with jittered exponential backoff, and trips a consecutive-failure circuit breaker. The endpoint signals per-minute quota pressure with a transient 403 (`PERMISSION_DENIED`-shaped) rather than a 429, so a 403 is treated as a soft, retryable rate signal here while genuine 401/400 stay non-retryable. When the breaker trips, `inspect-sitemap` fails the run, so a quota or property-access outage does not overwrite the coverage snapshot with a misleading all-not-indexed reading.
 
+A cancel stops `inspect-sitemap` at its next request. The worker claims its queued run with `claimSyncRun` (`src/sync-claim.ts`) and rechecks it in `inspectOne`, so every request, a retry included, needs a running run. Its `isRetryable` never retries `SyncRunStopped`: `isRetryableGscInspectError` reads an error without a status as a network failure, so on its own it would retry the stop with backoff. `onError` rethrows the stop, so the driver's promise rejects at once, and each other worker stops at its next request or response. A response is saved, and the run's status and coverage snapshot are written, only in a transaction that finds the run still `running`.
+
 ### GSC sitemap submission
 
 `src/gsc-sitemap-submission.ts`: `dedupeGscSitemapUrls` + `resolveDiscoveredGscSitemapUrls` (indexes vs all-files, 4× parallel) + `requireGscSitemapUrls` + `submitGscSitemapBatches` (50-url batches). CLI `submitGscSitemaps` and MCP `canonry_gsc_sitemaps_submit` call these. The dashboard keeps its own progress and toasts.
