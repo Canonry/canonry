@@ -52,6 +52,7 @@ import { useTriggerSiteAudit } from '../../queries/mutations.js'
 import { getRunTrackerState, subscribeRunTracker } from '../../lib/run-tracker-store.js'
 import { factorShareOfScoreLabel } from './PageAuditEvidence.js'
 import { SITE_HEALTH_CHECK_HELP } from './site-health-check-help.js'
+import { formatSweepDay, formatSweepInstant } from '../../lib/format-helpers.js'
 
 /** Read beside the dash in a scorecard row whose scan recorded no share of the score. */
 export const FACTOR_SHARE_NOT_RECORDED = 'Not recorded by this scan'
@@ -595,7 +596,7 @@ export function TechnicalAeoSection({
             <InfoTooltip text="Every scan re-reads this sitemap, so pages you add or remove are picked up on the next run. Discovered/audited counts and the score reflect the sitemap at the time of the latest run. Override it with `canonry agent-readiness run <project> --sitemap-url <url>`." />
           </p>
           {score.auditedAt ? (
-            <p className="mt-0.5 text-copy-13 text-faint">Scanned {new Date(score.auditedAt).toLocaleString()}</p>
+            <p className="mt-0.5 text-copy-13 text-faint">Scanned {formatSweepInstant(score.auditedAt)}</p>
           ) : null}
           {auditBusy ? (
             <p className="mt-1 text-copy-13 text-muted" role="status" aria-live="polite">
@@ -614,7 +615,7 @@ export function TechnicalAeoSection({
               <option value="">Latest Agent Readiness audit scan</option>
               {[...trendPoints].reverse().slice(1).map((point) => (
                 <option key={point.runId} value={point.runId}>
-                  {new Date(point.auditedAt).toLocaleDateString()} · {point.aggregateScore}/100
+                  {formatSweepDay(point.auditedAt)} · {point.aggregateScore}/100
                 </option>
               ))}
             </select>

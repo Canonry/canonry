@@ -23,6 +23,7 @@ import {
 import { visibilityReportResponseSchema } from '@canonry/canonry-contracts'
 import { jsonResponse, mockFetch, pathOf } from './mock-fetch.js'
 import { compileAppStyles, compiledElementProperty, parseCompiledCss } from './compiled-app-css.js'
+import { shownDay } from './date-display.js'
 
 const TARGET_KEY = 'harbor-house'
 const RUN_ID = 'run-synthetic'
@@ -1237,7 +1238,7 @@ describe('Property facts and market link', () => {
     expect(document.querySelectorAll('.metric-card')).toHaveLength(0)
 
     // Provenance is the one fact no section states, so it survives as a line.
-    expect(screen.getByText(/Measured Aug 2, 2026/)).toBeTruthy()
+    expect(screen.getByText(`Measured ${shownDay('Aug 2', 2026)}`, { exact: false })).toBeTruthy()
     expect(screen.queryByText(/No completed sweep yet/)).toBeNull()
   })
 

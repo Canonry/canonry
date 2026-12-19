@@ -28,7 +28,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import { formatSweepInstant, type ObservedInstant } from '../../lib/format-helpers.js'
+import { formatSweepDay, formatSweepInstant, type ObservedInstant } from '../../lib/format-helpers.js'
 
 /** Why a check can't be compared with the one before, in the words the hover box uses. */
 const CONTINUITY_REASONS: Record<string, string> = {
@@ -188,27 +188,33 @@ function calendarParts(value: string): { year: number; month: number; day: numbe
 }
 
 /**
- * Format a CALENDAR DATE for chart tooltips (e.g. "Mar 15, 2026"). No timezone
- * is applied, so the day rendered is always the day written in the string.
+ * Format a CALENDAR DATE for chart tooltips and range ends: "Mar 15", with the
+ * year only outside the viewer's current one ("Mar 15, 2025"). No timezone is
+ * applied, so the day rendered is always the day written in the string. One
+ * argument only: it is passed straight to Recharts as a label formatter.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function formatChartDateLabel(value: any): string {
   const raw = String(value)
   const parts = calendarParts(raw)
   if (!parts) return raw
-  return new Date(Date.UTC(parts.year, parts.month - 1, parts.day)).toLocaleDateString(undefined, {
+  return new Date(Date.UTC(parts.year, parts.month - 1, parts.day)).toLocaleDateString('en-US', {
     timeZone: 'UTC',
     month: 'short',
     day: 'numeric',
-    year: 'numeric',
+    ...(parts.year === new Date().getFullYear() ? {} : { year: 'numeric' }),
   })
 }
 
-/** Format a CALENDAR DATE as a compact axis tick (e.g. "3/15"). No timezone applied. */
+/** Format a CALENDAR DATE as a compact axis tick ("Mar 15"). No timezone applied. */
 export function formatChartDateTick(value: string): string {
   const parts = calendarParts(String(value))
   if (!parts) return String(value)
-  return `${parts.month}/${parts.day}`
+  return new Date(Date.UTC(parts.year, parts.month - 1, parts.day)).toLocaleDateString('en-US', {
+    timeZone: 'UTC',
+    month: 'short',
+    day: 'numeric',
+  })
 }
 
 /**
@@ -218,21 +224,24 @@ export function formatChartDateTick(value: string): string {
 export function formatChartDateMonthDay(value: string): string {
   const parts = calendarParts(String(value))
   if (!parts) return String(value)
-  return new Date(Date.UTC(parts.year, parts.month - 1, parts.day)).toLocaleDateString(undefined, {
+  return new Date(Date.UTC(parts.year, parts.month - 1, parts.day)).toLocaleDateString('en-US', {
     timeZone: 'UTC',
     month: 'short',
     day: 'numeric',
   })
 }
 
-/** Format a real instant in the VIEWER's timezone (07-20T01:52Z reads "Jul 19, 2026" in New York). */
+/**
+ * Format a real instant in the VIEWER's timezone (07-20T01:52Z reads "Jul 19"
+ * in New York), with the year only outside the current one ("Jul 19, 2025").
+ */
 export function formatObservedInstantLabel(instant: ObservedInstant): string {
-  return new Date(instant).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+  return formatSweepDay(instant)
 }
 
 /** Format a real instant without its year (e.g. "Jul 19") in the viewer's timezone. */
 export function formatObservedInstantMonthDay(instant: ObservedInstant): string {
-  return new Date(instant).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+  return new Date(instant).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 }
 
 /** The viewer's calendar year for a real instant, for deciding whether a date still needs one. */
@@ -240,10 +249,9 @@ export function observedInstantYear(instant: ObservedInstant): number {
   return new Date(instant).getFullYear()
 }
 
-/** Format a real instant as a compact axis tick in the viewer's timezone (e.g. "7/19"). */
+/** Format a real instant as a compact axis tick in the viewer's timezone ("Jul 19"). */
 export function formatObservedInstantTick(instant: ObservedInstant): string {
-  const d = new Date(instant)
-  return `${d.getMonth() + 1}/${d.getDate()}`
+  return new Date(instant).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 }
 
 /**

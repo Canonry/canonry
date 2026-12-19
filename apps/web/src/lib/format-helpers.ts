@@ -151,13 +151,10 @@ export function formatMonthDay(iso: string): string {
   return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 }
 
+/** A stored time in the house style ("Dec 14, 6:01 AM", the year only outside the current one), or a dash when absent. */
 export function formatTimestamp(value: string | null | undefined): string {
   if (!value) return '—'
-  try {
-    return new Date(value).toLocaleString()
-  } catch {
-    return value
-  }
+  return formatSweepInstant(value)
 }
 
 export function formatBooleanState(value: boolean | null): string {

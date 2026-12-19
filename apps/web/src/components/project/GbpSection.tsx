@@ -67,6 +67,7 @@ import { startGoogleOAuthPopup } from '../../lib/google-oauth-popup.js'
 import { addToast } from '../../lib/toast-store.js'
 import { getRunTrackerState, subscribeRunTracker, trackRun } from '../../lib/run-tracker-store.js'
 import { invalidateProjectQueryDomain } from '../../queries/query-invalidation.js'
+import { formatSweepDay } from '../../lib/format-helpers.js'
 
 const GBP_ATTENTION_TYPES = new Set<InsightType>([
   'gbp-listing-discrepancy',
@@ -1387,9 +1388,7 @@ function displayDomain(uri: string): string {
 }
 
 function formatDateTime(value: string): string {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-  return date.toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+  return formatSweepDay(value)
 }
 
 function populatedLodgingGroups(attributes: Record<string, unknown>): string[] {

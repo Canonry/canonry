@@ -79,9 +79,9 @@ const AI_VISITS_HISTORY_COPY = {
 } as const
 
 const monthDate = (month: string) => new Date(`${month}-01T00:00:00.000Z`)
-const formatMonthTick = (month: string) => monthDate(month).toLocaleDateString(undefined, { month: 'short', timeZone: 'UTC' })
+const formatMonthTick = (month: string) => monthDate(month).toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' })
 const formatMonthLabel = (month: unknown) =>
-  monthDate(String(month)).toLocaleDateString(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' })
+  monthDate(String(month)).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })
 const monthIndex = (month: string) => Number(month.slice(0, 4)) * 12 + Number(month.slice(5, 7))
 
 /**

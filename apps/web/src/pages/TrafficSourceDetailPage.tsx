@@ -91,14 +91,14 @@ const AI_REFERRAL_COLOR = CHART_SERIES_COLORS[1]
 /** The viewer's timezone — hour labels on this page are rendered in local time. */
 const LOCAL_TZ = localTimeZoneLabel()
 
+/** An hour bucket in the viewer's zone: "Dec 14, 2 PM". */
 function formatHourLabel(iso: string): string {
-  const d = new Date(iso)
-  return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:00`
+  return new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric' })
 }
 
+/** A UTC day bucket: "Dec 14". */
 function formatDayLabel(yyyymmdd: string): string {
-  const d = new Date(`${yyyymmdd}T00:00:00Z`)
-  return `${d.getUTCMonth() + 1}/${d.getUTCDate()}`
+  return new Date(`${yyyymmdd}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
 }
 
 const SERIES_ORDER: readonly SeriesKind[] = ['crawler', 'ai-user-fetch', 'ai-referral']

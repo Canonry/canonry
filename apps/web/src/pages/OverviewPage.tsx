@@ -8,7 +8,7 @@ import { SeriesCheckbox } from '../components/shared/SeriesCheckbox.js'
 import { InfoTooltip } from '../components/shared/InfoTooltip.js'
 import { formatDate, formatPercent, RatioUnits, whatChangedReportsGains, windowCutoff } from '@canonry/canonry-contracts'
 
-import { excludedAnswersLabel, formatSweepDay, type ExcludedAnswerCounts } from '../lib/format-helpers.js'
+import { excludedAnswersLabel, formatSweepDay, formatSweepInstant, type ExcludedAnswerCounts } from '../lib/format-helpers.js'
 import { Button } from '../components/ui/button.js'
 import { DataTablePagination, DataTableSearch, useClientTable } from '../components/shared/DataTableControls.js'
 import { SegmentedRadioGroup } from '../components/shared/SegmentedRadioGroup.js'
@@ -238,7 +238,7 @@ function ProjectTrends({ projects, revisions, pending }: {
               <thead><tr><th>Project</th><th>Check</th><th>{title}</th><th>Comparison</th></tr></thead>
               <tbody>{checks.rows.map(({ slot, label, point }) => (
                 <tr key={`${slot}-${point.runId}`}>
-                  <td>{label}</td><td>{new Date(point.time).toLocaleString()}</td>
+                  <td>{label}</td><td>{formatSweepInstant(new Date(point.time).toISOString())}</td>
                   <td>{point.rate == null ? 'Not measured' : formatPercent(point.rate, RatioUnits.fraction)}
                     {point.denominator != null && point.numerator != null && ` · ${point.numerator} of ${point.denominator} answers`}
                     <Exclusions value={point} signal={signal} />
@@ -367,7 +367,7 @@ function OverviewProjectCard({ project, index, showDate, competitorsSet, pending
           </div>
           {!showDate ? null : pending ? <div className="check-date skeleton-text-sm" /> : (
             <span className="check-date">
-              {checkedAt ? <time dateTime={checkedAt} title={new Date(checkedAt).toLocaleString()}>{formatSweepDay(checkedAt)}</time>
+              {checkedAt ? <time dateTime={checkedAt} title={formatSweepInstant(checkedAt)}>{formatSweepDay(checkedAt)}</time>
                 : project.whatChanged ? 'Awaiting' : 'Unavailable'}
             </span>
           )}

@@ -92,6 +92,7 @@ import { WriteButton } from '../shared/AccessControls.js'
 import { ToneBadge } from '../shared/ToneBadge.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { Button } from '../ui/button.js'
+import { formatSweepInstant } from '../../lib/format-helpers.js'
 
 type SiteHealthView = 'map' | 'inventory' | 'technical'
 
@@ -207,14 +208,6 @@ const GRAPH_NODE_LIMIT = SITE_CRAWL_GRAPH_MAX_NODES
 const GRAPH_EDGE_LIMIT = SITE_CRAWL_GRAPH_MAX_EDGES
 
 const numberFormatter = new Intl.NumberFormat()
-const scanDateFormatter = new Intl.DateTimeFormat(undefined, {
-  month: 'short',
-  day: 'numeric',
-  year: 'numeric',
-  hour: 'numeric',
-  minute: '2-digit',
-  second: '2-digit',
-})
 
 const SITE_HEALTH_STATUS_TONES: Record<SiteGraphVisualState, MetricTone> = {
   eligible: 'positive',
@@ -230,7 +223,7 @@ const SITE_HEALTH_STATUS_TONES: Record<SiteGraphVisualState, MetricTone> = {
 function formatScanDate(value: string | null | undefined): string {
   if (!value) return 'Date unavailable'
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? 'Date unavailable' : scanDateFormatter.format(date)
+  return Number.isNaN(date.getTime()) ? 'Date unavailable' : formatSweepInstant(date.toISOString())
 }
 
 function titleCase(value: string): string {

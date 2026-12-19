@@ -5,7 +5,7 @@ import { getApiV1ProjectsByNameSchedulesOptions, getApiV1ProjectsByNameSchedules
 
 import { Button } from '../ui/button.js'
 import { ToneBadge } from '../shared/ToneBadge.js'
-import { formatHour, buildPreset, parsePreset, scheduleLabel } from '../../lib/format-helpers.js'
+import { formatHour, formatTimestamp, buildPreset, parsePreset, scheduleLabel } from '../../lib/format-helpers.js'
 import { addToast } from '../../lib/toast-store.js'
 import { asyncHandler } from '../../lib/async-handler.js'
 import { ApiError, heyClient, saveSchedule, previewSchedule, removeSchedule, isEmbed, isPublicDemo, isDashboardManagedSweeps, type ApiSchedule } from '../../api.js'
@@ -357,7 +357,7 @@ export function ScheduleSection({ projectName }: { projectName: string }) {
                 <p className="text-copy-13 text-muted">Next run: {formatZonedTimestamp(schedule.nextRunAt, schedule.timezone)}</p>
               )}
               {schedule.lastRunAt && (
-                <p className="text-copy-13 text-muted">Last run: {new Date(schedule.lastRunAt).toLocaleString()}</p>
+                <p className="text-copy-13 text-muted">Last run: {formatTimestamp(schedule.lastRunAt)}</p>
               )}
             </div>
             <div className="flex items-center gap-2 shrink-0">

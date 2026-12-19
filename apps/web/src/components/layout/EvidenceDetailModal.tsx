@@ -485,7 +485,7 @@ export function EvidenceDetailModal({
                       key={`${transition.runId}:${transition.toModel ?? 'unknown'}`}
                       className="inline-flex items-center rounded-full border border-caution-400/30 bg-caution-400/10 px-2 py-1 text-label-12 text-caution-100"
                     >
-                      {`${transition.fromModel ?? 'unknown'} -> ${transition.toModel ?? 'unknown'} on ${new Date(transition.createdAt).toLocaleDateString()}`}
+                      {`${transition.fromModel ?? 'unknown'} -> ${transition.toModel ?? 'unknown'} on ${formatSweepDay(transition.createdAt)}`}
                     </span>
                   ))}
                 </div>

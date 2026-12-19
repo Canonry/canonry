@@ -61,6 +61,7 @@ import {
   type AeroToolResultMessage,
   type AgentProviderId,
   type AgentProviderOption, resetAeroTranscript } from '../../api-aero.js'
+import { formatSweepInstant } from '../../lib/format-helpers.js'
 
 /**
  * A single tool invocation within an assistant turn. Hydrated from two
@@ -1055,7 +1056,7 @@ export function AeroBar({ projectName, projectLabel = projectName, context, prev
                       <div className="flex items-center gap-2">
                         <button className="min-w-0 flex-1 rounded-md px-2 py-1 text-left hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-positive-500" disabled={streaming || serverBusy || changingConversation} onClick={() => { if (conversation.active) leaveHistory(); else void changeConversation(() => resumeAgentConversation(projectName, conversation.id)) }}>
                           <span className="block truncate text-label-14 text-heading">{conversation.title}</span>
-                          <span className="text-label-12 text-secondary">{conversation.active ? 'Current · ' : ''}{new Date(conversation.updatedAt).toLocaleString()}</span>
+                          <span className="text-label-12 text-secondary">{conversation.active ? 'Current · ' : ''}{formatSweepInstant(conversation.updatedAt)}</span>
                         </button>
                         <Button variant="ghost" size="sm" disabled={streaming || serverBusy || changingConversation} aria-label={`Delete conversation: ${conversation.title}`} onClick={() => setDeleteId(conversation.id)}>Delete</Button>
                       </div>

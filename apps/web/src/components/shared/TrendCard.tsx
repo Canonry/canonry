@@ -191,7 +191,9 @@ export function trendCardPoints(figure: TrendFigure): TrendCardPoint[] {
 export function trendSpanLabel(first: ReadingDate, last: ReadingDate): string {
   if (first.label && last.label) return first.label === last.label ? first.label : `${first.label} to ${last.label}`
   const day = (point: ReadingDate, withYear: boolean) => withYear ? `${readingMonthDay(point)}, ${readingYear(point)}` : readingMonthDay(point)
-  return `${day(first, readingYear(first) !== readingYear(last))} to ${day(last, true)}`
+  // A date names its year only outside the current one, and a span that crosses
+  // a year also names the year it starts in.
+  return `${day(first, readingYear(first) !== readingYear(last))} to ${day(last, readingYear(last) !== new Date().getFullYear())}`
 }
 
 function ChangeLine({ change, hideBasis }: { change?: TrendCardChange; hideBasis: boolean }) {

@@ -99,6 +99,7 @@ function renderActivitySection() {
 }
 
 import { mockFetch, jsonResponse } from './mock-fetch.js'
+import { shownDay } from './date-display.js'
 
 const GA_STATUS = {
   connected: true,
@@ -2220,7 +2221,7 @@ test('AI traffic history bands the days after the last sync as not measured', as
     </QueryClientProvider>,
   )
 
-  const stopped = new Date(Date.UTC(2026, 10, 17)).toLocaleDateString(undefined, { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' })
+  const stopped = shownDay('Nov 17', 2026)
   expect(await screen.findByText(`No new data since ${stopped}.`, { exact: false })).toBeTruthy()
   expect(screen.getByText('Not measured.')).toBeTruthy()
   // The strip no longer reads the unmeasured day as zero crawls.
@@ -2268,7 +2269,7 @@ test('AI traffic history says recording stopped when the whole window is past th
     </QueryClientProvider>,
   )
 
-  const stopped = new Date(Date.UTC(2026, 10, 17)).toLocaleDateString(undefined, { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' })
+  const stopped = shownDay('Nov 17', 2026)
   expect(await screen.findByText(`No AI activity recorded, and no new data since ${stopped}.`)).toBeTruthy()
   // Not the measured-empty message, which would claim the window was measured.
   expect(screen.queryByText('No AI activity recorded in this period.')).toBeNull()

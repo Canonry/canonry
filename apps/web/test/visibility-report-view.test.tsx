@@ -14,6 +14,7 @@ import { CITATION_NOT_MEASURED } from '../src/lib/citation-not-measured-copy.js'
 import { jsonResponse, mockFetch } from './mock-fetch.js'
 import { createQueryClient } from '../src/queries/query-client.js'
 import { SENTIMENT_COPY, SentimentScopeProvider } from '../src/components/project/SentimentSection.js'
+import { formatSweepDay } from '../src/lib/format-helpers.js'
 
 afterEach(cleanup)
 
@@ -325,7 +326,7 @@ describe('shared production visibility view', () => {
     expect(table.parentElement!.classList.contains('sr-only')).toBe(false)
     expect(within(table).getAllByRole('row')).toHaveLength(3)
     for (const point of population.trend) {
-      expect(within(table).getByText(new Date(point.createdAt).toLocaleDateString())).toBeTruthy()
+      expect(within(table).getByText(formatSweepDay(point.createdAt))).toBeTruthy()
     }
     expect(within(table).getByText('Engines or models changed or could not be verified.')).toBeTruthy()
     expect(within(table).getAllByText('Not measured')).toHaveLength(4)

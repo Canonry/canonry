@@ -5,6 +5,7 @@ import { VISIBILITY_DISPLAY_COPY, visibilityReportResponseSchema } from '@canonr
 import type { VisibilityReportComparison, VisibilityReportPopulationClass, VisibilityReportRate, VisibilityReportResponse } from '@canonry/canonry-contracts'
 import { CHART_SERIES_COLORS, CHART_TONE } from '../src/components/shared/ChartPrimitives.js'
 import { REPORT_TREND_UNCHECKED_NOTE, REPORT_CHANGE_COPY, REPORT_CLASS_NOUN, REPORT_HEADLINE_HELP, VisibilityReportView } from '../src/components/project/VisibilityTrendSection.js'
+import { formatSweepDay } from '../src/lib/format-helpers.js'
 
 // jsdom has no chart layout. Supply the plotted rows to the real dot renderer
 // and expose line and fill identities so a hidden signal cannot leak through.
@@ -423,7 +424,7 @@ describe('headline strip', () => {
     fireEvent.click(screen.getByText('Measurement details'))
     const table = screen.getByRole('table', { name: 'Non-brand queries trend data' })
     expect(within(table).getAllByRole('row')).toHaveLength(2)
-    expect(within(table).getByText(new Date(report.populations[0]!.trend[0]!.createdAt).toLocaleDateString())).toBeTruthy()
+    expect(within(table).getByText(formatSweepDay(report.populations[0]!.trend[0]!.createdAt))).toBeTruthy()
   })
 
   it('explains coincident trend lines only while both are visible and every point matches', () => {

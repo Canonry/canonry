@@ -49,6 +49,7 @@ import { ToneBadge } from '../shared/ToneBadge.js'
 import { Button } from '../ui/button.js'
 import { useAccount } from '../../contexts/account-context.js'
 import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
+import { formatSweepInstant } from '../../lib/format-helpers.js'
 
 const ACTIVE_RESEARCH_STATUSES = new Set<ResearchRunStatus>([
   ResearchRunStatuses.queued,
@@ -850,9 +851,7 @@ function AnswerServiceEvidence({ evidence }: { evidence: AnswerEvidenceDto }) {
 }
 
 function formatResearchDate(value: string): string {
-  const date = new Date(value)
-  if (Number.isNaN(date.valueOf())) return value
-  return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(date)
+  return formatSweepInstant(value)
 }
 
 function shortId(id: string): string {

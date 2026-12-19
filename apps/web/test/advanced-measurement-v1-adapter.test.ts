@@ -5,6 +5,7 @@ import {
   adaptVersionOneMeasurementReport,
   indexVersionOneEvidenceByTarget,
 } from '../src/components/project/advanced-measurement/v1-report-adapter.js'
+import { shownDay } from './date-display.js'
 
 const activePlan = {
   revision: 3,
@@ -87,7 +88,7 @@ describe('version-one advanced measurement adapter', () => {
 
     expect(adapted.classReporting).toBe('plan-v1')
     expect(adapted.latestMeasurement.status.label).toBe('Complete')
-    expect(adapted.latestMeasurement.date).toBe('Aug 2, 2026')
+    expect(adapted.latestMeasurement.date).toBe(shownDay('Aug 2', 2026))
     expect(adapted.overall.aggregate.properties[0]).toMatchObject({
       id: 'harbor-house',
       name: 'Harbor House',

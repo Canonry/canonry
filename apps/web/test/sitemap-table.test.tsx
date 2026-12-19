@@ -5,6 +5,7 @@ import { ActionMenu } from '../src/components/shared/ActionMenu.js'
 import { SitemapTable, type SitemapRowView } from '../src/components/project/SitemapTable.js'
 import { SitemapsCard } from '../src/components/project/SitemapsCard.js'
 import { sitemapPathLabel } from '../src/components/project/GscSection.js'
+import { shownDay } from './date-display.js'
 
 afterEach(cleanup)
 
@@ -36,7 +37,7 @@ test('the table shows one status, the dates, the default tag and no action colum
   expect(screen.getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['Sitemap', 'Status', 'URLs', 'Submitted', 'Last read'])
   expect(screen.getByText('Errors')).not.toBeNull()
   expect(screen.getByText('1 error')).not.toBeNull()
-  expect(screen.getByText('Oct 18, 2026')).not.toBeNull()
+  expect(screen.getByText(shownDay('Oct 18', 2026))).not.toBeNull()
   expect(screen.getByText('Not yet')).not.toBeNull()
   expect(screen.getByText('Default')).not.toBeNull()
 })

@@ -74,8 +74,10 @@ vi.mock('recharts', () => {
 
 import type { TrendFigure, TrendsResponse } from '@canonry/canonry-contracts'
 import { TechnicalAeoSection } from '../src/components/project/TechnicalAeoSection.js'
-import { formatChartDateLabel, formatChartDateMonthDay, formatChartDateTick } from '../src/components/shared/ChartPrimitives.js'
+import { formatChartDateLabel, formatChartDateMonthDay, formatChartDateTick, formatObservedInstantLabel, formatObservedInstantTick, observedInstant } from '../src/components/shared/ChartPrimitives.js'
+import { formatTimestamp } from '../src/lib/format-helpers.js'
 import { mockFetch, jsonResponse, pathOf } from './mock-fetch.js'
+import { shownDay } from './date-display.js'
 
 afterEach(() => {
   cleanup()
@@ -196,11 +198,11 @@ test('the site-score trend dates an audit by when it ran, in the viewer timezone
   await waitFor(() => expect(captured.data.length).toBe(2))
 
   const dates = renderedDates()
-  expect(dates[1]).toEqual({ tick: '7/19', label: 'Jul 19, 2026' })
-  expect(dates[0]).toEqual({ tick: '7/14', label: 'Jul 14, 2026' })
+  expect(dates[1]).toEqual({ tick: 'Jul 19', label: shownDay('Jul 19', 2026) })
+  expect(dates[0]).toEqual({ tick: 'Jul 14', label: shownDay('Jul 14', 2026) })
 
-  expect(dates[1]!.tick).not.toBe('7/20')
-  expect(dates[1]!.label).not.toBe('Jul 20, 2026')
+  expect(dates[1]!.tick).not.toBe('Jul 20')
+  expect(dates[1]!.label).not.toBe(shownDay('Jul 20', 2026))
 })
 
 test('the Agent Readiness trend card dates a scan by when it ran, in the viewer timezone', async () => {
@@ -232,10 +234,11 @@ test('the Agent Readiness trend card dates a scan by when it ran, in the viewer 
     </QueryClientProvider>,
   )
 
-  expect(await trendCardDates(/^Jul 13 to Jul 19, 2026$/)).toEqual({
-    ticks: ['7/13', '7/19'],
-    rows: ['Jul 13, 2026', 'Jul 19, 2026'],
-    span: 'Jul 13 to Jul 19, 2026',
+  const span = `Jul 13 to ${shownDay('Jul 19', 2026)}`
+  expect(await trendCardDates(new RegExp(`^${span}$`))).toEqual({
+    ticks: ['Jul 13', 'Jul 19'],
+    rows: [shownDay('Jul 13', 2026), shownDay('Jul 19', 2026)],
+    span,
   })
   expect(screen.getByText('since Jul 13')).not.toBeNull()
 })
@@ -248,10 +251,30 @@ test('a date-only value still renders unshifted through the calendar formatters'
   // day stamps with no clock reading. They correctly stay on the calendar
   // formatters, and must NOT localize — pinned here so a later sweep of these
   // call sites can't quietly convert them.
+  expect(formatChartDateLabel('2026-07-20')).toBe(shownDay('Jul 20', 2026))
+  expect(formatChartDateTick('2026-07-20')).toBe('Jul 20')
+  expect(formatChartDateLabel('2026-01-01')).toBe(shownDay('Jan 1', 2026))
+  expect(formatChartDateTick('2026-01-01')).toBe('Jan 1')
+})
+
+test('a date names its month and shows its year only outside the current one', () => {
+  // The dashboard's one date style: "Jul 20" this year, "Jul 20, 2026" in any
+  // other, never "7/20" or "7/20/2026", and a time without seconds.
+  vi.useFakeTimers({ toFake: ['Date'] })
+  onTestFinished(() => { vi.useRealTimers() })
+  const time = (value: string) => value.replace(/\u202f/g, ' ')
+  vi.setSystemTime(new Date('2026-12-19T12:00:00.000Z'))
+  expect(formatChartDateLabel('2026-07-20')).toBe('Jul 20')
+  expect(formatChartDateLabel('2025-12-28')).toBe('Dec 28, 2025')
+  expect(formatObservedInstantLabel(observedInstant(INSTANT))).toBe('Jul 19')
+  expect(time(formatTimestamp(INSTANT))).toBe('Jul 19, 9:52 PM')
+  vi.setSystemTime(new Date('2027-01-02T12:00:00.000Z'))
   expect(formatChartDateLabel('2026-07-20')).toBe('Jul 20, 2026')
-  expect(formatChartDateTick('2026-07-20')).toBe('7/20')
-  expect(formatChartDateLabel('2026-01-01')).toBe('Jan 1, 2026')
-  expect(formatChartDateTick('2026-01-01')).toBe('1/1')
+  expect(formatObservedInstantLabel(observedInstant(INSTANT))).toBe('Jul 19, 2026')
+  expect(time(formatTimestamp(INSTANT))).toBe('Jul 19, 2026, 9:52 PM')
+  // Ticks are always short and never numbers alone.
+  expect(formatChartDateTick('2026-07-20')).toBe('Jul 20')
+  expect(formatObservedInstantTick(observedInstant(INSTANT))).toBe('Jul 19')
 })
 
 test('a same-year range start drops only the year and stays unshifted', () => {
@@ -276,6 +299,6 @@ test('the converted charts are the only remaining consumers of the raw axis valu
   await screen.findByText('Agent Readiness score over time')
   const tick = captured.tickFormatters[0]!
   const label = captured.labelFormatters[0]!
-  expect(tick(INSTANT)).toBe('7/19')
-  expect(label(INSTANT)).toBe('Jul 19, 2026')
+  expect(tick(INSTANT)).toBe('Jul 19')
+  expect(label(INSTANT)).toBe(shownDay('Jul 19', 2026))
 })

@@ -13,6 +13,7 @@ vi.mock('recharts', () => {
 import { BingSection, bingPositionChange } from '../src/components/project/BingSection.js'
 import { jsonResponse, mockFetch } from './mock-fetch.js'
 import { AccountProvider } from '../src/contexts/account-context.js'
+import { shownDay } from './date-display.js'
 
 afterEach(() => {
   cleanup()
@@ -302,7 +303,7 @@ test('site settings list one value per setting and open a setting to its rows', 
   blocked.open = true
   blocked.dispatchEvent(new Event('toggle'))
   await waitFor(() => expect(within(blocked).getAllByText('Full removal')).toHaveLength(2))
-  expect(within(blocked).getByText('Sep 2, 2026')).not.toBeNull()
+  expect(within(blocked).getByText(shownDay('Sep 2', 2026))).not.toBeNull()
 })
 
 test('a sitemap index starts closed and opens on its sitemaps', async () => {
@@ -348,10 +349,10 @@ test('crawl figures live in Crawl by day, with errors flagged on the card', asyn
   mountBing({ crawlErrors: 3 })
   fireEvent.click(await screen.findByRole('tab', { name: 'Index and crawl' }))
   expect(await screen.findByText('3 crawl errors')).not.toBeNull()
-  expect(screen.getByRole('button', { name: /Bingbot got errors from 3 URLs on Oct 31, 2026/ })).not.toBeNull()
+  expect(screen.getByRole('button', { name: new RegExp(`Bingbot got errors from 3 URLs on ${shownDay('Oct 31', 2026)}`) })).not.toBeNull()
   fireEvent.click(screen.getByRole('tab', { name: 'Crawl by day' }))
-  const day = (await screen.findByText('Oct 31, 2026', { selector: 'td' })).closest('tr') as HTMLElement
-  expect(within(day).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['Oct 31, 2026', '40', '3', '2', '35', '1', '0', '2', '0', '0', '0', '0', '0', '0', '9'])
+  const day = (await screen.findByText(shownDay('Oct 31', 2026), { selector: 'td' })).closest('tr') as HTMLElement
+  expect(within(day).getAllByRole('cell').map((cell) => cell.textContent)).toEqual([shownDay('Oct 31', 2026), '40', '3', '2', '35', '1', '0', '2', '0', '0', '0', '0', '0', '0', '9'])
 })
 
 test('an embed shows the stored data with no live reads or writes', async () => {

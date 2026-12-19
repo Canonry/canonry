@@ -55,7 +55,7 @@ import {
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { Disclosure } from '../shared/Disclosure.js'
 import { SegmentedRadioGroup } from '../shared/SegmentedRadioGroup.js'
-import { excludedAnswersFlag, formatSweepInstant, type CoverageSignal } from '../../lib/format-helpers.js'
+import { excludedAnswersFlag, formatSweepDay, formatSweepInstant, type CoverageSignal } from '../../lib/format-helpers.js'
 import { fetchAnalyticsMetrics, isDashboardManagedSweeps } from '../../api.js'
 import { MANAGED_SWEEPS_COPY } from './ManagedSweepStatus.js'
 import { DataTablePagination, DataTableSearch, useClientTable } from '../shared/DataTableControls.js'
@@ -725,7 +725,7 @@ function ScopedReportChanges(props: ReportTrendProps) {
         <span className="text-copy-13 text-secondary">{formatObservedInstantLabel(observedInstant(point.createdAt))} · {reason}</span>
         <Button type="button" variant="ghost" size="sm" onClick={() => onInspect(point.runId)}>
           {point.runId === selectedRunId ? 'View query results' : 'View check'}
-          <span className="sr-only"> from {new Date(point.createdAt).toLocaleString()}</span><ChevronRight size={15} aria-hidden="true" />
+          <span className="sr-only"> from {formatSweepInstant(point.createdAt)}</span><ChevronRight size={15} aria-hidden="true" />
         </Button>
       </li>)}
     </ul>
@@ -798,7 +798,7 @@ function ReportTrend(props: ReportTrendProps) {
     </div> : !hasRates ? <p className="py-6 text-copy-14 text-secondary">No measured trend for this selection.</p> : null}
     <TrendDataContainer className={hasMultipleMeasuredPoints ? 'sr-only' : 'overflow-x-auto'}>{!hasMultipleMeasuredPoints && <summary className="cursor-pointer text-label-14 text-secondary">Measurement details</summary>}
       <table className="evidence-table" aria-label={`${REPORT_CLASS_LABEL[population.queryClass]} trend data`}><thead><tr><th>Date</th><th>Mentioned</th><th>Cited</th><th>Comparison</th></tr></thead><tbody>
-        {population.trend.map(point => <tr key={point.runId}><td>{new Date(point.createdAt).toLocaleDateString()}</td><td><ReportRate value={point.mentionCoverage} signal="mentioned" /></td><td><ReportRate value={point.citationCoverage} signal="cited" /></td><td>{point.continuity.state === 'model-changed' ? MODEL_BOUNDARY : point.continuity.state.replaceAll('-', ' ')}</td></tr>)}
+        {population.trend.map(point => <tr key={point.runId}><td>{formatSweepDay(point.createdAt)}</td><td><ReportRate value={point.mentionCoverage} signal="mentioned" /></td><td><ReportRate value={point.citationCoverage} signal="cited" /></td><td>{point.continuity.state === 'model-changed' ? MODEL_BOUNDARY : point.continuity.state.replaceAll('-', ' ')}</td></tr>)}
       </tbody></table>
     </TrendDataContainer>
   </>
@@ -1107,7 +1107,7 @@ export function VisibilityResultsToolbar({ report, selection, onSelectionChange,
         {filterSelect('AI model', 'measurementModel', model, withSelectedChoice([{ value: '', label: 'All models' }, ...Array.from(new Set(filterOptions.models.filter(option => !selection.provider || option.provider === selection.provider).map(option => option.model))).map(value => ({ value, label: value.includes('/') ? formatModelName(value) : value }))], model, model.includes('/') ? formatModelName(model) : model), 'Filter by the AI model recorded with each answer. This does not change the model used by future checks.')}
         {dateInput('Start date (UTC)', 'measurementFrom', selection.from, 'T00:00:00.000Z')}
         {dateInput('End date (UTC)', 'measurementTo', selection.to, 'T23:59:59.999Z')}
-        {filterSelect('Results from', 'measurementRunId', runId, withSelectedChoice([{ value: '', label: 'Latest saved check' }, ...[...population.trend].reverse().map(point => ({ value: point.runId, label: new Date(point.createdAt).toLocaleString() }))], runId, 'Selected check'), 'Choose a saved AI Visibility check to view its results. No new check starts.')}
+        {filterSelect('Results from', 'measurementRunId', runId, withSelectedChoice([{ value: '', label: 'Latest saved check' }, ...[...population.trend].reverse().map(point => ({ value: point.runId, label: formatSweepInstant(point.createdAt) }))], runId, 'Selected check'), 'Choose a saved AI Visibility check to view its results. No new check starts.')}
       </div>
       <div className="flex justify-end pb-3">
         <Button type="button" variant="ghost" className="pointer-coarse:min-h-11" disabled={tokens.length === 0} onClick={() => { onSelectionChange({ ...CLEARED_VISIBILITY_FILTERS }); focusFilters() }}>{VISIBILITY_TOOLBAR_COPY.clearFilters}</Button>

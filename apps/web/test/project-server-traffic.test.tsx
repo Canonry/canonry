@@ -106,9 +106,9 @@ test('Server traffic keeps partial days within the chart window and allows measu
   fireEvent.click(await screen.findByRole('radio', { name: '30d' }))
   const picker = await screen.findByRole('combobox', { name: 'Filter by UTC day' })
   const option = (name: string) => within(picker).getByRole('option', { name }) as HTMLOptionElement
-  expect(option('10/31 UTC · Not measured').disabled).toBe(true)
-  expect(option('10/2 UTC').disabled).toBe(false)
-  const first = option('10/1 UTC · Partial')
+  expect(option('Oct 31 UTC · Not measured').disabled).toBe(true)
+  expect(option('Oct 2 UTC').disabled).toBe(false)
+  const first = option('Oct 1 UTC · Partial')
   expect(first.disabled).toBe(false)
   fireEvent.change(picker, { target: { value: first.value } })
   await waitFor(() => expect(dailyReads.at(-1)?.get('until')).toBe('2026-10-01T23:59:59.999Z'))
