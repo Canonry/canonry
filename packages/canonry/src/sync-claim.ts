@@ -32,7 +32,11 @@ export function claimSyncRun(
 
 export class SyncRunStopped extends Error {}
 
+/** True while the run is still in the state `running` names: no cancel or other finish has reached it. */
+export function isRunningSync(db: Pick<DatabaseClient, 'select'>, running: ReturnType<typeof syncRunInState>): boolean {
+  return db.select({ id: runs.id }).from(runs).where(running).get() !== undefined
+}
+
 export function requireRunningSync(db: Pick<DatabaseClient, 'select'>, running: ReturnType<typeof syncRunInState>): void {
-  const row = db.select({ id: runs.id }).from(runs).where(running).get()
-  if (!row) throw new SyncRunStopped('Sync run is no longer running')
+  if (!isRunningSync(db, running)) throw new SyncRunStopped('Sync run is no longer running')
 }

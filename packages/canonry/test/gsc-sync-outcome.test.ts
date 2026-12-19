@@ -585,7 +585,13 @@ describe('search_console inspect outcome', () => {
     expect(outcomes()).toEqual([cancelledOutcome[0], expect.objectContaining({ status: 'succeeded' })])
   })
 
-  it('stops the worker whose request fails after a cancel, and reports the run as cancelled', async () => {
+  // A retryable failure must not be retried either: its backoff and its retry's
+  // slot would hold the rate gate that every sweep of the property shares.
+  it.each([
+    [400, 'invalid url'],
+    [429, 'quota exceeded'],
+    [503, 'backend error'],
+  ] as const)('stops the worker whose request fails with a %i after a cancel, retries nothing, and reports the run as cancelled', async (status, detail) => {
     const db = setup({ kind: 'inspect-sitemap' })
     // One worker, so the page after the failed one is that worker's next request.
     paced.concurrency = 1
@@ -595,7 +601,7 @@ describe('search_console inspect outcome', () => {
     inspectUrlMock.mockImplementation(async (_token: string, url: string) => {
       if (url !== pages[1]) return indexed
       cancelled = cancelRun(db, 'run_1')
-      throw new GoogleApiError('GSC API error (400): invalid url', 400)
+      throw new GoogleApiError(`GSC API error (${status}): ${detail}`, status)
     })
     const failedPages: unknown[] = []
     const removeListener = addLogListener((entry) => {
@@ -608,8 +614,8 @@ describe('search_console inspect outcome', () => {
     await expect(executeInspectSitemap(db, 'run_1', 'proj_gsc', { config: config() })).resolves.toBe(false)
     await settle()
     expect(cancelled).toBe(1)
-    // The worker stops at the failure: no slot and no request for the last page,
-    // and the cancelled run logs no failed page.
+    // The worker stops at the failure: no backoff, no slot and no request for the
+    // last page, and the cancelled run logs no failed page.
     expect(inspectUrlMock.mock.calls.map(([, url]) => url)).toEqual(pages.slice(0, 2))
     expect(paced.waits).toEqual([INSPECT_BASE_DELAY_MS, INSPECT_BASE_DELAY_MS])
     expect(failedPages).toEqual([])
