@@ -2264,9 +2264,12 @@ test('channel clicks drill into Landing pages, row expansion loads GA4 acquisiti
     groupBy: 'channelGroup,source,medium', landingPage: '/pricing', startDate: '2026-03-02', endDate: '2026-03-31',
   })
 
-  // Switching to AI crawlers reads /traffic/analytics with the sticky period (30, then 180).
-  fireEvent.click(within(landing).getByRole('tab', { name: 'AI crawlers' }))
-  const crawlersTable = await within(landing).findByRole('table', { name: 'Most crawled pages by AI bots' })
+  // Switching to the crawler tab reads /traffic/analytics with the sticky period (30, then 180).
+  // Its paths count search engine crawlers too, so neither the tab nor the table claims AI alone.
+  expect(within(landing).queryByRole('tab', { name: 'AI crawlers' })).toBeNull()
+  fireEvent.click(within(landing).getByRole('tab', { name: 'All crawlers' }))
+  const crawlersTable = await within(landing).findByRole('table', { name: 'Most crawled pages' })
+  expect(within(landing).queryByText(/AI bots|AI crawlers/)).toBeNull()
   expect(within(crawlersTable).getByText('/docs/aeo')).toBeTruthy()
   expect(analyticsPeriods).toEqual(['30'])
   fireEvent.click(within(screen.getByTestId('activity-period-bar')).getByRole('button', { name: '180d' }))

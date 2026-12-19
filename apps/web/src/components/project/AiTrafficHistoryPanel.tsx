@@ -129,10 +129,10 @@ export const AI_TRAFFIC_HISTORY_COPY = {
   /**
    * The content-crawl total counts every known crawler, search engines
    * included (on a busy site Googlebot is most of it), so it is never named
-   * "AI crawlers". Landing pages, AI crawlers lists the AI crawlers alone.
+   * "AI crawlers". Landing pages, All crawlers lists the paths they fetched.
    */
   crawlers: 'All crawlers',
-  crawlersTooltip: 'Requests for a real content page from every known crawler, AI and search engines alike: Googlebot and Bingbot count here. Robots.txt and sitemap re-fetches are excluded, because they are not a page an engine read. Landing pages, AI crawlers, shows the AI crawlers alone.',
+  crawlersTooltip: 'Requests for a real content page from every known crawler, AI and search engines alike: Googlebot and Bingbot count here. Robots.txt and sitemap re-fetches are excluded, because they are not a page an engine read. Landing pages, All crawlers, lists the paths they fetched.',
   pageFetches: 'AI page fetches',
   pageFetchesDetail: 'reading a page to answer',
   pageFetchesOlderDetail: 'older days counted differently',

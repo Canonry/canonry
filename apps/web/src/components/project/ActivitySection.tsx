@@ -1482,7 +1482,7 @@ function GaDetails({ ga, projectName, activeWindow, onOpenSocial }: { onOpenSoci
             <SectionHeading
               id="landing-pages-heading"
               title="Landing pages"
-              tooltip="Where site sessions, AI visitors, Google organic search clicks, and AI crawlers landed in the selected period. Expand any page under All traffic to inspect which channels and sources drove it."
+              tooltip="Where site sessions, AI visitors, Google organic search clicks, and crawlers landed in the selected period. Expand any page under All traffic to inspect which channels and sources drove it."
               meta={windowLabel}
             />
 
@@ -1491,7 +1491,7 @@ function GaDetails({ ga, projectName, activeWindow, onOpenSocial }: { onOpenSoci
                 ['all', `All traffic · ${traffic.topPages.length.toLocaleString()}`],
                 ['ai', `AI visitors · ${traffic.aiReferralLandingPages.length.toLocaleString()}`],
                 ['search', 'Google organic search'],
-                ['crawlers', 'AI crawlers'],
+                ['crawlers', 'All crawlers'],
               ]}
               value={landingTab} onChange={setLandingTab}
               className="mb-4 flex min-w-0 flex-wrap gap-x-5 border-b border-subtle"
@@ -2404,7 +2404,11 @@ function LandingPageSourcesPanel({
   )
 }
 
-/** Server-observed AI crawler paths and AI referral landing paths from `/traffic/analytics`. */
+/**
+ * Server-observed crawler paths and AI referral landing paths from `/traffic/analytics`.
+ * Its crawled paths count every known crawler, search engines included, so the
+ * copy never calls them AI crawlers (the same rule as the All crawlers total).
+ */
 function AiCrawlerLandingPagesPanel({
   projectName,
   window,
@@ -2424,12 +2428,12 @@ function AiCrawlerLandingPagesPanel({
   })
 
   if (query.isPending) {
-    return <p className="py-4 text-copy-14 text-secondary">Loading AI crawler pages…</p>
+    return <p className="py-4 text-copy-14 text-secondary">Loading crawled pages…</p>
   }
   if (query.isError) {
     return (
       <div role="alert" className="flex flex-wrap items-center gap-3 rounded-md border border-negative-800/60 bg-negative-900/20 px-4 py-2 text-label-14 text-negative">
-        <span>Could not load AI crawler activity.</span>
+        <span>Could not load crawler activity.</span>
         <Button variant="outline" size="sm" onClick={() => { void query.refetch() }}>Retry</Button>
       </div>
     )
@@ -2438,7 +2442,7 @@ function AiCrawlerLandingPagesPanel({
   if (!activity) {
     return (
       <p className="py-4 text-copy-14 text-secondary">
-        No server-side traffic source connected yet. Connect a traffic source to see which pages AI crawlers fetch.
+        No server-side traffic source connected yet. Connect a traffic source to see which pages crawlers fetch.
       </p>
     )
   }
@@ -2447,7 +2451,7 @@ function AiCrawlerLandingPagesPanel({
   if (crawled.length === 0 && referrals.length === 0) {
     return (
       <p className="py-4 text-copy-14 text-secondary">
-        No AI crawler hits or server-observed AI referral landings recorded in the last {period} days.
+        No crawler hits or server-observed AI referral landings recorded in the last {period} days.
       </p>
     )
   }
@@ -2457,11 +2461,11 @@ function AiCrawlerLandingPagesPanel({
       {crawled.length > 0 && (
         <div>
           <div className="mb-2 flex items-center gap-1.5">
-            <h3 className="text-heading-14 text-primary">Most crawled pages by AI bots</h3>
-            <InfoTooltip text="Top paths fetched by AI crawlers from your server traffic logs in this period. Verified hits match published operator IP ranges; unverified hits identify as an AI crawler without IP confirmation." />
+            <h3 className="text-heading-14 text-primary">Most crawled pages</h3>
+            <InfoTooltip text="Top paths fetched by every known crawler, AI and search engines alike, from your server traffic logs in this period. Verified hits match published operator IP ranges; unverified hits identify as a crawler without IP confirmation." />
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[36rem] text-label-14" aria-label="Most crawled pages by AI bots">
+            <table className="w-full min-w-[36rem] text-label-14" aria-label="Most crawled pages">
               <thead>
                 <tr className="border-b border-default">
                   <PlainHeader label="Path" align="left" />

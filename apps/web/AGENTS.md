@@ -627,14 +627,15 @@ charts and tables are closed `.visibility-disclosure` rows
 the API's count, or "None in this period". Clicking a channel figure drills into
 Landing pages (filtering Organic/Direct or opening AI visitors) or jumps to
 Social. Unified Landing pages presents four tabs (`All traffic`, `AI visitors`,
-`Google organic search`, `AI crawlers`): `All traffic` displays Sessions,
+`Google organic search`, `All crawlers`): `All traffic` displays Sessions,
 Organic, Direct, and Organic share with expandable rows that query
 `/ga/acquisition` on demand (`groupBy=channelGroup,source,medium`) to show where
 that page's sessions came from; `Google organic search` syncs to the sticky
 period bar (`30d` maps to GA4's `28d` snapshot) while keeping its standalone
 picker when mounted independently, and renders the stored GA4 Total without
-summing its rows; `AI crawlers` reads `/traffic/analytics` on demand for the
-selected period. Window changes preserve previous data (`keepPreviousData`)
+summing its rows; `All crawlers` reads `/traffic/analytics` on demand for the
+selected period. Its crawled paths count search engine crawlers too, so its
+copy never calls them AI crawlers. Window changes preserve previous data (`keepPreviousData`)
 across AI traffic history and Google organic search so tables and date spans
 never collapse during refetch. Never drop a figure while restyling this tab;
 the site-wide sessions chart disappeared once that way.
