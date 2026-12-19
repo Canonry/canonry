@@ -484,10 +484,16 @@ export class Scheduler {
     // schedule's start lands well before its next tick and every occurrence runs.
     const gapMs = this.spreadMs > 0 && !UNSPREAD_KINDS.has(kind) ? shortestCronGapMs(cronExpr, timezone) : null
     const spreadMs = gapMs === null ? 0 : scheduleSpreadMs(projectId, kind, Math.min(this.spreadMs, Math.floor(gapMs / 2)))
+    let lastTick = -Infinity
     const onTick = (tick?: Date) => {
       if (this.tasks.get(key) !== task) return
       // A tick crossed during registration may already be queued by node-cron.
-      if (tick && options.firstRunAt && tick.getTime() < Date.parse(options.firstRunAt)) return
+      // A clock change during registration can arm both timers for one tick.
+      if (tick) {
+        const instant = tick.getTime()
+        if (instant <= lastTick || (options.firstRunAt && instant < Date.parse(options.firstRunAt))) return
+        lastTick = instant
+      }
       if (options.caughtUpAt !== undefined && tick?.getTime() === options.caughtUpAt) return
       if (spreadMs === 0) {
         this.triggerRun(scheduleId, projectId, kind)

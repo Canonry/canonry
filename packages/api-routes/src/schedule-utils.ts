@@ -114,6 +114,8 @@ export function isValidTimezone(tz: string): boolean {
  * Start at the stored occurrence so a genuine missed run stays eligible. */
 export function reconciledRunAt(schedule: ScheduleTiming & {
   nextRunAt: string | null
+  createdAt?: string
+  enabledAt?: string | null
   lastRunAt?: string | null
   calendarDispatch?: string | null
 }): string | null {
@@ -123,12 +125,21 @@ export function reconciledRunAt(schedule: ScheduleTiming & {
   // persisted claim token, including timestamps written by older hosts.
   const fields = cronExpr.trim().split(/\s+/)
   if (timezone === 'UTC' && (fields[2] === '*' || fields[4] === '*')) return nextRunAt
-  const corrected = schedulerNextRun(cronExpr, timezone, new Date(nextRunAt), true)
-  if (!corrected || !schedule.lastRunAt || timezone === 'UTC' || schedule.calendarDispatch === schedule.lastRunAt) return corrected
-  const last = Date.parse(schedule.lastRunAt)
+  const last = schedule.lastRunAt ? Date.parse(schedule.lastRunAt) : 0
+  const legacyLast = schedule.calendarDispatch === schedule.lastRunAt ? 0 : last
+  const corrected = schedulerNextRun(cronExpr, timezone, new Date(nextRunAt), true, legacyLast)
+  if (!corrected || timezone === 'UTC') return corrected
   const due = Date.parse(corrected)
+  // A rollback may rewrite only the forecast to the second copy of a
+  // minute. Moving back to the first copy cannot predate activation or
+  // replay a recorded firing, even when this server made that firing.
+  if (due < Date.parse(nextRunAt)) {
+    const active = schedule.enabledAt ?? schedule.createdAt
+    const floor = Math.max(last, active ? Date.parse(active) : 0)
+    if (due <= floor) return nextRunFromCron(cronExpr, timezone, new Date(floor))
+  }
+  if (!legacyLast || due - last > MS_PER_CALENDAR_DAY) return corrected
   if (last >= due) return nextRunFromCron(cronExpr, timezone, new Date(last))
-  if (due - last > MS_PER_CALENDAR_DAY) return corrected
   // An older server could catch up the first copy of a repeated minute
   // and then save its second copy. Only unmarked firings are ambiguous.
   const offset = (time: number) => new CronDate(time, timezone).getUTCOffset()
@@ -157,7 +168,7 @@ export function schedulerRunsCron(cronExpr: string, timezone: string): boolean {
   return schedulerNextRun(cronExpr, timezone) !== null
 }
 
-function schedulerNextRun(cronExpr: string, timezone: string, from?: Date, inclusive = false): string | null {
+function schedulerNextRun(cronExpr: string, timezone: string, from?: Date, inclusive = false, legacyLast = 0): string | null {
   if (!nodeCronReads(cronExpr) || !isValidTimezone(timezone)) return null
   let task: ReturnType<typeof createTask>
   try {
@@ -183,7 +194,10 @@ function schedulerNextRun(cronExpr: string, timezone: string, from?: Date, inclu
     const list = (values: (string | number)[]) => [...new Set(values)].join(',')
     const days = fields.dayOfMonth.every(day => typeof day === 'number') ? list(fields.dayOfMonth) : '*'
     const times = [list(fields.minute), list(fields.hour), days, list(fields.month), '*'].join(' ')
-    const currentDate = new Date(inclusive ? start - 1 : start - fold)
+    // An old writer may already have served minutes before its saved
+    // prediction in the first copy. Do not reopen them on upgrade.
+    const lookBack = legacyLast >= reference.getTime() - fold ? 0 : fold
+    const currentDate = new Date(start - lookBack - (inclusive ? 1 : 0))
     const candidates = CronExpressionParser.parse(times, { currentDate, tz: 'UTC' })
     for (let i = 0; i < 366 * 100; i++) {
       const minute = candidates.next()

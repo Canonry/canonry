@@ -246,3 +246,19 @@ test.each([
   expect(previewScheduleTiming({ cron, timezone }).nextRunAt).toBe(expected)
   expect(nextRunFromCron(cron, timezone, new Date(start))).toBe(expected)
 })
+
+test.each([
+  { createdAt: '2026-11-01T06:10:00Z' },
+  { createdAt: '2026-10-30T05:00:00Z', enabledAt: '2026-11-01T06:10:00Z' },
+])('a corrected occurrence cannot predate creation or re-enabling at %o', timing => {
+  expect(reconciledRunAt({
+    cronExpr: '30 1 * * *', timezone: 'America/New_York', nextRunAt: '2026-11-01T06:30:00.000Z', ...timing,
+  })).toBe('2026-11-02T06:30:00.000Z')
+})
+
+test('a legacy London forecast in the first hour keeps earlier wall minutes still ahead in UTC', () => {
+  expect(reconciledRunAt({
+    cronExpr: '15,30 1 * * *', timezone: 'Europe/London', nextRunAt: '2026-10-25T00:30:00.000Z',
+    createdAt: '2026-10-25T00:20:00.000Z',
+  })).toBe('2026-10-25T01:15:00.000Z')
+})

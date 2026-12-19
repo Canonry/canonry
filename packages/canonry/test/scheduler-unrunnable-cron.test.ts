@@ -1,3 +1,4 @@
+import { eq } from 'drizzle-orm'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -220,4 +221,39 @@ test.each(['00:45', '01:10'])('a catch-up for yesterday at %s UTC leaves todayâ€
   scheduler.start()
   await vi.advanceTimersByTimeAsync(19 * 60_000)
   expect(refresh).toHaveBeenCalledTimes(2)
+})
+
+test('the native timer and repeated-hour fallback cannot both dispatch one tick', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  vi.setSystemTime(new Date('2026-10-25T00:29:59.999Z'))
+  const cronExpr = '30 1 * * *'
+  const { scheduler, refresh } = storedSchedules([{
+    kind: 'data-refresh', cronExpr, timezone: 'Europe/London', nextRunAt: '2026-10-25T01:30:00.000Z',
+  }])
+  const schedule = cron.schedule
+  vi.spyOn(cron, 'schedule').mockImplementation((expression, task, options) => {
+    const live = schedule(expression, task, options)
+    if (expression === cronExpr) vi.setSystemTime(new Date('2026-10-25T00:30:00Z'))
+    return live
+  })
+  scheduler.start()
+  await vi.advanceTimersByTimeAsync(3_602_000)
+  expect(refresh).toHaveBeenCalledExactlyOnceWith('example')
+})
+
+test('a rollback that rewrites only the forecast cannot replay the first New York 01:30', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  vi.setSystemTime(new Date('2026-11-01T05:29:59Z'))
+  const { scheduler, refresh, db } = storedSchedules([{
+    kind: 'data-refresh', cronExpr: '30 1 * * *', timezone: 'America/New_York', nextRunAt: '2026-11-01T05:30:00.000Z',
+  }])
+  scheduler.start()
+  await vi.advanceTimersByTimeAsync(2_000)
+  expect(refresh).toHaveBeenCalledTimes(1)
+  scheduler.stop()
+  // Old registration during the second 01:10 predicts the second 01:30.
+  db.update(schedules).set({ nextRunAt: '2026-11-01T06:30:00.000Z' }).where(eq(schedules.kind, 'data-refresh')).run()
+  vi.setSystemTime(new Date('2026-11-01T06:15:00Z'))
+  scheduler.start()
+  expect(refresh).toHaveBeenCalledTimes(1)
 })
