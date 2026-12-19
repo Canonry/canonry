@@ -230,10 +230,15 @@ export class RefreshQueue {
     context.released = true
     if (context.bingKey) this.activeBingKeys.delete(context.bingKey)
     this.active--
-    if (this.stopped) return
-    this.db.update(receipts).set(context.requeue ? { startedAt: null } : { finishedAt: new Date().toISOString() })
-      .where(eq(receipts.id, context.receipt.id)).run()
-    this.wake()
+    if (context.requeue) {
+      // Nothing reached a provider, so the refresh goes back to the queue even
+      // while the server stops: the next boot's recover() closes a started
+      // receipt as possibly sent. Once shutdown closes the database it cannot.
+      if (this.db.$client.open) this.db.update(receipts).set({ startedAt: null }).where(eq(receipts.id, context.receipt.id)).run()
+    } else if (!this.stopped) {
+      this.db.update(receipts).set({ finishedAt: new Date().toISOString() }).where(eq(receipts.id, context.receipt.id)).run()
+    }
+    if (!this.stopped) this.wake()
   }
 
   /** Recheck the owner and selection between sources or after waiting for a Bing lane. */

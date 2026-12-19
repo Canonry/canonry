@@ -610,6 +610,58 @@ test('a refresh whose claim meets a sync that started after the queue checked wa
   } finally { queue.stop() }
 })
 
+test.each([
+  ['returns to the queue when its claim met a newly started sync', true],
+  ['stays started, so the next boot closes it, once it was claimed', false],
+] as const)('a refresh released after the queue stops %s', async (_label, requeue) => {
+  const { db, scheduler, revision, config } = setup()
+  scheduler.start()
+  scheduler.stop()
+  const receipt = () => db.select().from(scheduledRefreshes).get()
+  const queue: RefreshQueue = new RefreshQueue(db, revision, async (name, kind) => {
+    // A manual sync of the same kind starts after the drain checked, and the server stops.
+    if (requeue) db.insert(runs).values({ id: 'manual', projectId: 'p', kind, status: RunStatuses.running, trigger: RunTriggers.manual, createdAt: now }).run()
+    queue.stop()
+    queue.claim(name, kind)
+  }, config)
+  queue.wake()
+  await vi.advanceTimersByTimeAsync(0)
+  await new Promise(resolve => setImmediate(resolve))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(receipt()).toMatchObject(requeue ? { startedAt: null, finishedAt: null } : { startedAt: expect.any(String), finishedAt: null })
+  // The next boot runs a refresh that reached no provider, and never retries one that may have.
+  const restarted = new RefreshQueue(db, revision, async () => {}, config)
+  restarted.recover()
+  restarted.stop()
+  expect(receipt()).toMatchObject(requeue ? { dueAt: due, startedAt: null, finishedAt: null } : { finishedAt: expect.any(String) })
+})
+
+test('a refresh requeued after shutdown closed the database is released without an error', async () => {
+  const { db, scheduler, revision, config } = setup()
+  scheduler.start()
+  scheduler.stop()
+  const errors: LogEntry[] = []
+  onTestFinished(addLogListener(entry => { if (entry.level === 'error') errors.push(entry) }))
+  const refused: unknown[] = []
+  // Like refreshIntegration, the dispatch reports a refused claim and resolves.
+  const queue: RefreshQueue = new RefreshQueue(db, revision, async (name, kind) => {
+    db.insert(runs).values({ id: 'manual', projectId: 'p', kind, status: RunStatuses.running, trigger: RunTriggers.manual, createdAt: now }).run()
+    try {
+      queue.claim(name, kind)
+    } catch (err) {
+      refused.push(err)
+      queue.stop()
+      db.$client.close()
+    }
+  }, config)
+  queue.wake()
+  await vi.advanceTimersByTimeAsync(0)
+  await new Promise(resolve => setImmediate(resolve))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(refused).toEqual([expect.objectContaining({ code: 'CONFLICT', statusCode: 409 })])
+  expect(errors).toEqual([])
+})
+
 test('a refresh that frees its slot before its coverage sweep frees it once, so at most three syncs run', async () => {
   const { db, scheduler, revision, bundle, config } = setup()
   bundle()
