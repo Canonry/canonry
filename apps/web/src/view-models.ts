@@ -89,6 +89,8 @@ export interface PortfolioProjectVm {
   mentionPopulations?: NonNullable<ProjectOverviewDto['mentionCoverage']>['populations']
   providerCoverage?: string
   lastRun: RunListItemVm
+  /** When the latest check ran, from the overview; absent before the first check. */
+  latestCheckAt?: string
   competitorPressureLabel: string
   competitorCount?: number
 }

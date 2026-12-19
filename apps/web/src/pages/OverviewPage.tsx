@@ -64,8 +64,14 @@ function OverviewProjectCard({
       )) : <>
         <div className="project-row-stat">
           {isEmbed() ? <div className="metric-inline-block">
-            <p className="metric-inline-label">Last run</p>
-            {project.lastRun.createdAt ? <StatusBadge status={project.lastRun.status} /> : <p className="text-label-14 text-secondary">No runs yet</p>}
+            {/* The run list covers 30 days. Before that only the latest check's date is known, not its run's status. */}
+            {!project.lastRun.createdAt && project.latestCheckAt ? <>
+              <p className="metric-inline-label">Latest check</p>
+              <p className="text-label-14 text-secondary">{formatDate(project.latestCheckAt)}</p>
+            </> : <>
+              <p className="metric-inline-label">Last run</p>
+              {project.lastRun.createdAt ? <StatusBadge status={project.lastRun.status} /> : <p className="text-label-14 text-secondary">No runs yet</p>}
+            </>}
           </div> : <div className="metric-inline-block">
             <p className="metric-inline-label">Mentioned · non-brand</p>
             <p className={`metric-inline-value${project.providerCoverage ? ' text-caution-400' : ''}`}>{coverage?.rate == null ? 'Not measured' : formatPercent(coverage.rate, RatioUnits.fraction)}<span className="sr-only"> · non-brand queries</span></p>

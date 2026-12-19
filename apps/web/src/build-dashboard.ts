@@ -821,6 +821,9 @@ function buildPortfolioProject(data: PortfolioData, dto: ProjectDto, runs: RunLi
     mentionPopulations: overview.mentionCoverage?.populations,
     providerCoverage: data.overviewSummary?.providerCoverage ?? data.overview?.scores.mention.providerCoverage,
     lastRun: runItem,
+    // Overview reads only the summary, so a project with no run in the last
+    // 30 days has no run item. Its latest check still dates the evidence.
+    latestCheckAt: overview.whatChanged?.latestCheck?.createdAt,
     competitorPressureLabel: (data.overviewSummary?.competitorPressure ?? data.overview!.scores.competitorPressure).value,
     competitorCount: data.overviewSummary?.competitorCount ?? data.overview?.competitors.length,
     sentiment: overview.sentiment,

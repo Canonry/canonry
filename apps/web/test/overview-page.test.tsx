@@ -269,6 +269,26 @@ test('an initial pending summary cannot turn missing evidence into unmeasured me
   expect(screen.getByText('Beta Roofing. Its changes are unknown.')).toBeTruthy()
 })
 
+// The run list covers only the last 30 days, and Overview reads only each
+// project's summary. A project checked before that still has a latest check.
+test.each([
+  {
+    when: 'it ran in the last 30 days',
+    runs: [{ id: 'run_recent', projectId: ACME.id, kind: 'answer-visibility', status: 'completed', trigger: 'scheduled', location: null, startedAt: '2026-09-08T00:00:00.000Z', finishedAt: '2026-09-08T00:05:00.000Z', error: null, createdAt: '2026-09-08T00:00:00.000Z' }],
+    latestCheck: { runIds: ['run_recent'], createdAt: '2026-09-08T00:00:00.000Z' },
+    cell: ['Last run', 'Completed'],
+  },
+  { when: 'its latest check is older', runs: [], latestCheck: { runIds: ['run_old'], createdAt: '2026-07-02T12:00:00.000Z' }, cell: ['Latest check', 'Jul 2, 2026'] },
+  { when: 'it has no check yet', runs: [], latestCheck: null, cell: ['Last run', 'No runs yet'] },
+])('an embed row says when the project ran: $when', async ({ runs, latestCheck, cell }) => {
+  window.__CANONRY_CONFIG__ = { embed: { enabled: true } }
+  onTestFinished(() => { delete window.__CANONRY_CONFIG__ })
+  await renderOverviewOf({ runs: () => runs, whatChanged: project => ({ ...whatChanged(project), latestCheck }) })
+
+  const label = await screen.findByText(cell[0]!, { selector: '.metric-inline-label' })
+  expect([...label.parentElement!.children].map(child => child.textContent)).toEqual(cell)
+})
+
 // The failure keeps the destination's one name, the sidebar link's.
 test('when the project list cannot load, the page is named Overview and offers a retry', async () => {
   const { projectReads } = await renderUnavailableOverview()
