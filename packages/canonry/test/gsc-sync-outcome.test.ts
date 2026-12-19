@@ -13,6 +13,7 @@ const fetchSearchAnalyticsMock = vi.hoisted(() => vi.fn())
 const inspectUrlMock = vi.hoisted(() => vi.fn())
 const refreshAccessTokenMock = vi.hoisted(() => vi.fn())
 const fetchAndParseSitemapMock = vi.hoisted(() => vi.fn())
+const listSitemapsMock = vi.hoisted(() => vi.fn())
 
 vi.mock('../src/telemetry.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/telemetry.js')>()),
@@ -22,7 +23,7 @@ vi.mock('@canonry/canonry-integration-google', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@canonry/canonry-integration-google')>()),
   fetchSearchAnalytics: fetchSearchAnalyticsMock,
   // The sync also stores the sitemap list; these tests are about its outcome.
-  listSitemaps: async () => [],
+  listSitemaps: listSitemapsMock,
   inspectUrl: inspectUrlMock,
   refreshAccessToken: refreshAccessTokenMock,
 }))
@@ -97,6 +98,8 @@ beforeEach(() => {
   inspectUrlMock.mockReset()
   refreshAccessTokenMock.mockReset()
   fetchAndParseSitemapMock.mockReset()
+  listSitemapsMock.mockReset()
+  listSitemapsMock.mockResolvedValue([])
 })
 
 it.each([
@@ -192,6 +195,26 @@ describe('search_console sync outcome', () => {
     })
     await expect(executeGscSync(db, 'run_1', 'proj_gsc', { config: config() })).resolves.toBe(false)
     expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({ status: RunStatuses.cancelled, finishedAt: NOW, error: null })
+    expect(featureCompleted()).toEqual([
+      expect.objectContaining({ status: 'cancelled', reasonCode: 'CANCELLED_BY_USER' }), { errorCode: 'CANCELLED_BY_USER' },
+    ])
+  })
+
+  // The sitemap list's write rechecks the run (answers), and a failed list is
+  // logged and skipped, so the completed write is what finds the cancel (fails).
+  it.each(['answers', 'fails'] as const)('reports a sync cancelled while Google lists its sitemaps as cancelled, once, when the list %s', async (answer) => {
+    const db = setup()
+    fetchSearchAnalyticsMock.mockImplementation(async (_token: string, _property: string, opts: { dimensions?: string[] }) =>
+      opts.dimensions ? [] : [searchRow('https://harborline.example.com/')])
+    listSitemapsMock.mockImplementationOnce(async () => {
+      db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: NOW }).where(eq(runs.id, 'run_1')).run()
+      if (answer === 'fails') throw new GoogleApiError('GSC API error (500): backend error', 500)
+      return [{ path: 'https://harborline.example.com/sitemap.xml' }]
+    })
+    await expect(executeGscSync(db, 'run_1', 'proj_gsc', { config: config() })).resolves.toBe(false)
+    expect(listSitemapsMock).toHaveBeenCalledOnce()
+    expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({ status: RunStatuses.cancelled, finishedAt: NOW, error: null })
+    expect(db.select().from(gscCoverageSnapshots).all()).toEqual([])
     expect(featureCompleted()).toEqual([
       expect.objectContaining({ status: 'cancelled', reasonCode: 'CANCELLED_BY_USER' }), { errorCode: 'CANCELLED_BY_USER' },
     ])
