@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { defaultSearchSitemapUrl, RunKinds, type RefreshKind } from '@canonry/canonry-contracts'
+import { defaultSearchSitemapUrl, googleConnectionTypeSchema, RunKinds, type RefreshKind } from '@canonry/canonry-contracts'
 import { adsConnections, gbpLocations, googleAdsConnections, gtmConnections, measurementPlans, projects, type DatabaseClient } from '@canonry/canonry-db'
 import { and, asc, eq } from 'drizzle-orm'
 import { getOpenAiAdsConnection } from './ads-config.js'
@@ -22,7 +22,7 @@ function refreshScope(db: DatabaseClient, projectId: string, kind: RefreshKind, 
     // Token refresh changes updatedAt. OAuth consent rotates grantId.
     const scope = [conn.grantId ?? conn.createdAt, conn.propertyId ?? null, conn.createdByProjectId ?? null]
     // A successful GSC sync also refreshes coverage for the selected sitemap.
-    if (type === 'gsc' && conn.propertyId) scope.push(conn.sitemapUrl || defaultSearchSitemapUrl(conn.propertyId, domain))
+    if (type === googleConnectionTypeSchema.enum.gsc && conn.propertyId) scope.push(conn.sitemapUrl || defaultSearchSitemapUrl(conn.propertyId, domain))
     return scope
   }
   const projectName = () => db.select({ name: projects.name }).from(projects).where(eq(projects.id, projectId)).get()?.name
