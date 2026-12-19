@@ -3,8 +3,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import { expect, onTestFinished, test, vi } from 'vitest'
-import { createClient, integrationSchedules, migrate, projects, runs, scheduledRefreshes, schedules } from '@canonry/canonry-db'
-import { refreshKinds, RunStatuses, RunTriggers, SchedulableRunKinds, type RefreshKind } from '@canonry/canonry-contracts'
+import { createClient, gbpLocations, integrationSchedules, migrate, projects, runs, scheduledRefreshes, schedules } from '@canonry/canonry-db'
+import { refreshKinds, RunKinds, RunStatuses, RunTriggers, SchedulableRunKinds, type RefreshKind } from '@canonry/canonry-contracts'
 import { runBingJob, runInBingLane } from '../src/bing-job-lane.js'
 import { patchGoogleConnection } from '../src/google-config.js'
 import { addLogListener, type LogEntry } from '../src/logger.js'
@@ -588,3 +588,85 @@ test.each([SchedulableRunKinds['gbp-sync'], SchedulableRunKinds['ads-sync']] as 
     expect(directRuns().map(row => row.status)).toEqual([RunStatuses.failed, RunStatuses.queued])
   },
 )
+
+/** A due calendar GBP timer whose start fails until `handoff` lets it through. */
+function calendarGbpStart(handoff: (runId: string, projectId: string) => void) {
+  const { db, revision } = setup()
+  db.insert(gbpLocations).values({
+    id: 'loc', projectId: 'p', accountName: 'accounts/1', locationName: 'locations/1',
+    displayName: 'Downtown', selected: true, createdAt: now, updatedAt: now,
+  }).run()
+  db.insert(schedules).values({
+    id: 'gbp', projectId: 'p', kind: SchedulableRunKinds['gbp-sync'], enabled: true, integrationEnabled: false,
+    cronExpr: '', recurrence: { everyDays: 14, startDate: '2026-09-23', time: '04:00' },
+    timezone: 'UTC', nextRunAt: due, createdAt: now, updatedAt: now,
+  }).run()
+  const scheduler = new Scheduler(db, {
+    onRunCreated: vi.fn(), onDataRefreshRequested: vi.fn(), getRefreshRevision: revision,
+    getGbpGrantId: () => 'grant-1', onGbpSyncRequested: handoff,
+  })
+  onTestFinished(() => scheduler.stop())
+  const gbpRuns = () => db.select().from(runs).where(eq(runs.kind, SchedulableRunKinds['gbp-sync'])).orderBy(runs.createdAt).all()
+  scheduler.start()
+  const [queued] = gbpRuns()
+  expect(queued).toMatchObject({ status: RunStatuses.queued, startedAt: null })
+  return { db, scheduler, gbpRuns, runId: queued!.id }
+}
+
+const busy = () => { throw new Error('SQLITE_BUSY: database is locked') }
+
+test('a calendar GBP start that fails once is retried with the same run a minute later', () => {
+  const handoff = vi.fn<(runId: string, projectId: string) => void>().mockImplementationOnce(busy)
+  const { scheduler, gbpRuns, runId } = calendarGbpStart(handoff)
+  // A second report of the same failure keeps one retry.
+  scheduler.failUnstartedSync(runId, 'p', RunKinds['gbp-sync'], new Error('SQLITE_BUSY: database is locked'))
+  vi.advanceTimersByTime(59_999)
+  expect(handoff).toHaveBeenCalledTimes(1)
+  vi.advanceTimersByTime(1)
+  expect(handoff.mock.calls).toEqual([[runId, 'p'], [runId, 'p']])
+  vi.advanceTimersByTime(60 * 60_000)
+  expect(handoff).toHaveBeenCalledTimes(2)
+  expect(gbpRuns()).toEqual([expect.objectContaining({ id: runId, status: RunStatuses.queued, error: null })])
+})
+
+test('a calendar GBP start that keeps failing fails its run ten minutes after it was queued', () => {
+  const handoff = vi.fn<(runId: string, projectId: string) => void>(busy)
+  const { scheduler, gbpRuns, runId } = calendarGbpStart(handoff)
+  vi.advanceTimersByTime(9 * 60_000)
+  expect(handoff).toHaveBeenCalledTimes(10)
+  expect(gbpRuns()).toEqual([expect.objectContaining({ id: runId, status: RunStatuses.queued })])
+  vi.advanceTimersByTime(60_000)
+  expect(handoff).toHaveBeenCalledTimes(11)
+  expect(gbpRuns()).toEqual([expect.objectContaining({
+    id: runId, status: RunStatuses.failed, finishedAt: expect.any(String), error: expect.stringContaining('SQLITE_BUSY'),
+  })])
+  vi.advanceTimersByTime(60 * 60_000)
+  expect(handoff).toHaveBeenCalledTimes(11)
+  // The failed run no longer blocks the next occurrence.
+  scheduler.stop()
+  vi.setSystemTime(Date.parse(next) + 1000)
+  handoff.mockImplementation(() => {})
+  scheduler.start()
+  expect(handoff).toHaveBeenCalledTimes(12)
+  expect(gbpRuns().map(row => row.status)).toEqual([RunStatuses.failed, RunStatuses.queued])
+})
+
+test.each([
+  ['its run is cancelled', 'cancelled', RunStatuses.cancelled],
+  ['its timer is edited', 'edited', RunStatuses.failed],
+  ['the scheduler stops', 'stopped', RunStatuses.queued],
+] as const)('a calendar GBP start that failed is not retried once %s', (_label, state, status) => {
+  const handoff = vi.fn<(runId: string, projectId: string) => void>(busy)
+  const { db, scheduler, gbpRuns, runId } = calendarGbpStart(handoff)
+  if (state === 'cancelled') db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: now }).where(eq(runs.id, runId)).run()
+  // An edit changes the timer the run was admitted for, so nothing resumes it.
+  if (state === 'edited') db.update(schedules).set({ updatedAt: '2026-09-23T04:00:30.000Z' }).where(eq(schedules.id, 'gbp')).run()
+  if (state === 'stopped') {
+    scheduler.stop()
+    // A worker that fails during shutdown also leaves the run for the next boot.
+    scheduler.failUnstartedSync(runId, 'p', RunKinds['gbp-sync'], new Error('worker stopped'))
+  }
+  vi.advanceTimersByTime(60 * 60_000)
+  expect(handoff).toHaveBeenCalledTimes(1)
+  expect(gbpRuns()).toEqual([expect.objectContaining({ id: runId, status })])
+})

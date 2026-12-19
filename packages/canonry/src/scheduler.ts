@@ -34,6 +34,7 @@ import { reserveRefreshes, type RefreshRevision } from './refresh-queue.js'
 import { createLogger } from './logger.js'
 import { createOutcomeSampler, outcomeFailure, trackFeatureCompleted } from './outcome-telemetry.js'
 import { buildRunRefusedProps } from './run-telemetry.js'
+import { syncRunInState } from './sync-claim.js'
 import { failUnclaimedRun } from './sync-outcome.js'
 import { trackEvent } from './telemetry.js'
 
@@ -55,6 +56,11 @@ export const DEFAULT_HEALTH_CRON = '0 */6 * * *'
  * token refreshes is what failed one of them now and then.
  */
 export const SCHEDULE_SPREAD_MS = 120_000
+
+/** A live server retries a calendar GBP start that failed this often... */
+const GBP_START_RETRY_MS = 60_000
+/** ...until this long after the run was queued. Then it fails the run. */
+const GBP_START_RETRY_WINDOW_MS = 10 * 60_000
 
 /** Sweeps keep their exact minute: someone picked it. Everything else spreads. */
 const UNSPREAD_KINDS: ReadonlySet<SchedulableRunKind> = new Set([SchedulableRunKinds['answer-visibility']])
@@ -225,6 +231,9 @@ export class Scheduler {
   private readonly spreadMs: number
   /** Spread starts waiting to fire, by task key, so stopping a task cancels its start too. */
   private readonly spreadTimers = new Map<string, { timer: ReturnType<typeof setTimeout>; fire: () => void }>()
+  /** Retries of calendar GBP starts that failed, by run id. Stopping cancels them. */
+  private readonly gbpStartRetries = new Map<string, ReturnType<typeof setTimeout>>()
+  private stopped = false
 
   constructor(db: DatabaseClient, callbacks: SchedulerCallbacks, options: { spreadMs?: number } = {}) {
     this.db = db
@@ -299,6 +308,7 @@ export class Scheduler {
 
   /** Load all enabled schedules from DB and register cron jobs. */
   start(beforeCatchUp?: () => void): void {
+    this.stopped = false
     this.ensureHealthSchedules()
     this.ensureQueryBaskets()
 
@@ -381,8 +391,10 @@ export class Scheduler {
 
   /**
    * A GBP or Ads sync whose start threw left its run queued, and a queued run
-   * blocks every later occurrence of the timer. Fail it, unless it is a
-   * calendar GBP run that a restart can still resume (see resumeGbpSync).
+   * blocks every later occurrence of the timer, so fail it. A calendar GBP run
+   * that a restart can still resume (see resumeGbpSync) gets retries instead:
+   * once a minute while this server runs, until ten minutes after it was
+   * queued. A stopped scheduler leaves it queued for the next boot.
    */
   failUnstartedSync(runId: string, projectId: string, kind: typeof RunKinds['gbp-sync'] | typeof RunKinds['ads-sync'], err: unknown): void {
     if (kind === RunKinds['ads-sync']) {
@@ -390,11 +402,37 @@ export class Scheduler {
       return
     }
     try {
-      if (this.canResumeGbpSync(runId, projectId)) return
+      if (this.canResumeGbpSync(runId, projectId) && this.keepGbpStart(runId, projectId, err)) return
     } catch (check) {
       log.warn('gbp-sync.resume-check-failed', { projectId, runId, error: describeError(check) })
     }
     failUnclaimedRun(this.db, runId, projectId, kind, FeatureNames.gbp, 'sync', err)
+  }
+
+  /** Whether a resumable calendar GBP run stays queued: for the next boot, or for a retry here. */
+  private keepGbpStart(runId: string, projectId: string, err: unknown): boolean {
+    if (this.stopped) return true
+    const unstarted = syncRunInState(runId, projectId, RunKinds['gbp-sync'], RunStatuses.queued)
+    const run = this.db.select({ createdAt: runs.createdAt }).from(runs).where(unstarted).get()
+    if (!run || Date.now() - Date.parse(run.createdAt) >= GBP_START_RETRY_WINDOW_MS) return false
+    clearTimeout(this.gbpStartRetries.get(runId))
+    const retry = setTimeout(() => {
+      this.gbpStartRetries.delete(runId)
+      // A cancelled, claimed or finished run needs no start.
+      if (!this.db.select({ id: runs.id }).from(runs).where(unstarted).get()) return
+      try {
+        if (this.resumeGbpSync(runId, projectId)) return
+      } catch (again) {
+        this.failUnstartedSync(runId, projectId, RunKinds['gbp-sync'], again)
+        return
+      }
+      // The timer, its locations or its grant changed: nothing will resume this run.
+      failUnclaimedRun(this.db, runId, projectId, RunKinds['gbp-sync'], FeatureNames.gbp, 'sync', err)
+    }, GBP_START_RETRY_MS)
+    retry.unref()
+    this.gbpStartRetries.set(runId, retry)
+    log.warn('gbp-sync.start-retry', { projectId, runId, retryInMs: GBP_START_RETRY_MS, error: describeError(err) })
+    return true
   }
 
   private startSchedule(schedule: typeof schedules.$inferSelect): void {
@@ -423,6 +461,9 @@ export class Scheduler {
 
   /** Stop all cron tasks for graceful shutdown. */
   stop(): void {
+    this.stopped = true
+    for (const retry of this.gbpStartRetries.values()) clearTimeout(retry)
+    this.gbpStartRetries.clear()
     for (const [key, task] of this.tasks) {
       this.stopTask(key, task, 'Stopped')
     }

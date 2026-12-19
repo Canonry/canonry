@@ -44,6 +44,7 @@ After a successful bind, the existing stale-run scan checks queued calendar sync
 | Event | Result |
 | --- | --- |
 | Restart before the worker claim | Resume the original queued run only while the schedule remains enabled and current, the next slot is in the future, and the grant and location selection still match. |
+| Start fails while the server runs | Retry the same queued run once a minute while it can still resume, until ten minutes after it was queued. Then fail it, so the next occurrence runs. A server that stops before then leaves the run queued for the restart row above. |
 | Duplicate delivery | The conditional update requires the same project and kind, queued status, and empty start and finish timestamps. Only one worker can reach Google. |
 | Crash after claim | Fail the interrupted run even if the process might have stopped before the request reached Google. Never retry an uncertain request. |
 | Cancelled, superseded, unmarked or ineligible | Preserve terminal states. Close stale runs without calling Google. Manual syncs, cron jobs and data refreshes have no calendar recovery key. |
