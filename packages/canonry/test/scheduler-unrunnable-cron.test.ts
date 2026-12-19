@@ -5,7 +5,9 @@ import path from 'node:path'
 import cron from 'node-cron'
 import { afterEach, expect, test, vi } from 'vitest'
 import { createClient, migrate, projects, scheduledRefreshes, schedules } from '@canonry/canonry-db'
+import { refreshKinds } from '@canonry/canonry-contracts'
 import { addLogListener, type LogEntry } from '../src/logger.js'
+import { RefreshQueue } from '../src/refresh-queue.js'
 import { Scheduler } from '../src/scheduler.js'
 
 const cleanups: Array<() => void> = []
@@ -257,6 +259,38 @@ test('distinct eligible minutes in a repeated hour each fire once across a resta
   scheduler.start()
   await vi.advanceTimersByTimeAsync(15 * 60_000)
   expect(doctor).toHaveBeenCalledTimes(2)
+})
+
+test.each([
+  ['finished', 2],
+  ['still pending', 1],
+] as const)('a refresh timer runs both London GMT minutes, and merges 01:30 into 01:15 work %s', async (state, perKind) => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  // 01:50 BST: both BST copies have passed, both GMT copies are ahead.
+  vi.setSystemTime(new Date('2026-10-25T00:50:00Z'))
+  const { scheduler, refresh, db } = storedSchedules([{
+    kind: 'data-refresh', cronExpr: '15,30 1 * * *', timezone: 'Europe/London', nextRunAt: '2026-10-25T01:15:00.000Z',
+  }])
+  const dispatched: string[] = []
+  const queue = new RefreshQueue(db, () => '', async (_name, kind) => { dispatched.push(kind) }, {
+    database: ':memory:', apiUrl: 'http://localhost', apiKey: 'cnry_test', providers: {},
+  })
+  cleanups.push(() => queue.stop())
+  // A busy queue leaves the 01:15 work unstarted until after 01:30.
+  if (state === 'finished') refresh.mockImplementation(() => queue.wake())
+  const open = () => db.select().from(scheduledRefreshes).all().filter(row => !row.finishedAt)
+  scheduler.start()
+  await vi.advanceTimersByTimeAsync(26 * 60_000)
+  expect(refresh).toHaveBeenCalledOnce()
+  if (state === 'finished') await vi.waitFor(() => expect(open()).toEqual([]))
+  else expect(open()).toHaveLength(refreshKinds.length)
+  await vi.advanceTimersByTimeAsync(15 * 60_000)
+  expect(refresh).toHaveBeenCalledTimes(perKind)
+  queue.wake()
+  await vi.waitFor(() => expect(open()).toEqual([]))
+  expect(Object.fromEntries(refreshKinds.map(kind => [kind, dispatched.filter(sent => sent === kind).length])))
+    .toEqual(Object.fromEntries(refreshKinds.map(kind => [kind, perKind])))
+  expect(db.select().from(schedules).all().find(row => row.id === 'schedule-data-refresh')?.nextRunAt).toBe('2026-10-26T01:15:00.000Z')
 })
 
 test.each(['00:45', '01:10'])('a catch-up for yesterday at %s UTC leaves today’s repeated minute eligible', async boot => {
