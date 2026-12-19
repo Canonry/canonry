@@ -442,6 +442,55 @@ describe('inspectUrlsPaced after the sweep stops', () => {
     expect(waits).toHaveLength(waitsAtStop)
   })
 
+  // onError's throw stops the sweep in its own tick. A sibling whose rate slot
+  // comes due in the same few ticks must not start a request before the throw
+  // reaches the pool. The test tries every offset between the two events, so
+  // it does not depend on how many ticks the gate takes to hand over a slot.
+  it('starts no request after onError throws, whatever tick a sibling\'s rate slot comes due in', async () => {
+    const late: number[] = []
+    for (let offset = -12; offset <= 24; offset++) {
+      const clock = heldSleep()
+      const failure = Promise.withResolvers<GscUrlInspectionResult>()
+      const refusal = new Error('refused')
+      const events: string[] = []
+      const call = inspectUrlsPaced(
+        urls(4),
+        {
+          inspectOne: (url) => {
+            events.push(`request ${url}`)
+            return url === page(0) ? failure.promise : Promise.resolve(FAKE_RESULT)
+          },
+          onResult: () => {},
+          onError: () => {
+            events.push('onError threw')
+            throw refusal
+          },
+        },
+        fastDeps({ concurrency: 2, sleep: clock.sleep }),
+      )
+      const outcome = call.catch((err: unknown) => err)
+      // The first worker's request is in flight, and the second worker waits for its slot.
+      await settle()
+      clock.waits[0]!.release()
+      await settle()
+      expect(events).toEqual([`request ${page(0)}`])
+      expect(clock.waits).toHaveLength(2)
+
+      // A positive offset releases the slot that many ticks before the request
+      // fails; a negative one releases it after.
+      const releaseSlot = () => clock.waits[1]!.release()
+      const failRequest = () => failure.reject(statusErr(404))
+      ;(offset >= 0 ? releaseSlot : failRequest)()
+      for (let tick = 0; tick < Math.abs(offset); tick++) await Promise.resolve()
+      ;(offset >= 0 ? failRequest : releaseSlot)()
+      await clock.releaseAll()
+
+      expect(await outcome).toBe(refusal)
+      if (events.slice(events.indexOf('onError threw') + 1).some((event) => event.startsWith('request'))) late.push(offset)
+    }
+    expect(late).toEqual([])
+  })
+
   it('ends a retry\'s wait for its rate slot at once when onError throws, and starts no request after it', async () => {
     const clock = heldSleep()
     const p1Answer = Promise.withResolvers<void>()
