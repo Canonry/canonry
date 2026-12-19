@@ -218,6 +218,31 @@ test.each(['01:10', '01:31'])('an upgrade at %s GMT cannot replay a London 01:30
     .toBe('2026-10-26T01:30:00.000Z')
 })
 
+test.each([
+  // 7.172 ran 01:15 GMT on time, after a 30 s spread, and saved 01:30 GMT.
+  { boot: '2026-10-25T01:16:00Z', lastRunAt: '2026-10-25T01:15:30.012Z', nextRunAt: '2026-10-25T01:30:00.000Z' },
+  // 7.172 was down from yesterday and caught up 01:15 BST at 01:35 BST.
+  { boot: '2026-10-25T00:40:00Z', lastRunAt: '2026-10-25T00:35:00.000Z', nextRunAt: '2026-10-25T01:15:00.000Z' },
+])('an upgrade at $boot after a 7.172 firing still runs the unserved 01:30 GMT once', async ({ boot, lastRunAt, nextRunAt }) => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  vi.setSystemTime(new Date('2026-10-01T00:00:00Z'))
+  const { scheduler, refresh, db } = storedSchedules([{
+    kind: 'data-refresh', cronExpr: '15,30 1 * * *', timezone: 'Europe/London', lastRunAt, nextRunAt,
+  }])
+  vi.setSystemTime(new Date(boot))
+  scheduler.start()
+  await vi.advanceTimersByTimeAsync(Date.parse('2026-10-25T01:30:00Z') - Date.parse(boot) - 1)
+  expect(refresh).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(refresh).toHaveBeenCalledExactlyOnceWith('example')
+  scheduler.stop()
+  scheduler.start()
+  await vi.advanceTimersByTimeAsync(60 * 60_000)
+  expect(refresh).toHaveBeenCalledTimes(1)
+  expect(db.select().from(schedules).all().find(row => row.id === 'schedule-data-refresh')?.nextRunAt)
+    .toBe('2026-10-26T01:15:00.000Z')
+})
+
 test('distinct eligible minutes in a repeated hour each fire once across a restart', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
   vi.setSystemTime(new Date('2026-10-25T00:50:00Z'))

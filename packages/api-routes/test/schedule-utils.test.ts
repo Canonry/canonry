@@ -263,3 +263,21 @@ test('a legacy London forecast in the first hour keeps earlier wall minutes stil
     createdAt: '2026-10-25T00:20:00.000Z',
   })).toBe('2026-10-25T01:15:00.000Z')
 })
+
+// 7.172 saves no mark on its firings. One that ran on time served its own
+// minute; a catch-up after a single outage served the first repeated minute.
+test.each([
+  // On time at 01:15 GMT plus its spread offset; 7.172 then saved 01:30 GMT.
+  ['15,30 1 * * *', 'Europe/London', '2026-10-25T01:15:30.012Z', '2026-10-25T01:30:00.000Z', '2026-10-25T01:30:00.000Z'],
+  ['15,30 2 * * *', 'Europe/Berlin', '2026-10-25T01:15:30.012Z', '2026-10-25T01:30:00.000Z', '2026-10-25T01:30:00.000Z'],
+  // Catch-ups at 01:20 GMT and 01:35 BST served 01:15 BST only.
+  ['15,30 1 * * *', 'Europe/London', '2026-10-25T01:20:00.000Z', '2026-10-25T01:30:00.000Z', '2026-10-25T01:30:00.000Z'],
+  ['15,30 1 * * *', 'Europe/London', '2026-10-25T00:35:00.000Z', '2026-10-25T01:15:00.000Z', '2026-10-25T01:30:00.000Z'],
+  // A catch-up at 01:05 GMT served 01:15 BST, so 01:15 GMT stays closed.
+  ['15,30 1 * * *', 'Europe/London', '2026-10-25T01:05:00.000Z', '2026-10-25T01:15:00.000Z', '2026-10-25T01:30:00.000Z'],
+])('an unmarked legacy firing closes at most the first repeated minute (%s %s, last %s)', (cronExpr, timezone, lastRunAt, nextRunAt, expected) => {
+  expect(reconciledRunAt({
+    cronExpr, timezone, nextRunAt, lastRunAt,
+    createdAt: '2026-10-01T00:00:00.000Z', updatedAt: '2026-10-01T00:00:00.000Z',
+  })).toBe(expected)
+})

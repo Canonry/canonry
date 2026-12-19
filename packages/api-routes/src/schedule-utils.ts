@@ -155,10 +155,21 @@ export function reconciledRunAt(schedule: ScheduleTiming & {
   const fold = (before - offset(due)) * 60_000
   const earlier = due - fold
   if (earlier <= last && offset(earlier) === before) {
-    // Another legacy restart can rewrite the forecast after a catch-up.
-    // Keep all first-copy minutes through that firing closed.
-    const through = offset(last) === before ? last + fold : due
-    return nextRunFromCron(cronExpr, timezone, new Date(through))
+    // The row keeps only the latest firing. A live one served its own
+    // minute, and a catch-up served the saved forecast, which after one
+    // outage is the first repeated minute. Close only that minute: closing
+    // more would drop a minute that no server ran. After two old restarts
+    // in the hour a minute can run twice, never more than the old server
+    // alone would run it.
+    let firstCopy = earlier
+    let clocksBack = due
+    while (clocksBack - firstCopy > 60_000) {
+      const middle = firstCopy + Math.floor((clocksBack - firstCopy) / 120_000) * 60_000
+      if (offset(middle) === before) firstCopy = middle
+      else clocksBack = middle
+    }
+    const firstRepeated = nextRunFromCron(cronExpr, timezone, new Date(clocksBack - 1))
+    return firstRepeated === corrected ? nextRunFromCron(cronExpr, timezone, new Date(due)) : corrected
   }
   return corrected
 }
