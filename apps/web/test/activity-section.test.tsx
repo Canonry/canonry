@@ -822,6 +822,19 @@ test.each(['too few sessions', 'sessions before leads'])('social platforms withh
   expect(within(table).queryByText(ACTIVITY_COPY.notRanked)).toBeNull()
 })
 
+test('the site traffic span names a year wherever it leaves the current one', async () => {
+  // A 90-day window that starts on New Year's Eve, against the 91 days before
+  // it, which all fall in the year before.
+  onTestFinished(mockConnectedGa({
+    '/projects/test-project/ga/overview': () => jsonResponse(gaOverviewResponse({
+      window: '90d', current: OVERVIEW_SPANS['90d'], previous: { startDate: '2025-10-01', endDate: '2025-12-30' },
+    })),
+  }))
+  renderActivitySection()
+  const site = within(await waitFor(() => sectionByHeading('Site traffic')))
+  expect(await site.findByText(`${shownDay('Dec 31', 2025)} to ${shownDay('Mar 30', 2026)} vs Oct 1 to ${shownDay('Dec 30', 2025)}`)).toBeTruthy()
+})
+
 test('a completed external sync refreshes Amplitude counts on return without a reconnect', async () => {
   const source = { provider: 'amplitude', displayName: 'Amplitude', countUnit: 'page_views', targetKey: null }
   const connectedAt = '2026-03-31T09:00:00Z'

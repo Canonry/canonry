@@ -32,6 +32,7 @@ import {
   CHART_SERIES_COLORS,
   CHART_TOOLTIP_STYLE,
   formatChartDateLabel,
+  formatChartDateMonthDay,
   formatChartDateTick,
 } from '../shared/ChartPrimitives.js'
 import { Button } from '../ui/button.js'
@@ -686,7 +687,7 @@ export function SiteTrafficCard({ overview, refreshing = false }: { overview: Ga
   }))
   const metric = slots[selected] ?? SITE_TRAFFIC_DEFAULT_SLOTS[0]!
   const span = overview.current.startDate && overview.current.endDate && overview.previous.startDate && overview.previous.endDate
-    ? `${formatDateSpan(overview.current.startDate, overview.current.endDate, true)} vs ${formatDateSpan(overview.previous.startDate, overview.previous.endDate, false)}`
+    ? `${formatDateSpan(overview.current.startDate, overview.current.endDate)} vs ${formatDateSpan(overview.previous.startDate, overview.previous.endDate)}`
     : undefined
 
   return (
@@ -710,10 +711,13 @@ export function SiteTrafficCard({ overview, refreshing = false }: { overview: Ga
 }
 
 /**
- * "Sep 23 to Oct 22" for an inclusive span of calendar dates. Where asked, the
- * end names its year, and only outside the current one ("Oct 22, 2025").
+ * "Sep 23 to Oct 22" for an inclusive span of calendar dates. The end names its
+ * year only outside the current one ("Sep 23 to Oct 22, 2025"), and a span that
+ * crosses a year names the start's too ("Dec 31, 2025 to Mar 30"). A value with
+ * a time reads its calendar prefix, unshifted.
  */
-function formatDateSpan(start: string, end: string, withYear: boolean): string {
-  const short = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
-  return `${short(start)} to ${withYear ? formatCalendarDay(end) : short(end)}`
+export function formatDateSpan(start: string, end: string): string {
+  const from = start.slice(0, 10)
+  const to = end.slice(0, 10)
+  return `${from.slice(0, 4) === to.slice(0, 4) ? formatChartDateMonthDay(from) : formatCalendarDay(from)} to ${formatCalendarDay(to)}`
 }

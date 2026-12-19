@@ -23,6 +23,7 @@ import {
   nextSort,
   DisclosureRow,
   DisclosureRows,
+  formatDateSpan,
   GroupedReferralTable,
   KpiRow,
   PlainHeader,
@@ -88,7 +89,6 @@ import { extractApiErrorInfo } from '../../lib/extract-error-message.js'
 import { startGoogleOAuthPopup } from '../../lib/google-oauth-popup.js'
 import { asyncHandler } from '../../lib/async-handler.js'
 import { decodeSocialSourceLabel } from '../../lib/social-source-label.js'
-import { formatChartDateMonthDay } from '../shared/ChartPrimitives.js'
 
 // 'all' is deliberately absent. GA treats it as unbounded retention; the
 // server lane is queried with `since`, which has no unbounded form (omitting it
@@ -186,10 +186,7 @@ function formatCompact(n: number): string {
  * one ("Oct 7 to Oct 20, 2025", "Dec 20, 2025 to Jan 18").
  */
 function formatWindow(start: string | null, end: string | null): string | null {
-  if (!start || !end) return null
-  const sameYear = start.slice(0, 4) === end.slice(0, 4)
-  const from = sameYear ? formatChartDateMonthDay(start) : formatCalendarDay(start.slice(0, 10))
-  return `${from} to ${formatCalendarDay(end.slice(0, 10))}`
+  return start && end ? formatDateSpan(start, end) : null
 }
 
 /** Map the sticky Activity period to GA4's Search Console landing-page report windows (30d uses GA4's 28d snapshot). */
