@@ -3,7 +3,7 @@ import cron, { type ScheduledTask } from 'node-cron'
 import { and, eq, inArray, isNotNull, isNull, lte, notExists, or, sql } from 'drizzle-orm'
 import { queueRunIfProjectIdle, reconciledRunAt, nextRunFromCron, nextRunFromSchedule, ensureCurrentQueryBasketRevision, hasOutstandingProviderBatch, latestQueryBasketRevision, schedulerRunsCron } from '@canonry/canonry-api-routes'
 import type { DatabaseClient } from '@canonry/canonry-db'
-import { allSchedules, carryScheduledRefreshes, gbpLocations, schedules, scheduleTableForKind, projects, runs, siteCrawlRunRequests } from '@canonry/canonry-db'
+import { allSchedules, carryScheduledRefreshes, gbpLocations, schedules, scheduleTableForKind, scheduleTableForRow, projects, runs, siteCrawlRunRequests } from '@canonry/canonry-db'
 import type { CalendarRecurrence, ProviderName, ProviderRouteFamily, LocationContext, SchedulableRunKind } from '@canonry/canonry-contracts'
 import {
   SchedulableRunKinds,
@@ -319,7 +319,7 @@ export class Scheduler {
       try {
         const nextRunAt = reconciledRunAt(row)
         if (!nextRunAt || row.nextRunAt === nextRunAt) continue
-        const table = scheduleTableForKind(row.kind)
+        const table = scheduleTableForRow(row)
         this.db.update(table).set({ nextRunAt }).where(and(
           eq(table.id, row.id), eq(table.updatedAt, row.updatedAt), eq(table.nextRunAt, row.nextRunAt),
         )).run()
@@ -487,7 +487,7 @@ export class Scheduler {
     schedule: Timer,
     timing: Pick<typeof schedules.$inferInsert, 'nextRunAt' | 'lastRunAt'>,
   ): void {
-    const table = scheduleTableForKind(schedule.kind)
+    const table = scheduleTableForRow(schedule)
     this.db.transaction((tx) => {
       // Read at the write boundary rather than using the row captured before
       // cron registration or run queueing. A newer persisted version wins.
@@ -729,7 +729,7 @@ export class Scheduler {
         const nextRunAt = row === current ? next : following ?? nextRunFromSchedule(row)
         if (!nextRunAt) continue
         const updatedAt = nextScheduleUpdatedAt(row.updatedAt)
-        slots.push({ row, table: scheduleTableForKind(row.kind), direct, advanced: { ...row, lastRunAt: now, nextRunAt, updatedAt } })
+        slots.push({ row, table: scheduleTableForRow(row), direct, advanced: { ...row, lastRunAt: now, nextRunAt, updatedAt } })
       }
 
       for (const { row, table, advanced } of slots) {
@@ -749,7 +749,7 @@ export class Scheduler {
       // Retire false predictions before an older server can catch them up.
       // No occurrence fired, so keep the owner's version and pending work.
       for (const [row, nextRunAt] of predictions) {
-        const table = scheduleTableForKind(row.kind)
+        const table = scheduleTableForRow(row)
         tx.update(table).set({ nextRunAt }).where(and(eq(table.id, row.id), eq(table.updatedAt, row.updatedAt))).run()
       }
 

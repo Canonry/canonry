@@ -55,8 +55,12 @@ export function isRefreshKind(kind: string): kind is RefreshKind {
   return refreshKinds.some(candidate => candidate === kind)
 }
 
-/** These seven kinds were unknown to legacy schedulers. GBP and OpenAI Ads already had dedicated timers. */
-export function isIndependentRefreshKind(kind: string): boolean {
+/** A refresh kind that legacy schedulers never knew, so its timer lives in integration_schedules. */
+export type IndependentRefreshKind = Exclude<RefreshKind, typeof SchedulableRunKinds['gbp-sync'] | typeof SchedulableRunKinds['ads-sync']>
+
+/** These seven kinds were unknown to legacy schedulers. GBP and OpenAI Ads already had dedicated timers.
+ * It takes any string, like isRefreshKind, because it classifies stored rows and config values. */
+export function isIndependentRefreshKind(kind: string): kind is IndependentRefreshKind {
   return isRefreshKind(kind) && !isLegacyRefreshSchedule(kind)
 }
 
