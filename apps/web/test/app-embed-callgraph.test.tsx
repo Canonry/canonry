@@ -248,6 +248,23 @@ test('embed project overview only issues reads covered by the overview server al
   expect(Array.from(observed).some(path => path.startsWith('/api/v1/settings'))).toBe(false)
 })
 
+test('the AI Visibility page reads competitor history once when the overview names competitors', async () => {
+  const rival = { id: 'competitor_rival', domain: 'rival.example', aliases: [], autoAliasNames: [], citationCount: 1, totalQueries: 1, pressureLabel: 'Low' as const, citedQueries: ['dentist near me'] }
+  const { observed, observedMethods, disallowed } = await renderEmbedOverview({ ...baselineOverview, competitors: [rival] })
+
+  await screen.findByRole('region', { name: 'Competitor history' })
+  await waitFor(() => expect(observed.has('/api/v1/projects/citypoint/overview')).toBe(true))
+  // The page learns the competitor list from the overview. Learning it is not
+  // a change on the server, so the history read already made stands.
+  // With a competitor named, the latest check's comparison is labelled for it.
+  await screen.findByRole('region', { name: 'Latest competitor results' })
+  await new Promise(resolve => setTimeout(resolve, 50))
+  expect(disallowed).toEqual([])
+  expect(observedMethods.filter(request => request.path.includes('/analytics/competitors'))).toEqual([
+    { path: '/api/v1/projects/citypoint/analytics/competitors?window=30d&queryClass=non-brand', method: 'GET' },
+  ])
+})
+
 test('a completed embed shows the read-only comparison and reads engine counts from the canonical report', async () => {
   const { observed, observedMethods, disallowed } = await renderEmbedOverview(baselineOverview)
 

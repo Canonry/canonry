@@ -27,15 +27,29 @@ export async function invalidateCompetitorLandscapes(
   return queryClient.invalidateQueries({ predicate, refetchType })
 }
 
-/** Polling and embeds have no completion notification; evidence changes own the refresh. */
-export function useCompetitorLandscapeRefresh(projectName: string, revision: string, enabled: boolean): void {
+/**
+ * Polling and embeds have no completion notification; evidence changes own the refresh.
+ *
+ * `revision` lists the evidence the history depends on, one part per source.
+ * A part is `undefined` while its read is still loading. Arriving is not a
+ * change: the server already counted that evidence, so the history read made
+ * at mount stands. Only a part that changes from one known value to another
+ * refreshes the history.
+ */
+export function useCompetitorLandscapeRefresh(projectName: string, revision: readonly unknown[], enabled: boolean): void {
   const queryClient = useQueryClient()
-  const previous = useRef({ projectName, revision, enabled })
+  const parts = revision.map(part => part === undefined ? undefined : JSON.stringify(part))
+  const key = JSON.stringify(parts.map(part => part ?? null))
+  const previous = useRef({ projectName, parts, enabled })
   useEffect(() => {
     const before = previous.current
-    previous.current = { projectName, revision, enabled }
+    const sameProject = before.projectName === projectName
+    // A part that goes unknown again keeps its last known value.
+    previous.current = { projectName, parts: parts.map((part, index) => part ?? (sameProject ? before.parts[index] : undefined)), enabled }
     // Mounts, project navigation and re-enabling already fetch through useQuery.
-    if (!enabled || !before.enabled || before.projectName !== projectName || before.revision === revision) return
-    void invalidateCompetitorLandscapes(queryClient, projectName)
-  }, [enabled, projectName, queryClient, revision])
+    if (!enabled || !before.enabled || !sameProject) return
+    const changed = parts.some((part, index) => part !== undefined && before.parts[index] !== undefined && part !== before.parts[index])
+    if (changed) void invalidateCompetitorLandscapes(queryClient, projectName)
+    // `key` stands for `parts`, which is rebuilt each render.
+  }, [enabled, projectName, queryClient, key])
 }

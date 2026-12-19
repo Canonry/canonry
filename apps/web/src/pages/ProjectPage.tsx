@@ -1604,13 +1604,18 @@ function ProjectPageContent({
     // CLI/agent classification and pin changes do not emit browser mutations.
     refetchOnWindowFocus: 'always',
   })
-  useCompetitorLandscapeRefresh(projectName, JSON.stringify([
+  // Each part is undefined until its read loads, so a first load is not a change.
+  // The competitor list comes from the overview, which Advanced reads only on request.
+  const overviewCompetitorsKnown = overviewRequested && !overviewLoading && !overviewError
+  useCompetitorLandscapeRefresh(projectName, [
     competitorHistoryRevision,
-    model.competitors.map(competitor => `${competitor.domain}=${[...(competitor.aliases ?? []), ...(competitor.autoAliases ?? [])].join('|')}`).sort(),
+    overviewCompetitorsKnown
+      ? model.competitors.map(competitor => `${competitor.domain}=${[...(competitor.aliases ?? []), ...(competitor.autoAliases ?? [])].join('|')}`).sort()
+      : undefined,
     model.project.canonicalDomain, model.project.ownedDomains, model.project.ownedUrlPrefixes, model.project.aliases, model.project.displayName,
-    activeMeasurementRevision,
-    measurementSetupQuery.data?.draft?.etag ?? null,
-  ]), competitorLandscapeReadEnabled)
+    activeMeasurementPlanQuery.isSuccess ? activeMeasurementRevision : undefined,
+    measurementSetupQuery.isSuccess ? measurementSetupQuery.data.draft?.etag ?? null : undefined,
+  ], competitorLandscapeReadEnabled)
   const competitorLandscapeError = !competitorLandscapeQuery.isError
     ? undefined
     : competitorLandscapeQuery.data === undefined

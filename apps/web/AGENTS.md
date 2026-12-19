@@ -1213,6 +1213,11 @@ Use the API's fractions for Simple and percent values for Advanced. The ring
 uses the supplied mention counts for geometry. Never normalize the top rows
 of a longer list. Keep zero-count brands in the legend. Use bars for more
 than five brands and link to the full comparison below the evidence.
+Competitor history refreshes through `useCompetitorLandscapeRefresh`, which
+takes the evidence it depends on as parts. Pass `undefined` for a part whose
+read has not loaded (the overview's competitor list, the plan revision, the
+draft etag): its arrival is not a change, so a page load makes one history
+read, not two. Only a part moving between two known values refreshes.
 
 - `CompetitorLandscape` reads the windowed stored-evidence endpoint. Never send
   a historical row into the latest-only `EvidenceTable`; use its returned
