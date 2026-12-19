@@ -401,7 +401,7 @@ test('the embedded project list names only the columns it shows, with no query c
   embed.innerHTML = await renderAt('/', { enabled: true })
   expect(within(embed).getByText('Last run')).toBeTruthy()
   expect(heading(embed)).toBe('Projects')
-  expect(help(embed)).toBe('Latest check for each project. Last run shows how that check finished. Competitors cited is how often answers cite a tracked competitor\'s site, across all queries. A dash means unmeasured. Expand a row for its query changes.')
+  expect(help(embed)).toBe('Latest check for each project. Last run shows the status of the newest run, which can be newer than the latest check. Competitors cited is how often answers cite a tracked competitor\'s site, across all queries. A dash means not checked yet. Expand a row for its query changes.')
 })
 
 test('embed hides the overview competitor and query managers', async () => {
