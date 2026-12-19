@@ -17,7 +17,7 @@ afterEach(() => {
 })
 
 /** Enabled cron schedules for one project, stored as an older version saved them. */
-function storedSchedules(rows: Array<{ kind: string; cronExpr: string; timezone: string; nextRunAt?: string; lastRunAt?: string }>) {
+function storedSchedules(rows: Array<{ kind: string; cronExpr: string; timezone: string; nextRunAt?: string; lastRunAt?: string }>, options: { spreadMs?: number } = {}) {
   const now = new Date().toISOString()
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-unrunnable-cron-'))
   const db = createClient(path.join(directory, 'test.db'))
@@ -38,7 +38,7 @@ function storedSchedules(rows: Array<{ kind: string; cronExpr: string; timezone:
   cleanups.push(addLogListener(entry => { if (entry.module === 'Scheduler') entries.push(entry) }))
   const refresh = vi.fn()
   const doctor = vi.fn()
-  const scheduler = new Scheduler(db, { onRunCreated: vi.fn(), onDataRefreshRequested: refresh, onDoctorRequested: doctor })
+  const scheduler = new Scheduler(db, { onRunCreated: vi.fn(), onDataRefreshRequested: refresh, onDoctorRequested: doctor }, options)
   cleanups.push(() => scheduler.stop())
   const kindsLogged = (action: string) => entries.filter(entry => entry.action === action).map(entry => entry.kind).sort()
   return { db, scheduler, entries, kindsLogged, refresh, doctor }
@@ -310,4 +310,23 @@ test('a rollback that rewrites only the forecast cannot replay the first New Yor
   vi.setSystemTime(new Date('2026-11-01T06:15:00Z'))
   scheduler.start()
   expect(doctor).toHaveBeenCalledTimes(1)
+})
+
+test('a spread refresh still runs when the wall clock steps back while it waits', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  vi.setSystemTime(new Date('2026-09-23T05:59:00Z'))
+  const due = '2026-09-23T06:00:00.000Z'
+  const { scheduler, refresh, db } = storedSchedules([{ kind: 'data-refresh', cronExpr: '0 6 * * *', timezone: 'UTC', nextRunAt: due }], { spreadMs: 120_000 })
+  scheduler.start()
+  // The tick waits for this timer's 10,043 ms offset in its 60 s window.
+  await vi.advanceTimersByTimeAsync(Date.parse(due) - Date.now() + 1_000)
+  expect(refresh).not.toHaveBeenCalled()
+  // An NTP step or a VM resume moves the wall clock back 20 s meanwhile.
+  vi.setSystemTime(Date.now() - 20_000)
+  await vi.advanceTimersByTimeAsync(9_043)
+  expect(refresh).toHaveBeenCalledExactlyOnceWith('example')
+  expect(db.select().from(schedules).where(eq(schedules.id, 'schedule-data-refresh')).get()?.nextRunAt).toBe('2026-09-24T06:00:00.000Z')
+  // node-cron reaching 06:00 again on the stepped-back clock is the same tick.
+  await vi.advanceTimersByTimeAsync(120_000)
+  expect(refresh).toHaveBeenCalledOnce()
 })

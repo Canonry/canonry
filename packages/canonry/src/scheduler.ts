@@ -862,8 +862,11 @@ export class Scheduler {
       }
 
       if (refreshSchedule(kind)) {
+        // A live tick is its own occurrence, so compare the stored slot with
+        // the tick alone: a timer can wake a moment early, and the wall clock
+        // can step back while a spread delay waits.
         const dueAt = currentSchedule.nextRunAt ?? now
-        if (!nextRunAt || (recurrence && !claimedOccurrence) || !(Date.parse(dueAt) <= Math.min(Date.now(), tick?.getTime() ?? Date.now()))) {
+        if (!nextRunAt || (recurrence && !claimedOccurrence) || !(Date.parse(dueAt) <= (tick?.getTime() ?? Date.now()))) {
           return slotSkipped(OutcomeReasonCodes.NOT_DUE)
         }
         // A delayed live cron callback uses its tick, even if the stored CAS
