@@ -36033,6 +36033,12 @@ export type PutApiV1ProjectsByNameScheduleResponse = PutApiV1ProjectsByNameSched
 
 export type GetApiV1ProjectsByNameSchedulesData = {
     body?: never;
+    headers?: {
+        /**
+         * Set to true to include the seven independent integration kinds added in 7.174.0. By default the list contains only kinds supported by 7.172.0 and 7.173.0.
+         */
+        'x-canonry-integration-schedules'?: string;
+    };
     path: {
         /**
          * Project name.

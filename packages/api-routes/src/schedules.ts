@@ -330,7 +330,7 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
     return reply.status(mutation.existed ? 200 : 201).send(formatSchedule(schedule))
   })
 
-  // GET /projects/:name/schedules — list schedules supported by this release.
+  // Older REST clients reject the entire list if one kind falls outside their enum.
   // An empty project returns [] rather than a 404 so discovery callers can
   // distinguish "none configured" without treating expected absence as a
   // failed resource load. The singular route below keeps its legacy contract.
@@ -343,8 +343,10 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
       .orderBy(asc(allSchedules.kind))
       .all()
 
-    reply.header('vary', `User-Agent, ${INTEGRATION_SCHEDULES_HEADER}`)
-    const listed = legacyScheduleAdapter(request) ? rows.filter(row => !isIndependentRefreshKind(row.kind)) : rows
+    reply.header('vary', INTEGRATION_SCHEDULES_HEADER)
+    const listed = request.headers[INTEGRATION_SCHEDULES_HEADER] === 'true'
+      ? rows
+      : rows.filter(row => !isIndependentRefreshKind(row.kind))
     return reply.send(listed.map(formatSchedule))
   })
 

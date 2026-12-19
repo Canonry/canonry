@@ -163,7 +163,7 @@ describe('schedule per-kind invariants', () => {
     ])
   })
 
-  it('keeps a mixed schedule list readable by legacy stdio MCP without hiding timers from other clients', async () => {
+  it('shows independent timers only to clients that opt in to the expanded schedule list', async () => {
     const url = '/api/v1/projects/site-a/schedule'
     for (const kind of ['gbp-sync', 'ads-sync', 'ga-sync', 'gsc-sync']) {
       const saved = await harness.app.inject({
@@ -179,15 +179,21 @@ describe('schedule per-kind invariants', () => {
     }
     // Rolled-back servers read this table directly without capability negotiation.
     expect(harness.db.select().from(schedules).all().map(row => row.kind).sort()).toEqual(['ads-sync', 'gbp-sync'])
-    const legacy = await list(stdio)
-    expect(legacy.statusCode).toBe(200)
-    expect(legacy.json()).toMatchObject([{ kind: 'ads-sync' }, { kind: 'gbp-sync' }])
-    expect(String(legacy.headers.vary).toLowerCase().split(/, */)).toEqual(expect.arrayContaining(['user-agent', 'x-canonry-integration-schedules']))
-
+    const supported = [{ kind: 'ads-sync' }, { kind: 'gbp-sync' }]
     const all = [{ kind: 'ads-sync' }, { kind: 'ga-sync', enabled: false }, { kind: 'gbp-sync' }, { kind: 'gsc-sync', enabled: true }]
-    expect((await list({ ...stdio, 'x-canonry-integration-schedules': 'true' })).json()).toMatchObject(all)
-    expect((await list({ 'user-agent': 'canonry-cli/7.172.0', 'x-canonry-surface': 'cli' })).json()).toMatchObject(all)
-    expect((await list({ 'user-agent': 'canonry-mcp/7.173.0', 'x-canonry-surface': 'mcp-http' })).json()).toMatchObject(all)
+    const clients: Record<string, string>[] = [
+      {}, stdio,
+      { 'user-agent': 'canonry-cli/7.172.0', 'x-canonry-surface': 'cli' },
+      { 'user-agent': 'canonry-mcp/7.173.0', 'x-canonry-surface': 'mcp-http' },
+    ]
+    for (const headers of clients) {
+      const legacy = await list(headers)
+      expect(legacy.statusCode).toBe(200)
+      expect(legacy.json()).toMatchObject(supported)
+      expect(String(legacy.headers.vary).toLowerCase().split(/, */)).toContain('x-canonry-integration-schedules')
+      expect((await list({ ...headers, 'x-canonry-integration-schedules': 'true' })).json()).toMatchObject(all)
+    }
+    expect((await list({ 'x-canonry-integration-schedules': 'false' })).json()).toMatchObject(supported)
   })
 
   it('round-trips a dedicated timer while keeping older schedulers from picking it up', async () => {
@@ -212,7 +218,9 @@ describe('schedule per-kind invariants', () => {
     expect(resumed.statusCode).toBe(200)
     expect(stored().enabledAt).toBe(resumed.json().updatedAt)
 
-    const listed = await harness.app.inject({ method: 'GET', url: '/api/v1/projects/site-a/schedules' })
+    const listed = await harness.app.inject({
+      method: 'GET', url: '/api/v1/projects/site-a/schedules', headers: { 'x-canonry-integration-schedules': 'true' },
+    })
     expect(listed.json()).toEqual([resumed.json()])
     const invalid = await harness.app.inject({ method: 'PUT', url, payload: { kind, preset: 'daily', providers: ['openai'] } })
     expect(invalid.json().error).toMatchObject({ code: 'VALIDATION_ERROR', message: '"providers" is not valid for kind "gsc-sync"' })

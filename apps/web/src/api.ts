@@ -4,7 +4,7 @@ import type { SchedulePreviewRequest, SchedulePreviewDto } from '@canonry/canonr
 import type { GscReportDto, GscReportParams, GscSiteDto } from '@canonry/canonry-contracts'
 import type { AgentConversation, AgentConversationList, AgentConversationDelete, ProviderCatalogEntryDto, ProviderConnectionSettingsDto, ProviderConnectionTestResultDto, ProviderConnectionsUnavailableDto, ProviderSettingsUpdateRequest, ProviderReloadResponseDto } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameAgentConversations, getApiV1ProjectsByNameAgentConversationsById, postApiV1ProjectsByNameAgentConversations, postApiV1ProjectsByNameAgentConversationsByIdResume, deleteApiV1ProjectsByNameAgentConversationsById } from '@canonry/canonry-api-client'
-import { mcpHealthSchema, DEFAULT_VIEWER_RESEARCH_DAILY_RUN_LIMIT, RunKinds } from '@canonry/canonry-contracts'
+import { mcpHealthSchema, DEFAULT_VIEWER_RESEARCH_DAILY_RUN_LIMIT, INTEGRATION_SCHEDULES_HEADER, RunKinds } from '@canonry/canonry-contracts'
 import type { InstalledBuild } from './lib/installed-update.js'
 import type { ProjectOverviewSummaryDto } from '@canonry/canonry-contracts'
 import { recordUiApiResult, trackUiAction } from './lib/ui-telemetry.js'
@@ -615,7 +615,9 @@ heyClient.interceptors.response.use((res, req) => {
   return res
 })
 
-heyClient.interceptors.request.use((req) => {
+heyClient.interceptors.request.use((req, opts) => {
+  // Cover direct SDK and React Query reads without changing schedule cache keys.
+  if (opts.url === '/api/v1/projects/{name}/schedules') req.headers.set(INTEGRATION_SCHEDULES_HEADER, 'true')
   const url = appendEmbedRenderToken(req.url)
   return url === req.url ? req : requestWithUrl(req, url)
 })
