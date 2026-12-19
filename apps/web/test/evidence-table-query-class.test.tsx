@@ -15,12 +15,34 @@ vi.mock('../src/hooks/use-drawer.js', () => ({
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()
+  delete window.__CANONRY_CONFIG__
 })
 
 function evidence(query: string, queryClass: 'branded' | 'non-brand' | null, overrides: Partial<CitationInsightVm> = {}): CitationInsightVm {
   const seed = createDashboardFixture({}).dashboard.projects[0]!.visibilityEvidence[0]!
   return { ...seed, id: query, query, queryClass, ...overrides }
 }
+
+// The app groups queries under class headings and names each row's class. An
+// embed shows one list: no heading and no class name on any row.
+test.each([false, true])('query class names show only outside an embed (embed: %s)', embed => {
+  if (embed) window.__CANONRY_CONFIG__ = { embed: { enabled: true, renderToken: 'render-token-class' } }
+  render(<EvidenceTable evidence={[
+    evidence('About Northwind', 'branded'),
+    evidence('Best widgets', 'non-brand'),
+    evidence('Imported question', null),
+  ]} />)
+  const table = document.querySelector('table')!
+  expect(['About Northwind', 'Best widgets', 'Imported question'].every(query => table.textContent!.includes(query))).toBe(true)
+  const names = ['Branded', 'Non-brand', 'Unclassified']
+  if (embed) {
+    expect(table.querySelectorAll('tr.query-evidence-group')).toHaveLength(0)
+    expect(names.filter(name => table.textContent!.includes(name))).toEqual([])
+  } else {
+    expect(table.querySelectorAll('tr.query-evidence-group')).toHaveLength(3)
+    expect(names.filter(name => table.textContent!.includes(name))).toEqual(names)
+  }
+})
 
 test('labels each query class without confusing it with the mention or citation signal', () => {
   render(<EvidenceTable evidence={[
