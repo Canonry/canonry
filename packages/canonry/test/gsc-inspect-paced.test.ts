@@ -485,6 +485,105 @@ describe('inspectUrlsPaced after the sweep stops', () => {
     expect(requested).toEqual([page(0), page(1)])
     expect(clock.waits).toHaveLength(4)
   })
+
+  it.each([
+    { cause: 'the breaker trips', trip: 'inspect.circuit-break', lateStatus: 503, errors: INSPECT_FAILFAST_THRESHOLD + 1 },
+    { cause: 'abortOnError matches', trip: 'inspect.account-paused', lateStatus: 418, errors: 2 },
+  ] as const)('keeps the error that stopped the sweep when $cause, though a request in flight fails after it', async ({ cause, trip, lateStatus, errors }) => {
+    const inFlight = Promise.withResolvers<GscUrlInspectionResult>()
+    const tripped = Promise.withResolvers<void>()
+    const stopping = statusErr(cause === 'the breaker trips' ? 429 : 418)
+    const late = Object.assign(statusErr(lateStatus), { message: `late ${lateStatus}` })
+    const failed: string[] = []
+    const logged: string[] = []
+    const call = inspectUrlsPaced(
+      urls(8),
+      {
+        inspectOne: async (url) => {
+          if (url === page(0)) return inFlight.promise
+          // The other worker fails p1 onwards. The failure that stops the sweep
+          // is p1's, or the one that brings the run of 429s to the threshold.
+          if (url === page(cause === 'the breaker trips' ? INSPECT_FAILFAST_THRESHOLD : 1)) throw stopping
+          throw statusErr(429)
+        },
+        onResult: () => {},
+        onError: (url) => {
+          failed.push(url)
+        },
+      },
+      fastDeps({
+        concurrency: 2,
+        abortOnError: (err) => err != null && typeof err === 'object' && 'status' in err && err.status === 418,
+        log: {
+          info: () => {},
+          error: (action) => {
+            logged.push(action)
+            if (action === trip) tripped.resolve()
+          },
+        },
+      }),
+    )
+
+    // p0 stays in flight until the sweep has stopped, then fails in a way that
+    // would stop it too: a retryable 503 or another exhausted account.
+    await tripped.promise
+    inFlight.reject(late)
+    const outcome = await call
+
+    // The late failure is counted and reaches onError, but the sweep reports the
+    // error that stopped it, and logs the stop once.
+    expect(outcome).toEqual({ inspected: 0, errors, aborted: true, abortError: stopping })
+    expect(outcome.abortError).toBe(stopping)
+    expect(failed.at(-1)).toBe(page(0))
+    expect(failed).toHaveLength(errors)
+    expect(logged.filter((action) => action === trip)).toEqual([trip])
+  })
+
+  it('trips nothing for a failure that lands after onError refused the sweep', async () => {
+    const inFlight = Promise.withResolvers<GscUrlInspectionResult>()
+    const refusing = Promise.withResolvers<void>()
+    const refusal = new Error('the run was cancelled')
+    const failed: string[] = []
+    const logged: string[] = []
+    const call = inspectUrlsPaced(
+      urls(4),
+      {
+        inspectOne: async (url) => {
+          if (url === page(0)) return inFlight.promise
+          throw statusErr(404)
+        },
+        onResult: () => {},
+        // Refuses the sweep at p1's failure, and records any other.
+        onError: (url) => {
+          failed.push(url)
+          if (url !== page(1)) return
+          refusing.resolve()
+          throw refusal
+        },
+      },
+      fastDeps({
+        concurrency: 2,
+        abortOnError: (err) => err != null && typeof err === 'object' && 'status' in err && err.status === 418,
+        log: {
+          info: () => {},
+          error: (action) => {
+            logged.push(action)
+          },
+        },
+      }),
+    )
+
+    // Once the refusal has stopped the sweep, p0 fails with an exhausted account.
+    await refusing.promise
+    await settle()
+    inFlight.reject(statusErr(418))
+
+    // The failure reaches onError, but pauses no account, and the call still
+    // rejects with the refusal.
+    await expect(call).rejects.toBe(refusal)
+    expect(failed).toEqual([page(1), page(0)])
+    expect(logged).toEqual([])
+  })
 })
 
 describe('sweep budget', () => {

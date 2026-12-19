@@ -182,9 +182,9 @@ export interface PacedInspectDeps {
 export interface PacedInspectOutcome {
   inspected: number
   errors: number
-  /** True when the circuit breaker tripped before exhausting the URL list. */
+  /** True when the breaker tripped or `abortOnError` matched before the URL list was exhausted. */
   aborted: boolean
-  /** The error that tripped the breaker, when `aborted`. */
+  /** The error that tripped the breaker or matched `abortOnError`, when `aborted`. */
   abortError?: unknown
 }
 
@@ -216,9 +216,10 @@ function defaultSleep(ms: number): Promise<void> {
  * once, and each rate slot the sweep holds ends at once, or when the gate gets
  * to it. A URL whose retry the stop cuts short gets no callback: it counts as
  * neither inspected nor failed. The requests already in flight are answered
- * and passed to the callbacks. The promise settles only after every
- * worker has stopped, so no callback runs after it; if a worker threw, it
- * rejects with the first error thrown.
+ * and passed to the callbacks; a failure among them is counted but trips
+ * nothing again. The promise settles only after every worker has stopped, so
+ * no callback runs after it; if a worker threw, it rejects with the first
+ * error thrown.
  */
 export async function inspectUrlsPaced<TResult>(
   urls: string[],
@@ -324,6 +325,9 @@ export async function inspectUrlsPaced<TResult>(
         if (err === stopReason) return
         errors++
         cb.onError(url, err, index)
+        // A failure that lands after the stop is counted but stops nothing
+        // again, so `abortError` stays the error that stopped the sweep.
+        if (stopped()) return
         if (deps.abortOnError?.(err)) {
           aborted = true
           abortError = err
