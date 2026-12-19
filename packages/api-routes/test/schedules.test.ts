@@ -224,7 +224,7 @@ describe('schedule per-kind invariants', () => {
     expect(listed.json()).toEqual([resumed.json()])
     const invalid = await harness.app.inject({ method: 'PUT', url, payload: { kind, preset: 'daily', providers: ['openai'] } })
     expect(invalid.statusCode).toBe(400)
-    const remediation = 'Send the schedule without providers. From the CLI: leave out --provider.'
+    const remediation = 'Send the schedule without providers. From the CLI: leave out `--provider`.'
     expect(invalid.json().error).toEqual({
       code: 'VALIDATION_ERROR',
       message: `"providers" is not valid for kind "gsc-sync". ${remediation}`,
@@ -407,23 +407,6 @@ describe('schedule per-kind invariants', () => {
     expect(body.error.message).toMatch(/sourceId.*traffic-sync/)
   })
 
-  it('rejects PUT /schedule with kind=traffic-sync and providers set', async () => {
-    const res = await harness.app.inject({
-      method: 'PUT',
-      url: '/api/v1/projects/site-a/schedule',
-      payload: {
-        kind: 'traffic-sync',
-        preset: 'daily',
-        sourceId: harness.trafficSourceId,
-        providers: ['gemini'],
-      },
-    })
-    expect(res.statusCode).toBe(400)
-    const body = JSON.parse(res.payload)
-    expect(body.error.code).toBe('VALIDATION_ERROR')
-    expect(body.error.message).toMatch(/providers.*not valid.*traffic-sync/)
-  })
-
   it('rejects PUT /schedule when sourceId belongs to a different project', async () => {
     const res = await harness.app.inject({
       method: 'PUT',
@@ -572,16 +555,27 @@ describe('schedule per-kind invariants', () => {
     expect(body.error.message).toMatch(/sourceId.*traffic-sync/)
   })
 
-  it('rejects PUT /schedule with kind=backlinks-sync and providers set', async () => {
-    const res = await harness.app.inject({
-      method: 'PUT',
-      url: '/api/v1/projects/site-a/schedule',
-      payload: { kind: 'backlinks-sync', preset: 'weekly', providers: ['gemini'] },
+  it.each([
+    ['traffic-sync', { preset: 'daily' }, 201],
+    ['backlinks-sync', { preset: 'weekly' }, 201],
+    ['site-audit', { recurrence: { everyDays: 7, startDate: '2030-01-03', time: '07:00' } }, 201],
+    // A paused seo-sync needs only ordinary write access, so the control saves without spend authority.
+    ['seo-sync', { cron: '0 7 2 * *', enabled: false }, 201],
+    ['gsc-sync', { preset: 'daily' }, 201],
+  ] as const)('refuses providers on a %s schedule with the same cause and next step', async (kind, timing, accepted) => {
+    const payload = { kind, ...timing, ...(kind === 'traffic-sync' ? { sourceId: harness.trafficSourceId } : {}) }
+    const url = '/api/v1/projects/site-a/schedule'
+    const refused = await harness.app.inject({ method: 'PUT', url, payload: { ...payload, providers: ['gemini'] } })
+    expect(refused.statusCode).toBe(400)
+    const remediation = 'Send the schedule without providers. From the CLI: leave out `--provider`.'
+    expect(refused.json().error).toEqual({
+      code: 'VALIDATION_ERROR',
+      message: `"providers" is not valid for kind "${kind}". ${remediation}`,
+      details: { reason: 'providers-not-applicable', kind, remediation },
     })
-    expect(res.statusCode).toBe(400)
-    const body = JSON.parse(res.payload)
-    expect(body.error.code).toBe('VALIDATION_ERROR')
-    expect(body.error.message).toMatch(/providers.*not valid.*backlinks-sync/)
+    // The same save without providers is accepted.
+    const control = await harness.app.inject({ method: 'PUT', url, payload })
+    expect(control.statusCode, control.body).toBe(accepted)
   })
 })
 

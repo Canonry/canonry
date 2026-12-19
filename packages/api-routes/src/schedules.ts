@@ -31,6 +31,7 @@ import {
   shellQuote,
   validationError,
   notFound,
+  providersNotApplicable,
 } from '@canonry/canonry-contracts'
 import { requireAdminSession, requireScope } from './auth.js'
 import { resolveProject, writeAuditLog } from './helpers.js'
@@ -159,27 +160,22 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
         )
       }
       if (providers && providers.length > 0) {
-        throw validationError('"providers" is not valid for kind "traffic-sync"')
+        throw providersNotApplicable(kind)
       }
     } else if (sourceId) {
       throw validationError(`"sourceId" is only valid when kind is "traffic-sync"`)
     }
 
-    if (isIndependentRefreshKind(kind) && providers.length > 0) {
-      // An integration sync calls no answer engine, so there is no provider to pick.
-      const remediation = 'Send the schedule without providers. From the CLI: leave out --provider.'
-      throw validationError(`"providers" is not valid for kind "${kind}". ${remediation}`, {
-        reason: 'providers-not-applicable', kind, remediation,
-      })
-    }
+    // An integration sync calls no answer engine, so there is no provider to pick.
+    if (isIndependentRefreshKind(kind) && providers.length > 0) throw providersNotApplicable(kind)
     // backlinks-sync is workspace-global (re-probes Common Crawl): no providers.
     if (kind === SchedulableRunKinds['backlinks-sync'] && providers && providers.length > 0) {
-      throw validationError('"providers" is not valid for kind "backlinks-sync"')
+      throw providersNotApplicable(kind)
     }
 
     // site-audit (Agent Readiness) crawls the sitemap — no answer-engine providers.
     if (kind === SchedulableRunKinds['site-audit'] && providers && providers.length > 0) {
-      throw validationError('"providers" is not valid for kind "site-audit"')
+      throw providersNotApplicable(kind)
     }
     if (siteAudit !== undefined && kind !== SchedulableRunKinds['site-audit']) {
       throw validationError('"siteAudit" is only valid when kind is "site-audit"')
@@ -187,7 +183,7 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
 
     if (kind === SchedulableRunKinds['seo-sync']) {
       if (providers && providers.length > 0) {
-        throw validationError('"providers" is not valid for kind "seo-sync"')
+        throw providersNotApplicable(kind)
       }
       // An enabled seo-sync schedule is a standing approval to spend on the
       // paid SEO source, so it needs the same authority as a manual refresh.
