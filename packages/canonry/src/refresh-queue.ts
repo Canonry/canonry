@@ -236,13 +236,18 @@ export class RefreshQueue {
     context.released = true
     if (context.bingKey) this.activeBingKeys.delete(context.bingKey)
     this.active--
-    if (context.requeue) {
-      // Nothing reached a provider, so the refresh goes back to the queue even
-      // while the server stops: the next boot's recover() closes a started
-      // receipt as possibly sent. Once shutdown closes the database it cannot.
-      if (this.db.$client.open) this.db.update(receipts).set({ startedAt: null }).where(eq(receipts.id, context.receipt.id)).run()
+    // Once shutdown closes the database, a started receipt is left for the
+    // next boot's recover() to close as possibly sent.
+    if (!this.db.$client.open) return
+    const { receipt } = context
+    // A request can also answer without a claim while a sync of its kind
+    // runs: POST /ads/sync returns that run. Either way nothing reached a
+    // provider, so the refresh goes back to the queue to wait for that sync,
+    // even while the server stops.
+    if (context.requeue || (!context.claimed && activeRun(this.db, receipt.projectId, receipt.kind))) {
+      this.db.update(receipts).set({ startedAt: null }).where(eq(receipts.id, receipt.id)).run()
     } else if (!this.stopped) {
-      this.db.update(receipts).set({ finishedAt: new Date().toISOString() }).where(eq(receipts.id, context.receipt.id)).run()
+      this.db.update(receipts).set({ finishedAt: new Date().toISOString() }).where(eq(receipts.id, receipt.id)).run()
     }
     if (!this.stopped) this.wake()
   }

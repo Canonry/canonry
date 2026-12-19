@@ -612,6 +612,45 @@ test('a refresh whose claim meets a sync that started after the queue checked wa
 })
 
 test.each([
+  // POST /ads/sync answers with a sync of its kind already in flight and claims nothing.
+  ['waits for a sync of its kind that started after the queue checked, then runs', true],
+  ['is finished when nothing of its kind runs, as a refusal is', false],
+] as const)('a refresh whose request answers without a claim %s', async (_label, manualStarts) => {
+  const { db, scheduler, revision, config } = setup()
+  scheduler.start()
+  scheduler.stop()
+  const receipt = () => db.select().from(scheduledRefreshes).get()
+  let requests = 0
+  const queue: RefreshQueue = new RefreshQueue(db, revision, async (name, kind) => {
+    if (requests++ > 0) {
+      queue.claim(name, kind)
+      return
+    }
+    if (manualStarts) db.insert(runs).values({ id: 'manual', projectId: 'p', kind, status: RunStatuses.running, trigger: RunTriggers.manual, createdAt: now }).run()
+  }, config)
+  const settle = async (ms: number) => {
+    await vi.advanceTimersByTimeAsync(ms)
+    await new Promise(resolve => setImmediate(resolve))
+    await vi.advanceTimersByTimeAsync(0)
+  }
+  try {
+    queue.wake()
+    await settle(0)
+    expect(requests).toBe(1)
+    if (!manualStarts) {
+      expect(receipt()).toMatchObject({ startedAt: expect.any(String), finishedAt: expect.any(String) })
+      return
+    }
+    expect(receipt()).toMatchObject({ dueAt: due, startedAt: null, finishedAt: null })
+    // A failed manual sync read nothing, so the refresh still runs.
+    db.update(runs).set({ status: RunStatuses.failed, finishedAt: new Date().toISOString() }).where(eq(runs.id, 'manual')).run()
+    await settle(30_000)
+    expect(requests).toBe(2)
+    expect(receipt()).toMatchObject({ startedAt: expect.any(String), finishedAt: expect.any(String) })
+  } finally { queue.stop() }
+})
+
+test.each([
   ['returns to the queue when its claim met a newly started sync', true],
   ['stays started, so the next boot closes it, once it was claimed', false],
 ] as const)('a refresh released after the queue stops %s', async (_label, requeue) => {
