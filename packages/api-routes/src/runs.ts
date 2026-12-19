@@ -55,6 +55,7 @@ import { activeRevisionProviders, assertMeasurementRunStampable, assertPublished
 import { queueRunFill, readRunCompleteness } from './run-fill.js'
 import { readRunProviderBatches } from './provider-batches.js'
 import { summarizeRunQueryCounts } from './run-query-counts.js'
+import { buildQueryAttribution, resolveCurrentQuery, type QueryAttribution } from './visibility-attribution.js'
 import { cancelSeoRefresh } from './seo.js'
 import { competitorIdentityColumns } from './competitor-writes.js'
 import { assertProviderRouteScope, invalidProviderSelections, providerRouteFamilies } from './provider-models.js'
@@ -1080,6 +1081,7 @@ function loadRunDetail(app: FastifyInstance, run: typeof runs.$inferSelect) {
       runId: querySnapshots.runId,
       queryId: querySnapshots.queryId,
       query: queries.query,
+      queryText: querySnapshots.queryText,
       provider: querySnapshots.provider,
       model: querySnapshots.model,
       servedModel: querySnapshots.servedModel,
@@ -1116,8 +1118,21 @@ function loadRunDetail(app: FastifyInstance, run: typeof runs.$inferSelect) {
     .where(eq(querySnapshots.runId, run.id))
     .all()
 
+  // Removing a query clears its answers' link (`query_id` is ON DELETE SET
+  // NULL) but keeps their stored text. Attribute such an answer the way every
+  // history read does, so a query removed and added back keeps this run's
+  // answers. Only load the current queries when an answer needs them.
+  let currentQueries: QueryAttribution | undefined
+  function currentQueryFor(s: typeof snapshots[number]) {
+    if (s.queryId !== null || !s.queryText) return undefined
+    currentQueries ??= buildQueryAttribution(app.db.select({ id: queries.id, query: queries.query })
+      .from(queries).where(eq(queries.projectId, run.projectId)).all())
+    return resolveCurrentQuery(currentQueries, s)
+  }
+
   const mentionResolver = project ? compileSnapshotMentionResolver(project) : null
   const mappedSnapshots = snapshots.map(s => {
+    const current = currentQueryFor(s)
     const rawParsed = parseSnapshotRawResponse(s.rawResponse)
     const signalGroundingSources = rawParsed.groundingSources.filter(
       (source): source is { uri: string } =>
@@ -1135,8 +1150,8 @@ function loadRunDetail(app: FastifyInstance, run: typeof runs.$inferSelect) {
     return {
       id: s.id,
       runId: s.runId,
-      queryId: s.queryId,
-      query: s.query,
+      queryId: s.queryId ?? current?.id ?? null,
+      query: s.query ?? current?.query ?? null,
       provider: s.provider,
       citationState: readCitationState(s),
       answerMentioned,

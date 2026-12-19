@@ -140,7 +140,8 @@ describe('GET /runs/:id observed query counts', () => {
   it('withholds the whole count when a deleted query leaves an unattributable historical answer', async () => {
     seedRun('historical')
     seedSnapshot({ id: 'retained', runId: 'historical', queryId: 'first', citationState: CitationStates.cited, answerMentioned: true })
-    seedSnapshot({ id: 'orphan', runId: 'historical', queryId: 'second', queryText: 'first query', citationState: CitationStates.cited, answerMentioned: true })
+    // Its stored text matches no tracked query, so nothing can claim it.
+    seedSnapshot({ id: 'orphan', runId: 'historical', queryId: 'second', queryText: 'retired query', citationState: CitationStates.cited, answerMentioned: true })
     db.delete(queries).where(eq(queries.id, 'second')).run()
 
     const response = await app.inject({ method: 'GET', url: '/api/v1/runs/historical' })
@@ -151,6 +152,27 @@ describe('GET /runs/:id observed query counts', () => {
       { id: 'orphan', queryId: null, answerMentioned: true },
       { id: 'retained', queryId: 'first', answerMentioned: true },
     ])
+  })
+
+  it('names the current query for an answer whose query was removed and added back', async () => {
+    seedRun('before-readd')
+    seedSnapshot({ id: 'live', runId: 'before-readd', queryId: 'first', queryText: 'first query', citationState: CitationStates.cited, answerMentioned: true })
+    seedSnapshot({ id: 'readded', runId: 'before-readd', queryId: 'second', queryText: 'second query', citationState: CitationStates['not-cited'], answerMentioned: true })
+    // Removing the query clears the answer's link; adding it back makes a new row.
+    const route = '/api/v1/projects/counts-project/queries'
+    expect((await app.inject({ method: 'DELETE', url: route, payload: { queries: ['second query'] } })).statusCode).toBeLessThan(300)
+    expect((await app.inject({ method: 'POST', url: route, payload: { queries: ['second query'] } })).statusCode).toBeLessThan(300)
+    const readdedId = db.select({ id: queries.id }).from(queries).where(eq(queries.query, 'second query')).get()?.id
+    expect(readdedId).toBeTruthy()
+    expect(readdedId).not.toBe('second')
+    expect(db.select({ queryId: querySnapshots.queryId }).from(querySnapshots).where(eq(querySnapshots.id, 'readded')).get()?.queryId).toBeNull()
+
+    const body = (await app.inject({ method: 'GET', url: '/api/v1/runs/before-readd' })).json<RunDetailDto>()
+    expect(body.snapshots?.map(snapshot => [snapshot.id, snapshot.queryId, snapshot.query]).sort()).toEqual([
+      ['live', 'first', 'first query'],
+      ['readded', readdedId, 'second query'],
+    ])
+    expect(body.queryCounts).toEqual({ totalQueries: 2, citedQueries: 1, mentionedQueries: 2, citationNotMeasuredQueries: 0 })
   })
 })
 
