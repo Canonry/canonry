@@ -22,7 +22,7 @@ import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
 import { competitorHighlightTerms, type HighlightTermGroup } from '../../lib/highlight.js'
 import { CITATION_NOT_MEASURED } from '../../lib/citation-not-measured-copy.js'
 import { queryCitationState } from '../../lib/query-citation-state.js'
-import type { CitationInsightVm, CitationState, RunHistoryPoint } from '../../view-models.js'
+import type { CitationInsightVm, CitationState, PendingReason, RunHistoryPoint } from '../../view-models.js'
 
 export type CoverageMode = 'citations' | 'mentions'
 type Density = 'compact' | 'detailed'
@@ -50,6 +50,12 @@ interface EvidenceGroup {
 }
 
 const ANSWER_PREVIEW_MAX = 320
+/** What an opened query with no answer says, by why it has none. */
+const PENDING_SENTENCE: Record<PendingReason, string> = {
+  'no-check-yet': 'This query is saved. Answers will appear after the first check.',
+  'not-asked-yet': 'Not checked yet. Answers will appear after the next check.',
+  'not-in-latest-check': 'No answer in the latest check.',
+}
 
 function queryClassLabel(queryClass: QueryClass | null): string {
   return queryClass === 'branded' ? 'Branded' : queryClass === 'non-brand' ? 'Non-brand' : 'Unclassified'
@@ -570,9 +576,7 @@ export function EvidenceTable({
                       {isExpanded && items.map((item, index) => !item.provider && item.citationState === 'pending' ? (
                         <tr key={item.id} className="query-evidence-preview-row @max-[48rem]:block @max-[48rem]:[&>td]:block">
                           <td colSpan={columnCount} className="text-copy-14 text-secondary">
-                            {/* An embed reads only the latest check, so a pending query there may
-                                have been answered before. Say what is known: no answer in that check. */}
-                            {embedded ? 'No answer in the latest check.' : 'This query is saved. Answers will appear after the first check.'}
+                            {PENDING_SENTENCE[item.pendingReason ?? 'no-check-yet']}
                           </td>
                         </tr>
                       ) : (

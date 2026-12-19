@@ -706,6 +706,24 @@ test('buildProjectCommandCenter keeps historical-only provider badges on their o
     ['kw_1', 'openai', 'snap_2', 'not-cited'],
     ['kw_2', '', null, 'pending'],
   ])
+
+  // Each pending query says why it has no answer: answered before but not in
+  // the latest check, never asked although checks ran, or no check at all yet.
+  data.queries.push({ id: 'kw_3', query: 'seo audit near me', createdAt: data.queries[0]!.createdAt })
+  const pending = (rows: typeof embedded) => rows.filter(row => row.citationState === 'pending' && !row.provider)
+    .map(row => [row.queryId, row.pendingReason, row.changeLabel, row.summary])
+  expect(pending(buildProjectCommandCenter(data, 'latest').visibilityEvidence)).toEqual([
+    ['kw_2', 'not-in-latest-check', 'No answer in the latest check', 'No answer for "best local seo firm" in the latest check.'],
+    ['kw_3', 'not-asked-yet', 'Awaiting first check', '"seo audit near me" has been added but not checked yet.'],
+  ])
+  expect(pending(buildProjectCommandCenter(data).visibilityEvidence)).toEqual([
+    ['kw_3', 'not-asked-yet', 'Awaiting first check', '"seo audit near me" has been added but not checked yet.'],
+  ])
+  expect(pending(buildProjectCommandCenter({ ...data, latestRunDetails: [] }, 'latest').visibilityEvidence).map(row => row.slice(0, 3))).toEqual([
+    ['kw_1', 'no-check-yet', 'Awaiting first check'],
+    ['kw_2', 'no-check-yet', 'Awaiting first check'],
+    ['kw_3', 'no-check-yet', 'Awaiting first check'],
+  ])
 })
 
 test('buildProjectCommandCenter populates score gauges from the overview DTO when provided', () => {

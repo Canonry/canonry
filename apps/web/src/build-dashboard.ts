@@ -18,6 +18,7 @@ import type {
   ModelTransitionVm,
   CompetitorVm,
   DashboardVm,
+  PendingReason,
   PortfolioProjectVm,
   ProjectCommandCenterVm,
   RunHistoryPoint,
@@ -415,10 +416,16 @@ export function buildEvidenceFromTimeline(
     }
   }
 
-  // Show saved queries with no answer in the selected scope.
+  // Show saved queries with no answer in the selected scope, saying why. The
+  // history scope shows every answered query, so only the latest scope can
+  // leave out a query that was answered before.
+  const answeredBefore = new Set(timeline.filter(entry => entry.runs.length > 0).map(entry => entry.query))
   for (const q of savedQueries) {
     if (seenQueries.has(q.query)) continue
-    const awaiting = scope === 'latest' ? 'No answer in the latest check' : 'Awaiting first check'
+    const pendingReason: PendingReason = latestRunDetails.length === 0 ? 'no-check-yet'
+      : answeredBefore.has(q.query) ? 'not-in-latest-check' : 'not-asked-yet'
+    const skipped = pendingReason === 'not-in-latest-check'
+    const awaiting = skipped ? 'No answer in the latest check' : 'Awaiting first check'
     results.push({
       id: `evidence_${projectName}_${idx++}`,
       query: q.query,
@@ -433,6 +440,7 @@ export function buildEvidenceFromTimeline(
       visibilityState: 'pending',
       visibilityChangeLabel: awaiting,
       changeLabel: awaiting,
+      pendingReason,
       answerSnippet: '',
       citedDomains: [],
       evidenceUrls: [],
@@ -445,7 +453,7 @@ export function buildEvidenceFromTimeline(
       relatedTechnicalSignals: [],
       groundingSources: [],
       searchQueries: [],
-      summary: scope === 'latest' ? `No answer for "${q.query}" in the latest check.` : `"${q.query}" has been added but not checked yet.`,
+      summary: skipped ? `No answer for "${q.query}" in the latest check.` : `"${q.query}" has been added but not checked yet.`,
       runHistory: [],
       historyScope: 'query',
       modelsSeen: [],

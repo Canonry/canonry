@@ -397,11 +397,11 @@ test('setup answers use only the selected run when there is no whole-project bas
   // The pending non-brand query must not hide the only measured class.
   // A second configured provider returned no answer during this partial run.
   await screen.findByText('dental implants near me')
-  // The embed reads the latest check. A saved query it did not answer says
-  // so when opened, never that the query has not been checked yet.
+  // The only check did not ask this saved query, so opening it says it has
+  // not been checked yet, not that a check left it without an answer.
   fireEvent.click(screen.getByRole('button', { name: 'dental implants near me' }))
-  expect(screen.getByText('No answer in the latest check.')).toBeTruthy()
-  expect(screen.queryByText(/after the first check/)).toBeNull()
+  expect(screen.getByText('Not checked yet. Answers will appear after the next check.')).toBeTruthy()
+  expect(screen.queryByText('No answer in the latest check.')).toBeNull()
   const engines = await screen.findByRole('table', { name: 'By engine' })
   expect(within(engines).getAllByText('1 of 1 answers')).toHaveLength(2)
   expect(within(engines).queryByText(/OpenAI|ChatGPT/)).toBeNull()

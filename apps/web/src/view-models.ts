@@ -137,6 +137,13 @@ export interface ModelTransitionVm {
   toModel: string | null
 }
 
+/**
+ * Why a saved query has no answer to show: no check has run yet, checks ran but
+ * none asked this query, or it was answered before but not in the latest check
+ * (only the embed reads the latest check alone).
+ */
+export type PendingReason = 'no-check-yet' | 'not-asked-yet' | 'not-in-latest-check'
+
 export interface CitationInsightVm {
   queryId?: string | null
   sourceSnapshotId?: string | null
@@ -154,6 +161,8 @@ export interface CitationInsightVm {
   visibilityState?: VisibilityState
   visibilityChangeLabel?: string
   changeLabel: string
+  /** Set only on a saved query with no answer to show. */
+  pendingReason?: PendingReason
   answerSnippet: string
   citedDomains: string[]
   evidenceUrls: string[]

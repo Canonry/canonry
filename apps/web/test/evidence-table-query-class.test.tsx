@@ -348,10 +348,15 @@ test('status labels use the sentence case the rest of the product uses', () => {
   expect(within(row()).queryByText('Not Cited')).toBeNull()
 })
 
-test('a saved query that no check has answered yet says it waits for the first check', () => {
+test.each([
+  ['no-check-yet', 'This query is saved. Answers will appear after the first check.'],
+  ['not-asked-yet', 'Not checked yet. Answers will appear after the next check.'],
+  ['not-in-latest-check', 'No answer in the latest check.'],
+] as const)('an opened query with no answers says why (%s)', (pendingReason, sentence) => {
   const saved = [{ id: 'kw_1', query: 'best local seo firm', createdAt: '2026-03-20T00:00:00Z' }]
-  render(<EvidenceTable evidence={buildEvidenceFromTimeline('history-demo', [], [], saved, null, 'history')} />)
+  const [item] = buildEvidenceFromTimeline('history-demo', [], [], saved, null, 'latest')
+  render(<EvidenceTable evidence={[{ ...item!, pendingReason }]} />)
   fireEvent.click(screen.getByRole('button', { name: 'best local seo firm' }))
-  expect(screen.getByText('This query is saved. Answers will appear after the first check.')).toBeTruthy()
-  expect(screen.queryByText('No answer in the latest check.')).toBeNull()
+  expect(screen.getByText(sentence)).toBeTruthy()
+  expect(document.querySelectorAll('tr.query-evidence-preview-row')).toHaveLength(1)
 })
