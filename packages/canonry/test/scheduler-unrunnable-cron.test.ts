@@ -166,6 +166,31 @@ test.each(['30 1 25-31 * 0', '30 1 * * *'])('a restart at 01:45 BST still arms 0
   expect(refresh).toHaveBeenCalledTimes(1)
 })
 
+test.each([
+  { attempted: false, forecast: '2026-10-26T01:30:00.000Z' },
+  { attempted: true, forecast: '2026-10-26T01:30:00.000Z' },
+  { attempted: true, forecast: '2026-10-25T01:30:00.000Z' },
+])('a legacy London save at 01:45 BST only admits an unserved 01:30 GMT ($attempted, $forecast)', async ({ attempted, forecast }) => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  const saved = '2026-10-25T00:45:00.000Z'
+  vi.setSystemTime(new Date(saved))
+  // 7.172 predicts tomorrow on save, but another boot at 01:10 GMT can
+  // rewrite the prediction to today even after a catch-up at 01:45 BST.
+  const { scheduler, refresh } = storedSchedules([{
+    kind: 'data-refresh', cronExpr: '30 1 * * *', timezone: 'Europe/London',
+    nextRunAt: forecast, lastRunAt: attempted ? saved : undefined,
+  }])
+  vi.setSystemTime(new Date('2026-10-25T01:10:00Z'))
+  scheduler.start()
+  await vi.advanceTimersByTimeAsync(20 * 60_000 - 1)
+  expect(refresh).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(1_001)
+  expect(refresh).toHaveBeenCalledTimes(attempted ? 0 : 1)
+  scheduler.stop()
+  scheduler.start()
+  expect(refresh).toHaveBeenCalledTimes(attempted ? 0 : 1)
+})
+
 test('a stored spring-gap forecast cannot start a refresh for a nonexistent local minute', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
   vi.setSystemTime(new Date('2026-03-08T07:31:00Z'))
