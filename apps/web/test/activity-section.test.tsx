@@ -1008,6 +1008,9 @@ test('AI traffic history renders server data even when the GA4 overlay fails', a
   expect(within(tileFor(AI_TRAFFIC_HISTORY_COPY.crawlers)).getByText('12')).toBeTruthy()
   // That total counts search engine crawlers too, so its name never claims AI alone.
   expect(screen.queryByText('AI crawlers')).toBeNull()
+  // Its help says the crawled-paths list is not the same requests: that list
+  // keeps the robots.txt and sitemap fetches this total leaves out.
+  expect(screen.getByRole('button', { name: /Landing pages, All crawlers, lists every path they fetched, robots\.txt and sitemaps included\.$/ })).toBeTruthy()
   expect(within(tileFor('AI page fetches')).getByText('7')).toBeTruthy()
   expect(within(tileFor('AI visitors')).getByText('4')).toBeTruthy()
   // The inflated figures must appear nowhere: not in a tile, not in the strip.

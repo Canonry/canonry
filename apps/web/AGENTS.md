@@ -639,7 +639,8 @@ period bar (`30d` maps to GA4's `28d` snapshot) while keeping its standalone
 picker when mounted independently, and renders the stored GA4 Total without
 summing its rows; `All crawlers` reads `/traffic/analytics` on demand for the
 selected period. Its crawled paths count search engine crawlers too, so its
-copy never calls them AI crawlers. Window changes preserve previous data (`keepPreviousData`)
+copy never calls them AI crawlers, and they keep the robots.txt and sitemap
+fetches that the All crawlers figure leaves out, so its help says so. Window changes preserve previous data (`keepPreviousData`)
 across AI traffic history and Google organic search so tables and date spans
 never collapse during refetch. Never drop a figure while restyling this tab;
 the site-wide sessions chart disappeared once that way.
