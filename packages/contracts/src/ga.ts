@@ -1117,10 +1117,12 @@ export const ga4AiReferralDailyDtoSchema = z.object({
   days: z.array(ga4AiReferralDailyEntrySchema),
   /**
    * Ascending dates absent from `days` that GA4 measured as zero AI sessions:
-   * GA4 reported the site's daily total for the date, it is on or after the
-   * project's first stored AI row, and it is not one of the last two UTC days
-   * (still filling). The same days `trend` counts as zero. Any other absent
-   * date was not measured. Optional so a newer client reads an older API.
+   * GA4 reported the site's daily total for the date, an AI sync fetched it
+   * (its coverage receipt, or before receipts were kept, the AI sync's known
+   * start), it is on or after the project's first stored AI row, and it is not
+   * one of the last two UTC days (still filling). The same days `trend` counts
+   * as zero. Any other absent date was not measured. Optional so a newer
+   * client reads an older API.
    */
   measuredZeroDates: z.array(z.string()).optional(),
   /** Sources present in the window, ordered by total sessions descending. */

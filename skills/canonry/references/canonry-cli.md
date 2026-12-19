@@ -1666,9 +1666,9 @@ cnry ga ai-referral-daily <project> [--window 30d] [--start YYYY-MM-DD] [--end Y
                                                   # counts users DISTINCT per grain, so an AI-referral user
                                                   # count cannot be summed from these rows or fetched.
                                                   # days[] lists only days with AI sessions;
-                                                  # measuredZeroDates[] names the absent days GA4
-                                                  # measured as zero. Any other absent day was not
-                                                  # measured.
+                                                  # measuredZeroDates[] names the absent days an AI
+                                                  # sync fetched and GA4 measured as zero. Any other
+                                                  # absent day was not measured.
                                                   # months[] folds the same days by calendar month
                                                   # ({month, sessions, complete, engines[]}) and
                                                   # monthlyTrend fits the complete months
