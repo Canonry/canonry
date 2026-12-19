@@ -231,3 +231,18 @@ test('a half-hour DST jump keeps the first matching local minute', () => {
   expect(nextRunFromCron('30 * 4 * 0', 'Australia/Lord_Howe', new Date('2026-10-03T15:00:00Z')))
     .toBe('2026-10-03T15:30:00.000Z')
 })
+
+test.each([
+  ['30 1 * * *', 'Europe/London', '2026-10-24T20:00Z', '2026-10-25T01:30:00.000Z'],
+  ['30 1 * * 0', 'Europe/London', '2026-10-25T00:45Z', '2026-10-25T01:30:00.000Z'],
+  ['30 1 25-31 * 0', 'Europe/London', '2026-10-25T00:45Z', '2026-10-25T01:30:00.000Z'],
+  ['30 1 * * *', 'America/New_York', '2026-11-01T04:59Z', '2026-11-01T05:30:00.000Z'],
+  ['30 1 * * *', 'America/New_York', '2026-11-01T06:10Z', '2026-11-02T06:30:00.000Z'],
+  ['30 2 * * *', 'America/New_York', '2026-03-07T20:00Z', '2026-03-09T06:30:00.000Z'],
+  ['45 1 * * *', 'Australia/Lord_Howe', '2026-04-04T14:55Z', '2026-04-04T15:15:00.000Z'],
+])('preview and explicit reference agree for %s in %s at %s', (cron, timezone, start, expected) => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date(start))
+  expect(previewScheduleTiming({ cron, timezone }).nextRunAt).toBe(expected)
+  expect(nextRunFromCron(cron, timezone, new Date(start))).toBe(expected)
+})

@@ -1118,7 +1118,8 @@ export const schedules = sqliteTable('schedules', {
   siteAuditChecks: text('site_audit_checks', { mode: 'json' }).$type<SiteAuditScheduleChecks>(),
   lastRunAt: text('last_run_at'),
   nextRunAt: text('next_run_at'),
-  // Only the last calendar admission can be resumed. Older schedules have no proof.
+  // A calendar GBP admission stores its recovery digest. Cron stores the
+  // firing timestamp to distinguish older writers and never grants recovery.
   calendarDispatch: text('calendar_dispatch'),
   /**
    * When the schedule last turned on (created enabled, or changed from disabled to enabled);

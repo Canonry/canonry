@@ -37,6 +37,8 @@ The [scheduler](../packages/canonry/src/scheduler.ts) commits the Google Busines
 
 A cron that specifies both day of month and weekday requires both to match in its timezone. For example, `0 4 1-7 * 1` runs at 04:00 on the first Monday. At startup, Canonry corrects older predictions before checking for a missed occurrence.
 
+Cron skips missing local minutes and runs a repeated minute once at the offset selected by node-cron. A restart in the first copy of the hour still arms pending minutes in the second. Cron writes its firing timestamp to `calendar_dispatch` alongside `last_run_at`. If an older writer only changed `last_run_at` during the repeated hour, recovery skips a possible replay. A timestamp never authorizes recovery of a queued run.
+
 After a successful bind, the existing stale-run scan checks queued calendar syncs before starting timers. One nullable digest on the schedule identifies its latest admission. It binds the schedule ID, run ID, revision, next due instant, project domain, grant identity and selected locations. A new admission replaces the old digest. No credentials are stored in SQLite.
 
 | Event | Result |

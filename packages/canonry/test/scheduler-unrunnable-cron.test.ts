@@ -16,7 +16,7 @@ afterEach(() => {
 })
 
 /** Enabled cron schedules for one project, stored as an older version saved them. */
-function storedSchedules(rows: Array<{ kind: string; cronExpr: string; timezone: string; nextRunAt?: string }>) {
+function storedSchedules(rows: Array<{ kind: string; cronExpr: string; timezone: string; nextRunAt?: string; lastRunAt?: string }>) {
   const now = new Date().toISOString()
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-unrunnable-cron-'))
   const db = createClient(path.join(directory, 'test.db'))
@@ -29,7 +29,7 @@ function storedSchedules(rows: Array<{ kind: string; cronExpr: string; timezone:
   }).run()
   for (const row of rows) {
     db.insert(schedules).values({
-      id: `schedule-${row.kind}`, projectId: 'project', kind: row.kind, cronExpr: row.cronExpr, timezone: row.timezone, nextRunAt: row.nextRunAt,
+      id: `schedule-${row.kind}`, projectId: 'project', kind: row.kind, cronExpr: row.cronExpr, timezone: row.timezone, nextRunAt: row.nextRunAt, lastRunAt: row.lastRunAt,
       enabled: true, providers: [], createdAt: now, updatedAt: now,
     }).run()
   }
@@ -111,11 +111,11 @@ test.each([true, false])('an older first-Monday prediction catches up once even 
   expect(refresh).toHaveBeenCalledExactlyOnceWith('example')
 })
 
-test('a restart between the two London 01:30s keeps exactly the live cron occurrence', () => {
+test.each(['30 1 25-31 * 0', '30 1 * * *'])('a restart between the two London 01:30s keeps exactly the live occurrence for %s', cronExpr => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
   vi.setSystemTime(new Date('2026-10-25T01:10:00Z'))
   const { db, scheduler, refresh } = storedSchedules([{
-    kind: 'data-refresh', cronExpr: '30 1 25-31 * 0', timezone: 'Europe/London', nextRunAt: '2026-10-25T00:30:00.000Z',
+    kind: 'data-refresh', cronExpr, timezone: 'Europe/London', nextRunAt: '2026-10-25T00:30:00.000Z',
   }])
   scheduler.start()
   scheduler.stop()
@@ -145,4 +145,79 @@ test.each(['before', 'after'])('a tick crossing registration fires once when the
   scheduler.start()
   await vi.advanceTimersByTimeAsync(125_000)
   expect(refresh).toHaveBeenCalledExactlyOnceWith('example')
+})
+
+test.each(['30 1 25-31 * 0', '30 1 * * *'])('a restart at 01:45 BST still arms 01:30 GMT for %s', async cronExpr => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  vi.setSystemTime(new Date('2026-10-25T00:45:00Z'))
+  const nextRunAt = '2026-10-25T01:30:00.000Z'
+  const { scheduler, refresh, db } = storedSchedules([{ kind: 'data-refresh', cronExpr, timezone: 'Europe/London', nextRunAt }])
+  scheduler.start()
+  scheduler.stop()
+  scheduler.start()
+  expect(db.select().from(schedules).all().find(row => row.id === 'schedule-data-refresh')?.nextRunAt).toBe(nextRunAt)
+  await vi.advanceTimersByTimeAsync(45 * 60_000 - 1)
+  expect(refresh).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(1_001)
+  expect(refresh).toHaveBeenCalledExactlyOnceWith('example')
+  scheduler.stop()
+  scheduler.start()
+  expect(refresh).toHaveBeenCalledTimes(1)
+})
+
+test('a stored spring-gap forecast cannot start a refresh for a nonexistent local minute', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  vi.setSystemTime(new Date('2026-03-08T07:31:00Z'))
+  const { scheduler, refresh } = storedSchedules([{
+    kind: 'data-refresh', cronExpr: '30 2 * * *', timezone: 'America/New_York', nextRunAt: '2026-03-08T07:30:00.000Z',
+  }])
+  scheduler.start()
+  expect(refresh).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(23 * 3_600_000)
+  expect(refresh).toHaveBeenCalledExactlyOnceWith('example')
+})
+
+test.each(['01:10', '01:31'])('an upgrade at %s GMT cannot replay a London 01:30 already attempted by the old server', async boot => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  vi.setSystemTime(new Date(`2026-10-25T${boot}:30Z`))
+  const { scheduler, refresh, db } = storedSchedules([{
+    kind: 'data-refresh', cronExpr: '30 1 * * *', timezone: 'Europe/London',
+    // 7.172 caught up 01:30 BST after the clocks changed and saved 01:30 GMT again.
+    lastRunAt: '2026-10-25T01:10:01.000Z', nextRunAt: '2026-10-25T01:30:00.000Z',
+  }])
+  scheduler.start()
+  await vi.advanceTimersByTimeAsync(22 * 60_000)
+  expect(refresh).not.toHaveBeenCalled()
+  expect(db.select().from(schedules).all().find(row => row.id === 'schedule-data-refresh')?.nextRunAt)
+    .toBe('2026-10-26T01:30:00.000Z')
+})
+
+test('distinct eligible minutes in a repeated hour each fire once across a restart', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  vi.setSystemTime(new Date('2026-10-25T00:50:00Z'))
+  const { scheduler, refresh } = storedSchedules([{
+    kind: 'data-refresh', cronExpr: '15,30 1 * * *', timezone: 'Europe/London', nextRunAt: '2026-10-25T01:15:00.000Z',
+  }])
+  scheduler.start()
+  await vi.advanceTimersByTimeAsync(26 * 60_000)
+  expect(refresh).toHaveBeenCalledTimes(1)
+  scheduler.stop()
+  scheduler.start()
+  await vi.advanceTimersByTimeAsync(15 * 60_000)
+  expect(refresh).toHaveBeenCalledTimes(2)
+})
+
+test.each(['00:45', '01:10'])('a catch-up for yesterday at %s UTC leaves today’s repeated minute eligible', async boot => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  vi.setSystemTime(new Date(`2026-10-25T${boot}:00Z`))
+  const { scheduler, refresh } = storedSchedules([{
+    kind: 'data-refresh', cronExpr: '30 1 * * *', timezone: 'Europe/London', nextRunAt: '2026-10-24T00:30:00.000Z',
+  }])
+  scheduler.start()
+  expect(refresh).toHaveBeenCalledTimes(1)
+  scheduler.stop()
+  vi.setSystemTime(new Date('2026-10-25T01:12:00Z'))
+  scheduler.start()
+  await vi.advanceTimersByTimeAsync(19 * 60_000)
+  expect(refresh).toHaveBeenCalledTimes(2)
 })
