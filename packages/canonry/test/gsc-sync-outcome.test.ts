@@ -161,7 +161,11 @@ describe('search_console sync outcome', () => {
     })
     expect(db.select().from(gscSearchData).all()).toMatchObject([{ page: replacement.keys[1], date, syncRunId: 'run_2' }])
     expect(db.select().from(gscCoverageSnapshots).all()).toMatchObject([{ syncRunId: 'run_2' }])
-    expect(featureCompleted()[0]).toMatchObject({ status: 'succeeded' })
+    // Each sync reports one outcome: the replacement's success, then the cancelled one.
+    expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed').map(([, props]) => props)).toEqual([
+      expect.objectContaining({ status: 'succeeded' }),
+      expect.objectContaining({ status: 'cancelled', reasonCode: 'CANCELLED_BY_USER' }),
+    ])
   })
 
   it('reports rows and distinct pages after the sync is saved', async () => {
@@ -177,6 +181,19 @@ describe('search_console sync outcome', () => {
         durationBucket: 'under_1s', counts: { rows: 3, urls: 2 },
       },
       undefined,
+    ])
+  })
+
+  it('reports a sync whose request fails after a cancel as cancelled, not failed', async () => {
+    const db = setup()
+    fetchSearchAnalyticsMock.mockImplementation(async () => {
+      db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: NOW }).where(eq(runs.id, 'run_1')).run()
+      throw new GoogleApiError('GSC API error (403): no access', 403)
+    })
+    await expect(executeGscSync(db, 'run_1', 'proj_gsc', { config: config() })).resolves.toBe(false)
+    expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({ status: RunStatuses.cancelled, finishedAt: NOW, error: null })
+    expect(featureCompleted()).toEqual([
+      expect.objectContaining({ status: 'cancelled', reasonCode: 'CANCELLED_BY_USER' }), { errorCode: 'CANCELLED_BY_USER' },
     ])
   })
 

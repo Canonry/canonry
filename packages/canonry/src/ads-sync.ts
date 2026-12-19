@@ -37,7 +37,7 @@ import type { CanonryConfig } from './config.js'
 import { getOpenAiAdsConnection } from './ads-config.js'
 import { createLogger } from './logger.js'
 import { claimSyncRun, requireRunningSync, SyncRunStopped, syncRunInState } from './sync-claim.js'
-import { runFailure, startRunOutcome, withOutcomeReason } from './sync-outcome.js'
+import { runFailure, startRunOutcome, syncStopped, withOutcomeReason } from './sync-outcome.js'
 
 const log = createLogger('AdsSync')
 
@@ -365,7 +365,7 @@ export async function executeAdsSync(
           insightUpserts.push(...toDailyUpserts('ad_group', group.id, insights))
         }
       } catch (err) {
-        if (err instanceof SyncRunStopped) return false
+        if (err instanceof SyncRunStopped) return syncStopped(reportOutcome)
         requireRunningSync(db, running)
         lastCampaignError = err
         errors.set(campaign.name, describeError(err))
@@ -531,7 +531,7 @@ export async function executeAdsSync(
       }).where(eq(adsConnections.projectId, projectId)).run()
       return true
     })
-    if (!finished) return false
+    if (!finished) return syncStopped(reportOutcome)
 
     log.info('sync.done', { runId, projectId, campaigns: syncedCampaigns.length, insightRows: insightUpserts.length, failed: errors.size })
     const counts = { campaigns: syncedCampaigns.length, rows: insightUpserts.length, failures: errors.size }
@@ -544,12 +544,12 @@ export async function executeAdsSync(
     }
     return true
   } catch (err) {
-    if (err instanceof SyncRunStopped) return false
+    if (err instanceof SyncRunStopped) return syncStopped(reportOutcome)
     const errorMsg = describeError(err)
     const finished = db.update(runs)
       .set({ status: RunStatuses.failed, error: serializeRunError({ message: errorMsg }), finishedAt: new Date().toISOString() })
       .where(running).run()
-    if (finished.changes !== 1) return false
+    if (finished.changes !== 1) return syncStopped(reportOutcome)
     log.error('sync.failed', { runId, projectId, error: errorMsg })
     reportOutcome({ status: OutcomeStatuses.failed, ...runFailure(err) })
     throw err

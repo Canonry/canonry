@@ -12,7 +12,7 @@ import { credentialGateKey, sharedRateGate } from './inspect-rate-gate.js'
 import { isRetryableHttpError } from '@canonry/canonry-contracts'
 import { createLogger } from './logger.js'
 import { claimSyncRun, requireRunningSync, SyncRunStopped, syncRunInState } from './sync-claim.js'
-import { runFailure, startRunOutcome, withOutcomeReason } from './sync-outcome.js'
+import { runFailure, startRunOutcome, syncStopped, withOutcomeReason } from './sync-outcome.js'
 
 const log = createLogger('BingInspectSitemap')
 
@@ -148,7 +148,7 @@ export async function executeBingInspectSitemap(
       }
       log.info('crawl-issues.loaded', { runId, projectId, blockedCount: blockedUrls.size })
     } catch (err) {
-      if (err instanceof SyncRunStopped) return false
+      if (err instanceof SyncRunStopped) return syncStopped(reportOutcome)
       log.warn('crawl-issues.lookup-failed', {
         runId,
         projectId,
@@ -387,7 +387,7 @@ export async function executeBingInspectSitemap(
       }).run()
       return true
     })
-    if (!finished) return false
+    if (!finished) return syncStopped(reportOutcome)
 
     log.info('inspect.completed', {
       runId,
@@ -424,7 +424,7 @@ export async function executeBingInspectSitemap(
     const finished = db.update(runs)
       .set({ status: RunStatuses.failed, error: errorMsg, finishedAt: new Date().toISOString() })
       .where(running).run()
-    if (finished.changes !== 1) return false
+    if (finished.changes !== 1) return syncStopped(reportOutcome)
 
     log.error('inspect.failed', { runId, projectId, error: errorMsg })
     const failure = bingRunFailure(abortCause ?? err)

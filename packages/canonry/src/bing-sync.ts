@@ -63,7 +63,7 @@ import type { CanonryConfig } from './config.js'
 import { credentialGateKey, sharedRateGate, type SleepFn } from './inspect-rate-gate.js'
 import { createLogger } from './logger.js'
 import { claimSyncRun, requireRunningSync, SyncRunStopped, syncRunInState } from './sync-claim.js'
-import { runFailure, startRunOutcome, withOutcomeReason } from './sync-outcome.js'
+import { runFailure, startRunOutcome, syncStopped, withOutcomeReason } from './sync-outcome.js'
 
 const log = createLogger('BingSync')
 
@@ -645,7 +645,7 @@ export async function executeBingSync(
       : `${throttled ? 'Bing throttled this account; stopped early. ' : ''}${failed.map((r) => `${r.section}: ${r.error}`).join('; ')}`.slice(0, 2000)
     phase = OutcomePhases.persistence
     const finished = db.update(runs).set({ status, error, finishedAt: now().toISOString() }).where(running).run()
-    if (finished.changes !== 1) return false
+    if (finished.changes !== 1) return syncStopped(reportOutcome)
 
     const rows = results.reduce((sum, r) => sum + r.rows, 0)
     const deferred = failed.filter((r) => r.deferred).length
@@ -664,10 +664,10 @@ export async function executeBingSync(
     }
     return true
   } catch (err) {
-    if (err instanceof SyncRunStopped) return false
+    if (err instanceof SyncRunStopped) return syncStopped(reportOutcome)
     const message = describeError(err)
     const finished = db.update(runs).set({ status: RunStatuses.failed, error: message, finishedAt: now().toISOString() }).where(running).run()
-    if (finished.changes !== 1) return false
+    if (finished.changes !== 1) return syncStopped(reportOutcome)
     log.error('sync.failed', { runId, projectId, error: message })
     reportOutcome({ status: OutcomeStatuses.failed, operationKind: OutcomeOperationKinds['data-refresh'], ...runFailure(err), diagnostics: buildOutcomeDiagnostics(err, { phase }) })
     throw err
