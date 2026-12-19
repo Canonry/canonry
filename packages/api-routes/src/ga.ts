@@ -106,6 +106,26 @@ export function aiReferralDailyTrend(
   return fit ? { ...fit, startDate: axis[fit.startIndex]!, endDate: axis[fit.endIndex]! } : null
 }
 
+/**
+ * The dates `aiReferralDailyTrend` counts as zero: measured by GA4 (a site
+ * daily total), on or after the first stored AI row, not still filling, and
+ * with no AI row. A chart draws them as 0 so its line does not break; any
+ * other date missing from `days` was not measured.
+ */
+export function aiReferralMeasuredZeroDates(
+  days: readonly { date: string }[],
+  measuredDates: readonly string[],
+  firstAiDate: string | null,
+  now: Date,
+): string[] {
+  if (!firstAiDate) return []
+  const fillingFrom = gaFillingFrom(now)
+  const withSessions = new Set(days.map(day => day.date))
+  return [...new Set(measuredDates)]
+    .filter(date => date >= firstAiDate && date < fillingFrom && !withSessions.has(date))
+    .sort()
+}
+
 const addMonths = (month: string, n: number) => {
   const [y, m] = month.split('-').map(Number) as [number, number]
   return new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7)
@@ -2219,6 +2239,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
     const now = new Date()
     return {
       ...series,
+      measuredZeroDates: aiReferralMeasuredZeroDates(series.days, measuredDates, firstAiDate, now),
       trend: aiReferralDailyTrend(series.days, measuredDates, firstAiDate, now),
       ...aiReferralMonthlySeries({ days: series.days, byEngine: series.byEngine, measuredDates, range, firstAiDate, aiCoverageStart, now }),
     }

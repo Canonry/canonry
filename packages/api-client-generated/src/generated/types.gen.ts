@@ -9235,6 +9235,7 @@ export type Ga4AiReferralDailyDto = {
             organicSessions: number;
         }>;
     }>;
+    measuredZeroDates?: Array<string>;
     sources: Array<string>;
     totalSessions: number;
     totalPaidSessions: number;
