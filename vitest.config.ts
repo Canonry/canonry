@@ -150,8 +150,18 @@ function moduleMockingTests(root: string): string[] {
   return files
 }
 
+// `dir` scopes discovery while letting Node projects share Vite's transforms.
+// A different env directory can change those transforms, so retain a package
+// server whenever the workspace or the package has its own environment files.
+function hasEnvFiles(dir: string) {
+  return fs.readdirSync(dir).some(file => file === '.env' || file.startsWith('.env.'))
+}
+const workspaceEnv = hasEnvFiles(import.meta.dirname)
+
 function nodeProjects(name: string, root: string) {
-  const base = { root, include: SHARED_INCLUDE, setupFiles: SHARED_SETUP, ...AGGREGATE_TIMEOUTS }
+  const dir = path.resolve(import.meta.dirname, root)
+  const scope = workspaceEnv || hasEnvFiles(dir) ? { root } : { dir }
+  const base = { ...scope, include: SHARED_INCLUDE, setupFiles: SHARED_SETUP, ...AGGREGATE_TIMEOUTS }
   if (!SHARED_WORKER_PROJECTS.has(name)) return [{ test: { ...base, name } }]
   const mocking = moduleMockingTests(root)
   if (mocking.length === 0) return [{ test: { ...base, name, isolate: false } }]
@@ -184,7 +194,6 @@ export default defineConfig({
         // lint-config guards, which span five trees across packages/ and apps/.
         test: {
           name: 'workspace',
-          root: '.',
           include: ['test/*.test.ts'],
           setupFiles: SHARED_SETUP,
           ...AGGREGATE_TIMEOUTS,

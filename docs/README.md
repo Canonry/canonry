@@ -21,6 +21,7 @@ Start with the [architecture diagrams](architecture.md) to follow a query throug
 | --- | --- | --- | --- |
 | [`CODEMAP.md`](CODEMAP.md) | current | engineers, agents | Key app and package files and where to start common changes |
 | [`architecture.md`](architecture.md) | current | operators, engineers | Server components, query execution, run states and follow-up work |
+| [`database-scheduler-architecture.md`](database-scheduler-architecture.md) | engineering proposal | engineers | SQLite contention, scheduler recovery and a durable handoff pilot |
 | [`data-model.md`](data-model.md) | current | engineers | Relationship diagrams, table groups and JSON column shapes |
 | [`deployment.md`](deployment.md) | current | operators | Current deployment and runtime guidance |
 | [`aero-evaluation.md`](aero-evaluation.md) | current | contributors | Analyst replay tests and offline evaluation of captured native turns |

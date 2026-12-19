@@ -178,6 +178,15 @@ describe('embedded dashboards: question changes', () => {
     expect(trackedQuestions()).toEqual(['best solar installer in phoenix'])
   })
 
+  it('enforces the same question length as agency setup before saving', async () => {
+    const question = 'Which solar contractor offers installation and financing in Tempe? '.repeat(5).slice(0, 299) + '?'
+    const refused = await review(ADD(question + '!'))
+    expect(refused.statusCode).toBe(403)
+    expect(refused.json().error.code).toBe('FORBIDDEN')
+    const saved = await reviewAndSave(ADD(question))
+    expect(saved.statusCode, saved.body).toBe(200)
+  })
+
   it('keeps the list within the dashboard limit at review', async () => {
     const response = await review(ADD('one question too many'), embedHeaders(QUESTION_KEY, '1'))
     expect(response.statusCode, response.body).toBe(409)

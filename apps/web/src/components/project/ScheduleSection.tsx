@@ -1,5 +1,5 @@
 import { useId, useState } from 'react'
-import { describeError, formatZonedTimestamp, RunKinds, type SchedulePreviewRequest } from '@canonry/canonry-contracts'
+import { describeError, formatZonedTimestamp, refreshKinds, SchedulableRunKinds, type RefreshKind, type SchedulePreviewRequest } from '@canonry/canonry-contracts'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getApiV1ProjectsByNameSchedulesOptions, getApiV1ProjectsByNameSchedulesQueryKey } from '@canonry/canonry-api-client/react-query'
 
@@ -8,7 +8,9 @@ import { ToneBadge } from '../shared/ToneBadge.js'
 import { formatHour, formatTimestamp, buildPreset, parsePreset, scheduleLabel } from '../../lib/format-helpers.js'
 import { addToast } from '../../lib/toast-store.js'
 import { asyncHandler } from '../../lib/async-handler.js'
-import { ApiError, heyClient, saveSchedule, previewSchedule, removeSchedule, isEmbed, isPublicDemo, isDashboardManagedSweeps, type ApiSchedule } from '../../api.js'
+import { ApiError, heyClient, saveSchedule, previewSchedule, removeSchedule, isEmbed, isPublicDemo, isDashboardManagedRunKind, type ApiSchedule } from '../../api.js'
+import { formatTrackedRunKind } from '../../lib/run-labels.js'
+import { useAccount } from '../../contexts/account-context.js'
 import { MANAGED_SWEEPS_COPY } from './ManagedSweepStatus.js'
 
 export const SCHEDULE_COPY = { edit: 'Edit schedule', pause: 'Pause', resume: 'Resume', save: 'Save schedule' } as const
@@ -17,8 +19,12 @@ export const SCHEDULE_COPY = { edit: 'Edit schedule', pause: 'Pause', resume: 'R
 const FREQ_OPTIONS = [
   { value: 'daily', label: 'Every day' },
   { value: 'weekly@mon', label: 'Every Monday' },
+  { value: 'weekly@tue', label: 'Every Tuesday' },
   { value: 'weekly@wed', label: 'Every Wednesday' },
+  { value: 'weekly@thu', label: 'Every Thursday' },
   { value: 'weekly@fri', label: 'Every Friday' },
+  { value: 'weekly@sat', label: 'Every Saturday' },
+  { value: 'weekly@sun', label: 'Every Sunday' },
   { value: 'twice-daily', label: 'Twice a day (6am & 6pm)' },
   { value: 'calendar', label: 'Every N days' },
   { value: 'custom', label: 'Custom cron expression' },
@@ -57,9 +63,46 @@ function calendarRecurrenceLabel(recurrence: CalendarRecurrence, timezone: strin
 }
 
 export function ScheduleSection({ projectName }: { projectName: string }) {
+  const [kind, setKind] = useState<EditableScheduleKind>(SchedulableRunKinds['answer-visibility'])
   const id = useId()
-  const managedSweeps = isDashboardManagedSweeps()
-  const canManageSchedule = !isEmbed() && !isPublicDemo() && !managedSweeps
+  return (
+    <section id="scheduled-runs" tabIndex={-1} className="page-section-divider scroll-mt-24">
+      <div className="section-head section-head-inline">
+        <h2>Scheduled runs</h2>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        {!isEmbed() && (
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="text-label-13-strong text-secondary" htmlFor={`${id}-kind`}>Scheduled job</label>
+            <select id={`${id}-kind`} className="max-w-full rounded border border-strong bg-bg-elevated px-2 py-1.5 text-label-14 text-strong"
+              value={kind} onChange={event => setKind(event.target.value as EditableScheduleKind)}>
+              {editableKinds.map(value => <option key={value} value={value}>{scheduleKindLabel(value)}</option>)}
+            </select>
+          </div>
+        )}
+        <ScheduleEditor key={`${projectName}:${kind}`} projectName={projectName} kind={kind} />
+      </div>
+    </section>
+  )
+}
+
+type EditableScheduleKind = 'answer-visibility' | 'data-refresh' | RefreshKind
+const editableKinds = [SchedulableRunKinds['answer-visibility'], SchedulableRunKinds['data-refresh'], ...refreshKinds] as const
+
+function scheduleKindLabel(kind: EditableScheduleKind): string {
+  return kind === SchedulableRunKinds['data-refresh'] ? 'Combined data refresh' : formatTrackedRunKind(kind)
+}
+
+function ScheduleEditor({ projectName, kind }: {
+  projectName: string
+  kind: EditableScheduleKind
+}) {
+  const id = useId()
+  const { canWrite } = useAccount()
+  const managed = isDashboardManagedRunKind(kind)
+  const canManageSchedule = canWrite && !isEmbed() && !isPublicDemo() && !managed
+  const emptyMessage = kind !== SchedulableRunKinds['answer-visibility'] ? 'No schedule configured.'
+    : managed ? MANAGED_SWEEPS_COPY : 'No schedule configured. Set one to automatically trigger AI Visibility checks.'
   const queryClient = useQueryClient()
   const [editing, setEditing] = useState(false)
   const [enableOnSave, setEnableOnSave] = useState(false)
@@ -96,7 +139,7 @@ export function ScheduleSection({ projectName }: { projectName: string }) {
   })
   const scheduleLoading = schedulesQuery.isPending || schedulesQuery.isFetching
   const loadFailed = schedulesQuery.isError
-  const schedule = schedulesQuery.data?.find(item => item.kind === RunKinds['answer-visibility']) ?? null
+  const schedule = schedulesQuery.data?.find(item => item.kind === kind) ?? null
   const scheduleChangedElsewhere = editing
     && editingVersion !== undefined
     && (schedule?.updatedAt ?? null) !== editingVersion
@@ -112,7 +155,7 @@ export function ScheduleSection({ projectName }: { projectName: string }) {
     && (freq !== 'custom' || Boolean(customCron.trim()))
     && (freq !== 'calendar' || (Number.isInteger(recurrenceEveryDays) && recurrenceEveryDays >= 1 && recurrenceEveryDays <= 3650 && Boolean(recurrenceStartDate) && Boolean(recurrenceTime)))
   const preview = useQuery({
-    queryKey: ['schedule-preview', projectName, timing],
+    queryKey: ['schedule-preview', projectName, kind, timing],
     queryFn: () => previewSchedule(projectName, timing),
     enabled: canManageSchedule && editing && timingComplete,
     retry: false,
@@ -122,7 +165,7 @@ export function ScheduleSection({ projectName }: { projectName: string }) {
 
   const updateScheduleCache = (nextSchedule: ApiSchedule | null) => {
     queryClient.setQueryData<ApiSchedule[]>(schedulesQueryKey, currentSchedules => {
-      const otherSchedules = (currentSchedules ?? []).filter(item => item.kind !== RunKinds['answer-visibility'])
+      const otherSchedules = (currentSchedules ?? []).filter(item => item.kind !== kind)
       return nextSchedule ? [...otherSchedules, nextSchedule] : otherSchedules
     })
   }
@@ -206,11 +249,12 @@ export function ScheduleSection({ projectName }: { projectName: string }) {
         setError('Canonry could not verify the latest schedule. Try again before saving.')
         return
       }
-      const latestSchedule = latestResult.data.find(item => item.kind === RunKinds['answer-visibility']) ?? null
+      const latestSchedule = latestResult.data.find(item => item.kind === kind) ?? null
       if ((latestSchedule?.updatedAt ?? null) !== editingVersion) return
 
       const body: Parameters<typeof saveSchedule>[1] = {
         ...timing,
+        kind,
         enabled: enableOnSave || (latestSchedule?.enabled ?? true),
         providers: latestSchedule?.providers ?? [],
         expectedUpdatedAt: editingVersion,
@@ -223,7 +267,7 @@ export function ScheduleSection({ projectName }: { projectName: string }) {
         title: 'Schedule saved',
         detail: result.recurrence ? calendarRecurrenceLabel(result.recurrence, result.timezone) : scheduleLabel(result.preset ?? null, result.cronExpr, result.timezone),
         tone: 'positive',
-        dedupeKey: `schedule:${projectName}`,
+        dedupeKey: `schedule:${projectName}:${kind}`,
         dedupeMode: 'replace',
       })
     } catch (e) {
@@ -251,12 +295,13 @@ export function ScheduleSection({ projectName }: { projectName: string }) {
         setError('Canonry could not verify the latest schedule. Try again before updating it.')
         return
       }
-      const latestSchedule = latestResult.data.find(item => item.kind === RunKinds['answer-visibility']) ?? null
+      const latestSchedule = latestResult.data.find(item => item.kind === kind) ?? null
       if (!latestSchedule || latestSchedule.updatedAt !== editingScheduleVersion) {
         setError('This schedule changed elsewhere. Review the latest version and try again.')
         return
       }
       const body: Parameters<typeof saveSchedule>[1] = {
+        kind,
         timezone: latestSchedule.timezone,
         enabled: !latestSchedule.enabled,
         providers: latestSchedule.providers,
@@ -271,7 +316,7 @@ export function ScheduleSection({ projectName }: { projectName: string }) {
         title: nextSchedule.enabled ? 'Schedule resumed' : 'Schedule paused',
         detail: nextSchedule.recurrence ? calendarRecurrenceLabel(nextSchedule.recurrence, nextSchedule.timezone) : scheduleLabel(nextSchedule.preset ?? null, nextSchedule.cronExpr, nextSchedule.timezone),
         tone: 'positive',
-        dedupeKey: `schedule:toggle:${projectName}`,
+        dedupeKey: `schedule:toggle:${projectName}:${kind}`,
         dedupeMode: 'replace',
       })
     } catch (e) {
@@ -287,15 +332,15 @@ export function ScheduleSection({ projectName }: { projectName: string }) {
     setRemoving(true)
     setError(null)
     try {
-      await removeSchedule(projectName, removingScheduleVersion)
+      await removeSchedule(projectName, removingScheduleVersion, kind)
       updateScheduleCache(null)
       setEditing(false)
       setEditingVersion(undefined)
       addToast({
         title: 'Schedule removed',
-        detail: `${projectName} will no longer run automatically.`,
+        detail: `${scheduleKindLabel(kind)} · ${projectName}`,
         tone: 'positive',
-        dedupeKey: `schedule:remove:${projectName}`,
+        dedupeKey: `schedule:remove:${projectName}:${kind}`,
         dedupeMode: 'drop',
       })
     } catch (e) {
@@ -305,18 +350,13 @@ export function ScheduleSection({ projectName }: { projectName: string }) {
     }
   }
 
-  return (
-    <section id="scheduled-runs" tabIndex={-1} className="page-section-divider scroll-mt-24">
-      <div className="section-head section-head-inline">
-        <div>
-          <h2>Scheduled runs</h2>
-        </div>
-        {canManageSchedule && !scheduleLoading && !loadFailed && !editing && (
-          <Button type="button" variant="outline" size="sm" onClick={startEditing}>
-            {schedule ? SCHEDULE_COPY.edit : '+ Set schedule'}
-          </Button>
-        )}
-      </div>
+  const details = (
+    <div className="min-w-0 basis-full">
+      {kind !== SchedulableRunKinds['answer-visibility'] && <p className="supporting-copy mb-3">{kind === SchedulableRunKinds['data-refresh']
+        ? 'Refreshes connected integrations. New individual schedules take over their jobs while active.'
+        : kind === SchedulableRunKinds['gbp-sync'] || kind === SchedulableRunKinds['ads-sync']
+          ? 'If both schedules existed before the upgrade, both times still run. A shared time runs once.'
+          : 'An active schedule runs this job independently. Pausing or removing it lets the combined data refresh include it again.'}</p>}
 
       {scheduleLoading && <p className="supporting-copy">Loading…</p>}
 
@@ -339,15 +379,15 @@ export function ScheduleSection({ projectName }: { projectName: string }) {
 
       {!scheduleLoading && !loadFailed && !editing && schedule === null && (
         <div>
-          <p className="supporting-copy">{managedSweeps ? MANAGED_SWEEPS_COPY : 'No schedule configured. Set one to automatically trigger AI Visibility checks.'}</p>
+          <p className="supporting-copy">{emptyMessage}</p>
         </div>
       )}
 
       {!scheduleLoading && !loadFailed && !editing && schedule !== null && (
         <div>
-          <div className="flex items-start justify-between gap-4">
+          <div className="flex flex-col items-start justify-between gap-3 sm:flex-row">
             <div className="space-y-1">
-              {managedSweeps && <p className="text-copy-14 text-secondary">{MANAGED_SWEEPS_COPY}</p>}
+              {managed && kind === SchedulableRunKinds['answer-visibility'] && <p className="text-copy-14 text-secondary">{MANAGED_SWEEPS_COPY}</p>}
               <p className="text-copy-14-strong text-strong">{schedule.recurrence
                 ? calendarRecurrenceLabel(schedule.recurrence, schedule.timezone)
                 : scheduleLabel(schedule.preset ?? null, schedule.cronExpr, schedule.timezone)}</p>
@@ -496,6 +536,17 @@ export function ScheduleSection({ projectName }: { projectName: string }) {
           </div>
         </div>
       )}
-    </section>
+    </div>
+  )
+
+  return (
+    <>
+      {canManageSchedule && !scheduleLoading && !loadFailed && !editing && (
+        <Button type="button" variant="outline" size="sm" onClick={startEditing}>
+          {schedule ? SCHEDULE_COPY.edit : '+ Set schedule'}
+        </Button>
+      )}
+      {details}
+    </>
   )
 }

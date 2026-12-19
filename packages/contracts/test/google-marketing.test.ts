@@ -434,11 +434,11 @@ describe('conversion tracking evidence statuses', () => {
   })
 })
 
-test('Google marketing sync kinds enter run history but not recurring schedules', () => {
+test('Google marketing sync kinds support run history and recurring schedules', () => {
   expect(RunKinds['google-ads-sync']).toBe('google-ads-sync')
   expect(RunKinds['gtm-sync']).toBe('gtm-sync')
   expect(runKindSchema.safeParse(RunKinds['google-ads-sync']).success).toBe(true)
   expect(runKindSchema.safeParse(RunKinds['gtm-sync']).success).toBe(true)
-  expect(schedulableRunKindSchema.safeParse(RunKinds['google-ads-sync']).success).toBe(false)
-  expect(schedulableRunKindSchema.safeParse(RunKinds['gtm-sync']).success).toBe(false)
+  expect(schedulableRunKindSchema.safeParse(RunKinds['google-ads-sync']).success).toBe(true)
+  expect(schedulableRunKindSchema.safeParse(RunKinds['gtm-sync']).success).toBe(true)
 })

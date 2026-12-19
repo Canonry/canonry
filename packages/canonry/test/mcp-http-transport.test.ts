@@ -871,6 +871,73 @@ describe('MCP over Streamable HTTP', () => {
     expect(stored.json()).toEqual(before.json())
   })
 
+  it('edits a paused integration schedule through the CLI and reads it back through MCP', async () => {
+    routeMcpClientToListener(built)
+    const project = 'scheduled-project'
+    const headers = { authorization: `Bearer ${built.wildcardKey}` }
+    const created = await request(built, { method: 'PUT', url: `/api/v1/projects/${project}`, headers,
+      payload: { displayName: 'Scheduled', canonicalDomain: 'scheduled.example', country: 'US', language: 'en' } })
+    expect(created.statusCode).toBe(201)
+    const mcp = new Client({ name: 'schedule-test', version: '1' })
+    await mcp.connect(new StreamableHTTPClientTransport(new URL(built.origin + '/api/v1/mcp/x/setup'), { requestInit: { headers } }))
+    try {
+      const schedule = { kind: 'ga-sync', enabled: false, preset: 'daily@7', timezone: 'America/Chicago', expectedUpdatedAt: null }
+      const result = await mcp.callTool({ name: 'canonry_schedule_set', arguments: { project, schedule } })
+      expect(result.structuredContent).toMatchObject({ kind: 'ga-sync', enabled: false, timezone: 'America/Chicago' })
+      const stdio = new ApiClient(built.origin, built.wildcardKey, { skipProbe: true, clientName: 'canonry-mcp', surface: 'mcp-stdio' })
+      expect(await stdio.listSchedules(project)).toContainEqual(result.structuredContent)
+
+      const client = new ApiClient(built.origin, built.wildcardKey, { skipProbe: true })
+      vi.spyOn(clientModule, 'createApiClient').mockReturnValue(client)
+      const log = vi.spyOn(console, 'log').mockImplementation(() => undefined)
+      await dispatchRegisteredCommand(['schedule', 'set', project, '--kind', 'ga-sync', '--preset', 'weekly@wed@11'], 'json', SCHEDULE_CLI_COMMANDS)
+      const saved = await mcp.callTool({ name: 'canonry_schedule_get', arguments: { project, kind: 'ga-sync' } })
+      expect(saved.structuredContent).toMatchObject({ kind: 'ga-sync', enabled: false, preset: 'weekly@wed@11', timezone: 'America/Chicago', nextRunAt: null })
+      expect(JSON.parse(String(log.mock.calls.at(-1)?.[0]))).toEqual(saved.structuredContent)
+
+      const edited = await mcp.callTool({ name: 'canonry_schedule_set', arguments: { project, schedule: { kind: 'ga-sync', preset: 'daily@8' } } })
+      expect(edited.structuredContent).toMatchObject({ kind: 'ga-sync', enabled: false, preset: 'daily@8', nextRunAt: null })
+      const resumed = await stdio.putSchedule(project, { kind: 'ga-sync', preset: 'daily@8', enabled: true })
+      expect(resumed).toMatchObject({ kind: 'ga-sync', enabled: true, nextRunAt: expect.any(String) })
+    } finally { await mcp.close() }
+  })
+
+  it('keeps pauses and rejects stale MCP edits when a 7.172.0 server defaults omitted enabled to true', async () => {
+    const project = 'legacy-refresh'
+    const operator = new ApiClient(built.origin, built.wildcardKey, { skipProbe: true })
+    await operator.putProject(project, { displayName: 'Legacy', canonicalDomain: 'legacy.example', country: 'US', language: 'en' })
+    const tool = canonryMcpTools.find(candidate => candidate.name === 'canonry_schedule_set')!
+    let pauseBeforeSave = false
+    const adapter = new ApiClient(built.origin, built.wildcardKey, {
+      skipProbe: true, clientName: 'canonry-mcp', surface: 'mcp-stdio',
+      fetch: async (input, init) => {
+        const req = new Request(input, init)
+        if (req.method !== 'PUT') return fetch(req)
+        const body = await req.clone().json() as { kind: string }
+        if (pauseBeforeSave) await operator.putSchedule(project, { kind: body.kind, preset: 'daily', enabled: false })
+        // Recreate only the old request default. The real server applies authorization and revision checks.
+        return fetch(req, { body: JSON.stringify({ enabled: true, ...body }) })
+      },
+    })
+    const edit = (kind: string, expectedUpdatedAt?: string) =>
+      tool.handler(adapter, tool.inputSchema.parse({ project, schedule: { kind, preset: 'weekly', expectedUpdatedAt } }))
+    const conflict = { code: 'SCHEDULE_VERSION_CONFLICT', details: { httpStatus: 409 } }
+    for (const kind of ['gbp-sync', 'ads-sync', 'data-refresh']) {
+      const paused = await operator.putSchedule(project, { kind, preset: 'daily', enabled: false })
+      await expect(edit(kind)).resolves.toMatchObject({ kind, preset: 'weekly', enabled: false, nextRunAt: null })
+      await expect(edit(kind, paused.updatedAt)).rejects.toMatchObject(conflict)
+    }
+
+    const resumed = await adapter.putSchedule(project, { kind: 'ads-sync', preset: 'daily', enabled: true })
+    expect(resumed).toMatchObject({ enabled: true, nextRunAt: expect.any(String) })
+    await operator.deleteSchedule(project, 'gbp-sync')
+    pauseBeforeSave = true
+    for (const kind of ['ads-sync', 'gbp-sync']) {
+      await expect(edit(kind)).rejects.toMatchObject(conflict)
+      expect(await operator.getSchedule(project, kind)).toMatchObject({ preset: 'daily', enabled: false })
+    }
+  })
+
   it('automatically narrows a logs.read-only credential to read tools', async () => {
     const created = await request(built, {
       method: 'POST', url: '/api/v1/keys', headers: { authorization: `Bearer ${built.wildcardKey}` },

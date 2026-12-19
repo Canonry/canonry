@@ -162,6 +162,10 @@ canonry ga status ainyc
 canonry ga disconnect ainyc
 ```
 
+### Schedule a GA4 sync
+
+Set a dedicated schedule with `canonry schedule set <project> --kind ga-sync --preset daily`. While enabled, it takes over the GA4 sync from the combined `data-refresh`.
+
 ### Search Console landing pages
 
 `canonry ga search-landing-pages` and the dashboard's **Google organic search traffic** table show GA4's own "Google organic search traffic: Landing page + query string" report (Reports, Library, Search Console collection). GA4 only has these figures once the property is linked to Search Console:

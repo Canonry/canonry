@@ -175,12 +175,15 @@ function summaryFromRun(run: ApiRun): string {
   }
 }
 
+export type EvidenceScope = 'history' | 'latest'
+
 export function buildEvidenceFromTimeline(
   projectName: string,
   timeline: ApiTimelineEntry[],
   latestRunDetails: ApiRunDetail[],
   savedQueries: ApiQuery[],
   queryClassifier: QueryClassifier | null,
+  scope: EvidenceScope = 'history',
 ): CitationInsightVm[] {
   const results: CitationInsightVm[] = []
   let idx = 0
@@ -223,7 +226,13 @@ export function buildEvidenceFromTimeline(
     // above are the authority on which queries it answered.
     const queriesInLatestRun = new Set(allSnapshots.flatMap(snap => (snap.query ? [snap.query] : [])))
 
-    for (const entry of timeline) {
+    // The embed opens answers inline. Only this sweep's snapshots can supply
+    // them, even if a partial check missed a previously measured query or engine.
+    const historyByQuery = new Map(timeline.map(entry => [entry.query, entry]))
+    const entries: ApiTimelineEntry[] = scope === 'latest'
+      ? savedQueries.filter(q => queriesInLatestRun.has(q.query)).map(q => historyByQuery.get(q.query) ?? { query: q.query, runs: [] })
+      : timeline
+    for (const entry of entries) {
       // Never run yet: the pending fallback below handles it.
       if (entry.runs.length === 0 && !queriesInLatestRun.has(entry.query)) continue
       seenQueries.add(entry.query)
@@ -237,7 +246,7 @@ export function buildEvidenceFromTimeline(
         // still appears without multiplying it N× across locations.
         const locationsWithSnap = [...locationsInLatestRun]
           .filter(loc => snapshotsByKey.has(`${entry.query}::${provider}::${loc ?? ''}`))
-        const hasHistory = (entry.providerRuns?.[provider]?.length ?? 0) > 0
+        const hasHistory = scope === 'history' && (entry.providerRuns?.[provider]?.length ?? 0) > 0
         const rowLocations: (string | null)[] = locationsWithSnap.length > 0
           ? locationsWithSnap
           : (hasHistory ? [null] : [])
@@ -301,7 +310,9 @@ export function buildEvidenceFromTimeline(
           // observed provider-level state instead of leaking the query-level
           // transition from another provider into this synthetic badge row.
           const latestProviderState = effectiveHistory?.at(-1)?.citationState
-          const latestProviderVisibilityState = effectiveHistory?.at(-1)?.visibilityState
+          const latestProviderVisibilityState = scope === 'latest'
+            ? snap?.answerMentioned === true ? 'visible' : snap?.answerMentioned === false ? 'not-visible' : 'pending'
+            : effectiveHistory?.at(-1)?.visibilityState
           // An answer without sources is never lost or new: its citation was not measured.
           const snapState: CitationState = snap
             ? snap.citationState === CitationStates['not-measured'] ? 'not-measured'
@@ -322,7 +333,8 @@ export function buildEvidenceFromTimeline(
           const runModels = buildRunModelMap(entry, provider)
           // Query-wide runs can belong to another provider or location when
           // the displayed snapshot has fallen outside the timeline window.
-          const runHistory = (effectiveHistory ?? [])
+          const displayedHistory = scope === 'latest' ? stateHistory : effectiveHistory
+          const runHistory: RunHistoryPoint[] = (displayedHistory ?? [])
             .map(r => ({
               runId: r.runId,
               location: r.location,
@@ -335,6 +347,15 @@ export function buildEvidenceFromTimeline(
               mentionState: r.mentionState as RunHistoryPoint['mentionState'] | undefined,
               mentionTransition: r.mentionTransition,
             }))
+          // A completed sweep can fall outside the capped timeline. Its own
+          // snapshot still supplies the latest signal and the openable answer.
+          if (scope === 'latest' && snap && !runHistory.length) {
+            runHistory.push({
+              runId: snap.runId, location, model, citationState: snap.citationState,
+              createdAt: latestRunDetails.find(run => run.id === snap.runId)?.createdAt ?? snap.createdAt,
+              answerMentioned: snap.answerMentioned, visibilityState: snapVisibilityState,
+            })
+          }
           const modelsSeen = collectModels(runHistory)
           const historyScope: EvidenceHistoryScope = baseHistoryScope === 'provider' && modelsSeen.length <= 1
             ? 'model'
@@ -359,6 +380,7 @@ export function buildEvidenceFromTimeline(
             queryClass: queryClassifier?.classify(entry.query) ?? null,
             provider: snap?.provider ?? provider,
             model: snap?.model ?? null,
+            servedModel: snap?.servedModel ?? null,
             location: snap?.location ?? location,
             citationState: snapState,
             answerMentioned: snap?.answerMentioned,
@@ -393,9 +415,10 @@ export function buildEvidenceFromTimeline(
     }
   }
 
-  // Show saved queries that haven't been run yet
+  // Show saved queries with no answer in the selected scope.
   for (const q of savedQueries) {
     if (seenQueries.has(q.query)) continue
+    const awaiting = scope === 'latest' ? 'No answer in the latest check' : 'Awaiting first check'
     results.push({
       id: `evidence_${projectName}_${idx++}`,
       query: q.query,
@@ -408,8 +431,8 @@ export function buildEvidenceFromTimeline(
       location: null,
       citationState: 'pending',
       visibilityState: 'pending',
-      visibilityChangeLabel: 'Awaiting first check',
-      changeLabel: 'Awaiting first check',
+      visibilityChangeLabel: awaiting,
+      changeLabel: awaiting,
       answerSnippet: '',
       citedDomains: [],
       evidenceUrls: [],
@@ -422,7 +445,7 @@ export function buildEvidenceFromTimeline(
       relatedTechnicalSignals: [],
       groundingSources: [],
       searchQueries: [],
-      summary: `"${q.query}" has been added but not checked yet.`,
+      summary: scope === 'latest' ? `No answer for "${q.query}" in the latest check.` : `"${q.query}" has been added but not checked yet.`,
       runHistory: [],
       historyScope: 'query',
       modelsSeen: [],

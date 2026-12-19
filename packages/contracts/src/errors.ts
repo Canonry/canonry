@@ -259,6 +259,17 @@ function activeRunRemediation(projectName: string, kind: string, activeRunId?: s
     : `Wait for it to finish or cancel it, then retry. From the CLI: \`canonry run cancel ${project}\`.`
 }
 
+/**
+ * A schedule refused because its kind calls no answer engine, so it takes no
+ * providers: integration, traffic and backlinks syncs, site audits and SEO.
+ */
+export function providersNotApplicable(kind: string): AppError {
+  const remediation = 'Send the schedule without providers. From the CLI: leave out `--provider`.'
+  return validationError(`"providers" is not valid for kind "${kind}". ${remediation}`, {
+    reason: 'providers-not-applicable', kind, remediation,
+  })
+}
+
 export function runInProgress(projectName: string, kind = 'answer-visibility', activeRunId?: string): AppError {
   const remediation = activeRunRemediation(projectName, kind, activeRunId)
   return new AppError(
@@ -270,8 +281,10 @@ export function runInProgress(projectName: string, kind = 'answer-visibility', a
 }
 
 /**
- * A run stopped before it stored anything: a caller cancelled it, or a newer
- * run of the same work superseded it. `details.reason` says which.
+ * A run that stopped before it finished: a caller cancelled it, or a newer run
+ * of the same work superseded it. `details.reason` says which. The message says
+ * what the run kept: some syncs stop before they store anything, and a GA4 sync
+ * keeps what it saved before the cancel.
  */
 export function runCancelled(runId: string, message: string, details?: Record<string, unknown>): AppError {
   return new AppError('RUN_CANCELLED', message, 409, { runId, ...details })

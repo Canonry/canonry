@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { eq } from 'drizzle-orm'
+import { RunStatuses } from '@canonry/canonry-contracts'
 import {
   createClient,
   migrate,
@@ -139,6 +140,137 @@ afterEach(() => {
 })
 
 describe('executeAdsSync', () => {
+  it('skips the first OpenAI Ads request if the run stops immediately after claim', async () => {
+    const db = createTempDb()
+    seed(db)
+    db.$client.exec(`
+      CREATE TRIGGER cancel_after_claim AFTER UPDATE OF status ON runs
+      WHEN NEW.status = 'running'
+      BEGIN
+        UPDATE runs SET status = 'cancelled', finished_at = CURRENT_TIMESTAMP WHERE id = NEW.id;
+      END
+    `)
+    const provider = vi.spyOn(globalThis, 'fetch')
+    trackEvent.mockClear()
+    expect(await executeAdsSync(db, 'run_1', 'proj_1', { config: testConfig() })).toBe(false)
+    expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()?.status).toBe(RunStatuses.cancelled)
+    expect(provider).not.toHaveBeenCalled()
+    // It claimed the run, so it reports the cancellation as its one outcome.
+    expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed').map(([, props]) => props)).toEqual([expect.objectContaining({ status: 'cancelled', reasonCode: 'CANCELLED_BY_USER' })])
+  })
+
+  it('reports nothing for a sync cancelled before it started, and one outcome for the next sync', async () => {
+    const db = createTempDb()
+    seed(db)
+    db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: NOW }).where(eq(runs.id, 'run_1')).run()
+    const provider = vi.spyOn(globalThis, 'fetch')
+    trackEvent.mockClear()
+    expect(await executeAdsSync(db, 'run_1', 'proj_1', { config: testConfig() })).toBe(false)
+    expect(provider).not.toHaveBeenCalled()
+    expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({ status: RunStatuses.cancelled, startedAt: null, finishedAt: NOW })
+    expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed')).toEqual([])
+
+    // The same sync, queued and not cancelled, reports its one outcome.
+    db.insert(runs).values({ id: 'run_2', projectId: 'proj_1', kind: 'ads-sync', status: 'queued', trigger: 'manual', createdAt: NOW }).run()
+    expect(await executeAdsSync(db, 'run_2', 'proj_1', { config: testConfig() })).toBe(true)
+    expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed').map(([, props]) => props)).toEqual([
+      expect.objectContaining({ status: 'succeeded' }),
+    ])
+  })
+
+  it.each([
+    ['/ad_account', ACCOUNT],
+    ['/campaigns', CAMPAIGN],
+    ['/ad_groups', AD_GROUP],
+    ['/campaigns/cmpn_bbb/insights', CAMPAIGN_INSIGHTS[0]],
+    ['/ads', AD],
+    ['/ad_groups/adgrp_ddd/insights', AD_GROUP_INSIGHTS[0]],
+  ] as const)('stops requesting OpenAI Ads data when cancelled during %s', async (endpoint, item) => {
+    const db = createTempDb()
+    seed(db)
+    const respond = globalThis.fetch
+    const afterCancel: string[] = []
+    let cancelled = false
+    globalThis.fetch = async (url, init) => {
+      const request = new URL(String(url))
+      if (cancelled) {
+        afterCancel.push(request.pathname + request.search)
+        return Response.json(list([]))
+      }
+      if (request.pathname === `/v1${endpoint}`) {
+        // Other reads in this campaign batch may already be in flight.
+        await Promise.resolve()
+        db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: NOW }).where(eq(runs.id, 'run_1')).run()
+        cancelled = true
+        return Response.json(endpoint === '/ad_account' ? ACCOUNT : {
+          ...list([item]), has_more: true, last_id: item.id,
+        })
+      }
+      return respond(url, init)
+    }
+
+    trackEvent.mockClear()
+    expect(await executeAdsSync(db, 'run_1', 'proj_1', { config: testConfig() })).toBe(false)
+    expect(afterCancel).toEqual([])
+    expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({
+      status: RunStatuses.cancelled, finishedAt: NOW, error: null,
+    })
+    expect(db.select().from(adsConnections).get()?.lastSyncedAt).toBeNull()
+    expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed').map(([, props]) => props)).toEqual([expect.objectContaining({ status: 'cancelled', reasonCode: 'CANCELLED_BY_USER' })])
+  })
+
+  it('reports a sync cancelled during its last read as cancelled, once, and saves nothing', async () => {
+    const db = createTempDb()
+    seed(db)
+    const respond = globalThis.fetch
+    const afterCancel: string[] = []
+    let groupInsightReads = 0
+    let cancelled = false
+    globalThis.fetch = async (url, init) => {
+      const request = new URL(String(url))
+      if (cancelled) {
+        afterCancel.push(request.pathname + request.search)
+        return Response.json(list([]))
+      }
+      // The ad group's two insight reads (closed days, day in progress) go out
+      // last, side by side. Cancelling in the second one lands after every
+      // request's own check, and its full answer (has_more: false) asks for no
+      // next page, so only the final write can find the cancel.
+      if (request.pathname === '/v1/ad_groups/adgrp_ddd/insights' && ++groupInsightReads === 2) {
+        db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: NOW }).where(eq(runs.id, 'run_1')).run()
+        cancelled = true
+      }
+      return respond(url, init)
+    }
+
+    trackEvent.mockClear()
+    expect(await executeAdsSync(db, 'run_1', 'proj_1', { config: testConfig() })).toBe(false)
+    expect(cancelled).toBe(true)
+    expect(afterCancel).toEqual([])
+    expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({
+      status: RunStatuses.cancelled, finishedAt: NOW, error: null,
+    })
+    expect(db.select().from(adsConnections).get()?.lastSyncedAt).toBeNull()
+    expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed').map(([, props]) => props)).toEqual([expect.objectContaining({ status: 'cancelled', reasonCode: 'CANCELLED_BY_USER' })])
+  })
+
+  it('reports a sync whose account request fails after a cancel as cancelled, not failed', async () => {
+    const db = createTempDb()
+    seed(db)
+    globalThis.fetch = async () => {
+      db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: NOW }).where(eq(runs.id, 'run_1')).run()
+      return Response.json({ error: { message: 'Invalid ad account' } }, { status: 400 })
+    }
+    trackEvent.mockClear()
+    expect(await executeAdsSync(db, 'run_1', 'proj_1', { config: testConfig() })).toBe(false)
+    expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({
+      status: RunStatuses.cancelled, finishedAt: NOW, error: null,
+    })
+    expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed').map(([, props]) => props)).toEqual([
+      expect.objectContaining({ status: 'cancelled', reasonCode: 'CANCELLED_BY_USER' }),
+    ])
+  })
+
   it('closes the trailing range on the START of the account current local day', () => {
     // 17:37 UTC is 13:37 in New York. The edge is the start of that local day,
     // which is the highest edge the provider accepts: an `until` in the future

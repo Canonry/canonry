@@ -526,13 +526,15 @@ describe('server embed mode (#716)', () => {
     { configured: ['site-audit', 'site-audit'], expected: ['site-audit'] },
     { configured: ['answer-visibility', 'site-audit'], expected: ['answer-visibility', 'site-audit'] },
     { configured: [], legacyConfig: true, expected: [] },
+    { configured: ['site-audit'], integrations: ['ga-sync'], expected: ['site-audit', 'ga-sync'] },
+    { configured: [], integrations: ['ga-sync'], legacyConfig: true, expected: ['ga-sync'] },
     { configured: ['site-audit'], legacyConfig: true, expected: ['site-audit'] },
     { env: ' answer-visibility, site-audit ', configured: [], expected: ['answer-visibility', 'site-audit'] },
-    { env: 'site-audit', legacyEnv: '1', configured: ['answer-visibility'], expected: ['site-audit'] },
+    { env: 'site-audit', legacyEnv: '1', configured: ['answer-visibility'], integrations: ['ga-sync'], expected: ['site-audit'] },
     { env: ' ', configured: ['site-audit'], expected: ['site-audit'] },
     { legacyEnv: '1', configured: ['site-audit'], expected: ['answer-visibility'] },
     { legacyEnv: '0', configured: ['site-audit'], expected: [] },
-  ])('managed run kinds resolve env over config without changing unset injection: %j', async ({ env, legacyEnv, configured, legacyConfig, expected }) => {
+  ])('managed run kinds resolve env over config without changing unset injection: %j', async ({ env, legacyEnv, configured, legacyConfig, integrations, expected }) => {
     if (env !== undefined) process.env.CANONRY_DASHBOARD_MANAGED_RUN_KINDS = env
     if (legacyEnv !== undefined) process.env.CANONRY_DASHBOARD_MANAGED_SWEEPS = legacyEnv
     const { app, cleanup } = await buildServer(undefined, true, {
@@ -541,6 +543,7 @@ describe('server embed mode (#716)', () => {
         showResourceLinks: false,
         managedSweeps: legacyConfig,
         managedRunKinds: configured as NonNullable<CanonryConfig['dashboard']>['managedRunKinds'],
+        managedIntegrationKinds: integrations as NonNullable<CanonryConfig['dashboard']>['managedIntegrationKinds'],
       },
     })
     try {

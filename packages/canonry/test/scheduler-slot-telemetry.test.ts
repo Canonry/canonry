@@ -4,7 +4,7 @@ import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import type { SchedulableRunKind } from '@canonry/canonry-contracts'
-import { createClient, migrate, projects, runs, schedules, type DatabaseClient } from '@canonry/canonry-db'
+import { createClient, migrate, projects, runs, scheduledRefreshes, schedules, type DatabaseClient } from '@canonry/canonry-db'
 import { Scheduler, type SchedulerCallbacks } from '../src/scheduler.js'
 
 // A `schedules.slot` outcome says whether a slot fired or why it did not; the
@@ -101,8 +101,12 @@ it('reports failed slots: a schedule missing its source, and an error from the h
 it('samples a schedule that fires every minute, per status and reason, carrying the count it dropped', () => {
   vi.useFakeTimers({ toFake: ['Date'] })
   const h = harness({ onDataRefreshRequested: () => {} })
-  h.schedule('refresh', 'data-refresh')
-  for (let tick = 0; tick < 7; tick++) h.fire('refresh', 'data-refresh')
+  h.schedule('refresh', 'data-refresh', { cronExpr: '* * * * *' })
+  for (let tick = 0; tick < 7; tick++) {
+    h.fire('refresh', 'data-refresh')
+    h.db.update(scheduledRefreshes).set({ finishedAt: new Date().toISOString() }).run()
+    vi.setSystemTime(Date.now() + 60_000)
+  }
   h.fire('deleted', 'doctor')
   expect(trackEvent).toHaveBeenCalledTimes(6)
   vi.setSystemTime(Date.now() + 30 * 60_000)

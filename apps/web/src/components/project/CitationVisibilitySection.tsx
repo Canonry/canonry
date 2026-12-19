@@ -1,9 +1,9 @@
 import React, { useId, useState } from 'react'
 import { Bot } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
-import { formatPercent, RatioUnits, type VisibilityReportPopulation, type VisibilityReportPopulationClass, type VisibilityReportRate } from '@canonry/canonry-contracts'
+import { formatPercent, RatioUnits, type VisibilityReportPopulation, type VisibilityReportPopulationClass, type VisibilityReportProviderBreakdown, type VisibilityReportRate } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameVisibilityReportOptions } from '@canonry/canonry-api-client/react-query'
-import { heyClient, isDashboardManagedSweeps } from '../../api.js'
+import { heyClient, isDashboardManagedSweeps, isEmbed } from '../../api.js'
 import { MANAGED_SWEEPS_COPY } from './ManagedSweepStatus.js'
 import { STATIC_VISIBILITY_STALE_MS } from '../../queries/query-client.js'
 import { extractErrorMessage } from '../../lib/extract-error-message.js'
@@ -70,13 +70,16 @@ type CoverageRow = Pick<VisibilityReportPopulation['summary'], 'mentionCoverage'
 function CheckMetric({ value, signal, queryClass, display, brand }: {
   value: VisibilityReportRate
   signal: CoverageSignal
-  queryClass: VisibilityReportPopulationClass
+  /** Absent for a table across every query. */
+  queryClass?: VisibilityReportPopulationClass
   display: Display
   brand: boolean
 }) {
-  const scope = `${CLASS_LABEL[queryClass].toLowerCase()} queries`
+  const scope = queryClass ? `${CLASS_LABEL[queryClass].toLowerCase()} queries` : 'all queries'
   if (value.rate === null) {
-    const reason = brand && value.reason === 'no-population' ? 'No eligible answers' : RATE_REASON[value.reason ?? 'not-applicable']
+    const reason = value.reason === 'no-population' && (brand || !queryClass)
+      ? brand ? 'No eligible answers' : 'No answers'
+      : RATE_REASON[value.reason ?? 'not-applicable']
     return <td className="check-unavailable" aria-label={`${reason} · ${scope}`}>{reason}</td>
   }
 
@@ -99,14 +102,14 @@ function CheckTable({ name, rows, display, queryClass, advanced }: {
   name: 'Engine' | 'Brand'
   rows: CoverageRow[]
   display: Display
-  queryClass: VisibilityReportPopulationClass
+  queryClass?: VisibilityReportPopulationClass
   advanced: boolean
 }) {
   const table = useClientTable({ rows, pageSize: 6 })
   const brand = name === 'Brand'
-  const label = CLASS_LABEL[queryClass]
+  const label = queryClass ? CLASS_LABEL[queryClass] : 'All'
   const title = brand ? 'By brand' : 'By engine'
-  const tableLabel = advanced && brand ? `${label} queries competitor coverage` : `${title}, ${label.toLowerCase()} queries`
+  const tableLabel = advanced && brand ? `${label} queries competitor coverage` : queryClass ? `${title}, ${label.toLowerCase()} queries` : title
   return <div className="check-table">
     <h4 className="text-heading-14 text-heading">{title}</h4>
     <table aria-label={tableLabel}>
@@ -164,10 +167,7 @@ export function LatestCheckBreakdown({ population, projectLabel, advanced = fals
       <SegmentedRadioGroup label={`${heading} display, ${label.toLowerCase()} queries`} options={DISPLAYS} value={display} onChange={setDisplay} />
     </div>
     <div className="check-tables">
-      {engines.length > 0 && <CheckTable {...tableProps} name="Engine" rows={engines.map(engine => ({
-        ...engine, key: engine.provider,
-        name: <><ConnectionMark id={`provider-${engine.provider}`} fallback={Bot} /><span><AnswerEngineLabel provider={engine.provider} /></span></>,
-      }))} />}
+      {engines.length > 0 && <CheckTable {...tableProps} name="Engine" rows={engines.map(engineRow)} />}
       {brands && <CheckTable {...tableProps} name="Brand" rows={[
         { ...summary, key: 'project', name: <><span aria-hidden="true" className="check-dot" style={{ backgroundColor: colors(null) }} />{projectLabel}</> },
         ...competitors.map(row => ({
@@ -181,17 +181,51 @@ export function LatestCheckBreakdown({ population, projectLabel, advanced = fals
   </section>
 }
 
+function engineRow(engine: VisibilityReportProviderBreakdown): CoverageRow {
+  return {
+    ...engine, key: engine.provider,
+    name: <><ConnectionMark id={`provider-${engine.provider}`} fallback={Bot} /><span><AnswerEngineLabel provider={engine.provider} /></span></>,
+  }
+}
+
+/** One engine table across every query, from the report's measured run. One class never stands in for the total. */
+function AllQueriesBreakdown({ engines, checkedAt, partial, selectedQueries }: {
+  engines: VisibilityReportProviderBreakdown[]
+  checkedAt?: string | null
+  partial?: boolean
+  selectedQueries?: boolean
+}) {
+  const [display, setDisplay] = useState<Display>('bars')
+  const titleId = useId()
+  const day = checkedAt ? formatSweepDay(checkedAt) : null
+  return <section aria-labelledby={titleId} className="check-breakdown">
+    <div className="check-heading">
+      <h3 id={titleId} className="text-heading-16 text-heading">{partial ? `Latest check${day ? ` ${day}` : ''} · incomplete` : 'Latest check'}</h3>
+      {checkedAt && !partial && <time dateTime={checkedAt} title={formatSweepInstant(checkedAt)}>{day}</time>}
+      <InfoTooltip text="Mentioned counts answers that name you. Cited counts answers that link to your site. If an expected answer is missing, the rate is unavailable." />
+      <SegmentedRadioGroup label="Latest check display" options={DISPLAYS} value={display} onChange={setDisplay} />
+    </div>
+    <div className="check-tables">
+      <CheckTable name="Engine" rows={engines.map(engineRow)} display={display} advanced={false} />
+    </div>
+    {selectedQueries && <p className="mt-3 text-copy-14 text-secondary">Showing answers for selected queries. Trends appear after two comparable full checks.</p>}
+  </section>
+}
+
 /** The API owns each class and engine denominator, including unavailable evidence. */
-export function CitationVisibilitySection({ projectName, projectLabel, revision, queryClass }: {
+export function CitationVisibilitySection({ projectName, projectLabel, revision, queryClass, selectedRunId }: {
   projectName: string
   projectLabel?: string
   revision?: string
   queryClass: VisibilitySelectionState['queryClass']
+  /** An embed's first check of selected queries, read before any full check. */
+  selectedRunId?: string
 }) {
+  const embedded = isEmbed()
   const options = getApiV1ProjectsByNameVisibilityReportOptions({
     client: heyClient,
     path: { name: projectName },
-    query: { queryClass: 'all', limit: 1 },
+    query: { queryClass: 'all', limit: 1, ...(selectedRunId ? { runId: selectedRunId } : {}) },
   })
   const visibilityQuery = useQuery({
     ...options,
@@ -199,8 +233,15 @@ export function CitationVisibilitySection({ projectName, projectLabel, revision,
     queryKey: [{ ...options.queryKey[0], tags: [revision ?? 'no-sweep'] }],
     staleTime: STATIC_VISIBILITY_STALE_MS,
   })
-  const data = visibilityQuery.data
-  const populations = (['non-brand', 'branded', 'unknown'] as const).flatMap(key => {
+  const report = visibilityQuery.data
+  const mismatched = selectedRunId && report && (report.selection.run.id !== selectedRunId
+    || !report.selection.run.explicit || report.selection.mode !== 'simple')
+  const data = mismatched ? undefined : report
+  // An embed reads one breakdown across every query, from the same measured
+  // run. A missing combined breakdown never falls back to one class.
+  const allQueryEngines = embedded && data?.selection.mode === 'simple' && data.selection.queryClass === 'all'
+    ? data.allQueryProviders?.filter(engine => !selectedRunId || engine.answerCount > 0) : undefined
+  const populations = embedded ? [] : (['non-brand', 'branded', 'unknown'] as const).flatMap(key => {
     const population = data?.populations.find(entry => entry.queryClass === key)
     return population && (queryClass === 'all' ? population.summary.queryCount > 0 : queryClass === key) ? [population] : []
   })
@@ -214,12 +255,18 @@ export function CitationVisibilitySection({ projectName, projectLabel, revision,
         <Button type="button" size="sm" variant="outline" onClick={() => { void visibilityQuery.refetch() }}>Retry</Button>
       </div>
     )
+  } else if (mismatched) {
+    body = <p role="alert" className="text-copy-14 text-secondary">Could not match these results to the selected check.</p>
   } else if (!data) {
     body = <p role="status" className="text-copy-14 text-secondary">Loading engine results…</p>
-  } else if (data.selection.availability.state !== 'available') {
-    body = <p className="text-copy-14 text-secondary">Engine breakdown unavailable for this report.</p>
-  } else if (!data.selection.run.id) {
+  } else if (data.selection.availability.state === 'available' && !data.selection.run.id) {
     body = <p className="text-copy-14 text-secondary">{isDashboardManagedSweeps() ? MANAGED_SWEEPS_COPY : 'Engine results appear after your first check.'}</p>
+  } else if (data.selection.availability.state !== 'available' || (embedded && allQueryEngines === undefined)) {
+    body = <p className="text-copy-14 text-secondary">Engine breakdown unavailable for this report.</p>
+  } else if (allQueryEngines) {
+    if (allQueryEngines.length === 0) body = <p className="text-copy-14 text-secondary">No saved answers in this check.</p>
+    else return <AllQueriesBreakdown engines={allQueryEngines} checkedAt={data.selection.measurement.completedAt}
+      partial={data.selection.measurement.state === 'partial'} selectedQueries={Boolean(selectedRunId)} />
   } else if (populations.length === 0) {
     body = <p className="text-copy-14 text-secondary">No {queryClass === 'all' ? '' : `${CLASS_LABEL[queryClass].toLowerCase()} `}queries in this check.</p>
   } else {

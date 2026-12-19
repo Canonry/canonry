@@ -832,7 +832,7 @@ test.each([false, true])('a Simple project retains its overview with or without 
   expect(html).not.toContain('Latest signals')
 })
 
-test.each([false, true])('Simple query evidence stays open with signal controls and no duplicate class selector (embed: %s)', async embed => {
+test.each([false, true])('Simple query evidence stays open with both signals and no duplicate class selector (embed: %s)', async embed => {
   const html = await renderAt(
     '/projects/project_citypoint',
     embed ? { enabled: true } : undefined,
@@ -925,7 +925,7 @@ test.each([false, true])('a clean Simple dashboard shows older saved results imm
   const evidence = doc.querySelector<HTMLDetailsElement>('#evidence-section')
   expect(evidence?.open).toBe(true)
   expect(evidence?.querySelector('.evidence-table')?.textContent).toContain('Older saved query')
-  expect(evidence?.querySelector('.evidence-table')?.textContent).toContain('Unclassified')
+  if (!embed) expect(evidence?.querySelector('.evidence-table')?.textContent).toContain('Unclassified')
   expectTrendChartFirst(html)
   expect(doc.querySelector('[role="radiogroup"][aria-label="Query type"]')).toBeNull()
   expect(html).not.toContain('frozen query classification')
@@ -2010,8 +2010,12 @@ test.each([false, true])('ainyc\'s Simple overview opens on the trend chart, wit
   const html = await renderAt('/projects/project_citypoint', embed ? { enabled: true } : undefined, undefined, { configureFixture: withAinycSweeps })
   expectTrendChartFirst(html)
   const doc = new DOMParser().parseFromString(html, 'text/html')
-  const order = ['AI answers over time', 'Query evidence', 'Competitors', 'Competitor gaps']
-  expect([...doc.querySelectorAll('h2, h3')].map(heading => heading.textContent).filter(text => text && order.includes(text))).toEqual(order)
+  // An embed shows the Mention share ranking in the competitors slot, with no
+  // gap counts or class breakdown. Elsewhere the breakdown closes the page.
+  const order = embed ? ['AI answers over time', 'Query evidence', 'Mention share']
+    : ['AI answers over time', 'Query evidence', 'Competitors', 'Competitor gaps', 'Mention share']
+  const cards = new Set(['AI answers over time', 'Query evidence', 'Competitors', 'Mention share', 'Competitor gaps'])
+  expect([...doc.querySelectorAll('h2, h3')].map(heading => heading.textContent).filter(text => text && cards.has(text))).toEqual(order)
   expect(html).not.toMatch(/Coverage signals|No check yet|first AI Visibility check|Compared with the|Visibility by query type/)
 })
 
@@ -3817,7 +3821,10 @@ test('Property details is offered only for a published Advanced Property scope o
   expect(wholeSite).not.toContain('/properties/')
 
   const embedded = await renderAt(propertyPath, { enabled: true, projectTabs: ['overview'] }, { plan: measurementPlanV2Response(4), visibilityReport: propertyScopeReport() })
-  expect(embedded).toContain('aria-label="AI visibility results"')
+  // A cached operator plan and a property link must not replace the embedded
+  // project overview with a single property's report.
+  expectTrendChartFirst(embedded)
+  expect(embedded).not.toContain('aria-label="AI visibility results"')
   expect(embedded).not.toContain('/properties/')
 
   // Simple projects keep their own overview; there is no Property to open.
@@ -4120,6 +4127,10 @@ test.each(['simple', 'advanced'] as const)('%s project keeps Project settings in
   // A one-shot onboarding trigger is not dashboard state.
   expect(router.state.location.search.onboarding).toBeUndefined()
   await page.findByRole('heading', { name: 'Project settings' })
+  fireEvent.change(page.getByLabelText('Scheduled job'), { target: { value: 'bing-inspect-sitemap' } })
+  fireEvent.click(await page.findByRole('button', { name: '+ Set schedule' }))
+  expect((await page.findByLabelText('Frequency') as HTMLSelectElement).value).toBe('daily')
+  expect(router.state.location.search).toMatchObject(dashboardState)
   const nav = page.getByRole('navigation', { name: 'Project sections' })
   expect(within(nav).queryByRole('link', { name: 'Project settings' })).toBeNull()
   const more = within(nav).getByRole('button', { name: 'More', current: true })

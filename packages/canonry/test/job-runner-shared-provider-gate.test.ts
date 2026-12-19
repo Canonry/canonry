@@ -2,7 +2,10 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { eq } from 'drizzle-orm'
 import { test, expect, onTestFinished, beforeEach, vi } from 'vitest'
+import { queueRunIfProjectIdle } from '@canonry/canonry-api-routes'
+import { RunStatuses } from '@canonry/canonry-contracts'
 import type {
   NormalizedQueryResult,
   ProviderAdapter,
@@ -15,6 +18,7 @@ import { createClient, migrate, projects, queries, runs } from '@canonry/canonry
 import { JobRunner } from '../src/job-runner.js'
 import { ProviderRegistry } from '../src/provider-registry.js'
 import { getSharedProviderExecutionGate, resetSharedProviderExecutionGates, updateSharedProviderExecutionGate } from '../src/provider-execution-gate.js'
+import { quotaUsed, runRow, seedPlannedProject, snapshotRows } from './provider-batch-harness.js'
 
 /**
  * NEW-3: `ProviderExecutionGate` holds the per-provider concurrency and
@@ -147,6 +151,93 @@ function registerQuota(registry: ProviderRegistry, maxConcurrency: number, maxRe
     quotaPolicy: { maxConcurrency, maxRequestsPerMinute, maxRequestsPerDay: 100 },
   })
 }
+
+function seedSweep(db: ReturnType<typeof createClient>, kind: 'Simple' | 'Advanced', count: number) {
+  if (kind === 'Simple') return seedProjectAndRun(db, count)
+  const { projectId } = seedPlannedProject({ db, count, schema: 2, providers: ['gemini'] })
+  const queued = queueRunIfProjectIdle(db, { projectId, runnableProviders: ['gemini'] })
+  if (queued.conflict || queued.refused) throw new Error('expected a runnable sweep')
+  return { projectId, runId: queued.runId }
+}
+
+test.each(['Simple', 'Advanced'] as const)('%s sweeps share newly available capacity with a waiting project', async kind => {
+  const db = createClient(':memory:')
+  migrate(db)
+  onTestFinished(() => { db.$client.close() })
+  const large = seedSweep(db, kind, 16)
+  const peer = seedProjectAndRun(db, 1)
+  const registry = new ProviderRegistry()
+  const runner = new JobRunner(db, registry)
+  const hold = Promise.withResolvers<void>()
+  const started: string[] = []
+  const register = (label: string, maxConcurrency: number) => {
+    registry.register(buildAdapter(() => {
+      started.push(label)
+      return hold.promise
+    }), {
+      provider: 'gemini', apiKey: 'test-key',
+      quotaPolicy: { maxConcurrency, maxRequestsPerMinute: 60, maxRequestsPerDay: 100 },
+    })
+  }
+  register('large', 1)
+  const first = runner.executeRun(large.runId, large.projectId)
+  register('peer', 1)
+  const second = runner.executeRun(peer.runId, peer.projectId)
+  register('reloaded', 3)
+  await new Promise(resolve => setImmediate(resolve))
+  const beforeRelease = [...started]
+  hold.resolve()
+  await Promise.all([first, second])
+
+  // The peer should not wait behind the entire first basket. Both sweeps
+  // still use their original registrations even after a live quota change.
+  expect(beforeRelease.sort()).toEqual(['large', 'large', 'peer'])
+  expect(started.filter(label => label === 'large')).toHaveLength(16)
+  expect(new Set(snapshotRows(db, large.runId).map(row => row.queryText)).size).toBe(16)
+  expect(snapshotRows(db, peer.runId)).toHaveLength(1)
+  expect(quotaUsed(db, large.projectId, 'gemini')).toBe(16)
+  expect(quotaUsed(db, peer.projectId, 'gemini')).toBe(1)
+})
+
+test.each(['cancel', 'breaker'] as const)('%s frees an API sweep waiting for the minute window without charging its remaining queries', async stop => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  onTestFinished(() => vi.useRealTimers())
+  const db = createClient(':memory:')
+  migrate(db)
+  onTestFinished(() => { db.$client.close() })
+  const sweep = seedSweep(db, stop === 'cancel' ? 'Simple' : 'Advanced', 8)
+  const peer = seedProjectAndRun(db, 1)
+  const registry = new ProviderRegistry()
+  const runner = new JobRunner(db, registry)
+  const quotaPolicy = { maxConcurrency: 1, maxRequestsPerMinute: 2, maxRequestsPerDay: 100 }
+  let calls = 0
+  registry.register(buildAdapter(() => {
+    calls++
+    if (stop === 'breaker') throw new Error('Insufficient provider credits')
+  }), { provider: 'gemini', apiKey: 'test-key', quotaPolicy })
+  const first = runner.executeRun(sweep.runId, sweep.projectId)
+  await vi.advanceTimersByTimeAsync(0)
+  if (stop === 'cancel') {
+    db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: new Date().toISOString() }).where(eq(runs.id, sweep.runId)).run()
+    await runner.cancelRunBatches(sweep.runId, sweep.projectId)
+    await vi.advanceTimersByTimeAsync(0)
+  }
+  const chargedAtStop = quotaUsed(db, sweep.projectId, 'gemini')
+  // One extra token should go to the peer, even before the window rolls.
+  registerQuota(registry, 1, 3)
+  const second = runner.executeRun(peer.runId, peer.projectId)
+  await vi.advanceTimersByTimeAsync(59_999)
+  const peerStatus = runRow(db, peer.runId).status
+  await vi.runAllTimersAsync()
+  await Promise.all([first, second])
+
+  expect(chargedAtStop).toBe(2)
+  expect(calls).toBe(2)
+  expect(peerStatus).toBe(RunStatuses.completed)
+  expect(quotaUsed(db, peer.projectId, 'gemini')).toBe(1)
+  expect(runRow(db, sweep.runId).status).toBe(stop === 'cancel' ? RunStatuses.cancelled : RunStatuses.failed)
+  expect(snapshotRows(db, sweep.runId)).toHaveLength(stop === 'cancel' ? 2 : 0)
+})
 
 test('one ChatGPT tab stays exclusive across quota updates and canceled requests never spend a dispatch', async () => {
   const gate = getSharedProviderExecutionGate('cdp:chatgpt', 3, 2)

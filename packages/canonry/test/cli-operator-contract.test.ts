@@ -1,9 +1,9 @@
-import { describe, it, beforeEach, afterEach, expect } from 'vitest'
+import { describe, it, beforeEach, afterEach, expect, vi } from 'vitest'
 import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import { RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
+import { RunKinds, RunStatuses, RunTriggers, SchedulableRunKinds, refreshKinds } from '@canonry/canonry-contracts'
 import { createClient, migrate, apiKeys, queries, querySnapshots, runs } from '@canonry/canonry-db'
 import { createServer } from '../src/server.js'
 import { ApiClient } from '../src/client.js'
@@ -473,6 +473,80 @@ describe('operator CLI contract', () => {
     const removeParsed = parseJsonOutput(removeResult.stdout) as { project: string; removed: boolean }
     expect(removeParsed.project).toBe('test-proj')
     expect(removeParsed.removed).toBe(true)
+  })
+
+  it('changes refresh schedule timing while keeping each paused schedule paused', async ({ onTestFinished }) => {
+    const forward = globalThis.fetch
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (!(input instanceof Request) || input.method !== 'PUT') return forward(input, init)
+      // A 7.172.0 server defaults omitted enabled to true, including on edits.
+      const body = await input.clone().json() as Record<string, unknown>
+      return forward(input, { body: JSON.stringify({ enabled: true, ...body }) })
+    })
+    onTestFinished(() => { spy.mockRestore() })
+    for (const kind of [...refreshKinds, SchedulableRunKinds['data-refresh']]) {
+      const previous = await client.putSchedule('test-proj', { kind, preset: 'daily', timezone: 'America/New_York', enabled: false })
+      const result = await invokeCli(['schedule', 'set', 'test-proj', '--kind', kind, '--preset', 'weekly', '--format', 'json'])
+
+      expect(result.exitCode, kind).toBeUndefined()
+      expect(parseJsonOutput(result.stdout), kind).toMatchObject({
+        id: previous.id, kind, preset: 'weekly', timezone: 'America/New_York', enabled: false, nextRunAt: null,
+      })
+    }
+  })
+
+  it('preserves a refresh schedule created by another writer after the CLI reads an empty slot', async () => {
+    const kind = SchedulableRunKinds['gbp-sync']
+    const args = ['schedule', 'set', 'test-proj', '--kind', kind, '--preset', 'weekly', '--format', 'json']
+    const forward = globalThis.fetch
+    const requestSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const response = await forward(input, init)
+      if (input instanceof Request && input.method === 'GET' && new URL(input.url).pathname === '/api/v1/projects/test-proj/schedule') {
+        expect(response.status).toBe(404)
+        await client.putSchedule('test-proj', { kind, preset: 'daily', enabled: false })
+      }
+      return response
+    })
+    const result = await invokeCli(args).finally(() => requestSpy.mockRestore())
+    const winner = await client.getSchedule('test-proj', kind)
+
+    expect(result.exitCode).toBe(1)
+    expect(JSON.parse(result.stderr)).toMatchObject({
+      error: {
+        code: 'SCHEDULE_VERSION_CONFLICT',
+        details: { expectedUpdatedAt: null, actualUpdatedAt: winner.updatedAt },
+      },
+    })
+    expect(winner).toMatchObject({ preset: 'daily', enabled: false })
+
+    await client.deleteSchedule('test-proj', kind, winner.updatedAt)
+    const created = await invokeCli(args)
+    expect(created.exitCode).toBeUndefined()
+    expect(parseJsonOutput(created.stdout)).toMatchObject({ kind, preset: 'weekly', enabled: true })
+  })
+
+  it('aborts the refresh schedule edit when the current state cannot be read', async () => {
+    const kind = SchedulableRunKinds['ads-sync']
+    const args = ['schedule', 'set', 'test-proj', '--kind', kind, '--preset', 'weekly', '--format', 'json']
+    const before = await client.putSchedule('test-proj', { kind, preset: 'daily', enabled: false })
+    const forward = globalThis.fetch
+    const requestSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (input instanceof Request && input.method === 'GET' && new URL(input.url).pathname === '/api/v1/projects/test-proj/schedule') {
+        return Response.json({ error: { code: 'INTERNAL_ERROR', message: 'Schedule read unavailable' } }, { status: 500 })
+      }
+      return forward(input, init)
+    })
+    const failed = await invokeCli(args).finally(() => requestSpy.mockRestore())
+
+    expect(failed.exitCode).toBe(2)
+    expect(JSON.parse(failed.stderr)).toMatchObject({
+      error: { code: 'INTERNAL_ERROR', message: 'Schedule read unavailable' },
+    })
+    expect(await client.getSchedule('test-proj', kind)).toEqual(before)
+
+    const saved = await invokeCli(args)
+    expect(saved.exitCode).toBeUndefined()
+    expect(parseJsonOutput(saved.stdout)).toMatchObject({ kind, preset: 'weekly', enabled: false })
   })
 
   it('prints a JSON usage error for schedule set without a timing option', async () => {

@@ -8,6 +8,7 @@ import {
   AdsOperationStates,
   MIN_PCT_BASE,
   GBP_REVIEWER_MATCH_HEADER,
+  INTEGRATION_SCHEDULES_HEADER,
   OPERATIONAL_LOG_FIELDS_HEADER,
   PROVIDER_ACCOUNT_FAILURE_STREAK,
   PROVIDER_ACCOUNT_RETRY_HOURS,
@@ -1874,7 +1875,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'get',
     path: '/api/v1/projects/{name}/visibility-report',
     summary: 'Read a consistently scoped AI visibility report',
-    description: 'Stored official evidence only. Summary, trend, queries and competitor metrics use one selection and server-owned denominators. All classes returns separate populations, never a pooled rate. Market scopes select frozen execution edges; groups remain property collections. Research and probe answers are excluded. Material plan changes retain the prior measured definition until a new sweep.',
+    description: 'Stored official evidence only. Summary, trend, queries and competitor metrics use one selection and server-owned denominators. With queryClass=all, a selected Simple sweep also returns engine coverage across all queries in allQueryProviders. Market scopes select frozen execution edges. Groups remain property collections. Research and probe answers are excluded. Material plan changes retain the prior measured definition until a new sweep.',
     tags: ['measurement-plans'],
     parameters: [
       nameParameter,
@@ -1882,7 +1883,7 @@ const routeCatalog: OpenApiOperation[] = [
       { name: 'scope', in: 'query', description: 'A project, property collection, frozen market edge set, or property.', schema: { type: 'string', enum: ['project', 'group', 'market', 'property'], default: 'project' } },
       { name: 'scopeKey', in: 'query', description: 'Stable scope key. Required for non-project scopes.', schema: stringSchema },
       { name: 'marketKey', in: 'query', description: 'Limit project, group, or property results to the exact frozen market edges. Omit when scope is market.', schema: stringSchema },
-      { name: 'queryClass', in: 'query', description: 'All returns independent populations, never pooled coverage.', schema: { type: 'string', enum: ['non-brand', 'branded', 'unknown', 'all'], default: 'non-brand' } },
+      { name: 'queryClass', in: 'query', description: 'All returns separate populations and, for a selected Simple sweep, engine totals across all queries.', schema: { type: 'string', enum: ['non-brand', 'branded', 'unknown', 'all'], default: 'non-brand' } },
       ...Object.entries({ provider: 'Exact answer engine.', model: 'Exact observed model.', location: 'Exact location label, or none for no location.', from: 'Inclusive ISO start time.', to: 'Inclusive ISO end time.', runId: 'Exact official measured run, independent of browser drawer state.', queryKey: 'Exact query-context key for answer detail.', queryId: 'Tracked query identity for answer detail; mutually exclusive with queryKey.', cursor: 'Opaque page cursor. Reuse with the identical selection.', search: 'Query list search only. Does not change summary or trend denominators.' }).map(([name, description]) => ({ name, in: 'query' as const, description, schema: stringSchema })),
       { name: 'revision', in: 'query', description: 'Exact frozen measurement revision.', schema: { type: 'integer', minimum: 1 } },
       { name: 'limit', in: 'query', description: 'Maximum query or answer rows per page.', schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } },
@@ -1892,6 +1893,7 @@ const routeCatalog: OpenApiOperation[] = [
       400: errorResponse('Invalid selection. mode=simple without runId on a project with an active v2 plan is 400; use mode advanced or omit mode.'),
       404: errorResponse('Project, scope, revision, or run not found.'),
       409: errorResponse('The evidence changed while paging.'),
+      429: errorResponse('The large visibility report queue is full. Retry shortly.'),
     },
   },
   {
@@ -2988,7 +2990,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'get',
     path: '/api/v1/projects/{name}/competitor-suggestions',
     summary: 'Suggest competitors from stored evidence',
-    description: 'Returns evidence-backed competitor candidates from stored answer text and same-answer cited domains. This is a stored-evidence read: it never calls a provider, discovery, live classification, or write path. A cited domain without answer naming is excluded as a source, and queryClass defaults to non-brand for Advanced frozen assignments or a usable Simple project brand alias, and pooled all otherwise. Advanced scope defaults to all markets; groupKey selects one market.',
+    description: 'Returns competitor candidates backed by saved answers and sources. Simple projects also return mostMentioned, ranked by distinct answers before the limit. A name can appear without a known site, in which case domain and citingAnswers are null. mentionTotals counts the project and all detected competitors once per brand per answer before limit and minAnswers. The tracked comparison stays separate. No provider calls or writes. The default query class is non-brand for Advanced frozen assignments or a usable Simple project brand alias, and pooled all otherwise. Advanced scope defaults to all markets. Use groupKey to select one market.',
     tags: ['competitors'],
     parameters: [
       nameParameter,
@@ -4076,7 +4078,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'put',
     path: '/api/v1/projects/{name}/schedule',
     summary: 'Create or update a schedule',
-    description: 'Provide exactly one of preset, cron, or recurrence. Calendar recurrence repeats every N local calendar days from startDate at time in the IANA timezone; it retains the anchor across daylight-saving changes.',
+    description: 'Provide exactly one of preset, cron, or recurrence. Calendar recurrence repeats every N local calendar days from startDate at time in the IANA timezone; it retains the anchor across daylight-saving changes. Omit enabled to keep the state of an existing refresh. A new integration schedule takes over its job from data-refresh while enabled. Pre-upgrade GBP and ChatGPT Ads pairs keep both times.',
     tags: ['schedules'],
     parameters: [nameParameter, scheduleKindQueryParameter],
     requestBody: {
@@ -4120,7 +4122,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Schedule updated.', 'ScheduleDto'),
       201: jsonResponse('Schedule created.', 'ScheduleDto'),
       400: errorResponse('Invalid payload (e.g. sourceId missing for kind=traffic-sync, providers set for kind=traffic-sync, or siteAudit set for a kind other than site-audit).'),
-      409: errorResponse('The schedule changed since the caller loaded it.'),
+      409: errorResponse('The schedule changed since it was loaded or a legacy MCP adapter tried to resume a paused refresh.'),
     },
   },
   {
@@ -4128,7 +4130,13 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/schedules',
     summary: 'List schedules',
     tags: ['schedules'],
-    parameters: [nameParameter],
+    parameters: [
+      nameParameter,
+      {
+        name: INTEGRATION_SCHEDULES_HEADER, in: 'header', required: false, schema: { type: 'string' },
+        description: 'Set to true to include the seven independent integration kinds added in 7.200.0. By default the list contains only kinds supported by 7.172.0.',
+      },
+    ],
     responses: {
       200: jsonArrayResponse('Schedules returned.', 'ScheduleDto'),
     },
@@ -7977,6 +7985,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('GA4 sync completed.', 'GA4SyncResponseDto'),
       400: errorResponse('GA4 is not connected.'),
       404: errorResponse('Project not found.'),
+      409: errorResponse('RUN_CANCELLED: the run was cancelled during the sync (details.reason cancelled, details.runId). Data it saved before then stays saved.'),
     },
   },
   {

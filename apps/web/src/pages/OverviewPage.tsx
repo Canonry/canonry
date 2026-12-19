@@ -15,6 +15,7 @@ import { SegmentedRadioGroup } from '../components/shared/SegmentedRadioGroup.js
 import { Card } from '../components/ui/card.js'
 import { ProjectMark, projectMarkColor } from '../components/shared/ProjectMark.js'
 import { SentimentOverviewMetric } from '../components/shared/SentimentOverviewMetric.js'
+import { StatusBadge } from '../components/shared/StatusBadge.js'
 import { heyClient, isEmbed, isPublicDemo } from '../api.js'
 import { useDashboardOverview as useDashboard } from '../queries/use-dashboard-overview.js'
 import { useAccount } from '../contexts/account-context.js'
@@ -327,7 +328,9 @@ function OverviewProjectCard({ project, index, showDate, competitorsSet, pending
   competitorsSet: boolean | undefined
 }) {
   const name = project.project.displayName || project.project.name
-  const otherPopulations = project.mentionPopulations?.filter(population => population.queryClass !== 'non-brand' && population.answerCount > 0) ?? []
+  const embedded = isEmbed()
+  // An embed has no class breakdowns.
+  const otherPopulations = embedded ? [] : project.mentionPopulations?.filter(population => population.queryClass !== 'non-brand' && population.answerCount > 0) ?? []
   const checkedAt = project.whatChanged?.latestCheck?.createdAt
   const unavailable = !pending && project.missingOverview
   const pressure = project.hasMeasurement === false ? 'Not measured' : competitorsSet === false ? 'No competitors set' : project.competitorPressureLabel
@@ -346,7 +349,10 @@ function OverviewProjectCard({ project, index, showDate, competitorsSet, pending
           {!pending && project.providerCoverage && <p className="text-label-12 text-caution">{project.providerCoverage}</p>}
         </div>
         {unavailable ? <span className="col-end-[-1] col-start-2 text-right text-caution">Check unavailable</span> : <>
-          {signals.map(({ value, label }) => {
+          {embedded ? <span className="col-span-2 justify-self-end">
+            {pending ? <div className="skeleton-text-sm w-16" aria-busy="true" />
+              : project.lastRun.createdAt ? <StatusBadge status={project.lastRun.status} /> : <span className="text-secondary">No runs yet</span>}
+          </span> : signals.map(({ value, label }) => {
             if (pending) return <div key={value} className="skeleton-text-sm w-12" aria-busy="true" />
             const coverage = nonBrand(project, value)
             const excluded = coverage && excludedAnswersLabel(coverage, value === 'mentionCoverage' ? 'mentioned' : 'cited')
@@ -385,7 +391,7 @@ function OverviewProjectCard({ project, index, showDate, competitorsSet, pending
             <SentimentOverviewMetric value={project.sentiment} />
           </div>
           <div className="project-details-stats">
-            {signals.map(({ value }) => <CoverageCell key={value} project={project} signal={value} />)}
+            {!embedded && signals.map(({ value }) => <CoverageCell key={value} project={project} signal={value} />)}
             <div className="project-row-stat project-pressure-stat">
               <div className="metric-inline-block">
                 <p className="metric-inline-label">Competitors cited</p>
@@ -565,16 +571,19 @@ export function OverviewPage() {
                   onChange={event => { setSort(event.target.value); table.setPage(1) }}>
                   <option value="default">Sort by</option>
                   <option value="name">Project name</option>
-                  <option value="mention-high">Most mentioned</option>
-                  <option value="mention-low">Least mentioned</option>
-                  <option value="citation-high">Most cited</option>
-                  <option value="citation-low">Least cited</option>
+                  {/* These sort by non-brand rates, which an embed does not show. */}
+                  {!isEmbed() && <>
+                    <option value="mention-high">Most mentioned</option>
+                    <option value="mention-low">Least mentioned</option>
+                    <option value="citation-high">Most cited</option>
+                    <option value="citation-low">Least cited</option>
+                  </>}
                 </select>
                 {filtersActive && <Button variant="ghost" onClick={resetFilters}>Reset</Button>}
               </div>}
             </div>
             <div aria-hidden className="project-columns project-labels">
-              <span>Project</span><span>Mentioned</span><span>Cited</span>
+              <span>Project</span>{isEmbed() ? <span className="col-span-2">Last run</span> : <><span>Mentioned</span><span>Cited</span></>}
               <span className="pressure-summary">Competitors cited</span>
               {!sharedDate && <span className="check-date">Latest check</span>}
             </div>

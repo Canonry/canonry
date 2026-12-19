@@ -9,6 +9,7 @@ import { RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
 import { bingCoverageSnapshots, bingUrlInspections, createClient, migrate, projects, runs } from '@canonry/canonry-db'
 import { BingApiError } from '@canonry/canonry-integration-bing'
 import { BING_INSPECT_RUN_MAX_URLS, executeBingInspectSitemap } from '../src/bing-inspect-sitemap.js'
+import { runBingJob } from '../src/bing-job-lane.js'
 import type { CanonryConfig } from '../src/config.js'
 
 const trackEvent = vi.hoisted(() => vi.fn())
@@ -124,6 +125,113 @@ describe('executeBingInspectSitemap', () => {
     }).run()
     return runId
   }
+
+  it('claims receipts after the Bing lane wait and skips cancelled or repeated dispatches', async () => {
+    const url = 'https://harborline-coatings.example.com/'
+    const sitemap = await startSitemapServer({ '/sitemap.xml': `<urlset><url><loc>${url}</loc></url></urlset>` })
+    server = sitemap.server
+    const bing = await import('@canonry/canonry-integration-bing')
+    const getUrlInfo = vi.spyOn(bing, 'getUrlInfo').mockResolvedValue({ Url: url, HttpStatus: 200 })
+    const config = buildConfig('harborline-coatings.example.com', sitemap.baseUrl)
+    const cancelledRun = await queueRun()
+    const liveRun = await queueRun()
+    trackEvent.mockClear()
+    const gate = Promise.withResolvers<void>()
+    const lane = runBingJob(db, config, projectId, 'sync', () => gate.promise)
+    const dispatch = (runId: string) => runBingJob(db, config, projectId, 'inspect', () =>
+      executeBingInspectSitemap(db, runId, projectId, {
+        config,
+        sitemapUrl: `${sitemap.baseUrl}/sitemap.xml`,
+        pacedDeps: { sleep: async () => {}, jitter: () => 0 },
+      }),
+    )
+    const work = Promise.all([dispatch(cancelledRun), dispatch(liveRun), dispatch(liveRun)])
+    const finishedAt = new Date().toISOString()
+    db.update(runs).set({ status: RunStatuses.cancelled, finishedAt }).where(eq(runs.id, cancelledRun)).run()
+    gate.resolve()
+    await lane
+    await expect(work).resolves.toEqual([false, true, false])
+    expect(getUrlInfo).toHaveBeenCalledExactlyOnceWith('bing-test-key', sitemap.baseUrl, url)
+    expect(db.select().from(runs).where(eq(runs.id, cancelledRun)).get()).toMatchObject({
+      status: RunStatuses.cancelled, startedAt: null, finishedAt,
+    })
+    expect(db.select().from(bingCoverageSnapshots).all()).toMatchObject([{ syncRunId: liveRun }])
+    // A run cancelled before its claim never started, so only the live run reports.
+    expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed').map(([, props]) => props)).toEqual([
+      expect.objectContaining({ status: 'succeeded' }),
+    ])
+  })
+
+  it('stops a cancelled inspection before saving a late response or requesting another URL', async () => {
+    const sitemap = await startSitemapServer({
+      '/sitemap.xml': '<urlset><url><loc>https://harborline-coatings.example.com/</loc></url><url><loc>https://harborline-coatings.example.com/about</loc></url></urlset>',
+    })
+    server = sitemap.server
+    const runId = await queueRun()
+    trackEvent.mockClear()
+    const bing = await import('@canonry/canonry-integration-bing')
+    const getUrlInfo = vi.spyOn(bing, 'getUrlInfo').mockImplementation(async (_key, _site, url) => {
+      db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: new Date().toISOString() }).where(eq(runs.id, runId)).run()
+      return { Url: url, HttpStatus: 200 }
+    })
+    await expect(executeBingInspectSitemap(db, runId, projectId, {
+      config: buildConfig('harborline-coatings.example.com', sitemap.baseUrl),
+      sitemapUrl: sitemap.baseUrl + '/sitemap.xml', pacedDeps: { sleep: async () => {}, jitter: () => 0 },
+    })).resolves.toBe(false)
+    expect(getUrlInfo).toHaveBeenCalledOnce()
+    expect(db.select().from(bingUrlInspections).all()).toEqual([])
+    expect(db.select().from(bingCoverageSnapshots).all()).toEqual([])
+    expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed').map(([, props]) => props)).toEqual([expect.objectContaining({ status: 'cancelled', reasonCode: 'CANCELLED_BY_USER' })])
+  })
+
+  it('reports an inspection cancelled while it waits for the Bing rate gate as cancelled, before any Bing request', async () => {
+    const sitemap = await startSitemapServer({
+      '/sitemap.xml': '<urlset><url><loc>https://harborline-coatings.example.com/</loc></url></urlset>',
+    })
+    server = sitemap.server
+    const runId = await queueRun()
+    trackEvent.mockClear()
+    const bing = await import('@canonry/canonry-integration-bing')
+    const crawlIssues = vi.spyOn(bing, 'getCrawlIssues').mockResolvedValue([])
+    const getUrlInfo = vi.spyOn(bing, 'getUrlInfo').mockResolvedValue({ Url: 'https://harborline-coatings.example.com/', HttpStatus: 200 })
+    let waits = 0
+    // The gate waits before every request; the first wait is the one before the crawl-issues request.
+    const sleep = async () => {
+      if (waits++ === 0) db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: new Date().toISOString() }).where(eq(runs.id, runId)).run()
+    }
+    await expect(executeBingInspectSitemap(db, runId, projectId, {
+      config: buildConfig('harborline-coatings.example.com', sitemap.baseUrl),
+      sitemapUrl: sitemap.baseUrl + '/sitemap.xml', pacedDeps: { sleep, jitter: () => 0 },
+    })).resolves.toBe(false)
+    expect(waits).toBe(1)
+    expect(crawlIssues).not.toHaveBeenCalled()
+    expect(getUrlInfo).not.toHaveBeenCalled()
+    expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed').map(([, props]) => props)).toEqual([expect.objectContaining({ status: 'cancelled', reasonCode: 'CANCELLED_BY_USER' })])
+  })
+
+  it('reports an inspection whose last URL fails after a cancel as cancelled, and writes no coverage snapshot', async () => {
+    const sitemap = await startSitemapServer({
+      '/sitemap.xml': '<urlset><url><loc>https://harborline-coatings.example.com/ok</loc></url><url><loc>https://harborline-coatings.example.com/fail</loc></url></urlset>',
+    })
+    server = sitemap.server
+    const runId = await queueRun()
+    trackEvent.mockClear()
+    const bing = await import('@canonry/canonry-integration-bing')
+    vi.spyOn(bing, 'getUrlInfo').mockImplementation(async (_key, _site, url) => {
+      if (!url.endsWith('/fail')) return { Url: url, HttpStatus: 200, DocumentSize: 1000 }
+      db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: new Date().toISOString() }).where(eq(runs.id, runId)).run()
+      throw new Error('Bing API error')
+    })
+    await expect(executeBingInspectSitemap(db, runId, projectId, {
+      config: buildConfig('harborline-coatings.example.com', sitemap.baseUrl),
+      sitemapUrl: sitemap.baseUrl + '/sitemap.xml', pacedDeps: { sleep: async () => {}, jitter: () => 0 },
+    })).resolves.toBe(false)
+    expect(db.select().from(runs).where(eq(runs.id, runId)).get()).toMatchObject({ status: RunStatuses.cancelled, error: null })
+    // The URL inspected before the cancel stays saved; the run's snapshot is never written.
+    expect(db.select().from(bingUrlInspections).all().map((row) => row.url)).toEqual(['https://harborline-coatings.example.com/ok'])
+    expect(db.select().from(bingCoverageSnapshots).all()).toEqual([])
+    expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed').map(([, props]) => props)).toEqual([expect.objectContaining({ status: 'cancelled', reasonCode: 'CANCELLED_BY_USER' })])
+  })
 
   it('discovers sitemap URLs missing from the tracked set, inspects each, and writes a coverage snapshot', async () => {
     // Seed: only 2 of the 4 sitemap URLs are tracked (issue #352 scenario —

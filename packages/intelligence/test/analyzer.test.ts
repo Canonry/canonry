@@ -79,25 +79,34 @@ describe('analyzeRuns', () => {
     expect(gainInsight.recommendation?.action).toBe('monitor')
   })
 
-  it('attaches competitor cause analysis to regression insights', () => {
+  it('keeps regression causes separate by query and provider and prefers the first tracked rival across locations', () => {
+    const query = 'roof repair phoenix'
+    const other = 'roof coating phoenix'
     const prev = makeRun({
       runId: 'run_001',
       snapshots: [
-        { query: 'k1', provider: 'chatgpt', cited: true },
+        { query, provider: 'chatgpt', cited: true, location: 'Phoenix' },
+        { query, provider: 'gemini', cited: true },
+        { query: other, provider: 'chatgpt', cited: true },
       ],
     })
     const curr = makeRun({
       runId: 'run_002',
       snapshots: [
-        { query: 'k1', provider: 'chatgpt', cited: false, citedCompetitorDomains: ['rival.com'] },
+        { query, provider: 'chatgpt', cited: false, location: 'Phoenix', citedDomains: ['phoenix.gov'] },
+        { query, provider: 'gemini', cited: false, citedDomains: ['angi.com'] },
+        { query: other, provider: 'chatgpt', cited: false },
+        { query, provider: 'chatgpt', cited: false, location: 'Tempe', citedCompetitorDomains: ['rival.com'] },
+        { query, provider: 'chatgpt', cited: false, location: 'Mesa', citedCompetitorDomains: ['second.com'] },
       ],
     })
 
     const result = analyzeRuns(curr, prev)
-    const regInsight = result.insights.find(i => i.type === 'regression')!
-    expect(regInsight.cause).toBeDefined()
-    expect(regInsight.cause!.cause).toBe('competitor_gain')
-    expect(regInsight.cause!.competitorDomain).toBe('rival.com')
+    expect(result.insights.map(i => i.cause)).toMatchObject([
+      { cause: 'competitor_gain', competitorDomain: 'rival.com' },
+      { cause: 'third_party_displacement', details: expect.stringContaining('angi.com') },
+      { cause: 'unknown' },
+    ])
   })
 
   it('returns no regressions or gains when runs are identical', () => {

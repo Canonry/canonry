@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { AppError, connectSteps, describeError, describeFetchError, googleOAuthNotConfigured, googleOAuthSetupSteps, integrationNotConnected, isFetchTransportError, isProviderRateLimited, isTransientNetworkError, noProvider, noSnapshotProvider, notConnectedRefusal, notFound, PROVIDER_SETUP_STEPS, providerError, providerRateLimited, queryTrackingPreviewStale, quotaExceeded, researchDailyLimitExceeded, runInProgress, trackedQueriesLockedByRun, validationError, webAnalyticsNotConnected } from '../src/errors.js'
+import { AppError, connectSteps, describeError, describeFetchError, googleOAuthNotConfigured, googleOAuthSetupSteps, integrationNotConnected, isFetchTransportError, isProviderRateLimited, isTransientNetworkError, noProvider, noSnapshotProvider, notConnectedRefusal, notFound, PROVIDER_SETUP_STEPS, providerError, providersNotApplicable, providerRateLimited, queryTrackingPreviewStale, quotaExceeded, researchDailyLimitExceeded, runInProgress, trackedQueriesLockedByRun, validationError, webAnalyticsNotConnected } from '../src/errors.js'
 
 describe('describeError', () => {
   it('returns the message of an Error', () => {
@@ -229,6 +229,14 @@ describe('research errors', () => {
 // branches on details: both carry the cause and the next step. The dashboard
 // shows these messages too, so the plain step comes first and the CLI follows.
 describe('errors that name their cause and next step', () => {
+  it('providersNotApplicable names the kind, then says to send no providers, keeping the validation code', () => {
+    const remediation = 'Send the schedule without providers. From the CLI: leave out `--provider`.'
+    const error = providersNotApplicable('site-audit')
+    expect(error).toMatchObject({ code: 'VALIDATION_ERROR', statusCode: 400 })
+    expect(error.message).toBe(`"providers" is not valid for kind "site-audit". ${remediation}`)
+    expect(error.details).toEqual({ reason: 'providers-not-applicable', kind: 'site-audit', remediation })
+  })
+
   it('runInProgress names the run, says wait or cancel, then gives the CLI, keeping the code', () => {
     const error = runInProgress('demo', 'answer-visibility', 'run-7')
     expect(error.code).toBe('RUN_IN_PROGRESS')

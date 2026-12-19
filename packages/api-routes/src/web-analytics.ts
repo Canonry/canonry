@@ -11,6 +11,7 @@ import {
   RatioUnits,
   RunKinds,
   RunStatuses,
+  RunTriggers,
   WEB_ANALYTICS_DEFAULT_WINDOW,
   WEB_ANALYTICS_OTHER_LANDING_PAGES,
   WEB_ANALYTICS_UNKNOWN_LANDING_PAGE,
@@ -113,6 +114,8 @@ export interface WebAnalyticsRoutesOptions {
   /** HTTP for provider calls, and the retry wait. Defaults to `fetch` and real timers. */
   webAnalyticsTransport?: Pick<WebAnalyticsTransportOptions, 'fetchImpl' | 'sleep' | 'timeoutMs'>
   claimScheduledSync?: ScheduledSyncClaim
+  /** Recheck the claimed schedule before a later connection starts. */
+  canContinueScheduledSync?: () => boolean
   now?: () => Date
 }
 
@@ -716,7 +719,11 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
     const trigger = syncRunTrigger(opts.claimScheduledSync, project.name, RunKinds['web-analytics-sync'])
     const syncs: WebAnalyticsSyncResult[] = []
     let failure: AppError | undefined
-    for (const stored of selected) {
+    for (const [index, stored] of selected.entries()) {
+      if (index > 0 && trigger === RunTriggers.scheduled && opts.canContinueScheduledSync?.() === false) {
+        failure ??= conflict('Scheduled refresh is no longer current')
+        break
+      }
       try {
         syncs.push(await syncOne(project, stored, parsed.data.days, trigger))
       } catch (err) {

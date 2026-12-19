@@ -5,8 +5,8 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { apiRoutes } from '@canonry/canonry-api-routes'
-import { type ScheduleDto, type SchedulableRunKind, SchedulableRunKinds } from '@canonry/canonry-contracts'
-import { createClient, migrate, projects, schedules, trafficSources } from '@canonry/canonry-db'
+import { isIndependentRefreshKind, isRefreshKind, type ScheduleDto, type SchedulableRunKind, SchedulableRunKinds } from '@canonry/canonry-contracts'
+import { createClient, migrate, projects, schedules, scheduleTableForKind, trafficSources } from '@canonry/canonry-db'
 import { Scheduler } from '../src/scheduler.js'
 
 const NOW = '2026-09-05T12:00:00.000Z'
@@ -112,15 +112,17 @@ test('cron registration advances the latest persisted version, not its captured 
 
 test.each(Object.values(SchedulableRunKinds))('%s ticks and active-run skips never regress the persisted schedule version', (kind) => {
   const { db, scheduler } = harness()
+  const table = scheduleTableForKind(kind)
   if (kind === 'traffic-sync') {
     db.insert(trafficSources).values({
       id: 'source', projectId: 'project', sourceType: 'cloud-run', displayName: 'Test source',
       status: 'connected', configJson: {}, createdAt: NOW, updatedAt: NOW,
     }).run()
   }
-  db.insert(schedules).values({
+  db.insert(table).values({
     id: 'schedule', projectId: 'project', kind, cronExpr: '0 6 * * *',
-    timezone: 'UTC', enabled: true, providers: [], sourceId: kind === 'traffic-sync' ? 'source' : null,
+    timezone: 'UTC', enabled: !isIndependentRefreshKind(kind), integrationEnabled: isIndependentRefreshKind(kind) || null,
+    providers: [], sourceId: kind === 'traffic-sync' ? 'source' : null,
     createdAt: NOW, updatedAt: NOW,
   }).run()
   freezeClock()
@@ -129,7 +131,7 @@ test.each(Object.values(SchedulableRunKinds))('%s ticks and active-run skips nev
   }).triggerRun('schedule', 'project', kind)
 
   trigger()
-  const first = db.select().from(schedules).where(eq(schedules.id, 'schedule')).get()!
+  const first = db.select().from(table).where(eq(table.id, 'schedule')).get()!
   expect(first.updatedAt).toBe('2026-09-05T12:00:00.001Z')
   expect(first.lastRunAt).toBe(NOW)
 
@@ -137,6 +139,16 @@ test.each(Object.values(SchedulableRunKinds))('%s ticks and active-run skips nev
   // reschedule path; the other kinds dispatch their harmless test callbacks.
   vi.setSystemTime(NOW_MS - 60_000)
   trigger()
-  const second = db.select().from(schedules).where(eq(schedules.id, 'schedule')).get()!
-  expect(second.updatedAt).toBe('2026-09-05T12:00:00.002Z')
+  const second = db.select().from(table).where(eq(table.id, 'schedule')).get()!
+  if (isRefreshKind(kind) || kind === SchedulableRunKinds['data-refresh']) {
+    // A callback repeated before the next due instant cannot consume another version.
+    expect(second).toEqual(first)
+    vi.setSystemTime(Date.parse(first.nextRunAt!))
+    trigger()
+    const later = db.select().from(table).where(eq(table.id, 'schedule')).get()!
+    expect(later.updatedAt).toBe(first.nextRunAt)
+    expect(later.nextRunAt).toBe('2026-09-07T06:00:00.000Z')
+  } else {
+    expect(second.updatedAt).toBe('2026-09-05T12:00:00.002Z')
+  }
 })

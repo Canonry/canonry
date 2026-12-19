@@ -1,8 +1,9 @@
 import { sql } from 'drizzle-orm'
-import { blob, check, foreignKey, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import { blob, check, foreignKey, index, integer, primaryKey, real, sqliteTable, sqliteView, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import { isIndependentRefreshKind } from '@canonry/canonry-contracts'
 import type { AgentProviderBackgroundPause, AiReferralEngine, WebAnalyticsSignal, IndexNowSubmissionOutcome, IndexNowSubmissionSource } from '@canonry/canonry-contracts'
 import type { AgentJourneyCorrelationBasis, AgentTrustReason, StoredAgentTrust, CompetitorAutoAlias as StoredCompetitorAutoAlias, CompetitorAutoAliasMode, ConfigSource, ProviderAccountStreak, ProviderBatchRequestOutcome, ProviderBatchStatus, ProviderDispatchMode, ProviderDispatchModesMap, RunProviderFailure, RunSyncSummary, SiteCrawlIssueEvidence, SiteCrawlSiteDto, SnapshotUsage, SocialMonitorPlatform, SocialPlatform, VerificationStatus } from '@canonry/canonry-contracts'
-import type { CalendarRecurrence, AdsActivationEntityType, AdsActivationGrantState, AdsActivationManifest, AdsOperationStepState, AdsReconcileFields, BacklinkSource, ContentBriefDto, ConversionTrackingContract, DiscoveryCompetitorMapEntry, DiscoveryCompetitorType, AiReferralTrafficClass, LocationContext, ProviderModels, ProviderName, SiteAuditCrossCuttingIssueDto, SiteAuditEffectiveRequest, SiteAuditFactorSummaryDto, SiteAuditPageFactorDto, SiteAuditScheduleChecks, MeasurementConfig, GaLeadAttributionScope, GaMeasurementComponentStatus, GaSearchLandingStatus, GaSearchLandingWindow, GoogleAdsCustomerStatus, GoogleAdsSnapshotKind, GoogleAdsSnapshotPayload, GtmSnapshotKind, GtmSnapshotPayload, GbpReviewAlertState, GbpReviewOrigin, GbpReviewsAccess, SimpleMeasurementDefinition, TrafficVerificationManifest } from '@canonry/canonry-contracts'
+import type { RefreshKind, SchedulableRunKind, CalendarRecurrence, AdsActivationEntityType, AdsActivationGrantState, AdsActivationManifest, AdsOperationStepState, AdsReconcileFields, BacklinkSource, ContentBriefDto, ConversionTrackingContract, DiscoveryCompetitorMapEntry, DiscoveryCompetitorType, AiReferralTrafficClass, LocationContext, ProviderModels, ProviderName, SiteAuditCrossCuttingIssueDto, SiteAuditEffectiveRequest, SiteAuditFactorSummaryDto, SiteAuditPageFactorDto, SiteAuditScheduleChecks, MeasurementConfig, GaLeadAttributionScope, GaMeasurementComponentStatus, GaSearchLandingStatus, GaSearchLandingWindow, GoogleAdsCustomerStatus, GoogleAdsSnapshotKind, GoogleAdsSnapshotPayload, GtmSnapshotKind, GtmSnapshotPayload, GbpReviewAlertState, GbpReviewOrigin, GbpReviewsAccess, SimpleMeasurementDefinition, TrafficVerificationManifest } from '@canonry/canonry-contracts'
 
 export const projects = sqliteTable('projects', {
   id: text('id').primaryKey(),
@@ -1095,13 +1096,10 @@ export const oauthTokens = sqliteTable('oauth_tokens', {
   index('idx_oauth_tokens_expires').on(table.expiresAt),
 ])
 
-export const schedules = sqliteTable('schedules', {
+const scheduleColumns = () => ({
   id: text('id').primaryKey(),
   projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
-  // Run kind dispatched by this schedule. Must be a value of `RunKinds` —
-  // currently 'answer-visibility' and 'traffic-sync' are user-facing schedulable kinds.
-  // Defaults to 'answer-visibility' for backward compatibility with rows
-  // created before migration 53.
+  // Default for callers predating migration 53.
   kind: text('kind').notNull().default('answer-visibility'),
   cronExpr: text('cron_expr').notNull(),
   recurrence: text('recurrence', { mode: 'json' }).$type<CalendarRecurrence>(),
@@ -1118,6 +1116,13 @@ export const schedules = sqliteTable('schedules', {
   siteAuditChecks: text('site_audit_checks', { mode: 'json' }).$type<SiteAuditScheduleChecks>(),
   lastRunAt: text('last_run_at'),
   nextRunAt: text('next_run_at'),
+  // A calendar GBP admission stores its recovery digest. Cron stores the
+  // firing timestamp to distinguish older writers and never grants recovery.
+  calendarDispatch: text('calendar_dispatch'),
+  // Legacy schedulers update lastRunAt without reserving integration work.
+  lastRefreshReservedAt: text('last_refresh_reserved_at'),
+  // Independent timers use this flag. A null marker on a legacy timer preserves additive scheduling.
+  integrationEnabled: integer('integration_enabled', { mode: 'boolean' }),
   /**
    * When the schedule last turned on (created enabled, or changed from disabled to enabled);
    * null while it is disabled. Rows written before migration 196 hold null while enabled:
@@ -1126,8 +1131,44 @@ export const schedules = sqliteTable('schedules', {
   enabledAt: text('enabled_at'),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
-}, (table) => [
+})
+
+export const schedules = sqliteTable('schedules', scheduleColumns(), (table) => [
   uniqueIndex('idx_schedules_project_kind').on(table.projectId, table.kind),
+])
+
+// Older servers list every schedules row, including disabled ones, for strict MCP clients.
+export const integrationSchedules = sqliteTable('integration_schedules', scheduleColumns(), (table) => [
+  uniqueIndex('idx_integration_schedules_project_kind').on(table.projectId, table.kind),
+])
+
+export const allSchedules = sqliteView('all_schedules', scheduleColumns()).existing()
+
+/** Write to the physical table so SQLite reports the number of rows a version check matched. */
+export function scheduleTableForKind(kind: SchedulableRunKind) {
+  return isIndependentRefreshKind(kind) ? integrationSchedules : schedules
+}
+
+/** The physical table of a stored row. Only the seven independent refresh kinds
+ * live in integration_schedules, so a kind this build does not know is a legacy row. */
+export function scheduleTableForRow(row: { kind: string }) {
+  return isIndependentRefreshKind(row.kind) ? integrationSchedules : schedules
+}
+
+// Keep the last slot even across schedule deletion/recreation or a change of owner.
+export const scheduledRefreshes = sqliteTable('scheduled_refreshes', {
+  id: text('id').primaryKey(),
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  kind: text('kind').$type<RefreshKind>().notNull(),
+  dueAt: text('due_at').notNull(),
+  scheduleId: text('schedule_id').notNull(),
+  scheduleVersion: text('schedule_version').notNull(),
+  revision: text('revision').notNull(),
+  startedAt: text('started_at'),
+  finishedAt: text('finished_at'),
+}, (table) => [
+  uniqueIndex('idx_scheduled_refresh_owner').on(table.projectId, table.kind),
+  index('idx_scheduled_refresh_pending').on(table.dueAt).where(sql`${table.startedAt} IS NULL AND ${table.finishedAt} IS NULL`),
 ])
 
 /**

@@ -173,11 +173,13 @@ describe('canonry_gsc_sync through the real API route', () => {
       id: expect.any(String), projectId: 'proj-harborline', kind: 'gsc-sync', status: 'completed', trigger: 'manual',
       createdAt: NOW, startedAt: NOW, finishedAt: NOW, syncSummary: summary,
     })
-    // The route's sync asked Google for the requested window, once per report.
+    // The route's sync asked Google for the requested window, once per report,
+    // and checked its run before each page.
+    const runCheck = expect.any(Function)
     expect(fetchSearchAnalyticsMock.mock.calls.map(([, property, opts]) => [property, opts])).toEqual([
-      [PROPERTY, { startDate: '2026-11-20', endDate: '2026-11-30' }],
-      [PROPERTY, { startDate: '2026-11-20', endDate: '2026-11-30', dimensions: ['date'] }],
-      [PROPERTY, { startDate: '2026-11-20', endDate: '2026-11-30', dimensions: ['date', 'query'] }],
+      [PROPERTY, { startDate: '2026-11-20', endDate: '2026-11-30', beforeRequest: runCheck }],
+      [PROPERTY, { startDate: '2026-11-20', endDate: '2026-11-30', dimensions: ['date'], beforeRequest: runCheck }],
+      [PROPERTY, { startDate: '2026-11-20', endDate: '2026-11-30', dimensions: ['date', 'query'], beforeRequest: runCheck }],
     ])
     // The summary counts what is now stored, not what Google sent.
     const runId = String(body.id)

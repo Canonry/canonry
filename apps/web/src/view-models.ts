@@ -147,6 +147,7 @@ export interface CitationInsightVm {
   queryClass?: QueryClass | null
   provider: string
   model: string | null
+  servedModel?: string | null
   location: string | null
   citationState: CitationState
   answerMentioned?: boolean

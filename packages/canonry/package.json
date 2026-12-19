@@ -67,8 +67,10 @@
   },
   "scripts": {
     "build": "pnpm run build:cli && pnpm run build:web",
-    "build:cli": "node --import tsx scripts/copy-agent-assets.ts && tsup",
+    "build:cli": "pnpm run build:cli:dev && node scripts/build-types.mjs",
+    "build:cli:dev": "node --import tsx scripts/copy-agent-assets.ts && tsup",
     "build:web": "node --import tsx build-web.ts",
+    "prepack": "node scripts/check-package.mjs",
     "prepublishOnly": "cp ../../README.md ./README.md && pnpm run build",
     "typecheck": "node ../../scripts/typecheck.mjs --noEmit -p tsconfig.json",
     "test": "vitest run --config ../../vitest.package.config.ts",
@@ -96,7 +98,6 @@
     "graphology-layout-noverlap": "0.4.2",
     "node-cron": "^4.6.0",
     "openai": "^7.40.0",
-    "pdf-lib": "^1.17.1",
     "pino-pretty": "^13.2.0",
     "undici": "^8.12.3",
     "yaml": "^2.9.1",
@@ -137,8 +138,10 @@
     "@canonry/canonry-web": "workspace:*",
     "@modelcontextprotocol/core": "^2.4.0",
     "@modelcontextprotocol/sdk": "^1.32.1",
+    "rolldown": "1.2.14",
+    "rolldown-plugin-dts": "0.30.5",
+    "pdf-lib": "^1.17.1",
     "tsup": "^9.0.0",
-    "tsx": "^4.23.15",
-    "typescript": "6.0.3"
+    "tsx": "^4.23.15"
   }
 }

@@ -62,6 +62,8 @@ Every point uses the same competitors as the period total. Without tracked compe
 Existing competitors remain pinned. Saved sweeps supply historical mentions and citations without new provider requests or changes to provider settings.
 The dashboard defaults to 30 days. The All window includes older evidence.
 
+Simple Embed shows mention share across all queries in the selected period. Each brand counts once per saved answer. The denominator includes the project and all detected competitors, including those below the display limit. This read leaves pins unchanged.
+
 Known direct competitors appear under Observed when the selected history contains matching mentions or citations.
 Unknown domains remain under Other cited sources until discovery classifies them or an operator pins them. Raw recommended names remain under Names observed in answers. Names alone cannot establish a comparison set.
 Ordinary visibility sweeps capture answers and sources, but do not classify unknown domains or create pins.

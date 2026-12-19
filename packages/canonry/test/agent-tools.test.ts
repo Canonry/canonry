@@ -21,6 +21,7 @@ import {
   type ToolContext,
 } from '../src/agent/tools.js'
 import type { ApiClient } from '../src/client.js'
+import { jsonToolResult } from '../src/mcp/results.js'
 
 interface CallLog {
   method: string
@@ -366,8 +367,23 @@ describe('run cancel on a managed install', () => {
   })
 })
 
+// A successful DELETE returns no body. The tool must still report success.
+describe('Aero operations that return no body', () => {
+  it('report the success result the MCP adapter reports after the write succeeds', async () => {
+    const calls: CallLog[] = []
+    const remove = buildAeroStateTools(ctxFor(recordingClient(calls)), { scope: AeroToolScopes.all, managedSweeps: false })
+      .find((t) => t.name === CanonryMcpToolNames.canonry_schedule_delete)
+    if (!remove) throw new Error('canonry_schedule_delete missing')
+    const result = await remove.execute('call-1', { kind: 'data-refresh' })
+    expect(calls.map((c) => c.method)).toEqual(['deleteSchedule'])
+    expect(result.content).toEqual([{ type: 'text', text: '{"ok":true}' }])
+    // MCP answers the same operation with the same text.
+    expect(jsonToolResult(undefined).content).toEqual(result.content)
+  })
+})
+
 // Aero cannot start a paid SEO refresh, so it must not be able to schedule one either.
-describe('seo-sync schedules from Aero', () => {
+describe('operator-owned schedules from Aero', () => {
   function scheduleTool(calls: CallLog[]) {
     const tool = buildAeroStateTools(ctxFor(recordingClient(calls)), { scope: AeroToolScopes.all, managedSweeps: false })
       .find((t) => t.name === CanonryMcpToolNames.canonry_schedule_set)
@@ -380,6 +396,24 @@ describe('seo-sync schedules from Aero', () => {
     await expect(scheduleTool(calls).execute('call-1', { schedule: { kind: 'seo-sync', cron: '0 7 2 * *' } })).rejects.toThrow(SEO_SCHEDULE_REFUSAL)
     await expect(scheduleTool(calls).execute('call-2', { schedule: { kind: 'seo-sync', cron: '0 7 2 * *', enabled: true } })).rejects.toThrow(SEO_SCHEDULE_REFUSAL)
     expect(calls.map((c) => c.method)).not.toContain('putSchedule')
+  })
+
+  it('keeps Bing sitemap schedules with the operator, including combined refreshes and transfers back to the bundle', async () => {
+    const calls: CallLog[] = []
+    const tools = buildAeroStateTools(ctxFor(recordingClient(calls)), { scope: AeroToolScopes.all, managedSweeps: false })
+    const set = tools.find(t => t.name === CanonryMcpToolNames.canonry_schedule_set)!
+    const remove = tools.find(t => t.name === CanonryMcpToolNames.canonry_schedule_delete)!
+    const denied = { code: 'FORBIDDEN', details: { reason: 'operator-schedule-required' } }
+    for (const schedule of [{ kind: 'data-refresh' }, { kind: 'bing-inspect-sitemap' }, { kind: 'bing-inspect-sitemap', enabled: false }]) {
+      await expect(set.execute('set', { schedule: { ...schedule, preset: 'daily' } })).rejects.toMatchObject(denied)
+    }
+    await expect(remove.execute('delete', { kind: 'bing-inspect-sitemap' })).rejects.toMatchObject(denied)
+    expect(calls).toEqual([])
+    await set.execute('pause', { schedule: { kind: 'data-refresh', enabled: false, preset: 'daily' } })
+    const deleted = await remove.execute('delete', { kind: 'data-refresh' })
+    expect(deleted.content).toEqual([{ type: 'text', text: '{"ok":true}' }])
+    await set.execute('set', { schedule: { kind: 'bing-sync', preset: 'daily' } })
+    expect(calls.map(c => c.method)).toEqual(['putSchedule', 'deleteSchedule', 'putSchedule'])
   })
 
   it('still disables a seo-sync schedule and sets other kinds', async () => {

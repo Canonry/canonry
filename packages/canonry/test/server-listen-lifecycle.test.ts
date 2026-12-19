@@ -6,13 +6,16 @@ import path from 'node:path'
 
 import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as google from '@canonry/canonry-integration-google'
 import {
   apiKeys,
   createClient,
+  gbpLocations,
   migrate,
   projects,
   queries,
   queryBasketVersions,
+  runs,
   schedules,
 } from '@canonry/canonry-db'
 
@@ -62,6 +65,82 @@ afterEach(() => {
 })
 
 describe('server listen lifecycle', () => {
+  it.each(['current', 'superseded', 'edited', 'disabled', 'reconnected', 'deselected', 'unmarked', 'running', 'started', 'finished', 'cancelled'])(
+    'recovers only an untouched, never-started calendar GBP run after bind (%s)', async (state) => {
+      const { db, database, projectId, apiKey } = fixture()
+      const due = new Date(Date.now() - 3_600_000).toISOString()
+      const grant = {
+        grantId: 'original', domain: 'existing.example', connectionType: 'gbp' as const,
+        accessToken: 'expired', refreshToken: 'refresh', tokenExpiresAt: due, createdAt: due, updatedAt: due,
+      }
+      const config = {
+        apiUrl: 'http://127.0.0.1:0', database, apiKey, providers: {},
+        google: { clientId: 'client', clientSecret: 'secret', connections: [grant] },
+      }
+      db.insert(gbpLocations).values({
+        id: 'loc', projectId, accountName: 'accounts/1', locationName: 'locations/1',
+        displayName: 'Downtown', selected: true, createdAt: due, updatedAt: due,
+      }).run()
+      db.insert(schedules).values({
+        id: 'gbp', projectId, kind: 'gbp-sync', cronExpr: '', nextRunAt: due, createdAt: due, updatedAt: due,
+        recurrence: { everyDays: 14, startDate: due.slice(0, 10), time: due.slice(11, 16) },
+      }).run()
+      const refresh = vi.spyOn(google, 'refreshAccessToken').mockRejectedValue(new Error('provider offline'))
+      const boot = async () => {
+        const app = await createServer({ config, db, logger: false })
+        try {
+          await app.listen({ host: '127.0.0.1', port: 0 })
+          await waitForServerRuntimeStartup(app)
+        } finally { await app.close() }
+      }
+      try {
+        // Abort the worker claim after the real schedule transaction commits.
+        db.$client.exec(`CREATE TEMP TRIGGER stop_worker BEFORE UPDATE OF status ON runs
+          WHEN NEW.kind = 'gbp-sync' AND NEW.status = 'running' BEGIN SELECT RAISE(ABORT, 'interrupted'); END`)
+        await boot()
+        db.$client.exec('DROP TRIGGER stop_worker')
+        const queued = db.select().from(runs).get()!
+        expect(queued).toMatchObject({ status: 'queued', startedAt: null, trigger: 'scheduled' })
+        expect(refresh).not.toHaveBeenCalled()
+        // A bundled data refresh can queue the same kind at the same instant.
+        if (state === 'current') db.insert(runs).values({ ...queued, id: 'sibling' }).run()
+        if (state === 'edited') db.update(schedules).set({ updatedAt: due }).where(eq(schedules.id, 'gbp')).run()
+        if (state === 'disabled') db.$client.exec("UPDATE schedules SET enabled = 0, recurrence = 'invalid' WHERE id = 'gbp'")
+        if (state === 'reconnected') grant.grantId = 'replacement'
+        if (state === 'deselected') db.update(gbpLocations).set({ selected: false }).run()
+        if (state === 'unmarked') db.update(schedules).set({ calendarDispatch: null }).run()
+        if (state === 'running') db.update(runs).set({ status: 'running', startedAt: due }).run()
+        if (state === 'started') db.update(runs).set({ startedAt: due }).run()
+        if (state === 'finished') db.update(runs).set({ finishedAt: due }).run()
+        if (state === 'cancelled') db.update(runs).set({ status: 'cancelled', finishedAt: due }).run()
+        if (state === 'superseded') {
+          const next = db.select().from(schedules).where(eq(schedules.id, 'gbp')).get()!.nextRunAt!
+          vi.useFakeTimers({ toFake: ['Date'] })
+          vi.setSystemTime(Date.parse(next) + 1000)
+        }
+        await boot()
+        if (state === 'current') await boot()
+        const rows = db.select().from(runs).all()
+        const stale = 'Server restarted while run was in progress'
+        const attempted = expect.stringContaining('provider offline')
+        const other = state === 'current' || state === 'superseded'
+        expect(refresh).toHaveBeenCalledTimes(other ? 1 : 0)
+        expect(rows).toHaveLength(other ? 2 : 1)
+        expect(rows.find(row => row.id === queued.id)).toMatchObject({
+          status: state === 'cancelled' ? 'cancelled' : 'failed',
+          error: state === 'current' ? attempted : state === 'cancelled' ? null : stale,
+        })
+        if (other) expect(rows.find(row => row.id !== queued.id)).toMatchObject({
+          status: 'failed', error: state === 'current' ? stale : attempted,
+        })
+      } finally {
+        vi.useRealTimers()
+        refresh.mockRestore()
+        db.$client.close()
+      }
+    },
+  )
+
   it('does not seed schedules or query baskets when the bind fails', async () => {
     const { db, database, apiKey } = fixture()
     const blocker = net.createServer()

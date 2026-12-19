@@ -1747,9 +1747,9 @@ function spokenMetricLabel(metric: MetricChoice, scope: MentionShareScope): stri
 }
 
 /** The title's ⓘ: what each metric counts, in one line apiece. */
-function trendTitleHelp(scope: MentionShareScope): string {
-  return 'Mentioned = share of answers that name you. Cited = share that link to your site. '
-    + `Mention share = your share of tracked-brand mentions in ${scope === 'non-brand' ? 'non-brand answers' : 'all answers'}.`
+function trendTitleHelp(scope?: MentionShareScope): string {
+  const coverage = 'Mentioned = share of answers that name you. Cited = share that link to your site.'
+  return scope ? `${coverage} Mention share = your share of tracked-brand mentions in ${mentionShareScopeLabel(scope)}.` : coverage
 }
 
 /**
@@ -2362,23 +2362,27 @@ export function VisibilityTrendSection({
   projectLabel?: string
 }) {
   const [window, setWindow] = useState<MetricsWindow>('all')
+  const embedded = isEmbed()
   const [localClass, setLocalClass] = useState<VisibilitySelectionState['queryClass']>('non-brand')
-  const activeClass = selectedClass ?? (queryClassSplit ? localClass : 'all')
+  // An embed reports every query together, with no class split.
+  const activeClass = embedded ? 'all' : selectedClass ?? (queryClassSplit ? localClass : 'all')
   // Clean Simple URLs can resolve to a narrower class than the URL default.
   usePublishAeroView(projectName, { view: 'visibility', selection: {
     ...visibilityReportFirstPageQuery({ measurementScope: 'project', queryClass: activeClass }), mode: 'simple',
   } })
   const unclassified = activeClass === 'unknown'
-  const separateClasses = activeClass === 'all' && (queryClassSplit || SPLIT_CLASSES.some(value => availableQueryClasses?.includes(value)))
+  const separateClasses = !embedded && activeClass === 'all' && (queryClassSplit || SPLIT_CLASSES.some(value => availableQueryClasses?.includes(value)))
   const classOptions = availableQueryClasses
     ? [...QUERY_CLASS_OPTIONS, { value: 'unknown' as const, label: 'Unclassified', description: 'Saved without a query class.' }]
         .filter(option => availableQueryClasses.includes(option.value))
     : QUERY_CLASS_OPTIONS
-  const showsClassControl = availableQueryClasses ? classOptions.length > 1
-    : !unclassified && (queryClassSplit || selectedClass === 'non-brand' || selectedClass === 'branded')
+  const showsClassControl = !embedded && (availableQueryClasses ? classOptions.length > 1
+    : !unclassified && (queryClassSplit || selectedClass === 'non-brand' || selectedClass === 'branded'))
   const [preferredChoice, setChoice] = useState<TrendView>('both')
   // The historical share series only exists for non-brand or unsplit baskets.
-  const choice = preferredChoice === 'mentionShare' && activeClass === 'branded' ? 'both' : preferredChoice
+  // The metrics API keeps it class-specific even on an all-query read, so an
+  // embed, which reports all queries, has none.
+  const choice = preferredChoice === 'mentionShare' && (activeClass === 'branded' || embedded) ? 'both' : preferredChoice
   const both = choice === 'both'
   const metric: MetricChoice = choice === 'both' ? 'mentioned' : choice
   const requestedClass: QueryClassFilter = unclassified || metric === 'mentionShare' ? 'all' : activeClass
@@ -2513,6 +2517,11 @@ export function VisibilityTrendSection({
   const competitorCount = competitorDomains.length
 
   const trendDetails: ReactNode[] = []
+  if (embedded && !error) {
+    for (const { provider, mismatch } of substitutions) {
+      trendDetails.push(<>{providerDisplayName(provider)} answered with <ModelName state={mismatch.served} />. The check requested <ModelName state={mismatch.configured} />.</>)
+    }
+  }
   if (latestRate !== null && latestPlotted) {
     trendDetails.push(<>{both ? 'Latest mentioned' : 'Latest point'}: <strong>{bucketBase(latestPlotted, metric)}</strong></>)
     if (both) trendDetails.push(<>Latest cited: <strong>{bucketBase(latestPlotted, 'cited')}</strong></>)
@@ -2542,14 +2551,14 @@ export function VisibilityTrendSection({
     ...buckets.filter(bucket => basketChangesInBucket(bucket, basketChanges).length > 0).map(bucket => bucket.startDate),
   ])].sort()
 
-  // The figure names its class once. Without the class control the label shows
+  // Outside embeds, the figure names its class once. Without the class control the label shows
   // it ("Mentioned · all queries"), and mention share's label carries its scope;
   // only beside the control, where the label is the bare metric, does the value
   // add the class for a screen reader.
   const readout = latestRate !== null && latestPlotted && (
     <div className="visibility-trend-current">
       <span className="visibility-trend-current-dot" style={{ backgroundColor: headlineDotColor }} aria-hidden="true" />
-      <span className="visibility-trend-current-label">{spokenLabel}{!showsClassControl && metric !== 'mentionShare' ? ` · ${requestedClass} queries` : ''}</span>
+      <span className="visibility-trend-current-label">{spokenLabel}{!embedded && !showsClassControl && metric !== 'mentionShare' ? ` · ${requestedClass} queries` : ''}</span>
       <span className="visibility-trend-current-value">{formatPercent(latestRate)}{showsClassControl && metric !== 'mentionShare' ? <span className="sr-only"> · {requestedClass} queries</span> : null}</span>
       {trend?.rows.length === 1 && <InfoTooltip text="This view has one measurement point. A trend needs at least two comparable points." placement="bottom" />}
       {pointChange !== null && (
@@ -2563,12 +2572,12 @@ export function VisibilityTrendSection({
 
   // Unlike the single-metric view (last plotted point), every cell here
   // describes the same latest check. Never backfill an unmeasured rate.
-  const ranking = mentionShareSummary && (mentionShareSummary.scope !== 'pooled' || activeClass === 'all')
+  const ranking = !embedded && mentionShareSummary && (mentionShareSummary.scope !== 'pooled' || activeClass === 'all')
     && !unclassified && !error && both && (last || metricsQuery.isLoading)
     ? latestRanking(mentionShareSummary, projectLabel || projectName, activeClass === 'branded')
     : undefined
   const pending = !unclassified && metricsQuery.isLoading && !data
-  const showShare = !ranking && competitorCount > 0 && requestedClass !== 'branded'
+  const showShare = !embedded && !ranking && competitorCount > 0 && requestedClass !== 'branded'
   const comparisonBase = both && windowChange && buckets[0] ? formatBucketDayRange(buckets[0]) : null
   const headline = (signal: MetricChoice) => {
     if (!last || !data) return null
@@ -2588,7 +2597,7 @@ export function VisibilityTrendSection({
           {share && requestedClass === 'non-brand' && mentionShareScope === 'non-brand'
             ? <>{metricLabel(signal)}<span className="max-sm:sr-only"> in {mentionShareScopeLabel(mentionShareScope)}</span></>
             : spokenMetricLabel(signal, mentionShareScope)}
-          {!showsClassControl && !share ? ` · ${requestedClass} queries` : ''}
+          {!embedded && !showsClassControl && !share ? ` · ${requestedClass} queries` : ''}
         </span>
         {signal === 'mentioned' && buckets.length === 1 && <InfoTooltip text="This view has one measurement point. A trend needs at least two comparable points." placement="bottom" />}
       </dt>
@@ -2707,6 +2716,7 @@ export function VisibilityTrendSection({
         <p className="text-copy-14 text-secondary">
           {metric === 'mentionShare'
             ? `No answer-text brand mentions for you or tracked competitors in ${mentionShareScopeLabel(mentionShareScope)} in this window yet.`
+            : embedded ? 'No full checks for these queries in this period. Saved answers appear under Query evidence.'
             : requestedClass !== 'all'
               ? `No ${requestedClass} answers in this window.`
               : isDashboardManagedSweeps() ? MANAGED_SWEEPS_COPY : 'Run a check to start tracking citations and mentions over time.'}
@@ -2716,6 +2726,17 @@ export function VisibilityTrendSection({
       // Answers exist, but every one came from an engine without sources:
       // there is no cited point to draw, and a line at 0% would be a miss.
       body = <p className="text-copy-14 text-secondary">{CITATION_NOT_MEASURED_TREND_COPY.window}</p>
+    } else if (embedded && rows.length === 1 && latestPlotted) {
+      body = <div className="space-y-2 text-copy-14 text-secondary">
+        {/* The latest values already sit above the chart in the combined view. */}
+        {!both && (byProviderMode && series.length > 0 ? <ul className="flex flex-wrap gap-x-5 gap-y-1">
+          {series.map(provider => {
+            const point = providerMetricCount(latestPlotted, provider, metric)
+            return point && <li key={provider}>{providerDisplayName(provider)} · {spokenPoint(point, metric)}</li>
+          })}
+        </ul> : <p>{bucketBase(latestPlotted, metric)}</p>)}
+        <p>This period has one data point. A trend needs two comparable points.</p>
+      </div>
     } else if (byProviderMode && series.length === 0) {
       body = (
         <p className="text-copy-14 text-secondary">
@@ -2822,13 +2843,13 @@ export function VisibilityTrendSection({
                   <h3 className="text-heading-16 text-heading">
                     <TrendHeading label={chartClass === 'all' ? 'All queries' : REPORT_CLASS_LABEL[chartClass]} selected={showsClassControl && chartClass === activeClass} />
                   </h3>
-                  <InfoTooltip text={trendTitleHelp(mentionShareScope)} />
+                  <InfoTooltip text={trendTitleHelp(embedded ? undefined : mentionShareScope)} />
                 </div>
                 {latestPlotted ? <p className="av-card-meta">Latest point · {formatBucketDateLabel(latestPlotted)}</p> : null}
               </div>
               <label className="visibility-select">
                 <select aria-label="Metric" aria-describedby={metricDescriptionId} className="visibility-trend-select" value={choice} onChange={event => setChoice(event.target.value as TrendView)}>
-                  {METRIC_OPTIONS.filter(option => option.value !== 'mentionShare' || activeClass !== 'branded').map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+                  {METRIC_OPTIONS.filter(option => option.value !== 'mentionShare' || (activeClass !== 'branded' && !embedded)).map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                 </select>
                 <ChevronDown size={14} aria-hidden="true" />
               </label>
@@ -2854,7 +2875,7 @@ export function VisibilityTrendSection({
           </div>
         </ReportFrame>
         <Disclosure items={trendDetails} />
-        {data && !error && <SubstitutionRows substitutions={substitutions} />}
+        {data && !error && !embedded && <SubstitutionRows substitutions={substitutions} />}
       </section>
       {data && !error ? (
         <WhatChanged

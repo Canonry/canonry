@@ -444,7 +444,7 @@ export function ProjectSettingsSection({
                   </td>
                 </tr>
               ) : null}
-              <tr>
+              {!isEmbed() && <tr>
                 <th scope="row" className={`${rowHeading} align-top @[520px]/details:pt-3.5`}>Search locations</th>
                 <td className={rowValue}>
                   {locationError && (
@@ -530,7 +530,7 @@ export function ProjectSettingsSection({
                     )}
                   </div>
                 </td>
-              </tr>
+              </tr>}
             </tbody>
           </table>
         </div>

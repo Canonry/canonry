@@ -426,12 +426,14 @@ async function fetchAllPages<T>(
   apiKey: string,
   path: string,
   queryPairs: readonly string[],
+  beforeRequest?: () => void,
   maxPages: number = OPENAI_ADS_MAX_PAGES,
 ): Promise<T[]> {
   const items: T[] = []
   let after: string | null = null
 
   for (let page = 0; page < maxPages; page++) {
+    beforeRequest?.()
     const pairs: string[] = after ? [...queryPairs, `after=${encodeURIComponent(after)}`] : [...queryPairs]
     const response: OpenAiAdsListResponse<T> = await adsFetch<OpenAiAdsListResponse<T>>(apiKey, path, pairs)
     items.push(...response.data)
@@ -493,9 +495,9 @@ export async function listConversionEventSettings(apiKey: string): Promise<OpenA
   return fetchAllPages<OpenAiAdsConversionEventSetting>(apiKey, 'conversions/event_settings', [])
 }
 
-export async function listCampaigns(apiKey: string): Promise<OpenAiAdsCampaign[]> {
+export async function listCampaigns(apiKey: string, beforeRequest?: () => void): Promise<OpenAiAdsCampaign[]> {
   validateApiKey(apiKey)
-  return fetchAllPages<OpenAiAdsCampaign>(apiKey, 'campaigns', [])
+  return fetchAllPages<OpenAiAdsCampaign>(apiKey, 'campaigns', [], beforeRequest)
 }
 
 export async function getCampaign(apiKey: string, campaignId: string): Promise<OpenAiAdsCampaign> {
@@ -557,10 +559,10 @@ export async function archiveCampaign(apiKey: string, campaignId: string): Promi
   return adsFetch<OpenAiAdsCampaign>(apiKey, `campaigns/${encodeURIComponent(campaignId)}/archive`, [], 'POST')
 }
 
-export async function listAdGroups(apiKey: string, campaignId: string): Promise<OpenAiAdsAdGroup[]> {
+export async function listAdGroups(apiKey: string, campaignId: string, beforeRequest?: () => void): Promise<OpenAiAdsAdGroup[]> {
   validateApiKey(apiKey)
   validateId(campaignId, 'Campaign id')
-  return fetchAllPages<OpenAiAdsAdGroup>(apiKey, 'ad_groups', [`campaign_id=${encodeURIComponent(campaignId)}`])
+  return fetchAllPages<OpenAiAdsAdGroup>(apiKey, 'ad_groups', [`campaign_id=${encodeURIComponent(campaignId)}`], beforeRequest)
 }
 
 export async function getAdGroup(apiKey: string, adGroupId: string): Promise<OpenAiAdsAdGroup> {
@@ -610,10 +612,10 @@ export async function archiveAdGroup(apiKey: string, adGroupId: string): Promise
   return adsFetch<OpenAiAdsAdGroup>(apiKey, `ad_groups/${encodeURIComponent(adGroupId)}/archive`, [], 'POST')
 }
 
-export async function listAds(apiKey: string, adGroupId: string): Promise<OpenAiAdsAd[]> {
+export async function listAds(apiKey: string, adGroupId: string, beforeRequest?: () => void): Promise<OpenAiAdsAd[]> {
   validateApiKey(apiKey)
   validateId(adGroupId, 'Ad group id')
-  return fetchAllPages<OpenAiAdsAd>(apiKey, 'ads', [`ad_group_id=${encodeURIComponent(adGroupId)}`])
+  return fetchAllPages<OpenAiAdsAd>(apiKey, 'ads', [`ad_group_id=${encodeURIComponent(adGroupId)}`], beforeRequest)
 }
 
 export async function getAd(apiKey: string, adId: string): Promise<OpenAiAdsAd> {
@@ -676,6 +678,7 @@ export async function getAdAccountInsights(
     apiKey,
     'ad_account/insights',
     insightsPairs(opts),
+    undefined,
     insightsMaxPages(opts),
   )
 }
@@ -684,6 +687,7 @@ export async function getCampaignInsights(
   apiKey: string,
   campaignId: string,
   opts?: OpenAiAdsInsightsOptions,
+  beforeRequest?: () => void,
 ): Promise<OpenAiAdsInsightRow[]> {
   validateApiKey(apiKey)
   validateId(campaignId, 'Campaign id')
@@ -691,6 +695,7 @@ export async function getCampaignInsights(
     apiKey,
     `campaigns/${encodeURIComponent(campaignId)}/insights`,
     insightsPairs(opts),
+    beforeRequest,
     insightsMaxPages(opts),
   )
 }
@@ -699,6 +704,7 @@ export async function getAdGroupInsights(
   apiKey: string,
   adGroupId: string,
   opts?: OpenAiAdsInsightsOptions,
+  beforeRequest?: () => void,
 ): Promise<OpenAiAdsInsightRow[]> {
   validateApiKey(apiKey)
   validateId(adGroupId, 'Ad group id')
@@ -706,6 +712,7 @@ export async function getAdGroupInsights(
     apiKey,
     `ad_groups/${encodeURIComponent(adGroupId)}/insights`,
     insightsPairs(opts),
+    beforeRequest,
     insightsMaxPages(opts),
   )
 }

@@ -110,17 +110,27 @@ function MentionShareRows({
     isYou: row.kind === 'project',
   }))
 
+  return <MentionShareTable rows={rows} scope={scope} />
+}
+
+/** The mention-share table. Embed's most-mentioned card reuses it with `brands`
+ *  for its brand-name rows. */
+export function MentionShareTable({ rows, brands = false, scope = 'non-brand' }: {
+  rows: readonly { label: string; mentions: number; share: number; isYou: boolean }[]
+  brands?: boolean
+  scope?: MentionScopeKey
+}) {
   // A real table, not a header div over an unlabelled list. The columns carry
   // meaning that only the visual arrangement was expressing, so a screen reader
   // was reading "9" and "30.0%" with nothing to attach them to. `scope` on each
   // header is what associates them; the bar is decorative and aria-hidden,
   // since its width is the share the next cell already states.
   return (
-    <table className="mention-share-table">
-      <caption className="sr-only">{MENTION_SCOPE_WORD[scope]} brand mentions by domain, most mentioned first</caption>
+    <table className={brands ? 'mention-share-table mention-share-brands' : 'mention-share-table'}>
+      <caption className="sr-only">{brands ? 'Most mentioned competitors' : `${MENTION_SCOPE_WORD[scope]} brand mentions by domain, most mentioned first`}</caption>
       <thead>
         <tr className="mention-share-row mention-share-row-head">
-          <th scope="col" className="mention-share-row-label">Domain</th>
+          <th scope="col" className="mention-share-row-label">{brands ? 'Brand' : 'Domain'}</th>
           <th aria-hidden="true" />
           <th scope="col" className="mention-share-count">
             Mentions
@@ -131,7 +141,7 @@ function MentionShareRows({
       </thead>
       <tbody className="mention-share-rows">
         {rows.map(row => (
-          <tr key={row.label} className="mention-share-row">
+          <tr key={`${row.isYou}:${row.label}`} className="mention-share-row">
             <th scope="row" className={`mention-share-row-label ${row.isYou ? 'text-heading text-label-14-strong' : 'text-secondary'}`}>
               {row.label}
             </th>
@@ -144,6 +154,32 @@ function MentionShareRows({
         ))}
       </tbody>
     </table>
+  )
+}
+
+/** A figure with its caption, for Embed's most-mentioned card. */
+export function MentionShareFigure({ figures, scopeLabel, toneClass }: {
+  figures: { headline: string; numeric: boolean; detail: string }
+  scopeLabel: string
+  toneClass: string
+}) {
+  const headline = splitPercentSign(figures.headline)
+  return (
+    <>
+      {figures.numeric ? (
+        <p className={`mention-share-value ${toneClass}`}>
+          {headline.figure}
+          {headline.sign ? <span className="text-faint">{headline.sign}</span> : null}
+        </p>
+      ) : (
+        <p className="mention-share-value-text">{figures.headline}</p>
+      )}
+
+      <p className="mention-share-caption">
+        <span className="mention-share-caption-scope">{scopeLabel}</span>
+        {` · ${figures.detail}`}
+      </p>
+    </>
   )
 }
 

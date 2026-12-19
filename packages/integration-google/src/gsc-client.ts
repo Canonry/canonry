@@ -279,6 +279,8 @@ export interface FetchSearchAnalyticsOptions {
   dimensions?: string[]
   query?: string
   page?: string
+  /** Runs before each page's request. A sync passes its run check: throwing stops paging. */
+  beforeRequest?: () => void
 }
 
 export async function fetchSearchAnalytics(
@@ -299,6 +301,7 @@ export async function fetchSearchAnalytics(
       gscClientLog('error', 'pagination.safety-limit', { siteUrl, startRow, maxRows: GSC_MAX_ROWS_PER_REQUEST * GSC_MAX_PAGES })
       break
     }
+    opts.beforeRequest?.()
     const requestBody: GscSearchAnalyticsRequest = {
       startDate: opts.startDate,
       endDate: opts.endDate,

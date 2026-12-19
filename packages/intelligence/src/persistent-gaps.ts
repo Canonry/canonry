@@ -6,9 +6,8 @@ export const PERSISTENT_GAP_THRESHOLD = 3
  * A persistent-gap is a query that has had **no cited provider** for at least
  * `threshold` consecutive runs ending with the most recent run.
  *
- * `runs` is the list of runs ordered **oldest to newest**. The detector
- * walks the tail of each query's history and reports the streak only when
- * it reaches the threshold.
+ * `runs` is ordered **oldest to newest**. Track each query's last measured
+ * run so that gaps in coverage break the streak without rescanning history.
  */
 export function detectPersistentGaps(
   runs: RunData[],
@@ -16,29 +15,30 @@ export function detectPersistentGaps(
 ): PersistentGap[] {
   if (runs.length < threshold) return []
 
-  // Collect the set of all queries observed in any run, then walk the
-  // tail to compute each query's uncited streak.
-  const queries = new Set<string>()
-  for (const run of runs) {
-    for (const snap of run.snapshots) {
-      if (snap.query) queries.add(snap.query)
+  const queries = new Map<string, { lastMeasured: number; streak: number }>()
+  for (const [index, run] of runs.entries()) {
+    for (const { query, cited } of run.snapshots) {
+      if (!query) continue
+      // Preserve first-seen order even if only a sourceless engine answered.
+      let state = queries.get(query)
+      if (!state) {
+        state = { lastMeasured: -1, streak: 0 }
+        queries.set(query, state)
+      }
+      if (cited === null) continue
+
+      // Count a run once. Any citation wins, regardless of provider order.
+      if (cited === true) state.streak = 0
+      else if (state.lastMeasured !== index) {
+        state.streak = state.lastMeasured === index - 1 ? state.streak + 1 : 1
+      }
+      state.lastMeasured = index
     }
   }
 
   const result: PersistentGap[] = []
-  for (const query of queries) {
-    let streak = 0
-    for (let i = runs.length - 1; i >= 0; i--) {
-      const run = runs[i]!
-      // Only answers whose sources were checked can show the query uncited. A
-      // run that measured no citation for it (every answer came from an engine
-      // that returns no sources, or none answered) breaks the streak.
-      const snaps = run.snapshots.filter(s => s.query === query && s.cited !== null)
-      if (snaps.length === 0) break
-      const anyCited = snaps.some(s => s.cited === true)
-      if (anyCited) break
-      streak++
-    }
+  for (const [query, state] of queries) {
+    const streak = state.lastMeasured === runs.length - 1 ? state.streak : 0
     if (streak >= threshold) {
       result.push({ query, streak, threshold })
     }

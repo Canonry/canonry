@@ -1,8 +1,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { expect, test } from 'vitest'
-import { resolveConfig, type ResolvedConfig } from 'vitest/node'
+import { expect, onTestFinished, test } from 'vitest'
+import { createVitest, resolveConfig, type ResolvedConfig } from 'vitest/node'
 import { parse } from 'yaml'
 
 /**
@@ -74,11 +74,19 @@ test('finds the tested packages and apps, so an empty list cannot pass', () => {
 })
 
 test('vitest started at the repository root gives every project the shared setup', async () => {
-  const { test: config } = await resolveVitest(repoRoot)
-  const projects = config.resolvedProjects.filter(entry => !entry.hidden).map(entry => entry.projectConfig)
+  const vitest = await createVitest({ root: repoRoot, watch: false })
+  onTestFinished(() => vitest.close())
+  const projects = vitest.projects.map(project => project.config)
   expect(projects.map(project => project.name)).toEqual(expect.arrayContaining(['canonry', 'web', 'workspace']))
   const missing = projects.filter(project => !project.setupFiles.includes(SHARED_SETUP)).map(project => project.name)
   expect(missing, 'root vitest.config.ts projects without test-setup/vitest-defaults.ts').toEqual([])
+  const discovery = new Set(projects.map(project => path.resolve(project.dir ?? project.root)))
+  expect(testedDirs.filter(dir => !discovery.has(dir)), 'packages omitted from workspace discovery').toEqual([])
+  const unsafe = projects.filter(project => project.isolate === false &&
+    (project.name === 'canonry' || project.name === 'web' || project.name.endsWith(':isolated')))
+  expect(unsafe.map(project => project.name), 'projects that require fresh workers').toEqual([])
+  const mock = await vitest.globTestSpecifications(['packages/api-routes/test/doctor-other-checks.test.ts'])
+  expect(mock.map(spec => [spec.project.name, spec.project.config.isolate])).toEqual([['api-routes:isolated', true]])
 }, 60_000)
 
 test('vitest started by hand in a package or app directory loads the shared setup', async () => {

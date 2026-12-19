@@ -733,9 +733,10 @@ function isOverviewRead(url: string): boolean {
     'overview-summary',
     'visibility-report',
     'analytics/metrics',
-    // Stored historical competitor evidence. This path does not call a
+    // Stored historical competitor evidence. Neither path calls a
     // provider and write methods are refused before the tab allowlist.
     'analytics/competitors',
+    'competitor-suggestions',
     'google/gsc/coverage',
     'bing/coverage',
     'insights',

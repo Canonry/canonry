@@ -49,6 +49,76 @@ export async function runWithConcurrency<T>(
   await Promise.all(Array.from({ length: cap }, next))
 }
 
+interface SweepQueue {
+  run(task: () => Promise<void>): Promise<void>
+}
+
+/**
+ * An API sweep keeps one waiter per provider behind its active calls. Pull at
+ * dispatch so the shared gate can raise or lower capacity during the run, and
+ * another project joins behind at most one waiting query from this producer.
+ * The gate drains its FIFO iteratively, including work added during dispatch.
+ */
+function runSweepSlots<T>(
+  items: readonly T[],
+  worker: (item: T, queue: SweepQueue) => Promise<void>,
+  gate: ProviderExecutionGate,
+  cancelled: AbortSignal,
+  admit: () => void,
+  stopped: () => boolean,
+): Promise<void> {
+  if (!items.length) return Promise.resolve()
+  const cancelReason = () => (
+    cancelled.reason instanceof Error
+      ? cancelled.reason
+      : new DOMException('Sweep canceled', 'AbortError')
+  )
+  if (cancelled.aborted) return Promise.reject(cancelReason())
+  const breaker = new AbortController()
+  const signal = AbortSignal.any([cancelled, breaker.signal])
+  return new Promise<void>((resolve, reject) => {
+    let cursor = 0
+    let pending = 0
+    function pull() {
+      if (cursor === items.length || signal.aborted) return
+      let advanced = false
+      const advance = () => {
+        if (advanced) return
+        advanced = true
+        pull()
+      }
+      const queue: SweepQueue = {
+        async run(task) {
+          try {
+            await gate.run(async () => {
+              advance()
+              try {
+                await task()
+              } finally {
+                // Remove the waiter before the gate charges another minute slot.
+                // Already dispatched calls still finish and record their results.
+                if (stopped()) breaker.abort()
+              }
+            }, signal, admit)
+          } catch (error) {
+            if (!breaker.signal.aborted || error !== breaker.signal.reason) throw error
+          }
+        },
+      }
+      pending++
+      void worker(items[cursor++]!, queue).then(() => {
+        // Guard against a worker returning without calling queue.run().
+        if (!advanced && !signal.aborted) advance()
+        if (--pending === 0) {
+          if (cancelled.aborted) reject(cancelReason())
+          else resolve()
+        }
+      }, reject)
+    }
+    pull()
+  })
+}
+
 const PROVIDER_FANOUT_DEFAULT = 8
 const BATCH_INGEST_CHUNK_SIZE = 32
 const BATCH_INGEST_PAYLOAD_BYTES = 1024 * 1024
@@ -589,7 +659,7 @@ export class JobRunner {
    * the sweep. The database marker (`pending_provider_errors`) covers the same
    * handoff across a restart.
    */
-  private readonly executing = new Map<string, number>()
+  private readonly executing = new Map<string, Set<AbortController>>()
   private readonly executingBatchRegistrations = new Map<symbol, {
     runId: string
     registrations: readonly RegisteredProvider[]
@@ -611,15 +681,12 @@ export class JobRunner {
 
 
   /** Claim a run for one `executeRun` call. The returned release is idempotent. */
-  private enterExecution(runId: string): () => void {
-    this.executing.set(runId, (this.executing.get(runId) ?? 0) + 1)
-    let released = false
+  private enterExecution(runId: string, execution: AbortController): () => void {
+    const active = this.executing.get(runId) ?? new Set<AbortController>()
+    active.add(execution)
+    this.executing.set(runId, active)
     return () => {
-      if (released) return
-      released = true
-      const remaining = (this.executing.get(runId) ?? 1) - 1
-      if (remaining > 0) this.executing.set(runId, remaining)
-      else this.executing.delete(runId)
+      if (active.delete(execution) && active.size === 0) this.executing.delete(runId)
     }
   }
 
@@ -639,7 +706,7 @@ export class JobRunner {
       .where(eq(providerBatches.runId, runId)).limit(1).get() !== undefined
   }
 
-  recoverStaleRuns(): void {
+  recoverStaleRuns(resumeGbpSync?: (runId: string, projectId: string) => boolean): void {
     // A fill the process died under never finalized. Fail the attempt only:
     // its parent stays `partial` and keeps every answer the fill recorded, so
     // a later fill picks up exactly the slots that are still missing.
@@ -672,6 +739,7 @@ export class JobRunner {
         status: runs.status,
         trigger: runs.trigger,
         startedAt: runs.startedAt,
+        finishedAt: runs.finishedAt,
       })
       .from(runs)
       .where(inArray(runs.status, ['running', 'queued']))
@@ -683,6 +751,9 @@ export class JobRunner {
     for (const run of stale) {
       // SEO receipts and uncertain billing are recovered by SeoRuntime.
       if (run.kind === RunKinds['seo-sync']) continue
+      if (run.kind === RunKinds['gbp-sync'] && run.trigger === RunTriggers.scheduled
+        && run.status === RunStatuses.queued && run.startedAt === null && run.finishedAt === null
+        && resumeGbpSync?.(run.id, run.projectId)) continue
       // A run that reached a provider batch is not lost with the process: its
       // batches live at the provider, and the poller resumes them.
       if (run.status === RunStatuses.running && this.recoverBatchRun(run.id)) continue
@@ -816,7 +887,8 @@ export class JobRunner {
     // The provider batches this sweep writes, so a failure or a cancellation
     // can stop them rather than leave them billing into a run that is over.
     const batchRowIds: string[] = []
-    const releaseExecution = this.enterExecution(runId)
+    const execution = new AbortController()
+    const releaseExecution = this.enterExecution(runId, execution)
     const batchExecution = Symbol(runId)
 
     try {
@@ -1070,17 +1142,18 @@ export class JobRunner {
       const processQueryForProvider = async (
         registeredProvider: RegisteredProvider,
         q: typeof queries.$inferSelect,
+        queue?: SweepQueue,
       ): Promise<void> => {
         const { adapter, config } = registeredProvider
         const providerName = adapter.name
-        const gate = executionGates.get(providerName)
+        const gate = queue ?? executionGates.get(providerName)
         if (!gate) {
           throw new Error(`Missing execution gate for provider ${providerName}`)
         }
 
         try {
           await gate.run(async () => {
-            this.throwIfRunCancelled(runId)
+            if (!queue) this.throwIfRunCancelled(runId)
             const stoppedBy = failureBreaker.stoppedBy(providerName)
             if (stoppedBy !== undefined) {
               log.warn('query.skipped', { runId, provider: providerName, query: q.query, reason: 'provider-failing', error: stoppedBy })
@@ -1258,8 +1331,19 @@ export class JobRunner {
         callLatencies,
         onInserted: () => { totalSnapshotsInserted++ },
       }
-      const processNodeForProvider = (registeredProvider: RegisteredProvider, unit: PlanExecutionUnit): Promise<void> =>
-        this.executePlanSlot(slotContext, registeredProvider, unit)
+      const runApiSlots = <T>(
+        provider: RegisteredProvider,
+        items: readonly T[],
+        worker: (item: T, queue: SweepQueue) => Promise<void>,
+      ) => {
+        const name = provider.adapter.name
+        const gate = executionGates.get(name)
+        if (!gate) throw new Error(`Missing execution gate for provider ${name}`)
+        return runSweepSlots(items, worker, gate, execution.signal,
+          () => this.throwIfRunCancelled(runId),
+          () => failureBreaker.stoppedBy(name) !== undefined,
+        )
+      }
 
       // A simple run resolves its inputs at dispatch, unlike a plan-aware run
       // whose manifest is already immutable. Persist this exact resolved
@@ -1336,6 +1420,7 @@ export class JobRunner {
           batchRowIds,
         }
         await runWithConcurrency(apiProviders, resolveProviderFanout(), async (registeredProvider) => {
+          execution.signal.throwIfAborted()
           // A batch provider hands its slots to the provider's batch API. Only
           // the slots a batch cannot carry come back to be answered here, and
           // they run concurrently with every sync provider, exactly as today.
@@ -1351,21 +1436,18 @@ export class JobRunner {
               this.executingBatchRegistrations.delete(submitExecution)
             }
           } else units = unitsFor(registeredProvider)
-          await Promise.all(units.map(async (unit) => {
-            await processNodeForProvider(registeredProvider, unit)
-          }))
+          await runApiSlots(registeredProvider, units, (unit, queue) =>
+            this.executePlanSlot(slotContext, registeredProvider, unit, queue))
         })
         for (const registeredProvider of browserProviders) {
           for (const unit of unitsFor(registeredProvider)) {
-            await processNodeForProvider(registeredProvider, unit)
+            await this.executePlanSlot(slotContext, registeredProvider, unit)
           }
         }
       } else {
-        await runWithConcurrency(apiProviders, resolveProviderFanout(), async (registeredProvider) => {
-          await Promise.all(projectQueries.map(async (q) => {
-            await processQueryForProvider(registeredProvider, q)
-          }))
-        })
+        await runWithConcurrency(apiProviders, resolveProviderFanout(), registeredProvider =>
+          runApiSlots(registeredProvider, projectQueries, (q, queue) =>
+            processQueryForProvider(registeredProvider, q, queue)))
 
         // Browser providers still run query-by-query to preserve tab reuse semantics.
         for (const registeredProvider of browserProviders) {
@@ -1437,6 +1519,7 @@ export class JobRunner {
       // cancellation it is.
       if (!finalized && this.isRunCancelled(runId)) throw new RunCancelledError(runId)
     } catch (err: unknown) {
+      execution.abort(new RunCancelledError(runId))
       // A cancelled or failed sweep keeps the answers it stored.
       if (recording) this.reconcileRunAnswerFields(recording, projectId)
       const executionContext: RunExecutionContext = {
@@ -2155,13 +2238,17 @@ export class JobRunner {
    * its own.
    */
   async cancelRunBatches(runId: string, projectId: string): Promise<void> {
-    const sweepReports = this.isExecuting(runId)
+    const active = this.executing.get(runId)
+    // The cancellation hook also reaches sweeps waiting on a minute budget.
+    if (active && this.isRunCancelled(runId)) {
+      for (const execution of active) execution.abort(new RunCancelledError(runId))
+    }
     const ids = this.db.select({ id: providerBatches.id }).from(providerBatches)
       .where(and(eq(providerBatches.runId, runId), eq(providerBatches.projectId, projectId)))
       .all()
       .map(row => row.id)
     const marked = this.markBatchesCancelled(ids, 'Cancelled with its run.')
-    if (!sweepReports) {
+    if (!active) {
       const claimed = this.db.update(runs)
         .set({ pendingProviderErrors: null })
         .where(and(
@@ -2742,11 +2829,12 @@ export class JobRunner {
     ctx: PlanSlotContext,
     registeredProvider: RegisteredProvider,
     unit: PlanExecutionUnit,
+    queue?: SweepQueue,
   ): Promise<void> {
     const { adapter, config: providerConfig } = registeredProvider
     const providerName = adapter.name
     const { domains: competitorDomains } = ctx.competitorsFor(unit.executionId)
-    const gate = ctx.executionGates.get(providerName)
+    const gate = queue ?? ctx.executionGates.get(providerName)
     if (!gate) {
       throw new Error(`Missing execution gate for provider ${providerName}`)
     }
@@ -2764,7 +2852,7 @@ export class JobRunner {
     if (ctx.fill?.shouldSkip(providerName, unit.executionId)) return
     try {
       await gate.run(async () => {
-        this.throwIfRunCancelled(ctx.runId)
+        if (!queue) this.throwIfRunCancelled(ctx.runId)
         // A fill checks again once its turn comes, before paying for the call:
         // another writer may have recorded the slot, its breaker may have
         // stopped this provider, or a newer sweep may have started meanwhile.

@@ -2591,6 +2591,29 @@ export type VisibilityReportResponse = {
             }>;
         };
     }>;
+    allQueryProviders?: Array<{
+        provider: string;
+        queryCount: number;
+        answerCount: number;
+        mentionCoverage: {
+            numerator: number | null;
+            denominator: number | null;
+            rate: number | null;
+            reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+            unattributed?: number;
+            unchecked?: number;
+            citationNotMeasured?: number;
+        };
+        citationCoverage: {
+            numerator: number | null;
+            denominator: number | null;
+            rate: number | null;
+            reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+            unattributed?: number;
+            unchecked?: number;
+            citationNotMeasured?: number;
+        };
+    }>;
 };
 
 export type QueryTrackingWorkspaceResponse = {
@@ -5606,6 +5629,7 @@ export type GapAnalysisDto = {
 };
 
 export type ProjectOverviews = Array<{
+    nextVisibilityCheckAt?: string | null;
     sentiment?: {
         configured: boolean;
         branded: {
@@ -7811,6 +7835,17 @@ export type CompetitorSuggestionsResponse = {
         sampleUrls: Array<string>;
     }>;
     candidatesTotal: number;
+    mostMentioned?: Array<{
+        name: string;
+        answerCount: number;
+        domain: string | null;
+        citingAnswers: number | null;
+    }>;
+    mentionTotals?: {
+        projectMentions: number;
+        totalMentions: number;
+        competitorCount: number;
+    };
     excludedCounts: {
         [key: string]: number;
     };
@@ -17426,6 +17461,7 @@ export type ProjectConfigExport = {
 };
 
 export type ProjectOverviewDto = {
+    nextVisibilityCheckAt?: string | null;
     sentiment?: {
         configured: boolean;
         branded: {
@@ -20530,7 +20566,7 @@ export type RunsAttentionDto = {
     }>;
 };
 
-export type SchedulableRunKind = 'answer-visibility' | 'traffic-sync' | 'gbp-sync' | 'data-refresh' | 'backlinks-sync' | 'site-audit' | 'ads-sync' | 'doctor' | 'seo-sync';
+export type SchedulableRunKind = 'answer-visibility' | 'traffic-sync' | 'gbp-sync' | 'data-refresh' | 'backlinks-sync' | 'site-audit' | 'ads-sync' | 'doctor' | 'seo-sync' | 'gsc-sync' | 'bing-inspect-sitemap' | 'bing-sync' | 'ga-sync' | 'google-ads-sync' | 'gtm-sync' | 'web-analytics-sync';
 
 export type CalendarRecurrence = {
     everyDays: number;
@@ -31294,7 +31330,7 @@ export type GetApiV1ProjectsByNameVisibilityReportData = {
          */
         marketKey?: string;
         /**
-         * All returns independent populations, never pooled coverage.
+         * All returns separate populations and, for a selected Simple sweep, engine totals across all queries.
          */
         queryClass?: 'non-brand' | 'branded' | 'unknown' | 'all';
         /**
@@ -31362,6 +31398,10 @@ export type GetApiV1ProjectsByNameVisibilityReportErrors = {
      * The evidence changed while paging.
      */
     409: ErrorEnvelope;
+    /**
+     * The large visibility report queue is full. Retry shortly.
+     */
+    429: ErrorEnvelope;
 };
 
 export type GetApiV1ProjectsByNameVisibilityReportError = GetApiV1ProjectsByNameVisibilityReportErrors[keyof GetApiV1ProjectsByNameVisibilityReportErrors];
@@ -36039,7 +36079,7 @@ export type PutApiV1ProjectsByNameScheduleErrors = {
      */
     400: ErrorEnvelope;
     /**
-     * The schedule changed since the caller loaded it.
+     * The schedule changed since it was loaded or a legacy MCP adapter tried to resume a paused refresh.
      */
     409: ErrorEnvelope;
 };
@@ -36061,6 +36101,12 @@ export type PutApiV1ProjectsByNameScheduleResponse = PutApiV1ProjectsByNameSched
 
 export type GetApiV1ProjectsByNameSchedulesData = {
     body?: never;
+    headers?: {
+        /**
+         * Set to true to include the seven independent integration kinds added in 7.200.0. By default the list contains only kinds supported by 7.172.0.
+         */
+        'x-canonry-integration-schedules'?: string;
+    };
     path: {
         /**
          * Project name.
@@ -45462,6 +45508,10 @@ export type PostApiV1ProjectsByNameGaSyncErrors = {
      * Project not found.
      */
     404: ErrorEnvelope;
+    /**
+     * RUN_CANCELLED: the run was cancelled during the sync (details.reason cancelled, details.runId). Data it saved before then stays saved.
+     */
+    409: ErrorEnvelope;
 };
 
 export type PostApiV1ProjectsByNameGaSyncError = PostApiV1ProjectsByNameGaSyncErrors[keyof PostApiV1ProjectsByNameGaSyncErrors];
