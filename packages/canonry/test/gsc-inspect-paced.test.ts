@@ -447,7 +447,11 @@ describe('inspectUrlsPaced after the sweep stops', () => {
   // reaches the pool. The test tries every offset between the two events, so
   // it does not depend on how many ticks the gate takes to hand over a slot.
   it('starts no request after onError throws, whatever tick a sibling\'s rate slot comes due in', async () => {
+    // Offsets at which a request started after the throw, at which the
+    // sibling's request went out before it, and at which it never went out.
     const late: number[] = []
+    const early: number[] = []
+    const never: number[] = []
     for (let offset = -12; offset <= 24; offset++) {
       const clock = heldSleep()
       const failure = Promise.withResolvers<GscUrlInspectionResult>()
@@ -486,9 +490,17 @@ describe('inspectUrlsPaced after the sweep stops', () => {
       await clock.releaseAll()
 
       expect(await outcome).toBe(refusal)
-      if (events.slice(events.indexOf('onError threw') + 1).some((event) => event.startsWith('request'))) late.push(offset)
+      const threw = events.indexOf('onError threw')
+      if (events.slice(threw + 1).some((event) => event.startsWith('request'))) late.push(offset)
+      const sibling = events.indexOf(`request ${page(1)}`)
+      if (sibling < 0) never.push(offset)
+      else if (sibling < threw) early.push(offset)
     }
     expect(late).toEqual([])
+    // The offsets reach both sides of the race, so they cross the tick where
+    // the throw and the sibling's slot meet, however many ticks that takes.
+    expect(early).not.toEqual([])
+    expect(never).not.toEqual([])
   })
 
   it('ends a retry\'s wait for its rate slot at once when onError throws, and starts no request after it', async () => {
