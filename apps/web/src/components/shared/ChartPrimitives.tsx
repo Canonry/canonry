@@ -483,7 +483,7 @@ export function VisibilityAxes({ axis, unit, rateTicks }: {
     <XAxis dataKey={axis.key} {...(instants ? { type: 'number', scale: 'time', domain: ['dataMin', 'dataMax'] } as const : {})}
       ticks={ticks} tick={CHART_AXIS_TICK} tickSize={0} tickMargin={17} tickLine={false} axisLine={{ stroke: CHART_AXIS_STROKE }}
       interval="preserveStartEnd" minTickGap={36} tickFormatter={value => axis.key === 'date' ? axis.label(String(value))
-        : new Date(Number(value)).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} />
+        : new Date(Number(value)).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} />
     <YAxis domain={[0, levels.at(-1)!]} ticks={levels}
       tick={{ ...CHART_AXIS_TICK, textAnchor: 'start' }} tickSize={0} tickMargin={38} tickLine={false} axisLine={false} width={38}
       tickFormatter={value => formatPercent(Number(value), fraction ? RatioUnits.fraction : RatioUnits.percent).replace(/\.0%$/, '%')} />
@@ -546,7 +546,8 @@ export function ProjectTrendPlot({ label, series, unit = RatioUnits.fraction, co
   if (columns) {
     // A column is one saved check. Keep repeated checks on the same local
     // day in separate slots instead of averaging them or dropping one.
-    const groups: { date: string; day: string; values: Record<number, number>; times: Record<number, number> }[] = []
+    // `day` only groups readings by the viewer's calendar day; `label` is how a hover names it.
+    const groups: { date: string; day: string; label: string; values: Record<number, number>; times: Record<number, number> }[] = []
     const readings = series.flatMap(({ slot, points }) =>
       points.flatMap(({ time, rate }) => rate == null ? [] : [{ time, rate, slot }]))
       .sort((a, b) => a.time - b.time)
@@ -554,7 +555,7 @@ export function ProjectTrendPlot({ label, series, unit = RatioUnits.fraction, co
       const day = new Date(time).toDateString()
       let group = groups.at(-1)
       if (!group || group.day !== day || Object.hasOwn(group.values, slot)) {
-        group = { day, date: String(groups.length), values: {}, times: {} }
+        group = { day, label: formatSweepDay(new Date(time).toISOString()), date: String(groups.length), values: {}, times: {} }
         groups.push(group)
       }
       group.values[slot] = rate
@@ -567,20 +568,20 @@ export function ProjectTrendPlot({ label, series, unit = RatioUnits.fraction, co
       if (!row) return ''
       const first = new Date(Math.min(...Object.values(row.times)))
       return days.length === 1 && groups.length > 1
-        ? first.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
-        : first.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+        ? first.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+        : first.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
     }
     return (
       <div role="img" aria-label={label} className="visibility-plot h-[216px] w-full overflow-x-auto" data-columns>
         <ResponsiveContainer width="100%" height="100%" minWidth={48 + groups.length * series.length * 14}>
           <BarChart accessibilityLayer data={groups} margin={VISIBILITY_MARGIN} barGap={4} barCategoryGap="18%">
             <VisibilityAxes unit={unit} axis={{ key: 'date', values: ticks.map(row => row.date), label: dateLabel }} />
-            <RechartsTooltip {...CHART_TOOLTIP_STYLE} contentStyle={tooltipStyle} labelFormatter={key => groups[Number(key)]?.day}
+            <RechartsTooltip {...CHART_TOOLTIP_STYLE} contentStyle={tooltipStyle} labelFormatter={key => groups[Number(key)]?.label}
               formatter={(value, name, item) => {
                 const slot = Number(String(item.dataKey).split('.')[1])
                 const row: unknown = item.payload
                 const time = row && typeof row === 'object' && 'date' in row ? groups.at(Number(row.date))?.times[slot] : undefined
-                const stamp = time != null ? new Date(time).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : ''
+                const stamp = time != null ? new Date(time).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : ''
                 return [typeof value === 'number' ? formatPercent(value, unit) : 'Not measured', `${name} · ${stamp}`]
               }} />
             {series.map(({ slot, label: name, color }) =>

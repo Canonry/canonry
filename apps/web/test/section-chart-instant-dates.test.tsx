@@ -72,8 +72,10 @@ vi.mock('recharts', () => {
   }
 })
 
-import type { TrendFigure, TrendsResponse } from '@canonry/canonry-contracts'
+import type { TrendFigure, TrendsResponse, WebAnalyticsAiReferralsResponse } from '@canonry/canonry-contracts'
 import { TechnicalAeoSection } from '../src/components/project/TechnicalAeoSection.js'
+import { AnalyticsReport } from '../src/components/project/AnalyticsReport.js'
+import { ServerSocial } from '../src/components/project/ServerSocial.js'
 import { formatChartDateLabel, formatChartDateMonthDay, formatChartDateTick, formatObservedInstantLabel, formatObservedInstantTick, observedInstant } from '../src/components/shared/ChartPrimitives.js'
 import { formatTimestamp } from '../src/lib/format-helpers.js'
 import { mockFetch, jsonResponse, pathOf } from './mock-fetch.js'
@@ -301,4 +303,53 @@ test('the converted charts are the only remaining consumers of the raw axis valu
   const label = captured.labelFormatters[0]!
   expect(tick(INSTANT)).toBe('Jul 19')
   expect(label(INSTANT)).toBe(shownDay('Jul 19', 2026))
+})
+
+test('a day-only chart hover names its calendar day in the one date style', async () => {
+  // Analytics report days and server social days are calendar days with no
+  // clock reading. A hover reads like the dates around it: "Mar 31" in the
+  // current year, never "Mar 31, 2026" inside 2026, and never the day before
+  // for this viewer west of UTC.
+  const report: WebAnalyticsAiReferralsResponse = {
+    provider: 'amplitude', displayName: 'Amplitude', countUnit: 'page_views', targetKey: null,
+    attribution: 'connection', unattributedAiReferrals: null,
+    range: { window: '30d', startDate: '2026-03-30', endDate: '2026-03-31' },
+    lastSyncedAt: '2026-04-01T01:30:00Z', measuredDays: 2, incompleteDays: 0,
+    totals: { aiReferrals: 9, siteTotal: 200, aiShare: 0.045 },
+    engines: [{ engine: 'chatgpt', label: 'ChatGPT', count: 9, share: 1 }],
+    sources: [{ signal: 'referrer', source: 'chatgpt.com', engine: 'chatgpt', count: 9 }],
+    landingPages: [{ host: 'example.com', landingPage: '/rooms', count: 9 }], landingPagesTotal: 1,
+    days: [
+      { date: '2026-03-30', measured: true, complete: true, aiReferrals: 4, siteTotal: 100, byEngine: { chatgpt: 4 } },
+      { date: '2026-03-31', measured: true, complete: true, aiReferrals: 5, siteTotal: 100, byEngine: { chatgpt: 5 } },
+    ],
+  }
+  const { unmount } = render(<AnalyticsReport report={report} />)
+  // The sync ran at 9:30 PM on Mar 31 in New York.
+  expect(screen.getByText(`${shownDay('Mar 30', 2026)} to ${shownDay('Mar 31', 2026)} · Last sync ${shownDay('Mar 31', 2026)}`)).toBeTruthy()
+  expect([...new Set(captured.labelFormatters.map(label => label('2026-03-31')))]).toEqual([shownDay('Mar 31', 2026)])
+  unmount()
+  captured.labelFormatters = []
+
+  onTestFinished(mockFetch((url) => {
+    if (!pathOf(url).startsWith('/api/v1/projects/test-project/traffic/events')) throw new Error(`Unexpected fetch: ${url}`)
+    return jsonResponse({
+      windowStart: '2026-03-30T00:00:00Z', windowEnd: '2026-04-01T00:00:00Z', events: [],
+      totals: { socialReferralLandedHits: 11, socialReferralHits: 18, socialReferralPaidHits: 2, socialReferralOrganicHits: 8, socialReferralUnknownHits: 1 },
+      series: {
+        granularity: 'day', socialReferralCoverageStart: '2026-03-29T01:00:00Z', partialBuckets: ['2026-03-31'],
+        points: [
+          { bucket: '2026-03-30', measured: true, socialReferralLandedHits: 4, socialReferralHits: 6 },
+          { bucket: '2026-03-31', measured: true, socialReferralLandedHits: 7, socialReferralHits: 12 },
+        ],
+      },
+    })
+  }))
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <ServerSocial projectName="test-project" sinceMinutes={2880} />
+  </QueryClientProvider>)
+  await screen.findByText('Daily social arrivals')
+  const hover = captured.labelFormatters.at(-1)!
+  expect(hover('2026-03-30')).toBe(shownDay('Mar 30', 2026))
+  expect(hover('2026-03-31')).toBe(`${shownDay('Mar 31', 2026)} · Partial`)
 })

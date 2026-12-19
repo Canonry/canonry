@@ -5,7 +5,7 @@ import { ArrowDown, ArrowRight, ArrowUp, ArrowUpDown, ChevronRight, History, Loa
 import {
   RatioUnits, RunKinds, SchedulableRunKinds, SeoAvailability, SeoCapabilities, SeoCompetitorSorts, SeoKeywordGapKinds, SeoKeywordGapSorts, SeoMarketRankingFilters, SeoMarketRankingGroupKinds, SeoMarketRankingOutcomes,
   SeoMarketRankingSearchStatuses, SeoMarketRankingSorts, SeoRankedKeywordBands, SeoRankedKeywordSorts, SeoRunStatuses, SeoScopeKinds, SeoTargetKinds, SeoTrendKinds, TrendUnits,
-  compareText, formatCalendarDay, formatDate, formatIsoDateInTimeZone, formatZonedTimestamp, formatPercent, hostOf, marketRankingBands,
+  compareText, formatCalendarDay, formatIsoDateInTimeZone, formatZonedTimestamp, formatPercent, hostOf, marketRankingBands,
   SEO_TREND_DEFAULT_DAYS, SEO_TREND_METRICS_BY_KIND, seoCapabilitySchema, seoCompetitorSortSchema, seoDatasetWithoutVendor, seoKeywordGapKindSchema, seoKeywordGapSortSchema, seoMarketRankingFilterSchema, seoMarketRankingSortSchema, seoProfileInputSchema, seoRankedKeywordBandSchema, seoRankedKeywordSortSchema, seoTrendDaysSchema, seoTrendMetricSchema,
   type MarketRankingBand, type SeoCapability, type SeoCompetitor, type SeoCompetitorSort, type SeoContext, type SeoDevice, type SeoDomainIntelligence, type SeoKeywordGap, type SeoKeywordGapKind, type SeoKeywordGapSort, type SeoKeywordMetrics,
   type SeoMarketRankingCounts, type SeoMarketRankingFilter, type SeoMarketRankingGroup, type SeoMarketRankingRow, type SeoMarketRankingSort,
@@ -37,6 +37,7 @@ import { heyClient, isEmbed, isPublicDemo } from '../../api.js'
 import { useAccount } from '../../contexts/account-context.js'
 import { usePublishAeroView } from '../../contexts/aero-view-context.js'
 import { asyncHandler } from '../../lib/async-handler.js'
+import { formatSweepDay } from '../../lib/format-helpers.js'
 import { extractApiErrorInfo, extractErrorMessage } from '../../lib/extract-error-message.js'
 import { trackRun } from '../../lib/run-tracker-store.js'
 import { addToast } from '../../lib/toast-store.js'
@@ -203,7 +204,7 @@ function DataProvenance({ source }: { source: SeoProvenance }) {
       <div><dt className="text-muted">Search engine</dt><dd>Google · {deviceLabel(source.device)}</dd></div>
       <div><dt className="text-muted">Provider geography</dt><dd>Location {source.locationCode} · {source.languageCode}</dd></div>
       <div><dt className="text-muted">Collected</dt><dd>{formatZonedTimestamp(source.collectedAt, TIME_ZONE)}</dd></div>
-      <div><dt className="text-muted">Source updated</dt><dd>{source.sourceUpdatedAt ? formatDate(source.sourceUpdatedAt) : 'Not supplied'}</dd></div>
+      <div><dt className="text-muted">Source updated</dt><dd>{source.sourceUpdatedAt ? formatSweepDay(source.sourceUpdatedAt) : 'Not supplied'}</dd></div>
     </dl>
   )
 }

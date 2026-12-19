@@ -2,9 +2,10 @@ import { useId, useState } from 'react'
 import {
   RatioUnits, WEB_ANALYTICS_OTHER_LANDING_PAGES, WEB_ANALYTICS_UNKNOWN_LANDING_PAGE,
   WebAnalyticsAttributions, WebAnalyticsCountUnits, WebAnalyticsSignals,
-  aiReferralEngineLabel, formatAxisNumber, formatCalendarDay, formatDate, formatPercent,
+  aiReferralEngineLabel, formatAxisNumber, formatCalendarDay, formatPercent,
   type WebAnalyticsAiReferralsResponse, type WebAnalyticsLandingPage,
 } from '@canonry/canonry-contracts'
+import { formatSweepDay } from '../../lib/format-helpers.js'
 import { CHART_SERIES_COLORS, MultiAxisTrendChart } from '../shared/ChartPrimitives.js'
 import { DataTableSearch } from '../shared/DataTableControls.js'
 import { WorkspaceTabs } from '../shared/WorkspaceTabs.js'
@@ -69,7 +70,7 @@ export function AnalyticsReport({ report, property }: { report: WebAnalyticsAiRe
         <h3 className="text-heading-16 text-heading">{report.displayName} · {scope}</h3>
         <p className="mt-1 text-copy-13 text-secondary">
           {range.startDate && range.endDate ? `${formatCalendarDay(range.startDate)} to ${formatCalendarDay(range.endDate)}` : 'No stored dates'}
-          {report.lastSyncedAt && ` · Last sync ${formatDate(report.lastSyncedAt)}`}
+          {report.lastSyncedAt && ` · Last sync ${formatSweepDay(report.lastSyncedAt)}`}
         </p>
       </div>
       {measuredDays > 0 && <TrendToggle expanded={expanded} onChange={setExpanded} />}
@@ -90,7 +91,7 @@ export function AnalyticsReport({ report, property }: { report: WebAnalyticsAiRe
           <div><dt>AI share</dt><dd>{totals.aiShare === null ? 'Unavailable' : formatPercent(totals.aiShare, RatioUnits.fraction)}</dd></div>
         </>}
       </dl>
-      {expanded && <MultiAxisTrendChart data={days} xKey="date" xTickFormatter={day => formatCalendarDay(day)} labelFormatter={formatDate}
+      {expanded && <MultiAxisTrendChart data={days} xKey="date" xTickFormatter={day => formatCalendarDay(day)} labelFormatter={day => formatCalendarDay(day)}
         ariaLabel={`Daily ${metric}. Exact values in Days.`} height={220}
         series={[{ dataKey: 'aiReferrals', axisId: 'count', label: metric, color: CHART_SERIES_COLORS[0], formatValue: count, formatTick: formatAxisNumber, showPoints: true }]} />}
     </>}

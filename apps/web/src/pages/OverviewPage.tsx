@@ -6,7 +6,7 @@ import { getApiV1ProjectsByNameVisibilityReport } from '@canonry/canonry-api-cli
 import { getApiV1ProjectsByNameVisibilityReportQueryKey } from '@canonry/canonry-api-client/react-query'
 import { SeriesCheckbox } from '../components/shared/SeriesCheckbox.js'
 import { InfoTooltip } from '../components/shared/InfoTooltip.js'
-import { formatDate, formatPercent, RatioUnits, whatChangedReportsGains, windowCutoff } from '@canonry/canonry-contracts'
+import { formatPercent, RatioUnits, whatChangedReportsGains, windowCutoff } from '@canonry/canonry-contracts'
 
 import { excludedAnswersLabel, formatSweepDay, formatSweepInstant, type ExcludedAnswerCounts } from '../lib/format-helpers.js'
 import { Button } from '../components/ui/button.js'
@@ -175,7 +175,7 @@ function ProjectTrends({ projects, revisions, pending }: {
             const id = item.project.id
             return <div key={id} className="min-w-0 max-w-full">
               <div className="flex items-center gap-1.5">
-                <label className="visibility-series min-w-0 text-secondary" title={last ? `${label} · ${formatDate(last.createdAt)}` : label}>
+                <label className="visibility-series min-w-0 text-secondary" title={last ? `${label} · ${formatSweepDay(last.createdAt)}` : label}>
                   <SeriesCheckbox color={color} label={`Show ${label} on chart`} checked={checked} disabled={checked && enabled.length === 1}
                     onChange={show => {
                       if (!show && enabled.length === 1) return
@@ -187,7 +187,7 @@ function ProjectTrends({ projects, revisions, pending }: {
                 </label>
                 {read.isError ? <Button variant="ghost" size="sm" aria-label={`Retry trend for ${label}`} onClick={() => { void read.refetch() }}>Retry</Button> :
                   <span className={checked && last?.rate != null ? 'text-label-13-strong text-heading' : 'text-label-13 text-secondary'} aria-live="polite">
-                    <span className="sr-only">{label} · {title}{last && ` · ${formatDate(last.createdAt)}`} · </span>
+                    <span className="sr-only">{label} · {title}{last && ` · ${formatSweepDay(last.createdAt)}`} · </span>
                     {read.isPending ? 'Loading…' : unsupported ? 'Older plan' : last?.rate == null ? 'Not measured' : formatPercent(last.rate, RatioUnits.fraction)}
                   </span>}
               </div>
@@ -381,7 +381,7 @@ function OverviewProjectCard({ project, index, showDate, competitorsSet, pending
         <div className="project-details">
           <div className="project-row-primary">
             <p className="text-copy-13-strong text-heading">{name} · {project.project.canonicalDomain}</p>
-            {checkedAt && <p>Latest check <time dateTime={checkedAt}>{formatDate(checkedAt)}</time></p>}
+            {checkedAt && <p>Latest check <time dateTime={checkedAt}>{formatSweepDay(checkedAt)}</time></p>}
             <SentimentOverviewMetric value={project.sentiment} />
           </div>
           <div className="project-details-stats">
@@ -500,8 +500,8 @@ export function OverviewPage() {
   const model = safeDashboard.portfolioOverview
   const waitingForSummaries = pendingProjectIds.size > 0
   const dates = projects.map(item => item.whatChanged?.latestCheck?.createdAt)
-  const firstDate = dates[0] && formatDate(dates[0])
-  const sharedDate = !waitingForSummaries && firstDate && dates.every(date => date && formatDate(date) === firstDate) ? firstDate : null
+  const firstDate = dates[0] && formatSweepDay(dates[0])
+  const sharedDate = !waitingForSummaries && firstDate && dates.every(date => date && formatSweepDay(date) === firstDate) ? firstDate : null
   const filtersActive = mode !== 'all' || sort !== 'default' || table.hasQuery
   function resetFilters() {
     setMode('all')

@@ -17,11 +17,18 @@ vi.mock('recharts', async importOriginal => {
     ResponsiveContainer: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
     ComposedChart: ({ children, data = [] }: { children?: ReactNode; data?: Row[] }) =>
       <Rows.Provider value={data}><svg>{children}</svg></Rows.Provider>,
+    BarChart: ({ children, data = [] }: { children?: ReactNode; data?: Row[] }) =>
+      <Rows.Provider value={data}><svg>{children}</svg></Rows.Provider>,
+    Bar: nul,
     CartesianGrid: nul,
     XAxis: nul,
     YAxis: nul,
     Tooltip: function Tooltip({ labelFormatter }: { labelFormatter?: (value: unknown) => ReactNode }) {
-      return <foreignObject>{useContext(Rows).map(row => <p key={row.time} data-hover={row.time}>{labelFormatter?.(row.time)}</p>)}</foreignObject>
+      // A line row is keyed by its check's time, a column row by its group.
+      return <foreignObject>{useContext(Rows).map(row => {
+        const key = row.time ?? row.date
+        return <p key={key} data-hover={key}>{labelFormatter?.(key)}</p>
+      })}</foreignObject>
     },
     Line: function Line({ dataKey }: { dataKey: string }) {
       const values = useContext(Rows).flatMap(row => row[dataKey] === undefined ? [] : [row[dataKey]])
@@ -31,6 +38,7 @@ vi.mock('recharts', async importOriginal => {
 })
 
 import { ProjectTrendPlot } from '../src/components/shared/ChartPrimitives.js'
+import { shownDay } from './date-display.js'
 
 afterEach(cleanup)
 
@@ -99,4 +107,16 @@ test('a setup change on a check that measured nothing still names its reason whe
   hover = (time: number) => chart.querySelector(`[data-hover="${time}"]`)!.textContent
   expect(hover(checks[2]!)).not.toContain('not compared')
   expect(hover(checks[3]!)).toMatch(/· New AI models, so not compared with the check before$/)
+})
+
+test('a column names its check day in the one date style on hover', () => {
+  render(<ProjectTrendPlot label="Mention coverage by check" unit={RatioUnits.percent} columns series={[
+    { label: 'You', slot: 0, color: 'var(--chart-series-1)', points: [
+      { time: checks[0]!, rate: 12.5, continuity: 'comparable' },
+      { time: checks[1]!, rate: 20, continuity: 'comparable' },
+    ] },
+  ]} />)
+  const chart = screen.getByRole('img', { name: 'Mention coverage by check' })
+  // "Nov 7", never the browser's "Sat Nov 07 2026".
+  expect([...chart.querySelectorAll('[data-hover]')].map(row => row.textContent)).toEqual([shownDay('Nov 7', 2026), shownDay('Nov 21', 2026)])
 })

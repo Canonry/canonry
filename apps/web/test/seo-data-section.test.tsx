@@ -8,13 +8,15 @@ import { SeoDataSection } from '../src/components/project/SeoDataSection.js'
 import { AeroViewProvider, useAeroView } from '../src/contexts/aero-view-context.js'
 import { AccountProvider } from '../src/contexts/account-context.js'
 import { createQueryClient } from '../src/queries/query-client.js'
+import { shownDay } from './date-display.js'
 
 // These tests own the browser transport/lifecycle boundary. Provider arithmetic
 // and permission enforcement belong to the API tests; no SDK hooks are mocked.
 const source: SeoProvenance = {
   provider: 'dataforseo', dataset: 'dataforseo_labs/google/ranked_keywords', engine: 'google',
   locationCode: 2840, languageCode: 'en', device: 'unspecified',
-  collectedAt: '2026-10-20T12:00:00Z', sourceUpdatedAt: null,
+  // DataForSEO's own update time, in its own format.
+  collectedAt: '2026-10-20T12:00:00Z', sourceUpdatedAt: '2026-10-19 08:15:00 +00:00',
 }
 const simple: SeoProfile = {
   id: 'simple', name: 'Project search', connectionId: 'managed', revision: 1,
@@ -866,6 +868,7 @@ test('read-only access keeps source evidence available, exposes scope refusal, a
   expect(evidence.querySelector('td')?.colSpan).toBe(within(table).getAllByRole('columnheader').length)
   // The dataset is named by its kind; the vendor behind the host's source never reaches the client.
   expect(within(evidence).getByText('Dataset').nextElementSibling!.textContent).toBe('Searches you rank for')
+  expect(within(evidence).getByText('Source updated').nextElementSibling!.textContent).toBe(shownDay('Oct 19', 2026))
   fireEvent.click(trigger)
   expect(within(table).queryByRole('row', { name: /\$2\.31/ })).toBeNull()
   expect(document.body.textContent).not.toMatch(/request cost|budget|billing|receipt|spend|dataforseo/i)

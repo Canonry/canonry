@@ -858,6 +858,8 @@ test('a completed external sync refreshes Amplitude counts on return without a r
   document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
   const label = await screen.findByText('AI-referred page views', { selector: 'dt' })
   expect(label.nextElementSibling?.textContent).toBe('37')
+  // The period reads in calendar days and the sync as a moment, in the one date style.
+  expect(screen.getByText(`${shownDay('Mar 2', 2026)} to ${shownDay('Mar 31', 2026)} · Last sync ${shownDay('Mar 31', 2026)}`)).toBeTruthy()
   expect(screen.queryByRole('heading', { name: 'Site traffic' })).toBeNull()
 })
 

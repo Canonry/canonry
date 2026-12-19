@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate, useSearch } from '@tanstack/react-router'
-import { formatDate, RunKinds, RunStatuses, RunTriggers, type RunKind, type RunStatus } from '@canonry/canonry-contracts'
+import { RunKinds, RunStatuses, RunTriggers, type RunKind, type RunStatus } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameRuns } from '@canonry/canonry-api-client'
 import { getApiV1ProjectsOptions, getApiV1ProjectsByNameRunsQueryKey, getApiV1RunsOptions } from '@canonry/canonry-api-client/react-query'
 
@@ -19,7 +19,7 @@ import { heyClient, isEmbed, isDashboardManagedSweeps } from '../api.js'
 import { toRunListItem } from '../build-dashboard.js'
 import { useAccount } from '../contexts/account-context.js'
 import { useInitialDashboard } from '../contexts/dashboard-context.js'
-import { toTitleCase } from '../lib/format-helpers.js'
+import { formatSweepDay, toTitleCase } from '../lib/format-helpers.js'
 import { extractErrorMessage } from '../lib/extract-error-message.js'
 import { CHECKING_HEALTH_SNAPSHOT, buildSystemHealthCards, serviceStatusTooltip, systemHealthNeedingAttention } from '../lib/health-helpers.js'
 import { formatTrackedRunKind } from '../lib/run-labels.js'
@@ -120,7 +120,7 @@ function RunAttention() {
       <div className="mb-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h2 ref={heading} tabIndex={-1} id="attention-heading" className="section-title-sm scroll-mt-24">Needs attention</h2>
         {!jobsUnavailable && !activityLoading && model?.activitySince && table.totalRows > 0 &&
-          <p className="text-copy-13 text-secondary">Latest run per job since {formatDate(model.activitySince)}</p>}
+          <p className="text-copy-13 text-secondary">Latest run per job since {formatSweepDay(model.activitySince)}</p>}
       </div>
       {jobsUnavailable ? (
         <div role="alert" className="space-y-2">
@@ -131,7 +131,7 @@ function RunAttention() {
         <p className="text-copy-14 text-secondary" role="status">Loading recent jobs…</p>
       ) : table.totalRows === 0 ? (
         <p className="text-copy-14 text-secondary" role="status">
-          {model.activitySince ? `No jobs need attention since ${formatDate(model.activitySince)}` : 'No jobs need attention'}
+          {model.activitySince ? `No jobs need attention since ${formatSweepDay(model.activitySince)}` : 'No jobs need attention'}
         </p>
       ) : (
         <>
