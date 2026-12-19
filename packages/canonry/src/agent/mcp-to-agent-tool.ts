@@ -866,7 +866,8 @@ function textResult<T>(details: T, responseSchemas: readonly Record<string, unkn
   const components = responseSchemas.length > 0 ? responseComponents() : {}
   const shown = responseSchemas.reduce<unknown>((value, schema) => renderRatioUnits(schema, value, components), details)
   return {
-    content: [{ type: 'text', text: truncateToolResult(shown) }],
+    // Successful DELETE operations return no body. Keep the tool result valid JSON.
+    content: [{ type: 'text', text: truncateToolResult(shown ?? null) }],
     details,
   }
 }
