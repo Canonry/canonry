@@ -4,7 +4,7 @@ import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import { expect, onTestFinished, test, vi } from 'vitest'
 import { createClient, integrationSchedules, migrate, projects, runs, scheduledRefreshes, schedules } from '@canonry/canonry-db'
-import { refreshKinds, RunStatuses, SchedulableRunKinds, type RefreshKind } from '@canonry/canonry-contracts'
+import { refreshKinds, RunStatuses, RunTriggers, SchedulableRunKinds, type RefreshKind } from '@canonry/canonry-contracts'
 import { runBingJob, runInBingLane } from '../src/bing-job-lane.js'
 import { patchGoogleConnection } from '../src/google-config.js'
 import { addLogListener, type LogEntry } from '../src/logger.js'
@@ -500,4 +500,66 @@ test('a scheduled inspection stays pending behind manual Bing work and wakes whe
     manual.resolve()
     await held
   }
+})
+
+test.each([
+  [RunStatuses.failed, 1],
+  [RunStatuses.cancelled, 1],
+  [RunStatuses.completed, 0],
+] as const)('a scheduled refresh waits for a running manual sync, then runs only if it ended %s', async (status, sent) => {
+  const { db, scheduler, revision, config } = setup()
+  const entries: LogEntry[] = []
+  onTestFinished(addLogListener(entry => { if (entry.module === 'ScheduledRefresh') entries.push(entry) }))
+  const logged = (action: string) => entries.filter(entry => entry.action === action)
+  db.insert(runs).values({
+    id: 'manual', projectId: 'p', kind: SchedulableRunKinds['ga-sync'], status: RunStatuses.running,
+    trigger: RunTriggers.manual, createdAt: '2026-09-23T03:59:00.000Z',
+  }).run()
+  scheduler.start()
+  scheduler.stop()
+  const receipt = () => db.select().from(scheduledRefreshes).get()
+  expect(receipt()).toMatchObject({ kind: 'ga-sync', dueAt: due, startedAt: null, finishedAt: null })
+  const dispatch = vi.fn(async () => {})
+  const queue = new RefreshQueue(db, revision, dispatch, config)
+  const settle = async (ms: number) => {
+    await vi.advanceTimersByTimeAsync(ms)
+    await new Promise(resolve => setImmediate(resolve))
+    await vi.advanceTimersByTimeAsync(0)
+  }
+  try {
+    queue.wake()
+    await settle(0)
+    // Another check while the sync still runs keeps waiting and logs nothing new.
+    await settle(30_000)
+    expect(dispatch).not.toHaveBeenCalled()
+    expect(receipt()).toMatchObject({ startedAt: null, finishedAt: null })
+    expect(logged('refresh.waiting')).toEqual([expect.objectContaining({ projectId: 'p', kind: 'ga-sync', dueAt: due, activeRunId: 'manual' })])
+    db.update(runs).set({ status, finishedAt: new Date().toISOString() }).where(eq(runs.id, 'manual')).run()
+    await settle(30_000)
+    expect(dispatch).toHaveBeenCalledTimes(sent)
+    expect(receipt()).toMatchObject({ startedAt: sent ? expect.any(String) : null, finishedAt: expect.any(String) })
+    expect(logged('refresh.served')).toEqual(sent ? [] : [expect.objectContaining({ kind: 'ga-sync', dueAt: due, runId: 'manual' })])
+  } finally { queue.stop() }
+})
+
+test.each([true, false])('a dedicated Ads timer logs the run it skips for (active run: %s)', active => {
+  const { db, revision } = setup()
+  const entries: LogEntry[] = []
+  onTestFinished(addLogListener(entry => { if (entry.module === 'ScheduledRefresh') entries.push(entry) }))
+  const kind = SchedulableRunKinds['ads-sync']
+  db.insert(schedules).values({
+    id: 'ads', projectId: 'p', kind, enabled: true, integrationEnabled: false, cronExpr: '0 4 * * *',
+    timezone: 'UTC', nextRunAt: due, createdAt: now, updatedAt: now,
+  }).run()
+  if (active) {
+    db.insert(runs).values({ id: 'manual', projectId: 'p', kind, status: RunStatuses.running, trigger: RunTriggers.manual, createdAt: now }).run()
+  }
+  const handoff = vi.fn()
+  const scheduler = new Scheduler(db, { onRunCreated: vi.fn(), onDataRefreshRequested: vi.fn(), onAdsSyncRequested: handoff, getRefreshRevision: revision })
+  scheduler.start()
+  scheduler.stop()
+  expect(handoff).toHaveBeenCalledTimes(active ? 0 : 1)
+  expect(db.select().from(runs).where(eq(runs.kind, kind)).all()).toHaveLength(1)
+  expect(entries.filter(entry => entry.action === 'refresh.skipped-active'))
+    .toEqual(active ? [expect.objectContaining({ projectId: 'p', kind, dueAt: due, activeRunId: 'manual' })] : [])
 })

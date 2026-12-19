@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
-import { and, eq, getViewSelectedFields, inArray, isNotNull, isNull, lte, ne, notInArray, or, type SQL } from 'drizzle-orm'
+import { and, desc, eq, getViewSelectedFields, gte, inArray, isNotNull, isNull, lte, ne, notInArray, or, type SQL } from 'drizzle-orm'
 import { conflict, describeError, isRefreshKind, isScheduleEnabled, refreshKinds, serializeRunError, RunStatuses, RunTriggers, SchedulableRunKinds, type RefreshKind, type RunKind, type SchedulableRunKind } from '@canonry/canonry-contracts'
 import { allSchedules, carryScheduledRefreshes, projects, runs, scheduledRefreshes as receipts, schedules, scheduleTableForKind, type DatabaseClient } from '@canonry/canonry-db'
 import { deferUntilBingLaneIdle } from './bing-job-lane.js'
@@ -14,12 +14,24 @@ type Receipt = typeof receipts.$inferSelect
 type Reader = Pick<DatabaseClient, 'select'>
 export type RefreshRevision = (projectId: string, kind: RefreshKind, domain: string) => string
 
-function busy(db: Reader, projectId: string, kind: RefreshKind) {
+function activeRun(db: Reader, projectId: string, kind: RefreshKind): string | undefined {
   return db.select({ id: runs.id }).from(runs).where(and(
     eq(runs.projectId, projectId), eq(runs.kind, kind),
     inArray(runs.status, [RunStatuses.queued, RunStatuses.running]),
-  )).get() !== undefined
+  )).get()?.id
 }
+
+/** A sync of the same kind that succeeded after the refresh fell due already
+ * fetched what the refresh would. A failed or cancelled one leaves it to run. */
+function servingRun(db: Reader, row: Receipt): string | undefined {
+  return db.select({ id: runs.id }).from(runs).where(and(
+    eq(runs.projectId, row.projectId), eq(runs.kind, row.kind),
+    inArray(runs.status, [RunStatuses.completed, RunStatuses.partial]), gte(runs.finishedAt, row.dueAt),
+  )).orderBy(desc(runs.finishedAt)).get()?.id
+}
+
+/** How often a refresh waiting behind a running sync of its kind checks again. */
+const WAITING_CHECK_MS = 30_000
 
 type Timer = typeof schedules.$inferSelect
 
@@ -75,7 +87,13 @@ export function reserveRefreshes(
       // The atomic replacement invalidates the pending receipt before any POST.
       if (!directRunId || previous.startedAt || previous.finishedAt || !legacyPair(schedule, other) || previous.scheduleId !== other?.id) continue
     }
-    if (busy(tx, projectId, kind)) continue
+    // A dedicated GBP or Ads timer hands off its own run in this transaction,
+    // so it cannot start beside an active one. A queued refresh waits instead.
+    const active = directRunId ? activeRun(tx, projectId, kind) : undefined
+    if (active) {
+      log.info('refresh.skipped-active', { projectId, kind, dueAt, activeRunId: active })
+      continue
+    }
     const currentRevision = revision?.(projectId, kind, domain) ?? ''
     if (previous && !previous.finishedAt && previous.scheduleId === schedule.id
       && previous.scheduleVersion === schedule.updatedAt && previous.revision === currentRevision) continue
@@ -116,6 +134,9 @@ const pending = and(isNull(receipts.startedAt), isNull(receipts.finishedAt))
 export class RefreshQueue {
   private readonly scope = new AsyncLocalStorage<Dispatch>()
   private readonly activeBingKeys = new Set<string>()
+  // The active run each project and kind last waited on, logged once per run.
+  private readonly waitingOn = new Map<string, string>()
+  private waitingCheck: ReturnType<typeof setTimeout> | undefined
   private wakeQueued = false
   private active = 0
   private stopped = false
@@ -145,7 +166,10 @@ export class RefreshQueue {
     this.wake()
   }
 
-  stop(): void { this.stopped = true }
+  stop(): void {
+    this.stopped = true
+    clearTimeout(this.waitingCheck)
+  }
 
   private current(row: Receipt) {
     const { projectId, kind } = row
@@ -169,7 +193,7 @@ export class RefreshQueue {
     if (!context) return false
     const { receipt } = context
     if (context.claimed || receipt.kind !== kind || project !== context.name || this.current(receipt) !== project
-      || busy(this.db, receipt.projectId, receipt.kind)) throw conflict('Scheduled refresh is no longer current')
+      || activeRun(this.db, receipt.projectId, receipt.kind)) throw conflict('Scheduled refresh is no longer current')
     context.claimed = true
     return true
   }
@@ -207,14 +231,14 @@ export class RefreshQueue {
       .orderBy(receipts.dueAt).limit(1).get()
   }
 
-  private nextReceipt(keys: ReadonlyMap<string, string>) {
+  private nextReceipt(keys: ReadonlyMap<string, string>, waiting: readonly string[]) {
     const blocked = [...keys].filter(([, key]) => this.activeBingKeys.has(key)).map(([domain]) => domain)
     const laneFree = blocked.length ? or(
       notInArray(receipts.kind, [bingSync, bingInspect]), notInArray(projects.canonicalDomain, blocked),
     ) : undefined
     const deferredInspections: string[] = []
     for (;;) {
-      const next = this.oldestPending(and(laneFree, deferredInspections.length ? or(
+      const next = this.oldestPending(and(laneFree, waiting.length ? notInArray(receipts.id, [...waiting]) : undefined, deferredInspections.length ? or(
         ne(receipts.kind, bingInspect), notInArray(projects.canonicalDomain, deferredInspections),
       ) : undefined))
       if (!next) return
@@ -255,15 +279,33 @@ export class RefreshQueue {
     for (const { domain, apiKey } of this.config.bing?.connections ?? []) {
       if (!keys.has(domain)) keys.set(domain, apiKey && credentialGateKey('bing', apiKey))
     }
+    const waiting: string[] = []
     while (!this.stopped && this.active < 3) {
-      const next = this.nextReceipt(keys)
-      if (!next) return
+      const next = this.nextReceipt(keys, waiting)
+      if (!next) break
       const { row, key } = next
       const name = this.current(row)
+      const lane = `${row.projectId}:${row.kind}`
+      const active = name ? activeRun(this.db, row.projectId, row.kind) : undefined
+      if (active) {
+        // A manual sync of this kind is running. Its success serves this
+        // refresh; if it fails or is cancelled, the refresh still runs.
+        waiting.push(row.id)
+        if (this.waitingOn.get(lane) !== active) {
+          this.waitingOn.set(lane, active)
+          log.info('refresh.waiting', { projectId: row.projectId, kind: row.kind, dueAt: row.dueAt, activeRunId: active })
+        }
+        continue
+      }
+      this.waitingOn.delete(lane)
+      const servedBy = name ? servingRun(this.db, row) : undefined
       const now = new Date()
-      const start = !!name && !busy(this.db, row.projectId, row.kind)
+      const start = !!name && !servedBy
       const claimed = this.db.update(receipts).set(start ? { startedAt: now.toISOString() } : { finishedAt: now.toISOString() })
         .where(and(eq(receipts.id, row.id), pending)).run()
+      if (claimed.changes && servedBy) {
+        log.info('refresh.served', { projectId: row.projectId, kind: row.kind, dueAt: row.dueAt, runId: servedBy })
+      }
       if (!claimed.changes || !start || !name) continue
       const context: Dispatch = { receipt: row, name, claimed: false, bingKey: key }
       if (key) this.activeBingKeys.add(key)
@@ -281,6 +323,14 @@ export class RefreshQueue {
         this.db.update(receipts).set({ finishedAt: new Date().toISOString() }).where(eq(receipts.id, row.id)).run()
         this.wake()
       }).catch((err: unknown) => log.error('dispatch.failed', { kind: row.kind, error: describeError(err) }))
+    }
+    // Nothing reports when a manual sync settles, so check again later.
+    if (waiting.length && !this.stopped && this.waitingCheck === undefined) {
+      this.waitingCheck = setTimeout(() => {
+        this.waitingCheck = undefined
+        this.wake()
+      }, WAITING_CHECK_MS)
+      this.waitingCheck.unref()
     }
   }
 }
