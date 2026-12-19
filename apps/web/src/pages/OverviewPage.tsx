@@ -148,7 +148,7 @@ function ProjectTrends({ projects, revisions, pending }: {
           <h2>Project trends</h2>
           <div className="flex items-center gap-1 text-label-13 text-secondary">
             Non-brand queries
-            <InfoTooltip text="Each rate is the latest check in this period. Up to 100 runs per project before locations are grouped. Columns show individual checks. Lines only join comparable checks." />
+            <InfoTooltip text="Each rate is the latest check in this period. Up to 100 runs per project before locations are grouped. Columns show individual checks. A line runs through every measured check, and hover names a check that can't be compared with the one before." />
           </div>
         </div>
         <div className="overview-chart-tools">

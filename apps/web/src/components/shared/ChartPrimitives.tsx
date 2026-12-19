@@ -265,7 +265,7 @@ export function formatObservedInstantTick(instant: ObservedInstant): string {
  * genuinely comparable.
  */
 export interface TrendChartSeries {
-  /** Field on each row holding this metric's value. `null` renders a gap. */
+  /** Field on each row holding this metric's value. `null` gets no point; the line joins across it unless `connectNulls` is false. */
   dataKey: string
   label: string
   /** A `CHART_SERIES_COLORS` / `CHART_TONE` entry. Never a raw hex. */

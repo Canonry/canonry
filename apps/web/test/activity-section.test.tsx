@@ -413,6 +413,9 @@ test('Server activity shows AI hits without likely fakes and names the excluded 
   expect(within(arrivals).getByText('Unknown').closest('div')?.textContent).toContain('1')
   expect(screen.getByRole('row', { name: 'Instagram 18' })).toBeTruthy()
   expect(screen.queryByLabelText('Social sessions')).toBeNull()
+  // The daily line joins across days with no server data, so its caption never promises gaps.
+  expect(screen.getByText(/the line joins across days with no server data/)).toBeTruthy()
+  expect(screen.queryByText(/Gaps mean no measurement/)).toBeNull()
 })
 
 test('channels and landing pages read the same complete days the Site traffic card names', async () => {

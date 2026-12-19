@@ -316,8 +316,8 @@ export function GoogleAdsPerformanceSection({ projectName }: { projectName: stri
     // conversions as a flat line at roughly 4% of the scale.
     clicks: { label: 'Clicks', color: CHART_SERIES_COLORS[2]!, axisId: 'clicks', formatValue: (v) => COUNT_FORMAT.format(v) },
     impressions: { label: 'Impressions', color: CHART_SERIES_COLORS[3]!, axisId: 'impressions', formatValue: (v) => COUNT_FORMAT.format(v) },
-    // A rate on its own axis. A day with no impressions has no CTR and is a gap
-    // in the line, never a fall to zero.
+    // A rate on its own axis. A day with no impressions has no CTR: it gets no
+    // point, and the line joins across it rather than falling to zero.
     ctr: { label: 'CTR', color: CHART_SERIES_COLORS[4]!, axisId: 'ctr', formatValue: (v) => formatGoogleAdsRatio(v) },
   }
 

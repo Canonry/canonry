@@ -201,7 +201,8 @@ function toPercent(rate: number): number {
 
 /**
  * A rate as a chart value. A null rate (a cited rate with no answer whose
- * sources were checked) is a gap in the line, never a point at 0.
+ * sources were checked) gets no point, never a point at 0; the line joins
+ * across it.
  */
 function toPlotted(rate: number | null): number | null {
   return rate === null ? null : toPercent(rate)

@@ -60,7 +60,7 @@ export function ServerSocial({ projectName, sinceMinutes }: { projectName: strin
         Social tracking started {formatZonedTimestamp(coverage)}.
         {series.recordedThrough && <> Latest server data through {formatZonedTimestamp(series.recordedThrough)}.</>}
       </p>
-      <p className="mb-2 text-copy-13 text-secondary">Gaps mean no measurement. {partial.size > 0 && 'Totals include partial days.'}</p>
+      <p className="mb-2 text-copy-13 text-secondary">Dots are measured days, and the line joins across days with no server data. {partial.size > 0 && 'Totals include partial days.'}</p>
       <MultiAxisTrendChart data={days} xKey="day" height={175} ariaLabel="Daily social arrivals from server logs"
         xTickFormatter={day => formatCalendarDay(day)} labelFormatter={day => formatDate(day) + (partial.has(day) ? ' · Partial' : '')}
         series={[{ dataKey: 'arrivals', label: 'Social arrivals', color: CHART_SERIES_COLORS[0], axisId: 'arrivals', formatTick: formatAxisNumber, showPoints: true }]} />

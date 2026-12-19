@@ -679,7 +679,7 @@ const SEO_TREND_METRICS = {
   organicKeywords: { label: 'Ranked searches' },
   estimatedOrganicTraffic: { label: 'Estimated organic traffic', help: 'Modeled search traffic for this target and geography. Site traffic is measured separately.' },
   page1: { label: 'On page 1', help: 'Non-brand tracked queries with a Google organic position from 1 to 10. Each query is counted separately in each of its markets.' },
-  rankOrganic: { label: 'Organic position', help: 'Ranks come from the searches returned in each saved refresh. A gap means this search had no position in that refresh’s saved results.' },
+  rankOrganic: { label: 'Organic position', help: 'Ranks come from the searches returned in each saved refresh. A refresh where this search had no position gets no point, and the line joins across it.' },
 } satisfies Record<SeoTrendMetric, { label: string; help?: string }>
 
 function SeoTrendPanel({ projectName, data, days, metric, keyword, selectionPending, selectionFailed, onMetricChange, onKeywordChange, refreshing, onLatest }: {

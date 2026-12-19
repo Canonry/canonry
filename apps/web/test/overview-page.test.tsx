@@ -222,6 +222,9 @@ test('filtering a mixed portfolio preserves the chart selection and the separate
   })
   const comparison = within(await screen.findByRole('region', { name: 'Compare projects' }))
   expect(await comparison.findByText('No comparable check')).toBeTruthy()
+  // A trend line runs through every measured check, so the help never says lines join only comparable ones.
+  expect(screen.getByRole('button', { name: /A line runs through every measured check/ })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /only join comparable/ })).toBeNull()
   const acme = comparison.getByRole('link', { name: 'Open Acme Coatings' })
   const details = comparison.getByText('Check details for Acme Coatings').closest('details')!
   expect(details.open).toBe(false)
