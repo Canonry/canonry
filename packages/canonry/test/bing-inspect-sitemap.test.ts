@@ -11,6 +11,8 @@ import { BingApiError } from '@canonry/canonry-integration-bing'
 import { BING_INSPECT_RUN_MAX_URLS, executeBingInspectSitemap } from '../src/bing-inspect-sitemap.js'
 import { runBingJob } from '../src/bing-job-lane.js'
 import type { CanonryConfig } from '../src/config.js'
+import { INSPECT_FAILFAST_THRESHOLD } from '../src/gsc-inspect-paced.js'
+import { addLogListener, type LogEntry } from '../src/logger.js'
 
 const trackEvent = vi.hoisted(() => vi.fn())
 vi.mock('../src/telemetry.js', async (importOriginal) => ({
@@ -408,6 +410,75 @@ describe('executeBingInspectSitemap', () => {
     expect(snap).toHaveLength(1)
     expect(snap[0]!.createdAt).toBe('2026-08-01T00:00:00.000Z')
     expect(snap[0]!.syncRunId).toBe(earlierRunId)
+  })
+
+  it.each([
+    {
+      cause: 'Bing throttles the account',
+      stop: 'inspect.account-paused',
+      failure: () => new BingApiError('Bing API error (400): {"ErrorCode":5,"Message":"ERROR!!! ThrottleHost"}', 400, 5),
+      failures: 1,
+      fields: {},
+    },
+    {
+      cause: 'the breaker trips on server faults',
+      stop: 'inspect.circuit-break',
+      failure: () => new BingApiError('Bing API error (503): Service Unavailable', 503),
+      failures: INSPECT_FAILFAST_THRESHOLD,
+      fields: { consecutiveFailures: INSPECT_FAILFAST_THRESHOLD },
+    },
+  ].flatMap((row) => [
+    { ...row, inspected: 0, when: 'before any page is inspected' },
+    { ...row, inspected: 1, when: 'after a page is inspected' },
+  ]))('logs the stop once, named for its cause and with the run, when $cause $when', async ({ stop, failure, failures, fields, inspected }) => {
+    const pageCount = 8
+    const urls = Array.from({ length: pageCount }, (_, i) => `  <url><loc>https://harborline-coatings.example.com/p${i}</loc></url>`).join('\n')
+    const s = await startSitemapServer({ '/sitemap.xml': `<?xml version="1.0" encoding="UTF-8"?>\n<urlset>\n${urls}\n</urlset>` })
+    server = s.server
+    const bingModule = await import('@canonry/canonry-integration-bing')
+    let requests = 0
+    const read = vi.spyOn(bingModule, 'getUrlInfo').mockImplementation(async (_apiKey, _site, url) => {
+      requests++
+      if (requests <= inspected) return { Url: url, HttpStatus: 200, DocumentSize: 1000 }
+      throw failure()
+    })
+    const logged: LogEntry[] = []
+    const removeListener = addLogListener((entry) => {
+      if (entry.module === 'BingInspectSitemap') logged.push(entry)
+    })
+
+    const runId = await queueRun()
+    const sweep = executeBingInspectSitemap(db, runId, projectId, {
+      sitemapUrl: `${s.baseUrl}/sitemap.xml`,
+      config: buildConfig('harborline-coatings.example.com', s.baseUrl),
+      pacedDeps: { sleep: async () => {}, jitter: () => 0 },
+    })
+    try {
+      // A stop before any page is inspected fails the run; a later one leaves it partial.
+      if (inspected === 0) await expect(sweep).rejects.toThrow(/failed for every URL/i)
+      else await sweep
+    } finally {
+      removeListener()
+    }
+    const run = db.select().from(runs).where(eq(runs.id, runId)).get()
+    expect(run?.status).toBe(inspected === 0 ? RunStatuses.failed : RunStatuses.partial)
+
+    // The driver logs the stop, named for its cause. The run's ids ride on that
+    // entry, so no second, run-level entry is needed to tie it to the run.
+    expect(read).toHaveBeenCalledTimes(inspected + failures)
+    const stops = logged.filter((entry) => entry.action === 'inspect.account-paused' || entry.action === 'inspect.circuit-break')
+    expect(stops).toEqual([
+      expect.objectContaining({
+        level: 'error',
+        action: stop,
+        runId,
+        projectId,
+        inspected,
+        errors: failures,
+        remaining: pageCount - inspected - failures,
+        ...fields,
+      }),
+    ])
   })
 
   it('records WHY a degraded run was degraded', async () => {
