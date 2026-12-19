@@ -70,12 +70,22 @@ describe('ApiClient transport', () => {
     ])
   })
 
-  it('uses the global fetch when no transport is injected', async () => {
-    const requests: Request[] = []
-    vi.stubGlobal('fetch', vi.fn(recordingFetch(requests)))
+  it('uses the global fetch of the moment each request goes out when no transport is injected', async () => {
+    // Built before the stub, so a client that kept the fetch it saw when built would miss it.
+    const client = new ApiClient('https://canonry.test', 'cnry_test')
+    const paths: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init)
+      const { pathname } = new URL(request.url)
+      paths.push(pathname)
+      if (pathname.endsWith('/health')) return Response.json({ basePath: '/canonry', updateAvailable: null })
+      return Response.json([])
+    }))
 
-    await expect(new ApiClient('https://canonry.test/canonry', 'cnry_test', { skipProbe: true }).listProjects()).resolves.toEqual([])
+    await expect(client.listProjects()).resolves.toEqual([])
+    await client.getServerUpdateAvailable()
 
-    expect(requests.map(request => new URL(request.url).pathname)).toEqual(['/canonry/api/v1/projects'])
+    // The SDK's request and the client's own (the probe, the update check).
+    expect(paths).toEqual(['/health', '/canonry/api/v1/projects', '/canonry/health'])
   })
 })
