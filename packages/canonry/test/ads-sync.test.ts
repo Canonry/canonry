@@ -159,6 +159,25 @@ describe('executeAdsSync', () => {
     expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed').map(([, props]) => props)).toEqual([expect.objectContaining({ status: 'cancelled', reasonCode: 'CANCELLED_BY_USER' })])
   })
 
+  it('reports nothing for a sync cancelled before it started, and one outcome for the next sync', async () => {
+    const db = createTempDb()
+    seed(db)
+    db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: NOW }).where(eq(runs.id, 'run_1')).run()
+    const provider = vi.spyOn(globalThis, 'fetch')
+    trackEvent.mockClear()
+    expect(await executeAdsSync(db, 'run_1', 'proj_1', { config: testConfig() })).toBe(false)
+    expect(provider).not.toHaveBeenCalled()
+    expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({ status: RunStatuses.cancelled, startedAt: null, finishedAt: NOW })
+    expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed')).toEqual([])
+
+    // The same sync, queued and not cancelled, reports its one outcome.
+    db.insert(runs).values({ id: 'run_2', projectId: 'proj_1', kind: 'ads-sync', status: 'queued', trigger: 'manual', createdAt: NOW }).run()
+    expect(await executeAdsSync(db, 'run_2', 'proj_1', { config: testConfig() })).toBe(true)
+    expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed').map(([, props]) => props)).toEqual([
+      expect.objectContaining({ status: 'succeeded' }),
+    ])
+  })
+
   it.each([
     ['/ad_account', ACCOUNT],
     ['/campaigns', CAMPAIGN],

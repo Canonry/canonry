@@ -219,6 +219,23 @@ describe('executeBingSync', () => {
     expect(new Set(traffic.map(row => row.syncRunId))).toEqual(new Set([replacement]))
   })
 
+  it('reports nothing for a sync cancelled before it started, and one outcome for the next sync', async () => {
+    const calls = mockBing()
+    const cancelled = queueRun()
+    const finishedAt = new Date().toISOString()
+    db.update(runs).set({ status: RunStatuses.cancelled, finishedAt }).where(eq(runs.id, cancelled)).run()
+    await expect(executeBingSync(db, cancelled, projectId, { config: buildConfig(), sleep: instantSleep })).resolves.toBe(false)
+    expect(calls).toEqual([])
+    expect(run(cancelled)).toMatchObject({ status: RunStatuses.cancelled, startedAt: null, finishedAt })
+    expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed')).toEqual([])
+
+    // The same sync, queued and not cancelled, reports its one outcome.
+    await expect(executeBingSync(db, queueRun(), projectId, { config: buildConfig(), sleep: instantSleep })).resolves.toBe(true)
+    expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed').map(([, props]) => props)).toEqual([
+      expect.objectContaining({ status: 'succeeded' }),
+    ])
+  })
+
   it('upserts on a re-sync and drops a sitemap Bing stopped listing', async () => {
     mockBing()
     await executeBingSync(db, queueRun(), projectId, { config: buildConfig(), sleep: instantSleep })
