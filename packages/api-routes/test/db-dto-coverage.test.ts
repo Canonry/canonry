@@ -394,6 +394,7 @@ const COVERAGE: Record<string, CoverageEntry> = {
     kind: 'dto',
     dto: scheduleDtoSchema,
     internal: {
+      calendarDispatch: 'Private scheduler stamp for calendar admission or cron replay detection.',
       enabledAt: 'When the schedule last turned on; the SEO refresh doctor check grades only that enabled period, so time spent disabled is never overdue.',
       siteAuditChecks: 'Exposed as `siteAudit` on the schedule DTO, with the defaults filled in (null for kinds other than site-audit).',
     },

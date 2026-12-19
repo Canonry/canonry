@@ -78,7 +78,7 @@ bundled into this one.
 | `src/provider-registry.ts` | Collects `ProviderAdapter` impls |
 | `src/provider-batch-config.ts` | Batch dispatch config (`docs/batch-mode.md`): validates `providers.<name>.batch` / `.pricing`, builds each registered `ProviderConfig`, `batchEligibleProviderNames` (adapter capability AND `batch.enabled`) |
 | `src/provider-batch-poller.ts` | In-process loop that owns submitted provider batches: per-batch poll backoff (30s doubling to 10 min), deadline cancel + 1 h grace, hands ended batches to `JobRunner.ingestProviderBatch` and runs to `JobRunner.finalizeBatchRun`; started/stopped by `server.ts` |
-| `src/scheduler.ts` | Scheduled runs. `packages/contracts/src/schedule.ts` defines supported kinds in `schedulableRunKindSchema`. |
+| `src/scheduler.ts` | Scheduled runs and matching never-started calendar GBP syncs during post-bind recovery. `packages/contracts/src/schedule.ts` defines supported kinds in `schedulableRunKindSchema`. |
 | `src/agent/*` | Aero agent: `session.ts` (pi-agent-core), `session-registry.ts` (hybrid mem+DB), `runtime.ts` (progressive tools / limits), `view-context.ts` (selected evidence), `tools.ts` (MCP adapter catalog), `memory-store.ts`, `compaction.ts` |
 | `src/mcp/*` | Shared MCP tools and stdio adapter. Read `tool-registry.ts`, `toolkits.ts`, and `dynamic-catalog.ts`. The HTTP transport lives in `src/mcp-http.ts`. |
 | `src/gsc-sitemap-submission.ts` | GSC sitemap helpers (`dedupeGscSitemapUrls`, `resolveDiscoveredGscSitemapUrls`, `submitGscSitemapBatches`) — dedupe + index expansion (4× parallel) + 50-url batched submit |
@@ -93,6 +93,7 @@ bundled into this one.
 | Path | Role |
 |------|------|
 | `src/index.ts` | Plugin entry, `ApiRoutesOptions`, global error handler |
+| `src/visibility-report.ts`, `src/visibility-report-queue.ts`, `src/visibility-report-worker.ts` | Stored report selection, bounded queue and read-only SQLite snapshot for large reports |
 | `src/webflow-read-service.ts`, `src/webflow-seo-page.ts` | Project inventory, CMS and page content, public HTML and saved crawl evidence |
 | `src/webflow-snapshot-routes.ts`, `src/webflow-sync.ts`, `src/webflow-snapshot-reads.ts` | Collect public evidence, replay saved observations and compare snapshots |
 | `src/helpers.ts` | `resolveProject()`, `writeAuditLog()`, and `notProbeRun()`. Apply `notProbeRun()` to aggregate reads. Operator run lists and explicit run detail include probes. |

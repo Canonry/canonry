@@ -31346,6 +31346,10 @@ export type GetApiV1ProjectsByNameVisibilityReportErrors = {
      * The evidence changed while paging.
      */
     409: ErrorEnvelope;
+    /**
+     * The large visibility report queue is full. Retry shortly.
+     */
+    429: ErrorEnvelope;
 };
 
 export type GetApiV1ProjectsByNameVisibilityReportError = GetApiV1ProjectsByNameVisibilityReportErrors[keyof GetApiV1ProjectsByNameVisibilityReportErrors];
@@ -36007,7 +36011,7 @@ export type PutApiV1ProjectsByNameScheduleErrors = {
      */
     400: ErrorEnvelope;
     /**
-     * The schedule changed since the caller loaded it.
+     * The schedule changed since it was loaded or a legacy MCP adapter tried to resume a paused refresh.
      */
     409: ErrorEnvelope;
 };

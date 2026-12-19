@@ -7,7 +7,7 @@ import { detectCompetitorGains, detectCompetitorLosses } from './competitor-chan
 import { computeHealth, computeHealthTrend } from './health.js'
 import { analyzeCause } from './causes.js'
 import { generateInsights } from './insights.js'
-import type { RunData, AnalysisResult, CauseAnalysis } from './types.js'
+import type { RunData, AnalysisResult, CauseAnalysis, Regression, Snapshot } from './types.js'
 
 export interface AnalyzeRunsOptions {
   /** Tracked competitor domains for the project. Empty = competitor signals skipped. */
@@ -45,9 +45,19 @@ export function analyzeRuns(
   const trend = history.length > 0 ? computeHealthTrend(history) : undefined
 
   const causes = new Map<string, CauseAnalysis>()
-  for (const reg of regressions) {
-    const cause = analyzeCause(reg, currentRun.snapshots)
-    causes.set(`${reg.query}:${reg.provider}`, cause)
+  if (regressions.length > 0) {
+    // Collect all sibling answers in source order for each regression.
+    // analyzeCause still decides which evidence wins across locations.
+    const evidence = new Map<string, { regression: Regression; snapshots: Snapshot[] }>()
+    for (const regression of regressions) {
+      evidence.set(`${regression.query}:${regression.provider}`, { regression, snapshots: [] })
+    }
+    for (const snap of currentRun.snapshots) {
+      evidence.get(`${snap.query}:${snap.provider}`)?.snapshots.push(snap)
+    }
+    for (const [key, { regression, snapshots }] of evidence) {
+      causes.set(key, analyzeCause(regression, snapshots))
+    }
   }
 
   const insights = generateInsights({

@@ -46,6 +46,25 @@ describe('detectPersistentGaps', () => {
     expect(detectPersistentGaps([r1, r2])).toEqual([])
   })
 
+  it('counts each sweep once and reports only current streaks in first-seen order', () => {
+    const first = 'credit unions in Jersey City'
+    const second = 'mortgage brokers in Hoboken'
+    const retired = 'retirement planning in Newark'
+    const miss = (query: string) => ({ query, provider: 'gemini', cited: false })
+    const runs = [
+      makeRun('r1', [{ query: first, provider: 'local', cited: null }, miss(second), miss(retired)]),
+      makeRun('r2', [miss(second), miss(retired), { query: first, provider: 'openai', cited: true }, miss(first)]),
+      makeRun('r3', [miss(second), miss(first), miss(retired)]),
+      makeRun('r4', [miss(first), { query: first, provider: 'openai', cited: false }, miss(retired)]),
+      makeRun('r5', [miss(second), miss(first)]),
+    ]
+
+    expect(detectPersistentGaps(runs, 1)).toEqual([
+      { query: first, streak: 3, threshold: 1 },
+      { query: second, streak: 1, threshold: 1 },
+    ])
+  })
+
   it('respects a custom threshold', () => {
     const r1 = makeRun('r1', [{ query: 'k1', provider: 'gemini', cited: false }])
     const r2 = makeRun('r2', [{ query: 'k1', provider: 'gemini', cited: false }])

@@ -1118,6 +1118,9 @@ export const schedules = sqliteTable('schedules', {
   siteAuditChecks: text('site_audit_checks', { mode: 'json' }).$type<SiteAuditScheduleChecks>(),
   lastRunAt: text('last_run_at'),
   nextRunAt: text('next_run_at'),
+  // A calendar GBP admission stores its recovery digest. Cron stores the
+  // firing timestamp to distinguish older writers and never grants recovery.
+  calendarDispatch: text('calendar_dispatch'),
   /**
    * When the schedule last turned on (created enabled, or changed from disabled to enabled);
    * null while it is disabled. Rows written before migration 196 hold null while enabled:

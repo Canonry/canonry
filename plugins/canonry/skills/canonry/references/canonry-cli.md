@@ -900,6 +900,8 @@ cnry schedule disable <project>
 cnry schedule remove <project> [--kind <kind>] [--expected-updated-at <timestamp>]
 ```
 
+`schedule set` keeps paused `gbp-sync`, `ads-sync` and `data-refresh` schedules paused. Use `schedule enable <project> --kind <kind>` to resume one.
+
 `schedule preview`, `schedule set`, `schedule enable` and `apply` refuse a cron the scheduler cannot run, so it is never saved: `VALIDATION_ERROR` with `details.reason` `cron-unreadable` or `cron-never-runs`. A cron runs only on days that match both its day of month and its day of week, at times that exist in its timezone. `schedule disable` does not check the cron it keeps. `cnry doctor --project <project> --check schedules.cron.runnable` lists stored schedules the scheduler skips, with each one's reason.
 
 ```bash

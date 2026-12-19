@@ -32,6 +32,14 @@ export const schedulableRunKindSchema = z.enum(['answer-visibility', 'traffic-sy
 export type SchedulableRunKind = z.infer<typeof schedulableRunKindSchema>
 export const SchedulableRunKinds = schedulableRunKindSchema.enum
 
+/** On a schedule write the client preserves omitted enablement. */
+export const INTEGRATION_SCHEDULES_HEADER = 'x-canonry-integration-schedules'
+
+/** Refresh timers supported by servers that default omitted enabled to true. */
+export function isLegacyRefreshSchedule(kind: string | undefined): boolean {
+  return kind === SchedulableRunKinds['gbp-sync'] || kind === SchedulableRunKinds['ads-sync'] || kind === SchedulableRunKinds['data-refresh']
+}
+
 /** Calendar-day recurrence in the schedule's IANA timezone, anchored to startDate. */
 export const calendarRecurrenceSchema = z.object({
   everyDays: z.number().int().min(1).max(3650),
@@ -139,7 +147,8 @@ export const scheduleUpsertRequestSchema = z.object({
   cron: z.string().min(1).optional(),
   recurrence: calendarRecurrenceSchema.optional(),
   timezone: z.string().optional().default('UTC'),
-  enabled: z.boolean().optional().default(true),
+  // Omission preserves paused refreshes. The server supplies the creation default.
+  enabled: z.boolean().optional(),
   providers: z.array(providerNameSchema).optional().default([]),
   /** Required when kind === 'traffic-sync'. Forbidden for other kinds. Validated server-side. */
   sourceId: z.string().optional(),

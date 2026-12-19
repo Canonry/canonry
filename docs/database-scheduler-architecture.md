@@ -1,0 +1,64 @@
+# Database and scheduler design
+
+Keep one scheduler and one SQLite file per installation. Measure the remaining stalls before moving writes. Calendar Google Business Profile syncs use atomic admission and can resume before the first worker claim.
+
+## Where a request can wait
+
+```text
+canonry serve
+  HTTP ──┬─ large file-backed visibility report ── read-only worker ──┐
+         └─ ordinary reads and writes ────────────────────────────────┤
+  timers ── schedule admission ── run or source lease ────────────────┤ SQLite
+                                 │                                    │   WAL
+                                 └─ sweep ── provider gate ── I/O ────┘
+```
+
+The [SQLite client](../packages/db/src/client.ts) uses synchronous calls and a five-second busy timeout. When another process holds the write lock, a waiting write can stall the host's event loop. In a local two-process probe, a 200 ms write lock delayed a 1 ms timer to 201–209 ms. A concurrent read took under 0.1 ms. Production frequency is unknown.
+
+The report worker isolates large Simple and Advanced report reads. Other paths, including overview reads and writes, still share the host thread. A read transaction keeps one consistent view but can hold back WAL checkpoints. Keep its lifetime short and measure WAL growth, queue wait, worker memory and response transfer separately.
+
+The standalone [Cloud Run API](deployment.md#standalone-cloud-run-api) opens its own local SQLite path and omits the local scheduler and job runner. Neither host supports unrelated tenants in one installation. Never start a second scheduler against the same file. One host's boot recovery can fail another's active runs.
+
+## Existing ownership and recovery
+
+| Owner | Contract to preserve |
+| --- | --- |
+| [Scheduler](../packages/canonry/src/scheduler.ts) and [run admission](../packages/api-routes/src/run-queue.ts) | One schedule per project and kind. After a successful bind, startup handles a missed due slot. Calendar answer sweeps and Google Business Profile syncs advance the occurrence inside admission. Callback-only calendar jobs can crash between advancing the schedule and starting work. |
+| [JobRunner](../packages/canonry/src/job-runner.ts) | Different kinds can overlap. Simple sweeps capture inputs at dispatch. Advanced sweeps pin the plan at admission. On restart, ordinary unfinished runs fail. Interrupted fills retain saved answers on the partial parent. SEO has separate receipt recovery. |
+| [Provider gate](../packages/canonry/src/provider-execution-gate.ts) | Sweeps and research share process-wide concurrency and rolling-minute limits per connection. Bounded producers control pending sweep work. Browser tab reuse stays serial. [Daily reservations](../packages/canonry/src/usage-quota.ts) survive restarts. |
+| [Batch poller](../packages/canonry/src/provider-batch-poller.ts) | Resume accepted batches by upstream ID. A crash during submission leaves an unknown outcome. Never resubmit or refund uncertain spend. Cancellation keeps committed answers and blocks later ingestion. |
+| [Traffic](../packages/api-routes/src/traffic-sync-lease.ts) and [sentiment](../packages/db/src/sentiment-repository.ts) | Traffic checks source ownership and generation. Sentiment leases work by owner and checks the enablement epoch. Keep both domain checks even if scheduling changes. |
+
+## Smallest durable handoff
+
+The [scheduler](../packages/canonry/src/scheduler.ts) commits the Google Business Profile schedule advance and queued run together. If insertion fails, the calendar slot stays due for the next check. The [server](../packages/canonry/src/server.ts) dispatches after commit. Only the [sync worker](../packages/canonry/src/gbp-sync.ts) that claims the unstarted run performs provider I/O and hands off completion.
+
+### Restart recovery
+
+A cron that specifies both day of month and weekday requires both to match in its timezone. For example, `0 4 1-7 * 1` runs at 04:00 on the first Monday. At startup, Canonry corrects older predictions before checking for a missed occurrence.
+
+Cron skips missing local minutes and runs a repeated minute once at the offset selected by node-cron. A restart in the first copy of the hour still arms pending minutes in the second. Cron writes its firing timestamp to `calendar_dispatch` alongside `last_run_at`. If an older writer only changed `last_run_at` during the repeated hour, recovery skips a possible replay. A timestamp never authorizes recovery of a queued run.
+
+After a successful bind, the existing stale-run scan checks queued calendar syncs before starting timers. One nullable digest on the schedule identifies its latest admission. It binds the schedule ID, run ID, revision, next due instant, project domain, grant identity and selected locations. A new admission replaces the old digest. No credentials are stored in SQLite.
+
+| Event | Result |
+| --- | --- |
+| Restart before the worker claim | Resume the original queued run only while the schedule remains enabled and current, the next slot is in the future, and the grant and location selection still match. |
+| Duplicate delivery | The conditional update requires the same project and kind, queued status, and empty start and finish timestamps. Only one worker can reach Google. |
+| Crash after claim | Fail the interrupted run even if the process might have stopped before the request reached Google. Never retry an uncertain request. |
+| Cancelled, superseded, unmarked or ineligible | Preserve terminal states. Close stale runs without calling Google. Manual syncs, cron jobs and data refreshes have no calendar recovery key. |
+
+The guarantee applies per admitted run. A separate data refresh can intentionally create another GBP run.
+
+### Independent integration schedules
+
+Nine schedule kinds already exist. To split the bundled data refresh, add opt-in schedules for Search Console, Bing sitemap inspection, Bing sync, Google Ads and Tag Manager. Keep the existing schedule as the fallback and define which schedule owns each operation before enabling overlapping timing. Analytics and web analytics currently complete inside the HTTP request. Provider batches and paid jobs need their own receipt handling. Older schedulers must skip unknown kinds before any new kinds are persisted, as their default path can start an answer sweep.
+
+[Traffic pulls](../packages/api-routes/src/traffic.ts) need a separate step. They create a running row inside the HTTP handler and own the source lease there. Share admission with that handler and pin the source generation before adding recovery. A schedule edit, reconnect or backfill must not allow a stale worker to commit a watermark or release its successor's lease. Add a durable occurrence record only if recovery needs several outstanding slots or an independent lease history.
+
+## Decision gates
+
+1. **Measure first.** In the host, record event-loop delay, synchronous statement duration, busy failures, scheduled start delay beyond deliberate spread and oldest queued work. Keep metrics operator-only and omit SQL values and user content. Replay concurrent reports, sweeps and manual edits on a temporary database. Proposed investigation threshold is p99 loop delay above 20 ms in three consecutive five-minute windows. Attribute the stalls before choosing a change.
+2. **Isolate writes only if needed.** If writes account for most slow turns, shorten transactions first. If stalls persist, move one complete operation at a time to a bounded writer worker in `packages/db`. Send typed commands with revision checks, perform synchronous transactions with audit rows, then notify after commit. Preserve immediate read-after-write. A second connection still contends with unconverted writers. Avoid global timeout reductions and never retry an ambiguous commit without a receipt.
+3. **Pilot the handoff independently.** Exercise crashes at each transition, duplicate ticks, disable/reconnect, cancellation and daylight-saving changes. Test lease takeover and backfill overlap before extending to traffic. Require zero duplicate admissions, stale commits or unexplained lost slots. Compare decisions in observation-only mode before switching one sync kind. To revert, drain or close queued runs, then restore the old timer and restart behavior.
+4. **Revisit distributed storage only for multiple execution hosts.** PostgreSQL would need a new repository and migration path for SQLite transactions, triggers and full-text search, plus shared provider limits and fenced recovery. An external queue alone cannot supply those guarantees. Retain local SQLite and the existing API, CLI and MCP contracts throughout.

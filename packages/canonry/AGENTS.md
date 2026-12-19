@@ -56,14 +56,19 @@ File-specific rules live under "Patterns", grouped by topic and naming their fil
 
 ### Local builds
 
-Use `pnpm build:cli` from the root for CLI and server changes. Use `pnpm build:web` for dashboard changes.
-`pnpm build` produces the complete publishable package. `build:web --force` bypasses the dashboard cache.
+Run `pnpm build:cli:dev` from the root for local CLI, server and MCP iteration. It copies agent assets and rebuilds JavaScript, clearing any previous declarations in `dist/`.
+Use `pnpm build:cli` to include checked declarations and `pnpm build:web` for dashboard changes.
+Run `pnpm build` before packing. The prepack hook rejects missing or empty public declarations, JS entry points, the visibility report worker and CLI/MCP launchers. `build:web --force` bypasses the dashboard cache.
 The web workspace is a development dependency so recursive builds finish it before Canonry starts.
 Canonry then reuses the checked web output. Keep this dependency when changing build scripts.
 
 `build-web.ts` preserves `agent-workspace/` and checks asset references before copying.
-The asset copy stages beneficial Brotli/gzip siblings for JavaScript and CSS outside Vite's cached output; the static handler negotiates these encodings, while HTML keeps its runtime config injection.
+The asset copy stages beneficial Brotli/gzip siblings for JavaScript and CSS outside Vite's cached output. It reuses them when the source, compressor and packaged files still match. The static handler negotiates these encodings, while HTML keeps its runtime config injection.
 `build:cli` skips the SPA. `build` runs both `build:cli` and `build:web`.
+
+The tsup build creates the visibility report worker separately after the server build. Bundle only the Drizzle code it uses. The server keeps its external Drizzle dependency for caller-supplied handles. Keep `better-sqlite3` external in both builds.
+
+Run tsup first because it cleans `dist/`. `scripts/build-types.mjs` runs a fresh, checked TypeScript emit from `src/index.ts` and bundles the declarations with Rolldown. Map private packages that appear in exported types in `scripts/tsconfig.dts.json`. Check the installed tarball with `test/fixtures/packaged-types.mts` from the repository root.
 
 ### How to add a CLI command
 
@@ -319,6 +324,8 @@ Flag-driven, no prompts; delegates to `ApiClient.listApiKeys` / `createApiKey` /
 
 ### Run completion pipeline
 
+`runSweepSlots` feeds Simple and Advanced API work into the shared provider gate on dispatch. Keep at most one waiting slot per active sweep and provider, including synchronous batch fallbacks. Check cancellation before charging a dispatch. Browser work retains tab order.
+
 Different run kinds may overlap on one project. Preserve shared provider gates
 and same-kind admission guards. Project-only cancellation requires exactly one
 active run; otherwise the CLI lists the candidates and requires a run ID.
@@ -326,9 +333,10 @@ Fill admission tests use distinct eligible runs and another project to isolate
 the project lock. Failed-fill budget tests observe actual peer dispatch before
 the minute window ends and native usage counts; private gate-call counts alone
 are not the resource contract.
-Boot recovery fails every queued/running run and its active crawl attempts;
-it does not resume interrupted work. The one exception is a running sweep that
-wrote provider batches (see "Finalizing a sweep" below).
+Post-bind recovery normally fails unfinished runs and their active crawl attempts.
+Only a matching, never-started calendar GBP sync may resume by its original ID.
+Running sweeps with provider batches reconcile their receipts (see "Finalizing
+a sweep" below). SEO owns its own recovery.
 
 After it reserves quota and before the first provider call, `executeRun` writes `runs.planned_answers`: the answers the sweep sets out to collect, from the work it reserves (every query times every engine it calls, or the plan's slots for those engines; engines it skips are left out). The run detail (`plannedAnswers`) and the setup read (`progress.answersPlanned`) report it, so no surface needs to remember the launch.
 

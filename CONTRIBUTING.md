@@ -27,10 +27,13 @@ Individual commands:
 ```bash
 pnpm check                  # Fast lint of changed JS/TS files
 pnpm lint:staged            # Fast lint of staged JS/TS content
+pnpm typecheck              # Incremental workspace check
+pnpm typecheck:source       # Force a check against the original sources
 pnpm --filter @canonry/canonry-contracts typecheck  # Type-check one affected package
 pnpm exec vitest run --project contracts        # Run one affected test project
 pnpm verify                 # Full workspace check; required before outside code PRs
-pnpm build:cli              # CLI/server bundle only
+pnpm build:cli:dev          # Local CLI/server JavaScript and agent assets only
+pnpm build:cli              # CLI/server bundle and checked declarations
 pnpm build:web              # Cached dashboard build and asset copy
 pnpm build                  # Complete publishable package
 pnpm run dev:web            # Run web dashboard in dev mode

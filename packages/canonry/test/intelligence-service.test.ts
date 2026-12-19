@@ -1287,6 +1287,12 @@ describe('IntelligenceService', () => {
       }).from(insights).all()).toEqual([
         { projectId, runId: day2[1], query: 'roof repair', provider: 'gemini', type: 'regression' },
       ])
+
+      // Range-limited backfill must look before the cutoff at each location.
+      const replay = service.backfill('fan-out', { fromRunId: day2[0], dryRun: true })
+      expect(replay.delta?.perRun.map(row => [row.runId, row.newInsights])).toEqual([
+        [day2[0], 0], [day2[1], 1], [day2[2], 0],
+      ])
     })
 
     it('compares a re-analyzed historical run against its own predecessor, not a later sweep', () => {
