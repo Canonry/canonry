@@ -221,8 +221,11 @@ test.each(['01:10', '01:31'])('an upgrade at %s GMT cannot replay a London 01:30
 test.each([
   // 7.172 ran 01:15 GMT on time, after a 30 s spread, and saved 01:30 GMT.
   { boot: '2026-10-25T01:16:00Z', lastRunAt: '2026-10-25T01:15:30.012Z', nextRunAt: '2026-10-25T01:30:00.000Z' },
-  // 7.172 was down from yesterday and caught up 01:15 BST at 01:35 BST.
-  { boot: '2026-10-25T00:40:00Z', lastRunAt: '2026-10-25T00:35:00.000Z', nextRunAt: '2026-10-25T01:15:00.000Z' },
+  // 7.172 was down from yesterday, caught up 01:15 BST at 01:35 BST, and
+  // saved cron-parser's next run: 01:15 GMT tomorrow.
+  { boot: '2026-10-25T00:40:00Z', lastRunAt: '2026-10-25T00:35:00.000Z', nextRunAt: '2026-10-26T01:15:00.000Z' },
+  // A 7.172 restart after 01:00 GMT then saved today's 01:15 GMT instead.
+  { boot: '2026-10-25T01:05:00Z', lastRunAt: '2026-10-25T00:35:00.000Z', nextRunAt: '2026-10-25T01:15:00.000Z' },
 ])('an upgrade at $boot after a 7.172 firing still runs the unserved 01:30 GMT once', async ({ boot, lastRunAt, nextRunAt }) => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
   vi.setSystemTime(new Date('2026-10-01T00:00:00Z'))

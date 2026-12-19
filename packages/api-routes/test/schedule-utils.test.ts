@@ -270,12 +270,15 @@ test.each([
   // On time at 01:15 GMT plus its spread offset; 7.172 then saved 01:30 GMT.
   ['15,30 1 * * *', 'Europe/London', '2026-10-25T01:15:30.012Z', '2026-10-25T01:30:00.000Z', '2026-10-25T01:30:00.000Z'],
   ['15,30 2 * * *', 'Europe/Berlin', '2026-10-25T01:15:30.012Z', '2026-10-25T01:30:00.000Z', '2026-10-25T01:30:00.000Z'],
-  // Catch-ups at 01:20 GMT and 01:35 BST served 01:15 BST only.
+  // Catch-ups at 01:20 GMT and 01:35 BST served 01:15 BST only. After the
+  // 01:35 BST one, 7.172 saved cron-parser's next run: 01:15 GMT tomorrow.
   ['15,30 1 * * *', 'Europe/London', '2026-10-25T01:20:00.000Z', '2026-10-25T01:30:00.000Z', '2026-10-25T01:30:00.000Z'],
+  ['15,30 1 * * *', 'Europe/London', '2026-10-25T00:35:00.000Z', '2026-10-26T01:15:00.000Z', '2026-10-25T01:30:00.000Z'],
+  // A 7.172 restart after 01:00 GMT then saved today's 01:15 GMT instead.
   ['15,30 1 * * *', 'Europe/London', '2026-10-25T00:35:00.000Z', '2026-10-25T01:15:00.000Z', '2026-10-25T01:30:00.000Z'],
   // A catch-up at 01:05 GMT served 01:15 BST, so 01:15 GMT stays closed.
   ['15,30 1 * * *', 'Europe/London', '2026-10-25T01:05:00.000Z', '2026-10-25T01:15:00.000Z', '2026-10-25T01:30:00.000Z'],
-])('an unmarked legacy firing closes at most the first repeated minute (%s %s, last %s)', (cronExpr, timezone, lastRunAt, nextRunAt, expected) => {
+])('an unmarked legacy firing closes at most the first repeated minute (%s %s, last %s, saved %s)', (cronExpr, timezone, lastRunAt, nextRunAt, expected) => {
   expect(reconciledRunAt({
     cronExpr, timezone, nextRunAt, lastRunAt,
     createdAt: '2026-10-01T00:00:00.000Z', updatedAt: '2026-10-01T00:00:00.000Z',
