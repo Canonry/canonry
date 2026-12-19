@@ -223,7 +223,16 @@ describe('schedule per-kind invariants', () => {
     })
     expect(listed.json()).toEqual([resumed.json()])
     const invalid = await harness.app.inject({ method: 'PUT', url, payload: { kind, preset: 'daily', providers: ['openai'] } })
-    expect(invalid.json().error).toMatchObject({ code: 'VALIDATION_ERROR', message: '"providers" is not valid for kind "gsc-sync"' })
+    expect(invalid.statusCode).toBe(400)
+    const remediation = 'Send the schedule without providers. From the CLI: leave out --provider.'
+    expect(invalid.json().error).toEqual({
+      code: 'VALIDATION_ERROR',
+      message: `"providers" is not valid for kind "gsc-sync". ${remediation}`,
+      details: { reason: 'providers-not-applicable', kind, remediation },
+    })
+    // The same save without providers is accepted.
+    const control = await harness.app.inject({ method: 'PUT', url, payload: { kind, preset: 'daily', enabled: true } })
+    expect(control.statusCode, control.body).toBe(200)
   })
 
   it('preserves the singular schedule 404 contract when the collection is empty', async () => {

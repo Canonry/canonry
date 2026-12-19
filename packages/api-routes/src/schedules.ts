@@ -166,7 +166,11 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
     }
 
     if (isIndependentRefreshKind(kind) && providers.length > 0) {
-      throw validationError(`"providers" is not valid for kind "${kind}"`)
+      // An integration sync calls no answer engine, so there is no provider to pick.
+      const remediation = 'Send the schedule without providers. From the CLI: leave out --provider.'
+      throw validationError(`"providers" is not valid for kind "${kind}". ${remediation}`, {
+        reason: 'providers-not-applicable', kind, remediation,
+      })
     }
     // backlinks-sync is workspace-global (re-probes Common Crawl): no providers.
     if (kind === SchedulableRunKinds['backlinks-sync'] && providers && providers.length > 0) {
