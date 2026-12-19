@@ -153,7 +153,8 @@ function readSurface(app: FastifyInstance, projectId: string, surface: TrendSurf
         label: 'Agent Readiness',
         figures: [
           { key: 'score', label: 'Agent Readiness score', unit: TrendUnits.score, better: TrendBetter.higher, readings: rows.map(row => ({ date: row.auditedAt, observedAt: row.auditedAt, value: row.aggregateScore })) },
-          { key: 'pages-checked', label: 'Pages checked', unit: TrendUnits.count, better: TrendBetter.neither, readings: rows.map(row => ({ date: row.auditedAt, observedAt: row.auditedAt, value: row.pagesAudited })) },
+          // `pagesAudited` is the pages scored. "Pages checked" on the scan is every page it loaded, a different number.
+          { key: 'pages-checked', label: 'Pages scored', unit: TrendUnits.count, better: TrendBetter.neither, readings: rows.map(row => ({ date: row.auditedAt, observedAt: row.auditedAt, value: row.pagesAudited })) },
         ],
       }]
     }

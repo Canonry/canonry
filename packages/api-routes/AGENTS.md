@@ -720,7 +720,7 @@ The dimensioned search-data table is valid for RANKING and invalid for TOTALS. R
 `src/trends.ts` serves `GET /projects/:name/trends?surface=index-coverage|site-health|backlinks&window=` (or `&startDate=&endDate=`, a caller's own calendar range: never both, and the response's `window` is then null), the figures a dashboard tab's trend card leads with. The dashboard, `canonry trends` and `canonry_trends` read the same payload, so a figure and its change never differ between them.
 
 - A figure is a stored LEVEL (indexed pages, a scan's score, a release's referring domains). `buildLevelTrendFigure` in contracts reads the latest value in the window and its change since the window's FIRST reading, in its own unit (`difference`) and as a ratio (null from a zero basis). Never sum levels across readings.
-- `better` (`higher`, `lower`, `neither`) decides the change's `tone`. Pages checked and top-10 concentration are `neither`: their movement is neither good nor bad on its own.
+- `better` (`higher`, `lower`, `neither`) decides the change's `tone`. Pages scored and top-10 concentration are `neither`: their movement is neither good nor bad on its own.
 - The window ends on the latest reading anywhere on the surface (`trendWindowSpan`), not on today, so a surface synced last week still shows its last 90 days. Defaults live in `TREND_SURFACE_DEFAULT_WINDOW`.
 - A reading taken at a moment (a scan's `auditedAt`, a backlinks `queriedAt`) carries it as `observedAt`, keyed and ordered by it, so two scans on one UTC day stay two readings and a viewer west of UTC sees their own day. A calendar-day reading (a coverage snapshot) has `observedAt: null`.
 - A group that never recorded a reading is left out; an empty surface answers 200 with no groups and a null span.

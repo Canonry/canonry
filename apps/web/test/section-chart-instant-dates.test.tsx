@@ -209,7 +209,7 @@ test('the Agent Readiness trend card dates a scan by when it ran, in the viewer 
     if (path === '/api/v1/projects/test-project/trends') {
       return jsonResponse(instantTrend('site-health', 'site-health', [
         { key: 'score', label: 'Agent Readiness score', unit: 'score', better: 'higher', values: [68, 72] },
-        { key: 'pages-checked', label: 'Pages checked', unit: 'count', better: 'neither', values: [10, 10] },
+        { key: 'pages-checked', label: 'Pages scored', unit: 'count', better: 'neither', values: [10, 10] },
       ]))
     }
     if (path === '/api/v1/projects/test-project/agent-readiness') {
