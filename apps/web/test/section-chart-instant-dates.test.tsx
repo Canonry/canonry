@@ -342,7 +342,7 @@ test('a day-only chart hover names its calendar day in the one date style', asyn
       windowStart: '2026-03-30T00:00:00Z', windowEnd: '2026-04-01T00:00:00Z', events: [],
       totals: { socialReferralLandedHits: 11, socialReferralHits: 18, socialReferralPaidHits: 2, socialReferralOrganicHits: 8, socialReferralUnknownHits: 1 },
       series: {
-        granularity: 'day', socialReferralCoverageStart: '2026-03-29T01:00:00Z', partialBuckets: ['2026-03-31'],
+        granularity: 'day', socialReferralCoverageStart: '2026-03-29T01:00:00Z', recordedThrough: '2026-03-31T18:00:00Z', partialBuckets: ['2026-03-31'],
         points: [
           { bucket: '2026-03-30', measured: true, socialReferralLandedHits: 4, socialReferralHits: 6 },
           { bucket: '2026-03-31', measured: true, socialReferralLandedHits: 7, socialReferralHits: 12 },
@@ -354,6 +354,8 @@ test('a day-only chart hover names its calendar day in the one date style', asyn
     <ServerSocial projectName="test-project" sinceMinutes={2880} />
   </QueryClientProvider>)
   await screen.findByText('Daily social arrivals')
+  // Server days are UTC days, so these two times keep saying UTC.
+  expect(screen.getByText(/^Social tracking started /).textContent).toBe('Social tracking started Mar 29, 1:00 AM UTC. Latest server data through Mar 31, 6:00 PM UTC.')
   const hover = captured.labelFormatters.at(-1)!
   expect(hover('2026-03-30')).toBe('Mar 30')
   expect(hover('2026-03-31')).toBe('Mar 31 · Partial')

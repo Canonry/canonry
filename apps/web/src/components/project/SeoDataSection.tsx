@@ -5,7 +5,7 @@ import { ArrowDown, ArrowRight, ArrowUp, ArrowUpDown, ChevronRight, History, Loa
 import {
   RatioUnits, RunKinds, SchedulableRunKinds, SeoAvailability, SeoCapabilities, SeoCompetitorSorts, SeoKeywordGapKinds, SeoKeywordGapSorts, SeoMarketRankingFilters, SeoMarketRankingGroupKinds, SeoMarketRankingOutcomes,
   SeoMarketRankingSearchStatuses, SeoMarketRankingSorts, SeoRankedKeywordBands, SeoRankedKeywordSorts, SeoRunStatuses, SeoScopeKinds, SeoTargetKinds, SeoTrendKinds, TrendUnits,
-  compareText, formatCalendarDay, formatIsoDateInTimeZone, formatZonedTimestamp, formatPercent, hostOf, marketRankingBands,
+  compareText, formatCalendarDay, formatIsoDateInTimeZone, formatZonedInstant, formatPercent, hostOf, marketRankingBands,
   SEO_TREND_DEFAULT_DAYS, SEO_TREND_METRICS_BY_KIND, seoCapabilitySchema, seoCompetitorSortSchema, seoDatasetWithoutVendor, seoKeywordGapKindSchema, seoKeywordGapSortSchema, seoMarketRankingFilterSchema, seoMarketRankingSortSchema, seoProfileInputSchema, seoRankedKeywordBandSchema, seoRankedKeywordSortSchema, seoTrendDaysSchema, seoTrendMetricSchema,
   type MarketRankingBand, type SeoCapability, type SeoCompetitor, type SeoCompetitorSort, type SeoContext, type SeoDevice, type SeoDomainIntelligence, type SeoKeywordGap, type SeoKeywordGapKind, type SeoKeywordGapSort, type SeoKeywordMetrics,
   type SeoMarketRankingCounts, type SeoMarketRankingFilter, type SeoMarketRankingGroup, type SeoMarketRankingRow, type SeoMarketRankingSort,
@@ -203,7 +203,7 @@ function DataProvenance({ source }: { source: SeoProvenance }) {
       <div><dt className="text-muted">Dataset</dt><dd>{datasetLabel(source.dataset)}</dd></div>
       <div><dt className="text-muted">Search engine</dt><dd>Google · {deviceLabel(source.device)}</dd></div>
       <div><dt className="text-muted">Provider geography</dt><dd>Location {source.locationCode} · {source.languageCode}</dd></div>
-      <div><dt className="text-muted">Collected</dt><dd>{formatZonedTimestamp(source.collectedAt, TIME_ZONE)}</dd></div>
+      <div><dt className="text-muted">Collected</dt><dd>{formatZonedInstant(source.collectedAt, TIME_ZONE)}</dd></div>
       <div><dt className="text-muted">Source updated</dt><dd>{source.sourceUpdatedAt ? formatSweepDay(source.sourceUpdatedAt) : 'Not supplied'}</dd></div>
     </dl>
   )
@@ -549,7 +549,7 @@ function SeoProfileWorkspace({ projectName, profile, controls, context, selected
       {!isPublicDemo() && connection && context.available && <span className="text-label-13 text-secondary [overflow-wrap:anywhere]">Current source · {connection.label}</span>}
       <div className="flex min-w-0 grow flex-wrap items-center gap-x-2 gap-y-1 text-copy-13 text-secondary [overflow-wrap:anywhere] max-sm:basis-full" aria-live="polite">
         {overview.data && <p>
-          {savedDay && evidence?.finishedAt ? <>{selectedRunId ? 'Viewing saved results from' : 'Last refresh'} <time dateTime={evidence.finishedAt} title={formatZonedTimestamp(evidence.finishedAt, TIME_ZONE) ?? undefined}>{savedDay}</time></> : 'No saved results'}
+          {savedDay && evidence?.finishedAt ? <>{selectedRunId ? 'Viewing saved results from' : 'Last refresh'} <time dateTime={evidence.finishedAt} title={formatZonedInstant(evidence.finishedAt, TIME_ZONE) ?? undefined}>{savedDay}</time></> : 'No saved results'}
         </p>}
         {!selectedRunId && refreshDetails && <InfoTooltip placement="bottom" text={`About refreshes. ${refreshDetails}`} />}
         {evidence && <span>{[locationLabel, languageLabel(evidence.languageCode)].filter(Boolean).join(' · ')}</span>}
@@ -2090,7 +2090,7 @@ function SeoRefreshHistory({ projectName, profileId, canRun, selectedRunId, exac
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2">
-                <time dateTime={run.createdAt} className="text-label-14">{formatZonedTimestamp(run.createdAt, TIME_ZONE)}</time>
+                <time dateTime={run.createdAt} className="text-label-14">{formatZonedInstant(run.createdAt, TIME_ZONE)}</time>
                 <RunBadge status={run.status} />
               </div>
               <p className="text-copy-13 text-secondary">{run.completedTasks} of {run.taskCount} {taskNoun(run)} completed{run.failedTasks > 0 ? ` · ${run.failedTasks} failed` : ''}</p>

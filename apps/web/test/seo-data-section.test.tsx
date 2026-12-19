@@ -262,6 +262,7 @@ test('SEO opens on comparable ranking trends and keeps detail reads pinned to th
 })
 
 test('SEO picks an available organic trend and keeps the range picker when recent refreshes have no rankings', async () => {
+  pinClockIn2026()
   vi.stubGlobal('fetch', async (request: Request) => {
     const url = new URL(request.url)
     if (url.pathname.endsWith('/context')) return json(context)
@@ -288,6 +289,7 @@ test('SEO picks an available organic trend and keeps the range picker when recen
   expect(within(timeline).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['488', '521', 'Not recorded'])
   const sync = screen.getByText(/^Last refresh/)
   expect(sync.querySelector('time')?.dateTime).toBe(saved.finishedAt)
+  expect(sync.querySelector('time')?.title).toBe('Oct 20, 12:00 PM UTC')
   const chartHelp = screen.getByRole('button', { name: /^About this chart\./ })
   expect(chartHelp.getAttribute('aria-label')).toContain('Data through Aug 20')
   expect(screen.queryByText(/Data through|comparable refreshes/)).toBeNull()
@@ -870,6 +872,7 @@ test('read-only access keeps source evidence available, exposes scope refusal, a
   // The dataset is named by its kind; the vendor behind the host's source never reaches the client.
   expect(within(evidence).getByText('Dataset').nextElementSibling!.textContent).toBe('Searches you rank for')
   expect(within(evidence).getByText('Source updated').nextElementSibling!.textContent).toBe('Oct 19')
+  expect(within(evidence).getByText('Collected').nextElementSibling!.textContent).toBe('Oct 20, 12:00 PM UTC')
   fireEvent.click(trigger)
   expect(within(table).queryByRole('row', { name: /\$2\.31/ })).toBeNull()
   expect(document.body.textContent).not.toMatch(/request cost|budget|billing|receipt|spend|dataforseo/i)
@@ -1212,6 +1215,7 @@ test('a scope with nothing off page 1 opens on every query', async () => {
 })
 
 test('market-rankings refresh history counts searches, and editing the profile keeps its search settings', async () => {
+  pinClockIn2026()
   const search = (id: string, status: SeoRun['status'], error: string | null, searchText: string, retried = false) => ({ id, capability: 'market-rankings' as const, target: markets.targets[0]!, status, error, remoteTaskId: null, searchText, locationLabel: 'Dallas-Ft. Worth, TX', retried })
   const { writes } = stubMarkets(() => summary(), (_request, url) => {
     if (url.pathname.endsWith('/runs/saved-markets')) return Promise.resolve(json({ ...marketRun, tasks: [search('t1', 'completed', null, 'best apartments in Dallas'), search('t2', 'failed', 'The source refused this search.', 'cheap apartments Dallas', true), search('t3', 'completed', null, 'pet friendly apartments Dallas')], results: { keywordMetrics: [], rankedKeywords: [], domainIntelligence: [], marketRankings: [] }, resultCounts: { keywordMetrics: 0, rankedKeywords: 0, domainIntelligence: 0, marketRankings: 8 }, resultsTruncated: false }))
@@ -1230,6 +1234,7 @@ test('market-rankings refresh history counts searches, and editing the profile k
   fireEvent.click(historyButton)
   const history = await screen.findByRole('dialog', { name: 'Refresh history' })
   expect(await within(history).findByText('8 of 10 searches completed · 2 failed')).not.toBeNull()
+  expect(within(history).getByRole('list', { name: 'SEO refreshes' }).querySelector('time')?.textContent).toBe('Oct 20, 12:00 PM UTC')
   fireEvent.click(within(history).getByRole('button', { name: /^Details\s*for refresh saved-markets$/ }))
   const details = await within(history).findByText('The source refused this search.')
   const panel = details.closest('[id="seo-run-saved-markets"]') as HTMLElement

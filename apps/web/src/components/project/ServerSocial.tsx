@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { getApiV1ProjectsByNameTrafficEventsOptions } from '@canonry/canonry-api-client/react-query'
 import {
   TrafficEventGroupFields, TrafficEventKinds, TrafficSeriesGranularities,
-  formatAxisNumber, formatCalendarDay, formatZonedTimestamp, socialPlatformLabel, socialPlatformSchema,
+  formatAxisNumber, formatCalendarDay, formatZonedInstant, socialPlatformLabel, socialPlatformSchema,
 } from '@canonry/canonry-contracts'
 import { heyClient } from '../../api.js'
 import { TRAFFIC_STALE_MS } from '../../queries/query-client.js'
@@ -57,8 +57,8 @@ export function ServerSocial({ projectName, sinceMinutes }: { projectName: strin
     <div className="material-base my-4 min-w-0 p-3 sm:px-5">
       <h3 className="text-heading-14 text-primary">Daily social arrivals</h3>
       <p className="mt-1 text-copy-13 text-secondary">
-        Social tracking started {formatZonedTimestamp(coverage)}.
-        {series.recordedThrough && <> Latest server data through {formatZonedTimestamp(series.recordedThrough)}.</>}
+        Social tracking started {formatZonedInstant(coverage)}.
+        {series.recordedThrough && <> Latest server data through {formatZonedInstant(series.recordedThrough)}.</>}
       </p>
       <p className="mb-2 text-copy-13 text-secondary">Dots are measured days, and the line joins across days with no server data. {partial.size > 0 && 'Totals include partial days.'}</p>
       <MultiAxisTrendChart data={days} xKey="day" height={175} ariaLabel="Daily social arrivals from server logs"

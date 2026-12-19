@@ -649,3 +649,28 @@ export function formatZonedTimestamp(iso: string, timeZone = 'UTC'): string | nu
     return date.toLocaleString('en-US', { ...options, timeZone: 'UTC' })
   }
 }
+
+/**
+ * An instant in a named time zone, in the dashboard's date style with the zone
+ * named: "Oct 20, 8:15 AM UTC", and the year only outside the current one in
+ * that zone ("Dec 31, 2025, 11:30 PM UTC"). No weekday, unlike
+ * {@link formatZonedTimestamp}. An unknown zone falls back to UTC.
+ */
+export function formatZonedInstant(iso: string, timeZone = 'UTC', now: Date = new Date()): string | null {
+  const date = new Date(iso)
+  if (!Number.isFinite(date.getTime())) return null
+  const zone = knownTimeZone(timeZone)
+  const yearIn = (instant: Date) => new Intl.DateTimeFormat('en-US', { timeZone: zone, year: 'numeric' }).format(instant)
+  return date.toLocaleString('en-US', {
+    timeZone: zone, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+    ...(yearIn(date) === yearIn(now) ? {} : { year: 'numeric' }),
+  })
+}
+
+function knownTimeZone(timeZone: string): string {
+  try {
+    return new Intl.DateTimeFormat('en-US', { timeZone }).resolvedOptions().timeZone
+  } catch {
+    return 'UTC'
+  }
+}
