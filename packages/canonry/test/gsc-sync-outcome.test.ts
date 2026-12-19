@@ -148,13 +148,15 @@ it.each([
 it.each([
   ['gsc-sync', executeGscSync],
   ['inspect-sitemap', executeInspectSitemap],
-] as const)('%s checks its run before each token refresh attempt, so no retry goes out after a cancel', async (kind, execute) => {
+] as const)('%s passes its run check to the token refresh, which refuses once the run is cancelled', async (kind, execute) => {
   const db = setup({ kind })
   const saveConfigPatch = vi.fn()
   let refusal: unknown
   refreshAccessTokenMock.mockImplementationOnce(async (_clientId: string, _secret: string, _refreshToken: string, options?: { beforeRequest?: () => void }) => {
-    // The first attempt passes the check. The cancel lands while it is out, and
-    // the client checks again before it would send the retry.
+    // The client runs this check before each attempt, a retry included
+    // (oauth.test.ts). Here the mock calls it as the client would: once while
+    // the run is running, which passes, and again after the cancel, which
+    // refuses.
     options?.beforeRequest?.()
     db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: NOW }).where(eq(runs.id, 'run_1')).run()
     try {
