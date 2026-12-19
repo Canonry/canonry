@@ -925,7 +925,9 @@ test.each([false, true])('a clean Simple dashboard shows older saved results imm
   const evidence = doc.querySelector<HTMLDetailsElement>('#evidence-section')
   expect(evidence?.open).toBe(true)
   expect(evidence?.querySelector('.evidence-table')?.textContent).toContain('Older saved query')
-  if (!embed) expect(evidence?.querySelector('.evidence-table')?.textContent).toContain('Unclassified')
+  // The app groups queries by class. An embed shows one list with no class names.
+  if (embed) expect(evidence?.querySelector('.evidence-table')?.textContent).not.toContain('Unclassified')
+  else expect(evidence?.querySelector('.evidence-table')?.textContent).toContain('Unclassified')
   expectTrendChartFirst(html)
   expect(doc.querySelector('[role="radiogroup"][aria-label="Query type"]')).toBeNull()
   expect(html).not.toContain('frozen query classification')
