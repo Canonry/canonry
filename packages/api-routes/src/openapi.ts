@@ -4116,7 +4116,7 @@ const routeCatalog: OpenApiOperation[] = [
       nameParameter,
       {
         name: INTEGRATION_SCHEDULES_HEADER, in: 'header', required: false, schema: { type: 'string' },
-        description: 'Set to true to include the seven independent integration kinds added in 7.174.0. By default the list contains only kinds supported by 7.172.0 and 7.173.0.',
+        description: 'Set to true to include the seven independent integration kinds added in 7.200.0. By default the list contains only kinds supported by 7.172.0.',
       },
     ],
     responses: {

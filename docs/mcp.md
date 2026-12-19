@@ -1247,9 +1247,9 @@ Agent Readiness audit scans (`canonry_agent_readiness_run`) accept `includeGeo` 
 
 ### Integration refresh schedules
 
-Use `canonry_schedules_list` to inspect project schedules. The 7.172.0 and 7.173.0 stdio adapters see only the kinds they support. Upgrade both server and adapter to manage the seven new kinds. Rolling the server back hides those timers until you upgrade again.
+Use `canonry_schedules_list` to inspect project schedules. Stdio adapters older than 7.200.0 see only the kinds 7.172.0 supports. Upgrade both server and adapter to manage the seven new kinds. Rolling the server back hides those timers until you upgrade again.
 
-For direct REST calls, send `x-canonry-integration-schedules: true` on `GET /api/v1/projects/{name}/schedules` to include the seven new kinds. Without the header, the list stays compatible with 7.172.0 and 7.173.0. The current CLI, MCP adapter and dashboard opt in automatically.
+For direct REST calls, send `x-canonry-integration-schedules: true` on `GET /api/v1/projects/{name}/schedules` to include the seven new kinds. Without the header, the list stays compatible with 7.172.0. The current CLI, MCP adapter and dashboard opt in automatically.
 
 Use `canonry_schedule_set` with `schedule.kind` to save a timer. Set `enabled: false` to pause it and `enabled: true` to resume it. The current adapter keeps an existing refresh paused when you omit `enabled`, including on a 7.172.0 server. To reject edits based on an outdated schedule, pass its `updatedAt` as `expectedUpdatedAt`.
 

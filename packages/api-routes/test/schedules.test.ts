@@ -184,7 +184,7 @@ describe('schedule per-kind invariants', () => {
     const clients: Record<string, string>[] = [
       {}, stdio,
       { 'user-agent': 'canonry-cli/7.172.0', 'x-canonry-surface': 'cli' },
-      { 'user-agent': 'canonry-mcp/7.173.0', 'x-canonry-surface': 'mcp-http' },
+      { 'user-agent': 'canonry-mcp/7.172.0', 'x-canonry-surface': 'mcp-http' },
     ]
     for (const headers of clients) {
       const legacy = await list(headers)
