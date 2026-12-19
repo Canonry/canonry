@@ -1617,10 +1617,9 @@ export async function createServer(opts: {
     const { clientId: googleClientId, clientSecret: googleClientSecret } =
       getGoogleAuthConfig(opts.config);
     if (!googleClientId || !googleClientSecret) {
-      app.log.error(
-        "GBP sync requested but Google OAuth credentials are not configured in the local config",
-      );
-      reportUnstartedRun(opts.db, runId, FeatureNames.gbp, "sync", OutcomeReasonCodes.NOT_CONNECTED);
+      const message = "GBP sync requested but Google OAuth credentials are not configured in the local config";
+      app.log.error(message);
+      reportUnstartedRun(opts.db, runId, projectId, RunKinds["gbp-sync"], FeatureNames.gbp, "sync", OutcomeReasonCodes.NOT_CONNECTED, message);
       return;
     }
     executeGbpSync(opts.db, runId, projectId, {
@@ -1640,7 +1639,8 @@ export async function createServer(opts: {
   // sync and hands off to the post-run coordinator on completion.
   const runAdsSync = (runId: string, projectId: string): void => {
     executeAdsSync(opts.db, runId, projectId, { config: opts.config })
-      .then(() => runCoordinator.onRunCompleted(runId, projectId))
+      // false: the run was not claimed or was cancelled, so it gets no post-run work.
+      .then((claimed) => { if (claimed) return runCoordinator.onRunCompleted(runId, projectId); })
       .catch((err: unknown) => {
         app.log.error({ runId, err }, "Ads sync failed");
       });
@@ -3631,10 +3631,9 @@ export async function createServer(opts: {
       const { clientId: googleClientId, clientSecret: googleClientSecret } =
         getGoogleAuthConfig(opts.config);
       if (!googleClientId || !googleClientSecret) {
-        app.log.error(
-          "GSC sync requested but Google OAuth credentials are not configured in the local config",
-        );
-        reportUnstartedRun(opts.db, runId, FeatureNames.search_console, "sync", OutcomeReasonCodes.NOT_CONNECTED);
+        const message = "GSC sync requested but Google OAuth credentials are not configured in the local config";
+        app.log.error(message);
+        reportUnstartedRun(opts.db, runId, projectId, RunKinds["gsc-sync"], FeatureNames.search_console, "sync", OutcomeReasonCodes.NOT_CONNECTED, message);
         return;
       }
       executeGscSync(opts.db, runId, projectId, {
@@ -3642,16 +3641,18 @@ export async function createServer(opts: {
         config: opts.config,
         saveConfigPatch: persistConfigPatch,
       })
-        // executeGscSync resolves only when the sync completed, so a full
-        // sitemap-coverage refresh chains directly off success. `gsc-sync`
+        // executeGscSync resolves true only when the sync completed, so a full
+        // sitemap-coverage refresh chains directly off success. It resolves
+        // false for a run it did not claim or that was cancelled. `gsc-sync`
         // itself inspects NO URLs, so this chain is the only thing that can
         // move index coverage — which is why a user-initiated sync is not
         // subject to the hour-long scheduled spacing.
-        .then(() =>
-          maybeRefreshGscCoverage(opts.db, opts.config, projectId, coverageRefreshDeps, Date.now(), {
+        .then((claimed) => {
+          if (!claimed) return;
+          return maybeRefreshGscCoverage(opts.db, opts.config, projectId, coverageRefreshDeps, Date.now(), {
             userInitiated: runWasUserInitiated(opts.db, runId),
-          }),
-        )
+          });
+        })
         .catch((err: unknown) => {
           app.log.error({ runId, err }, "GSC sync failed");
         });
@@ -3664,10 +3665,9 @@ export async function createServer(opts: {
       const { clientId: googleClientId, clientSecret: googleClientSecret } =
         getGoogleAuthConfig(opts.config);
       if (!googleClientId || !googleClientSecret) {
-        app.log.error(
-          "Inspect sitemap requested but Google OAuth credentials are not configured",
-        );
-        reportUnstartedRun(opts.db, runId, FeatureNames.search_console, "inspect", OutcomeReasonCodes.NOT_CONNECTED);
+        const message = "Inspect sitemap requested but Google OAuth credentials are not configured";
+        app.log.error(message);
+        reportUnstartedRun(opts.db, runId, projectId, RunKinds["inspect-sitemap"], FeatureNames.search_console, "inspect", OutcomeReasonCodes.NOT_CONNECTED, message);
         return;
       }
       executeInspectSitemap(opts.db, runId, projectId, {

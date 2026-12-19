@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { eq } from 'drizzle-orm'
+import { RunStatuses } from '@canonry/canonry-contracts'
 import {
   createClient,
   migrate,
@@ -139,6 +140,61 @@ afterEach(() => {
 })
 
 describe('executeAdsSync', () => {
+  it('skips the first OpenAI Ads request if the run stops immediately after claim', async () => {
+    const db = createTempDb()
+    seed(db)
+    db.$client.exec(`
+      CREATE TRIGGER cancel_after_claim AFTER UPDATE OF status ON runs
+      WHEN NEW.status = 'running'
+      BEGIN
+        UPDATE runs SET status = 'cancelled', finished_at = CURRENT_TIMESTAMP WHERE id = NEW.id;
+      END
+    `)
+    const provider = vi.spyOn(globalThis, 'fetch')
+    expect(await executeAdsSync(db, 'run_1', 'proj_1', { config: testConfig() })).toBe(false)
+    expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()?.status).toBe(RunStatuses.cancelled)
+    expect(provider).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['/ad_account', ACCOUNT],
+    ['/campaigns', CAMPAIGN],
+    ['/ad_groups', AD_GROUP],
+    ['/campaigns/cmpn_bbb/insights', CAMPAIGN_INSIGHTS[0]],
+    ['/ads', AD],
+    ['/ad_groups/adgrp_ddd/insights', AD_GROUP_INSIGHTS[0]],
+  ] as const)('stops requesting OpenAI Ads data when cancelled during %s', async (endpoint, item) => {
+    const db = createTempDb()
+    seed(db)
+    const respond = globalThis.fetch
+    const afterCancel: string[] = []
+    let cancelled = false
+    globalThis.fetch = async (url, init) => {
+      const request = new URL(String(url))
+      if (cancelled) {
+        afterCancel.push(request.pathname + request.search)
+        return Response.json(list([]))
+      }
+      if (request.pathname === `/v1${endpoint}`) {
+        // Other reads in this campaign batch may already be in flight.
+        await Promise.resolve()
+        db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: NOW }).where(eq(runs.id, 'run_1')).run()
+        cancelled = true
+        return Response.json(endpoint === '/ad_account' ? ACCOUNT : {
+          ...list([item]), has_more: true, last_id: item.id,
+        })
+      }
+      return respond(url, init)
+    }
+
+    expect(await executeAdsSync(db, 'run_1', 'proj_1', { config: testConfig() })).toBe(false)
+    expect(afterCancel).toEqual([])
+    expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({
+      status: RunStatuses.cancelled, finishedAt: NOW, error: null,
+    })
+    expect(db.select().from(adsConnections).get()?.lastSyncedAt).toBeNull()
+  })
+
   it('closes the trailing range on the START of the account current local day', () => {
     // 17:37 UTC is 13:37 in New York. The edge is the start of that local day,
     // which is the highest edge the provider accepts: an `until` in the future

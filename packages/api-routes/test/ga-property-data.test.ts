@@ -11,9 +11,11 @@ import {
   gaOverviewResponseSchema,
   gaSearchLandingPagesResponseSchema,
   gaTrafficResponseSchema,
+  RunKinds,
+  RunStatuses,
 } from '@canonry/canonry-contracts'
 import type { GaOverviewWindow } from '@canonry/canonry-contracts'
-import { auditLog, createClient, migrate } from '@canonry/canonry-db'
+import { auditLog, createClient, migrate, runs } from '@canonry/canonry-db'
 import type { GA4WindowMetrics, GA4WindowMetricsPeriod } from '@canonry/canonry-integration-google-analytics'
 import { apiRoutes } from '../src/index.js'
 import type { Ga4CredentialRecord, Ga4CredentialStore } from '../src/ga.js'
@@ -342,6 +344,39 @@ describe('GA4 data belongs to one property', () => {
     vi.restoreAllMocks()
     await ctx.app.close()
     fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
+  })
+
+  it('preserves cancellation during a GA4 report and admits a subsequent sync', async () => {
+    connectServiceAccount(ctx, PROJECT, OLD_PROPERTY)
+    const ga = await import('@canonry/canonry-integration-google-analytics')
+    const fetching = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    vi.mocked(ga.fetchAggregateSummary).mockImplementationOnce(async () => {
+      fetching.resolve()
+      await release.promise
+      return { periodStart: daysAgo(30), periodEnd: daysAgo(1), totalSessions: 12, totalOrganicSessions: 5, totalUsers: 9 }
+    })
+    const request = ctx.app.inject({ method: 'POST', url: `/api/v1/projects/${PROJECT}/ga/sync`, payload: { days: 30 } }).then(res => res)
+    await fetching.promise
+    const active = ctx.db.select().from(runs).where(and(
+      eq(runs.projectId, ctx.projectId), eq(runs.kind, RunKinds['ga-sync']), eq(runs.status, RunStatuses.running),
+    )).get()!
+    const before = gaRowCounts(ctx, ctx.projectId)
+    const cancel = await ctx.app.inject({ method: 'POST', url: `/api/v1/runs/${active.id}/cancel` })
+    const cancelled = ctx.db.select().from(runs).where(eq(runs.id, active.id)).get()
+    release.resolve()
+    const result = await request
+    expect(cancel.statusCode).toBe(200)
+    expect(cancelled?.status).toBe(RunStatuses.cancelled)
+    expect(result.statusCode).toBe(409)
+    expect(result.json()).toMatchObject({ error: { code: 'RUN_CANCELLED', details: { runId: active.id } } })
+    expect(ctx.db.select().from(runs).where(eq(runs.id, active.id)).get()).toEqual(cancelled)
+    expect(ga.fetchTrafficByLandingPage).not.toHaveBeenCalled()
+    expect(gaRowCounts(ctx, ctx.projectId)).toEqual(before)
+
+    await sync(ctx, PROJECT)
+    expect(ga.fetchTrafficByLandingPage).toHaveBeenCalled()
+    expect(await gaReads(ctx, PROJECT)).toEqual(SYNCED)
   })
 
   it('deletes every row the syncs stored on ga disconnect, and every read shows the project as never synced', async () => {

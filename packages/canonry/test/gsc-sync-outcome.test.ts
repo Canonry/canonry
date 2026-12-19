@@ -2,7 +2,9 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { createClient, migrate, projects, runs } from '@canonry/canonry-db'
+import { eq } from 'drizzle-orm'
+import { RunStatuses } from '@canonry/canonry-contracts'
+import { createClient, gscCoverageSnapshots, gscSearchData, migrate, projects, runs } from '@canonry/canonry-db'
 import { GoogleApiError, GoogleAuthError } from '@canonry/canonry-integration-google'
 import type { CanonryConfig } from '../src/config.js'
 
@@ -126,6 +128,42 @@ it.each([
 })
 
 describe('search_console sync outcome', () => {
+  it('keeps the replacement Search Console data when a cancelled request returns late', async () => {
+    const db = setup({ trigger: 'scheduled' })
+    const settings = config()
+    const pending = Promise.withResolvers<ReturnType<typeof searchRow>[]>()
+    const requested = Promise.withResolvers<string>()
+    fetchSearchAnalyticsMock.mockImplementationOnce((_token: string, _property: string, opts: { endDate: string }) => {
+      requested.resolve(opts.endDate)
+      return pending.promise
+    })
+    const work = executeGscSync(db, 'run_1', 'proj_gsc', { config: settings })
+    const date = await Promise.race([requested.promise, work.then(() => { throw new Error('The expected Search Console request did not start') })])
+    const finishedAt = new Date().toISOString()
+    db.update(runs).set({ status: RunStatuses.cancelled, finishedAt }).where(eq(runs.id, 'run_1')).run()
+    db.insert(runs).values({
+      id: 'run_2', projectId: 'proj_gsc', kind: 'gsc-sync', status: 'queued', trigger: 'manual', createdAt: finishedAt,
+    }).run()
+    const old = searchRow('https://harborline.example.com/decks')
+    const replacement = searchRow('https://harborline.example.com/patios')
+    old.keys[4] = date
+    replacement.keys[4] = date
+    fetchSearchAnalyticsMock.mockImplementation(async (_token: string, _property: string, opts: { dimensions?: string[] }) =>
+      opts.dimensions ? [] : [replacement])
+    await expect(executeGscSync(db, 'run_2', 'proj_gsc', { config: settings })).resolves.toBe(true)
+    const calls = fetchSearchAnalyticsMock.mock.calls.length
+
+    pending.resolve([old])
+    await expect(work).resolves.toBe(false)
+    expect(fetchSearchAnalyticsMock).toHaveBeenCalledTimes(calls)
+    expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({
+      status: RunStatuses.cancelled, finishedAt, syncSummary: null,
+    })
+    expect(db.select().from(gscSearchData).all()).toMatchObject([{ page: replacement.keys[1], date, syncRunId: 'run_2' }])
+    expect(db.select().from(gscCoverageSnapshots).all()).toMatchObject([{ syncRunId: 'run_2' }])
+    expect(featureCompleted()[0]).toMatchObject({ status: 'succeeded' })
+  })
+
   it('reports rows and distinct pages after the sync is saved', async () => {
     const db = setup()
     fetchSearchAnalyticsMock.mockImplementation(async (_token: string, _property: string, opts: { dimensions?: string[] }) =>
