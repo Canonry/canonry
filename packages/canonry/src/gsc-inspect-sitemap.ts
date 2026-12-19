@@ -11,7 +11,7 @@ import { writeCoverageSnapshot } from './gsc-coverage-snapshot.js'
 import { createLogger } from './logger.js'
 import { inspectUrlsPaced, isRetryableGscInspectError, INSPECT_FAILFAST_THRESHOLD, INSPECT_SWEEP_MAX_URLS, INSPECT_DAILY_QUOTA } from './gsc-inspect-paced.js'
 import { defaultSearchSitemapUrl, describeError, FeatureNames, googleOAuthSetupSteps, OutcomeReasonCodes, OutcomeStatuses, RunKinds, RunStatuses } from '@canonry/canonry-contracts'
-import { claimSyncRun, requireRunningSync, SyncRunStopped, syncRunInState } from './sync-claim.js'
+import { claimSyncRun, isRunningSync, requireRunningSync, SyncRunStopped, syncRunInState } from './sync-claim.js'
 import { googleRunFailure, startRunOutcome, syncStopped, withOutcomeReason } from './sync-outcome.js'
 
 const log = createLogger('InspectSitemap')
@@ -67,17 +67,20 @@ export async function executeInspectSitemap(
     }
     const propertyId = conn.propertyId
 
-    const accessToken = await gscJobAccessToken(opts, conn, googleClientId, googleClientSecret, () => requireRunningSync(db, running))
+    const assertRunning = () => requireRunningSync(db, running)
+    const accessToken = await gscJobAccessToken(opts, conn, googleClientId, googleClientSecret, assertRunning)
 
     // Determine sitemap URL: explicit > stored on connection > default
     const sitemapUrl = opts.sitemapUrl || conn.sitemapUrl || defaultSearchSitemapUrl(conn.propertyId, project.canonicalDomain)
     if (!sitemapUrl) throw withOutcomeReason(new Error('Cannot determine a sitemap URL for this Search Console property'), OutcomeReasonCodes.VALIDATION)
     log.info('sitemap.fetch', { runId, projectId, sitemapUrl })
 
-    const urls = await fetchAndParseSitemap(sitemapUrl, propertyId)
-    // A cancel during the download stops here, before any worker takes a slot
+    // The run is checked before each sitemap file is fetched, so a cancel
+    // during the download of an index fetches none of its remaining children.
+    const urls = await fetchAndParseSitemap(sitemapUrl, propertyId, { beforeRequest: assertRunning })
+    // A cancel during the last file stops here, before any worker takes a slot
     // on the rate gate that every sweep of this property shares.
-    requireRunningSync(db, running)
+    assertRunning()
     log.info('sitemap.parsed', { runId, projectId, urlCount: urls.length, sitemapUrl })
 
     if (urls.length === 0) {
@@ -162,10 +165,12 @@ export async function executeInspectSitemap(
         // defect Bing was bitten by, and a manual sweep racing the chained
         // coverage refresh is exactly the overlap it fails on.
         rateGateKey: `gsc:${propertyId}`,
-        // A cancelled run stays cancelled, so its stop is never retried. The
-        // GSC predicate alone would retry it: it reads an error without a
-        // status as a network failure.
-        isRetryable: (err) => !(err instanceof SyncRunStopped) && isRetryableGscInspectError(err),
+        // A cancelled run stays cancelled, so nothing is retried once it is:
+        // not its stop, which the GSC predicate alone would retry because it
+        // reads an error without a status as a network failure, and not a
+        // request that failed after the cancel, whose backoff and retry slot
+        // would hold the rate gate every sweep of this property shares.
+        isRetryable: (err) => !(err instanceof SyncRunStopped) && isRetryableGscInspectError(err) && isRunningSync(db, running),
         log: {
           info: (action, ctx) => log.info(action, { runId, projectId, ...ctx }),
           error: (action, ctx) => log.error(action, { runId, projectId, ...ctx }),

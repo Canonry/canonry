@@ -11,7 +11,9 @@ export async function gscJobAccessToken(
   if (connection.accessToken && expiresAt > Date.now() + 5 * 60 * 1000) return connection.accessToken
 
   const before = { ...connection }
-  const tokens = await refreshAccessToken(clientId, clientSecret, before.refreshToken!)
+  // The run is checked before each attempt, so no retry goes out after a
+  // cancel, and again once the refresh answers.
+  const tokens = await refreshAccessToken(clientId, clientSecret, before.refreshToken!, { beforeRequest: assertRunning })
   assertRunning?.()
   const { config } = opts
   const current = getGoogleConnection(config, before.domain, 'gsc')

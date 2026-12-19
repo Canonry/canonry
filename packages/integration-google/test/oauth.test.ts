@@ -141,6 +141,41 @@ describe('refreshAccessToken', () => {
     vi.useRealTimers()
   })
 
+  it('runs beforeRequest before each attempt, and sends no retry once it throws', async () => {
+    vi.useFakeTimers()
+    try {
+      let calls = 0
+      globalThis.fetch = async () => {
+        calls += 1
+        if (calls === 1) throw new TypeError('fetch failed', { cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }) })
+        return new Response(JSON.stringify({ access_token: 'after-retry', expires_in: 3600, token_type: 'Bearer' }), { status: 200 })
+      }
+
+      // While the hook allows it, it runs before both attempts, and the retry answers.
+      let checks = 0
+      const allowed = refreshAccessToken('cid', 'csecret', 'my-refresh-token', { beforeRequest: () => { checks += 1 } })
+      await vi.advanceTimersByTimeAsync(1_500)
+      expect((await allowed).access_token).toBe('after-retry')
+      expect({ calls, checks }).toEqual({ calls: 2, checks: 2 })
+
+      // A refusal before the retry ends the refresh with that error: the reset
+      // request is the only one sent.
+      calls = 0
+      const refusal = new Error('the run was cancelled')
+      let attempts = 0
+      const refused = refreshAccessToken('cid', 'csecret', 'my-refresh-token', {
+        beforeRequest: () => {
+          if (++attempts === 2) throw refusal
+        },
+      }).catch((err: unknown) => err)
+      await vi.advanceTimersByTimeAsync(1_500)
+      expect(await refused).toBe(refusal)
+      expect(calls).toBe(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('gives up after one retry, and never retries an HTTP error', async () => {
     vi.useFakeTimers()
     let calls = 0
