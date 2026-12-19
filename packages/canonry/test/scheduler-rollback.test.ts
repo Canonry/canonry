@@ -285,3 +285,27 @@ test('a delayed live refresh advances from its original tick so restart can clai
   await vi.advanceTimersByTimeAsync(1_000)
   expect(gaSlots).toEqual([{ dueAt: due, scheduleId: ga }, { dueAt: '2026-09-23T04:05:00.000Z', scheduleId: ga }])
 })
+
+test('a UTC sibling cannot claim the first London 01:00 after a missed bundle tick', async () => {
+  const { db, scheduler, sent, drain } = setup('', 'p', 0)
+  const first = '2026-10-25T00:00:00.000Z'
+  const second = '2026-10-25T01:00:00.000Z'
+  vi.setSystemTime(Date.parse(first) - 1_000)
+  db.update(schedules).set({ enabled: false }).run()
+  db.update(schedules).set({
+    enabled: true, cronExpr: '0,30 0,1 * * *', timezone: 'Europe/London', nextRunAt: second,
+  }).where(eq(schedules.kind, bundle)).run()
+  db.update(integrationSchedules).set({ cronExpr: '0 0 * * *', nextRunAt: first }).run()
+  scheduler.start()
+  // A missed 00:30 BST tick leaves an older token. Both copies of 01:00
+  // match the local fields, but node-cron fires the London timer only at GMT.
+  db.update(schedules).set({ nextRunAt: '2026-10-24T23:30:00.000Z' }).where(eq(schedules.kind, bundle)).run()
+  await vi.advanceTimersByTimeAsync(1_001)
+  expect(sent).toEqual([ga])
+  await vi.advanceTimersByTimeAsync(3_600_000)
+  expect(await drain()).toEqual([...refreshKinds].sort())
+  const receipts = db.select().from(scheduledRefreshes).all()
+  for (const receipt of receipts) {
+    expect(receipt.dueAt).toBe(receipt.kind === ga ? first : second)
+  }
+})

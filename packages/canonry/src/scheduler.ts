@@ -191,7 +191,7 @@ function taskKey(projectId: string, kind: SchedulableRunKind): string {
 
 type SchedulerTask = Pick<ScheduledTask, 'stop' | 'destroy'> & Partial<Pick<ScheduledTask, 'match'>>
 type Timer = typeof schedules.$inferSelect
-interface CronRegistration { preserveNextRunAt?: boolean; caughtUpAt?: number }
+interface CronRegistration { preserveNextRunAt?: boolean; caughtUpAt?: number; firstRunAt?: string | null }
 type CalendarSlot = Pick<Timer, 'nextRunAt' | 'updatedAt'>
 
 function refreshSchedule(kind: string): boolean {
@@ -370,7 +370,7 @@ export class Scheduler {
     // value, not a value that registerCronTask might have modified.
     const missedRunAt = schedule.nextRunAt
     const recurrence = scheduleRecurrence(schedule)
-    const registration: CronRegistration = { preserveNextRunAt: !!recurrence || refreshSchedule(schedule.kind) }
+    const registration: CronRegistration = { preserveNextRunAt: !!recurrence || refreshSchedule(schedule.kind), firstRunAt: missedRunAt }
     const registered = this.registerCronTask(schedule, registration)
 
     // Catch-up: if the scheduled slot was set but the server was down when
@@ -458,11 +458,14 @@ export class Scheduler {
     this.db.transaction((tx) => {
       // Read at the write boundary rather than using the row captured before
       // cron registration or run queueing. A newer persisted version wins.
-      const current = tx.select({ updatedAt: table.updatedAt }).from(table)
+      const current = tx.select({ updatedAt: table.updatedAt, recurrence: table.recurrence }).from(table)
         .where(eq(table.id, schedule.id)).get()
       if (!current) return
       tx.update(table).set({
         ...timing,
+        // A cron stamp identifies the writer across rollback. It can never
+        // match the digest required to resume a calendar GBP admission.
+        calendarDispatch: !current.recurrence && timing.lastRunAt ? timing.lastRunAt : undefined,
         updatedAt: nextScheduleUpdatedAt(current.updatedAt),
       }).where(eq(table.id, schedule.id)).run()
     })
@@ -493,13 +496,20 @@ export class Scheduler {
     // Legacy combined and dedicated timers share a receipt. Never let jitter
     // reorder adjacent cron minutes, even if each timer runs only once a day.
     const windowMs = refreshSchedule(kind) && schedule.integrationEnabled === null ? Math.min(this.spreadMs, 60_000) : this.spreadMs
-    const task = cron.schedule(cronExpr, (context) => {
-      // A tick crossed during registration may already be queued by node-cron.
-      if (options.caughtUpAt !== undefined && context?.date?.getTime() === options.caughtUpAt) return
+    let lastTick = -Infinity
+    const onTick = (tick?: Date) => {
       if (this.tasks.get(key) !== task) return
+      // A tick crossed during registration may already be queued by node-cron.
+      // A clock change during registration can arm both timers for one tick.
+      if (tick) {
+        const instant = tick.getTime()
+        if (instant <= lastTick || (options.firstRunAt && instant < Date.parse(options.firstRunAt))) return
+        lastTick = instant
+      }
+      if (options.caughtUpAt !== undefined && tick?.getTime() === options.caughtUpAt) return
       const fire = () => {
         if (this.tasks.get(key) !== task) return
-        this.triggerRun(scheduleId, projectId, kind, undefined, OutcomeTriggers.scheduled, context?.date)
+        this.triggerRun(scheduleId, projectId, kind, undefined, OutcomeTriggers.scheduled, tick)
       }
       // Flush the waiting occurrence with its own UTC tick after a stall.
       const overdue = this.spreadTimers.get(key)
@@ -511,8 +521,8 @@ export class Scheduler {
       // An irregular cron can have a short gap anywhere in its cycle.
       // Bound this delay by half its actual gap, measured from the tick.
       if (!windowMs || UNSPREAD_KINDS.has(kind)) return fire()
-      const start = context?.date?.getTime() ?? Date.now()
-      const next = nextRunFromCron(cronExpr, timezone, context?.date)
+      const start = tick?.getTime() ?? Date.now()
+      const next = nextRunFromCron(cronExpr, timezone, tick)
       const gapMs = next ? Date.parse(next) - start : 0
       const spreadMs = scheduleSpreadMs(projectId, kind, Math.min(windowMs, Math.floor(gapMs / 2)))
       const delayMs = start + spreadMs - Date.now()
@@ -522,15 +532,30 @@ export class Scheduler {
         fire()
       }, delayMs)
       this.spreadTimers.set(key, { timer, fire })
-    }, {
-      timezone,
-    })
-
+    }
+    const task = cron.schedule(cronExpr, context => onTick(context?.date), { timezone })
     this.tasks.set(key, task)
+    const armed = task.getNextRun?.()
+    const forecast = nextRunFromCron(cronExpr, timezone)
+    const nextRunAt = forecast && options.firstRunAt && options.firstRunAt > forecast ? options.firstRunAt : forecast
+    // Registration during the first copy of a repeated hour can skip a
+    // still-future minute in the second copy. Cover only the gap before
+    // node-cron's first tick. The regular task owns everything from then on.
+    if (armed && nextRunAt && Date.parse(nextRunAt) < armed.getTime()) {
+      let pending: ReturnType<typeof setTimeout>
+      const arm = (due: Date) => {
+        pending = setTimeout(() => {
+          if (this.tasks.get(key) !== task) return
+          onTick(due)
+          const following = nextRunFromCron(cronExpr, timezone, due)
+          if (following && Date.parse(following) < armed.getTime()) arm(new Date(following))
+        }, Math.max(0, due.getTime() - Date.now()))
+      }
+      arm(new Date(nextRunAt))
+      task.once('task:destroyed', () => clearTimeout(pending))
+    }
     if (!options.preserveNextRunAt || !schedule.nextRunAt) {
-      this.updateScheduleTiming(schedule, {
-        nextRunAt: nextRunFromCron(cronExpr, timezone),
-      })
+      this.updateScheduleTiming(schedule, { nextRunAt })
     }
 
     const label = schedule.preset ?? cronExpr
@@ -646,7 +671,9 @@ export class Scheduler {
         // A missed tick can leave an older token. Conversely cron-parser can
         // predict a day-of-month OR weekday that node-cron won't actually fire.
         const task = this.tasks.get(taskKey(projectId, row.kind as SchedulableRunKind))
-        if (task?.match?.(instant)) return true
+        // A wall-clock match alone accepts both copies of a repeated hour.
+        if (task?.match?.(instant) && (row.timezone === 'UTC'
+          || nextRunFromCron(row.cronExpr, row.timezone, new Date(instant.getTime() - 1)) === occurrence)) return true
         if (task?.match && row.nextRunAt === occurrence) {
           // Advance just one prediction. A later valid tick may already be
           // waiting for its spread delay when this callback runs.
@@ -671,7 +698,7 @@ export class Scheduler {
 
       for (const { row, table, advanced } of slots) {
         const claim = tx.update(table).set({
-          nextRunAt: advanced.nextRunAt, updatedAt: advanced.updatedAt, calendarDispatch: null,
+          nextRunAt: advanced.nextRunAt, updatedAt: advanced.updatedAt, calendarDispatch: row.recurrence ? null : row.calendarDispatch,
         }).where(and(
           eq(table.id, row.id), eq(table.projectId, projectId), eq(table.kind, row.kind),
           eq(table.updatedAt, row.updatedAt), eq(table.enabled, row.enabled),
@@ -701,7 +728,7 @@ export class Scheduler {
           lastRunAt: now, lastRefreshReservedAt: now,
           calendarDispatch: row.kind === SchedulableRunKinds['gbp-sync'] && row.recurrence && runId
             ? this.gbpDispatchKey(advanced, runId, project.canonicalDomain)
-            : null,
+            : row.recurrence ? null : now,
         }).where(eq(table.id, row.id)).run()
         if (direct && runId) handoffs.push(() => direct(runId, projectId))
         else wake = true

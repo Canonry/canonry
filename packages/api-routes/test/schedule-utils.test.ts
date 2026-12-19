@@ -231,3 +231,34 @@ test('a half-hour DST jump keeps the first matching local minute', () => {
   expect(nextRunFromCron('30 * 4 * 0', 'Australia/Lord_Howe', new Date('2026-10-03T15:00:00Z')))
     .toBe('2026-10-03T15:30:00.000Z')
 })
+
+test.each([
+  ['30 1 * * *', 'Europe/London', '2026-10-24T20:00Z', '2026-10-25T01:30:00.000Z'],
+  ['30 1 * * 0', 'Europe/London', '2026-10-25T00:45Z', '2026-10-25T01:30:00.000Z'],
+  ['30 1 25-31 * 0', 'Europe/London', '2026-10-25T00:45Z', '2026-10-25T01:30:00.000Z'],
+  ['30 1 * * *', 'America/New_York', '2026-11-01T04:59Z', '2026-11-01T05:30:00.000Z'],
+  ['30 1 * * *', 'America/New_York', '2026-11-01T06:10Z', '2026-11-02T06:30:00.000Z'],
+  ['30 2 * * *', 'America/New_York', '2026-03-07T20:00Z', '2026-03-09T06:30:00.000Z'],
+  ['45 1 * * *', 'Australia/Lord_Howe', '2026-04-04T14:55Z', '2026-04-04T15:15:00.000Z'],
+])('preview and explicit reference agree for %s in %s at %s', (cron, timezone, start, expected) => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date(start))
+  expect(previewScheduleTiming({ cron, timezone }).nextRunAt).toBe(expected)
+  expect(nextRunFromCron(cron, timezone, new Date(start))).toBe(expected)
+})
+
+test.each([
+  { createdAt: '2026-11-01T06:10:00Z' },
+  { createdAt: '2026-10-30T05:00:00Z', enabledAt: '2026-11-01T06:10:00Z' },
+])('a corrected occurrence cannot predate creation or re-enabling at %o', timing => {
+  expect(reconciledRunAt({
+    cronExpr: '30 1 * * *', timezone: 'America/New_York', nextRunAt: '2026-11-01T06:30:00.000Z', ...timing,
+  })).toBe('2026-11-02T06:30:00.000Z')
+})
+
+test('a legacy London forecast in the first hour keeps earlier wall minutes still ahead in UTC', () => {
+  expect(reconciledRunAt({
+    cronExpr: '15,30 1 * * *', timezone: 'Europe/London', nextRunAt: '2026-10-25T00:30:00.000Z',
+    createdAt: '2026-10-25T00:20:00.000Z',
+  })).toBe('2026-10-25T01:15:00.000Z')
+})
