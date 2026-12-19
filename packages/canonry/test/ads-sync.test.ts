@@ -200,6 +200,41 @@ describe('executeAdsSync', () => {
     expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed').map(([, props]) => props)).toEqual([expect.objectContaining({ status: 'cancelled', reasonCode: 'CANCELLED_BY_USER' })])
   })
 
+  it('reports a sync cancelled during its last read as cancelled, once, and saves nothing', async () => {
+    const db = createTempDb()
+    seed(db)
+    const respond = globalThis.fetch
+    const afterCancel: string[] = []
+    let groupInsightReads = 0
+    let cancelled = false
+    globalThis.fetch = async (url, init) => {
+      const request = new URL(String(url))
+      if (cancelled) {
+        afterCancel.push(request.pathname + request.search)
+        return Response.json(list([]))
+      }
+      // The ad group's two insight reads (closed days, day in progress) go out
+      // last, side by side. Cancelling in the second one lands after every
+      // request's own check, and its full answer (has_more: false) asks for no
+      // next page, so only the final write can find the cancel.
+      if (request.pathname === '/v1/ad_groups/adgrp_ddd/insights' && ++groupInsightReads === 2) {
+        db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: NOW }).where(eq(runs.id, 'run_1')).run()
+        cancelled = true
+      }
+      return respond(url, init)
+    }
+
+    trackEvent.mockClear()
+    expect(await executeAdsSync(db, 'run_1', 'proj_1', { config: testConfig() })).toBe(false)
+    expect(cancelled).toBe(true)
+    expect(afterCancel).toEqual([])
+    expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({
+      status: RunStatuses.cancelled, finishedAt: NOW, error: null,
+    })
+    expect(db.select().from(adsConnections).get()?.lastSyncedAt).toBeNull()
+    expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed').map(([, props]) => props)).toEqual([expect.objectContaining({ status: 'cancelled', reasonCode: 'CANCELLED_BY_USER' })])
+  })
+
   it('reports a sync whose account request fails after a cancel as cancelled, not failed', async () => {
     const db = createTempDb()
     seed(db)
