@@ -8,7 +8,10 @@ import {
   OutcomeStatuses,
   OutcomeSurfaces,
   OutcomeTriggers,
+  RunStatuses,
   RunTriggers,
+  serializeRunError,
+  type RunKind,
   type FeatureName,
   type FeatureOperation,
   type OutcomeCountKey,
@@ -21,6 +24,7 @@ import {
 } from '@canonry/canonry-contracts'
 import { currentOutcomeOrigin, outcomeFailure, startOutcomeTimer, trackFeatureCompleted } from './outcome-telemetry.js'
 import { createLogger } from './logger.js'
+import { syncRunInState } from './sync-claim.js'
 
 const log = createLogger('RunOutcome')
 
@@ -98,10 +102,17 @@ export function startRunOutcome<F extends FeatureName>(
 export function reportUnstartedRun<F extends FeatureName>(
   db: DatabaseClient,
   runId: string,
+  projectId: string,
+  kind: RunKind,
   feature: F,
   operation: FeatureOperation<F>,
   reasonCode: OutcomeReasonCode,
+  message: string,
 ): void {
+  const finished = db.update(runs)
+    .set({ status: RunStatuses.failed, error: serializeRunError({ message }), finishedAt: new Date().toISOString() })
+    .where(syncRunInState(runId, projectId, kind, RunStatuses.queued)).run()
+  if (finished.changes !== 1) return
   startRunOutcome(db, runId, feature, operation)({ status: OutcomeStatuses.failed, reasonCode })
 }
 
