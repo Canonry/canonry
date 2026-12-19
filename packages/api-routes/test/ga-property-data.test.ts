@@ -378,6 +378,9 @@ describe('GA4 data belongs to one property', () => {
     expect(cancelled?.status).toBe(RunStatuses.cancelled)
     expect(result.statusCode).toBe(409)
     expect(result.json()).toMatchObject({ error: { code: 'RUN_CANCELLED', details: { runId: active.id, reason: 'cancelled' } } })
+    // The generated SDK types its errors from the spec, so the answer is declared there.
+    const spec = (await ctx.app.inject({ method: 'GET', url: '/api/v1/openapi.json' })).json<{ paths: Record<string, { post?: { responses: Record<string, unknown> } }> }>()
+    expect(spec.paths['/api/v1/projects/{name}/ga/sync']?.post?.responses).toHaveProperty(String(result.statusCode))
     expect(ctx.db.select().from(runs).where(eq(runs.id, active.id)).get()).toEqual(cancelled)
     expect(ga.fetchTrafficByLandingPage).not.toHaveBeenCalled()
     expect(gaRowCounts(ctx, ctx.projectId)).toEqual(before)
