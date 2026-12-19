@@ -436,7 +436,7 @@ test.each(['free', 'manual job'] as const)('a shared Bing key admits its waiting
     }))
     if (kind === inspect) queue.track(runBingJob(db, config, name, 'inspect', async () => {}).then(async () => {
       if (name === 'alpha.test') {
-        queue.releaseBingKey()
+        queue.releaseSlot()
         await coverage.promise
       }
     }))
@@ -465,10 +465,10 @@ test.each(['free', 'manual job'] as const)('a shared Bing key admits its waiting
       'alpha.test/bing-inspect-sitemap', 'beta.test/bing-inspect-sitemap', 'gamma.test/bing-inspect-sitemap',
     ])
     if (held) expect(order).toEqual(['scheduled sync', 'manual inspection'])
+    // alpha's follow-up coverage is still running, and holds no receipt or slot.
     const finished = () => db.select().from(scheduledRefreshes).all().filter(row => row.finishedAt)
-    await vi.waitFor(() => expect(finished()).toHaveLength(5))
-    coverage.resolve()
     await vi.waitFor(() => expect(finished()).toHaveLength(6))
+    coverage.resolve()
   } finally {
     queue.stop()
     coverage.resolve()

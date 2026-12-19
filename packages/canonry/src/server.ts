@@ -3688,6 +3688,7 @@ export async function createServer(opts: {
         // subject to the hour-long scheduled spacing.
         .then((claimed) => {
           if (!claimed) return;
+          refreshQueue.releaseSlot();
           return maybeRefreshGscCoverage(opts.db, opts.config, projectId, coverageRefreshDeps, Date.now(), {
             userInitiated: runWasUserInitiated(opts.db, runId),
           });
@@ -3929,7 +3930,7 @@ export async function createServer(opts: {
             finished?.status === RunStatuses.completed ||
             finished?.status === RunStatuses.partial
           ) {
-            refreshQueue.releaseBingKey();
+            refreshQueue.releaseSlot();
             return maybeRefreshGscCoverage(
               opts.db,
               opts.config,

@@ -123,6 +123,7 @@ interface Dispatch {
   claimed: boolean
   worker?: Promise<unknown>
   bingKey?: string
+  released?: boolean
 }
 
 const bingSync = SchedulableRunKinds['bing-sync']
@@ -204,12 +205,21 @@ export class RefreshQueue {
     if (context?.claimed) context.worker = worker
   }
 
-  /** Follow-up Google coverage keeps the global slot but no longer uses Bing. */
-  releaseBingKey(): void {
+  /** The refresh is done. Its follow-up GSC coverage sweep can take hours, and
+   * that sweep's own in-flight and spacing guards bound it, so it runs outside
+   * the queue: free the slot, the Bing key and the receipt now. */
+  releaseSlot(): void {
     const context = this.scope.getStore()
-    if (!context?.bingKey) return
-    this.activeBingKeys.delete(context.bingKey)
-    delete context.bingKey
+    if (context) this.release(context)
+  }
+
+  private release(context: Dispatch): void {
+    if (context.released) return
+    context.released = true
+    if (context.bingKey) this.activeBingKeys.delete(context.bingKey)
+    this.active--
+    if (this.stopped) return
+    this.db.update(receipts).set({ finishedAt: new Date().toISOString() }).where(eq(receipts.id, context.receipt.id)).run()
     this.wake()
   }
 
@@ -316,13 +326,8 @@ export class RefreshQueue {
         } finally {
           await context.worker
         }
-      }).finally(() => {
-        if (context.bingKey) this.activeBingKeys.delete(context.bingKey)
-        this.active--
-        if (this.stopped) return
-        this.db.update(receipts).set({ finishedAt: new Date().toISOString() }).where(eq(receipts.id, row.id)).run()
-        this.wake()
-      }).catch((err: unknown) => log.error('dispatch.failed', { kind: row.kind, error: describeError(err) }))
+      }).finally(() => this.release(context))
+        .catch((err: unknown) => log.error('dispatch.failed', { kind: row.kind, error: describeError(err) }))
     }
     // Nothing reports when a manual sync settles, so check again later.
     if (waiting.length && !this.stopped && this.waitingCheck === undefined) {

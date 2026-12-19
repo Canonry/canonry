@@ -11,7 +11,11 @@ import { dailyAmplitude, EVENTS_LIST, fakeAmplitude } from '../../integration-we
 import { measurementPlanV2Fixture, publishPlanV2 } from '../../api-routes/test/measurement-plan-v2-fixture.js'
 import { createServer, waitForServerRuntimeStartup } from '../src/server.js'
 import type { CanonryConfig } from '../src/config.js'
+import * as bingInspect from '../src/bing-inspect-sitemap.js'
+import * as bingSync from '../src/bing-sync.js'
 import * as marketingSync from '../src/google-marketing-sync.js'
+import * as gscInspect from '../src/gsc-inspect-sitemap.js'
+import * as gscSync from '../src/gsc-sync.js'
 import { withOutcomeReason } from '../src/sync-outcome.js'
 import { invokeCli } from './cli-test-utils.js'
 
@@ -190,6 +194,48 @@ it.each([
   expect(responses).toHaveLength(sent)
   expect(receipts().filter(row => row.startedAt)).toHaveLength(sent)
 })
+
+it.each([RunKinds['gsc-sync'], RunKinds['bing-inspect-sitemap']] as const)(
+  'frees the queue slot when %s finishes, while its GSC coverage sweep runs',
+  async (kind) => {
+    const coverage = Promise.withResolvers<void>()
+    const held = Promise.withResolvers<void>()
+    let gate = Promise.resolve()
+    const finish = (db: Parameters<typeof gscSync.executeGscSync>[0], runId: string) => {
+      db.update(runs).set({ status: RunStatuses.completed, finishedAt: new Date().toISOString() }).where(eq(runs.id, runId)).run()
+      return true
+    }
+    vi.spyOn(gscSync, 'executeGscSync').mockImplementation(async (db, runId) => finish(db, runId))
+    vi.spyOn(bingInspect, 'executeBingInspectSitemap').mockImplementation(async (db, runId) => finish(db, runId))
+    vi.spyOn(bingSync, 'executeBingSync').mockImplementation(async (db, runId) => finish(db, runId))
+    const sweep = vi.spyOn(gscInspect, 'executeInspectSitemap').mockImplementation(() => coverage.promise)
+    const { db, fireTwice, responses } = await host([{ kind, minute: 16 }, bundle], {
+      clientId: 'synthetic-client', clientSecret: 'synthetic-secret',
+      connections: [{ domain: 'example.test', connectionType: 'gsc', propertyId: 'sc-domain:example.test',
+        refreshToken: 'synthetic-refresh', createdAt: start, updatedAt: start }],
+    }, () => gate, {
+      connections: [{ domain: 'example.test', apiKey: 'synthetic-bing-key', siteUrl: 'https://example.test/', createdAt: start, updatedAt: start }],
+    })
+    const receipts = () => db.select().from(scheduledRefreshes).all()
+    try {
+      fireTwice(kind, '2026-12-01T00:16:00.000Z')
+      await vi.waitFor(() => expect(sweep).toHaveBeenCalledOnce())
+      expect(receipts()).toEqual([expect.objectContaining({ kind, startedAt: expect.any(String), finishedAt: expect.any(String) })])
+      // The sweep is still running. The bundle's other refreshes get all three slots.
+      gate = held.promise
+      fireTwice(bundle.kind, '2026-12-01T00:17:00.000Z')
+      await vi.waitFor(() => expect(receipts().filter(row => row.kind !== kind && row.startedAt)).toHaveLength(3))
+      held.resolve()
+      // Every refresh finishes while the first sweep still runs, and none starts another.
+      await vi.waitFor(() => expect(receipts().filter(row => !row.finishedAt)).toEqual([]))
+      expect(responses).toHaveLength(9)
+      expect(sweep).toHaveBeenCalledOnce()
+    } finally {
+      held.resolve()
+      coverage.resolve()
+    }
+  },
+)
 
 it('does not run a waiting combined Bing sync when a dedicated schedule is created and removed', async () => {
   const blocked = Promise.withResolvers<void>()
