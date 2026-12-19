@@ -418,7 +418,7 @@ describe('search_console inspect outcome', () => {
     .set({ status: RunStatuses.cancelled, finishedAt: NOW, error: CANCEL_ERROR })
     .where(and(eq(runs.id, runId), inArray(runs.status, [RunStatuses.queued, RunStatuses.running])))
     .run().changes
-  /** Let every pending continuation run, such as a response the sweep no longer waits for. */
+  /** Let every pending continuation run. */
   const settle = async () => {
     for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve))
   }
@@ -522,25 +522,26 @@ describe('search_console inspect outcome', () => {
     })
 
     const work = executeInspectSitemap(db, 'run_1', 'proj_gsc', { config: config() })
-    // The sweep stops at its next request. It does not wait for the one in flight.
-    await expect(Promise.race([work, settle().then(() => 'still running')])).resolves.toBe(false)
+    // The other workers stop at their next request. The sweep waits for the one in flight.
+    await expect(Promise.race([work, settle().then(() => 'still running')])).resolves.toBe('still running')
     expect(cancelled).toBe(1)
     expect(inspectUrlMock).toHaveBeenCalledOnce()
 
     // The next inspection runs while the cancelled one's response is still out.
     db.insert(runs).values({ id: 'run_2', projectId: 'proj_gsc', kind: 'inspect-sitemap', status: 'queued', trigger: 'manual', createdAt: NOW }).run()
     await expect(executeInspectSitemap(db, 'run_2', 'proj_gsc', { config: config() })).resolves.toBe(true)
-    // The response lands late, and nothing of it is saved.
+    // The response lands late. The cancelled sweep then stops, and saves nothing of it.
     inFlight.resolve(indexed)
-    await settle()
+    await expect(work).resolves.toBe(false)
     expect(db.select({ url: gscUrlInspections.url, syncRunId: gscUrlInspections.syncRunId }).from(gscUrlInspections).all()
       .sort((a, b) => a.url.localeCompare(b.url))).toEqual(urls(3).map((url) => ({ url, syncRunId: 'run_2' })))
     expect(db.select().from(gscCoverageSnapshots).all()).toMatchObject([{ syncRunId: 'run_2' }])
     expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({ status: RunStatuses.cancelled, finishedAt: NOW, error: CANCEL_ERROR })
     // The stop is neither retried nor logged as a failed page.
     expect(logs.map((entry) => entry.action).filter((action) => action === 'inspect.retry' || action === 'inspect.url-failed')).toEqual([])
-    // Each inspection reports one outcome: the cancelled one, then the next one's success.
-    expect(outcomes()).toEqual([cancelledOutcome[0], expect.objectContaining({ status: 'succeeded' })])
+    // Each inspection reports one outcome: the next one's success, then the
+    // cancelled one's, once its response is in.
+    expect(outcomes()).toEqual([expect.objectContaining({ status: 'succeeded' }), cancelledOutcome[0]])
   })
 
   it('stops the worker whose request fails after a cancel, and reports the run as cancelled', async () => {

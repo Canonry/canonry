@@ -147,9 +147,9 @@ export async function executeInspectSitemap(
         onError: (pageUrl, err) => {
           // A cancel ends the sweep. Its stop, or any failure that lands after
           // it, throws here, so this worker stops instead of logging the page
-          // and taking its next URL. The driver's promise then rejects without
-          // waiting for the other workers, which stop at their next request or
-          // response.
+          // and taking its next URL. The driver then stops the other workers:
+          // none takes another URL or rate slot, and the promise rejects once
+          // the requests in flight are answered. `onResult` saves none of them.
           requireRunningSync(db, running)
           lastInspectError = err
           log.error('inspect.url-failed', { runId, projectId, url: pageUrl, error: describeError(err) })

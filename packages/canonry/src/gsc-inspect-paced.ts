@@ -123,7 +123,11 @@ export interface PacedInspectCallbacks<TResult> {
   inspectOne: (url: string) => Promise<TResult>
   /** Persist a successful inspection. `index` is 0-based into the input list. */
   onResult: (url: string, result: TResult, index: number) => void
-  /** Record a per-URL failure (after retries were exhausted). */
+  /**
+   * Record a per-URL failure (after retries were exhausted). Throwing here
+   * stops the sweep, and once every worker has stopped the driver rejects with
+   * the first error a worker threw.
+   */
   onError: (url: string, err: unknown, index: number) => void
 }
 
@@ -205,6 +209,16 @@ function defaultSleep(ms: number): Promise<void> {
  * original index so a caller can still report position. Callers that only
  * persist rows are unaffected; a caller rendering sequential progress should
  * expect gaps.
+ *
+ * The sweep stops when the breaker trips, when `abortOnError` matches, or when
+ * a worker throws, as `onError` does to refuse the rest of the sweep. Then no
+ * worker claims another URL or starts another request, a retry backoff ends at
+ * once, and each rate slot the sweep holds ends at once, or when the gate gets
+ * to it. A URL whose retry the stop cuts short gets no callback: it counts as
+ * neither inspected nor failed. The requests already in flight are answered
+ * and passed to the callbacks. The promise settles only after every
+ * worker has stopped, so no callback runs after it; if a worker threw, it
+ * rejects with the first error thrown.
  */
 export async function inspectUrlsPaced<TResult>(
   urls: string[],
@@ -226,16 +240,41 @@ export async function inspectUrlsPaced<TResult>(
   let nextIndex = 0
   let aborted = false
   let abortError: unknown
+  // What the workers threw, in order. The first one is the sweep's failure.
+  const thrown: unknown[] = []
+
+  // Ends the waits of a stopped sweep. Only this driver throws its reason, and
+  // a worker that catches it just stops.
+  const stop = new AbortController()
+  const stopReason = new Error('The URL inspection sweep stopped')
+  const stopped = (): boolean => stop.signal.aborted
+  const stopSweep = (): void => stop.abort(stopReason)
 
   // One gate for this pool AND for every other sweep on the same upstream
   // limit. Serialising only the WAIT (not the request) keeps the rate at one
   // start per `spacingMs` while allowing `concurrency` requests in flight.
   const gate = sharedRateGate(deps.rateGateKey)
-  const takeRateSlot = (): Promise<void> => gate.take(spacingMs + jitter() * INSPECT_PACING_JITTER_MS, sleep)
+  // A stopped sweep's slot costs nothing: the gate does not wait it out, or
+  // stops waiting it out, so it does not hold up the sweeps queued behind it.
+  // Each of them still waits its own spacing after the last request started.
+  const slotSleep = async (ms: number): Promise<void> => {
+    if (stopped()) return
+    let leave = (): void => {}
+    const left = new Promise<void>((resolve) => {
+      leave = resolve
+    })
+    stop.signal.addEventListener('abort', leave, { once: true })
+    try {
+      await Promise.race([sleep(ms), left])
+    } finally {
+      stop.signal.removeEventListener('abort', leave)
+    }
+  }
+  const takeRateSlot = (): Promise<void> => gate.take(spacingMs + jitter() * INSPECT_PACING_JITTER_MS, slotSleep)
 
   async function worker(): Promise<void> {
     for (;;) {
-      if (aborted) return
+      if (stopped()) return
       const index = nextIndex++
       if (index >= urls.length) return
       const url = urls[index]!
@@ -246,7 +285,7 @@ export async function inspectUrlsPaced<TResult>(
       // reproducing, at run granularity, exactly the opening burst the gate
       // exists to prevent.
       await takeRateSlot()
-      if (aborted) return
+      if (stopped()) return
 
       try {
       // Retries take a rate slot too. The gate used to cover only fresh-URL
@@ -255,7 +294,11 @@ export async function inspectUrlsPaced<TResult>(
       // entirely and hammered the limit that was already refusing it.
       let attempt = 0
       const result = await withRetry(async () => {
-        if (attempt++ > 0) await takeRateSlot()
+        if (attempt++ > 0) {
+          await takeRateSlot()
+          // A stop while this retry waited for its slot ends the retry here.
+          stop.signal.throwIfAborted()
+        }
         return cb.inspectOne(url)
       }, {
         maxRetries,
@@ -263,6 +306,8 @@ export async function inspectUrlsPaced<TResult>(
         maxDelayMs: INSPECT_MAX_BACKOFF_MS,
         isRetryable,
         sleep,
+        // A stop ends a retry backoff at once, and no later attempt starts.
+        signal: stop.signal,
         onRetry: ({ attempt, delayMs, err }) =>
           deps.log?.info('inspect.retry', {
             url,
@@ -275,11 +320,14 @@ export async function inspectUrlsPaced<TResult>(
         inspected++
         consecutiveRetryableFailures = 0
       } catch (err) {
+        // The stop ended this URL's retry: the URL is neither inspected nor failed.
+        if (err === stopReason) return
         errors++
         cb.onError(url, err, index)
         if (deps.abortOnError?.(err)) {
           aborted = true
           abortError = err
+          stopSweep()
           deps.log?.error('inspect.account-paused', { inspected, errors, remaining: Math.max(0, urls.length - nextIndex) })
           return
         }
@@ -295,11 +343,12 @@ export async function inspectUrlsPaced<TResult>(
               errors,
               remaining: urls.length - nextIndex,
             })
-            // Shared flag rather than an early return: the sibling workers must
-            // stop claiming work too, and their in-flight calls are awaited
-            // below so nothing is orphaned.
+            // A shared stop rather than an early return: the sibling workers
+            // must stop claiming work and retrying too, and their in-flight
+            // calls are awaited below so nothing is orphaned.
             aborted = true
             abortError = err
+            stopSweep()
             return
           }
         }
@@ -307,7 +356,16 @@ export async function inspectUrlsPaced<TResult>(
     }
   }
 
-  await Promise.all(Array.from({ length: concurrency }, () => worker()))
+  await Promise.all(Array.from({ length: concurrency }, async () => {
+    try {
+      await worker()
+    } catch (err) {
+      // The other workers stop too, and the promise rejects once they have.
+      thrown.push(err)
+      stopSweep()
+    }
+  }))
+  if (thrown.length > 0) throw thrown[0]
 
   return aborted ? { inspected, errors, aborted: true, abortError } : { inspected, errors, aborted: false }
 }

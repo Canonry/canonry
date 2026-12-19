@@ -302,6 +302,191 @@ describe('inspectUrlsPaced concurrency', () => {
   })
 })
 
+describe('inspectUrlsPaced after the sweep stops', () => {
+  const page = (i: number) => `https://example.com/p${i}`
+  /** Let every pending continuation run. */
+  const settle = async () => {
+    for (let i = 0; i < 10; i++) await new Promise((resolve) => setImmediate(resolve))
+  }
+  /** The call's result, or `pending` if it has not settled once every pending continuation has run. */
+  const settledOrPending = async (call: Promise<unknown>) =>
+    Promise.race([call.then((outcome) => outcome, (err: unknown) => err), settle().then(() => 'pending')])
+  /** A sleep the test releases by hand, so it can hold a worker at a rate slot or a retry backoff. */
+  function heldSleep() {
+    const waits: Array<{ ms: number; release: () => void }> = []
+    return {
+      waits,
+      sleep: (ms: number) => new Promise<void>((resolve) => {
+        waits.push({ ms, release: resolve })
+      }),
+      /** Release every wait in the order it started, the ones that start meanwhile included. */
+      async releaseAll() {
+        for (let i = 0; i < waits.length; i++) {
+          waits[i]!.release()
+          await settle()
+        }
+      },
+    }
+  }
+
+  it('stops every worker once onError throws, and rejects with its error after the requests in flight are answered', async () => {
+    const clock = heldSleep()
+    const answers = { p0: Promise.withResolvers<GscUrlInspectionResult>(), p1: Promise.withResolvers<GscUrlInspectionResult>() }
+    const requested: string[] = []
+    const delivered: string[] = []
+    const refused: string[] = []
+    let waitsAtStop = -1
+    const call = inspectUrlsPaced(
+      urls(8),
+      {
+        inspectOne: async (url) => {
+          requested.push(url)
+          if (url === page(0)) return answers.p0.promise
+          if (url === page(1)) return answers.p1.promise
+          throw statusErr(404)
+        },
+        onResult: (url) => {
+          delivered.push(url)
+        },
+        onError: (url) => {
+          refused.push(url)
+          if (waitsAtStop < 0) waitsAtStop = clock.waits.length
+          throw new Error(`refused ${url}`)
+        },
+      },
+      fastDeps({ concurrency: 5, sleep: clock.sleep }),
+    )
+
+    // Five workers queue for slots. p0 and p1 go out and stay in flight; p2
+    // fails, and its onError throws. Of the slots left, one is being waited out
+    // and one is still queued.
+    await settle()
+    for (const slot of [0, 1, 2]) {
+      clock.waits[slot]!.release()
+      await settle()
+    }
+    expect(requested).toEqual([page(0), page(1), page(2)])
+    expect(refused).toEqual([page(2)])
+    expect(await settledOrPending(call)).toBe('pending')
+
+    // A failure in flight is handled but not retried, though a 429 is retryable.
+    answers.p1.reject(statusErr(429))
+    expect(await settledOrPending(call)).toBe('pending')
+    expect(refused).toEqual([page(2), page(1)])
+
+    // Once the last answer is in, the call rejects with the first error onError
+    // threw. The workers still waiting for a slot left at the stop.
+    answers.p0.resolve(FAKE_RESULT)
+    expect(await settledOrPending(call)).toEqual(new Error(`refused ${page(2)}`))
+    expect(delivered).toEqual([page(0)])
+    expect(requested).toEqual([page(0), page(1), page(2)])
+
+    // The slots they reserved cost nothing: no wait starts after the stop.
+    await clock.releaseAll()
+    expect(clock.waits).toHaveLength(waitsAtStop)
+  })
+
+  it.each(['onError throws', 'abortOnError matches', 'the breaker trips'] as const)('ends a retry backoff at once when %s, and retries nothing after the stop', async (cause) => {
+    const waits: number[] = []
+    let releaseBackoff: (() => void) | undefined
+    const othersAnswer = Promise.withResolvers<void>()
+    const requested: string[] = []
+    const failed: string[] = []
+    const refusal = new Error('the run was cancelled')
+    const accountLimit = statusErr(418)
+    const call = inspectUrlsPaced(
+      urls(8),
+      {
+        inspectOne: async (url) => {
+          requested.push(url)
+          if (url === page(0)) throw statusErr(429)
+          await othersAnswer.promise
+          if (cause === 'abortOnError matches') throw accountLimit
+          throw statusErr(cause === 'the breaker trips' ? 429 : 404)
+        },
+        onResult: () => {},
+        onError: (url) => {
+          failed.push(url)
+          if (cause === 'onError throws') throw refusal
+        },
+      },
+      fastDeps({
+        concurrency: 2,
+        abortOnError: (err) => err === accountLimit,
+        // Every wait passes at once except p0's backoff, the first one.
+        sleep: (ms) => {
+          waits.push(ms)
+          if (ms === INSPECT_BASE_DELAY_MS || releaseBackoff) return Promise.resolve()
+          return new Promise<void>((resolve) => {
+            releaseBackoff = resolve
+          })
+        },
+      }),
+    )
+
+    // p0 is refused with a 429 and waits out its backoff while the other worker
+    // fails until the sweep stops.
+    await settle()
+    expect(releaseBackoff).toBeDefined()
+    othersAnswer.resolve()
+    const outcome = await settledOrPending(call)
+    if (cause === 'onError throws') expect(outcome).toBe(refusal)
+    else if (cause === 'abortOnError matches') expect(outcome).toEqual({ inspected: 0, errors: 1, aborted: true, abortError: accountLimit })
+    else expect(outcome).toEqual({ inspected: 0, errors: INSPECT_FAILFAST_THRESHOLD, aborted: true, abortError: statusErr(429) })
+    // p0 is not counted, and no later p0 attempt starts or waits.
+    const waitsAtStop = waits.length
+    releaseBackoff!()
+    await settle()
+    expect(requested.filter((url) => url === page(0))).toEqual([page(0)])
+    expect(failed).not.toContain(page(0))
+    expect(waits).toHaveLength(waitsAtStop)
+  })
+
+  it('ends a retry\'s wait for its rate slot at once when onError throws, and starts no request after it', async () => {
+    const clock = heldSleep()
+    const p1Answer = Promise.withResolvers<void>()
+    const requested: string[] = []
+    const refusal = new Error('the run was cancelled')
+    const call = inspectUrlsPaced(
+      urls(4),
+      {
+        inspectOne: async (url) => {
+          requested.push(url)
+          if (url === page(0)) throw statusErr(429)
+          await p1Answer.promise
+          throw statusErr(404)
+        },
+        onResult: () => {},
+        onError: () => {
+          throw refusal
+        },
+      },
+      fastDeps({ concurrency: 2, sleep: clock.sleep }),
+    )
+    // With no pacing jitter a slot waits exactly the spacing; a backoff draws below it.
+    const slots = () => clock.waits.filter((wait) => wait.ms === INSPECT_BASE_DELAY_MS)
+
+    // p0 is refused with a 429 and backs off; p1 goes out and waits for its answer.
+    await settle()
+    slots()[0]!.release()
+    await settle()
+    slots()[1]!.release()
+    await settle()
+    // p0's backoff ends, and its retry waits for a slot.
+    clock.waits.find((wait) => wait.ms !== INSPECT_BASE_DELAY_MS)!.release()
+    await settle()
+    expect(requested).toEqual([page(0), page(1)])
+    expect(slots()).toHaveLength(3)
+
+    // p1 fails and onError throws. The retry leaves its slot, still held, at once.
+    p1Answer.resolve()
+    expect(await settledOrPending(call)).toBe(refusal)
+    await clock.releaseAll()
+    expect(requested).toEqual([page(0), page(1)])
+    expect(clock.waits).toHaveLength(4)
+  })
+})
+
 describe('sweep budget', () => {
   it('caps a sweep below the daily quota, leaving room for other consumers', () => {
     // A sweep is not the only draw on the 2000/day: scheduled refreshes, a
