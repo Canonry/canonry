@@ -164,7 +164,10 @@ describe('resolveEmbedProjectTab', () => {
 
 describe('filterEmbedProjectTabs', () => {
   it('removes operator-only and unknown tabs', () => {
-    expect(filterEmbedProjectTabs(['overview', 'portfolio', 'unknown'])).toEqual(['overview'])
+    const allowed = filterEmbedProjectTabs(['overview', 'portfolio', 'unknown', 'conversions', 'activity'])
+    expect(allowed).toEqual(['overview', 'activity'])
+    expect(resolveEmbedProjectTab('conversions', allowed)).toBe('overview')
+    expect(resolveEmbedProjectTab('conversions', undefined)).toBe('conversions')
   })
 
   it('keeps retired Report grants closed, including mixed lists', () => {
@@ -183,15 +186,16 @@ describe('filterEmbedProjectTabs', () => {
     expect(filterEmbedProjectTabs(['technical-aeo', 'agent-readiness'])).toEqual(['agent-readiness'])
     expect(filterEmbedProjectTabs([' Technical-AEO '])).toEqual(['agent-readiness'])
     expect(filterEmbedProjectTabs(['technical-aeo', 'portfolio'])).toEqual(['agent-readiness'])
-    expect(filterEmbedProjectTabs(undefined)).toContain('agent-readiness')
-    expect(filterEmbedProjectTabs(undefined)).not.toContain('technical-aeo')
   })
 
   it('defaults an unset allowlist to every embed-safe project tab', () => {
     const tabs = filterEmbedProjectTabs(undefined)
     expect(tabs).toContain('overview')
     expect(tabs).toContain('search-console')
+    expect(tabs).toContain('agent-readiness')
+    expect(tabs).not.toContain('technical-aeo')
     expect(tabs).not.toContain('portfolio')
+    expect(tabs).not.toContain('conversions')
   })
 
   it('returns a safe fallback when every configured tab is rejected', () => {

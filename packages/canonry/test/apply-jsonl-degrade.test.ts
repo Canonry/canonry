@@ -1,4 +1,5 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
+import { captureLog } from './helpers/command-output.js'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -12,18 +13,6 @@ vi.mock('../src/client.js', async (importOriginal) => {
     createApiClient: () => ({ apply: mockApply }),
   }
 })
-
-/** Capture console.log lines (the json / jsonl degrade path uses console.log). */
-function captureLog(fn: () => Promise<void>): Promise<string> {
-  const logs: string[] = []
-  const origLog = console.log
-  console.log = (...args: unknown[]) => logs.push(args.join(' '))
-  return fn()
-    .finally(() => {
-      console.log = origLog
-    })
-    .then(() => logs.join('\n'))
-}
 
 const { applyConfigs } = await import('../src/commands/apply.js')
 
@@ -49,18 +38,13 @@ describe('applyConfigs — jsonl degrades to the json document', () => {
     fs.rmSync(path.dirname(tmpFile), { recursive: true, force: true })
   })
 
-  it('format=jsonl emits parseable JSON equal to format=json (the degrade)', async () => {
+  it('emits the same document for JSON and JSONL', async () => {
     const jsonOut = await captureLog(() => applyConfigs([tmpFile], 'json'))
     const jsonlOut = await captureLog(() => applyConfigs([tmpFile], 'jsonl'))
 
     expect(jsonlOut).toBe(jsonOut)
-    expect(JSON.parse(jsonlOut)).toEqual(JSON.parse(jsonOut))
     expect(JSON.parse(jsonlOut)).toMatchObject({ appliedCount: 1, errorCount: 0 })
-  })
-
-  it('format=jsonl does NOT print the human "Applied config" line', async () => {
-    const out = await captureLog(() => applyConfigs([tmpFile], 'jsonl'))
-    expect(out).not.toMatch(/Applied config for/)
+    expect(jsonlOut).not.toMatch(/Applied config for/)
   })
 
   it('no format → human text output is unchanged (prints "Applied config")', async () => {

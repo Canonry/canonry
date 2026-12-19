@@ -1,43 +1,37 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest'
-import type { BacklinkListResponse, CcCachedRelease } from '@canonry/canonry-contracts'
+import { captureJsonl, captureLog } from './helpers/command-output.js'
+import type { BacklinkListResponse, BacklinksInstallStatusDto, CcCachedRelease } from '@canonry/canonry-contracts'
 
 const mockBacklinksDomains = vi.fn()
 const mockBacklinksCachedReleases = vi.fn()
+const mockBacklinksStatus = vi.fn()
 
 vi.mock('../src/client.js', () => ({
   createApiClient: () => ({
     backlinksDomains: mockBacklinksDomains,
     backlinksCachedReleases: mockBacklinksCachedReleases,
+    backlinksStatus: mockBacklinksStatus,
   }),
 }))
 
-/** Capture `process.stdout.write` (the jsonl path) rather than console.log. */
-function captureStdout(fn: () => Promise<void>): { run: Promise<void>; lines: () => string[] } {
-  let buf = ''
-  const spy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown) => {
-    buf += String(chunk)
-    return true
-  })
-  const run = fn().finally(() => spy.mockRestore())
-  return { run, lines: () => buf.split('\n').filter(Boolean) }
-}
-
-const { backlinksList, backlinksReleases } = await import('../src/commands/backlinks.js')
+const { backlinksList, backlinksReleases, backlinksDoctor } = await import('../src/commands/backlinks.js')
 
 const listResponse: BacklinkListResponse = {
+  source: 'commoncrawl',
   summary: {
+    source: 'commoncrawl',
     projectId: 'proj-1',
     release: 'CC-MAIN-2026-05',
     targetDomain: 'example.com',
     totalLinkingDomains: 2,
     totalHosts: 7,
-    top10HostsShare: '100%',
+    top10HostsShare: '1.000000',
     queriedAt: '2026-04-28T00:00:00.000Z',
   },
   total: 2,
   rows: [
-    { linkingDomain: 'partner-a.com', numHosts: 4 },
-    { linkingDomain: 'partner-b.com', numHosts: 3 },
+    { source: 'commoncrawl', linkingDomain: 'partner-a.com', numHosts: 4 },
+    { source: 'commoncrawl', linkingDomain: 'partner-b.com', numHosts: 3 },
   ],
 }
 
@@ -53,9 +47,7 @@ describe('backlinksList --format jsonl', () => {
 
   it('emits one self-contained linking-domain record per line, each carrying project + release + targetDomain', async () => {
     mockBacklinksDomains.mockResolvedValue(listResponse)
-    const cap = captureStdout(() => backlinksList({ project: 'demo', format: 'jsonl' }))
-    await cap.run
-    const lines = cap.lines()
+    const lines = await captureJsonl(() => backlinksList({ project: 'demo', format: 'jsonl' }))
     expect(lines).toHaveLength(2)
     const records = lines.map(l => JSON.parse(l))
     // Context injected from the envelope so each line stands alone.
@@ -73,46 +65,24 @@ describe('backlinksList --format jsonl', () => {
       linkingDomain: 'partner-b.com',
       numHosts: 3,
     })
-    expect(records.every(r => r.project === 'demo')).toBe(true)
-    expect(records.every(r => r.release === 'CC-MAIN-2026-05')).toBe(true)
-    expect(records.every(r => r.targetDomain === 'example.com')).toBe(true)
-  })
-
-  it('the record fields win over context when keys collide (record spread last)', async () => {
-    mockBacklinksDomains.mockResolvedValue(listResponse)
-    const cap = captureStdout(() => backlinksList({ project: 'demo', format: 'jsonl' }))
-    await cap.run
-    const record = JSON.parse(cap.lines()[0]!)
-    // No `linkingDomain` collision, but assert the row's own fields survive intact.
-    expect(record.linkingDomain).toBe('partner-a.com')
-    expect(record.numHosts).toBe(4)
   })
 
   it('emits nothing when there are no rows', async () => {
-    mockBacklinksDomains.mockResolvedValue({ summary: listResponse.summary, total: 0, rows: [] })
-    const cap = captureStdout(() => backlinksList({ project: 'demo', format: 'jsonl' }))
-    await cap.run
-    expect(cap.lines()).toHaveLength(0)
+    mockBacklinksDomains.mockResolvedValue({ source: 'commoncrawl', summary: listResponse.summary, total: 0, rows: [] })
+    const lines = await captureJsonl(() => backlinksList({ project: 'demo', format: 'jsonl' }))
+    expect(lines).toHaveLength(0)
   })
 
   it('emits nothing when there is no ready release (summary null, rows empty)', async () => {
-    mockBacklinksDomains.mockResolvedValue({ summary: null, total: 0, rows: [] })
-    const cap = captureStdout(() => backlinksList({ project: 'demo', format: 'jsonl' }))
-    await cap.run
-    expect(cap.lines()).toHaveLength(0)
+    mockBacklinksDomains.mockResolvedValue({ source: 'commoncrawl', summary: null, total: 0, rows: [] })
+    const lines = await captureJsonl(() => backlinksList({ project: 'demo', format: 'jsonl' }))
+    expect(lines).toHaveLength(0)
   })
 
-  it('leaves --format json output unchanged (full envelope, pretty-printed)', async () => {
+  it('leaves --format json output unchanged (full envelope)', async () => {
     mockBacklinksDomains.mockResolvedValue(listResponse)
-    const logs: string[] = []
-    const origLog = console.log
-    console.log = (...args: unknown[]) => logs.push(args.join(' '))
-    try {
-      await backlinksList({ project: 'demo', format: 'json' })
-    } finally {
-      console.log = origLog
-    }
-    expect(JSON.parse(logs.join(''))).toEqual(listResponse)
+    const output = await captureLog(() => backlinksList({ project: 'demo', format: 'json' }))
+    expect(JSON.parse(output)).toEqual(listResponse)
   })
 })
 
@@ -123,9 +93,7 @@ describe('backlinksReleases --format jsonl', () => {
 
   it('emits one bare cached-release record per line — no project tag (global workspace scope)', async () => {
     mockBacklinksCachedReleases.mockResolvedValue(cachedReleases)
-    const cap = captureStdout(() => backlinksReleases({ format: 'jsonl' }))
-    await cap.run
-    const lines = cap.lines()
+    const lines = await captureJsonl(() => backlinksReleases({ format: 'jsonl' }))
     expect(lines).toHaveLength(2)
     const records = lines.map(l => JSON.parse(l))
     // Records self-identify by `release`; no `project` tag is injected.
@@ -136,21 +104,43 @@ describe('backlinksReleases --format jsonl', () => {
 
   it('emits nothing when there are no cached releases', async () => {
     mockBacklinksCachedReleases.mockResolvedValue([])
-    const cap = captureStdout(() => backlinksReleases({ format: 'jsonl' }))
-    await cap.run
-    expect(cap.lines()).toHaveLength(0)
+    const lines = await captureJsonl(() => backlinksReleases({ format: 'jsonl' }))
+    expect(lines).toHaveLength(0)
   })
 
-  it('leaves --format json output unchanged (full array, pretty-printed)', async () => {
+  it('leaves --format json output unchanged (full array)', async () => {
     mockBacklinksCachedReleases.mockResolvedValue(cachedReleases)
-    const logs: string[] = []
-    const origLog = console.log
-    console.log = (...args: unknown[]) => logs.push(args.join(' '))
-    try {
-      await backlinksReleases({ format: 'json' })
-    } finally {
-      console.log = origLog
-    }
-    expect(JSON.parse(logs.join(''))).toEqual(cachedReleases)
+    const output = await captureLog(() => backlinksReleases({ format: 'json' }))
+    expect(JSON.parse(output)).toEqual(cachedReleases)
+  })
+})
+
+const status: BacklinksInstallStatusDto = {
+  duckdbInstalled: true,
+  duckdbVersion: '1.1.0',
+  duckdbSpec: 'duckdb@1.1.0',
+  pluginDir: '/home/u/.canonry/plugins',
+}
+
+describe('backlinksDoctor — jsonl degrades to the json document', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockBacklinksStatus.mockResolvedValue(status)
+  })
+
+  it('emits the same document for JSON and JSONL', async () => {
+    const jsonOut = await captureLog(() => backlinksDoctor({ format: 'json' }))
+    const jsonlOut = await captureLog(() => backlinksDoctor({ format: 'jsonl' }))
+
+    expect(jsonlOut).toBe(jsonOut)
+    expect(JSON.parse(jsonlOut)).toEqual(status)
+    expect(jsonlOut).not.toMatch(/DuckDB: installed/)
+  })
+
+  it('no format → human status block is unchanged', async () => {
+    const out = await captureLog(() => backlinksDoctor({}))
+    expect(out).toMatch(/DuckDB: installed/)
+    expect(out).toMatch(/Version: 1\.1\.0/)
+    expect(() => JSON.parse(out)).toThrow()
   })
 })

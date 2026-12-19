@@ -5,6 +5,7 @@ import {
   extractDomainsFromText,
   findOwnedUrlPrefix,
   normalizeOwnedUrlPrefix,
+  hostMatchesAnyDomain,
   hostMatchesDomain,
   hostOf,
   normalizeUrlPath,
@@ -81,6 +82,16 @@ describe('domain identity', () => {
     expect(hostMatchesDomain('notexample.com', 'example.com')).toBe(false)
     expect(hostMatchesDomain('example.com.evil.test', 'example.com')).toBe(false)
   })
+
+  it('matches any configured domain, normalizing URLs on both sides', () => {
+    expect(hostMatchesAnyDomain('example.com', ['example.com'])).toBe(true)
+    expect(hostMatchesAnyDomain('https://www.example.com', ['example.com'])).toBe(true)
+    expect(hostMatchesAnyDomain('example.com', ['https://www.example.com'])).toBe(true)
+    expect(hostMatchesAnyDomain('shop.alt.com', ['example.com', 'alt.com'])).toBe(true)
+    expect(hostMatchesAnyDomain('competitor.com', ['example.com'])).toBe(false)
+    expect(hostMatchesAnyDomain('example.com', ['shop.example.com'])).toBe(false)
+    expect(hostMatchesAnyDomain('example.com', [])).toBe(false)
+  })
 })
 
 describe('owned URL prefixes', () => {
@@ -135,78 +146,28 @@ describe('domains in prose', () => {
 })
 
 describe('normalizeUrlPath', () => {
-  describe('null and empty inputs', () => {
-    it('returns null for null', () => {
-      expect(normalizeUrlPath(null)).toBe(null)
-    })
-
-    it('returns null for undefined', () => {
-      expect(normalizeUrlPath(undefined)).toBe(null)
-    })
-
-    it('returns null for empty string', () => {
-      expect(normalizeUrlPath('')).toBe(null)
-    })
-
-    it('returns null for whitespace-only string', () => {
-      expect(normalizeUrlPath('   ')).toBe(null)
-    })
-
-    it('returns null for the GA4 "(not set)" sentinel', () => {
-      expect(normalizeUrlPath('(not set)')).toBe(null)
-    })
+  // The versioned repair vectors below own stored paths, including root,
+  // trailing slashes, root index files, empty inputs, and the GA sentinel.
+  it('returns null for absent fields', () => {
+    expect(normalizeUrlPath(null)).toBeNull()
+    expect(normalizeUrlPath(undefined)).toBeNull()
   })
 
-  describe('root and trivial paths', () => {
-    it('preserves the root /', () => {
-      expect(normalizeUrlPath('/')).toBe('/')
-    })
-
-    it('strips a debug query param on root', () => {
-      expect(normalizeUrlPath('/?gtm_latency=1')).toBe('/')
-    })
-
-    it('strips a Facebook click ID on root (long real-world-shaped value)', () => {
-      const input =
-        '/?fbclid=IwY2xjawSyntheticExampleClickIdv8iXGhBK8VYQNpKFzf9Hq5as1avpNMRSoDLZah3mGqWKAum6o0oS1BWF5Cbe_aem_lK6tKx62Ur3ZU-gepvfpTN'
-      expect(normalizeUrlPath(input)).toBe('/')
-    })
-
-    it('strips both a click ID and utm in one go', () => {
-      expect(normalizeUrlPath('/?fbclid=foo&utm_source=newsletter')).toBe('/')
-    })
+  it('preserves path spelling and strips fragments with or without a query', () => {
+    expect(normalizeUrlPath('/About')).toBe('/About')
+    expect(normalizeUrlPath('/path/index.html')).toBe('/path/index.html')
+    expect(normalizeUrlPath('/about/#section')).toBe('/about')
+    expect(normalizeUrlPath('/about/?#section')).toBe('/about')
+    expect(normalizeUrlPath('/page?keep=1#anchor')).toBe('/page?keep=1')
+    expect(normalizeUrlPath('https://example.com/page#anchor')).toBe('/page')
+    expect(normalizeUrlPath('https://example.com/page?utm_source=x#anchor')).toBe('/page')
+    expect(normalizeUrlPath('https://example.com/')).toBe('/')
   })
 
-  describe('trailing slash handling', () => {
-    it('preserves a non-trailing-slash path', () => {
-      expect(normalizeUrlPath('/about')).toBe('/about')
-    })
-
-    it('drops the trailing slash on a non-root path', () => {
-      expect(normalizeUrlPath('/about/')).toBe('/about')
-    })
-
-    it('drops a trailing slash on a deep path', () => {
-      expect(normalizeUrlPath('/acme-staging/')).toBe('/acme-staging')
-    })
-
-    it('keeps the root / unchanged', () => {
-      expect(normalizeUrlPath('/')).toBe('/')
-    })
-  })
-
-  describe('fragment handling', () => {
-    it('strips a fragment after a path', () => {
-      expect(normalizeUrlPath('/about/#section')).toBe('/about')
-    })
-
-    it('strips a fragment after an empty query string', () => {
-      expect(normalizeUrlPath('/about/?#section')).toBe('/about')
-    })
-
-    it('strips a fragment after a query string', () => {
-      expect(normalizeUrlPath('/page?keep=1#anchor')).toBe('/page?keep=1')
-    })
+  it('strips debug and tracking parameters on root', () => {
+    expect(normalizeUrlPath('/?gtm_latency=1')).toBe('/')
+    expect(normalizeUrlPath('/?fbclid=IwY2xjawSyntheticExampleClickIdv8iXGhBK8VYQNpKFzf9Hq5as1avpNMRSoDLZah3mGqWKAum6o0oS1BWF5Cbe_aem_lK6tKx62Ur3ZU-gepvfpTN')).toBe('/')
+    expect(normalizeUrlPath('/?fbclid=foo&utm_source=newsletter')).toBe('/')
   })
 
   describe('strip-list policy', () => {
@@ -245,59 +206,8 @@ describe('normalizeUrlPath', () => {
     })
   })
 
-  describe('index file collapsing', () => {
-    it('collapses /index.html to /', () => {
-      expect(normalizeUrlPath('/index.html')).toBe('/')
-    })
-
-    it('collapses /index.php to /', () => {
-      expect(normalizeUrlPath('/index.php')).toBe('/')
-    })
-
-    it('does NOT collapse /path/index.html (only root index files collapse)', () => {
-      expect(normalizeUrlPath('/path/index.html')).toBe('/path/index.html')
-    })
-  })
-
-  describe('case sensitivity', () => {
-    it('preserves case in path segments', () => {
-      expect(normalizeUrlPath('/About')).toBe('/About')
-    })
-
-    it('preserves case across deep paths', () => {
-      expect(normalizeUrlPath('/Service-Area/SubPage/')).toBe('/Service-Area/SubPage')
-    })
-  })
-
-  describe('full URL inputs', () => {
-    it('extracts pathname from a full URL and strips utm', () => {
-      expect(normalizeUrlPath('https://example.com/page?utm_source=x')).toBe('/page')
-    })
-
-    it('extracts pathname and strips fragment from a full URL', () => {
-      expect(normalizeUrlPath('https://example.com/page#anchor')).toBe('/page')
-    })
-
-    it('handles a full URL pointing at root', () => {
-      expect(normalizeUrlPath('https://example.com/')).toBe('/')
-    })
-
-    it('handles a full URL with no trailing path', () => {
-      expect(normalizeUrlPath('https://example.com')).toBe('/')
-    })
-  })
-
-  describe('query param canonical ordering', () => {
-    it('sorts remaining query params alphabetically by key', () => {
-      expect(normalizeUrlPath('/page?b=2&a=1')).toBe('/page?a=1&b=2')
-    })
-
-    it('preserves multiple values for a non-stripped repeated key', () => {
-      const result = normalizeUrlPath('/page?tag=a&tag=b&keep=1')
-      // Both tags should survive, alphabetical sort by key keeps insertion
-      // order within the same key.
-      expect(result).toBe('/page?keep=1&tag=a&tag=b')
-    })
+  it('sorts by key and preserves insertion order for repeated non-tracking keys', () => {
+    expect(normalizeUrlPath('/page?tag=b&tag=a&keep=1')).toBe('/page?keep=1&tag=b&tag=a')
   })
 
   describe('parameters with no value', () => {

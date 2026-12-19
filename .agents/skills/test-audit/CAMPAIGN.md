@@ -104,7 +104,7 @@ Campaigns outlive many `main` commits. Merge `main` rather than rebasing a
 long, many-commit campaign. When `main` modified a file the campaign
 deleted, keep the deletion. Port the new contract into the keeper instead, and
 confirm every new regression `main` added still has a home.
-Once the merged changes are finalized and ready for push or review, rerun the whole subsystem suite.
+Run the whole subsystem suite only on the FINAL integrated commit before the upstream push. Reuse a full verification run that covers it.
 Repeat live proof on that merged head.
 
 Expect review tooling to see a truncated file list on a diff this large.

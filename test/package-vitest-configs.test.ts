@@ -77,16 +77,33 @@ test('vitest started at the repository root gives every project the shared setup
   const vitest = await createVitest({ root: repoRoot, watch: false })
   onTestFinished(() => vitest.close())
   const projects = vitest.projects.map(project => project.config)
-  expect(projects.map(project => project.name)).toEqual(expect.arrayContaining(['canonry', 'web', 'workspace']))
+  expect(projects.map(project => project.name)).toEqual(expect.arrayContaining(['canonry (shared)', 'canonry (isolated)', 'web (dom)', 'web (isolated)', 'workspace']))
   const missing = projects.filter(project => !project.setupFiles.includes(SHARED_SETUP)).map(project => project.name)
   expect(missing, 'root vitest.config.ts projects without test-setup/vitest-defaults.ts').toEqual([])
   const discovery = new Set(projects.map(project => path.resolve(project.dir ?? project.root)))
   expect(testedDirs.filter(dir => !discovery.has(dir)), 'packages omitted from workspace discovery').toEqual([])
-  const unsafe = projects.filter(project => project.isolate === false &&
-    (project.name === 'canonry' || project.name === 'web' || project.name.endsWith(':isolated')))
-  expect(unsafe.map(project => project.name), 'projects that require fresh workers').toEqual([])
-  const mock = await vitest.globTestSpecifications(['packages/api-routes/test/doctor-other-checks.test.ts'])
-  expect(mock.map(spec => [spec.project.name, spec.project.config.isolate])).toEqual([['api-routes:isolated', true]])
+  // Splitting a package can silently skip a mocked file or execute it twice.
+  // Compare actual Vitest discovery, not just project names or include globs.
+  const specs = await vitest.globTestSpecifications()
+  const expected = testedDirs.flatMap(dir => fs.globSync('test/**/*.test.{ts,tsx}', { cwd: dir }).map(file => path.resolve(dir, file)))
+  const packages = specs.filter(spec => spec.project.name !== 'workspace')
+  expect(packages.map(spec => path.resolve(spec.moduleId)).sort()).toEqual(expected.sort())
+
+  function workers(file: string) {
+    return specs.filter(spec => path.resolve(spec.moduleId) === path.join(repoRoot, file))
+      .map(({ project }) => [project.config.pool, project.config.isolate])
+  }
+  for (const file of [
+    'packages/api-routes/test/doctor-other-checks.test.ts',
+    'packages/canonry/test/cli-fields-list.test.ts',
+    'packages/canonry/test/job-runner-shared-provider-gate.test.ts',
+    'packages/canonry/test/cli-usage-requirements.test.ts',
+    'apps/web/test/sr-only-table.test.tsx',
+    'apps/web/test/aero-stream.test.ts',
+    'apps/web/test/managed-sweeps.test.tsx',
+  ]) expect(workers(file), file).toEqual([['forks', true]])
+  expect(workers('packages/canonry/test/mcp-google-marketing.test.ts')).toEqual([['forks', false]])
+  expect(workers('apps/web/test/advanced-measurement-overview.test.tsx')).toEqual([['vmForks', false]])
 }, 60_000)
 
 test('vitest started by hand in a package or app directory loads the shared setup', async () => {

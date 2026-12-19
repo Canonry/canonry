@@ -21,13 +21,19 @@ function errorResponse(status: number, body: string): Response {
   return new Response(body, { status, headers: { 'Content-Type': 'application/json' } })
 }
 
-describe('Bing throttle classification', () => {
-  it('marks Bing\'s throttle codes as throttles', () => {
-    expect(new BingApiError('x', 400, 5).isThrottle).toBe(true)
-    expect(new BingApiError('x', 400, 4).isThrottle).toBe(true)
-    expect([...BING_THROTTLE_ERROR_CODES].sort()).toEqual([4, 5])
-  })
+/** Run `p` while auto-advancing timers, so backoff sleeps do not stall the test. */
+async function withTimersRun<T>(p: Promise<T>): Promise<T> {
+  const settled = p.then(
+    (value) => ({ ok: true as const, value }),
+    (err: unknown) => ({ ok: false as const, err }),
+  )
+  await vi.runAllTimersAsync()
+  const outcome = await settled
+  if (!outcome.ok) throw outcome.err
+  return outcome.value
+}
 
+describe('Bing throttle classification', () => {
   it('does not mark other Bing error codes as throttles', () => {
     // 14 is NotAuthorized — a real failure that must not be retried.
     expect(new BingApiError('x', 400, 14).isThrottle).toBe(false)
@@ -36,6 +42,7 @@ describe('Bing throttle classification', () => {
 
   it('is retryable through the shared predicate despite the 400', () => {
     const err = new BingApiError(`Bing API error (400): ${THROTTLE_HOST_BODY}`, 400, 5)
+    expect(err.isThrottle).toBe(true)
     expect(isRetryableHttpError(err)).toBe(true)
   })
 
@@ -99,18 +106,6 @@ describe('bingFetch retry behaviour', () => {
     globalThis.fetch = originalFetch
     vi.useRealTimers()
   })
-
-  /** Run `p` while auto-advancing timers, so backoff sleeps do not stall the test. */
-  async function withTimersRun<T>(p: Promise<T>): Promise<T> {
-    const settled = p.then(
-      (value) => ({ ok: true as const, value }),
-      (err: unknown) => ({ ok: false as const, err }),
-    )
-    await vi.runAllTimersAsync()
-    const outcome = await settled
-    if (!outcome.ok) throw outcome.err
-    return outcome.value
-  }
 
   it('retries a throttled call and succeeds', async () => {
     let calls = 0
@@ -278,64 +273,28 @@ describe('throttle cooldown', () => {
     __resetBingThrottleCooldownForTest()
   })
 
-  async function withTimersRun<T>(p: Promise<T>): Promise<T> {
-    const settled = p.then(
-      (value) => ({ ok: true as const, value }),
-      (err: unknown) => ({ ok: false as const, err }),
-    )
-    await vi.runAllTimersAsync()
-    const outcome = await settled
-    if (!outcome.ok) throw outcome.err
-    return outcome.value
-  }
+  it('pauses all sites on the throttled key until expiry while another key keeps working', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => errorResponse(400, THROTTLE_USER_BODY))
+    globalThis.fetch = fetch
+    await expect(withTimersRun(getUrlInfo('key-a', 'https://a.test/', 'https://a.test/p'))).rejects.toMatchObject({
+      retryCount: 4, status: 400, bingErrorCode: 4, isThrottle: true,
+    })
+    expect(fetch).toHaveBeenCalledTimes(5)
 
-  it('stops calling the API once a full retry budget ends in a throttle', async () => {
-    let calls = 0
-    globalThis.fetch = vi.fn(async () => {
-      calls++
-      return errorResponse(400, THROTTLE_USER_BODY)
-    }) as unknown as typeof globalThis.fetch
+    fetch.mockImplementation(async () => jsonResponse({ d: { HttpStatus: 200 } }))
+    for (const site of ['https://a.test/', 'https://other.test/']) {
+      await expect(getUrlInfo('key-a', site, site + 'q')).rejects.toMatchObject({
+        retryCount: 0, status: 429, message: expect.stringMatching(/cooldown/i), headers: { 'retry-after': '600' },
+      })
+    }
+    expect(fetch).toHaveBeenCalledTimes(5)
+    await expect(getUrlInfo('key-b', 'https://b.test/', 'https://b.test/p')).resolves.toEqual({ HttpStatus: 200 })
+    expect(fetch).toHaveBeenCalledTimes(6)
 
-    await expect(withTimersRun(getUrlInfo('key-a', 'https://a.test/', 'https://a.test/p'))).rejects.toMatchObject({ retryCount: 4, status: 400, bingErrorCode: 4 })
-    const afterFirst = calls
-    expect(afterFirst).toBeGreaterThan(1) // it did retry
-
-    // Second call: refused locally, no HTTP issued at all.
-    await expect(withTimersRun(getUrlInfo('key-a', 'https://a.test/', 'https://a.test/q'))).rejects.toMatchObject({ retryCount: 0, status: 429, headers: { 'retry-after': '600' } })
-    expect(calls).toBe(afterFirst)
-  })
-
-  it('cools down the CREDENTIAL, so every site on that key stops too', async () => {
-    // The failure that made this necessary: a per-site cooldown would have let
-    // the other projects on the same key keep hammering the account.
-    globalThis.fetch = vi.fn(async () => errorResponse(400, THROTTLE_USER_BODY)) as unknown as typeof globalThis.fetch
-    await expect(withTimersRun(getUrlInfo('key-a', 'https://a.test/', 'https://a.test/p'))).rejects.toThrow()
-
-    const before = (globalThis.fetch as unknown as { mock: { calls: unknown[] } }).mock.calls.length
-    await expect(withTimersRun(getUrlInfo('key-a', 'https://other.test/', 'https://other.test/p'))).rejects.toThrow(
-      /cooldown/i,
-    )
-    expect((globalThis.fetch as unknown as { mock: { calls: unknown[] } }).mock.calls.length).toBe(before)
-  })
-
-  it('leaves a DIFFERENT credential untouched', async () => {
-    globalThis.fetch = vi.fn(async (input: unknown) => {
-      return String(input).includes('key-a') ? errorResponse(400, THROTTLE_USER_BODY) : jsonResponse({ Url: 'ok' })
-    }) as unknown as typeof globalThis.fetch
-
-    await expect(withTimersRun(getUrlInfo('key-a', 'https://a.test/', 'https://a.test/p'))).rejects.toThrow()
-    // Two Bing accounts on one instance must not take each other down.
-    await expect(withTimersRun(getUrlInfo('key-b', 'https://b.test/', 'https://b.test/p'))).resolves.toBeTruthy()
-  })
-
-  it('expires, so a throttle does not disable the integration forever', async () => {
-    globalThis.fetch = vi.fn(async () => errorResponse(400, THROTTLE_USER_BODY)) as unknown as typeof globalThis.fetch
-    await expect(withTimersRun(getUrlInfo('key-a', 'https://a.test/', 'https://a.test/p'))).rejects.toThrow()
-    await expect(withTimersRun(getUrlInfo('key-a', 'https://a.test/', 'https://a.test/q'))).rejects.toThrow(/cooldown/i)
-
-    clock += 11 * 60 * 1000 // past BING_THROTTLE_COOLDOWN_MS
-    globalThis.fetch = vi.fn(async () => jsonResponse({ Url: 'ok' })) as unknown as typeof globalThis.fetch
-    await expect(withTimersRun(getUrlInfo('key-a', 'https://a.test/', 'https://a.test/r'))).resolves.toBeTruthy()
+    clock += 11 * 60 * 1000
+    await expect(getUrlInfo('key-a', 'https://a.test/', 'https://a.test/r')).resolves.toEqual({ HttpStatus: 200 })
+    expect(fetch.mock.calls.map(([url]) => new URL(String(url)).searchParams.get('apikey')))
+      .toEqual(['key-a', 'key-a', 'key-a', 'key-a', 'key-a', 'key-b', 'key-a'])
   })
 
   it('keeps the account quiet for a final Retry-After longer than the default cooldown', async () => {

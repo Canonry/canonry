@@ -1,4 +1,5 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest'
+import { captureJsonl, captureLog } from './helpers/command-output.js'
 import type { AgentMemoryListResponse, AgentProvidersResponse } from '@canonry/canonry-contracts'
 
 const mockListAgentMemory = vi.fn()
@@ -17,28 +18,6 @@ vi.mock('../src/client.js', () => ({
   }),
 }))
 
-/** Capture `process.stdout.write` (the jsonl path) rather than console.log. */
-function captureStdout(fn: () => Promise<void>): { run: Promise<void>; lines: () => string[] } {
-  let buf = ''
-  const spy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown) => {
-    buf += String(chunk)
-    return true
-  })
-  const run = fn().finally(() => spy.mockRestore())
-  return { run, lines: () => buf.split('\n').filter(Boolean) }
-}
-
-/** Capture `console.log` (the json document path). */
-function captureLog(fn: () => Promise<void>): { run: Promise<void>; lines: () => string[] } {
-  const logs: string[] = []
-  const orig = console.log
-  console.log = (...args: unknown[]) => logs.push(args.join(' '))
-  const run = fn().finally(() => {
-    console.log = orig
-  })
-  return { run, lines: () => logs }
-}
-
 const { agentMemoryList, agentMemorySet, agentMemoryForget } = await import(
   '../src/commands/agent-memory.js'
 )
@@ -52,6 +31,7 @@ const memoryResponse: AgentMemoryListResponse = {
       key: 'last-regression',
       value: 'OpenAI dropped citation for query X',
       source: 'aero',
+      createdAt: '2026-04-28T00:00:00.000Z',
       updatedAt: '2026-04-28T00:00:00.000Z',
     },
     {
@@ -59,6 +39,7 @@ const memoryResponse: AgentMemoryListResponse = {
       key: 'icp',
       value: 'B2B SaaS marketers',
       source: 'user',
+      createdAt: '2026-04-29T00:00:00.000Z',
       updatedAt: '2026-04-29T00:00:00.000Z',
     },
   ],
@@ -96,9 +77,7 @@ describe('agent memory list — jsonl', () => {
 
   it('emits one self-contained note per line, tagged with project', async () => {
     mockListAgentMemory.mockResolvedValue(memoryResponse)
-    const cap = captureStdout(() => agentMemoryList({ project: 'demo', format: 'jsonl' }))
-    await cap.run
-    const lines = cap.lines()
+    const lines = await captureJsonl(() => agentMemoryList({ project: 'demo', format: 'jsonl' }))
     expect(lines).toHaveLength(2)
     const records = lines.map((l) => JSON.parse(l))
     // Every line parses on its own and carries the injected project context.
@@ -114,16 +93,14 @@ describe('agent memory list — jsonl', () => {
 
   it('empty collection writes nothing', async () => {
     mockListAgentMemory.mockResolvedValue({ entries: [] })
-    const cap = captureStdout(() => agentMemoryList({ project: 'demo', format: 'jsonl' }))
-    await cap.run
-    expect(cap.lines()).toHaveLength(0)
+    const lines = await captureJsonl(() => agentMemoryList({ project: 'demo', format: 'jsonl' }))
+    expect(lines).toHaveLength(0)
   })
 
   it('format=json is unchanged — prints the full envelope exactly', async () => {
     mockListAgentMemory.mockResolvedValue(memoryResponse)
-    const cap = captureLog(() => agentMemoryList({ project: 'demo', format: 'json' }))
-    await cap.run
-    expect(JSON.parse(cap.lines().join(''))).toEqual(memoryResponse)
+    const out = await captureLog(() => agentMemoryList({ project: 'demo', format: 'json' }))
+    expect(JSON.parse(out)).toEqual(memoryResponse)
   })
 })
 
@@ -134,9 +111,7 @@ describe('agent providers — jsonl', () => {
 
   it('emits one provider per line, tagged with project + defaultProvider', async () => {
     mockListAgentProviders.mockResolvedValue(providersResponse)
-    const cap = captureStdout(() => agentProviders({ project: 'demo', format: 'jsonl' }))
-    await cap.run
-    const lines = cap.lines()
+    const lines = await captureJsonl(() => agentProviders({ project: 'demo', format: 'jsonl' }))
     expect(lines).toHaveLength(2)
     const records = lines.map((l) => JSON.parse(l))
     // Each line keeps which provider is the default even when lifted out.
@@ -157,26 +132,16 @@ describe('agent providers — jsonl', () => {
     expect(records[1]).toMatchObject({ project: 'demo', id: 'openai', configured: false })
   })
 
-  it('record fields win over context (id is the provider id, not overwritten)', async () => {
-    mockListAgentProviders.mockResolvedValue(providersResponse)
-    const cap = captureStdout(() => agentProviders({ project: 'demo', format: 'jsonl' }))
-    await cap.run
-    const records = cap.lines().map((l) => JSON.parse(l))
-    expect(records.map((r) => r.id)).toEqual(['claude', 'openai'])
-  })
-
   it('empty collection writes nothing', async () => {
     mockListAgentProviders.mockResolvedValue({ defaultProvider: null, providers: [] })
-    const cap = captureStdout(() => agentProviders({ project: 'demo', format: 'jsonl' }))
-    await cap.run
-    expect(cap.lines()).toHaveLength(0)
+    const lines = await captureJsonl(() => agentProviders({ project: 'demo', format: 'jsonl' }))
+    expect(lines).toHaveLength(0)
   })
 
   it('format=json is unchanged — prints the full envelope exactly', async () => {
     mockListAgentProviders.mockResolvedValue(providersResponse)
-    const cap = captureLog(() => agentProviders({ project: 'demo', format: 'json' }))
-    await cap.run
-    expect(JSON.parse(cap.lines().join(''))).toEqual(providersResponse)
+    const out = await captureLog(() => agentProviders({ project: 'demo', format: 'json' }))
+    expect(JSON.parse(out)).toEqual(providersResponse)
   })
 
   it('prints the server account pause and recovery action without disabling manual prompts', async () => {
@@ -191,10 +156,9 @@ describe('agent providers — jsonl', () => {
         },
       }],
     })
-    const cap = captureLog(() => agentProviders({ project: 'demo', format: 'text' }))
-    await cap.run
-    expect(cap.lines().join('\n')).toContain('Automatic work paused: PROVIDER_BILLING; retry after 2026-10-10T12:00:00.000Z')
-    expect(cap.lines().join('\n')).toContain('Restore billing access, then send Aero a prompt to retry now.')
+    const out = await captureLog(() => agentProviders({ project: 'demo', format: 'text' }))
+    expect(out).toContain('Automatic work paused: PROVIDER_BILLING; retry after 2026-10-10T12:00:00.000Z')
+    expect(out).toContain('Restore billing access, then send Aero a prompt to retry now.')
   })
 })
 
@@ -211,15 +175,14 @@ describe('agent mutations / transcript — jsonl routes to machine output', () =
         key: 'icp',
         value: 'B2B SaaS marketers',
         source: 'user' as const,
+        createdAt: '2026-04-29T00:00:00.000Z',
         updatedAt: '2026-04-29T00:00:00.000Z',
       },
     }
     mockSetAgentMemory.mockResolvedValue(setResult)
-    const cap = captureLog(() =>
+    const out = await captureLog(() =>
       agentMemorySet({ project: 'demo', key: 'icp', value: 'B2B SaaS marketers', format: 'jsonl' }),
     )
-    await cap.run
-    const out = cap.lines().join('\n')
     // Machine output: parseable JSON, not the "Stored note ..." human string.
     expect(out).not.toContain('Stored note')
     expect(JSON.parse(out)).toEqual(setResult)
@@ -228,11 +191,9 @@ describe('agent mutations / transcript — jsonl routes to machine output', () =
   it('agent memory forget --format jsonl emits the single JSON object', async () => {
     const forgetResult = { status: 'forgotten' as const, key: 'icp' }
     mockForgetAgentMemory.mockResolvedValue(forgetResult)
-    const cap = captureLog(() =>
+    const out = await captureLog(() =>
       agentMemoryForget({ project: 'demo', key: 'icp', format: 'jsonl' }),
     )
-    await cap.run
-    const out = cap.lines().join('\n')
     expect(out).not.toContain('Forgot note')
     expect(JSON.parse(out)).toEqual(forgetResult)
   })
@@ -245,9 +206,7 @@ describe('agent mutations / transcript — jsonl routes to machine output', () =
       messages: [{ role: 'user', content: 'hi' }],
     }
     mockGetAgentTranscript.mockResolvedValue(transcript)
-    const cap = captureLog(() => agentTranscript({ project: 'demo', format: 'jsonl' }))
-    await cap.run
-    const out = cap.lines().join('\n')
+    const out = await captureLog(() => agentTranscript({ project: 'demo', format: 'jsonl' }))
     expect(out).not.toContain('Aero session for')
     expect(JSON.parse(out)).toEqual(transcript)
   })

@@ -1,9 +1,10 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { configDefaults, defineConfig } from 'vitest/config'
+import { aggregateDefaults, isolatedTests, testFiles } from './test-setup/workers.js'
 
 /**
- * Workspace-level vitest config — defines every package + app as an inline
+ * Workspace-level vitest config — defines every package + app as a
  * project, each with the shared `setupFiles` from
  * `test-setup/vitest-defaults.ts` (throwaway home and config directories,
  * telemetry off, network and DNS blocked).
@@ -28,22 +29,9 @@ import { configDefaults, defineConfig } from 'vitest/config'
  *     identical.
  */
 
-const SHARED_INCLUDE = ['test/**/*.test.ts', 'test/**/*.test.tsx']
-// Absolute path: when a project sets `root`, vitest resolves relative
-// `setupFiles` against THAT root. Resolve to the workspace once here so every
-// project points at the same shared file.
-const SHARED_SETUP = [path.resolve(import.meta.dirname, 'test-setup/vitest-defaults.ts')]
-const WEB_SETUP = [...SHARED_SETUP, path.resolve(import.meta.dirname, 'apps/web/test/testing-library-defaults.ts')]
-// The aggregate run executes every package's suite in one process, so tests
-// that spawn git, oxlint or npm, or seed a database, routinely pass 5s under
-// load while finishing in 1-3s on their own. Applies only to this root run;
-// each package's own `pnpm test` keeps Vitest's defaults.
-const AGGREGATE_TIMEOUTS = { testTimeout: 30_000, hookTimeout: 30_000 }
-
 const NODE_PACKAGES = [
   'api-client-generated',
   'api-routes',
-  'canonry',
   'config',
   'contracts',
   'db',
@@ -93,10 +81,8 @@ const NODE_APPS = ['api', 'mcp-gateway'] as const
  * with such files runs as `<name>:shared` and `<name>:isolated`. Select both
  * with `--project '<name>:*'`.
  *
- * Not listed: `canonry`, which holds process-wide state such as the provider
- * rate-limit gates; `web`, whose files would share one jsdom document; and
- * `intelligence` and `integration-commoncrawl`, where one mocking file would
- * split a small suite for little gain.
+ * The CLI and browser use their own worker policies in test-setup/.
+ * Small projects with a single mock keep the regular pool.
  */
 const SHARED_WORKER_PROJECTS: ReadonlySet<string> = new Set([
   'api-client-generated',
@@ -132,24 +118,6 @@ const SHARED_WORKER_PROJECTS: ReadonlySet<string> = new Set([
   'api',
 ])
 
-const MODULE_MOCK = /\bvi\.(?:mock|doMock)\(/
-const TEST_FILE = /\.test\.tsx?$/
-
-/** Test files under `root` that mock a module, relative to `root`. */
-function moduleMockingTests(root: string): string[] {
-  const testDir = path.resolve(import.meta.dirname, root, 'test')
-  const files: string[] = []
-  for (const file of fs.readdirSync(testDir, { recursive: true, encoding: 'utf8' })) {
-    if (!/\.tsx?$/.test(file) || !MODULE_MOCK.test(fs.readFileSync(path.join(testDir, file), 'utf8'))) continue
-    // A helper that mocks would leak into every shared file that imports it.
-    if (!TEST_FILE.test(file)) {
-      throw new Error(`vitest.config.ts: ${path.join(root, 'test', file)} mocks a module outside a test file.`)
-    }
-    files.push(['test', ...file.split(path.sep)].join('/'))
-  }
-  return files
-}
-
 // `dir` scopes discovery while letting Node projects share Vite's transforms.
 // A different env directory can change those transforms, so retain a package
 // server whenever the workspace or the package has its own environment files.
@@ -161,9 +129,9 @@ const workspaceEnv = hasEnvFiles(import.meta.dirname)
 function nodeProjects(name: string, root: string) {
   const dir = path.resolve(import.meta.dirname, root)
   const scope = workspaceEnv || hasEnvFiles(dir) ? { root } : { dir }
-  const base = { ...scope, include: SHARED_INCLUDE, setupFiles: SHARED_SETUP, ...AGGREGATE_TIMEOUTS }
+  const base = { ...scope, include: testFiles, ...aggregateDefaults }
   if (!SHARED_WORKER_PROJECTS.has(name)) return [{ test: { ...base, name } }]
-  const mocking = moduleMockingTests(root)
+  const mocking = isolatedTests(dir)
   if (mocking.length === 0) return [{ test: { ...base, name, isolate: false } }]
   return [
     { test: { ...base, name: `${name}:shared`, isolate: false, exclude: [...configDefaults.exclude, ...mocking] } },
@@ -173,30 +141,38 @@ function nodeProjects(name: string, root: string) {
 
 export default defineConfig({
   test: {
+    // Share Node bytecode across local forks. Preserve CI's shard cache and
+    // Node's NODE_DISABLE_COMPILE_CACHE opt-out. Vitest disables it for coverage.
+    env: { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE ?? path.resolve(import.meta.dirname, '.tmp/test-compilation/node') },
+    reporters: [...configDefaults.reporters, {
+      onTestRunEnd(modules) {
+        if (modules.length < 10) return
+        const slowest = modules.map(file => {
+          const { duration, collectDuration, setupDuration, environmentSetupDuration, prepareDuration } = file.diagnostic()
+          const total = duration + collectDuration + setupDuration + environmentSetupDuration + prepareDuration
+          return { file: path.relative(import.meta.dirname, file.moduleId), total, duration, collectDuration }
+        }).sort((a, b) => b.total - a.total).slice(0, 10)
+        console.log('Slowest files in ms (total / tests and hooks / collection)')
+        for (const { file, total, duration, collectDuration } of slowest) {
+          console.log(`  ${Math.round(total)} / ${Math.round(duration)} / ${Math.round(collectDuration)}  ${file}`)
+        }
+      },
+    }],
     // Migrates one database per run for the tests to replay; see
     // test-setup/migrated-database.ts.
     globalSetup: [path.resolve(import.meta.dirname, 'test-setup/global-setup.ts')],
     projects: [
       ...NODE_PACKAGES.flatMap((name) => nodeProjects(name, `./packages/${name}`)),
       ...NODE_APPS.flatMap((name) => nodeProjects(name, `./apps/${name}`)),
-      {
-        test: {
-          name: 'web',
-          root: './apps/web',
-          include: SHARED_INCLUDE,
-          setupFiles: WEB_SETUP,
-          ...AGGREGATE_TIMEOUTS,
-          environment: 'jsdom',
-        },
-      },
+      './test-setup/vitest.canonry.config.ts',
+      './test-setup/vitest.web.config.ts',
       {
         // Workspace-level concerns that belong to no single package — today the
         // lint-config guards, which span five trees across packages/ and apps/.
         test: {
           name: 'workspace',
           include: ['test/*.test.ts'],
-          setupFiles: SHARED_SETUP,
-          ...AGGREGATE_TIMEOUTS,
+          ...aggregateDefaults,
         },
       },
     ],

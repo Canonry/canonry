@@ -86,7 +86,8 @@ Omit file inventories, implementation diaries, and repeated before/after section
 
 Complete the checklist and collect results **before opening a PR**, including a draft.
 Outside contributors must run the full workspace checks for code changes. Focused tests and future CI runs do not replace these results.
-During local iteration, do not run tests, test watchers, or `pnpm verify`. Run them after the changes are final:
+Agents use `pnpm check` and diff review during iteration. Skip tests and watchers until final validation.
+Run `pnpm check` before committing. Reserve `pnpm verify` and other long workspace checks for the **FINAL commit** intended for the upstream push.
 
 ```bash
 pnpm check

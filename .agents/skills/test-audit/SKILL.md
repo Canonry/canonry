@@ -141,7 +141,9 @@ to increase deletion counts.
 Never edit source or tests while Vitest is running in the checkout. Follow
 the root and scoped `AGENTS.md` files and [Canonry's testing guide](../../../docs/testing.md).
 During local iteration, defer all test execution, including baseline and fault probes.
-Run tests only after changes are finalized and ready for push or review.
+Run focused tests only on finished changes. Reserve `pnpm verify`, full suites,
+workspace lint, workspace typechecks and full builds for the FINAL commit before
+an upstream push. One agent coordinates validation and shares the results.
 
 1. Before running tests, identify the observable contract, its primary owner,
    and the credible regression the selected tests should catch. For routine

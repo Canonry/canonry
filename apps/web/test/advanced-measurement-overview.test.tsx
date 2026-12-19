@@ -158,11 +158,19 @@ describe('AdvancedMeasurementOverview', () => {
   // The section counts Properties and nothing else. An assignment-denominated
   // rate beside a Property count is what made the two rows irreconcilable, so
   // the aggregate percentages are gone; per-Property rates stay in the table.
-  it('leads with the measurement date and no assignment-denominated rate', () => {
+  it('shows the completed measurement and next action without slot progress or assignment rates', () => {
     renderOverview()
 
-    expect(screen.getByText('Aug 2, 2026')).toBeTruthy()
+    const statusLine = screen.getByLabelText('Measurement status and next action')
+    expect(statusLine.textContent).toContain('Complete')
+    // A completed measurement's progress slots are always full (8 of 8) and
+    // tell the reader nothing, so the strip omits them once the run is done.
+    expect(document.body.textContent).not.toContain('8 of 8')
+    expect(statusLine.textContent).not.toContain('slots completed')
+    expect(within(statusLine).getByText('Aug 2, 2026')).toBeTruthy()
+    expect(statusLine.textContent).toContain('1 flagged result needs review.')
     expect(screen.queryByLabelText('Coverage')).toBeNull()
+    expect(screen.queryByLabelText('Property outcomes')).toBeNull()
     // Neither aggregate rate, in the shared one-decimal format or the whole-percent one before it.
     expect(screen.queryByText('25.0%')).toBeNull()
     expect(screen.queryByText('75.0%')).toBeNull()
@@ -212,19 +220,6 @@ describe('AdvancedMeasurementOverview', () => {
     expect(screen.queryByText('0%')).toBeNull()
   })
 
-  it('keeps measurement status and the next action on one concise line', () => {
-    renderOverview()
-
-    const statusLine = screen.getByLabelText('Measurement status and next action')
-    expect(statusLine.textContent).toContain('Complete')
-    // A completed measurement's progress slots are always full (8 of 8) and
-    // tell the reader nothing, so the strip omits them once the run is done.
-    expect(statusLine.textContent).not.toContain('8 of 8')
-    expect(statusLine.textContent).not.toContain('slots completed')
-    expect(statusLine.textContent).toContain('Aug 2, 2026')
-    expect(statusLine.textContent).toContain('1 flagged result needs review.')
-  })
-
   it('does not render an unavailable slot denominator as zero', () => {
     renderOverview({
       report: {
@@ -241,20 +236,12 @@ describe('AdvancedMeasurementOverview', () => {
     expect(screen.queryByText('0 of 0 slots completed')).toBeNull()
   })
 
-  it('swaps to the selected group precomputed aggregate', () => {
-    renderOverview()
-
-    fireEvent.click(within(screen.getByLabelText('Group')).getByRole('radio', { name: 'Metro offices' }))
-
-    // The group holds only Downtown, so the row set is what proves the swap.
-    expect(screen.getByRole('button', { name: 'Show details for Downtown Office' })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Show details for Uptown Office' })).toBeNull()
-  })
-
   it('filters only table rows when searching', () => {
     renderOverview()
 
-    fireEvent.change(screen.getByLabelText('Search properties'), { target: { value: 'uptown' } })
+    const search = screen.getByLabelText('Search properties')
+    expect(search.closest('div')?.className).toContain('ml-auto')
+    fireEvent.change(search, { target: { value: 'uptown' } })
 
     expect(screen.getByRole('button', { name: 'Show details for Uptown Office' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Show details for Downtown Office' })).toBeNull()
@@ -278,6 +265,7 @@ describe('AdvancedMeasurementOverview', () => {
     expect(screen.getByText('Assigned queries')).toBeTruthy()
     expect(screen.getAllByText('best office space downtown').length).toBeGreaterThan(0)
     expect(screen.getByText('URLs')).toBeTruthy()
+    expect(document.querySelectorAll('tr.measurement-subrow')).toHaveLength(0)
     expect(screen.getByText('Matches this Property')).toBeTruthy()
     expect(screen.getByText('Matches another Property')).toBeTruthy()
     expect(screen.getByText('Site URL not included in a Property')).toBeTruthy()
@@ -307,19 +295,14 @@ describe('AdvancedMeasurementOverview', () => {
     expect(screen.getByRole('button', { name: 'Show details for Downtown Office' })).toBeTruthy()
   })
 
-  it('renders the Property name as plain text when no link renderer is supplied', () => {
-    renderOverview()
-
-    expect(screen.queryByRole('link', { name: 'Downtown Office' })).toBeNull()
-    expect(screen.getAllByText('Downtown Office').length).toBeGreaterThan(0)
-  })
-
   it('expands a Property by clicking anywhere on its row', () => {
     renderOverview()
 
     const details = screen.getByRole('button', { name: 'Show details for Downtown Office' })
     const row = details.closest('tr')
     expect(row).toBeTruthy()
+    expect(within(row!).queryByRole('link', { name: 'Downtown Office' })).toBeNull()
+    expect(within(row!).getByText('Downtown Office')).toBeTruthy()
 
     fireEvent.click(row!)
 
@@ -329,8 +312,30 @@ describe('AdvancedMeasurementOverview', () => {
 
   // Each expansion adds an engine sub-row per provider plus a details panel, so
   // two open at once push the rest of a several-hundred-row table off screen.
-  it('opens one Property at a time, collapsing the previously open one', () => {
+  it('turns the chevron for the one expanded Property and collapses it on a second click', () => {
     renderOverview()
+
+    // The toggle carries no visible text, so the chevron IS the affordance: an
+    // empty button and a button whose icon never turns both leave the row
+    // looking inert, and neither is visible to the accessible-name lookups the
+    // rest of this suite uses.
+    const toggle = screen.getByRole('button', { name: 'Show details for Downtown Office' })
+    const chevron = toggle.querySelector('svg')
+    expect(chevron).toBeTruthy()
+    expect(chevron!.getAttribute('class')).not.toContain('rotate-180')
+    // Reduced motion is honoured the way the repo's other chevron is
+    // (`.task-center-chevron`), not left to an unguarded transition.
+    expect(chevron!.getAttribute('class')).toContain('motion-reduce:transition-none')
+
+    fireEvent.click(toggle)
+
+    const expandedToggle = screen.getByRole('button', { name: 'Hide details for Downtown Office' })
+    expect(expandedToggle.querySelector('svg')!.getAttribute('class')).toContain('rotate-180')
+
+    fireEvent.click(expandedToggle)
+    expect(screen.getByRole('button', { name: 'Show details for Downtown Office' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Show details for Uptown Office' })).toBeTruthy()
+    expect(screen.queryByText('Assigned queries')).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: 'Show details for Downtown Office' }))
     expect(screen.getByRole('button', { name: 'Hide details for Downtown Office' })).toBeTruthy()
@@ -339,17 +344,6 @@ describe('AdvancedMeasurementOverview', () => {
 
     expect(screen.getByRole('button', { name: 'Hide details for Uptown Office' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Show details for Downtown Office' })).toBeTruthy()
-  })
-
-  it('collapses the open Property when it is clicked again, leaving none open', () => {
-    renderOverview()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Show details for Downtown Office' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Hide details for Downtown Office' }))
-
-    expect(screen.getByRole('button', { name: 'Show details for Downtown Office' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Show details for Uptown Office' })).toBeTruthy()
-    expect(screen.queryByText('Assigned queries')).toBeNull()
   })
 
   it('badges bridged property and evidence rows as Historical', () => {
@@ -399,7 +393,12 @@ describe('AdvancedMeasurementOverview', () => {
 
     expect(screen.getByText('Query type')).toBeTruthy()
     expect(screen.queryByText('Brand share of voice')).toBeNull()
-    fireEvent.click(within(screen.getByLabelText('Group')).getByRole('radio', { name: 'Metro offices' }))
+    const groups = screen.getByLabelText('Group')
+    expect(groups.getAttribute('role')).toBe('radiogroup')
+    expect(within(groups).getAllByRole('radio').map(radio => radio.textContent)).toEqual(['All properties', 'Metro offices'])
+    fireEvent.click(within(groups).getByRole('radio', { name: 'Metro offices' }))
+    expect(screen.getByRole('button', { name: 'Show details for Downtown Office' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Show details for Uptown Office' })).toBeNull()
     // Share of voice is a NON-BRAND question — a brand's share of its own name
     // is meaningless — so the default All-queries view must not show it.
     expect(screen.queryByText('Brand share of voice')).toBeNull()
@@ -429,6 +428,7 @@ describe('AdvancedMeasurementOverview', () => {
     })
 
     fireEvent.click(within(screen.getByLabelText('Group')).getByRole('radio', { name: 'Metro offices' }))
+    fireEvent.click(within(screen.getByLabelText('Query type')).getByRole('radio', { name: 'Non-brand' }))
     expect(screen.queryByText('Brand share of voice')).toBeNull()
   })
 
@@ -486,7 +486,6 @@ describe('AdvancedMeasurementOverview', () => {
     for (const radio of within(queryTypeGroup).getAllByRole('radio')) {
       expect((radio as HTMLButtonElement).disabled).toBe(true)
     }
-    expect(screen.getByText('Setup update required.')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Republish setup' }))
     expect(onRepublishSetup).toHaveBeenCalledTimes(1)
     expect(screen.queryByRole('button', { name: 'Run measurement' })).toBeNull()
@@ -513,6 +512,7 @@ describe('AdvancedMeasurementOverview', () => {
       },
     })
 
+    expect(screen.getByText('Setup update required.')).toBeTruthy()
     const propertyRow = screen.getByRole('button', { name: 'Show details for Complete Office' }).closest('tr')
     expect(propertyRow).toBeTruthy()
     expect(within(propertyRow!).getAllByText('1 of 1 (100%)')).toHaveLength(2)
@@ -581,30 +581,7 @@ describe('AdvancedMeasurementOverview', () => {
   })
 })
 
-describe('query type offers every lane the API accepts', () => {
-  it('shows All queries, Non-brand, and Branded simultaneously as radio options', () => {
-    renderOverview()
-    const control = screen.getByLabelText('Query type')
-    const radios = within(control).getAllByRole('radio')
-    expect(radios.map(radio => radio.textContent)).toEqual(['All queries', 'Non-brand', 'Branded'])
-  })
-
-  it('selecting All keeps the control on All rather than snapping back', () => {
-    renderOverview()
-    const control = screen.getByLabelText('Query type')
-    fireEvent.click(within(control).getByRole('radio', { name: 'All queries' }))
-    expect(within(control).getByRole('radio', { name: 'All queries' }).getAttribute('aria-checked')).toBe('true')
-    expect(within(control).getByRole('radio', { name: 'Non-brand' }).getAttribute('aria-checked')).toBe('false')
-  })
-})
-
 describe('status strip (defect 1)', () => {
-  it('does not render "32 of 32"-style progress once the measurement is complete', () => {
-    // The default fixture's latestMeasurement is { label: 'Complete', tone: 'positive', completedSlots: 8, totalSlots: 8 }.
-    renderOverview()
-    expect(screen.queryByText('8 of 8')).toBeNull()
-  })
-
   it('renders the progress label while a measurement is genuinely in progress', () => {
     renderOverview({
       report: {
@@ -654,31 +631,9 @@ describe('status strip (defect 1)', () => {
     expect(screen.queryByText('32 of 32')).toBeNull()
   })
 
-  it('points the row chevron down when collapsed and up when expanded', () => {
-    renderOverview()
-
-    // The toggle carries no visible text, so the chevron IS the affordance: an
-    // empty button and a button whose icon never turns both leave the row
-    // looking inert, and neither is visible to the accessible-name lookups the
-    // rest of this suite uses.
-    const toggle = screen.getByRole('button', { name: 'Show details for Downtown Office' })
-    const chevron = toggle.querySelector('svg')
-    expect(chevron).toBeTruthy()
-    expect(chevron!.getAttribute('class')).not.toContain('rotate-180')
-    // Reduced motion is honoured the way the repo's other chevron is
-    // (`.task-center-chevron`), not left to an unguarded transition.
-    expect(chevron!.getAttribute('class')).toContain('motion-reduce:transition-none')
-
-    fireEvent.click(toggle)
-
-    const expandedToggle = screen.getByRole('button', { name: 'Hide details for Downtown Office' })
-    expect(expandedToggle.querySelector('svg')!.getAttribute('class')).toContain('rotate-180')
-  })
-
   it('never renders "No action needed." — the ToneBadge already says the state is healthy', () => {
     renderOverview({ canEdit: false, report: { ...report(), flaggedResults: [] } })
 
-    expect(screen.queryByText('No action needed.')).toBeNull()
     expect(screen.queryByText(/No action/)).toBeNull()
     // With nothing left to say, the status line is just the badge and the date —
     // no empty/placeholder span takes the old fallback's place.
@@ -734,11 +689,6 @@ describe('status strip (defect 1)', () => {
       },
     })
     expect(screen.getByText('3 flagged results need review.')).toBeTruthy()
-  })
-
-  it('falls through to metricReasons.plan_v1 when the setup needs republishing', () => {
-    renderOverview({ report: { ...report(), classReporting: 'plan-v1', classScopes: undefined } })
-    expect(screen.getByText('Setup update required.')).toBeTruthy()
   })
 
   it('still surfaces a headline-metric unavailable reason ahead of the unavailable/flagged fallbacks', () => {
@@ -800,6 +750,7 @@ describe('control row (defect 2)', () => {
     renderOverview()
     const control = screen.getByLabelText('Query type')
     expect(control.getAttribute('role')).toBe('radiogroup')
+    expect(within(control).getAllByRole('radio').map(radio => radio.textContent)).toEqual(['All queries', 'Non-brand', 'Branded'])
     // The house classes, not bespoke utilities: `.segmented` / `.segmented-option`
     // are what the GSC, Activity, Visibility-trend and Technical-AEO controls
     // already use, and `.segmented-option` is where the focus-visible ring is
@@ -829,6 +780,10 @@ describe('control row (defect 2)', () => {
     expect(nonBrandRadio.getAttribute('aria-checked')).toBe('true')
     expect(allRadio.getAttribute('aria-checked')).toBe('false')
     expect(document.activeElement).toBe(nonBrandRadio)
+
+    fireEvent.click(allRadio)
+    expect(allRadio.getAttribute('aria-checked')).toBe('true')
+    expect(nonBrandRadio.getAttribute('aria-checked')).toBe('false')
   })
 
   it('selecting a Query type option issues the same server-view request a select would have', () => {
@@ -839,14 +794,6 @@ describe('control row (defect 2)', () => {
 
     expect(onViewChange).toHaveBeenCalledTimes(1)
     expect(onViewChange).toHaveBeenCalledWith({ scope: 'all', queryClass: 'branded' })
-  })
-
-  it('renders Group as a segmented control (radiogroup) when five or fewer groups exist', () => {
-    renderOverview()
-    const control = screen.getByLabelText('Group')
-    expect(control.getAttribute('role')).toBe('radiogroup')
-    const radios = within(control).getAllByRole('radio')
-    expect(radios.map(radio => radio.textContent)).toEqual(['All properties', 'Metro offices'])
   })
 
   it('selecting a Group segment issues the same server-view request a select would have', () => {
@@ -874,13 +821,6 @@ describe('control row (defect 2)', () => {
 
     fireEvent.change(control, { target: { value: 'group-3' } })
     expect(onViewChange).toHaveBeenCalledWith({ scope: 'group', groupKey: 'group-3', queryClass: 'non-brand' })
-  })
-
-  it('moves Search out of the filter cluster to the right side of the row (ml-auto)', () => {
-    renderOverview()
-    const search = screen.getByLabelText('Search properties')
-    const searchWrapper = search.closest('div')
-    expect(searchWrapper?.className).toContain('ml-auto')
   })
 
   it('debounces the search box before requesting a server view, then requests it with the typed text', () => {
@@ -933,11 +873,9 @@ describe('responsive structure', () => {
     const label = container.querySelector('#advanced-measurement-group-label')!
     const row = label.closest('div')!.parentElement!
     expect(row.className).toContain('flex-wrap')
-  })
-
-  it('lets a segmented control wrap its options, so many markets do not overflow', () => {
-    const { container } = renderOverviewReturning()
-    for (const group of container.querySelectorAll('[role="radiogroup"]')) {
+    const groups = within(container).getAllByRole('radiogroup')
+    expect(groups).toHaveLength(2)
+    for (const group of groups) {
       // `.segmented` is inline-flex; without wrap, a tenant with twenty markets
       // pushes options off the edge with no way to reach them.
       expect(group.className).toContain('flex-wrap')
@@ -975,14 +913,9 @@ describe('row detail', () => {
     }
   }
 
-  it('identifies a row by its market and URL count, not the name alone', () => {
-    renderOverview({ report: withDetail() })
-    // At portfolio scale "Downtown Office" is not enough to know which one.
-    expect(screen.getByText('Metro offices · 2 URLs')).toBeTruthy()
-  })
-
   it('expands into per-engine sub-rows whose numbers add up to the row above', () => {
     renderOverview({ report: withDetail() })
+    expect(screen.getByText('Metro offices · 2 URLs')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Show details for Downtown Office' }))
 
     const engineRows = [...document.querySelectorAll('tr.measurement-subrow')]
@@ -1007,12 +940,6 @@ describe('row detail', () => {
     // Each engine's denominator is a share of the parent's, never the whole.
     expect(openai[0]!.denominator + gemini[0]!.denominator).toBe(4)
   })
-
-  it('renders no engine sub-rows when the split is absent, rather than an empty shell', () => {
-    renderOverview()
-    fireEvent.click(screen.getByRole('button', { name: 'Show details for Downtown Office' }))
-    expect(document.querySelectorAll('tr.measurement-subrow').length).toBe(0)
-  })
 })
 
 describe('outcome count row', () => {
@@ -1033,7 +960,7 @@ describe('outcome count row', () => {
   // actionable half behind a hover. Each state is now named on screen.
   it('names each outcome instead of pooling the two one-signal states', () => {
     renderOverview({ report: withOutcomes({
-      bothSignals: 14, mentionedOnly: 11, citedOnly: 6, neither: 9, notMeasured: 7, total: 47,
+      bothSignals: 14, mentionedOnly: 11, citedOnly: 6, neither: 9, notMeasured: 1, total: 41,
     }) })
 
     const row = screen.getByLabelText('Property outcomes')
@@ -1045,28 +972,11 @@ describe('outcome count row', () => {
     expect(row.textContent).toContain('mentioned only')
     expect(row.textContent).toContain('cited only')
     expect(row.textContent).toContain('neither signal')
+    expect(within(row).getByText('1')).toBeTruthy()
+    expect(row.textContent).toContain('not measured')
     // The pooled label and its tooltip are gone.
     expect(row.textContent).not.toContain('one signal')
     expect(screen.queryByRole('button', { name: /which signal/i })).toBeNull()
-  })
-
-  // A rendered 0 in the exception bucket reads as a measured finding.
-  it('hides not-measured when nothing is unmeasured, and shows it when something is', () => {
-    const { unmount } = renderOverviewReturning({ report: withOutcomes({
-      bothSignals: 1, mentionedOnly: 0, citedOnly: 1, neither: 4, notMeasured: 0, total: 6,
-    }) })
-    expect(screen.getByLabelText('Property outcomes').textContent).not.toContain('not measured')
-    unmount()
-
-    renderOverview({ report: withOutcomes({
-      bothSignals: 1, mentionedOnly: 0, citedOnly: 1, neither: 3, notMeasured: 1, total: 6,
-    }) })
-    expect(screen.getByLabelText('Property outcomes').textContent).toContain('not measured')
-  })
-
-  it('renders nothing at all when the server sent no outcomes, rather than zeroes', () => {
-    renderOverview()
-    expect(screen.queryByLabelText('Property outcomes')).toBeNull()
   })
 
   // The parent trims the term before storing it, so a pause after a space
@@ -1119,6 +1029,7 @@ describe('outcome count row', () => {
     expect(screen.getByText('6 properties')).toBeTruthy()
     const row = screen.getByLabelText('Property outcomes')
     // 1 + 0 + 1 + 4 = 6, visibly.
+    expect(row.textContent).not.toContain('not measured')
     expect(row.textContent).not.toContain('assignment')
     expect(screen.queryByRole('button', { name: /Sums to/ })).toBeNull()
   })

@@ -1,26 +1,20 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest'
+import { captureJsonl, captureLog } from './helpers/command-output.js'
 import type { CompetitorDto } from '@canonry/canonry-contracts'
 
 const mockListCompetitors = vi.fn()
+const mockAppendCompetitors = vi.fn()
+const mockDeleteCompetitors = vi.fn()
 
 vi.mock('../src/client.js', () => ({
   createApiClient: () => ({
     listCompetitors: mockListCompetitors,
+    appendCompetitors: mockAppendCompetitors,
+    deleteCompetitors: mockDeleteCompetitors,
   }),
 }))
 
-/** Capture `process.stdout.write` (the jsonl path) rather than console.log. */
-function captureStdout(fn: () => Promise<void>): { run: Promise<void>; lines: () => string[] } {
-  let buf = ''
-  const spy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown) => {
-    buf += String(chunk)
-    return true
-  })
-  const run = fn().finally(() => spy.mockRestore())
-  return { run, lines: () => buf.split('\n').filter(Boolean) }
-}
-
-const { listCompetitors } = await import('../src/commands/competitor.js')
+const { listCompetitors, addCompetitors, removeCompetitors } = await import('../src/commands/competitor.js')
 
 // The stored shape: `aliases` is always present, often empty.
 const comps: CompetitorDto[] = [
@@ -36,9 +30,7 @@ describe('listCompetitors jsonl', () => {
 
   it('format=jsonl emits one self-contained competitor per line — no envelope to unwrap', async () => {
     mockListCompetitors.mockResolvedValue(comps)
-    const cap = captureStdout(() => listCompetitors('demo', 'jsonl'))
-    await cap.run
-    const lines = cap.lines()
+    const lines = await captureJsonl(() => listCompetitors('demo', 'jsonl'))
     expect(lines).toHaveLength(comps.length)
     // Each line parses on its own.
     const records = lines.map(l => JSON.parse(l))
@@ -47,13 +39,6 @@ describe('listCompetitors jsonl', () => {
       'rival-two.com',
       'rival-three.com',
     ])
-  })
-
-  it('format=jsonl injects project on every line and the record fields win', async () => {
-    mockListCompetitors.mockResolvedValue(comps)
-    const cap = captureStdout(() => listCompetitors('demo', 'jsonl'))
-    await cap.run
-    const records = cap.lines().map(l => JSON.parse(l))
     expect(records.every(r => r.project === 'demo')).toBe(true)
     expect(records[0]).toEqual({
       project: 'demo',
@@ -67,23 +52,63 @@ describe('listCompetitors jsonl', () => {
 
   it('format=jsonl on an empty collection writes nothing', async () => {
     mockListCompetitors.mockResolvedValue([])
-    const cap = captureStdout(() => listCompetitors('demo', 'jsonl'))
-    await cap.run
-    expect(cap.lines()).toHaveLength(0)
+    const lines = await captureJsonl(() => listCompetitors('demo', 'jsonl'))
+    expect(lines).toHaveLength(0)
   })
 
   it('format=json is unchanged — prints the full envelope exactly as before', async () => {
     mockListCompetitors.mockResolvedValue(comps)
-    const logs: string[] = []
-    const origLog = console.log
-    console.log = (...args: unknown[]) => logs.push(args.join(' '))
-    try {
-      await listCompetitors('demo', 'json')
-    } finally {
-      console.log = origLog
-    }
-    const printed = JSON.parse(logs.join('')) as CompetitorDto[]
+    const output = await captureLog(() => listCompetitors('demo', 'json'))
+    const printed = JSON.parse(output) as CompetitorDto[]
     expect(printed).toEqual(comps)
     expect(printed.map(c => c.aliases)).toEqual([['Rival One', 'R1 Supply'], [], []])
+  })
+})
+
+function comp(domain: string): CompetitorDto {
+  return { id: `id-${domain}`, domain, aliases: [], createdAt: '2026-04-01T00:00:00.000Z' }
+}
+
+describe('competitor mutations — jsonl degrades to the json document', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  describe('addCompetitors', () => {
+    beforeEach(() => {
+      mockListCompetitors.mockResolvedValue([comp('existing.com')])
+      mockAppendCompetitors.mockResolvedValue([comp('existing.com'), comp('rival.com')])
+    })
+
+    it('emits the same document for JSON and JSONL', async () => {
+      const jsonOut = await captureLog(() => addCompetitors('demo', ['rival.com'], 'json'))
+      const jsonlOut = await captureLog(() => addCompetitors('demo', ['rival.com'], 'jsonl'))
+      expect(jsonlOut).toBe(jsonOut)
+      expect(JSON.parse(jsonlOut)).toMatchObject({ project: 'demo', addedDomains: ['rival.com'], addedCount: 1 })
+    })
+
+    it('no format → human line unchanged', async () => {
+      const out = await captureLog(() => addCompetitors('demo', ['rival.com'], undefined))
+      expect(out).toBe('Added 1 competitor(s) to "demo".')
+    })
+  })
+
+  describe('removeCompetitors', () => {
+    beforeEach(() => {
+      mockListCompetitors.mockResolvedValue([comp('rival.com'), comp('keep.com')])
+      mockDeleteCompetitors.mockResolvedValue([comp('keep.com')])
+    })
+
+    it('emits the same document for JSON and JSONL', async () => {
+      const jsonOut = await captureLog(() => removeCompetitors('demo', ['rival.com'], 'json'))
+      const jsonlOut = await captureLog(() => removeCompetitors('demo', ['rival.com'], 'jsonl'))
+      expect(jsonlOut).toBe(jsonOut)
+      expect(JSON.parse(jsonlOut)).toMatchObject({ project: 'demo', removedDomains: ['rival.com'], removedCount: 1 })
+    })
+
+    it('no format → human line unchanged', async () => {
+      const out = await captureLog(() => removeCompetitors('demo', ['rival.com'], undefined))
+      expect(out).toBe('Removed 1 competitor(s) from "demo".')
+    })
   })
 })

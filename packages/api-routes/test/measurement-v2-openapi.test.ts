@@ -1,8 +1,5 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
-import { afterEach, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { createClient, migrate } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 
@@ -26,28 +23,6 @@ interface Spec {
   paths: Record<string, Record<string, SpecOperation>>
 }
 
-const cleanups: Array<() => void> = []
-
-afterEach(async () => {
-  for (const fn of cleanups.splice(0)) fn()
-})
-
-async function spec(): Promise<Spec> {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-measurement-v2-spec-'))
-  cleanups.push(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
-
-  const app = Fastify()
-  app.register(apiRoutes, { db, skipAuth: true })
-  await app.ready()
-  cleanups.push(() => void app.close())
-
-  const response = await app.inject({ method: 'GET', url: '/api/v1/openapi.json' })
-  expect(response.statusCode).toBe(200)
-  return response.json() as Spec
-}
-
 const DRAFT = '/api/v1/projects/{name}/measurement-plan/draft'
 const OVERVIEW = '/api/v1/projects/{name}/measurement-overview'
 const OVERVIEW_SORTS = [
@@ -60,8 +35,23 @@ const OVERVIEW_SORTS = [
 ]
 
 describe('advanced measurement v2 openapi surface', () => {
-  it('types every draft action against a contract, not a loose object', async () => {
-    const document = await spec()
+  let document: Spec
+  beforeAll(async () => {
+    const db = createClient(':memory:')
+    const app = Fastify()
+    try {
+      migrate(db)
+      app.register(apiRoutes, { db, skipAuth: true })
+      const response = await app.inject({ method: 'GET', url: '/api/v1/openapi.json' })
+      expect(response.statusCode).toBe(200)
+      document = response.json() as Spec
+    } finally {
+      await app.close()
+      db.$client.close()
+    }
+  })
+
+  it('types every draft action against a contract, not a loose object', () => {
     const cases: Array<[string, string]> = [
       ['create', 'MeasurementDraftCreateRequest'],
       ['import-sitemap', 'MeasurementDraftImportSitemapRequest'],
@@ -95,19 +85,23 @@ describe('advanced measurement v2 openapi surface', () => {
     }
   })
 
-  it('demands the ETag and idempotency guards on a mutation but not on a preview', async () => {
-    const document = await spec()
-    const headers = (action: string) => (document.paths[`${DRAFT}/actions/${action}`]?.post?.parameters ?? [])
+  it('demands the ETag and idempotency guards on a mutation but not on a preview', () => {
+    const operation = (action: string) => document.paths[`${DRAFT}/actions/${action}`]?.post
+    const headers = (action: string) => (operation(action)?.parameters ?? [])
       .filter(parameter => parameter.in === 'header')
       .map(parameter => `${parameter.name}:${parameter.required === true}`)
+      .sort()
+
+    const errorStatuses = (action: string) => Object.keys(operation(action)?.responses ?? {})
+      .filter(status => Number(status) >= 400)
       .sort()
 
     expect(headers('publish')).toEqual(['Idempotency-Key:true', 'If-Match:true'])
     expect(headers('upsert-target')).toEqual(['Idempotency-Key:true', 'If-Match:true'])
     // Creating a draft has no draft ETag yet, but it is still idempotent.
     expect(headers('create')).toEqual(['Idempotency-Key:true'])
-    expect(document.paths[`${DRAFT}/actions/create`]?.post?.responses?.['412']).toBeUndefined()
-    expect(document.paths[`${DRAFT}/actions/create`]?.post?.responses?.['428']).toBeUndefined()
+    expect(errorStatuses('create')).toEqual(['400', '403', '404', '409'])
+    expect(errorStatuses('upsert-target')).toEqual(['400', '403', '404', '409', '412', '428'])
     // Compiling the stored draft writes nothing, so it carries neither guard.
     expect(headers('compile-preview')).toEqual([])
     expect(headers('diff-preview')).toEqual([])
@@ -117,8 +111,7 @@ describe('advanced measurement v2 openapi surface', () => {
     expect(headers('apply-group-membership')).toEqual(['Idempotency-Key:true', 'If-Match:true'])
   })
 
-  it('documents the bounded CSV transport and typed preview/apply responses', async () => {
-    const document = await spec()
+  it('documents the bounded CSV transport and typed preview/apply responses', () => {
     const preview = document.paths[`${DRAFT}/actions/preview-group-membership`]?.post
     const apply = document.paths[`${DRAFT}/actions/apply-group-membership`]?.post
 
@@ -132,26 +125,7 @@ describe('advanced measurement v2 openapi surface', () => {
     expect(document.paths[`${DRAFT}/actions/preview-assignments`]?.post?.responses?.['429']).toBeDefined()
   })
 
-  it('documents draft creation as idempotency-only while ordinary mutations require the draft ETag', async () => {
-    const document = await spec()
-    const operation = (action: string) => document.paths[`${DRAFT}/actions/${action}`]?.post
-    const headers = (action: string) => (operation(action)?.parameters ?? [])
-      .filter(parameter => parameter.in === 'header')
-      .map(parameter => `${parameter.name}:${parameter.required === true}`)
-      .sort()
-    const errorStatuses = (action: string) => Object.keys(operation(action)?.responses ?? {})
-      .filter(status => Number(status) >= 400)
-      .sort()
-
-    expect.soft(headers('create')).toEqual(['Idempotency-Key:true'])
-    expect.soft(errorStatuses('create')).toEqual(['400', '403', '404', '409'])
-
-    expect.soft(headers('upsert-target')).toEqual(['Idempotency-Key:true', 'If-Match:true'])
-    expect.soft(errorStatuses('upsert-target')).toEqual(['400', '403', '404', '409', '412', '428'])
-  })
-
-  it('types active and revision-detail plan reads as schema v1 or v2', async () => {
-    const document = await spec()
+  it('types active and revision-detail plan reads as schema v1 or v2', () => {
     const active = JSON.stringify(document.components?.schemas?.MeasurementPlanResponse)
     const detail = JSON.stringify(document.components?.schemas?.MeasurementPlanVersionResponse)
 
@@ -161,8 +135,7 @@ describe('advanced measurement v2 openapi surface', () => {
     }
   })
 
-  it('publishes the compiled checksum on every contract that reviews or guards content', async () => {
-    const document = await spec()
+  it('publishes the compiled checksum on every contract that reviews or guards content', () => {
     const compile = document.components?.schemas?.MeasurementDraftCompilePreviewResponse
     const publishRequest = document.components?.schemas?.MeasurementDraftPublishRequest
     const publishResponse = document.components?.schemas?.MeasurementPlanV2PublishResponse
@@ -174,8 +147,7 @@ describe('advanced measurement v2 openapi surface', () => {
     expect(JSON.stringify(publishResponse)).toContain('compiledChecksum')
   })
 
-  it('documents atomic Property cleanup and complete group replacement', async () => {
-    const document = await spec()
+  it('documents atomic Property cleanup and complete group replacement', () => {
     const excludeSchema = document.components?.schemas?.MeasurementDraftExcludeTargetRequest
     const groupSchema = document.components?.schemas?.MeasurementDraftUpsertGroupRequest
     const group = groupSchema?.properties?.group as {
@@ -189,8 +161,7 @@ describe('advanced measurement v2 openapi surface', () => {
     expect(group?.required).not.toContain('competitors')
   })
 
-  it('emits brandPresence and documents sov as its deprecated alias', async () => {
-    const document = await spec()
+  it('emits brandPresence and documents sov as its deprecated alias', () => {
     const overview = document.components?.schemas?.MeasurementOverviewResponse
     const metrics = overview?.properties?.metrics as {
       required?: string[]
@@ -201,8 +172,7 @@ describe('advanced measurement v2 openapi surface', () => {
     expect(metrics?.properties?.sov?.description).toMatch(/deprecated/i)
   })
 
-  it('documents the cross-revision run rejection on the overview', async () => {
-    const document = await spec()
+  it('documents the cross-revision run rejection on the overview', () => {
     const overview = document.paths[OVERVIEW]?.get
     const runId = overview?.parameters?.find(parameter => parameter.name === 'runId')
 
@@ -212,8 +182,7 @@ describe('advanced measurement v2 openapi surface', () => {
       .toBe('#/components/schemas/MeasurementOverviewResponse')
   })
 
-  it('exposes sort-aware snapshot ranking without implying a trend', async () => {
-    const document = await spec()
+  it('exposes sort-aware snapshot ranking without implying a trend', () => {
     const overview = document.paths[OVERVIEW]?.get
     const sort = overview?.parameters?.find(parameter => parameter.name === 'sort')
     const cursor = overview?.parameters?.find(parameter => parameter.name === 'cursor')

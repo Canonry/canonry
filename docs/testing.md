@@ -50,7 +50,12 @@ The root test run shares Vite transforms across Node projects. Each project keep
 
 Projects in `SHARED_WORKER_PROJECTS` (`vitest.config.ts`) run their test files in shared workers, so each worker imports the package graph once instead of once per file. Before each file, the shared setup file restores the environment, stubbed globals, the working directory, real timers, and the network guards. Module state persists between files, so a test that changes a module-level cache resets it.
 Vitest keeps module mocks across a shared worker's files, so a file that calls `vi.mock` or `vi.doMock` runs in its own process: `api-routes` runs as `api-routes:shared` and `api-routes:isolated`. Select both with `--project 'api-routes:*'`.
-`canonry` and `web` keep one process per file. Canonry holds process-wide state, such as the provider rate-limit gates, and web tests would share one jsdom document.
+
+`--project canonry` and `--project web` each select both worker groups for that package.
+The CLI shares workers for files that can reuse the module cache. Provider gates, servers, telemetry and native compiler lifetimes require fresh forks. Browser tests use VM forks to reuse jsdom while each file gets its own window, document and module graph. Tests that mock modules, use native build tools or web streams, or replace the window keep ordinary isolated forks. Put new isolation requirements in the corresponding config in `test-setup/`.
+
+For runs of ten or more files the log lists the ten slowest files with total, tests and hooks, and collection times in milliseconds. Total includes environment and setup time. Files run concurrently, so these times do not add up to wall time.
+Local workers reuse Node bytecode under `.tmp/test-compilation/node` unless `NODE_COMPILE_CACHE` points elsewhere or `NODE_DISABLE_COMPILE_CACHE=1` disables it. No passing results are cached.
 
 ## Fast Local Checks
 
@@ -66,10 +71,9 @@ They run oxlint's syntax rules and repository guards without type information. T
 They cover local changes, not every committed change on the branch. Contributor CI checks the full workspace; owner changes require local validation.
 oxlint is fast enough that neither these checks nor the full type-aware `pnpm lint` keep a result cache.
 
-During local iteration, do not run tests, test watchers, or `pnpm verify`.
-Write or update tests with the implementation.
-Defer execution until the changes are finalized and ready for push or review.
-At final validation for behavior changes, run the relevant tests and package typechecks:
+Agents write tests during iteration and use `pnpm check` and diff review for feedback. Leave tests and watchers off.
+Integrate upstream and finish review before committing. Reserve `pnpm verify`, full test suites, workspace lint and typechecks, and full builds for the **FINAL commit** before an upstream push. One agent runs each required check once. A passing `pnpm verify` already covers its component commands.
+For local-only work, use focused checks on the finished change. These examples cover the contracts package.
 
 ```bash
 pnpm exec vitest run --project contracts
@@ -162,10 +166,9 @@ Full workspace checks also run in contributor CI after submission.
 
 ## Before Merging
 
-Agents must run tests only after changes are finalized and ready for push or review.
-Do not run tests during local iteration. At final validation:
+Follow the [final commit rule](#fast-local-checks) for local validation.
 
-1. Run `pnpm check`, affected package tests, typechecks, and type-aware lint. Cover meaningful invalid, boundary, and permission cases; broaden validation for shared runtime, contracts, dependencies, migrations, and authorization changes.
+1. Run `pnpm check` before committing. Run affected package tests, typechecks, and type-aware lint at final validation. Cover meaningful invalid, boundary, and permission cases; broaden validation for shared runtime, contracts, dependencies, migrations, and authorization changes.
 2. Build the affected surface and smoke its actual behavior through the relevant API, CLI, MCP, or browser. Packaging changes require a packed install smoke check; database changes require applicable fresh-install and upgrade migration checks.
 3. Run the applicable SDK and plugin drift checks. Regenerate from the source and review the generated changes. Keep the drift checks in place.
 4. Fetch the latest PR target, integrate upstream changes, inspect the complete target-to-head diff, and resolve conflicts. At final validation, rerun only checks whose inputs changed.

@@ -59,7 +59,9 @@ interface WorkerStart {
   resolve6: typeof dns.resolve6
 }
 
-const workerGlobals = globalThis as typeof globalThis & { __canonryTestWorkerStart?: WorkerStart }
+// A VM fork has a fresh globalThis per file, but its Node process and DNS
+// functions persist. Capture the real environment once for the whole fork.
+const workerGlobals = process as NodeJS.Process & { __canonryTestWorkerStart?: WorkerStart }
 const workerStart = workerGlobals.__canonryTestWorkerStart ??= {
   env: { ...process.env },
   cwd: process.cwd(),

@@ -14,17 +14,6 @@ function snap(overrides: Partial<VisibilityScoreSnapshot> = {}): VisibilityScore
 }
 
 describe('buildVisibilityScore', () => {
-  it('labels itself accurately for the citation signal it counts', () => {
-    // The function reads `citationState === 'cited'` exclusively (not
-    // `answerMentioned`). Per AGENTS.md vocabulary rule 3, the label must
-    // describe what's actually being measured. Historically this gauge was
-    // labelled "Answer Visibility" — a phrase that implies the mention
-    // signal under the legacy alias rules — but the math is pure citation.
-    // The rename makes label and data consistent.
-    const result = buildVisibilityScore([snap()], { configuredApiProviders: ['gemini'] })
-    expect(result.label).toBe('Citation Coverage')
-  })
-
   it('returns "No data" tone:neutral when there are no snapshots', () => {
     const result = buildVisibilityScore([], { configuredApiProviders: ['gemini', 'openai'] })
     expect(result.value).toBe('No data')
@@ -40,6 +29,7 @@ describe('buildVisibilityScore', () => {
       snap({ queryId: 'q3', citationState: 'not-cited' }),
     ]
     const result = buildVisibilityScore(snapshots, { configuredApiProviders: ['gemini'] })
+    expect(result.label).toBe('Citation Coverage')
     expect(result.value).toBe('66.7%')
     expect(result.progress).toBe(66.666667)
     // Delta vocabulary tracks the label vocabulary — "cited", not "visible".
@@ -96,43 +86,12 @@ describe('buildVisibilityScore', () => {
     expect([nearBand.value, nearBand.progress, nearBand.tone]).toEqual(['39.6%', 39.6, 'negative'])
   })
 
-  it('applies scoreTone: positive when score >= 70', () => {
-    const snapshots = [
-      snap({ queryId: 'q1' }),
-      snap({ queryId: 'q2' }),
-      snap({ queryId: 'q3' }),
-      snap({ queryId: 'q4' }),
-      snap({ queryId: 'q5' }),
-      snap({ queryId: 'q6' }),
-      snap({ queryId: 'q7' }),
-      snap({ queryId: 'q8', citationState: 'not-cited' }),
-      snap({ queryId: 'q9', citationState: 'not-cited' }),
-      snap({ queryId: 'q10', citationState: 'not-cited' }),
-    ]
-    const result = buildVisibilityScore(snapshots, { configuredApiProviders: ['gemini'] })
-    expect(result.tone).toBe('positive')
-  })
-
-  it('applies scoreTone: caution when score in [40, 70)', () => {
-    const snapshots = [
-      snap({ queryId: 'q1' }),
-      snap({ queryId: 'q2' }),
-      snap({ queryId: 'q3', citationState: 'not-cited' }),
-      snap({ queryId: 'q4', citationState: 'not-cited' }),
-    ]
-    const result = buildVisibilityScore(snapshots, { configuredApiProviders: ['gemini'] })
-    expect(result.tone).toBe('caution')
-  })
-
-  it('applies scoreTone: negative when score < 40', () => {
-    const snapshots = [
-      snap({ queryId: 'q1' }),
-      snap({ queryId: 'q2', citationState: 'not-cited' }),
-      snap({ queryId: 'q3', citationState: 'not-cited' }),
-      snap({ queryId: 'q4', citationState: 'not-cited' }),
-    ]
-    const result = buildVisibilityScore(snapshots, { configuredApiProviders: ['gemini'] })
-    expect(result.tone).toBe('negative')
+  it('changes tone at 40% and 70% of queries cited', () => {
+    const tone = (count: number) => buildVisibilityScore(
+      Array.from({ length: 10 }, (_, i) => snap({ queryId: `q${i}`, citationState: i < count ? 'cited' : 'not-cited' })),
+      { configuredApiProviders: ['gemini'] },
+    ).tone
+    expect([tone(3), tone(4), tone(6), tone(7)]).toEqual(['negative', 'caution', 'caution', 'positive'])
   })
 
   it('overrides tone to caution and sets providerCoverage when only some providers ran', () => {

@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { ApiClient } from '../src/client.js'
+import { MCP_OPENAPI_OPERATION_CLASSIFICATIONS } from '../src/mcp/openapi-classification.js'
 import { canonryMcpTools } from '../src/mcp/tool-registry.js'
 
-const agentSafeTools = [
+const marketingTools = [
   ['canonry_google_ads_status', 'read', 'google-ads', 'GET /api/v1/projects/{name}/google-ads/status'],
   ['canonry_google_ads_customers', 'read', 'google-ads', 'GET /api/v1/projects/{name}/google-ads/customers'],
   ['canonry_google_ads_performance', 'read', 'google-ads', 'GET /api/v1/projects/{name}/google-ads/performance'],
@@ -19,6 +20,13 @@ const agentSafeTools = [
   ['canonry_conversion_tracking_contracts', 'read', 'conversion-tracking', 'GET /api/v1/projects/{name}/conversion-tracking/contracts'],
   ['canonry_conversion_tracking_contract_get', 'read', 'conversion-tracking', 'GET /api/v1/projects/{name}/conversion-tracking/contracts/{contractId}'],
   ['canonry_conversion_tracking_integrity', 'read', 'conversion-tracking', 'GET /api/v1/projects/{name}/conversion-tracking/contracts/{contractId}/integrity'],
+  ['canonry_google_ads_select', 'write', 'google-ads', 'PUT /api/v1/projects/{name}/google-ads/selection'],
+  ['canonry_gtm_select', 'write', 'gtm', 'PUT /api/v1/projects/{name}/gtm/selection'],
+  ['canonry_google_ads_disconnect', 'write', 'google-ads', 'DELETE /api/v1/projects/{name}/google-ads/connection'],
+  ['canonry_gtm_disconnect', 'write', 'gtm', 'DELETE /api/v1/projects/{name}/gtm/connection'],
+  ['canonry_conversion_tracking_contract_create', 'write', 'conversion-tracking', 'POST /api/v1/projects/{name}/conversion-tracking/contracts'],
+  ['canonry_conversion_tracking_contract_update', 'write', 'conversion-tracking', 'PUT /api/v1/projects/{name}/conversion-tracking/contracts/{contractId}'],
+  ['canonry_conversion_tracking_contract_delete', 'write', 'conversion-tracking', 'DELETE /api/v1/projects/{name}/conversion-tracking/contracts/{contractId}'],
 ] as const
 
 const deferredOperatorOperations = [
@@ -34,8 +42,9 @@ function tool(name: string) {
 
 describe('Google Marketing MCP surface', () => {
   it('keeps Google Ads and GTM evidence first-class while keeping browser OAuth outside MCP', () => {
-    for (const [name, access, tier, operation] of agentSafeTools) {
-      expect(tool(name)).toMatchObject({
+    for (const [name, access, tier, operation] of marketingTools) {
+      expect(MCP_OPENAPI_OPERATION_CLASSIFICATIONS[operation], operation).toBe('included')
+      expect(tool(name), name).toMatchObject({
         access,
         tier,
         openApiOperations: [operation],
@@ -43,7 +52,11 @@ describe('Google Marketing MCP surface', () => {
     }
 
     const exposedOperations = canonryMcpTools.flatMap(candidate => candidate.openApiOperations)
-    for (const operation of deferredOperatorOperations) expect(exposedOperations).not.toContain(operation)
+    for (const operation of deferredOperatorOperations) {
+      expect(MCP_OPENAPI_OPERATION_CLASSIFICATIONS[operation], operation).toBe('deferred')
+      expect(exposedOperations).not.toContain(operation)
+    }
+    expect(MCP_OPENAPI_OPERATION_CLASSIFICATIONS['GET /api/v1/google-marketing/callback']).toBe('excluded-protocol')
     for (const name of ['canonry_google_ads_connect', 'canonry_gtm_connect']) {
       expect(canonryMcpTools.some(candidate => candidate.name === name)).toBe(false)
     }
@@ -83,7 +96,7 @@ describe('Google Marketing MCP surface', () => {
     }).success).toBe(false)
   })
 
-  it('routes every agent-safe tool through the generated SDK-backed ApiClient methods', async () => {
+  it('forwards discovery, evidence and sync arguments to the API client', async () => {
     const client = {
       getGoogleAdsStatus: vi.fn(),
       listGoogleAdsCustomers: vi.fn(),

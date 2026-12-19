@@ -1,7 +1,4 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { createClient, migrate, projects, runs, gscSearchData, gscDailyTotals, gscDataWatermarks } from '@canonry/canonry-db'
 
@@ -98,14 +95,12 @@ describe('resolveGscWindowRange', () => {
   })
 })
 
-describe('readLatestGscDataDate', () => {
+describe('stored GSC date bounds', () => {
   let db: ReturnType<typeof createClient>
-  let tmpDir: string
   let projectId: string
 
   beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsc-window-test-'))
-    db = createClient(path.join(tmpDir, 'test.db'))
+    db = createClient(':memory:')
     migrate(db)
     projectId = crypto.randomUUID()
     const now = '2026-08-12T00:00:00.000Z'
@@ -116,7 +111,7 @@ describe('readLatestGscDataDate', () => {
   })
 
   afterEach(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true })
+    db.$client.close()
   })
 
   function seedDimensioned(date: string) {
@@ -139,131 +134,70 @@ describe('readLatestGscDataDate', () => {
     }).run()
   }
 
-  it('returns null for a project with no GSC data', () => {
+  it('has neither bound for a project with no GSC data', () => {
+    expect(readEarliestGscDataDate(db, projectId)).toBeNull()
     expect(readLatestGscDataDate(db, projectId)).toBeNull()
   })
 
-  it('reads the property table when it is the only source', () => {
+  it('uses the observed property range before watermarks, even after a quiet lead', () => {
+    seedProperty('2026-07-05')
+    expect(readLatestGscDataDate(db, projectId)).toBe('2026-07-05')
+    expect(readEarliestGscDataDate(db, projectId)).toBe('2026-07-05')
     seedProperty('2026-08-09')
+    expect(readEarliestGscDataDate(db, projectId)).toBe('2026-07-05')
     expect(readLatestGscDataDate(db, projectId)).toBe('2026-08-09')
   })
 
-  it('reads the dimensioned table for a project that predates property totals', () => {
+  it('reads both bounds for a project that predates property totals', () => {
+    seedDimensioned('2026-06-02')
+    expect(readEarliestGscDataDate(db, projectId)).toBe('2026-06-02')
+    expect(readLatestGscDataDate(db, projectId)).toBe('2026-06-02')
     seedDimensioned('2026-08-08')
+    expect(readEarliestGscDataDate(db, projectId)).toBe('2026-06-02')
     expect(readLatestGscDataDate(db, projectId)).toBe('2026-08-08')
   })
 
-  it('takes the later of the two, so the anchor never sits behind returned data', () => {
-    // The two tables sync independently. Anchoring on the property table alone
-    // would cut off dimensioned dates the endpoint is about to serve.
+  it('tracks the outer bounds as the two tables sync independently', () => {
     seedProperty('2026-08-05')
     seedDimensioned('2026-08-09')
+    expect(readEarliestGscDataDate(db, projectId)).toBe('2026-08-05')
     expect(readLatestGscDataDate(db, projectId)).toBe('2026-08-09')
 
+    seedDimensioned('2026-05-14')
     seedProperty('2026-08-11')
+    expect(readEarliestGscDataDate(db, projectId)).toBe('2026-05-14')
     expect(readLatestGscDataDate(db, projectId)).toBe('2026-08-11')
   })
-})
 
-/**
- * The floor under any period a surface reaches back to.
- *
- * Search Analytics omits days with no data, so an absent row is only a real
- * zero INSIDE the synced span. Before the earliest row it may equally be a day
- * nobody fetched, and counting those as zero is what lets a half-synced prior
- * period halve its own baseline and print growth that never happened.
- */
-describe('readEarliestGscDataDate', () => {
-  let db: ReturnType<typeof createClient>
-  let tmpDir: string
-  let projectId: string
-
-  beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsc-earliest-test-'))
-    db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
-    projectId = crypto.randomUUID()
-    const now = '2026-08-12T00:00:00.000Z'
-    db.insert(projects).values({
-      id: projectId, name: 'perf', displayName: 'Perf', canonicalDomain: 'perf.example.com',
-      country: 'US', language: 'en', createdAt: now, updatedAt: now,
-    }).run()
-  })
-
-  afterEach(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true })
-  })
-
-  function seedDimensioned(date: string) {
-    const syncRunId = crypto.randomUUID()
-    db.insert(runs).values({
-      id: syncRunId, projectId, kind: 'gsc-sync', status: 'completed', trigger: 'manual',
-      createdAt: '2026-08-12T00:00:00.000Z',
-    }).run()
-    db.insert(gscSearchData).values({
-      id: crypto.randomUUID(), projectId, syncRunId, date, query: 'q', page: '/p',
-      country: 'usa', device: 'DESKTOP', impressions: 10, clicks: 1, ctr: '0.1', position: '5',
-      createdAt: '2026-08-12T00:00:00.000Z',
-    }).run()
-  }
-
-  function seedProperty(date: string) {
-    db.insert(gscDailyTotals).values({
-      id: crypto.randomUUID(), projectId, date, clicks: 1, impressions: 10, position: '5',
-      createdAt: '2026-08-12T00:00:00.000Z',
-    }).run()
-  }
-
-  it('returns null for a project with no GSC data', () => {
-    expect(readEarliestGscDataDate(db, projectId)).toBeNull()
-  })
-
-  it('reads the property table when it is the only source', () => {
-    seedProperty('2026-07-01')
-    seedProperty('2026-08-09')
-    expect(readEarliestGscDataDate(db, projectId)).toBe('2026-07-01')
-  })
-
-  it('reads the dimensioned table for a project that predates property totals', () => {
-    seedDimensioned('2026-06-02')
-    expect(readEarliestGscDataDate(db, projectId)).toBe('2026-06-02')
-  })
-
-  /**
-   * The mirror of the latest-date rule, and it must take the EARLIER of the
-   * two. Reading only the property table would place the frontier after
-   * dimensioned history the endpoint can already serve, and refuse comparisons
-   * the data supports.
-   */
-  it('takes the earlier of the two independently synced tables', () => {
-    seedProperty('2026-07-01')
-    seedDimensioned('2026-05-14')
-    expect(readEarliestGscDataDate(db, projectId)).toBe('2026-05-14')
-  })
-
-  /**
-   * The watermark records only how far FORWARD a sync reached, so it says
-   * nothing about where history begins and must not be consulted here. A
-   * project whose backfill starts in July does not gain June by having a
-   * watermark.
-   */
-  it('ignores the forward-only watermark', () => {
-    seedProperty('2026-07-01')
+  function setWatermark(dataThroughDate: string) {
     db.insert(gscDataWatermarks).values({
-      projectId, dataThroughDate: '2026-08-11', syncedThroughDate: '2026-08-11',
+      projectId, dataThroughDate, syncedThroughDate: '2026-08-12',
       updatedAt: '2026-08-12T00:00:00.000Z',
     }).run()
-    expect(readEarliestGscDataDate(db, projectId)).toBe('2026-07-01')
+  }
+
+  it('holds the frontier when a quiet tail makes the observed max walk backward', () => {
+    // THE BUG: Search Analytics omits zero-data days. The property reached
+    // 08-09, then went quiet — the newest row is now 08-01. Without the
+    // watermark the anchor follows the rows down and every window slides a week
+    // into the past, changing totals for a reason unrelated to performance.
+    seedProperty('2026-08-01')
+    setWatermark('2026-08-09')
+    expect(readEarliestGscDataDate(db, projectId)).toBe('2026-08-01')
+    const latest = readLatestGscDataDate(db, projectId)
+    expect(latest).toBe('2026-08-09')
+
+    const window = resolveGscWindowRange('30d', latest, TODAY)
+    expect(window.endDate).toBe('2026-08-09')
+    expect(window.startDate).toBe('2026-07-11')
   })
 
-  /**
-   * A quiet LEADING stretch walks the frontier forward, which withholds a
-   * comparison that could have been made rather than inventing one. Being
-   * conservative in that direction is the whole point.
-   */
-  it('walks forward with a quiet lead rather than assuming unrecorded days', () => {
-    seedProperty('2026-07-05')
-    expect(readEarliestGscDataDate(db, projectId)).toBe('2026-07-05')
+  it('still advances when real data moves past the stored watermark', () => {
+    // Monotonic means "never backward", not "frozen".
+    setWatermark('2026-08-05')
+    expect(readEarliestGscDataDate(db, projectId)).toBeNull()
+    seedProperty('2026-08-09')
+    expect(readLatestGscDataDate(db, projectId)).toBe('2026-08-09')
   })
 })
 
@@ -282,14 +216,6 @@ describe('resolveGscWindowDays', () => {
   it('agrees with the labelled resolver on the same span', () => {
     expect(resolveGscWindowDays(30, LATEST, TODAY)).toEqual(resolveGscWindowRange('30d', LATEST, TODAY))
     expect(resolveGscWindowDays(7, LATEST, TODAY)).toEqual(resolveGscWindowRange('7d', LATEST, TODAY))
-  })
-
-  it('covers exactly the requested number of inclusive days', () => {
-    const range = resolveGscWindowDays(28, LATEST, TODAY)
-    const spanDays =
-      (Date.parse(`${range.endDate!}T00:00:00Z`) - Date.parse(`${range.startDate!}T00:00:00Z`))
-      / 86_400_000 + 1
-    expect(spanDays).toBe(28)
   })
 
   it('falls back to a now-anchored cutoff with no data', () => {
@@ -367,74 +293,5 @@ describe('daysSinceLatestData', () => {
     expect(quietTail.endDate).toBe('2026-08-01')
     // And the window still spans its full labelled length off that anchor.
     expect(quietTail.startDate).toBe('2026-07-03')
-  })
-})
-
-describe('readLatestGscDataDate — monotonic watermark', () => {
-  let db: ReturnType<typeof createClient>
-  let tmpDir: string
-  let projectId: string
-
-  beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsc-watermark-test-'))
-    db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
-    projectId = crypto.randomUUID()
-    const now = '2026-08-12T00:00:00.000Z'
-    db.insert(projects).values({
-      id: projectId, name: 'wm', displayName: 'WM', canonicalDomain: 'wm.example.com',
-      country: 'US', language: 'en', createdAt: now, updatedAt: now,
-    }).run()
-  })
-
-  afterEach(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true })
-  })
-
-  function seedProperty(date: string) {
-    db.insert(gscDailyTotals).values({
-      id: crypto.randomUUID(), projectId, date, clicks: 1, impressions: 10, position: '5',
-      createdAt: '2026-08-12T00:00:00.000Z',
-    }).run()
-  }
-
-  function setWatermark(dataThroughDate: string) {
-    db.insert(gscDataWatermarks).values({
-      projectId, dataThroughDate, syncedThroughDate: '2026-08-12',
-      updatedAt: '2026-08-12T00:00:00.000Z',
-    }).onConflictDoUpdate({
-      target: gscDataWatermarks.projectId,
-      set: { dataThroughDate },
-    }).run()
-  }
-
-  it('holds the frontier when a quiet tail makes the observed max walk backward', () => {
-    // THE BUG: Search Analytics omits zero-data days. The property reached
-    // 08-09, then went quiet — the newest row is now 08-01. Without the
-    // watermark the anchor follows the rows down and every window slides a week
-    // into the past, changing totals for a reason unrelated to performance.
-    seedProperty('2026-08-01')
-    setWatermark('2026-08-09')
-    expect(readLatestGscDataDate(db, projectId)).toBe('2026-08-09')
-
-    const window = resolveGscWindowRange('30d', readLatestGscDataDate(db, projectId), TODAY)
-    expect(window.endDate).toBe('2026-08-09')
-    expect(window.startDate).toBe('2026-07-11')
-  })
-
-  it('still advances when real data moves past the stored watermark', () => {
-    // Monotonic means "never backward", not "frozen".
-    setWatermark('2026-08-05')
-    seedProperty('2026-08-09')
-    expect(readLatestGscDataDate(db, projectId)).toBe('2026-08-09')
-  })
-
-  it('falls back to the observed max for a project that predates the watermark', () => {
-    seedProperty('2026-08-09')
-    expect(readLatestGscDataDate(db, projectId)).toBe('2026-08-09')
-  })
-
-  it('is null for a project with neither', () => {
-    expect(readLatestGscDataDate(db, projectId)).toBeNull()
   })
 })

@@ -1,8 +1,9 @@
 import { expect, test } from 'vitest'
 import { buildOpenApiDocument } from '../src/openapi.js'
 
+const document = buildOpenApiDocument()
+
 test('crawl read routes are public, bounded, and backed by typed OpenAPI schemas', () => {
-  const document = buildOpenApiDocument()
   const paths = document.paths ?? {}
   const cases: Array<[string, string]> = [
     ['/api/v1/projects/{name}/agent-readiness/crawl', 'SiteCrawlSummaryDto'],
@@ -58,7 +59,6 @@ test('crawl read routes are public, bounded, and backed by typed OpenAPI schemas
 })
 
 test('scan history is a typed, bounded read that shares its path with the trigger', () => {
-  const document = buildOpenApiDocument()
   const scans = document.paths?.['/api/v1/projects/{name}/agent-readiness/runs']?.get
   expect(scans).toBeDefined()
   expect(scans?.responses?.['200']?.content?.['application/json']?.schema?.$ref)
@@ -78,7 +78,6 @@ test('scan history is a typed, bounded read that shares its path with the trigge
 })
 
 test('crawl summary nullability and run budgets are machine-readable in OpenAPI', () => {
-  const document = buildOpenApiDocument()
   const paths = document.paths ?? {}
   const summary = document.components?.schemas?.SiteCrawlSummaryDto as {
     properties?: Record<string, unknown>

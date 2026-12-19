@@ -1,4 +1,5 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest'
+import { captureLog } from './helpers/command-output.js'
 
 const mockGetSettings = vi.fn()
 const mockUpdateProvider = vi.fn()
@@ -20,18 +21,6 @@ vi.mock('../src/config.js', () => ({
   saveConfigPatch: mockSaveConfigPatch,
   getConfigPath: () => '/tmp/canonry/config.yaml',
 }))
-
-/** Capture console.log lines (the json / jsonl degrade path uses console.log). */
-function captureLog(fn: () => Promise<void> | void): Promise<string> {
-  const logs: string[] = []
-  const origLog = console.log
-  console.log = (...args: unknown[]) => logs.push(args.join(' '))
-  return Promise.resolve(fn())
-    .finally(() => {
-      console.log = origLog
-    })
-    .then(() => logs.join('\n'))
-}
 
 const { showSettings, setGoogleAuth, setProvider, reloadProviders } = await import('../src/commands/settings.js')
 
@@ -61,19 +50,14 @@ describe('showSettings — jsonl degrades to the json document', () => {
     mockGetSettings.mockResolvedValue(settings)
   })
 
-  it('format=jsonl emits parseable JSON equal to format=json (the degrade)', async () => {
+  it('emits the same document for JSON and JSONL', async () => {
     const jsonOut = await captureLog(() => showSettings('json'))
     const jsonlOut = await captureLog(() => showSettings('jsonl'))
 
     expect(jsonlOut).toBe(jsonOut)
-    expect(JSON.parse(jsonlOut)).toEqual(JSON.parse(jsonOut))
     expect(JSON.parse(jsonlOut)).toEqual(settings)
-  })
-
-  it('format=jsonl does NOT print the human settings table', async () => {
-    const out = await captureLog(() => showSettings('jsonl'))
-    expect(out).not.toMatch(/Provider settings:/)
-    expect(out).not.toMatch(/Google OAuth:/)
+    expect(jsonlOut).not.toMatch(/Provider settings:/)
+    expect(jsonlOut).not.toMatch(/Google OAuth:/)
   })
 
   it('no format → human text output is unchanged', async () => {
@@ -121,7 +105,7 @@ describe('setProvider — jsonl degrades to the json document', () => {
     mockUpdateProvider.mockResolvedValue(result)
   })
 
-  it('format=jsonl emits parseable JSON equal to format=json (the degrade)', async () => {
+  it('emits the same document for JSON and JSONL', async () => {
     const jsonOut = await captureLog(() => setProvider('openai', { format: 'json' }))
     const jsonlOut = await captureLog(() => setProvider('openai', { format: 'jsonl' }))
 

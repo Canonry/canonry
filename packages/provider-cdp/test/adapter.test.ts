@@ -55,61 +55,56 @@ describe('cdpChatgptAdapter.generateText', () => {
 })
 
 describe('cdpChatgptAdapter.normalizeResult', () => {
-  it('returns provider cdp:chatgpt', () => {
-    const raw = {
-      provider: 'cdp:chatgpt' as const,
-      rawResponse: { answerText: 'The answer.', groundingSources: [] },
-      model: 'chatgpt-web',
-      groundingSources: [],
-      searchQueries: ['test query'],
-    }
-    const result = cdpChatgptAdapter.normalizeResult(raw)
-    expect(result.provider).toBe('cdp:chatgpt')
+  const browser = {
+    provider: 'cdp:chatgpt',
+    model: 'chatgpt-web',
+    retrievalStatus: 'unknown',
+    retrievalContract: 'native-auto-v1',
+  } as const
+
+  it('keeps the browser evidence while deduplicating cited hosts and excluding engine links', () => {
+    const groundingSources = [
+      { uri: 'https://www.example.com/coffee', title: 'NYC Coffee Guide' },
+      { uri: 'https://example.com/reviews', title: 'Coffee reviews' },
+      { uri: 'https://chatgpt.com/share/1', title: 'ChatGPT' },
+      { uri: 'https://openai.com/blog', title: 'OpenAI' },
+      { uri: 'https://blog.test.org/article', title: 'Test Blog' },
+    ]
+    const result = cdpChatgptAdapter.normalizeResult({
+      ...browser,
+      rawResponse: { answerText: 'Try these coffee guides.', groundingSources },
+      groundingSources,
+      searchQueries: ['best coffee NYC'],
+    })
+
+    expect(result.groundingSources).toHaveLength(5)
+    expect(result).toMatchObject({
+      provider: 'cdp:chatgpt',
+      answerText: 'Try these coffee guides.',
+      citedDomains: ['example.com', 'blog.test.org'],
+      groundingSources: expect.arrayContaining(groundingSources),
+      searchQueries: ['best coffee NYC'],
+      retrievalStatus: 'unknown',
+    })
   })
 
-  it('extracts answer text from rawResponse', () => {
-    const raw = {
-      provider: 'cdp:chatgpt' as const,
-      rawResponse: { answerText: 'Paris is the capital.', groundingSources: [] },
-      model: 'chatgpt-web',
-      groundingSources: [],
-      searchQueries: ['capital of France'],
-    }
-    const result = cdpChatgptAdapter.normalizeResult(raw)
-    expect(result.answerText).toBe('Paris is the capital.')
+  it('recovers a cited host from the source title when the URI is invalid', () => {
+    const result = cdpChatgptAdapter.normalizeResult({
+      ...browser,
+      rawResponse: { answerText: 'Try this guide.' },
+      groundingSources: [{ uri: 'not-a-url', title: 'other.org - Coffee in Brooklyn' }],
+      searchQueries: ['best coffee NYC'],
+    })
+    expect(result.citedDomains).toEqual(['other.org'])
   })
 
-  it('extracts cited domains from grounding sources', () => {
-    const raw = {
-      provider: 'cdp:chatgpt' as const,
-      rawResponse: {
-        answerText: 'Some answer.',
-        groundingSources: [
-          { uri: 'https://www.example.com/article', title: 'Example' },
-          { uri: 'https://other.org/page', title: 'Other' },
-        ],
-      },
-      model: 'chatgpt-web',
-      groundingSources: [
-        { uri: 'https://www.example.com/article', title: 'Example' },
-        { uri: 'https://other.org/page', title: 'Other' },
-      ],
-      searchQueries: ['test'],
-    }
-    const result = cdpChatgptAdapter.normalizeResult(raw)
-    expect(result.citedDomains).toContain('example.com')
-    expect(result.citedDomains).toContain('other.org')
-  })
-
-  it('returns empty answer text when rawResponse.answerText is missing', () => {
-    const raw = {
-      provider: 'cdp:chatgpt' as const,
-      rawResponse: { groundingSources: [] },
-      model: 'chatgpt-web',
-      groundingSources: [],
-      searchQueries: [],
-    }
-    const result = cdpChatgptAdapter.normalizeResult(raw)
-    expect(result.answerText).toBe('')
+  it('preserves answer text without sources and defaults missing text to empty', () => {
+    const raw = { ...browser, groundingSources: [], searchQueries: ['capital of France'] }
+    expect(cdpChatgptAdapter.normalizeResult({
+      ...raw, rawResponse: { answerText: 'Paris is the capital.', groundingSources: [] },
+    })).toMatchObject({ answerText: 'Paris is the capital.', citedDomains: [] })
+    expect(cdpChatgptAdapter.normalizeResult({ ...raw, rawResponse: {} })).toMatchObject({
+      answerText: '', citedDomains: [],
+    })
   })
 })

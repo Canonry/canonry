@@ -10,6 +10,7 @@ import {
   projects,
 } from '@canonry/canonry-db'
 import { eq, sql } from 'drizzle-orm'
+import { captureLog } from './helpers/command-output.js'
 import { backfillNormalizedPaths, backfillNormalizedPathsCommand } from '../src/commands/backfill.js'
 
 describe('backfill normalized-paths', () => {
@@ -271,5 +272,27 @@ describe('backfill normalized-paths', () => {
 
   it('returns exact zero totals for an empty project', async () => {
     expect(await backfillNormalizedPaths(db, { projectId: 'proj_1' })).toEqual({ examined: 0, updated: 0, unchanged: 0 })
+  })
+
+  it('emits the same document for JSON and JSONL', async () => {
+    const jsonOut = await captureLog(() => backfillNormalizedPathsCommand({ format: 'json' }))
+    const jsonlOut = await captureLog(() => backfillNormalizedPathsCommand({ format: 'jsonl' }))
+
+    expect(jsonlOut).toBe(jsonOut)
+    // The payload itself: no project filter → project null, nothing to examine.
+    expect(JSON.parse(jsonlOut)).toEqual({
+      project: null,
+      examined: 0,
+      updated: 0,
+      unchanged: 0,
+    })
+    expect(jsonlOut).not.toMatch(/Normalized-path backfill complete/)
+  })
+
+  it('no format → human summary block is unchanged', async () => {
+    const out = await captureLog(() => backfillNormalizedPathsCommand({}))
+    expect(out).toMatch(/Normalized-path backfill complete\./)
+    expect(out).toMatch(/Examined:/)
+    expect(() => JSON.parse(out)).toThrow()
   })
 })

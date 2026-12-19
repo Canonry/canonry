@@ -158,47 +158,48 @@ async function overview(query: string): Promise<{ status: number; body: Measurem
   return { status: response.statusCode, body: response.json() as MeasurementOverviewResponse }
 }
 
-beforeEach(async () => {
-  directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-measurement-overview-'))
-  db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
-  projectId = crypto.randomUUID()
-  db.insert(projects).values({
-    id: projectId,
-    name: 'northstar',
-    displayName: 'Northstar',
-    canonicalDomain: 'current.example',
-    ownedDomains: ['current-owned.example'],
-    country: 'US',
-    language: 'en',
-    locations: [],
-    providers: [],
-    createdAt: NOW,
-    updatedAt: NOW,
-  }).run()
-  plan = measurementPlanV2Fixture()
-  overviewBuilds = 0
-  const backingOverviewCache = createMeasurementOverviewCache()
-  const measurementOverviewCache: MeasurementOverviewCache = {
-    getOrBuild(key, build) {
-      return backingOverviewCache.getOrBuild(key, () => {
-        overviewBuilds++
-        return build()
-      })
-    },
-  }
-
-  app = Fastify()
-  app.register(apiRoutes, { db, skipAuth: true, measurementOverviewCache })
-  await app.ready()
-})
-
-afterEach(async () => {
-  await app.close()
-  fs.rmSync(directory, { recursive: true, force: true })
-})
-
 describe('measurement overview', () => {
+  beforeEach(async () => {
+    directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-measurement-overview-'))
+    db = createClient(path.join(directory, 'test.db'))
+    migrate(db)
+    projectId = crypto.randomUUID()
+    db.insert(projects).values({
+      id: projectId,
+      name: 'northstar',
+      displayName: 'Northstar',
+      canonicalDomain: 'current.example',
+      ownedDomains: ['current-owned.example'],
+      country: 'US',
+      language: 'en',
+      locations: [],
+      providers: [],
+      createdAt: NOW,
+      updatedAt: NOW,
+    }).run()
+    plan = measurementPlanV2Fixture()
+    overviewBuilds = 0
+    const backingOverviewCache = createMeasurementOverviewCache()
+    const measurementOverviewCache: MeasurementOverviewCache = {
+      getOrBuild(key, build) {
+        return backingOverviewCache.getOrBuild(key, () => {
+          overviewBuilds++
+          return build()
+        })
+      },
+    }
+
+    app = Fastify()
+    app.register(apiRoutes, { db, skipAuth: true, measurementOverviewCache })
+    await app.ready()
+  })
+
+  afterEach(async () => {
+    await app.close()
+    db.$client.close()
+    fs.rmSync(directory, { recursive: true, force: true })
+  })
+
   it('refuses an indivisible oversized compact row with a typed error instead of returning an empty repeating page', async () => {
     plan.targets = [plan.targets[0]!]
     plan.targets[0]!.label = 'Harbor '.repeat(4_000).trim()

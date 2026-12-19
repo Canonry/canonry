@@ -38,8 +38,8 @@ Key types, scope gates, read-only keys, `keys.write`, and what a multi-tenant mi
 
 ## Local validation and merging (Critical)
 
-- During local iteration, do not run tests, test watchers, or `pnpm verify`. Run tests only after changes are finalized and ready for push or review.
-- At final validation, run `pnpm check`, affected package **tests, typechecks, and type-aware lint**. Include dependent packages for shared runtime, contract, dependency, DB, or auth changes. Reuse passing results while their inputs remain unchanged. For owner changes, `pnpm verify` is optional locally, not a per-push requirement.
+- **FINAL commit only.** During iteration use `pnpm check` and diff review. No tests, watchers or long checks. Finish edits, integrate upstream and review the diff first. Reserve `pnpm verify`, full suites, workspace lint/typechecks and full builds for the final commit intended for upstream push. One agent runs them once. If the commit changes, rerun affected checks on the new final commit. For local-only work, run focused checks on the finished change.
+- Run `pnpm check` before committing. At final validation run affected package **tests, typechecks, and type-aware lint**. Include dependent packages for shared runtime, contract, dependency, DB, or auth changes. Reuse passing results while their inputs remain unchanged. For owner changes, `pnpm verify` is optional locally, not a per-push requirement.
 - Before opening an outside code PR (including drafts), run `pnpm check` and `pnpm verify`. Follow [CONTRIBUTING.md](CONTRIBUTING.md#before-submitting-a-pr) and the [PR template](.github/pull_request_template.md). Missing or failed required checks block submission without an explicit maintainer exception.
 - Build and smoke affected CLI/API/MCP/UI surfaces; smoke installed tarballs for packaging changes. Check SDK/plugin drift; fix its source.
 - Fetch and integrate the latest target, resolve conflicts, and review the full PR diff. Recheck release versions against the target tip and npm.

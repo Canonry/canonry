@@ -1,25 +1,21 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest'
+import { captureJsonl, captureLog } from './helpers/command-output.js'
 
 const mockListNotifications = vi.fn()
+const mockCreateNotification = vi.fn()
+const mockDeleteNotification = vi.fn()
+const mockTestNotification = vi.fn()
 
 vi.mock('../src/client.js', () => ({
   createApiClient: () => ({
     listNotifications: mockListNotifications,
+    createNotification: mockCreateNotification,
+    deleteNotification: mockDeleteNotification,
+    testNotification: mockTestNotification,
   }),
 }))
 
-/** Capture `process.stdout.write` (the jsonl path) rather than console.log. */
-function captureStdout(fn: () => Promise<void> | void): { run: Promise<void>; lines: () => string[] } {
-  let buf = ''
-  const spy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown) => {
-    buf += String(chunk)
-    return true
-  })
-  const run = Promise.resolve(fn()).finally(() => spy.mockRestore())
-  return { run, lines: () => buf.split('\n').filter(Boolean) }
-}
-
-const { listNotifications, listEvents } = await import('../src/commands/notify.js')
+const { listNotifications, addNotification, removeNotification, testNotification } = await import('../src/commands/notify.js')
 
 const notificationRows = [
   {
@@ -49,98 +45,102 @@ describe('listNotifications jsonl', () => {
 
   it('format=jsonl emits one self-contained notification per line', async () => {
     mockListNotifications.mockResolvedValue(notificationRows)
-    const cap = captureStdout(() => listNotifications('demo', 'jsonl'))
-    await cap.run
-    const lines = cap.lines()
+    const lines = await captureJsonl(() => listNotifications('demo', 'jsonl'))
     expect(lines).toHaveLength(2)
-    const records = lines.map(l => JSON.parse(l!))
+    const records = lines.map(l => JSON.parse(l))
     // Records self-identify via projectId — emitted BARE, no `project` tag injected.
     expect(records[0]).toEqual(notificationRows[0])
     expect(records[1]).toEqual(notificationRows[1])
   })
 
-  it('format=jsonl: each line carries its own projectId (self-contained)', async () => {
-    mockListNotifications.mockResolvedValue(notificationRows)
-    const cap = captureStdout(() => listNotifications('demo', 'jsonl'))
-    await cap.run
-    const records = cap.lines().map(l => JSON.parse(l!))
-    expect(records.every(r => r.projectId === 'proj_demo')).toBe(true)
-    expect(records.every(r => typeof r.id === 'string')).toBe(true)
-  })
-
   it('format=jsonl: empty collection writes nothing', async () => {
     mockListNotifications.mockResolvedValue([])
-    const cap = captureStdout(() => listNotifications('demo', 'jsonl'))
-    await cap.run
-    expect(cap.lines()).toHaveLength(0)
+    const lines = await captureJsonl(() => listNotifications('demo', 'jsonl'))
+    expect(lines).toHaveLength(0)
   })
 
   it('format=json is unchanged — emits the full envelope exactly as before', async () => {
     mockListNotifications.mockResolvedValue(notificationRows)
-    const logs: string[] = []
-    const origLog = console.log
-    console.log = (...args: unknown[]) => logs.push(args.join(' '))
-    try {
-      await listNotifications('demo', 'json')
-    } finally {
-      console.log = origLog
-    }
-    expect(JSON.parse(logs.join(''))).toEqual(notificationRows)
+    const output = await captureLog(() => listNotifications('demo', 'json'))
+    expect(JSON.parse(output)).toEqual(notificationRows)
   })
 })
 
-describe('listEvents jsonl', () => {
+const created = {
+  id: 'n1',
+  projectId: 'p1',
+  channel: 'webhook',
+  url: 'https://example.com/hook',
+  events: ['run.completed'],
+  enabled: true,
+}
+
+describe('addNotification (mutation) — jsonl degrades to the json document', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockCreateNotification.mockResolvedValue(created)
   })
 
-  it('format=jsonl emits one self-contained event record per line', async () => {
-    const cap = captureStdout(() => listEvents('jsonl'))
-    await cap.run
-    const lines = cap.lines()
-    // Static global catalog — one line per notification event.
-    expect(lines.length).toBeGreaterThan(0)
-    const records = lines.map(l => JSON.parse(l!))
-    // Global static catalog → emitted BARE, no tag; each record self-identifies via `event`.
-    for (const record of records) {
-      expect(typeof record.event).toBe('string')
-      expect(typeof record.description).toBe('string')
-      expect(Object.keys(record).sort()).toEqual(['description', 'event'])
-    }
+  it('emits the same document for JSON and JSONL', async () => {
+    const jsonOut = await captureLog(() =>
+      addNotification('demo', { webhook: created.url, events: created.events, format: 'json' }),
+    )
+    const jsonlOut = await captureLog(() =>
+      addNotification('demo', { webhook: created.url, events: created.events, format: 'jsonl' }),
+    )
+
+    expect(jsonlOut).toBe(jsonOut)
+    expect(JSON.parse(jsonlOut)).toEqual(created)
+    expect(jsonlOut).not.toMatch(/Notification created for/)
   })
 
-  it('format=jsonl: line count matches the json-branch catalog length', async () => {
-    // Source the canonical catalog from the json branch and assert jsonl mirrors it.
-    const logs: string[] = []
-    const origLog = console.log
-    console.log = (...args: unknown[]) => logs.push(args.join(' '))
-    let jsonCatalog: Array<{ event: string; description: string }>
-    try {
-      listEvents('json')
-      jsonCatalog = JSON.parse(logs.join('')) as Array<{ event: string; description: string }>
-    } finally {
-      console.log = origLog
-    }
-    const cap = captureStdout(() => listEvents('jsonl'))
-    await cap.run
-    const records = cap.lines().map(l => JSON.parse(l!))
-    expect(records).toEqual(jsonCatalog)
+  it('no format → human text output is unchanged', async () => {
+    const out = await captureLog(() =>
+      addNotification('demo', { webhook: created.url, events: created.events }),
+    )
+    expect(out).toMatch(/Notification created for "demo":/)
+    expect(() => JSON.parse(out)).toThrow()
+  })
+})
+
+describe('removeNotification (mutation) — jsonl degrades to the json document', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockDeleteNotification.mockResolvedValue(undefined)
   })
 
-  it('format=json is unchanged — emits the full catalog exactly as before', () => {
-    const logs: string[] = []
-    const origLog = console.log
-    console.log = (...args: unknown[]) => logs.push(args.join(' '))
-    try {
-      listEvents('json')
-    } finally {
-      console.log = origLog
-    }
-    const catalog = JSON.parse(logs.join('')) as Array<{ event: string; description: string }>
-    // Every event has a string event + description; no extra keys.
-    expect(catalog.length).toBeGreaterThan(0)
-    for (const entry of catalog) {
-      expect(Object.keys(entry).sort()).toEqual(['description', 'event'])
-    }
+  it('emits the same document for JSON and JSONL', async () => {
+    const jsonOut = await captureLog(() => removeNotification('demo', 'n1', 'json'))
+    const jsonlOut = await captureLog(() => removeNotification('demo', 'n1', 'jsonl'))
+
+    expect(jsonlOut).toBe(jsonOut)
+    expect(JSON.parse(jsonlOut)).toEqual({ project: 'demo', id: 'n1', removed: true })
+  })
+
+  it('no format → human text output is unchanged', async () => {
+    const out = await captureLog(() => removeNotification('demo', 'n1', undefined))
+    expect(out).toMatch(/Notification n1 removed from "demo"/)
+    expect(() => JSON.parse(out)).toThrow()
+  })
+})
+
+describe('testNotification (mutation) — jsonl degrades to the json document', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockTestNotification.mockResolvedValue({ status: 200, ok: true })
+  })
+
+  it('emits the same document for JSON and JSONL', async () => {
+    const jsonOut = await captureLog(() => testNotification('demo', 'n1', 'json'))
+    const jsonlOut = await captureLog(() => testNotification('demo', 'n1', 'jsonl'))
+
+    expect(jsonlOut).toBe(jsonOut)
+    expect(JSON.parse(jsonlOut)).toEqual({ project: 'demo', id: 'n1', status: 200, ok: true })
+  })
+
+  it('no format → human text output is unchanged', async () => {
+    const out = await captureLog(() => testNotification('demo', 'n1', undefined))
+    expect(out).toMatch(/Test webhook delivered successfully \(HTTP 200\)/)
+    expect(() => JSON.parse(out)).toThrow()
   })
 })

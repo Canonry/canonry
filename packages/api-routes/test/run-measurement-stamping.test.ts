@@ -22,7 +22,7 @@ import {
   runs,
   type DatabaseClient,
 } from '@canonry/canonry-db'
-import { apiRoutes, buildOpenApiDocument } from '../src/index.js'
+import { apiRoutes } from '../src/index.js'
 import { hashApiKey } from '../src/auth.js'
 
 const ROOT_KEY = 'cnry_runner_root'
@@ -147,6 +147,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await app.close()
+  db.$client.close()
   fs.rmSync(tmpDir, { recursive: true, force: true })
 })
 
@@ -163,6 +164,9 @@ describe('measurement plan stamping at queue time', () => {
     const row = runRow(runId)
     expect(row.measurementPlanVersionId).toBe(version.id)
     expect(row.measurementScope).toBeNull()
+    expect(row.queryBasketRevision).toBe(1)
+    // Each execution node has its own location in this multi-context plan.
+    expect(row.location).toBeNull()
 
     // A full sweep expects every frozen execution node, once per provider.
     const manifest = parseMeasurementRunManifestV1(row.measurementManifest)
@@ -173,14 +177,6 @@ describe('measurement plan stamping at queue time', () => {
     expect([...new Set(manifest.expectedSlots.map(slot => slot.provider))].sort()).toEqual(['gemini', 'openai'])
     expect([...new Set(manifest.expectedSlots.map(slot => slot.executionId))].sort())
       .toEqual(plannedPlan.executionNodes.map(node => node.stableKey).sort())
-  })
-
-  it('stamps the query basket on a full plan sweep', async () => {
-    await publish()
-    const triggered = await request('POST', '/api/v1/projects/planned/runs')
-    expect(triggered.statusCode).toBe(201)
-
-    expect(runRow((triggered.json() as { id: string }).id).queryBasketRevision).toBe(1)
   })
 
   it('leaves a planless project untouched', async () => {
@@ -301,7 +297,7 @@ describe('scoped runs', () => {
     expect((await publish()).statusCode).toBe(201)
   })
 
-  it('records the scope descriptor and narrows the manifest to the group members', async () => {
+  it('records a group probe with a manifest narrowed to its members', async () => {
     const triggered = await request('POST', '/api/v1/projects/planned/runs', {
       measurementScope: { groups: ['metro-group'] },
     })
@@ -316,15 +312,6 @@ describe('scoped runs', () => {
     expect(new Set(manifest.expectedSlots.map(slot => slot.executionId)).size).toBe(1)
     expect(manifest.expectedSlots).toHaveLength(2)
     expect(manifest.expectedSlots.length).toBeLessThan(plannedPlan.executionNodes.length * 2)
-  })
-
-  it('records a spot check as a probe so it can never stand in for a sweep', async () => {
-    const triggered = await request('POST', '/api/v1/projects/planned/runs', {
-      measurementScope: { groups: ['metro-group'] },
-    })
-    expect(triggered.statusCode).toBe(201)
-
-    const row = runRow((triggered.json() as { id: string }).id)
     expect(row.trigger).toBe('probe')
     expect((triggered.json() as { trigger: string }).trigger).toBe('probe')
 
@@ -693,46 +680,5 @@ describe('a frozen plan whose live queries were deleted', () => {
 
     const triggered = await request('POST', '/api/v1/projects/plainco/runs')
     expect(triggered.statusCode).toBe(422)
-  })
-})
-
-describe('multi-context plan runs', () => {
-  it('records no single run location, because the plan sets one per question', async () => {
-    expect((await publish()).statusCode).toBe(201)
-
-    const triggered = await request('POST', '/api/v1/projects/planned/runs')
-    expect(triggered.statusCode).toBe(201)
-
-    expect(runRow((triggered.json() as { id: string }).id).location).toBeNull()
-  })
-})
-
-describe('documented failure modes', () => {
-  it('the all-projects trigger is documented as returning a list', () => {
-    const spec = buildOpenApiDocument({ title: 'test', description: 'test' }) as {
-      paths: Record<string, Record<string, { responses: Record<string, { content?: Record<string, { schema?: { type?: string; $ref?: string } }> }> }>>
-      components: { schemas: Record<string, { type?: string }> }
-    }
-    // The route answers one row per project; documenting an object made every
-    // generated client type the batch result as a single run.
-    const schema = spec.paths['/api/v1/runs']!.post!.responses['207']!.content!['application/json']!.schema!
-    const shape = schema.$ref ? spec.components.schemas[schema.$ref.split('/').at(-1)!] : schema
-    expect(shape?.type).toBe('array')
-  })
-
-  it('the spec says the run trigger can answer 400', () => {
-    const spec = buildOpenApiDocument({ title: 'test', description: 'test' }) as {
-      paths: Record<string, Record<string, { responses: Record<string, { description?: string }> }>>
-    }
-    const responses = spec.paths['/api/v1/projects/{name}/runs']!.post!.responses
-    expect(Object.keys(responses)).toContain('400')
-    expect(responses['400']!.description).toMatch(/measurement (scope|plan)|plan/i)
-    expect(Object.keys(spec.paths['/api/v1/runs']!.post!.responses)).toContain('400')
-  })
-})
-
-describe('project fixture', () => {
-  it('seeds a project row the run routes can resolve', () => {
-    expect(db.select().from(projects).all().map(row => row.name)).toContain('planned')
   })
 })

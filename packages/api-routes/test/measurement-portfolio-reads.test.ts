@@ -196,39 +196,40 @@ async function quality(query = ''): Promise<{ status: number; body: MeasurementD
   return { status: response.statusCode, body: response.json() as MeasurementDataQualityResponse }
 }
 
-beforeEach(async () => {
-  directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-measurement-portfolio-reads-'))
-  db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
-  projectId = crypto.randomUUID()
-  db.insert(projects).values({
-    id: projectId,
-    name: 'northstar',
-    displayName: 'Northstar',
-    canonicalDomain: 'northstar.example',
-    ownedDomains: ['northstar.example'],
-    country: 'US',
-    language: 'en',
-    locations: [],
-    providers: [],
-    createdAt: NOW,
-    updatedAt: NOW,
-  }).run()
-  plan = measurementPlanV2Fixture()
-  portfolioReadWork.evaluatorBuilds = 0
-  portfolioReadWork.targetMentionChecks = 0
-
-  app = Fastify()
-  app.register(apiRoutes, { db, skipAuth: true })
-  await app.ready()
-})
-
-afterEach(async () => {
-  await app.close()
-  fs.rmSync(directory, { recursive: true, force: true })
-})
-
 describe('measurement portfolio reads', () => {
+  beforeEach(async () => {
+    directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-measurement-portfolio-reads-'))
+    db = createClient(path.join(directory, 'test.db'))
+    migrate(db)
+    projectId = crypto.randomUUID()
+    db.insert(projects).values({
+      id: projectId,
+      name: 'northstar',
+      displayName: 'Northstar',
+      canonicalDomain: 'northstar.example',
+      ownedDomains: ['northstar.example'],
+      country: 'US',
+      language: 'en',
+      locations: [],
+      providers: [],
+      createdAt: NOW,
+      updatedAt: NOW,
+    }).run()
+    plan = measurementPlanV2Fixture()
+    portfolioReadWork.evaluatorBuilds = 0
+    portfolioReadWork.targetMentionChecks = 0
+
+    app = Fastify()
+    app.register(apiRoutes, { db, skipAuth: true })
+    await app.ready()
+  })
+
+  afterEach(async () => {
+    await app.close()
+    db.$client.close()
+    fs.rmSync(directory, { recursive: true, force: true })
+  })
+
   it.each([{ aliases: [] }, { aliases: ['!!!'] }])('withholds never-mentioned totals and treats unusable stored aliases as unknown: $aliases', async ({ aliases }) => {
     plan.targets[1]!.aliases = aliases
     const versionId = seedVersion(1)

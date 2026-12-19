@@ -1,4 +1,5 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest'
+import { captureJsonl, captureLog } from './helpers/command-output.js'
 
 const mockListRuns = vi.fn()
 const mockTriggerRun = vi.fn()
@@ -9,17 +10,6 @@ vi.mock('../src/client.js', () => ({
     triggerRun: mockTriggerRun,
   }),
 }))
-
-/** Capture `process.stdout.write` (the jsonl path) rather than console.log. */
-function captureStdout(fn: () => Promise<void>): { run: Promise<void>; lines: () => string[] } {
-  let buf = ''
-  const spy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown) => {
-    buf += String(chunk)
-    return true
-  })
-  const run = fn().finally(() => spy.mockRestore())
-  return { run, lines: () => buf.split('\n').filter(Boolean) }
-}
 
 const { listRuns } = await import('../src/commands/run.js')
 
@@ -51,12 +41,11 @@ describe('listRuns --format jsonl', () => {
 
   it('emits one self-contained run per line — no envelope to unwrap', async () => {
     mockListRuns.mockResolvedValue(runRows)
-    const cap = captureStdout(() => listRuns('demo', { format: 'jsonl' }))
-    await cap.run
-    const lines = cap.lines()
+    const lines = await captureJsonl(() => listRuns('demo', { format: 'jsonl' }))
     expect(lines).toHaveLength(2)
     // Each line parses on its own.
-    const records = lines.map(l => JSON.parse(l!))
+    const records = lines.map(l => JSON.parse(l))
+    expect(records[1]).toMatchObject({ project: 'demo', id: 'run-2', trigger: 'probe' })
     expect(records.map(r => r.id)).toEqual(['run-1', 'run-2'])
     expect(records[0]).toMatchObject({
       project: 'demo',
@@ -67,41 +56,17 @@ describe('listRuns --format jsonl', () => {
     })
   })
 
-  it('tags every line with the project arg the handler received', async () => {
-    mockListRuns.mockResolvedValue(runRows)
-    const cap = captureStdout(() => listRuns('demo', { format: 'jsonl' }))
-    await cap.run
-    const records = cap.lines().map(l => JSON.parse(l!))
-    expect(records.every(r => r.project === 'demo')).toBe(true)
-  })
-
-  it('includes probe runs in the jsonl stream (no probe filtering)', async () => {
-    mockListRuns.mockResolvedValue(runRows)
-    const cap = captureStdout(() => listRuns('demo', { format: 'jsonl' }))
-    await cap.run
-    const records = cap.lines().map(l => JSON.parse(l!))
-    expect(records.map(r => r.trigger)).toContain('probe')
-  })
-
   it('writes nothing for an empty collection', async () => {
     mockListRuns.mockResolvedValue([])
-    const cap = captureStdout(() => listRuns('demo', { format: 'jsonl' }))
-    await cap.run
-    expect(cap.lines()).toHaveLength(0)
+    const lines = await captureJsonl(() => listRuns('demo', { format: 'jsonl' }))
+    expect(lines).toHaveLength(0)
   })
 
   it('prints the full envelope as one JSON document for --format json', async () => {
     mockListRuns.mockResolvedValue(runRows)
-    const logs: string[] = []
-    const origLog = console.log
-    console.log = (...args: unknown[]) => logs.push(args.join(' '))
-    try {
-      await listRuns('demo', { format: 'json' })
-    } finally {
-      console.log = origLog
-    }
+    const output = await captureLog(() => listRuns('demo', { format: 'json' }))
     // Off a terminal printJson writes the document compact, on one line.
-    expect(logs).toEqual([JSON.stringify(runRows)])
+    expect(output).toBe(JSON.stringify(runRows))
   })
 })
 
