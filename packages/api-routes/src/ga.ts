@@ -78,8 +78,9 @@ const GA_TREND_FILLING_DAYS = 2
 
 /**
  * Least-squares fit of daily AI sessions over complete GA4 days. A day counts
- * when GA4 reported the site's daily total for it, which makes a date with no
- * AI row a measured zero. Days before the project's first stored AI row are
+ * when it is in `measuredDates`, which the route limits to days GA4 reported
+ * the site's daily total for and an AI sync fetched, so a date there with no
+ * AI row is a measured zero. Days before the project's first stored AI row are
  * left out, since that history may never have been synced for AI, and so are
  * the last two UTC days. Positions keep their calendar gaps, as in
  * `linearTrend`.
@@ -2241,14 +2242,15 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
     // keeps receipts, a day after its first receipt with none was never read:
     // syncs stopped (an expired token, say) and came back for fewer days than
     // the gap. GA4 still has that day's site total, so without this a missing
-    // AI row there would read as zero AI visits. Days before the first receipt
-    // keep the coverage start the months use.
+    // AI row there would read as zero AI visits. A day before the first
+    // receipt falls back to the rule from before receipts were kept (or after
+    // they were pruned or cleared): it counts from the first stored AI row,
+    // which both helpers below already require.
     const firstAiReceipt = firstReceipts.get('ai') ?? null
     const aiReceiptDates = new Set(app.db.select({ date: gaSyncCoverage.date }).from(gaSyncCoverage)
       .where(and(eq(gaSyncCoverage.projectId, project.id), eq(gaSyncCoverage.component, 'ai'), ...dateRangeConditions(gaSyncCoverage.date, range)))
       .all().map(row => row.date))
-    const aiFetchedDates = measuredDates.filter(date => aiReceiptDates.has(date)
-      || ((firstAiReceipt === null || date < firstAiReceipt) && aiCoverageStart !== null && date >= aiCoverageStart))
+    const aiFetchedDates = measuredDates.filter(date => aiReceiptDates.has(date) || firstAiReceipt === null || date < firstAiReceipt)
     const now = new Date()
     return {
       ...series,

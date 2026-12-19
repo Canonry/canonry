@@ -1118,8 +1118,8 @@ export const ga4AiReferralDailyDtoSchema = z.object({
   /**
    * Ascending dates absent from `days` that GA4 measured as zero AI sessions:
    * GA4 reported the site's daily total for the date, an AI sync fetched it
-   * (its coverage receipt, or before receipts were kept, the AI sync's known
-   * start), it is on or after the project's first stored AI row, and it is not
+   * (it has an AI coverage receipt, or it predates the first one), it is on or
+   * after the project's first stored AI row, and it is not
    * one of the last two UTC days (still filling). The same days `trend` counts
    * as zero. Any other absent date was not measured. Optional so a newer
    * client reads an older API.
@@ -1138,11 +1138,10 @@ export const ga4AiReferralDailyDtoSchema = z.object({
   byEngine: stackedDailySeriesSchema,
   /**
    * Fitted over the window's complete GA4 days, server side so every consumer
-   * draws the same line. A day counts once GA4 reported the site's daily total
-   * for it, so a date with no AI row is a measured zero; days before the
-   * project's first stored AI row, and the last two UTC days (still filling),
-   * are left out. Null with fewer than two such days. Optional so a newer
-   * client reads an older API.
+   * draws the same line. A day counts on the same rule as `measuredZeroDates`:
+   * GA4 reported the site's daily total for it and an AI sync fetched it, so a
+   * date with no AI row there is a measured zero. Null with fewer than two
+   * such days. Optional so a newer client reads an older API.
    */
   trend: ga4AiReferralDailyTrendSchema.nullable().optional(),
   /**

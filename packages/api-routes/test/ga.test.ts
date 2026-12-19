@@ -3058,17 +3058,27 @@ describe('GA4 routes', () => {
       // as the AI sync is known to have reached, and every day since counts.
       expect(await read()).toEqual({ zeros: zerosBetween('2026-03-06', '2026-04-30'), n: 57 })
 
-      // 2. Receipts show the AI sync fetched March, then stopped for two
-      // weeks (an expired token) and came back for the second half of April.
-      // GA4 still has the site's totals for the outage, but no AI sync read
-      // those days: they hold no AI reading, not zero AI visits.
+      // 2. Receipts start on Mar 15, when the AI sync began keeping them, and
+      // syncs stop after Mar 31. A day before the first receipt is from before
+      // receipts were kept, so it still counts back to the first AI row. A day
+      // after it with no receipt was never read.
       db.insert(runs).values({ id: runId, projectId, kind: RunKinds['ga-sync'], status: RunStatuses.completed, trigger: RunTriggers.manual, createdAt: now }).run()
       const receipt = (component: string, from: string, to: string) => {
         for (const date of calendarDateRange(from, to)) {
           db.insert(gaSyncCoverage).values({ projectId, component, syncRunId: runId, date, propertyId: '999888', definition: 'v1', settled: true, syncedAt: now }).run()
         }
       }
-      receipt('ai', '2026-03-01', '2026-03-31')
+      receipt('ai', '2026-03-15', '2026-03-31')
+      // 27 March days from the first AI row on the 5th.
+      expect(await read()).toEqual({ zeros: zerosBetween('2026-03-06', '2026-03-31'), n: 27 })
+
+      // 3. Syncs stopped for two weeks (an expired token) and came back for the
+      // second half of April. A traffic-only sync during the outage kept its
+      // own receipts, which say nothing about AI. GA4 still has the site's
+      // totals for the outage, but no AI sync read those days: they hold no AI
+      // reading, not zero AI visits.
+      receipt('traffic', '2026-04-01', '2026-04-14')
+      receipt('daily', '2026-04-01', '2026-04-14')
       receipt('ai', '2026-04-15', '2026-04-30')
       const gapped = await read()
       expect(gapped.zeros).toEqual([...zerosBetween('2026-03-06', '2026-03-31'), ...zerosBetween('2026-04-15', '2026-04-30')])
@@ -3076,7 +3086,7 @@ describe('GA4 routes', () => {
       // The fitted line counts the same days: 27 in March from the 5th, 16 in April.
       expect(gapped.n).toBe(43)
 
-      // 3. A later sync backfills the outage and finds no AI visits there:
+      // 4. A later sync backfills the outage and finds no AI visits there:
       // now those days are measured zeros.
       receipt('ai', '2026-04-01', '2026-04-14')
       expect(await read()).toEqual({ zeros: zerosBetween('2026-03-06', '2026-04-30'), n: 57 })
