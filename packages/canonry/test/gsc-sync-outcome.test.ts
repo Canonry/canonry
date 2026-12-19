@@ -145,6 +145,39 @@ it.each([
   expect(refreshAccessTokenMock).toHaveBeenCalledOnce()
 })
 
+it.each([
+  ['gsc-sync', executeGscSync],
+  ['inspect-sitemap', executeInspectSitemap],
+] as const)('%s checks its run before each token refresh attempt, so no retry goes out after a cancel', async (kind, execute) => {
+  const db = setup({ kind })
+  const saveConfigPatch = vi.fn()
+  let refusal: unknown
+  refreshAccessTokenMock.mockImplementationOnce(async (_clientId: string, _secret: string, _refreshToken: string, options?: { beforeRequest?: () => void }) => {
+    // The first attempt passes the check. The cancel lands while it is out, and
+    // the client checks again before it would send the retry.
+    options?.beforeRequest?.()
+    db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: NOW }).where(eq(runs.id, 'run_1')).run()
+    try {
+      options?.beforeRequest?.()
+    } catch (err) {
+      refusal = err
+      throw err
+    }
+    return { access_token: 'fresh', expires_in: 3600 }
+  })
+  fetchSearchAnalyticsMock.mockResolvedValue([])
+  fetchAndParseSitemapMock.mockResolvedValue(['https://harborline.example.com/'])
+
+  await expect(execute(db, 'run_1', 'proj_gsc', { config: config({ tokenExpiresAt: '2020-01-01T00:00:00Z' }), saveConfigPatch })).resolves.toBe(false)
+  expect(refusal).toBeInstanceOf(SyncRunStopped)
+  // The cancelled run saves no token and asks Google for nothing else.
+  expect(saveConfigPatch).not.toHaveBeenCalled()
+  expect(fetchSearchAnalyticsMock).not.toHaveBeenCalled()
+  expect(fetchAndParseSitemapMock).not.toHaveBeenCalled()
+  expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({ status: RunStatuses.cancelled, finishedAt: NOW })
+  expect(featureCompleted()).toEqual([expect.objectContaining({ status: 'cancelled', reasonCode: 'CANCELLED_BY_USER' }), { errorCode: 'CANCELLED_BY_USER' }])
+})
+
 describe('search_console sync outcome', () => {
   it('keeps the replacement Search Console data when a cancelled request returns late', async () => {
     const db = setup({ trigger: 'scheduled' })
