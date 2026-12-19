@@ -618,10 +618,14 @@ against the previous period, as GA4 counts them): five figure slots whose labels
 are pickers (picking a figure already shown swaps the two; the choice is kept in
 this browser), and the chosen figure by day with the previous period dashed.
 Every figure and change is the API's; colour follows `gaOverviewChangeTone`,
-so a falling bounce rate reads as good news. Traffic by channel and Landing
-pages read `/ga/traffic` with the overview's own `current` start and end
-dates, so the page shows one span for a window, never the overview's complete
-days beside a rolling window through today. Under Traffic by channel,
+so a falling bounce rate reads as good news. Traffic by channel, Landing
+pages, the AI sessions chart and its sessions baseline wait for the overview,
+then read `/ga/traffic`, `/ga/ai-referral-daily` and `/ga/session-history` with
+its own `current` start and end dates, so the page shows one span for a window,
+never the overview's complete days beside a rolling window through today. The
+window rides along with the dates: `/ga/traffic` reads dates alone as the
+all-time window and can swap in the all-time summary. If the overview read
+fails, all three read the rolling window. Under Traffic by channel,
 charts and tables are closed `.visibility-disclosure` rows
 (`DisclosureRow`) that mount their detail only while open, each summary carrying
 the API's count, or "None in this period". Clicking a channel figure drills into
