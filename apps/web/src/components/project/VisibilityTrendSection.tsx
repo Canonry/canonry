@@ -646,7 +646,7 @@ function ReportChangeDialog({ project, changes, pinned, setPinned }: {
   }}>
     <Dialog.Trigger asChild>
       <button type="button" className="mt-3 flex min-h-8 w-full flex-wrap items-center gap-x-2 gap-y-1 border-t border-subtle pt-3 text-left text-label-13 text-secondary hover:text-heading focus-visible:ring-2 focus-visible:ring-mono-400 pointer-coarse:min-h-11">
-        <History size={15} aria-hidden="true" /><span className="text-label-13-strong text-primary">What changed</span>
+        <History size={15} aria-hidden="true" /><span className="text-label-13-strong text-primary">Setup changes</span>
         <span className="min-w-0 [overflow-wrap:anywhere]">{formatObservedDay(observedInstant(boundary.point.createdAt))} · {summary}</span>
         <span className="ml-auto inline-flex items-center gap-1 text-link">{pairs.length ? 'Compare answers' : 'View checks'}<ChevronRight size={15} aria-hidden="true" /></span>
       </button>
@@ -662,7 +662,7 @@ function ReportChangeDialog({ project, changes, pinned, setPinned }: {
       }}>
         <div className="evidence-modal-header">
           <div className="min-w-0 flex-1">
-            <Dialog.Title className="text-heading-16 text-heading">What changed</Dialog.Title>
+            <Dialog.Title className="text-heading-16 text-heading">Setup changes</Dialog.Title>
             <Dialog.Description className="mt-1 text-copy-13 text-secondary [overflow-wrap:anywhere]">{[reportScopeLabel(selection.scope), selection.market?.label, REPORT_CLASS_LABEL[population.queryClass]].filter(Boolean).join(' · ')}</Dialog.Description>
           </div>
           <Dialog.Close asChild><Button variant="ghost" size="icon" aria-label="Close comparison"><X size={16} /></Button></Dialog.Close>
@@ -716,7 +716,7 @@ function ScopedReportChanges(props: ReportTrendProps) {
   if (!latest) return null
   return <details className="av-wc mt-2">
     <summary>
-      <span className="inline-flex items-center gap-2 text-label-13-strong text-primary"><History size={15} aria-hidden="true" />What changed</span>
+      <span className="inline-flex items-center gap-2 text-label-13-strong text-primary"><History size={15} aria-hidden="true" />Setup changes</span>
       <span className="av-wc-summary av-wc-when-closed">{formatObservedDay(observedInstant(latest.point.createdAt))} · {latest.reason}</span>
       <span className="av-wc-toggle"><span className="av-wc-when-closed">View checks ▸</span><span className="av-wc-when-open">Hide ▴</span></span>
     </summary>
@@ -1902,7 +1902,7 @@ function notSameQueriesSummary(shift: QuerySetShift): string {
     : `${QUERIES_CHANGED_LABEL}: the first and latest points have answers for ${shift.firstCount} and ${shift.latestCount} queries, so the change compares different queries.`
 }
 
-// ── What changed ──
+// ── Setup changes ──
 
 interface ChangeTableRow {
   key: string
@@ -1941,7 +1941,7 @@ function presetHelp(row: ModelChangeRow, latestServedIds: readonly string[] | nu
 }
 
 /**
- * "What changed": every query-set and model change in the window, one line
+ * "Setup changes": every query-set and model change in the window, one line
  * collapsed and a table by engine when opened, each change dated by the first
  * sweep that measured it. Replaces the always-open model evidence list and the
  * query-set caption. The notices that qualify a change (before this date
@@ -2088,7 +2088,7 @@ function WhatChanged({
   return (
     <details className="av-wc">
       <summary>
-        <span className="av-card-title">What changed</span>
+        <span className="av-card-title">Setup changes</span>
         <span className="av-wc-summary av-wc-when-closed">{summary}</span>
         <span className="av-wc-toggle">
           <span className="av-wc-when-closed">{rowCount > 0 ? `Show all ${rowCount}` : 'Details'} <span aria-hidden="true">▸</span></span>
@@ -2143,7 +2143,7 @@ function WhatChanged({
  * Name the affected engines up front and keep the selected and served model
  * names together. A substitution means the engine answered with a different
  * model from the one selected. A Perplexity preset never gets one (decision 5);
- * its served model shows in What changed instead.
+ * its served model shows in Setup changes instead.
  */
 function SubstitutionRows({ substitutions }: { substitutions: ReturnType<typeof substitutedModels> }) {
   if (substitutions.length === 0) return null
@@ -2439,7 +2439,7 @@ export function VisibilityTrendSection({
   )
   const modelPointers = useMemo(() => (data ? readModelPointerChanges(data) : {}), [data])
   // A recorded update is the banner above the readout. An engine on a moving
-  // model id with none on record gets its own quieter note in What changed.
+  // model id with none on record gets its own quieter note in Setup changes.
   // Both name engines as the rest of the page does ("OpenAI").
   const modelChangeNotice = useMemo(
     () => buildModelChangeNotice(modelPointers, { engineName: providerDisplayName }),
@@ -2778,7 +2778,7 @@ export function VisibilityTrendSection({
           </div>
           {both && signalLegend.legend}
           {/* Per-engine key with each line's most recent value. Model names
-              live in What changed and the point tooltips, not here. */}
+              live in Setup changes and the point tooltips, not here. */}
           {byProviderMode && series.length > 0 && (
             <ul className="visibility-legend" aria-label="Engines">
               {trend.series.map((key, i) => {

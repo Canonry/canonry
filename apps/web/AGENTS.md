@@ -437,8 +437,8 @@ points, leaves them comparable. A point's
 and the response carries no set size: a point that mixes sweeps counts only
 the queries its first and last sweeps differ by (`QuerySetShift.moves`), never
 a sum over the changes between them. Model
-names live in "What changed" and the point tooltips, never the legend. "What
-changed" (`modelChangeRows`, `querySetChanges` in `lib/visibility-trend-helpers.ts`)
+names live in "Setup changes" and the point tooltips, never the legend. "Setup
+changes" (`modelChangeRows`, `querySetChanges` in `lib/visibility-trend-helpers.ts`)
 lists query-set and model changes by engine, collapsed to one line; a Perplexity
 preset (an id without "/") never gets the amber substitution row, and its served
 model rides on its row instead. Model notes name engines as the page does
@@ -1129,7 +1129,7 @@ The schedule editor defaults a new schedule to the browser timezone, displays th
 - "/" is named Overview in the sidebar, mobile menu, breadcrumb root and page title. Its mobile context label is Portfolio. "Projects" is the project list at `/projects`. The sidebar footer keeps product links, and the version shows once, in the lockup.
 - Follow Home A. Outside embeds put one full-width Project trends chart above a flat Projects table. Load up to three non-brand visibility reports, keep selections stable across table filters and preserve the 100-run ceiling and exclusions. Join comparable checks only. Use dots for isolated observations alongside comparable lines. Default to individual columns only when no pair is comparable. Keep dense columns scrollable within the plot. Keep the two non-brand rates side by side. Competitors cited covers all queries. Keep branded sentiment and changes in the row details.
 - Portfolio reads use `/projects/:name/overview-summary`; project-detail analytics keep `/overview`. The compact cache retains its `project-overview-slim` identity and supplies the sidebar's recorded citation status.
-- Overview's "What changed" is contracts `portfolioWhatChangedItems`, the roll-up `canonry overview --all` prints too:
+- Overview's "What changed" (lost and gained mentions and citations; AI Visibility's setup box is "Setup changes") is contracts `portfolioWhatChangedItems`, the roll-up `canonry overview --all` prints too:
   - each project's rows come from its overview summary's `whatChanged` counts, one row per signal (mentions apart from citations, each query counted once per direction): losses alone keep their red row, gains alone get a positive row, and both share one row toned by the larger count;
   - runs in progress are counted from the polled run list (`isWhatChangedActiveRun`);
   - then one row names the projects that were compared and changed on neither signal, then one names any project whose overview failed (never the all-clear);

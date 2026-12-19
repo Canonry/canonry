@@ -110,7 +110,7 @@ const TWO_BUCKETS_CHANGE: WindowChange = {
   mentionShare: { first: 0.25, latest: 0.75, delta: 0.5 },
 }
 
-/** The "What changed" disclosure under the trend card. */
+/** The "Setup changes" disclosure under the trend card. */
 function whatChanged(): HTMLElement {
   return document.querySelector<HTMLElement>('details.av-wc')!
 }
@@ -729,7 +729,7 @@ test('says nothing about served models when the API omits them', async () => {
 
   renderSection()
 
-  await screen.findByText('What changed')
+  await screen.findByText('Setup changes')
   expect(screen.queryByText(/Model substitutions/, { selector: 'summary' })).toBeNull()
 })
 
@@ -770,7 +770,7 @@ test('hides model details and sweep commentary when there are no model changes',
   renderSection(['competitor.com'])
 
   await screen.findByRole('list', { name: 'Engines' })
-  expect(screen.queryByText('What changed')).toBeNull()
+  expect(screen.queryByText('Setup changes')).toBeNull()
   expect(screen.queryByText('Setup changed')).toBeNull()
   expect(screen.queryByText(/Model substitutions/, { selector: 'summary' })).toBeNull()
   expect(screen.queryByText('Only one check so far. The trend line fills in after the next run.')).toBeNull()

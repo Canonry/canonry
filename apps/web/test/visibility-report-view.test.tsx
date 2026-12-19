@@ -1021,7 +1021,7 @@ describe('shared production visibility view', () => {
     const explanation = document.getElementById(chart.getAttribute('aria-describedby')!)!
     expect(explanation.textContent).toContain(state === 'definition-changed' ? 'changes to what was measured' : state === 'model-changed' ? 'engines or models changed or could not be verified' : 'Older runs lack')
     if (state === 'model-changed') {
-      expect(screen.getByText('What changed').closest('summary')!.textContent).toContain('Engines or models changed or could not be verified.')
+      expect(screen.getByText('Setup changes').closest('summary')!.textContent).toContain('Engines or models changed or could not be verified.')
     }
     expect(explanation.textContent).toContain('Missing citation results mean the saved evidence is incomplete.')
     expect(screen.getByRole('button', { name: /Missing citation results mean the saved evidence is incomplete\./ })).toBeTruthy()
@@ -1078,7 +1078,7 @@ describe('shared production visibility view', () => {
     expect(requests.map(request => request.searchParams.get('runId')).sort()).toEqual(['run-0', 'run-1'])
     expect(requests.some(request => request.searchParams.has('queryKey'))).toBe(false)
     fireEvent.click(trigger)
-    const panel = within(await screen.findByRole('dialog', { name: 'What changed' }))
+    const panel = within(await screen.findByRole('dialog', { name: 'Setup changes' }))
     expect(await panel.findByText('North Tower is two blocks from the station.')).toBeTruthy()
     expect(await panel.findByText('West Tower has the nearest station.')).toBeTruthy()
     const [before, after] = panel.getAllByRole('article')
