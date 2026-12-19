@@ -31,6 +31,7 @@ async function host(
   timers: Array<{ kind: SchedulableRunKind; minute: number }>,
   google: CanonryConfig['google'],
   beforeScheduledPost?: () => Promise<void>,
+  bing?: CanonryConfig['bing'],
 ) {
   vi.setSystemTime(new Date(start))
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-scheduled-sync-server-'))
@@ -60,7 +61,7 @@ async function host(
   vi.stubEnv('CANONRY_DISABLE_UPDATE_CHECK', '1')
   vi.stubEnv('CANONRY_AGENT_DISABLED', '1')
   const configPath = path.join(tmp, 'config.yaml')
-  const config: CanonryConfig = { apiUrl: 'http://127.0.0.1', database, apiKey, providers: {}, google }
+  const config: CanonryConfig = { apiUrl: 'http://127.0.0.1', database, apiKey, providers: {}, google, ...(bing ? { bing } : {}) }
   fs.writeFileSync(configPath, JSON.stringify(config))
   const app = await createServer({ config, configPath, db, logger: false, scheduleSpreadMs: 0 })
   cleanup.push(() => app.close())
@@ -165,6 +166,42 @@ it('keeps queued GBP work across a legacy edit and switches to dedicated runs on
   fireTwice(bundle.kind, '2026-12-01T06:17:00.000Z')
   await vi.waitFor(() => expect(responses).toHaveLength(17))
   expect(receipt()?.dueAt).toBe(slot)
+})
+
+it('does not run a waiting combined Bing sync when a dedicated schedule is created and removed', async () => {
+  const blocked = Promise.withResolvers<void>()
+  const kind = RunKinds['bing-sync']
+  const bing = {
+    connections: [{
+      domain: 'example.test', apiKey: 'synthetic-bing-key', siteUrl: 'https://example.test/',
+      createdAt: start, updatedAt: start,
+    }],
+  }
+  const { app, db, fireTwice, responses } = await host([bundle], undefined, () => blocked.promise, bing)
+  const receipt = () => db.select().from(scheduledRefreshes).where(eq(scheduledRefreshes.kind, kind)).get()
+  const bingRuns = () => db.select().from(runs).where(eq(runs.kind, kind)).all()
+  const url = '/api/v1/projects/example/schedule'
+  const headers = { authorization: `Bearer ${apiKey}` }
+  const slot = '2026-12-01T00:17:00.000Z'
+  try {
+    fireTwice(bundle.kind, slot)
+    await vi.waitFor(() => expect(receipt()).toMatchObject({ dueAt: slot, startedAt: expect.any(String), finishedAt: null }))
+    const saved = await app.inject({ method: 'PUT', url, headers, payload: { kind, preset: 'daily' } })
+    expect(saved.statusCode, saved.body).toBe(201)
+    const removed = await app.inject({ method: 'DELETE', url: `${url}?kind=${kind}`, headers })
+    expect(removed.statusCode).toBe(204)
+    // The queue has admitted the combined sync, but the sync has not reached Bing.
+    // Removing the dedicated timer must not let that waiting job continue.
+    expect(receipt()).toMatchObject({ dueAt: slot, startedAt: expect.any(String), finishedAt: expect.any(String) })
+  } finally {
+    blocked.resolve()
+  }
+  await vi.waitFor(() => expect(responses.some(row => row.url.endsWith('/bing/sync'))).toBe(true))
+  expect(bingRuns()).toEqual([])
+  expect(responses.find(row => row.url.endsWith('/bing/sync'))).toMatchObject({
+    status: 409,
+    body: { error: { code: 'CONFLICT', message: expect.stringContaining('no longer current') } },
+  })
 })
 
 it('does not revive pending bundled work when a dedicated timer takes over and is removed', async () => {

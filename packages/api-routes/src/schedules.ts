@@ -293,6 +293,8 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
 
       // A later pause or deletion hands the job back on the next bundle
       // occurrence. Keep the old receipt so the same slot cannot be replayed.
+      // The queue can mark that receipt started while its Bing job is still
+      // waiting, so finish it too. The waiting claim then stops before Bing.
       const takesOver = enabledBool && isRefreshKind(kind) && (
         values.integrationEnabled !== null || tx.select({ id: legacySchedules.id }).from(legacySchedules).where(and(
           eq(legacySchedules.projectId, project.id), eq(legacySchedules.kind, SchedulableRunKinds['data-refresh']), eq(legacySchedules.integrationEnabled, false),
@@ -302,7 +304,7 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
         tx.update(scheduledRefreshes).set({ finishedAt: now }).where(and(
           eq(scheduledRefreshes.projectId, project.id), eq(scheduledRefreshes.kind, kind),
           ne(scheduledRefreshes.scheduleId, scheduleId),
-          isNull(scheduledRefreshes.startedAt), isNull(scheduledRefreshes.finishedAt),
+          isNull(scheduledRefreshes.finishedAt),
         )).run()
       }
 
