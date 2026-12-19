@@ -138,9 +138,9 @@ export interface ModelTransitionVm {
 }
 
 /**
- * Why a saved query has no answer to show: no check has run yet, checks ran but
- * none asked this query, or it was answered before but not in the latest check
- * (only the embed reads the latest check alone).
+ * Why a saved query has no answer to show: no check has run yet, the query was
+ * added after the latest check finished, or the latest check has no answer for
+ * it (it may have asked and got none, or left out a query answered before).
  */
 export type PendingReason = 'no-check-yet' | 'not-asked-yet' | 'not-in-latest-check'
 

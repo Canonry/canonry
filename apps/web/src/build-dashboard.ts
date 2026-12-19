@@ -417,13 +417,17 @@ export function buildEvidenceFromTimeline(
   }
 
   // Show saved queries with no answer in the selected scope, saying why. The
-  // history scope shows every answered query, so only the latest scope can
-  // leave out a query that was answered before.
-  const answeredBefore = new Set(timeline.filter(entry => entry.runs.length > 0).map(entry => entry.query))
+  // latest check may have asked any query that existed before it finished and
+  // got no answer (failed engine calls store none), so only a query added once
+  // it had finished has provably not been checked. Any other query says it had
+  // no answer in the latest check, which is always true.
+  const latestCheckFinishedAt = latestRunDetails.length > 0 && latestRunDetails.every(run => run.finishedAt)
+    ? Math.max(...latestRunDetails.map(run => Date.parse(run.finishedAt!)))
+    : Number.NaN
   for (const q of savedQueries) {
     if (seenQueries.has(q.query)) continue
     const pendingReason: PendingReason = latestRunDetails.length === 0 ? 'no-check-yet'
-      : answeredBefore.has(q.query) ? 'not-in-latest-check' : 'not-asked-yet'
+      : Date.parse(q.createdAt) >= latestCheckFinishedAt ? 'not-asked-yet' : 'not-in-latest-check'
     const skipped = pendingReason === 'not-in-latest-check'
     const awaiting = skipped ? 'No answer in the latest check' : 'Awaiting first check'
     results.push({

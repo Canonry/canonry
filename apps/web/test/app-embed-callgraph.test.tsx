@@ -397,8 +397,8 @@ test('setup answers use only the selected run when there is no whole-project bas
   // The pending non-brand query must not hide the only measured class.
   // A second configured provider returned no answer during this partial run.
   await screen.findByText('dental implants near me')
-  // The only check did not ask this saved query, so opening it says it has
-  // not been checked yet, not that a check left it without an answer.
+  // This saved query was added as the only check finished, so opening it says
+  // it has not been checked yet, not that a check left it without an answer.
   fireEvent.click(screen.getByRole('button', { name: 'dental implants near me' }))
   expect(screen.getByText('Not checked yet. Answers will appear after the next check.')).toBeTruthy()
   expect(screen.queryByText('No answer in the latest check.')).toBeNull()
