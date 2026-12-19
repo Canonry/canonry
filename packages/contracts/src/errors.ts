@@ -281,8 +281,10 @@ export function runInProgress(projectName: string, kind = 'answer-visibility', a
 }
 
 /**
- * A run stopped before it stored anything: a caller cancelled it, or a newer
- * run of the same work superseded it. `details.reason` says which.
+ * A run that stopped before it finished: a caller cancelled it, or a newer run
+ * of the same work superseded it. `details.reason` says which. The message says
+ * what the run kept: some syncs stop before they store anything, and a GA4 sync
+ * keeps what it saved before the cancel.
  */
 export function runCancelled(runId: string, message: string, details?: Record<string, unknown>): AppError {
   return new AppError('RUN_CANCELLED', message, 409, { runId, ...details })
