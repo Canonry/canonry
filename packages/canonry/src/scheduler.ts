@@ -59,7 +59,7 @@ export const SCHEDULE_SPREAD_MS = 120_000
 
 /** A live server retries a calendar GBP start that failed this often... */
 const GBP_START_RETRY_MS = 60_000
-/** ...until this long after the run was queued. Then it fails the run. */
+/** ...until this long after the run was queued, or the timer's next occurrence if sooner. Then it fails the run. */
 const GBP_START_RETRY_WINDOW_MS = 10 * 60_000
 
 /** Sweeps keep their exact minute: someone picked it. Everything else spreads. */
@@ -373,22 +373,24 @@ export class Scheduler {
     ])).digest('hex')
   }
 
-  /** Whether a queued calendar GBP run is still bound to the grant, locations
-   * and occurrence it was admitted for, so a restart can resume it. */
-  private canResumeGbpSync(runId: string, projectId: string): boolean {
+  /** When a queued calendar GBP run is still bound to the grant, locations and
+   * occurrence it was admitted for, so a restart can resume it: the time of
+   * the timer's next occurrence, whose claim ends that binding. Else null. */
+  private gbpResumableUntil(runId: string, projectId: string): number | null {
     const row = this.db.select({ schedule: schedules, domain: projects.canonicalDomain }).from(schedules)
       .innerJoin(projects, eq(projects.id, schedules.projectId)).where(and(
         eq(schedules.projectId, projectId), eq(schedules.kind, SchedulableRunKinds['gbp-sync']),
         eq(schedules.enabled, true), isNotNull(schedules.calendarDispatch),
       )).get()
     const schedule = row?.schedule
-    return !!row && !!schedule?.calendarDispatch && !!scheduleRecurrence(schedule)
-      && !!schedule.nextRunAt && Date.parse(schedule.nextRunAt) > Date.now()
-      && schedule.calendarDispatch === this.gbpDispatchKey(schedule, runId, row.domain)
+    const nextRunAt = storedRunAt(schedule?.nextRunAt)
+    if (!row || !schedule?.calendarDispatch || !scheduleRecurrence(schedule) || !nextRunAt) return null
+    const until = Date.parse(nextRunAt)
+    return until > Date.now() && schedule.calendarDispatch === this.gbpDispatchKey(schedule, runId, row.domain) ? until : null
   }
 
   resumeGbpSync(runId: string, projectId: string): boolean {
-    if (!this.callbacks.onGbpSyncRequested || !this.canResumeGbpSync(runId, projectId)) return false
+    if (!this.callbacks.onGbpSyncRequested || this.gbpResumableUntil(runId, projectId) === null) return false
     this.callbacks.onGbpSyncRequested(runId, projectId)
     return true
   }
@@ -398,7 +400,8 @@ export class Scheduler {
    * blocks every later occurrence of the timer, so fail it. A calendar GBP run
    * that a restart can still resume (see resumeGbpSync) gets retries instead:
    * once a minute while this server runs, until ten minutes after it was
-   * queued. A stopped scheduler leaves it queued for the next boot.
+   * queued or the timer's next occurrence, whichever is first. A stopped
+   * scheduler leaves it queued for the next boot.
    */
   failUnstartedSync(runId: string, projectId: string, kind: typeof RunKinds['gbp-sync'] | typeof RunKinds['ads-sync'], err: unknown): void {
     if (kind === RunKinds['ads-sync']) {
@@ -406,19 +409,27 @@ export class Scheduler {
       return
     }
     try {
-      if (this.canResumeGbpSync(runId, projectId) && this.keepGbpStart(runId, projectId, err)) return
+      const until = this.gbpResumableUntil(runId, projectId)
+      if (until !== null && this.keepGbpStart(runId, projectId, until, err)) return
     } catch (check) {
       log.warn('gbp-sync.resume-check-failed', { projectId, runId, error: describeError(check) })
     }
     failUnclaimedRun(this.db, runId, projectId, kind, FeatureNames.gbp, 'sync', err)
   }
 
-  /** Whether a resumable calendar GBP run stays queued: for the next boot, or for a retry here. */
-  private keepGbpStart(runId: string, projectId: string, err: unknown): boolean {
+  /**
+   * Whether a resumable calendar GBP run stays queued: for the next boot, or
+   * for a retry here. A retry must come before the timer's next occurrence
+   * (`until`). That occurrence finds the run still queued, so it starts no
+   * run, and its claim ends the binding, so the retry could only fail the
+   * run. Failing it now lets that occurrence start a run of its own.
+   */
+  private keepGbpStart(runId: string, projectId: string, until: number, err: unknown): boolean {
     if (this.stopped) return true
     const unstarted = syncRunInState(runId, projectId, RunKinds['gbp-sync'], RunStatuses.queued)
     const run = this.db.select({ createdAt: runs.createdAt }).from(runs).where(unstarted).get()
     if (!run || Date.now() - Date.parse(run.createdAt) >= GBP_START_RETRY_WINDOW_MS) return false
+    if (Date.now() + GBP_START_RETRY_MS >= until) return false
     clearTimeout(this.gbpStartRetries.get(runId))
     const retry = setTimeout(() => {
       this.gbpStartRetries.delete(runId)

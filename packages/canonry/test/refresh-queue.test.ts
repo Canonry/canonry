@@ -711,7 +711,10 @@ test.each([SchedulableRunKinds['gbp-sync'], SchedulableRunKinds['ads-sync']] as 
 )
 
 /** A due calendar GBP timer whose start fails until `handoff` lets it through. */
-function calendarGbpStart(handoff: (runId: string, projectId: string) => void) {
+function calendarGbpStart(
+  handoff: (runId: string, projectId: string) => void,
+  timer: { recurrence?: { everyDays: number; startDate: string; time: string }; nextRunAt?: string; bootAt?: string } = {},
+) {
   const { db, revision } = setup()
   db.insert(gbpLocations).values({
     id: 'loc', projectId: 'p', accountName: 'accounts/1', locationName: 'locations/1',
@@ -719,8 +722,8 @@ function calendarGbpStart(handoff: (runId: string, projectId: string) => void) {
   }).run()
   db.insert(schedules).values({
     id: 'gbp', projectId: 'p', kind: SchedulableRunKinds['gbp-sync'], enabled: true, integrationEnabled: false,
-    cronExpr: '', recurrence: { everyDays: 14, startDate: '2026-09-23', time: '04:00' },
-    timezone: 'UTC', nextRunAt: due, createdAt: now, updatedAt: now,
+    cronExpr: '', recurrence: timer.recurrence ?? { everyDays: 14, startDate: '2026-09-23', time: '04:00' },
+    timezone: 'UTC', nextRunAt: timer.nextRunAt ?? due, createdAt: now, updatedAt: now,
   }).run()
   const scheduler = new Scheduler(db, {
     onRunCreated: vi.fn(), onDataRefreshRequested: vi.fn(), getRefreshRevision: revision,
@@ -728,6 +731,7 @@ function calendarGbpStart(handoff: (runId: string, projectId: string) => void) {
   })
   onTestFinished(() => scheduler.stop())
   const gbpRuns = () => db.select().from(runs).where(eq(runs.kind, SchedulableRunKinds['gbp-sync'])).orderBy(runs.createdAt).all()
+  if (timer.bootAt) vi.setSystemTime(new Date(timer.bootAt))
   scheduler.start()
   const [queued] = gbpRuns()
   expect(queued).toMatchObject({ status: RunStatuses.queued, startedAt: null })
@@ -770,6 +774,32 @@ test('a calendar GBP start that keeps failing fails its run ten minutes after it
   scheduler.start()
   expect(handoff).toHaveBeenCalledTimes(12)
   expect(gbpRuns().map(row => row.status)).toEqual([RunStatuses.failed, RunStatuses.queued])
+})
+
+test('a calendar GBP start stops retrying before the next occurrence, so that occurrence starts its own run', () => {
+  // A daily 04:00 timer that missed yesterday's slot, caught up at boot at 03:55:30.
+  const handoff = vi.fn<(runId: string, projectId: string) => void>(busy)
+  const { db, gbpRuns, runId } = calendarGbpStart(handoff, {
+    recurrence: { everyDays: 1, startDate: '2026-09-22', time: '04:00' },
+    nextRunAt: '2026-09-22T04:00:00.000Z', bootAt: '2026-09-23T03:55:30.000Z',
+  })
+  expect(db.select().from(schedules).where(eq(schedules.id, 'gbp')).get()?.nextRunAt).toBe('2026-09-23T04:00:00.000Z')
+  // Retries at 03:56:30, 03:57:30, 03:58:30 and 03:59:30 fail. The next would
+  // come after 04:00, so the run fails now.
+  vi.advanceTimersByTime(4 * 60_000)
+  expect(handoff).toHaveBeenCalledTimes(5)
+  expect(gbpRuns()).toEqual([expect.objectContaining({
+    id: runId, status: RunStatuses.failed, finishedAt: expect.any(String), error: expect.stringContaining('SQLITE_BUSY'),
+  })])
+  // The 04:00 occurrence reserves a run of its own and starts it.
+  handoff.mockImplementation(() => {})
+  vi.advanceTimersByTime(30_000)
+  expect(handoff).toHaveBeenCalledTimes(6)
+  const [failed, started] = gbpRuns()
+  expect(handoff).toHaveBeenLastCalledWith(started?.id, 'p')
+  expect([failed?.id, failed?.status, started?.status]).toEqual([runId, RunStatuses.failed, RunStatuses.queued])
+  vi.advanceTimersByTime(60 * 60_000)
+  expect(handoff).toHaveBeenCalledTimes(6)
 })
 
 test.each([
