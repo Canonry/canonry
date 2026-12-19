@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import { and, asc, eq, inArray, isNull, ne } from 'drizzle-orm'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
-import { allSchedules, scheduledRefreshes, schedules as legacySchedules, scheduleTableForKind, seoProfiles, trafficSources, type DatabaseClient } from '@canonry/canonry-db'
+import { allSchedules, carryScheduledRefreshes, scheduledRefreshes, schedules as legacySchedules, scheduleTableForKind, seoProfiles, trafficSources, type DatabaseClient } from '@canonry/canonry-db'
 import {
   ADS_WRITE_SCOPE,
   GOOGLE_MARKETING_LIVE_READ_SCOPE,
@@ -273,6 +273,9 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
           const actual = tx.select().from(schedules).where(eq(schedules.id, existing.id)).get()
           throw scheduleVersionConflict(expectedUpdatedAt ?? existing.updatedAt, actual?.updatedAt ?? null)
         }
+        // A save that keeps the timer running keeps the refreshes it already
+        // fired. A pause leaves them on the old version, so the queue drops them.
+        if (refresh && enabledBool && isScheduleEnabled(existing)) carryScheduledRefreshes(tx, existing.id, existing.updatedAt, now)
       } else {
         const insert = tx.insert(schedules).values({
           id: scheduleId,

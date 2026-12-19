@@ -3,7 +3,7 @@ import cron, { type ScheduledTask } from 'node-cron'
 import { and, eq, inArray, isNotNull, isNull, lte, notExists, or, sql } from 'drizzle-orm'
 import { queueRunIfProjectIdle, reconciledRunAt, nextRunFromCron, nextRunFromSchedule, ensureCurrentQueryBasketRevision, hasOutstandingProviderBatch, latestQueryBasketRevision, schedulerRunsCron } from '@canonry/canonry-api-routes'
 import type { DatabaseClient } from '@canonry/canonry-db'
-import { allSchedules, gbpLocations, schedules, scheduleTableForKind, projects, runs, siteCrawlRunRequests } from '@canonry/canonry-db'
+import { allSchedules, carryScheduledRefreshes, gbpLocations, schedules, scheduleTableForKind, projects, runs, siteCrawlRunRequests } from '@canonry/canonry-db'
 import type { CalendarRecurrence, ProviderName, ProviderRouteFamily, LocationContext, SchedulableRunKind } from '@canonry/canonry-contracts'
 import {
   SchedulableRunKinds,
@@ -461,13 +461,16 @@ export class Scheduler {
       const current = tx.select({ updatedAt: table.updatedAt, recurrence: table.recurrence }).from(table)
         .where(eq(table.id, schedule.id)).get()
       if (!current) return
+      const updatedAt = nextScheduleUpdatedAt(current.updatedAt)
       tx.update(table).set({
         ...timing,
         // A cron stamp identifies the writer across rollback. It can never
         // match the digest required to resume a calendar GBP admission.
         calendarDispatch: !current.recurrence && timing.lastRunAt ? timing.lastRunAt : undefined,
-        updatedAt: nextScheduleUpdatedAt(current.updatedAt),
+        updatedAt,
       }).where(eq(table.id, schedule.id)).run()
+      // Timing bookkeeping is not an operator edit: keep the timer's queued refreshes.
+      carryScheduledRefreshes(tx, schedule.id, current.updatedAt, updatedAt)
     })
   }
 

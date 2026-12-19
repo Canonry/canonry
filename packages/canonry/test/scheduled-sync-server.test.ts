@@ -168,6 +168,29 @@ it('keeps queued GBP work across a legacy edit and switches to dedicated runs on
   expect(receipt()?.dueAt).toBe(slot)
 })
 
+it.each([
+  ['an unchanged save', { cron: '17 */6 * * *' }, 9],
+  ['a cadence change', { preset: 'weekly' }, 9],
+  ['a pause', { cron: '17 */6 * * *', enabled: false }, 3],
+] as const)('keeps the refreshes a fired bundle queued across %s only while it stays enabled', async (_, change, sent) => {
+  const blocked = Promise.withResolvers<void>()
+  const { app, db, fireTwice, responses } = await host([bundle], undefined, () => blocked.promise)
+  const receipts = () => db.select().from(scheduledRefreshes).all()
+  try {
+    fireTwice(bundle.kind, '2026-12-01T00:17:00.000Z')
+    // Three dispatches hold every queue slot; six refreshes wait behind them.
+    await vi.waitFor(() => expect(receipts().filter(row => row.startedAt)).toHaveLength(3))
+    const saved = await app.inject({
+      method: 'PUT', url: '/api/v1/projects/example/schedule', headers: { authorization: `Bearer ${apiKey}` },
+      payload: { kind: bundle.kind, ...change },
+    })
+    expect(saved.statusCode, saved.body).toBe(200)
+  } finally { blocked.resolve() }
+  await vi.waitFor(() => expect(receipts().filter(row => !row.finishedAt)).toHaveLength(0))
+  expect(responses).toHaveLength(sent)
+  expect(receipts().filter(row => row.startedAt)).toHaveLength(sent)
+})
+
 it('does not run a waiting combined Bing sync when a dedicated schedule is created and removed', async () => {
   const blocked = Promise.withResolvers<void>()
   const kind = RunKinds['bing-sync']

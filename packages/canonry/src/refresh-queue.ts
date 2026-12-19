@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { and, eq, getViewSelectedFields, inArray, isNotNull, isNull, lte, ne, notInArray, or, type SQL } from 'drizzle-orm'
 import { conflict, describeError, isRefreshKind, isScheduleEnabled, refreshKinds, serializeRunError, RunStatuses, RunTriggers, SchedulableRunKinds, type RefreshKind, type RunKind, type SchedulableRunKind } from '@canonry/canonry-contracts'
-import { allSchedules, projects, runs, scheduledRefreshes as receipts, schedules, scheduleTableForKind, type DatabaseClient } from '@canonry/canonry-db'
+import { allSchedules, carryScheduledRefreshes, projects, runs, scheduledRefreshes as receipts, schedules, scheduleTableForKind, type DatabaseClient } from '@canonry/canonry-db'
 import { deferUntilBingLaneIdle } from './bing-job-lane.js'
 import type { CanonryConfig } from './config.js'
 import { credentialGateKey } from './inspect-rate-gate.js'
@@ -63,10 +63,7 @@ export function reserveRefreshes(
   const kinds = isRefreshKind(schedule.kind) ? [schedule.kind] : refreshKinds
   // Timer bookkeeping is not an operator edit. Keep the oldest outstanding
   // request in its queue position while coalescing ticks from this same timer.
-  tx.update(receipts).set({ scheduleVersion: schedule.updatedAt }).where(and(
-    eq(receipts.scheduleId, schedule.id), eq(receipts.projectId, projectId),
-    eq(receipts.scheduleVersion, previousVersion), isNull(receipts.finishedAt),
-  )).run()
+  carryScheduledRefreshes(tx, schedule.id, previousVersion, schedule.updatedAt)
   let reserved = false
   for (const kind of kinds) {
     const other = timer(tx, projectId, bundle ? kind : SchedulableRunKinds['data-refresh'])
