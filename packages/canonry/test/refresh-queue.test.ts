@@ -610,6 +610,59 @@ test('a refresh whose claim meets a sync that started after the queue checked wa
   } finally { queue.stop() }
 })
 
+test('a refresh that frees its slot before its coverage sweep frees it once, so at most three syncs run', async () => {
+  const { db, scheduler, revision, bundle, config } = setup()
+  bundle()
+  scheduler.start()
+  const syncs = new Map<RefreshKind, PromiseWithResolvers<void>>()
+  const sweeps = new Map<RefreshKind, PromiseWithResolvers<void>>()
+  const seen: RefreshKind[] = []
+  const queue: RefreshQueue = new RefreshQueue(db, revision, async (name, kind) => {
+    expect(queue.claim(name, kind)).toBe(true)
+    const sync = Promise.withResolvers<void>()
+    const sweep = Promise.withResolvers<void>()
+    syncs.set(kind, sync)
+    sweeps.set(kind, sweep)
+    // As the server's GSC chain does: the sync ends, frees the slot, then sweeps coverage outside the queue.
+    queue.track(sync.promise.then(() => {
+      queue.releaseSlot()
+      return sweep.promise
+    }))
+    seen.push(kind)
+  }, config)
+  const settle = async () => {
+    for (let step = 0; step < 5; step++) {
+      await vi.advanceTimersByTimeAsync(0)
+      await new Promise(resolve => setImmediate(resolve))
+    }
+  }
+  try {
+    queue.wake()
+    await settle()
+    expect(seen).toHaveLength(3)
+    const [first, second] = seen as [RefreshKind, RefreshKind]
+    syncs.get(first)!.resolve()
+    await settle()
+    // Its slot went to the next refresh while its sweep runs.
+    expect(seen).toHaveLength(4)
+    sweeps.get(first)!.resolve()
+    await settle()
+    // The worker settled with its slot already free: three syncs run, and no fourth starts.
+    expect(seen).toHaveLength(4)
+    // Control: a sync that ends frees one slot, which admits exactly one more refresh.
+    syncs.get(second)!.resolve()
+    await settle()
+    expect(seen).toHaveLength(5)
+  } finally {
+    for (const kind of seen) {
+      syncs.get(kind)!.resolve()
+      sweeps.get(kind)!.resolve()
+    }
+    await settle()
+    queue.stop()
+  }
+})
+
 test.each([true, false])('a dedicated Ads timer logs the run it skips for (active run: %s)', active => {
   const { db, revision } = setup()
   const entries: LogEntry[] = []
