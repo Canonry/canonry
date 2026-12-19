@@ -7956,6 +7956,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('GA4 sync completed.', 'GA4SyncResponseDto'),
       400: errorResponse('GA4 is not connected.'),
       404: errorResponse('Project not found.'),
+      409: errorResponse('RUN_CANCELLED: the run was cancelled during the sync (details.reason cancelled, details.runId). Data it saved before then stays saved.'),
     },
   },
   {

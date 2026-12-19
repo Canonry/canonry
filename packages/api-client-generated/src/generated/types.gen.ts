@@ -45413,6 +45413,10 @@ export type PostApiV1ProjectsByNameGaSyncErrors = {
      * Project not found.
      */
     404: ErrorEnvelope;
+    /**
+     * RUN_CANCELLED: the run was cancelled during the sync (details.reason cancelled, details.runId). Data it saved before then stays saved.
+     */
+    409: ErrorEnvelope;
 };
 
 export type PostApiV1ProjectsByNameGaSyncError = PostApiV1ProjectsByNameGaSyncErrors[keyof PostApiV1ProjectsByNameGaSyncErrors];
