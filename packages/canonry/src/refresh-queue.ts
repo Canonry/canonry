@@ -127,6 +127,8 @@ interface Dispatch {
   worker?: Promise<unknown>
   bingKey?: string
   released?: boolean
+  /** The claim met a sync that started after the drain checked: wait behind it. */
+  requeue?: boolean
 }
 
 const bingSync = SchedulableRunKinds['bing-sync']
@@ -196,8 +198,15 @@ export class RefreshQueue {
     const context = this.scope.getStore()
     if (!context) return false
     const { receipt } = context
-    if (context.claimed || receipt.kind !== kind || project !== context.name || this.current(receipt) !== project
-      || activeRun(this.db, receipt.projectId, receipt.kind)) throw conflict('Scheduled refresh is no longer current')
+    if (context.claimed || receipt.kind !== kind || project !== context.name || this.current(receipt) !== project) {
+      throw conflict('Scheduled refresh is no longer current')
+    }
+    if (activeRun(this.db, receipt.projectId, receipt.kind)) {
+      // A sync of this kind started after the drain checked. Nothing reached a
+      // provider yet, so return the receipt to the queue to wait behind it.
+      context.requeue = true
+      throw conflict('Scheduled refresh is waiting for a running sync of its kind')
+    }
     context.claimed = true
     return true
   }
@@ -222,7 +231,8 @@ export class RefreshQueue {
     if (context.bingKey) this.activeBingKeys.delete(context.bingKey)
     this.active--
     if (this.stopped) return
-    this.db.update(receipts).set({ finishedAt: new Date().toISOString() }).where(eq(receipts.id, context.receipt.id)).run()
+    this.db.update(receipts).set(context.requeue ? { startedAt: null } : { finishedAt: new Date().toISOString() })
+      .where(eq(receipts.id, context.receipt.id)).run()
     this.wake()
   }
 

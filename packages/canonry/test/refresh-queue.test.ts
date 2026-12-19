@@ -570,6 +570,46 @@ test.each([
   } finally { queue.stop() }
 })
 
+test('a refresh whose claim meets a sync that started after the queue checked waits for it, then runs', async () => {
+  const { db, scheduler, revision, config } = setup()
+  scheduler.start()
+  scheduler.stop()
+  const receipt = () => db.select().from(scheduledRefreshes).get()
+  const refusals: unknown[] = []
+  const claimed: string[] = []
+  const queue: RefreshQueue = new RefreshQueue(db, revision, async (name, kind) => {
+    // A manual sync of the same kind starts after the drain found none active.
+    if (!refusals.length) {
+      db.insert(runs).values({ id: 'manual', projectId: 'p', kind, status: RunStatuses.running, trigger: RunTriggers.manual, createdAt: now }).run()
+    }
+    try {
+      expect(queue.claim(name, kind)).toBe(true)
+    } catch (err) {
+      refusals.push(err)
+      throw err
+    }
+    claimed.push(kind)
+  }, config)
+  const settle = async (ms: number) => {
+    await vi.advanceTimersByTimeAsync(ms)
+    await new Promise(resolve => setImmediate(resolve))
+    await vi.advanceTimersByTimeAsync(0)
+  }
+  try {
+    queue.wake()
+    await settle(0)
+    expect(refusals).toEqual([expect.objectContaining({ code: 'CONFLICT', statusCode: 409 })])
+    expect(claimed).toEqual([])
+    // The refused claim reached no provider, so the refresh stays pending behind the sync.
+    expect(receipt()).toMatchObject({ dueAt: due, startedAt: null, finishedAt: null })
+    db.update(runs).set({ status: RunStatuses.completed, finishedAt: new Date().toISOString() }).where(eq(runs.id, 'manual')).run()
+    await settle(30_000)
+    expect(claimed).toEqual(['ga-sync'])
+    expect(refusals).toHaveLength(1)
+    expect(receipt()).toMatchObject({ startedAt: expect.any(String), finishedAt: expect.any(String) })
+  } finally { queue.stop() }
+})
+
 test.each([true, false])('a dedicated Ads timer logs the run it skips for (active run: %s)', active => {
   const { db, revision } = setup()
   const entries: LogEntry[] = []
