@@ -296,16 +296,16 @@ test('SEO picks an available organic trend and keeps the range picker when recen
   expect(sync.querySelector('time')?.dateTime).toBe(saved.finishedAt)
   expect(sync.querySelector('time')?.title).toBe('Oct 20, 8:00 AM EDT')
   const chartHelp = screen.getByRole('button', { name: /^About this chart\./ })
-  expect(chartHelp.getAttribute('aria-label')).toContain('Data through Aug 20')
+  expect(chartHelp.getAttribute('aria-label')).toContain('Data through Aug 20.')
   expect(screen.queryByText(/Data through|comparable refreshes/)).toBeNull()
   fireEvent.focus(chartHelp)
-  expect(screen.getByText(/Data through Aug 20/)).toBeTruthy()
+  expect(screen.getByText(/Data through Aug 20\./)).toBeTruthy()
   fireEvent.blur(chartHelp)
   fireEvent.click(screen.getByRole('tab', { name: /^Estimated organic traffic/ }))
   await screen.findByRole('button', { name: /^About this chart\..*Data through Jul 20/ })
   expect(screen.getByText(/^Last refresh/)).toBe(sync)
   fireEvent.click(screen.getByRole('tab', { name: /^Ranked searches/ }))
-  await screen.findByRole('button', { name: /^About this chart\..*Data through Aug 20/ })
+  await screen.findByRole('button', { name: /^About this chart\..*Data through Aug 20\./ })
   const range = screen.getByRole('group', { name: 'SEO trend range' })
   const btn30 = within(range).getByRole('button', { name: '30d' })
   btn30.focus()
@@ -505,7 +505,7 @@ test.each([SeoRunStatuses.completed, SeoRunStatuses.partial, null])('selected pr
   if (status) {
     const freshness = screen.getByText(/^Last refresh/)
     expect(freshness.querySelector('time')?.getAttribute('datetime')).toBe(selectedFinishedAt)
-    expect(freshness.querySelector('time')?.textContent).toMatch(/^Oct 18\b/)
+    expect(freshness.querySelector('time')?.textContent).toBe('Oct 18')
     // A partial refresh with no failed task says so in a caveat, the sentence in its tooltip.
     expect(screen.queryByRole('button', { name: 'Partial results: some tasks returned only part of their results or did not run. Open Refresh history for details.' }) !== null).toBe(status === SeoRunStatuses.partial)
   } else {

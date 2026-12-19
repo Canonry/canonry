@@ -442,7 +442,9 @@ test('channels and landing pages read the same complete days the Site traffic ca
   const span = 'Mar 1 to Mar 30'
   expect(within(channels).getByText(span)).toBeTruthy()
   expect(within(sectionByHeading('Landing pages')).getByText(span)).toBeTruthy()
-  expect(screen.getAllByText(span, { exact: false }).length).toBeGreaterThanOrEqual(3)
+  expect(screen.getAllByText(span, { exact: false }).map(element => element.textContent)).toEqual([
+    'Mar 1 to Mar 30 UTC', 'Mar 1 to Mar 30 vs Jan 30 to Feb 28', span, span,
+  ])
   expect(screen.queryByText(/Mar 2 to Mar 31/)).toBeNull()
 })
 

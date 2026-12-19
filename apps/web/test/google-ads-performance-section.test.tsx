@@ -456,8 +456,9 @@ describe('GoogleAdsPerformanceSection', () => {
     expect(provenanceValue(details, 'Open day excluded')).toBe('Aug 15')
     expect(provenanceValue(details, 'Account time zone')).toBe('Days close in America/Los_Angeles')
     const captured = provenanceValue(details, 'Snapshot captured')
-    // A named day ("Aug 15", "Aug 15, 2026" in another year), never the raw instant.
-    expect(captured).toMatch(/^[A-Z][a-z]{2} \d{1,2}(, 2026)?$/)
+    // A named day, never the raw instant, with no year in the current one. The day
+    // itself follows the runner's zone.
+    expect(captured).toMatch(/^[A-Z][a-z]{2} \d{1,2}$/)
     expect(captured).not.toContain('2026-08-15T')
   })
 
@@ -475,7 +476,7 @@ describe('GoogleAdsPerformanceSection', () => {
     expect(within(details).queryByText(/Days close in/)).toBeNull()
     expect(provenanceValue(details, 'Google Ads customer')).toBe('5550001234')
     expect(provenanceValue(details, 'Latest closed day')).toBe('Aug 14')
-    expect(provenanceValue(details, 'Snapshot captured')).toMatch(/^[A-Z][a-z]{2} \d{1,2}(, 2026)?$/)
+    expect(provenanceValue(details, 'Snapshot captured')).toMatch(/^[A-Z][a-z]{2} \d{1,2}$/)
   })
 
   test('does not claim a sync is running when no day has closed', async () => {
