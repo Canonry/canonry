@@ -166,15 +166,6 @@ export default defineConfig({
       ...NODE_APPS.flatMap((name) => nodeProjects(name, `./apps/${name}`)),
       './test-setup/vitest.canonry.config.ts',
       './test-setup/vitest.web.config.ts',
-      {
-        // Workspace-level concerns that belong to no single package — today the
-        // lint-config guards, which span five trees across packages/ and apps/.
-        test: {
-          name: 'workspace',
-          include: ['test/*.test.ts'],
-          ...aggregateDefaults,
-        },
-      },
     ],
   },
 })

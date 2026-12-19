@@ -17,10 +17,6 @@ import { preloadAllLazyRoutes } from '../src/router/routes.js'
 // `lg:items-center` can center them onto a shared baseline. Before the fix,
 // "Mentioned" carried an optional 4th providerCoverage line and the pressure
 // cell had no caption at all, so the two cells drifted to different heights.
-//
-// Renders via `renderToStaticMarkup` + `DOMParser`, mirroring
-// `dashboard-class-baseline.test.tsx` and `app.test.tsx` — this suite is a
-// structural DOM assertion, not a browser layout test.
 
 beforeAll(async () => {
   await preloadAllLazyRoutes()

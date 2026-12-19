@@ -15,8 +15,7 @@ skill's authoring gate: name the behavior and failure, explain the distinct risk
 not already covered, and avoid production hooks used only by tests.
 
 For audits, keep discovery read-only and record the skill's candidate evidence
-before editing. Keep independent API, security, migration, release, and other
-contract guards. A source grep or slow test is not automatically low value.
+before editing. Keep independent API, permission, storage and migration checks. A source grep or slow test is not automatically low value.
 At final validation, run finalized regression tests against pre-fix and repaired code.
 Require the intended failure on pre-fix code and a passing result on repaired code.
 A green baseline alone does not prove a test catches the claimed regression. Verify
@@ -28,6 +27,20 @@ owner-boundary tests. Report baseline results, fault probes, and CI separately.
 Read [the campaign guide](../.agents/skills/test-audit/CAMPAIGN.md) only for a
 whole-subsystem pruning campaign. Upstream attribution and local adaptations
 are recorded in [UPSTREAM.md](../.agents/skills/test-audit/UPSTREAM.md).
+
+## Product test scope
+
+Each case should catch a specific wrong result, rejected valid input, accepted
+invalid input, permission error or broken state transition. Find the existing
+test for that behavior first. Assert related fields on one result. Reuse an
+expensive setup when its state can be reset. Make another request when it
+exercises a distinct input, transport, permission or state.
+
+`pnpm test`, `pnpm verify` and CI shards run the app and package suites.
+Keep Git, package managers, linters, builds and CI failure simulations out
+of product tests. The push hooks and release workflows run their own checks.
+`pnpm test:tooling` is an optional command for work on the repository tools
+in `test/`. To check one tool, pass its test path to that command.
 
 ## Test Runner
 
@@ -69,7 +82,7 @@ pnpm check
 They skip deleted files, symlinks, and files `.oxlintrc.json` ignores.
 They run oxlint's syntax rules and repository guards without type information. They do not run tests, builds, or code generation.
 They cover local changes, not every committed change on the branch. Contributor CI checks the full workspace; owner changes require local validation.
-oxlint is fast enough that neither these checks nor the full type-aware `pnpm lint` keep a result cache.
+`pnpm lint` runs one type-aware oxlint pass over the paths declared by each package’s lint script. Package-level lint still works independently. Unsupported scripts stop the workspace run so a new path or flag cannot silently lose coverage. Neither lint mode caches results.
 
 Agents write tests during iteration and use `pnpm check` and diff review for feedback. Leave tests and watchers off.
 Integrate upstream and finish review before committing. Reserve `pnpm verify`, full test suites, workspace lint and typechecks, and full builds for the **FINAL commit** before an upstream push. One agent runs each required check once. A passing `pnpm verify` already covers its component commands.
@@ -305,7 +318,7 @@ canonry serve
 ## Dependency Verification Checklist
 
 1. Run tests and typechecks for the affected packages.
-2. Run `packages/canonry/test/agent-readiness-dependency-contract.test.ts` to verify the published audit-engine pins and integration boundaries.
+2. Check the audit-engine dependency against the published package and review its integration boundaries.
 3. Confirm `packages/api-routes/` has no direct dependency on `apps/*`.
 4. Confirm `packages/canonry/` bundles SPA assets correctly (`build-web.ts`).
 

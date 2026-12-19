@@ -9,7 +9,8 @@ const root = path.resolve(import.meta.dirname, '../packages/canonry')
 const isolated = isolatedTests(root, (file, source) =>
   /^(?:job-runner|provider|scheduler|daemon|update-check|bing-job|gsc-inspect|inspect-rate|sentiment|agent-session)|telemetry|server/.test(file)
   || /\b(?:JobRunner|ProviderRegistry|startServer|createServer|registerAeroFaux|sharedRateGate|setTelemetrySource)\b/.test(source)
-  || /test-setup\/typescript|provider-execution-gate/.test(source)
+  || /test-setup\/typescript|provider-execution-gate|discovery-native-fixture|mcp-gateway-fixture/.test(source)
+  || /process\.env\s*=(?!=)/.test(source)
   || /definePropert(?:y|ies)\(process|process\.(?:on|once|removeListener|chdir|argv)\b/.test(source),
 )
 

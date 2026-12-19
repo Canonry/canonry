@@ -1545,8 +1545,7 @@ describe('canonry', () => {
   })
 
   it('health endpoint reports commit and instance identity from the env', async () => {
-    // Unbundled source carries no tsup build stamp, so CANONRY_COMMIT is the
-    // path a test can reach; the stamp source is covered in instance-identity.test.ts.
+    // Unbundled source uses CANONRY_COMMIT when the build stamp is absent.
     vi.stubEnv('CANONRY_COMMIT', 'eed745d5c1f0a4b6e2d8c9a7b3f1e0d2c4b6a8f0')
     vi.stubEnv('CANONRY_INSTANCE', 'acme-demo')
     vi.stubEnv('CANONRY_INSTANCE_ROLE', 'client-demo')

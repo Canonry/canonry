@@ -36,13 +36,12 @@ The rule cannot see a classifier that keeps only a boolean, never writes a class
 
 The guards that catch real defects here are the ones that compare two sources
 that must agree, and they have caught changes to AGENTS.md more than once:
-`db-dto-coverage` (a new table with no classification), `dashboard-class-baseline`
-(a className with no stylesheet selector), `codegen-drift` (a route whose SDK was
+`db-dto-coverage` (a new table with no classification), `codegen-drift` (a route whose SDK was
 not regenerated), `no-new-loose-routes`, `lint-guards`. When a change
 introduces a new pair that must stay in step, prefer a guard over a convention —
 see the "Lint Guards (Critical)" section of the root `AGENTS.md`.
 
 1. Build it with `createRestrictedSyntaxRule` from `eslint-rules/restricted-syntax.js` (same behavior as `no-restricted-syntax`, under an id you choose), or write a custom rule module in `eslint-rules/` when the check needs more than a selector.
 2. Register it in its namespace's plugin module (`eslint-rules/canonry-guards.js` or `eslint-rules/canonry-vocabulary.js`), then enable it in `.oxlintrc.json` with its `files` scope. Put any exemption in an `"off"` override directly after that block.
-3. Add the rule id to the coverage matrix in `test/lint-guards.test.ts`, plus any file it deliberately exempts, and add a violation of it to that test's `PROBE`. The test lints the probe at a representative path in each guarded tree and asserts each guard reports at error severity, and stays silent where exempt; it is what catches a clobbered or misscoped guard, since lint output cannot.
+3. Add the rule id to the coverage matrix in `test/lint-guards.test.ts`, plus any file it deliberately exempts, and add a violation of it to that test's `PROBE`. Run it with `pnpm test:tooling test/lint-guards.test.ts`. The test lints the probe at a representative path in each guarded tree and asserts each guard reports at error severity, and stays silent where exempt; it is what catches a clobbered or misscoped guard, since lint output cannot.
 4. If an AGENTS.md rule cites the guard, name the rule id there so the claim is checkable.

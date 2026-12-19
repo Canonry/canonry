@@ -1,4 +1,4 @@
-import { describe, it, beforeEach, afterEach, expect, vi } from 'vitest'
+import { describe, it, beforeEach, afterEach, afterAll, expect, vi } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
@@ -424,9 +424,41 @@ async function buildHarness(
     getScheduleUpdates: () => scheduleUpdates,
     getWpProbeInvocations: () => wpProbeInvocations,
     getVercelProbeInvocations: () => vercelProbeInvocations,
+    resetObservations() {
+      for (const store of [credentials, wpCredentials, vercelCredentials, cloudflareCredentials]) store.clear()
+      for (const list of [trafficSyncedEvents, outcomes, scheduleUpdates, observedWindows,
+        observedFirstSync, wpProbeInvocations, vercelProbeInvocations]) list.length = 0
+      pullInvocations = 0
+    },
     close: async () => {
       await app.close()
+      db.$client.close()
       fs.rmSync(tmpDir, { recursive: true, force: true })
+    },
+  }
+}
+
+// The empty provider fixture has identical routes and one seeded project.
+// Keep at most one idle instance. Overlapping requests, custom providers and
+// cross-connection commit checks always own separate servers and databases.
+let idle: Awaited<ReturnType<typeof buildHarness>> | undefined
+afterAll(async () => { await idle?.close() })
+
+async function defaultHarness() {
+  const available = idle
+  idle = undefined
+  const h = available ?? await buildHarness([])
+  h.db.$client.exec('SAVEPOINT traffic_fixture')
+  let released = false
+  return {
+    ...h,
+    async close() {
+      if (released) return
+      released = true
+      h.db.$client.exec('ROLLBACK TO traffic_fixture; RELEASE traffic_fixture')
+      h.resetObservations()
+      if (idle) await h.close()
+      else idle = h
     },
   }
 }
@@ -528,6 +560,7 @@ function seedPreservedHistory(db: ReturnType<typeof createClient>, sourceId: str
 
 describe('traffic source cutover staging', () => {
   let h: Awaited<ReturnType<typeof buildHarness>>
+  // Competing connects replace db.transaction and need real top-level commits.
   beforeEach(async () => { h = await buildHarness([]) })
   afterEach(async () => { await h.close() })
 
@@ -984,7 +1017,7 @@ describe('traffic source cutover staging', () => {
 
 describe('POST /traffic/connect/cloud-run', () => {
   let h: Awaited<ReturnType<typeof buildHarness>>
-  beforeEach(async () => { h = await buildHarness([]) })
+  beforeEach(async () => { h = await defaultHarness() })
   afterEach(async () => { await h.close() })
 
   it('rejects requests without gcpProjectId', async () => {
@@ -1243,7 +1276,7 @@ describe('POST /traffic/connect/cloud-run', () => {
 
 describe('POST /traffic/connect/wordpress', () => {
   let h: Awaited<ReturnType<typeof buildHarness>>
-  beforeEach(async () => { h = await buildHarness([]) })
+  beforeEach(async () => { h = await defaultHarness() })
   afterEach(async () => { await h.close() })
 
   const validBody = {
@@ -1418,7 +1451,7 @@ describe('POST /traffic/connect/wordpress', () => {
 
 describe('POST /traffic/connect/vercel', () => {
   let h: Awaited<ReturnType<typeof buildHarness>>
-  beforeEach(async () => { h = await buildHarness([]) })
+  beforeEach(async () => { h = await defaultHarness() })
   afterEach(async () => { await h.close() })
 
   const validBody = {
@@ -1716,7 +1749,7 @@ describe('POST /traffic/sources/:id/sync — Vercel', () => {
     // Seed a Vercel traffic source row WITHOUT going through the connect
     // route, so the credential store stays empty. Sync must surface a helpful
     // 400 that points to the connect CLI rather than a 500.
-    const h = await buildHarness([])
+    const h = await defaultHarness()
     try {
       const { projects } = await import('@canonry/canonry-db')
       const projectRow = h.db.select().from(projects).all()[0]
@@ -2541,7 +2574,7 @@ describe('POST /traffic/sources/:id/backfill — Vercel', () => {
   })
 
   it('returns validationError pointing to `canonry traffic connect vercel` when no Vercel credential is stored', async () => {
-    const h = await buildHarness([])
+    const h = await defaultHarness()
     try {
       const { projects } = await import('@canonry/canonry-db')
       const projectRow = h.db.select().from(projects).all()[0]
@@ -2573,7 +2606,7 @@ describe('POST /traffic/sources/:id/backfill — Vercel', () => {
 describe('POST /traffic/sources/:id/sync', () => {
 
   it('returns 404 when the source does not belong to the project', async () => {
-    const h = await buildHarness([])
+    const h = await defaultHarness()
     try {
       const foreign = await seedForeignSource(h)
       const before = evidenceSnapshot(h.db)
@@ -2598,7 +2631,7 @@ describe('POST /traffic/sources/:id/sync', () => {
   })
 
   it('errors when no credentials are stored for the project', async () => {
-    const h = await buildHarness([])
+    const h = await defaultHarness()
     try {
       const { projects } = await import('@canonry/canonry-db')
       const projectRow = h.db.select().from(projects).all()[0]
@@ -3390,7 +3423,7 @@ describe('POST /traffic/sources/:id/sync — WordPress', () => {
     // Seed a WP traffic source row WITHOUT going through the connect route,
     // so the credential store stays empty. Sync must surface a helpful 400
     // that points to the connect CLI rather than a 500.
-    const h = await buildHarness([])
+    const h = await defaultHarness()
     try {
       const { projects } = await import('@canonry/canonry-db')
       const projectRow = h.db.select().from(projects).all()[0]
@@ -3536,7 +3569,7 @@ describe('POST /traffic/sources/:id/sync — WordPress', () => {
   })
 
   it('accepts a bodyless WordPress sync and completes its run', async () => {
-    const h = await buildHarness([])
+    const h = await defaultHarness()
     try {
       const sourceId = await connectWp(h)
       const res = await h.app.inject({
@@ -4058,7 +4091,7 @@ describe('POST /traffic/sources/:id/backfill', () => {
   }
 
   it('allows an errored source to retry when it has no connected sibling', async () => {
-    const h = await buildHarness([])
+    const h = await defaultHarness()
     try {
       const connected = await h.app.inject({
         method: 'POST',
@@ -4743,7 +4776,7 @@ describe('POST /traffic/sources/:id/backfill', () => {
   it('caps backfill at 90 days and sends the complete applied window to the provider', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date('2026-10-05T12:00:00.000Z'))
-    const h = await buildHarness([])
+    const h = await defaultHarness()
     try {
       const connectRes = await h.app.inject({
         method: 'POST',
@@ -4775,7 +4808,7 @@ describe('POST /traffic/sources/:id/backfill', () => {
   })
 
   it('rejects non-positive days', async () => {
-    const h = await buildHarness([])
+    const h = await defaultHarness()
     try {
       const connectRes = await h.app.inject({
         method: 'POST',
@@ -4802,7 +4835,7 @@ describe('POST /traffic/sources/:id/backfill', () => {
   })
 
   it('returns 404 when the source does not belong to the project', async () => {
-    const h = await buildHarness([])
+    const h = await defaultHarness()
     try {
       const foreign = await seedForeignSource(h)
       const before = evidenceSnapshot(h.db)
@@ -4875,7 +4908,7 @@ describe('POST /traffic/sources/:id/backfill', () => {
     // quiet site → pull returns 0 events. Backfill must NOT delete the
     // existing rollup buckets in the window (otherwise a misconfigured
     // backfill silently wipes historical data).
-    const h = await buildHarness([])
+    const h = await defaultHarness()
     try {
       const connectRes = await h.app.inject({
         method: 'POST',
@@ -5113,7 +5146,7 @@ describe('POST /traffic/sources/:id/backfill — WordPress', () => {
   })
 
   it('keeps the WordPress backfill guard in force after reset', async () => {
-    const h = await buildHarness([])
+    const h = await defaultHarness()
     try {
       const sourceId = await connectWp(h)
       const reset = await h.app.inject({
@@ -5141,7 +5174,7 @@ describe('POST /traffic/sources/:id/backfill — WordPress', () => {
 
 describe('GET /traffic/sources', () => {
   it('returns an empty list when no sources are connected', async () => {
-    const h = await buildHarness([])
+    const h = await defaultHarness()
     try {
       const res = await h.app.inject({ method: 'GET', url: '/api/v1/projects/test-project/traffic/sources' })
       expect(res.statusCode).toBe(200)
@@ -5150,7 +5183,7 @@ describe('GET /traffic/sources', () => {
   })
 
   it('returns the connected source after connect', async () => {
-    const h = await buildHarness([])
+    const h = await defaultHarness()
     try {
       await h.app.inject({
         method: 'POST',
@@ -5167,7 +5200,7 @@ describe('GET /traffic/sources', () => {
   })
 
   it('omits archived sources', async () => {
-    const h = await buildHarness([])
+    const h = await defaultHarness()
     try {
       const { projects } = await import('@canonry/canonry-db')
       const projectRow = h.db.select().from(projects).all()[0]
@@ -5191,7 +5224,7 @@ describe('GET /traffic/sources', () => {
   })
 
   it('404s for an unknown project', async () => {
-    const h = await buildHarness([])
+    const h = await defaultHarness()
     try {
       const res = await h.app.inject({ method: 'GET', url: '/api/v1/projects/no-such/traffic/sources' })
       expect(res.statusCode).toBe(404)
@@ -5201,7 +5234,7 @@ describe('GET /traffic/sources', () => {
 
 describe('GET /traffic/sources/:id', () => {
   it('returns 404 when the source does not belong to the project', async () => {
-    const h = await buildHarness([])
+    const h = await defaultHarness()
     try {
       const foreign = await seedForeignSource(h)
       const before = evidenceSnapshot(h.db)
@@ -5274,7 +5307,7 @@ describe('GET /traffic/sources/:id', () => {
    * part of it a visitor actually received.
    */
   it('splits referral hits into landed and redirected by status', async () => {
-    const h = await buildHarness([])
+    const h = await defaultHarness()
     try {
       const connectRes = await h.app.inject({
         method: 'POST',
@@ -5321,7 +5354,7 @@ describe('GET /traffic/sources/:id', () => {
   })
 
   it('returns null latestRun when the source has never synced', async () => {
-    const h = await buildHarness([])
+    const h = await defaultHarness()
     try {
       const connectRes = await h.app.inject({
         method: 'POST',
@@ -5477,7 +5510,7 @@ describe('GET /traffic/sources/:id', () => {
 
 describe('GET /traffic/status', () => {
   it('returns an empty list when no sources are connected', async () => {
-    const h = await buildHarness([])
+    const h = await defaultHarness()
     try {
       const res = await h.app.inject({ method: 'GET', url: '/api/v1/projects/test-project/traffic/status' })
       expect(res.statusCode).toBe(200)
@@ -5537,7 +5570,7 @@ describe('GET /traffic/status', () => {
   })
 
   it('omits archived sources', async () => {
-    const h = await buildHarness([])
+    const h = await defaultHarness()
     try {
       const { projects } = await import('@canonry/canonry-db')
       const projectRow = h.db.select().from(projects).all()[0]
@@ -5561,7 +5594,7 @@ describe('GET /traffic/status', () => {
   })
 
   it('404s for an unknown project', async () => {
-    const h = await buildHarness([])
+    const h = await defaultHarness()
     try {
       const res = await h.app.inject({ method: 'GET', url: '/api/v1/projects/no-such/traffic/status' })
       expect(res.statusCode).toBe(404)
@@ -6200,7 +6233,7 @@ describe('GET /traffic/events', () => {
     // timers to settle their promises.
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date(pinnedNow))
-    const h = await buildHarness([])
+    const h = await defaultHarness()
     try {
       const connectRes = await h.app.inject({
         method: 'POST',
@@ -6300,7 +6333,7 @@ describe('GET /traffic/events', () => {
   })
 
   it('returns 404 for an unknown project', async () => {
-    const h = await buildHarness([])
+    const h = await defaultHarness()
     try {
       const res = await h.app.inject({
         method: 'GET',
@@ -6368,7 +6401,7 @@ describe('crawler-hit content/infra segmentation', () => {
   afterEach(() => { vi.useRealTimers() })
 
   async function emptySeriesHarness() {
-    const h = await buildHarness([])
+    const h = await defaultHarness()
     try {
       const connected = await h.app.inject({
         method: 'POST', url: '/api/v1/projects/test-project/traffic/connect/cloud-run',
@@ -7253,7 +7286,7 @@ describe('POST /traffic/sources/:id/reset', () => {
   }
 
   it('advances lastSyncedAt to NOW, clears status and lastError', async () => {
-    const h = await buildHarness([])
+    const h = await defaultHarness()
     try {
       const sourceId = await connectVercel(h)
       // Simulate a stuck source: aged lastSyncedAt + error state.
@@ -7294,7 +7327,7 @@ describe('POST /traffic/sources/:id/reset', () => {
   })
 
   it('clears a WordPress continuation cursor with the explicit reset watermark', async () => {
-    const h = await buildHarness([])
+    const h = await defaultHarness()
     try {
       const connectRes = await h.app.inject({
         method: 'POST',
@@ -7340,7 +7373,7 @@ describe('POST /traffic/sources/:id/reset', () => {
   })
 
   it('refuses reset when the source no longer has usable credential material', async () => {
-    const h = await buildHarness([])
+    const h = await defaultHarness()
     try {
       const sourceId = await connectVercel(h)
       h.db.update(trafficSources)
@@ -7365,7 +7398,7 @@ describe('POST /traffic/sources/:id/reset', () => {
   })
 
   it('rejects requests missing the advanceToNow flag (no implicit reset)', async () => {
-    const h = await buildHarness([])
+    const h = await defaultHarness()
     try {
       const sourceId = await connectVercel(h)
       const res = await h.app.inject({
@@ -7381,7 +7414,7 @@ describe('POST /traffic/sources/:id/reset', () => {
   })
 
   it('rejects requests with advanceToNow=false (no implicit reset)', async () => {
-    const h = await buildHarness([])
+    const h = await defaultHarness()
     try {
       const sourceId = await connectVercel(h)
       const res = await h.app.inject({
@@ -7396,7 +7429,7 @@ describe('POST /traffic/sources/:id/reset', () => {
   })
 
   it('returns 404 for an unknown source id', async () => {
-    const h = await buildHarness([])
+    const h = await defaultHarness()
     try {
       const res = await h.app.inject({
         method: 'POST',
@@ -7410,7 +7443,7 @@ describe('POST /traffic/sources/:id/reset', () => {
   })
 
   it('writes an audit log entry', async () => {
-    const h = await buildHarness([])
+    const h = await defaultHarness()
     try {
       const sourceId = await connectVercel(h)
       const res = await h.app.inject({
@@ -7432,7 +7465,7 @@ describe('POST /traffic/sources/:id/reset', () => {
     // Archived rows are hidden from listing endpoints; allowing reset would
     // silently flip status back to `connected` and resurrect them. Force a
     // re-connect instead.
-    const h = await buildHarness([])
+    const h = await defaultHarness()
     try {
       const sourceId = await connectVercel(h)
       h.db
@@ -7462,7 +7495,7 @@ describe('traffic source connection outcomes', () => {
   const DONE = { durationBucket: 'under_1s' } as const
 
   it('reports each adapter connect, a reconnect as a reauth, and activation as a select', async () => {
-    const h = await buildHarness([])
+    const h = await defaultHarness()
     try {
       const connect = (adapter: string, payload: object) => h.app.inject({
         method: 'POST', url: `/api/v1/projects/test-project/traffic/connect/${adapter}`, payload,
@@ -7656,7 +7689,7 @@ describe('declaring an unrecoverable traffic gap', () => {
   })
 
   it('clears the marker it was shown and keeps the span in the audit log', async () => {
-    const h = await buildHarness([])
+    const h = await defaultHarness()
     try {
       seedGap(h)
       const response = await declare(h, { skippedThroughAt: SKIPPED })
@@ -7672,7 +7705,7 @@ describe('declaring an unrecoverable traffic gap', () => {
   })
 
   it('refuses a marker that has moved on, or a source with no gap, and changes nothing', async () => {
-    const h = await buildHarness([])
+    const h = await defaultHarness()
     try {
       seedGap(h)
       const stale = await declare(h, { skippedThroughAt: '2026-08-01T00:00:00.000Z' })

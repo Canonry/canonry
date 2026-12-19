@@ -71,9 +71,6 @@ jobs:
       #
       # The pairing is the point: better-sqlite3 is a NATIVE module, so a major
       # is only "supported" if its prebuilt binary resolves and loads.
-      # `node-support-range.test.ts` asserts this matrix covers the highest
-      # supported major, so the claim cannot drift from its evidence the way it
-      # did while the guard sat at 25 for months.
       matrix:
         include:
           - { node: '22.23.4', shard: '1/6' }

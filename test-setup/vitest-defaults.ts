@@ -164,15 +164,7 @@ afterAll(() => {
   }
 })
 
-// corepack's download cache keeps the real home's location. corepack stores
-// the pnpm a `packageManager` field pins under the home directory unless
-// COREPACK_HOME, XDG_CACHE_HOME or LOCALAPPDATA moves it, so under a fresh
-// home every test file that ran pnpm through corepack
-// (test/lint-changed.test.ts) downloaded pnpm again: about 60 MB and 18 s,
-// left behind in the temp directory. The variable is set to the path corepack
-// uses outside tests. A global pnpm that switches to the pinned version needs
-// nothing here: it hands its child processes the switched binary on PATH and
-// `npm_config_manage_package_manager_versions=false`.
+// Keep Corepack's download cache outside the temporary home.
 const realHome = workerStart.env.HOME ?? os.userInfo().homedir
 if (!process.env.COREPACK_HOME && !process.env.XDG_CACHE_HOME && !process.env.LOCALAPPDATA) {
   process.env.COREPACK_HOME = path.join(realHome, process.platform === 'win32' ? 'AppData/Local' : '.cache', 'node', 'corepack')

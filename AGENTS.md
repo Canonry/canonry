@@ -264,9 +264,13 @@ Canonry can run behind a reverse proxy sub-path (e.g. `/canonry/`); code that ig
 
 ## Testing
 
-**Use the repository [test-audit skill](.agents/skills/test-audit/SKILL.md) whenever writing, changing, reviewing, running, or auditing tests.** Read it before selecting or editing tests. Apply its authoring gate to new or changed tests; for routine runs, check the affected tests' observable contract and credible failure mode without starting a full-suite audit. Follow its evidence and retention bars before removing coverage. Canonry validation commands, test conventions and workflow details live in [docs/testing.md](docs/testing.md).
+**Use the repository [test-audit skill](.agents/skills/test-audit/SKILL.md) whenever writing, changing, reviewing, running, or auditing tests.** Read it before selecting tests. Apply its authoring gate to changes and its retention bar to deletions. For routine runs check the contract and failure mode. See [docs/testing.md](docs/testing.md).
 
-**Every non-trivial change ships with tests** — features, bug fixes, and refactors. Typo, comment, and config-only changes are exempt.
+**Test Canonry logic and data.** Before adding a case, name the wrong result, invalid input, permission failure or broken state transition it catches. Check the strongest existing test first. Extend it when possible. Reuse setup and exercise each expensive operation once per distinct scenario. Skip obvious assertions, copies of fixtures or source text, and duplicate cases across layers.
+
+Product tests must not run Git, npm, pnpm, builds or linters, or simulate CI and release failures. Keep infrastructure checks in their owning workflows. See the test-audit skill for details.
+
+Every non-trivial product change needs coverage. Reuse existing tests when they already catch the failure.
 
 - Test the public API of each module, not internals. Cover the happy path plus meaningful edge cases (invalid input, env var overrides, error handling).
 - **Test boundary matchers with data as STORED, not idealized.** Check how a column is actually populated before matching on it (project upsert/apply store `canonicalDomain` raw — full URLs and mixed case included) and use the canonical helpers (`hostOf`, `normalizeQueryText`). A clean-fixture-only suite passes while production values miss the match.

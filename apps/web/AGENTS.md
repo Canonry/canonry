@@ -946,7 +946,7 @@ import { CHART_TOOLTIP_STYLE, CHART_AXIS_TICK, CHART_SERIES_COLORS } from '../sh
   library.
 - Use `CHART_TOOLTIP_STYLE`, `CHART_AXIS_TICK`, `CHART_GRID_STROKE`,
   `CHART_AXIS_STROKE`, and `CHART_SERIES_COLORS` for consistent styling.
-- Chart CSS variables (`--chart-series-*`, `--chart-tone-*`, `--chart-neutral-*`, `--chart-tooltip-*`, `--chart-grid`, `--chart-axis`) are registered in `styles.css` and consumed by `ChartPrimitives.tsx`: every Recharts color constant is `var(--chart-*, <hex fallback>)`, so the default dark render is unchanged and a theme can override the ramp at runtime. `test/chart-primitives.test.ts` locks each JS fallback to its CSS default (no two-source drift). Gauges/sparklines share the same `--chart-tone-*` / `--chart-neutral-grid-line` tokens so they can't drift from the charts. `PROVIDER_SERIES_COLORS` stays literal — it encodes engine identity, not tone. Never do string math (slice/alpha-concat) on these constants; a `var()` string would break.
+- Chart CSS variables (`--chart-series-*`, `--chart-tone-*`, `--chart-neutral-*`, `--chart-tooltip-*`, `--chart-grid`, `--chart-axis`) live in `styles.css`. In `ChartPrimitives.tsx`, use `var(--chart-*, <fallback>)` with the default dark value so themes can override it. Gauges and sparklines share `--chart-tone-*` and `--chart-neutral-grid-line`. Keep `PROVIDER_SERIES_COLORS` literal for engine identity. Slicing or appending alpha to a `var()` string breaks it.
 - **Pick the date formatter by what the value MEANS, not by where it renders.** `formatChartDateLabel` (tooltips) and `formatChartDateTick` (axis ticks) are CALENDAR-DATE formatters: they read the `YYYY-MM-DD` prefix and apply no timezone conversion, so a day-stamped value can never shift. A real moment (a sweep timestamp) is an `ObservedInstant` — build it with `observedInstant(iso)` and render it through `formatObservedInstantLabel` / `formatObservedInstantTick`, which localize to the viewer. The branded type is what keeps the two apart; they are indistinguishable at runtime.
 - **Never render a synthetic grouping key as a date.** An analytics bucket's `startDate` / `endDate` are boundaries anchored to the window's earliest run — nothing happened at them, and they sit days away from the sweeps inside. Label buckets with `formatBucketDateLabel` / `formatBucketDateTick` (`lib/visibility-trend-helpers.ts`), which read the bucket's real `dataStartDate` / `dataEndDate` / `sweepCount`. The boundary stays the x-axis key only.
 - Custom SVG is allowed only for non-chart visualizations (gauges, sparklines,
@@ -1028,8 +1028,6 @@ Validation owns different risks:
 - `test/design-tokens.test.ts` compiles Tailwind output to check theme variables,
   readable typography, and material behavior. jsdom cannot reliably calculate
   Tailwind v4 layers, properties, or color mixing.
-- `test/dashboard-class-baseline.test.tsx` checks representative route markup.
-  Inspect changed class baselines before accepting them.
 - Browser checks prioritize complete desktop pages in both themes, including
   empty, zero, failed, and expanded states, with actual bundled fonts. Inspect
   hierarchy, repeated copy and adjacent borders as well as task completion;

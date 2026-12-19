@@ -200,10 +200,12 @@ describe('installSkills (claude only)', () => {
 })
 
 describe('getBundledSkillSnapshots', () => {
-  it('returns version + per-file sha256 hashes for every bundled skill', () => {
+  it('returns the CLI trigger, version and per-file hashes for both bundled skills', () => {
     const snapshots = getBundledSkillSnapshots()
-    expect(snapshots.map(s => s.name).sort()).toEqual([...BUNDLED_SKILL_NAMES].sort())
+    expect(snapshots.map(s => s.name).sort()).toEqual(['aero', 'canonry'])
     for (const snap of snapshots) {
+      // The doctor reads the description, which is the last field in Canonry's frontmatter.
+      expect(snap.description, snap.name).toMatch(/\bcnry\b/)
       expect(snap.version.length).toBeGreaterThan(0)
       expect(Object.keys(snap.files).length).toBeGreaterThan(0)
       expect(snap.files['SKILL.md']).toMatch(/^[0-9a-f]{64}$/)

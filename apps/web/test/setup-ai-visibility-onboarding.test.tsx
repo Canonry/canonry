@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { getApiV1ProjectsByNameQueriesQueryKey, getApiV1ProjectsByNameRunPreviewQueryKey, getApiV1RunsByIdQueryKey, getApiV1RunsQueryKey } from '@canonry/canonry-api-client/react-query'
 import type { ReactNode } from 'react'
-import { querySnapshotDtoSchema, runDetailDtoSchema, type ProviderConnectionLastTestDto, type RunDetailDto } from '@canonry/canonry-contracts'
+import { querySnapshotDtoSchema, runDetailDtoSchema, RunKinds, type ProviderConnectionLastTestDto, type RunDetailDto } from '@canonry/canonry-contracts'
 
 import { DashboardProvider } from '../src/contexts/dashboard-context.js'
 import { AccountProvider, type ApiKeyAccess } from '../src/contexts/account-context.js'
@@ -380,6 +380,8 @@ test('launching from the tracker panel hands the queued run to the tracker', asy
   await waitFor(() => expect(panel.onLaunched).toHaveBeenCalledWith('panel-run'))
   expect(panel.onLaunched).toHaveBeenCalledTimes(1)
   expect(requests.filter(request => request.method === 'POST' && request.path.endsWith('/runs'))).toHaveLength(1)
+  const events = requests.filter(request => request.path.endsWith('/telemetry/onboarding')).map(request => JSON.parse(String(request.body)))
+  expect(events).toContainEqual(expect.objectContaining({ event: 'onboarding.started', step: 'run', surface: 'wizard' }))
   expect(panel.onClose).not.toHaveBeenCalled()
   expect(navigate).not.toHaveBeenCalled()
 })
@@ -571,6 +573,9 @@ test('uses project-readable provider readiness for a cold scoped-writer setup', 
   fireEvent.click(screen.getByRole('button', { name: 'Run check' }))
   expect(await screen.findByText(RUNNING_NOTE)).toBeTruthy()
   expect(requests).toContain('/api/v1/projects/scoped-project/runs')
+  expect(readOnboardingLaunchedRun('scoped-project')).toEqual({
+    projectName: 'scoped-project', runId: 'scoped-run', kind: RunKinds['answer-visibility'], handled: false,
+  })
   expect(requests).not.toContain('/api/v1/settings')
   expect(telemetryEvents.some(event => event.event === 'run.requested')).toBe(false)
 })
@@ -620,7 +625,8 @@ test('still resumes and reports a listed AI Visibility check from a marker witho
 
   expect(await screen.findByRole('heading', { name: 'Saved answers' })).toBeTruthy()
   await waitFor(() => expect(readOnboardingLaunchedRun('scoped-project', true)).toEqual({ projectName: 'scoped-project', runId: 'scoped-run', handled: true }))
-  expect(telemetryEvents.filter(event => event.event === 'onboarding.step_completed' && event.step === 'run')).toHaveLength(1)
+  expect(telemetryEvents.filter(event => event.event === 'onboarding.step_completed' && event.step === 'run'))
+    .toMatchObject([{ surface: 'wizard' }])
 })
 
 test('keeps scoped-writer launch blocked while project provider readiness loads', async () => {

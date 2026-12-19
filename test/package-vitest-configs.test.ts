@@ -77,7 +77,6 @@ test('vitest started at the repository root gives every project the shared setup
   const vitest = await createVitest({ root: repoRoot, watch: false })
   onTestFinished(() => vitest.close())
   const projects = vitest.projects.map(project => project.config)
-  expect(projects.map(project => project.name)).toEqual(expect.arrayContaining(['canonry (shared)', 'canonry (isolated)', 'web (dom)', 'web (isolated)', 'workspace']))
   const missing = projects.filter(project => !project.setupFiles.includes(SHARED_SETUP)).map(project => project.name)
   expect(missing, 'root vitest.config.ts projects without test-setup/vitest-defaults.ts').toEqual([])
   const discovery = new Set(projects.map(project => path.resolve(project.dir ?? project.root)))
@@ -86,8 +85,7 @@ test('vitest started at the repository root gives every project the shared setup
   // Compare actual Vitest discovery, not just project names or include globs.
   const specs = await vitest.globTestSpecifications()
   const expected = testedDirs.flatMap(dir => fs.globSync('test/**/*.test.{ts,tsx}', { cwd: dir }).map(file => path.resolve(dir, file)))
-  const packages = specs.filter(spec => spec.project.name !== 'workspace')
-  expect(packages.map(spec => path.resolve(spec.moduleId)).sort()).toEqual(expected.sort())
+  expect(specs.map(spec => path.resolve(spec.moduleId)).sort()).toEqual(expected.sort())
 
   function workers(file: string) {
     return specs.filter(spec => path.resolve(spec.moduleId) === path.join(repoRoot, file))
@@ -98,6 +96,9 @@ test('vitest started at the repository root gives every project the shared setup
     'packages/canonry/test/cli-fields-list.test.ts',
     'packages/canonry/test/job-runner-shared-provider-gate.test.ts',
     'packages/canonry/test/cli-usage-requirements.test.ts',
+    'packages/canonry/test/cli-option-refusals.test.ts',
+    'packages/canonry/test/discovery-native-product-reproduction.test.ts',
+    'packages/canonry/test/mcp-http-modern.test.ts',
     'apps/web/test/sr-only-table.test.tsx',
     'apps/web/test/aero-stream.test.ts',
     'apps/web/test/managed-sweeps.test.tsx',

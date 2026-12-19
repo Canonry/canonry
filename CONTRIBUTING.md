@@ -94,7 +94,7 @@ pnpm check
 pnpm verify
 ```
 
-`pnpm verify` runs generated-file checks, full typechecks, type-aware lint, and the full test suite (`pnpm run test`).
+`pnpm verify` runs generated-file checks, full typechecks, type-aware lint, and all product tests (`pnpm run test`). Repository tooling checks run separately with `pnpm test:tooling`.
 It stops at the first failure. Report each completed check separately. Never claim that later checks ran after an earlier failure.
 
 - [ ] Read and followed the root and affected folders' `AGENTS.md` files.

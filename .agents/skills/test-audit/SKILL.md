@@ -18,6 +18,22 @@ before starting one, read [CAMPAIGN.md](CAMPAIGN.md).
 
 ## Authoring gate
 
+Canonry tests protect business logic, exact calculations, stored data, input
+validation, permissions and observable product behavior. Name the wrong
+result a test would catch. Find the existing owner and extend that test
+before adding a case. A refactor can reuse adequate coverage.
+
+Run each expensive operation once per distinct scenario. Share a seeded
+database or server only when state can be reset between cases. Assert
+related fields on the same response. Keep separate calls for a transition,
+concurrency, or a materially different input. Avoid one test per constant,
+fixture row, flag or layer when they all exercise the same behavior.
+
+Product tests must not start Git, npm, pnpm, builds or linters, mirror
+workflows, or simulate infrastructure outages. Hooks and release jobs own
+their checks. Existing root tooling checks are opt-in for work on the
+tools themselves. Keep them out of product verification.
+
 Before adding any test, answer four questions; a missing answer means do not
 add it yet:
 
@@ -97,9 +113,9 @@ speculative inventory. Hunt for the [junk patterns](#junk-patterns).
 
 ## Retention bar
 
-Keep a test when it independently enforces a public API, plugin SDK, protocol,
-config, migration, storage, security, platform, default, prompt-byte, generated
-cross-language, package, release, or architecture contract. Also keep:
+Keep a product test when it independently enforces a public API, plugin SDK,
+protocol, config, migration, storage, security, default, prompt-byte, or
+cross-language data contract. Also keep:
 
 - call ordering when order is observable behavior;
 - regressions with a credible failure mode;
