@@ -20528,7 +20528,7 @@ export type RunsAttentionDto = {
     }>;
 };
 
-export type SchedulableRunKind = 'answer-visibility' | 'traffic-sync' | 'gbp-sync' | 'data-refresh' | 'backlinks-sync' | 'site-audit' | 'ads-sync' | 'doctor' | 'seo-sync';
+export type SchedulableRunKind = 'answer-visibility' | 'traffic-sync' | 'gbp-sync' | 'data-refresh' | 'backlinks-sync' | 'site-audit' | 'ads-sync' | 'doctor' | 'seo-sync' | 'gsc-sync' | 'bing-inspect-sitemap' | 'bing-sync' | 'ga-sync' | 'google-ads-sync' | 'gtm-sync' | 'web-analytics-sync';
 
 export type CalendarRecurrence = {
     everyDays: number;
@@ -36033,6 +36033,12 @@ export type PutApiV1ProjectsByNameScheduleResponse = PutApiV1ProjectsByNameSched
 
 export type GetApiV1ProjectsByNameSchedulesData = {
     body?: never;
+    headers?: {
+        /**
+         * Set to true to include the seven independent integration kinds added in 7.174.0. By default the list contains only kinds supported by 7.172.0 and 7.173.0.
+         */
+        'x-canonry-integration-schedules'?: string;
+    };
     path: {
         /**
          * Project name.

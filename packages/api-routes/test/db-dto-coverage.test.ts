@@ -145,6 +145,18 @@ type CoverageEntry =
       reason: string
     }
 
+const scheduleCoverage: CoverageEntry = {
+  kind: 'dto',
+  dto: scheduleDtoSchema,
+  internal: {
+    lastRefreshReservedAt: 'The scheduler compares this with lastRunAt to detect a legacy dispatch after rollback.',
+    integrationEnabled: 'Exposed as enabled for new integration kinds so older schedulers cannot run them as answer sweeps.',
+    calendarDispatch: 'Private scheduler stamp for calendar admission or cron replay detection.',
+    enabledAt: 'When the schedule last turned on; the SEO refresh doctor check grades only that enabled period, so time spent disabled is never overdue.',
+    siteAuditChecks: 'Exposed as `siteAudit` on the schedule DTO, with the defaults filled in (null for kinds other than site-audit).',
+  },
+}
+
 const COVERAGE: Record<string, CoverageEntry> = {
   seoProfiles: {
     kind: 'dto',
@@ -390,15 +402,9 @@ const COVERAGE: Record<string, CoverageEntry> = {
       wrongSubjectTargetKeys: 'Advanced per-Property sentiment verdicts; read through the measurement report, where each Property\'s answer evidence carries `mentionIdentity`, and listed as stored on each results export record.',
     },
   },
-  schedules: {
-    kind: 'dto',
-    dto: scheduleDtoSchema,
-    internal: {
-      calendarDispatch: 'Private scheduler stamp for calendar admission or cron replay detection.',
-      enabledAt: 'When the schedule last turned on; the SEO refresh doctor check grades only that enabled period, so time spent disabled is never overdue.',
-      siteAuditChecks: 'Exposed as `siteAudit` on the schedule DTO, with the defaults filled in (null for kinds other than site-audit).',
-    },
-  },
+  scheduledRefreshes: { kind: 'internal-only', reason: 'The scheduler retains one dispatch receipt per integration. Each integration exposes its own run history.' },
+  schedules: scheduleCoverage,
+  integrationSchedules: scheduleCoverage,
   siteAuditSnapshots: {
     kind: 'dto',
     dto: siteAuditScoreSchema,

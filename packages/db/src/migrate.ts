@@ -545,6 +545,12 @@ export function backfillQuerySnapshotServedModel(tx: MigrationDb): void {
   `))
 }
 
+// Freeze v239's copy and view projections. Legacy schedules acquired columns in several migrations.
+const V239_SCHEDULE_COLUMNS = `id, project_id, kind, cron_expr, recurrence, preset, timezone, enabled,
+  providers, source_id, site_audit_checks, last_run_at, next_run_at, calendar_dispatch,
+  last_refresh_reserved_at, integration_enabled, enabled_at, created_at, updated_at`
+const V239_INDEPENDENT_KINDS = "('gsc-sync','bing-sync','bing-inspect-sitemap','ga-sync','google-ads-sync','gtm-sync','web-analytics-sync')"
+
 export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
   {
     version: 2,
@@ -6119,6 +6125,109 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
     version: 236,
     name: 'calendar-dispatch',
     statements: [`ALTER TABLE schedules ADD COLUMN calendar_dispatch TEXT`],
+  },
+  {
+    version: 237,
+    name: 'independent-integration-schedules',
+    statements: [
+      'ALTER TABLE schedules ADD COLUMN integration_enabled INTEGER',
+      `CREATE TABLE IF NOT EXISTS scheduled_refreshes (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        due_at TEXT NOT NULL,
+        schedule_id TEXT NOT NULL,
+        schedule_version TEXT NOT NULL,
+        revision TEXT NOT NULL,
+        started_at TEXT,
+        finished_at TEXT
+      )`,
+      'CREATE UNIQUE INDEX IF NOT EXISTS idx_scheduled_refresh_owner ON scheduled_refreshes(project_id, kind)',
+      'CREATE INDEX IF NOT EXISTS idx_scheduled_refresh_pending ON scheduled_refreshes(due_at) WHERE started_at IS NULL AND finished_at IS NULL',
+    ],
+  },
+  {
+    version: 238,
+    name: 'refresh-reservation-time',
+    statements: [
+      'ALTER TABLE schedules ADD COLUMN last_refresh_reserved_at TEXT',
+      // A rolled-back binary can delete its timer before the next upgrade.
+      // Fence only overlapping sibling work, leaving later slots untouched.
+      `CREATE TRIGGER IF NOT EXISTS preserve_legacy_refresh AFTER DELETE ON schedules
+       WHEN OLD.last_run_at IS NOT NULL AND OLD.last_run_at IS NOT OLD.last_refresh_reserved_at
+         AND OLD.kind IN ('data-refresh','gbp-sync','ads-sync')
+         AND EXISTS (SELECT 1 FROM projects WHERE id = OLD.project_id)
+       BEGIN
+         INSERT INTO scheduled_refreshes (id, project_id, kind, due_at, schedule_id, schedule_version, revision, finished_at)
+         SELECT lower(hex(randomblob(16))), OLD.project_id,
+           CASE WHEN OLD.kind = 'data-refresh' THEN s.kind ELSE OLD.kind END,
+           OLD.last_run_at, OLD.id, OLD.updated_at, '', OLD.last_run_at
+         FROM schedules s WHERE s.project_id = OLD.project_id AND (
+           (OLD.kind = 'data-refresh' AND (s.integration_enabled IS NOT NULL OR s.kind IN ('gbp-sync','ads-sync')))
+           OR (OLD.kind <> 'data-refresh' AND s.kind = 'data-refresh')
+         )
+         ON CONFLICT(project_id, kind) DO UPDATE SET
+           id = excluded.id, due_at = excluded.due_at, schedule_id = excluded.schedule_id,
+           schedule_version = excluded.schedule_version, revision = '', started_at = NULL, finished_at = excluded.finished_at
+           WHERE scheduled_refreshes.due_at <= excluded.due_at;
+       END`,
+    ],
+  },
+  {
+    version: 239,
+    name: 'isolate-integration-schedules',
+    // Older MCP clients reject the whole list if any row has an unknown kind.
+    // Preserve timer IDs and versions so pending receipts keep their owners.
+    statements: [
+      `CREATE TABLE IF NOT EXISTS integration_schedules (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL DEFAULT 'answer-visibility',
+        cron_expr TEXT NOT NULL,
+        recurrence TEXT,
+        preset TEXT,
+        timezone TEXT NOT NULL DEFAULT 'UTC',
+        enabled INTEGER NOT NULL DEFAULT 1,
+        providers TEXT NOT NULL DEFAULT '[]',
+        source_id TEXT,
+        site_audit_checks TEXT,
+        last_run_at TEXT,
+        next_run_at TEXT,
+        calendar_dispatch TEXT,
+        last_refresh_reserved_at TEXT,
+        integration_enabled INTEGER,
+        enabled_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+      'CREATE UNIQUE INDEX IF NOT EXISTS idx_integration_schedules_project_kind ON integration_schedules(project_id, kind)',
+      `INSERT INTO integration_schedules (${V239_SCHEDULE_COLUMNS})
+       SELECT ${V239_SCHEDULE_COLUMNS} FROM schedules WHERE kind IN ${V239_INDEPENDENT_KINDS}`,
+      `DELETE FROM schedules WHERE kind IN ${V239_INDEPENDENT_KINDS}`,
+      `CREATE VIEW IF NOT EXISTS all_schedules AS
+       SELECT ${V239_SCHEDULE_COLUMNS} FROM schedules UNION ALL
+       SELECT ${V239_SCHEDULE_COLUMNS} FROM integration_schedules`,
+      // Keep v238's rollback fence when the sibling now lives in the other table.
+      'DROP TRIGGER IF EXISTS preserve_legacy_refresh',
+      `CREATE TRIGGER IF NOT EXISTS preserve_legacy_refresh AFTER DELETE ON schedules
+       WHEN OLD.last_run_at IS NOT NULL AND OLD.last_run_at IS NOT OLD.last_refresh_reserved_at
+         AND OLD.kind IN ('data-refresh','gbp-sync','ads-sync')
+         AND EXISTS (SELECT 1 FROM projects WHERE id = OLD.project_id)
+       BEGIN
+         INSERT INTO scheduled_refreshes (id, project_id, kind, due_at, schedule_id, schedule_version, revision, finished_at)
+         SELECT lower(hex(randomblob(16))), OLD.project_id,
+           CASE WHEN OLD.kind = 'data-refresh' THEN s.kind ELSE OLD.kind END,
+           OLD.last_run_at, OLD.id, OLD.updated_at, '', OLD.last_run_at
+         FROM all_schedules s WHERE s.project_id = OLD.project_id AND (
+           (OLD.kind = 'data-refresh' AND (s.integration_enabled IS NOT NULL OR s.kind IN ('gbp-sync','ads-sync')))
+           OR (OLD.kind <> 'data-refresh' AND s.kind = 'data-refresh')
+         )
+         ON CONFLICT(project_id, kind) DO UPDATE SET
+           id = excluded.id, due_at = excluded.due_at, schedule_id = excluded.schedule_id,
+           schedule_version = excluded.schedule_version, revision = '', started_at = NULL, finished_at = excluded.finished_at
+           WHERE scheduled_refreshes.due_at <= excluded.due_at;
+       END`,
+    ],
   },
 ]
 

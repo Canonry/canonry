@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import cron from 'node-cron'
 import { afterEach, expect, test, vi } from 'vitest'
-import { createClient, migrate, projects, schedules } from '@canonry/canonry-db'
+import { createClient, migrate, projects, scheduledRefreshes, schedules } from '@canonry/canonry-db'
 import { addLogListener, type LogEntry } from '../src/logger.js'
 import { Scheduler } from '../src/scheduler.js'
 
@@ -37,10 +37,11 @@ function storedSchedules(rows: Array<{ kind: string; cronExpr: string; timezone:
   const entries: LogEntry[] = []
   cleanups.push(addLogListener(entry => { if (entry.module === 'Scheduler') entries.push(entry) }))
   const refresh = vi.fn()
-  const scheduler = new Scheduler(db, { onRunCreated: vi.fn(), onDataRefreshRequested: refresh })
+  const doctor = vi.fn()
+  const scheduler = new Scheduler(db, { onRunCreated: vi.fn(), onDataRefreshRequested: refresh, onDoctorRequested: doctor })
   cleanups.push(() => scheduler.stop())
   const kindsLogged = (action: string) => entries.filter(entry => entry.action === action).map(entry => entry.kind).sort()
-  return { db, scheduler, entries, kindsLogged, refresh }
+  return { db, scheduler, entries, kindsLogged, refresh, doctor }
 }
 
 test('start skips each stored cron the scheduler cannot run, keeps its row, and registers the rest', () => {
@@ -135,7 +136,7 @@ test.each(['before', 'after'])('a tick crossing registration fires once when the
   const nextRunAt = '2026-09-07T04:00:00.000Z'
   vi.setSystemTime(Date.parse(nextRunAt) - 1)
   const cronExpr = '0 4 1-7 * 1'
-  const { scheduler, refresh } = storedSchedules([{ kind: 'data-refresh', cronExpr, timezone: 'UTC', nextRunAt }])
+  const { scheduler, doctor } = storedSchedules([{ kind: 'doctor', cronExpr, timezone: 'UTC', nextRunAt }])
   const schedule = cron.schedule
   vi.spyOn(cron, 'schedule').mockImplementation((expression, task, options) => {
     if (expression === cronExpr && when === 'before') vi.setSystemTime(Date.parse(nextRunAt))
@@ -145,7 +146,7 @@ test.each(['before', 'after'])('a tick crossing registration fires once when the
   })
   scheduler.start()
   await vi.advanceTimersByTimeAsync(125_000)
-  expect(refresh).toHaveBeenCalledExactlyOnceWith('example')
+  expect(doctor).toHaveBeenCalledExactlyOnceWith('example')
 })
 
 test.each(['30 1 25-31 * 0', '30 1 * * *'])('a restart at 01:45 BST still arms 01:30 GMT for %s', async cronExpr => {
@@ -221,26 +222,29 @@ test.each(['01:10', '01:31'])('an upgrade at %s GMT cannot replay a London 01:30
 test('distinct eligible minutes in a repeated hour each fire once across a restart', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
   vi.setSystemTime(new Date('2026-10-25T00:50:00Z'))
-  const { scheduler, refresh } = storedSchedules([{
-    kind: 'data-refresh', cronExpr: '15,30 1 * * *', timezone: 'Europe/London', nextRunAt: '2026-10-25T01:15:00.000Z',
+  const { scheduler, doctor } = storedSchedules([{
+    kind: 'doctor', cronExpr: '15,30 1 * * *', timezone: 'Europe/London', nextRunAt: '2026-10-25T01:15:00.000Z',
   }])
   scheduler.start()
   await vi.advanceTimersByTimeAsync(26 * 60_000)
-  expect(refresh).toHaveBeenCalledTimes(1)
+  expect(doctor).toHaveBeenCalledTimes(1)
   scheduler.stop()
   scheduler.start()
   await vi.advanceTimersByTimeAsync(15 * 60_000)
-  expect(refresh).toHaveBeenCalledTimes(2)
+  expect(doctor).toHaveBeenCalledTimes(2)
 })
 
 test.each(['00:45', '01:10'])('a catch-up for yesterday at %s UTC leaves today’s repeated minute eligible', async boot => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
   vi.setSystemTime(new Date(`2026-10-25T${boot}:00Z`))
-  const { scheduler, refresh } = storedSchedules([{
+  const { scheduler, refresh, db } = storedSchedules([{
     kind: 'data-refresh', cronExpr: '30 1 * * *', timezone: 'Europe/London', nextRunAt: '2026-10-24T00:30:00.000Z',
   }])
   scheduler.start()
   expect(refresh).toHaveBeenCalledTimes(1)
+  // The worker finished yesterday's request. A pending request would coalesce.
+  const completedAt = new Date().toISOString()
+  db.update(scheduledRefreshes).set({ startedAt: completedAt, finishedAt: completedAt }).run()
   scheduler.stop()
   vi.setSystemTime(new Date('2026-10-25T01:12:00Z'))
   scheduler.start()
@@ -252,8 +256,8 @@ test('the native timer and repeated-hour fallback cannot both dispatch one tick'
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
   vi.setSystemTime(new Date('2026-10-25T00:29:59.999Z'))
   const cronExpr = '30 1 * * *'
-  const { scheduler, refresh } = storedSchedules([{
-    kind: 'data-refresh', cronExpr, timezone: 'Europe/London', nextRunAt: '2026-10-25T01:30:00.000Z',
+  const { scheduler, doctor } = storedSchedules([{
+    kind: 'doctor', cronExpr, timezone: 'Europe/London', nextRunAt: '2026-10-25T01:30:00.000Z',
   }])
   const schedule = cron.schedule
   vi.spyOn(cron, 'schedule').mockImplementation((expression, task, options) => {
@@ -263,22 +267,22 @@ test('the native timer and repeated-hour fallback cannot both dispatch one tick'
   })
   scheduler.start()
   await vi.advanceTimersByTimeAsync(3_602_000)
-  expect(refresh).toHaveBeenCalledExactlyOnceWith('example')
+  expect(doctor).toHaveBeenCalledExactlyOnceWith('example')
 })
 
 test('a rollback that rewrites only the forecast cannot replay the first New York 01:30', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
   vi.setSystemTime(new Date('2026-11-01T05:29:59Z'))
-  const { scheduler, refresh, db } = storedSchedules([{
-    kind: 'data-refresh', cronExpr: '30 1 * * *', timezone: 'America/New_York', nextRunAt: '2026-11-01T05:30:00.000Z',
+  const { scheduler, doctor, db } = storedSchedules([{
+    kind: 'doctor', cronExpr: '30 1 * * *', timezone: 'America/New_York', nextRunAt: '2026-11-01T05:30:00.000Z',
   }])
   scheduler.start()
   await vi.advanceTimersByTimeAsync(2_000)
-  expect(refresh).toHaveBeenCalledTimes(1)
+  expect(doctor).toHaveBeenCalledTimes(1)
   scheduler.stop()
   // Old registration during the second 01:10 predicts the second 01:30.
-  db.update(schedules).set({ nextRunAt: '2026-11-01T06:30:00.000Z' }).where(eq(schedules.kind, 'data-refresh')).run()
+  db.update(schedules).set({ nextRunAt: '2026-11-01T06:30:00.000Z' }).where(eq(schedules.kind, 'doctor')).run()
   vi.setSystemTime(new Date('2026-11-01T06:15:00Z'))
   scheduler.start()
-  expect(refresh).toHaveBeenCalledTimes(1)
+  expect(doctor).toHaveBeenCalledTimes(1)
 })

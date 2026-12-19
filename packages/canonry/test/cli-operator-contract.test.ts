@@ -3,7 +3,7 @@ import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import { RunKinds, RunStatuses, RunTriggers, SchedulableRunKinds } from '@canonry/canonry-contracts'
+import { RunKinds, RunStatuses, RunTriggers, SchedulableRunKinds, refreshKinds } from '@canonry/canonry-contracts'
 import { createClient, migrate, apiKeys, queries, querySnapshots, runs } from '@canonry/canonry-db'
 import { createServer } from '../src/server.js'
 import { ApiClient } from '../src/client.js'
@@ -472,7 +472,7 @@ describe('operator CLI contract', () => {
       return forward(input, { body: JSON.stringify({ enabled: true, ...body }) })
     })
     onTestFinished(() => { spy.mockRestore() })
-    for (const kind of [SchedulableRunKinds['gbp-sync'], SchedulableRunKinds['ads-sync'], SchedulableRunKinds['data-refresh']]) {
+    for (const kind of [...refreshKinds, SchedulableRunKinds['data-refresh']]) {
       const previous = await client.putSchedule('test-proj', { kind, preset: 'daily', timezone: 'America/New_York', enabled: false })
       const result = await invokeCli(['schedule', 'set', 'test-proj', '--kind', kind, '--preset', 'weekly', '--format', 'json'])
 

@@ -8,6 +8,7 @@ import {
   AdsOperationStates,
   MIN_PCT_BASE,
   GBP_REVIEWER_MATCH_HEADER,
+  INTEGRATION_SCHEDULES_HEADER,
   OPERATIONAL_LOG_FIELDS_HEADER,
   PROVIDER_ACCOUNT_FAILURE_STREAK,
   PROVIDER_ACCOUNT_RETRY_HOURS,
@@ -4059,7 +4060,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'put',
     path: '/api/v1/projects/{name}/schedule',
     summary: 'Create or update a schedule',
-    description: 'Provide exactly one of preset, cron, or recurrence. Calendar recurrence repeats every N local calendar days from startDate at time in the IANA timezone; it retains the anchor across daylight-saving changes. Omit enabled to keep the state of an existing refresh.',
+    description: 'Provide exactly one of preset, cron, or recurrence. Calendar recurrence repeats every N local calendar days from startDate at time in the IANA timezone; it retains the anchor across daylight-saving changes. Omit enabled to keep the state of an existing refresh. A new integration schedule takes over its job from data-refresh while enabled. Pre-upgrade GBP and ChatGPT Ads pairs keep both times.',
     tags: ['schedules'],
     parameters: [nameParameter, scheduleKindQueryParameter],
     requestBody: {
@@ -4111,7 +4112,13 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/schedules',
     summary: 'List schedules',
     tags: ['schedules'],
-    parameters: [nameParameter],
+    parameters: [
+      nameParameter,
+      {
+        name: INTEGRATION_SCHEDULES_HEADER, in: 'header', required: false, schema: { type: 'string' },
+        description: 'Set to true to include the seven independent integration kinds added in 7.174.0. By default the list contains only kinds supported by 7.172.0 and 7.173.0.',
+      },
+    ],
     responses: {
       200: jsonArrayResponse('Schedules returned.', 'ScheduleDto'),
     },

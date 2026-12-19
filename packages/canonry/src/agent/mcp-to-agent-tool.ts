@@ -3,6 +3,7 @@ import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core'
 import { createHash, randomUUID } from 'node:crypto'
 import {
   DEFAULT_COMPETITOR_AUTO_ALIAS_MODE,
+  forbidden,
   MeasurementPortfolioLists,
   OperationAccesses,
   RunKinds,
@@ -866,7 +867,8 @@ function textResult<T>(details: T, responseSchemas: readonly Record<string, unkn
   const components = responseSchemas.length > 0 ? responseComponents() : {}
   const shown = responseSchemas.reduce<unknown>((value, schema) => renderRatioUnits(schema, value, components), details)
   return {
-    content: [{ type: 'text', text: truncateToolResult(shown) }],
+    // Successful DELETE operations return no body. Keep the tool result valid JSON.
+    content: [{ type: 'text', text: truncateToolResult(shown ?? null) }],
     details,
   }
 }
@@ -1139,18 +1141,21 @@ function refuseManagedSweepCancel(tool: AgentTool, ctx: AgentMcpAdapterContext):
 export const SEO_SCHEDULE_REFUSAL =
   'Aero cannot schedule paid SEO refreshes. Ask the operator to set the seo-sync schedule.'
 
-/**
- * Aero may not start a paid SEO refresh (`canonry_seo_sync` is excluded), and an
- * enabled seo-sync schedule is standing approval for exactly that work. Refuse
- * creating, changing or enabling one; disabling it only stops spending.
- */
-function refuseSeoScheduleWrite(tool: AgentTool): AgentTool {
+/** Both a dedicated Bing timer and a combined refresh can trigger the excluded sitemap inspection.
+ * Releasing the dedicated timer can transfer its job to an active combined refresh. */
+function refuseOperatorScheduleWrite(tool: AgentTool): AgentTool {
   const write = tool.execute
+  const deleting = tool.name === CanonryMcpToolNames.canonry_schedule_delete
   return {
     ...tool,
     execute: async (toolCallId, params, ...rest) => {
-      const schedule = isRecord(params) && isRecord(params.schedule) ? params.schedule : {}
-      if (schedule.kind === SchedulableRunKinds['seo-sync'] && schedule.enabled !== false) throw new Error(SEO_SCHEDULE_REFUSAL)
+      const input = deleting ? params : isRecord(params) ? params.schedule : undefined
+      const schedule = isRecord(input) ? input : {}
+      const enabling = !deleting && schedule.enabled !== false
+      if (enabling && schedule.kind === SchedulableRunKinds['seo-sync']) throw new Error(SEO_SCHEDULE_REFUSAL)
+      if (schedule.kind === SchedulableRunKinds['bing-inspect-sitemap'] || (enabling && schedule.kind === SchedulableRunKinds['data-refresh'])) {
+        throw forbidden('Bing sitemap inspection schedules require an operator.', { reason: 'operator-schedule-required', kind: schedule.kind })
+      }
       return write(toolCallId, params, ...rest)
     },
   } as AgentTool
@@ -1265,7 +1270,9 @@ export function buildMcpAgentTools(
       const agentTool = mcpToAgentTool(tool, ctx)
       if (COMPETITOR_AUTO_ALIAS_MODE_WRITES.has(tool.name)) return refuseCompetitorAutoAliasModeChange(agentTool, ctx)
       if (tool.name === 'canonry_competitors_add') return refuseCompetitorBulkAddAcknowledgement(agentTool)
-      if (tool.name === CanonryMcpToolNames.canonry_schedule_set) return refuseSeoScheduleWrite(agentTool)
+      if (tool.name === CanonryMcpToolNames.canonry_schedule_set || tool.name === CanonryMcpToolNames.canonry_schedule_delete) {
+        return refuseOperatorScheduleWrite(agentTool)
+      }
       return opts.managedSweeps && tool.name === CanonryMcpToolNames.canonry_run_cancel
         ? refuseManagedSweepCancel(agentTool, ctx)
         : agentTool

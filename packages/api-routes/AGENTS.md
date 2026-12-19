@@ -422,7 +422,7 @@ incrementally.
 
 ### Event callbacks
 
-Routes fire lifecycle hooks via `opts` callbacks: `onRunCreated`, `onProviderUpdate`, `onScheduleUpdated`, `onProjectDeleted`. Fire these **after** the database transaction commits, not inside it. The optional `claimScheduledSync(projectName, kind, sourceId?)` callback is a narrow host-owned claim for scheduler initiated sync requests. Consume it immediately before the run insert, after route validation. It returns true only for the matching in-flight scheduler call and removes that claim; absent or unmatched claims store `trigger: manual`. Request bodies and caller headers never select the stored trigger.
+Routes fire lifecycle hooks via `opts` callbacks: `onRunCreated`, `onProviderUpdate`, `onScheduleUpdated`, `onProjectDeleted`. Fire these **after** the database transaction commits, not inside it. The optional `claimScheduledSync(projectName, kind, sourceId?)` callback is a narrow host-owned claim for scheduler initiated sync requests. Consume it immediately before the run insert, after route validation. It returns true only for the matching scheduler call. Requests outside that context stay manual. Reject stale or reused refresh claims before inserting a run. Request bodies and caller headers never select the stored trigger.
 
 ### Probe runs
 
@@ -626,7 +626,9 @@ A cron is saved only if the scheduler can run it. `validateCron` reads each fiel
 
 `POST /projects/:name/schedule/preview` is a project-scoped, read-semantic timing calculation. It shares `previewScheduleTiming` with the save route, emits no audit log or scheduler callback, and does not test providers or grant schedule-write authority. `preset` / `cron` / `recurrence` and `timezone` are identity inputs; previews reuse no work.
 
-One row per (project, kind), where kind ∈ {answer-visibility, traffic-sync, gbp-sync, data-refresh, backlinks-sync, site-audit, ads-sync, doctor, seo-sync}. An enabled `seo-sync` schedule is standing approval for paid SEO refreshes: creating, changing or enabling one requires `seo.run` plus an admin session and a saved SEO profile; disabling needs only write access. The host admits one refresh per profile per firing through `startScheduledSeoRefreshes` (idempotency key `schedule:<id>:<UTC minute>:<profile>`), and a profile that cannot be admitted leaves a failed `seo-sync` run with the reason. The `seo.data.recent-refresh` doctor check warns when the latest firing did not fully complete or no refresh completed in time (`src/doctor/AGENTS.md`). `--every-days` / `--start-date` schedules are a calendar recurrence, anchored to the local date/time.
+Keep one schedule per project and kind from `schedulableRunKindSchema`. Read its effective state with `isScheduleEnabled`. Resolve omitted refresh enablement from the current row before checking grants. An enabled integration schedule takes its job out of `data-refresh` unless both rows predate migration 237. Finish its unstarted bundle receipt in the same transaction so releasing the timer cannot revive the old occurrence. Check the job's scopes when activating a combined refresh or returning a protected job to an enabled combined refresh.
+
+An enabled `seo-sync` schedule is standing approval for paid SEO refreshes: creating, changing or enabling one requires `seo.run` plus an admin session and a saved SEO profile; disabling needs only write access. The host admits one refresh per profile per firing through `startScheduledSeoRefreshes` (idempotency key `schedule:<id>:<UTC minute>:<profile>`), and a profile that cannot be admitted leaves a failed `seo-sync` run with the reason. The `seo.data.recent-refresh` doctor check warns when the latest firing did not fully complete or no refresh completed in time (`src/doctor/AGENTS.md`). `--every-days` / `--start-date` schedules are a calendar recurrence, anchored to the local date/time.
 
 ### Measurement plan property reads
 

@@ -45,6 +45,7 @@ describe('a spread scheduler', () => {
 
   beforeEach(() => {
     vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-01T00:00:00Z'))
     cron.tasks.clear()
     synced.length = 0
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-scheduler-spread-'))
@@ -88,6 +89,27 @@ describe('a spread scheduler', () => {
     expect(synced).toEqual(['spread:src_1'])
     await vi.advanceTimersByTimeAsync(SCHEDULE_SPREAD_MS)
     expect(synced).toEqual(['spread:src_1', 'spread:src_1'])
+  })
+
+  it('keeps a legacy combined refresh ahead of an Ads timer in the following minute', async () => {
+    const now = new Date().toISOString()
+    const legacy = { projectId: 'proj_1', timezone: 'UTC', createdAt: now, updatedAt: now }
+    db.insert(schedules).values([
+      { ...legacy, id: 'bundle', kind: 'data-refresh', cronExpr: '1 * * * *' },
+      { ...legacy, id: 'ads', kind: 'ads-sync', cronExpr: '2 * * * *' },
+    ]).run()
+    const scheduler = new Scheduler(db, {
+      onRunCreated: vi.fn(), onDataRefreshRequested: () => synced.push('combined'), onAdsSyncRequested: () => synced.push('ads'),
+    }, { spreadMs: SCHEDULE_SPREAD_MS })
+    scheduler.start()
+    for (const minute of [1, 2]) {
+      await vi.advanceTimersByTimeAsync(60_000)
+      const tick = [...cron.tasks.entries()].find(([key]) => key.startsWith(`${minute} * * * *#`))![1]
+      tick()
+    }
+    await vi.advanceTimersByTimeAsync(SCHEDULE_SPREAD_MS)
+    scheduler.stop()
+    expect(synced).toEqual(['combined', 'ads'])
   })
 
   it('cancels a waiting start when the scheduler stops', async () => {

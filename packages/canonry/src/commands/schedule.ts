@@ -1,4 +1,4 @@
-import { isLegacyRefreshSchedule, schedulePreviewRequestSchema, formatZonedTimestamp, type SchedulePreviewRequest } from '@canonry/canonry-contracts'
+import { isRefreshKind, SchedulableRunKinds, schedulePreviewRequestSchema, formatZonedTimestamp, type SchedulePreviewRequest } from '@canonry/canonry-contracts'
 import type { ScheduleDto, SiteAuditScheduleChecks } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { CliError, isMachineFormat, usageError } from '../cli-error.js'
@@ -47,7 +47,7 @@ export async function setSchedule(project: string, opts: {
   // falls back to the project's provider list on the next run. Read the current
   // schedule and carry forward everything the caller did not explicitly set,
   // exactly as enableSchedule/disableSchedule already do.
-  const refreshSchedule = isLegacyRefreshSchedule(opts.kind)
+  const refreshSchedule = opts.kind !== undefined && (opts.kind === SchedulableRunKinds['data-refresh'] || isRefreshKind(opts.kind))
   const current = await client.getSchedule(project, opts.kind).catch((error: unknown) => {
     // Refresh schedules require a successful read or confirmed absence before writing.
     if (refreshSchedule && !(error instanceof CliError && error.code === 'NOT_FOUND')) throw error

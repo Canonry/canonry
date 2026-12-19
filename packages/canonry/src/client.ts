@@ -1066,6 +1066,8 @@ export interface DiscoveryRunStartResponse {
  * first API call.
  */
 export interface ApiClientOptions {
+  /** Override the generated SDK transport for authenticated in-process requests. */
+  sdkFetch?: typeof fetch
   skipProbe?: boolean
   /** Enforce stored evidence only for this client, independently of process flags. */
   storedOnly?: boolean
@@ -1267,7 +1269,7 @@ export class ApiClient {
       [USAGE_TELEMETRY_HEADERS.surface]: surface,
       ...(serverHosted ? {} : { [USAGE_TELEMETRY_HEADERS.agent]: detectAgentRuntime(process.env) }),
     }
-    this.heyClient = createHeyClient({ baseUrl: this.originUrl, apiKey: this.apiKey, headers: this.requestHeaders })
+    this.heyClient = createHeyClient({ baseUrl: this.originUrl, apiKey: this.apiKey, headers: this.requestHeaders, fetch: opts?.sdkFetch })
     this.heyClient.interceptors.request.use((request) => {
       for (const [key, value] of Object.entries(storedOnlyRequestHeaders(request.method, request.url.toString(), this.storedOnly))) request.headers.set(key, value)
       const tags = usageTagStore.getStore()
@@ -3167,7 +3169,10 @@ export class ApiClient {
 
   async listSchedules(project: string): Promise<ScheduleDto[]> {
     return this.invoke<ScheduleDto[]>(() =>
-      getApiV1ProjectsByNameSchedules({ client: this.heyClient, path: { name: project } }),
+      getApiV1ProjectsByNameSchedules({
+        client: this.heyClient, path: { name: project },
+        headers: { [INTEGRATION_SCHEDULES_HEADER]: 'true' },
+      }),
     )
   }
 

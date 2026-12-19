@@ -36,6 +36,13 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.174.0',
+    highlights: ({ canWrite }) => canWrite ? [{
+      title: 'Separate refresh schedules',
+      text: 'In project settings, give GA4, web analytics or another integration its own schedule to run it separately from the combined refresh.',
+    }] : [],
+  },
+  {
     version: '7.173.0',
     highlights: () => [{
       title: 'AI Visibility reports for large portfolios',

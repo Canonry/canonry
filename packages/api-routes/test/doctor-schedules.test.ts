@@ -114,6 +114,7 @@ it('skips a project with no enabled cron schedule to grade', async () => {
   stored('quiet', 'seo-sync', '5/15 * * * *', 'UTC')
   expect(await grade('quiet')).toMatchObject({ status: 'skipped', code: 'schedules.cron.none' })
   // Control: the same project with one enabled cron is graded.
-  stored('quiet', 'doctor', '0 */6 * * *', 'UTC')
+  const created = await app.inject({ method: 'PUT', url: '/api/v1/projects/quiet/schedule', payload: { kind: 'bing-sync', cron: '0 */6 * * *' } })
+  expect(created.statusCode, created.body).toBe(201)
   expect(await grade('quiet')).toMatchObject({ status: 'ok', code: 'schedules.cron.ok', summary: 'The enabled cron schedule can run.' })
 })

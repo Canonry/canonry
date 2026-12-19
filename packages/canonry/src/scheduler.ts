@@ -1,12 +1,15 @@
 import crypto from 'node:crypto'
 import cron, { type ScheduledTask } from 'node-cron'
-import { and, eq, inArray, isNotNull, notExists, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, isNull, lte, notExists, or, sql } from 'drizzle-orm'
 import { queueRunIfProjectIdle, reconciledRunAt, nextRunFromCron, nextRunFromSchedule, ensureCurrentQueryBasketRevision, hasOutstandingProviderBatch, latestQueryBasketRevision, schedulerRunsCron } from '@canonry/canonry-api-routes'
 import type { DatabaseClient } from '@canonry/canonry-db'
-import { gbpLocations, schedules, projects, runs, siteCrawlRunRequests } from '@canonry/canonry-db'
+import { allSchedules, gbpLocations, schedules, scheduleTableForKind, projects, runs, siteCrawlRunRequests } from '@canonry/canonry-db'
 import type { CalendarRecurrence, ProviderName, ProviderRouteFamily, LocationContext, SchedulableRunKind } from '@canonry/canonry-contracts'
 import {
   SchedulableRunKinds,
+  isRefreshKind,
+  isScheduleEnabled,
+  schedulableRunKindSchema,
   calendarRecurrenceSchema,
   describeBatchIneligibility,
   OutcomeReasonCodes,
@@ -26,6 +29,7 @@ import {
   type OutcomeReasonCode,
   type OutcomeTrigger,
 } from '@canonry/canonry-contracts'
+import { reserveRefreshes, type RefreshRevision } from './refresh-queue.js'
 import { createLogger } from './logger.js'
 import { createOutcomeSampler, outcomeFailure, trackFeatureCompleted } from './outcome-telemetry.js'
 import { buildRunRefusedProps } from './run-telemetry.js'
@@ -58,24 +62,6 @@ export function scheduleSpreadMs(projectId: string, kind: string, spreadMs = SCH
   if (spreadMs <= 0) return 0
   return crypto.createHash('sha256').update(`${projectId}:${kind}`).digest().readUInt32BE(0) % spreadMs
 }
-
-/**
- * The shortest gap between a cron schedule's next few occurrences, or null when
- * it cannot be read. A spread window wider than this would push one start past
- * the next tick.
- */
-function shortestCronGapMs(cronExpr: string, timezone: string, from: Date = new Date()): number | null {
-  let previous = nextRunFromCron(cronExpr, timezone, from)
-  let shortest = Number.POSITIVE_INFINITY
-  for (let i = 0; previous && i < 8; i++) {
-    const next = nextRunFromCron(cronExpr, timezone, new Date(Date.parse(previous) + 1_000))
-    if (!next) break
-    shortest = Math.min(shortest, Date.parse(next) - Date.parse(previous))
-    previous = next
-  }
-  return Number.isFinite(shortest) ? shortest : null
-}
-
 
 /**
  * Ensure one default doctor schedule exists for a project.
@@ -152,13 +138,9 @@ export interface SchedulerCallbacks {
    * Fire-and-forget: errors are logged by the host, not by the scheduler.
    */
   onAdsSyncRequested?: (runId: string, projectId: string) => void
-  /**
-   * Fired when a data-refresh schedule triggers. The host refreshes every
-   * CONNECTED data integration (GSC, Bing, GA, GBP) for the project. Each
-   * integration sync owns its own run row; per-integration errors are logged
-   * by the host, not the scheduler. Fire-and-forget.
-   */
+  /** Wake the host queue after the schedule and all its child reservations commit. */
   onDataRefreshRequested?: (projectName: string) => void
+  getRefreshRevision?: RefreshRevision
   /**
    * Fired when a doctor schedule triggers. The host runs the health checks and
    * decides whether the outcome is worth notifying. No run row: doctor measures
@@ -207,12 +189,17 @@ function taskKey(projectId: string, kind: SchedulableRunKind): string {
   return `${projectId}::${kind}`
 }
 
-type SchedulerTask = Pick<ScheduledTask, 'stop' | 'destroy'>
+type SchedulerTask = Pick<ScheduledTask, 'stop' | 'destroy'> & Partial<Pick<ScheduledTask, 'match'>>
+type Timer = typeof schedules.$inferSelect
 interface CronRegistration { preserveNextRunAt?: boolean; caughtUpAt?: number; firstRunAt?: string | null }
-type CalendarSlot = Pick<typeof schedules.$inferSelect, 'nextRunAt' | 'updatedAt'>
+type CalendarSlot = Pick<Timer, 'nextRunAt' | 'updatedAt'>
+
+function refreshSchedule(kind: string): boolean {
+  return kind === SchedulableRunKinds['data-refresh'] || isRefreshKind(kind)
+}
 
 function claimsOnAdmission(kind: SchedulableRunKind): boolean {
-  return kind === SchedulableRunKinds['answer-visibility'] || kind === SchedulableRunKinds['gbp-sync']
+  return kind === SchedulableRunKinds['answer-visibility'] || refreshSchedule(kind)
 }
 
 function scheduleRecurrence(schedule: typeof schedules.$inferSelect): CalendarRecurrence | null {
@@ -229,7 +216,7 @@ export class Scheduler {
   /** How far background work may start after its cron minute; 0 starts it on the minute. */
   private readonly spreadMs: number
   /** Spread starts waiting to fire, by task key, so stopping a task cancels its start too. */
-  private readonly spreadTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  private readonly spreadTimers = new Map<string, { timer: ReturnType<typeof setTimeout>; fire: () => void }>()
 
   constructor(db: DatabaseClient, callbacks: SchedulerCallbacks, options: { spreadMs?: number } = {}) {
     this.db = db
@@ -303,17 +290,41 @@ export class Scheduler {
   }
 
   /** Load all enabled schedules from DB and register cron jobs. */
-  start(): void {
+  start(beforeCatchUp?: () => void): void {
     this.ensureHealthSchedules()
     this.ensureQueryBaskets()
 
-    const allSchedules = this.db
+    const query = this.db
       .select()
-      .from(schedules)
-      .where(eq(schedules.enabled, true))
-      .all()
+      .from(allSchedules)
+      .where(or(eq(allSchedules.enabled, true), eq(allSchedules.integrationEnabled, true)))
+      // Check older slots before a later catch-up overwrites 7.172 firing times.
+      .orderBy(allSchedules.nextRunAt)
+    let enabled = query.all()
+    // Repair both tables before queue recovery or a sibling can claim a
+    // false slot. A prediction correction keeps the pending receipt's revision.
+    let repaired = false
+    const failed = new Set<string>()
+    for (const row of enabled) {
+      if (!isScheduleEnabled(row) || !row.nextRunAt) continue
+      try {
+        const nextRunAt = reconciledRunAt(row)
+        if (!nextRunAt || row.nextRunAt === nextRunAt) continue
+        const table = scheduleTableForKind(row.kind)
+        this.db.update(table).set({ nextRunAt }).where(and(
+          eq(table.id, row.id), eq(table.updatedAt, row.updatedAt), eq(table.nextRunAt, row.nextRunAt),
+        )).run()
+        repaired = true
+      } catch (err) {
+        failed.add(row.id)
+        log.error('schedule.start-failed', { projectId: row.projectId, kind: row.kind, error: describeError(err) })
+      }
+    }
+    if (repaired) enabled = query.all()
+    beforeCatchUp?.()
 
-    for (const schedule of allSchedules) {
+    for (const schedule of enabled) {
+      if (failed.has(schedule.id) || !isScheduleEnabled(schedule) || !schedulableRunKindSchema.safeParse(schedule.kind).success) continue
       // One schedule that cannot start must not keep the others, or the
       // server, from starting: it is logged and skipped.
       try {
@@ -323,7 +334,7 @@ export class Scheduler {
       }
     }
 
-    log.info('started', { scheduleCount: allSchedules.length })
+    log.info('started', { scheduleCount: enabled.length })
   }
 
   private gbpDispatchKey(schedule: typeof schedules.$inferSelect, runId: string, domain: string): string | null {
@@ -357,13 +368,13 @@ export class Scheduler {
   private startSchedule(schedule: typeof schedules.$inferSelect): void {
     // Capture nextRunAt before registration so the check uses the stored DB
     // value, not a value that registerCronTask might have modified.
-    const missedRunAt = reconciledRunAt(schedule)
+    const missedRunAt = schedule.nextRunAt
     const recurrence = scheduleRecurrence(schedule)
-    const registration: CronRegistration = { preserveNextRunAt: !!recurrence, firstRunAt: missedRunAt }
+    const registration: CronRegistration = { preserveNextRunAt: !!recurrence || refreshSchedule(schedule.kind), firstRunAt: missedRunAt }
     const registered = this.registerCronTask(schedule, registration)
 
     // Catch-up: if the scheduled slot was set but the server was down when
-    // it was supposed to fire, trigger immediately. Calendar sweeps and GBP
+    // it was supposed to fire, trigger immediately. Calendar sweeps and refreshes
     // claim atomically with admission below; callback-only kinds retain the
     // cron-era at-most-once pre-dispatch claim (a process crash can skip it).
     if (registered && missedRunAt && Date.parse(missedRunAt) <= Date.now()) {
@@ -398,13 +409,14 @@ export class Scheduler {
       this.tasks.delete(key)
     }
 
+    const table = scheduleTableForKind(kind)
     const schedule = this.db
       .select()
-      .from(schedules)
-      .where(and(eq(schedules.projectId, projectId), eq(schedules.kind, kind)))
+      .from(table)
+      .where(and(eq(table.projectId, projectId), eq(table.kind, kind)))
       .get()
 
-    if (schedule && schedule.enabled) {
+    if (schedule && isScheduleEnabled(schedule)) {
       this.registerCronTask(schedule)
     }
   }
@@ -431,7 +443,7 @@ export class Scheduler {
     void task.destroy()
     const pending = this.spreadTimers.get(key)
     if (pending) {
-      clearTimeout(pending)
+      clearTimeout(pending.timer)
       this.spreadTimers.delete(key)
     }
     log.info(`task.${verb.toLowerCase()}`, { key })
@@ -439,22 +451,23 @@ export class Scheduler {
 
   /** Runtime timing writes must not restore a version already issued to a settings caller. */
   private updateScheduleTiming(
-    scheduleId: string,
+    schedule: Timer,
     timing: Pick<typeof schedules.$inferInsert, 'nextRunAt' | 'lastRunAt'>,
   ): void {
+    const table = scheduleTableForKind(schedule.kind)
     this.db.transaction((tx) => {
       // Read at the write boundary rather than using the row captured before
       // cron registration or run queueing. A newer persisted version wins.
-      const current = tx.select({ updatedAt: schedules.updatedAt, recurrence: schedules.recurrence }).from(schedules)
-        .where(eq(schedules.id, scheduleId)).get()
+      const current = tx.select({ updatedAt: table.updatedAt, recurrence: table.recurrence }).from(table)
+        .where(eq(table.id, schedule.id)).get()
       if (!current) return
-      tx.update(schedules).set({
+      tx.update(table).set({
         ...timing,
         // A cron stamp identifies the writer across rollback. It can never
         // match the digest required to resume a calendar GBP admission.
         calendarDispatch: !current.recurrence && timing.lastRunAt ? timing.lastRunAt : undefined,
         updatedAt: nextScheduleUpdatedAt(current.updatedAt),
-      }).where(eq(schedules.id, scheduleId)).run()
+      }).where(eq(table.id, schedule.id)).run()
     })
   }
 
@@ -480,10 +493,9 @@ export class Scheduler {
     }
 
     const key = taskKey(projectId, kind)
-    // The window never exceeds half the gap between ticks, so a frequent
-    // schedule's start lands well before its next tick and every occurrence runs.
-    const gapMs = this.spreadMs > 0 && !UNSPREAD_KINDS.has(kind) ? shortestCronGapMs(cronExpr, timezone) : null
-    const spreadMs = gapMs === null ? 0 : scheduleSpreadMs(projectId, kind, Math.min(this.spreadMs, Math.floor(gapMs / 2)))
+    // Legacy combined and dedicated timers share a receipt. Never let jitter
+    // reorder adjacent cron minutes, even if each timer runs only once a day.
+    const windowMs = refreshSchedule(kind) && schedule.integrationEnabled === null ? Math.min(this.spreadMs, 60_000) : this.spreadMs
     let lastTick = -Infinity
     const onTick = (tick?: Date) => {
       if (this.tasks.get(key) !== task) return
@@ -495,21 +507,31 @@ export class Scheduler {
         lastTick = instant
       }
       if (options.caughtUpAt !== undefined && tick?.getTime() === options.caughtUpAt) return
-      if (spreadMs === 0) {
-        this.triggerRun(scheduleId, projectId, kind)
-        return
+      const fire = () => {
+        if (this.tasks.get(key) !== task) return
+        this.triggerRun(scheduleId, projectId, kind, undefined, OutcomeTriggers.scheduled, tick)
       }
-      // A start still waiting at the next tick (a stalled event loop) runs now
-      // rather than being dropped, so the schedule keeps every occurrence.
+      // Flush the waiting occurrence with its own UTC tick after a stall.
       const overdue = this.spreadTimers.get(key)
       if (overdue) {
-        clearTimeout(overdue)
-        this.triggerRun(scheduleId, projectId, kind)
-      }
-      this.spreadTimers.set(key, setTimeout(() => {
+        clearTimeout(overdue.timer)
         this.spreadTimers.delete(key)
-        this.triggerRun(scheduleId, projectId, kind)
-      }, spreadMs))
+        overdue.fire()
+      }
+      // An irregular cron can have a short gap anywhere in its cycle.
+      // Bound this delay by half its actual gap, measured from the tick.
+      if (!windowMs || UNSPREAD_KINDS.has(kind)) return fire()
+      const start = tick?.getTime() ?? Date.now()
+      const next = nextRunFromCron(cronExpr, timezone, tick)
+      const gapMs = next ? Date.parse(next) - start : 0
+      const spreadMs = scheduleSpreadMs(projectId, kind, Math.min(windowMs, Math.floor(gapMs / 2)))
+      const delayMs = start + spreadMs - Date.now()
+      if (delayMs <= 0) return fire()
+      const timer = setTimeout(() => {
+        this.spreadTimers.delete(key)
+        fire()
+      }, delayMs)
+      this.spreadTimers.set(key, { timer, fire })
     }
     const task = cron.schedule(cronExpr, context => onTick(context?.date), { timezone })
     this.tasks.set(key, task)
@@ -533,7 +555,7 @@ export class Scheduler {
       task.once('task:destroyed', () => clearTimeout(pending))
     }
     if (!options.preserveNextRunAt || !schedule.nextRunAt) {
-      this.updateScheduleTiming(scheduleId, { nextRunAt })
+      this.updateScheduleTiming(schedule, { nextRunAt })
     }
 
     const label = schedule.preset ?? cronExpr
@@ -552,6 +574,7 @@ export class Scheduler {
     const { id: scheduleId, projectId, timezone } = schedule
     const kind = schedule.kind as SchedulableRunKind
     const key = taskKey(projectId, kind)
+    const table = scheduleTableForKind(kind)
     let timer: ReturnType<typeof setTimeout> | undefined
     let stopped = false
     const task: SchedulerTask = {
@@ -570,8 +593,8 @@ export class Scheduler {
     }
     const tick = () => {
       if (stopped) return
-      const current = this.db.select().from(schedules).where(eq(schedules.id, scheduleId)).get()
-      if (!current || !current.enabled || !scheduleRecurrence(current)) {
+      const current = this.db.select().from(table).where(eq(table.id, scheduleId)).get()
+      if (!current || !isScheduleEnabled(current) || !scheduleRecurrence(current)) {
         this.remove(projectId, kind)
         return
       }
@@ -579,7 +602,7 @@ export class Scheduler {
       let nextRunAt = current.nextRunAt
       if (!nextRunAt || Number.isNaN(Date.parse(nextRunAt))) {
         nextRunAt = nextRunFromSchedule({ cronExpr: current.cronExpr, timezone: current.timezone, recurrence: scheduleRecurrence(current) }, now)
-        if (nextRunAt) this.updateScheduleTiming(current.id, { nextRunAt })
+        if (nextRunAt) this.updateScheduleTiming(current, { nextRunAt })
       }
       if (nextRunAt && Date.parse(nextRunAt) <= now.getTime()) {
         if (claimsOnAdmission(kind)) {
@@ -588,14 +611,14 @@ export class Scheduler {
           this.triggerRun(scheduleId, projectId, kind)
         }
       }
-      arm(this.db.select({ nextRunAt: schedules.nextRunAt }).from(schedules).where(eq(schedules.id, scheduleId)).get()?.nextRunAt)
+      arm(this.db.select({ nextRunAt: table.nextRunAt }).from(table).where(eq(table.id, scheduleId)).get()?.nextRunAt)
     }
 
     this.tasks.set(key, task)
     let registeredNextRunAt = schedule.nextRunAt
     if (!options.preserveNextRunAt || !registeredNextRunAt) {
       registeredNextRunAt = nextRunFromSchedule({ cronExpr: schedule.cronExpr, timezone, recurrence }, new Date())
-      if (registeredNextRunAt) this.updateScheduleTiming(scheduleId, { nextRunAt: registeredNextRunAt })
+      if (registeredNextRunAt) this.updateScheduleTiming(schedule, { nextRunAt: registeredNextRunAt })
     }
     // Startup owns catch-up below. An overdue row retries in one minute; a
     // future row arms precisely at its due wall-clock instant.
@@ -626,6 +649,103 @@ export class Scheduler {
     })
   }
 
+  /** A rolled-back scheduler sees nextRunAt but cannot read receipts. Claim
+   * coincident timers together before any callback can leave the process. */
+  private fireRefreshSlot(
+    current: Timer, next: string, occurrence: string, now: string, live: boolean,
+    project: Pick<typeof projects.$inferSelect, 'name' | 'canonicalDomain'>,
+  ): SlotOutcome {
+    const { projectId } = current
+    const bundle = SchedulableRunKinds['data-refresh']
+    const handoffs: Array<() => void> = []
+    const admitted = this.db.transaction((tx) => {
+      const instant = new Date(occurrence)
+      const predictions = new Map<Timer, string>()
+      const peers = tx.select().from(allSchedules).where(and(
+        eq(allSchedules.projectId, projectId), lte(allSchedules.nextRunAt, occurrence),
+      )).all().filter(row => {
+        if (row.kind === current.kind || !refreshSchedule(row.kind) || !isScheduleEnabled(row)) return false
+        if (row.recurrence) return row.nextRunAt === occurrence && !!scheduleRecurrence(row)
+        // At boot, later rows may not be registered yet. Catch up the stored slot only.
+        if (!live) return row.nextRunAt === occurrence && reconciledRunAt(row) === occurrence && schedulerRunsCron(row.cronExpr, row.timezone)
+        // A missed tick can leave an older token. Conversely cron-parser can
+        // predict a day-of-month OR weekday that node-cron won't actually fire.
+        const task = this.tasks.get(taskKey(projectId, row.kind as SchedulableRunKind))
+        // A wall-clock match alone accepts both copies of a repeated hour.
+        if (task?.match?.(instant) && (row.timezone === 'UTC'
+          || nextRunFromCron(row.cronExpr, row.timezone, new Date(instant.getTime() - 1)) === occurrence)) return true
+        if (task?.match && row.nextRunAt === occurrence) {
+          // Advance just one prediction. A later valid tick may already be
+          // waiting for its spread delay when this callback runs.
+          const following = nextRunFromCron(row.cronExpr, row.timezone, instant)
+          if (following) predictions.set(row, following)
+        }
+        return false
+      })
+      const timers = current.kind === bundle || peers.some(row => row.kind === bundle) ? [current, ...peers] : [current]
+      const slots = []
+      for (const row of timers) {
+        const gbp = row.kind === SchedulableRunKinds['gbp-sync']
+        const ads = row.kind === SchedulableRunKinds['ads-sync']
+        const direct = gbp ? this.callbacks.onGbpSyncRequested : ads ? this.callbacks.onAdsSyncRequested : undefined
+        if (gbp || ads ? !direct : !this.callbacks.onDataRefreshRequested) return slotFailed(OutcomeReasonCodes.UNSUPPORTED)
+        const following = row !== current && live && !row.recurrence ? nextRunFromCron(row.cronExpr, row.timezone, instant) : null
+        const nextRunAt = row === current ? next : following ?? nextRunFromSchedule(row)
+        if (!nextRunAt) continue
+        const updatedAt = nextScheduleUpdatedAt(row.updatedAt)
+        slots.push({ row, table: scheduleTableForKind(row.kind), direct, advanced: { ...row, lastRunAt: now, nextRunAt, updatedAt } })
+      }
+
+      for (const { row, table, advanced } of slots) {
+        const claim = tx.update(table).set({
+          nextRunAt: advanced.nextRunAt, updatedAt: advanced.updatedAt, calendarDispatch: row.recurrence ? null : row.calendarDispatch,
+        }).where(and(
+          eq(table.id, row.id), eq(table.projectId, projectId), eq(table.kind, row.kind),
+          eq(table.updatedAt, row.updatedAt), eq(table.enabled, row.enabled),
+          row.integrationEnabled === null ? isNull(table.integrationEnabled) : eq(table.integrationEnabled, row.integrationEnabled),
+          row.nextRunAt === null ? isNull(table.nextRunAt) : eq(table.nextRunAt, row.nextRunAt),
+        )).run()
+        if (claim.changes) continue
+        if (row === current) return slotSkipped(OutcomeReasonCodes.NOT_DUE)
+        throw new Error('Refresh schedule changed during admission')
+      }
+
+      // Retire false predictions before an older server can catch them up.
+      // No occurrence fired, so keep the owner's version and pending work.
+      for (const [row, nextRunAt] of predictions) {
+        const table = scheduleTableForKind(row.kind)
+        tx.update(table).set({ nextRunAt }).where(and(eq(table.id, row.id), eq(table.updatedAt, row.updatedAt))).run()
+      }
+
+      // A legacy GBP/Ads pair normally shares the bundle. At the same instant
+      // reserve the dedicated run first, including its calendar recovery key.
+      let wake = false
+      slots.sort((a, b) => Number(a.row.kind === bundle) - Number(b.row.kind === bundle))
+      for (const { row, table, advanced, direct } of slots) {
+        const runId = direct ? crypto.randomUUID() : undefined
+        if (!reserveRefreshes(tx, advanced, project.canonicalDomain, occurrence, row.updatedAt, this.callbacks.getRefreshRevision, runId)) continue
+        tx.update(table).set({
+          lastRunAt: now, lastRefreshReservedAt: now,
+          calendarDispatch: row.kind === SchedulableRunKinds['gbp-sync'] && row.recurrence && runId
+            ? this.gbpDispatchKey(advanced, runId, project.canonicalDomain)
+            : row.recurrence ? null : now,
+        }).where(eq(table.id, row.id)).run()
+        if (direct && runId) handoffs.push(() => direct(runId, projectId))
+        else wake = true
+      }
+      if (wake) handoffs.push(() => this.callbacks.onDataRefreshRequested?.(project.name))
+      return handoffs.length ? SLOT_FIRED : slotSkipped(OutcomeReasonCodes.OPERATION_IN_PROGRESS)
+    })
+    let outcome = admitted
+    for (const dispatch of handoffs) {
+      try { dispatch() } catch (err) {
+        log.error('refresh.dispatch-failed', { projectId, error: describeError(err) })
+        outcome = { status: OutcomeStatuses.failed, ...outcomeFailure(err) }
+      }
+    }
+    return outcome
+  }
+
   /** Fire one slot and report a `schedules.slot` outcome; a catch-up slot at boot is triggered by `startup`. */
   private triggerRun(
     scheduleId: string,
@@ -633,8 +753,9 @@ export class Scheduler {
     kind: SchedulableRunKind,
     calendar?: CalendarSlot,
     trigger: OutcomeTrigger = OutcomeTriggers.scheduled,
+    tick?: Date,
   ): void {
-    const slot = this.fireSlot(scheduleId, projectId, kind, calendar)
+    const slot = this.fireSlot(scheduleId, projectId, kind, trigger, calendar, tick)
     const sampled = this.sampleSlot(`${slot.status}:${slot.reasonCode ?? ''}`)
     if (!sampled.send) return
     trackFeatureCompleted({
@@ -647,11 +768,14 @@ export class Scheduler {
     })
   }
 
-  private fireSlot(scheduleId: string, projectId: string, kind: SchedulableRunKind, calendar?: CalendarSlot): SlotOutcome {
+  private fireSlot(scheduleId: string, projectId: string, kind: SchedulableRunKind, trigger: OutcomeTrigger, calendar?: CalendarSlot, tick?: Date): SlotOutcome {
     try {
       const now = new Date().toISOString()
-      const currentSchedule = this.db.select().from(schedules).where(eq(schedules.id, scheduleId)).get()
-      if (!currentSchedule || !currentSchedule.enabled) {
+      const table = scheduleTableForKind(kind)
+      const currentSchedule = this.db.select().from(table).where(eq(table.id, scheduleId)).get()
+      if (currentSchedule && (currentSchedule.projectId !== projectId || currentSchedule.kind !== kind
+        || !schedulableRunKindSchema.safeParse(kind).success)) return slotSkipped(OutcomeReasonCodes.NOT_DUE)
+      if (!currentSchedule || !isScheduleEnabled(currentSchedule)) {
         log.warn('schedule.stale', { scheduleId, projectId, kind, msg: 'schedule no longer exists or is disabled' })
         this.remove(projectId, kind)
         return slotSkipped(currentSchedule ? OutcomeReasonCodes.NOT_DUE : OutcomeReasonCodes.NOT_FOUND)
@@ -663,7 +787,9 @@ export class Scheduler {
         log.info('calendar.stale-claim', { projectId, scheduleId, kind })
         return slotSkipped(OutcomeReasonCodes.NOT_DUE)
       }
-      const nextRunAt = nextRunFromSchedule({
+      // A delayed refresh may have crossed the next tick while waiting.
+      const following = tick && refreshSchedule(kind) ? nextRunFromCron(currentSchedule.cronExpr, currentSchedule.timezone, tick) : null
+      const nextRunAt = following ?? nextRunFromSchedule({
         cronExpr: currentSchedule.cronExpr,
         timezone: currentSchedule.timezone,
         recurrence,
@@ -691,7 +817,7 @@ export class Scheduler {
           log.warn('traffic-sync.no-callback', { scheduleId, projectId, msg: 'host did not register onTrafficSyncRequested' })
           return slotFailed(OutcomeReasonCodes.UNSUPPORTED)
         }
-        this.updateScheduleTiming(currentSchedule.id, {
+        this.updateScheduleTiming(currentSchedule, {
           lastRunAt: now,
           nextRunAt,
         })
@@ -700,86 +826,14 @@ export class Scheduler {
         return SLOT_FIRED
       }
 
-      if (kind === SchedulableRunKinds['gbp-sync']) {
-        // GBP sync runs over the project's SELECTED locations — no sourceId.
-        // The scheduler owns run-row creation (like answer-visibility) so it
-        // can hand the host a runId; the host runs the same worker the manual
-        // POST /gbp/sync route uses. Skip without orphaning a run row if the
-        // host never registered the callback.
-        if (!this.callbacks.onGbpSyncRequested) {
-          log.warn('gbp-sync.no-callback', { scheduleId, projectId, msg: 'host did not register onGbpSyncRequested' })
-          return slotFailed(OutcomeReasonCodes.UNSUPPORTED)
+      if (refreshSchedule(kind)) {
+        const dueAt = currentSchedule.nextRunAt ?? now
+        if (!nextRunAt || (recurrence && !claimedOccurrence) || !(Date.parse(dueAt) <= Math.min(Date.now(), tick?.getTime() ?? Date.now()))) {
+          return slotSkipped(OutcomeReasonCodes.NOT_DUE)
         }
-        if (recurrence && (!claimedOccurrence || !nextRunAt)) return slotSkipped(OutcomeReasonCodes.NOT_DUE)
-        const runId = crypto.randomUUID()
-        const admitted = this.db.transaction((tx) => {
-          const updatedAt = nextScheduleUpdatedAt(currentSchedule.updatedAt)
-          const claim = tx.update(schedules).set({
-            lastRunAt: now, nextRunAt, updatedAt,
-            calendarDispatch: claimedOccurrence
-              ? this.gbpDispatchKey({ ...currentSchedule, updatedAt, nextRunAt }, runId, project.canonicalDomain)
-              : now,
-          }).where(and(
-            eq(schedules.id, scheduleId), eq(schedules.projectId, projectId), eq(schedules.kind, kind),
-            eq(schedules.enabled, true), eq(schedules.updatedAt, currentSchedule.updatedAt),
-            claimedOccurrence ? eq(schedules.nextRunAt, claimedOccurrence) : undefined,
-          )).run()
-          if (claim.changes !== 1) return false
-          tx.insert(runs).values({
-            id: runId, projectId, kind: RunKinds['gbp-sync'],
-            status: RunStatuses.queued, trigger: RunTriggers.scheduled, createdAt: now,
-          }).run()
-          return true
-        })
-        if (!admitted) return slotSkipped(OutcomeReasonCodes.NOT_DUE)
-        log.info('gbp-sync.triggered', { runId, projectName: project.name })
-        this.callbacks.onGbpSyncRequested(runId, projectId)
-        return SLOT_FIRED
-      }
-
-      if (kind === SchedulableRunKinds['ads-sync']) {
-        // Ads sync pulls the project's connected OpenAI ad account — no
-        // sourceId. The scheduler owns run-row creation (like gbp-sync) so it
-        // can hand the host a runId. Skip without orphaning a run row if the
-        // host never registered the callback.
-        if (!this.callbacks.onAdsSyncRequested) {
-          log.warn('ads-sync.no-callback', { scheduleId, projectId, msg: 'host did not register onAdsSyncRequested' })
-          return slotFailed(OutcomeReasonCodes.UNSUPPORTED)
-        }
-        // An ads sync paginates every campaign / ad-group / insight against the
-        // live ad account and can run for minutes; skip (without orphaning a
-        // run row) if one is already in flight so an overlapping tick cannot
-        // stack passes — mirrors the site-audit guard below.
-        const activeAdsRun = this.db
-          .select({ id: runs.id })
-          .from(runs)
-          .where(and(
-            eq(runs.projectId, projectId),
-            eq(runs.kind, RunKinds['ads-sync']),
-            inArray(runs.status, [RunStatuses.queued, RunStatuses.running]),
-          ))
-          .get()
-        if (activeAdsRun) {
-          log.info('ads-sync.skipped-active', { projectName: project.name, activeRunId: activeAdsRun.id })
-          this.updateScheduleTiming(currentSchedule.id, { nextRunAt })
-          return slotSkipped(OutcomeReasonCodes.OPERATION_IN_PROGRESS)
-        }
-        const runId = crypto.randomUUID()
-        this.db.insert(runs).values({
-          id: runId,
-          projectId,
-          kind: RunKinds['ads-sync'],
-          status: RunStatuses.queued,
-          trigger: RunTriggers.scheduled,
-          createdAt: now,
-        }).run()
-        this.updateScheduleTiming(currentSchedule.id, {
-          lastRunAt: now,
-          nextRunAt,
-        })
-        log.info('ads-sync.triggered', { runId, projectName: project.name })
-        this.callbacks.onAdsSyncRequested(runId, projectId)
-        return SLOT_FIRED
+        // A delayed live cron callback uses its tick, even if the stored CAS
+        // token is still an earlier occurrence missed while the server ran.
+        return this.fireRefreshSlot(currentSchedule, nextRunAt, tick?.toISOString() ?? dueAt, now, trigger === OutcomeTriggers.scheduled, project)
       }
 
       if (kind === SchedulableRunKinds['seo-sync']) {
@@ -802,32 +856,15 @@ export class Scheduler {
           .get()
         if (activeSeoRun) {
           log.info('seo-sync.skipped-active', { projectName: project.name, activeRunId: activeSeoRun.id })
-          this.updateScheduleTiming(currentSchedule.id, { nextRunAt })
+          this.updateScheduleTiming(currentSchedule, { nextRunAt })
           return slotSkipped(OutcomeReasonCodes.OPERATION_IN_PROGRESS)
         }
-        this.updateScheduleTiming(currentSchedule.id, {
+        this.updateScheduleTiming(currentSchedule, {
           lastRunAt: now,
           nextRunAt,
         })
         log.info('seo-sync.triggered', { projectName: project.name })
         this.callbacks.onSeoSyncRequested({ scheduleId, projectId, occurrence: now.slice(0, 16) })
-        return SLOT_FIRED
-      }
-
-      if (kind === SchedulableRunKinds['data-refresh']) {
-        // Data-refresh schedules fan out to every connected data integration
-        // (GSC, Bing, GA, GBP) via the host callback. Each integration sync
-        // owns its own run row + dedupe; the scheduler only fires the trigger.
-        if (!this.callbacks.onDataRefreshRequested) {
-          log.warn('data-refresh.no-callback', { scheduleId, projectId, msg: 'host did not register onDataRefreshRequested' })
-          return slotFailed(OutcomeReasonCodes.UNSUPPORTED)
-        }
-        this.updateScheduleTiming(currentSchedule.id, {
-          lastRunAt: now,
-          nextRunAt,
-        })
-        log.info('data-refresh.triggered', { projectName: project.name })
-        this.callbacks.onDataRefreshRequested(project.name)
         return SLOT_FIRED
       }
 
@@ -839,7 +876,7 @@ export class Scheduler {
           log.warn('doctor.no-callback', { scheduleId, projectId, msg: 'host did not register onDoctorRequested' })
           return slotFailed(OutcomeReasonCodes.UNSUPPORTED)
         }
-        this.updateScheduleTiming(currentSchedule.id, {
+        this.updateScheduleTiming(currentSchedule, {
           lastRunAt: now,
           nextRunAt,
         })
@@ -858,7 +895,7 @@ export class Scheduler {
           log.warn('backlinks-sync.no-callback', { scheduleId, projectId, msg: 'host did not register onBacklinksSyncRequested' })
           return slotFailed(OutcomeReasonCodes.UNSUPPORTED)
         }
-        this.updateScheduleTiming(currentSchedule.id, {
+        this.updateScheduleTiming(currentSchedule, {
           lastRunAt: now,
           nextRunAt,
         })
@@ -887,7 +924,7 @@ export class Scheduler {
           .get()
         if (active) {
           log.info('site-audit.skipped-active', { projectName: project.name, activeRunId: active.id })
-          this.updateScheduleTiming(currentSchedule.id, { nextRunAt })
+          this.updateScheduleTiming(currentSchedule, { nextRunAt })
           return slotSkipped(OutcomeReasonCodes.OPERATION_IN_PROGRESS)
         }
         const runId = crypto.randomUUID()
@@ -915,7 +952,7 @@ export class Scheduler {
             createdAt: now,
           }).run()
         })
-        this.updateScheduleTiming(currentSchedule.id, {
+        this.updateScheduleTiming(currentSchedule, {
           lastRunAt: now,
           nextRunAt,
         })
@@ -994,7 +1031,7 @@ export class Scheduler {
           activeRunId: queueResult.activeRunId,
           ...(batchPending ? { reason: 'batch-pending' } : {}),
         })
-        if (!claimedOccurrence) this.updateScheduleTiming(currentSchedule.id, { nextRunAt })
+        if (!claimedOccurrence) this.updateScheduleTiming(currentSchedule, { nextRunAt })
         return slotSkipped(OutcomeReasonCodes.OPERATION_IN_PROGRESS)
       }
       if (queueResult.refused) {
@@ -1016,7 +1053,7 @@ export class Scheduler {
             location: locationLabel,
           }), { errorCode: 'PROVIDERS_FAILING' })
         }
-        if (!claimedOccurrence) this.updateScheduleTiming(currentSchedule.id, { nextRunAt })
+        if (!claimedOccurrence) this.updateScheduleTiming(currentSchedule, { nextRunAt })
         return slotSkipped(OutcomeReasonCodes.GATE_REFUSED)
       }
 
@@ -1031,7 +1068,7 @@ export class Scheduler {
           message: `${provider} is set to batch for this project but runs sync on this sweep: ${describeBatchIneligibility(provider, reason)}`,
         })
       }
-      this.updateScheduleTiming(currentSchedule.id, claimedOccurrence ? {
+      this.updateScheduleTiming(currentSchedule, claimedOccurrence ? {
         lastRunAt: now,
       } : {
         lastRunAt: now,

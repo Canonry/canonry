@@ -3,6 +3,15 @@ import { availableReleaseNotes, filterReleaseNotes, type ReleaseAudience } from 
 
 const operator: ReleaseAudience = { showResourceLinks: true, whatsNewOnly: false, canWrite: true, showFeedback: true }
 
+it('shows separate refresh schedules only to people who can edit them', () => {
+  for (const whatsNewOnly of [true, false]) {
+    const audience = { ...operator, whatsNewOnly }
+    expect(availableReleaseNotes('7.174.0', audience)[0]?.highlights[0]?.title).toBe('Separate refresh schedules')
+    const viewer = { ...audience, canWrite: false }
+    expect(availableReleaseNotes('7.174.0', viewer)).toEqual(availableReleaseNotes('7.173.0', viewer))
+  }
+})
+
 it('shows the AI Visibility performance update to hosted and self-hosted viewers from its stable release', () => {
   for (const whatsNewOnly of [true, false]) {
     const viewer = { whatsNewOnly, canWrite: false, showResourceLinks: false, showFeedback: false }
