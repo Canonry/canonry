@@ -691,8 +691,9 @@ export class Scheduler {
         return
       }
       const now = new Date()
-      let nextRunAt = current.nextRunAt
-      if (!nextRunAt || Number.isNaN(Date.parse(nextRunAt))) {
+      // As at boot, only a time as the scheduler writes it is a due time.
+      let nextRunAt = storedRunAt(current.nextRunAt)
+      if (!nextRunAt) {
         nextRunAt = nextRunFromSchedule({ cronExpr: current.cronExpr, timezone: current.timezone, recurrence: scheduleRecurrence(current) }, now)
         if (nextRunAt) this.updateScheduleTiming(current, { nextRunAt })
       }

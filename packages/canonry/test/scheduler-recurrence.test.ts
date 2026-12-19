@@ -145,6 +145,22 @@ test('calendar timer dispatches at the exact due instant once and advances the n
   expect(onRunCreated).toHaveBeenCalledTimes(1)
 })
 
+// Date.parse reads '1' (as 2001) and '2026-09-22 06:00:00' (as a local time),
+// but stored times are compared as text: only what the scheduler writes counts.
+test.each(['1', '2026-09-22 06:00:00', 'garbage'])('a running calendar timer whose stored next run is edited to %j repairs it without starting a run', (edited) => {
+  const { db, scheduler, onRunCreated } = setup('2026-09-23T03:59:59.900Z', null, true, true)
+  const stored = () => db.select().from(schedules).where(eq(schedules.id, 'calendar-schedule')).get()?.nextRunAt
+  scheduler.start()
+  vi.advanceTimersByTime(100)
+  expect(onRunCreated).toHaveBeenCalledTimes(1)
+  db.update(runs).set({ status: 'completed' }).run()
+
+  db.update(schedules).set({ nextRunAt: edited }).where(eq(schedules.id, 'calendar-schedule')).run()
+  vi.advanceTimersByTime(60_000)
+  expect(onRunCreated).toHaveBeenCalledTimes(1)
+  expect(stored()).toBe('2026-10-07T04:00:00.000Z')
+})
+
 test('calendar timer does not dispatch when a registered schedule is disabled before its due time', () => {
   const { db, scheduler, onRunCreated } = setup('2026-09-23T03:59:59.900Z', null, true, true)
   scheduler.start()
