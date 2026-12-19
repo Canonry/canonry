@@ -910,7 +910,7 @@ describe('MCP over Streamable HTTP', () => {
     let pauseBeforeSave = false
     const adapter = new ApiClient(built.origin, built.wildcardKey, {
       skipProbe: true, clientName: 'canonry-mcp', surface: 'mcp-stdio',
-      sdkFetch: async (input, init) => {
+      fetch: async (input, init) => {
         const req = new Request(input, init)
         if (req.method !== 'PUT') return fetch(req)
         const body = await req.clone().json() as { kind: string }

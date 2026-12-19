@@ -12,7 +12,7 @@ export const schedulerClientOptions = { skipProbe: true, surface: OutcomeSurface
 export function createScheduledRefreshClient(app: FastifyInstance, basePath: string | undefined, apiKey: string): ApiClient {
   return new ApiClient(new URL(basePath ?? '/', 'http://127.0.0.1').href, apiKey, {
     ...schedulerClientOptions,
-    sdkFetch: async (input, init) => {
+    fetch: async (input, init) => {
       const request = new Request(input, init)
       const url = new URL(request.url)
       const response = await app.inject({
