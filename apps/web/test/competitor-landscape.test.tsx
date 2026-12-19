@@ -327,8 +327,10 @@ describe('CompetitorLandscape', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add competitor' }))
 
     await waitFor(() => expect(onAddCompetitor).toHaveBeenCalledWith('custom.example'))
+    // Wait for the failed add to settle: the alert renders only after the
+    // promise resolves, and the input must still hold the domain after that.
+    expect((await screen.findByRole('alert')).textContent).toContain('Could not add competitor. Try again.')
     expect((input as HTMLInputElement).value).toBe('custom.example')
-    expect(screen.getByRole('alert').textContent).toContain('Could not add competitor. Try again.')
   })
 
   test('keeps add pending until the mutation settles', async () => {
