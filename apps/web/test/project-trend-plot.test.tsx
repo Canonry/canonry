@@ -66,3 +66,37 @@ test('draws each series as one unbroken line through every measured check, and s
   expect(hover(checks[0]!)).not.toContain('not compared')
   expect(hover(checks[2]!)).not.toContain('not compared')
 })
+
+test('a setup change on a check that measured nothing still names its reason where the line joins across it', () => {
+  // The models changed on a check that measured nothing, so it gets no point
+  // and the line joins the checks either side of it. Those two checks still
+  // straddle the change, so the next one says why it is not compared.
+  const { unmount } = render(<ProjectTrendPlot label="Mention coverage over time" unit={RatioUnits.percent} series={[
+    { label: 'You', slot: 0, color: 'var(--chart-series-1)', points: [
+      { time: checks[0]!, rate: 12.5, continuity: 'comparable' },
+      { time: checks[1]!, rate: null, continuity: 'model-changed' },
+      { time: checks[2]!, rate: 20, continuity: 'comparable' },
+      { time: checks[3]!, rate: 25, continuity: 'comparable' },
+    ] },
+  ]} />)
+  let chart = screen.getByRole('img', { name: 'Mention coverage over time' })
+  let hover = (time: number) => chart.querySelector(`[data-hover="${time}"]`)!.textContent
+  expect(hover(checks[2]!)).toMatch(/· New AI models, so not compared with the check before$/)
+  expect(hover(checks[3]!)).not.toContain('not compared')
+  unmount()
+
+  // Control: a change before the first measured check has no line running
+  // into that check, so nothing is named there.
+  render(<ProjectTrendPlot label="Mention coverage over time" unit={RatioUnits.percent} series={[
+    { label: 'You', slot: 0, color: 'var(--chart-series-1)', points: [
+      { time: checks[0]!, rate: null, continuity: 'comparable' },
+      { time: checks[1]!, rate: null, continuity: 'definition-changed' },
+      { time: checks[2]!, rate: 20, continuity: 'comparable' },
+      { time: checks[3]!, rate: 25, continuity: 'model-changed' },
+    ] },
+  ]} />)
+  chart = screen.getByRole('img', { name: 'Mention coverage over time' })
+  hover = (time: number) => chart.querySelector(`[data-hover="${time}"]`)!.textContent
+  expect(hover(checks[2]!)).not.toContain('not compared')
+  expect(hover(checks[3]!)).toMatch(/· New AI models, so not compared with the check before$/)
+})

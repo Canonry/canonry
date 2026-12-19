@@ -600,13 +600,19 @@ export function ProjectTrendPlot({ label, series, unit = RatioUnits.fraction, co
     const markers = new Map<number, 'last' | 'gap'>()
     const key = `line-${slot}`
     const measured = points.filter(point => point.rate !== null)
+    // A setup change on a check that measured nothing still sits between the
+    // two checks the line joins, so its reason waits for the next measured
+    // check. Before the first measured check no line runs in, so nothing is named.
+    let pending: string[] = []
+    let lineStarted = false
     for (const [index, point] of points.entries()) {
+      if (index > 0 && point.continuity !== 'comparable') pending.push(continuityReason(point.continuity))
       if (point.rate === null) continue
       if (point === measured.at(-1)) markers.set(point.time, 'last')
       else if (unit === RatioUnits.percent && measured.length <= 10) markers.set(point.time, 'gap')
-      if (index > 0 && point.continuity !== 'comparable') {
-        unlike.set(point.time, [...(unlike.get(point.time) ?? []), continuityReason(point.continuity)])
-      }
+      if (lineStarted && pending.length > 0) unlike.set(point.time, [...(unlike.get(point.time) ?? []), ...pending])
+      pending = []
+      lineStarted = true
       const instant = instants.get(point.time) ?? { time: point.time }
       instant[key] = point.rate
       instants.set(point.time, instant)
