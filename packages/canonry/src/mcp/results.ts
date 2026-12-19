@@ -10,8 +10,13 @@ type CanonryErrorEnvelope = {
   }
 }
 
+/** An operation that returned no body (a successful DELETE) reports `{ ok: true }`, through MCP and Aero alike. */
+export function toolResultValue(value: unknown): unknown {
+  return value === undefined ? { ok: true } : value
+}
+
 export function jsonToolResult(value: unknown): CallToolResult {
-  const result = value === undefined ? { ok: true } : value
+  const result = toolResultValue(value)
   return {
     structuredContent: toStructuredContent(result),
     content: [

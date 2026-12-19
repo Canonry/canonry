@@ -21,6 +21,7 @@ import {
   type ToolContext,
 } from '../src/agent/tools.js'
 import type { ApiClient } from '../src/client.js'
+import { jsonToolResult } from '../src/mcp/results.js'
 
 interface CallLog {
   method: string
@@ -368,14 +369,16 @@ describe('run cancel on a managed install', () => {
 
 // A successful DELETE returns no body. The tool must still report success.
 describe('Aero operations that return no body', () => {
-  it('report a JSON null result after the write succeeds', async () => {
+  it('report the success result the MCP adapter reports after the write succeeds', async () => {
     const calls: CallLog[] = []
     const remove = buildAeroStateTools(ctxFor(recordingClient(calls)), { scope: AeroToolScopes.all, managedSweeps: false })
       .find((t) => t.name === CanonryMcpToolNames.canonry_schedule_delete)
     if (!remove) throw new Error('canonry_schedule_delete missing')
     const result = await remove.execute('call-1', { kind: 'data-refresh' })
     expect(calls.map((c) => c.method)).toEqual(['deleteSchedule'])
-    expect(result.content).toEqual([{ type: 'text', text: 'null' }])
+    expect(result.content).toEqual([{ type: 'text', text: '{"ok":true}' }])
+    // MCP answers the same operation with the same text.
+    expect(jsonToolResult(undefined).content).toEqual(result.content)
   })
 })
 
