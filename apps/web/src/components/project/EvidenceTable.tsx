@@ -570,7 +570,9 @@ export function EvidenceTable({
                       {isExpanded && items.map((item, index) => !item.provider && item.citationState === 'pending' ? (
                         <tr key={item.id} className="query-evidence-preview-row @max-[48rem]:block @max-[48rem]:[&>td]:block">
                           <td colSpan={columnCount} className="text-copy-14 text-secondary">
-                            This query is saved. Answers will appear after the first check.
+                            {/* An embed reads only the latest check, so a pending query there may
+                                have been answered before. Say what is known: no answer in that check. */}
+                            {embedded ? 'No answer in the latest check.' : 'This query is saved. Answers will appear after the first check.'}
                           </td>
                         </tr>
                       ) : (

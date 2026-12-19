@@ -2,6 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 
 import { EvidenceTable } from '../src/components/project/EvidenceTable.js'
+import { buildEvidenceFromTimeline } from '../src/build-dashboard.js'
 import { createDashboardFixture } from '../src/mock-data.js'
 import type { CitationInsightVm } from '../src/view-models.js'
 
@@ -345,4 +346,12 @@ test('status labels use the sentence case the rest of the product uses', () => {
   fireEvent.click(screen.getByRole('tab', { name: 'Citations' }))
   expect(within(row()).getByText('Not cited')).toBeTruthy()
   expect(within(row()).queryByText('Not Cited')).toBeNull()
+})
+
+test('a saved query that no check has answered yet says it waits for the first check', () => {
+  const saved = [{ id: 'kw_1', query: 'best local seo firm', createdAt: '2026-03-20T00:00:00Z' }]
+  render(<EvidenceTable evidence={buildEvidenceFromTimeline('history-demo', [], [], saved, null, 'history')} />)
+  fireEvent.click(screen.getByRole('button', { name: 'best local seo firm' }))
+  expect(screen.getByText('This query is saved. Answers will appear after the first check.')).toBeTruthy()
+  expect(screen.queryByText('No answer in the latest check.')).toBeNull()
 })
