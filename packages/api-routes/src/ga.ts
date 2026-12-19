@@ -1060,7 +1060,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
 
     const identity = and(eq(runs.id, runId), eq(runs.projectId, project.id), eq(runs.kind, RunKinds['ga-sync']))
     const running = and(identity, eq(runs.status, RunStatuses.running))
-    const stopped = () => runCancelled(runId, 'The GA4 sync is no longer running.')
+    const stopped = () => runCancelled(runId, 'The GA4 sync was cancelled. Data it saved before then stays saved.', { reason: 'cancelled' })
     let credentialsResolved = false
     // The first measurement component that failed outright; the sync still completes.
     let componentFailure: { error: unknown } | undefined
