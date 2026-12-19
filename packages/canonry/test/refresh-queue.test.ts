@@ -503,17 +503,20 @@ test('a scheduled inspection stays pending behind manual Bing work and wakes whe
 })
 
 test.each([
-  [RunStatuses.failed, 1],
-  [RunStatuses.cancelled, 1],
-  [RunStatuses.completed, 0],
-] as const)('a scheduled refresh waits for a running manual sync, then runs only if it ended %s', async (status, sent) => {
+  [RunTriggers.manual, RunStatuses.failed, 1],
+  [RunTriggers.manual, RunStatuses.cancelled, 1],
+  // A manual sync may read less than the refresh: a shorter window, one component, provider or location.
+  [RunTriggers.manual, RunStatuses.completed, 1],
+  [RunTriggers.scheduled, RunStatuses.failed, 1],
+  [RunTriggers.scheduled, RunStatuses.completed, 0],
+] as const)('a scheduled refresh waits for a running %s sync that ends %s, then dispatches %i times', async (trigger, status, sent) => {
   const { db, scheduler, revision, config } = setup()
   const entries: LogEntry[] = []
   onTestFinished(addLogListener(entry => { if (entry.module === 'ScheduledRefresh') entries.push(entry) }))
   const logged = (action: string) => entries.filter(entry => entry.action === action)
   db.insert(runs).values({
     id: 'manual', projectId: 'p', kind: SchedulableRunKinds['ga-sync'], status: RunStatuses.running,
-    trigger: RunTriggers.manual, createdAt: '2026-09-23T03:59:00.000Z',
+    trigger, createdAt: '2026-09-23T03:59:00.000Z',
   }).run()
   scheduler.start()
   scheduler.stop()
@@ -539,6 +542,31 @@ test.each([
     expect(dispatch).toHaveBeenCalledTimes(sent)
     expect(receipt()).toMatchObject({ startedAt: sent ? expect.any(String) : null, finishedAt: expect.any(String) })
     expect(logged('refresh.served')).toEqual(sent ? [] : [expect.objectContaining({ kind: 'ga-sync', dueAt: due, runId: 'manual' })])
+  } finally { queue.stop() }
+})
+
+test.each([
+  [RunTriggers.manual, 1],
+  [RunTriggers.scheduled, 0],
+] as const)('a refresh due before a %s sync that finished before the queue drained dispatches %i times', async (trigger, sent) => {
+  const { db, scheduler, revision, config } = setup()
+  db.insert(runs).values({
+    id: 'earlier', projectId: 'p', kind: SchedulableRunKinds['ga-sync'], status: RunStatuses.completed, trigger,
+    createdAt: due, startedAt: due, finishedAt: now,
+  }).run()
+  scheduler.start()
+  scheduler.stop()
+  const dispatch = vi.fn(async () => {})
+  const queue = new RefreshQueue(db, revision, dispatch, config)
+  try {
+    queue.wake()
+    await vi.advanceTimersByTimeAsync(0)
+    await new Promise(resolve => setImmediate(resolve))
+    expect(dispatch).toHaveBeenCalledTimes(sent)
+    // A served receipt finishes without starting. A dispatched one starts, then finishes on release.
+    expect(db.select().from(scheduledRefreshes).get()).toMatchObject({
+      dueAt: due, startedAt: sent ? expect.any(String) : null, finishedAt: expect.any(String),
+    })
   } finally { queue.stop() }
 })
 

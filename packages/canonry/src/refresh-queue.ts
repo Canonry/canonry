@@ -21,11 +21,14 @@ function activeRun(db: Reader, projectId: string, kind: RefreshKind): string | u
   )).get()?.id
 }
 
-/** A sync of the same kind that succeeded after the refresh fell due already
- * fetched what the refresh would. A failed or cancelled one leaves it to run. */
+/** A scheduled sync of the same kind that succeeded after the refresh fell due
+ * already fetched what the refresh would: scheduled syncs read the full scope.
+ * A manual sync may have read less (a shorter window, one component, provider
+ * or location), and a failed or cancelled one read nothing, so the refresh
+ * still runs after either. */
 function servingRun(db: Reader, row: Receipt): string | undefined {
   return db.select({ id: runs.id }).from(runs).where(and(
-    eq(runs.projectId, row.projectId), eq(runs.kind, row.kind),
+    eq(runs.projectId, row.projectId), eq(runs.kind, row.kind), eq(runs.trigger, RunTriggers.scheduled),
     inArray(runs.status, [RunStatuses.completed, RunStatuses.partial]), gte(runs.finishedAt, row.dueAt),
   )).orderBy(desc(runs.finishedAt)).get()?.id
 }
@@ -298,8 +301,8 @@ export class RefreshQueue {
       const lane = `${row.projectId}:${row.kind}`
       const active = name ? activeRun(this.db, row.projectId, row.kind) : undefined
       if (active) {
-        // A manual sync of this kind is running. Its success serves this
-        // refresh; if it fails or is cancelled, the refresh still runs.
+        // A sync of this kind is running. Wait for it: only a scheduled
+        // sync's success serves this refresh (see servingRun).
         waiting.push(row.id)
         if (this.waitingOn.get(lane) !== active) {
           this.waitingOn.set(lane, active)
