@@ -1338,8 +1338,8 @@ export async function createServer(opts: {
   const schedulerClient = new ApiClient(opts.config.apiUrl, opts.config.apiKey, schedulerClientOptions);
   const getRefreshRevision: RefreshRevision = (projectId, kind, domain) =>
     refreshRevision(opts.db, projectId, kind, domain, opts.config);
-  const refreshQueue = new RefreshQueue(opts.db, getRefreshRevision, (name, kind, now) =>
-    refreshIntegration(refreshClient, name, kind, now), opts.config);
+  const refreshQueue: RefreshQueue = new RefreshQueue(opts.db, getRefreshRevision, (name, kind, now) =>
+    refreshIntegration(refreshClient, name, kind, now, () => refreshQueue.requeued()), opts.config);
   // Releases the backlinks schedule asked POST /backlinks/syncs for, so the
   // release sync that request starts reports a scheduled trigger.
   const scheduledBacklinkReleases = new Set<string>();

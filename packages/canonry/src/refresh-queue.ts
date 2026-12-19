@@ -211,6 +211,12 @@ export class RefreshQueue {
     return true
   }
 
+  /** Whether this dispatch's claim met a newly started sync, so the refresh
+   * went back to the queue to run after it (see claim). */
+  requeued(): boolean {
+    return this.scope.getStore()?.requeue === true
+  }
+
   /** The endpoint may acknowledge a queued run long before provider I/O finishes. */
   track(worker: Promise<unknown>): void {
     const context = this.scope.getStore()

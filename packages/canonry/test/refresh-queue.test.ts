@@ -7,6 +7,7 @@ import { createClient, gbpLocations, integrationSchedules, migrate, projects, ru
 import { refreshKinds, RunKinds, RunStatuses, RunTriggers, SchedulableRunKinds, type RefreshKind } from '@canonry/canonry-contracts'
 import { runBingJob, runInBingLane } from '../src/bing-job-lane.js'
 import { patchGoogleConnection } from '../src/google-config.js'
+import { refreshIntegration, type DataRefreshClient } from '../src/data-refresh.js'
 import { addLogListener, type LogEntry } from '../src/logger.js'
 import { RefreshQueue, type RefreshRevision } from '../src/refresh-queue.js'
 import { refreshRevision } from '../src/refresh-revision.js'
@@ -660,6 +661,43 @@ test('a refresh requeued after shutdown closed the database is released without 
   await vi.advanceTimersByTimeAsync(0)
   expect(refused).toEqual([expect.objectContaining({ code: 'CONFLICT', statusCode: 409 })])
   expect(errors).toEqual([])
+})
+
+test('a refresh that waits for a newly started sync logs the wait, and a later failure still as a failure', async () => {
+  const { db, scheduler, revision, config } = setup()
+  scheduler.start()
+  scheduler.stop()
+  const entries: LogEntry[] = []
+  onTestFinished(addLogListener(entry => { if (entry.module === 'DataRefresh') entries.push(entry) }))
+  let requests = 0
+  const client = {
+    gaSync: async (name: string) => {
+      // The first request meets a manual sync that started after the drain checked.
+      if (requests++ === 0) {
+        db.insert(runs).values({ id: 'manual', projectId: 'p', kind: RunKinds['ga-sync'], status: RunStatuses.running, trigger: RunTriggers.manual, createdAt: now }).run()
+      }
+      queue.claim(name, RunKinds['ga-sync'])
+      throw new Error('GA4 request failed')
+    },
+  } as unknown as DataRefreshClient
+  // Wired as the server wires it.
+  const queue: RefreshQueue = new RefreshQueue(db, revision, (name, kind, at) =>
+    refreshIntegration(client, name, kind, at, () => queue.requeued()), config)
+  const settle = async (ms: number) => {
+    await vi.advanceTimersByTimeAsync(ms)
+    await new Promise(resolve => setImmediate(resolve))
+    await vi.advanceTimersByTimeAsync(0)
+  }
+  const logged = () => entries.map(entry => [entry.level, entry.action])
+  try {
+    queue.wake()
+    await settle(0)
+    expect(logged()).toEqual([['info', 'integration.refresh-requeued']])
+    db.update(runs).set({ status: RunStatuses.completed, finishedAt: new Date().toISOString() }).where(eq(runs.id, 'manual')).run()
+    await settle(30_000)
+    expect(requests).toBe(2)
+    expect(logged()).toEqual([['info', 'integration.refresh-requeued'], ['warn', 'integration.refresh-failed']])
+  } finally { queue.stop() }
 })
 
 test('a refresh that frees its slot before its coverage sweep frees it once, so at most three syncs run', async () => {

@@ -60,7 +60,7 @@ test.each([
   [RunKinds['web-analytics-sync'], 'webAnalyticsSync', {}],
 ] as const)('dispatches %s alone with its scheduled options', async (kind, method, body) => {
   const client = makeClient()
-  await refreshIntegration(client, 'proj', kind, new Date('2026-10-02T06:00:00Z'))
+  await refreshIntegration(client, 'proj', kind, new Date('2026-10-02T06:00:00Z'), () => false)
   expect(client[method]).toHaveBeenCalledExactlyOnceWith('proj', body)
   for (const [name, sync] of Object.entries(client)) {
     if (name !== method) expect(sync).not.toHaveBeenCalled()
@@ -70,7 +70,7 @@ test.each([
 // The authenticated host test exercises scheduling, overlap, and claimant
 // isolation. Run each adapter here against the same deterministic client.
 async function refreshAllIntegrations(client: DataRefreshClient, name: string, now = new Date()) {
-  await Promise.all(refreshKinds.map(kind => refreshIntegration(client, name, kind, now)))
+  await Promise.all(refreshKinds.map(kind => refreshIntegration(client, name, kind, now, () => false)))
 }
 
 describe('scheduled integration requests', () => {

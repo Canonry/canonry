@@ -134,6 +134,8 @@ export async function refreshIntegration(
   projectName: string,
   kind: RefreshKind,
   now: Date,
+  /** Whether the request's claim sent the refresh back to the queue to wait for a sync that started first. */
+  requeued: () => boolean,
 ): Promise<void> {
   const adapters: Record<RefreshKind, { name: string; completion: RefreshCompletion; run: () => Promise<unknown> }> = {
     [RunKinds['gsc-sync']]: { name: 'gsc', completion: 'queued', run: () => client.gscSync(projectName, {}) },
@@ -156,6 +158,11 @@ export async function refreshIntegration(
   } catch (reason) {
     if (errorCodeOf(reason) === 'INTEGRATION_NOT_CONNECTED') {
       log.info('integration.skipped', { projectName, integration, reason: 'not-connected' })
+      return
+    }
+    if (requeued()) {
+      // An expected wait, not a failure: the refresh runs once that sync ends.
+      log.info('integration.refresh-requeued', { projectName, integration })
       return
     }
     const failed = completion === 'synchronous' && isServerError(reason)
