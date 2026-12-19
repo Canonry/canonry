@@ -4669,7 +4669,7 @@ export const getApiV1ProjectsByNameScheduleOptions = (options: Options<GetApiV1P
 /**
  * Create or update a schedule
  *
- * Provide exactly one of preset, cron, or recurrence. Calendar recurrence repeats every N local calendar days from startDate at time in the IANA timezone; it retains the anchor across daylight-saving changes.
+ * Provide exactly one of preset, cron, or recurrence. Calendar recurrence repeats every N local calendar days from startDate at time in the IANA timezone; it retains the anchor across daylight-saving changes. Omit enabled to keep the state of an existing refresh. A new integration schedule takes over its job from data-refresh while enabled. Pre-upgrade GBP and ChatGPT Ads pairs keep both times.
  */
 export const putApiV1ProjectsByNameScheduleMutation = (options?: Partial<Options<PutApiV1ProjectsByNameScheduleData>>): UseMutationOptions<PutApiV1ProjectsByNameScheduleResponse, PutApiV1ProjectsByNameScheduleError, Options<PutApiV1ProjectsByNameScheduleData>> => {
     const mutationOptions: UseMutationOptions<PutApiV1ProjectsByNameScheduleResponse, PutApiV1ProjectsByNameScheduleError, Options<PutApiV1ProjectsByNameScheduleData>> = {

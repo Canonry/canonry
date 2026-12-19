@@ -4,7 +4,6 @@ import type { SnapshotProviderResultDto, SnapshotReportDto, SnapshotRequestInput
 import { factorStatusFromScore } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { isMachineFormat } from '../cli-error.js'
-import { writeSnapshotPdf } from '../snapshot-pdf.js'
 import { printJson } from '../cli-output.js'
 
 function getClient() {
@@ -53,6 +52,7 @@ export async function createSnapshotReport(
 
   let savedPdfPath: string | undefined
   if (opts.pdf) {
+    const { writeSnapshotPdf } = await import('../snapshot-pdf.js')
     const pdfPath = opts.outputPath && !opts.md
       ? opts.outputPath
       : autoOutputPath(companyName, 'pdf')

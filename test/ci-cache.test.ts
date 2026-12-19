@@ -29,16 +29,22 @@ function runStep(name: string, cwd: string, job: 'typecheck' | 'test_shards' = '
 test('CI archives workspace incremental state without walking dependencies and restores it into a fresh checkout', () => {
   const cwd = fixture()
   const files = [
-    'packages/contracts/tsconfig.tsbuildinfo',
-    'packages/integration-traffic/tsconfig.scripts.tsbuildinfo',
-    'apps/web/tsconfig.tsbuildinfo',
-    'scripts/tsconfig.tsbuildinfo',
-    'test/tsconfig.tsbuildinfo',
+    'packages/contracts/.tmp/typecheck/tsconfig.tsbuildinfo',
+    'packages/contracts/.tmp/typecheck/declarations.sha256',
+    'packages/contracts/.tmp/typecheck/types/index.d.ts',
+    'packages/contracts/.tmp/typecheck/types/nested/formatting.d.ts',
+    'packages/integration-traffic/.tmp/typecheck/tsconfig.scripts.tsbuildinfo',
+    'apps/web/.tmp/typecheck/tsconfig.tsbuildinfo',
+    'scripts/.tmp/typecheck/tsconfig.tsbuildinfo',
+    'test/.tmp/typecheck/tsconfig.tsbuildinfo',
+    'test-setup/.tmp/typecheck/tsconfig.tsbuildinfo',
   ]
   const ignored = [
     'node_modules/typescript/tsconfig.tsbuildinfo',
     'packages/contracts/node_modules/example/tsconfig.tsbuildinfo',
     'packages/contracts/src/index.ts',
+    'packages/contracts/tsconfig.tsbuildinfo',
+    'apps/web/.tmp/typecheck/tsconfig.json',
   ]
   for (const file of [...files, ...ignored]) {
     fs.mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true })
@@ -47,7 +53,7 @@ test('CI archives workspace incremental state without walking dependencies and r
   runStep('Collect TypeScript incremental state', cwd)
   const archive = '.tmp/ci/tsbuildinfo.tar'
   const entries = execFileSync('tar', ['-tf', archive], { cwd, encoding: 'utf8' }).trim().split('\n')
-  expect(entries.sort()).toEqual([...files].sort())
+  expect(entries.filter(entry => !entry.endsWith('/')).sort()).toEqual([...files].sort())
 
   const restored = fixture()
   fs.mkdirSync(path.join(restored, '.tmp/ci'), { recursive: true })

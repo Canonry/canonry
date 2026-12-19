@@ -722,6 +722,38 @@ describe('buildVisibilityReport', () => {
       ]))
   })
 
+  it('counts a shared slot once across overlapping Properties, markets and competitors on a pinned page', () => {
+    const frozen = definition(2)
+    const alpha = frozen.edges[0]!
+    frozen.edges.push(
+      { ...alpha, id: 'south-shared', targetKey: 'south' },
+      { ...alpha, id: 'north-second-market', marketKeys: ['beta'] },
+    )
+    const pinned = run({ id: 'earlier', createdAt: '2026-09-03T12:00:00.000Z', definition: frozen })
+    const selection = {
+      queryClass: 'non-brand' as const, scope: 'project' as const, runId: pinned.id,
+      location: { kind: 'all' as const }, limit: 1,
+    }
+    const runs = [pinned, run()]
+    const population = buildVisibilityReport(input({ runs, selection })).populations[0]!
+    const half = { numerator: 1, denominator: 2, rate: 0.5 }
+    expect(population.breakdown.properties.map(row => [row.id, row.mentionCoverage])).toEqual([
+      ['north', half], ['south', { numerator: 0, denominator: 1, rate: 0 }],
+    ])
+    expect(population.breakdown.groups[0]).toMatchObject({ queryCount: 2, mentionCoverage: half, citationCoverage: half })
+    expect(population.competitors).toEqual([
+      { domain: 'rival.example', answerCount: 2, mentionCoverage: half, citationCoverage: half },
+    ])
+    expect(population.queries.total).toBe(2)
+    expect(population.queries.items[0]).toMatchObject({
+      sourceSnapshotIds: ['answer-alpha'], marketKeys: ['alpha', 'beta'], targetKeys: ['north', 'south'],
+    })
+    const second = buildVisibilityReport(input({ runs, selection: { ...selection, cursor: population.queries.nextCursor! } }))
+    expect(second.populations[0]!.queries.items[0]).toMatchObject({
+      sourceSnapshotIds: ['answer-beta'], targetKeys: ['north'], mentionCoverage: { numerator: 0, denominator: 1, rate: 0 },
+    })
+  })
+
   it('uses each frozen competitor identity only for its own group-local answers', () => {
     const twoGroups = run()
     twoGroups.definition = {

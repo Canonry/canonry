@@ -255,13 +255,21 @@ dashboard:
 For containers, set
 `CANONRY_DASHBOARD_MANAGED_RUN_KINDS=answer-visibility,site-audit` and restart.
 Values must belong to `schedulableRunKindSchema`; an unknown kind refuses boot
-with the setting name. The list is deduplicated. Other schedulable kinds are
-accepted for configuration, but this release changes only sweep and scan UI.
+with the setting name. The server removes duplicates. A managed integration
+schedule hides its editing controls in the dashboard. API permissions still apply.
 
-Resolution order is the new environment list, the legacy environment boolean,
-the new YAML list, then the legacy YAML boolean. Blank environment values fall
-through. An empty YAML list disables management. Within each source, the new
-list replaces the legacy setting; it does not add to it.
+When sharing YAML with 7.172.0, keep the seven new kinds in
+`dashboard.managedIntegrationKinds`. For example, add
+`managedIntegrationKinds: [ga-sync, web-analytics-sync]` under `dashboard`.
+Older clients ignore this field. If you enter these kinds in `managedRunKinds`,
+start the updated server first. It moves them to the separate list in a writable
+config file. For read-only or symlinked files, use the separate list directly.
+The server combines both YAML lists unless an environment override is set.
+
+The environment list takes priority, followed by the legacy environment boolean.
+Blank environment values fall through to YAML. In YAML, `managedRunKinds`
+overrides `managedSweeps` and the server adds `managedIntegrationKinds`.
+To disable management in YAML, set both lists to `[]`.
 `CANONRY_DASHBOARD_MANAGED_SWEEPS=1` and `dashboard.managedSweeps: true` remain
 compatible aliases for `['answer-visibility']` only. The legacy environment
 value `0` still disables management unless the new environment list is set.

@@ -67,7 +67,8 @@ pnpm install
 pnpm check                      # fast lint of staged, unstaged, and untracked JS/TS files
 pnpm lint:staged                # fast lint of the exact staged JS/TS content
 pnpm verify                     # full check; required before outside code PRs
-pnpm build:cli                  # CLI/server bundle only; skips the dashboard
+pnpm build:cli:dev              # Local CLI/server JavaScript and agent assets only
+pnpm build:cli                  # CLI/server bundle and checked declarations
 pnpm build:web                  # build or reuse dashboard output and copy changed assets
 pnpm build                      # complete publishable package
 pnpm gen                        # regenerate the API client after changing openapi.ts

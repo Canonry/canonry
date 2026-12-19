@@ -215,17 +215,6 @@ export class IntelligenceService {
     //    N most recent measured sweeps at this location, current run included.
     const orderedRecent = [...recentRuns].reverse()
     const currentIdx = orderedRecent.findIndex(r => r.id === runId)
-    const previousRunRecord = currentIdx > 0 ? orderedRecent[currentIdx - 1]! : null
-    const previousRun = previousRunRecord
-      ? this.buildRunData(
-        previousRunRecord.id,
-        projectId,
-        previousRunRecord.finishedAt ?? previousRunRecord.createdAt,
-        previousRunRecord.location ?? null,
-        trackedCompetitors,
-      )
-      : null
-
     const history = orderedRecent
       .slice(0, currentIdx + 1)
       .map(r => r.id === runId
@@ -237,6 +226,10 @@ export class IntelligenceService {
           r.location ?? null,
           trackedCompetitors,
         ))
+
+    // The window ends at current. Reuse its decoded predecessor so we only
+    // read and attribute each sweep's stored answers once per analysis.
+    const previousRun = history.at(-2)
 
     // 5. Run analysis — skip transition detection on first run (no baseline to compare)
     if (!previousRun) {
@@ -558,16 +551,11 @@ export class IntelligenceService {
       )
       : null
 
-    const history = (historyRecords ?? [])
-      .map(r => r.id === runRecord.id
-        ? currentRun
-        : this.buildRunData(
-          r.id,
-          r.projectId,
-          r.finishedAt ?? r.createdAt,
-          r.location ?? null,
-          trackedCompetitors,
-        ))
+    const history = (historyRecords ?? []).map(r => {
+      if (r.id === runRecord.id) return currentRun
+      if (r === previousRunRecord && previousRun) return previousRun
+      return this.buildRunData(r.id, r.projectId, r.finishedAt ?? r.createdAt, r.location ?? null, trackedCompetitors)
+    })
 
     // Skip transition detection on first run (no baseline to compare)
     if (!previousRun) {
@@ -651,7 +639,16 @@ export class IntelligenceService {
     // comparison. `allRuns` stays the TARGET chronology so a snapshotless run
     // is still visited and still counted as skipped.
     const measuredRunIds = this.runIdsWithSnapshots(allRuns.map(r => r.id))
-    const measuredRuns = allRuns.filter(r => measuredRunIds.has(r.id))
+    const measuredByLocation = new Map<string | null, typeof allRuns>()
+    const positionByRun = new Map<string, number>()
+    for (const run of allRuns) {
+      if (!measuredRunIds.has(run.id)) continue
+      const location = run.location ?? null
+      const history = measuredByLocation.get(location) ?? []
+      positionByRun.set(run.id, history.length)
+      history.push(run)
+      measuredByLocation.set(location, history)
+    }
 
     // Apply --from-run / --to-run range
     let startIdx = 0
@@ -711,8 +708,8 @@ export class IntelligenceService {
       // they were a temporal sequence (Michigan→Florida is not a transition).
       // Locationless runs share a chronology (treated as one bucket).
       const runLocation = run.location ?? null
-      const sameLocationRuns = measuredRuns.filter(r => (r.location ?? null) === runLocation)
-      const sameLocIdx = sameLocationRuns.indexOf(run)
+      const sameLocationRuns = measuredByLocation.get(runLocation) ?? []
+      const sameLocIdx = positionByRun.get(run.id) ?? -1
       const previousRun = sameLocIdx > 0 ? sameLocationRuns[sameLocIdx - 1]! : null
       // History window for persistent-gap: last HISTORY_WINDOW_RUNS entries
       // at the same location up to and including this run.

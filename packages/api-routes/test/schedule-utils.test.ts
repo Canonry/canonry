@@ -2,7 +2,7 @@ import { afterEach, test, expect, vi } from 'vitest'
 
 afterEach(() => vi.useRealTimers())
 import { createTask } from 'node-cron'
-import { resolvePreset, validateCron, isValidTimezone, nextRunFromCron, nextRunFromRecurrence, nextRunFromSchedule } from '../src/schedule-utils.js'
+import { previewScheduleTiming, reconciledRunAt, resolvePreset, validateCron, isValidTimezone, nextRunFromCron, nextRunFromRecurrence, nextRunFromSchedule } from '../src/schedule-utils.js'
 
 // --- resolvePreset ---
 
@@ -81,6 +81,22 @@ test('nextRunFromCron resolves a weekday cron to the NEXT matching weekday (node
   // next Jan-1-on-a-Monday). The correct answer is the upcoming Monday 06:00.
   expect(nextRunFromCron('0 6 * * 1', 'UTC', new Date('2026-06-01T15:33:00Z')))
     .toBe('2026-06-08T06:00:00.000Z')
+})
+
+test('a first-Monday forecast requires both day fields in the scheduled timezone', () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-08-31T21:00:00Z'))
+  const cron = '0 4 1-7 * 1'
+  expect(previewScheduleTiming({ cron, timezone: 'UTC' }).nextRunAt).toBe('2026-09-07T04:00:00.000Z')
+  // Midnight Monday in Tokyo still falls on Sunday in UTC.
+  expect(nextRunFromCron('0 0 1-7 * 1', 'Asia/Tokyo', new Date('2026-09-01T00:00:00Z')))
+    .toBe('2026-09-06T15:00:00.000Z')
+  expect(nextRunFromCron(cron, 'UTC', new Date('2026-09-07T04:00:00Z'))).toBe('2026-10-05T04:00:00.000Z')
+  // 02:30 falls in the spring gap. The same Sunday still has a 04:30.
+  expect(nextRunFromCron('30 2,4 8 * 0', 'America/New_York', new Date('2026-03-08T05:01:00Z')))
+    .toBe('2026-03-08T08:30:00.000Z')
+  expect(nextRunFromCron('* * 1-7 * 1', 'UTC', new Date('2026-09-01T00:00:00Z')))
+    .toBe('2026-09-07T00:00:00.000Z')
 })
 
 test('nextRunFromCron resolves a Sunday cron correctly', () => {
@@ -199,4 +215,72 @@ test('nextRunFromRecurrence picks the same fall-back instant regardless of the h
   expect(nextRunFromRecurrence(fold, 'America/New_York')).toBe('2026-11-01T05:30:00.000Z')
   vi.setSystemTime(new Date('2026-07-15T00:00:00.000Z'))
   expect(nextRunFromRecurrence(fold, 'America/New_York')).toBe('2026-11-01T05:30:00.000Z')
+})
+
+test('overlapping cron ranges retain the first matching day on replay', () => {
+  expect(nextRunFromCron('0 1 1-7,5-9 * 1', 'UTC', new Date('2026-01-15T00:00:00Z')))
+    .toBe('2026-02-02T01:00:00.000Z')
+})
+
+test('recovery keeps a real occurrence at the very start of the repeated hour', () => {
+  const nextRunAt = '2026-10-25T01:00:00.000Z'
+  expect(reconciledRunAt({ cronExpr: '0 1 25-31 * 0', timezone: 'Europe/London', nextRunAt })).toBe(nextRunAt)
+})
+
+test('a half-hour DST jump keeps the first matching local minute', () => {
+  expect(nextRunFromCron('30 * 4 * 0', 'Australia/Lord_Howe', new Date('2026-10-03T15:00:00Z')))
+    .toBe('2026-10-03T15:30:00.000Z')
+})
+
+test.each([
+  ['30 1 * * *', 'Europe/London', '2026-10-24T20:00Z', '2026-10-25T01:30:00.000Z'],
+  ['30 1 * * 0', 'Europe/London', '2026-10-25T00:45Z', '2026-10-25T01:30:00.000Z'],
+  ['30 1 25-31 * 0', 'Europe/London', '2026-10-25T00:45Z', '2026-10-25T01:30:00.000Z'],
+  ['30 1 * * *', 'America/New_York', '2026-11-01T04:59Z', '2026-11-01T05:30:00.000Z'],
+  ['30 1 * * *', 'America/New_York', '2026-11-01T06:10Z', '2026-11-02T06:30:00.000Z'],
+  ['30 2 * * *', 'America/New_York', '2026-03-07T20:00Z', '2026-03-09T06:30:00.000Z'],
+  ['45 1 * * *', 'Australia/Lord_Howe', '2026-04-04T14:55Z', '2026-04-04T15:15:00.000Z'],
+])('preview and explicit reference agree for %s in %s at %s', (cron, timezone, start, expected) => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date(start))
+  expect(previewScheduleTiming({ cron, timezone }).nextRunAt).toBe(expected)
+  expect(nextRunFromCron(cron, timezone, new Date(start))).toBe(expected)
+})
+
+test.each([
+  { createdAt: '2026-11-01T06:10:00Z' },
+  { createdAt: '2026-10-30T05:00:00Z', enabledAt: '2026-11-01T06:10:00Z' },
+  { createdAt: '2026-10-30T05:00:00Z', enabledAt: '2026-10-30T05:00:00Z', updatedAt: '2026-11-01T06:10:00Z' },
+])('a corrected occurrence cannot predate creation, re-enabling or a timing edit at %o', timing => {
+  expect(reconciledRunAt({
+    cronExpr: '30 1 * * *', timezone: 'America/New_York', nextRunAt: '2026-11-01T06:30:00.000Z', ...timing,
+  })).toBe('2026-11-02T06:30:00.000Z')
+})
+
+test('a legacy London forecast in the first hour keeps earlier wall minutes still ahead in UTC', () => {
+  expect(reconciledRunAt({
+    cronExpr: '15,30 1 * * *', timezone: 'Europe/London', nextRunAt: '2026-10-25T00:30:00.000Z',
+    createdAt: '2026-10-25T00:20:00.000Z',
+  })).toBe('2026-10-25T01:15:00.000Z')
+})
+
+// 7.172 saves no mark on its firings. One that ran on time served its own
+// minute; a catch-up after a single outage served the first repeated minute.
+test.each([
+  // On time at 01:15 GMT plus its spread offset; 7.172 then saved 01:30 GMT.
+  ['15,30 1 * * *', 'Europe/London', '2026-10-25T01:15:30.012Z', '2026-10-25T01:30:00.000Z', '2026-10-25T01:30:00.000Z'],
+  ['15,30 2 * * *', 'Europe/Berlin', '2026-10-25T01:15:30.012Z', '2026-10-25T01:30:00.000Z', '2026-10-25T01:30:00.000Z'],
+  // Catch-ups at 01:20 GMT and 01:35 BST served 01:15 BST only. After the
+  // 01:35 BST one, 7.172 saved cron-parser's next run: 01:15 GMT tomorrow.
+  ['15,30 1 * * *', 'Europe/London', '2026-10-25T01:20:00.000Z', '2026-10-25T01:30:00.000Z', '2026-10-25T01:30:00.000Z'],
+  ['15,30 1 * * *', 'Europe/London', '2026-10-25T00:35:00.000Z', '2026-10-26T01:15:00.000Z', '2026-10-25T01:30:00.000Z'],
+  // A 7.172 restart after 01:00 GMT then saved today's 01:15 GMT instead.
+  ['15,30 1 * * *', 'Europe/London', '2026-10-25T00:35:00.000Z', '2026-10-25T01:15:00.000Z', '2026-10-25T01:30:00.000Z'],
+  // A catch-up at 01:05 GMT served 01:15 BST, so 01:15 GMT stays closed.
+  ['15,30 1 * * *', 'Europe/London', '2026-10-25T01:05:00.000Z', '2026-10-25T01:15:00.000Z', '2026-10-25T01:30:00.000Z'],
+])('an unmarked legacy firing closes at most the first repeated minute (%s %s, last %s, saved %s)', (cronExpr, timezone, lastRunAt, nextRunAt, expected) => {
+  expect(reconciledRunAt({
+    cronExpr, timezone, nextRunAt, lastRunAt,
+    createdAt: '2026-10-01T00:00:00.000Z', updatedAt: '2026-10-01T00:00:00.000Z',
+  })).toBe(expected)
 })

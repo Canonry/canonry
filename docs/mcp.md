@@ -1245,6 +1245,16 @@ promote are outside this guard. Aero cannot supply this acknowledgement.
 Agent Readiness audit scans (`canonry_agent_readiness_run`) accept `includeGeo` and `includeAgentSkills`. Agent integration checks default on; set `includeAgentSkills: false` to disable them. Geographic checks default off. Both participate in scan identity; differing selections cannot reuse an active scan. Geographic checks suit businesses serving specific places. These checks run inside the instance without a browser.
 
 
+### Integration refresh schedules
+
+Use `canonry_schedules_list` to inspect project schedules. Stdio adapters older than 7.200.0 see only the kinds 7.172.0 supports. Upgrade both server and adapter to manage the seven new kinds. Rolling the server back hides those timers until you upgrade again.
+
+For direct REST calls, send `x-canonry-integration-schedules: true` on `GET /api/v1/projects/{name}/schedules` to include the seven new kinds. Without the header, the list stays compatible with 7.172.0. The current CLI, MCP adapter and dashboard opt in automatically.
+
+Use `canonry_schedule_set` with `schedule.kind` to save a timer. Set `enabled: false` to pause it and `enabled: true` to resume it. The current adapter keeps an existing refresh paused when you omit `enabled`, including on a 7.172.0 server. To reject edits based on an outdated schedule, pass its `updatedAt` as `expectedUpdatedAt`.
+
+With the 7.172.0 stdio adapter, pass `enabled: false` to keep a timer paused. That adapter sends `true` even when you omit `enabled`. The current server returns `409 CONFLICT` (`legacy-mcp-resume`) if that adapter sends `true` for a paused refresh. Nothing changes. To resume, upgrade the adapter or run `canonry schedule enable <project> --kind <kind>` with the required grants. Use `canonry_schedule_delete` with the same `kind` to remove it. See [integration refresh schedules](../skills/canonry/references/canonry-cli.md#integration-refresh-schedules) for permissions and how existing schedules interact.
+
 ### Preview schedule timing
 
 `canonry_schedule_preview` accepts `{ project, timing: { preset, timezone } }` (or `cron` / `recurrence` instead of `preset`). It returns the next occurrence without saving or enabling a schedule and without provider usage. Read credentials may preview their authorized projects. The equivalent CLI is `canonry schedule preview <project> --preset daily@9 --timezone America/New_York --format json`; saving remains a separate write.

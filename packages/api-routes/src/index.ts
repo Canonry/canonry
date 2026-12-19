@@ -202,6 +202,7 @@ export interface ApiRoutesOptions {
   getMcpHealth?: StatusRoutesOptions['getMcpHealth']
   /** Consumes a host-owned scheduler claim at a sync run insert. */
   claimScheduledSync?: ScheduledSyncClaim
+  canContinueScheduledWebAnalyticsSync?: WebAnalyticsRoutesOptions['canContinueScheduledSync']
   /** Host-approved direct bearer IDs, never inferred from customer roles or scopes. */
   operatorApiKeyIds?: readonly string[]
   /**
@@ -957,6 +958,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       webAnalyticsProviders: opts.webAnalyticsProviders,
       webAnalyticsTransport: opts.webAnalyticsTransport,
       claimScheduledSync: opts.claimScheduledSync,
+      canContinueScheduledSync: opts.canContinueScheduledWebAnalyticsSync,
     } satisfies WebAnalyticsRoutesOptions)
     await api.register(trafficRoutes, {
       dashboardPath: opts.dashboardPath,
@@ -1129,7 +1131,7 @@ export {
 } from './snapshot-competitor-refresh.js'
 export { captureSimpleMeasurementDefinition } from './simple-measurement-definitions.js'
 export { ensureCurrentQueryBasketRevision, latestQueryBasketRevision } from './query-basket.js'
-export { nextRunFromCron, nextRunFromRecurrence, nextRunFromSchedule, schedulerRunsCron } from './schedule-utils.js'
+export { reconciledRunAt, nextRunFromCron, nextRunFromRecurrence, nextRunFromSchedule, schedulerRunsCron } from './schedule-utils.js'
 export {
   executeDiscovery,
   classifyProbeBucket,

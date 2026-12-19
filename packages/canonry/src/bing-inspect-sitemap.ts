@@ -2,7 +2,7 @@ import crypto from 'node:crypto'
 import { eq, desc } from 'drizzle-orm'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { runs, projects, bingUrlInspections, bingCoverageSnapshots } from '@canonry/canonry-db'
-import { RunStatuses, defaultSearchSitemapUrl, describeError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, OutcomePhases, OutcomeOperationKinds, buildOutcomeDiagnostics, type OutcomePhase } from '@canonry/canonry-contracts'
+import { RunKinds, RunStatuses, defaultSearchSitemapUrl, describeError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, OutcomePhases, OutcomeOperationKinds, buildOutcomeDiagnostics, type OutcomePhase } from '@canonry/canonry-contracts'
 import { BingApiError, getUrlInfo, getCrawlIssues, isBlockingCrawlIssue, parseBingDate } from '@canonry/canonry-integration-bing'
 import type { CanonryConfig } from './config.js'
 import { fetchAndParseSitemap } from './sitemap-parser.js'
@@ -11,7 +11,8 @@ import type { PacedInspectDeps } from './gsc-inspect-paced.js'
 import { credentialGateKey, sharedRateGate } from './inspect-rate-gate.js'
 import { isRetryableHttpError } from '@canonry/canonry-contracts'
 import { createLogger } from './logger.js'
-import { runFailure, startRunOutcome, withOutcomeReason } from './sync-outcome.js'
+import { claimSyncRun, requireRunningSync, SyncRunStopped, syncRunInState } from './sync-claim.js'
+import { runFailure, startRunOutcome, syncStopped, withOutcomeReason } from './sync-outcome.js'
 
 const log = createLogger('BingInspectSitemap')
 
@@ -62,7 +63,10 @@ export async function executeBingInspectSitemap(
   runId: string,
   projectId: string,
   opts: BingInspectSitemapOptions,
-): Promise<void> {
+): Promise<boolean> {
+  const kind = RunKinds['bing-inspect-sitemap']
+  if (!claimSyncRun(db, runId, projectId, kind)) return false
+  const running = syncRunInState(runId, projectId, kind, RunStatuses.running)
   // Coverage inspects URLs; `sync` is the separate Webmaster data refresh.
   const reportOutcome = startRunOutcome(db, runId, FeatureNames.bing, 'inspect')
   // The error an all-failed sweep wraps, so the outcome reports its cause.
@@ -71,8 +75,6 @@ export async function executeBingInspectSitemap(
   let inspected = 0
   let errors = 0
   let phase: OutcomePhase = OutcomePhases.setup
-  const startedAt = new Date().toISOString()
-  db.update(runs).set({ status: RunStatuses.running, startedAt }).where(eq(runs.id, runId)).run()
 
   try {
     const project = db.select().from(projects).where(eq(projects.id, projectId)).get()
@@ -137,6 +139,7 @@ export async function executeBingInspectSitemap(
         BING_INSPECT_SPACING_MS,
         opts.pacedDeps?.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),
       )
+      requireRunningSync(db, running)
       const issues = await getCrawlIssues(conn.apiKey, conn.siteUrl)
       for (const issue of issues) {
         if (issue.Url && isBlockingCrawlIssue(issue.IssueType ?? null)) {
@@ -145,6 +148,7 @@ export async function executeBingInspectSitemap(
       }
       log.info('crawl-issues.loaded', { runId, projectId, blockedCount: blockedUrls.size })
     } catch (err) {
+      if (err instanceof SyncRunStopped) return syncStopped(reportOutcome)
       log.warn('crawl-issues.lookup-failed', {
         runId,
         projectId,
@@ -193,10 +197,12 @@ export async function executeBingInspectSitemap(
       targetUrls,
       {
         inspectOne: (pageUrl) => {
+          requireRunningSync(db, running)
           phase = OutcomePhases['provider-request']
           return getUrlInfo(conn.apiKey, siteUrl, pageUrl)
         },
         onResult: (pageUrl, result) => {
+          requireRunningSync(db, running)
           phase = OutcomePhases.persistence
           const inspectedAt = new Date().toISOString()
           const httpCode = result.HttpStatus ?? result.HttpCode ?? null
@@ -239,6 +245,7 @@ export async function executeBingInspectSitemap(
           log.info('inspect.url-done', { runId, projectId, url: pageUrl, progress: `${inspected}/${targetUrls.length}` })
         },
         onError: (pageUrl, err) => {
+          if (err instanceof SyncRunStopped) throw err
           errors++
           lastInspectError = err
           lastInspectFailurePhase = phase
@@ -336,28 +343,6 @@ export async function executeBingInspectSitemap(
       else snapUnknown++
     }
 
-    const snapshotDate = new Date().toISOString().split('T')[0]!
-    const snapNow = new Date().toISOString()
-    db.insert(bingCoverageSnapshots).values({
-      id: crypto.randomUUID(),
-      projectId,
-      syncRunId: runId,
-      date: snapshotDate,
-      indexed: snapIndexed,
-      notIndexed: snapNotIndexed,
-      unknown: snapUnknown,
-      createdAt: snapNow,
-    }).onConflictDoUpdate({
-      target: [bingCoverageSnapshots.projectId, bingCoverageSnapshots.date],
-      set: {
-        indexed: snapIndexed,
-        notIndexed: snapNotIndexed,
-        unknown: snapUnknown,
-        createdAt: snapNow,
-        syncRunId: runId,
-      },
-    }).run()
-
     // Zero-measurement failures were rejected above. A run that checked its
     // whole batch is complete: the pages it left are the rotation's next
     // batches, not missing work. Only a batch cut short (a failed page, or a
@@ -374,10 +359,35 @@ export async function executeBingInspectSitemap(
           ? `Stopped after provider failures; ${targetUrls.length - inspected} of ${targetUrls.length} pages in this run's batch were not inspected (${targetUrls.length - inspected - errors} not attempted).`
           : `${errors} of ${targetUrls.length} pages could not be inspected.`
 
-    db.update(runs)
-      .set({ status, error: degradedReason, finishedAt: new Date().toISOString() })
-      .where(eq(runs.id, runId))
-      .run()
+    const finished = db.transaction((tx) => {
+      const saved = tx.update(runs)
+        .set({ status, error: degradedReason, finishedAt: new Date().toISOString() })
+        .where(running).run()
+      if (saved.changes !== 1) return false
+      const snapshotDate = new Date().toISOString().split('T')[0]!
+      const snapNow = new Date().toISOString()
+      tx.insert(bingCoverageSnapshots).values({
+        id: crypto.randomUUID(),
+        projectId,
+        syncRunId: runId,
+        date: snapshotDate,
+        indexed: snapIndexed,
+        notIndexed: snapNotIndexed,
+        unknown: snapUnknown,
+        createdAt: snapNow,
+      }).onConflictDoUpdate({
+        target: [bingCoverageSnapshots.projectId, bingCoverageSnapshots.date],
+        set: {
+          indexed: snapIndexed,
+          notIndexed: snapNotIndexed,
+          unknown: snapUnknown,
+          createdAt: snapNow,
+          syncRunId: runId,
+        },
+      }).run()
+      return true
+    })
+    if (!finished) return syncStopped(reportOutcome)
 
     log.info('inspect.completed', {
       runId,
@@ -408,12 +418,13 @@ export async function executeBingInspectSitemap(
         diagnostics,
       })
     }
+    return true
   } catch (err) {
     const errorMsg = describeError(err)
-    db.update(runs)
+    const finished = db.update(runs)
       .set({ status: RunStatuses.failed, error: errorMsg, finishedAt: new Date().toISOString() })
-      .where(eq(runs.id, runId))
-      .run()
+      .where(running).run()
+    if (finished.changes !== 1) return syncStopped(reportOutcome)
 
     log.error('inspect.failed', { runId, projectId, error: errorMsg })
     const failure = bingRunFailure(abortCause ?? err)

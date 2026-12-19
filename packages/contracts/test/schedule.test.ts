@@ -1,16 +1,14 @@
 import { describe, it, expect } from 'vitest'
-import { calendarRecurrenceSchema, nextScheduleUpdatedAt, schedulableRunKindSchema, scheduleEnabledAt, scheduleUpsertRequestSchema, SchedulableRunKinds } from '../src/schedule.js'
+import { calendarRecurrenceSchema, isLegacyRefreshSchedule, nextScheduleUpdatedAt, schedulableRunKindSchema, scheduleEnabledAt, scheduleUpsertRequestSchema, SchedulableRunKinds } from '../src/schedule.js'
 
 describe('schedulableRunKindSchema', () => {
-  it('accepts all nine public schedulable run kinds', () => {
-    const kinds = ['answer-visibility', 'traffic-sync', 'gbp-sync', 'data-refresh', 'backlinks-sync', 'site-audit', 'ads-sync', 'doctor', 'seo-sync']
+  it('accepts all public schedulable run kinds', () => {
+    const kinds = ['answer-visibility', 'traffic-sync', 'gbp-sync', 'data-refresh', 'backlinks-sync', 'site-audit', 'ads-sync', 'doctor', 'seo-sync', 'gsc-sync', 'bing-inspect-sitemap', 'bing-sync', 'ga-sync', 'google-ads-sync', 'gtm-sync', 'web-analytics-sync']
     expect(schedulableRunKindSchema.options).toEqual(kinds)
     for (const kind of kinds) expect(schedulableRunKindSchema.safeParse(kind).success).toBe(true)
   })
 
   it('rejects non-schedulable run kinds', () => {
-    // gsc-sync is a real RunKind but is not user-schedulable.
-    expect(schedulableRunKindSchema.safeParse('gsc-sync').success).toBe(false)
     expect(schedulableRunKindSchema.safeParse('inspect-sitemap').success).toBe(false)
     expect(schedulableRunKindSchema.safeParse('backlink-extract').success).toBe(false)
     expect(schedulableRunKindSchema.safeParse('nonsense').success).toBe(false)
@@ -24,6 +22,16 @@ describe('schedulableRunKindSchema', () => {
 })
 
 describe('scheduleUpsertRequestSchema', () => {
+  it('distinguishes timing-only refresh edits from explicit resume and other schedule kinds', () => {
+    const timing = { kind: 'gbp-sync', preset: 'weekly' }
+    const edit = scheduleUpsertRequestSchema.parse(timing)
+    expect(edit.enabled).toBeUndefined()
+    expect(isLegacyRefreshSchedule(edit.kind)).toBe(true)
+    expect(isLegacyRefreshSchedule('seo-sync')).toBe(false)
+    expect(isLegacyRefreshSchedule(undefined)).toBe(false)
+    expect(scheduleUpsertRequestSchema.parse({ ...timing, enabled: true }).enabled).toBe(true)
+  })
+
   it('accepts exact and create-only guards and rejects malformed timestamps', () => {
     expect(scheduleUpsertRequestSchema.safeParse({ preset: 'daily', expectedUpdatedAt: '2026-09-02T12:00:00.000Z' }).success).toBe(true)
     expect(scheduleUpsertRequestSchema.safeParse({ preset: 'daily', expectedUpdatedAt: null }).success).toBe(true)

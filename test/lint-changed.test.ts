@@ -109,14 +109,45 @@ test('staged lint handles renames and unusual paths while skipping deletions and
   const renamed = 'renamed [file]\nname.js'
   f.git('mv', 'tracked.js', renamed)
   f.git('rm', 'deleted.js')
+  // Empty and repeated blobs, multibyte text and no final newline must all
+  // leave the next file's bytes aligned with its name.
+  const labels = JSON.stringify(Array.from({ length: 200 }, (_, i) => `Étude ${i} · 東京`), null, 2)
+  f.write('a-empty.ts', '')
+  f.write('labels.ts', `export const labels = ${labels}`)
+  f.write('labels-copy.ts', `export const labels = ${labels}`)
   fs.symlinkSync('/file-that-must-not-be-read', path.join(f.cwd, 'link.js'))
-  f.git('add', 'link.js')
+  f.git('add', 'link.js', 'a-empty.ts', 'labels.ts', 'labels-copy.ts')
   const result = f.lint('--staged')
   expect(result.status, result.stderr).toBe(0)
-  expect(result.stdout).toContain('passed (1 files,')
+  expect(result.stdout).toContain('passed (4 files,')
   f.write(renamed, 'debugger\n')
   f.git('add', renamed)
-  expect(f.lint('--staged').status).toBe(1)
+  f.write(renamed, 'export const value = 2\n')
+  const blocked = f.lint('--staged')
+  expect(blocked.status).toBe(1)
+  expect(blocked.stdout).toContain(`${renamed}:`)
+  expect(blocked.stdout).toContain('no-debugger')
+})
+
+test('staged lint fails closed when Git reports an absent object among valid blobs', () => {
+  const f = fixture()
+  f.write('tracked.js', 'export const value = 2\n')
+  f.git('add', 'tracked.js')
+  const content = 'export const available = true\n'
+  f.write('unavailable.ts', content)
+  const id = f.git('hash-object', 'unavailable.ts')
+  f.git('update-index', '--add', '--cacheinfo', `100644,${id},unavailable.ts`)
+  // A deleted worktree file lets Git diff the index without reading the
+  // missing blob before the batch lookup gets a chance to report it.
+  fs.unlinkSync(path.join(f.cwd, 'unavailable.ts'))
+  const missing = f.lint('--staged')
+  expect(missing.status).toBe(1)
+  expect(missing.stderr).toContain(`Cannot read staged blob ${id} for unavailable.ts`)
+  f.write('unavailable.ts', content)
+  f.git('hash-object', '-w', 'unavailable.ts')
+  const recovered = f.lint('--staged')
+  expect(recovered.status, recovered.stderr).toBe(0)
+  expect(recovered.stdout).toContain('passed (2 files,')
 })
 
 test('git commit --only uses its alternate index and leaves unrelated staged errors alone', () => {

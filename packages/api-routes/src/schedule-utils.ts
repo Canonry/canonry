@@ -4,8 +4,8 @@
  * not shared data shapes.
  */
 
-import { CronExpressionParser } from 'cron-parser'
-import { createTask, validate as nodeCronReads, validateDetailed } from 'node-cron'
+import { CronDate, CronExpressionParser } from 'cron-parser'
+import { createTask, parse as parseCron, validate as nodeCronReads, validateDetailed } from 'node-cron'
 import { describeError, validationError, type CalendarRecurrence, type SchedulePreviewRequest, type SchedulePreviewDto } from '@canonry/canonry-contracts'
 
 const DAY_MAP: Record<string, string> = {
@@ -110,68 +110,73 @@ export function isValidTimezone(tz: string): boolean {
   }
 }
 
-/**
- * Compute the next fire time of a 5-field cron expression as an ISO-8601 string.
- *
- * This exists because node-cron's own `task.getNextRun()` is broken for
- * day-of-week-constrained expressions: e.g. `0 6 * * 1` (every Monday at 06:00)
- * returns the next January 1st that happens to fall on a Monday — years out —
- * instead of next Monday. A future timestamp corrupts the stored `nextRunAt`
- * AND silently disables the scheduler's downtime catch-up, because a missed
- * slot then never reads as "in the past". node-cron's firing matcher is
- * correct, so the scheduler keeps node-cron for firing and uses cron-parser
- * here for the displayed / catch-up timestamp.
- *
- * cron-parser refuses a range that wraps past the end of its field (`22-6`),
- * which node-cron runs as 22:00 through 06:00. Such a field is rewritten as
- * the values node-cron expands it to before parsing.
- *
- * @param cronExpr 5-field standard cron expression (e.g. `0 6 * * 1`)
- * @param timezone IANA timezone the cron fields are interpreted in (e.g. `UTC`)
- * @param from     compute the next run strictly after this instant (default: now)
- * @returns ISO-8601 string, or null when the expression or timezone can't be
- *          parsed (callers fall back to null, preserving the prior `?? null`
- *          behavior of `getNextRun()?.toISOString() ?? null`).
- */
-export function nextRunFromCron(
-  cronExpr: string,
-  timezone: string,
-  from: Date = new Date(),
-): string | null {
-  const next = cronParserNextRun(cronExpr, timezone, from)
-  if (next !== null) return next
-  const expanded = expandWrapAroundRanges(cronExpr)
-  return expanded === null ? null : cronParserNextRun(expanded, timezone, from)
-}
-
-function cronParserNextRun(cronExpr: string, timezone: string, from: Date): string | null {
-  try {
-    return CronExpressionParser.parse(cronExpr, { currentDate: from, tz: timezone }).next().toDate().toISOString()
-  } catch {
-    return null
-  }
-}
-
-/** A range such as `22-6` or `5-1/2`; it wraps past the end of its field when its start is the larger number. */
-const RANGE_TOKEN = /^(\d+)-(\d+)(?:\/\d+)?$/
-
-/**
- * The cron with each field that holds a wrap-around range written out as the
- * values node-cron expands it to (`22-6` becomes `22,23,0,1,2,3,4,5,6`), or
- * null when no field wraps or node-cron cannot read the cron.
- */
-function expandWrapAroundRanges(cronExpr: string): string | null {
+/** Older predictions may use either day field or the wrong DST offset.
+ * Start at the stored occurrence so a genuine missed run stays eligible. */
+export function reconciledRunAt(schedule: ScheduleTiming & {
+  nextRunAt: string | null
+  createdAt?: string
+  updatedAt?: string
+  enabledAt?: string | null
+  lastRunAt?: string | null
+  calendarDispatch?: string | null
+}): string | null {
+  const { cronExpr, timezone, nextRunAt } = schedule
+  if (!nextRunAt || schedule.recurrence) return nextRunAt
+  // Ordinary UTC timers cannot have either legacy error. Keep their
+  // persisted claim token, including timestamps written by older hosts.
   const fields = cronExpr.trim().split(/\s+/)
-  if (fields.length !== 5) return null
-  const wraps = fields.map(field => field.split(',').some((token) => {
-    const range = RANGE_TOKEN.exec(token)
-    return range !== null && Number(range[1]) > Number(range[2])
-  }))
-  if (!wraps.includes(true)) return null
-  const parsed = validateDetailed(cronExpr).fields
-  if (!parsed) return null
-  const values = [parsed.minute, parsed.hour, parsed.dayOfMonth, parsed.month, parsed.dayOfWeek]
-  return fields.map((field, index) => wraps[index] ? values[index]!.join(',') : field).join(' ')
+  if (timezone === 'UTC' && (fields[2] === '*' || fields[4] === '*')) return nextRunAt
+  const last = schedule.lastRunAt ? Date.parse(schedule.lastRunAt) : 0
+  const legacyLast = schedule.calendarDispatch === schedule.lastRunAt ? 0 : last
+  let corrected = schedulerNextRun(cronExpr, timezone, new Date(nextRunAt), true, legacyLast)
+  if (!corrected || timezone === 'UTC') return corrected
+  const active = schedule.enabledAt ?? schedule.createdAt
+  const floor = Math.max(last, active ? Date.parse(active) : 0, schedule.updatedAt ? Date.parse(schedule.updatedAt) : 0)
+  const offset = (time: number) => new CronDate(time, timezone).getUTCOffset()
+  // A legacy save in the first copy can predict tomorrow even though
+  // an earlier wall minute is still ahead in the second copy.
+  if (floor && floor < Date.parse(corrected)) {
+    const fold = (offset(floor) - offset(floor + MS_PER_CALENDAR_DAY)) * 60_000
+    if (fold > 0 && offset(floor + fold) < offset(floor)) {
+      const pending = nextRunFromCron(cronExpr, timezone, new Date(floor))
+      if (pending && pending < corrected && Date.parse(pending) <= floor + fold) corrected = pending
+    }
+  }
+  const due = Date.parse(corrected)
+  // A rollback may rewrite only the forecast to the second copy of a
+  // minute. A timing edit keeps enabledAt, so the first copy must also
+  // postdate the saved revision and any previous firing.
+  if (due < Date.parse(nextRunAt) && due <= floor) return nextRunFromCron(cronExpr, timezone, new Date(floor))
+  if (!legacyLast || due - last > MS_PER_CALENDAR_DAY) return corrected
+  if (last >= due) return nextRunFromCron(cronExpr, timezone, new Date(last))
+  // An older server could catch up the first copy of a repeated minute
+  // and then save its second copy. Only unmarked firings are ambiguous.
+  const before = offset(due - MS_PER_CALENDAR_DAY)
+  const fold = (before - offset(due)) * 60_000
+  const earlier = due - fold
+  if (earlier <= last && offset(earlier) === before) {
+    // The row keeps only the latest firing. A live one served its own
+    // minute, and a catch-up served the saved forecast, which after one
+    // outage is the first repeated minute. Close only that minute: closing
+    // more would drop a minute that no server ran. After two old restarts
+    // in the hour a minute can run twice, never more than the old server
+    // alone would run it.
+    let firstCopy = earlier
+    let clocksBack = due
+    while (clocksBack - firstCopy > 60_000) {
+      const middle = firstCopy + Math.floor((clocksBack - firstCopy) / 120_000) * 60_000
+      if (offset(middle) === before) firstCopy = middle
+      else clocksBack = middle
+    }
+    const firstRepeated = nextRunFromCron(cronExpr, timezone, new Date(clocksBack - 1))
+    return firstRepeated === corrected ? nextRunFromCron(cronExpr, timezone, new Date(due)) : corrected
+  }
+  return corrected
+}
+
+/** The same matcher governs live execution, preview and historical dates. */
+export function nextRunFromCron(cronExpr: string, timezone: string, from?: Date): string | null {
+  return schedulerNextRun(cronExpr, timezone, from)
 }
 
 /**
@@ -183,17 +188,60 @@ function expandWrapAroundRanges(cronExpr: string): string | null {
  * ask is never started, so it sets no timer, and it is destroyed at once.
  */
 export function schedulerRunsCron(cronExpr: string, timezone: string): boolean {
-  if (!nodeCronReads(cronExpr) || !isValidTimezone(timezone)) return false
+  return schedulerNextRun(cronExpr, timezone) !== null
+}
+
+function schedulerNextRun(cronExpr: string, timezone: string, from?: Date, inclusive = false, legacyLast = 0): string | null {
+  if (!nodeCronReads(cronExpr) || !isValidTimezone(timezone)) return null
   let task: ReturnType<typeof createTask>
   try {
     task = createTask(cronExpr, () => undefined, { timezone })
   } catch {
-    return false
+    return null
   }
   try {
-    return task.getNextRuns(1).length === 1
+    const next = task.getNextRuns(1)[0]
+    if (!next) return null
+    if (!from && timezone === 'UTC') return next.toISOString()
+    const reference = from ?? new Date()
+    const local = new CronDate(reference, timezone)
+    const wallTime = (date: CronDate) => date.getTime() + date.getUTCOffset() * 60_000
+    const start = wallTime(local)
+    // Before a backward transition an earlier wall minute can still be
+    // ahead in UTC. Include the repeated interval, then compare instants.
+    const tomorrow = new CronDate(reference.getTime() + MS_PER_CALENDAR_DAY, timezone)
+    const fold = Math.max(0, local.getUTCOffset() - tomorrow.getUTCOffset()) * 60_000
+    if (!from && !fold) return next.toISOString()
+    // Enumerate local minutes in UTC, even when the zone has a gap or fold.
+    const fields = parseCron(cronExpr)
+    const list = (values: (string | number)[]) => [...new Set(values)].join(',')
+    const days = fields.dayOfMonth.every(day => typeof day === 'number') ? list(fields.dayOfMonth) : '*'
+    const times = [list(fields.minute), list(fields.hour), days, list(fields.month), '*'].join(' ')
+    // An old writer may already have served minutes before its saved
+    // prediction in the first copy. Do not reopen them on upgrade.
+    const lookBack = legacyLast >= reference.getTime() - fold ? 0 : fold
+    const currentDate = new Date(start - lookBack - (inclusive ? 1 : 0))
+    const candidates = CronExpressionParser.parse(times, { currentDate, tz: 'UTC' })
+    for (let i = 0; i < 366 * 100; i++) {
+      const minute = candidates.next()
+      const wall = minute.getTime()
+      // Like node-cron, try the offset at the wall minute read as UTC
+      // first. This picks one instant in a fold and skips nonexistent times.
+      const offset = new CronDate(wall, timezone).getUTCOffset()
+      let fire = new CronDate(wall - offset * 60_000, timezone)
+      if (wallTime(fire) !== wall) fire = new CronDate(wall - fire.getUTCOffset() * 60_000, timezone)
+      if (wallTime(fire) !== wall) continue
+      if (task.match(fire.toDate())) {
+        if (fire.getTime() > reference.getTime() || (inclusive && wall === start)) return fire.toISOString()
+        continue
+      }
+      // Skip rejected local dates as a unit even for an every-minute timer.
+      minute.setEndOfDay()
+      candidates.reset(minute)
+    }
+    return null
   } catch {
-    return false
+    return null
   } finally {
     // Teardown of a task that never started; a throw here must not replace the answer.
     try { void task.destroy() } catch { /* nothing was scheduled to undo */ }
@@ -372,7 +420,7 @@ export function nextRunFromRecurrence(
 }
 
 /** Resolve the next run for either a legacy cron row or a calendar recurrence. */
-export function nextRunFromSchedule(schedule: ScheduleTiming, from: Date = new Date()): string | null {
+export function nextRunFromSchedule(schedule: ScheduleTiming, from?: Date): string | null {
   return schedule.recurrence
     ? nextRunFromRecurrence(schedule.recurrence, schedule.timezone, from)
     : nextRunFromCron(schedule.cronExpr, schedule.timezone, from)

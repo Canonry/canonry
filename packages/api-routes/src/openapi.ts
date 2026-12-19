@@ -8,6 +8,7 @@ import {
   AdsOperationStates,
   MIN_PCT_BASE,
   GBP_REVIEWER_MATCH_HEADER,
+  INTEGRATION_SCHEDULES_HEADER,
   OPERATIONAL_LOG_FIELDS_HEADER,
   PROVIDER_ACCOUNT_FAILURE_STREAK,
   PROVIDER_ACCOUNT_RETRY_HOURS,
@@ -1880,6 +1881,7 @@ const routeCatalog: OpenApiOperation[] = [
       400: errorResponse('Invalid selection. mode=simple without runId on a project with an active v2 plan is 400; use mode advanced or omit mode.'),
       404: errorResponse('Project, scope, revision, or run not found.'),
       409: errorResponse('The evidence changed while paging.'),
+      429: errorResponse('The large visibility report queue is full. Retry shortly.'),
     },
   },
   {
@@ -4058,7 +4060,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'put',
     path: '/api/v1/projects/{name}/schedule',
     summary: 'Create or update a schedule',
-    description: 'Provide exactly one of preset, cron, or recurrence. Calendar recurrence repeats every N local calendar days from startDate at time in the IANA timezone; it retains the anchor across daylight-saving changes.',
+    description: 'Provide exactly one of preset, cron, or recurrence. Calendar recurrence repeats every N local calendar days from startDate at time in the IANA timezone; it retains the anchor across daylight-saving changes. Omit enabled to keep the state of an existing refresh. A new integration schedule takes over its job from data-refresh while enabled. Pre-upgrade GBP and ChatGPT Ads pairs keep both times.',
     tags: ['schedules'],
     parameters: [nameParameter, scheduleKindQueryParameter],
     requestBody: {
@@ -4102,7 +4104,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Schedule updated.', 'ScheduleDto'),
       201: jsonResponse('Schedule created.', 'ScheduleDto'),
       400: errorResponse('Invalid payload (e.g. sourceId missing for kind=traffic-sync, providers set for kind=traffic-sync, or siteAudit set for a kind other than site-audit).'),
-      409: errorResponse('The schedule changed since the caller loaded it.'),
+      409: errorResponse('The schedule changed since it was loaded or a legacy MCP adapter tried to resume a paused refresh.'),
     },
   },
   {
@@ -4110,7 +4112,13 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/schedules',
     summary: 'List schedules',
     tags: ['schedules'],
-    parameters: [nameParameter],
+    parameters: [
+      nameParameter,
+      {
+        name: INTEGRATION_SCHEDULES_HEADER, in: 'header', required: false, schema: { type: 'string' },
+        description: 'Set to true to include the seven independent integration kinds added in 7.200.0. By default the list contains only kinds supported by 7.172.0.',
+      },
+    ],
     responses: {
       200: jsonArrayResponse('Schedules returned.', 'ScheduleDto'),
     },
@@ -7956,6 +7964,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('GA4 sync completed.', 'GA4SyncResponseDto'),
       400: errorResponse('GA4 is not connected.'),
       404: errorResponse('Project not found.'),
+      409: errorResponse('RUN_CANCELLED: the run was cancelled during the sync (details.reason cancelled, details.runId). Data it saved before then stays saved.'),
     },
   },
   {

@@ -3,6 +3,24 @@ import { availableReleaseNotes, filterReleaseNotes, type ReleaseAudience } from 
 
 const operator: ReleaseAudience = { showResourceLinks: true, whatsNewOnly: false, canWrite: true, showFeedback: true }
 
+it('shows separate refresh schedules only to people who can edit them', () => {
+  for (const whatsNewOnly of [true, false]) {
+    const audience = { ...operator, whatsNewOnly }
+    const titles = (reader: ReleaseAudience) => availableReleaseNotes('7.200.0', reader)[0]?.highlights.map(highlight => highlight.title)
+    expect(titles(audience)).toEqual(['Separate refresh schedules', 'AI Visibility reports for large portfolios'])
+    expect(titles({ ...audience, canWrite: false })).toEqual(['AI Visibility reports for large portfolios'])
+  }
+})
+
+it('shows the AI Visibility performance update to hosted and self-hosted viewers from its stable release', () => {
+  for (const whatsNewOnly of [true, false]) {
+    const viewer = { whatsNewOnly, canWrite: false, showResourceLinks: false, showFeedback: false }
+    const latest = (build: string) => filterReleaseNotes(availableReleaseNotes(build, viewer), 'AI Visibility')[0]?.version
+    expect(latest('7.200.0-rc.1')).not.toBe('7.200.0')
+    expect(latest('7.200.0')).toBe('7.200.0')
+  }
+})
+
 it('shows dashboard startup improvements to viewers and CLI changes only on self-hosted dashboards', () => {
   const version = '7.166.0'
   for (const canWrite of [true, false]) {

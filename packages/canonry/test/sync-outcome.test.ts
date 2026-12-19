@@ -4,6 +4,8 @@ import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
+import { eq } from 'drizzle-orm'
+import { parseRunError, RunKinds, RunStatuses } from '@canonry/canonry-contracts'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { createClient, migrate, projects, runs } from '@canonry/canonry-db'
 import { registerRequestContext } from '@canonry/canonry-api-routes/request-context'
@@ -211,13 +213,22 @@ describe('run outcomes', () => {
     )
   })
 
-  it('reports a run the server could not start', () => {
+  it('terminates and reports an unstarted run once, so it cannot block a retry', () => {
     const db = createTempDb()
-    reportUnstartedRun(db, 'run_scheduled', 'gbp', 'sync', 'NOT_CONNECTED')
+    const fail = (message: string) => reportUnstartedRun(
+      db, 'run_scheduled', 'proj_1', RunKinds['inspect-sitemap'], 'search_console', 'inspect', 'NOT_CONNECTED', message,
+    )
+    fail('Google OAuth credentials are not configured')
+    const run = db.select().from(runs).where(eq(runs.id, 'run_scheduled')).get()
+    expect(run).toMatchObject({ status: RunStatuses.failed, startedAt: null, finishedAt: expect.any(String) })
+    expect(parseRunError(run?.error ?? null)?.message).toBe('Google OAuth credentials are not configured')
+    fail('Duplicate callback')
+    expect(db.select().from(runs).where(eq(runs.id, 'run_scheduled')).get()).toEqual(run)
+    expect(trackEvent).toHaveBeenCalledOnce()
     expect(trackEvent).toHaveBeenCalledWith(
       'feature.completed',
       {
-        operationId: expect.stringMatching(/^[0-9a-f-]{36}$/), feature: 'gbp', operation: 'sync', trigger: 'scheduled', surface: 'system',
+        operationId: expect.stringMatching(/^[0-9a-f-]{36}$/), feature: 'search_console', operation: 'inspect', trigger: 'scheduled', surface: 'system',
         status: 'failed', reasonCode: 'NOT_CONNECTED', durationBucket: 'under_1s',
       },
       { errorCode: 'NOT_CONNECTED' },

@@ -39,7 +39,7 @@ The publishable npm package (`@canonry/canonry`). Bundles the CLI, local Fastify
 | `src/run-coordinator.ts` | Post-run orchestrator — dispatches to intelligence + notifications |
 | `src/intelligence-service.ts` | Runs analysis after sweeps, persists insights + health snapshots |
 | `src/execute-site-audit.ts` | `executeSiteAudit` — the Agent Readiness audit scan: site crawl and page audit (see "Agent Readiness") |
-| `src/data-refresh.ts` | `refreshAllIntegrations` — fires GSC + Bing + GA + GBP + ads syncs for a project (see "Data refresh") |
+| `src/refresh-queue.ts`, `src/data-refresh.ts` | Reserve and dispatch integration syncs (see "Data refresh") |
 | `src/gbp-sync.ts` | `executeGbpSync` — Google Business Profile sync (see "Google Business Profile") |
 | `src/ads-sync.ts` | `executeAdsSync` — OpenAI ads sync worker and insight-range builders (see "Ads sync") |
 | `src/discovery-run.ts` | `executeDiscoveryRun` — Gemini-backed discovery run (see "Discovery") |
@@ -56,14 +56,19 @@ File-specific rules live under "Patterns", grouped by topic and naming their fil
 
 ### Local builds
 
-Use `pnpm build:cli` from the root for CLI and server changes. Use `pnpm build:web` for dashboard changes.
-`pnpm build` produces the complete publishable package. `build:web --force` bypasses the dashboard cache.
+Run `pnpm build:cli:dev` from the root for local CLI, server and MCP iteration. It copies agent assets and rebuilds JavaScript, clearing any previous declarations in `dist/`.
+Use `pnpm build:cli` to include checked declarations and `pnpm build:web` for dashboard changes.
+Run `pnpm build` before packing. The prepack hook rejects missing or empty public declarations, JS entry points, the visibility report worker and CLI/MCP launchers. `build:web --force` bypasses the dashboard cache.
 The web workspace is a development dependency so recursive builds finish it before Canonry starts.
 Canonry then reuses the checked web output. Keep this dependency when changing build scripts.
 
 `build-web.ts` preserves `agent-workspace/` and checks asset references before copying.
-The asset copy stages beneficial Brotli/gzip siblings for JavaScript and CSS outside Vite's cached output; the static handler negotiates these encodings, while HTML keeps its runtime config injection.
+The asset copy stages beneficial Brotli/gzip siblings for JavaScript and CSS outside Vite's cached output. It reuses them when the source, compressor and packaged files still match. The static handler negotiates these encodings, while HTML keeps its runtime config injection.
 `build:cli` skips the SPA. `build` runs both `build:cli` and `build:web`.
+
+The tsup build creates the visibility report worker separately after the server build. Bundle only the Drizzle code it uses. The server keeps its external Drizzle dependency for caller-supplied handles. Keep `better-sqlite3` external in both builds.
+
+Run tsup first because it cleans `dist/`. `scripts/build-types.mjs` runs a fresh, checked TypeScript emit from `src/index.ts` and bundles the declarations with Rolldown. Map private packages that appear in exported types in `scripts/tsconfig.dts.json`. Check the installed tarball with `test/fixtures/packaged-types.mts` from the repository root.
 
 ### How to add a CLI command
 
@@ -108,6 +113,8 @@ function getClient() {
   return createApiClient() // handles basePath, config loading automatically
 }
 ```
+
+The one exception is a client the server builds for itself, which must not read the CLI's `config.yaml` or environment: the server's own clients in `server.ts`, viewer sessions (`src/agent/viewer-sessions.ts`), MCP over HTTP (`src/mcp-http.ts`) and the scheduled refresh client (`src/scheduled-refresh-client.ts`). They take the URL and key the server already resolved. The scheduled refresh client calls through `app.inject`, so it takes only the base path and never reads `apiUrl`.
 
 All `ApiClient` methods must return typed DTOs from `@canonry/canonry-contracts`. Never cast responses with `as Record<string, unknown>`. Define response interfaces in `packages/contracts/` when they don't already exist, and add a typed client method for every new API endpoint.
 
@@ -319,6 +326,8 @@ Flag-driven, no prompts; delegates to `ApiClient.listApiKeys` / `createApiKey` /
 
 ### Run completion pipeline
 
+`runSweepSlots` feeds Simple and Advanced API work into the shared provider gate on dispatch. Keep at most one waiting slot per active sweep and provider, including synchronous batch fallbacks. Check cancellation before charging a dispatch. Browser work retains tab order.
+
 Different run kinds may overlap on one project. Preserve shared provider gates
 and same-kind admission guards. Project-only cancellation requires exactly one
 active run; otherwise the CLI lists the candidates and requires a run ID.
@@ -326,9 +335,10 @@ Fill admission tests use distinct eligible runs and another project to isolate
 the project lock. Failed-fill budget tests observe actual peer dispatch before
 the minute window ends and native usage counts; private gate-call counts alone
 are not the resource contract.
-Boot recovery fails every queued/running run and its active crawl attempts;
-it does not resume interrupted work. The one exception is a running sweep that
-wrote provider batches (see "Finalizing a sweep" below).
+Post-bind recovery normally fails unfinished runs and their active crawl attempts.
+Only a matching, never-started calendar GBP sync may resume by its original ID.
+Running sweeps with provider batches reconcile their receipts (see "Finalizing
+a sweep" below). SEO owns its own recovery.
 
 After it reserves quota and before the first provider call, `executeRun` writes `runs.planned_answers`: the answers the sweep sets out to collect, from the work it reserves (every query times every engine it calls, or the plan's slots for those engines; engines it skips are left out). The run detail (`plannedAnswers`) and the setup read (`progress.answersPlanned`) report it, so no surface needs to remember the launch.
 
@@ -613,7 +623,11 @@ Bing coverage uses `abortOnError` to stop on the first account throttle that sur
 
 ### Data refresh
 
-`src/data-refresh.ts`: `refreshAllIntegrations` fires GSC + Bing + GA + GBP + ads syncs for a project via the in-process API client, `Promise.allSettled` for per-integration isolation. Wired to the scheduler's `data-refresh` kind in `server.ts`. The host claims each scheduled integration before calling its endpoint and clears the claim in `finally`; the route consumes the claim when it inserts the run, so scheduled data-refresh and traffic-sync rows store `trigger: scheduled` while ordinary CLI and API calls remain manual. Only GA syncs before its endpoint answers, so only GA logs `integration.refreshed`; every other endpoint only queues a run and logs `integration.queued` with its `runId`, and its real outcome lands on that run row. The `<integration>.sync.recent-failures` doctor checks grade the run rows of Google Ads, GTM, GBP, GSC, GA and Bing (`bing-sync`). Bing `bing-inspect-sitemap` runs are not graded, and OpenAI Ads is covered only by `ads.data.recent-sync`. `src/bing-sync.ts` (`executeBingSync`) shares the `bing:<key digest>` rate gate with the inspection sweep, so the two never exceed one Bing request start per 2 s per account. A refused endpoint logs `integration.refresh-failed` and releases its claim. A GA server failure returns its exact saved `runId`; the refresh reads that run, verifies its project, kind, failed status and time window, and logs its stored error. A missing or unusable receipt leaves the original error without substituting another run.
+When a combined timer and dedicated timers share a UTC occurrence, advance them together and reserve eligible `refreshKinds` in one transaction before dispatch. Older servers see only the legacy timers and cannot check receipts. An enabled dedicated timer owns its integration unless both it and the combined timer have null `integrationEnabled` (legacy GBP or Ads). Pausing or removing it restores the combined `data-refresh`. Both paths share one receipt per project and integration, keyed by the UTC due time. Keep an older pending request only if its schedule and connection revision still match. Dedicated GBP and OpenAI Ads reserve their run directly.
+
+`RefreshQueue` holds up to three slots, each until its sync settles. Admit at most one scheduled Bing job per API key. Choose pending scheduled syncs before scheduled inspections on that key. Manual requests join the Bing lane directly, which prioritizes syncs already waiting there. A refresh's follow-up GSC coverage sweep runs outside the queue: `releaseSlot()` frees the slot, the Bing key and the receipt before it starts, and `maybeRefreshGscCoverage`'s in-flight and spacing guards bound it. A scheduled refresh whose kind has a queued or running run waits for it (`refresh.waiting`), then a scheduled sync of its kind that succeeded after it fell due serves it (`refresh.served`); otherwise it runs. A claim that meets such a run started after the queue checked sends the refresh back to wait (`integration.refresh-requeued`), even while the server stops: nothing reached a provider. So does a request that answers with such a run and claims nothing (`POST /ads/sync` returns one in flight). A manual sync never serves it, because it may have read a narrower scope (`--days`, `--only`, one provider or location). A dedicated GBP or Ads timer skips beside an active run and logs `refresh.skipped-active`. It calls `refreshIntegration` through an authenticated in-process request whose claim stays local to that request. Recheck ownership before starting another Property or leaving the Bing lane. After the listener binds, recover only current, unstarted requests. Never replay an uncertain dispatch.
+
+GA4 and web analytics finish before replying and log `integration.refreshed`. Other endpoints log `integration.queued` with the run ID. For GA4 failures, read the exact saved run only after checking project, kind, failure status and time window. Keep the original error if the run is unavailable. The `<integration>.sync.recent-failures` doctor checks grade the run rows of Google Ads, GTM, GBP, GSC, GA and Bing (`bing-sync`). Bing `bing-inspect-sitemap` runs are not graded, and OpenAI Ads is covered only by `ads.data.recent-sync`.
 
 ### Backfill behavior
 
@@ -1086,6 +1100,8 @@ not write to the active config. Never print the secret.
 - Resolve managed run kinds at boot: new environment list, legacy environment
   boolean, new YAML list, legacy YAML boolean. Validate `managedRunKinds` against
   `schedulableRunKindSchema`; an unknown kind names the key and refuses boot.
+  Keep independent integration kinds in `dashboard.managedIntegrationKinds` on disk
+  for older clients. Combine them with the YAML settings below both environment overrides.
   The legacy boolean maps to answer-visibility only. Inject `managedRunKinds`
   only when non-empty so an unset deployment's client config stays identical.
   Otherwise this is presentation only: managed sweeps hide all dashboard
@@ -1130,7 +1146,7 @@ not write to the active config. Never print the secret.
 - Large Aero competitor results can shorten text with explicit omission counts.
   Preserve the complete structured response in the tool result's `details`.
 
-- **Instantiating `ApiClient` directly** — use `createApiClient()` which handles basePath and config.
+- **Instantiating `ApiClient` directly** — use `createApiClient()` which handles basePath and config (server-built clients excepted; see "ApiClient usage").
 - **Casting API responses** — use typed DTOs from contracts, not `as { ... }`.
 - **Forgetting `--format json` support** — every output command needs it.
 - **Forgetting to register command in `cli-commands.ts`** — the command won't be accessible.

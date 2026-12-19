@@ -4098,6 +4098,10 @@ test.each(['simple', 'advanced'] as const)('%s project keeps Project settings in
   // A one-shot onboarding trigger is not dashboard state.
   expect(router.state.location.search.onboarding).toBeUndefined()
   await page.findByRole('heading', { name: 'Project settings' })
+  fireEvent.change(page.getByLabelText('Scheduled job'), { target: { value: 'bing-inspect-sitemap' } })
+  fireEvent.click(await page.findByRole('button', { name: '+ Set schedule' }))
+  expect((await page.findByLabelText('Frequency') as HTMLSelectElement).value).toBe('daily')
+  expect(router.state.location.search).toMatchObject(dashboardState)
   const nav = page.getByRole('navigation', { name: 'Project sections' })
   expect(within(nav).queryByRole('link', { name: 'Project settings' })).toBeNull()
   const more = within(nav).getByRole('button', { name: 'More', current: true })
