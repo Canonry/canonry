@@ -114,6 +114,8 @@ function getClient() {
 }
 ```
 
+The one exception is a client the server builds for itself, which must not read the CLI's `config.yaml` or environment: the server's own clients in `server.ts`, viewer sessions (`src/agent/viewer-sessions.ts`), MCP over HTTP (`src/mcp-http.ts`) and the scheduled refresh client (`src/scheduled-refresh-client.ts`). They take the URL and key the server already resolved. The scheduled refresh client calls through `app.inject`, so it takes only the base path and never reads `apiUrl`.
+
 All `ApiClient` methods must return typed DTOs from `@canonry/canonry-contracts`. Never cast responses with `as Record<string, unknown>`. Define response interfaces in `packages/contracts/` when they don't already exist, and add a typed client method for every new API endpoint.
 
 **Every `ApiClient` method delegates to the generated SDK via `invoke()`.** Adding a new method is:
@@ -1144,7 +1146,7 @@ not write to the active config. Never print the secret.
 - Large Aero competitor results can shorten text with explicit omission counts.
   Preserve the complete structured response in the tool result's `details`.
 
-- **Instantiating `ApiClient` directly** — use `createApiClient()` which handles basePath and config.
+- **Instantiating `ApiClient` directly** — use `createApiClient()` which handles basePath and config (server-built clients excepted; see "ApiClient usage").
 - **Casting API responses** — use typed DTOs from contracts, not `as { ... }`.
 - **Forgetting `--format json` support** — every output command needs it.
 - **Forgetting to register command in `cli-commands.ts`** — the command won't be accessible.
