@@ -346,14 +346,18 @@ test('a rollback that rewrites only the forecast cannot replay the first New Yor
   expect(doctor).toHaveBeenCalledTimes(1)
 })
 
-test.each([
+const refreshZones = [
   ['UTC', '2026-09-23T06:00:00.000Z', '2026-09-24T06:00:00.000Z', '2026-09-25T06:00:00.000Z'],
   ['America/New_York', '2026-09-23T10:00:00.000Z', '2026-09-24T10:00:00.000Z', '2026-09-25T10:00:00.000Z'],
-])('a refresh timer whose stored next run is not a time repairs it and keeps running (%s)', async (timezone, first, second, third) => {
+] as const
+// Date.parse reads the last two, as 2001 and as a local time a day earlier,
+// but the scheduler compares stored times as text: only what it writes counts.
+const notStoredTimes = ['garbage', '1', '2026-09-22 06:00:00']
+test.each(notStoredTimes.flatMap(value => refreshZones.map(zone => [value, ...zone] as const)))('a refresh timer whose stored next run is %j repairs it and keeps running (%s)', async (garbage, timezone, first, second, third) => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
   vi.setSystemTime(new Date('2026-09-23T03:00:00Z'))
   // Production spreads ticks: this timer's offset is 10,043 ms, so it runs after its tick.
-  const { scheduler, refresh, db } = storedSchedules([{ kind: 'data-refresh', cronExpr: '0 6 * * *', timezone, nextRunAt: 'garbage' }], { spreadMs: 120_000 })
+  const { scheduler, refresh, db } = storedSchedules([{ kind: 'data-refresh', cronExpr: '0 6 * * *', timezone, nextRunAt: garbage }], { spreadMs: 120_000 })
   const stored = () => db.select().from(schedules).where(eq(schedules.id, 'schedule-data-refresh')).get()?.nextRunAt
   scheduler.start()
   // The missed time cannot be read, so there is nothing to catch up.
@@ -364,7 +368,7 @@ test.each([
   expect(stored()).toBe(second)
   // The queue ran that work. A hand edit while the server runs is repaired by the next tick.
   db.update(scheduledRefreshes).set({ startedAt: first, finishedAt: first }).run()
-  db.update(schedules).set({ nextRunAt: 'garbage' }).where(eq(schedules.id, 'schedule-data-refresh')).run()
+  db.update(schedules).set({ nextRunAt: garbage }).where(eq(schedules.id, 'schedule-data-refresh')).run()
   await vi.advanceTimersByTimeAsync(Date.parse(second) - Date.now() + 11_000)
   expect(refresh).toHaveBeenCalledTimes(2)
   expect(stored()).toBe(third)

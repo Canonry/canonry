@@ -65,10 +65,14 @@ const GBP_START_RETRY_WINDOW_MS = 10 * 60_000
 /** Sweeps keep their exact minute: someone picked it. Everything else spreads. */
 const UNSPREAD_KINDS: ReadonlySet<SchedulableRunKind> = new Set([SchedulableRunKinds['answer-visibility']])
 
-/** The stored next run, or null when it is missing or is not a time: a hand
- * edit or a restored database can leave text the scheduler cannot compare. */
+/** The stored next run, or null when it is missing or is not a time as the
+ * scheduler writes it (`toISOString()`). A hand edit or a restored database
+ * can leave other text, such as '1' or '2026-09-23 10:00:00': Date.parse reads
+ * it, but stored times are compared as text, so registration replaces it. */
 function storedRunAt(value: string | null | undefined): string | null {
-  return value && Number.isFinite(Date.parse(value)) ? value : null
+  if (!value) return null
+  const time = Date.parse(value)
+  return Number.isFinite(time) && new Date(time).toISOString() === value ? value : null
 }
 
 /** A stable offset in [0, spreadMs) for one project's scheduled kind: the same every hour. */
