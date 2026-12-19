@@ -365,7 +365,7 @@ For a configured portfolio destination, select one `--market <key>` or `--proper
 <a id="self-hosting-and-api"></a>
 
 ## Documentation
-
+- **Doc Site:** docs.canonry.ai
 - **New to Canonry:** [Getting started: the first-run loop and questions to ask](skills/aero/references/getting-started.md)
 - **Operate Canonry:** [CLI reference](skills/canonry/references/canonry-cli.md) · [Agent Plugin](docs/plugins.md) · [MCP](docs/mcp.md)
 - **Use built-in Aero:** [Setup and analysis workflows](skills/aero/SKILL.md)
@@ -403,6 +403,4 @@ For local agent work, run tests only after changes are finalized and ready for p
 
 ## License
 
-[MIT](./LICENSE), starting with Canonry 5.0.0. Use, modify, self-host, redistribute, and build commercial products with Canonry. Keep the copyright and permission notice with copies or substantial portions of the software.
-
-Earlier releases retain their original licenses, including any future-license grants. Dependencies and bundled assets retain their own licenses; see [third-party notices](packages/canonry/THIRD_PARTY_NOTICES.md).
+[MIT](./LICENSE)
