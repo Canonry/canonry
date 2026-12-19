@@ -1,4 +1,6 @@
 import fs from 'node:fs'
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -501,6 +503,46 @@ describe('search_console inspect outcome', () => {
     await expect(executeInspectSitemap(db, 'run_2', 'proj_gsc', { config: config() })).resolves.toBe(true)
     expect(paced.waits).toEqual(Array.from({ length: 5 }, () => INSPECT_BASE_DELAY_MS))
     expect(featureCompleted()).toEqual([expect.objectContaining({ status: 'succeeded', counts: { urls: 5, failures: 0, skipped: 0 } }), undefined])
+  })
+
+  it('stops reading a sitemap index once the inspection is cancelled, and fetches none of its children', async () => {
+    const db = setup({ kind: 'inspect-sitemap' })
+    const requested: string[] = []
+    let cancelled = 0
+    const server = http.createServer((req, res) => {
+      requested.push(req.url ?? '')
+      const { port } = server.address() as AddressInfo
+      res.writeHead(200, { 'Content-Type': 'application/xml' })
+      if (req.url === '/sitemap_index.xml') {
+        // The cancel lands while the index downloads.
+        cancelled = cancelRun(db, 'run_1')
+        res.end(`<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex>\n${['a', 'b', 'c'].map((name) => `  <sitemap><loc>http://127.0.0.1:${port}/${name}.xml</loc></sitemap>`).join('\n')}\n</sitemapindex>`)
+        return
+      }
+      res.end(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset><url><loc>http://127.0.0.1:${port}${req.url}-page</loc></url></urlset>`)
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    onTestFinished(() => {
+      server.closeAllConnections()
+      server.close()
+    })
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    // The real parser, against a URL-prefix property it may read from this machine.
+    const { fetchAndParseSitemap } = await vi.importActual<typeof import('../src/sitemap-parser.js')>('../src/sitemap-parser.js')
+    fetchAndParseSitemapMock.mockImplementationOnce(fetchAndParseSitemap)
+    inspectUrlMock.mockResolvedValue(indexed)
+
+    await expect(executeInspectSitemap(db, 'run_1', 'proj_gsc', {
+      config: config({ propertyId: `${origin}/` }),
+      sitemapUrl: `${origin}/sitemap_index.xml`,
+    })).resolves.toBe(false)
+    expect(cancelled).toBe(1)
+    // The index names three child sitemaps, and none is fetched after the cancel.
+    expect(requested).toEqual(['/sitemap_index.xml'])
+    expect(paced.waits).toEqual([])
+    expect(inspectUrlMock).not.toHaveBeenCalled()
+    expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({ status: RunStatuses.cancelled, finishedAt: NOW, error: CANCEL_ERROR })
+    expect(featureCompleted()).toEqual(cancelledOutcome)
   })
 
   it('stops an inspection cancelled mid-sweep at its next request, and saves nothing from the response in flight', async () => {

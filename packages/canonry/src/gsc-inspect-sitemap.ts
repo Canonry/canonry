@@ -67,17 +67,20 @@ export async function executeInspectSitemap(
     }
     const propertyId = conn.propertyId
 
-    const accessToken = await gscJobAccessToken(opts, conn, googleClientId, googleClientSecret, () => requireRunningSync(db, running))
+    const assertRunning = () => requireRunningSync(db, running)
+    const accessToken = await gscJobAccessToken(opts, conn, googleClientId, googleClientSecret, assertRunning)
 
     // Determine sitemap URL: explicit > stored on connection > default
     const sitemapUrl = opts.sitemapUrl || conn.sitemapUrl || defaultSearchSitemapUrl(conn.propertyId, project.canonicalDomain)
     if (!sitemapUrl) throw withOutcomeReason(new Error('Cannot determine a sitemap URL for this Search Console property'), OutcomeReasonCodes.VALIDATION)
     log.info('sitemap.fetch', { runId, projectId, sitemapUrl })
 
-    const urls = await fetchAndParseSitemap(sitemapUrl, propertyId)
-    // A cancel during the download stops here, before any worker takes a slot
+    // The run is checked before each sitemap file is fetched, so a cancel
+    // during the download of an index fetches none of its remaining children.
+    const urls = await fetchAndParseSitemap(sitemapUrl, propertyId, { beforeRequest: assertRunning })
+    // A cancel during the last file stops here, before any worker takes a slot
     // on the rate gate that every sweep of this property shares.
-    requireRunningSync(db, running)
+    assertRunning()
     log.info('sitemap.parsed', { runId, projectId, urlCount: urls.length, sitemapUrl })
 
     if (urls.length === 0) {
