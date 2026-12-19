@@ -11,6 +11,7 @@ import {
   GaOverviewChangeTones,
   GaOverviewUnits,
   RatioUnits,
+  formatCalendarDay,
   type GaOverviewMetricKey,
   type GaOverviewResponse,
 } from '@canonry/canonry-contracts'
@@ -708,13 +709,11 @@ export function SiteTrafficCard({ overview, refreshing = false }: { overview: Ga
   )
 }
 
-/** "Sep 23 to Oct 22, 2026" for an inclusive span of calendar dates; the year only where asked. */
+/**
+ * "Sep 23 to Oct 22" for an inclusive span of calendar dates. Where asked, the
+ * end names its year, and only outside the current one ("Oct 22, 2025").
+ */
 function formatDateSpan(start: string, end: string, withYear: boolean): string {
-  const short = (iso: string, year: boolean) => new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    ...(year ? { year: 'numeric' as const } : {}),
-    timeZone: 'UTC',
-  })
-  return `${short(start, false)} to ${short(end, withYear)}`
+  const short = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
+  return `${short(start)} to ${withYear ? formatCalendarDay(end) : short(end)}`
 }

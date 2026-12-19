@@ -48,7 +48,6 @@ import {
   GA_SEARCH_LANDING_MAX_LIMIT,
   GA_SEARCH_LANDING_WINDOWS,
   formatCalendarDay,
-  formatDate,
   formatPercent,
   gaSearchLandingHasSearchData,
   gaSearchLandingPageLabel,
@@ -89,6 +88,7 @@ import { extractApiErrorInfo } from '../../lib/extract-error-message.js'
 import { startGoogleOAuthPopup } from '../../lib/google-oauth-popup.js'
 import { asyncHandler } from '../../lib/async-handler.js'
 import { decodeSocialSourceLabel } from '../../lib/social-source-label.js'
+import { formatChartDateMonthDay } from '../shared/ChartPrimitives.js'
 
 // 'all' is deliberately absent. GA treats it as unbounded retention; the
 // server lane is queried with `since`, which has no unbounded form (omitting it
@@ -181,12 +181,15 @@ function formatCompact(n: number): string {
   return n.toLocaleString()
 }
 
-/** "Oct 7 to Oct 20, 2026" (or "Dec 20, 2025 to Jan 18, 2026" across years) in UTC calendar dates. */
+/**
+ * "Oct 7 to Oct 20" in UTC calendar dates, with a year only outside the current
+ * one ("Oct 7 to Oct 20, 2025", "Dec 20, 2025 to Jan 18").
+ */
 function formatWindow(start: string | null, end: string | null): string | null {
   if (!start || !end) return null
   const sameYear = start.slice(0, 4) === end.slice(0, 4)
-  const from = sameYear ? formatCalendarDay(start) : formatDate(start)
-  return `${from} to ${formatDate(end)}`
+  const from = sameYear ? formatChartDateMonthDay(start) : formatCalendarDay(start.slice(0, 10))
+  return `${from} to ${formatCalendarDay(end.slice(0, 10))}`
 }
 
 /** Map the sticky Activity period to GA4's Search Console landing-page report windows (30d uses GA4's 28d snapshot). */
@@ -445,7 +448,7 @@ function SocialDestinations({ projectName, startDate, endDate, row }: SocialCont
   })
   if (!startDate || !row.sessions) return null
   // A rolling report without a stored summary has an inclusive cutoff and no end bound.
-  const period = endDate ? formatWindow(startDate, endDate) : `Since ${formatDate(startDate)}`
+  const period = endDate ? formatWindow(startDate, endDate) : `Since ${formatCalendarDay(startDate.slice(0, 10))}`
   const data = query.data
   // Acquisition sums host rows. The platform report deduplicates them, so
   // matching source filters alone cannot establish the same session count.
@@ -769,15 +772,36 @@ function useGaActivity(projectName: string, trafficWindow: GaOverviewWindow | 'a
       // the traffic response, so it shares that response's window by
       // construction.
       const windowParam = trafficWindow === 'all' ? undefined : trafficWindow
-      const [trafficData, aiDailyData, sessionHistoryData, overviewData] = await Promise.all([
-        queryClient.fetchQuery({
+      // The GA4 overview names the page's period: GA4's complete days, which
+      // stop before the days GA4 is still filling. Channels and landing pages
+      // read those same days, so one page never shows two different "last 30
+      // days". An explicit range sums daily rows, so its users total is null;
+      // the page shows the overview's users instead.
+      // The GA4 overview has no 'all' window; the page never offers one.
+      // A server too old for the read leaves the plain figures in its place.
+      const overviewRead = queryClient.fetchQuery({
+        ...getApiV1ProjectsByNameGaOverviewOptions({
+          client: heyClient,
+          path: { name: projectName },
+          query: { window: isGaOverviewWindow(trafficWindow) ? trafficWindow : '30d' },
+        }),
+        staleTime: TRAFFIC_STALE_MS,
+      }).catch(() => null)
+      const trafficRead = overviewRead.then((overviewData) => {
+        const span = windowParam ? overviewData?.current : null
+        return queryClient.fetchQuery({
           ...getApiV1ProjectsByNameGaTrafficOptions({
             client: heyClient,
             path: { name: projectName },
-            query: windowParam ? { window: windowParam } : undefined,
+            query: span?.startDate && span.endDate
+              ? { startDate: span.startDate, endDate: span.endDate }
+              : windowParam ? { window: windowParam } : undefined,
           }),
           staleTime: TRAFFIC_STALE_MS,
-        }),
+        })
+      })
+      const [trafficData, aiDailyData, sessionHistoryData, overviewData] = await Promise.all([
+        trafficRead,
         queryClient.fetchQuery({
           ...getApiV1ProjectsByNameGaAiReferralDailyOptions({
             client: heyClient,
@@ -794,16 +818,7 @@ function useGaActivity(projectName: string, trafficWindow: GaOverviewWindow | 'a
           }),
           staleTime: TRAFFIC_STALE_MS,
         }).catch(() => [] as GA4SessionHistoryEntry[]),
-        // The GA4 overview has no 'all' window; the page never offers one.
-        // A server too old for the read leaves the plain figures in its place.
-        queryClient.fetchQuery({
-          ...getApiV1ProjectsByNameGaOverviewOptions({
-            client: heyClient,
-            path: { name: projectName },
-            query: { window: isGaOverviewWindow(trafficWindow) ? trafficWindow : '30d' },
-          }),
-          staleTime: TRAFFIC_STALE_MS,
-        }).catch(() => null),
+        overviewRead,
       ])
       if (cancelled()) return
       setTraffic(trafficData)
@@ -1741,7 +1756,7 @@ export function GoogleOrganicSearchPagesPanel({
             <p className="mt-1 text-copy-13 tabular-nums text-secondary">
               {data?.windowStart && data.windowEnd ? (
                 <>
-                  {formatDate(data.windowStart)} to {formatDate(data.windowEnd)}
+                  {formatWindow(data.windowStart, data.windowEnd)}
                   {data.timeZone ? ` (${data.timeZone})` : ''}
                 </>
               ) : null}

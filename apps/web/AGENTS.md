@@ -618,7 +618,10 @@ against the previous period, as GA4 counts them): five figure slots whose labels
 are pickers (picking a figure already shown swaps the two; the choice is kept in
 this browser), and the chosen figure by day with the previous period dashed.
 Every figure and change is the API's; colour follows `gaOverviewChangeTone`,
-so a falling bounce rate reads as good news. Under Traffic by channel,
+so a falling bounce rate reads as good news. Traffic by channel and Landing
+pages read `/ga/traffic` with the overview's own `current` start and end
+dates, so the page shows one span for a window, never the overview's complete
+days beside a rolling window through today. Under Traffic by channel,
 charts and tables are closed `.visibility-disclosure` rows
 (`DisclosureRow`) that mount their detail only while open, each summary carrying
 the API's count, or "None in this period". Clicking a channel figure drills into

@@ -225,6 +225,23 @@ function gaTrafficResponse(overrides: Record<string, unknown> = {}) {
   }
 }
 
+/** The complete days the overview names for each window, all ending on the last complete day, Mar 30. */
+const OVERVIEW_SPANS = {
+  '7d': { startDate: '2026-03-24', endDate: '2026-03-30' },
+  '30d': { startDate: '2026-03-01', endDate: '2026-03-30' },
+  '90d': { startDate: '2025-12-31', endDate: '2026-03-30' },
+  '180d': { startDate: '2025-10-02', endDate: '2026-03-30' },
+} as const
+
+/** The window a `/ga/traffic` read is for: named, or the overview span it follows. */
+function trafficWindowOf(url: URL): keyof typeof OVERVIEW_SPANS | null {
+  const named = url.searchParams.get('window')
+  if (named) return named as keyof typeof OVERVIEW_SPANS
+  const start = url.searchParams.get('startDate')
+  const match = Object.entries(OVERVIEW_SPANS).find(([, span]) => span.startDate === start)
+  return match ? match[0] as keyof typeof OVERVIEW_SPANS : null
+}
+
 /** Serve one GA4-connected project; `routes` answers the GA reads a test cares about. */
 function mockConnectedGa(routes: Record<string, (url: URL) => Response>) {
   return mockFetch((url) => {
@@ -236,7 +253,10 @@ function mockConnectedGa(routes: Record<string, (url: URL) => Response>) {
     if (urlPath.endsWith('/projects/test-project/ga/traffic')) return jsonResponse(gaTrafficResponse())
     if (urlPath.endsWith('/projects/test-project/ga/ai-referral-daily')) return jsonResponse(EMPTY_AI_DAILY_RESPONSE)
     if (urlPath.endsWith('/projects/test-project/ga/session-history')) return jsonResponse([])
-    if (urlPath.endsWith('/projects/test-project/ga/overview')) return jsonResponse(gaOverviewResponse())
+    if (urlPath.endsWith('/projects/test-project/ga/overview')) {
+      const window = (new URL(url).searchParams.get('window') ?? '30d') as keyof typeof OVERVIEW_SPANS
+      return jsonResponse(gaOverviewResponse({ window, current: OVERVIEW_SPANS[window] }))
+    }
     if (urlPath.endsWith('/projects/test-project/ga/search-landing-pages')) return jsonResponse(EMPTY_SEARCH_LANDING)
     if (urlPath.endsWith('/projects/test-project/web-analytics/status')) return jsonResponse({ connections: [] })
     if (urlPath.endsWith('/projects/test-project/traffic/sources')) return jsonResponse({ sources: [] })
@@ -393,6 +413,31 @@ test('Server activity shows AI hits without likely fakes and names the excluded 
   expect(within(arrivals).getByText('Unknown').closest('div')?.textContent).toContain('1')
   expect(screen.getByRole('row', { name: 'Instagram 18' })).toBeTruthy()
   expect(screen.queryByLabelText('Social sessions')).toBeNull()
+})
+
+test('channels and landing pages read the same complete days the Site traffic card names', async () => {
+  const trafficReads: Record<string, string>[] = []
+  onTestFinished(mockConnectedGa({
+    '/ga/traffic': (url) => {
+      trafficReads.push(Object.fromEntries(url.searchParams))
+      // The server echoes an explicit range as the span it summed; the rolling
+      // 30-day window runs through today instead.
+      const startDate = url.searchParams.get('startDate') ?? '2026-03-02'
+      const endDate = url.searchParams.get('endDate') ?? '2026-03-31'
+      return jsonResponse(gaTrafficResponse({ windowStart: startDate, windowEnd: endDate, periodStart: startDate, periodEnd: endDate }))
+    },
+  }))
+
+  renderActivitySection()
+
+  const channels = await waitFor(() => sectionByHeading('Traffic by channel'))
+  // One period on the page: the overview's complete days, Mar 1 to Mar 30.
+  expect(trafficReads).toEqual([{ startDate: '2026-03-01', endDate: '2026-03-30' }])
+  const span = `Mar 1 to ${shownDay('Mar 30', 2026)}`
+  expect(within(channels).getByText(span)).toBeTruthy()
+  expect(within(sectionByHeading('Landing pages')).getByText(span)).toBeTruthy()
+  expect(screen.getAllByText(span, { exact: false }).length).toBeGreaterThanOrEqual(3)
+  expect(screen.queryByText(/Mar 2 to Mar 31/)).toBeNull()
 })
 
 test('renders the five disjoint channel figures the API sent, AI share from the channel breakdown', async () => {
@@ -698,7 +743,7 @@ test.each(['too few sessions', 'sessions before leads'])('social platforms withh
   }
   onTestFinished(mockConnectedGa({
     '/ga/traffic': url => jsonResponse(gaTrafficResponse({
-      socialPlatformPerformance: url.searchParams.get('window') === '180d' ? withheld : socialPlatformPerformance(),
+      socialPlatformPerformance: trafficWindowOf(url) === '180d' ? withheld : socialPlatformPerformance(),
     })),
   }))
 
@@ -795,11 +840,12 @@ test('top time picker reloads every GA surface, social included, from the same w
     if (parsed.pathname.endsWith('/ga/social-referral-history')) throw new Error('the Social section reads /ga/traffic only')
     const surface = surfaces.find(candidate => parsed.pathname.endsWith(`/ga/${candidate}`))
     if (!surface) throw new Error(`Unexpected fetch: ${url}`)
-    const windowKey = parsed.searchParams.get('window') as keyof typeof platforms
+    // Traffic follows the overview's span for the window, so it is keyed by that span.
+    const windowKey = (surface === 'traffic' ? trafficWindowOf(parsed) : parsed.searchParams.get('window')) as keyof typeof platforms
     seen.add(`${surface}:${windowKey}`)
     if (surface === 'ai-referral-daily') return jsonResponse(EMPTY_AI_DAILY_RESPONSE)
     if (surface === 'session-history') return jsonResponse([])
-    if (surface === 'overview') return jsonResponse(gaOverviewResponse({ window: windowKey }))
+    if (surface === 'overview') return jsonResponse(gaOverviewResponse({ window: windowKey, current: OVERVIEW_SPANS[windowKey] }))
     const selected = platforms[windowKey]
     const row = { source: selected.source, medium: 'social', channelGroup: 'Organic Social', sessions: selected.sessions, share: 1 }
     return jsonResponse(gaTrafficResponse({
