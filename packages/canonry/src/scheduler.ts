@@ -59,6 +59,12 @@ export const SCHEDULE_SPREAD_MS = 120_000
 /** Sweeps keep their exact minute: someone picked it. Everything else spreads. */
 const UNSPREAD_KINDS: ReadonlySet<SchedulableRunKind> = new Set([SchedulableRunKinds['answer-visibility']])
 
+/** The stored next run, or null when it is missing or is not a time: a hand
+ * edit or a restored database can leave text the scheduler cannot compare. */
+function storedRunAt(value: string | null | undefined): string | null {
+  return value && Number.isFinite(Date.parse(value)) ? value : null
+}
+
 /** A stable offset in [0, spreadMs) for one project's scheduled kind: the same every hour. */
 export function scheduleSpreadMs(projectId: string, kind: string, spreadMs = SCHEDULE_SPREAD_MS): number {
   if (spreadMs <= 0) return 0
@@ -308,7 +314,8 @@ export class Scheduler {
     let repaired = false
     const failed = new Set<string>()
     for (const row of enabled) {
-      if (!isScheduleEnabled(row) || !row.nextRunAt) continue
+      // Registration replaces a value that is not a time.
+      if (!isScheduleEnabled(row) || !row.nextRunAt || !storedRunAt(row.nextRunAt)) continue
       try {
         const nextRunAt = reconciledRunAt(row)
         if (!nextRunAt || row.nextRunAt === nextRunAt) continue
@@ -392,11 +399,12 @@ export class Scheduler {
 
   private startSchedule(schedule: typeof schedules.$inferSelect): void {
     // Capture nextRunAt before registration so the check uses the stored DB
-    // value, not a value that registerCronTask might have modified.
-    const missedRunAt = schedule.nextRunAt
+    // value, not a value that registerCronTask might have modified. A value
+    // that is not a time names no missed slot, so registration replaces it.
+    const missedRunAt = storedRunAt(schedule.nextRunAt)
     const recurrence = scheduleRecurrence(schedule)
     const registration: CronRegistration = { preserveNextRunAt: !!recurrence || refreshSchedule(schedule.kind), firstRunAt: missedRunAt }
-    const registered = this.registerCronTask(schedule, registration)
+    const registered = this.registerCronTask({ ...schedule, nextRunAt: missedRunAt }, registration)
 
     // Catch-up: if the scheduled slot was set but the server was down when
     // it was supposed to fire, trigger immediately. Calendar sweeps and refreshes
@@ -582,7 +590,7 @@ export class Scheduler {
       arm(new Date(nextRunAt))
       task.once('task:destroyed', () => clearTimeout(pending))
     }
-    if (!options.preserveNextRunAt || !schedule.nextRunAt) {
+    if (!options.preserveNextRunAt || !storedRunAt(schedule.nextRunAt)) {
       this.updateScheduleTiming(schedule, { nextRunAt })
     }
 
@@ -864,8 +872,9 @@ export class Scheduler {
       if (refreshSchedule(kind)) {
         // A live tick is its own occurrence, so compare the stored slot with
         // the tick alone: a timer can wake a moment early, and the wall clock
-        // can step back while a spread delay waits.
-        const dueAt = currentSchedule.nextRunAt ?? now
+        // can step back while a spread delay waits. The tick also stands in
+        // for a stored value that is not a time; the claim below replaces it.
+        const dueAt = storedRunAt(currentSchedule.nextRunAt) ?? tick?.toISOString() ?? now
         if (!nextRunAt || (recurrence && !claimedOccurrence) || !(Date.parse(dueAt) <= (tick?.getTime() ?? Date.now()))) {
           return slotSkipped(OutcomeReasonCodes.NOT_DUE)
         }

@@ -312,6 +312,30 @@ test('a rollback that rewrites only the forecast cannot replay the first New Yor
   expect(doctor).toHaveBeenCalledTimes(1)
 })
 
+test.each([
+  ['UTC', '2026-09-23T06:00:00.000Z', '2026-09-24T06:00:00.000Z', '2026-09-25T06:00:00.000Z'],
+  ['America/New_York', '2026-09-23T10:00:00.000Z', '2026-09-24T10:00:00.000Z', '2026-09-25T10:00:00.000Z'],
+])('a refresh timer whose stored next run is not a time repairs it and keeps running (%s)', async (timezone, first, second, third) => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  vi.setSystemTime(new Date('2026-09-23T03:00:00Z'))
+  // Production spreads ticks: this timer's offset is 10,043 ms, so it runs after its tick.
+  const { scheduler, refresh, db } = storedSchedules([{ kind: 'data-refresh', cronExpr: '0 6 * * *', timezone, nextRunAt: 'garbage' }], { spreadMs: 120_000 })
+  const stored = () => db.select().from(schedules).where(eq(schedules.id, 'schedule-data-refresh')).get()?.nextRunAt
+  scheduler.start()
+  // The missed time cannot be read, so there is nothing to catch up.
+  expect(refresh).not.toHaveBeenCalled()
+  expect(stored()).toBe(first)
+  await vi.advanceTimersByTimeAsync(Date.parse(first) - Date.now() + 11_000)
+  expect(refresh).toHaveBeenCalledOnce()
+  expect(stored()).toBe(second)
+  // The queue ran that work. A hand edit while the server runs is repaired by the next tick.
+  db.update(scheduledRefreshes).set({ startedAt: first, finishedAt: first }).run()
+  db.update(schedules).set({ nextRunAt: 'garbage' }).where(eq(schedules.id, 'schedule-data-refresh')).run()
+  await vi.advanceTimersByTimeAsync(Date.parse(second) - Date.now() + 11_000)
+  expect(refresh).toHaveBeenCalledTimes(2)
+  expect(stored()).toBe(third)
+})
+
 test('a spread refresh still runs when the wall clock steps back while it waits', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
   vi.setSystemTime(new Date('2026-09-23T05:59:00Z'))
