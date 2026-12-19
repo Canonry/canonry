@@ -188,6 +188,22 @@ describe('search_console sync outcome', () => {
     ])
   })
 
+  it('reports nothing for a sync cancelled before it started, and one outcome for the next sync', async () => {
+    const db = setup()
+    db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: NOW }).where(eq(runs.id, 'run_1')).run()
+    fetchSearchAnalyticsMock.mockImplementation(async (_token: string, _property: string, opts: { dimensions?: string[] }) =>
+      opts.dimensions ? [] : [searchRow('https://harborline.example.com/')])
+    await expect(executeGscSync(db, 'run_1', 'proj_gsc', { config: config() })).resolves.toBe(false)
+    expect(fetchSearchAnalyticsMock).not.toHaveBeenCalled()
+    expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({ status: RunStatuses.cancelled, startedAt: null, finishedAt: NOW })
+    expect(trackEvent.mock.calls.filter((call) => call[0] === 'feature.completed')).toEqual([])
+
+    // The same sync, queued and not cancelled, reports its one outcome.
+    db.insert(runs).values({ id: 'run_2', projectId: 'proj_gsc', kind: 'gsc-sync', status: 'queued', trigger: 'manual', createdAt: NOW }).run()
+    await expect(executeGscSync(db, 'run_2', 'proj_gsc', { config: config() })).resolves.toBe(true)
+    expect(featureCompleted()).toEqual([expect.objectContaining({ status: 'succeeded' }), undefined])
+  })
+
   it('reports a sync whose request fails after a cancel as cancelled, not failed', async () => {
     const db = setup()
     fetchSearchAnalyticsMock.mockImplementation(async () => {
