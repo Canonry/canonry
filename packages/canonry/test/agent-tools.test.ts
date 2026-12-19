@@ -21,6 +21,7 @@ import {
   type ToolContext,
 } from '../src/agent/tools.js'
 import type { ApiClient } from '../src/client.js'
+import { jsonToolResult } from '../src/mcp/results.js'
 
 interface CallLog {
   method: string
@@ -366,6 +367,21 @@ describe('run cancel on a managed install', () => {
   })
 })
 
+// A successful DELETE returns no body. The tool must still report success.
+describe('Aero operations that return no body', () => {
+  it('report the success result the MCP adapter reports after the write succeeds', async () => {
+    const calls: CallLog[] = []
+    const remove = buildAeroStateTools(ctxFor(recordingClient(calls)), { scope: AeroToolScopes.all, managedSweeps: false })
+      .find((t) => t.name === CanonryMcpToolNames.canonry_schedule_delete)
+    if (!remove) throw new Error('canonry_schedule_delete missing')
+    const result = await remove.execute('call-1', { kind: 'data-refresh' })
+    expect(calls.map((c) => c.method)).toEqual(['deleteSchedule'])
+    expect(result.content).toEqual([{ type: 'text', text: '{"ok":true}' }])
+    // MCP answers the same operation with the same text.
+    expect(jsonToolResult(undefined).content).toEqual(result.content)
+  })
+})
+
 // Aero cannot start a paid SEO refresh, so it must not be able to schedule one either.
 describe('operator-owned schedules from Aero', () => {
   function scheduleTool(calls: CallLog[]) {
@@ -395,7 +411,7 @@ describe('operator-owned schedules from Aero', () => {
     expect(calls).toEqual([])
     await set.execute('pause', { schedule: { kind: 'data-refresh', enabled: false, preset: 'daily' } })
     const deleted = await remove.execute('delete', { kind: 'data-refresh' })
-    expect(deleted.content).toEqual([{ type: 'text', text: 'null' }])
+    expect(deleted.content).toEqual([{ type: 'text', text: '{"ok":true}' }])
     await set.execute('set', { schedule: { kind: 'bing-sync', preset: 'daily' } })
     expect(calls.map(c => c.method)).toEqual(['putSchedule', 'deleteSchedule', 'putSchedule'])
   })

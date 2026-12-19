@@ -24,6 +24,7 @@ import {
   type CanonryMcpTool,
   type CanonryMcpToolName,
 } from '../mcp/tool-registry.js'
+import { toolResultValue } from '../mcp/results.js'
 import { renderRatioUnits, responseComponents, responseSchemasFor } from './tool-result-units.js'
 
 const MAX_TOOL_RESULT_CHARS = 20_000
@@ -867,8 +868,8 @@ function textResult<T>(details: T, responseSchemas: readonly Record<string, unkn
   const components = responseSchemas.length > 0 ? responseComponents() : {}
   const shown = responseSchemas.reduce<unknown>((value, schema) => renderRatioUnits(schema, value, components), details)
   return {
-    // Successful DELETE operations return no body. Keep the tool result valid JSON.
-    content: [{ type: 'text', text: truncateToolResult(shown ?? null) }],
+    // A successful DELETE returns no body: report the success MCP reports.
+    content: [{ type: 'text', text: truncateToolResult(toolResultValue(shown)) }],
     details,
   }
 }
