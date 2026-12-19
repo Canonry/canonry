@@ -12,6 +12,8 @@ import {
   FeatureNames,
   OutcomeReasonCodes,
   OutcomeStatuses,
+  RunKinds,
+  RunStatuses,
   shellQuote,
 } from '@canonry/canonry-contracts'
 import {
@@ -34,6 +36,7 @@ import type {
 import type { CanonryConfig } from './config.js'
 import { getOpenAiAdsConnection } from './ads-config.js'
 import { createLogger } from './logger.js'
+import { claimSyncRun, requireRunningSync, SyncRunStopped, syncRunInState } from './sync-claim.js'
 import { runFailure, startRunOutcome, withOutcomeReason } from './sync-outcome.js'
 
 const log = createLogger('AdsSync')
@@ -284,10 +287,11 @@ export async function executeAdsSync(
   runId: string,
   projectId: string,
   opts: AdsSyncOptions,
-): Promise<void> {
+): Promise<boolean> {
+  const kind = RunKinds['ads-sync']
+  if (!claimSyncRun(db, runId, projectId, kind)) return false
+  const running = syncRunInState(runId, projectId, kind, RunStatuses.running)
   const reportOutcome = startRunOutcome(db, runId, FeatureNames.openai_ads, 'sync')
-  const now = new Date().toISOString()
-  db.update(runs).set({ status: 'running', startedAt: now }).where(eq(runs.id, runId)).run()
 
   try {
     const project = db.select().from(projects).where(eq(projects.id, projectId)).get()
@@ -311,8 +315,10 @@ export async function executeAdsSync(
     // All async I/O happens before the write transaction (better-sqlite3
     // transactions must be synchronous). Per-campaign failures are collected
     // so one bad campaign degrades the run to partial instead of failed.
+    const beforeRequest = () => requireRunningSync(db, running)
+    beforeRequest()
     const account = await getAdAccount(apiKey)
-    const campaigns = await listCampaigns(apiKey)
+    const campaigns = await listCampaigns(apiKey, beforeRequest)
     // One anchor for the whole walk: the range and the "which date is still
     // open" question must agree, or a walk that crosses local midnight would
     // ask for closed days up to one date and look for the open day at another.
@@ -330,9 +336,9 @@ export async function executeAdsSync(
     for (const campaign of campaigns) {
       try {
         const [adGroups, campaignInsights] = await Promise.all([
-          listAdGroups(apiKey, campaign.id),
+          listAdGroups(apiKey, campaign.id, beforeRequest),
           readInsightDays({
-            read: (options) => getCampaignInsights(apiKey, campaign.id, options),
+            read: (options) => getCampaignInsights(apiKey, campaign.id, options, beforeRequest),
             rangedFields: CAMPAIGN_INSIGHT_FIELDS,
             inProgressFields: CAMPAIGN_IN_PROGRESS_INSIGHT_FIELDS,
             timeRanges: insightTimeRanges,
@@ -341,9 +347,9 @@ export async function executeAdsSync(
         ])
         const groupResults = await Promise.all(adGroups.map(async (group) => ({
           group,
-          ads: await listAds(apiKey, group.id),
+          ads: await listAds(apiKey, group.id, beforeRequest),
           insights: await readInsightDays({
-            read: (options) => getAdGroupInsights(apiKey, group.id, options),
+            read: (options) => getAdGroupInsights(apiKey, group.id, options, beforeRequest),
             rangedFields: AD_GROUP_INSIGHT_FIELDS,
             inProgressFields: AD_GROUP_IN_PROGRESS_INSIGHT_FIELDS,
             timeRanges: insightTimeRanges,
@@ -359,6 +365,8 @@ export async function executeAdsSync(
           insightUpserts.push(...toDailyUpserts('ad_group', group.id, insights))
         }
       } catch (err) {
+        if (err instanceof SyncRunStopped) return false
+        requireRunningSync(db, running)
         lastCampaignError = err
         errors.set(campaign.name, describeError(err))
         log.error('campaign.failed', { runId, campaignId: campaign.id, error: describeError(err) })
@@ -383,7 +391,13 @@ export async function executeAdsSync(
     // unrefreshed this cycle.
     const upstreamIds = campaigns.map((c) => c.id)
     const refreshedIds = syncedCampaigns.map((c) => c.id)
-    db.transaction((tx) => {
+    const finished = db.transaction((tx) => {
+      const status = errors.size === 0 ? RunStatuses.completed
+        : syncedCampaigns.length > 0 ? RunStatuses.partial : RunStatuses.failed
+      const error = errors.size === 0 ? null : serializeRunError(buildRunErrorFromMessages(errors))
+      const saved = tx.update(runs).set({ status, error, finishedAt: insertNow }).where(running).run()
+      if (saved.changes !== 1) return false
+
       // Replace the snapshots we refreshed, and drop the ones the provider no
       // longer lists. Deleting a campaign cascades through its ad groups and
       // ads, so upstream-deleted entities disappear locally too. Insights rows
@@ -515,24 +529,9 @@ export async function executeAdsSync(
         ...(entitySnapshotRefreshed ? { lastSyncedAt: insertNow } : {}),
         updatedAt: insertNow,
       }).where(eq(adsConnections.projectId, projectId)).run()
+      return true
     })
-
-    const finishedAt = new Date().toISOString()
-    if (errors.size === 0) {
-      db.update(runs).set({ status: 'completed', finishedAt }).where(eq(runs.id, runId)).run()
-    } else if (syncedCampaigns.length > 0) {
-      db.update(runs).set({
-        status: 'partial',
-        error: serializeRunError(buildRunErrorFromMessages(errors)),
-        finishedAt,
-      }).where(eq(runs.id, runId)).run()
-    } else {
-      db.update(runs).set({
-        status: 'failed',
-        error: serializeRunError(buildRunErrorFromMessages(errors)),
-        finishedAt,
-      }).where(eq(runs.id, runId)).run()
-    }
+    if (!finished) return false
 
     log.info('sync.done', { runId, projectId, campaigns: syncedCampaigns.length, insightRows: insightUpserts.length, failed: errors.size })
     const counts = { campaigns: syncedCampaigns.length, rows: insightUpserts.length, failures: errors.size }
@@ -543,12 +542,14 @@ export async function executeAdsSync(
         ? { status: OutcomeStatuses.skipped, reasonCode: OutcomeReasonCodes.NO_DATA, counts }
         : { status: OutcomeStatuses.succeeded, counts })
     }
+    return true
   } catch (err) {
+    if (err instanceof SyncRunStopped) return false
     const errorMsg = describeError(err)
-    db.update(runs)
-      .set({ status: 'failed', error: serializeRunError({ message: errorMsg }), finishedAt: new Date().toISOString() })
-      .where(eq(runs.id, runId))
-      .run()
+    const finished = db.update(runs)
+      .set({ status: RunStatuses.failed, error: serializeRunError({ message: errorMsg }), finishedAt: new Date().toISOString() })
+      .where(running).run()
+    if (finished.changes !== 1) return false
     log.error('sync.failed', { runId, projectId, error: errorMsg })
     reportOutcome({ status: OutcomeStatuses.failed, ...runFailure(err) })
     throw err

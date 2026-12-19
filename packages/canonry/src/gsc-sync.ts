@@ -9,12 +9,13 @@ import {
   GSC_REPORTING_TIME_ZONE,
   type GscSitemap,
 } from '@canonry/canonry-integration-google'
-import { formatIsoDateInTimeZone, shiftIsoCalendarDate, describeError, FeatureNames, googleOAuthSetupSteps, OutcomeReasonCodes, OutcomeStatuses, type GscSyncSummary } from '@canonry/canonry-contracts'
+import { formatIsoDateInTimeZone, shiftIsoCalendarDate, describeError, FeatureNames, googleOAuthSetupSteps, OutcomeReasonCodes, OutcomeStatuses, RunKinds, RunStatuses, type GscSyncSummary } from '@canonry/canonry-contracts'
 import type { CanonryConfig } from './config.js'
 import { gscJobAccessToken } from './gsc-job-token.js'
 import { writeCoverageSnapshot } from './gsc-coverage-snapshot.js'
 import { getGoogleAuthConfig, getGoogleConnection } from './google-config.js'
 import { createLogger } from './logger.js'
+import { claimSyncRun, requireRunningSync, SyncRunStopped, syncRunInState } from './sync-claim.js'
 import { googleRunFailure, startRunOutcome, withOutcomeReason } from './sync-outcome.js'
 
 const log = createLogger('GscSync')
@@ -54,11 +55,16 @@ export async function syncGscSitemaps(
   accessToken: string,
   propertyId: string,
 ): Promise<{ sitemaps: number; indexesRead: number }> {
+  const running = syncRunInState(runId, projectId, RunKinds['gsc-sync'], RunStatuses.running)
+  requireRunningSync(db, running)
   const top = await listSitemaps(accessToken, propertyId)
   const indexes = top.filter((sitemap) => sitemap.isSitemapsIndex)
   const read = indexes.slice(0, GSC_SITEMAP_INDEX_MAX_PER_SYNC)
   const files = new Map<string, GscSitemap[]>()
-  for (const index of read) files.set(index.path, await listSitemaps(accessToken, propertyId, index.path))
+  for (const index of read) {
+    requireRunningSync(db, running)
+    files.set(index.path, await listSitemaps(accessToken, propertyId, index.path))
+  }
 
   const syncedAt = new Date().toISOString()
   const toRow = (sitemap: GscSitemap, parentUrl: string | null) => ({
@@ -86,6 +92,7 @@ export async function syncGscSitemaps(
   const unread = new Set(indexes.slice(GSC_SITEMAP_INDEX_MAX_PER_SYNC).map((index) => index.path))
 
   db.transaction((tx) => {
+    requireRunningSync(tx, running)
     const stored = tx.select({ url: gscSitemaps.url, parentUrl: gscSitemaps.parentUrl }).from(gscSitemaps).where(eq(gscSitemaps.projectId, projectId)).all()
     for (const row of stored) {
       if (byUrl.has(row.url) || (row.parentUrl !== null && unread.has(row.parentUrl))) continue
@@ -101,7 +108,7 @@ export async function syncGscSitemaps(
       target: [sitemapListSyncs.projectId, sitemapListSyncs.engine],
       set: { syncedAt, syncRunId: runId },
     }).run()
-  })
+  }, { behavior: 'immediate' })
   return { sitemaps: byUrl.size, indexesRead: read.length }
 }
 
@@ -118,12 +125,11 @@ export async function executeGscSync(
   runId: string,
   projectId: string,
   opts: GscSyncOptions,
-): Promise<void> {
+): Promise<boolean> {
+  const kind = RunKinds['gsc-sync']
+  if (!claimSyncRun(db, runId, projectId, kind)) return false
+  const running = syncRunInState(runId, projectId, kind, RunStatuses.running)
   const reportOutcome = startRunOutcome(db, runId, FeatureNames.search_console, 'sync')
-  const now = new Date().toISOString()
-
-  // Mark run as running
-  db.update(runs).set({ status: 'running', startedAt: now }).where(eq(runs.id, runId)).run()
 
   try {
     const { clientId: googleClientId, clientSecret: googleClientSecret } = getGoogleAuthConfig(opts.config)
@@ -150,7 +156,9 @@ export async function executeGscSync(
     }
     const propertyId = conn.propertyId
 
-    const accessToken = await gscJobAccessToken(opts, conn, googleClientId, googleClientSecret)
+    const assertRunning = () => requireRunningSync(db, running)
+    const accessToken = await gscJobAccessToken(opts, conn, googleClientId, googleClientSecret, assertRunning)
+    assertRunning()
 
     // Determine date range.
     //
@@ -187,6 +195,7 @@ export async function executeGscSync(
     const insertNow = new Date().toISOString()
     const batchSize = 400
     db.transaction((tx) => {
+      requireRunningSync(tx, running)
       tx.delete(gscSearchData)
         .where(
           and(
@@ -221,7 +230,7 @@ export async function executeGscSync(
           tx.insert(gscSearchData).values(batch).run()
         }
       }
-    })
+    }, { behavior: 'immediate' })
 
     // Property-level daily totals (no query/page dimensions). Summing the
     // dimensioned rows above does NOT equal Google's property total: the `page`
@@ -230,14 +239,30 @@ export async function executeGscSync(
     // totals + daily trend match the GSC UI. Shares the main fetch's try block —
     // a failure fails the sync, which is acceptable because the dimensioned data
     // is already persisted and a re-sync recovers the totals.
+    assertRunning()
     const totalRows = await fetchSearchAnalytics(accessToken, propertyId, {
       startDate,
       endDate,
       dimensions: ['date'],
     })
 
+    // Advance the monotonic data watermark.
+    //
+    // The furthest date this sync SAW, never lower than what a previous sync
+    // already recorded. Search Analytics omits zero-data days, so the observed
+    // max walks backward across a quiet stretch; letting the anchor follow it
+    // would slide every window into the past and move its totals. Monotonic is
+    // the property that makes this usable as a frontier at all.
+    //
+    // `syncedThroughDate` records how far we ASKED, so the gap between the two
+    // is attributable rather than mysterious.
+    const observedThrough = totalRows
+      .map((row) => row.keys[0] ?? '')
+      .filter((date) => date !== '')
+      .reduce<string | null>((max, date) => (max === null || date > max ? date : max), null)
     const dailyTotalsNow = new Date().toISOString()
-    db.transaction((tx) => {
+    const dataThroughDate = db.transaction((tx) => {
+      requireRunningSync(tx, running)
       tx.delete(gscDailyTotals)
         .where(
           and(
@@ -265,32 +290,14 @@ export async function executeGscSync(
           tx.insert(gscDailyTotals).values(batch).run()
         }
       }
-    })
 
-    // Advance the monotonic data watermark.
-    //
-    // The furthest date this sync SAW, never lower than what a previous sync
-    // already recorded. Search Analytics omits zero-data days, so the observed
-    // max walks backward across a quiet stretch; letting the anchor follow it
-    // would slide every window into the past and move its totals. Monotonic is
-    // the property that makes this usable as a frontier at all.
-    //
-    // `syncedThroughDate` records how far we ASKED, so the gap between the two
-    // is attributable rather than mysterious.
-    const observedThrough = totalRows
-      .map((row) => row.keys[0] ?? '')
-      .filter((date) => date !== '')
-      .reduce<string | null>((max, date) => (max === null || date > max ? date : max), null)
-    let dataThroughDate: string | null = null
-    if (observedThrough !== null || endDate) {
-      const existing = db.select().from(gscDataWatermarks)
+      const existing = tx.select().from(gscDataWatermarks)
         .where(eq(gscDataWatermarks.projectId, projectId)).get()
       const nextThrough = [existing?.dataThroughDate ?? null, observedThrough]
         .filter((d): d is string => d !== null)
         .reduce<string | null>((max, d) => (max === null || d > max ? d : max), null)
-      dataThroughDate = nextThrough
       if (nextThrough !== null) {
-        db.insert(gscDataWatermarks).values({
+        tx.insert(gscDataWatermarks).values({
           projectId,
           dataThroughDate: nextThrough,
           syncedThroughDate: endDate,
@@ -300,7 +307,8 @@ export async function executeGscSync(
           set: { dataThroughDate: nextThrough, syncedThroughDate: endDate, updatedAt: dailyTotalsNow },
         }).run()
       }
-    }
+      return nextThrough
+    }, { behavior: 'immediate' })
 
     log.info('daily-totals.complete', {
       runId, projectId, rowCount: totalRows.length, observedThrough, syncedThrough: endDate,
@@ -313,6 +321,7 @@ export async function executeGscSync(
     // brand+category terms where several rank together, so it reorders a
     // top-queries table rather than merely inflating it. Google deduplicates
     // when `page` is absent, and also returns its own per-query `position`.
+    assertRunning()
     const queryTotalRows = await fetchSearchAnalytics(accessToken, propertyId, {
       startDate,
       endDate,
@@ -342,6 +351,7 @@ export async function executeGscSync(
     const queryTotalsStored = validQueryTotals.length
 
     db.transaction((tx) => {
+      requireRunningSync(tx, running)
       tx.delete(gscQueryDailyTotals)
         .where(
           and(
@@ -355,7 +365,7 @@ export async function executeGscSync(
       for (let i = 0; i < validQueryTotals.length; i += batchSize) {
         tx.insert(gscQueryDailyTotals).values(validQueryTotals.slice(i, i + batchSize)).run()
       }
-    })
+    }, { behavior: 'immediate' })
 
     log.info('query-totals.complete', { runId, projectId, rowCount: queryTotalRows.length })
 
@@ -368,6 +378,7 @@ export async function executeGscSync(
       sitemapsStored = stored.sitemaps
       log.info('sitemaps.complete', { runId, projectId, ...stored })
     } catch (err) {
+      if (err instanceof SyncRunStopped) return false
       log.warn('sitemaps.failed', { runId, projectId, error: describeError(err) })
     }
 
@@ -392,8 +403,6 @@ export async function executeGscSync(
     // Single writer — see gsc-coverage-snapshot.ts. `inspect-sitemap` chains
     // off this run and rewrites the same row, so both must compute it the same
     // way or the chained run silently overwrites what this one derived.
-    const coverage = writeCoverageSnapshot(db, projectId, runId)
-
     // Mark run as completed, with what it stored: the run is the only place a
     // caller (`GET /runs/:id`, `canonry_gsc_sync`) can read that from.
     const syncSummary: GscSyncSummary = {
@@ -407,22 +416,28 @@ export async function executeGscSync(
       sitemaps: sitemapsStored,
       dataThroughDate,
     }
-    db.update(runs)
-      .set({ status: 'completed', finishedAt: new Date().toISOString(), syncSummary })
-      .where(eq(runs.id, runId))
-      .run()
+    const coverage = db.transaction((tx) => {
+      const finished = tx.update(runs)
+        .set({ status: RunStatuses.completed, finishedAt: new Date().toISOString(), syncSummary })
+        .where(running).run()
+      if (finished.changes !== 1) return null
+      return writeCoverageSnapshot(tx, projectId, runId)
+    })
+    if (coverage === null) return false
 
     log.info('sync.completed', { runId, projectId, searchDataRows: rows.length, indexed: coverage.indexed, notIndexed: coverage.notIndexed, unknown: coverage.unknown, verifiedByInspection: coverage.verifiedByInspection })
     const counts = { rows: rows.length, urls: new Set(rows.map((row) => row.keys[1] ?? '')).size }
     reportOutcome(rows.length === 0
       ? { status: OutcomeStatuses.skipped, reasonCode: OutcomeReasonCodes.NO_DATA, counts }
       : { status: OutcomeStatuses.succeeded, counts })
+    return true
   } catch (err) {
+    if (err instanceof SyncRunStopped) return false
     const errorMsg = describeError(err)
-    db.update(runs)
-      .set({ status: 'failed', error: errorMsg, finishedAt: new Date().toISOString() })
-      .where(eq(runs.id, runId))
-      .run()
+    const finished = db.update(runs)
+      .set({ status: RunStatuses.failed, error: errorMsg, finishedAt: new Date().toISOString() })
+      .where(running).run()
+    if (finished.changes !== 1) return false
 
     log.error('sync.failed', { runId, projectId, error: errorMsg })
     reportOutcome({ status: OutcomeStatuses.failed, ...googleRunFailure(err) })
