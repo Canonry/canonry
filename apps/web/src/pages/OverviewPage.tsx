@@ -361,7 +361,7 @@ function OverviewProjectCard({ project, index, showDate, competitorsSet, pending
           })}
           <div className="pressure-summary">
             {pending ? <div className="skeleton-text-sm w-16" /> : !checkedAt && project.hasMeasurement === false ? <span className="text-secondary">—</span> : <>
-              <span className="sr-only">Competitor pressure · all queries · </span>
+              <span className="sr-only">Competitors cited · all queries · </span>
               <Pressure label={pressure} />
             </>}
           </div>
@@ -388,7 +388,7 @@ function OverviewProjectCard({ project, index, showDate, competitorsSet, pending
             {signals.map(({ value }) => <CoverageCell key={value} project={project} signal={value} />)}
             <div className="project-row-stat project-pressure-stat">
               <div className="metric-inline-block">
-                <p className="metric-inline-label">Competitor pressure</p>
+                <p className="metric-inline-label">Competitors cited</p>
                 <Pressure label={pressure} />
                 <p className="metric-inline-caption">{project.hasMeasurement !== false && competitorsSet !== false ? 'All queries' : null}</p>
               </div>
@@ -545,7 +545,7 @@ export function OverviewPage() {
             }}>
               <div className="overview-project-heading">
                 <h2>Projects <span className="text-label-13 text-secondary">· Non-brand queries</span></h2>
-                <InfoTooltip text="Latest check for each project. Mentioned and cited rates use non-brand queries. Competitor pressure covers all queries. A dash means unmeasured. Expand a row for other query classes and changes." />
+                <InfoTooltip text="Latest check for each project. Mentioned and cited rates use non-brand queries. Competitors cited is how often answers cite a tracked competitor's site, across all queries. A dash means unmeasured. Expand a row for other query classes and changes." />
                 <Button className="ml-auto text-label-13" type="button" size="sm" variant="outline" ref={filterTrigger} aria-expanded={filtersOpen}
                   title="Search, filter and sort projects" onClick={() => setFiltersOpen(!filtersOpen)}>
                   {filtersActive ? `${table.totalRows} of ${projects.length} projects` : 'All projects'}
@@ -575,7 +575,7 @@ export function OverviewPage() {
             </div>
             <div aria-hidden className="project-columns project-labels">
               <span>Project</span><span>Mentioned</span><span>Cited</span>
-              <span className="pressure-summary">Competitor pressure</span>
+              <span className="pressure-summary">Competitors cited</span>
               {!sharedDate && <span className="check-date">Latest check</span>}
             </div>
             {table.rows.length === 0 && <div role="status" className="p-6 text-copy-14 text-secondary">

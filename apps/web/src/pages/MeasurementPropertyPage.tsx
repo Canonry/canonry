@@ -383,7 +383,7 @@ function MarketLink({
         <div>
           <div className="flex items-center gap-1">
             <h2 id="property-market" className="text-heading-16 text-heading">Measured at the market level</h2>
-            <InfoTooltip text="Competitors are attached to groups. Share of voice and competitor pressure use the group or market that includes this Property." />
+            <InfoTooltip text="Competitors are attached to groups. Share of voice and competitors cited use the group or market that includes this Property." />
           </div>
         </div>
         <Button asChild type="button" size="sm" variant="outline" className="h-auto max-w-full whitespace-normal py-2 text-center">

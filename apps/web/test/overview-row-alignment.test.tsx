@@ -85,7 +85,7 @@ test('every project row has separate mention, citation and pressure cells, each 
   }
 })
 
-test('the competitor pressure label names its metric, the same for sight and screen readers', async () => {
+test('the competitor citation label names what it counts, the same for sight and screen readers', async () => {
   const doc = await renderOverview()
 
   const rows = [...doc.querySelectorAll('.project-row')]
@@ -95,8 +95,9 @@ test('the competitor pressure label names its metric, the same for sight and scr
     const [, , pressureBlock] = statBlocks(row)
     const label = pressureBlock!.querySelector('.metric-inline-label')!
 
-    // A bare "Pressure" left the figure undefined for sighted readers.
-    expect(label.textContent).toBe('Competitor pressure')
+    // A bare "Pressure" left the figure undefined, and "Competitor pressure"
+    // hid that it counts only cited competitor sites, never mentions.
+    expect(label.textContent).toBe('Competitors cited')
     expect(label.querySelector('[aria-hidden="true"], .sr-only')).toBeNull()
   }
 })
