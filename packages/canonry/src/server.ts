@@ -3683,8 +3683,9 @@ export async function createServer(opts: {
         config: opts.config,
         saveConfigPatch: persistConfigPatch,
       })
-        // executeGscSync resolves only when the sync completed, so a full
-        // sitemap-coverage refresh chains directly off success. `gsc-sync`
+        // executeGscSync resolves true only when the sync completed, so a full
+        // sitemap-coverage refresh chains directly off success. It resolves
+        // false for a run it did not claim or that was cancelled. `gsc-sync`
         // itself inspects NO URLs, so this chain is the only thing that can
         // move index coverage — which is why a user-initiated sync is not
         // subject to the hour-long scheduled spacing.
