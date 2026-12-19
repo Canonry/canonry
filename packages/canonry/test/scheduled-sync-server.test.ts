@@ -14,6 +14,7 @@ import type { CanonryConfig } from '../src/config.js'
 import * as adsSync from '../src/ads-sync.js'
 import * as bingInspect from '../src/bing-inspect-sitemap.js'
 import * as bingSync from '../src/bing-sync.js'
+import * as gbpSync from '../src/gbp-sync.js'
 import * as marketingSync from '../src/google-marketing-sync.js'
 import * as gscInspect from '../src/gsc-inspect-sitemap.js'
 import * as gscSync from '../src/gsc-sync.js'
@@ -261,6 +262,22 @@ it('fails a scheduled Ads run whose worker rejects before claiming it, so the ne
   fireTwice(kind, '2026-12-01T06:16:00.000Z')
   // The real worker runs this time and fails on the missing Ads connection.
   await vi.waitFor(() => expect(adsRuns().map(row => row.status)).toEqual([RunStatuses.failed, RunStatuses.failed]))
+  expect(worker).toHaveBeenCalledTimes(2)
+})
+
+it('fails a scheduled GBP run whose worker rejects before claiming it, so the next slot still runs', async () => {
+  const worker = vi.spyOn(gbpSync, 'executeGbpSync').mockRejectedValueOnce(new Error('SQLITE_BUSY: database is locked'))
+  const kind = RunKinds['gbp-sync']
+  // Google OAuth is configured, so the server hands the run to the worker.
+  const { db, fireTwice } = await host([{ kind, minute: 17 }], { clientId: 'synthetic-client', clientSecret: 'synthetic-secret' })
+  const gbpRuns = () => db.select().from(runs).where(eq(runs.kind, kind)).orderBy(runs.createdAt).all()
+  fireTwice(kind, '2026-12-01T00:17:00.000Z')
+  await vi.waitFor(() => expect(gbpRuns()).toEqual([expect.objectContaining({
+    status: RunStatuses.failed, finishedAt: expect.any(String), error: expect.stringContaining('SQLITE_BUSY'),
+  })]))
+  fireTwice(kind, '2026-12-01T06:17:00.000Z')
+  // The real worker runs this time and fails on the missing GBP connection.
+  await vi.waitFor(() => expect(gbpRuns().map(row => row.status)).toEqual([RunStatuses.failed, RunStatuses.failed]))
   expect(worker).toHaveBeenCalledTimes(2)
 })
 
