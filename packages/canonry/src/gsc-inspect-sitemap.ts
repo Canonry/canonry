@@ -75,6 +75,9 @@ export async function executeInspectSitemap(
     log.info('sitemap.fetch', { runId, projectId, sitemapUrl })
 
     const urls = await fetchAndParseSitemap(sitemapUrl, propertyId)
+    // A cancel during the download stops here, before any worker takes a slot
+    // on the rate gate that every sweep of this property shares.
+    requireRunningSync(db, running)
     log.info('sitemap.parsed', { runId, projectId, urlCount: urls.length, sitemapUrl })
 
     if (urls.length === 0) {

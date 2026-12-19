@@ -15,6 +15,8 @@ const inspectUrlMock = vi.hoisted(() => vi.fn())
 const refreshAccessTokenMock = vi.hoisted(() => vi.fn())
 const fetchAndParseSitemapMock = vi.hoisted(() => vi.fn())
 const listSitemapsMock = vi.hoisted(() => vi.fn())
+/** Every wait a sweep asks for (each rate slot, each retry backoff), and a worker count a test can pin. */
+const paced = vi.hoisted(() => ({ waits: [] as number[], concurrency: undefined as number | undefined }))
 
 vi.mock('../src/telemetry.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/telemetry.js')>()),
@@ -35,14 +37,21 @@ vi.mock('../src/gsc-inspect-paced.js', async (importOriginal) => {
   return {
     ...actual,
     INSPECT_SWEEP_MAX_URLS: 5,
-    inspectUrlsPaced: ((urls, callbacks, deps) =>
-      actual.inspectUrlsPaced(urls, callbacks, { ...deps, sleep: async () => {}, jitter: () => 0 })) as typeof actual.inspectUrlsPaced,
+    inspectUrlsPaced: ((urls, callbacks, deps) => actual.inspectUrlsPaced(urls, callbacks, {
+      ...deps,
+      sleep: async (ms: number) => {
+        paced.waits.push(ms)
+      },
+      jitter: () => 0,
+      concurrency: paced.concurrency ?? deps.concurrency,
+    })) as typeof actual.inspectUrlsPaced,
   }
 })
 
 const { executeGscSync } = await import('../src/gsc-sync.js')
 const { executeInspectSitemap } = await import('../src/gsc-inspect-sitemap.js')
 const { SyncRunStopped } = await import('../src/sync-claim.js')
+const { INSPECT_BASE_DELAY_MS } = await import('../src/gsc-inspect-paced.js')
 
 const DOMAIN = 'harborline.example.com'
 const PROPERTY = 'sc-domain:harborline.example.com'
@@ -102,6 +111,8 @@ beforeEach(() => {
   fetchAndParseSitemapMock.mockReset()
   listSitemapsMock.mockReset()
   listSitemapsMock.mockResolvedValue([])
+  paced.waits.length = 0
+  paced.concurrency = undefined
 })
 
 it.each([
@@ -463,6 +474,33 @@ describe('search_console inspect outcome', () => {
     expect(inspectUrlMock).not.toHaveBeenCalled()
     expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({ status: RunStatuses.cancelled, finishedAt: NOW, error: CANCEL_ERROR })
     expect(featureCompleted()).toEqual(cancelledOutcome)
+  })
+
+  it('stops an inspection cancelled while its sitemap downloads, before any worker waits for a rate slot', async () => {
+    const db = setup({ kind: 'inspect-sitemap' })
+    let cancelled = 0
+    fetchAndParseSitemapMock.mockImplementationOnce(async () => {
+      cancelled = cancelRun(db, 'run_1')
+      return urls(5)
+    })
+    fetchAndParseSitemapMock.mockResolvedValue(urls(5))
+    inspectUrlMock.mockResolvedValue(indexed)
+
+    await expect(executeInspectSitemap(db, 'run_1', 'proj_gsc', { config: config() })).resolves.toBe(false)
+    await settle()
+    expect(cancelled).toBe(1)
+    // Every sweep of the property queues behind one rate gate, so a stopped sweep takes no slot on it.
+    expect(paced.waits).toEqual([])
+    expect(inspectUrlMock).not.toHaveBeenCalled()
+    expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({ status: RunStatuses.cancelled, finishedAt: NOW, error: CANCEL_ERROR })
+    expect(featureCompleted()).toEqual(cancelledOutcome)
+
+    // The next sweep of the property waits for its own five requests and nothing else.
+    trackEvent.mockReset()
+    db.insert(runs).values({ id: 'run_2', projectId: 'proj_gsc', kind: 'inspect-sitemap', status: 'queued', trigger: 'manual', createdAt: NOW }).run()
+    await expect(executeInspectSitemap(db, 'run_2', 'proj_gsc', { config: config() })).resolves.toBe(true)
+    expect(paced.waits).toEqual(Array.from({ length: 5 }, () => INSPECT_BASE_DELAY_MS))
+    expect(featureCompleted()).toEqual([expect.objectContaining({ status: 'succeeded', counts: { urls: 5, failures: 0, skipped: 0 } }), undefined])
   })
 
   it('stops an inspection cancelled mid-sweep at its next request, and saves nothing from the response in flight', async () => {
