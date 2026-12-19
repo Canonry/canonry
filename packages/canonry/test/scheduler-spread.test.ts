@@ -45,6 +45,7 @@ describe('a spread scheduler', () => {
 
   beforeEach(() => {
     vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-01T00:00:00Z'))
     cron.tasks.clear()
     synced.length = 0
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-scheduler-spread-'))
@@ -91,8 +92,7 @@ describe('a spread scheduler', () => {
   })
 
   it('keeps a legacy combined refresh ahead of an Ads timer in the following minute', async () => {
-    const now = '2026-12-01T00:00:00.000Z'
-    vi.setSystemTime(new Date(now))
+    const now = new Date().toISOString()
     const legacy = { projectId: 'proj_1', timezone: 'UTC', createdAt: now, updatedAt: now }
     db.insert(schedules).values([
       { ...legacy, id: 'bundle', kind: 'data-refresh', cronExpr: '1 * * * *' },

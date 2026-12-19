@@ -64,24 +64,6 @@ export function scheduleSpreadMs(projectId: string, kind: string, spreadMs = SCH
 }
 
 /**
- * The shortest gap between a cron schedule's next few occurrences, or null when
- * it cannot be read. A spread window wider than this would push one start past
- * the next tick.
- */
-function shortestCronGapMs(cronExpr: string, timezone: string, from: Date = new Date()): number | null {
-  let previous = nextRunFromCron(cronExpr, timezone, from)
-  let shortest = Number.POSITIVE_INFINITY
-  for (let i = 0; previous && i < 8; i++) {
-    const next = nextRunFromCron(cronExpr, timezone, new Date(Date.parse(previous) + 1_000))
-    if (!next) break
-    shortest = Math.min(shortest, Date.parse(next) - Date.parse(previous))
-    previous = next
-  }
-  return Number.isFinite(shortest) ? shortest : null
-}
-
-
-/**
  * Ensure one default doctor schedule exists for a project.
  *
  * This is deliberately callable from the project-created lifecycle hook so a
@@ -234,7 +216,7 @@ export class Scheduler {
   /** How far background work may start after its cron minute; 0 starts it on the minute. */
   private readonly spreadMs: number
   /** Spread starts waiting to fire, by task key, so stopping a task cancels its start too. */
-  private readonly spreadTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  private readonly spreadTimers = new Map<string, { timer: ReturnType<typeof setTimeout>; fire: () => void }>()
 
   constructor(db: DatabaseClient, callbacks: SchedulerCallbacks, options: { spreadMs?: number } = {}) {
     this.db = db
@@ -461,7 +443,7 @@ export class Scheduler {
     void task.destroy()
     const pending = this.spreadTimers.get(key)
     if (pending) {
-      clearTimeout(pending)
+      clearTimeout(pending.timer)
       this.spreadTimers.delete(key)
     }
     log.info(`task.${verb.toLowerCase()}`, { key })
@@ -508,13 +490,9 @@ export class Scheduler {
     }
 
     const key = taskKey(projectId, kind)
-    // The window never exceeds half the gap between ticks, so a frequent
-    // schedule's start lands well before its next tick and every occurrence runs.
-    const gapMs = this.spreadMs > 0 && !UNSPREAD_KINDS.has(kind) ? shortestCronGapMs(cronExpr, timezone) : null
     // Legacy combined and dedicated timers share a receipt. Never let jitter
     // reorder adjacent cron minutes, even if each timer runs only once a day.
     const windowMs = refreshSchedule(kind) && schedule.integrationEnabled === null ? Math.min(this.spreadMs, 60_000) : this.spreadMs
-    const spreadMs = gapMs === null ? 0 : scheduleSpreadMs(projectId, kind, Math.min(windowMs, Math.floor(gapMs / 2)))
     const task = cron.schedule(cronExpr, (context) => {
       // A tick crossed during registration may already be queued by node-cron.
       if (options.caughtUpAt !== undefined && context?.date?.getTime() === options.caughtUpAt) return
@@ -523,21 +501,27 @@ export class Scheduler {
         if (this.tasks.get(key) !== task) return
         this.triggerRun(scheduleId, projectId, kind, undefined, OutcomeTriggers.scheduled, context?.date)
       }
-      if (spreadMs === 0) {
-        fire()
-        return
-      }
-      // A start still waiting at the next tick (a stalled event loop) runs now
-      // rather than being dropped, so the schedule keeps every occurrence.
+      // Flush the waiting occurrence with its own UTC tick after a stall.
       const overdue = this.spreadTimers.get(key)
       if (overdue) {
-        clearTimeout(overdue)
-        fire()
+        clearTimeout(overdue.timer)
+        this.spreadTimers.delete(key)
+        overdue.fire()
       }
-      this.spreadTimers.set(key, setTimeout(() => {
+      // An irregular cron can have a short gap anywhere in its cycle.
+      // Bound this delay by half its actual gap, measured from the tick.
+      if (!windowMs || UNSPREAD_KINDS.has(kind)) return fire()
+      const start = context?.date?.getTime() ?? Date.now()
+      const next = nextRunFromCron(cronExpr, timezone, context?.date)
+      const gapMs = next ? Date.parse(next) - start : 0
+      const spreadMs = scheduleSpreadMs(projectId, kind, Math.min(windowMs, Math.floor(gapMs / 2)))
+      const delayMs = start + spreadMs - Date.now()
+      if (delayMs <= 0) return fire()
+      const timer = setTimeout(() => {
         this.spreadTimers.delete(key)
         fire()
-      }, spreadMs))
+      }, delayMs)
+      this.spreadTimers.set(key, { timer, fire })
     }, {
       timezone,
     })
@@ -776,7 +760,9 @@ export class Scheduler {
         log.info('calendar.stale-claim', { projectId, scheduleId, kind })
         return slotSkipped(OutcomeReasonCodes.NOT_DUE)
       }
-      const nextRunAt = nextRunFromSchedule({
+      // A delayed refresh may have crossed the next tick while waiting.
+      const following = tick && refreshSchedule(kind) ? nextRunFromCron(currentSchedule.cronExpr, currentSchedule.timezone, tick) : null
+      const nextRunAt = following ?? nextRunFromSchedule({
         cronExpr: currentSchedule.cronExpr,
         timezone: currentSchedule.timezone,
         recurrence,

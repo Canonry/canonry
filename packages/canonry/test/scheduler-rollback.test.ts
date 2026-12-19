@@ -3,7 +3,7 @@ import { expect, onTestFinished, test, vi } from 'vitest'
 import { refreshKinds, RunStatuses, SchedulableRunKinds, type RefreshKind } from '@canonry/canonry-contracts'
 import { createClient, integrationSchedules, migrate, projects, runs, scheduledRefreshes, schedules } from '@canonry/canonry-db'
 import { RefreshQueue } from '../src/refresh-queue.js'
-import { Scheduler } from '../src/scheduler.js'
+import { SCHEDULE_SPREAD_MS, Scheduler } from '../src/scheduler.js'
 
 const due = '2026-09-23T04:00:00.000Z'
 const next = '2026-09-24T04:00:00.000Z'
@@ -15,7 +15,7 @@ const bundle = SchedulableRunKinds['data-refresh']
 // The calendar timer fires on the minute. Real cron callbacks are still
 // waiting for their project-specific spread when the server stops.
 function setup(first: string, projectId = 'p', spreadMs = 60_000) {
-  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setImmediate', 'clearImmediate'] })
   vi.setSystemTime(Date.parse(due) - 1_000)
   const now = new Date().toISOString()
   const db = createClient(':memory:')
@@ -32,10 +32,16 @@ function setup(first: string, projectId = 'p', spreadMs = 60_000) {
   db.insert(schedules).values([timer(bundle), timer(gbp), timer(ads)]).run()
   db.insert(integrationSchedules).values({ ...timer(ga), enabled: false, integrationEnabled: true }).run()
   const sent: RefreshKind[] = []
+  const gaSlots: Array<{ dueAt: string; scheduleId: string }> = []
   const inTransaction: boolean[] = []
   const revision = () => 'grant'
   const queue: RefreshQueue = new RefreshQueue(db, revision, async (name, kind) => {
-    if (queue.claim(name, kind)) sent.push(kind)
+    if (!queue.claim(name, kind)) return
+    sent.push(kind)
+    if (kind === ga) {
+      const { dueAt, scheduleId } = scheduledRefreshes
+      gaSlots.push(db.select({ dueAt, scheduleId }).from(scheduledRefreshes).where(eq(scheduledRefreshes.kind, ga)).get()!)
+    }
   }, { database: ':memory:', apiUrl: 'http://localhost', apiKey: 'cnry_test', providers: {} })
   const direct = (kind: RefreshKind) => (id: string) => {
     inTransaction.push(db.$client.inTransaction)
@@ -61,7 +67,7 @@ function setup(first: string, projectId = 'p', spreadMs = 60_000) {
     await vi.waitFor(() => expect(db.select().from(scheduledRefreshes).all().filter(row => row.finishedAt)).toHaveLength(refreshKinds.length))
     return sent.splice(0).sort()
   }
-  return { db, scheduler, queue, sent, inTransaction, legacyCatchUp, drain }
+  return { db, scheduler, queue, sent, gaSlots, inTransaction, legacyCatchUp, drain }
 }
 
 test.each([ga, bundle, gbp, ads])('a 7.172 restart after %s fires first cannot repeat the same slot', async first => {
@@ -238,4 +244,44 @@ test('a failed forecast repair cannot block a due sibling or dispatch through it
   scheduler.start(() => queue.recover())
   expect(db.select().from(schedules).where(eq(schedules.kind, bundle)).get()?.nextRunAt).toBe('2026-11-23T04:00:00.000Z')
   expect(sent).toEqual([ga])
+})
+
+test.each([
+  { projectId: 'client', dedicated: true, combined: false },
+  { projectId: 'example', dedicated: false, combined: true },
+  { projectId: 'example', dedicated: true, combined: true },
+])('irregular minutes keep every GA4 occurrence once with dedicated=$dedicated combined=$combined', async ({ projectId, dedicated, combined }) => {
+  const { db, scheduler, queue, gaSlots } = setup('', projectId, SCHEDULE_SPREAD_MS)
+  const cronExpr = '*/5,59 * * * *'
+  db.update(schedules).set({ enabled: false }).run()
+  db.update(schedules).set({ cronExpr, enabled: combined, integrationEnabled: false }).where(eq(schedules.kind, bundle)).run()
+  db.update(integrationSchedules).set({ cronExpr, integrationEnabled: dedicated }).run()
+  scheduler.start()
+  // The first adjacent minutes lie beyond the first eight gaps. These projects'
+  // ordinary delays exceed a minute, so 04:59 must use its own shorter window.
+  await vi.advanceTimersByTimeAsync(3_571_000)
+  expect(gaSlots).toContainEqual({ dueAt: '2026-09-23T04:59:00.000Z', scheduleId: dedicated ? ga : bundle })
+  await vi.advanceTimersByTimeAsync(150_000)
+  scheduler.stop()
+  scheduler.start(() => queue.recover())
+  await vi.advanceTimersByTimeAsync(10_000)
+  const minutes = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 59, 60]
+  expect(gaSlots).toEqual(minutes.map(minute => ({
+    dueAt: new Date(Date.parse(due) + minute * 60_000).toISOString(), scheduleId: dedicated ? ga : bundle,
+  })))
+})
+
+test('a delayed live refresh advances from its original tick so restart can claim the next one', async () => {
+  const { db, scheduler, queue, gaSlots } = setup('', 'client', SCHEDULE_SPREAD_MS)
+  db.update(schedules).set({ enabled: false }).run()
+  db.update(integrationSchedules).set({ cronExpr: '*/5 * * * *' }).run()
+  scheduler.start()
+  await vi.advanceTimersByTimeAsync(1_001)
+  // The clock jumps while the 04:00 callback waits for its spread delay.
+  vi.setSystemTime(new Date('2026-09-23T04:04:30Z'))
+  await vi.advanceTimersByTimeAsync(75_000)
+  scheduler.stop()
+  scheduler.start(() => queue.recover())
+  await vi.advanceTimersByTimeAsync(1_000)
+  expect(gaSlots).toEqual([{ dueAt: due, scheduleId: ga }, { dueAt: '2026-09-23T04:05:00.000Z', scheduleId: ga }])
 })
