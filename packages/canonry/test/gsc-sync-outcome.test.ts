@@ -41,6 +41,7 @@ vi.mock('../src/gsc-inspect-paced.js', async (importOriginal) => {
 
 const { executeGscSync } = await import('../src/gsc-sync.js')
 const { executeInspectSitemap } = await import('../src/gsc-inspect-sitemap.js')
+const { SyncRunStopped } = await import('../src/sync-claim.js')
 
 const DOMAIN = 'harborline.example.com'
 const PROPERTY = 'sc-domain:harborline.example.com'
@@ -223,17 +224,26 @@ describe('search_console sync outcome', () => {
   it.each([0, 1, 2])('stops paging Search Console once its run is cancelled during request %i of 3', async (cancelAt) => {
     const db = setup()
     let call = 0
+    // What the check before the cancelled request's next page did. The sync
+    // catches whatever the request throws, so this is asserted after the run.
+    let nextPage: unknown = 'never checked'
     fetchSearchAnalyticsMock.mockImplementation(async (_token: string, _property: string, opts: { dimensions?: string[]; beforeRequest?: () => void }) => {
       if (!opts.beforeRequest) throw new Error('Each Search Console request must check its run before every page')
       opts.beforeRequest()
       if (call++ === cancelAt) {
         db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: NOW }).where(eq(runs.id, 'run_1')).run()
-        // The next page of the same request.
-        opts.beforeRequest()
+        try {
+          opts.beforeRequest()
+          nextPage = 'requested'
+        } catch (err) {
+          nextPage = err
+          throw err
+        }
       }
       return opts.dimensions ? [] : [searchRow('https://harborline.example.com/')]
     })
     await expect(executeGscSync(db, 'run_1', 'proj_gsc', { config: config() })).resolves.toBe(false)
+    expect(nextPage).toBeInstanceOf(SyncRunStopped)
     expect(fetchSearchAnalyticsMock).toHaveBeenCalledTimes(cancelAt + 1)
     expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({ status: RunStatuses.cancelled, finishedAt: NOW })
     expect(featureCompleted()).toEqual([
