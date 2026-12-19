@@ -9,6 +9,7 @@ import { AppError, RunKinds, RunStatuses, type WebAnalyticsAiReferralsResponse, 
 import { auditLog, createClient, measurementPlans, measurementPlanVersions, migrate, projects, runs, webAnalyticsAiReferrals, webAnalyticsDailyTotals } from '@canonry/canonry-db'
 import { amplitudeProvider, type WebAnalyticsProviderDefinition } from '@canonry/canonry-integration-web-analytics'
 import { createFakeWebAnalyticsProvider, fakeAmplitude, FAKE_WEB_ANALYTICS_PROVIDER_ID } from '@canonry/canonry-integration-web-analytics/testing'
+import { openApiRoutes } from '../src/openapi.js'
 import { webAnalyticsRoutes, type WebAnalyticsCredentialStore, type WebAnalyticsStoredConnection } from '../src/web-analytics.js'
 import { measurementPlanV2Fixture, publishPlanV2 } from './measurement-plan-v2-fixture.js'
 
@@ -79,6 +80,8 @@ async function buildApp(options: { withoutStore?: boolean; providers?: WebAnalyt
     ...(options.claimScheduledSync ? { claimScheduledSync: options.claimScheduledSync } : {}),
     now: () => NOW,
   })
+  // The spec at the path the host serves it, so a test can check an answer is declared.
+  await app.register(openApiRoutes, { prefix: '/api/v1' })
   await app.ready()
   return { app, db, store, projectId, amplitude }
 }
@@ -356,6 +359,9 @@ describe('web analytics sync ownership', () => {
     expect(response.statusCode).toBe(409)
     const error = response.json<{ error: { code: string; details: { runId: string; reason: string } } }>().error
     expect(error).toMatchObject({ code: 'RUN_CANCELLED', details: { reason: 'cancelled' } })
+    // The generated SDK types its errors from the spec, so the answer is declared there.
+    const spec = (await app.inject({ method: 'GET', url: '/api/v1/openapi.json' })).json<{ paths: Record<string, { post?: { responses: Record<string, unknown> } }> }>()
+    expect(spec.paths['/api/v1/projects/{name}/web-analytics/sync']?.post?.responses).toHaveProperty(String(response.statusCode))
     expect(db.select().from(runs).where(eq(runs.id, error.details.runId)).get()).toMatchObject({ status: RunStatuses.cancelled, error: 'Cancelled by user' })
     expect(db.select().from(webAnalyticsDailyTotals).all()).toEqual([])
     expect(db.select().from(webAnalyticsAiReferrals).all()).toEqual([])

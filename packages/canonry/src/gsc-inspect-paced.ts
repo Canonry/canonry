@@ -123,7 +123,11 @@ export interface PacedInspectCallbacks<TResult> {
   inspectOne: (url: string) => Promise<TResult>
   /** Persist a successful inspection. `index` is 0-based into the input list. */
   onResult: (url: string, result: TResult, index: number) => void
-  /** Record a per-URL failure (after retries were exhausted). */
+  /**
+   * Record a per-URL failure (after retries were exhausted). Throwing here
+   * stops the sweep, and once every worker has stopped the driver rejects with
+   * the first error a worker threw.
+   */
   onError: (url: string, err: unknown, index: number) => void
 }
 
@@ -178,9 +182,9 @@ export interface PacedInspectDeps {
 export interface PacedInspectOutcome {
   inspected: number
   errors: number
-  /** True when the circuit breaker tripped before exhausting the URL list. */
+  /** True when the breaker tripped or `abortOnError` matched before the URL list was exhausted. */
   aborted: boolean
-  /** The error that tripped the breaker, when `aborted`. */
+  /** The error that tripped the breaker or matched `abortOnError`, when `aborted`. */
   abortError?: unknown
 }
 
@@ -205,6 +209,17 @@ function defaultSleep(ms: number): Promise<void> {
  * original index so a caller can still report position. Callers that only
  * persist rows are unaffected; a caller rendering sequential progress should
  * expect gaps.
+ *
+ * The sweep stops when the breaker trips, when `abortOnError` matches, or when
+ * a worker throws, as `onError` does to refuse the rest of the sweep. Then no
+ * worker claims another URL or starts another request, a retry backoff ends at
+ * once, and each rate slot the sweep holds ends at once, or when the gate gets
+ * to it. A URL whose retry the stop cuts short gets no callback: it counts as
+ * neither inspected nor failed. The requests already in flight are answered
+ * and passed to the callbacks; a failure among them is counted but trips
+ * nothing again. The promise settles only after every worker has stopped, so
+ * no callback runs after it; if a worker threw, it rejects with the first
+ * error thrown.
  */
 export async function inspectUrlsPaced<TResult>(
   urls: string[],
@@ -226,88 +241,136 @@ export async function inspectUrlsPaced<TResult>(
   let nextIndex = 0
   let aborted = false
   let abortError: unknown
+  // What the workers threw, in order. The first one is the sweep's failure.
+  const thrown: unknown[] = []
+
+  // Ends the waits of a stopped sweep. Only this driver throws its reason, and
+  // a worker that catches it just stops.
+  const stop = new AbortController()
+  const stopReason = new Error('The URL inspection sweep stopped')
+  const stopped = (): boolean => stop.signal.aborted
+  const stopSweep = (): void => stop.abort(stopReason)
 
   // One gate for this pool AND for every other sweep on the same upstream
   // limit. Serialising only the WAIT (not the request) keeps the rate at one
   // start per `spacingMs` while allowing `concurrency` requests in flight.
   const gate = sharedRateGate(deps.rateGateKey)
-  const takeRateSlot = (): Promise<void> => gate.take(spacingMs + jitter() * INSPECT_PACING_JITTER_MS, sleep)
+  // A stopped sweep's slot costs nothing: the gate does not wait it out, or
+  // stops waiting it out, so it does not hold up the sweeps queued behind it.
+  // Each of them still waits its own spacing after the last request started.
+  const slotSleep = async (ms: number): Promise<void> => {
+    if (stopped()) return
+    let leave = (): void => {}
+    const left = new Promise<void>((resolve) => {
+      leave = resolve
+    })
+    stop.signal.addEventListener('abort', leave, { once: true })
+    try {
+      await Promise.race([sleep(ms), left])
+    } finally {
+      stop.signal.removeEventListener('abort', leave)
+    }
+  }
+  const takeRateSlot = (): Promise<void> => gate.take(spacingMs + jitter() * INSPECT_PACING_JITTER_MS, slotSleep)
 
   async function worker(): Promise<void> {
-    for (;;) {
-      if (aborted) return
-      const index = nextIndex++
-      if (index >= urls.length) return
-      const url = urls[index]!
+    try {
+      for (;;) {
+        if (stopped()) return
+        const index = nextIndex++
+        if (index >= urls.length) return
+        const url = urls[index]!
 
-      // EVERY start waits its turn, including the first. Exempting index 0 was
-      // safe while the gate was per-call, but under a shared gate it would let
-      // each concurrent sweep fire one ungated request the instant it began —
-      // reproducing, at run granularity, exactly the opening burst the gate
-      // exists to prevent.
-      await takeRateSlot()
-      if (aborted) return
+        // EVERY start waits its turn, including the first. Exempting index 0 was
+        // safe while the gate was per-call, but under a shared gate it would let
+        // each concurrent sweep fire one ungated request the instant it began —
+        // reproducing, at run granularity, exactly the opening burst the gate
+        // exists to prevent.
+        await takeRateSlot()
+        if (stopped()) return
 
-      try {
-      // Retries take a rate slot too. The gate used to cover only fresh-URL
-      // starts, so a throttled sweep's retry traffic — the overwhelming
-      // majority of its requests once things go wrong — bypassed rate control
-      // entirely and hammered the limit that was already refusing it.
-      let attempt = 0
-      const result = await withRetry(async () => {
-        if (attempt++ > 0) await takeRateSlot()
-        return cb.inspectOne(url)
-      }, {
-        maxRetries,
-        baseDelayMs: spacingMs,
-        maxDelayMs: INSPECT_MAX_BACKOFF_MS,
-        isRetryable,
-        sleep,
-        onRetry: ({ attempt, delayMs, err }) =>
-          deps.log?.info('inspect.retry', {
-            url,
-            attempt,
-            delayMs: Math.round(delayMs),
-            error: describeError(err),
-          }),
-      })
-        cb.onResult(url, result, index)
-        inspected++
-        consecutiveRetryableFailures = 0
-      } catch (err) {
-        errors++
-        cb.onError(url, err, index)
-        if (deps.abortOnError?.(err)) {
-          aborted = true
-          abortError = err
-          deps.log?.error('inspect.account-paused', { inspected, errors, remaining: Math.max(0, urls.length - nextIndex) })
-          return
-        }
-        // Only rate/server/network-shaped failures advance the breaker — a
-        // non-retryable per-URL error (bad URL, 404) is a data issue, not a
-        // signal that the whole property is throttled or inaccessible.
-        if (isRetryable(err)) {
-          consecutiveRetryableFailures++
-          if (consecutiveRetryableFailures >= INSPECT_FAILFAST_THRESHOLD) {
-            deps.log?.error('inspect.circuit-break', {
-              consecutiveFailures: consecutiveRetryableFailures,
-              inspected,
-              errors,
-              remaining: urls.length - nextIndex,
-            })
-            // Shared flag rather than an early return: the sibling workers must
-            // stop claiming work too, and their in-flight calls are awaited
-            // below so nothing is orphaned.
+        try {
+        // Retries take a rate slot too. The gate used to cover only fresh-URL
+        // starts, so a throttled sweep's retry traffic — the overwhelming
+        // majority of its requests once things go wrong — bypassed rate control
+        // entirely and hammered the limit that was already refusing it.
+        let attempt = 0
+        const result = await withRetry(async () => {
+          if (attempt++ > 0) {
+            await takeRateSlot()
+            // A stop while this retry waited for its slot ends the retry here.
+            stop.signal.throwIfAborted()
+          }
+          return cb.inspectOne(url)
+        }, {
+          maxRetries,
+          baseDelayMs: spacingMs,
+          maxDelayMs: INSPECT_MAX_BACKOFF_MS,
+          isRetryable,
+          sleep,
+          // A stop ends a retry backoff at once, and no later attempt starts.
+          signal: stop.signal,
+          onRetry: ({ attempt, delayMs, err }) =>
+            deps.log?.info('inspect.retry', {
+              url,
+              attempt,
+              delayMs: Math.round(delayMs),
+              error: describeError(err),
+            }),
+        })
+          cb.onResult(url, result, index)
+          inspected++
+          consecutiveRetryableFailures = 0
+        } catch (err) {
+          // The stop ended this URL's retry: the URL is neither inspected nor failed.
+          if (err === stopReason) return
+          errors++
+          cb.onError(url, err, index)
+          // A failure that lands after the stop is counted but stops nothing
+          // again, so `abortError` stays the error that stopped the sweep.
+          if (stopped()) return
+          if (deps.abortOnError?.(err)) {
             aborted = true
             abortError = err
+            stopSweep()
+            deps.log?.error('inspect.account-paused', { inspected, errors, remaining: Math.max(0, urls.length - nextIndex) })
             return
+          }
+          // Only rate/server/network-shaped failures advance the breaker — a
+          // non-retryable per-URL error (bad URL, 404) is a data issue, not a
+          // signal that the whole property is throttled or inaccessible.
+          if (isRetryable(err)) {
+            consecutiveRetryableFailures++
+            if (consecutiveRetryableFailures >= INSPECT_FAILFAST_THRESHOLD) {
+              deps.log?.error('inspect.circuit-break', {
+                consecutiveFailures: consecutiveRetryableFailures,
+                inspected,
+                errors,
+                remaining: urls.length - nextIndex,
+              })
+              // A shared stop rather than an early return: the sibling workers
+              // must stop claiming work and retrying too, and their in-flight
+              // calls are awaited below so nothing is orphaned.
+              aborted = true
+              abortError = err
+              stopSweep()
+              return
+            }
           }
         }
       }
+    } catch (err) {
+      // onError, or another function the caller passed, threw. The sweep stops
+      // here, in the worker's own frame, so a sibling whose rate slot comes
+      // due in the next tick starts no request. The promise rejects once every
+      // worker has stopped.
+      thrown.push(err)
+      stopSweep()
     }
   }
 
   await Promise.all(Array.from({ length: concurrency }, () => worker()))
+  if (thrown.length > 0) throw thrown[0]
 
   return aborted ? { inspected, errors, aborted: true, abortError } : { inspected, errors, aborted: false }
 }

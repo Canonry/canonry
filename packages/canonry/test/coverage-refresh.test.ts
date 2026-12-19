@@ -69,6 +69,7 @@ function spyExecutor(): CoverageRefreshDeps & { calls: Array<{ runId: string; pr
     calls,
     executeInspectSitemap: async (_db, runId, projectId) => {
       calls.push({ runId, projectId })
+      return true
     },
   }
 }
