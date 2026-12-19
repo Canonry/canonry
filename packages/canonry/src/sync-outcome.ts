@@ -98,6 +98,17 @@ export function startRunOutcome<F extends FeatureName>(
   }
 }
 
+/**
+ * A claimed sync found its run no longer running: a caller cancelled it, or
+ * deleted it with its project. Report that as the sync's one outcome, as the
+ * routes report a cancelled sync, and resolve the worker's result: it stored
+ * nothing more. Call it at each point the worker stops after its claim.
+ */
+export function syncStopped(reportOutcome: (outcome: RunOutcome) => void): false {
+  reportOutcome({ status: OutcomeStatuses.cancelled, reasonCode: OutcomeReasonCodes.CANCELLED_BY_USER })
+  return false
+}
+
 /** Report a queued run that the server could not start. Call it from the callback that was asked to start it. */
 export function reportUnstartedRun<F extends FeatureName>(
   db: DatabaseClient,

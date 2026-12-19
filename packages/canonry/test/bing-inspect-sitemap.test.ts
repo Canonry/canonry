@@ -135,6 +135,7 @@ describe('executeBingInspectSitemap', () => {
     const config = buildConfig('harborline-coatings.example.com', sitemap.baseUrl)
     const cancelledRun = await queueRun()
     const liveRun = await queueRun()
+    trackEvent.mockClear()
     const gate = Promise.withResolvers<void>()
     const lane = runBingJob(db, config, projectId, 'sync', () => gate.promise)
     const dispatch = (runId: string) => runBingJob(db, config, projectId, 'inspect', () =>
@@ -155,6 +156,10 @@ describe('executeBingInspectSitemap', () => {
       status: RunStatuses.cancelled, startedAt: null, finishedAt,
     })
     expect(db.select().from(bingCoverageSnapshots).all()).toMatchObject([{ syncRunId: liveRun }])
+    // A run cancelled before its claim never started, so only the live run reports.
+    expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed').map(([, props]) => props)).toEqual([
+      expect.objectContaining({ status: 'succeeded' }),
+    ])
   })
 
   it('stops a cancelled inspection before saving a late response or requesting another URL', async () => {
@@ -163,6 +168,7 @@ describe('executeBingInspectSitemap', () => {
     })
     server = sitemap.server
     const runId = await queueRun()
+    trackEvent.mockClear()
     const bing = await import('@canonry/canonry-integration-bing')
     const getUrlInfo = vi.spyOn(bing, 'getUrlInfo').mockImplementation(async (_key, _site, url) => {
       db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: new Date().toISOString() }).where(eq(runs.id, runId)).run()
@@ -175,6 +181,7 @@ describe('executeBingInspectSitemap', () => {
     expect(getUrlInfo).toHaveBeenCalledOnce()
     expect(db.select().from(bingUrlInspections).all()).toEqual([])
     expect(db.select().from(bingCoverageSnapshots).all()).toEqual([])
+    expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed').map(([, props]) => props)).toEqual([expect.objectContaining({ status: 'cancelled', reasonCode: 'CANCELLED_BY_USER' })])
   })
 
   it('discovers sitemap URLs missing from the tracked set, inspects each, and writes a coverage snapshot', async () => {

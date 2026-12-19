@@ -209,6 +209,11 @@ describe('executeBingSync', () => {
 
     expect(replacementCalls).toHaveLength(calls)
     expect(run(first)).toMatchObject({ status: RunStatuses.cancelled, finishedAt })
+    // Each sync reports one outcome: the replacement's, then the cancelled one.
+    expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed').map(([, props]) => props)).toEqual([
+      expect.objectContaining({ status: 'succeeded' }),
+      expect.objectContaining({ status: 'cancelled', reasonCode: 'CANCELLED_BY_USER' }),
+    ])
     const traffic = db.select().from(bingTrafficDaily).all()
     expect(traffic).toHaveLength(4)
     expect(new Set(traffic.map(row => row.syncRunId))).toEqual(new Set([replacement]))

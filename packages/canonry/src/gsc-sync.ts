@@ -16,7 +16,7 @@ import { writeCoverageSnapshot } from './gsc-coverage-snapshot.js'
 import { getGoogleAuthConfig, getGoogleConnection } from './google-config.js'
 import { createLogger } from './logger.js'
 import { claimSyncRun, requireRunningSync, SyncRunStopped, syncRunInState } from './sync-claim.js'
-import { googleRunFailure, startRunOutcome, withOutcomeReason } from './sync-outcome.js'
+import { googleRunFailure, startRunOutcome, syncStopped, withOutcomeReason } from './sync-outcome.js'
 
 const log = createLogger('GscSync')
 
@@ -378,7 +378,7 @@ export async function executeGscSync(
       sitemapsStored = stored.sitemaps
       log.info('sitemaps.complete', { runId, projectId, ...stored })
     } catch (err) {
-      if (err instanceof SyncRunStopped) return false
+      if (err instanceof SyncRunStopped) return syncStopped(reportOutcome)
       log.warn('sitemaps.failed', { runId, projectId, error: describeError(err) })
     }
 
@@ -423,7 +423,7 @@ export async function executeGscSync(
       if (finished.changes !== 1) return null
       return writeCoverageSnapshot(tx, projectId, runId)
     })
-    if (coverage === null) return false
+    if (coverage === null) return syncStopped(reportOutcome)
 
     log.info('sync.completed', { runId, projectId, searchDataRows: rows.length, indexed: coverage.indexed, notIndexed: coverage.notIndexed, unknown: coverage.unknown, verifiedByInspection: coverage.verifiedByInspection })
     const counts = { rows: rows.length, urls: new Set(rows.map((row) => row.keys[1] ?? '')).size }
@@ -432,12 +432,12 @@ export async function executeGscSync(
       : { status: OutcomeStatuses.succeeded, counts })
     return true
   } catch (err) {
-    if (err instanceof SyncRunStopped) return false
+    if (err instanceof SyncRunStopped) return syncStopped(reportOutcome)
     const errorMsg = describeError(err)
     const finished = db.update(runs)
       .set({ status: RunStatuses.failed, error: errorMsg, finishedAt: new Date().toISOString() })
       .where(running).run()
-    if (finished.changes !== 1) return false
+    if (finished.changes !== 1) return syncStopped(reportOutcome)
 
     log.error('sync.failed', { runId, projectId, error: errorMsg })
     reportOutcome({ status: OutcomeStatuses.failed, ...googleRunFailure(err) })

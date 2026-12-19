@@ -151,9 +151,12 @@ describe('executeAdsSync', () => {
       END
     `)
     const provider = vi.spyOn(globalThis, 'fetch')
+    trackEvent.mockClear()
     expect(await executeAdsSync(db, 'run_1', 'proj_1', { config: testConfig() })).toBe(false)
     expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()?.status).toBe(RunStatuses.cancelled)
     expect(provider).not.toHaveBeenCalled()
+    // It claimed the run, so it reports the cancellation as its one outcome.
+    expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed').map(([, props]) => props)).toEqual([expect.objectContaining({ status: 'cancelled', reasonCode: 'CANCELLED_BY_USER' })])
   })
 
   it.each([
@@ -187,12 +190,31 @@ describe('executeAdsSync', () => {
       return respond(url, init)
     }
 
+    trackEvent.mockClear()
     expect(await executeAdsSync(db, 'run_1', 'proj_1', { config: testConfig() })).toBe(false)
     expect(afterCancel).toEqual([])
     expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({
       status: RunStatuses.cancelled, finishedAt: NOW, error: null,
     })
     expect(db.select().from(adsConnections).get()?.lastSyncedAt).toBeNull()
+    expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed').map(([, props]) => props)).toEqual([expect.objectContaining({ status: 'cancelled', reasonCode: 'CANCELLED_BY_USER' })])
+  })
+
+  it('reports a sync whose account request fails after a cancel as cancelled, not failed', async () => {
+    const db = createTempDb()
+    seed(db)
+    globalThis.fetch = async () => {
+      db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: NOW }).where(eq(runs.id, 'run_1')).run()
+      return Response.json({ error: { message: 'Invalid ad account' } }, { status: 400 })
+    }
+    trackEvent.mockClear()
+    expect(await executeAdsSync(db, 'run_1', 'proj_1', { config: testConfig() })).toBe(false)
+    expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({
+      status: RunStatuses.cancelled, finishedAt: NOW, error: null,
+    })
+    expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed').map(([, props]) => props)).toEqual([
+      expect.objectContaining({ status: 'cancelled', reasonCode: 'CANCELLED_BY_USER' }),
+    ])
   })
 
   it('closes the trailing range on the START of the account current local day', () => {
