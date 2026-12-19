@@ -654,7 +654,9 @@ can lead when that better serves the decision.
   adds "an improvement" or "a decline". A falling rank or bounce rate is green.
 - `mode="single"` charts one figure at a time (tabs, roving tabindex, the
   previous period dashed); `mode="compare"` makes the figures toggles over the
-  caller's `MultiAxisTrendChart`. The open tab gets a filled box and a top bar; a
+  caller's `MultiAxisTrendChart`. The Search engines charts (Google, live
+  Google, Bing) keep one figure on at a time: pressing another draws it in
+  place of the last, because two figures would need two scales. The open tab gets a filled box and a top bar; a
   compare toggle that is on gets only its filled series dot (hollow when off), so
   charted figures never read as a separate block from the rest. A figure with fewer than two readings has
   nothing to chart unless `interactive` says otherwise: beside tabs or toggles

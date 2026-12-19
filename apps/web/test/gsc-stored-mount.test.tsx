@@ -279,6 +279,9 @@ test('dashboard figures stay tied to the whole website window while exploring pa
   expect(screen.getByText('23.0%')).toBeTruthy()
   expect(screen.getByText('12.5%')).toBeTruthy()
   expect(screen.queryByText('Avg position')).toBeNull()
+  // One figure at a time, so the chart keeps one scale.
+  expect(clicks.getAttribute('aria-pressed')).toBe('true')
+  expect(screen.getByRole('button', { name: 'Impressions 500' }).getAttribute('aria-pressed')).toBe('false')
   fireEvent.click(clicks)
   fireEvent.click(screen.getByRole('button', { name: 'Impressions 500' }))
   expect(clicks.getAttribute('aria-pressed')).toBe('false')

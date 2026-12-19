@@ -290,7 +290,8 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
   const [editingRange, setEditingRange] = useState(false)
   const hasRange = Boolean(range.startDate || range.endDate)
   const performanceHeading = useRef<HTMLHeadingElement>(null)
-  const [chartMetrics, setChartMetrics] = useState<GscChartKey[]>(['clicks', 'impressions'])
+  // One figure at a time, so the chart keeps one scale.
+  const [chartMetrics, setChartMetrics] = useState<GscChartKey[]>(['clicks'])
   const [showTrend, setShowTrend] = useState(true)
   const [performanceOpen, setPerformanceOpen] = useState(true)
   const [coverageOpen, setCoverageOpen] = useState(true)
@@ -1065,7 +1066,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                     ...GSC_CHART_METRICS.filter(m => totalFor(m.key) != null).map(m => m.key),
                     ...indexed.filter(m => m.figure.value != null).map(m => m.key),
                   ]
-                  const selected = chartMetrics.filter(key => availableKeys.includes(key))
+                  const selected = chartMetrics.filter(key => availableKeys.includes(key)).slice(0, 1)
                   if (!selected.length && availableKeys.length) selected.push(availableKeys[0]!)
                   const byDate = new Map(daily.map((d) => [d.date, d]))
                   const coverageByDate = new Map(indexed.map((metric) => [metric.key, new Map(metric.figure.series.map((point) => [point.date, point.value]))]))
@@ -1144,12 +1145,9 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                         mode="compare"
                         groups={indexedGroup ? [performanceGroup, indexedGroup] : [performanceGroup]}
                         selected={selected}
-                        // As in Search Console, pressing a figure adds or removes its
-                        // line. The last one cannot be turned off: an empty chart is a
-                        // dead end, not a state worth reaching.
-                        onSelect={key => setChartMetrics(selected.includes(key as GscChartKey)
-                          ? (selected.length === 1 ? selected : selected.filter(k => k !== key))
-                          : [...selected, key as GscChartKey])}
+                        // Pressing a figure draws its line in place of the last one:
+                        // two figures would need two scales, and the chart keeps one.
+                        onSelect={key => setChartMetrics([key as GscChartKey])}
                         chart={(
                           <MultiAxisTrendChart
                             height={180}

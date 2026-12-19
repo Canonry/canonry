@@ -42,7 +42,8 @@ type Dashboard = NonNullable<GscReportDto['dashboard']>
 type BreakdownDimension = GscReportDimension | 'properties'
 type DashboardRequest = Selection & { dimension: GscReportDimension }
 const liveRead = { networkMode: 'always', retry: false, gcTime: 1_000, meta: { skipGlobalErrorToast: true } } as const
-const DEFAULT_METRICS = ['clicks', 'impressions']
+// One figure at a time, so the chart keeps one scale.
+const DEFAULT_METRICS = ['clicks']
 const compactCount = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 })
 const tabs = {
   className: 'flex flex-wrap gap-x-1 border-b border-default',
@@ -248,7 +249,7 @@ function PerformanceChart({ dashboard, report, selection, onSelectionChange }: {
   const hasPosition = !ai && (totals?.position != null || daily.some(day => day.position !== null))
   const metrics = GSC_CHART_METRICS.filter(m => m.key !== 'position' || hasPosition)
   const available = metrics.filter(metric => daily.some(day => day[metric.key] !== null))
-  const visibleSelection = selection.filter(key => available.some(metric => metric.key === key))
+  const visibleSelection = selection.filter(key => available.some(metric => metric.key === key)).slice(0, 1)
   const selected = visibleSelection.length || !available.length ? visibleSelection : [available[0]!.key]
   const groups: TrendCardGroup[] = [{
     key: 'traffic', label: ai ? 'Generative AI' : 'Overall traffic',
@@ -289,9 +290,7 @@ function PerformanceChart({ dashboard, report, selection, onSelectionChange }: {
   return (
     <ReportFrame className="mt-3 mb-5" comparison={comparison}>
       <TrendCard compact frame="none" name="Google performance" mode="compare" selected={selected} groups={groups}
-        onSelect={key => onSelectionChange(selected.includes(key)
-          ? selected.length === 1 ? selected : selected.filter(k => k !== key)
-          : [...selected, key])}
+        onSelect={key => onSelectionChange([key])}
         chart={daily.length < 2
           ? <p className="text-copy-14 text-secondary">{daily.length ? `Only ${formatChartDateLabel(daily[0]!.date)} has data. Choose a longer period to see a trend.` : 'Daily readings are unavailable for this period.'}</p>
           : <MultiAxisTrendChart height={200} data={chartRows} xKey="date" xTickFormatter={formatChartDateTick} labelFormatter={formatChartDateLabel}

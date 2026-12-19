@@ -23,7 +23,8 @@ vi.mock('recharts', () => {
     Line: () => null,
     ReferenceLine: () => null,
     XAxis: () => null,
-    YAxis: () => null,
+    // Each drawn scale is marked, so a test can count them: two figures on two scales is the bug.
+    YAxis: ({ yAxisId, hide }: { yAxisId?: string; hide?: boolean }) => hide ? null : <span data-y-scale={yAxisId} />,
     Tooltip: () => null,
     CartesianGrid: () => null,
   }
@@ -180,12 +181,12 @@ function tile(label: string): HTMLButtonElement {
   return screen.getByRole('button', { name: new RegExp(`^${label}`) }) as HTMLButtonElement
 }
 
-test('renders all four Search Console metrics as tiles, with clicks and impressions selected', async () => {
+test('renders all four Search Console metrics as tiles, with clicks charted alone', async () => {
   renderSection()
 
   await waitFor(() => expect(tile('Clicks')).not.toBeNull())
   expect(tile('Clicks').getAttribute('aria-pressed')).toBe('true')
-  expect(tile('Impressions').getAttribute('aria-pressed')).toBe('true')
+  expect(tile('Impressions').getAttribute('aria-pressed')).toBe('false')
   expect(tile('CTR').getAttribute('aria-pressed')).toBe('false')
   expect(tile('Avg position').getAttribute('aria-pressed')).toBe('false')
 
@@ -301,7 +302,7 @@ test('preserves tiny movement and marks a rising average position as worse', asy
   expect(within(tile('Avg position')).getByText('25.0%').className).toContain('text-negative')
 })
 
-test('adds indexed pages from the stored coverage trend as figures that chart on their own axis', async () => {
+test('adds indexed pages from the stored coverage trend as figures that chart in place of the others', async () => {
   renderSection()
   const google = await waitFor(() => screen.getByRole('button', { name: /^Google 44/ }) as HTMLButtonElement)
 
@@ -311,6 +312,7 @@ test('adds indexed pages from the stored coverage trend as figures that chart on
   expect(google.getAttribute('aria-pressed')).toBe('false')
   fireEvent.click(google)
   expect(google.getAttribute('aria-pressed')).toBe('true')
+  expect(tile('Clicks').getAttribute('aria-pressed')).toBe('false')
 })
 
 test('a position change under a tenth of a place reads <0.1, never 0.0', async () => {
@@ -362,20 +364,22 @@ test('a window change keeps the indexed pages on screen until the new figures ar
   release!(jsonResponse({ ...COVERAGE_TREND, window: '90d' }))
 })
 
-test('toggles a metric on and off but refuses to leave the chart empty', async () => {
-  renderSection()
+test('charts one figure at a time, so the chart keeps one scale', async () => {
+  const { container } = renderSection()
   await waitFor(() => expect(tile('CTR')).not.toBeNull())
+  const scales = () => [...container.querySelectorAll('[data-y-scale]')].map(axis => axis.getAttribute('data-y-scale'))
+  expect(scales()).toEqual(['clicks'])
 
-  fireEvent.click(tile('CTR'))
-  expect(tile('CTR').getAttribute('aria-pressed')).toBe('true')
-  fireEvent.click(tile('CTR'))
-  expect(tile('CTR').getAttribute('aria-pressed')).toBe('false')
-
-  // Turn off everything that can be turned off; the last one must survive.
+  // Pressing a figure draws it in place of the last one, never beside it on a second scale.
   fireEvent.click(tile('Impressions'))
-  expect(tile('Impressions').getAttribute('aria-pressed')).toBe('false')
-  fireEvent.click(tile('Clicks'))
-  expect(tile('Clicks').getAttribute('aria-pressed')).toBe('true')
+  expect(tile('Impressions').getAttribute('aria-pressed')).toBe('true')
+  expect(tile('Clicks').getAttribute('aria-pressed')).toBe('false')
+  expect(scales()).toEqual(['impressions'])
+
+  // Pressing the charted figure again keeps it: an empty chart is a dead end.
+  fireEvent.click(tile('Impressions'))
+  expect(tile('Impressions').getAttribute('aria-pressed')).toBe('true')
+  expect(scales()).toEqual(['impressions'])
 })
 
 test('disables the position tile and explains the gap when no property sync has run', async () => {

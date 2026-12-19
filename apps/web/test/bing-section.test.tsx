@@ -5,7 +5,9 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 
 vi.mock('recharts', () => {
   const passthrough = ({ children }: { children?: React.ReactNode }) => <div>{children}</div>
-  return { ResponsiveContainer: passthrough, ComposedChart: passthrough, Line: () => null, XAxis: () => null, YAxis: () => null, Tooltip: () => null, CartesianGrid: () => null }
+  return { ResponsiveContainer: passthrough, ComposedChart: passthrough, Line: () => null, XAxis: () => null,
+    // Each drawn scale is marked, so a test can count them.
+    YAxis: ({ yAxisId, hide }: { yAxisId?: string; hide?: boolean }) => hide ? null : <span data-y-scale={yAxisId} />, Tooltip: () => null, CartesianGrid: () => null }
 })
 
 import { BingSection, bingPositionChange } from '../src/components/project/BingSection.js'
@@ -171,6 +173,21 @@ test.each(['new', 'previous'] as const)('a scoped writer selects a verified site
   fireEvent.click(screen.getByRole('button', { name: 'Set Site' }))
   await screen.findByRole('button', { name: /Clicks 24/ })
   expect(requests.some(request => request.path.endsWith('/bing/sites'))).toBe(false)
+})
+
+test('the search chart draws one figure at a time, on one scale', async () => {
+  mountBing()
+  const clicks = await screen.findByRole('button', { name: /^Clicks 24/ })
+  const impressions = screen.getByRole('button', { name: /^Impressions 420/ })
+  const scales = () => [...document.querySelectorAll('[data-y-scale]')].map(axis => axis.getAttribute('data-y-scale'))
+  expect(clicks.getAttribute('aria-pressed')).toBe('true')
+  expect(impressions.getAttribute('aria-pressed')).toBe('false')
+  expect(scales()).toEqual(['clicks'])
+  // Pressing another figure draws it in place of the last one.
+  fireEvent.click(impressions)
+  expect(impressions.getAttribute('aria-pressed')).toBe('true')
+  expect(clicks.getAttribute('aria-pressed')).toBe('false')
+  expect(scales()).toEqual(['impressions'])
 })
 
 test('the search figures show the API totals and its comparison, position from the weekly read', async () => {

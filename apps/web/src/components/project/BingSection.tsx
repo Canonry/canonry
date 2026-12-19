@@ -746,7 +746,8 @@ function BingPerformanceCard({
     staleTime: GSC_STALE_MS,
     placeholderData: keepPreviousData,
   })
-  const [selected, setSelected] = useState<BingChartKey[]>(['clicks', 'impressions'])
+  // One figure at a time, so the chart keeps one scale.
+  const [selected, setSelected] = useState<BingChartKey[]>(['clicks'])
   const [showTrend, setShowTrend] = useState(true)
 
   const data = traffic.data
@@ -872,11 +873,7 @@ function BingPerformanceCard({
           groups={indexedGroup ? [performanceGroup, indexedGroup] : [performanceGroup]}
           selected={selected}
           refreshing={traffic.isFetching && traffic.isPlaceholderData}
-          onSelect={(key) =>
-            setSelected((current) =>
-              current.includes(key as BingChartKey) ? (current.length === 1 ? current : current.filter((k) => k !== key)) : [...current, key as BingChartKey],
-            )
-          }
+          onSelect={(key) => setSelected([key as BingChartKey])}
           chart={
             chartRows.length > 0 ? (
               <MultiAxisTrendChart
