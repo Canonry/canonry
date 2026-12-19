@@ -115,6 +115,7 @@ export function isValidTimezone(tz: string): boolean {
 export function reconciledRunAt(schedule: ScheduleTiming & {
   nextRunAt: string | null
   createdAt?: string
+  updatedAt?: string
   enabledAt?: string | null
   lastRunAt?: string | null
   calendarDispatch?: string | null
@@ -131,11 +132,11 @@ export function reconciledRunAt(schedule: ScheduleTiming & {
   if (!corrected || timezone === 'UTC') return corrected
   const due = Date.parse(corrected)
   // A rollback may rewrite only the forecast to the second copy of a
-  // minute. Moving back to the first copy cannot predate activation or
-  // replay a recorded firing, even when this server made that firing.
+  // minute. A timing edit keeps enabledAt, so the first copy must also
+  // postdate the saved revision and any previous firing.
   if (due < Date.parse(nextRunAt)) {
     const active = schedule.enabledAt ?? schedule.createdAt
-    const floor = Math.max(last, active ? Date.parse(active) : 0)
+    const floor = Math.max(last, active ? Date.parse(active) : 0, schedule.updatedAt ? Date.parse(schedule.updatedAt) : 0)
     if (due <= floor) return nextRunFromCron(cronExpr, timezone, new Date(floor))
   }
   if (!legacyLast || due - last > MS_PER_CALENDAR_DAY) return corrected
