@@ -181,6 +181,12 @@ in their original sweep. It assumes canonical UTC stamps and standard SQLite
 ordering. Keep route and dashboard coverage for selection, merging and the
 displayed precision.
 
+The [Mention Share proofs](../scripts/proofs/mention.dfy) partition answers
+by query class, count each named subject once per answer, and check headline
+and ranking denominators. They assume distinct tracked domains, exact counts
+within the JS safe integer range and an observed match set per answer.
+The actual prose matcher, native tie sorting and display text have runtime checks.
+
 The [provider proofs](../scripts/proofs/provider-totals.dfy) count measured
 answers per provider and model for the headline and distinct measured queries
 per run for the trend. For a selected history, absence gives a zero point

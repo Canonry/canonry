@@ -10,6 +10,7 @@ import { contentRules } from './content.mjs'
 import { dashboardModeRules } from './dashboard-mode.mjs'
 import { scalarClaims } from './ecmascript.mjs'
 import { healthRules } from './health.mjs'
+import { mentionRules } from './mention.mjs'
 import { movementRules } from './movement.mjs'
 import { numberRules } from './numbers.mjs'
 import { orderRules } from './order.mjs'
@@ -32,6 +33,7 @@ const numeric = scalarClaims(await translate(rules), rules)
 for (const { rule, model } of numeric) register([rule], model)
 register(contentRules, 'content')
 register(healthRules, 'history')
+register(mentionRules, 'history')
 register(movementRules, 'history')
 register(providerTotalsRules, 'history')
 register(rivalRules, 'history')
