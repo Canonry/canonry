@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
@@ -2421,13 +2421,10 @@ describe('POST /discover/sessions/:id/promote', () => {
       id: sessionId,
       projectId,
       status: 'completed',
-      // Legacy fixture: entries deliberately lack `competitorType` to exercise
-      // the unknown-normalization fallback. Cast bypasses the typed schema so
-      // we can land malformed JSON like an older row would have.
-      competitorMap: [
+      competitorMap: sql`${JSON.stringify([
         { domain: 'halopanel.test', hits: 3 },
         { domain: 'solarplot.test', hits: 2 },
-      ] as DiscoveryCompetitorMapEntry[],
+      ])}`,
       createdAt: new Date().toISOString(),
     }).run()
 
@@ -2921,10 +2918,10 @@ describe('executeDiscovery seed hygiene', () => {
       id: runId, projectId, kind: 'aeo-discover-probe', status: 'queued', trigger: 'manual', createdAt: now,
     }).run()
 
-    let seedInput: { buyerDescription?: string } | null = null
+    let seedBuyerDescription: string | undefined
     const deps: DiscoveryDeps = {
       async seed(input) {
-        seedInput = input
+        seedBuyerDescription = input.buyerDescription
         return {
           candidates: [
             'harbor iq reviews', // branded: phrase match on brand name
@@ -2967,7 +2964,7 @@ describe('executeDiscovery seed hygiene', () => {
     // Branded candidates never reach the denominator: 4 raw candidates from
     // the model, 2 branded, seedCountRaw records 2.
     expect(result.seedCountRaw).toBe(2)
-    expect(seedInput?.buyerDescription).toBe('solar sales managers comparing quoting tools')
+    expect(seedBuyerDescription).toBe('solar sales managers comparing quoting tools')
 
     const sessionRow = db.select().from(discoverySessions).get()!
     expect(sessionRow.seedCountRaw).toBe(2)

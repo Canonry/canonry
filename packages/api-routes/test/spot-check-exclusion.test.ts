@@ -173,14 +173,14 @@ describe('spot checks stay out of sweep series and latest-sweep picks', () => {
     expect(body.latestRun.totalRuns).toBe(4)
     // If the 11:30 spot check were the latest, this would be 0 of 1.
     expect(body.queryCounts).toMatchObject({ totalQueries: 2, citedQueries: 2, mentionedQueries: 2 })
-    expect(body.mentionCoverage.selection.run).toEqual({ id: ctx.latestSweep.id, explicit: false })
+    expect(body.mentionCoverage?.selection.run).toEqual({ id: ctx.latestSweep.id, explicit: false })
     // If the 10:30 spot check were the previous sweep, B would already be
     // cited and the gain would disappear.
     expect(body.transitions.since).toBe(ctx.previousSweep.createdAt)
     expect(body.movementSummary).toMatchObject({ gained: 1, lost: 0, gainedQueries: [B] })
     expect(body.mentionMovement).toMatchObject({ gained: 1, lost: 0, gainedQueries: [B] })
     expect(body.movementComparison).toMatchObject({ previousRunAt: ctx.previousSweep.createdAt, comparable: true })
-    expect(body.whatChanged.latestCheck?.runIds).toEqual([ctx.latestSweep.id])
+    expect(body.whatChanged?.latestCheck?.runIds).toEqual([ctx.latestSweep.id])
     // The spot check's own health row (1 pair, 0 cited) is not the headline.
     expect(body.health).toMatchObject({ runId: ctx.latestSweep.id, totalPairs: 2, citedPairs: 2 })
   })

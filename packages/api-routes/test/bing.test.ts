@@ -44,7 +44,7 @@ function buildApp() {
 }
 
 describe('Bing routes', () => {
-  let app: ReturnType<typeof Fastify>
+  let app: ReturnType<typeof buildApp>['app']
   let db: ReturnType<typeof createClient>
   let tmpDir: string
   let connections: Map<string, BingConnectionRecord>
@@ -67,13 +67,13 @@ describe('Bing routes', () => {
       name: 'test-project',
       displayName: 'Test Project',
       canonicalDomain: 'example.com',
-      ownedDomains: '[]',
+      ownedDomains: [],
       country: 'US',
       language: 'en',
-      tags: '[]',
-      labels: '{}',
-      providers: '[]',
-      locations: '[]',
+      tags: [],
+      labels: {},
+      providers: [],
+      locations: [],
       defaultLocation: null,
       configSource: 'cli',
       configRevision: 1,
@@ -418,7 +418,7 @@ describe('Bing routes', () => {
         projectId,
         url: 'https://example.com/indexed',
         httpCode: 200,
-        inIndex: 1,
+        inIndex: true,
         lastCrawledDate: '2026-03-15T10:00:00Z',
         inIndexDate: null,
         inspectedAt: '2026-03-20T10:00:00Z',
@@ -432,7 +432,7 @@ describe('Bing routes', () => {
         projectId,
         url: 'https://example.com/not-indexed',
         httpCode: 404,
-        inIndex: 0,
+        inIndex: false,
         lastCrawledDate: null,
         inIndexDate: null,
         inspectedAt: '2026-03-20T11:00:00Z',
@@ -517,7 +517,7 @@ describe('Bing routes', () => {
         projectId,
         url: 'https://example.com/not-indexed',
         httpCode: 404,
-        inIndex: 0,
+        inIndex: false,
         lastCrawledDate: null,
         inIndexDate: null,
         inspectedAt: '2026-03-20T11:00:00Z',
@@ -579,7 +579,7 @@ describe('Bing routes', () => {
         projectId,
         url: 'https://example.com/indexed',
         httpCode: 200,
-        inIndex: 1,
+        inIndex: true,
         lastCrawledDate: '2026-03-15T10:00:00Z',
         inIndexDate: null,
         inspectedAt: '2026-03-20T10:00:00Z',
@@ -594,7 +594,7 @@ describe('Bing routes', () => {
         projectId,
         url: 'https://example.com/not-indexed',
         httpCode: 404,
-        inIndex: 0,
+        inIndex: false,
         lastCrawledDate: null,
         inIndexDate: null,
         inspectedAt: '2026-03-20T11:00:00Z',

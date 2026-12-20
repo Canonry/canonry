@@ -305,7 +305,7 @@ describe('research routes', () => {
     const v1VersionId = crypto.randomUUID()
     db.insert(measurementPlanVersions).values({
       id: v1VersionId, projectId: 'beta', revision: 1, canonicalJson: canonicalMeasurementPlanJson(v1Plan),
-      checksum: '3'.repeat(64), schemaVersion: 1, compiledChecksum: v1Plan.compiledChecksum, createdAt: now,
+      checksum: '3'.repeat(64), schemaVersion: 1, createdAt: now,
     }).run()
     db.insert(measurementPlans).values({ projectId: 'beta', activeVersionId: v1VersionId, createdAt: now, updatedAt: now }).run()
     const v1Freeform = await app.inject({ method: 'POST', url: '/api/v1/projects/beta/research/runs', payload: {
@@ -451,7 +451,7 @@ it('paginates the complete saved history without losing tied timestamps or cross
   let cursor: string | null = null
   let firstCursor: string | undefined
   do {
-    const page = cursor ? 'limit=50&cursor=' + encodeURIComponent(cursor) : 'limit=1e2'
+    const page: string = cursor ? 'limit=50&cursor=' + encodeURIComponent(cursor) : 'limit=1e2'
     const response = await app.inject({ method: 'GET', url: '/api/v1/projects/alpha/research/runs?' + page })
     expect(response.statusCode).toBe(200)
     const body = response.json<{ runs: { id: string }[]; nextCursor: string | null }>()
