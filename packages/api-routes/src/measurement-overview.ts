@@ -13,6 +13,7 @@ import { and, eq } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import {
   AppError,
+  competitorBrandAliases,
   MEASUREMENT_DEFAULT_QUERY_CLASS,
   MEASUREMENT_PAGE_DEFAULT_LIMIT,
   MEASUREMENT_PLAN_V2_SCHEMA_VERSION,
@@ -723,8 +724,9 @@ function namedIdentitiesFor(
       label: competitor.label,
       domain: competitor.domain,
       // The frozen label is an identity name too, so a competitor published
-      // without extra aliases is still matchable in an answer.
-      aliases: [...new Set([competitor.label, ...competitor.aliases])],
+      // without extra aliases is still matchable in an answer. Built as By
+      // brand builds it, so the two count the same names.
+      aliases: competitorBrandAliases({ domain: competitor.domain, aliases: [competitor.label, ...competitor.aliases] }),
     })),
   ]
 }

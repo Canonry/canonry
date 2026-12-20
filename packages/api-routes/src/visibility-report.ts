@@ -17,6 +17,7 @@ import {
   answerProseForMentions,
   CitationStates,
   compileBrandAliases,
+  competitorBrandAliases,
   countsAsMention,
   effectiveBrandNames,
   frozenSimpleQueryResolver,
@@ -175,6 +176,11 @@ function adapterSnapshots(snapshots: readonly VisibilitySnapshot[]): readonly (t
   return snapshots.map(snapshot => ({ ...snapshot, rawResponse: null }) as unknown as typeof querySnapshots.$inferSelect)
 }
 
+/**
+ * By brand's matcher per competitor domain: the identity the run froze (its
+ * label and aliases) through share of voice's builder, `competitorBrandAliases`,
+ * so both tables count the same names at the same floor, written host included.
+ */
 function frozenCompetitorMatchers(
   competitors: readonly { domain: string; label: string; aliases: readonly string[] }[],
 ): Map<string, ReturnType<typeof compileBrandAliases>> {
@@ -184,7 +190,10 @@ function frozenCompetitorMatchers(
     values.push(competitor.label, ...competitor.aliases)
     aliases.set(competitor.domain, values)
   }
-  return new Map([...aliases].map(([domain, values]) => [domain, compileBrandAliases(values)]))
+  return new Map([...aliases].map(([domain, values]) => [
+    domain,
+    compileBrandAliases(competitorBrandAliases({ domain, aliases: values })),
+  ]))
 }
 
 function exactCompetitorMatchers(plan: MeasurementPlanV2): Map<string, ReturnType<typeof compileBrandAliases>> {
