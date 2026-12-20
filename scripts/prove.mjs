@@ -5,9 +5,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { dafny } from './proofs/dafny.mjs'
+import { readClaims } from './proofs/reads.mjs'
 import { referralClaims } from './proofs/referrals.mjs'
 import { proveEquivalences } from './proofs/smt.mjs'
 import { rules } from './proofs/rules.mjs'
+import { trafficCursorClaims } from './proofs/traffic-cursors.mjs'
 import { trafficPathClaims } from './proofs/traffic-paths.mjs'
 import { translate } from './proofs/translate.mjs'
 
@@ -17,7 +19,9 @@ assert.equal(obligations.size, rules.length, 'Duplicate proof names')
 const total = rules.reduce((sum, rule) => sum + rule.ensures.length, 0)
 console.log(`[prove] ${rules.length} production decisions, ${total} postconditions`)
 const verifier = dafny()
-proveEquivalences(verifier, [...referralClaims(), ...trafficPathClaims()])
+proveEquivalences(verifier, [
+  ...readClaims(), ...referralClaims(), ...trafficPathClaims(), ...trafficCursorClaims(),
+])
 const compiler = fileURLToPath(new URL('../node_modules/lemmascript/tools/dist/lsc.js', import.meta.url))
 const cwd = mkdtempSync(join(tmpdir(), 'canonry-proof-'))
 try {
@@ -26,11 +30,15 @@ try {
     cwd, stdio: 'inherit', env: { ...process.env, LSC_RUN_LOG: 'false' },
   })
   const proof = readFileSync(join(cwd, 'rules.dfy'), 'utf8')
-  const lemmas = proof.split('\nlemma ')
+  // LemmaScript proves expression functions with a companion lemma. Switch
+  // statements compile to a method with the contract on the method itself.
+  const blocks = proof.split(/\n(?=(?:lemma|method|function|datatype) )/)
   for (const [name, count] of obligations) {
-    const lemma = lemmas.find(block => block.startsWith(`${name}_ensures(`))
-    assert.ok(lemma, 'Missing proof of ' + name)
-    assert.equal(lemma.match(/^ +ensures /gm)?.length, count, name)
+    const matches = blocks.filter(block => block.startsWith(`lemma ${name}_ensures(`) || block.startsWith(`method ${name}(`))
+    assert.equal(matches.length, 1, 'Expected one proof of ' + name)
+    const [header, body] = matches[0].split('\n{')
+    assert.ok(body && /^\}/m.test(body), 'Missing proof body ' + name)
+    assert.equal(header.match(/^ +ensures /gm)?.length, count, name)
   }
   assert.doesNotMatch(proof, /\b(?:assume|axiom|requires)\b|:verify\s+false/)
   execFileSync(verifier, ['verify', '--cores', '2', '--verification-time-limit', '30', 'rules.dfy'], { cwd, stdio: 'inherit' })

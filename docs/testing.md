@@ -125,8 +125,13 @@ paths without embedded NUL, assuming non-null schema columns and SQLite's
 default `LIKE` semantics. Traffic path filters use SQLite character counts
 for both the prefix and the stored path. The prefix proof covers arbitrary
 Unicode strings after normalization, including supplementary characters.
-Unsupported SQL or an inconclusive solver fails
-the gate. The route tests still check persistence and aggregation in SQLite.
+The gate also checks probe and spot-check exclusion, site audit scope
+and status, and case-folded crawler domain exclusions on the emitted queries.
+For each ordered pair of traffic tables it checks the generated cursor
+predicate against the read order for every combination of key comparisons.
+The keys must be non-null and unique per project. This assumes well-typed
+cursor values and SQLite ordering. Unsupported SQL or an inconclusive solver
+fails the gate. The route tests still check persistence and aggregation in SQLite.
 
 Add an independent contract for the production function to
 [the proof registry](../scripts/proofs/rules.mjs). Write postconditions using the
