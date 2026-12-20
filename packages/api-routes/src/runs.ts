@@ -5,6 +5,7 @@ import { runs, querySnapshots, queries, projects, competitors, parseJsonColumn }
 import { compileCompetitiveSignalResolver } from '@canonry/canonry-intelligence'
 import type { LocationContext, MeasurementExecutionIdentity, MeasurementRunScope, ProviderAccountStreak, ProviderDispatchMode, RunDispatchModes, RunListFilterQuery, RunSyncSummary } from '@canonry/canonry-contracts'
 import {
+  parseDecimalInteger,
   ProviderWorkflows,
   SEO_RUN_SCOPE,
   type ProviderRouteFamily,
@@ -920,8 +921,7 @@ function parseRunTriggerRequest(value: unknown) {
  * × 5 projects worst case = ~500 rows).
  */
 function parseListLimit(raw: string | undefined): number {
-  const parsed = raw === undefined ? undefined : Number(raw)
-  const limit = runListLimit(parsed !== undefined && !Number.isInteger(parsed) ? null : parsed)
+  const limit = runListLimit(raw === undefined ? undefined : parseDecimalInteger(raw))
   if (limit === null) throw validationError('"limit" must be a positive integer')
   return limit
 }

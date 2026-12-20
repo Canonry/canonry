@@ -3,6 +3,7 @@ import { and, desc, eq, gte, inArray, lt, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { filterTrackedSnapshots, groupRunsByCreatedAt, pickGroupRepresentative, projects, querySnapshots, runs, queries, queryBasketVersions, competitors, domainClassifications, type DatabaseClient } from '@canonry/canonry-db'
 import {
+  parseDecimalInteger,
   AI_PROVIDER_INFRA_DOMAINS, categorizeSource, categoryLabel, CitationStates, CitedUrlCaptureStatuses, combineCitationStates, findOwnedUrlPrefix,
   isCitationStateMeasured, readCitationState,
   classifySurfaceFromCategory, ownedUrlEvidenceByHost, ownValue, SurfaceClasses, surfaceClassFromCompetitorType, surfaceClassLabel,
@@ -830,8 +831,8 @@ export async function analyticsRoutes(app: FastifyInstance) {
   function sources({ project, filters: options, window, cutoff, whole, windowRuns: readWindowRuns }: Selection): SourceBreakdownDto {
     let limit: number | null = null
     if (options.limit !== undefined) {
-      const n = Number(options.limit)
-      if (!Number.isInteger(n) || n <= 0) throw validationError('"limit" must be a positive integer')
+      const n = parseDecimalInteger(options.limit)
+      if (n === null || n <= 0) throw validationError('"limit" must be a positive integer')
       limit = n
     }
 

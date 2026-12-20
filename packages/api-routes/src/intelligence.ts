@@ -1,7 +1,7 @@
 import { eq, desc, and, inArray, like, isNull, lt, or, type SQL } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { groupRunsByCreatedAt, insights, healthSnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
-import { notFound, validationError, RunKinds, RunStatuses, InsightActionGroups, insightActionGroupByType, insightSeveritySchema, type InsightDto, type HealthSnapshotDto } from '@canonry/canonry-contracts'
+import { parseDecimalInteger, notFound, validationError, RunKinds, RunStatuses, InsightActionGroups, insightActionGroupByType, insightSeveritySchema, type InsightDto, type HealthSnapshotDto } from '@canonry/canonry-contracts'
 import { notProbeRun, notScopedRun, resolveProject } from './helpers.js'
 import { incompleteMeasurementRuns, plannedMeasurementRun } from './measurement-run-completeness.js'
 
@@ -341,8 +341,8 @@ export async function intelligenceRoutes(app: FastifyInstance) {
 
     let limit: number | undefined
     if (request.query.limit !== undefined) {
-      const parsed = Number(request.query.limit)
-      if (!Number.isInteger(parsed) || parsed < 1) {
+      const parsed = parseDecimalInteger(request.query.limit)
+      if (parsed === null || parsed < 1) {
         throw validationError(`Invalid limit "${request.query.limit}". Use a positive integer.`)
       }
       limit = parsed

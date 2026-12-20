@@ -95,7 +95,9 @@ describe('GET /insights filters', () => {
 
   it('rejects a non-positive / non-integer limit with 400', async () => {
     expect((await list('?limit=0')).status).toBe(400)
-    expect((await list('?limit=abc')).status).toBe(400)
+    const malformed = await ctx.app.inject('/api/v1/projects/demo/insights?limit=1.0000000000000001')
+    expect(malformed.statusCode).toBe(400)
+    expect(malformed.json().error.code).toBe('VALIDATION_ERROR')
   })
 })
 
