@@ -22,11 +22,11 @@
  * short key standing alone, opening a hyphenated word (`UPS-branded`,
  * `ups-and-downs`) or inside one (`Hyundai-Kia-Genesis`, `pre-ups-era`)
  * matches in any case, as longer keys do anywhere. A hyphen is ONE `-` or `‐`
- * between two words; markdown, an escape or an invisible character beside it
- * changes nothing (`Pick-**ups**` and `pick\-ups` are `pick-ups`). Two or more
- * (`--`, `---`) are a dash and one beside `<` or `>` is an arrow (`->`), so
- * the word after them stands alone: `pick--Kia--has` and `Hyundai->Kia` name
- * Kia in any case.
+ * between two words. Markdown, an escape, quotes, a full stop or an invisible
+ * character beside it change nothing (`Pick-**ups**` and `pick\-ups` are
+ * `pick-ups`). A second hyphen, or anything else beside it, makes it a dash,
+ * an arrow or a separator (`--`, `->`, `-—`, `|-|`), so the word after it
+ * stands alone: `pick--Kia--has` and `Hyundai->Kia` name Kia in any case.
  *
  * THE CAPITALS RULE IS FOR TEXT AS WRITTEN: answer prose, and the names read
  * from it. Alias learning is the one exception. Its checks of whether names a
@@ -152,11 +152,12 @@ interface WordRuns {
   readonly starts: readonly number[]
   /**
    * The runs a hyphen joins to the run before: tight to it, with one `-` or
-   * `‐` between them, markdown or an escape beside it or not (`ups` in
-   * `follow-ups` and `Pick-**ups**`; `kia` and `genesis` in
-   * `hyundai-kia-genesis`). A dash or an arrow (`--`, `->`) joins nothing. A short key that starts at one of these runs and ends the
-   * hyphenated word, with no hyphen joining the run after it, needs capitals
-   * (`keyCounts`).
+   * `‐` between them and nothing beside it but markdown, an escape, quotes, a
+   * full stop or an invisible character (`ups` in `follow-ups` and
+   * `Pick-**ups**`; `kia` and `genesis` in `hyundai-kia-genesis`). A dash, an
+   * arrow or a separator (`--`, `->`, `|-|`) joins nothing. A short key that
+   * starts at one of these runs and ends the hyphenated word, with no hyphen
+   * joining the run after it, needs capitals (`keyCounts`).
    */
   readonly hyphenTails: ReadonlySet<number>
 }
@@ -190,22 +191,39 @@ function gapHoldsWhitespace(text: string, from: number, to: number): boolean {
 }
 
 /**
- * Whether the gap in `text` between `from` and `to` is a hyphen: it holds
- * exactly one `-` or `‐` (which NFKC also writes for `‑`, `﹣` and `－`) and
- * no `<` or `>`. Two or more (`--`, `---`) are a dash and one beside `<` or
- * `>` is an arrow (`->`, `<-`), so the word after them stands alone. Anything
- * else in the gap is how the text is written, not what it says: markdown
- * around a word (`Pick-**ups**`, `follow-*ups*`), an escape (`pick\-ups`) or
- * an invisible character (a soft hyphen, a zero-width space) still leaves one
- * hyphen joining the two words. A hyphen always ends a word segment, so it
- * only ever sits between two of them.
+ * The characters that may stand beside a gap's one hyphen without changing
+ * what it is: how the text is written, not what it says. Markdown around a
+ * word (`*`, `_`, `` ` ``, `~`), an escape (`\`), an abbreviation's full stop
+ * (`U.S.-built`), quotes, `®`, and invisible characters (a soft hyphen, a
+ * zero-width space, a combining mark). ASCII first: this runs for every
+ * hyphenated word.
+ */
+const HYPHEN_COMPANION = /^[\u2018\u2019\u201C\u201D\u00AE\p{Cf}\p{M}]$/u
+
+function isHyphenCompanion(text: string, at: number, code: number): boolean {
+  if (code < 128) {
+    return code === 42 || code === 95 || code === 96 || code === 126 || code === 92
+      || code === 46 || code === 39 || code === 34
+  }
+  return HYPHEN_COMPANION.test(text[at]!)
+}
+
+/**
+ * Whether the gap in `text` between `from` and `to` is a hyphen: exactly one
+ * `-` or `‐` (which NFKC also writes for `‑`, `﹣` and `－`), with nothing
+ * beside it but `isHyphenCompanion` characters (`Pick-**ups**`, `pick\-ups`,
+ * a soft hyphen after the `-`). A second hyphen makes a dash (`--`,
+ * `---`); anything else makes an arrow (`->`, `-→`), a dash (`-—`) or a
+ * separator (`|-|` in a compact table, `","-","` in JSON), and the word after
+ * any of them stands alone. A hyphen always ends a word segment, so it only
+ * ever sits between two of them.
  */
 function gapIsHyphen(text: string, from: number, to: number): boolean {
   let hyphens = 0
   for (let at = from; at < to; at++) {
     const code = text.charCodeAt(at)
     if (code === 45 || code === 0x2010) hyphens++
-    else if (code === 60 || code === 62) return false
+    else if (!isHyphenCompanion(text, at, code)) return false
   }
   return hyphens === 1
 }
