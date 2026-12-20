@@ -1,3 +1,4 @@
+import { MIN_BRAND_ALIAS_KEY_LENGTH, MIN_DOMAIN_BRAND_KEY_LENGTH } from './answer-visibility.js'
 import { brandKeyFromText, compileBrandAliases, matcherMatchesText, prepareBrandMatchText } from './brand-matching.js'
 import { extractLaidOutBusinessNames } from './business-name-candidates.js'
 import type { NormalizedQueryResult } from './provider.js'
@@ -9,6 +10,12 @@ import { brandLabelFromDomain, extractDomainsFromText, hostMatchesDomain, regist
  * `recommendedCompetitors` columns. A sweep computes them when it records an
  * answer, and every rescore (an alias edit, a backfill, a run that finishes
  * after a mid-sweep alias edit) recomputes them with these same functions.
+ *
+ * `competitorDomains` are tracked: project competitors and the competitors a
+ * measurement plan pins. Their domain label takes the alias floor
+ * (`MIN_BRAND_ALIAS_KEY_LENGTH`), as every reader counts it
+ * (`competitorNameAliases`), so `qvx.example` is named by "QVX" here too. A
+ * cited domain nobody added keeps the domain floor.
  */
 
 export function computeCompetitorOverlap(
@@ -50,7 +57,7 @@ export function computeCompetitorOverlap(
       // brand `quotebird`, not the subdomain `offers` — otherwise the literal
       // word "offers" in the answer prose would falsely flag the competitor.
       const brand = brandLabelFromDomain(cd)
-      if (brandKeyFromText(brand).length >= 4 && matcherMatchesText(compileBrandAliases([brand]), prepared)) {
+      if (brandKeyFromText(brand).length >= MIN_BRAND_ALIAS_KEY_LENGTH && matcherMatchesText(compileBrandAliases([brand]), prepared)) {
         overlapSet.add(cd)
       }
       // A competitor's own names ("QRA" for qravelhomes.example) are operator-approved, so
@@ -96,8 +103,9 @@ export function extractRecommendedCompetitors(
   // recommending a competitor. Tracked competitors are always eligible, as are
   // the names a measurement plan gave them.
   const knownCompetitorAliases = new Set(
-    [...citedDomains.filter(domain => !isListingMarketplace(domain)), ...competitorDomains]
+    citedDomains.filter(domain => !isListingMarketplace(domain))
       .flatMap(domain => collectBrandAliasesFromDomain(domain))
+      .concat(competitorDomains.flatMap(domain => collectBrandAliasesFromDomain(domain, MIN_BRAND_ALIAS_KEY_LENGTH)))
       .concat([...competitorAliases.values()].flat())
       .filter(alias => !ownKeys.has(brandKeyFromText(alias))),
   )
@@ -123,7 +131,11 @@ export function extractRecommendedCompetitors(
   return [...seen.values()].slice(0, 10)
 }
 
-function collectBrandAliasesFromDomain(domain: string): string[] {
+/**
+ * `minLabelKeyLength`: the domain floor for a domain nobody approved (the
+ * project's own, a cited one), the alias floor for a tracked competitor.
+ */
+function collectBrandAliasesFromDomain(domain: string, minLabelKeyLength: number = MIN_DOMAIN_BRAND_KEY_LENGTH): string[] {
   // Source aliases from the registrable domain only — never from
   // subdomain labels — so a competitor `offers.quotebird.test` does not contribute
   // `offers` as a brand alias (which would let the answer-text word "offers"
@@ -131,8 +143,8 @@ function collectBrandAliasesFromDomain(domain: string): string[] {
   const reg = registrableDomain(domain)
   if (!reg) return []
   const aliases = new Set<string>()
-  if (brandKeyFromText(reg).length >= 4) aliases.add(reg)
+  if (brandKeyFromText(reg).length >= MIN_DOMAIN_BRAND_KEY_LENGTH) aliases.add(reg)
   const brand = brandLabelFromDomain(reg)
-  if (brandKeyFromText(brand).length >= 4) aliases.add(brand)
+  if (brandKeyFromText(brand).length >= minLabelKeyLength) aliases.add(brand)
   return [...aliases]
 }
