@@ -1,7 +1,7 @@
 import { selectNativeDispatchCases, startNativeMcpDispatchFixture, type NativeDispatchCase } from './mcp-dispatch-fixture.js'
 import { registryDispatchCases, dedicatedDispatchCases } from './fixtures/mcp-dispatch-cases.js'
 import { createServer, type ServerResponse } from 'node:http'
-import { describe, expect, it, test, vi } from 'vitest'
+import { afterAll, describe, expect, it, test, vi } from 'vitest'
 import { z } from 'zod'
 import { readOnlyKeyMaySend } from '@canonry/canonry-contracts'
 import { buildOpenApiDocument } from '../../api-routes/src/openapi.js'
@@ -14,6 +14,16 @@ import { MCP_OPENAPI_OPERATION_CLASSIFICATIONS } from '../src/mcp/openapi-classi
 import { createCanonryMcpServerWithCatalog, getCanonryMcpTools } from '../src/mcp/server.js'
 import { jsonToolResult, withToolErrors } from '../src/mcp/results.js'
 import { CANONRY_MCP_TIERS, CANONRY_MCP_TOOLKITS } from '../src/mcp/toolkits.js'
+
+// These sequential cases use the same eager catalog. Each verify call replaces
+// the HTTP script and clears captured requests before making the next call.
+let dispatch: Awaited<ReturnType<typeof startNativeMcpDispatchFixture>> | undefined
+afterAll(async () => { await dispatch?.close() })
+
+async function verifyDispatch(cases: readonly NativeDispatchCase[]) {
+  dispatch ??= await startNativeMcpDispatchFixture()
+  for (const scenario of cases) await dispatch.verify(scenario)
+}
 
 /** These stored reads now request the API's compact page by default. */
 function compactMeasurementCase(scenario: NativeDispatchCase): NativeDispatchCase {
@@ -531,12 +541,7 @@ describe('MCP tool registry', () => {
   })
 
   it('defaults MCP portfolio comparisons to non-brand without overriding an explicit class', async () => {
-    const fixture = await startNativeMcpDispatchFixture()
-    try {
-      for (const scenario of selectNativeDispatchCases(dedicatedDispatchCases, 'portfolio-defaults')) await fixture.verify(compactMeasurementCase(scenario))
-    } finally {
-      await fixture.close()
-    }
+    await verifyDispatch(selectNativeDispatchCases(dedicatedDispatchCases, 'portfolio-defaults').map(compactMeasurementCase))
   })
 
   it('reads analytics sources without the per-query breakdown unless asked, forwarding run and class', async () => {
@@ -547,12 +552,7 @@ describe('MCP tool registry', () => {
     expect(tool.description).toContain('`byCategory`, on `ranked` and on every `byProvider` list, counts answers')
     expect(tool.description).toContain('`overall[].count` counts answer-domain pairs instead')
     expect(tool.description).toContain('`lastSweeps` for the newest N sweeps')
-    const fixture = await startNativeMcpDispatchFixture()
-    try {
-      for (const scenario of selectNativeDispatchCases(dedicatedDispatchCases, 'sources-shape')) await fixture.verify(scenario)
-    } finally {
-      await fixture.close()
-    }
+    await verifyDispatch(selectNativeDispatchCases(dedicatedDispatchCases, 'sources-shape'))
   })
 
   it('preserves the API history default and explicit sweep selections for class-scoped sources and landscape', async () => {
@@ -564,21 +564,11 @@ describe('MCP tool registry', () => {
     }
     expect(landscape.description).toContain('observedNamesTotal` counts distinct names, never answers')
     expect(sources.description).toContain('`domainTotal` is distinct domains, never answers or citations')
-    const fixture = await startNativeMcpDispatchFixture()
-    try {
-      for (const scenario of selectNativeDispatchCases(dedicatedDispatchCases, 'latest-selection')) await fixture.verify(scenario)
-    } finally {
-      await fixture.close()
-    }
+    await verifyDispatch(selectNativeDispatchCases(dedicatedDispatchCases, 'latest-selection'))
   })
 
   it('defaults an agent\'s Property and change reads to non-brand without overriding an explicit class', async () => {
-    const fixture = await startNativeMcpDispatchFixture()
-    try {
-      for (const scenario of selectNativeDispatchCases(dedicatedDispatchCases, 'property-defaults')) await fixture.verify(scenario)
-    } finally {
-      await fixture.close()
-    }
+    await verifyDispatch(selectNativeDispatchCases(dedicatedDispatchCases, 'property-defaults'))
   })
 
   it('bounds agent change reads and documents their order, distribution and noise', async () => {
@@ -590,12 +580,7 @@ describe('MCP tool registry', () => {
     for (const phrase of ['largest move first', 'distribution counts every Property', 'withinNoise true means every move was 2 answers or fewer', 'mentionWithinNoise and citationWithinNoise apply the same rule to each signal alone', 'denominatorChanged true means a rate was taken over a different number of answers', 'metricsByClass', 'totalProperties above the rows returned']) {
       expect(tool.description).toContain(phrase)
     }
-    const fixture = await startNativeMcpDispatchFixture()
-    try {
-      for (const scenario of selectNativeDispatchCases(dedicatedDispatchCases, 'changes-bounds')) await fixture.verify(scenario)
-    } finally {
-      await fixture.close()
-    }
+    await verifyDispatch(selectNativeDispatchCases(dedicatedDispatchCases, 'changes-bounds'))
   })
 
   it('routes completeness to data quality and run completeness, never to a run status or doctor', () => {
@@ -626,12 +611,7 @@ describe('MCP tool registry', () => {
   })
 
   it('forwards measurement-plan inputs to the matching ApiClient methods', async () => {
-    const fixture = await startNativeMcpDispatchFixture()
-    try {
-      for (const scenario of selectNativeDispatchCases(dedicatedDispatchCases, 'measurement-wire')) await fixture.verify(compactMeasurementCase(scenario))
-    } finally {
-      await fixture.close()
-    }
+    await verifyDispatch(selectNativeDispatchCases(dedicatedDispatchCases, 'measurement-wire').map(compactMeasurementCase))
   })
 
   it('declares the evidence shape on the property-evidence tool without adding a second tool for it', () => {
@@ -1215,92 +1195,87 @@ describe('MCP tool registry', () => {
 
 describe('MCP tool handlers', () => {
   it('forwards every covered MCP input through the public HTTP client and returns its receipt', async () => {
-    const fixture = await startNativeMcpDispatchFixture()
-    try {
-      const upstreamCases: NativeDispatchCase[] = [
-        {
-          caseId: 'competitors-acknowledge-bulk',
-          tool: 'canonry_competitors_add',
-          channel: 'mcp',
-          input: { project: 'acme', request: { competitors: ['one.example', 'two.example'], acknowledgeBulkAdd: true } },
-          requests: [{
-            method: 'POST', path: '/native-mcp/api/v1/projects/acme/competitors', query: [],
-            body: { competitors: ['one.example', 'two.example'], acknowledgeBulkAdd: true },
-            status: 200, response: [],
-          }],
-          expectedText: [],
-          expectedStructured: { items: [] },
-        },
-        {
-          caseId: 'main-project-update-patch',
-          tool: 'canonry_project_update',
-          channel: 'mcp',
-          input: { project: 'acme', request: { displayName: 'Acme Updated', expectedConfigRevision: 3 } },
-          requests: [{
-            method: 'PATCH', path: '/native-mcp/api/v1/projects/acme', query: [],
-            body: { displayName: 'Acme Updated', expectedConfigRevision: 3 },
-            status: 200, response: { name: 'acme', displayName: 'Acme Updated', configRevision: 4 },
-          }],
-          expectedText: { name: 'acme', displayName: 'Acme Updated', configRevision: 4 },
-          expectedStructured: { name: 'acme', displayName: 'Acme Updated', configRevision: 4 },
-        },
-        {
-          caseId: 'main-feedback',
-          tool: 'canonry_feedback',
-          channel: 'mcp',
-          input: { kind: 'struggle', summary: 'sweep fails on a free Gemini key' },
-          requests: [{
-            method: 'POST', path: '/native-mcp/api/v1/feedback', query: [],
-            body: { kind: 'struggle', summary: 'sweep fails on a free Gemini key' },
-            status: 202, response: { accepted: true, id: 'feedback-1' },
-          }],
-          expectedText: { accepted: true, id: 'feedback-1' },
-          expectedStructured: { accepted: true, id: 'feedback-1' },
-        },
-        {
-          caseId: 'main-traffic-analytics-period',
-          tool: 'canonry_traffic_analytics',
-          channel: 'mcp',
-          input: { project: 'acme', period: 14 },
-          requests: [{
-            method: 'GET', path: '/native-mcp/api/v1/projects/acme/traffic/analytics',
-            query: [['period', '14']], body: null, status: 200, response: { activity: null },
-          }],
-          expectedText: { activity: null },
-          expectedStructured: { activity: null },
-        },
-        {
-          caseId: 'main-traffic-analytics-default',
-          tool: 'canonry_traffic_analytics',
-          channel: 'mcp',
-          input: { project: 'acme' },
-          requests: [{
-            method: 'GET', path: '/native-mcp/api/v1/projects/acme/traffic/analytics',
-            query: [], body: null, status: 200, response: { activity: null },
-          }],
-          expectedText: { activity: null },
-          expectedStructured: { activity: null },
-        },
-        {
-          // A server older than queryClass answers with unclassed rows. The
-          // entry carries no queryClass: null would claim no single class exists.
-          caseId: 'main-queries-add-server-without-class',
-          tool: 'canonry_queries_add',
-          channel: 'mcp',
-          input: { project: 'acme', request: { queries: ['alpha'] } },
-          requests: [{
-            method: 'POST', path: '/native-mcp/api/v1/projects/acme/queries', query: [],
-            body: { queries: ['alpha'] },
-            status: 200, response: [{ id: 'q-1', query: 'alpha', createdAt: '2026-09-01T00:00:00.000Z' }],
-          }],
-          expectedText: { ok: true, queryClasses: [{ query: 'alpha' }] },
-          expectedStructured: { ok: true, queryClasses: [{ query: 'alpha' }] },
-        },
-      ]
-      for (const scenario of selectNativeDispatchCases([...registryDispatchCases, ...upstreamCases])) await fixture.verify(scenario)
-    } finally {
-      await fixture.close()
-    }
+    const upstreamCases: NativeDispatchCase[] = [
+      {
+        caseId: 'competitors-acknowledge-bulk',
+        tool: 'canonry_competitors_add',
+        channel: 'mcp',
+        input: { project: 'acme', request: { competitors: ['one.example', 'two.example'], acknowledgeBulkAdd: true } },
+        requests: [{
+          method: 'POST', path: '/native-mcp/api/v1/projects/acme/competitors', query: [],
+          body: { competitors: ['one.example', 'two.example'], acknowledgeBulkAdd: true },
+          status: 200, response: [],
+        }],
+        expectedText: [],
+        expectedStructured: { items: [] },
+      },
+      {
+        caseId: 'main-project-update-patch',
+        tool: 'canonry_project_update',
+        channel: 'mcp',
+        input: { project: 'acme', request: { displayName: 'Acme Updated', expectedConfigRevision: 3 } },
+        requests: [{
+          method: 'PATCH', path: '/native-mcp/api/v1/projects/acme', query: [],
+          body: { displayName: 'Acme Updated', expectedConfigRevision: 3 },
+          status: 200, response: { name: 'acme', displayName: 'Acme Updated', configRevision: 4 },
+        }],
+        expectedText: { name: 'acme', displayName: 'Acme Updated', configRevision: 4 },
+        expectedStructured: { name: 'acme', displayName: 'Acme Updated', configRevision: 4 },
+      },
+      {
+        caseId: 'main-feedback',
+        tool: 'canonry_feedback',
+        channel: 'mcp',
+        input: { kind: 'struggle', summary: 'sweep fails on a free Gemini key' },
+        requests: [{
+          method: 'POST', path: '/native-mcp/api/v1/feedback', query: [],
+          body: { kind: 'struggle', summary: 'sweep fails on a free Gemini key' },
+          status: 202, response: { accepted: true, id: 'feedback-1' },
+        }],
+        expectedText: { accepted: true, id: 'feedback-1' },
+        expectedStructured: { accepted: true, id: 'feedback-1' },
+      },
+      {
+        caseId: 'main-traffic-analytics-period',
+        tool: 'canonry_traffic_analytics',
+        channel: 'mcp',
+        input: { project: 'acme', period: 14 },
+        requests: [{
+          method: 'GET', path: '/native-mcp/api/v1/projects/acme/traffic/analytics',
+          query: [['period', '14']], body: null, status: 200, response: { activity: null },
+        }],
+        expectedText: { activity: null },
+        expectedStructured: { activity: null },
+      },
+      {
+        caseId: 'main-traffic-analytics-default',
+        tool: 'canonry_traffic_analytics',
+        channel: 'mcp',
+        input: { project: 'acme' },
+        requests: [{
+          method: 'GET', path: '/native-mcp/api/v1/projects/acme/traffic/analytics',
+          query: [], body: null, status: 200, response: { activity: null },
+        }],
+        expectedText: { activity: null },
+        expectedStructured: { activity: null },
+      },
+      {
+        // A server older than queryClass answers with unclassed rows. The
+        // entry carries no queryClass: null would claim no single class exists.
+        caseId: 'main-queries-add-server-without-class',
+        tool: 'canonry_queries_add',
+        channel: 'mcp',
+        input: { project: 'acme', request: { queries: ['alpha'] } },
+        requests: [{
+          method: 'POST', path: '/native-mcp/api/v1/projects/acme/queries', query: [],
+          body: { queries: ['alpha'] },
+          status: 200, response: [{ id: 'q-1', query: 'alpha', createdAt: '2026-09-01T00:00:00.000Z' }],
+        }],
+        expectedText: { ok: true, queryClasses: [{ query: 'alpha' }] },
+        expectedStructured: { ok: true, queryClasses: [{ query: 'alpha' }] },
+      },
+    ]
+    await verifyDispatch(selectNativeDispatchCases([...registryDispatchCases, ...upstreamCases]))
   }, 20_000)
 
   it('preserves completed sitemap results when a later MCP batch is unconfirmed', async () => {
@@ -1502,11 +1477,6 @@ describe('monthly comparison scope parity', () => {
   it('forwards the exact Property, market, provider and location selection through the existing read tool', async () => {
     const tool = canonryMcpTools.find(candidate => candidate.name === 'canonry_visibility_compare')!
     expect(tool.access).toBe('read')
-    const fixture = await startNativeMcpDispatchFixture()
-    try {
-      for (const scenario of selectNativeDispatchCases(dedicatedDispatchCases, 'monthly-wire')) await fixture.verify(scenario)
-    } finally {
-      await fixture.close()
-    }
+    await verifyDispatch(selectNativeDispatchCases(dedicatedDispatchCases, 'monthly-wire'))
   })
 })

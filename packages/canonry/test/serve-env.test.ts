@@ -129,38 +129,66 @@ const SETTINGS: SettingsRow[] = [
 
 interface ProjectSeed { id: string; name: string; createdAt: string }
 interface RunSeed { projectId: string; status: RunStatus; trigger?: RunTrigger }
-interface BannerRow { id: string; projects: ProjectSeed[]; runs?: RunSeed[]; open: string }
+interface BannerRow {
+  id: string
+  host?: string
+  url?: string
+  env?: Record<string, string>
+  config?: Partial<CanonryConfig>
+  notice?: string
+  projects?: ProjectSeed[]
+  runs?: RunSeed[]
+  open?: string
+}
 const JAN1 = '2026-01-01T00:00:00.000Z'
 const JAN2 = '2026-01-02T00:00:00.000Z'
 const JAN3 = '2026-01-03T00:00:00.000Z'
 const ALPHA = { id: 'p1', name: 'alpha', createdAt: JAN1 }
+// A single start gives us the bind, setup policy and onboarding link. Compare
+// their independent expectations on the same persisted history.
 const BANNERS: BannerRow[] = [
-  { id: 'empty', projects: [], open: 'Open http://127.0.0.1:4100/setup to set up your first project: a free Agent Readiness audit scan, then AI Visibility.' },
-  { id: 'unscanned', projects: [{ id: 'p1', name: 'example-com', createdAt: JAN1 }], open: 'Open http://127.0.0.1:4100/setup?project=example-com&onboarding=first-run to run its first Agent Readiness audit scan.' },
-  { id: 'completed', projects: [ALPHA], runs: [{ projectId: 'p1', status: RunStatuses.completed }], open: 'Open http://127.0.0.1:4100' },
-  { id: 'partial', projects: [ALPHA], runs: [{ projectId: 'p1', status: RunStatuses.partial }], open: 'Open http://127.0.0.1:4100' },
-  { id: 'probe', projects: [ALPHA], runs: [{ projectId: 'p1', status: RunStatuses.completed, trigger: RunTriggers.probe }], open: 'Open http://127.0.0.1:4100/setup?project=alpha&onboarding=first-run to run its first Agent Readiness audit scan.' },
-  { id: 'unfinished', projects: [ALPHA], runs: [{ projectId: 'p1', status: RunStatuses.running }], open: 'Open http://127.0.0.1:4100/setup?project=alpha&onboarding=first-run to run its first Agent Readiness audit scan.' },
-  { id: 'chronological-unscanned', projects: [{ id: 'p3', name: 'aardvark', createdAt: JAN3 }, { id: 'p2', name: 'bravo', createdAt: JAN2 }, ALPHA], runs: [{ projectId: 'p1', status: RunStatuses.completed }], open: 'Open http://127.0.0.1:4100/setup?project=bravo to run its first Agent Readiness audit scan.' },
-  { id: 'name-tie-unscanned', projects: [{ id: 'p2', name: 'bravo', createdAt: JAN2 }, { id: 'p1', name: 'alpha', createdAt: JAN2 }, { id: 'p3', name: 'zulu', createdAt: JAN1 }], runs: [{ projectId: 'p3', status: RunStatuses.completed }], open: 'Open http://127.0.0.1:4100/setup?project=alpha to run its first Agent Readiness audit scan.' },
-]
-const WARNS = [
-  { id: 'wildcard-ipv4', host: '0.0.0.0', url: 'http://127.0.0.1:4100', warn: true, token: false },
-  { id: 'wildcard-ipv6', host: '::', url: 'http://[::1]:4100', warn: true, token: false },
-  { id: 'bracketed-wildcard-ipv6', host: '[::]', url: 'http://[::1]:4100', warn: true, token: false },
-  { id: 'lan-ipv4', host: '192.168.1.10', url: 'http://192.168.1.10:4100', warn: true, token: false },
-  { id: 'loopback-ipv4', host: '127.0.0.1', url: 'http://127.0.0.1:4100', warn: false, token: true },
-  { id: 'loopback-ipv6', host: '::1', url: 'http://[::1]:4100', warn: false, token: true },
-  { id: 'localhost', host: 'localhost', url: 'http://localhost:4100', warn: false, token: true },
-]
-// A loopback bind still needs the root key once config names another way in.
-const CONFIGURED_WARNS: Array<{ id: string; args?: string[]; env?: Record<string, string>; config?: Partial<CanonryConfig>; notice?: string; token?: boolean }> = [
+  { id: 'wildcard-ipv4', host: '0.0.0.0', notice: WARN },
+  { id: 'wildcard-ipv6', host: '::', url: 'http://[::1]:4100', notice: WARN },
+  { id: 'bracketed-wildcard-ipv6', host: '[::]', url: 'http://[::1]:4100', notice: WARN },
+  {
+    id: 'lan-ipv4-unscanned', host: '192.168.1.10', url: 'http://192.168.1.10:4100', notice: WARN,
+    projects: [{ id: 'p1', name: 'example-com', createdAt: JAN1 }],
+    open: 'Open http://192.168.1.10:4100/setup?project=example-com&onboarding=first-run to run its first Agent Readiness audit scan.',
+  },
+  { id: 'loopback-ipv4-empty', host: '127.0.0.1' },
+  {
+    id: 'loopback-ipv6-completed', host: '::1', url: 'http://[::1]:4100',
+    projects: [ALPHA], runs: [{ projectId: 'p1', status: RunStatuses.completed }], open: 'Open http://[::1]:4100',
+  },
+  {
+    id: 'localhost-partial', host: 'localhost', url: 'http://localhost:4100',
+    projects: [ALPHA], runs: [{ projectId: 'p1', status: RunStatuses.partial }], open: 'Open http://localhost:4100',
+  },
+  {
+    id: 'probe-and-unfinished-do-not-count', projects: [ALPHA],
+    runs: [
+      { projectId: 'p1', status: RunStatuses.completed, trigger: RunTriggers.probe },
+      { projectId: 'p1', status: RunStatuses.running },
+    ],
+    open: 'Open http://127.0.0.1:4100/setup?project=alpha&onboarding=first-run to run its first Agent Readiness audit scan.',
+  },
+  {
+    id: 'earliest-unscanned-then-name',
+    projects: [
+      { id: 'p4', name: 'aardvark', createdAt: JAN3 },
+      { id: 'p3', name: 'charlie', createdAt: JAN2 },
+      { id: 'p2', name: 'bravo', createdAt: JAN2 },
+      ALPHA,
+    ],
+    runs: [{ projectId: 'p1', status: RunStatuses.completed }],
+    open: 'Open http://127.0.0.1:4100/setup?project=bravo to run its first Agent Readiness audit scan.',
+  },
+  // A loopback bind still needs the root key once config names another way in.
   { id: 'external-public-url', config: { publicUrl: 'https://canonry.example.com' }, notice: CONFIG_WARN },
   { id: 'external-api-url', config: { apiUrl: 'https://canonry.example.com' }, notice: CONFIG_WARN },
   { id: 'trusted-proxy', env: { CANONRY_TRUST_PROXY: 'loopback' }, notice: CONFIG_WARN },
-  { id: 'loopback-public-url', config: { publicUrl: 'http://localhost:4100' }, token: true },
-  // The bind is the first reason, and the only one printed.
-  { id: 'wildcard-bind-external-public-url', args: ['--host', '0.0.0.0'], config: { publicUrl: 'https://canonry.example.com' }, notice: WARN },
+  { id: 'loopback-public-url', config: { publicUrl: 'http://localhost:4100' } },
+  { id: 'wildcard-bind-precedes-public-url', host: '0.0.0.0', config: { publicUrl: 'https://canonry.example.com' }, notice: WARN },
 ]
 
 /**
@@ -170,7 +198,7 @@ const CONFIGURED_WARNS: Array<{ id: string; args?: string[]; env?: Record<string
  * place instead of an exact string. A project that already has a site audit
  * opens the dashboard root, and the token rides on that URL the same way.
  */
-function expectOpenLine(line: string | undefined, open: string, token = true) {
+function expectOpenLine(line: string | undefined, open: string, token: boolean) {
   if (!token) {
     expect(line).toBe(open)
     return
@@ -304,30 +332,15 @@ it.each(SETTINGS)('CLI serve resolves settings: $id', async row => {
   else expect(browserConfig).not.toHaveProperty('embed')
 }, 20_000)
 
-it.each(BANNERS)('CLI serve reads persisted onboarding state: $id', async row => {
-  const { lines } = await startNative({ seed: row })
-  expect(native.binds).toEqual([{ host: '127.0.0.1', port: 4100 }])
-  expect(lines).toHaveLength(3)
-  expect(lines[0]).toBe('\nCanonry server running at http://127.0.0.1:4100')
-  expectOpenLine(lines[1], row.open)
-  expect(lines[2]).toBe('Press Ctrl+C to stop.\n')
-}, 20_000)
-
-it.each(WARNS)('CLI serve reports bind setup guidance: $id', async row => {
-  const { lines } = await startNative({ args: ['--host', row.host] })
-  expect(native.binds).toEqual([{ host: row.host, port: 4100 }])
-  expect(lines).toHaveLength(row.warn ? 4 : 3)
-  expect(lines[0]).toBe(`\nCanonry server running at ${row.url}`)
-  expectOpenLine(lines[1], `Open ${row.url}/setup to set up your first project: a free Agent Readiness audit scan, then AI Visibility.`, row.token)
-  if (row.warn) expect(lines[2]).toBe(WARN)
-  expect(lines[row.warn ? 3 : 2]).toBe('Press Ctrl+C to stop.\n')
-}, 20_000)
-
-it.each(CONFIGURED_WARNS)('CLI serve reports configured setup guidance: $id', async row => {
-  const { lines } = await startNative({ args: row.args, env: row.env, config: row.config })
+it.each(BANNERS)('CLI serve reports bind policy and persisted onboarding state: $id', async row => {
+  const { lines } = await startNative({
+    args: row.host ? ['--host', row.host] : undefined, env: row.env, config: row.config, seed: row,
+  })
+  const url = row.url ?? 'http://127.0.0.1:4100'
+  expect(native.binds).toEqual([{ host: row.host ?? '127.0.0.1', port: 4100 }])
   expect(lines).toHaveLength(row.notice ? 4 : 3)
-  expect(lines[0]).toBe('\nCanonry server running at http://127.0.0.1:4100')
-  expectOpenLine(lines[1], 'Open http://127.0.0.1:4100/setup to set up your first project: a free Agent Readiness audit scan, then AI Visibility.', row.token ?? false)
+  expect(lines[0]).toBe(`\nCanonry server running at ${url}`)
+  expectOpenLine(lines[1], row.open ?? `Open ${url}/setup to set up your first project: a free Agent Readiness audit scan, then AI Visibility.`, !row.notice)
   if (row.notice) expect(lines[2]).toBe(row.notice)
-  expect(lines[row.notice ? 3 : 2]).toBe('Press Ctrl+C to stop.\n')
+  expect(lines.at(-1)).toBe('Press Ctrl+C to stop.\n')
 }, 20_000)

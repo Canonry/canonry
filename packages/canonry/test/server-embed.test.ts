@@ -138,12 +138,8 @@ describe('server embed mode (#716)', () => {
     }
   })
 
-  it.each([
-    { projectTabs: ['report'] },
-    { projectTabs: ['report', 'overview'] },
-    { projectTabs: ['technical-aeo', 'report'], basePath: '/canonry/' },
-  ])('refuses to boot a retired Report embed instead of silently granting overview: %j', async ({ projectTabs, basePath }) => {
-    await expect(buildServer({ enabled: true, projectTabs }, true, { basePath }))
+  it('refuses to boot a mounted dashboard with a retired Report grant', async () => {
+    await expect(buildServer({ enabled: true, projectTabs: ['technical-aeo', 'report'] }, true, { basePath: '/canonry/' }))
       .rejects.toThrow('The report embed tab has been retired')
   })
 
@@ -263,32 +259,6 @@ describe('server embed mode (#716)', () => {
     }
   })
 
-  it('dashboard.requirePassword=false skips the browser password gate without requiring embed mode', async () => {
-    const { app, cleanup } = await buildServer(undefined, true, {
-      dashboard: { requirePassword: false },
-    })
-    try {
-      const res = await app.inject({ method: 'GET', url: '/api/v1/session' })
-      expect(res.statusCode).toBe(200)
-      expect(JSON.parse(res.body)).toEqual({ authenticated: true, setupRequired: false })
-    } finally {
-      await cleanup()
-    }
-  })
-
-  it('CANONRY_DASHBOARD_REQUIRE_PASSWORD overrides config for container deploys', async () => {
-    process.env.CANONRY_DASHBOARD_REQUIRE_PASSWORD = '0'
-    const { app, cleanup } = await buildServer(undefined, true, {
-      dashboard: { requirePassword: true },
-    })
-    try {
-      const res = await app.inject({ method: 'GET', url: '/api/v1/session' })
-      expect(JSON.parse(res.body)).toEqual({ authenticated: true, setupRequired: false })
-    } finally {
-      await cleanup()
-    }
-  })
-
   // Stage different opt-outs together so a setting wired to its neighbour,
   // or one setting replacing the whole dashboard block, changes the response.
   it.each([
@@ -299,13 +269,13 @@ describe('server embed mode (#716)', () => {
       expected: { dashboard: { showResourceLinks: false }, research: { allowViewers: true, viewerDailyRunLimit: 7 } },
     },
     {
-      name: 'viewer research and feedback enabled by environment, update opt-out preserved',
+      name: 'environment enables research and feedback, disables password and preserves update opt-out',
       env: {
-        CANONRY_DASHBOARD_SHOW_RESOURCE_LINKS: '0', CANONRY_DASHBOARD_SHOW_FEEDBACK: '1',
+        CANONRY_DASHBOARD_REQUIRE_PASSWORD: '0', CANONRY_DASHBOARD_SHOW_RESOURCE_LINKS: '0', CANONRY_DASHBOARD_SHOW_FEEDBACK: '1',
         CANONRY_RESEARCH_ALLOW_VIEWERS: 'true', CANONRY_RESEARCH_VIEWER_DAILY_RUN_LIMIT: '9',
       },
       config: {
-        dashboard: { showResourceLinks: true, showFeedback: false, showUpdateNotification: false },
+        dashboard: { requirePassword: true, showResourceLinks: true, showFeedback: false, showUpdateNotification: false },
         research: { allowViewers: false, viewerDailyRunLimit: 3 },
       },
       expected: { dashboard: { showResourceLinks: false, showUpdateNotification: false }, research: { allowViewers: true, viewerDailyRunLimit: 9 } },
@@ -317,15 +287,22 @@ describe('server embed mode (#716)', () => {
       expected: { dashboard: { showFeedback: false, showUpdateNotification: false } },
     },
     {
-      name: 'feedback disabled by environment',
+      name: 'feedback disabled by environment and password disabled in config',
       env: { CANONRY_DASHBOARD_SHOW_FEEDBACK: '0' },
-      config: { dashboard: { showFeedback: true } },
+      config: { dashboard: { requirePassword: false, showFeedback: true } },
       expected: { dashboard: { showFeedback: false } },
     },
   ])('bootstraps dashboard and deep links with $name', async ({ env, config, expected }) => {
     Object.assign(process.env, env)
     const { app, cleanup } = await buildServer(undefined, true, config)
     try {
+      // Both a saved opt-out and an environment override bypass the password
+      // gate on these non-embed installs. Neither should expose it in the HTML.
+      if ('requirePassword' in config.dashboard) {
+        const session = await app.inject({ method: 'GET', url: '/api/v1/session' })
+        expect(session.statusCode).toBe(200)
+        expect(session.json()).toEqual({ authenticated: true, setupRequired: false })
+      }
       for (const url of ['/', '/projects/acme', '/settings']) {
         const response = await app.inject({ method: 'GET', url })
         expect(response.statusCode).toBe(200)
@@ -419,17 +396,14 @@ describe('server embed mode (#716)', () => {
     { legacyConfig: null, expected: [] },
     { legacyConfig: false, expected: [] },
     { legacyConfig: true, expected: ['answer-visibility'] },
-    { legacyEnv: 'invalid', legacyConfig: true, expected: ['answer-visibility'] },
-    { configured: null, expected: [] },
-    { configured: ['site-audit', 'site-audit'], expected: ['site-audit'] },
+    { legacyEnv: 'invalid', configured: null, legacyConfig: true, expected: ['answer-visibility'] },
+    { configured: ['site-audit', 'site-audit'], integrations: ['ga-sync'], expected: ['site-audit', 'ga-sync'] },
     { configured: ['answer-visibility', 'site-audit'], expected: ['answer-visibility', 'site-audit'] },
     { configured: [], legacyConfig: true, expected: [] },
-    { configured: ['site-audit'], integrations: ['ga-sync'], expected: ['site-audit', 'ga-sync'] },
     { configured: [], integrations: ['ga-sync'], legacyConfig: true, expected: ['ga-sync'] },
-    { configured: ['site-audit'], legacyConfig: true, expected: ['site-audit'] },
     { env: ' answer-visibility, site-audit ', configured: [], expected: ['answer-visibility', 'site-audit'] },
     { env: 'site-audit', legacyEnv: '1', configured: ['answer-visibility'], integrations: ['ga-sync'], expected: ['site-audit'] },
-    { env: ' ', configured: ['site-audit'], expected: ['site-audit'] },
+    { env: ' ', configured: ['site-audit'], legacyConfig: true, expected: ['site-audit'] },
     { legacyEnv: '1', legacyConfig: false, configured: ['site-audit'], expected: ['answer-visibility'] },
     { legacyEnv: '0', legacyConfig: true, configured: ['site-audit'], expected: [] },
   ])('managed run kinds resolve env over config without changing unset injection: %j', async ({ env, legacyEnv, configured, legacyConfig, integrations, expected }) => {
@@ -477,15 +451,18 @@ describe('server embed mode (#716)', () => {
   })
 
   it('ON + origins: exact frame-ancestors header on the root AND on a deep-link fallback', async () => {
-    const { app, apiKey, cleanup } = await buildServer({ enabled: true, allowOrigins: ['https://host.example'] })
+    const { app, apiKey, cleanup } = await buildServer({
+      enabled: true, allowOrigins: ['https://host.example', 'https://second.example'], views: ['overview'],
+    })
     try {
       const root = await app.inject({ method: 'GET', url: '/' })
       expect(root.statusCode).toBe(200)
-      expect(root.headers['content-security-policy']).toBe('frame-ancestors https://host.example')
+      expect(root.headers['content-security-policy']).toBe('frame-ancestors https://host.example https://second.example')
       expect(root.headers['x-frame-options']).toBeUndefined()
       // The injected client block opts the SPA into chromeless render.
       expect(root.body).toContain('"embed":{"enabled":true')
       expect(root.body).toContain('"projectTabs":["overview"]')
+      expect(root.body).toContain('"views":["overview"]')
       expect(root.body).not.toContain('"theme"')
       // No 'unsafe-inline' is forced — the inline config script still ships.
       expect(injectedConfig(root.body)).not.toHaveProperty('build')
@@ -495,7 +472,7 @@ describe('server embed mode (#716)', () => {
       // which must carry the SAME framing header.
       const deep = await app.inject({ method: 'GET', url: '/projects/acme' })
       expect(deep.statusCode).toBe(200)
-      expect(deep.headers['content-security-policy']).toBe('frame-ancestors https://host.example')
+      expect(deep.headers['content-security-policy']).toBe('frame-ancestors https://host.example https://second.example')
       expect(injectedConfig(deep.body)).not.toHaveProperty('build')
 
       // Only HTML documents should carry the framing policy.
@@ -515,31 +492,6 @@ describe('server embed mode (#716)', () => {
     }
   })
 
-  it('ON + multiple origins: space-joined header value', async () => {
-    const { app, cleanup } = await buildServer({
-      enabled: true,
-      allowOrigins: ['https://a.example', 'https://b.example'],
-    })
-    try {
-      const res = await app.inject({ method: 'GET', url: '/' })
-      expect(res.headers['content-security-policy']).toBe(
-        'frame-ancestors https://a.example https://b.example',
-      )
-    } finally {
-      await cleanup()
-    }
-  })
-
-  it("ON + no origins: fails closed to frame-ancestors 'none'", async () => {
-    const { app, cleanup } = await buildServer({ enabled: true })
-    try {
-      const res = await app.inject({ method: 'GET', url: '/' })
-      expect(res.headers['content-security-policy']).toBe("frame-ancestors 'none'")
-    } finally {
-      await cleanup()
-    }
-  })
-
   it('ON + only-invalid origins: fails closed (never an empty directive)', async () => {
     const { app, cleanup } = await buildServer({
       enabled: true,
@@ -548,20 +500,6 @@ describe('server embed mode (#716)', () => {
     try {
       const res = await app.inject({ method: 'GET', url: '/' })
       expect(res.headers['content-security-policy']).toBe("frame-ancestors 'none'")
-    } finally {
-      await cleanup()
-    }
-  })
-
-  it('ON: injects views in the client block when configured', async () => {
-    const { app, cleanup } = await buildServer({
-      enabled: true,
-      allowOrigins: ['https://host.example'],
-      views: ['overview'],
-    })
-    try {
-      const res = await app.inject({ method: 'GET', url: '/' })
-      expect(res.body).toContain('"views":["overview"]')
     } finally {
       await cleanup()
     }
@@ -621,7 +559,7 @@ describe('server embed mode (#716)', () => {
   })
 
   it('escapes embed headers and scopes theme, token and query limits to one document', async () => {
-    const { app, cleanup } = await buildServer({ enabled: true, allowOrigins: ['https://host.example'] })
+    const { app, cleanup } = await buildServer({ enabled: true })
     try {
       const payload = '</script><img src=x onerror=alert(1)>'
       for (const [name, value] of Object.entries({
@@ -642,6 +580,7 @@ describe('server embed mode (#716)', () => {
           'x-canonry-embed-render-token': 'render.jwt.token',
         },
       })
+      expect(scoped.headers['content-security-policy']).toBe("frame-ancestors 'none'")
       expect(scoped.body).toContain('"theme":{"mode":"light"}')
       expect(scoped.body).not.toContain('"font"')
       expect(scoped.body).toContain('"renderToken":"render.jwt.token"')
