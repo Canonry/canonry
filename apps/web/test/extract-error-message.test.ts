@@ -26,8 +26,9 @@ describe('extractErrorMessage', () => {
     expect(extractErrorMessage({ error: 'plain forbidden' })).toBe('plain forbidden')
   })
 
-  test('stringifies a non-error object with no recognizable shape', () => {
-    expect(extractErrorMessage({ nope: true })).toBe('[object Object]')
+  test('preserves flat refusal fields without coercing a server object to text', () => {
+    const fields = { code: 'FORBIDDEN', details: { reason: 'gsc-api-disabled' } }
+    expect(extractApiErrorInfo({ ...fields, toString: 'unavailable' })).toEqual({ ...fields, message: 'Request failed' })
   })
 
   test('stringifies null and undefined', () => {
@@ -65,6 +66,7 @@ describe('extractApiErrorInfo', () => {
       details = 'not-an-object'
     }
     expect(extractApiErrorInfo(new ApiError('nope')).details).toBeUndefined()
+    expect(extractApiErrorInfo({ error: { code: 'FORBIDDEN', details: ['invalid'] } }).details).toBeUndefined()
   })
 
   test('falls back to String() for unrecognized values', () => {
