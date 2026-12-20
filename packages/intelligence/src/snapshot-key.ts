@@ -12,6 +12,12 @@ export function snapshotKey(snap: Pick<Snapshot, 'query' | 'provider' | 'locatio
   return JSON.stringify([snap.query, snap.provider, snap.location ?? null])
 }
 
+// Provider routes and queries can both contain colons. First citations,
+// pickups and causes intentionally group locations within the same pair.
+export function queryProviderKey(snap: Pick<Snapshot, 'query' | 'provider'>): string {
+  return JSON.stringify([snap.query, snap.provider])
+}
+
 export function sameRunLocation(current: string | null | undefined, previous: string | null | undefined): boolean {
   return (current ?? null) === (previous ?? null)
 }

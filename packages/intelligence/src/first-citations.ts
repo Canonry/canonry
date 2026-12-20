@@ -1,5 +1,5 @@
 import type { RunData, FirstCitation } from './types.js'
-import { gainDetector } from './snapshot-key.js'
+import { gainDetector, queryProviderKey } from './snapshot-key.js'
 
 /**
  * A first-citation is a (query, provider) pair where the query had **no
@@ -18,7 +18,7 @@ export function detectFirstCitations(currentRun: RunData, previousRun: RunData):
   const seen = new Set<string>()
   for (const snap of currentRun.snapshots) {
     if (!gained(snap.query, snap.cited)) continue
-    const key = `${snap.query}:${snap.provider}`
+    const key = queryProviderKey(snap)
     if (seen.has(key)) continue
     seen.add(key)
     result.push({

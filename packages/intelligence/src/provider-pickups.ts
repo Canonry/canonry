@@ -1,5 +1,5 @@
 import type { RunData, ProviderPickup } from './types.js'
-import { gainDetector } from './snapshot-key.js'
+import { gainDetector, queryProviderKey } from './snapshot-key.js'
 
 /**
  * A provider-pickup is a (query, provider) pair where:
@@ -14,7 +14,7 @@ export function detectProviderPickups(currentRun: RunData, previousRun: RunData)
   // "This provider STARTED citing" requires the baseline to have asked this
   // provider this query and been told no. If its call errored there is no row,
   // and no row is not a no. See `observation-coverage.ts`.
-  const gained = gainDetector(previousRun, snap => `${snap.query}:${snap.provider}`)
+  const gained = gainDetector(previousRun, queryProviderKey)
   const previousCitedQueries = new Set<string>()
   for (const snap of previousRun.snapshots) {
     if (snap.cited === true) previousCitedQueries.add(snap.query)
@@ -24,7 +24,7 @@ export function detectProviderPickups(currentRun: RunData, previousRun: RunData)
   const seen = new Set<string>()
   for (const snap of currentRun.snapshots) {
     if (!previousCitedQueries.has(snap.query)) continue
-    const key = `${snap.query}:${snap.provider}`
+    const key = queryProviderKey(snap)
     if (!gained(key, snap.cited)) continue
     if (seen.has(key)) continue
     seen.add(key)

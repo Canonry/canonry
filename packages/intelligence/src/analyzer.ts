@@ -1,3 +1,4 @@
+import { queryProviderKey } from './snapshot-key.js'
 import { detectRegressions } from './regressions.js'
 import { detectGains } from './gains.js'
 import { detectFirstCitations } from './first-citations.js'
@@ -50,10 +51,10 @@ export function analyzeRuns(
     // analyzeCause still decides which evidence wins across locations.
     const evidence = new Map<string, { regression: Regression; snapshots: Snapshot[] }>()
     for (const regression of regressions) {
-      evidence.set(`${regression.query}:${regression.provider}`, { regression, snapshots: [] })
+      evidence.set(queryProviderKey(regression), { regression, snapshots: [] })
     }
     for (const snap of currentRun.snapshots) {
-      evidence.get(`${snap.query}:${snap.provider}`)?.snapshots.push(snap)
+      evidence.get(queryProviderKey(snap))?.snapshots.push(snap)
     }
     for (const [key, { regression, snapshots }] of evidence) {
       causes.set(key, analyzeCause(regression, snapshots))

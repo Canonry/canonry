@@ -92,18 +92,25 @@ describe('citation transitions require measured evidence', () => {
 
   it('reports a first citation once per provider even when a query has duplicate answers', () => {
     const query = 'roof coating'
-    const previous = run('r1', ['gemini', 'claude', 'openai'].map(provider => ({ query, provider, cited: false })))
+    const route = { query, provider: 'openrouter:openai/gpt-5:gemini' }
+    const sibling = { query: query + ':openrouter:openai/gpt-5', provider: 'gemini' }
+    const previous = run('r1', [
+      { ...route, cited: false }, { ...sibling, cited: false }, { query, provider: 'claude', cited: false },
+    ])
     const current = run('r2', [
-      { query, provider: 'gemini', cited: true, citationUrl: 'https://example.com/roof' },
-      { query, provider: 'openai', cited: false },
+      { ...route, cited: true, citationUrl: 'https://example.com/roof' },
+      { ...sibling, cited: true },
       { query, provider: 'claude', cited: true },
       { query, provider: 'claude', cited: true },
     ])
-
-    expect(detectFirstCitations(current, previous)).toEqual([
-      { query, provider: 'gemini', citationUrl: 'https://example.com/roof', runId: 'r2' },
+    const expected = [
+      { ...route, citationUrl: 'https://example.com/roof', runId: 'r2' },
+      { ...sibling, runId: 'r2' },
       { query, provider: 'claude', runId: 'r2' },
-    ])
+    ]
+    expect(detectFirstCitations(current, previous)).toEqual(expected)
+    previous.snapshots.push({ query, provider: 'openai', cited: true }, { query: sibling.query, provider: 'openai', cited: true })
+    expect(detectProviderPickups(current, previous)).toEqual(expected)
   })
 
   it('requires matching run and snapshot locations for both gains and losses', () => {
