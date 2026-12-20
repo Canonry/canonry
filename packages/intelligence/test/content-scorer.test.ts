@@ -11,6 +11,7 @@ const baseInput = {
   citationCount: 0,
   ourCitedRate: 0,
   action: 'create' as const,
+  hasPage: false,
   position: null,
 }
 

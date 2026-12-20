@@ -34,6 +34,7 @@ export interface ScorerInput {
 
   // Action context (for gap severity + driver labeling)
   action: ContentAction | null
+  hasPage: boolean
   position: number | null
 }
 
@@ -123,7 +124,7 @@ function buildDrivers(input: ScorerInput): string[] {
     drivers.push(`missed in ${formatPercent(clamp01(input.recentMissRate))} of recent runs`)
   }
 
-  if (input.action === 'create' && input.position === null) {
+  if (input.action === 'create' && !input.hasPage) {
     drivers.push('no existing page')
   }
 

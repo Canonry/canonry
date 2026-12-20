@@ -174,7 +174,8 @@ export function buildContentTargetRows(input: OrchestratorInput): ContentTargetR
       citationCount: cq.competitorCitationCount,
       ourCitedRate: cq.ourCitedRate,
       action,
-      position: ourPage?.position ?? null,
+      hasPage: ourPage !== null,
+      position: ourPage?.source === 'gsc' ? ourPage.position : null,
     })
 
     const actionConfidence = calculateActionConfidence({
