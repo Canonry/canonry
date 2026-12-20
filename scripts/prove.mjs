@@ -8,6 +8,7 @@ import { dafny } from './proofs/dafny.mjs'
 import { referralClaims } from './proofs/referrals.mjs'
 import { proveEquivalences } from './proofs/smt.mjs'
 import { rules } from './proofs/rules.mjs'
+import { trafficPathClaims } from './proofs/traffic-paths.mjs'
 import { translate } from './proofs/translate.mjs'
 
 const obligations = new Map(rules.map(({ name, id = name, ensures }) => [id, ensures.length]))
@@ -16,7 +17,7 @@ assert.equal(obligations.size, rules.length, 'Duplicate proof names')
 const total = rules.reduce((sum, rule) => sum + rule.ensures.length, 0)
 console.log(`[prove] ${rules.length} production decisions, ${total} postconditions`)
 const verifier = dafny()
-proveEquivalences(verifier, referralClaims())
+proveEquivalences(verifier, [...referralClaims(), ...trafficPathClaims()])
 const compiler = fileURLToPath(new URL('../node_modules/lemmascript/tools/dist/lsc.js', import.meta.url))
 const cwd = mkdtempSync(join(tmpdir(), 'canonry-proof-'))
 try {

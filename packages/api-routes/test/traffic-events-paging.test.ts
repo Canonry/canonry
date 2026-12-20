@@ -163,14 +163,14 @@ describe('traffic events paging, filters and groups', () => {
     crawler(1, 'gptbot', '/blogXY/one', 1)
     crawler(1, 'gptbot', '/About', 1)
     crawler(1, 'gptbot', '/about/team', 1)
-    crawler(1, 'gptbot', '/products', 1)
-    crawler(1, 'gptbot', '/products/a', 1)
-    crawler(1, 'gptbot', '/productsale', 1)
+    crawler(1, 'gptbot', '/🚲products', 1)
+    crawler(1, 'gptbot', '/🚲products/a', 1)
+    crawler(1, 'gptbot', '/🚲productsale', 1)
     const paths = async (path: string) =>
       ((await read(`${window}&path=${encodeURIComponent(path)}`)).json().events as EventRow[]).map((row) => row.pathNormalized).sort()
     expect(await paths('/blog%_')).toEqual(['/blog%_/one'])
     expect(await paths('/about')).toEqual(['/about/team'])
-    expect(await paths('/products/')).toEqual(['/products', '/products/a'])
+    expect(await paths('/🚲products/')).toEqual(['/🚲products', '/🚲products/a'])
     expect((await paths('/')).length).toBe(7)
   })
 

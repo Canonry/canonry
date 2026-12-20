@@ -122,7 +122,10 @@ row on which the query and the contract disagree. AI and social arrivals
 exclude redirect hops and asset paths. The underscore in `/_next/static/`
 is literal. The proof covers arbitrary integer statuses and ASCII-folded
 paths without embedded NUL, assuming non-null schema columns and SQLite's
-default `LIKE` semantics. Unsupported SQL or an inconclusive solver fails
+default `LIKE` semantics. Traffic path filters use SQLite character counts
+for both the prefix and the stored path. The prefix proof covers arbitrary
+Unicode strings after normalization, including supplementary characters.
+Unsupported SQL or an inconclusive solver fails
 the gate. The route tests still check persistence and aggregation in SQLite.
 
 Add an independent contract for the production function to
