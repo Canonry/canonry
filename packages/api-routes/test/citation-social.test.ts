@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
+import { useSharedRouteFixture } from './route-fixture.js'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { auditLog, citedSourceDetails, competitors, createClient, projects, queries, querySnapshots, runs, sourceOwners } from '@canonry/canonry-db'
 import {
@@ -137,7 +138,7 @@ describe('cited social posts and source owners', () => {
     return { older, latest }
   }
 
-  beforeEach(async () => {
+  beforeAll(async () => {
     db = createTestDatabase()
     projectId = crypto.randomUUID()
     db.insert(projects).values({ id: projectId, name: 'northwind', displayName: 'Northwind Outfitters', canonicalDomain: 'northwind-outfitters.example', country: 'US', language: 'en', providers: ['gemini', 'openai'], createdAt: at(30), updatedAt: at(30) }).run()
@@ -148,10 +149,6 @@ describe('cited social posts and source owners', () => {
       db.insert(queries).values({ id, projectId, query, createdAt: at(30) }).run()
       queryIds[query] = id
     }
-    youtube = {}
-    youtubeCalls = []
-    clock = now
-    youtubeLatencyMs = 0
     const fetchImpl = (async (input: string | URL | Request) => {
       const requested = new URL(String(input))
       expect(`${requested.origin}${requested.pathname}`).toBe('https://www.youtube.com/oembed')
@@ -167,7 +164,13 @@ describe('cited social posts and source owners', () => {
     await app.register(apiRoutes, { db, skipAuth: true, citedSourceLookup: { fetchImpl, sleep: async () => {}, now: () => clock } })
     await app.ready()
   })
-  afterEach(async () => { await app.close(); db.$client.close() })
+  useSharedRouteFixture(() => ({ app, db }))
+  beforeEach(() => {
+    youtube = {}
+    youtubeCalls = []
+    clock = now
+    youtubeLatencyMs = 0
+  })
 
   it('reads one row per video, thread or post however it was linked, with its title, channel and owner', async () => {
     const { older, latest } = seedSweeps()

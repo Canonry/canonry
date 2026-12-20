@@ -1,7 +1,8 @@
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
 import { desc, eq } from 'drizzle-orm'
-import { afterEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, onTestFinished } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import {
   buildProviderRunError,
   canonicalMeasurementPlanJson,
@@ -43,12 +44,15 @@ type Outcome = {
   skipped?: Record<string, ProviderAccountStreak>
 }
 
-const harnesses: Array<{ close: () => Promise<void> }> = []
-afterEach(async () => {
-  for (const h of harnesses.splice(0)) await h.close()
-})
+interface HostOptions { locations?: boolean; projectProviders?: string[]; runnableProviders?: string[] }
 
-async function harness(options: { locations?: boolean; projectProviders?: string[]; runnableProviders?: string[] } = {}) {
+async function customHost(options: HostOptions) {
+  const h = await harness(options)
+  onTestFinished(async () => { await h.app.close(); h.db.$client.close() })
+  return h
+}
+
+async function harness(options: HostOptions = {}) {
   const db = createTestDatabase()
   const created: string[] = []
   const app = Fastify()
@@ -59,7 +63,6 @@ async function harness(options: { locations?: boolean; projectProviders?: string
     onRunCreated: runId => { created.push(runId) },
   })
   await app.ready()
-  harnesses.push({ close: async () => { await app.close(); db.$client.close() } })
 
   const project = await app.inject({
     method: 'PUT',
@@ -134,9 +137,14 @@ function streakOver(code: ProviderAccountStreak['code'], failures: ReadonlyArray
 
 type Harness = Awaited<ReturnType<typeof harness>>
 
+let shared: Harness
+beforeAll(async () => { shared = await harness() })
+useSharedRouteFixture(() => shared)
+beforeEach(() => { shared.created.length = 0 })
+
 describe('run admission after provider account failures', () => {
   it('previews only runnable requests while preserving held planned slots and the same launch decision', async () => {
-    const h = await harness()
+    const h = shared
     h.seed(h.openaiFailures(PROVIDER_ACCOUNT_FAILURE_STREAK))
     const response = await h.app.inject({ method: 'GET', url: '/api/v1/projects/acme/run-preview' })
     expect(response.statusCode, response.body).toBe(200)
@@ -157,7 +165,7 @@ describe('run admission after provider account failures', () => {
   it('shares an OpenRouter account hold across model routes and releases it after another route answers', async () => {
     const oldRoute = 'openrouter:google/gemini-2.5-flash'
     const nextRoute = 'openrouter:anthropic/claude-sonnet-4.6'
-    const h = await harness({ projectProviders: [nextRoute], runnableProviders: ['openrouter'] })
+    const h = await customHost({ projectProviders: [nextRoute], runnableProviders: ['openrouter'] })
     h.seed(h.accountFailures(PROVIDER_ACCOUNT_FAILURE_STREAK, [[oldRoute, '402 insufficient credits']]))
     const refused = await h.trigger()
     expect(refused.statusCode, refused.body).toBe(422)
@@ -171,7 +179,7 @@ describe('run admission after provider account failures', () => {
   })
 
   it('refuses a run once every provider failed each of the last runs on its account, and force overrides', async () => {
-    const h = await harness()
+    const h = shared
     const newest = h.seed(h.accountFailures(PROVIDER_ACCOUNT_FAILURE_STREAK))
 
     const refused = await h.trigger()
@@ -195,7 +203,7 @@ describe('run admission after provider account failures', () => {
   it('refuses even when the project lists a provider this host cannot run', async () => {
     // The runner drops perplexity without recording an error, so it never
     // appears among the failures; it must not keep the run admissible.
-    const h = await harness({ projectProviders: ['claude', 'openai', 'perplexity'] })
+    const h = await customHost({ projectProviders: ['claude', 'openai', 'perplexity'] })
     h.seed(h.accountFailures(PROVIDER_ACCOUNT_FAILURE_STREAK))
     const refused = await h.trigger()
     expect(refused.statusCode).toBe(422)
@@ -203,7 +211,7 @@ describe('run admission after provider account failures', () => {
   })
 
   it('refuses for a dead Gemini key, which Gemini reports as a 400', async () => {
-    const h = await harness({ projectProviders: ['gemini'] })
+    const h = await customHost({ projectProviders: ['gemini'] })
     h.seed(h.accountFailures(PROVIDER_ACCOUNT_FAILURE_STREAK, [['gemini', GEMINI_BAD_KEY]]))
     const refused = await h.trigger()
     expect(refused.statusCode).toBe(422)
@@ -240,7 +248,7 @@ describe('run admission after provider account failures', () => {
       },
     },
   ])('still refuses after $name', async ({ setup }) => {
-    const h = await harness()
+    const h = shared
     setup(h)
     expect((await h.trigger()).json().error?.code).toBe('PROVIDERS_FAILING')
   })
@@ -303,13 +311,13 @@ describe('run admission after provider account failures', () => {
       body: { providers: ['gemini'] },
     },
   ])('lets the run through with $name', async ({ setup, body }) => {
-    const h = await harness()
+    const h = shared
     setup(h)
     expect((await h.trigger(body)).statusCode).toBe(201)
   })
 
   it('gives a provider its next run once its settings are saved', async () => {
-    const h = await harness()
+    const h = shared
     h.seed(h.accountFailures(PROVIDER_ACCOUNT_FAILURE_STREAK))
     h.db.insert(auditLog).values({
       id: crypto.randomUUID(), projectId: h.projectId, actor: 'api', action: 'provider.updated', entityType: 'provider',
@@ -323,7 +331,7 @@ describe('run admission after provider account failures', () => {
     { name: 'region', diff: { before: { vertexRegion: 'us-central1' }, after: { vertexRegion: 'europe-west1' } } },
     { name: 'credentials', diff: { credentialsChanged: true } },
   ])('releases a Gemini account hold after a Vertex $name change', async ({ diff }) => {
-    const h = await harness({ projectProviders: ['gemini'] })
+    const h = await customHost({ projectProviders: ['gemini'] })
     h.seed(h.accountFailures(PROVIDER_ACCOUNT_FAILURE_STREAK, [['gemini', GEMINI_BAD_KEY]]))
     expect((await h.trigger()).statusCode).toBe(422)
     h.db.insert(auditLog).values({
@@ -336,7 +344,7 @@ describe('run admission after provider account failures', () => {
   it('refuses a run of a published measurement plan the same way', async () => {
     // The plan expects perplexity too, which this host cannot run: the runner
     // records its slots as not run (UNKNOWN), and that must not keep the run admissible.
-    const h = await harness({ projectProviders: ['claude', 'openai', 'perplexity'] })
+    const h = await customHost({ projectProviders: ['claude', 'openai', 'perplexity'] })
     const query = h.db.select().from(queries).where(eq(queries.projectId, h.projectId)).get()!
     const plan = compileMeasurementPlan({
       schemaVersion: 1,
@@ -368,7 +376,7 @@ describe('run admission after provider account failures', () => {
   })
 
   it('refuses an all-locations fan-out the same way', async () => {
-    const h = await harness({ locations: true })
+    const h = await customHost({ locations: true })
     h.seed(h.accountFailures(PROVIDER_ACCOUNT_FAILURE_STREAK))
     const refused = await h.trigger({ allLocations: true })
     expect(refused.statusCode).toBe(422)
@@ -377,7 +385,7 @@ describe('run admission after provider account failures', () => {
   })
 
   it('reports the refusal as that project\'s row when triggering every project', async () => {
-    const h = await harness()
+    const h = shared
     h.seed(h.accountFailures(PROVIDER_ACCOUNT_FAILURE_STREAK))
     const response = await h.app.inject({ method: 'POST', url: '/api/v1/runs', payload: {} })
     expect(response.statusCode).toBe(207)
@@ -388,7 +396,7 @@ describe('run admission after provider account failures', () => {
 
 describe('skipping a provider that keeps failing on its account', () => {
   it('queues the run without it, freezes the skip on the run, and reports it on every read', async () => {
-    const h = await harness()
+    const h = shared
     h.seed(h.openaiFailures(PROVIDER_ACCOUNT_FAILURE_STREAK))
     const openai = streakOver('PROVIDER_AUTH', h.finished())
 
@@ -405,12 +413,11 @@ describe('skipping a provider that keeps failing on its account', () => {
   })
 
   it('reports a refused sweep, and a healthy one, the same way on every read', async () => {
-    const healthy = await harness()
-    for (const admission of await healthy.admissionReads()) {
+    for (const admission of await shared.admissionReads()) {
       expect(admission).toEqual({ refused: false, retryAfter: null, providers: {} })
     }
 
-    const h = await harness()
+    const h = shared
     h.seed(h.accountFailures(PROVIDER_ACCOUNT_FAILURE_STREAK))
     const failures = h.finished()
     const claude = streakOver('PROVIDER_BILLING', failures)
@@ -422,7 +429,7 @@ describe('skipping a provider that keeps failing on its account', () => {
   it("judges the next sweep by the schedule's providers when it names some", async () => {
     // Only openai was ever called, so claude has no streak: a sweep of the
     // project's own list skips openai, but the schedule calls openai alone.
-    const h = await harness()
+    const h = shared
     h.seed(h.accountFailures(PROVIDER_ACCOUNT_FAILURE_STREAK, [['openai', AUTH]]))
     const openai = streakOver('PROVIDER_AUTH', h.finished())
     expect((await h.admissionReads())[1]).toEqual({ refused: false, retryAfter: null, providers: { openai } })
@@ -451,7 +458,7 @@ describe('skipping a provider that keeps failing on its account', () => {
   })
 
   it('rejects an unknown admission selection rather than describing another sweep', async () => {
-    const h = await harness()
+    const h = shared
     const response = await h.app.inject({ method: 'GET', url: '/api/v1/projects/acme/run-admission?selection=all' })
     expect(response.statusCode).toBe(400)
     expect(response.json().error).toMatchObject({ code: 'VALIDATION_ERROR', message: '"selection" must be one of: manual, scheduled' })
@@ -487,7 +494,7 @@ describe('skipping a provider that keeps failing on its account', () => {
       skipped: () => undefined,
     },
   ])('$name', async ({ after, skipped, failuresAgoMs }) => {
-    const h = await harness()
+    const h = shared
     h.seed(h.openaiFailures(PROVIDER_ACCOUNT_FAILURE_STREAK), (failuresAgoMs ?? 0) + (SKIPPED_RUNS + 2) * 60_000)
     const streak = streakOver('PROVIDER_AUTH', h.finished())
     h.seed([
@@ -502,7 +509,7 @@ describe('skipping a provider that keeps failing on its account', () => {
   })
 
   it('calls it again as soon as its key is saved', async () => {
-    const h = await harness()
+    const h = shared
     h.seed(h.openaiFailures(PROVIDER_ACCOUNT_FAILURE_STREAK))
     h.db.insert(auditLog).values({
       id: crypto.randomUUID(), projectId: h.projectId, actor: 'api', action: 'provider.updated', entityType: 'provider',
@@ -515,7 +522,7 @@ describe('skipping a provider that keeps failing on its account', () => {
     { name: 'a forced run', body: { force: true } },
     { name: 'a probe', body: { trigger: 'probe' } },
   ])('skips nothing on $name', async ({ body }) => {
-    const h = await harness()
+    const h = shared
     h.seed(h.openaiFailures(PROVIDER_ACCOUNT_FAILURE_STREAK))
     const queued = await h.trigger(body)
     expect(queued.statusCode).toBe(201)
@@ -525,7 +532,7 @@ describe('skipping a provider that keeps failing on its account', () => {
   })
 
   it('freezes one decision on every location of a fan-out', async () => {
-    const h = await harness({ locations: true })
+    const h = await customHost({ locations: true })
     h.seed(h.openaiFailures(PROVIDER_ACCOUNT_FAILURE_STREAK))
     const openai = streakOver('PROVIDER_AUTH', h.finished())
     const response = await h.trigger({ allLocations: true })

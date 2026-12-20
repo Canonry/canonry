@@ -1,6 +1,7 @@
 import Fastify from 'fastify'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { buildSimpleMeasurementDefinition, createSentimentEvaluationDefinition, sentimentSummarySchema } from '@canonry/canonry-contracts'
+import { useSharedRouteFixture } from './route-fixture.js'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { apiKeys, projects, queries, querySnapshots, runs, sentimentAttempts, sentimentJobs, simpleMeasurementDefinitions, users, SentimentRepository, type DatabaseClient } from '@canonry/canonry-db'
 import { apiRoutes, createUserSession, USER_SESSION_COOKIE_NAME } from '../src/index.js'
@@ -15,9 +16,8 @@ let installEnabled = true
 let clock = '2026-09-28T00:00:00.000Z'
 const now = () => new Date(clock)
 const install = () => ({ enabled: installEnabled, ready: installEnabled, model: 'jev-1.13.0', reason: installEnabled ? null : 'install-disabled' })
-beforeEach(async () => {
-  installEnabled = true; clock = '2026-09-28T00:00:00.000Z'
-  db = createTestDatabase();
+beforeAll(async () => {
+  db = createTestDatabase()
   for (const id of ['p', 'other']) db.insert(projects).values({ id, name: id, displayName: 'Acme', canonicalDomain: 'https://Acme.Example/', country: 'US', language: 'en', createdAt: clock, updatedAt: clock }).run()
   db.insert(queries).values({ id: 'q', projectId: 'p', query: 'Acme reviews', createdAt: clock }).run()
   db.insert(runs).values({ id: 'r', projectId: 'p', kind: 'answer-visibility', status: 'completed', trigger: 'manual', createdAt: clock }).run()
@@ -30,9 +30,13 @@ beforeEach(async () => {
   app.register(apiRoutes, { db, sentiment: options })
   await app.ready()
 })
-afterEach(async () => { await app.close(); db.$client.close() })
+useSharedRouteFixture(() => ({ app, db }))
+beforeEach(() => {
+  installEnabled = true
+  clock = '2026-09-28T00:00:00.000Z'
+})
+
 function request(method: 'GET' | 'PUT' | 'POST', path: string, key = 'root', payload?: unknown) { return app.inject({ method, url: `/api/v1/projects/p/sentiment${path}`, headers: { authorization: `Bearer cnry_${key}` }, ...(payload !== undefined ? { payload } : {}) }) }
-// The standalone registration receives the API prefix explicitly in beforeEach below.
 
 describe('sentiment stored API', () => {
 

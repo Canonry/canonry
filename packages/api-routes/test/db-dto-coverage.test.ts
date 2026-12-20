@@ -109,7 +109,7 @@ import {
  *
  * Adding a new table → the "every table has a classification" assertion
  * fails until the author picks one of the two kinds. Adding a new column
- * to a `kind: 'dto'` table → the per-table column check fails until the
+ * to a `kind: 'dto'` table → the column coverage check fails until the
  * author either exposes it on the DTO (in `@canonry/canonry-contracts`) or
  * lists it in `internal` with a justification.
  *
@@ -122,7 +122,7 @@ import {
  *   - "Schema added a new table, nobody asked whether it should have a
  *      public DTO." → fails the classification check.
  *   - "Schema added a column to a covered table, nobody updated the DTO."
- *      → fails the per-table column check.
+ *      → fails the column coverage check.
  *
  * What other tests cover:
  *   - TypeScript itself — formatX functions returning a DTO must list
@@ -1437,14 +1437,15 @@ describe('DB ↔ DTO coverage (dynamic)', () => {
     expect(Object.keys(COVERAGE).sort()).toEqual(tables.map(({ prop }) => prop).sort())
   })
 
-  for (const { prop, table } of tables) {
-    const entry = COVERAGE[prop]
-    if (entry?.kind !== 'dto') continue
-
-    it(`${prop}: every column is on the DTO or in internal`, () => {
+  it('covers every public table column with a DTO field or a documented exception', () => {
+    const missing = tables.flatMap(({ prop, table }) => {
+      const entry = COVERAGE[prop]
+      if (entry?.kind !== 'dto') return []
       const covered = new Set([...dtoFieldNames(entry.dto), ...Object.keys(entry.internal)])
-      const missing = Object.keys(getTableColumns(table)).filter(column => !covered.has(column))
-      expect(missing, `Expose missing ${prop} columns on the DTO or list them in COVERAGE.${prop}.internal with a reason`).toEqual([])
+      return Object.keys(getTableColumns(table))
+        .filter(column => !covered.has(column))
+        .map(column => `${prop}.${column}`)
     })
-  }
+    expect(missing, 'Expose missing columns on their DTO or list them in COVERAGE as internal with a reason').toEqual([])
+  })
 })

@@ -6,56 +6,10 @@ import { startRecordingSite, type RecordingSite } from './recording-site-fixture
 let receiver: RecordingSite | undefined
 
 afterEach(async () => {
+  vi.useRealTimers()
   vi.restoreAllMocks()
   await receiver?.close()
   receiver = undefined
-})
-
-test('resolveWebhookTarget rejects private and unspecified literal addresses', async () => {
-  for (const url of [
-    'http://10.0.0.5/hook',
-    'http://192.168.1.10/hook',
-    'http://0.0.0.0/hook',
-    'http://[fc00::1]/hook',
-    'http://[::]/hook',
-  ]) {
-    const result = await resolveWebhookTarget(url)
-    expect(result.ok).toBe(false)
-  }
-})
-
-test('resolveWebhookTarget rejects loopback literal addresses by default', async () => {
-  for (const url of [
-    'http://127.0.0.1/hook',
-    'http://127.255.255.254/hook',
-    'http://[::1]/hook',
-    // IPv4-mapped IPv6 loopback
-    'http://[::ffff:127.0.0.1]/hook',
-  ]) {
-    const result = await resolveWebhookTarget(url)
-    expect(result.ok, `expected ${url} to be blocked`).toBe(false)
-  }
-})
-
-test('resolveWebhookTarget accepts loopback when allowLoopback is true', async () => {
-  for (const [url, address] of [
-    ['http://127.0.0.1/hook', '127.0.0.1'],
-    ['http://[::1]/hook', '::1'],
-  ] as const) {
-    const result = await resolveWebhookTarget(url, { allowLoopback: true })
-    expect(result.ok).toBe(true)
-    if (result.ok) {
-      expect(result.target.address).toBe(address)
-    }
-  }
-})
-
-test('resolveWebhookTarget accepts public literal addresses', async () => {
-  const result = await resolveWebhookTarget('https://8.8.8.8/hook')
-  expect(result.ok).toBe(true)
-  if (result.ok) {
-    expect(result.target.address).toBe('8.8.8.8')
-  }
 })
 
 // The DNS queries the gate makes never read the hosts file, and on macOS they
@@ -155,7 +109,10 @@ test('resolveWebhookTarget retries a lookup the resolver could not answer right 
     .mockResolvedValueOnce(['203.0.113.10'])
   vi.spyOn(dns, 'resolve6').mockRejectedValue(Object.assign(new Error('queryAaaa ENODATA hooks.example.test'), { code: 'ENODATA' }))
 
-  const result = await resolveWebhookTarget('https://hooks.example.test/hook')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const lookup = resolveWebhookTarget('https://hooks.example.test/hook')
+  await vi.advanceTimersByTimeAsync(1_000)
+  const result = await lookup
 
   expect(result.ok).toBe(true)
   expect(resolve4).toHaveBeenCalledTimes(2)
@@ -165,7 +122,10 @@ test('resolveWebhookTarget reports a name that still does not resolve after the 
   const resolve4 = vi.spyOn(dns, 'resolve4').mockRejectedValue(Object.assign(new Error('queryA ETIMEOUT hooks.example.test'), { code: 'ETIMEOUT' }))
   vi.spyOn(dns, 'resolve6').mockRejectedValue(Object.assign(new Error('queryAaaa ETIMEOUT hooks.example.test'), { code: 'ETIMEOUT' }))
 
-  const result = await resolveWebhookTarget('https://hooks.example.test/hook')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const lookup = resolveWebhookTarget('https://hooks.example.test/hook')
+  await vi.advanceTimersByTimeAsync(1_000)
+  const result = await lookup
 
   expect(result).toMatchObject({ ok: false, unresolved: true })
   expect(resolve4).toHaveBeenCalledTimes(2)

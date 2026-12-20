@@ -1,7 +1,4 @@
-import { describe, it, beforeAll, afterAll, expect } from 'vitest'
-import fs from 'node:fs'
-import path from 'node:path'
-import os from 'node:os'
+import { describe, it, beforeAll, beforeEach, afterAll, expect } from 'vitest'
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
 import { createTestDatabase } from '../../db/test/fixture.js'
@@ -10,20 +7,18 @@ import { brandMetricsDtoSchema, MODEL_POINTER_REGISTRY_CHECKED_THROUGH, SOURCE_B
 import { apiRoutes } from '../src/index.js'
 
 function buildApp() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'analytics-test-'))
-  const dbPath = path.join(tmpDir, 'test.db')
-  const db = createTestDatabase(dbPath)
+  const db = createTestDatabase()
 
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
 
-  return { app, db, tmpDir }
+  app.addHook('onClose', async () => { db.$client.close() })
+  return { app, db }
 }
 
 describe('analytics routes', () => {
   let app: ReturnType<typeof Fastify>
   let db: ReturnType<typeof createClient>
-  let tmpDir: string
   let projectId: string
   let runId: string
 
@@ -31,7 +26,6 @@ describe('analytics routes', () => {
     const ctx = buildApp()
     app = ctx.app
     db = ctx.db
-    tmpDir = ctx.tmpDir
     await app.ready()
 
     // Seed: create project
@@ -181,9 +175,14 @@ describe('analytics routes', () => {
     }).run()
   })
 
+  // Gap and source checks append snapshots to this shared project.
+  beforeEach(() => {
+    db.$client.exec('SAVEPOINT analytics')
+    return () => { db.$client.exec('ROLLBACK TO analytics; RELEASE analytics') }
+  })
+
   afterAll(async () => {
     await app.close()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
   describe('GET /projects/:name/analytics/metrics', () => {
@@ -281,13 +280,6 @@ describe('analytics routes', () => {
       })
     })
 
-    it('supports window parameter', async () => {
-      const res = await app.inject({ method: 'GET', url: '/api/v1/projects/test-site/analytics/metrics?window=7d' })
-      expect(res.statusCode).toBe(200)
-      const body = JSON.parse(res.payload)
-      expect(body.window).toBe('7d')
-    })
-
     it('attributes model evidence by logical sweep, including a pre-window anchor', async () => {
       const attributionProjectId = crypto.randomUUID()
       const now = new Date()
@@ -379,6 +371,7 @@ describe('analytics routes', () => {
       expect(res.statusCode).toBe(200)
       const body = JSON.parse(res.payload)
 
+      expect(body.window).toBe('7d')
       expect(body.modelAttribution.claude.latestObservation).toEqual({
         observedAt: knownAt.toISOString(),
         state: { status: 'known', model: 'claude-sonnet-5' },
@@ -807,8 +800,10 @@ describe('analytics routes', () => {
         createdAt: new Date().toISOString(),
       }).run()
 
-      const res = await app.inject({ method: 'GET', url: '/api/v1/projects/test-site/analytics/gaps' })
+      const res = await app.inject({ method: 'GET', url: '/api/v1/projects/test-site/analytics/gaps?window=7d' })
+      expect(res.statusCode).toBe(200)
       const body = JSON.parse(res.payload)
+      expect(body.window).toBe('7d')
 
       const row = body.mentionGap.find((k: { query: string }) => k.query === 'who makes the best rank tracker')
       expect(row).toBeDefined()
@@ -850,13 +845,6 @@ describe('analytics routes', () => {
       expect(body.mentionedQueries.some((k: { query: string }) => k.query === 'rank tracker pricing')).toBe(false)
       expect(body.cited.some((k: { query: string }) => k.query === 'rank tracker pricing')).toBe(true)
     })
-
-    it('supports window parameter', async () => {
-      const res = await app.inject({ method: 'GET', url: '/api/v1/projects/test-site/analytics/gaps?window=7d' })
-      expect(res.statusCode).toBe(200)
-      const body = JSON.parse(res.payload)
-      expect(body.window).toBe('7d')
-    })
   })
 
   describe('GET /projects/:name/analytics/sources', () => {
@@ -875,13 +863,6 @@ describe('analytics routes', () => {
       // Each category should have percentage summing to ~1
       const totalPct = body.overall.reduce((s: number, c: { percentage: number }) => s + c.percentage, 0)
       expect(totalPct).toBeCloseTo(1, 1)
-    })
-
-    it('supports window parameter', async () => {
-      const res = await app.inject({ method: 'GET', url: '/api/v1/projects/test-site/analytics/sources?window=30d' })
-      expect(res.statusCode).toBe(200)
-      const body = JSON.parse(res.payload)
-      expect(body.window).toBe('30d')
     })
   })
 
@@ -918,8 +899,10 @@ describe('analytics routes', () => {
       createdAt: new Date().toISOString(),
     }).run()
 
-    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/test-site/analytics/sources' })
+    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/test-site/analytics/sources?window=30d' })
+    expect(res.statusCode).toBe(200)
     const body = JSON.parse(res.payload)
+    expect(body.window).toBe('30d')
     const allDomains = body.overall.flatMap((c: { topDomains: Array<{ domain: string }> }) => c.topDomains.map(d => d.domain))
     expect(allDomains).not.toContain('vertexaisearch.cloud.google.com')
     expect(allDomains).not.toContain('openai.com')
@@ -1241,12 +1224,10 @@ describe('analytics routes', () => {
 // classification and the source-breakdown's `latestRunId` field.
 describe('analytics fan-out (#480)', () => {
   let app: ReturnType<typeof Fastify>
-  let tmpDir: string
 
   beforeAll(async () => {
     const ctx = buildApp()
     app = ctx.app
-    tmpDir = ctx.tmpDir
     const db = ctx.db
     await app.ready()
 
@@ -1298,7 +1279,6 @@ describe('analytics fan-out (#480)', () => {
 
   afterAll(async () => {
     await app.close()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
   it('/analytics/gaps classification spans both fan-out locations', async () => {
@@ -1311,6 +1291,8 @@ describe('analytics fan-out (#480)', () => {
     // could be classified differently across calls.
     const allCited = body.cited.map((q: { query: string }) => q.query)
     expect(allCited).toContain('polyurea roof coating')
+    // The id-DESC tiebreak picks Michigan while Florida supplies the citation.
+    expect(body.runId).toBe('ffffffff-ffff-ffff-ffff-fffffffff0a1')
   })
 
   it('excludes the entire older fan-out from a bounded report, including gap classifications', async () => {
@@ -1330,23 +1312,10 @@ describe('analytics fan-out (#480)', () => {
     })
   })
 
-  it('/analytics/gaps returns a deterministic representative runId', async () => {
-    const res1 = await app.inject({ method: 'GET', url: '/api/v1/projects/fanout-analytics/analytics/gaps' })
-    const res2 = await app.inject({ method: 'GET', url: '/api/v1/projects/fanout-analytics/analytics/gaps' })
-    const body1 = JSON.parse(res1.payload)
-    const body2 = JSON.parse(res2.payload)
-    expect(body1.runId).toBe(body2.runId)
-    // The id-DESC tiebreak picks michigan (its id is lexicographically greater).
-    expect(body1.runId).toBe('ffffffff-ffff-ffff-ffff-fffffffff0a1')
-  })
-
-  it('/analytics/sources returns a deterministic representative runId', async () => {
-    const res1 = await app.inject({ method: 'GET', url: '/api/v1/projects/fanout-analytics/analytics/sources' })
-    const res2 = await app.inject({ method: 'GET', url: '/api/v1/projects/fanout-analytics/analytics/sources' })
-    const body1 = JSON.parse(res1.payload)
-    const body2 = JSON.parse(res2.payload)
-    expect(body1.runId).toBe(body2.runId)
-    expect(body1.runId).toBe('ffffffff-ffff-ffff-ffff-fffffffff0a1')
+  it('/analytics/sources returns the same representative runId as gaps', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/fanout-analytics/analytics/sources' })
+    expect(res.statusCode).toBe(200)
+    expect(res.json().runId).toBe('ffffffff-ffff-ffff-ffff-fffffffff0a1')
   })
 
   it('/analytics/sources runId=latest reads every location run of the newest sweep', async () => {
@@ -1709,7 +1678,6 @@ describe('GET /projects/:name/analytics/sources — ranked + byProvider + classi
 describe('GET /projects/:name/analytics/sources: run, query class and byQuery filters', () => {
   let app: ReturnType<typeof Fastify>
   let db: ReturnType<typeof createClient>
-  let tmpDir: string
 
   const iso = (daysAgo: number) => new Date(Date.now() - daysAgo * 86_400_000).toISOString()
   const RUN_OLD = 'aaaaaaaa-0000-4000-8000-000000000001'
@@ -1727,7 +1695,6 @@ describe('GET /projects/:name/analytics/sources: run, query class and byQuery fi
     const ctx = buildApp()
     app = ctx.app
     db = ctx.db
-    tmpDir = ctx.tmpDir
     await app.ready()
 
     const projectId = crypto.randomUUID()
@@ -1773,7 +1740,6 @@ describe('GET /projects/:name/analytics/sources: run, query class and byQuery fi
 
   afterAll(async () => {
     await app.close()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
   it('leads with the ranked list, echoes the filters, and keeps byQuery by default', async () => {
@@ -1893,7 +1859,6 @@ describe('GET /projects/:name/analytics/sources: run, query class and byQuery fi
 describe('GET /projects/:name/analytics/sources: category mix in answers and lastSweeps', () => {
   let app: ReturnType<typeof Fastify>
   let db: ReturnType<typeof createClient>
-  let tmpDir: string
 
   const iso = (daysAgo: number) => new Date(Date.now() - daysAgo * 86_400_000).toISOString()
   const RUN_OLDEST = 'bbbbbbbb-0000-4000-8000-000000000001'
@@ -1917,7 +1882,6 @@ describe('GET /projects/:name/analytics/sources: category mix in answers and las
     const ctx = buildApp()
     app = ctx.app
     db = ctx.db
-    tmpDir = ctx.tmpDir
     await app.ready()
 
     const projectId = crypto.randomUUID()
@@ -1975,7 +1939,6 @@ describe('GET /projects/:name/analytics/sources: category mix in answers and las
 
   afterAll(async () => {
     await app.close()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
   it('counts an answer once per category it cites, with the share of all checked answers', async () => {
@@ -2101,7 +2064,6 @@ describe('GET /projects/:name/analytics/sources: category mix in answers and las
 describe('analytics ignores non-sweep run kinds', () => {
   let app: ReturnType<typeof Fastify>
   let db: ReturnType<typeof createClient>
-  let tmpDir: string
   let sweepOlderId: string
   let sweepLatestId: string
 
@@ -2112,7 +2074,6 @@ describe('analytics ignores non-sweep run kinds', () => {
     const ctx = buildApp()
     app = ctx.app
     db = ctx.db
-    tmpDir = ctx.tmpDir
     await app.ready()
 
     const projectId = crypto.randomUUID()
@@ -2157,7 +2118,6 @@ describe('analytics ignores non-sweep run kinds', () => {
 
   afterAll(async () => {
     await app.close()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
   it('gaps classifies the latest sweep, not the newer traffic-sync run', async () => {
@@ -2198,7 +2158,6 @@ describe('analytics ignores non-sweep run kinds', () => {
  */
 describe('analytics metrics — bucket dates vs real observation dates', () => {
   let app: ReturnType<typeof Fastify>
-  let tmpDir: string
   // Reproduces the reported case exactly: a sweep at 2026-07-20T01:52:51Z that
   // rendered as an early-July date.
   const FIRST_SWEEP = '2026-05-15T19:38:00.000Z'
@@ -2209,7 +2168,6 @@ describe('analytics metrics — bucket dates vs real observation dates', () => {
   beforeAll(async () => {
     const ctx = buildApp()
     app = ctx.app
-    tmpDir = ctx.tmpDir
     await app.ready()
 
     const projectId = crypto.randomUUID()
@@ -2242,7 +2200,6 @@ describe('analytics metrics — bucket dates vs real observation dates', () => {
 
   afterAll(async () => {
     await app.close()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
   it('reports true UTC sweep dates inside sparse buckets with synthetic boundaries', async () => {
@@ -2268,7 +2225,6 @@ describe('analytics metrics — bucket dates vs real observation dates', () => {
 describe('analytics metrics — model changes we cannot see in the response', () => {
   let app: ReturnType<typeof Fastify>
   let db: ReturnType<typeof createClient>
-  let tmpDir: string
 
   // 2026-06-24 is a known re-point of `chat-latest` in the seeded registry.
   const BEFORE_CHANGE = '2026-06-10T09:00:00.000Z'
@@ -2328,13 +2284,11 @@ describe('analytics metrics — model changes we cannot see in the response', ()
     const ctx = buildApp()
     app = ctx.app
     db = ctx.db
-    tmpDir = ctx.tmpDir
     await app.ready()
   })
 
   afterAll(async () => {
     await app.close()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
   it('discloses a change that landed between two sweeps', async () => {
@@ -2508,19 +2462,16 @@ describe('analytics metrics — model changes we cannot see in the response', ()
 describe('analytics metrics excludes incomplete plan runs', () => {
   let app: ReturnType<typeof Fastify>
   let db: ReturnType<typeof createClient>
-  let tmpDir: string
 
   beforeAll(async () => {
     const ctx = buildApp()
     app = ctx.app
     db = ctx.db
-    tmpDir = ctx.tmpDir
     await app.ready()
   })
 
   afterAll(async () => {
     await app.close()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
   it('keeps a half-measured sweep out of the citation-rate denominator', async () => {

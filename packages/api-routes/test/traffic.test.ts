@@ -1319,20 +1319,6 @@ describe('POST /traffic/connect/wordpress', () => {
     expect(twoLines.payload).not.toContain('mnop')
   })
 
-  it('keeps the application password out of a failed probe message', async () => {
-    await h.close()
-    h = await buildHarness([], {
-      failWpProbeWith: { status: 401, message: `rejected ${validBody.applicationPassword}`, body: 'nope' },
-    })
-    const res = await h.app.inject({
-      method: 'POST',
-      url: '/api/v1/projects/test-project/traffic/connect/wordpress',
-      payload: validBody,
-    })
-    expect(res.statusCode).toBe(502)
-    expect(JSON.parse(res.payload).error.message).toBe('WordPress traffic probe failed (HTTP 401): rejected [REDACTED] — nope')
-  })
-
   it('rejects baseUrl that resolves to a private / metadata address (SSRF guard)', async () => {
     // The probe attaches Basic-auth credentials, so an API-key holder could
     // otherwise coerce the server into reaching its own metadata service or
@@ -1427,24 +1413,6 @@ describe('POST /traffic/connect/wordpress', () => {
       skippedThroughAt: '2026-04-30T00:00:00.000Z',
     })
   })
-
-  it('returns 502 and persists nothing when the probe fails with bad credentials', async () => {
-    await h.close()
-    h = await buildHarness([], {
-      failWpProbeWith: { status: 401, message: 'Unauthorized', body: 'bad password' },
-    })
-
-    const res = await h.app.inject({
-      method: 'POST',
-      url: '/api/v1/projects/test-project/traffic/connect/wordpress',
-      payload: validBody,
-    })
-    expect(res.statusCode).toBe(502)
-    expect(JSON.parse(res.payload).error.message).toMatch(/HTTP 401/)
-    // Probe ran but neither credential nor source row was written.
-    expect(h.wpCredentials.get('test-project')).toBeUndefined()
-    expect(h.db.select().from(trafficSources).all().length).toBe(0)
-  })
 })
 
 describe('POST /traffic/connect/vercel', () => {
@@ -1500,16 +1468,6 @@ describe('POST /traffic/connect/vercel', () => {
     expect(h.vercelCredentials.get('test-project')).toBeUndefined()
   })
 
-  it('stores a token pasted with surrounding whitespace trimmed', async () => {
-    const res = await h.app.inject({
-      method: 'POST',
-      url: '/api/v1/projects/test-project/traffic/connect/vercel',
-      payload: { ...validBody, token: `  ${validBody.token}\n` },
-    })
-    expect(res.statusCode).toBe(200)
-    expect(h.vercelCredentials.get('test-project')?.token).toBe(validBody.token)
-  })
-
   it('keeps the token out of a failed probe message', async () => {
     await h.close()
     h = await buildHarness([], {
@@ -1534,11 +1492,11 @@ describe('POST /traffic/connect/vercel', () => {
     expect(res.statusCode).toBe(400)
   })
 
-  it('probes request-logs, persists the token, and creates the source row', async () => {
+  it('probes request-logs, trims and persists the token, and creates the source row', async () => {
     const res = await h.app.inject({
       method: 'POST',
       url: '/api/v1/projects/test-project/traffic/connect/vercel',
-      payload: { ...validBody, environment: 'preview', displayName: 'Example Vercel' },
+      payload: { ...validBody, token: `  ${validBody.token}\n`, environment: 'preview', displayName: 'Example Vercel' },
     })
     expect(res.statusCode).toBe(200)
     const dto = JSON.parse(res.payload)
@@ -1600,24 +1558,6 @@ describe('POST /traffic/connect/vercel', () => {
     expect(h.vercelCredentials.get('test-project')).toMatchObject(next)
     expect(schedule()).toEqual(bound)
     expect(h.getScheduleUpdates()).toEqual(registered)
-  })
-
-  it('returns 502 and persists nothing when the probe fails with a bad token', async () => {
-    await h.close()
-    h = await buildHarness([], {
-      failVercelProbeWith: { status: 403, message: 'Forbidden', body: 'bad token' },
-    })
-
-    const res = await h.app.inject({
-      method: 'POST',
-      url: '/api/v1/projects/test-project/traffic/connect/vercel',
-      payload: validBody,
-    })
-    expect(res.statusCode).toBe(502)
-    expect(JSON.parse(res.payload).error.message).toMatch(/HTTP 403/)
-    // Probe ran but neither credential nor source row was written.
-    expect(h.vercelCredentials.get('test-project')).toBeUndefined()
-    expect(h.db.select().from(trafficSources).all().length).toBe(0)
   })
 
   it('registers the new schedule with the live scheduler via onScheduleUpdated', async () => {
@@ -1919,8 +1859,10 @@ describe('POST /traffic/sources/:id/sync — Vercel', () => {
     }
   })
 
-  it('returns 502 and marks the run failed when the Vercel pull throws', async () => {
-    const h = await buildHarness([], { failVercelPullWith: 'request-logs 500: gateway' })
+  // A failed sync is stored on the run and the source, and health alerts
+  // quote the source's last error: none of them may carry the token.
+  it('records a failed Vercel sync without leaking the token or advancing the watermark', async () => {
+    const h = await buildHarness([], { failVercelPullWith: `Headers.append: "Bearer ${vercelConnectBody.token}" is an invalid header value.` })
     try {
       const sourceId = await connectVercel(h)
       const stale = backdateLastSyncedAt(h.db, sourceId, 60 * 60_000)
@@ -1931,51 +1873,22 @@ describe('POST /traffic/sources/:id/sync — Vercel', () => {
         payload: {},
       })
       expect(syncRes.statusCode).toBe(502)
-      expect(JSON.parse(syncRes.payload).error.message).toMatch(/Vercel pull failed/)
-
-      const sourceRow = h.db.select().from(trafficSources).where(eq(trafficSources.id, sourceId)).get()!
-      expect(sourceRow.status).toBe(TrafficSourceStatuses.error)
-      // The failed sync must not advance lastSyncedAt past the value we set.
-      expect(sourceRow.lastSyncedAt).toBe(stale)
-
-      const runRows = h.db.select().from(runs).all()
-      expect(runRows.length).toBe(1)
-      expect(runRows[0].status).toBe(RunStatuses.failed)
-    } finally {
-      await h.close()
-    }
-  })
-
-  // A failed sync is stored on the run and the source, and health alerts
-  // quote the source's last error: none of them may carry the token.
-  it('keeps the token out of a failed sync wherever the failure is stored', async () => {
-    const h = await buildHarness([], { failVercelPullWith: `Headers.append: "Bearer ${vercelConnectBody.token}" is an invalid header value.` })
-    try {
-      const sourceId = await connectVercel(h)
-      backdateLastSyncedAt(h.db, sourceId, 60 * 60_000)
-
-      const syncRes = await h.app.inject({
-        method: 'POST',
-        url: `/api/v1/projects/test-project/traffic/sources/${sourceId}/sync`,
-        payload: {},
-      })
-      expect(syncRes.statusCode).toBe(502)
+      expect(syncRes.json().error).toMatchObject({ code: 'PROVIDER_ERROR', message: expect.stringMatching(/Vercel pull failed/) })
       expect(syncRes.payload).not.toContain(vercelConnectBody.token)
       const sourceRow = h.db.select().from(trafficSources).where(eq(trafficSources.id, sourceId)).get()!
       expect(sourceRow.lastError).toBe('Headers.append: "Bearer [REDACTED]" is an invalid header value.')
-      expect(h.db.select().from(runs).all().map(run => run.error)).toEqual([sourceRow.lastError])
+      expect(sourceRow).toMatchObject({ status: TrafficSourceStatuses.error, lastSyncedAt: stale })
+      expect(h.db.select().from(runs).all()).toMatchObject([{ status: RunStatuses.failed, error: sourceRow.lastError }])
+      expect(h.getTrafficSyncedEvents()).toMatchObject([{ status: 'failed', sourceType: 'vercel', errorCode: 'PROVIDER_PULL' }])
     } finally {
       await h.close()
     }
   })
 
-  it.each([
-    { failure: 'a rejected token', error: () => new VercelLogsApiError('Vercel request-logs endpoint returned HTTP 403', 403), errorCode: 'PROVIDER_AUTH' },
-    { failure: 'any other pull error', error: () => new Error('request-logs 500: gateway'), errorCode: 'PROVIDER_PULL' },
-  ])('reports $failure on a Vercel sync as errorCode=$errorCode', async ({ error, errorCode }) => {
+  it('classifies a rejected Vercel sync token as PROVIDER_AUTH', async () => {
     const h = await buildHarness([], { vercelPullPages: ({ maxPages }) => {
       if (maxPages === 1) return { events: [], rawEntryCount: 0, skippedEntryCount: 0, hasMore: false, endpoint: '' }
-      throw error()
+      throw new VercelLogsApiError('Vercel request-logs endpoint returned HTTP 403', 403)
     } })
     try {
       const sourceId = await connectVercel(h)
@@ -1987,7 +1900,7 @@ describe('POST /traffic/sources/:id/sync — Vercel', () => {
         payload: {},
       })
       expect(syncRes.statusCode).toBe(502)
-      expect(h.getTrafficSyncedEvents()).toMatchObject([{ status: 'failed', sourceType: 'vercel', errorCode }])
+      expect(h.getTrafficSyncedEvents()).toMatchObject([{ status: 'failed', sourceType: 'vercel', errorCode: 'PROVIDER_AUTH' }])
     } finally {
       await h.close()
     }
@@ -3738,44 +3651,7 @@ describe('POST /traffic/sources/:id/sync — WordPress', () => {
     }
   })
 
-  it('marks the source as error and returns PROVIDER_ERROR (502) when the WP pull throws', async () => {
-    const h = await buildHarness([], { failWpPullWith: 'WordPress endpoint 500: gateway' })
-    try {
-      const sourceId = await connectWp(h)
-
-      const res = await h.app.inject({
-        method: 'POST',
-        url: `/api/v1/projects/test-project/traffic/sources/${sourceId}/sync`,
-        payload: {},
-      })
-      expect(res.statusCode).toBe(502)
-      const body = JSON.parse(res.payload)
-      expect(body.error.code).toBe('PROVIDER_ERROR')
-      expect(body.error.message).toMatch(/gateway/)
-
-      const sourceRow = h.db.select().from(trafficSources).where(eq(trafficSources.id, sourceId)).get()!
-      expect(sourceRow.status).toBe(TrafficSourceStatuses.error)
-      expect(sourceRow.lastError).toMatch(/gateway/)
-
-      // No rollup writes should have happened — failing before commit.
-      expect(h.db.select().from(crawlerEventsHourly).all().length).toBe(0)
-      expect(h.db.select().from(aiReferralEventsHourly).all().length).toBe(0)
-      expect(h.db.select().from(rawEventSamples).all().length).toBe(0)
-
-      const runRow = h.db.select().from(runs).where(eq(runs.sourceId, sourceId)).all()[0]
-      expect(runRow.status).toBe(RunStatuses.failed)
-      expect(runRow.error).toMatch(/gateway/)
-
-      const fired = h.getTrafficSyncedEvents()
-      const wpEvent = fired.find((e) => (e as { sourceType: string }).sourceType === 'wordpress') as { status: string; errorCode: string } | undefined
-      expect(wpEvent?.status).toBe('failed')
-      expect(wpEvent?.errorCode).toBe('PROVIDER_PULL')
-    } finally {
-      await h.close()
-    }
-  })
-
-  it('keeps the application password out of a failed sync in every form it travels in', async () => {
+  it('records a failed WordPress sync without persisting rollups or any form of the password', async () => {
     const password = wpConnectBody.applicationPassword
     const basic = Buffer.from(`${wpConnectBody.username}:${password}`, 'utf8').toString('base64')
     const h = await buildHarness([], {
@@ -3790,8 +3666,16 @@ describe('POST /traffic/sources/:id/sync — WordPress', () => {
       })
       expect(res.statusCode).toBe(502)
       const sourceRow = h.db.select().from(trafficSources).where(eq(trafficSources.id, sourceId)).get()!
+      expect(sourceRow.status).toBe(TrafficSourceStatuses.error)
       expect(sourceRow.lastError).toBe('sent "[REDACTED]" as [REDACTED] in Basic [REDACTED]')
-      for (const text of [res.payload, sourceRow.lastError!, ...h.db.select().from(runs).all().map(run => run.error ?? '')]) {
+      expect(res.json().error).toMatchObject({ code: 'PROVIDER_ERROR', message: `WordPress pull failed: ${sourceRow.lastError}` })
+      expect(h.db.select().from(crawlerEventsHourly).all()).toEqual([])
+      expect(h.db.select().from(aiReferralEventsHourly).all()).toEqual([])
+      expect(h.db.select().from(rawEventSamples).all()).toEqual([])
+      const runRows = h.db.select().from(runs).where(eq(runs.sourceId, sourceId)).all()
+      expect(runRows).toMatchObject([{ status: RunStatuses.failed, error: sourceRow.lastError }])
+      expect(h.getTrafficSyncedEvents()).toMatchObject([{ status: 'failed', sourceType: 'wordpress', errorCode: 'PROVIDER_PULL' }])
+      for (const text of [res.payload, sourceRow.lastError!, JSON.stringify(runRows)]) {
         expect(text).not.toContain(password)
         expect(text).not.toContain(password.replace(/ /g, ''))
         expect(text).not.toContain(basic)
@@ -4977,61 +4861,31 @@ describe('POST /traffic/sources/:id/backfill — WordPress', () => {
 })
 
 describe('GET /traffic/sources', () => {
-  it('returns an empty list when no sources are connected', async () => {
+  it('omits an archived source from both listings', async () => {
     const h = await defaultHarness()
     try {
-      const res = await h.app.inject({ method: 'GET', url: '/api/v1/projects/test-project/traffic/sources' })
-      expect(res.statusCode).toBe(200)
-      expect(JSON.parse(res.payload)).toEqual({ sources: [] })
-    } finally { await h.close() }
-  })
-
-  it('returns the connected source after connect', async () => {
-    const h = await defaultHarness()
-    try {
-      await h.app.inject({
-        method: 'POST',
-        url: '/api/v1/projects/test-project/traffic/connect/cloud-run',
-        payload: { gcpProjectId: 'openclaw-nyc', keyJson: SA_KEY },
-      })
-      const res = await h.app.inject({ method: 'GET', url: '/api/v1/projects/test-project/traffic/sources' })
-      expect(res.statusCode).toBe(200)
-      const body = JSON.parse(res.payload)
-      expect(body.sources.length).toBe(1)
-      expect(body.sources[0].sourceType).toBe(TrafficSourceTypes['cloud-run'])
-      expect(body.sources[0].status).toBe(TrafficSourceStatuses.connected)
-    } finally { await h.close() }
-  })
-
-  it('omits archived sources', async () => {
-    const h = await defaultHarness()
-    try {
-      const { projects } = await import('@canonry/canonry-db')
-      const projectRow = h.db.select().from(projects).all()[0]
+      const project = h.db.select().from(projects).get()!
       const now = new Date().toISOString()
       h.db.insert(trafficSources).values({
-        id: 'src_archived',
-        projectId: projectRow.id,
-        sourceType: TrafficSourceTypes['cloud-run'],
-        displayName: 'old',
-        status: TrafficSourceStatuses.archived,
-        archivedAt: now,
-        configJson: {},
-        createdAt: now,
-        updatedAt: now,
+        id: 'src_archived', projectId: project.id, sourceType: TrafficSourceTypes['cloud-run'],
+        displayName: 'old', status: TrafficSourceStatuses.archived, archivedAt: now,
+        configJson: {}, createdAt: now, updatedAt: now,
       }).run()
-
-      const res = await h.app.inject({ method: 'GET', url: '/api/v1/projects/test-project/traffic/sources' })
-      expect(res.statusCode).toBe(200)
-      expect(JSON.parse(res.payload).sources.length).toBe(0)
+      const list = await h.app.inject({ method: 'GET', url: '/api/v1/projects/test-project/traffic/sources' })
+      const status = await h.app.inject({ method: 'GET', url: '/api/v1/projects/test-project/traffic/status' })
+      expect([list.statusCode, status.statusCode]).toEqual([200, 200])
+      expect(list.json()).toEqual({ sources: [] })
+      expect(status.json()).toEqual({ sources: [] })
     } finally { await h.close() }
   })
 
-  it('404s for an unknown project', async () => {
+  it('returns NOT_FOUND for both listings of an unknown project', async () => {
     const h = await defaultHarness()
     try {
-      const res = await h.app.inject({ method: 'GET', url: '/api/v1/projects/no-such/traffic/sources' })
-      expect(res.statusCode).toBe(404)
+      const list = await h.app.inject({ method: 'GET', url: '/api/v1/projects/no-such/traffic/sources' })
+      const status = await h.app.inject({ method: 'GET', url: '/api/v1/projects/no-such/traffic/status' })
+      expect([list.statusCode, list.json().error.code]).toEqual([404, 'NOT_FOUND'])
+      expect([status.statusCode, status.json().error.code]).toEqual([404, 'NOT_FOUND'])
     } finally { await h.close() }
   })
 })
@@ -5053,55 +4907,6 @@ describe('GET /traffic/sources/:id', () => {
       expect(h.db.select().from(runs).all()).toEqual([])
       expect(h.db.select().from(trafficSources).all()).toEqual(sourceBefore)
       expect(evidenceSnapshot(h.db)).toEqual(before)
-    } finally { await h.close() }
-  })
-
-  it('returns the source detail with 24h totals after a sync', async () => {
-    // Snap to top-of-hour inside a fresh window so all events count toward totals24h.
-    const baseTime = new Date(Date.now() - 60 * 60_000)
-    baseTime.setMinutes(0, 0, 0)
-    const fromBase = (mins: number) => new Date(baseTime.getTime() + mins * 60_000).toISOString()
-
-    const events: NormalizedTrafficRequest[] = [
-      buildEvent({ userAgent: 'GPTBot/1.0', path: '/blog/foo', status: 200, observedAt: fromBase(1) }),
-      buildEvent({ userAgent: 'GPTBot/1.0', path: '/blog/foo', status: 200, observedAt: fromBase(30) }),
-      buildEvent({
-        userAgent: 'Mozilla/5.0',
-        path: '/landing',
-        queryString: 'utm_source=chatgpt.com',
-        status: 200,
-        observedAt: fromBase(15),
-      }),
-    ]
-
-    const h = await defaultHarness(events)
-    try {
-      const connectRes = await h.app.inject({
-        method: 'POST',
-        url: '/api/v1/projects/test-project/traffic/connect/cloud-run',
-        payload: { gcpProjectId: 'openclaw-nyc', keyJson: SA_KEY },
-      })
-      const sourceId = JSON.parse(connectRes.payload).id
-
-      await h.app.inject({
-        method: 'POST',
-        url: `/api/v1/projects/test-project/traffic/sources/${sourceId}/sync`,
-        payload: { sinceMinutes: 120 },
-      })
-
-      const res = await h.app.inject({
-        method: 'GET',
-        url: `/api/v1/projects/test-project/traffic/sources/${sourceId}`,
-      })
-      expect(res.statusCode).toBe(200)
-      const body = JSON.parse(res.payload)
-      expect(body.id).toBe(sourceId)
-      expect(body.status).toBe(TrafficSourceStatuses.connected)
-      expect(body.totals24h.crawlerHits).toBe(2)
-      expect(body.totals24h.aiReferralHits).toBe(1)
-      expect(body.totals24h.sampleCount).toBe(3)
-      expect(body.latestRun).not.toBeNull()
-      expect(body.latestRun.status).toBe(RunStatuses.completed)
     } finally { await h.close() }
   })
 
@@ -5346,6 +5151,11 @@ describe('GET /traffic/status', () => {
         payload: { gcpProjectId: 'openclaw-nyc', keyJson: SA_KEY },
       })
       const sourceId = JSON.parse(connectRes.payload).id
+      const list = await h.app.inject({ method: 'GET', url: '/api/v1/projects/test-project/traffic/sources' })
+      expect(list.statusCode).toBe(200)
+      expect(list.json().sources).toMatchObject([{
+        id: sourceId, sourceType: TrafficSourceTypes['cloud-run'], status: TrafficSourceStatuses.connected,
+      }])
       await h.app.inject({
         method: 'POST',
         url: `/api/v1/projects/test-project/traffic/sources/${sourceId}/sync`,
@@ -5360,6 +5170,8 @@ describe('GET /traffic/status', () => {
       const status = JSON.parse(statusRes.payload)
       expect(status.sources.length).toBe(1)
       expect(status.sources[0].id).toBe(sourceId)
+      expect(status.sources[0].status).toBe(TrafficSourceStatuses.connected)
+      expect(status.sources[0].totals24h.sampleCount).toBe(3)
       expect(status.sources[0].totals24h.crawlerHits).toBe(2)
       expect(status.sources[0].totals24h.aiReferralHits).toBe(1)
       expect(status.sources[0].latestRun.status).toBe(RunStatuses.completed)
@@ -5369,39 +5181,8 @@ describe('GET /traffic/status', () => {
         method: 'GET',
         url: `/api/v1/projects/test-project/traffic/sources/${sourceId}`,
       })
+      expect(detailRes.statusCode).toBe(200)
       expect(JSON.parse(detailRes.payload)).toEqual(status.sources[0])
-    } finally { await h.close() }
-  })
-
-  it('omits archived sources', async () => {
-    const h = await defaultHarness()
-    try {
-      const { projects } = await import('@canonry/canonry-db')
-      const projectRow = h.db.select().from(projects).all()[0]
-      const now = new Date().toISOString()
-      h.db.insert(trafficSources).values({
-        id: 'src_archived',
-        projectId: projectRow.id,
-        sourceType: TrafficSourceTypes['cloud-run'],
-        displayName: 'old',
-        status: TrafficSourceStatuses.archived,
-        archivedAt: now,
-        configJson: {},
-        createdAt: now,
-        updatedAt: now,
-      }).run()
-
-      const res = await h.app.inject({ method: 'GET', url: '/api/v1/projects/test-project/traffic/status' })
-      expect(res.statusCode).toBe(200)
-      expect(JSON.parse(res.payload).sources.length).toBe(0)
-    } finally { await h.close() }
-  })
-
-  it('404s for an unknown project', async () => {
-    const h = await defaultHarness()
-    try {
-      const res = await h.app.inject({ method: 'GET', url: '/api/v1/projects/no-such/traffic/status' })
-      expect(res.statusCode).toBe(404)
     } finally { await h.close() }
   })
 })
@@ -7328,8 +7109,10 @@ describe('traffic source connection outcomes', () => {
   })
 
   it('classifies a refused address, a rejected probe and a bad request without their messages', async () => {
+    const applicationPassword = 'xxxx xxxx xxxx xxxx xxxx xxxx'
+    const token = 'vcp_test_token'
     const h = await buildHarness([], {
-      failWpProbeWith: { status: 401, message: 'bad application password for wp.example' },
+      failWpProbeWith: { status: 401, message: `rejected ${applicationPassword}`, body: 'nope' },
       failVercelProbeWith: { status: 403, message: 'token lacks team access' },
     })
     try {
@@ -7337,8 +7120,15 @@ describe('traffic source connection outcomes', () => {
         method: 'POST', url: `/api/v1/projects/test-project/traffic/connect/${adapter}`, payload,
       })
       expect((await connect('wordpress', { baseUrl: 'http://169.254.169.254', username: 'wp', applicationPassword: 'x' })).statusCode).toBe(400)
-      expect((await connect('wordpress', { baseUrl: 'https://8.8.8.8', username: 'wp', applicationPassword: 'x' })).statusCode).toBe(502)
-      expect((await connect('vercel', { projectId: 'prj_1', teamId: 'team_1', token: 'x' })).statusCode).toBe(502)
+      const wp = await connect('wordpress', { baseUrl: 'https://8.8.8.8', username: 'wp', applicationPassword })
+      expect(wp.statusCode).toBe(502)
+      expect(wp.json().error).toMatchObject({ code: 'PROVIDER_ERROR', message: 'WordPress traffic probe failed (HTTP 401): rejected [REDACTED] — nope' })
+      const vercel = await connect('vercel', { projectId: 'prj_1', teamId: 'team_1', token })
+      expect(vercel.statusCode).toBe(502)
+      expect(vercel.json().error).toMatchObject({ code: 'PROVIDER_ERROR', message: expect.stringMatching(/HTTP 403/) })
+      expect(h.wpCredentials.get('test-project')).toBeUndefined()
+      expect(h.vercelCredentials.get('test-project')).toBeUndefined()
+      expect(h.db.select().from(trafficSources).all()).toEqual([])
       expect((await connect('cloud-run', { gcpProjectId: 'gcp-1' })).statusCode).toBe(400)
 
       expect(h.getConnectionOutcomes()).toEqual([
