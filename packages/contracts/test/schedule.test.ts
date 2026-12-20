@@ -53,7 +53,7 @@ describe('calendar recurrence', () => {
   it.each([
     { everyDays: 0 }, { everyDays: 1.5 }, { everyDays: 3651 },
     { startDate: '2026-02-29' }, { startDate: '2026-04-31' },
-    { startDate: '09/23/2026' }, { time: '24:00' }, { time: '0:00' }, { unknown: true },
+    { startDate: '09/23/2026' }, { unknown: true },
   ])('rejects invalid calendar input %j', (invalid) => {
     expect(calendarRecurrenceSchema.safeParse({ ...recurrence, ...invalid }).success).toBe(false)
   })

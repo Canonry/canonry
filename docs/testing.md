@@ -139,6 +139,14 @@ platform and path selection, account comparisons and precedence of the
 longest matching source. URL parsing, regex matches and the reserved name
 lists are trusted inputs.
 
+The [input language check](../scripts/proofs/language.mjs) compares minimal
+automata for whole-string validators and their specified formats. For
+example, it enumerates legal clock fields and calendar months independently
+of the production patterns. A mismatch reports a string accepted by only one
+side. It checks the regex and declared string length bounds on the named
+Zod fields. Optionality, preprocessing, cross-field rules and the engines
+that execute the regexes remain runtime assumptions.
+
 The [CLI resolver](../scripts/proofs/cli-match.dfy) selects the longest
 registered prefix, taking the first entry on a tie. The [registration
 check](../packages/canonry/test/helpers/cli-registration.ts) resolves each

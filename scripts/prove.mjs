@@ -59,6 +59,7 @@ import { trafficPathClaims } from './proofs/traffic-paths.mjs'
 import { wordpressWindowProof, wordpressWindowLemmas } from './proofs/wordpress-window.mjs'
 import { wordpressClaims } from './proofs/wordpress.mjs'
 import { cliRegistration } from '../packages/canonry/test/helpers/cli-registration.ts'
+import { schemaLanguages } from './proofs/language.mjs'
 import { cliMatchLemmas, cliMatchProof } from './proofs/cli-match.mjs'
 import { routeParamSites } from './proofs/route-params.mjs'
 import { unicodeLemmas, unicodeProof } from './proofs/alias-unicode.mjs'
@@ -82,6 +83,8 @@ const total = rules.reduce((sum, rule) => sum + rule.ensures.length, 0)
 console.log(`[prove] ${rules.length} production decisions, ${total} postconditions`)
 const { program, claims, exits } = await withProofParser(async () => {
   verifyCatalog()
+  const formats = schemaLanguages()
+  console.log(`[prove] ${formats.languages} input languages across ${formats.bindings} schema bindings`)
   const cli = cliRegistration()
   assert.ok(cli.checked && cli.sites.length)
   console.log(`[prove] ${cli.commands} CLI commands, ${cli.checked} direct option reads, ${routeParamSites().length} route parameter readers, ${webKeySites().length} web cache bindings`)
