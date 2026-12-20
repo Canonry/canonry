@@ -13,10 +13,11 @@ const encoded = value => ({ [encoding]: value })
 const code = Symbol('code')
 const message = Symbol('message')
 const path = Symbol('path')
+const otherPath = Symbol('other path')
 const tag = Symbol('error class')
 const details = { opaque: Symbol('details') }
 const json = Symbol('json')
-const strings = new Set([code, message, path])
+const strings = new Set([code, message, path, otherPath])
 
 // Only the first issue can influence the summary. map(String).join and
 // map(formatZodIssue) preserve arbitrary path segments and issue positions.
@@ -125,8 +126,12 @@ function project(functions, id, input) {
       case 'join': {
         assert.equal(read(arg), '.')
         const { segments } = read(owner)
-        assert.ok(segments === path || segments === '')
-        return segments
+        // The raw array is truthy even when the joined path is empty.
+        // Nonempty joined strings retain their distinct source identity.
+        assert.ok(Array.isArray(segments) && segments.length <= 1)
+        const joined = segments[0] ?? ''
+        assert.ok(joined === path || joined === otherPath || joined === '')
+        return joined
       }
       default: assert.fail('Unmodeled result operation')
     }
@@ -209,11 +214,13 @@ function wire(fns) {
     refusal(input, { code: 'MCP_TOOL_ERROR', message: 'Unknown MCP tool error' })
   }
   refusal({ [tag]: 'Error', message }, { code: 'MCP_TOOL_ERROR', message })
-  for (const firstPath of [undefined, '', path]) {
-    const issues = firstPath === undefined ? [] : [{ path: firstPath, message }, { path, message: Symbol('other') }]
-    refusal({ [tag]: 'ZodError', issues: issues.map(issue => ({ ...issue, code })) }, {
-      code: 'VALIDATION_ERROR', details: { issues },
-      message: firstPath === undefined ? 'Input validation failed' : firstPath === '' ? message : ['', path, ': ', message, ''],
+  const other = Symbol('other message')
+  for (const [raw, joined] of [[undefined, undefined], [[], ''], [[''], ''], [[path], path]]) {
+    const issues = raw === undefined ? [] : [{ path: raw, message, code }, { path: [otherPath], message: other, code }]
+    refusal({ [tag]: 'ZodError', issues }, {
+      code: 'VALIDATION_ERROR',
+      details: { issues: raw === undefined ? [] : [{ path: joined, message }, { path: otherPath, message: other }] },
+      message: raw === undefined ? 'Input validation failed' : joined === '' ? message : ['', path, ': ', message, ''],
     })
   }
 }
