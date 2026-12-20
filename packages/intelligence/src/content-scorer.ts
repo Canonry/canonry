@@ -121,7 +121,7 @@ function buildDrivers(input: ScorerInput): string[] {
   }
 
   if (input.recentMissRate >= 0.5 && input.competitorCount > 0) {
-    drivers.push(`missed in ${formatPercent(clamp01(input.recentMissRate))} of recent runs`)
+    drivers.push(`missed in ${formatPercent(clamp01(input.recentMissRate))} of measured answers`)
   }
 
   if (input.action === 'create' && !input.hasPage) {
