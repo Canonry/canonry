@@ -89,7 +89,7 @@ one fixture and check exact totals through the route. Include distinct
 inputs or transitions for ordering, identity, validation and isolation risks.
 Bounded checks cover only the inputs they enumerate.
 
-For larger input spaces, contracts and API routes use `fast-check` with a fixed
+For larger input spaces, use `fast-check` in the owning package with a fixed
 seed and a small run budget. Build expectations independently, for example
 from distinct queries before expanding their answers into rows. Include fixed
 examples for known regressions. Use the reported seed and path to replay a
@@ -101,18 +101,34 @@ The oracle replicates the smaller population and counts votes. The
 production implementation uses rate differences. Fixed examples cover
 the two-answer noise boundary, opposite signals and changing denominators.
 
-For a change to a covered decision, run `pnpm prove` once at final validation.
-Install LemmaScript 0.6.23 (`lsc`) and Dafny 4.11.0 (`dafny`) on PATH first.
-This separate command fails if the tools, a function or a proof obligation
-are missing. It checks 23 postconditions together on the production bodies
-for action confidence, regression severity, demand source, movement tone,
-score tone, mention-share tone and analytics bucket size. The translator
-widens imported result aliases to strings and binds actual severity constants.
-The proof assumes correct translation and mathematical integers. It excludes
-fractions, non-finite numbers, JS coercion, callers, storage and transport.
-`pnpm verify` and hosted test shards run the executable checks independently.
-Keep them green even when the formal tools are unavailable, and report any
-unrun proof explicitly.
+### Formal verification
+
+`pnpm verify` runs `pnpm prove` once. Hosted CI does the same in its required
+typecheck job, outside the test shards. If you skip full verification and
+change a covered decision, specification or the runner, run `pnpm prove`
+once on the final commit. A failed translation, missing obligation, timeout
+or counterexample fails the check.
+
+`pnpm install` pins LemmaScript 0.6.23. On first use the proof runner downloads
+the official Dafny 4.11.0 archive (including Z3) with curl, checks its SHA-256,
+and extracts it into `node_modules/.cache` using unzip or Windows tar. This
+supports macOS arm64/x64, Linux x64 and Windows x64. For offline use or
+another platform, set `DAFNY_PATH` to an installed Dafny 4.11.0 executable.
+
+Add an independent contract for the production function to
+[the proof registry](../scripts/proofs/rules.mjs). Write postconditions using the
+parameter names and `outcome` for the return value. Cover absence and ties.
+The runner reads the production body, binds referenced
+constants, widens string aliases and generates Dafny with one LemmaScript
+invocation. A single verifier run checks the generated postconditions. The
+registry covers scoring, movement, query reporting, attribution, eligibility,
+retry policy, crawl sizing, setup and dashboard thresholds.
+
+These are proofs of the translated decisions under mathematical integer, string,
+boolean and optional-value semantics. Translation is trusted. Keep executable
+checks for fractions, overflow, non-finite values, coercion, unsupported types,
+callers and persisted or transported data. Replace equivalent examples once
+the invariant covers them. No separate fault run is required.
 
 For a single-connection route suite, seed a real server and database in
 `beforeAll` and use `useSharedRouteFixture` for per-test rollback and cleanup.
@@ -281,7 +297,7 @@ Include the tested SHA, exact commands, test totals, and results before submissi
 Failed or unrun required checks block submission without an explicit maintainer exception.
 Docs/comment-only and configuration changes use the applicable checks under [Before Merging](#before-merging).
 
-`pnpm verify` includes generated-file drift, workspace tests, typechecks, and lint. It reports elapsed seconds per command. With at least eight available CPUs and 24 GiB of memory, drift checks run alongside the workspace typecheck, followed by the source typecheck alongside lint. Smaller machines run the checks serially. Vitest starts only after all five checks pass.
+`pnpm verify` includes generated-file drift, workspace tests, typechecks, proofs and lint. It reports elapsed seconds per command. With at least eight available CPUs and 24 GiB of memory, drift checks run alongside the workspace typecheck, followed by the source typecheck alongside lint and proofs. Smaller machines run the checks serially. Vitest starts only after all six checks pass.
 Contributor CI also checks that each package has an `AGENTS.md` with `bash scripts/check-docs.sh`.
 It stops at the first failure. Report only checks that actually ran.
 For owner (`arberx`) changes, `pnpm verify` remains optional locally, not a per-commit or per-push requirement.
@@ -319,6 +335,7 @@ Separate jobs in `ci.yml` cover the checks in `pnpm verify`:
 - `pnpm plugin:check` (CI also supplies `--base-ref`)
 - `pnpm run typecheck`
 - `pnpm run typecheck:source`
+- `pnpm prove` in the typecheck job
 - `pnpm run lint`
 - `pnpm run test` in shards, followed by the combined [test budget check](#test-budgets)
 

@@ -29,8 +29,10 @@ Review any increase with the distinct failure it catches.
 Choose the cheapest check that can actually catch the failure.
 
 - State the rule independently of the implementation. For a pure integer
-  decision, use the supported production translation in `pnpm prove`. Keep
-  a runtime witness at the caller for invalid values and model boundaries.
+  decision, extend `scripts/proofs/rules.mjs`. Both `pnpm verify` and CI run
+  `pnpm prove` once. Retire examples covered by the invariant without a
+  separate fault run. Keep a runtime check at the caller for invalid
+  values and model boundaries.
 - For a finite domain enumerate its meaningful states. For larger domains
   prefer a seeded `fast-check` property with a small budget, realistic
   inputs, and explicit regressions. A sample is not a proof.

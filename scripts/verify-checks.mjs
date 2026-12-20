@@ -10,7 +10,7 @@ const memory = process.constrainedMemory() || totalmem()
 const parallel = availableParallelism() >= 8 && memory >= 24 * 1024 ** 3
 const stages = [
   ['gen:check', 'plugin:check', 'typecheck'],
-  ['typecheck:source', 'lint'],
+  ['typecheck:source', 'lint', 'prove'],
 ]
 
 function check(name, env = process.env) {

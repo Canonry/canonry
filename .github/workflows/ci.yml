@@ -44,6 +44,9 @@ jobs:
           fi
       - run: pnpm run typecheck
       - run: pnpm run typecheck:source
+      # This job is required by validate. Prove the source once for all Node versions.
+      - name: Prove business rules with LemmaScript and Dafny
+        run: pnpm run prove
       - name: Collect TypeScript incremental state
         shell: bash
         run: |
