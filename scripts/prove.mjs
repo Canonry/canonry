@@ -59,6 +59,9 @@ import { trafficPathClaims } from './proofs/traffic-paths.mjs'
 import { wordpressWindowProof, wordpressWindowLemmas } from './proofs/wordpress-window.mjs'
 import { wordpressClaims } from './proofs/wordpress.mjs'
 import { cliRegistration } from '../packages/canonry/test/helpers/cli-registration.ts'
+import { landscapeLemmas, landscapeProof } from './proofs/landscape.mjs'
+import { planIdentityLemmas, planIdentityProof } from './proofs/plan-identity.mjs'
+import { trafficRollupClaims } from './proofs/traffic-rollup.mjs'
 import { schemaLanguages } from './proofs/language.mjs'
 import { cliMatchLemmas, cliMatchProof } from './proofs/cli-match.mjs'
 import { routeParamSites } from './proofs/route-params.mjs'
@@ -98,7 +101,7 @@ const { program, claims, exits } = await withProofParser(async () => {
   const claims = [
     ...apiWindowClaims(), ...responseClaims(), ...webErrorClaims(), ...extraContractClaims(), ...webExtraClaims(),
     ...contentClaims(), ...dashboardModeClaims(), ...dictionaryClaims(), ...dispatchClaims(), ...domClaims(), ...domainClaims(), ...exactSumClaims(), ...mismatchClaims(), ...modelKeyClaims(), ...numberClaims(), ...orderClaims(), ...refinements,
-    ...autoAliasClaims(), ...socialClaims(), ...queryModel().claims, ...readClaims(), ...referralClaims(), ...sweepOrderClaims(), ...trafficPathClaims(), ...trafficCursorClaims(), ...wordpressClaims(),
+    ...autoAliasClaims(), ...socialClaims(), ...queryModel().claims, ...readClaims(), ...referralClaims(), ...sweepOrderClaims(), ...trafficRollupClaims(), ...trafficPathClaims(), ...trafficCursorClaims(), ...wordpressClaims(),
   ]
   return { program, claims, exits }
 })
@@ -128,14 +131,14 @@ function historyProgram() {
     readFileSync(new URL('./proofs/indexes.dfy', import.meta.url), 'utf8'),
     readFileSync(new URL('./proofs/array-folds.dfy', import.meta.url), 'utf8'),
     readFileSync(new URL('./proofs/url-query.dfy', import.meta.url), 'utf8'), queryModel().proof,
-    cliMatchProof(), unicodeProof(),
+    cliMatchProof(), unicodeProof(), planIdentityProof(), landscapeProof(),
     aliasProof(), gaGroupingProof(), ownershipModel().proof, repairProof(), socialProof(),
     exits.program, streamSizeProof(), planPresenceProof(), attributionProof(), modelEvidenceProof(),
     aggregationProof(), healthProof(), lexical.program, wordpressWindowProof(), locationHistoryProof(), metricsProof(), modelHistoryProof(),
     mentionProof(), movementProof(), providerTotalsProof(), slotProof(), streakProof(), transitionProof(), rivalProof(),
   ].join('\n')
   const inductive = [
-    ...cliMatchLemmas, ...unicodeLemmas,
+    ...cliMatchLemmas, ...unicodeLemmas, ...planIdentityLemmas, ...landscapeLemmas,
     ...aliasLemmas, ...gaGroupingLemmas, ...ownershipLemmas, ...repairLemmas, ...socialLemmas,
     'QueryRawPair', 'InsertQueryOrder', 'QueryRoundTrip', 'QueryIdempotent',
     'BatchRetry', 'IndexMembership', 'IndexCardinality', 'IndexFirstAppearance',

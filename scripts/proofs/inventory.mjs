@@ -1,6 +1,9 @@
 // Count every executable JS/TS body in product sources, including callbacks,
 // generated code and methods. A registered decision is not a proof of its
 // callers. Database and transport fragments are deliberately counted separately.
+import { landscapeRules } from './landscape.mjs'
+import { planIdentitySites } from './plan-identity.mjs'
+import { trafficRollupSites } from './traffic-rollup.mjs'
 import { cliRegistration } from '../../packages/canonry/test/helpers/cli-registration.ts'
 import { cliMatchSites } from './cli-match.mjs'
 import { routeParamSites } from './route-params.mjs'
@@ -77,6 +80,7 @@ register(extraContractRules, 'coverage-rate')
 register(webExtraRules, 'web-scope')
 register(wordpressWindowRules, 'wordpress-window')
 register(healthRules, 'history')
+register(landscapeRules, 'landscape')
 register(visibilityRules, 'history')
 register(mentionRules, 'history')
 register(movementRules, 'history')
@@ -110,6 +114,7 @@ register([
 const { clients, operations, callbacks } = verifyClient()
 const bindings = new Map()
 for (const [model, sites] of [
+  ['plan-identity', planIdentitySites()], ['traffic-rollup', trafficRollupSites()],
   ['cli-usage', cliRegistration().sites], ['cli-match', cliMatchSites()],
   ['route-params', routeParamSites()], ['web-keys', webKeySites()], ['alias-unicode', unicodeSites()],
   ['alias-conflict', aliasSites()], ['auto-alias', autoAliasSites()],

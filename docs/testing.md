@@ -139,6 +139,19 @@ platform and path selection, account comparisons and precedence of the
 longest matching source. URL parsing, regex matches and the reserved name
 lists are trusted inputs.
 
+The [spot-check proof](../scripts/proofs/plan-identity.dfy) derives v1
+target and query slices from frozen indexes, including shared targets,
+overlapping groups, unknown keys and empty selections. It trusts query
+normalization and the parsed scope. The [competitor landscape proof](../scripts/proofs/landscape.dfy)
+checks evidence counts by snapshot, pinned and observed domains, inherited
+zero rows, withheld shares and percentage operands. Matching, source
+normalization, unique domain inputs and final rounding remain assumptions.
+
+For [traffic rollups](../scripts/proofs/traffic-rollup.mjs) the solver
+checks merge precedence, paid attribution and hourly counter updates for
+each session. Classification, session identity, time windows and database
+writes need runtime checks.
+
 The [input language check](../scripts/proofs/language.mjs) compares minimal
 automata for whole-string validators and their specified formats. For
 example, it enumerates legal clock fields and calendar months independently
