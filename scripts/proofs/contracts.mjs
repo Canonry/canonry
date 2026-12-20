@@ -54,7 +54,8 @@ export const contractsRules = [
     'first !== null && last !== null && first <= last ==> outcome === last - first + 1',
   ], { output: 'number | null' }),
   contract('formatting.ts', 'shiftedDay', [
-    'outcome >= 0 && outcome <= 3652424',
+    'outcome >= 0',
+    'outcome <= 3652424',
     'day + delta < 0 ==> outcome === 0',
     'day + delta > 3652424 ==> outcome === 3652424',
     'day + delta >= 0 && day + delta <= 3652424 ==> outcome === day + delta',
