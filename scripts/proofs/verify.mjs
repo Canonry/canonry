@@ -63,6 +63,9 @@ ${fits('answer_a')}${fits('answer_b')}  ensures ${same}
  * Returns one message per failed check, or an empty list.
  * `models` returns further Dafny (histories and other lemmas) to verify in the same run.
  * `alongside` runs while Dafny verifies, on hosts with the cores for it.
+ * @param {object[]} rules
+ * @param {{ program?: string, models?: () => Promise<string>, alongside?: () => Promise<string[]> }} [options]
+ * @returns {Promise<string[]>}
  */
 export async function verify(rules, { program, models, alongside } = {}) {
   const byId = new Map(rules.map(rule => [rule.id ?? rule.name, rule]))
