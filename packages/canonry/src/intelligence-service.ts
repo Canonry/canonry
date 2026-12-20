@@ -1,6 +1,6 @@
-import { eq, desc, asc, and, ne, or, inArray, gte, lte, isNull, sql, exists } from 'drizzle-orm'
+import { eq, desc, asc, and, ne, or, inArray, gte, lt, lte, isNull, sql, exists, countDistinct } from 'drizzle-orm'
 import type { DatabaseClient } from '@canonry/canonry-db'
-import { competitors, groupRunsByCreatedAt, gscSearchData, healthSnapshots, insights, projects, queries, querySnapshots, runs, gbpLocations, gbpKeywordMonthly, gbpPlaceActions, gbpLodgingSnapshots, gbpPlaceDetails } from '@canonry/canonry-db'
+import { competitors, gscSearchData, healthSnapshots, insights, projects, queries, querySnapshots, runs, gbpLocations, gbpKeywordMonthly, gbpPlaceActions, gbpLodgingSnapshots, gbpPlaceDetails } from '@canonry/canonry-db'
 import { analyzeRuns, analyzeGbp, classifyRegressionSeverity, compileCompetitiveSignalResolver, oneSnapshotPerKey, queryProviderKey, PERSISTENT_GAP_THRESHOLD, GBP_INSIGHT_PROVIDER } from '@canonry/canonry-intelligence'
 import type { RunData, Snapshot, AnalysisResult, Insight, GbpLocationSignals, GbpKeywordPoint } from '@canonry/canonry-intelligence'
 import { extractPlaceAmenities, type PlaceDetails } from '@canonry/canonry-integration-google-places'
@@ -277,7 +277,7 @@ export class IntelligenceService {
 
     // 6. Tier severities once, pass tiered insights to persist + return so
     // RunCoordinator / webhook dispatch see the same severities the DB holds.
-    const tieredResult = this.tierResult(result, runId, projectId)
+    const tieredResult = this.tierResult(result, currentRunRecord.createdAt, projectId)
     this.persistResult(tieredResult, runId, projectId)
 
     return tieredResult
@@ -581,7 +581,7 @@ export class IntelligenceService {
 
     const result = analyzeRuns(currentRun, previousRun, { trackedCompetitors: trackedCompetitorDomains, history })
 
-    const tieredResult = this.tierResult(result, runRecord.id, runRecord.projectId)
+    const tieredResult = this.tierResult(result, runRecord.createdAt, runRecord.projectId)
     if (!opts?.dryRun) this.persistResult(tieredResult, runRecord.id, runRecord.projectId)
 
     return tieredResult
@@ -912,9 +912,9 @@ export class IntelligenceService {
    * analyzeRunWithPrevious) can pass the same tiered shape both into the DB
    * write and back to the RunCoordinator / webhook dispatcher.
    */
-  private tierResult(result: AnalysisResult, runId: string, projectId: string): AnalysisResult {
+  private tierResult(result: AnalysisResult, sweepCreatedAt: string, projectId: string): AnalysisResult {
     if (result.insights.length === 0) return result
-    return { ...result, insights: this.applySeverityTiering(result.insights, runId, projectId) }
+    return { ...result, insights: this.applySeverityTiering(result.insights, sweepCreatedAt, projectId) }
   }
 
   /**
@@ -925,7 +925,7 @@ export class IntelligenceService {
    */
   private applySeverityTiering(
     rawInsights: Insight[],
-    excludeRunId: string,
+    sweepCreatedAt: string,
     projectId: string,
   ): Insight[] {
     const regressions = rawInsights.filter((i) => i.type === 'regression')
@@ -969,92 +969,37 @@ export class IntelligenceService {
       gscImpressionsByQuery.set(key, (gscImpressionsByQuery.get(key) ?? 0) + row.impressions)
     }
 
-    // Recurrence count: prior regression rows for the same (query, provider)
-    // in the last RECURRENCE_LOOKBACK_RUNS runs, excluding this run's own.
-    // Distinguish "no prior runs to compare against" (undefined) from "prior
-    // runs exist but never regressed this pair" (0).
-    // Walk fan-out groups (one group per distinct `createdAt`) so the
-    // recurrence lookback covers N time-points, not N rows — a 2-location
-    // `--all-locations` sweep would otherwise consume two slots for the same
-    // time-point and halve the effective look-back. Insights still aggregate
-    // across all run ids in each kept group. See #480.
-    //
-    // SQL fetch limit must accommodate up to (LOOKBACK + 1) groups worth of
-    // rows. Each group's row count caps at the project's configured location
-    // count. Scaling the limit by `max(2, locationCount)` keeps the query
-    // bounded while letting 5+ location projects span the full lookback
-    // window without short-circuiting.
-    const projectRow = this.db
-      .select({ locations: projects.locations })
-      .from(projects)
-      .where(eq(projects.id, projectId))
-      .get()
-    const locationCount = Math.max(
-      1,
-      (projectRow?.locations ?? []).length,
-    )
-    const ROWS_PER_GROUP_BUDGET = Math.max(2, locationCount)
-    const recentRunRows = this.db
-      .select({ id: runs.id, createdAt: runs.createdAt })
+    // One timestamp per sweep, regardless of how many locations were configured
+    // then. Scope before LIMIT so reanalysis can never count a future loss or
+    // another arm of this sweep. A stored receipt survives snapshot retention.
+    const eligible = analyzableRunPredicates(projectId)
+    const priorGroups = this.db
+      .selectDistinct({ createdAt: runs.createdAt })
       .from(runs)
-      .where(
-        and(
-          eq(runs.projectId, projectId),
-          eq(runs.kind, RunKinds['answer-visibility']),
-          or(eq(runs.status, 'completed'), eq(runs.status, 'partial')),
-          // Defensive — see top of file. A spot check is not a sweep either.
-          ne(runs.trigger, RunTriggers.probe),
-          notScopedRun(),
+      .where(and(
+        ...eligible,
+        lt(runs.createdAt, sweepCreatedAt),
+        or(
+          exists(this.db.select({ one: sql`1` }).from(querySnapshots).where(eq(querySnapshots.runId, runs.id))),
+          exists(this.db.select({ one: sql`1` }).from(insights).where(eq(insights.runId, runs.id))),
         ),
-      )
-      .orderBy(desc(runs.createdAt), desc(runs.id))
-      .limit((RECURRENCE_LOOKBACK_RUNS + 1) * ROWS_PER_GROUP_BUDGET)
-      .all()
-    const recentGroups = groupRunsByCreatedAt(recentRunRows)
-    const recentRunIds: string[] = []
-    // Track which createdAt each runId belongs to so the regression count
-    // below can be deduped to "groups that had this regression" rather
-    // than "rows that had this regression." Without this, under fan-out,
-    // a single time-point with the same regression at both florida and
-    // michigan inflates the recurrence count by 2× per group.
-    const recentRunIdToCreatedAt = new Map<string, string>()
-    let consumedGroups = 0
-    for (const group of recentGroups) {
-      // Skip the group containing the current run so we count *prior* sweeps.
-      const groupIds = group.map((r) => r.id)
-      if (groupIds.includes(excludeRunId)) continue
-      for (const r of group) recentRunIdToCreatedAt.set(r.id, r.createdAt)
-      recentRunIds.push(...groupIds)
-      consumedGroups++
-      if (consumedGroups >= RECURRENCE_LOOKBACK_RUNS) break
-    }
+      ))
+      .orderBy(desc(runs.createdAt))
+      .limit(RECURRENCE_LOOKBACK_RUNS)
 
-    const haveHistory = recentRunIds.length > 0
+    // Keep clean sweeps in the result. Known history without a loss for this
+    // pair contributes zero, while missing history leaves recurrence unknown.
+    const priorRows = this.db
+      .select({ query: insights.query, provider: insights.provider, count: countDistinct(runs.createdAt) })
+      .from(runs)
+      .leftJoin(insights, and(eq(insights.runId, runs.id), eq(insights.type, 'regression')))
+      .where(and(...eligible, inArray(runs.createdAt, priorGroups)))
+      .groupBy(insights.query, insights.provider)
+      .all()
+    const haveHistory = priorRows.length > 0
     const priorRegressionsByPair = new Map<string, number>()
-    if (haveHistory) {
-      const priorRows = this.db
-        .select({ query: insights.query, provider: insights.provider, runId: insights.runId })
-        .from(insights)
-        .where(and(eq(insights.type, 'regression'), inArray(insights.runId, recentRunIds)))
-        .all()
-      // Dedupe by (query, provider, groupCreatedAt): one regression at florida
-      // + one regression at michigan in the same fan-out group counts as a
-      // single time-point of regression, not two.
-      const regressionGroups = new Map<string, Set<string>>()
-      for (const row of priorRows) {
-        if (!row.runId) continue
-        const key = queryProviderKey(row)
-        const groupKey = recentRunIdToCreatedAt.get(row.runId) ?? row.runId
-        let groups = regressionGroups.get(key)
-        if (!groups) {
-          groups = new Set()
-          regressionGroups.set(key, groups)
-        }
-        groups.add(groupKey)
-      }
-      for (const [key, groups] of regressionGroups) {
-        priorRegressionsByPair.set(key, groups.size)
-      }
+    for (const { query, provider, count } of priorRows) {
+      if (query !== null && provider !== null) priorRegressionsByPair.set(queryProviderKey({ query, provider }), count)
     }
 
     return rawInsights.map((insight) => {
