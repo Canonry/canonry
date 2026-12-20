@@ -169,16 +169,16 @@ function gapHoldsWhitespace(text: string, from: number, to: number): boolean {
 }
 
 /**
- * A hyphen in `text` between `from` and `to`: `-` or `‐`, which NFKC also
- * writes for `‑`, `﹣` and `－`. A hyphen always ends a word segment, so it
+ * Whether the gap in `text` between `from` and `to` is one hyphen and nothing
+ * else: `-` or `‐`, which NFKC also writes for `‑`, `﹣` and `－`. Two or more
+ * characters (`--`, `---`, `->`) are a dash or an arrow, not a hyphen, so the
+ * word after them stands alone. A hyphen always ends a word segment, so it
  * only ever sits between two of them.
  */
-function gapHoldsHyphen(text: string, from: number, to: number): boolean {
-  for (let at = from; at < to; at++) {
-    const code = text.charCodeAt(at)
-    if (code === 45 || code === 0x2010) return true
-  }
-  return false
+function gapIsOneHyphen(text: string, from: number, to: number): boolean {
+  if (to - from !== 1) return false
+  const code = text.charCodeAt(from)
+  return code === 45 || code === 0x2010
 }
 
 /**
@@ -208,7 +208,7 @@ function wordRunsOfNormalized(normalized: string): WordRuns {
     for (let index = 0; index < runs.length; index++) {
       const word = runs[index]!
       const joined = joinsTightly(previous, word, index === 0 && spaced)
-      if (joined && index === 0 && gapHoldsHyphen(normalized, previousEnd, segment.index)) hyphenTails.add(words.length)
+      if (joined && index === 0 && gapIsOneHyphen(normalized, previousEnd, segment.index)) hyphenTails.add(words.length)
       if (word.length !== text.length) at = text.indexOf(word, at)
       tight.push(joined)
       starts.push(segment.index + at)
@@ -543,7 +543,7 @@ function wordRunsWithJoiners(normalized: string): {
     for (const match of segment.segment.matchAll(WORD_RUNS)) {
       const between = previousEnd === -1 ? '' : segment.segment.slice(previousEnd, match.index)
       const joined = joinsTightly(runs.at(-1), match[0], previousEnd === -1 && spaced)
-      if (joined && previousEnd === -1 && gapHoldsHyphen(normalized, segmentEnd, segment.index)) hyphenTails.add(runs.length)
+      if (joined && previousEnd === -1 && gapIsOneHyphen(normalized, segmentEnd, segment.index)) hyphenTails.add(runs.length)
       tight.push(joined)
       runs.push(match[0])
       joiners.push(previousEnd !== -1 && INNER_APOSTROPHE.test(between) ? between : null)
