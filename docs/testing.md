@@ -50,21 +50,37 @@ one fixture and check exact totals through the route. Keep a separate case
 when ordering, identity, validation or isolation can fail independently.
 Bounded checks cover only the inputs they enumerate.
 
-For larger input spaces, the contracts package uses `fast-check` with a fixed
+For larger input spaces, contracts and API routes use `fast-check` with a fixed
 seed and a small run budget. Build expectations independently, for example
 from distinct queries before expanding their answers into rows. Include fixed
 examples for known regressions. Use the reported seed and path to replay a
 shrunk failure. Keep generators away from database setup and network calls.
 
-At final validation, `node scripts/prove-intelligence.mjs` optionally proves
-action confidence and regression severity in one Dafny invocation. It needs
-LemmaScript 0.6.23 (`lsc`) and Dafny 4.11.0 (`dafny`) on PATH. The script
-widens imported output aliases to strings, binds the actual threshold values
-and checks seven postconditions on the translated function bodies. Counts are
-mathematical integers. The proof depends on the translation and excludes
-JavaScript coercion, non-finite numbers, callers and storage. The default
-`pnpm verify` runs the executable boundary checks in `evidence-tiers.test.ts`
-without installing either tool.
+For example, `measurement-portfolio-reads.test.ts` checks that a larger
+cohort can gain mentions in raw counts while losing ground on the rate.
+The oracle replicates the smaller population and counts votes. The
+production implementation uses rate differences. Fixed examples cover
+the two-answer noise boundary, opposite signals and changing denominators.
+
+For a change to a covered decision, run `pnpm prove` once at final validation.
+Install LemmaScript 0.6.23 (`lsc`) and Dafny 4.11.0 (`dafny`) on PATH first.
+This separate command fails if the tools, a function or a proof obligation
+are missing. It checks 23 postconditions together on the production bodies
+for action confidence, regression severity, demand source, movement tone,
+score tone, mention-share tone and analytics bucket size. The translator
+widens imported result aliases to strings and binds actual severity constants.
+The proof assumes correct translation and mathematical integers. It excludes
+fractions, non-finite numbers, JS coercion, callers, storage and transport.
+`pnpm verify` and hosted test shards run the executable checks independently.
+Keep them green even when the formal tools are unavailable, and report any
+unrun proof explicitly.
+
+For a single-connection route suite, seed a real server and database in
+`beforeAll` and use `useSharedRouteFixture` for per-test rollback and cleanup.
+Keep fresh identities for cached versions and stateful hosts. Exercise real
+upgrades from `createSchemaFixture(version)`, and keep file databases for
+commit visibility, multiple connections and restart. Use a shuffled run of
+the affected cases when validating a new shared fixture.
 
 ## Test Runner
 

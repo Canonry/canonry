@@ -23,6 +23,23 @@ validation, permissions and observable product behavior. Name the wrong
 result a test would catch. Find the existing owner and extend that test
 before adding a case. A refactor can reuse adequate coverage.
 
+Choose the cheapest check that can actually catch the failure.
+
+- State the rule independently of the implementation. For a pure integer
+  decision, use the supported production translation in `pnpm prove`. Keep
+  a runtime witness at the caller for invalid values and model boundaries.
+- For a finite domain enumerate its meaningful states. For larger domains
+  prefer a seeded `fast-check` property with a small budget, realistic
+  inputs, and explicit regressions. A sample is not a proof.
+- For SQL, transport or UI behavior, use a single stored history, request or
+  render per scenario. Assert exact identities, totals and exclusions.
+  Reset all state before reuse. A rollback leaves caches, timers, settings,
+  other connections and background tasks untouched.
+- Before retiring examples, identify the surviving assertion and a change
+  to production logic that breaks it. Count expensive operations saved.
+  Putting the same calls in a loop only changes the reported test count.
+  See [invariants and proofs](../../../docs/testing.md#invariants-and-proofs).
+
 Run each expensive operation once per distinct scenario. Share a seeded
 database or server only when state can be reset between cases. Assert
 related fields on the same response. Keep separate calls for a transition,

@@ -13,6 +13,7 @@
     "typecheck": "node scripts/typecheck.mjs --workspace",
     "typecheck:source": "node scripts/typecheck.mjs --source",
     "test": "vitest run",
+    "prove": "node scripts/prove-intelligence.mjs",
     "test:tooling": "vitest run --config vitest.package.config.ts",
     "check": "node scripts/lint-changed.mjs",
     "lint:changed": "node scripts/lint-changed.mjs",

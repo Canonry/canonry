@@ -266,7 +266,7 @@ Canonry can run behind a reverse proxy sub-path (e.g. `/canonry/`); code that ig
 
 **Use the repository [test-audit skill](.agents/skills/test-audit/SKILL.md) whenever writing, changing, reviewing, running, or auditing tests.** Read it before selecting tests. Apply its authoring gate to changes and its retention bar to deletions. For routine runs check the contract and failure mode. See [docs/testing.md](docs/testing.md).
 
-**Test Canonry logic and data.** Before adding a case, name the wrong result, invalid input, permission failure or broken state transition it catches. Extend the strongest existing check. Prefer business invariants over repeated examples. Reuse setup and exercise each expensive operation once per distinct scenario. Skip obvious assertions, copies of fixtures or source text, and duplicate cases across layers.
+**Test Canonry logic and data.** Name the wrong result, bad input, permission failure or broken transition. Extend the strongest owner check. Prefer one independent invariant over repeated examples. Prove supported pure rules with `pnpm prove`, generate inputs with `fast-check`, and exercise each distinct SQL, HTTP or UI behavior once. See [proof limits](docs/testing.md#invariants-and-proofs).
 
 Product tests must not run Git, npm, pnpm, builds or linters, or simulate CI and release failures. Keep infrastructure checks in their owning workflows.
 
