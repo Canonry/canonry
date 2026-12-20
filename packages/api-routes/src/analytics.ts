@@ -1358,7 +1358,7 @@ function computeBuckets(
       // computeProviderMetric inherits the wire rounding and probe exclusion,
       // so a provider line can never drift from the bucket overall.
       const byProvider = Object.create(null) as Record<string, ProviderMetric>
-      const modelEvidenceByProvider: TimeBucket['modelEvidenceByProvider'] = {}
+      const modelEvidenceByProvider = Object.create(null) as TimeBucket['modelEvidenceByProvider']
       for (const provider of new Set(usable.map(s => s.provider))) {
         const providerSnapshots = usable.filter(s => s.provider === provider)
         byProvider[provider] = computeProviderMetric(providerSnapshots)

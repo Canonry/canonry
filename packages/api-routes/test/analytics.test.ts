@@ -3,7 +3,7 @@ import crypto from 'node:crypto'
 import Fastify from 'fastify'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { createClient, projects, queries, runs, querySnapshots, competitors, domainClassifications, measurementPlanVersions, queryTopicMembers, queryTopics } from '@canonry/canonry-db'
-import { brandMetricsDtoSchema, canonicalMeasurementPlanV2Json, MODEL_POINTER_REGISTRY_CHECKED_THROUGH, SOURCE_BREAKDOWN_COUNT_UNITS, sourceBreakdownDtoSchema, type RankedSourceList } from '@canonry/canonry-contracts'
+import { brandMetricsDtoSchema, canonicalMeasurementPlanV2Json, MODEL_POINTER_REGISTRY_CHECKED_THROUGH, SOURCE_BREAKDOWN_COUNT_UNITS, sourceBreakdownDtoSchema, type RankedSourceList, type TimeBucket } from '@canonry/canonry-contracts'
 import { apiRoutes, ensureCurrentQueryBasketRevision } from '../src/index.js'
 import { measurementPlanV2Fixture } from './measurement-plan-v2-fixture.js'
 
@@ -588,6 +588,8 @@ describe('analytics routes', () => {
       // Custom provider IDs must neither disappear nor inherit a phantom anchor.
       const custom = '__proto__'
       expect(Object.hasOwn(body.byProvider, custom)).toBe(true)
+      const bucket = body.buckets.find((point: TimeBucket) => Object.hasOwn(point.byProvider, custom))
+      expect(bucket.modelEvidenceByProvider[custom]).toEqual({ status: 'known', model: 'custom-a' })
       expect(body.modelAttribution.constructor.events).toEqual([])
       expect(body.servedModelAttribution[custom].events).toEqual([])
       expect(body.modelServiceMismatch[custom]).toEqual({
