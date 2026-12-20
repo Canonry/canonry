@@ -127,7 +127,7 @@ export function evaluateRunFill(db: DatabaseClient, run: RunRow, input: RunFillI
   if (run.status === 'queued' || run.status === 'running') {
     return { kind: 'run-in-progress', activeRunId: run.id, slots }
   }
-  if (!run.measurementPlanVersionId || !run.measurementManifest || !slots.planned) {
+  if (!run.measurementPlanVersionId || !slots.planned) {
     return refuse(RunFillRefusalCodes.not_plan_run,
       'Only a run of a published measurement plan has a frozen manifest to fill against; this run measured the live query set.')
   }

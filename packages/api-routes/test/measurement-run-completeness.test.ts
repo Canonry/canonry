@@ -1,9 +1,11 @@
 import { beforeAll, beforeEach, describe, it, expect } from 'vitest'
-import { sql } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import crypto from 'node:crypto'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { projects, runs, querySnapshots, type DatabaseClient } from '@canonry/canonry-db'
 import { incompleteMeasurementRuns, measurementRunCompleteness } from '../src/measurement-run-completeness.js'
+import { evaluateRunFill } from '../src/run-fill.js'
+import { measurementPlanV2Fixture, publishPlanV2, seedPlanV2Sweep } from './measurement-plan-v2-fixture.js'
 
 describe('measurementRunCompleteness', () => {
   let db: DatabaseClient
@@ -137,6 +139,18 @@ describe('measurementRunCompleteness', () => {
 
   it('skips unreadable manifests and extra answers while keeping planless and normalized matches in the batch', () => {
     const runId = 'r-planless'
+    const plan = measurementPlanV2Fixture()
+    const versionId = publishPlanV2(db, projectId, plan, now)
+    seedPlanV2Sweep(db, {
+      projectId, runId: 'pinned', versionId, plan, createdAt: now, answer: () => ({ answerText: 'Harbor Homes' }),
+    })
+    const pinned = () => db.select().from(runs).where(eq(runs.id, 'pinned')).get()!
+    expect(evaluateRunFill(db, pinned()).kind).toBe('already-complete')
+    // Losing the frozen manifest cannot turn an Advanced run into a Simple one.
+    db.update(runs).set({ measurementManifest: null }).where(eq(runs.id, 'pinned')).run()
+    expect.soft(evaluateRunFill(db, pinned())).toMatchObject({
+      kind: 'refused', code: 'manifest_unreadable', slots: { planned: true, readable: false },
+    })
     const sweep = { projectId, status: 'completed', createdAt: now }
     const planned = { ...sweep, measurementManifest: {
       schemaVersion: 1,
@@ -172,7 +186,7 @@ describe('measurementRunCompleteness', () => {
     expect.soft(measurementRunCompleteness(db, 'duplicate')).toEqual({
       planned: true, executed: 1, expected: 1, complete: false,
     })
-    expect(incompleteMeasurementRuns(db, [runId, 'json-null', 'truncated', 'normalized', 'duplicate', 'unexpected']))
-      .toEqual(new Set(['json-null', 'truncated', 'duplicate', 'unexpected']))
+    expect(incompleteMeasurementRuns(db, [runId, 'pinned', 'json-null', 'truncated', 'normalized', 'duplicate', 'unexpected']))
+      .toEqual(new Set(['pinned', 'json-null', 'truncated', 'duplicate', 'unexpected']))
   })
 })

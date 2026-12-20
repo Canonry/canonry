@@ -1,9 +1,9 @@
-import { eq, desc, and, inArray, like, isNull, lt, or, sql, type SQL } from 'drizzle-orm'
+import { eq, desc, and, inArray, like, isNull, lt, or, type SQL } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { groupRunsByCreatedAt, insights, healthSnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { notFound, validationError, RunKinds, RunStatuses, InsightActionGroups, insightActionGroupByType, insightSeveritySchema, type InsightDto, type HealthSnapshotDto } from '@canonry/canonry-contracts'
 import { notProbeRun, notScopedRun, resolveProject } from './helpers.js'
-import { incompleteMeasurementRuns } from './measurement-run-completeness.js'
+import { incompleteMeasurementRuns, plannedMeasurementRun } from './measurement-run-completeness.js'
 
 // Severity ordering for the insights `severity` filter (a MINIMUM-level gate:
 // `--severity high` returns high + critical). Mirrors InsightDto['severity'].
@@ -197,8 +197,7 @@ function aggregateHealthSnapshots(
   }
 }
 
-const hasManifest = sql<number>`${runs.measurementManifest} is not null`
-const healthColumns = { row: healthSnapshots, planned: hasManifest }
+const healthColumns = { row: healthSnapshots, planned: plannedMeasurementRun }
 
 // Stored analysis may predate the coordinator's check for missing plan slots.
 function measuredRows<T extends { row: { runId: string | null }; planned: number }>(db: DatabaseClient, rows: T[]): T[] {
@@ -298,7 +297,7 @@ export function readLatestHealth(
 
 // An explicit run read can inspect even a diagnostic probe or incomplete plan.
 export function readInsightRows(db: DatabaseClient, projectId: string, runId?: string, filters: SQL[] = [], showDismissed = false) {
-  const rows = db.select({ row: insights, planned: hasManifest })
+  const rows = db.select({ row: insights, planned: plannedMeasurementRun })
     .from(insights)
     .leftJoin(runs, eq(runs.id, insights.runId))
     .where(and(

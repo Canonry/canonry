@@ -4,12 +4,11 @@
  * Each frozen provider slot needs exactly one snapshot. A missing, duplicate
  * or unexpected row would change the denominator used by sweep readers.
  *
- * A run with no manifest is reported complete. Planless runs measure the live
- * query set and have no promise to fall short of, so nothing about their
- * existing behaviour changes.
+ * A planless run measures the live query set. A pinned plan still needs its
+ * manifest even if storage lost it.
  */
 
-import { and, eq, inArray, isNotNull } from 'drizzle-orm'
+import { and, eq, inArray, sql } from 'drizzle-orm'
 import { measurementSlotKey, parseMeasurementRunManifestV1 } from '@canonry/canonry-contracts'
 import { querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { chunks } from './keyed-visitor-state.js'
@@ -45,6 +44,9 @@ export interface MeasurementRunSlotState {
 
 export { measurementSlotKey }
 
+/** Only runs with neither a pinned revision nor a manifest can skip slot validation. */
+export const plannedMeasurementRun = sql<number>`(${runs.measurementPlanVersionId} is not null or ${runs.measurementManifest} is not null)`
+
 /**
  * Which of a run's expected slots have a snapshot and which do not. The single
  * source for both "is this run complete" and "what would a fill execute", so
@@ -55,8 +57,9 @@ export { measurementSlotKey }
  * would need a second row the slot index forbids, so it is not missing.
  */
 export function measurementRunSlotState(db: DatabaseClient, runId: string): MeasurementRunSlotState {
-  const run = db.select({ manifest: runs.measurementManifest }).from(runs).where(eq(runs.id, runId)).get()
-  if (run?.manifest == null) return { planned: false, readable: true, expected: [], missing: [], executed: 0, hasUnboundSnapshot: false }
+  const run = db.select({ manifest: runs.measurementManifest }).from(runs)
+    .where(and(eq(runs.id, runId), plannedMeasurementRun)).get()
+  if (!run) return { planned: false, readable: true, expected: [], missing: [], executed: 0, hasUnboundSnapshot: false }
 
   const rows = db.select(slotColumns).from(querySnapshots).where(eq(querySnapshots.runId, runId)).all()
   return slotState(run.manifest, rows)
@@ -129,7 +132,7 @@ export function incompleteMeasurementRuns(db: DatabaseClient, runIds: readonly s
   for (const batch of chunks(runIds, 32)) {
     const planned = db.select({ id: runs.id, manifest: runs.measurementManifest })
       .from(runs)
-      .where(and(inArray(runs.id, batch), isNotNull(runs.measurementManifest)))
+      .where(and(inArray(runs.id, batch), plannedMeasurementRun))
       .all()
     if (!planned.length) continue
 
@@ -144,7 +147,6 @@ export function incompleteMeasurementRuns(db: DatabaseClient, runIds: readonly s
       else byRun.set(row.runId, [row])
     }
     for (const run of planned) {
-      if (run.manifest === null) continue
       const state = slotState(run.manifest, byRun.get(run.id) ?? [])
       if (!completeness(state).complete) incomplete.add(run.id)
     }

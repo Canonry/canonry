@@ -107,7 +107,7 @@ import {
   type SuggestedQueryGscRow,
 } from '@canonry/canonry-intelligence'
 import { isScopedRun, notProbeRun, resolveProject } from './helpers.js'
-import { incompleteMeasurementRuns } from './measurement-run-completeness.js'
+import { incompleteMeasurementRuns, plannedMeasurementRun } from './measurement-run-completeness.js'
 import { compareInsightsForTriage, mapInsightRow, readLatestHealth, readInsightRows } from './intelligence.js'
 import { buildOverviewWhatChanged } from './overview-what-changed.js'
 import { runAdmissionState } from './run-queue.js'
@@ -150,7 +150,7 @@ const overviewRunColumns = {
   id: runs.id, createdAt: runs.createdAt, kind: runs.kind, status: runs.status,
   trigger: runs.trigger, location: runs.location, queries: runs.queries, measurementScope: runs.measurementScope,
   measurementPlanVersionId: runs.measurementPlanVersionId,
-  planned: sql<number>`${runs.measurementManifest} is not null`,
+  planned: plannedMeasurementRun,
 }
 
 type OverviewRun = Pick<typeof runs.$inferSelect,
@@ -176,7 +176,7 @@ function overviewMeasurements<T extends Pick<typeof runs.$inferSelect,
   // project metrics to the same run as the frozen Property coverage.
   if (advanced?.plan === 'v2') {
     const start = visible.findIndex(run => run.id === advanced.current?.id)
-    visible = start < 0 ? [] : visible.slice(start).filter(run => run.measurementPlanVersionId !== null && run.planned)
+    visible = start < 0 ? [] : visible.slice(start).filter(run => run.measurementPlanVersionId !== null)
     if (advanced.current) verified.add(advanced.current.id)
     if (advanced.previous && 'run' in advanced.previous) verified.add(advanced.previous.run.id)
   }

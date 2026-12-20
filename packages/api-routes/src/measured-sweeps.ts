@@ -1,8 +1,8 @@
-import { and, desc, eq, exists, inArray, isNotNull, isNull, lt } from 'drizzle-orm'
+import { and, desc, eq, exists, inArray, isNull, lt } from 'drizzle-orm'
 import { RunKinds, RunStatuses } from '@canonry/canonry-contracts'
 import { groupRunsByCreatedAt, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { notProbeRun, notScopedRun } from './helpers.js'
-import { incompleteMeasurementRuns } from './measurement-run-completeness.js'
+import { incompleteMeasurementRuns, plannedMeasurementRun } from './measurement-run-completeness.js'
 
 // Page by timestamp so a fan-out stays together. Only measured sweeps count
 // toward the window, even when a full page of plans is missing answers.
@@ -29,7 +29,7 @@ export function recentMeasuredSweeps(
       .where(and(eligible, before === undefined ? undefined : lt(runs.createdAt, before)))
       .orderBy(desc(runs.createdAt)).limit(pageSize)
     const page = db.select({
-      id: runs.id, createdAt: runs.createdAt, finishedAt: runs.finishedAt, planned: isNotNull(runs.measurementManifest),
+      id: runs.id, createdAt: runs.createdAt, finishedAt: runs.finishedAt, planned: plannedMeasurementRun,
     })
       .from(runs).where(and(eligible, inArray(runs.createdAt, times)))
       .orderBy(desc(runs.createdAt), desc(runs.id))

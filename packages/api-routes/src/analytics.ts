@@ -61,10 +61,10 @@ export async function analyticsRoutes(app: FastifyInstance) {
     const window = parseWindow(request.query.window)
     const cutoff = windowCutoff(window)
     const cache = new Map<string, boolean>()
-    function whole(run: Parameters<typeof measuredWhole>[1]) {
+    function whole(run: typeof runs.$inferSelect) {
       // These queries already select the manifest. Simple sweeps have no
       // frozen execution slots, so they need no per-run completeness query.
-      if ('measurementManifest' in run && run.measurementManifest === null) return !isScopedRun(run)
+      if (run.measurementPlanVersionId === null && run.measurementManifest === null) return !isScopedRun(run)
       const known = cache.get(run.id)
       if (known !== undefined) return known
       const complete = measuredWhole(app.db, run)

@@ -10,6 +10,7 @@ import {
   incompleteMeasurementRuns,
   mergeGscQueryTotalsWithFallback,
   notScopedRun,
+  plannedMeasurementRun,
   readGbpDailyMetrics,
   readGscQueryDailyRows,
   readStoredGroundingSources,
@@ -35,10 +36,9 @@ const log = createLogger('IntelligenceService')
 const runChronologyKey = sql`coalesce(${runs.finishedAt}, ${runs.createdAt})`
 
 type Sweep = Pick<typeof runs.$inferSelect, 'id' | 'projectId' | 'finishedAt' | 'createdAt'> & { location?: string | null }
-const hasManifest = sql<number>`${runs.measurementManifest} is not null`
 const sweepColumns = {
   id: runs.id, projectId: runs.projectId, location: runs.location,
-  finishedAt: runs.finishedAt, createdAt: runs.createdAt, hasManifest,
+  finishedAt: runs.finishedAt, createdAt: runs.createdAt, planned: plannedMeasurementRun,
 }
 
 // One synchronous analysis or backfill only. A later fill must be visible on
@@ -46,10 +46,10 @@ const sweepColumns = {
 // baseline and in several project-wide recurrence windows.
 function completeSweepSelector(db: DatabaseClient) {
   const checked = new Map<string, boolean>()
-  return <T extends { id: string; hasManifest?: number }>(rows: readonly T[]): T[] => {
+  return <T extends { id: string; planned?: number }>(rows: readonly T[]): T[] => {
     const pending = new Set<string>()
     for (const row of rows) {
-      if (row.hasManifest !== 0 && !checked.has(row.id)) pending.add(row.id)
+      if (row.planned !== 0 && !checked.has(row.id)) pending.add(row.id)
     }
     if (pending.size > 0) {
       const incomplete = incompleteMeasurementRuns(db, [...pending])
@@ -923,7 +923,7 @@ export class IntelligenceService {
         .limit(RECURRENCE_LOOKBACK_RUNS)
 
       const page = this.db.select({
-        id: runs.id, createdAt: runs.createdAt, hasManifest,
+        id: runs.id, createdAt: runs.createdAt, planned: plannedMeasurementRun,
         query: insights.query, provider: insights.provider,
       }).from(runs)
         .leftJoin(insights, and(eq(insights.runId, runs.id), eq(insights.type, 'regression')))
