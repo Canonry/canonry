@@ -802,7 +802,8 @@ function parseBoundedInt(value: string | number | undefined, fallback: number, m
 }
 
 function parseOptionalPositiveInt(value: string | undefined, max: number): number | undefined {
+  if (value === undefined) return undefined
   const parsed = parseDecimalInteger(value)
-  if (parsed === null || parsed <= 0) return undefined
+  if (parsed === null || parsed <= 0) throw validationError('"limit" must be a positive integer')
   return Math.min(parsed, max)
 }

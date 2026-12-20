@@ -959,7 +959,11 @@ describe('api-routes', () => {
       },
     ]).run()
 
-    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/timeline-visibility-project/timeline?limit=1x' })
+    const url = '/api/v1/projects/timeline-visibility-project/timeline'
+    const malformed = await app.inject({ method: 'GET', url: url + '?limit=1x' })
+    expect(malformed.statusCode).toBe(400)
+    expect(malformed.json().error.code).toBe('VALIDATION_ERROR')
+    const res = await app.inject({ method: 'GET', url })
     expect(res.statusCode).toBe(200)
     const named = encodeURIComponent(JSON.stringify(['cdp:chatgpt', 'unknown']))
     const byLocation = [
