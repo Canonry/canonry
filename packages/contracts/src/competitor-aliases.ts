@@ -150,6 +150,11 @@ export function untrackedDomainBrandAliases(domain: string): string[] {
 interface IdentityName {
   name: string
   key: string
+  /**
+   * Found in another name only as complete words (`foundIn`): a tracked
+   * domain's label shorter than the domain floor (`cos` for `cos.example`).
+   */
+  wordsOnly?: boolean
 }
 
 function identityName(name: string): IdentityName {
@@ -157,14 +162,30 @@ function identityName(name: string): IdentityName {
 }
 
 /**
+ * A domain's own names as the readers match them (`competitorBrandAliases`):
+ * its label at the alias floor and its written host. A label shorter than the
+ * domain floor is `wordsOnly`. Nobody chose it, and containment would let
+ * `cos.example` claim "Costa Coffee" or `art.example` claim "Walmart" from
+ * every other competitor, names no answer splits to write the label.
+ */
+function domainIdentityNames(domain: string): IdentityName[] {
+  const labelKey = brandKeyFromText(brandLabelFromDomain(domain))
+  return competitorBrandAliases({ domain }).map((alias) => {
+    const name = identityName(alias)
+    return name.key === labelKey && labelKey.length < MIN_DOMAIN_BRAND_KEY_LENGTH ? { ...name, wordsOnly: true } : name
+  })
+}
+
+/**
  * `inner` is found in some spelling of `outer`: its key sits inside `outer`'s
  * key (equal keys included). A key shorter than the alias floor (a project
  * named "AI") would sit inside nearly every name, so such a name only counts
- * when `outer` writes it as complete words.
+ * when `outer` writes it as complete words, and so does a `wordsOnly` name
+ * (a short domain label): "COS Partners" names `cos`, "Costa Coffee" does not.
  */
 function foundIn(inner: IdentityName, outer: IdentityName): boolean {
   if (!inner.key) return false
-  if (inner.key.length < MIN_BRAND_ALIAS_KEY_LENGTH) return textContainsBrandAlias(outer.name, inner.name)
+  if (inner.key.length < MIN_BRAND_ALIAS_KEY_LENGTH || inner.wordsOnly) return textContainsBrandAlias(outer.name, inner.name)
   return outer.key.includes(inner.key)
 }
 
@@ -334,7 +355,7 @@ function pinFields(pin: Pick<CompetitorAliasMarketPin, 'markets' | 'supersededRe
  * aliases, its domain label and its written host.
  */
 function marketPinNames(pin: CompetitorAliasMarketPin): IdentityName[] {
-  return usableBrandAliases([...pin.names, ...competitorBrandAliases({ domain: pin.domain })]).map(identityName)
+  return [...usableBrandAliases(pin.names).map(identityName), ...domainIdentityNames(pin.domain)]
 }
 
 /**
@@ -375,7 +396,8 @@ function conflictingNameField(alias: IdentityName, other: IdentityName): { confl
  * nor `Acme Cycles Outlet` can be a competitor alias of the project
  * "AcmeCycles" at `acmecycles.example`; no overlap with any identity name of
  * another competitor: its curated aliases, its domain label when that has 3
- * or more letters or digits, and its written host (`competitorBrandAliases`); no
+ * or more letters or digits (a label under the domain floor as complete words
+ * only, `domainIdentityNames`), and its written host; no
  * overlap with any name of a competitor an Advanced market pins (`marketPins`:
  * its label, curated aliases, domain label and host), because an Advanced read
  * counts tracked competitors and market pins together ('market-competitor').
@@ -426,7 +448,7 @@ export function planCompetitorAliases(
       added: entry.added === true,
       aliases,
       aliasNames: usableBrandAliases(aliases).map(identityName),
-      domainNames: competitorBrandAliases({ domain: entry.domain }).map(identityName),
+      domainNames: domainIdentityNames(entry.domain),
     }
   })
   const pins = marketPins.map(pin => ({
@@ -595,7 +617,7 @@ export function marketPinAliasClaims(
           ...conflictingNameField(name, overlap),
         })
       }
-      const domainNames = competitorBrandAliases({ domain: competitor.domain }).map(identityName)
+      const domainNames = domainIdentityNames(competitor.domain)
       for (const name of curatedNames) {
         if (claimedNames.has(name.key)) continue
         const overlap = overlappingName(name, domainNames)
@@ -854,7 +876,7 @@ export function planCompetitorAutoAliases(
     return {
       domain: entry.domain,
       competitorKey,
-      domainNames: competitorBrandAliases({ domain: entry.domain }).map(identityName),
+      domainNames: domainIdentityNames(entry.domain),
       curatedNames: usableBrandAliases(normalizeCompetitorAliases(entry.aliases)).map(identityName),
       ownNames: competitorNameAliases({ domain: entry.domain, aliases: entry.aliases }),
       ownPinNames: pins.filter(pin => pin.current && pin.competitorKey === competitorKey).flatMap(pin => pin.curatedNames),
