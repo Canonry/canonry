@@ -1,3 +1,5 @@
+import { ownValue } from './record.js'
+
 /** Prices a provider catalog publishes for one model, in US dollars per million tokens. */
 export interface ModelPricing {
   input: number
@@ -106,8 +108,7 @@ export const PROVIDER_MODEL_ALIASES: Readonly<Record<string, Readonly<Record<str
  * unchanged. Pure lookup — no trimming, no case folding.
  */
 export function resolveProviderModel(provider: string, model: string): string {
-  const aliases = PROVIDER_MODEL_ALIASES[provider]
-  return aliases !== undefined && Object.hasOwn(aliases, model) ? aliases[model]! : model
+  return ownValue(ownValue(PROVIDER_MODEL_ALIASES, provider), model) ?? model
 }
 
 /** Previous model at each change, with an independent baseline per location.
