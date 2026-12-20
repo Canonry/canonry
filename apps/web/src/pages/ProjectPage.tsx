@@ -70,7 +70,6 @@ import { ManagedSweepStatus, managedSweepDate } from '../components/project/Mana
 import { RunAdmissionNoticeView, RunPreviewSummary, useRunAdmission, useRunPreview } from '../components/project/RunAdmissionNotice.js'
 import { providerDisplayName } from '../lib/visibility-trend-helpers.js'
 import {
-  fetchTimeline,
   deleteProject as apiDeleteProject,
   appendQueries as apiAppendQueries,
   removeQueries as apiRemoveQueries,
@@ -123,7 +122,7 @@ import {
   normalizeProviderName,
   resolveAiVisibilityProviderReadiness,
 } from '../lib/ai-visibility-provider-readiness.js'
-import type { ProjectCommandCenterVm, RunHistoryPoint } from '../view-models.js'
+import type { ProjectCommandCenterVm } from '../view-models.js'
 
 export type ProjectPageTab = 'overview' | 'portfolio' | 'search-console' | 'seo-data' | 'journeys' | 'conversions' | 'local' | 'queries' | 'client-queries' | 'discovery' | 'activity' | 'traffic' | 'backlinks' | 'agent-readiness' | 'history' | 'settings'
 
@@ -1295,8 +1294,6 @@ function ProjectPageContent({
   const [locationFilter, setLocationFilter] = useState<string | undefined>(undefined)
   const [evidenceProvider, setEvidenceProvider] = useState('')
   const [compareLocations, setCompareLocations] = useState(false)
-  const [locationTimeline, setLocationTimeline] = useState<import('../api.js').ApiTimelineEntry[] | null>(null)
-  const [_locationTimelineLoading, setLocationTimelineLoading] = useState(false)
   // Scope and query class come from the URL so a market is a place you can
   // link, bookmark and reload — at hundreds of markets, re-picking one after
   // every navigation IS the interaction. `search` stays local: it changes on
@@ -1852,63 +1849,12 @@ function ProjectPageContent({
     return configuredLocationLabels
   }, [locationLabelsInEvidence, configuredLocationLabels])
 
-  useEffect(() => {
-    if (!needsSimpleEvidence || locationFilter === undefined || locationFilter === '' || !projectName) {
-      setLocationTimeline(null)
-      setLocationTimelineLoading(false)
-      return
-    }
-    setLocationTimelineLoading(true)
-    fetchTimeline(projectName, locationFilter, 20)
-      .then(tl => { setLocationTimeline(tl); setLocationTimelineLoading(false) })
-      .catch(() => { setLocationTimeline(null); setLocationTimelineLoading(false) })
-  }, [locationFilter, projectName, needsSimpleEvidence])
-
-  // Build a runHistory override map keyed by query::provider from the location-scoped timeline
-  const locationRunHistoryMap = useMemo<Map<string, RunHistoryPoint[]> | null>(() => {
-    if (!locationTimeline) return null
-    const map = new Map<string, RunHistoryPoint[]>()
-    for (const entry of locationTimeline) {
-      for (const [provider, runs] of Object.entries(entry.providerRuns ?? {})) {
-        map.set(`${entry.query}::${provider}`, runs.map(r => ({
-          runId: r.runId,
-          citationState: r.citationState,
-          createdAt: r.createdAt,
-          answerMentioned: r.answerMentioned,
-          visibilityState: r.visibilityState as RunHistoryPoint['visibilityState'] | undefined,
-          visibilityTransition: r.visibilityTransition,
-          mentionState: r.mentionState as RunHistoryPoint['mentionState'] | undefined,
-          mentionTransition: r.mentionTransition,
-        })))
-      }
-      // Fallback: query-level history when no per-provider data
-      if (!entry.providerRuns || Object.keys(entry.providerRuns).length === 0) {
-        map.set(`${entry.query}::`, entry.runs.map(r => ({
-          runId: r.runId,
-          citationState: r.citationState,
-          createdAt: r.createdAt,
-          answerMentioned: r.answerMentioned,
-          visibilityState: r.visibilityState as RunHistoryPoint['visibilityState'] | undefined,
-          visibilityTransition: r.visibilityTransition,
-          mentionState: r.mentionState as RunHistoryPoint['mentionState'] | undefined,
-          mentionTransition: r.mentionTransition,
-        })))
-      }
-    }
-    return map
-  }, [locationTimeline])
-
-  const filteredEvidence = useMemo(() => {
-    const filtered = locationFilter !== undefined
-      ? visibilityEvidence.filter(e => locationFilter === '' ? !e.location : e.location === locationFilter)
-      : visibilityEvidence
-    if (!locationRunHistoryMap) return filtered
-    return filtered.map(item => {
-      const history = locationRunHistoryMap.get(`${item.query}::${item.provider}`)
-        ?? locationRunHistoryMap.get(`${item.query}::`)
-      return history ? { ...item, runHistory: history } : item
-    })
-  }, [visibilityEvidence, locationFilter, locationRunHistoryMap])
+  // The dashboard already scopes each history to its engine and location.
+  // Filtering those rows keeps the answer and timeline on the same refresh.
+  const filteredEvidence = useMemo(() => locationFilter === undefined
+    ? visibilityEvidence
+    : visibilityEvidence.filter(row => (row.location ?? '') === locationFilter),
+  [visibilityEvidence, locationFilter])
 
   // `if (!model)` branch removed — the wrapper guarantees `model` is set
   // by the time we render `ProjectPageContent`. The wrapper also owns the
