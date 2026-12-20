@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { detectCompetitorGains, detectCompetitorLosses } from '../src/competitor-changes.js'
 import { observedKeys } from '../src/observation-coverage.js'
 import { detectPersistentGaps } from '../src/persistent-gaps.js'
-import type { CompetitorChange, FirstCitation, Gain, PersistentGap, ProviderPickup, Regression, RunData, Snapshot } from '../src/types.js'
+import type { CompetitorChange, PersistentGap, RunData, Snapshot } from '../src/types.js'
 
 function run(runId: string, snapshots: Snapshot[] = []): RunData {
   return { runId, projectId: 'p', completedAt: '2026-01-01T00:00:00Z', snapshots }
@@ -44,49 +44,6 @@ function queryStatus(sweep: Outcome[]): boolean | null {
 }
 
 describe('citation transitions require measured evidence', () => {
-  it('distinguishes pair gains and losses, query first citations and additional providers across all two-provider histories', () => {
-    const previous = run('r1')
-    const current = run('r2')
-    const observed = new Set<string>()
-    const gains: Gain[] = []
-    const losses: Regression[] = []
-    const first: FirstCitation[] = []
-    const pickups: ProviderPickup[] = []
-
-    for (const { query, providers, before, after } of transitions()) {
-      const baseline = queryStatus(before)
-      if (baseline !== null) observed.add(query)
-
-      for (const [i, provider] of providers.entries()) {
-        const was = before[i]
-        const now = after[i]
-        const page = encodeURIComponent(query)
-        const previousCitationUrl = was === true && i === 0 ? `https://example.com/archive/${page}` : undefined
-        const citationUrl = now === true && i === 0 ? `https://example.com/current/${page}` : undefined
-        const snippet = citationUrl ? `Guide to ${query}` : undefined
-        if (was !== 'missing') previous.snapshots.push({ query, provider, cited: was, citationUrl: previousCitationUrl })
-        if (now !== 'missing') current.snapshots.push({ query, provider, cited: now, citationUrl, snippet })
-
-        if (was === true && now === false) {
-          losses.push({ query, provider, previousCitationUrl, previousRunId: 'r1', currentRunId: 'r2' })
-        }
-        if (now !== true) continue
-        const citation = { query, provider, citationUrl, runId: 'r2' }
-        if (baseline === false) first.push(citation)
-        if (was === false) {
-          gains.push({ ...citation, snippet })
-          if (baseline === true) pickups.push(citation)
-        }
-      }
-    }
-
-    expect(observedKeys(previous, s => s.query)).toEqual(observed)
-    expect(detectGains(current, previous)).toEqual(gains)
-    expect(detectRegressions(current, previous)).toEqual(losses)
-    expect(detectFirstCitations(current, previous)).toEqual(first)
-    expect(detectProviderPickups(current, previous)).toEqual(pickups)
-  })
-
   it('reports a first citation once per provider even when a query has duplicate answers', () => {
     const query = 'roof coating'
     const route = { query, provider: 'openrouter:openai/gpt-5:gemini' }

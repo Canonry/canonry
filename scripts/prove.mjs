@@ -24,6 +24,7 @@ import { rules } from './proofs/rules.mjs'
 import { streakProof } from './proofs/streak.mjs'
 import { sweepOrderClaims } from './proofs/sweep-order.mjs'
 import { trafficCursorClaims } from './proofs/traffic-cursors.mjs'
+import { transitionProof } from './proofs/transitions.mjs'
 import { trafficPathClaims } from './proofs/traffic-paths.mjs'
 import { translate } from './proofs/translate.mjs'
 
@@ -48,10 +49,11 @@ try {
   execFileSync(process.execPath, [compiler, 'gen', '--backend=dafny', 'rules.ts'], {
     cwd, stdio: 'inherit', env: { ...process.env, LSC_RUN_LOG: 'false' },
   })
-  const histories = [aggregationProof(), healthProof(), locationHistoryProof(), metricsProof(), modelHistoryProof(), streakProof()].join('\n')
+  const histories = [aggregationProof(), healthProof(), locationHistoryProof(), metricsProof(), modelHistoryProof(), streakProof(), transitionProof()].join('\n')
   const inductive = [
     'CitationHistories', 'IndependentSignals', 'QueryHistories', 'ConsecutiveRuns', 'RunReduction', 'DuplicateAnswers', 'QueryTotals', 'MapReduction', 'GaugeInputs',
     'HealthPairCounts', 'HealthPartition', 'HealthProviderTotals', 'HealthRates', 'HealthTrends',
+    'AnswerKeys', 'TransitionBaseline', 'CitationEvents',
     'TimelineBaselines', 'TimelinePoints', 'TimelineScopes', 'ModelBaselines', 'ModelChanges',
     'StreakPrefixes', 'CitationStreak', 'MentionStreak',
     'ObservedQueryTotals', 'ObservedClassTotals', 'HistoryCoverage', 'HistoryCounts', 'HistoryRates',

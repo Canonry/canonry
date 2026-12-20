@@ -7,41 +7,7 @@ import { resolve } from 'node:path'
 import * as ts from 'typescript/ast'
 import { API } from 'typescript/sync'
 import { CitationStates } from '../../packages/contracts/src/run.ts'
-
-function name(node) {
-  assert.ok(ts.isIdentifier(node))
-  return node.text
-}
-
-function call(node, callee, arity) {
-  assert.ok(ts.isCallExpression(node) && !node.questionDotToken)
-  assert.equal(node.arguments.length, arity)
-  assert.equal(name(node.expression), callee)
-  return [...node.arguments]
-}
-
-function method(node, owner, member, arity) {
-  assert.ok(ts.isCallExpression(node) && !node.questionDotToken)
-  assert.ok(ts.isPropertyAccessExpression(node.expression) && !node.expression.questionDotToken)
-  assert.equal(name(node.expression.expression), owner)
-  assert.equal(name(node.expression.name), member)
-  assert.equal(node.arguments.length, arity)
-  return [...node.arguments]
-}
-
-function declaration(node) {
-  assert.ok(ts.isVariableStatement(node) && (node.declarationList.flags & ts.NodeFlags.Const))
-  assert.equal(node.declarationList.declarations.length, 1)
-  const [decl] = node.declarationList.declarations
-  return [name(decl.name), decl.initializer]
-}
-
-function binary(node, expression) {
-  assert.ok(ts.isBinaryExpression(node))
-  const op = { '!==': '!=', '===': '==', '&&': '&&', '||': '||' }[node.operatorToken.getText()]
-  assert.ok(op)
-  return '(' + expression(node.left) + ' ' + op + ' ' + expression(node.right) + ')'
-}
+import { binary, call, declaration, method, name } from './syntax.mjs'
 
 // A return ends iteration, while an assignment only updates the accumulator.
 // Preserve that distinction for every prefix, including the empty iterable.
@@ -133,7 +99,7 @@ function recordUpdate(fn) {
   assert.ok(ts.isIfStatement(guard) && !guard.elseStatement && ts.isExpressionStatement(guard.thenStatement))
   const [writeKey, value] = method(guard.thenStatement.expression, map, 'set', 2)
   assert.equal(name(writeKey), key)
-  return `function RecordCoverage(m: map<string, bool>, key: string, observation: Option<bool>): map<string, bool>
+  return `function RecordCoverage<K(==)>(m: map<K, bool>, key: K, observation: Option<bool>): map<K, bool>
 {
   var before := if key in m then Some(m[key]) else None;
   var after := nextCoverage(before, observation);

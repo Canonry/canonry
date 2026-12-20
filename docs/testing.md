@@ -129,6 +129,12 @@ unmeasured states, and the operands supplied to percentage and display
 functions. Rounding, formatting, source unions and ordering before grouping
 remain outside this proof.
 
+The [transition proofs](../scripts/proofs/transitions.dfy) fold every prior
+answer at both query and provider granularity. They check each current row's
+gain, loss, first citation, pickup, last URL and deduplication update. Location
+must match at both run and snapshot level. Keys assume standard JSON tuple
+encoding. The regression fixture exercises real strings containing colons.
+
 The [health proofs](../scripts/proofs/health.dfy) partition answers by provider,
 compare the measured and total populations, and check the final two rates
 used for each trend. They check division and subtraction operands and order.

@@ -12,6 +12,7 @@ import { healthRules } from './health.mjs'
 import { numberRules } from './numbers.mjs'
 import { orderRules } from './order.mjs'
 import { rules } from './rules.mjs'
+import { transitionRules } from './transitions.mjs'
 import { translate } from './translate.mjs'
 
 const registered = new Map()
@@ -26,6 +27,7 @@ register(rules, 'dafny')
 const numeric = scalarClaims(await translate(rules), rules)
 for (const { rule, model } of numeric) register([rule], model)
 register(healthRules, 'history')
+register(transitionRules, 'history')
 register(numberRules, 'binary64')
 register(orderRules, 'order')
 register(dashboardModeRules, 'dashboard')

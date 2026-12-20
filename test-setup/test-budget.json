@@ -33,7 +33,7 @@
     "integration-webflow": {"files": 2, "tests": 49, "isolatedFiles": 0, "cpuSeconds": 0.85},
     "integration-wordpress": {"files": 3, "tests": 44, "isolatedFiles": 0, "cpuSeconds": 0.82},
     "integration-wordpress-traffic": {"files": 1, "tests": 23, "isolatedFiles": 0, "cpuSeconds": 0.41},
-    "intelligence": {"files": 27, "tests": 284, "isolatedFiles": 0, "cpuSeconds": 3.88},
+    "intelligence": {"files": 27, "tests": 283, "isolatedFiles": 0, "cpuSeconds": 3.88},
     "mcp-gateway": {"files": 6, "tests": 86, "isolatedFiles": 0, "cpuSeconds": 11.18},
     "provider-answer-services": {"files": 6, "tests": 122, "isolatedFiles": 0, "cpuSeconds": 1.71},
     "provider-cdp:isolated": {"files": 1, "tests": 4, "isolatedFiles": 1, "cpuSeconds": 0.39},
