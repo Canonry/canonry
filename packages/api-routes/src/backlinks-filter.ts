@@ -1,4 +1,4 @@
-import { and, ne, notLike, type SQL } from 'drizzle-orm'
+import { and, ne, notLike, sql, type SQL } from 'drizzle-orm'
 import { backlinkDomains } from '@canonry/canonry-db'
 
 // Crawler / SERP / proxy hosts that show up in the Common Crawl hyperlink graph
@@ -26,14 +26,17 @@ const BACKLINK_FILTER_PATTERNS: readonly string[] = [
 ]
 
 export function backlinkCrawlerExclusionClause(): SQL {
+  // Common Crawl can preserve mixed-case hostnames. Make exact comparisons
+  // case-insensitive too, matching SQLite's LIKE on ASCII subdomains.
+  const host = sql`${backlinkDomains.linkingDomain} COLLATE NOCASE`
   const conditions: SQL[] = []
   for (const pattern of BACKLINK_FILTER_PATTERNS) {
     if (pattern.startsWith('*.')) {
       const suffix = pattern.slice(2)
-      conditions.push(ne(backlinkDomains.linkingDomain, suffix))
+      conditions.push(ne(host, suffix))
       conditions.push(notLike(backlinkDomains.linkingDomain, `%.${suffix}`))
     } else {
-      conditions.push(ne(backlinkDomains.linkingDomain, pattern))
+      conditions.push(ne(host, pattern))
     }
   }
   const combined = and(...conditions)

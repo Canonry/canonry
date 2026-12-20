@@ -652,7 +652,7 @@ describe('Backlinks routes', () => {
         ['Translate.Google.com', 60],
         ['a.b.c.google.com', 40],
         ['webcache.googleusercontent.com', 30],
-        ['bing.com', 20],
+        ['Bing.COM', 20],
         ['archive.org', 10],
         ['archive-org.net', 10],
         ['notgoogle.com', 80],
