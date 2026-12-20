@@ -98,8 +98,11 @@ export function extractRecommendedCompetitors(
   const ownBrandAliases = new Set<string>(
     ownDomains.flatMap(domain => collectBrandAliasesFromDomain(domain)),
   )
+  // The project's own names take the alias floor, as a tracked competitor's
+  // label does: a project called "QVX" that tracks qvx.example must never
+  // store its own name as a recommended competitor.
   for (const name of ownBrandNames) {
-    if (brandKeyFromText(name).length >= 4) ownBrandAliases.add(name)
+    if (brandKeyFromText(name).length >= MIN_BRAND_ALIAS_KEY_LENGTH) ownBrandAliases.add(name)
   }
   const ownKeys = new Set([...ownBrandAliases].map(brandKeyFromText))
   // A cited listing marketplace is where an answer sends people to search, not
