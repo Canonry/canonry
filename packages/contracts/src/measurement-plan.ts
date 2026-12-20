@@ -6,6 +6,7 @@ import {
 } from './measurement-plan-v2.js'
 import { resolveProviderModel } from './models.js'
 import { locationContextSchema, type LocationContext } from './provider.js'
+import { ownValue } from './record.js'
 import {
   measurementExecutionIdentitySchema, measurementRunScopeSchema, measurementStableKeySchema,
   type MeasurementExecutionIdentity, type MeasurementRunScope, type MeasurementRunScopeRequest,
@@ -497,12 +498,12 @@ export interface MeasurementExecutionIdentityInput {
 
 function normalizeExecutionIdentity(input: MeasurementExecutionIdentityInput): MeasurementExecutionIdentityInput {
   const providers = canonicalStrings(input.providers.map(value => value.trim().toLocaleLowerCase('en')).filter(Boolean))
-  const models: Record<string, string> = {}
+  const models = Object.create(null) as Record<string, string>
   for (const provider of providers) {
-    const model = input.models[provider]
+    const model = ownValue(input.models, provider)?.trim()
     // A retired id resolves to what actually answers now, so a config still
     // naming it records the new engine rather than passing as the old series.
-    if (model && model.trim()) models[provider] = resolveProviderModel(provider, model.trim())
+    if (model) models[provider] = resolveProviderModel(provider, model)
   }
   return { providers, models }
 }
@@ -549,7 +550,10 @@ export function parseStoredMeasurementExecutionIdentity(value: unknown): Measure
 /** Plain-language summary for a chart annotation or an operator surface. */
 export function describeMeasurementExecutionIdentity(identity: MeasurementExecutionIdentity): string {
   return identity.providers
-    .map(provider => (identity.models[provider] ? `${provider} on ${identity.models[provider]}` : provider))
+    .map(provider => {
+      const model = ownValue(identity.models, provider)
+      return model ? `${provider} on ${model}` : provider
+    })
     .join(', ')
 }
 

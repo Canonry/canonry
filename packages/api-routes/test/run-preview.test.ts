@@ -3,7 +3,7 @@ import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import {
-  canonicalMeasurementPlanV2Json, parseMeasurementRunManifestV1, runPreviewDtoSchema,
+  canonicalMeasurementPlanV2Json, describeMeasurementExecutionIdentity, parseMeasurementRunManifestV1, runPreviewDtoSchema,
   RunKinds, RunTriggers, type RunPreviewDto,
 } from '@canonry/canonry-contracts'
 import { createTestDatabase } from '../../db/test/fixture.js'
@@ -99,11 +99,14 @@ describe('stored manual sweep preview', () => {
   })
 
   it('deduplicates equivalent Advanced requests while retaining every assignment and its frozen class', async () => {
-    const { db, preview, launch } = await harness()
+    const { db, preview, launch, setAvailable, requestErrors } = await harness()
+    setAvailable(['openai', 'gemini', 'constructor'])
     const base = measurementPlanV2Fixture()
+    const nearby = base.executionNodes[0]!
+    nearby.context.providers = ['openai', 'constructor']
     const reusedNode = 'exec-nearby-reused'
     const plan = measurementPlanV2Fixture({
-      executionNodes: [...base.executionNodes, { ...base.executionNodes[0]!, stableKey: reusedNode }],
+      executionNodes: [...base.executionNodes, { ...nearby, stableKey: reusedNode }],
       assignments: base.assignments.map(assignment => assignment.targetKey === 'bayside'
         ? { ...assignment, executionNodeKey: reusedNode, queryClass: 'branded' }
         : assignment),
@@ -113,8 +116,11 @@ describe('stored manual sweep preview', () => {
     db.insert(measurementPlans).values({ projectId: 'northstar', activeVersionId: 'v4', createdAt: AT, updatedAt: AT }).run()
     // Advanced measures frozen assignments even after the live query library changes.
     db.delete(queries).where(eq(queries.projectId, 'northstar')).run()
-    const body = (await preview()).json<RunPreviewDto>()
+    const response = await preview()
+    expect(response.statusCode, [response.body, ...requestErrors].join('\n')).toBe(200)
+    const body = response.json<RunPreviewDto>()
     expect(body).toMatchObject({ mode: 'advanced', revision: 4, queryCount: 2, assignmentCount: 3, requestCount: 4, expectedRequestCount: 4, canStart: true })
+    expect(body.engines).toContainEqual({ provider: 'constructor', models: [], requestCount: 1, expectedRequestCount: 1, available: true })
     expect(body.queryClasses).toEqual([
       { queryClass: 'non-brand', queryCount: 1, assignmentCount: 1 },
       { queryClass: 'branded', queryCount: 2, assignmentCount: 2 },
@@ -124,6 +130,7 @@ describe('stored manual sweep preview', () => {
     expect(started.statusCode, started.body).toBe(201)
     const row = db.select().from(runs).where(eq(runs.id, started.json().id)).get()!
     expect(row.measurementPlanVersionId).toBe('v4')
+    expect(describeMeasurementExecutionIdentity(row.measurementExecutionIdentity!)).toBe('constructor, gemini on gemini-2.5-flash, openai on gpt-5')
     expect(parseMeasurementRunManifestV1(row.measurementManifest).expectedSlots).toHaveLength(4)
     expect(row.location).toBeNull()
   })
