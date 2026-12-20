@@ -439,10 +439,13 @@ export function buildMeasurementPlanV2ReportInput(
         label: group.label,
         targetIds: group.targetKeys,
         // The frozen label is an identity name too, so a competitor published
-        // without extra aliases is still matchable in an answer.
+        // without extra aliases is still matchable in an answer. Built as By
+        // brand and named share of voice build it (`competitorBrandAliases`:
+        // the domain label at the alias floor and the written host), so the
+        // group share counts the same names.
         competitors: group.competitors.map(competitor => ({
           domain: competitor.domain,
-          aliases: [...new Set([competitor.label, ...competitor.aliases])],
+          aliases: competitorBrandAliases({ domain: competitor.domain, aliases: [competitor.label, ...competitor.aliases] }),
         })),
       })),
       expectedSlots: expectedSlotInputs(manifest),

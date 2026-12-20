@@ -518,7 +518,7 @@ describe('measurement report adapter, schema v2', () => {
 
     expect(input.projectDomain).toBe('northstar.example')
     expect(input.projectBrandNames).toEqual(['Northstar'])
-    expect(input.groups[0]?.competitors).toEqual([{ domain: 'challenger.example', aliases: ['Challenger'] }])
+    expect(input.groups[0]?.competitors).toEqual([{ domain: 'challenger.example', aliases: ['Challenger', 'challenger.example'] }])
     expect(input.targets.map(target => target.id).sort()).toEqual(['bayside', 'harbor'])
   })
 
