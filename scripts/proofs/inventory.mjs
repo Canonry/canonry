@@ -6,6 +6,7 @@ import { cliNumberRules } from './cli-numbers.mjs'
 import { amplitudeRules } from './amplitude.mjs'
 import { landscapeRules } from './landscape.mjs'
 import { planIdentitySites } from './plan-identity.mjs'
+import { overviewPageSites } from './overview-pages.mjs'
 import { trafficRollupSites } from './traffic-rollup.mjs'
 import { cliRegistration } from '../../packages/canonry/test/helpers/cli-registration.ts'
 import { cliMatchSites } from './cli-match.mjs'
@@ -121,7 +122,7 @@ register([
 const { clients, operations, callbacks } = verifyClient()
 const bindings = new Map()
 for (const [model, sites] of [
-  ['plan-identity', planIdentitySites()], ['traffic-rollup', trafficRollupSites()],
+  ['plan-identity', planIdentitySites()], ['overview-pages', overviewPageSites()], ['traffic-rollup', trafficRollupSites()],
   ['cli-usage', cliRegistration().sites], ['cli-match', cliMatchSites()],
   ['route-params', routeParamSites()], ['web-keys', webKeySites()], ['alias-unicode', unicodeSites()],
   ['alias-conflict', aliasSites()], ['auto-alias', autoAliasSites()],
