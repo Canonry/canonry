@@ -830,6 +830,8 @@ export interface ApiTimelineEntry {
   runs: ApiTimelineRunEntry[]
   providerRuns?: Record<string, ApiTimelineRunEntry[]>
   modelRuns?: Record<string, ApiTimelineRunEntry[]>
+  /** Exact identities for ambiguous modelRuns keys, including a model literally named "unknown". */
+  modelRunIdentities?: Record<string, { provider: string; model: string | null }>
 }
 
 export function fetchProjects(): Promise<ApiProject[]> {

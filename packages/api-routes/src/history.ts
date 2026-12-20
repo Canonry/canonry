@@ -2,7 +2,7 @@ import { and, asc, count, getTableColumns, desc, eq, gte, inArray, isNull, like,
 import type { SQL } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { runFills, auditLog, projects, competitors, querySnapshots, runs, queries, parseJsonColumn, researchRuns, researchRunQueries, insights, healthSnapshots } from '@canonry/canonry-db'
-import { compileCompetitiveSignalResolver } from '@canonry/canonry-intelligence'
+import { compileCompetitiveSignalResolver, providerKey } from '@canonry/canonry-intelligence'
 import { runFillInProgress,
   auditHistoryQuerySchema,
   escapeLikePattern,
@@ -438,7 +438,7 @@ export async function historyRoutes(app: FastifyInstance) {
         byModel = new Map()
         rawByQueryModel.set(resolvedQueryId, byModel)
       }
-      const modelKey = `${resolved.provider}:${resolved.model ?? 'unknown'}`
+      const modelKey = providerKey(resolved.provider, resolved.model)
       const modelList = byModel.get(modelKey)
       if (modelList) modelList.push(resolved)
       else byModel.set(modelKey, [resolved])
@@ -536,12 +536,32 @@ export async function historyRoutes(app: FastifyInstance) {
         }
       }
 
-      // Build per-model run histories (keyed by "provider:model")
+      // Keep existing provider:model keys. A literal "unknown" or a colon
+      // inside either name can make the label ambiguous. Reserve it for the
+      // missing model first, then break ties independently of snapshot order.
       const modelRuns: Record<string, typeof runEntries> = {}
+      let modelRunIdentities: Record<string, { provider: string; model: string | null }> | undefined
       const byModel = rawByQueryModel.get(q.id)
       if (byModel) {
-        for (const [modelKey, modelSnaps] of byModel) {
-          modelRuns[modelKey] = computeTransitions(oneAnswerPerRunAndLocation(modelSnaps), 'location')
+        const owners = new Map<string, { key: string; model: string | null }>()
+        for (const [key, group] of byModel) {
+          const { provider, model } = group[0]!
+          const label = `${provider}:${model ?? 'unknown'}`
+          const owner = owners.get(label)
+          if (!owner || model === null || (owner.model !== null && key < owner.key)) {
+            owners.set(label, { key, model })
+          }
+        }
+        for (const [key, modelSnaps] of byModel) {
+          const { provider, model } = modelSnaps[0]!
+          const label = `${provider}:${model ?? 'unknown'}`
+          // Encoded tuples contain no literal colon and cannot mask a legacy key.
+          const wireKey = owners.get(label)?.key === key ? label : encodeURIComponent(key)
+          if (wireKey !== label || provider.includes(':') || model?.includes(':') || model === 'unknown') {
+            modelRunIdentities ??= {}
+            modelRunIdentities[wireKey] = { provider, model }
+          }
+          modelRuns[wireKey] = computeTransitions(oneAnswerPerRunAndLocation(modelSnaps), 'location')
         }
       }
 
@@ -550,6 +570,7 @@ export async function historyRoutes(app: FastifyInstance) {
         runs: runEntries,
         providerRuns,
         modelRuns,
+        ...(modelRunIdentities && { modelRunIdentities }),
       }
     })
 

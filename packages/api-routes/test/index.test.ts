@@ -948,10 +948,19 @@ describe('api-routes', () => {
         ...answer, id: crypto.randomUUID(), runId: run2Id, location: 'florida',
         citationState: 'not-cited', answerMentioned: false, createdAt: '2026-01-02T00:00:02.000Z',
       },
+      {
+        id: crypto.randomUUID(), queryId, runId: run1Id, provider: 'cdp:chatgpt', model: null,
+        citationState: 'not-cited', answerMentioned: false, createdAt: run1At,
+      },
+      {
+        id: crypto.randomUUID(), queryId, runId: run2Id, provider: 'cdp:chatgpt', model: 'unknown',
+        citationState: 'not-cited', answerMentioned: false, createdAt: run2At,
+      },
     ]).run()
 
     const res = await app.inject({ method: 'GET', url: '/api/v1/projects/timeline-visibility-project/timeline' })
     expect(res.statusCode).toBe(200)
+    const named = encodeURIComponent(JSON.stringify(['cdp:chatgpt', 'unknown']))
     const byLocation = [
       { runId: run1Id, location: null, transition: 'new', mentionTransition: 'new' },
       { runId: run1Id, location: 'florida', transition: 'new', mentionTransition: 'new' },
@@ -965,7 +974,15 @@ describe('api-routes', () => {
         { runId: run2Id, answerMentioned: true, visibilityState: 'visible', visibilityTransition: 'emerging', transition: 'emerging' },
       ],
       providerRuns: { gemini: byLocation },
-      modelRuns: { 'gemini:flash': byLocation },
+      modelRuns: {
+        'gemini:flash': byLocation,
+        'cdp:chatgpt:unknown': [{ runId: run1Id, transition: 'new' }],
+        [named]: [{ runId: run2Id, transition: 'new' }],
+      },
+      modelRunIdentities: {
+        'cdp:chatgpt:unknown': { provider: 'cdp:chatgpt', model: null },
+        [named]: { provider: 'cdp:chatgpt', model: 'unknown' },
+      },
     }])
 
     const limitedRes = await app.inject({ method: 'GET', url: '/api/v1/projects/timeline-visibility-project/timeline?limit=1' })

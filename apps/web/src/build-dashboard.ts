@@ -252,6 +252,8 @@ export function buildEvidenceFromTimeline(
         const rowLocations: (string | null)[] = locationsWithSnap.length > 0
           ? locationsWithSnap
           : (hasHistory ? [null] : [])
+        if (!rowLocations.length) continue
+        const { byModel, byRun } = indexProviderModels(entry, provider)
         for (const location of rowLocations) {
           const slot = snapshotsByKey.get(slotKey(entry.query, provider, location))
           const snap = slot?.answer
@@ -262,9 +264,8 @@ export function buildEvidenceFromTimeline(
           // being rendered — otherwise the most recent cross-location snapshot
           // would leak into every per-location row.
           const model = snap?.model ?? null
-          const modelKey = model ? `${provider}:${model}` : null
           const rawProviderHistory = entry.providerRuns?.[provider]
-          const rawModelHistory = modelKey ? entry.modelRuns?.[modelKey] : undefined
+          const rawModelHistory = snap ? byModel.get(model) : undefined
           const filterByLocation = <T extends { location?: string | null }>(rows: T[] | undefined): T[] | undefined =>
             rows?.filter(r => (r.location ?? null) === location)
           // History-only synthetic rows (location === null, snap missing)
@@ -296,11 +297,11 @@ export function buildEvidenceFromTimeline(
           const stateHistory = snap
             ? (ownRunIndex >= 0 ? effectiveHistory!.slice(0, ownRunIndex + 1) : null)
             : effectiveHistory
-          const ownStateOnly = snap !== undefined && stateHistory === null
+          const ownStateOnly = slot !== undefined && stateHistory === null
           const effectiveTransition = stateHistory
             ? stateHistory.at(-1)!.transition
             : ownStateOnly
-              ? steadyCitationState(slot?.citationState)
+              ? steadyCitationState(slot.citationState)
               : transition
           // A rescore can leave the timeline one assessment behind the saved answer.
           // Never borrow a signal from another check, provider or location.
@@ -319,18 +320,17 @@ export function buildEvidenceFromTimeline(
           // transition from another provider into this synthetic badge row.
           const latestProviderState = effectiveHistory?.at(-1)?.citationState
           // An answer without sources is never lost or new: its citation was not measured.
-          const snapState: CitationState = snap
-            ? slot?.citationState === CitationStates['not-measured'] ? 'not-measured'
+          const snapState: CitationState = slot
+            ? slot.citationState === CitationStates['not-measured'] ? 'not-measured'
               : effectiveTransition === 'lost' ? 'lost'
               : effectiveTransition === 'emerging' ? 'emerging'
-              : steadyCitationState(slot?.citationState)
+              : steadyCitationState(slot.citationState)
             : steadyCitationState(latestProviderState)
           const streak = stateHistory
             ? computeStreak(stateHistory)
             : ownStateOnly ? 1 : computeStreak(entry.runs)
           const visibilityStreak = stateHistory ? computeVisibilityStreak(stateHistory, status) : 1
 
-          const runModels = buildRunModelMap(entry, provider)
           // Query-wide runs can belong to another provider or location when
           // the displayed snapshot has fallen outside the timeline window.
           const displayedHistory = scope === 'latest' ? stateHistory : effectiveHistory
@@ -340,7 +340,7 @@ export function buildEvidenceFromTimeline(
               location: r.location,
               citationState: r.citationState,
               createdAt: r.createdAt,
-              model: runModels.get(r.runId) ?? null,
+              model: byRun.get(r.runId)?.get(r.location ?? null) ?? null,
               answerMentioned: r.answerMentioned,
               visibilityState: r.visibilityState as RunHistoryPoint['visibilityState'] | undefined,
               visibilityTransition: r.visibilityTransition,
@@ -350,10 +350,11 @@ export function buildEvidenceFromTimeline(
             }))
           // A completed sweep can fall outside the capped timeline. Its own
           // snapshot still supplies the latest signal and the openable answer.
-          if (scope === 'latest' && snap && !runHistory.length) {
+          if (scope === 'latest' && slot && !runHistory.length) {
+            const { runId, createdAt } = slot.answer
             runHistory.push({
-              runId: snap.runId, location, model, citationState: slot!.citationState,
-              createdAt: latestRunDetails.find(run => run.id === snap.runId)?.createdAt ?? snap.createdAt,
+              runId, location, model, citationState: slot.citationState,
+              createdAt: latestRunDetails.find(run => run.id === runId)?.createdAt ?? createdAt,
               ...assessment,
             })
           }
@@ -457,20 +458,36 @@ export function buildEvidenceFromTimeline(
   return results
 }
 
-function buildRunModelMap(entry: ApiTimelineEntry, provider: string): Map<string, string | null> {
-  const modelsByRunId = new Map<string, string | null>()
+function indexProviderModels(entry: ApiTimelineEntry, provider: string) {
+  const byModel = new Map<string | null, ApiTimelineRunEntry[]>()
+  const byRun = new Map<string, Map<string | null, string | null>>()
   const prefix = `${provider}:`
 
   for (const [modelKey, runs] of Object.entries(entry.modelRuns ?? {})) {
-    if (!modelKey.startsWith(prefix)) continue
-    const modelName = modelKey.slice(prefix.length)
-    const normalizedModel = modelName === 'unknown' ? null : modelName
+    // A routed provider can share a prefix with its connection. Only parse
+    // the legacy provider:model label when the server supplied no identity.
+    const identity = entry.modelRunIdentities?.[modelKey]
+    let model: string | null
+    if (identity) {
+      if (identity.provider !== provider) continue
+      model = identity.model
+    } else {
+      if (!modelKey.startsWith(prefix)) continue
+      const legacyName = modelKey.slice(prefix.length)
+      model = legacyName === 'unknown' ? null : legacyName
+    }
+    byModel.set(model, runs)
     for (const run of runs) {
-      modelsByRunId.set(run.runId, normalizedModel)
+      let locations = byRun.get(run.runId)
+      if (!locations) {
+        locations = new Map()
+        byRun.set(run.runId, locations)
+      }
+      locations.set(run.location ?? null, model)
     }
   }
 
-  return modelsByRunId
+  return { byModel, byRun }
 }
 
 function collectModels(history: RunHistoryPoint[]): string[] {

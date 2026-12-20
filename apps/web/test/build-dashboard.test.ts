@@ -457,6 +457,11 @@ test('buildDashboard marks Google settings as needing config when OAuth is not c
 })
 
 test('buildProjectCommandCenter preserves provider continuity while marking mixed-model history', () => {
+  // One historical sweep used both a direct connection and a routed model.
+  // The unlocated answer has no model, while London used one named "unknown".
+  const unlocated = { runId: 'run_1', createdAt: '2026-03-14T00:00:00Z', citationState: 'cited', transition: 'new', location: null }
+  const london = { ...unlocated, location: 'London' }
+  const literalUnknown = '%5B%22openrouter%22%2C%22unknown%22%5D'
   const data: ProjectData = {
     project: {
       id: 'proj_1',
@@ -511,6 +516,8 @@ test('buildProjectCommandCenter preserves provider continuity while marking mixe
           { runId: 'run_1', createdAt: '2026-03-14T00:00:00Z', citationState: 'cited', transition: 'new' },
           { runId: 'run_2', createdAt: '2026-03-15T00:00:00Z', citationState: 'cited', transition: 'cited' },
         ],
+        openrouter: [unlocated, london],
+        'openrouter:openai/gpt-4.1': [unlocated],
       },
       modelRuns: {
         'openai:gpt-4o': [
@@ -519,6 +526,13 @@ test('buildProjectCommandCenter preserves provider continuity while marking mixe
         'openai:gpt-4.1': [
           { runId: 'run_2', createdAt: '2026-03-15T00:00:00Z', citationState: 'cited', transition: 'new' },
         ],
+        'openrouter:unknown': [unlocated],
+        [literalUnknown]: [london],
+        'openrouter:openai/gpt-4.1:openai/gpt-4.1': [unlocated],
+      },
+      modelRunIdentities: {
+        [literalUnknown]: { provider: 'openrouter', model: 'unknown' },
+        'openrouter:openai/gpt-4.1:openai/gpt-4.1': { provider: 'openrouter:openai/gpt-4.1', model: 'openai/gpt-4.1' },
       },
     }],
     latestRunDetails: [{
@@ -575,8 +589,13 @@ test('buildProjectCommandCenter preserves provider continuity while marking mixe
     }],
   }
 
-  const evidence = buildProjectCommandCenter(data).visibilityEvidence[0]!
-
+  const rows = buildProjectCommandCenter(data).visibilityEvidence
+  const evidence = rows.find(row => row.provider === 'openai')!
+  expect(rows.find(row => row.provider === 'openrouter')?.runHistory).toMatchObject([
+    { location: null, model: null },
+    { location: 'London', model: 'unknown' },
+  ])
+  expect(rows.find(row => row.provider === 'openrouter:openai/gpt-4.1')?.modelsSeen).toEqual(['openai/gpt-4.1'])
   expect(evidence.changeLabel).toBe('Cited in the last 2 checks')
   expect(evidence.historyScope).toBe('provider')
   expect(evidence.modelsSeen).toEqual(['gpt-4o', 'gpt-4.1'])

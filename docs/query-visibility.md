@@ -70,6 +70,8 @@ Shared execution contexts reuse one provider request across multiple property as
 
 For one project's dashboard figures and **What changed**, run `cnry overview <project> --summary --format json` or call `canonry_project_overview` with `summary: true`. Omit the option for the full report, including history and mention share. The CLI keeps `--all` for full reports.
 
+The project timeline groups answers by provider, model and location. A missing model and a model named `unknown` have separate scores and histories. In `GET /projects/:name/timeline`, read `modelRunIdentities[key]` when present for a `modelRuns` entry. It supplies the exact provider and nullable model when names contain colons or a label would collide. Other entries use the usual `provider:model` label, with `unknown` for a missing model.
+
 1. Open **AI Visibility**.
 2. Select a scope and query type.
 3. Select an answer engine, model, location, date range, or measured run when required.
