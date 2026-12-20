@@ -72,7 +72,7 @@ function foldAccents(value: string): string {
 }
 
 /** Raised characters NFKC writes as letters and digits (`™` as `TM`, `²` as `2`, `ᴾ` as `P`). */
-const RAISED_LETTERS = String.raw`\u00B2\u00B3\u00B9\u02B0-\u02B8\u02E0-\u02E4\u1D2C-\u1D2E\u1D30-\u1D3A\u1D3C-\u1D4D\u1D4F-\u1D61\u1D9B-\u1DBF\u2070\u2071\u2074-\u2079\u207F\u2120\u2122\u2C7D\uA770\uA7F2-\uA7F4\uA7F8\uA7F9\uAB5C-\uAB5F\uAB69\u{10781}-\u{10785}\u{10787}-\u{107B0}\u{107B2}-\u{107BA}\u{1F16A}-\u{1F16C}`
+const RAISED_LETTERS = String.raw`\u00B2\u00B3\u00B9\u02B0-\u02B8\u02E0-\u02E4\u1D2C-\u1D2E\u1D30-\u1D3A\u1D3C-\u1D4D\u1D4F-\u1D61\u1D9B-\u1DBF\u2070\u2071\u2074-\u2079\u207F\u2120\u2122\u2C7D\uA770\uA7F1-\uA7F4\uA7F8\uA7F9\uAB5C-\uAB5F\uAB69\u{10781}-\u{10785}\u{10787}-\u{107B0}\u{107B2}-\u{107BA}\u{1F16A}-\u{1F16C}`
 
 /** Raised characters NFKC writes as signs and brackets: `⁺ ⁻ ⁼ ⁽ ⁾`. */
 const RAISED_SIGNS = String.raw`\u207A-\u207E`
@@ -81,11 +81,11 @@ const RAISED_SIGNS = String.raw`\u207A-\u207E`
  * The raised characters NFKC writes on the line: the trademark and service
  * mark signs (`™`, `℠`, and the raised MC, MD and MR signs) and superscript
  * digits, signs and Latin letters (`¹`, `²`, `⁺`, `ⁿ`, `ᴾ`). That is every
- * superscript compatibility form in Unicode except the ordinal indicators `ª`
- * and `º`, which belong to their number (`1º`, `Nº5`), and the raised marks
- * other scripts spell their words with (Georgian, Tifinagh, Cyrillic, and
- * the CJK annotation marks). Subscripts (`H₂O`, `CO₂`) are not raised marks
- * after a name; they stay as NFKC writes them.
+ * superscript compatibility form in Unicode 17 except the ordinal
+ * indicators `ª` and `º`, which belong to their number (`1º`, `Nº5`), and
+ * the raised marks other scripts spell their words with (Georgian,
+ * Tifinagh, Cyrillic, and the CJK annotation marks). Subscripts (`H₂O`,
+ * `CO₂`) are not raised marks after a name; they stay as NFKC writes them.
  */
 const RAISED = `${RAISED_LETTERS}${RAISED_SIGNS}`
 
