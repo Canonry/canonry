@@ -49,6 +49,22 @@ test('extractRecommendedCompetitors matches spaced company names to compact doma
   ).toEqual(['Regional Joint Care', 'Northstar Ortho'])
 })
 
+test('extractRecommendedCompetitors stores a name without the footnote or mark after it, and once', () => {
+  const answer = [
+    'Freight platforms to compare:',
+    '',
+    '1. **Shipwell¹**: carrier rates and live tracking.',
+    '2. **Shipwell**: dock scheduling for small fleets.',
+    '3. **Loadfox ²**: spot quotes in minutes.',
+    // Only this spelling matches its competitor, so the mark stays.
+    '4. **Vexlo²**: lane pricing.',
+  ].join('\n')
+
+  expect(
+    extractRecommendedCompetitors(answer, [], [], ['shipwell.com', 'loadfox.com', 'vexlo2.com'], []),
+  ).toEqual(['Shipwell', 'Loadfox', 'Vexlo²'])
+})
+
 test('computeCompetitorOverlap does not match a subdomain label as a brand word', () => {
   // Regression: with stored competitor `offers.quotebird.test`, the prior code
   // pulled `offers` from the leftmost label and word-boundary-matched it

@@ -271,6 +271,19 @@ export function brandKeyLength(key: string): number {
   return [...key].length
 }
 
+/**
+ * `name` without the raised run that ends it and any space before it (a
+ * footnote or a mark: `Shipwell¹` and `Loadfox ²` are `Shipwell` and
+ * `Loadfox`), or `name` itself when no raised run ends it or the run is all
+ * of it.
+ */
+export function withoutTrailingRaisedRun(name: string): string {
+  let last: RegExpExecArray | undefined
+  for (const match of name.matchAll(RAISED_RUN)) last = match
+  if (!last || last.index + last[0].length !== name.length) return name
+  return name.slice(0, last.index).trimEnd() || name
+}
+
 /** Approved aliases compiled once, so one list can be reused across many texts. */
 export interface BrandAliasMatcher {
   readonly keys: ReadonlySet<string>
