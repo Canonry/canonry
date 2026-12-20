@@ -219,9 +219,15 @@ separate concerns.
 The [HTTP catalog check](../scripts/proofs/catalog.mjs) enumerates every
 OpenAPI operation, checks its SDK method and route template (excluding event
 streams), and verifies that overlapping templates agree on access. It assumes
-a parameter occupies exactly one nonempty segment. The check covers the finite
-catalog. URL decoding, server registration, handlers and transport still need
-their own checks.
+a parameter occupies exactly one nonempty segment. The [client check](../scripts/proofs/client.mjs)
+follows positional arguments into the primary SDK callback. The [MCP check](../scripts/proofs/mcp.mjs)
+links direct calls to those methods, the declared operations and the input
+fields for project and resource IDs. It checks the visibility preflight
+separately and verifies that deprecated aliases reuse their canonical handler.
+This is a finite check of the actual dispatch sites, given ordinary typed
+inputs. It trusts the GTM normalizers and the resolved notification row.
+Keep runtime checks for indirect protocols, defaults, payloads, errors,
+fallbacks, reachability, URL encoding, server registration and transport.
 
 The SQL gate checks the predicates emitted by Drizzle. It asks Z3 for any
 row on which the query and the contract disagree. AI and social arrivals
@@ -284,7 +290,8 @@ and lists unregistered bodies including methods, callbacks and generated code
 under app and package `src`, `bin` and `plugin` directories. PHP is listed
 separately. A registered function has specific obligations, with no implication
 for other behavior, its callers or I/O. SQL predicate proofs do not mark a
-whole containing function as covered. The inventory does not run a verifier.
+whole containing function as covered. The inventory extracts the bindings
+without running the solvers.
 
 For a single-connection route suite, seed a real server and database in
 `beforeAll` and use `useSharedRouteFixture` for per-test rollback and cleanup.

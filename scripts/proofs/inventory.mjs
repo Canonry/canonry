@@ -6,10 +6,12 @@ import { globSync } from 'node:fs'
 import { resolve, sep } from 'node:path'
 import * as ts from 'typescript/ast'
 import { API } from 'typescript/sync'
+import { verifyClient } from './client.mjs'
 import { contentRules } from './content.mjs'
 import { dashboardModeRules } from './dashboard-mode.mjs'
 import { scalarClaims } from './ecmascript.mjs'
 import { healthRules } from './health.mjs'
+import { verifyMcp } from './mcp.mjs'
 import { mentionRules } from './mention.mjs'
 import { movementRules } from './movement.mjs'
 import { numberRules } from './numbers.mjs'
@@ -55,6 +57,10 @@ register([
   { file: 'packages/intelligence/src/persistent-gaps.ts', name: 'detectPersistentGaps' },
 ], 'history')
 
+// Bind the extracted methods and anonymous handlers to the exact nodes in
+// this checkout. An unrelated callback on the same line must stay unmarked.
+const clients = verifyClient()
+const handlers = new Map(Array.from(verifyMcp(clients), ([tool, { file, start }]) => [file + '#' + start, tool]))
 function describe(tree, file) {
   const bodies = []
   function visit(node) {
@@ -64,7 +70,18 @@ function describe(tree, file) {
       const key = file + '#' + node.name?.text
       const models = declaration ? registered.get(key) ?? [] : []
       if (models.length) registered.delete(key)
-      const name = node.name?.getText(tree) ?? (ts.isVariableDeclaration(node.parent) ? node.parent.name.getText(tree) : null)
+      const handlerKey = file + '#' + node.getStart(tree)
+      const tool = handlers.get(handlerKey)
+      const name = tool ?? node.name?.getText(tree) ?? (ts.isVariableDeclaration(node.parent) ? node.parent.name.getText(tree) : null)
+      if (tool) {
+        assert.ok(ts.isArrowFunction(node))
+        handlers.delete(handlerKey)
+        models.push('mcp-path')
+      } else if (file === 'packages/canonry/src/client.ts' && ts.isMethodDeclaration(node)
+        && node.parent.name?.text === 'ApiClient' && clients.get(name)?.line === line) {
+        clients.delete(name)
+        models.push('client-path')
+      }
       bodies.push({ line, name, kind: ts.SyntaxKind[node.kind], models })
     }
     node.forEachChild(visit)
@@ -94,6 +111,7 @@ try {
   api.close()
 }
 assert.deepEqual([...registered.keys()], [], 'Missing registered function bodies')
+assert.equal(clients.size + handlers.size, 0, 'Missing registered dispatch bodies')
 const bodies = files.flatMap(file => file.bodies ?? [])
 const summary = {
   files: files.length,

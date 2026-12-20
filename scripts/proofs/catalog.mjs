@@ -4,6 +4,8 @@
 import assert from 'node:assert/strict'
 import { buildOpenApiDocument } from '../../packages/api-routes/src/openapi.ts'
 import * as sdk from '../../packages/api-client-generated/src/generated/sdk.gen.ts'
+import { verifyClient } from './client.mjs'
+import { verifyMcp } from './mcp.mjs'
 import {
   LIVE_READ_OPERATIONS, READ_SEMANTIC_OPERATIONS, STORED_READ_OPERATIONS, WRITE_OPERATIONS,
   matchOperationTemplate, operationAccess, readOnlyKeyMaySend,
@@ -39,7 +41,7 @@ function labels() {
 export function verifyCatalog() {
   const classes = labels()
   const operations = new Map()
-  const methods = new Set()
+  const methods = new Map()
   const ids = new Set()
   const { paths } = buildOpenApiDocument({ includeCanonryLocal: true })
   for (const [path, routes] of Object.entries(paths)) {
@@ -65,12 +67,12 @@ export function verifyCatalog() {
         // and route template, without credentials, a server or network I/O.
         const client = { [verb]: options => options.url }
         assert.equal(sdk[id]({ client }), path, key)
-        methods.add(id)
+        methods.set(id, key)
       }
       operations.set(key, { method, parts, access, allowed })
     }
   }
-  assert.deepEqual(methods, new Set(Object.keys(sdk)), 'Generated SDK surface')
+  assert.deepEqual(new Set(methods.keys()), new Set(Object.keys(sdk)), 'Generated SDK surface')
   // The legacy session endpoint is outside the published OpenAPI surface.
   for (const key of classes.keys()) assert.ok(operations.has(key) || key === 'GET /api/v1/session', key)
 
@@ -88,4 +90,7 @@ export function verifyCatalog() {
     assert.equal(readOnlyKeyMaySend(normalized), allowed, key)
   }
   console.log(`[prove] Checked ${operations.size} HTTP operations and ${methods.size} SDK bindings`)
+  const clients = verifyClient(methods)
+  const handlers = verifyMcp(clients)
+  console.log(`[prove] Checked path bindings for ${clients.size} client methods and ${handlers.size} MCP handlers`)
 }
