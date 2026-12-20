@@ -54,8 +54,7 @@ import { gte, lte } from 'drizzle-orm'
 import { activeRevisionProviders, assertMeasurementRunStampable, assertPublishedMeasurementPlanForSweep, hasActiveMeasurementPlan, providerAccountAdmission, providersARunWouldCall, providersFailingError, queueRunIfProjectIdle, resolveRunLocation, resolveRunnableProviderSelection, runAdmissionState, previewManualRun } from './run-queue.js'
 import { queueRunFill, readRunCompleteness } from './run-fill.js'
 import { readRunProviderBatches } from './provider-batches.js'
-import { summarizeRunQueryCounts } from './run-query-counts.js'
-import { buildQueryAttribution, resolveCurrentQuery, type QueryAttribution } from './visibility-attribution.js'
+import { createRemovedQueryResolver, summarizeRunQueryCounts } from './run-query-counts.js'
 import { cancelSeoRefresh } from './seo.js'
 import { competitorIdentityColumns } from './competitor-writes.js'
 import { assertProviderRouteScope, invalidProviderSelections, providerRouteFamilies } from './provider-models.js'
@@ -1118,17 +1117,9 @@ function loadRunDetail(app: FastifyInstance, run: typeof runs.$inferSelect) {
     .where(eq(querySnapshots.runId, run.id))
     .all()
 
-  // Removing a query clears its answers' link (`query_id` is ON DELETE SET
-  // NULL) but keeps their stored text. Attribute such an answer the way every
-  // history read does, so a query removed and added back keeps this run's
-  // answers. Only load the current queries when an answer needs them.
-  let currentQueries: QueryAttribution | undefined
-  function currentQueryFor(s: typeof snapshots[number]) {
-    if (s.queryId !== null || !s.queryText) return undefined
-    currentQueries ??= buildQueryAttribution(app.db.select({ id: queries.id, query: queries.query })
-      .from(queries).where(eq(queries.projectId, run.projectId)).all())
-    return resolveCurrentQuery(currentQueries, s)
-  }
+  // A query removed and added back keeps this run's answers, as in every
+  // history read. The setup read counts them the same way.
+  const currentQueryFor = createRemovedQueryResolver(app.db, run.projectId)
 
   const mentionResolver = project ? compileSnapshotMentionResolver(project) : null
   const mappedSnapshots = snapshots.map(s => {

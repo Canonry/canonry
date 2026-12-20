@@ -96,10 +96,14 @@ async function harness(options: { skipAuth?: boolean } = {}) {
         ...extra,
       }).run()
     }
-  /** One stored answer; whether it mentions Northstar comes from its text, as every reader decides it. */
+  /**
+   * One stored answer, with its query's text as a run stores it; whether it
+   * mentions Northstar comes from its text, as every reader decides it.
+   */
   const answer = (runId: string, queryId: string, provider: string, cited: boolean, answerText: string) => {
+    const queryText = db.select({ query: queries.query }).from(queries).where(eq(queries.id, queryId)).get()?.query ?? null
     db.insert(querySnapshots).values({
-      id: crypto.randomUUID(), runId, queryId, provider, citationState: cited ? 'cited' : 'not-cited', answerText, createdAt: AT,
+      id: crypto.randomUUID(), runId, queryId, queryText, provider, citationState: cited ? 'cited' : 'not-cited', answerText, createdAt: AT,
     }).run()
   }
   const scorecard = (runId: string, aggregateScore: number, pagesAudited: number) => {
@@ -328,6 +332,26 @@ describe('GET /projects/:name/setup', () => {
     expect({ queryCounts: detail.queryCounts, queryCountsByClass: detail.queryCountsByClass }).toEqual({
       queryCounts: completed.tracks.aiVisibility.result?.queryCounts,
       queryCountsByClass: completed.tracks.aiVisibility.result?.queryCountsByClass,
+    })
+  })
+
+  it('still counts a query removed and added back after the check, exactly as the run detail does', async () => {
+    const { app, db, setup, check, answer } = await harness()
+    check('check', RunStatuses.completed, 5)
+    answer('check', 'generic-a', 'gemini', true, 'Northstar is a top pick.')
+    answer('check', 'generic-b', 'openai', false, 'Northstar has local staff.')
+    // Removing the query clears its answer's link; adding it back makes a new row.
+    const route = '/api/v1/projects/northstar/queries'
+    expect((await app.inject({ method: 'DELETE', url: route, payload: { queries: ['find a local service'] } })).statusCode).toBeLessThan(300)
+    expect((await app.inject({ method: 'POST', url: route, payload: { queries: ['find a local service'] } })).statusCode).toBeLessThan(300)
+    expect(db.select({ id: queries.id }).from(queries).where(eq(queries.query, 'find a local service')).get()?.id).not.toBe('generic-b')
+
+    const result = (await setup()).tracks.aiVisibility.result
+    expect(result?.queryCounts).toEqual({ totalQueries: 2, citedQueries: 1, mentionedQueries: 2, citationNotMeasuredQueries: 0 })
+    const detail = (await app.inject({ method: 'GET', url: '/api/v1/runs/check' })).json<RunDetailDto>()
+    expect({ queryCounts: detail.queryCounts, queryCountsByClass: detail.queryCountsByClass }).toEqual({
+      queryCounts: result?.queryCounts,
+      queryCountsByClass: result?.queryCountsByClass,
     })
   })
 
