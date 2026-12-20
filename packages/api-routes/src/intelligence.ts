@@ -1,8 +1,9 @@
-import { eq, desc, and, inArray, like, isNull, or, type SQL } from 'drizzle-orm'
+import { eq, desc, and, inArray, like, isNull, lt, or, sql, type SQL } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
-import { insights, healthSnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
+import { groupRunsByCreatedAt, insights, healthSnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { notFound, validationError, RunKinds, RunStatuses, InsightActionGroups, insightActionGroupByType, insightSeveritySchema, type InsightDto, type HealthSnapshotDto } from '@canonry/canonry-contracts'
 import { notProbeRun, notScopedRun, resolveProject } from './helpers.js'
+import { incompleteMeasurementRuns } from './measurement-run-completeness.js'
 
 // Severity ordering for the insights `severity` filter (a MINIMUM-level gate:
 // `--severity high` returns high + critical). Mirrors InsightDto['severity'].
@@ -196,21 +197,44 @@ function aggregateHealthSnapshots(
   }
 }
 
-// Legacy snapshots without a run remain readable. A diagnostic probe or
-// a spot check must never become the project headline or a history point.
+const hasManifest = sql<number>`${runs.measurementManifest} is not null`
+const healthColumns = { row: healthSnapshots, planned: hasManifest }
+
+// Stored analysis may predate the coordinator's check for missing plan slots.
+function measuredRows<T extends { row: { runId: string | null }; planned: number }>(db: DatabaseClient, rows: T[]): T[] {
+  const plannedIds = new Set<string>()
+  for (const { planned, row } of rows) {
+    if (planned && row.runId !== null) plannedIds.add(row.runId)
+  }
+  if (!plannedIds.size) return rows
+  const incomplete = incompleteMeasurementRuns(db, [...plannedIds])
+  return rows.filter(({ row }) => row.runId === null || !incomplete.has(row.runId))
+}
+
+// Apply the history limit after exclusions. Legacy rows with no run stay readable.
 function readHealthHistory(db: DatabaseClient, projectId: string, limit: number): HealthSnapshotDto[] {
-  return db.select({ health: healthSnapshots })
-    .from(healthSnapshots)
-    .leftJoin(runs, eq(runs.id, healthSnapshots.runId))
-    .where(and(
-      eq(healthSnapshots.projectId, projectId),
-      notScopedRun(),
-      or(isNull(healthSnapshots.runId), notProbeRun()),
-    ))
-    .orderBy(desc(healthSnapshots.createdAt))
-    .limit(limit)
-    .all()
-    .map(row => mapHealthSnapshotRow(row.health))
+  const result: HealthSnapshotDto[] = []
+  for (let offset = 0; result.length < limit;) {
+    const size = offset === 0 ? limit : Math.max(limit - result.length, 16)
+    const rows = db.select(healthColumns)
+      .from(healthSnapshots)
+      .leftJoin(runs, eq(runs.id, healthSnapshots.runId))
+      .where(and(
+        eq(healthSnapshots.projectId, projectId),
+        notScopedRun(),
+        or(isNull(healthSnapshots.runId), notProbeRun()),
+      ))
+      .orderBy(desc(healthSnapshots.createdAt), desc(healthSnapshots.id))
+      .limit(size).offset(offset)
+      .all()
+    for (const { row } of measuredRows(db, rows)) {
+      result.push(mapHealthSnapshotRow(row))
+      if (result.length === limit) break
+    }
+    if (rows.length < size) break
+    offset += size
+  }
+  return result
 }
 
 // Order by the sweep, not the time its analysis last ran. Selecting the
@@ -224,19 +248,27 @@ function latestProjectHealth(db: DatabaseClient, projectId: string): HealthSnaps
     notProbeRun(),
     notScopedRun(),
   )
-  const latestSweep = db.select({ createdAt: runs.createdAt })
-    .from(runs)
-    .innerJoin(healthSnapshots, eq(runs.id, healthSnapshots.runId))
-    .where(eligible)
-    .orderBy(desc(runs.createdAt))
-    .limit(1)
-  const rows = db.select({ health: healthSnapshots })
-    .from(runs)
-    .innerJoin(healthSnapshots, eq(runs.id, healthSnapshots.runId))
-    .where(and(eligible, eq(runs.createdAt, latestSweep)))
-    .orderBy(desc(runs.id))
-    .all()
-  if (rows.length > 0) return aggregateHealthSnapshots(projectId, rows.map(row => row.health))
+  // Fetch one timestamp on the common path. Page back by whole fan-outs if
+  // the newest analysis belongs to an incomplete plan.
+  let before: string | undefined
+  for (;;) {
+    const sweepDates = db.selectDistinct({ createdAt: runs.createdAt })
+      .from(runs)
+      .innerJoin(healthSnapshots, eq(runs.id, healthSnapshots.runId))
+      .where(and(eligible, before === undefined ? undefined : lt(runs.createdAt, before)))
+      .orderBy(desc(runs.createdAt))
+      .limit(before === undefined ? 1 : 16)
+    const rows = db.select({ ...healthColumns, createdAt: runs.createdAt })
+      .from(runs)
+      .innerJoin(healthSnapshots, eq(runs.id, healthSnapshots.runId))
+      .where(and(eligible, inArray(runs.createdAt, sweepDates)))
+      .orderBy(desc(runs.createdAt), desc(runs.id))
+      .all()
+    if (rows.length === 0) break
+    const group = groupRunsByCreatedAt(measuredRows(db, rows))[0]
+    if (group) return aggregateHealthSnapshots(projectId, group.map(({ row }) => row))
+    before = rows[rows.length - 1]!.createdAt
+  }
 
   // Only snapshots predating run references have no sweep to match.
   const legacy = db.select().from(healthSnapshots)
