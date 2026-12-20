@@ -28,12 +28,12 @@ const CLASS_LABEL: Record<QueryClass, string> = { branded: 'Branded', 'non-brand
 export const SENTIMENT_COPY = {
   ...SENTIMENT_OVERVIEW_COPY,
   noJudgments: 'No ratings available.',
-  /** Why a Favorable column is empty: its tooltip, its screen-reader text and the Details row. */
+  /** The rule behind an empty Favorable column: its tooltip and the Details row. */
   minRated: `Shown from ${SENTIMENT_MIN_RATED} ratings`,
   /** A Favorable column with no share: true for any count below the minimum, none included. */
   belowMinRated: `Under ${SENTIMENT_MIN_RATED} ratings`,
-  /** A Rated column while sentiment is off; the note under the bar says it in full. */
-  ratedOff: 'Off',
+  /** A Favorable or Rated column while sentiment is off; the note under the bar says it in full. */
+  off: 'Off',
   partial: 'Partial results',
   columns: { favorable: 'Favorable', rated: 'With opinion' },
   /** The section's visible title and the line under it. */
@@ -41,7 +41,7 @@ export const SENTIMENT_COPY = {
   subtitle: 'How AI answers describe you in queries that name you',
   /** The Rated column header's tooltip. */
   rated: 'Share of answers that give an opinion (favorable, mixed or unfavorable) about who they name',
-  /** Why a Rated column is empty: no eligible answers. Its tooltip and its screen-reader text. */
+  /** A Rated column with no eligible answers. */
   noAnswers: 'No answers yet',
   /** Why a Rated column is empty when the server sends no answer counts (one older than the Rated fields): no claim about answers. */
   ratedUnavailable: 'Unavailable',
@@ -67,7 +67,6 @@ export const SENTIMENT_COPY = {
   properties: { title: 'Most criticized properties', evidence: 'unfavorable and mixed', viewAll: 'View all unfavorable and mixed answers', allEvidence: 'Branded queries, unfavorable and mixed' },
   favorable: 'The favorable share of favorable, mixed and unfavorable ratings in answers to branded queries. Each rating covers one subject named in an answer; answers with no opinion are left out.',
 } as const
-/** The app's empty value for a metric with no figure, as the Property and query-group tables write it. */
 /** Plain names for the outcomes a reader meets in Details and evidence; anything else falls back to its code. */
 const OUTCOME_LABEL: Record<string, string> = {
   factual: 'Named, no opinion',
@@ -143,15 +142,18 @@ export function mostCriticizedProperties(summary: Pick<SentimentSummary, 'breakd
 }
 
 /**
- * The Favorable column: the server's favorable share, or from no ratings up to
- * {@link SENTIMENT_MIN_RATED} the app's empty value, which says why in its
- * tooltip and to a screen reader. Only ever the share, never a count or a word.
+ * The Favorable column: the server's favorable share, or in words why there is
+ * none. Sentiment is off, or the class has fewer than {@link SENTIMENT_MIN_RATED}
+ * ratings, with the rule in its tooltip. While off the server sends no share
+ * even for stored ratings, so the count alone cannot say which.
  */
-function FavorableCell({ value, label }: { value: Pick<SentimentHeadline, 'score' | 'coverage'>; label: string }) {
+function FavorableCell({ value, label }: { value: Pick<SentimentHeadline, 'state' | 'score' | 'coverage'>; label: string }) {
   return <div role="group" aria-label={`${label} favorable share`} className="sentiment-class-favorable">
     {drawsSegments(value)
       ? <span className="sentiment-class-share text-heading-16">{value.score.favorableDisplay}</span>
-      : <span className="sentiment-class-empty" title={SENTIMENT_COPY.minRated}>{SENTIMENT_COPY.belowMinRated}</span>}
+      : value.state === 'disabled'
+        ? <span className="sentiment-class-empty" title={SENTIMENT_COPY.states.disabled}>{SENTIMENT_COPY.off}</span>
+        : <span className="sentiment-class-empty" title={SENTIMENT_COPY.minRated}>{SENTIMENT_COPY.belowMinRated}</span>}
   </div>
 }
 
@@ -173,7 +175,7 @@ export function sentimentRatedShare(coverage: RatedCoverage): { display: string;
   if (eligibleAnswers === undefined) return { display: SENTIMENT_COPY.ratedUnavailable, detail: SENTIMENT_COPY.ratedUnavailable, empty: true }
   if (eligibleAnswers <= 0) return { display: SENTIMENT_COPY.noAnswers, detail: SENTIMENT_COPY.noAnswers, empty: true }
   // A null share with eligible answers means the server withholds it: sentiment is off.
-  if (coverage.ratedAnswerRate === null || coverage.ratedAnswerRate === undefined) return { display: SENTIMENT_COPY.ratedOff, detail: SENTIMENT_COPY.states.disabled, empty: true }
+  if (coverage.ratedAnswerRate === null || coverage.ratedAnswerRate === undefined) return { display: SENTIMENT_COPY.off, detail: SENTIMENT_COPY.states.disabled, empty: true }
   return { display: formatPercent(coverage.ratedAnswerRate, RatioUnits.fraction), detail: ratedAnswersText(coverage), empty: false }
 }
 

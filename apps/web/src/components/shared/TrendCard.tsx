@@ -597,7 +597,7 @@ export function TrendCard({
                     <tr key={row.date}>
                       <th scope="row">{rowLabel(row)}</th>
                       <td>{row.current === null ? 'Not recorded' : exactReading(lead, row.current)}</td>
-                      {hasPrevious && <td>{hasValue(row.previous) ? exactReading(lead, row.previous) : 'No data'}</td>}
+                      {hasPrevious && <td>{hasValue(row.previous) ? exactReading(lead, row.previous) : 'Not recorded'}</td>}
                     </tr>
                   ))}
                 </tbody>

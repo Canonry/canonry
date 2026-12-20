@@ -146,8 +146,6 @@ function MentionSignal({ row }: { row: AnswerRow }) {
   return <ToneBadge tone={row.mentioned ? 'positive' : 'neutral'}>{row.mentioned ? 'Mentioned' : 'Not mentioned'}</ToneBadge>
 }
 
-/** Rendered where a source count would be, when there is no count to state. */
-
 /**
  * Citation is three states for the same reason mention is. Null means the
  * sources were never fully captured, or the engine returns none at all

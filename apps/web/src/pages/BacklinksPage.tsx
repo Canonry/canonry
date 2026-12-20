@@ -37,6 +37,11 @@ function formatBytes(n: number | null | undefined): string {
   return `${n} B`
 }
 
+/** A size inside a sentence, so a missing one reads in lower case. */
+function inlineBytes(n: number | null | undefined): string {
+  return n === null || n === undefined ? 'not recorded' : formatBytes(n)
+}
+
 function relativeTime(iso: string | null | undefined): string {
   if (!iso) return 'Not yet'
   const diff = Date.now() - new Date(iso).getTime()
@@ -248,7 +253,7 @@ export function BacklinksPage() {
                 </div>
                 <div>
                   <p className="text-faint normal-case text-label-12">Finished</p>
-                  <p className="text-neutral mt-0.5">{relativeTime(latest.queryFinishedAt)}</p>
+                  <p className="text-neutral mt-0.5">{!latest.queryFinishedAt && latest.status === 'failed' ? 'Did not finish' : relativeTime(latest.queryFinishedAt)}</p>
                 </div>
               </div>
               {latest.error && (
@@ -281,7 +286,7 @@ export function BacklinksPage() {
                   <p className="text-copy-14 text-strong mt-0.5">
                     <code className="text-heading">{latestAvailable.release}</code>
                     <span className="ml-2 text-label-12 text-muted">
-                      Vertex {formatBytes(latestAvailable.vertexBytes)}, edges {formatBytes(latestAvailable.edgesBytes)}
+                      Vertex {inlineBytes(latestAvailable.vertexBytes)}, edges {inlineBytes(latestAvailable.edgesBytes)}
                     </span>
                   </p>
                 ) : (
