@@ -6,122 +6,29 @@ import {
   ProviderBatchIneligibilityReasons,
   resolveRunDispatchModes,
   summarizeRunUsage,
-  type RunDispatchInput,
 } from '../src/run-dispatch.js'
 import { projectDtoSchema, projectUpsertRequestSchema } from '../src/project.js'
 import { configSpecSchema } from '../src/config-schema.js'
 import { runDetailDtoSchema, runDtoSchema, runTriggerRequestSchema } from '../src/run.js'
 import type { SnapshotUsage } from '../src/provider-batch.js'
 
-const SLOTS = [
-  { provider: 'claude', requestedModel: 'claude-sonnet-4-6' },
-  { provider: 'claude', requestedModel: 'claude-sonnet-4-6' },
-  { provider: 'openai', requestedModel: 'gpt-5.4' },
-  { provider: 'gemini', requestedModel: 'gemini-2.5-flash' },
-]
-
-/** A scheduled full plan sweep on an instance that can batch claude and openai. */
-function input(overrides: Partial<RunDispatchInput> = {}): RunDispatchInput {
-  return {
+it('normalizes duplicate provider names and preserves both decisions through JSON', () => {
+  const resolution = resolveRunDispatchModes({
     trigger: 'scheduled',
     requestedMode: null,
-    projectModes: { claude: 'batch' },
-    providers: ['claude', 'gemini', 'openai'],
-    expectedSlots: SLOTS,
     scoped: false,
-    batchEligibleProviders: ['claude', 'openai'],
-    ...overrides,
-  }
-}
-
-describe('resolveRunDispatchModes', () => {
-  it('batches the providers a scheduled sweep\'s project marks batch, and only those', () => {
-    expect(resolveRunDispatchModes(input())).toEqual({ modes: { claude: 'batch' }, ineligible: {}, requested: ['claude'] })
+    providers: ['CLAUDE', '__proto__', 'constructor', 'Claude'],
+    expectedSlots: [
+      { provider: 'claude', requestedModel: 'claude-sonnet-4-6' },
+      { provider: '__proto__', requestedModel: 'custom' },
+    ],
+    projectModes: { Claude: 'batch', ['__proto__']: 'batch', constructor: 'batch' },
+    batchEligibleProviders: ['CLAUDE', '__PROTO__'],
   })
-
-  it('ignores a project preference for a provider the run does not measure', () => {
-    expect(resolveRunDispatchModes(input({ projectModes: { perplexity: 'batch', claude: 'sync' } })))
-      .toEqual({ modes: {}, ineligible: {}, requested: [] })
-  })
-
-  it('keeps manual and API runs sync unless the request asks for batch', () => {
-    for (const trigger of ['manual', 'config-apply', 'backfill']) {
-      expect(resolveRunDispatchModes(input({ trigger })), trigger).toEqual({ modes: {}, ineligible: {}, requested: [] })
-    }
-  })
-
-  it('an explicit batch request batches every eligible provider in the run, whatever the project prefers', () => {
-    expect(resolveRunDispatchModes(input({ trigger: 'manual', requestedMode: 'batch', projectModes: {} }))).toEqual({
-      modes: { claude: 'batch', openai: 'batch' },
-      ineligible: { gemini: ProviderBatchIneligibilityReasons.batch_unavailable },
-      requested: ['claude', 'gemini', 'openai'],
-    })
-  })
-
-  it('an explicit sync request wins over a scheduled project preference', () => {
-    expect(resolveRunDispatchModes(input({ requestedMode: 'sync' }))).toEqual({ modes: {}, ineligible: {}, requested: [] })
-  })
-
-  it('refuses every provider of a planless run', () => {
-    expect(resolveRunDispatchModes(input({ expectedSlots: null, projectModes: { claude: 'batch', openai: 'batch' } }))).toEqual({
-      modes: {},
-      ineligible: { claude: 'not_plan_run', openai: 'not_plan_run' },
-      requested: ['claude', 'openai'],
-    })
-  })
-
-  it('refuses a run that measures a slice', () => {
-    expect(resolveRunDispatchModes(input({ scoped: true, trigger: 'probe', requestedMode: 'batch' })).ineligible)
-      .toEqual({ claude: 'scoped_run', gemini: 'scoped_run', openai: 'scoped_run' })
-  })
-
-  it('refuses a probe run', () => {
-    expect(resolveRunDispatchModes(input({ trigger: 'probe', requestedMode: 'batch' })).ineligible)
-      .toEqual({ claude: 'probe_run', gemini: 'probe_run', openai: 'probe_run' })
-  })
-
-  it('refuses a provider the instance cannot batch', () => {
-    expect(resolveRunDispatchModes(input({ batchEligibleProviders: null }))).toEqual({
-      modes: {},
-      ineligible: { claude: 'batch_unavailable' },
-      requested: ['claude'],
-    })
-    expect(resolveRunDispatchModes(input({ batchEligibleProviders: ['openai'] })).ineligible).toEqual({ claude: 'batch_unavailable' })
-  })
-
-  it('refuses a provider with even one slot whose model was not frozen', () => {
-    const slots = [...SLOTS, { provider: 'claude' }]
-    expect(resolveRunDispatchModes(input({ expectedSlots: slots, projectModes: { claude: 'batch', openai: 'batch' } }))).toEqual({
-      modes: { openai: 'batch' },
-      ineligible: { claude: 'model_not_frozen' },
-      requested: ['claude', 'openai'],
-    })
-    expect(resolveRunDispatchModes(input({ expectedSlots: [...SLOTS, { provider: 'claude', requestedModel: '  ' }] })).ineligible)
-      .toEqual({ claude: 'model_not_frozen' })
-  })
-
-  it('refuses a provider with no slot at all in the manifest', () => {
-    expect(resolveRunDispatchModes(input({ expectedSlots: SLOTS.filter(slot => slot.provider !== 'claude') })).ineligible)
-      .toEqual({ claude: 'model_not_frozen' })
-  })
-
-  it('reports the run-level reason before any provider-level one', () => {
-    expect(resolveRunDispatchModes(input({ expectedSlots: null, batchEligibleProviders: [] })).ineligible).toEqual({ claude: 'not_plan_run' })
-    expect(resolveRunDispatchModes(input({ scoped: true, trigger: 'probe', requestedMode: 'batch', expectedSlots: [{ provider: 'claude' }], batchEligibleProviders: [] })).ineligible)
-      .toEqual({ claude: 'scoped_run', gemini: 'scoped_run', openai: 'scoped_run' })
-  })
-
-  it('matches provider names case-insensitively', () => {
-    expect(resolveRunDispatchModes(input({
-      providers: ['CLAUDE', '__proto__', 'constructor', 'Claude'],
-      expectedSlots: [...SLOTS, { provider: '__proto__', requestedModel: 'custom' }],
-      projectModes: { Claude: 'batch', ['__proto__']: 'batch', constructor: 'batch' },
-      batchEligibleProviders: ['CLAUDE', '__PROTO__'],
-    }))).toEqual({
-      requested: ['__proto__', 'claude', 'constructor'],
-      modes: { claude: 'batch', ['__proto__']: 'batch' },
-      ineligible: { constructor: ProviderBatchIneligibilityReasons.batch_unavailable },
-    })
+  expect(JSON.parse(JSON.stringify(resolution))).toEqual({
+    requested: ['__proto__', 'claude', 'constructor'],
+    modes: { claude: 'batch', ['__proto__']: 'batch' },
+    ineligible: { constructor: ProviderBatchIneligibilityReasons.batch_unavailable },
   })
 })
 

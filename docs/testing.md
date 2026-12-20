@@ -204,6 +204,13 @@ can use the live query set. One field alone fails before the manifest parser.
 These checks trust SQL null preservation, standard string normalization,
 JSON tuples and Map/Set semantics. SQLite reads, damaged manifests and fill jobs keep runtime tests.
 
+The [batch dispatch checks](../scripts/proofs/dispatch.mjs) project the
+normalized roster onto any one provider. They verify explicit mode and
+scheduled preferences, run-level refusal priority, availability and the
+requirement for a nonempty group of slots with a frozen model on every slot.
+They assume standard string, array and Set behavior. Keep the queue checks
+for actual admission, persisted modes and provider calls.
+
 The [provider lookup check](../scripts/proofs/dictionary.mjs) distinguishes
 stored values from inherited properties and absent records. It covers
 display names, model notices and location handling. It assumes stable data
