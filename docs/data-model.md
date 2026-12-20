@@ -183,10 +183,23 @@ and root index files. Version 3 keeps balanced parentheses in slugs.
 Version 4 limits pasted HTML space cleanup to the part before the query.
 Before reading a table, startup records its highest started version separately
 from completion. Each page checks both versions in its write transaction.
-An older host cannot overwrite keys while a newer repair runs or awaits retry. The repair
+This prevents participating repairs from overwriting a newer version's keys
+while it runs or awaits retry. The repair
 updates only the derived key, leaving raw URLs,
 session counts, channel-only leads and analytics buckets untouched. A failed or
 conflicting pass resumes from the stored rows at the next startup.
+
+Stop other writers before upgrading. Ordinary syncs and legacy binaries can
+write older keys without consulting the repair records. If any ran after a
+rollback, stop the hosts and back up the database. Before restarting the newest
+version, remove only the following completion records so it rechecks all five
+tables. Keep the separate start records.
+
+```sql
+DELETE FROM data_repair_completions
+WHERE name IN ('ga-traffic-paths', 'ga-ai-referral-paths', 'ga-acquisition-paths',
+               'ga-lead-event-paths', 'web-analytics-referral-paths');
+```
 
 ### Integrations — Web analytics providers
 

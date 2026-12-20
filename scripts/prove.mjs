@@ -62,6 +62,7 @@ import { aliasLemmas, aliasProof } from './proofs/alias-conflict.mjs'
 import { autoAliasClaims } from './proofs/auto-alias.mjs'
 import { gaGroupingLemmas, gaGroupingProof } from './proofs/ga-grouping.mjs'
 import { socialClaims, socialLemmas, socialProof } from './proofs/social-identity.mjs'
+import { repairLemmas, repairProof } from './proofs/landing-repair.mjs'
 import { ownershipLemmas, ownershipModel } from './proofs/url-ownership.mjs'
 import { queryModel } from './proofs/url-query.mjs'
 import { translate } from './proofs/translate.mjs'
@@ -116,13 +117,13 @@ function historyProgram() {
     readFileSync(new URL('./proofs/indexes.dfy', import.meta.url), 'utf8'),
     readFileSync(new URL('./proofs/array-folds.dfy', import.meta.url), 'utf8'),
     readFileSync(new URL('./proofs/url-query.dfy', import.meta.url), 'utf8'), queryModel().proof,
-    aliasProof(), gaGroupingProof(), ownershipModel().proof, socialProof(),
+    aliasProof(), gaGroupingProof(), ownershipModel().proof, repairProof(), socialProof(),
     exits.program, streamSizeProof(), planPresenceProof(), attributionProof(), modelEvidenceProof(),
     aggregationProof(), healthProof(), lexical.program, wordpressWindowProof(), locationHistoryProof(), metricsProof(), modelHistoryProof(),
     mentionProof(), movementProof(), providerTotalsProof(), slotProof(), streakProof(), transitionProof(), rivalProof(),
   ].join('\n')
   const inductive = [
-    ...aliasLemmas, ...gaGroupingLemmas, ...ownershipLemmas, ...socialLemmas,
+    ...aliasLemmas, ...gaGroupingLemmas, ...ownershipLemmas, ...repairLemmas, ...socialLemmas,
     'QueryRawPair', 'InsertQueryOrder', 'QueryRoundTrip', 'QueryIdempotent',
     'BatchRetry', 'IndexMembership', 'IndexCardinality', 'IndexFirstAppearance',
     'OrderedReduction<T>', 'ProjectionAppend', 'ExactReduction', 'FilteredLength', 'StreamByteLimits', 'PlanPresence',

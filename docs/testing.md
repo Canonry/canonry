@@ -146,6 +146,13 @@ path must start on a slash boundary. The numeric sitemap comparison
 requires two resolved hosts. The proofs start after URL parsing, host
 normalization and operand selection and cover the named comparisons only.
 
+The [landing repair proof](../scripts/proofs/landing-repair.dfy) checks
+table and project scope, page progress within an ordered snapshot, guarded
+writes, accounting, conflict handling and version ordering across restarts.
+It assumes deterministic normalization, exact counters and SQLite query,
+transaction and persistence semantics. Concurrent ordinary writes and
+older binaries unaware of repair versions fall outside that protocol.
+
 The [query projection](../scripts/proofs/url-query.dfy) proves that both URL
 policies preserve the count and relative order of retained pairs for each
 key. Landing queries also sort by raw key. A second projection is a no-op.

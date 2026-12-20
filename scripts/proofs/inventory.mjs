@@ -5,6 +5,7 @@ import { aliasSites } from './alias-conflict.mjs'
 import { autoAliasSites } from './auto-alias.mjs'
 import { gaGroupingSites } from './ga-grouping.mjs'
 import { socialSites } from './social-identity.mjs'
+import { repairSites } from './landing-repair.mjs'
 import { ownershipModel } from './url-ownership.mjs'
 import { queryModel } from './url-query.mjs'
 import assert from 'node:assert/strict'
@@ -106,6 +107,7 @@ const bindings = new Map()
 for (const [model, sites] of [
   ['alias-conflict', aliasSites()], ['auto-alias', autoAliasSites()],
   ['ga-grouping', gaGroupingSites()], ['social-identity', socialSites()],
+  ['landing-repair', repairSites()],
   ['url-query', queryModel().sites], ['url-ownership', ownershipModel().sites],
   ['sdk-cache', cacheBindings(operations)], ['schema', schemaProof().sites], ['client-inputs', callbacks],
   ['web-request', webBindings(operations)], ['transaction', transactionSites()],
