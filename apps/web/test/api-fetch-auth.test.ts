@@ -77,11 +77,13 @@ describe('apiFetch auth expiry', () => {
   })
 
   test('does NOT call auth expired handler on 401 from /session (wrong password)', async () => {
-    mockFetch(401, { error: { code: 'AUTH_INVALID', message: 'Incorrect password' } })
+    mockFetch(401, { error: { code: 'AUTH_INVALID', message: '' } })
     const handler = vi.fn()
     setOnAuthExpired(handler)
 
-    await expect(loginWithPassword('wrong')).rejects.toMatchObject({ statusCode: 401, code: 'AUTH_INVALID' })
+    await expect(loginWithPassword('wrong')).rejects.toMatchObject({
+      statusCode: 401, code: 'AUTH_INVALID', message: expect.stringContaining('API 401'),
+    })
     expect(handler).not.toHaveBeenCalled()
   })
 

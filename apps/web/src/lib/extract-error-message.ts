@@ -18,17 +18,18 @@ export interface ApiErrorInfo {
 
 /** A raw SDK rejection and a dashboard ApiError must expose the same fields. */
 export function extractApiErrorInfo(error: unknown, fallback?: string): ApiErrorInfo {
+  const missing = fallback ?? 'Request failed'
   const outer = asRecord(error)
   const inner = error instanceof Error ? undefined : outer?.error
-  if (typeof inner === 'string') return { message: inner }
+  if (typeof inner === 'string') return { message: inner || missing }
   const nested = asRecord(inner)
   const body = nested ?? outer
-  if (typeof error === 'string') return { message: error }
+  if (typeof error === 'string') return { message: error || missing }
   // Unknown JSON may shadow toString. Only stringify primitive values.
   if (!body && !Array.isArray(error)) return { message: fallback ?? String(error) }
   return {
-    message: typeof body?.message === 'string' ? body.message : fallback ?? 'Request failed',
-    code: typeof body?.code === 'string' ? body.code : undefined,
+    message: typeof body?.message === 'string' ? body.message || missing : missing,
+    code: typeof body?.code === 'string' ? body.code || undefined : undefined,
     details: asRecord(body?.details) ?? undefined,
   }
 }
