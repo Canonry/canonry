@@ -30,7 +30,7 @@ import { apiRoutes } from '../src/index.js'
 import type { ApiRoutesOptions } from '../src/index.js'
 import { buildStoredMeasurementReport } from '../src/measurement-report-adapter.js'
 import { measurementPlanV2Fixture, publishPlanV2, seedPlanV2Sweep } from './measurement-plan-v2-fixture.js'
-import { PROJECT_OVERVIEW_QUERY_CLASS_SCOPE, projectOverviewDtoSchema, type ProjectOverviewDto, type ProjectSearchResponseDto } from '@canonry/canonry-contracts'
+import { CitationStates, PROJECT_OVERVIEW_QUERY_CLASS_SCOPE, projectOverviewDtoSchema, type CitationState, type ProjectOverviewDto, type ProjectSearchResponseDto } from '@canonry/canonry-contracts'
 
 function buildApp() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-composites-'))
@@ -389,9 +389,9 @@ describe('GET /api/v1/projects/:name/overview', () => {
     }).run()
     db.insert(gscUrlInspections).values([
       // First (older) inspection for /a — was indexed
-      { id: crypto.randomUUID(), projectId, url: 'https://example.com/a', indexingState: 'INDEXING_ALLOWED', verdict: 'PASS', coverageState: 'Submitted and indexed', pageFetchState: 'SUCCESSFUL', robotsTxtState: 'ALLOWED', crawlTime: null, lastCrawlResult: null, isMobileFriendly: 1, richResults: '[]', referringUrls: '[]', inspectedAt: '2026-04-15T00:00:00.000Z', createdAt: '2026-04-15T00:00:00.000Z' },
+      { id: crypto.randomUUID(), projectId, url: 'https://example.com/a', indexingState: 'INDEXING_ALLOWED', verdict: 'PASS', coverageState: 'Submitted and indexed', pageFetchState: 'SUCCESSFUL', robotsTxtState: 'ALLOWED', crawlTime: null, lastCrawlResult: null, isMobileFriendly: true, richResults: [], referringUrls: [], inspectedAt: '2026-04-15T00:00:00.000Z', createdAt: '2026-04-15T00:00:00.000Z' },
       // Latest inspection for /a — flipped to deindexed
-      { id: crypto.randomUUID(), projectId, url: 'https://example.com/a', indexingState: 'BLOCKED', verdict: 'FAIL', coverageState: 'Excluded by noindex tag', pageFetchState: 'SUCCESSFUL', robotsTxtState: 'ALLOWED', crawlTime: null, lastCrawlResult: null, isMobileFriendly: 1, richResults: '[]', referringUrls: '[]', inspectedAt: '2026-04-18T00:00:00.000Z', createdAt: '2026-04-18T00:00:00.000Z' },
+      { id: crypto.randomUUID(), projectId, url: 'https://example.com/a', indexingState: 'BLOCKED', verdict: 'FAIL', coverageState: 'Excluded by noindex tag', pageFetchState: 'SUCCESSFUL', robotsTxtState: 'ALLOWED', crawlTime: null, lastCrawlResult: null, isMobileFriendly: true, richResults: [], referringUrls: [], inspectedAt: '2026-04-18T00:00:00.000Z', createdAt: '2026-04-18T00:00:00.000Z' },
     ]).run()
     await app.ready()
 
@@ -413,7 +413,6 @@ describe('GET /api/v1/projects/:name/overview', () => {
       date: '2026-04-18',
       indexed: 6,
       notIndexed: 4,
-      reasonBreakdown: {},
       createdAt: '2026-04-18T14:25:00.000Z',
     }).run()
     await app.ready()
@@ -765,9 +764,9 @@ describe('GET /api/v1/projects/:name/overview', () => {
       id: runId, projectId, kind: 'answer-visibility', status: 'completed', trigger: 'manual',
       createdAt: '2026-05-01T01:00:00.000Z', finishedAt: '2026-05-01T01:01:00.000Z',
     }).run()
-    const snap = (queryId: string, citationState: string, answerMentioned: boolean) => ({
+    const snap = (queryId: string, citationState: CitationState, answerMentioned: boolean) => ({
       id: crypto.randomUUID(), runId, queryId, provider: 'gemini', citationState, answerMentioned,
-      citedDomains: citationState === 'cited' ? ['split.example'] : [],
+      citedDomains: citationState === CitationStates.cited ? ['split.example'] : [],
       competitorOverlap: [], recommendedCompetitors: [], answerText: null, createdAt: '2026-05-01T01:00:30.000Z',
     })
     db.insert(querySnapshots).values([

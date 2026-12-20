@@ -124,12 +124,12 @@ function buildCtx(): Ctx {
   db.insert(siteAuditSnapshots).values({
     id: crypto.randomUUID(), projectId, runId: runA,
     sitemapUrl: 'https://example.com/sitemap.xml', auditedAt: tA,
-    aggregateScore: 60, aggregateGrade: 'D-', pagesDiscovered: 2, pagesAudited: 2, pagesSkipped: 0, pagesErrored: 0,
+    aggregateScore: 60, pagesDiscovered: 2, pagesAudited: 2, pagesSkipped: 0, pagesErrored: 0,
     factorAverages: LEGACY_FACTORS_A, crossCuttingIssues: [], prioritizedFixes: [], createdAt: tA,
   }).run()
   db.insert(siteAuditPages).values({
     id: crypto.randomUUID(), projectId, runId: runA, url: 'https://example.com/old',
-    overallScore: 60, overallGrade: 'D-', status: 'success', error: null, factors: LEGACY_PAGE_FACTORS_A, createdAt: tA,
+    overallScore: 60, status: 'success', error: null, factors: LEGACY_PAGE_FACTORS_A, createdAt: tA,
   }).run()
 
   // Run B — newer real audit, score 72 (+12 vs A → trend up). This is the surfaceable latest.
@@ -137,16 +137,16 @@ function buildCtx(): Ctx {
   db.insert(siteAuditSnapshots).values({
     id: crypto.randomUUID(), projectId, runId: runB,
     sitemapUrl: 'https://example.com/sitemap.xml', auditedAt: tB,
-    aggregateScore: 72, aggregateGrade: 'C-', pagesDiscovered: 3, pagesAudited: 2, pagesSkipped: 1, pagesErrored: 1,
+    aggregateScore: 72, pagesDiscovered: 3, pagesAudited: 2, pagesSkipped: 1, pagesErrored: 1,
     factorAverages: FACTORS_B,
     crossCuttingIssues: [{ factorId: 'ai-crawler-access', factorName: 'AI Crawler Access', avgScore: 30, affectedPages: 2, totalPages: 2, affectedPct: 100, topRecommendations: ['Allow GPTBot in robots.txt'] }],
     prioritizedFixes: ['AI Crawler Access (avg F, affects 100% of pages): Allow GPTBot in robots.txt'],
     createdAt: tB,
   }).run()
   db.insert(siteAuditPages).values([
-    { id: crypto.randomUUID(), projectId, runId: runB, url: 'https://example.com/good', overallScore: 80, overallGrade: 'B-', status: 'success', error: null, factors: PAGE_FACTORS_B, createdAt: tB },
-    { id: crypto.randomUUID(), projectId, runId: runB, url: 'https://example.com/weak', overallScore: 30, overallGrade: 'F', status: 'success', error: null, factors: [], createdAt: tB },
-    { id: crypto.randomUUID(), projectId, runId: runB, url: 'https://example.com/dead', overallScore: 0, overallGrade: 'F', status: 'error', error: 'TIMEOUT', factors: [], createdAt: tB },
+    { id: crypto.randomUUID(), projectId, runId: runB, url: 'https://example.com/good', overallScore: 80, status: 'success', error: null, factors: PAGE_FACTORS_B, createdAt: tB },
+    { id: crypto.randomUUID(), projectId, runId: runB, url: 'https://example.com/weak', overallScore: 30, status: 'success', error: null, factors: [], createdAt: tB },
+    { id: crypto.randomUUID(), projectId, runId: runB, url: 'https://example.com/dead', overallScore: 0, status: 'error', error: 'TIMEOUT', factors: [], createdAt: tB },
   ]).run()
 
   // New persisted crawl data for run B. It deliberately coexists with the
@@ -253,7 +253,7 @@ function buildCtx(): Ctx {
   db.insert(siteAuditSnapshots).values({
     id: crypto.randomUUID(), projectId, runId: probeRun,
     sitemapUrl: 'https://example.com/sitemap.xml', auditedAt: tProbe,
-    aggregateScore: 5, aggregateGrade: 'F', pagesDiscovered: 1, pagesAudited: 1, pagesSkipped: 0, pagesErrored: 0,
+    aggregateScore: 5, pagesDiscovered: 1, pagesAudited: 1, pagesSkipped: 0, pagesErrored: 0,
     factorAverages: [], crossCuttingIssues: [], prioritizedFixes: [], createdAt: tProbe,
   }).run()
 
@@ -625,7 +625,7 @@ describe('GET /technical-aeo crawl reads', () => {
     ctx.db.insert(runs).values({ id: runId, projectId, kind: 'site-audit', status: 'completed', trigger: 'manual', createdAt: now, finishedAt: now }).run()
     ctx.db.insert(siteAuditSnapshots).values({
       id: crypto.randomUUID(), projectId, runId, sitemapUrl: 'https://legacy.example/sitemap.xml', auditedAt: now,
-      aggregateScore: 60, aggregateGrade: 'D-', pagesDiscovered: 1, pagesAudited: 1, pagesSkipped: 0, pagesErrored: 0,
+      aggregateScore: 60, pagesDiscovered: 1, pagesAudited: 1, pagesSkipped: 0, pagesErrored: 0,
       factorAverages: [], crossCuttingIssues: [], prioritizedFixes: [], createdAt: now,
     }).run()
     const { body } = await get<SiteCrawlSummaryDto>('/api/v1/projects/legacy-only/technical-aeo/crawl')
@@ -1117,9 +1117,8 @@ describe('GET /technical-aeo crawl reads', () => {
     let cursor: string | null = null
 
     for (let page = 0; page < 10; page += 1) {
-      const result = await get<SiteHealthChangesResponseDto>(
-        `/api/v1/projects/tech-aeo/technical-aeo/changes?fromRunId=${ctx.runA}&toRunId=${ctx.runB}&limit=1${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
-      )
+      const url: string = `/api/v1/projects/tech-aeo/technical-aeo/changes?fromRunId=${ctx.runA}&toRunId=${ctx.runB}&limit=1${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`
+      const result = await get<SiteHealthChangesResponseDto>(url)
       expect(result.status).toBe(200)
       expect(result.body.state).toBe('ready')
       if (result.body.state !== 'ready') return
@@ -2512,7 +2511,7 @@ describe('crawl reads without a runId use the newest crawl-bearing scan date', (
     // A run that audited at least one page also publishes the scorecard.
     ctx.db.insert(siteAuditSnapshots).values({
       id: crypto.randomUUID(), projectId, runId, sitemapUrl: 'https://capped.example/sitemap.xml', auditedAt: createdAt,
-      aggregateScore: input.targetScore, aggregateGrade: 'C', pagesDiscovered: 3, pagesAudited: 2, pagesSkipped: 1, pagesErrored: 0,
+      aggregateScore: input.targetScore, pagesDiscovered: 3, pagesAudited: 2, pagesSkipped: 1, pagesErrored: 0,
       factorAverages: [], crossCuttingIssues: [], prioritizedFixes: [], createdAt,
     }).run()
     return runId
@@ -2533,7 +2532,7 @@ describe('crawl reads without a runId use the newest crawl-bearing scan date', (
     }).run()
     ctx.db.insert(siteAuditSnapshots).values({
       id: crypto.randomUUID(), projectId, runId: legacyRun, sitemapUrl: 'https://capped.example/sitemap.xml', auditedAt: at(-86_400),
-      aggregateScore: 55, aggregateGrade: 'D', pagesDiscovered: 2, pagesAudited: 2, pagesSkipped: 0, pagesErrored: 0,
+      aggregateScore: 55, pagesDiscovered: 2, pagesAudited: 2, pagesSkipped: 0, pagesErrored: 0,
       factorAverages: [], crossCuttingIssues: [], prioritizedFixes: [], createdAt: at(-86_400),
     }).run()
 
@@ -2709,7 +2708,7 @@ describe('crawl reads without a runId use the newest crawl-bearing scan date', (
     ctx.db.insert(runs).values({ id: runId, projectId, kind: 'site-audit', status: 'completed', trigger: 'manual', createdAt: now, finishedAt: now }).run()
     ctx.db.insert(siteAuditSnapshots).values({
       id: crypto.randomUUID(), projectId, runId, sitemapUrl: 'https://scorecard.example/sitemap.xml', auditedAt: now,
-      aggregateScore: 60, aggregateGrade: 'D-', pagesDiscovered: 1, pagesAudited: 1, pagesSkipped: 0, pagesErrored: 0,
+      aggregateScore: 60, pagesDiscovered: 1, pagesAudited: 1, pagesSkipped: 0, pagesErrored: 0,
       factorAverages: [], crossCuttingIssues: [], prioritizedFixes: [], createdAt: now,
     }).run()
 

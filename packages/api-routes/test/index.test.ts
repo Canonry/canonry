@@ -11,6 +11,11 @@ import { keywordGenerateResponseSchema, projectDefaultLocationResponseSchema, qu
 import { apiRoutes } from '../src/index.js'
 import type { ApiRoutesOptions } from '../src/index.js'
 
+const providerAdapters: ApiRoutesOptions['providerAdapters'] = [{
+  name: 'gemini', displayName: 'Gemini', mode: 'api', modelConfigurable: true,
+  defaultModel: 'gemini-2.5-flash', knownModels: [], modelValidationPattern: /^gemini-/, modelValidationHint: 'Gemini model',
+}]
+
 function buildApp(opts: Partial<Omit<ApiRoutesOptions, 'db'>> = {}) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'api-routes-test-'))
   const dbPath = path.join(tmpDir, 'test.db')
@@ -224,7 +229,7 @@ describe('api-routes', () => {
       canonicalDomain: 'other-query.example.com',
       country: 'US',
       language: 'en',
-      providers: '[]',
+      providers: [],
       createdAt: now,
       updatedAt: now,
     }).run()
@@ -292,7 +297,7 @@ describe('api-routes', () => {
 
   it('legacy /keywords routes alias the canonical query store', async () => {
     const ctx = buildApp({
-      validProviderNames: ['gemini'],
+      providerAdapters,
       onGenerateQueries: async (provider, count, project) => {
         expect(provider).toBe('gemini')
         expect(count).toBe(2)
@@ -341,7 +346,7 @@ describe('api-routes', () => {
 
   it('POST /api/v1/projects/:name/queries/generate returns provider suggestions', async () => {
     const ctx = buildApp({
-      validProviderNames: ['gemini'],
+      providerAdapters,
       onGenerateQueries: async (provider, count, project) => {
         expect(provider).toBe('gemini')
         expect(count).toBe(3)
@@ -666,7 +671,7 @@ describe('api-routes', () => {
       canonicalDomain: 'example.com',
       country: 'US',
       language: 'en',
-      providers: '[]',
+      providers: [],
       createdAt: now,
       updatedAt: now,
     }).run()
@@ -828,7 +833,7 @@ describe('api-routes', () => {
     db.insert(projects).values({
       id: projectId, name: 'snapshot-paging-project', displayName: 'Paging Co',
       canonicalDomain: 'paging.example', country: 'US', language: 'en',
-      providers: '[]', createdAt: t1, updatedAt: t1,
+      providers: [], createdAt: t1, updatedAt: t1,
     }).run()
     db.insert(queries).values({ id: queryId, projectId, query: 'best paging', createdAt: t1 }).run()
     db.insert(runs).values([
@@ -883,7 +888,7 @@ describe('api-routes', () => {
       canonicalDomain: 'example.com',
       country: 'US',
       language: 'en',
-      providers: '[]',
+      providers: [],
       createdAt: run1At,
       updatedAt: run1At,
     }).run()
@@ -1011,7 +1016,7 @@ describe('api-routes', () => {
       canonicalDomain: 'example.com',
       country: 'US',
       language: 'en',
-      providers: '[]',
+      providers: [],
       createdAt: sharedCreatedAt,
       updatedAt: sharedCreatedAt,
     }).run()
@@ -1109,10 +1114,10 @@ describe('api-routes', () => {
       name: 'diff-visibility-project',
       displayName: 'Example',
       canonicalDomain: 'example.com',
-      ownedDomains: '[]',
+      ownedDomains: [],
       country: 'US',
       language: 'en',
-      providers: '[]',
+      providers: [],
       createdAt: run1At,
       updatedAt: run1At,
     }).run()
