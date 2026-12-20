@@ -22,6 +22,7 @@ import {
   schedules,
   scanProjectSearchCandidates,
   socialMentions,
+  type DatabaseClient,
   type ProjectSearchCandidate,
   type ProjectSearchMatch,
 } from '@canonry/canonry-db'
@@ -106,6 +107,7 @@ import {
   type SuggestedQueryGscRow,
 } from '@canonry/canonry-intelligence'
 import { isScopedRun, notProbeRun, resolveProject } from './helpers.js'
+import { incompleteMeasurementRuns } from './measurement-run-completeness.js'
 import { compareInsightsForTriage, mapInsightRow, readLatestHealth, readInsightRows } from './intelligence.js'
 import { buildOverviewWhatChanged } from './overview-what-changed.js'
 import { runAdmissionState } from './run-queue.js'
@@ -143,6 +145,45 @@ const INTEGRATION_SYNC_KINDS: ReadonlySet<string> = new Set<RunKind>([
   RunKinds['gtm-sync'],
   RunKinds['web-analytics-sync'],
 ])
+
+const overviewRunColumns = {
+  id: runs.id, createdAt: runs.createdAt, kind: runs.kind, status: runs.status,
+  trigger: runs.trigger, location: runs.location, queries: runs.queries, measurementScope: runs.measurementScope,
+  planned: sql<number>`${runs.measurementManifest} is not null`,
+}
+
+type OverviewRun = Pick<typeof runs.$inferSelect,
+  'id' | 'projectId' | 'createdAt' | 'kind' | 'status' | 'trigger' | 'location' | 'startedAt' | 'finishedAt' | 'error' | 'skippedProviders'>
+
+// A fan-out shares a timestamp across locations. Page by timestamp so siblings
+// never occupy both sides of a comparison. Only read plan slots as far back
+// as the visible history and comparison need.
+function overviewMeasurements<T extends Pick<typeof runs.$inferSelect,
+  'id' | 'createdAt' | 'kind' | 'status' | 'queries' | 'measurementScope'> & { planned: number }>(
+  db: DatabaseClient, candidates: readonly T[], mode: 'summary' | 'detail',
+) {
+  const visible = candidates.filter(run => run.kind === RunKinds['answer-visibility'] && !isScopedRun(run))
+  const groups = groupRunsByCreatedAt(visible)
+  const history: T[] = []
+  const sweeps: T[][] = []
+  for (let offset = 0; offset < groups.length;) {
+    const size = mode === 'summary' && offset === 0 ? 1 : DEFAULT_RUN_HISTORY_LIMIT
+    const page = groups.slice(offset, offset + size)
+    const ids = page.flat().filter(run => run.planned).map(run => run.id)
+    const incomplete = incompleteMeasurementRuns(db, ids)
+    for (const group of page) {
+      const measured = group.filter(run => !incomplete.has(run.id))
+      if (mode === 'detail') history.push(...measured.slice(0, DEFAULT_RUN_HISTORY_LIMIT - history.length))
+      const completed = measured.filter(run => run.status === RunStatuses.completed || run.status === RunStatuses.partial)
+      if (completed.length > 0) sweeps.push(completed)
+      if (mode === 'summary' ? sweeps.length > 0 : sweeps.length >= 2 && history.length === DEFAULT_RUN_HISTORY_LIMIT) {
+        return { history, sweeps }
+      }
+    }
+    offset += size
+  }
+  return { history, sweeps }
+}
 
 export async function compositeRoutes(app: FastifyInstance, options: {
   sentiment?: SentimentServiceOptions
@@ -197,16 +238,11 @@ export async function compositeRoutes(app: FastifyInstance, options: {
     const filterLocation = (location ?? '').trim() || null
     // Portfolio rows need visibility sweeps and active checks, never the much
     // larger integration-sync history the project detail also summarizes.
-    const visibilityRuns = app.db.select({
-      id: runs.id, createdAt: runs.createdAt, kind: runs.kind, status: runs.status,
-      trigger: runs.trigger, location: runs.location, queries: runs.queries, measurementScope: runs.measurementScope,
-    }).from(runs)
+    const visibilityRuns = app.db.select(overviewRunColumns).from(runs)
       .where(and(eq(runs.projectId, project.id), eq(runs.kind, RunKinds['answer-visibility']), notProbeRun()))
       .orderBy(desc(runs.createdAt), desc(runs.id)).all()
       .filter(run => runMatchesFilters(run, filterLocation, sinceIso))
-    const completedSweeps = visibilityRuns.filter(run => !isScopedRun(run)
-      && (run.status === RunStatuses.completed || run.status === RunStatuses.partial))
-    const latestSweep = groupRunsByCreatedAt(completedSweeps)[0] ?? []
+    const latestSweep = overviewMeasurements(app.db, visibilityRuns, 'summary').sweeps[0] ?? []
     const trackedQueries = app.db.select({ id: queries.id, query: queries.query }).from(queries)
       .where(eq(queries.projectId, project.id)).all()
     const queryIdByText = new Map(trackedQueries.map(query => [normalizeQueryText(query.query), query.id]))
@@ -279,7 +315,10 @@ export async function compositeRoutes(app: FastifyInstance, options: {
     // Filters narrow the run pool — every snapshot-derived metric below
     // operates on the filtered subset.
     const allRunsRaw = app.db
-      .select()
+      .select({
+        ...overviewRunColumns, projectId: runs.projectId, startedAt: runs.startedAt,
+        finishedAt: runs.finishedAt, error: runs.error, skippedProviders: runs.skippedProviders,
+      })
       .from(runs)
       .where(and(eq(runs.projectId, project.id), notProbeRun()))
       .orderBy(desc(runs.createdAt), desc(runs.id))
@@ -292,16 +331,7 @@ export async function compositeRoutes(app: FastifyInstance, options: {
     // trend point or picking it as the latest/previous sweep would report a
     // 2-query check as the whole basket. It still counts in `latestRun`,
     // `totalRuns`, run status, and What changed's runs in progress.
-    const visibilityRuns = allRuns.filter(r => r.kind === RunKinds['answer-visibility'] && !isScopedRun(r))
-    const completedVisRuns = visibilityRuns.filter(
-      r => r.status === RunStatuses.completed || r.status === RunStatuses.partial,
-    )
-    // Group completed visibility runs by `createdAt`. A `--all-locations` fan-out
-    // creates N runs sharing the same timestamp; the group is the unit, not the
-    // row. Latest group = current state; previous group = the next-most-recent
-    // distinct timestamp. Picking `[0]`/`[1]` raw misclassifies the sibling
-    // location's current run as "previous." See #480.
-    const visRunGroups = groupRunsByCreatedAt(completedVisRuns)
+    const { history: visibilityRuns, sweeps: visRunGroups } = overviewMeasurements(app.db, allRuns, 'detail')
     const latestVisRunGroup = visRunGroups[0] ?? []
     const previousVisRunGroup = visRunGroups[1] ?? []
     // Representative previous run is only needed for the transition's `since`
@@ -329,7 +359,6 @@ export async function compositeRoutes(app: FastifyInstance, options: {
     const health = readLatestHealth(app.db, project.id, latestVisRunGroup, filterLocation === null && sinceIso === null)
     const insightRows = readInsightRows(app.db, project.id)
     const topInsights: InsightDto[] = insightRows
-      .filter(row => !row.dismissed)
       .map(mapInsightRow)
       .sort(compareInsightsForTriage)
       .slice(0, TOP_INSIGHT_LIMIT)
@@ -337,7 +366,7 @@ export async function compositeRoutes(app: FastifyInstance, options: {
     // Load snapshots for the latest visibility run + previous, then a window
     // of recent visibility runs for the sparkline. One DB hit gathers them
     // all so we don't fan out per-primitive.
-    const sparklineRunIds = visibilityRuns.slice(0, DEFAULT_RUN_HISTORY_LIMIT).map(r => r.id)
+    const sparklineRunIds = visibilityRuns.map(r => r.id)
     const snapshotRunIds = new Set<string>(sparklineRunIds)
     for (const run of latestVisRunGroup) snapshotRunIds.add(run.id)
     for (const run of previousVisRunGroup) snapshotRunIds.add(run.id)
@@ -450,7 +479,7 @@ export async function compositeRoutes(app: FastifyInstance, options: {
     })
     const providerScoresBase = buildProviderScores(trackedLatest)
     const providerTrends = buildProviderTrends(
-      visibilityRuns.slice(0, DEFAULT_RUN_HISTORY_LIMIT).map(r => ({ id: r.id, createdAt: r.createdAt })),
+      visibilityRuns.map(r => ({ id: r.id, createdAt: r.createdAt })),
       trackedSnapshotsByRun,
       DEFAULT_RUN_HISTORY_LIMIT,
     )
@@ -468,7 +497,6 @@ export async function compositeRoutes(app: FastifyInstance, options: {
     )
     const attentionItems = buildAttentionItems(insightRows, allRuns)
     const sparklineRuns = visibilityRuns
-      .slice(0, DEFAULT_RUN_HISTORY_LIMIT)
       .map(r => ({ id: r.id, createdAt: r.createdAt, status: r.status }))
     const runHistory: RunHistoryPointDto[] = buildRunHistory(sparklineRuns, trackedSnapshotsByRun)
     // Surface the over-time series on each headline score so the portfolio
@@ -1115,7 +1143,7 @@ function parseSearchKinds(raw: string | undefined): readonly SearchHitKind[] {
 
 // Run summary used inside the overview composite. Snapshots are intentionally
 // omitted — agents that want them can call canonry_run_get with the returned id.
-function summarizeRun(run: typeof runs.$inferSelect): RunDetailDto {
+function summarizeRun(run: OverviewRun): RunDetailDto {
   return {
     id: run.id,
     projectId: run.projectId,
@@ -1531,7 +1559,7 @@ function pickIndexCoverageRow(
   return null
 }
 
-function buildRunStatusScore(allRuns: readonly (typeof runs.$inferSelect)[]): ScoreSummaryDto {
+function buildRunStatusScore(allRuns: readonly OverviewRun[]): ScoreSummaryDto {
   const tooltip = 'Current execution state of visibility sweeps. Shows the status of the most recent run and total run count.'
   if (allRuns.length === 0) {
     return {
@@ -1580,12 +1608,11 @@ const ATTENTION_INSIGHT_LIMIT = 5
 
 function buildAttentionItems(
   insightRows: readonly (typeof insights.$inferSelect)[],
-  allRuns: readonly (typeof runs.$inferSelect)[],
+  allRuns: readonly OverviewRun[],
 ): AttentionItemDto[] {
   const items: AttentionItemDto[] = []
 
   for (const row of insightRows) {
-    if (row.dismissed) continue
     if (row.severity !== 'critical' && row.severity !== 'high') continue
     if (items.length >= ATTENTION_INSIGHT_LIMIT) break
     items.push({

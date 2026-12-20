@@ -296,19 +296,20 @@ export function readLatestHealth(
   return allowProjectFallback ? latestProjectHealth(db, projectId) : null
 }
 
-// Only an explicit run read may include a probe.
-export function readInsightRows(db: DatabaseClient, projectId: string, runId?: string, filters: SQL[] = []) {
-  return db.select({ insight: insights })
+// An explicit run read can inspect even a diagnostic probe or incomplete plan.
+export function readInsightRows(db: DatabaseClient, projectId: string, runId?: string, filters: SQL[] = [], showDismissed = false) {
+  const rows = db.select({ row: insights, planned: hasManifest })
     .from(insights)
     .leftJoin(runs, eq(runs.id, insights.runId))
     .where(and(
       eq(insights.projectId, projectId),
+      showDismissed ? undefined : eq(insights.dismissed, false),
       runId ? eq(insights.runId, runId) : or(isNull(insights.runId), notProbeRun()),
       ...filters,
     ))
     .orderBy(desc(insights.createdAt))
     .all()
-    .map(row => row.insight)
+  return (runId ? rows : measuredRows(db, rows)).map(({ row }) => row)
 }
 
 export async function intelligenceRoutes(app: FastifyInstance) {
@@ -348,11 +349,9 @@ export async function intelligenceRoutes(app: FastifyInstance) {
       limit = parsed
     }
 
-    const rows = readInsightRows(app.db, project.id, request.query.runId, conditions)
-    const showDismissed = request.query.dismissed === 'true'
+    const rows = readInsightRows(app.db, project.id, request.query.runId, conditions, request.query.dismissed === 'true')
 
     let result: InsightDto[] = rows
-      .filter(r => showDismissed || !r.dismissed)
       .map(mapInsightRow)
       .sort(compareInsightsForTriage)
     if (limit !== undefined) result = result.slice(0, limit)

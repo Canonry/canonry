@@ -804,16 +804,35 @@ describe('GET /api/v1/projects/:name/overview', () => {
   // sibling location's current run as "previous."
   it('aggregates snapshots from both fan-out locations into latestSnapshots', async () => {
     const { app, db, projectId, latestFlId, latestMiId } = seedTwoLocationFanOut({ withPreviousGroup: true })
+    const createdAt = '2026-05-14T17:23:20.060Z'
+    db.insert(runs).values({
+      id: 'unfilled', projectId, kind: 'answer-visibility', status: 'partial', trigger: 'manual', createdAt,
+      measurementManifest: { schemaVersion: 1, expectedSlots: [
+        { executionId: 'e1', queryText: 'polyurea roof coating', provider: 'gemini', context: null },
+      ] },
+    }).run()
     db.insert(healthSnapshots).values([
+      { id: 'stale', projectId, runId: 'unfilled', overallCitedRate: '0', totalPairs: 1, citedPairs: 0, createdAt },
       { id: 'fl', projectId, runId: latestFlId, overallCitedRate: '1', totalPairs: 1, citedPairs: 1, createdAt: '2026-05-13T17:24:00Z' },
       { id: 'mi', projectId, runId: latestMiId, overallCitedRate: '0', totalPairs: 1, citedPairs: 0, createdAt: '2026-05-13T17:25:00Z' },
     ]).run()
+    const insight = { projectId, type: 'regression', severity: 'high', title: 'Lost citation', query: 'polyurea roof coating', provider: 'gemini' }
+    db.insert(insights).values([
+      { ...insight, id: 'lost', runId: latestMiId, createdAt: '2026-05-13T17:25:00Z' },
+      { ...insight, id: 'stale', runId: 'unfilled', createdAt },
+    ]).run()
     await app.ready()
 
+    const pinned = await app.inject({ method: 'GET', url: '/api/v1/projects/acme-coatings-test/insights?runId=unfilled' })
+    expect(pinned.json()).toMatchObject([{ id: 'stale' }])
     const res = await app.inject({ method: 'GET', url: '/api/v1/projects/acme-coatings-test/overview' })
     expect(res.statusCode).toBe(200)
     const body = JSON.parse(res.payload) as ProjectOverviewDto
 
+    expect(body.latestRun.run?.id).toBe('unfilled')
+    expect(body.topInsights.map(row => row.id)).toEqual(['lost'])
+    expect(body.attentionItems.map(item => item.id)).not.toContain('insight_stale')
+    expect(body.runHistory.map(point => point.runId)).not.toContain('unfilled')
     // 1 tracked query; cited in florida (yes), michigan (no). Project-level
     // "cited" = cited in any (provider × location), so citedQueries == 1.
     expect(body.queryCounts.totalQueries).toBe(1)
