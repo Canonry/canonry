@@ -140,9 +140,12 @@ describe('GET /runs/:id observed query counts', () => {
   it('withholds the whole count when a deleted query leaves an unattributable historical answer', async () => {
     seedRun('historical')
     seedSnapshot({ id: 'retained', runId: 'historical', queryId: 'first', citationState: CitationStates.cited, answerMentioned: true })
-    // Its stored text matches no tracked query, so nothing can claim it.
+    // Its stored text matches no query this project tracks, so nothing can
+    // claim it; another project's query with that text does not count.
     seedSnapshot({ id: 'orphan', runId: 'historical', queryId: 'second', queryText: 'retired query', citationState: CitationStates.cited, answerMentioned: true })
     db.delete(queries).where(eq(queries.id, 'second')).run()
+    seedProject('other-project')
+    seedQuery('retired', 'other-project')
 
     const response = await app.inject({ method: 'GET', url: '/api/v1/runs/historical' })
     expect(response.statusCode).toBe(200)
@@ -173,6 +176,21 @@ describe('GET /runs/:id observed query counts', () => {
       ['readded', readdedId, 'second query'],
     ])
     expect(body.queryCounts).toEqual({ totalQueries: 2, citedQueries: 1, mentionedQueries: 2, citationNotMeasuredQueries: 0 })
+  })
+
+  it('counts an answer to a removed spelling of a tracked query as that query, once', async () => {
+    seedRun('case-variant')
+    seedSnapshot({ id: 'tracked', runId: 'case-variant', queryId: 'first', queryText: 'first query', citationState: CitationStates.cited, answerMentioned: true })
+    // A query that differed from a tracked one only in case, then removed.
+    seedSnapshot({ id: 'variant', runId: 'case-variant', queryId: 'second', queryText: 'First Query', citationState: CitationStates['not-cited'], answerMentioned: false })
+    db.delete(queries).where(eq(queries.id, 'second')).run()
+
+    const body = (await app.inject({ method: 'GET', url: '/api/v1/runs/case-variant' })).json<RunDetailDto>()
+    expect(body.snapshots?.map(snapshot => [snapshot.id, snapshot.queryId, snapshot.query]).sort()).toEqual([
+      ['tracked', 'first', 'first query'],
+      ['variant', 'first', 'first query'],
+    ])
+    expect(body.queryCounts).toEqual({ totalQueries: 1, citedQueries: 1, mentionedQueries: 1, citationNotMeasuredQueries: 0 })
   })
 })
 
