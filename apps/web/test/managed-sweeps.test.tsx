@@ -3,20 +3,12 @@ import { cleanup, render, screen } from '@testing-library/react'
 import { waitForState } from './wait-for-state.js'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { isDashboardManagedRunKind, isDashboardManagedSweeps } from '../src/api.js'
-import { ManagedSweepStatus, MANAGED_SWEEPS_UNAVAILABLE_COPY, MANAGED_SWEEPS_RUNNING_COPY, MANAGED_SWEEPS_NEXT_LABEL, MANAGED_SCANS_COPY } from '../src/components/project/ManagedSweepStatus.js'
+import { ManagedSweepStatus, MANAGED_SWEEPS_UNAVAILABLE_COPY, MANAGED_SWEEPS_NEXT_LABEL, MANAGED_SCANS_COPY } from '../src/components/project/ManagedSweepStatus.js'
 
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
   delete window.__CANONRY_CONFIG__
-})
-
-test('managed sweeps is opt-in', () => {
-  expect(isDashboardManagedSweeps()).toBe(false)
-  window.__CANONRY_CONFIG__ = { dashboard: { managedSweeps: false } }
-  expect(isDashboardManagedSweeps()).toBe(false)
-  window.__CANONRY_CONFIG__ = { dashboard: { managedSweeps: true } }
-  expect(isDashboardManagedSweeps()).toBe(true)
 })
 
 const schedule = {
@@ -30,11 +22,11 @@ const expectedLocalDate = new Date('2026-09-08T12:00:00.000Z').toLocaleDateStrin
   month: 'short', day: 'numeric', timeZone: 'UTC',
 })
 
-function renderSchedule(response: unknown, status = 200, kind: 'answer-visibility' | 'site-audit' = 'answer-visibility', running = false, portfolio = false) {
+function renderSchedule(response: unknown, status = 200, kind: 'answer-visibility' | 'site-audit' = 'answer-visibility') {
   const request = vi.fn(async () => new Response(JSON.stringify(response), { status, headers: { 'content-type': 'application/json' } }))
   vi.stubGlobal('fetch', request)
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
-  const page = render(<QueryClientProvider client={client}><ManagedSweepStatus projectName="example" kind={kind} running={running} portfolio={portfolio} /></QueryClientProvider>)
+  const page = render(<QueryClientProvider client={client}><ManagedSweepStatus projectName="example" kind={kind} /></QueryClientProvider>)
   return { ...page, request, client }
 }
 
@@ -46,18 +38,7 @@ test('reads the answer-visibility schedule and shows its local date across a UTC
   expect(url.searchParams.get('kind')).toBe('answer-visibility')
   expect(screen.getByRole('status').textContent).toBe(`${MANAGED_SWEEPS_NEXT_LABEL} ${expectedLocalDate}`)
   expect(container.querySelector('time')?.dateTime).toBe(schedule.nextRunAt)
-})
-
-test('portfolio uses the same concise local date without a tooltip', async () => {
-  const nextRunAt = '2026-09-23T04:00:00.000Z'
-  const { container } = renderSchedule({ ...schedule, nextRunAt }, 200, 'answer-visibility', false, true)
-  const date = new Date('2026-09-23T12:00:00.000Z').toLocaleDateString('en-US', {
-    month: 'short', day: 'numeric', timeZone: 'UTC',
-  })
-  await screen.findByText(date, { selector: 'time' })
-  expect(screen.getByRole('status').textContent).toBe(`${MANAGED_SWEEPS_NEXT_LABEL} ${date}`)
   expect(screen.queryByRole('button')).toBeNull()
-  expect(container.querySelector('time')?.dateTime).toBe(nextRunAt)
 })
 
 test.each([
@@ -74,9 +55,12 @@ test.each([
   expect(container.querySelector('time')).toBeNull()
 })
 
-test('managed kinds replace the legacy sweep alias', () => {
+test('managed sweeps require opt-in and explicit run kinds override the legacy switch', () => {
+  expect(isDashboardManagedSweeps()).toBe(false)
+  window.__CANONRY_CONFIG__ = { dashboard: { managedSweeps: false } }
+  expect(isDashboardManagedSweeps()).toBe(false)
   window.__CANONRY_CONFIG__ = { dashboard: { managedSweeps: true } }
-  expect(isDashboardManagedRunKind('answer-visibility')).toBe(true)
+  expect(isDashboardManagedSweeps()).toBe(true)
   expect(isDashboardManagedRunKind('site-audit')).toBe(false)
   window.__CANONRY_CONFIG__.dashboard!.managedRunKinds = ['site-audit']
   expect(isDashboardManagedRunKind('site-audit')).toBe(true)
@@ -110,11 +94,5 @@ test.each([
   await waitForState(() => expect(client.isFetching()).toBe(0))
   expect(request).toHaveBeenCalledTimes(1)
   expect(screen.getByRole('status').textContent).toBe(MANAGED_SCANS_COPY)
-  expect(container.querySelector('time')).toBeNull()
-})
-
-test('managed sweep retains a concise running state', async () => {
-  const { container } = renderSchedule(schedule, 200, 'answer-visibility', true)
-  expect(screen.getByRole('status').textContent).toBe(MANAGED_SWEEPS_RUNNING_COPY)
   expect(container.querySelector('time')).toBeNull()
 })
