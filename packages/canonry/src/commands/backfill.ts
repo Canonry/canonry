@@ -1,10 +1,9 @@
-import { setImmediate as yieldToEventLoop } from 'node:timers/promises'
 import { isDeepStrictEqual } from 'node:util'
 import { answerIdentityChanged, backfillProjectAnswerMentions, createRunCompetitorResolver, readAnswerIdentity, readStoredGroundingSources, refreshSnapshotMentionIdentity, writeRescoredSnapshots, type AnswerIdentity, type AnswerIdentityFingerprint, type RescoredSnapshot } from '@canonry/canonry-api-routes'
-import { and, asc, desc, eq, gt, inArray, isNull, lte, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import type { GroundingSource, NormalizedQueryResult, RetrievalContract, RetrievalStatus } from '@canonry/canonry-contracts'
-import { auditLog, createClient, gaAiReferrals, gaTrafficSnapshots, migrate, parseJsonColumn, projects, querySnapshots, RawEventSampleEventTypes, rawEventSamples, runs, type DatabaseClient } from '@canonry/canonry-db'
-import { isCitationStateMeasured, readCitationState, computeCompetitorOverlap, notFound, countsAsMention, determineAnswerMentioned, extractRecommendedCompetitors, normalizeUrlPath, openRouterRouteModel, ProviderNames, RetrievalContracts, RunKinds } from '@canonry/canonry-contracts'
+import { auditLog, createClient, repairStoredPaths, type NormalizedPathsBackfillResult, type PathBackfillOptions, migrate, parseJsonColumn, projects, querySnapshots, RawEventSampleEventTypes, rawEventSamples, runs, type DatabaseClient } from '@canonry/canonry-db'
+import { isCitationStateMeasured, readCitationState, computeCompetitorOverlap, notFound, countsAsMention, determineAnswerMentioned, extractRecommendedCompetitors, openRouterRouteModel, ProviderNames, RetrievalContracts, RunKinds } from '@canonry/canonry-contracts'
 import { OPENAI_RETRIEVAL_CONTRACT, reparseStoredResult as reparseOpenAIStoredResult } from '@canonry/canonry-provider-openai'
 import { reparseStoredResult as reparseClaudeStoredResult } from '@canonry/canonry-provider-claude'
 import { reparseStoredResult as reparseGeminiStoredResult } from '@canonry/canonry-provider-gemini'
@@ -31,8 +30,6 @@ const SNAPSHOT_BATCH_SIZE = 500
 // Answers read, scored and written at a time. A page of runs can hold
 // thousands; the server's writers take the lock while the next chunk is scored.
 const SNAPSHOT_CHUNK_SIZE = 500
-// Short pages keep each write transaction brief while a server shares the database.
-const PATH_REPAIR_PAGE_SIZE = 128
 
 export async function backfillAnswerVisibilityCommand(opts?: {
   project?: string
@@ -160,22 +157,6 @@ function incompleteAnswerVisibilityBackfill(failedProjects: Array<{ project: str
   })
 }
 
-export interface NormalizedPathsBackfillResult {
-  examined: number
-  updated: number
-  unchanged: number
-}
-
-export interface PathBackfillOptions {
-  projectId?: string
-  /** A concurrent change left a candidate unwritten; called after its page commits. */
-  onConflict?: () => void
-  /** Rows read and committed per page. */
-  pageSize?: number
-}
-
-type StoredPathTable = typeof gaTrafficSnapshots | typeof gaAiReferrals
-
 /**
  * Repair missing and stale `ga_traffic_snapshots.landing_page_normalized`
  * values in bounded pages, using the caller's database. Each page commits
@@ -194,73 +175,7 @@ export function backfillNormalizedPaths(
   db: ReturnType<typeof createClient>,
   opts?: PathBackfillOptions,
 ): Promise<NormalizedPathsBackfillResult> {
-  return repairStoredPaths(db, gaTrafficSnapshots, opts)
-}
-
-async function repairStoredPaths(
-  db: ReturnType<typeof createClient>,
-  table: StoredPathTable,
-  opts?: PathBackfillOptions,
-): Promise<NormalizedPathsBackfillResult> {
-  const pageSize = opts?.pageSize ?? PATH_REPAIR_PAGE_SIZE
-  // Unary `+` keeps SQLite walking the id index for a project-scoped pass,
-  // filtering as it goes, instead of sorting the project's rows for every page.
-  const projectScope = opts?.projectId ? sql`+${table.projectId} = ${opts.projectId}` : undefined
-  // Do not chase new ids beyond the end of this pass while yielding to writers.
-  const lastId = db.select({ id: table.id }).from(table)
-    .where(projectScope).orderBy(desc(table.id)).limit(1).get()?.id
-  if (lastId === undefined) return { examined: 0, updated: 0, unchanged: 0 }
-
-  let cursor: string | undefined
-  let examined = 0
-  let updated = 0
-
-  for (;;) {
-    const rows = db.select({
-      id: table.id,
-      projectId: table.projectId,
-      landingPage: table.landingPage,
-      landingPageNormalized: table.landingPageNormalized,
-    }).from(table).where(and(
-      projectScope,
-      lte(table.id, lastId),
-      cursor === undefined ? undefined : gt(table.id, cursor),
-    )).orderBy(asc(table.id)).limit(pageSize).all()
-    examined += rows.length
-
-    const changes = rows.flatMap(row => {
-      const next = normalizeUrlPath(row.landingPage)
-      return next === null || row.landingPageNormalized === next ? [] : [{ row, next }]
-    })
-    if (changes.length > 0) {
-      const written = db.transaction((tx) => {
-        let written = 0
-        for (const { row, next } of changes) {
-          // A concurrent sync may replace or repair a row after the page read.
-          // Leave that row untouched; a later pass can inspect its new value.
-          written += tx.update(table).set({ landingPageNormalized: next }).where(and(
-            eq(table.id, row.id),
-            eq(table.projectId, row.projectId),
-            eq(table.landingPage, row.landingPage),
-            row.landingPageNormalized === null
-              ? isNull(table.landingPageNormalized)
-              : eq(table.landingPageNormalized, row.landingPageNormalized),
-          )).run().changes
-        }
-        return written
-      })
-      updated += written
-      if (written < changes.length) opts?.onConflict?.()
-    }
-
-    if (rows.length < pageSize) break
-    cursor = rows.at(-1)!.id
-    if (cursor === lastId) break
-    await yieldToEventLoop()
-  }
-
-  // Unchanged means this pass did not write the examined row, including races.
-  return { examined, updated, unchanged: examined - updated }
+  return repairStoredPaths(db, 'ga-traffic-paths', opts)
 }
 
 /**
@@ -334,7 +249,7 @@ export function backfillAiReferralPaths(
   db: ReturnType<typeof createClient>,
   opts?: PathBackfillOptions,
 ): Promise<NormalizedPathsBackfillResult> {
-  return repairStoredPaths(db, gaAiReferrals, opts)
+  return repairStoredPaths(db, 'ga-ai-referral-paths', opts)
 }
 
 export async function backfillAiReferralPathsCommand(opts?: {

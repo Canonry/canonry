@@ -6,19 +6,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as contracts from '@canonry/canonry-contracts'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient, dataRepairCompletions, gaAiReferrals, gaTrafficSnapshots, projects,
+  createClient, dataRepairCompletions, gaAcquisitionDaily, gaAiReferrals, gaLeadEventsDaily, gaTrafficSnapshots, projects,
+  landingPathRepairNames, repairLandingPathsOnStartup, STARTUP_REPAIR_PAGE_SIZE, webAnalyticsAiReferrals,
 } from '@canonry/canonry-db'
 import {
   backfillAiReferralPaths, backfillAiReferralPathsCommand,
   backfillNormalizedPaths, backfillNormalizedPathsCommand,
 } from '../src/commands/backfill.js'
-import {
-  repairAiReferralPathsOnStartup, repairNormalizedPathsOnStartup, STARTUP_REPAIR_PAGE_SIZE,
-} from '../src/startup-path-repairs.js'
 
 const NOW = '2026-10-03T12:00:00.000Z'
 const TRAFFIC_REPAIR = 'ga-traffic-paths'
 const REFERRAL_REPAIR = 'ga-ai-referral-paths'
+const repairNormalizedPathsOnStartup = (db: ReturnType<typeof createClient>) => repairLandingPathsOnStartup(db, TRAFFIC_REPAIR)
+const repairAiReferralPathsOnStartup = (db: ReturnType<typeof createClient>) => repairLandingPathsOnStartup(db, REFERRAL_REPAIR)
 const REPAIRS = [
   { kind: 'traffic' as const, name: TRAFFIC_REPAIR, table: 'ga_traffic_snapshots', repair: repairNormalizedPathsOnStartup },
   { kind: 'referral' as const, name: REFERRAL_REPAIR, table: 'ga_ai_referrals', repair: repairAiReferralPathsOnStartup },
@@ -99,13 +99,32 @@ describe('durable startup path repairs', () => {
   })
 
   it('reruns an older completion version and records the current version only after success', async () => {
-    seed('traffic', 'legacy')
+    const page = { projectId: 'one', date: '2026-10-01', landingPage: '/contact?plan=team.', landingPageNormalized: '/contact?plan=team', syncedAt: NOW }
+    const ga = { ...page, channelGroup: 'Organic Search', source: 'google', medium: 'organic', hostName: 'example.com', createdAt: NOW }
+    db.insert(gaTrafficSnapshots).values({ ...page, id: 'traffic', sessions: 1, users: 1, organicSessions: 1 }).run()
+    db.insert(gaAiReferrals).values({ ...page, id: 'ai', source: 'chatgpt.com', medium: 'referral', sessions: 2, users: 2 }).run()
+    db.insert(gaAcquisitionDaily).values({ ...ga, id: 'acquisition', sessions: 3 }).run()
+    db.insert(gaLeadEventsDaily).values([
+      { ...ga, id: 'lead', eventName: 'signup', attributionScope: 'landing-page', eventCount: 4 },
+      { ...ga, id: 'channel', eventName: 'signup', attributionScope: 'channel', landingPage: '/channel/', landingPageNormalized: null },
+    ]).run()
+    const referral = { ...page, provider: 'amplitude', signal: contracts.WebAnalyticsSignals.referrer, engine: contracts.aiReferralEngineSchema.enum.chatgpt, source: 'chatgpt.com', count: 5 }
+    db.insert(webAnalyticsAiReferrals).values([
+      { ...referral, id: 'web' },
+      { ...referral, id: 'bucket', landingPage: '(other)', landingPageNormalized: null },
+    ]).run()
     db.insert(dataRepairCompletions).values({ name: TRAFFIC_REPAIR, version: contracts.URL_PATH_NORMALIZATION_VERSION - 1, completedAt: NOW }).run()
 
-    expect(await repairNormalizedPathsOnStartup(db)).toEqual({ examined: 1, updated: 1, unchanged: 0 })
-
-    expect(normalized('traffic', 'legacy')).toBe('/about')
-    expect(marker(TRAFFIC_REPAIR)?.version).toBe(contracts.URL_PATH_NORMALIZATION_VERSION)
+    for (const name of landingPathRepairNames) {
+      expect(await repairLandingPathsOnStartup(db, name)).toEqual({ examined: 1, updated: 1, unchanged: 0 })
+      expect(marker(name)?.version).toBe(contracts.URL_PATH_NORMALIZATION_VERSION)
+    }
+    for (const table of [gaTrafficSnapshots, gaAiReferrals, gaAcquisitionDaily, gaLeadEventsDaily, webAnalyticsAiReferrals]) {
+      expect(db.select({ raw: table.landingPage, key: table.landingPageNormalized }).from(table)
+        .where(eq(table.landingPage, page.landingPage)).all()).toEqual([{ raw: page.landingPage, key: page.landingPage }])
+    }
+    expect(db.select().from(gaLeadEventsDaily).where(eq(gaLeadEventsDaily.id, 'channel')).get()?.landingPageNormalized).toBeNull()
+    expect(db.select().from(webAnalyticsAiReferrals).where(eq(webAnalyticsAiReferrals.id, 'bucket')).get()?.landingPageNormalized).toBeNull()
   })
 
   it('does not downgrade a newer completion version or scan its source table', async () => {

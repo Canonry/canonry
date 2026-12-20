@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import type { PlatformEnv } from '@canonry/canonry-config'
 import { resolveOperatorApiKeyIds } from '@canonry/canonry-config'
 import { OPENROUTER_MODEL_PATTERN } from '@canonry/canonry-contracts'
-import { createClient, migrate, OperationalLogStore } from '@canonry/canonry-db'
+import { createClient, landingPathRepairNames, migrate, OperationalLogStore, repairLandingPathsOnStartup } from '@canonry/canonry-db'
 import { apiRoutes, backfillProjectAnswerMentions, registerResponseCompression, resolveTrustProxy } from '@canonry/canonry-api-routes'
 import { addLogListener, createFastifyLogger } from '@canonry/canonry-api-routes/runtime-logger'
 
@@ -48,6 +48,15 @@ export function buildApp(env: PlatformEnv) {
   // Runtime capture needs the new tables before the first log event. Apply
   // additive migrations on fresh installs and upgrades, just like local serve.
   try { migrate(db) } catch (error) { db.$client.close(); throw error }
+  app.addHook('onReady', async () => {
+    for (const name of landingPathRepairNames) {
+      try {
+        await repairLandingPathsOnStartup(db, name)
+      } catch (err) {
+        app.log.warn({ err, name }, 'Landing-page repair will retry on next startup')
+      }
+    }
+  })
   const operationalLogs = new OperationalLogStore(db, {
     retention: env.databaseUrl === ':memory:' ? 'process' : 'durable',
   })

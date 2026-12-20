@@ -641,7 +641,8 @@ GA4 and web analytics finish before replying and log `integration.refreshed`. Ot
 
 ### Backfill behavior
 
-`startup-path-repairs.ts` runs GA traffic and AI-referral path repairs once per
+Both HTTP hosts run `packages/db/src/landing-paths.ts` for GA traffic,
+referrals, acquisition, page-attributed leads and web analytics once per
 `URL_PATH_NORMALIZATION_VERSION`, with independent `data_repair_completions`
 records. Mark a version complete only after the whole pass succeeds without
 conditional-write conflicts; interrupted/failed passes retry next startup.
@@ -649,8 +650,7 @@ The explicit backfill commands always run and never mark a project-scoped
 repair as database-wide completion. Increment the contracts normalization
 version when historical paths need recalculation.
 
-Both tables share one paged repair (`repairStoredPaths` in
-`src/commands/backfill.ts`) that walks the primary-key id index. A
+The tables share one paged repair (`repairStoredPaths`) that walks the primary-key id index. A
 project-scoped pass filters with unary `+project_id`: a plain project filter
 makes SQLite sort that project's rows for every page.
 `test/path-repair-query-plan.test.ts` pins both plans. The explicit commands

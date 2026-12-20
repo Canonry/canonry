@@ -255,32 +255,42 @@ describe('URL_PATH_NORMALIZATION_VERSION', () => {
   // repairs them again when this version increases. A change to any output
   // below needs a version bump: record the new outputs under the new version
   // and leave earlier versions' rows unchanged.
+  const original = [
+    ['', null],
+    ['   ', null],
+    ['/', '/'],
+    ['(not set)', null],
+    ['/index.html', '/'],
+    ['/index.php', '/'],
+    ['/about/', '/about'],
+    ['/Blog/Post/', '/Blog/Post'],
+    ['/docs//', '/docs'],
+    ['/pricing?utm_source=chatgpt&utm_medium=referral', '/pricing'],
+    ['/?fbclid=A', '/'],
+    ['/?gclid=B&msclkid=C', '/'],
+    ['/search?q=shoes&page=2', '/search?page=2&q=shoes'],
+    ['/search?page=2&q=shoes', '/search?page=2&q=shoes'],
+    ['/landing?ref&b=2&a=1', '/landing?a=1&b=2&ref'],
+    ['/guide#section-2', '/guide'],
+    ['/guide/?utm_campaign=x#top', '/guide'],
+    ['https://www.example.com/Store/?b=2&a=1&utm_content=y', '/Store?a=1&b=2'],
+    ['https://example.com', '/'],
+    ['/blog/post).', '/blog/post'],
+    ['/) open', '/'],
+    ['/features&nbsp;page', '/features'],
+    ['  /contact  ', '/contact'],
+    ['http://[bad', null],
+  ] as const
   const NORMALIZED_PATHS_BY_VERSION: Record<number, ReadonlyArray<readonly [string, string | null]>> = {
-    1: [
-      ['', null],
-      ['   ', null],
-      ['/', '/'],
-      ['(not set)', null],
-      ['/index.html', '/'],
-      ['/index.php', '/'],
-      ['/about/', '/about'],
-      ['/Blog/Post/', '/Blog/Post'],
-      ['/docs//', '/docs'],
-      ['/pricing?utm_source=chatgpt&utm_medium=referral', '/pricing'],
-      ['/?fbclid=A', '/'],
-      ['/?gclid=B&msclkid=C', '/'],
-      ['/search?q=shoes&page=2', '/search?page=2&q=shoes'],
-      ['/search?page=2&q=shoes', '/search?page=2&q=shoes'],
-      ['/landing?ref&b=2&a=1', '/landing?a=1&b=2&ref'],
-      ['/guide#section-2', '/guide'],
-      ['/guide/?utm_campaign=x#top', '/guide'],
-      ['https://www.example.com/Store/?b=2&a=1&utm_content=y', '/Store?a=1&b=2'],
-      ['https://example.com', '/'],
-      ['/blog/post).', '/blog/post'],
-      ['/) open', '/'],
-      ['/features&nbsp;page', '/features'],
-      ['  /contact  ', '/contact'],
-      ['http://[bad', null],
+    1: original,
+    2: [
+      ...original,
+      ['///', '/'],
+      ['/index.html/', '/'],
+      ['/p?tag=b&&tag=a&flag&flag=&a=one=two', '/p?a=one=two&flag&flag=&tag=b&tag=a'],
+      ['/contact/?plan=team.&utm_source=qa', '/contact?plan=team.'],
+      ['https://site.com/a?name=Research(UK)', '/a?name=Research(UK)'],
+      ['/news?%75TM_medium=ref&keep=A%2BB', '/news?keep=A%2BB'],
     ],
   }
 
@@ -291,6 +301,7 @@ describe('URL_PATH_NORMALIZATION_VERSION', () => {
       golden!.map(([input]) => [input, normalizeUrlPath(input)]),
       'normalizeUrlPath output changed: bump URL_PATH_NORMALIZATION_VERSION so startup repairs stored GA paths',
     ).toEqual(golden)
+    for (const [, stored] of golden!) expect(normalizeUrlPath(stored)).toBe(stored)
   })
 })
 

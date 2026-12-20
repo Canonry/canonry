@@ -176,6 +176,13 @@ Each project syncs data from one GA4 property. Sync coverage and Search Console 
 | **ga_search_landing_windows** | GA4's "Google organic search traffic: Landing page + query string" report (Search Console link). Each window (`7d` / `28d` / `90d` / `180d`) ends yesterday in the property's reporting time zone. The row records the property ID, date range, time zone, GA4's TOTAL row, row count, and cap and data-quality flags. CTR and position are null when GA4 reports zero impressions. The sync can reuse fresh windows with identical request definitions. A failed sync keeps the last successful snapshot for the same property. Unique key `(project_id, window_key)`. |
 | **ga_search_landing_pages** | One landing page of one window of that report: GA4's raw `landingPagePlusQueryString` in `landing_page` (never normalized), `clicks`, `impressions`, `ctr` (0..1) and `average_position` (both null with no impressions), `active_users` (GA4's plain `activeUsers`). At most 10,000 rows per window, the most clicks, then impressions, first. Unique: `(project_id, window_key, landing_page)` |
 
+Both HTTP hosts repair normalized landing pages once per table and normalization
+version. Version 2 preserves punctuation in query values, drops empty separators,
+recognizes escaped and mixed-case tracking keys and collapses slash-only paths
+and root index files. The repair updates only the derived key, leaving raw URLs,
+session counts, channel-only leads and analytics buckets untouched. A failed or
+conflicting pass resumes from the stored rows at the next startup.
+
 ### Integrations — Web analytics providers
 
 [Web analytics](web-analytics.md) stores aggregate counts per connection (project, provider and optional Property). Credentials stay in `~/.canonry/config.yaml`. Migration 235 adds the tables below. Each sync replaces its own window in one transaction. Changing sources or disconnecting removes only that connection's counts.

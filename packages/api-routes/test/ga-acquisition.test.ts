@@ -71,8 +71,9 @@ describe('stored GA acquisition', () => {
   it('normalizes the requested landing page with the same rules used for stored rows', async () => {
     row('contact', 22, { landingPage: '/contact/', landingPageNormalized: '/contact' })
     row('root', 7, { landingPage: '/?gtm_latency=1', landingPageNormalized: '/' })
-    row('query', 5, { landingPage: '/contact/?plan=team', landingPageNormalized: '/contact?plan=team' })
-    for (const [page, normalized, sessions] of [['/contact/', '/contact', 22], ['/?gtm_latency=1', '/', 7], ['/contact/?plan=team&utm_source=qa', '/contact?plan=team', 5]] as const) {
+    row('query', 5, { landingPage: '/contact/?plan=team.&utm_source=qa', landingPageNormalized: '/contact?plan=team.' })
+    row('distinct', 13, { landingPage: '/contact?plan=team', landingPageNormalized: '/contact?plan=team' })
+    for (const [page, normalized, sessions] of [['/contact/', '/contact', 22], ['/?gtm_latency=1', '/', 7], ['/contact?plan=team.', '/contact?plan=team.', 5]] as const) {
       const response = await app.inject(`${url}&landingPage=${encodeURIComponent(page)}`)
       expect(response.statusCode).toBe(200)
       expect(response.json()).toMatchObject({ totalSessions: sessions, filters: { landingPage: normalized } })

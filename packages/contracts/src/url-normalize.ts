@@ -62,8 +62,12 @@ function isTrackingQueryKey(key: string): boolean {
   return TRACKING_KEYS.has(key) || key.startsWith('utm_')
 }
 
-function shouldStrip(key: string): boolean {
-  return isTrackingQueryKey(key) || NON_IDENTITY_KEYS.has(key)
+// Classify names independently of the stored spelling of a key or value.
+// Empty separators are not flags. A keyless value such as "?=uk" is data.
+function keepQueryPair({ key, value }: QueryPair, landingPage: boolean): boolean {
+  if (!key && value === null) return false
+  if (isTrackingQueryKey(decodePercentEscapes(key).toLowerCase())) return false
+  return !landingPage || !NON_IDENTITY_KEYS.has(key)
 }
 
 function parseQuery(query: string): QueryPair[] {
@@ -87,12 +91,7 @@ export function decodePercentEscapes(value: string): string {
 
 /** Keep the original query order and encoding when removing known tracking parameters. */
 export function stripTrackingUrlQuery(url: URL): string {
-  const pairs = parseQuery(url.search.slice(1)).filter(({ key, value }) => {
-    if (!key && value === null) return false
-    // Decode only the name for classification. Preserve malformed escapes and original value bytes.
-    const decoded = decodePercentEscapes(key)
-    return !isTrackingQueryKey(decoded.toLowerCase())
-  })
+  const pairs = parseQuery(url.search.slice(1)).filter(pair => keepQueryPair(pair, false))
   return pairs.length ? '?' + encodeQuery(pairs) : ''
 }
 
@@ -301,7 +300,7 @@ export function textContainsDomain(
 }
 
 /** Bump when path normalization changes require repairing previously stored GA paths. */
-export const URL_PATH_NORMALIZATION_VERSION = 1
+export const URL_PATH_NORMALIZATION_VERSION = 2
 
 export function normalizeUrlPath(input: string | null | undefined): string | null {
   if (input == null) return null
@@ -316,10 +315,6 @@ export function normalizeUrlPath(input: string | null | undefined): string | nul
 
   if (trimmed === '' || trimmed === '/') return '/'
   if (trimmed === '(not set)') return null
-
-  // Strip trailing punctuation that likely isn't part of a slug (e.g. trailing dot or parenthesis)
-  // but only if it's not a root / and it's not preceded by another punctuation (avoid stripping actual file extensions)
-  trimmed = trimmed.replace(/([a-z0-9])[).]+$/i, '$1')
 
   // Special case for artifacts like "/) open" -> "/"
   if (trimmed.startsWith('/)') || trimmed.startsWith('/ ')) {
@@ -356,11 +351,12 @@ export function normalizeUrlPath(input: string | null | undefined): string | nul
     }
   }
 
-  if (pathPart === '') pathPart = '/'
-  pathPart = collapseRootIndex(pathPart)
-  pathPart = dropTrailingSlash(pathPart)
+  // Only a slug can carry copy/paste punctuation. An opaque query value
+  // ending in ')' or '.' must survive re-normalization in report filters.
+  const slug = dropTrailingSlash(pathPart).replace(/([a-z0-9])[).]+$/i, '$1')
+  pathPart = collapseRootIndex(slug || '/')
 
-  const pairs = parseQuery(queryPart).filter((p) => !shouldStrip(p.key))
+  const pairs = parseQuery(queryPart).filter(pair => keepQueryPair(pair, true))
   pairs.sort((a, b) => compareText(a.key, b.key))
 
   if (pairs.length === 0) return pathPart
