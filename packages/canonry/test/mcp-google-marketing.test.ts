@@ -96,44 +96,22 @@ describe('Google Marketing MCP surface', () => {
     }).success).toBe(false)
   })
 
-  it('forwards discovery, evidence and sync arguments to the API client', async () => {
+  it('preserves optional windows, cursors and canonical GTM identifiers', async () => {
     const client = {
-      getGoogleAdsStatus: vi.fn(),
-      listGoogleAdsCustomers: vi.fn(),
       listGoogleAdsSnapshots: vi.fn(),
-      getGoogleAdsSnapshot: vi.fn(),
-      triggerGoogleAdsSync: vi.fn(),
-      getGtmStatus: vi.fn(),
-      listGtmAccounts: vi.fn(),
       listGtmContainers: vi.fn(),
       listGtmWorkspaces: vi.fn(),
       listGtmSnapshots: vi.fn(),
       getGoogleAdsPerformance: vi.fn(),
-      getGtmSnapshot: vi.fn(),
-      triggerGtmSync: vi.fn(),
-      listConversionTrackingContracts: vi.fn(),
-      getConversionTrackingContract: vi.fn(),
-      getConversionTrackingIntegrity: vi.fn(),
     } as unknown as ApiClient
 
     const cases = [
-      ['canonry_google_ads_status', { project: 'example' }, 'getGoogleAdsStatus', ['example']],
-      ['canonry_google_ads_customers', { project: 'example' }, 'listGoogleAdsCustomers', ['example']],
       ['canonry_google_ads_performance', { project: 'example', window: '7d' }, 'getGoogleAdsPerformance', ['example', { window: '7d' }]],
       ['canonry_google_ads_performance', { project: 'example' }, 'getGoogleAdsPerformance', ['example', {}]],
       ['canonry_google_ads_snapshots', { project: 'example', limit: 20, cursor: 'next' }, 'listGoogleAdsSnapshots', ['example', { limit: 20, cursor: 'next' }]],
-      ['canonry_google_ads_snapshot_get', { project: 'example', snapshotId: 'ads_snap_1' }, 'getGoogleAdsSnapshot', ['example', 'ads_snap_1']],
-      ['canonry_google_ads_sync', { project: 'example' }, 'triggerGoogleAdsSync', ['example']],
-      ['canonry_gtm_status', { project: 'example' }, 'getGtmStatus', ['example']],
-      ['canonry_gtm_accounts', { project: 'example' }, 'listGtmAccounts', ['example']],
       ['canonry_gtm_containers', { project: 'example', accountId: 'accounts/1' }, 'listGtmContainers', ['example', '1']],
       ['canonry_gtm_workspaces', { project: 'example', accountId: 'accounts/1', containerId: 'accounts/1/containers/2' }, 'listGtmWorkspaces', ['example', '1', '2']],
       ['canonry_gtm_snapshots', { project: 'example', limit: 20, cursor: 'next' }, 'listGtmSnapshots', ['example', { limit: 20, cursor: 'next' }]],
-      ['canonry_gtm_snapshot_get', { project: 'example', snapshotId: 'gtm_snap_1' }, 'getGtmSnapshot', ['example', 'gtm_snap_1']],
-      ['canonry_gtm_sync', { project: 'example' }, 'triggerGtmSync', ['example']],
-      ['canonry_conversion_tracking_contracts', { project: 'example' }, 'listConversionTrackingContracts', ['example']],
-      ['canonry_conversion_tracking_contract_get', { project: 'example', contractId: 'contract_1' }, 'getConversionTrackingContract', ['example', 'contract_1']],
-      ['canonry_conversion_tracking_integrity', { project: 'example', contractId: 'contract_1' }, 'getConversionTrackingIntegrity', ['example', 'contract_1']],
     ] as const
 
     for (const [name, input, method, args] of cases) {

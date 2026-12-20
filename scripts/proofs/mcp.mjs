@@ -20,6 +20,16 @@ const indirect = new Map([
   ['canonry_gsc_sync', 'syncGscFromMcp'],
 ])
 
+// These tools have no options or body. The catalog contract names each
+// operation independently. Require one unconditional dispatch with only
+// its path arguments, including the exact project and resource IDs.
+const pathOnly = new Set([
+  'canonry_google_ads_status', 'canonry_google_ads_customers', 'canonry_google_ads_snapshot_get',
+  'canonry_google_ads_sync', 'canonry_gtm_status', 'canonry_gtm_accounts', 'canonry_gtm_snapshot_get',
+  'canonry_gtm_sync', 'canonry_conversion_tracking_contracts', 'canonry_conversion_tracking_contract_get',
+  'canonry_conversion_tracking_integrity',
+])
+
 function sourceField(operation, parameter) {
   const segments = operation.split('/')
   const owner = segments[segments.indexOf('{' + parameter + '}') - 1]
@@ -45,6 +55,7 @@ function property(node, object) {
 function destructure(node, locals) {
   assert.ok(ts.isObjectBindingPattern(node))
   for (const binding of node.elements) {
+    assert.ok(!binding.initializer)
     if (binding.dotDotDotToken) continue
     const id = name(binding.name)
     assert.ok(!locals.has(id))
@@ -94,12 +105,6 @@ function checkOrigin(tool, expected, value, locals) {
     assert.equal(property(value, 'agentNotification'), 'id')
     return
   }
-  if (ts.isIdentifier(value)) {
-    const local = locals.get(name(value))
-    assert.ok(local && !local.binding.initializer && local.binding.end < value.pos)
-    assert.equal(local.field, expected)
-    return
-  }
   if (tool === 'canonry_gtm_containers' && expected === 'accountId') {
     value = call(value, 'canonicalGtmMcpAccountId', 1)[0]
   }
@@ -107,6 +112,12 @@ function checkOrigin(tool, expected, value, locals) {
     const local = locals.get('selection')
     assert.ok(local.fields.includes(expected) && local.binding.end < value.pos)
     assert.equal(property(value, 'selection'), expected)
+    return
+  }
+  if (ts.isIdentifier(value)) {
+    const local = locals.get(name(value))
+    assert.ok(local && !local.binding.initializer && local.binding.end < value.pos)
+    assert.equal(local.field, expected)
     return
   }
   assert.ok(locals.has('input'))
@@ -126,12 +137,39 @@ function calls(handler, tool, clients) {
       assert.ok(invoke.arguments.every(arg => !ts.isSpreadElement(arg)))
       const target = clients.get(method)
       assert.ok(target, 'No checked client binding for ' + method)
+      if (pathOnly.has(tool)) {
+        assert.ok(handler.body === invoke && !handler.modifiers?.length)
+        assert.equal(invoke.arguments.length, Object.keys(target.path).length)
+      }
       for (const [param, index] of Object.entries(target.path)) {
         assert.ok(invoke.arguments[index], 'Missing ' + param)
         checkOrigin(tool, sourceField(target.operation, param), invoke.arguments[index], locals)
       }
       used.add(target.operation)
     }
+    if (ts.isIdentifier(node) && node.text === 'input') {
+      const p = node.parent
+      if (ts.isCallExpression(p)) {
+        // A whole input may leave only in a returned client call, either
+        // directly or as options prepared after its scalar path arguments.
+        const options = ['compactStringParams', 'bingWindowQuery'].includes(p.expression.text)
+        let argument = node
+        if (options) {
+          argument = p
+          if (ts.isSpreadAssignment(p.parent)) argument = p.parent.parent
+        }
+        const outer = argument.parent
+        assert.ok(ts.isCallExpression(outer) && outer === handler.body)
+        const method = property(outer.expression, 'client')
+        const target = clients.get(method)
+        assert.ok(target && outer.arguments.indexOf(argument) >= Object.keys(target.path).length)
+      } else {
+        assert.ok((ts.isPropertyAccessExpression(p) && p.expression === node)
+          || (ts.isVariableDeclaration(p) && p.initializer === node && ts.isObjectBindingPattern(p.name)))
+      }
+    }
+    assert.ok(!ts.isForOfStatement(node) && !ts.isForInStatement(node))
+    if (ts.isIdentifier(node)) assert.notEqual(node.text, 'eval')
     if (node.name && ts.isIdentifier(node.name) && protectedNames.has(node.name.text) &&
         (ts.isParameterDeclaration(node) || ts.isBindingElement(node) || ts.isVariableDeclaration(node)
           || ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node))) {
@@ -215,6 +253,7 @@ export function verifyMcp(clients) {
     visit(tree)
   }
   assert.deepEqual(skipped, new Set(indirect.keys()))
+  for (const tool of pathOnly) assert.ok(checked.has(tool), tool)
   for (const tool of registered.values()) {
     if (tool.deprecatedAliasOf) {
       const canonical = registered.get(tool.deprecatedAliasOf)
