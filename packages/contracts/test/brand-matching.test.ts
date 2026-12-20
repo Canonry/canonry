@@ -253,8 +253,13 @@ describe('a raised mark after a name', () => {
     expect(brandKeyFromText('Vexlo²')).toBe('vexlo2')
     expect(textContainsBrandAlias('Try Steady™ today.', 'Steady™')).toBe(true)
     expect(textContainsBrandAlias('Try Steady today.', 'Steady™')).toBe(false)
-    // A raised run that runs on into the next letter is inside its word.
+    // A raised run inside its word stays there: one that runs on into the
+    // next letter, and a number's raised suffix.
     expect(brandWords('Hab²itat and MᶜDonald')).toEqual(['hab2itat', 'and', 'mcdonald'])
+    expect(brandWords('the 100ᵗʰ and 1ˢᵗ')).toEqual(['the', '100th', 'and', '1st'])
+    expect(textContainsBrandAlias('Our 100ᵗʰ year.', '100')).toBe(false)
+    // A sign after a number is still apart from it.
+    expect(textContainsBrandAlias('Spray WD-40™ on the hinges.', 'WD-40')).toBe(true)
   })
 
   it('reads a run that carries many marks in one pass', () => {

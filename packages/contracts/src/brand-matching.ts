@@ -106,6 +106,12 @@ const AFTER_LETTER_OR_DIGIT = /(?<=[\p{L}\p{N}]\p{M}*)/uy
 /** Whether a letter or digit begins the text. */
 const STARTS_WITH_LETTER_OR_DIGIT = /^[\p{L}\p{N}]/u
 
+/** Whether the text just before `lastIndex` is a digit (with its marks). */
+const AFTER_DIGIT = /(?<=\p{N}\p{M}*)/uy
+
+/** Whether a lowercase letter begins the text. */
+const STARTS_WITH_LOWERCASE = /^\p{Ll}/u
+
 /** Whether the text is only combining marks, or empty. */
 const MARKS_ONLY = /^\p{M}*$/u
 
@@ -140,13 +146,24 @@ const MAY_HOLD_RAISED = /[\u00B2\u00B3\u00B9\u02B0-\u02E4\u1D2C-\u1DBF\u2070-\u2
  * segmenter ends a word in Latin letters before kana, so `TM` ends there
  * too. A space, punctuation or the end of the text never runs on.
  */
-function runsOnAfter(text: string, run: string, end: number): boolean {
+function runsOnAfter(text: string, written: string, end: number): boolean {
   const next = text.codePointAt(end)
   if (next === undefined) return false
   const after = String.fromCodePoint(next).normalize('NFKC')
   if (!STARTS_WITH_LETTER_OR_DIGIT.test(after)) return false
-  const written = run.normalize('NFKC')
   return WORD_SEGMENTER.segment(written + after).containing(written.length)!.index < written.length
+}
+
+/**
+ * Whether a raised run written after a number is the number's suffix, which
+ * NFKC writes in lowercase letters (`100ᵗʰ` is `100th`, `1ˢᵗ` is `1st`,
+ * `1ᵉʳ` is `1er`). A sign or a raised digit after a number is not
+ * (`WD-40™`, `1998¹`).
+ */
+function isNumberSuffix(text: string, written: string, at: number): boolean {
+  if (!STARTS_WITH_LOWERCASE.test(written)) return false
+  AFTER_DIGIT.lastIndex = at
+  return AFTER_DIGIT.test(text)
 }
 
 /**
@@ -158,16 +175,19 @@ function runsOnAfter(text: string, run: string, end: number): boolean {
  * is whole. Every letter and digit stays where it was, so a name's key
  * keeps its letters (`brandKeyFromText` joins the words): `Steady™` is
  * still `steadytm`, and `Vexlo²` is still `vexlo2`. A run that runs on is
- * inside a word (`Hab²itat`, `MᶜDonald`, `[pʰæt]`), and a run after
- * anything else (a space, `_`, punctuation) is already apart from the word
- * before it; both stay as NFKC writes them.
+ * inside a word (`Hab²itat`, `MᶜDonald`, `[pʰæt]`), a number's raised
+ * suffix belongs to the number (`100ᵗʰ`, `1ˢᵗ`), and a run after anything
+ * else (a space, `_`, punctuation) is already apart from the word before
+ * it; all stay as NFKC writes them.
  */
 function compatibilityForm(value: string): string {
   if (!MAY_HOLD_RAISED.test(value)) return value.normalize('NFKC')
   const text = value.replaceAll(RAISED_WORD, NOT_RAISED_WORD)
   const apart = text.replace(RAISED_RUN, (run: string, at: number) => {
     AFTER_LETTER_OR_DIGIT.lastIndex = at
-    if (!AFTER_LETTER_OR_DIGIT.test(text) || runsOnAfter(text, run, at + run.length)) return run
+    if (!AFTER_LETTER_OR_DIGIT.test(text)) return run
+    const written = run.normalize('NFKC')
+    if (runsOnAfter(text, written, at + run.length) || isNumberSuffix(text, written, at)) return run
     return run.replace(RAISED_RUN_WORD, `${RAISED_WORD}$&`)
   })
   return apart.normalize('NFKC')
