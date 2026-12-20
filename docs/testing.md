@@ -139,6 +139,13 @@ platform and path selection, account comparisons and precedence of the
 longest matching source. URL parsing, regex matches and the reserved name
 lists are trusted inputs.
 
+The [ownership proofs](../scripts/proofs/url-ownership.dfy) check raw
+domain and page comparisons in reports, measurement, attribution and
+integrations. A subdomain must end on a dot boundary and a descendant
+path must start on a slash boundary. The numeric sitemap comparison
+requires two resolved hosts. The proofs start after URL parsing, host
+normalization and operand selection and cover the named comparisons only.
+
 The [query projection](../scripts/proofs/url-query.dfy) proves that both URL
 policies preserve the count and relative order of retained pairs for each
 key. Landing queries also sort by raw key. A second projection is a no-op.

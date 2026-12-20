@@ -6,7 +6,6 @@ import {
   findOwnedUrlPrefix,
   normalizeOwnedUrlPrefix,
   hostMatchesAnyDomain,
-  hostMatchesDomain,
   hostOf,
   normalizeUrlPath,
   stripTrackingUrlQuery,
@@ -91,19 +90,11 @@ describe('domain identity', () => {
     expect(competitorLabelFromDomain('10.0.0.1')).toBe('10.0.0.1')
   })
 
-  it('matches only the same host or a real subdomain', () => {
-    expect(hostMatchesDomain('https://docs.example.com/x', 'example.com')).toBe(true)
-    expect(hostMatchesDomain('notexample.com', 'example.com')).toBe(false)
-    expect(hostMatchesDomain('example.com.evil.test', 'example.com')).toBe(false)
-  })
-
-  it('matches any configured domain, normalizing URLs on both sides', () => {
-    expect(hostMatchesAnyDomain('example.com', ['example.com'])).toBe(true)
+  it('normalizes configured hosts on either side before testing domain membership', () => {
     expect(hostMatchesAnyDomain('https://www.example.com', ['example.com'])).toBe(true)
     expect(hostMatchesAnyDomain('example.com', ['https://www.example.com'])).toBe(true)
     expect(hostMatchesAnyDomain('shop.alt.com', ['example.com', 'alt.com'])).toBe(true)
-    expect(hostMatchesAnyDomain('competitor.com', ['example.com'])).toBe(false)
-    expect(hostMatchesAnyDomain('example.com', ['shop.example.com'])).toBe(false)
+    expect(hostMatchesAnyDomain('https://example.com.evil.test', ['https://www.example.com/'])).toBe(false)
     expect(hostMatchesAnyDomain('example.com', [])).toBe(false)
   })
 })
@@ -132,13 +123,8 @@ describe('owned URL prefixes', () => {
     expect(findOwnedUrlPrefix('https://example.com/école%2Fprogramme', [prefix])).toBeUndefined()
   })
 
-  it.each([
-    'github.com/Canonry', 'github.com/Canonry/agent-readiness', 'github.com/Canonry/aeo-audit/blob/main/README.md',
-    'github.com/Canonry/canonry-fork', 'github.com/Canonryx/canonry', 'github.com/AINYC/canonry',
-    'gist.github.com/Canonry/canonry', 'github.com/Canonry/canonry/../aeo-audit',
-    'npmjs.com/package/@canonry/canonry-contracts', 'github.com/Canonry/canonry%2Ffork',
-  ])('does not claim https://%s', path => {
-    expect(findOwnedUrlPrefix('https://' + path, [repo, npm])).toBeUndefined()
+  it('applies path boundaries after URL parsing resolves dot segments', () => {
+    expect(findOwnedUrlPrefix('https://github.com/Canonry/canonry/../aeo-audit', [repo, npm])).toBeUndefined()
   })
 })
 
