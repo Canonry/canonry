@@ -561,6 +561,8 @@ describe('analytics routes', () => {
         { daysAgo: 5, provider: 'gemini', model: 'gemini-2.5-flash', servedModel: 'gemini-2.5-flash' },
         { daysAgo: 2, model: 'gpt-5.6', servedModel: 'gpt-5.6-sol' },
         { daysAgo: 1, provider: 'gemini', model: 'gemini-2.5-pro', servedModel: null },
+        { daysAgo: 3, provider: '__proto__', model: 'custom-a', servedModel: 'custom-b' },
+        { daysAgo: 4, provider: 'constructor', model: 'custom-c', servedModel: 'custom-c' },
       ])
 
       const body = await metricsFor('served-swap-project', '30d')
@@ -583,6 +585,16 @@ describe('analytics routes', () => {
       expect(body.modelAttribution.gemini.latestObservation.observedAt).toBe(at(1))
       expect(body.servedModelAttribution.gemini.latestObservation.observedAt).toBe(at(5))
       expect(body.modelServiceMismatch.gemini).toBeUndefined()
+      // Custom provider IDs must neither disappear nor inherit a phantom anchor.
+      const custom = '__proto__'
+      expect(Object.hasOwn(body.byProvider, custom)).toBe(true)
+      expect(body.modelAttribution.constructor.events).toEqual([])
+      expect(body.servedModelAttribution[custom].events).toEqual([])
+      expect(body.modelServiceMismatch[custom]).toEqual({
+        observedAt: at(3),
+        configured: { status: 'known', model: 'custom-a' },
+        served: { status: 'known', model: 'custom-b' },
+      })
     })
 
     it('keeps a change whose anchor predates the window, dated to the anchor range', async () => {

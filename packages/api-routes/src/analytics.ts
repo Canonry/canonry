@@ -275,7 +275,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
     const overall = computeProviderMetric(allSnapshots)
 
     // Per-provider metrics
-    const byProvider: Record<string, ProviderMetric> = {}
+    const byProvider = Object.create(null) as Record<string, ProviderMetric>
     const providers = new Set(allSnapshots.map(s => s.provider))
     for (const p of providers) {
       byProvider[p] = computeProviderMetric(allSnapshots.filter(s => s.provider === p))
@@ -303,14 +303,14 @@ export async function analyticsRoutes(app: FastifyInstance) {
     // and an anchor-derived transition is reported with the anchor's own
     // observation time so a consumer dates it to the range between the two
     // sweeps instead of claiming it happened inside the window.
-    const anchors: Record<string, ModelEvidenceState> = {}
-    const anchorObservedAt: Record<string, string> = {}
+    const anchors = Object.create(null) as Record<string, ModelEvidenceState>
+    const anchorObservedAt = Object.create(null) as Record<string, string>
     const anchorUnavailable = new Set<string>()
     // The served series anchors independently: a pre-window sweep can observe a
     // provider while carrying no served id at all (it predates capture), and
     // that is an absent observation, not an anchor.
-    const servedAnchors: Record<string, ModelEvidenceState> = {}
-    const servedAnchorObservedAt: Record<string, string> = {}
+    const servedAnchors = Object.create(null) as Record<string, ModelEvidenceState>
+    const servedAnchorObservedAt = Object.create(null) as Record<string, string>
     const servedAnchorUnavailable = new Set<string>()
     const windowProviders = new Set(allSnapshots.map(snapshot => snapshot.provider))
     if (cutoff && windowProviders.size > 0) {
@@ -470,7 +470,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
 
     // A provider can stop reporting served IDs. Compare only the same sweep,
     // since a later configuration may have changed in the meantime.
-    const modelServiceMismatch: Record<string, ModelServiceMismatch> = {}
+    const modelServiceMismatch = Object.create(null) as Record<string, ModelServiceMismatch>
     for (const [provider, served] of Object.entries(servedModelAttribution)) {
       const configured = modelAttribution[provider]?.latestObservation
       if (!configured || configured.observedAt !== served.latestObservation.observedAt) continue
@@ -498,7 +498,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
     // with "the period" would caveat a project for a change to an id it had
     // already stopped running, and stay silent for the mirror case — a project
     // is only affected by a change that happened while it was on that id.
-    const modelPointerChanges: Record<string, ModelPointerChangeDisclosure> = {}
+    const modelPointerChanges = Object.create(null) as Record<string, ModelPointerChangeDisclosure>
     interface PointerScope { exposures: Map<string, ModelExposureWindow>; start: string; end: string }
     const pointerScopeByProvider = new Map<string, PointerScope>()
     for (const snapshot of allSnapshots) {
@@ -1114,7 +1114,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
 
     const answerTotal = snapshots.length - citationNotMeasuredAnswers
     const ranked = buildRankedList(overallDomains, limit, offset, answerTotal, answersWithSources, overallCategoryAnswers)
-    const byProvider: Record<string, RankedSourceList> = {}
+    const byProvider = Object.create(null) as Record<string, RankedSourceList>
     for (const [provider, domains] of providerDomains) {
       const answers = answersByProvider.get(provider)!
       byProvider[provider] = buildRankedList(
@@ -1357,7 +1357,7 @@ function computeBuckets(
       // dashboard can plot a line per provider over time. Reusing
       // computeProviderMetric inherits the wire rounding and probe exclusion,
       // so a provider line can never drift from the bucket overall.
-      const byProvider: Record<string, ProviderMetric> = {}
+      const byProvider = Object.create(null) as Record<string, ProviderMetric>
       const modelEvidenceByProvider: TimeBucket['modelEvidenceByProvider'] = {}
       for (const provider of new Set(usable.map(s => s.provider))) {
         const providerSnapshots = usable.filter(s => s.provider === provider)
