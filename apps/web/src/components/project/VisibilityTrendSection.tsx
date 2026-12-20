@@ -2217,7 +2217,7 @@ function TrendTooltip({
         <div className="trend-tooltip-row">
           <span className="trend-tooltip-swatch trend-tooltip-swatch-ring" style={{ borderColor: MENTION_SHARE_COLOR }} aria-hidden="true" />
           <span className="trend-tooltip-name">{spokenMetricLabel('mentionShare', bucket.mentionShare.scope)}</span>
-          <span className="trend-tooltip-value">{bucket.mentionShare.rate === null ? 'Not measured' : formatPercent(bucket.mentionShare.rate)}</span>
+          <span className="trend-tooltip-value">{bucket.mentionShare.rate === null ? 'No mentions' : formatPercent(bucket.mentionShare.rate)}</span>
         </div>
         <p className="trend-tooltip-detail">
           {denominator > 0
@@ -2745,7 +2745,7 @@ export function VisibilityTrendSection({
       )
     } else {
       const classPhrase = requestedClass !== 'all' ? ` in ${requestedClass} answers` : ''
-      const srSummary = `${spokenLabel} rate${classPhrase} across ${rows.length} ${rows.length === 1 ? 'check' : 'checks'}. Latest ${latestRate === null ? 'not measured' : formatPercent(latestRate)}${
+      const srSummary = `${spokenLabel} rate${classPhrase} across ${rows.length} ${rows.length === 1 ? 'check' : 'checks'}. Latest ${latestRate === null ? (metric === 'mentionShare' ? 'no mentions' : 'not measured') : formatPercent(latestRate)}${
         pointChange !== null ? `, ${spokenPointChange(pointChange)}${changeQualified ? ', not the same queries' : ''}` : ''
       }.`
       body = (

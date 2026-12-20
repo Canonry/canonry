@@ -207,7 +207,7 @@ function rowsPayload(snapshot: BingSiteSnapshotDto | undefined): Row[] | null {
 const ENUM_COLUMNS = new Set(['entityType', 'requestType', 'type', 'role'])
 
 function cellText(value: unknown, column: string): string {
-  if (value === null || value === undefined || value === '') return 'None'
+  if (value === null || value === undefined || value === '') return 'Not reported'
   if (typeof value === 'boolean') return value ? 'Yes' : 'No'
   if (typeof value === 'number') return value.toLocaleString()
   if (typeof value === 'string') {
@@ -1619,7 +1619,7 @@ function BingIndexCard({ projectName, siteUrl, snapshots }: { projectName: strin
                         <MiddleTruncatedText value={sitePath(row.url, siteUrl)} title={row.url} className="font-mono text-label-13 text-neutral" />
                       </td>
                       <td className="text-right tabular-nums text-secondary">
-                        {tab === 'not-indexed' ? (row.httpCode ?? 'Not reported') : row.lastCrawledDate ? formatTimestamp(row.lastCrawledDate) : 'Not crawled'}
+                        {tab === 'not-indexed' ? (row.httpCode ?? 'Not reported') : row.lastCrawledDate ? formatTimestamp(row.lastCrawledDate) : 'No crawl date'}
                       </td>
                       {canSubmit && (
                         <td className="text-right">
@@ -1666,7 +1666,7 @@ function BingIndexCard({ projectName, siteUrl, snapshots }: { projectName: strin
                 <div className="text-secondary">
                   In index: <span className={inspectionResult.inIndex ? 'text-positive' : 'text-negative'}>{inspectionResult.inIndex ? 'Yes' : 'No'}</span>
                   {' · '}HTTP: {inspectionResult.httpCode ?? 'Not reported'}
-                  {' · '}Crawled: {inspectionResult.lastCrawledDate ?? 'Not crawled'}
+                  {' · '}Crawled: {inspectionResult.lastCrawledDate ?? 'No crawl date'}
                 </div>
               </div>
             )}
@@ -1993,7 +1993,9 @@ function BingSiteSettingsCard({ siteUrl, snapshots }: { siteUrl: string; snapsho
     )
   })
   const byKind = (kind: BingSiteSnapshotKind) => listRows[listKinds.findIndex((entry) => entry.kind === kind)]
-  const quotaValue = (quota: QuotaPayload | null) => (quota ? `${quota.dailyQuota.toLocaleString()} today \u00b7 ${quota.monthlyQuota.toLocaleString()} this month` : '\u2014')
+  /** A setting row with no value: why Canonry has none, in the words the list rows above use. */
+  const unreadValue = (snapshot: BingSiteSnapshotDto | undefined) => !snapshot ? 'Not read yet' : snapshot.status === 'unauthorized' ? 'Owner key needed' : snapshot.status === 'failed' ? 'Read failed' : 'Not reported'
+  const quotaValue = (quota: QuotaPayload | null, snapshot: BingSiteSnapshotDto | undefined) => (quota ? `${quota.dailyQuota.toLocaleString()} today \u00b7 ${quota.monthlyQuota.toLocaleString()} this month` : unreadValue(snapshot))
 
   return (
     <Card className="surface-card">
@@ -2003,9 +2005,9 @@ function BingSiteSettingsCard({ siteUrl, snapshots }: { siteUrl: string; snapsho
       <div role="list" aria-label="Bing site settings">
         {byKind('blocked-urls')}
         {byKind('crawl-issues')}
-        <SettingRow label="URL submissions left" value={quotaValue(urlQuota)} help="URL submissions Bing will still accept, as of the last sync." />
-        <SettingRow label="Content submissions left" value={quotaValue(contentQuota)} />
-        <SettingRow label="Crawl boost" value={crawlSettings ? (crawlSettings.crawlBoostEnabled ? 'On' : crawlSettings.crawlBoostAvailable ? 'Off' : 'Not offered') : '\u2014'} />
+        <SettingRow label="URL submissions left" value={quotaValue(urlQuota, snapshotOf(snapshots, 'url-submission-quota'))} help="URL submissions Bing will still accept, as of the last sync." />
+        <SettingRow label="Content submissions left" value={quotaValue(contentQuota, snapshotOf(snapshots, 'content-submission-quota'))} />
+        <SettingRow label="Crawl boost" value={crawlSettings ? (crawlSettings.crawlBoostEnabled ? 'On' : crawlSettings.crawlBoostAvailable ? 'Off' : 'Not offered') : unreadValue(snapshotOf(snapshots, 'crawl-settings'))} />
         {crawlSettings && crawlSettings.crawlRate.length === 24 && (
           <SettingRow label="Crawl rate by hour" value="24 hours">
             <div className="overflow-x-auto">

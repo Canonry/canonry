@@ -507,7 +507,7 @@ function SocialPlatformSourceCells({ row, context }: { row: ApiGaSocialPlatformS
       <td data-label="Conversions" className="py-1.5 pl-4 text-right text-secondary tabular-nums">
         {row.conversions === null ? <EmptyValue label={ACTIVITY_COPY.notMeasured} /> : row.conversions.toLocaleString()}
       </td>
-      <td data-label="Per 1,000" className="py-1.5 pl-4 text-right text-secondary tabular-nums">{row.conversionsPerThousandSessionsDisplay}</td>
+      <td data-label="Per 1,000" className="py-1.5 pl-4 text-right text-secondary tabular-nums">{row.conversionsPerThousandSessions === null ? <EmptyValue label={ACTIVITY_COPY.notMeasured} /> : row.conversionsPerThousandSessionsDisplay}</td>
     </>
   )
 }
@@ -542,7 +542,7 @@ function SocialPlatformTable({ performance, context }: { performance: ApiGaSocia
           className={`py-2 pl-4 text-right tabular-nums ${group.enoughSessions ? 'text-primary' : 'text-muted'}`}
           title={group.enoughSessions ? undefined : ACTIVITY_COPY.tooFewSessions(performance.minSessions)}
         >
-          {group.conversionsPerThousandSessionsDisplay}
+          {group.conversionsPerThousandSessions === null ? <EmptyValue label={ACTIVITY_COPY.notMeasured} /> : group.conversionsPerThousandSessionsDisplay}
         </td>
       ),
     },
@@ -599,7 +599,7 @@ function SocialPlatformTable({ performance, context }: { performance: ApiGaSocia
             <td data-label="Conversions" className="py-2 pl-4 text-right text-primary tabular-nums">
               {site.conversions === null ? <EmptyValue label={ACTIVITY_COPY.notMeasured} /> : site.conversions.toLocaleString()}
             </td>
-            <td data-label="Per 1,000" className="py-2 pl-4 text-right text-primary tabular-nums">{site.conversionsPerThousandSessionsDisplay}</td>
+            <td data-label="Per 1,000" className="py-2 pl-4 text-right text-primary tabular-nums">{site.conversionsPerThousandSessions === null ? <EmptyValue label={ACTIVITY_COPY.notMeasured} /> : site.conversionsPerThousandSessionsDisplay}</td>
             {hasRank && <td />}
           </tr>
         )}

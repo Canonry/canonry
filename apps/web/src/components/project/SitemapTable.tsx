@@ -104,9 +104,9 @@ export function SitemapTable({ rows, expanded, loading, onToggle, actions, lastR
             {row.status.detail && <span className="text-label-12 text-secondary">{row.status.detail}</span>}
           </div>
         </td>
-        <td data-label="URLs" className="text-right tabular-nums text-secondary">{row.urls === null ? 'Not read' : row.urls.toLocaleString()}</td>
-        <td data-label="Submitted" className="whitespace-nowrap tabular-nums text-secondary">{row.missing ? 'Not submitted' : row.submittedAt ? day(row.submittedAt) : parent ? <span title="Submitted through its sitemap index.">Via index</span> : <span title="Nobody submitted it: the engine found it on its own.">Not submitted</span>}</td>
-        <td data-label="Last read" className="whitespace-nowrap tabular-nums text-secondary">{row.missing ? 'Not read' : row.lastReadAt ? day(row.lastReadAt) : 'Not yet'}</td>
+        <td data-label="URLs" className="text-right tabular-nums text-secondary">{row.urls === null ? (row.missing ? 'Not listed' : 'Not reported') : row.urls.toLocaleString()}</td>
+        <td data-label="Submitted" className="whitespace-nowrap tabular-nums text-secondary">{row.missing ? 'Not listed' : row.submittedAt ? day(row.submittedAt) : parent ? <span title="Submitted through its sitemap index.">Via index</span> : <span title="Nobody submitted it: the engine found it on its own.">Not submitted</span>}</td>
+        <td data-label="Last read" className="whitespace-nowrap tabular-nums text-secondary">{row.missing ? 'Not listed' : row.lastReadAt ? day(row.lastReadAt) : 'Not yet'}</td>
         {actions && (
           <td className="text-right">
             <div className={`flex flex-wrap justify-end gap-0.5 whitespace-nowrap ${row.missing ? '' : 'sm:opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100'}`}>

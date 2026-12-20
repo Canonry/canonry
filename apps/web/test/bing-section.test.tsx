@@ -294,8 +294,8 @@ test('site settings list one value per setting and open a setting to its rows', 
   await waitFor(() => expect(settings.getByText('Owner key needed')).not.toBeNull())
   expect(settings.getByRole('button', { name: /only to the site owner key/ })).not.toBeNull()
   expect(settings.getByText('87 today \u00b7 2,410 this month')).not.toBeNull()
-  // A setting the last sync never read shows a dash, not a zero.
-  expect(settings.getAllByText('\u2014').length).toBeGreaterThan(0)
+  // A setting the last sync never read says so, not a zero.
+  expect(settings.getAllByText('Not read yet').length).toBeGreaterThan(0)
   // Each setting is a list item; a disclosure sits inside one, never as one.
   for (const item of settings.getAllByRole('listitem')) expect(item.tagName).toBe('DIV')
   const blocked = settings.getByText('Blocked URLs').closest('details') as HTMLDetailsElement
