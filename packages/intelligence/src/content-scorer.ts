@@ -25,6 +25,7 @@ export interface ScorerInput {
 
   // Competitor signals
   competitorCount: number
+  citedCompetitorCount: number
   recentMissRate: number
   citationCount: number
 
@@ -104,9 +105,14 @@ function classifyDemandSource(gscImpressions: number, competitorCount: number): 
 function buildDrivers(input: ScorerInput): string[] {
   const drivers: string[] = []
 
-  if (input.competitorCount > 0) {
-    const noun = input.competitorCount === 1 ? 'competitor' : 'competitors'
-    drivers.push(`${input.competitorCount} ${noun} cited`)
+  if (input.citedCompetitorCount > 0) {
+    const noun = input.citedCompetitorCount === 1 ? 'competitor' : 'competitors'
+    drivers.push(`${input.citedCompetitorCount} ${noun} cited`)
+  }
+  const mentionOnly = input.competitorCount - input.citedCompetitorCount
+  if (mentionOnly > 0) {
+    const noun = mentionOnly === 1 ? 'competitor' : 'competitors'
+    drivers.push(`${mentionOnly} ${noun} mentioned only`)
   }
 
   if (input.gscImpressions > 0) {

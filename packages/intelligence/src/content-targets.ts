@@ -139,7 +139,9 @@ export function buildContentTargetRows(input: OrchestratorInput): ContentTargetR
   const rows: ContentTargetRowDto[] = []
 
   for (const cq of input.candidateQueries) {
-    const competitiveDomains = competitivePresenceDomains(cq)
+    const competitiveDomains = new Set(cq.competitorCitedDomains)
+    const citedCompetitorCount = competitiveDomains.size
+    for (const domain of cq.competitorMentionedDomains) competitiveDomains.add(domain)
     const ourPage = resolveOurPage(cq, input.inventory)
     const ourPageInGroundingSources = cq.ourCitedInLatestRun
     const ourPageHasSchema = ourPage ? input.wpSchemaAudit.get(ourPage.url) ?? null : null
@@ -156,7 +158,7 @@ export function buildContentTargetRows(input: OrchestratorInput): ContentTargetR
     // zero GSC traffic, zero competitor citations, and no AI citation of
     // our own gives the scorer nothing to anchor `demandSource` on and
     // produces a misleading row at score 0.
-    if (!hasTargetEvidence(cq.gscImpressions, competitiveDomains.length, cq.ourCitedInLatestRun)) continue
+    if (!hasTargetEvidence(cq.gscImpressions, competitiveDomains.size, cq.ourCitedInLatestRun)) continue
 
     const aiReferralFactor = computeAiReferralFactor(
       input.totalAiReferralSessions,
@@ -166,7 +168,8 @@ export function buildContentTargetRows(input: OrchestratorInput): ContentTargetR
     const scoring = scoreContentTarget({
       gscImpressions: cq.gscImpressions,
       aiReferralFactor,
-      competitorCount: competitiveDomains.length,
+      competitorCount: competitiveDomains.size,
+      citedCompetitorCount,
       recentMissRate: cq.recentMissRate,
       citationCount: cq.competitorCitationCount,
       ourCitedRate: cq.ourCitedRate,
@@ -178,7 +181,7 @@ export function buildContentTargetRows(input: OrchestratorInput): ContentTargetR
       hasGsc: cq.gscPage !== null,
       gscImpressions: cq.gscImpressions,
       runsOfHistory: cq.runsOfHistory,
-      hasCompetitorEvidence: competitiveDomains.length > 0,
+      hasCompetitorEvidence: competitiveDomains.size > 0,
       hasInventoryMatch: ourPage?.source === 'inventory',
     })
 
@@ -284,13 +287,6 @@ export function buildContentGapRows(input: OrchestratorInput): ContentGapRowDto[
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
-
-function competitivePresenceDomains(cq: CandidateQuery): string[] {
-  return [...new Set([
-    ...cq.competitorCitedDomains,
-    ...cq.competitorMentionedDomains,
-  ])]
-}
 
 function resolveOurPage(
   cq: CandidateQuery,

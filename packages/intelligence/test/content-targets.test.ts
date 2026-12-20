@@ -182,6 +182,7 @@ describe('buildContentTargetRows', () => {
       }),
     )
     expect(rows).toHaveLength(1)
+    expect(rows[0]!.drivers).toEqual(['1 competitor mentioned only', 'no existing page'])
     expect(rows[0]!.query).toBe('best crm for saas')
   })
 

@@ -6,6 +6,7 @@ const baseInput = {
   gscImpressions: 0,
   aiReferralFactor: 0,
   competitorCount: 0,
+  citedCompetitorCount: 0,
   recentMissRate: 0,
   citationCount: 0,
   ourCitedRate: 0,
@@ -14,7 +15,7 @@ const baseInput = {
 }
 
 describe('scoreContentTarget', () => {
-  const competitor = { competitorCount: 3, recentMissRate: 0.8, citationCount: 5 }
+  const competitor = { competitorCount: 3, citedCompetitorCount: 3, recentMissRate: 0.8, citationCount: 5 }
   const combined = { ...baseInput, ...competitor, gscImpressions: 1200, aiReferralFactor: 0.1 }
 
   it('ranks queries with either source of demand alone', () => {
