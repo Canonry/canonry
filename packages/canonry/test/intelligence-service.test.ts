@@ -1,6 +1,6 @@
 import crypto from 'node:crypto'
 import { describe, it, expect } from 'vitest'
-import { eq } from 'drizzle-orm'
+import { eq, inArray } from 'drizzle-orm'
 import { createSchemaFixture } from '../../db/test/fixture.js'
 import { createClient, projects, runs, queries, competitors, querySnapshots, insights, healthSnapshots } from '@canonry/canonry-db'
 import { IntelligenceService } from '../src/intelligence-service.js'
@@ -263,17 +263,21 @@ describe('IntelligenceService', () => {
       // The query and the route can both contain the same colon-delimited text.
       const route = { query: 'best roofing', provider: 'openrouter:openai/gpt-5:gemini' }
       const active = { query: 'best roofing:openrouter:openai/gpt-5', provider: 'gemini' }
+      const rivals = ['east.com', 'west.com']
+      db.insert(competitors).values(rivals.map(domain => ({
+        id: crypto.randomUUID(), projectId, domain, createdAt: '2024-01-01T00:00:00Z',
+      }))).run()
       const queryId = seedQuery(db, projectId, route.query)
       const activeQueryId = seedQuery(db, projectId, active.query)
       const run1 = seedRun(db, projectId, 'completed', '2024-01-01T00:00:00Z')
       seedSnapshot(db, run1, queryId, route.provider, 'cited', { citedDomains: ['example.com'] })
       seedSnapshot(db, run1, activeQueryId, active.provider, 'cited', { citedDomains: ['example.com'] })
       const run2 = seedRun(db, projectId, 'completed', '2024-02-01T00:00:00Z')
-      seedSnapshot(db, run2, queryId, route.provider, 'not-cited')
+      seedSnapshot(db, run2, queryId, route.provider, 'not-cited', { citedDomains: rivals })
       seedSnapshot(db, run2, activeQueryId, active.provider, 'not-cited')
 
       const service = new IntelligenceService(db)
-      service.analyzeAndPersist(run2, projectId)
+      const original = service.analyzeAndPersist(run2, projectId)!.insights
 
       const readStates = () => db.select({
         projectId: insights.projectId,
@@ -282,19 +286,28 @@ describe('IntelligenceService', () => {
         provider: insights.provider,
         type: insights.type,
         dismissed: insights.dismissed,
-      }).from(insights).orderBy(insights.query).all()
+        cause: insights.cause,
+      }).from(insights).orderBy(insights.type, insights.query, insights.cause).all()
+        .map(({ cause, ...row }) => ({ ...row, rival: cause?.competitorDomain }))
       const regression = { projectId, runId: run2, type: 'regression' }
+      const gain = { projectId, runId: run2, query: route.query, provider: 'all', type: 'competitor-gained' }
       expect(readStates()).toEqual([
-        { ...regression, ...route, dismissed: false },
-        { ...regression, ...active, dismissed: false },
+        { ...gain, rival: 'east.com', dismissed: false },
+        { ...gain, rival: 'west.com', dismissed: false },
+        { ...regression, ...route, rival: 'east.com', dismissed: false },
+        { ...regression, ...active, rival: undefined, dismissed: false },
       ])
 
-      db.update(insights).set({ dismissed: true }).where(eq(insights.query, route.query)).run()
+      // Dismiss one rival and the regression it caused. Each sibling must remain active.
+      const dismissed = original.filter(i => i.cause?.competitorDomain === 'east.com').map(i => i.id)
+      db.update(insights).set({ dismissed: true }).where(inArray(insights.id, dismissed)).run()
       service.analyzeAndPersist(run2, projectId)
 
       expect(readStates()).toEqual([
-        { ...regression, ...route, dismissed: true },
-        { ...regression, ...active, dismissed: false },
+        { ...gain, rival: 'east.com', dismissed: true },
+        { ...gain, rival: 'west.com', dismissed: false },
+        { ...regression, ...route, rival: 'east.com', dismissed: true },
+        { ...regression, ...active, rival: undefined, dismissed: false },
       ])
       expect(db.select().from(healthSnapshots).all()).toHaveLength(1)
     })

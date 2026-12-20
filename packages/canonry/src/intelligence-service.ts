@@ -101,8 +101,18 @@ function severityGscWindow(endDate: string): { startDate: string, endDate: strin
   return { startDate: end.toISOString().slice(0, 10), endDate }
 }
 
-function dismissalKey(insight: Pick<typeof insights.$inferSelect, 'query' | 'provider' | 'type'>): string {
-  return JSON.stringify([insight.query, insight.provider, insight.type])
+// Multiple rivals can gain or lose the same query in one sweep. A
+// regression belongs to the project even if reanalysis changes its cause.
+function dismissalKey(insight: {
+  query: string
+  provider: string
+  type: string
+  cause?: { competitorDomain?: string } | null
+}): string {
+  const rival = insight.type === 'competitor-gained' || insight.type === 'competitor-lost'
+    ? insight.cause?.competitorDomain
+    : null
+  return JSON.stringify([insight.query, insight.provider, insight.type, rival])
 }
 
 export class IntelligenceService {
@@ -803,19 +813,13 @@ export class IntelligenceService {
   }
 
   private persistResult(result: AnalysisResult, runId: string, projectId: string): void {
-    const previouslyDismissed = new Set<string>()
-    const existingInsights = this.db
-      .select({ query: insights.query, provider: insights.provider, type: insights.type, dismissed: insights.dismissed })
-      .from(insights)
-      .where(eq(insights.runId, runId))
-      .all()
-    for (const row of existingInsights) {
-      if (row.dismissed) {
-        previouslyDismissed.add(dismissalKey(row))
-      }
-    }
-
     this.db.transaction((tx) => {
+      const previouslyDismissed = new Set(tx
+        .select({ query: insights.query, provider: insights.provider, type: insights.type, cause: insights.cause })
+        .from(insights)
+        .where(and(eq(insights.runId, runId), eq(insights.dismissed, true)))
+        .all()
+        .map(dismissalKey))
       tx.delete(insights).where(eq(insights.runId, runId)).run()
       tx.delete(healthSnapshots).where(eq(healthSnapshots.runId, runId)).run()
 
