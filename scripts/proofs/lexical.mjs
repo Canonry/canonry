@@ -266,6 +266,11 @@ function checkTextImport(file, names) {
 
 function variables(callback) {
   assert.equal(callback.parameters.length, 2)
+  // Destructuring reads through an iterator. For strings it yields a whole
+  // code point where indexed access yields one UTF-16 code unit.
+  const [left, right] = callback.parameters
+  assert.equal(ts.isArrayBindingPattern(left.name), ts.isArrayBindingPattern(right.name),
+    'Both operands must use the same binding form')
   const bindings = new Map()
   function bind(id, side, path) {
     assert.ok(ts.isIdentifier(id) && !bindings.has(id.text))
