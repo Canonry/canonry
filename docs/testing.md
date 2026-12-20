@@ -332,9 +332,10 @@ unique targets and foreign keys, then follows required links to a project
 for every non-null `project_id` except the runtime log correlation label.
 It checks declared types and nullability. It cannot prove that unrelated
 links agree on project identity or that historical rows are well formed.
-The migration test compares actual key tuples and delete actions, including
-composite keys, against the declarations. Partial index predicates and
-constraint enforcement on live connections are separate concerns.
+The migration test compares actual key tuples, update and delete actions,
+unique index predicates and required project links. It checks foreign-key
+enforcement on the migrated connection. Other connections and pre-existing
+rows require separate checks.
 
 [Search Console checks](../scripts/proofs/api-windows.mjs) follow the emitted
 queries for query-day selection, legacy fallback, aggregation operands,

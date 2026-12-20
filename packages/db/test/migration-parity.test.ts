@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { getTableName, is } from 'drizzle-orm'
-import { getTableConfig, SQLiteTable } from 'drizzle-orm/sqlite-core'
+import { getTableConfig, SQLiteSyncDialect, SQLiteTable } from 'drizzle-orm/sqlite-core'
 import { expect, test } from 'vitest'
 import * as schema from '../src/index.js'
 
@@ -21,6 +21,7 @@ test('a fresh migration records each version, checkpoints the WAL and creates th
   try {
     // Pass a copy to exercise every real migration instead of the cached snapshot.
     schema.migrate(db, [...schema.MIGRATION_VERSIONS])
+    expect(sqlite.pragma('foreign_keys', { simple: true })).toBe(1)
     expect(fs.statSync(`${dbPath}-wal`).size).toBe(0)
 
     // Bootstrap SQL precedes v2. An out-of-order or reused version would be
@@ -30,7 +31,11 @@ test('a fresh migration records each version, checkpoints the WAL and creates th
     expect(new Set(declared.map(v => v.name)).size).toBe(declared.length)
     expect(sqlite.prepare('SELECT version, name FROM _migrations ORDER BY version').all()).toEqual(declared)
 
-    const columns = sqlite.prepare<[string], { name: string; pk: number }>('SELECT name, pk FROM pragma_table_info(?) ORDER BY pk')
+    const columns = sqlite.prepare<[string], { name: string; pk: number; required: number }>(
+      'SELECT name, pk, "notnull" AS required FROM pragma_table_info(?) ORDER BY pk',
+    )
+    const dialect = new SQLiteSyncDialect()
+    const indexSql = sqlite.prepare<[string], string>("SELECT sql FROM sqlite_schema WHERE type = 'index' AND name = ?").pluck()
     const indexes = sqlite.prepare<[string], MigratedIndex>(`
       SELECT lower(i.name) AS name, i."unique" AS isUnique, i.partial,
              (SELECT json_group_array(name ORDER BY seqno) FROM pragma_index_info(i.name)) AS columns
@@ -39,7 +44,7 @@ test('a fresh migration records each version, checkpoints the WAL and creates th
     // Each id is one constraint. Matching its rows independently would accept
     // separate project and run references in place of a single project/run key.
     const references = sqlite.prepare<[string], string>(`
-      SELECT json_array("table", on_delete,
+      SELECT json_array("table", on_delete, on_update,
                         json_group_array("from" ORDER BY seq), json_group_array("to" ORDER BY seq))
       FROM pragma_foreign_key_list(?) GROUP BY id
     `).pluck()
@@ -76,6 +81,12 @@ test('a fresh migration records each version, checkpoints the WAL and creates th
             return c.name
           })
           expect.soft(actual, index.name).toMatchObject({ isUnique: 1, partial: Number(!!index.where), columns: JSON.stringify(tuple) })
+          if (index.where) {
+            const query = dialect.sqlToQuery(index.where)
+            expect(query.params).toEqual([])
+            const predicate = query.sql.replaceAll(`"${name}".`, '').replaceAll(/"(\w+)"/g, '$1')
+            expect.soft(indexSql.get(index.name)?.split(/\bWHERE\s+/i)[1], index.name).toBe(predicate)
+          }
         }
       }
 
@@ -83,7 +94,19 @@ test('a fresh migration records each version, checkpoints the WAL and creates th
         const ref = key.reference()
         const parent = getTableName(ref.foreignTable)
         const action = (key.onDelete ?? 'no action').toUpperCase()
-        return JSON.stringify([parent, action, ref.columns.map(c => c.name), ref.foreignColumns.map(c => c.name)])
+        const update = (key.onUpdate ?? 'no action').toUpperCase()
+        const fields = ref.columns.map(c => c.name)
+        // SQLite skips an entire tuple when a sibling is null. A TEXT
+        // primary key alone does not entail NOT NULL on a rowid table.
+        if (fields.includes('project_id') && ref.columns.every(c => c.name === 'project_id' || c.notNull)) {
+          for (const field of fields) {
+            if (field === 'project_id') continue
+            // Migration 240 enforces this one via triggers at the write boundary.
+            if (name === 'sentiment_results' && field === 'work_item_id') continue
+            expect.soft(actualColumns.find(c => c.name === field)?.required, `${name}.${field}`).toBe(1)
+          }
+        }
+        return JSON.stringify([parent, action, update, fields, ref.foreignColumns.map(c => c.name)])
       })
       expect.soft(references.all(name).sort(), `${name} foreign keys`).toEqual(expected.sort())
     }

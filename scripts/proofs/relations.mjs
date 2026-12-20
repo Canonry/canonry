@@ -76,6 +76,7 @@ function relationships(tables) {
       if (parent.name === 'projects') {
         const creator = ['google_connections', 'bing_connections'].includes(table.name)
         assert.deepEqual(source, [creator ? 'created_by_project_id' : 'project_id'])
+        assert.deepEqual(dest, ['id'])
         assert.equal(fk.onDelete, retained.delete(table.name) ? 'set null' : 'cascade', table.name)
       }
       const scope = source.indexOf('project_id')
