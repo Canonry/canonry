@@ -442,7 +442,7 @@ async function fetchAllPages<T>(
   for (let page = 0; page < maxPages; page++) {
     beforeRequest?.()
     const pairs: string[] = after ? [...queryPairs, `after=${encodeURIComponent(after)}`] : [...queryPairs]
-    const response: OpenAiAdsListResponse<T> = await adsFetch<OpenAiAdsListResponse<T>>(apiKey, path, pairs)
+    const response = await adsFetch<Partial<OpenAiAdsListResponse<T>> | null>(apiKey, path, pairs)
     // Full reads replace stored inventory. A malformed response must never
     // be interpreted as an empty account or as the end of a partial list.
     if (!response || !Array.isArray(response.data) || typeof response.has_more !== 'boolean') {
