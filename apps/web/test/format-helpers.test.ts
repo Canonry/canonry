@@ -59,6 +59,7 @@ it('keeps the selected cadence, weekday and hour when editing a schedule', () =>
 it('labels midnight, noon and afternoon runs in the schedule timezone', () => {
   expect(scheduleLabel('daily@0', '', 'UTC')).toBe('Every day at 12:00 AM · UTC')
   expect(scheduleLabel('daily@12', '', 'UTC')).toBe('Every day at 12:00 PM · UTC')
+  expect(scheduleLabel('twice-daily', '', 'UTC')).toBe('Twice a day (6am & 6pm) · UTC')
   expect(scheduleLabel('weekly@mon@13', '', 'America/New_York')).toBe('Every Monday at 1:00 PM · New York')
   expect(scheduleLabel(null, '0 5 * * *', 'UTC')).toBe('Custom: 0 5 * * * · UTC')
   expect(scheduleLabel('something-else', '', 'UTC')).toBe('something-else · UTC')

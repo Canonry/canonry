@@ -101,25 +101,145 @@ The oracle replicates the smaller population and counts votes. The
 production implementation uses rate differences. Fixed examples cover
 the two-answer noise boundary, opposite signals and changing denominators.
 
+For a single-connection route suite, seed a real server and database in
+`beforeAll` and use `useSharedRouteFixture` for per-test rollback and cleanup.
+Keep fresh identities for cached versions and stateful hosts. Exercise real
+upgrades from `createSchemaFixture(version)`, and keep file databases for
+commit visibility, multiple connections and restart. Use a shuffled run of
+the affected cases when validating a new shared fixture.
+
 ### Formal verification
 
-`pnpm verify` runs `pnpm prove` once. Hosted CI does the same in its required
-typecheck job, outside the test shards. If you skip full verification and
-change a covered decision, specification or the runner, run `pnpm prove`
-once on the final commit. A failed translation, missing obligation, timeout
-or counterexample fails the check.
+A proof checks a business rule for every input, not a few examples.
+`pnpm prove` runs them all in about 35 seconds: the rule registry, the models
+below and the Z3 equivalences. `pnpm proof:inventory` lists what is proved.
 
-`pnpm install` pins LemmaScript 0.6.23. On first use the proof runner downloads
-the official Dafny 4.11.0 archive (including Z3) with curl, checks its SHA-256,
-and extracts it into `node_modules/.cache` using unzip or Windows tar. This
-supports macOS arm64/x64, Linux x64 and Windows x64. For offline use or
-another platform, set `DAFNY_PATH` to an installed Dafny 4.11.0 executable.
-If its sibling `z3/bin` directory lacks the bundled solver, set `Z3_PATH` to
-the Z3 4.14.1 executable.
+**When to use one.** Use a proof for a decision in one small function: a
+threshold, label, status, eligibility rule or null case. Use a test or a
+`fast-check` property for lists, loops, dates, SQL, HTTP and rendering.
 
-With four or more CPUs the standalone Z3 batch overlaps LemmaScript and
-Dafny. Smaller hosts run the two checks in sequence. Dafny uses at most
-two workers. Both checks must succeed before verification continues.
+**Add a proof**
+
+1. Write down what the business rule says. Do not copy conditions from the
+   function, because a copy repeats its mistakes.
+2. Add an entry to [the proof registry](../scripts/proofs/rules.mjs), or the
+   module it imports for that area (`dashboard.mjs`, `http.mjs`, ...): the file,
+   the function with its parameters in order, and the postconditions. In these,
+   use the parameter names, and `outcome` for the return value. Write cutoffs
+   and labels as literals. Cover null inputs and ties.
+3. Raise `proofs.rules` in [test-budget.json](../test-setup/test-budget.json).
+4. Run `pnpm prove`.
+5. Keep one test of a caller that uses the result. Remove test cases that only
+   repeat the rule, and keep cases that also check something else.
+
+```js
+// `intelligence` is a path prefix from the top of the registry.
+rule(intelligence + 'movement-summary.ts', 'movementTone(gained, lost)', [
+  '(outcome === "positive") === (gained > lost)',
+  '(outcome === "negative") === (lost > gained)',
+  '(outcome === "neutral") === (gained === lost)',
+]),
+```
+
+The postconditions must leave one possible answer for every input. With only
+the first line above, a function that swaps "negative" and "neutral" would
+pass, so the runner rejects it.
+
+The runner reads constants from the production file, its relative imports and
+`@canonry/canonry-contracts`. A contract may name another proved function, such
+as `isRefreshKind(kind)`, because that function is pinned to its own contract.
+Contracts that name each other in a circle, and comparators, are refused. A
+quantifier binds its own variable: `exists(s: string, s in scopes && !(s in held))`.
+Some functions need an option in a last argument:
+
+| Option | Use it for | Example |
+|---|---|---|
+| `strings` | Named parameter types that are unions of strings | `{ strings: ['QueryWorkspace'] }` |
+| `output` | A return type that can be null or is an alias for a number | `{ output: 'string \| null' }` |
+| `defaults` | Parameter defaults, as written in the code | `{ defaults: { max: 'MAX_STARS' } }` |
+| `id` | A unique name when two proved functions share one | `{ id: 'pageScoreTone' }` |
+| `unique` | Sort comparators only, where any number with the right sign is correct | `{ unique: 'sign' }` |
+
+**Limits**
+
+- Dafny treats numbers as whole. The [JavaScript checker](#numbers) rechecks
+  numeric decisions over every finite double, so `score > 69` fails where
+  `score >= 70` is the rule, unless the function is listed as integral there.
+  `NaN`, infinity and overflow need the numeric registry or a test.
+- The function must be a top-level `function` with a return type, no generics
+  and no destructured parameters.
+- The body can use `const`, `if`, `switch`, conditional expressions,
+  comparisons and calls to other proved functions. Loops, `%`, `throw`,
+  `Number.isFinite`, reassigned variables and casts that could hide `null`
+  (anything but `as const` or a cast of a non-null value) are not supported.
+- A proof covers the function, not its callers or the stored data.
+
+If a function does not fit, keep ordinary tests. Change it only when the result
+is also clearer production code.
+
+**When it fails**
+
+| Message | What to do |
+|---|---|
+| `the code breaks this contract` | Compare both with the business rule. Fix the code, or update the contract if the rule changed and say so in the PR. |
+| `the contract allows two different answers` | Add postconditions. |
+| `The parameters are now` | Check the argument order at every caller, then update the entry. |
+| `PROOF_COUNT_CHANGED` | Restore the proof, or change `proofs` and explain why in the PR. |
+| `cannot be modelled`, `not supported` | Check the limits above. |
+| `the proof model X does not verify` | A [model](#models-beyond-the-registry) no longer matches the code it binds. Read its lemma. |
+| Any other `[prove] FAILED` line | A model's extractor no longer recognises the code. The message names the model file and line. |
+
+Never loosen a contract or delete a proof to get a passing run.
+
+**When it runs.** `pnpm check` runs the proofs if an uncommitted change touches
+a file with a proved function, `packages/contracts/src` or the proof code.
+`pnpm verify` and contributor CI always run them. The pre-commit hook does not,
+so run `pnpm prove` at final validation. To see whether a function is proved,
+run `pnpm proof:inventory` or search for its name under `scripts/proofs`.
+
+Z3 runs beside LemmaScript and Dafny on hosts with four or more CPUs; smaller
+hosts run them in sequence. Dafny uses at most two workers.
+
+`pnpm install` pins LemmaScript 0.6.23, which translates the production code.
+That translation is trusted. The first run downloads Dafny 4.11.0 with its
+solver, checks its SHA-256 and unpacks it into `node_modules/.cache`. This works
+on macOS arm64/x64, Linux x64 and Windows x64. Elsewhere or offline, set
+`DAFNY_PATH` to an installed Dafny 4.11.0 executable, and `Z3_PATH` to Z3
+4.14.1 if its `z3/bin` folder lacks the bundled solver.
+
+#### Numbers
+
+Dafny checks mathematical integers, strings, booleans, records, collections and
+optional values. The same extracted bodies with numeric scalar or flat record
+inputs also pass through the [JavaScript checker](../scripts/proofs/ecmascript.mjs).
+It rechecks postconditions over all finite binary64 inputs by default, including
+fractions and both zeros. For explicitly listed integral decisions, inputs are
+integers of magnitude at most 2^49 (2^39 for SERP and 2^46 for Labs cost inputs).
+It proves each reached arithmetic intermediate fits the JS safe-integer range.
+These limits are assumptions on callers. The checker distinguishes omitted
+values from null, respects short-circuit control flow and rejects an unguarded
+numeric operation on a missing value. An integer decision needs an integral
+business domain. Never use that setting to bypass a fractional counterexample.
+
+The [numeric registry](../scripts/proofs/numbers.mjs) checks
+selected production decisions separately with Z3 over every binary64 input,
+including infinities, signed zero and NaN. Division, `Math.round`, conversion
+through `toFixed(6)` and the call to percent-unit wire rounding are arbitrary
+fixed functions of their operands. This checks the guards, operands, scale
+and order of operations. It assumes the same primitive on both sides.
+The wire rounding implementation has its own scale and operation-order check.
+Translation is trusted. Keep executable checks for JS arithmetic outside
+that model, coercion, unsupported types, callers and persisted or transported
+data. Replace equivalent examples once the invariant covers them.
+
+#### Models beyond the registry
+
+A model is a hand-written Dafny lemma or Z3 claim that an extractor binds to
+the production loop, query or call chain. The one-answer check does not apply
+to it. When you add or change a model or its extractor, break the production
+code it binds once on purpose and check that `pnpm prove` fails. The number of
+inductive lemmas is budgeted as `proofs.lemmas` in
+[test-budget.json](../test-setup/test-budget.json).
 
 For GA acquisition the [grouping proof](../scripts/proofs/ga-grouping.dfy)
 checks dimension selection, deduplication, projection, and conservation of
@@ -491,38 +611,7 @@ show that trimming fractional zeros preserves the exact instant, compare
 arbitrary-length digit sequences and check both bounds against the stored
 millisecond grid. They start after parsing the UTC floor and fraction.
 
-Add an independent contract for the production function to
-[the proof registry](../scripts/proofs/rules.mjs). Write postconditions using the
-parameter names and `outcome` for the return value. Cover absence and ties.
-The runner reads the production body, binds referenced
-constants, widens string aliases and generates Dafny with one LemmaScript
-invocation. A single verifier run checks the generated postconditions. The
-registry covers scoring, movement, query reporting, attribution, eligibility,
-retry policy, crawl sizing, setup and dashboard thresholds.
-
-Dafny checks mathematical integers, strings, booleans, records, collections and
-optional values. The same extracted bodies with numeric scalar or flat record
-inputs also pass through the [JavaScript checker](../scripts/proofs/ecmascript.mjs).
-It rechecks postconditions over all finite binary64 inputs by default, including
-fractions and both zeros. For explicitly listed integral decisions, inputs are
-integers of magnitude at most 2^49 (2^39 for SERP and 2^46 for Labs cost inputs).
-It proves each reached arithmetic intermediate fits the JS safe-integer range.
-These limits are assumptions on callers. The checker distinguishes omitted
-values from null, respects short-circuit control flow and rejects an unguarded
-numeric operation on a missing value. An integer decision needs an integral
-business domain. Never use that setting to bypass a fractional counterexample.
-
-The [numeric registry](../scripts/proofs/numbers.mjs) checks
-selected production decisions separately with Z3 over every binary64 input,
-including infinities, signed zero and NaN. Division, `Math.round`, conversion
-through `toFixed(6)` and the call to percent-unit wire rounding are arbitrary
-fixed functions of their operands. This checks the guards, operands, scale
-and order of operations. It assumes the same primitive on both sides.
-The wire rounding implementation has its own scale and operation-order check.
-Translation is trusted. Keep executable checks for JS arithmetic outside
-that model, coercion, unsupported types, callers and persisted or transported
-data. Replace equivalent examples once the invariant covers them. No separate
-fault run is required.
+#### Finding proofs
 
 Use `pnpm proof:inventory` to find gaps by package. Run
 `pnpm --silent proof:inventory --json` for file, line, name, model and numeric bounds. This
@@ -533,13 +622,6 @@ separately under `php` with method, function and closure counts. A registered fu
 for other behavior, its callers or I/O. SQL predicate proofs do not mark a
 whole containing function as covered. The inventory extracts the bindings
 without running the solvers.
-
-For a single-connection route suite, seed a real server and database in
-`beforeAll` and use `useSharedRouteFixture` for per-test rollback and cleanup.
-Keep fresh identities for cached versions and stateful hosts. Exercise real
-upgrades from `createSchemaFixture(version)`, and keep file databases for
-commit visibility, multiple connections and restart. Use a shuffled run of
-the affected cases when validating a new shared fixture.
 
 ## Test Runner
 
@@ -610,8 +692,9 @@ pnpm check
 ```
 
 `pnpm check` and `pnpm lint:changed` lint staged, unstaged, and untracked JS/TS files using their working content.
+`pnpm check` also runs the [proofs](#formal-verification) when one of those files holds a proved function.
 They skip deleted files, symlinks, and files `.oxlintrc.json` ignores.
-They run oxlint's syntax rules and repository guards without type information. They do not run tests, builds, or code generation.
+The lint runs oxlint's syntax rules and repository guards without type information. They do not run tests, builds, or code generation.
 They cover local changes, not every committed change on the branch. Contributor CI checks the full workspace; owner changes require local validation.
 `pnpm lint` runs one type-aware oxlint pass over the paths declared by each package’s lint script. Package-level lint still works independently. Unsupported scripts stop the workspace run so a new path or flag cannot silently lose coverage. Neither lint mode caches results.
 
@@ -712,7 +795,7 @@ Full workspace checks also run in contributor CI after submission.
 
 Follow the [final commit rule](#fast-local-checks) for local validation.
 
-1. Run `pnpm check` before committing. Run affected package tests, typechecks, and type-aware lint at final validation. Cover meaningful invalid, boundary, and permission cases; broaden validation for shared runtime, contracts, dependencies, migrations, and authorization changes.
+1. Run `pnpm check` before committing. Run `pnpm prove` and affected package tests, typechecks, and type-aware lint at final validation. Cover meaningful invalid, boundary, and permission cases; broaden validation for shared runtime, contracts, dependencies, migrations, and authorization changes.
 2. Build the affected surface and smoke its actual behavior through the relevant API, CLI, MCP, or browser. Packaging changes require a packed install smoke check; database changes require applicable fresh-install and upgrade migration checks.
 3. Run the applicable SDK and plugin drift checks. Regenerate from the source and review the generated changes. Keep the drift checks in place.
 4. Fetch the latest PR target, integrate upstream changes, inspect the complete target-to-head diff, and resolve conflicts. At final validation, rerun only checks whose inputs changed.

@@ -462,6 +462,10 @@ describe('Webflow connections and project isolation under a base path', () => {
 
   it('disconnects idempotently without dialing providers or clearing another project', async () => {
     const { app, admin, credentials } = fixture
+    // A project recreated under an old name must not read Webflow with the deleted project's token.
+    credentials.set('test', record('deleted-project-id'))
+    expect((await app.inject({ method: 'GET', url: `${BASE}/status`, headers: admin })).json().connected).toBe(false)
+    expect(provider).not.toHaveBeenCalled()
     credentials.set('test', record())
     credentials.set('other', record(OTHER_PROJECT_ID, OTHER_TOKEN))
 

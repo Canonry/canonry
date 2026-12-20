@@ -228,6 +228,11 @@ test('one branded sentiment value aligns with the other stats and keeps help out
   expect(metric.textContent).not.toContain('Unavailable')
   expect(metric.textContent).not.toContain('judged')
   expect(metric.querySelectorAll('.metric-inline-value')).toHaveLength(1)
+  // Rows without a sentiment figure keep an empty cell, or their Mentioned value shifts a column.
+  const cells = [...doc.querySelectorAll('.project-row')].map(entry => entry.querySelectorAll(':scope > .project-row-stat').length)
+  expect(cells).toEqual([3, 3, 3])
+  const placeholders = [...doc.querySelectorAll('[data-sentiment-placeholder]')]
+  expect(placeholders.map(cell => [cell.getAttribute('aria-hidden'), cell.textContent])).toEqual([['true', ''], ['true', '']])
 })
 
 test('below 10 branded ratings the value reads "too few", as the Tone card does, whatever overall counts', async () => {

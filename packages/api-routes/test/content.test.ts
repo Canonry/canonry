@@ -359,8 +359,14 @@ describe('content routes', () => {
     }
 
     it('puts the aggregator-dominated target last and filters by the same classification', async () => {
-      const { projectId } = seedProject(db)
+      const { projectId, latestRunId } = seedProject(db)
       classify(projectId, 'crm-directory.example', 'ota-aggregator')
+      // Enough demand to outscore both ownable targets, so score order alone would put it first.
+      db.insert(gscSearchData).values({
+        id: crypto.randomUUID(), projectId, syncRunId: latestRunId, date: '2026-04-01',
+        query: 'best crm for saas', page: '/', impressions: 5_000_000, clicks: 10, ctr: '0.000002', position: '40',
+        createdAt: new Date().toISOString(),
+      }).run()
       const read = async (filter = '') => {
         const res = await app.inject({ method: 'GET', url: `/projects/example/content/targets${filter}` })
         expect(res.statusCode).toBe(200)
@@ -369,6 +375,7 @@ describe('content routes', () => {
       const targets = await read()
       expect(targets.map(target => target.winnabilityClass)).toEqual(['ownable', 'ownable', 'ceded'])
       expect(targets[2]!.query).toBe('best crm for saas')
+      expect(targets[2]!.score).toBeGreaterThan(Math.max(targets[0]!.score, targets[1]!.score))
       // Four of the six source links point to the aggregator.
       expect(targets[2]!.winnability).toBeCloseTo(1 - 4 / 6, 5)
       const queries = (rows: typeof targets) => rows.map(row => row.query)
@@ -986,18 +993,20 @@ describe('content routes', () => {
         updatedAt: now,
       }).run()
 
-      const exampleTargets = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
-      const exampleRef = JSON.parse(exampleTargets.payload).targets[0].targetRef
-
-      await app.inject({
-        method: 'POST',
-        url: '/projects/example/content/dismissals',
-        headers: { 'content-type': 'application/json' },
-        payload: JSON.stringify({ targetRef: exampleRef }),
+      const refs = async (): Promise<string[]> => (await app.inject({ method: 'GET', url: '/projects/example/content/targets' }))
+        .json().targets.map((target: { targetRef: string }) => target.targetRef)
+      const dismiss = (project: string, targetRef: string) => app.inject({
+        method: 'POST', url: `/projects/${project}/content/dismissals`, payload: { targetRef },
       })
+      const before = await refs()
+      const ref = before[0]!
 
-      const otherDismissals = await app.inject({ method: 'GET', url: '/projects/other/content/dismissals' })
-      expect(JSON.parse(otherDismissals.payload).dismissals).toEqual([])
+      // The same ref dismissed elsewhere hides nothing here, in the list or in the targets.
+      expect((await dismiss('other', ref)).statusCode).toBeLessThan(300)
+      expect((await app.inject({ method: 'GET', url: '/projects/example/content/dismissals' })).json().dismissals).toEqual([])
+      expect(await refs()).toEqual(before)
+      expect((await dismiss('example', ref)).statusCode).toBeLessThan(300)
+      expect(await refs()).toEqual(before.filter(other => other !== ref))
     })
   })
 })

@@ -16,7 +16,7 @@
     "prove": "node --import tsx scripts/prove.mjs",
     "proof:inventory": "node --import tsx scripts/proofs/inventory.mjs",
     "test:tooling": "vitest run --config vitest.package.config.ts",
-    "check": "node scripts/lint-changed.mjs",
+    "check": "node scripts/lint-changed.mjs && node scripts/prove-changed.mjs",
     "lint:changed": "node scripts/lint-changed.mjs",
     "lint:staged": "node scripts/lint-changed.mjs --staged",
     "lint": "node scripts/lint-workspace.mjs",

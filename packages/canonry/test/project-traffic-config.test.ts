@@ -85,4 +85,13 @@ test('switching a Cloud Run project to OAuth drops its old service key and keeps
       privateKey: '-----BEGIN PRIVATE KEY-----\nMIIE...\n-----END PRIVATE KEY-----',
     },
   })
+
+  // A failed save must leave the running server on the credentials that are still on disk.
+  const config: CanonryConfig = { apiUrl: 'http://localhost:4100', database: ':memory:', apiKey: 'cnry_test' }
+  const saved: CloudRunConnectionConfigEntry = { ...timestamps, projectName: 'site', gcpProjectId: 'gcp', authMode: 'oauth', refreshToken: 'on-disk' }
+  upsertCloudRunConnection(config, structuredClone(saved))
+  const failToSave = () => { throw new Error('disk full') }
+  expect(() => upsertCloudRunConnection(config, { ...saved, refreshToken: 'unsaved' }, failToSave)).toThrow('disk full')
+  expect(() => removeCloudRunConnection(config, 'site', failToSave)).toThrow('disk full')
+  expect(getCloudRunConnection(config, 'site')).toStrictEqual(saved)
 })

@@ -37,6 +37,7 @@ const nodeCandidates = [
   'test/site-graph-sigma-adapter.test.ts',
   'test/site-health-paths.test.ts',
   'test/social-source-label.test.ts',
+  'test/source-markup.test.ts',
   'test/sparkline.test.tsx',
   'test/stacked-chart-rows.test.ts',
   'test/traffic-event-filter.test.ts',

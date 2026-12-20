@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
   ANSWER_SOURCE_MAX_EXCERPTS,
@@ -86,6 +87,7 @@ for (const { definition, fixtures } of SUITES) {
   describe(`answer service conformance: ${descriptor.id}`, () => {
     it('satisfies every descriptor rule', () => {
       expect(answerServiceDescriptorProblems(descriptor)).toEqual([])
+      expect(existsSync(new URL(`../../../${descriptor.docsPath}`, import.meta.url)), descriptor.docsPath).toBe(true)
     })
 
     it('is never selected implicitly and its connection is never a target', () => {

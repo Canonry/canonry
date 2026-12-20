@@ -34,10 +34,11 @@ function seedRun(db: Ctx['db'], projectId: string, queryId: string, opts: {
   trigger: 'manual' | 'probe'
   mentioned: boolean
   cited: boolean
+  status?: 'completed' | 'failed'
 }) {
   const runId = crypto.randomUUID()
   db.insert(runs).values({
-    id: runId, projectId, kind: 'answer-visibility', status: 'completed',
+    id: runId, projectId, kind: 'answer-visibility', status: opts.status ?? 'completed',
     trigger: opts.trigger, createdAt: opts.createdAt, finishedAt: opts.createdAt,
   }).run()
   db.insert(querySnapshots).values({
@@ -72,6 +73,8 @@ beforeAll(async () => {
   // June: one real run (mentioned) + one PROBE run (NOT mentioned) — the probe must be excluded.
   seedRun(db, projectId, queryId, { createdAt: '2026-06-10T12:00:00.000Z', trigger: 'manual', mentioned: true, cited: true })
   seedRun(db, projectId, queryId, { createdAt: '2026-06-11T12:00:00.000Z', trigger: 'probe', mentioned: false, cited: false })
+  // A failed sweep keeps the answers it saved, but it is not one of the month's sweeps.
+  seedRun(db, projectId, queryId, { createdAt: '2026-06-12T12:00:00.000Z', trigger: 'manual', mentioned: false, cited: false, status: 'failed' })
 
   ctx = { app, db, projectId, queryId }
 })
@@ -81,16 +84,16 @@ useSharedRouteFixture(() => ctx)
 const get = (url: string) => ctx.app.inject({ method: 'GET', url })
 
 describe('GET /visibility-compare', () => {
-  it('excludes probe runs from the compared counts', async () => {
+  it('excludes probe and failed runs from the compared counts', async () => {
     const res = await get('/api/v1/projects/cmp/visibility-compare?from=2026-05&to=2026-06')
     expect(res.statusCode).toBe(200)
     const dto = JSON.parse(res.payload)
     const mentionRate = dto.metrics.find((m: { key: string }) => m.key === 'mention-rate')
-    // June has 1 real (mentioned) + 1 probe (not mentioned). If the probe leaked
-    // in, checked=2 and point=0.5. Probe excluded => checked=1, point=1.
+    // June has 1 real (mentioned) + 1 probe and 1 failed run (not mentioned). If either
+    // leaked in, checked=2 and point=0.5. Both excluded => checked=1, point=1.
     expect(mentionRate.to.denominator).toBe(1)
     expect(mentionRate.to.point).toBe(1)
-    expect(dto.to.runCount).toBe(1) // the probe run is not counted
+    expect(dto.to.runCount).toBe(1) // neither the probe nor the failed run is counted
   })
 
   it('counts a tracked shared host in Simple cited share only for a co-cited sibling', async () => {

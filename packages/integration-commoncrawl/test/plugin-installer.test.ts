@@ -33,12 +33,12 @@ async function writeInstalledModule(directory: string, body = 'module.exports = 
 
 const BROKEN = "throw new Error('Cannot find module @duckdb/node-bindings-linux-x64')"
 
-function mockInstall(installation?: () => Promise<void>): void {
+function mockInstall(installation?: () => Promise<void>, outcome: number | NodeJS.ErrnoException = 0): void {
   spawnMock.mockImplementation(() => {
     const completion = installation?.() ?? Promise.resolve()
     return {
-      on(event: string, callback: (code: number) => void) {
-        if (event === 'exit') void completion.then(() => callback(0))
+      on(event: string, callback: (outcome: number | NodeJS.ErrnoException) => void) {
+        if (event === (typeof outcome === 'number' ? 'exit' : 'error')) void completion.then(() => callback(outcome))
         return this
       },
       stdout: null,
@@ -98,6 +98,18 @@ describe('installDuckdb', () => {
     await expect(installDuckdb({ pluginDir })).rejects.toMatchObject({
       code: 'MISSING_DEPENDENCY',
       details: { pluginDir, cause: 'Cannot find module @duckdb/node-bindings-linux-x64' },
+    })
+  })
+
+  test.skipIf(process.platform === 'win32')('reports a failed install and a missing package manager instead of success', async () => {
+    // A loadable copy on disk must not hide the failed exit.
+    mockInstall(() => writeInstalledModule(pluginDir), 1)
+    await expect(installDuckdb({ pluginDir })).rejects.toThrow('npm install exited with code 1')
+
+    await fs.rm(path.join(pluginDir, 'node_modules'), { recursive: true })
+    mockInstall(undefined, Object.assign(new Error('spawn npm ENOENT'), { code: 'ENOENT' }))
+    await expect(installDuckdb({ pluginDir })).rejects.toMatchObject({
+      code: 'MISSING_DEPENDENCY', message: expect.stringContaining('npm was not found') as string,
     })
   })
 })

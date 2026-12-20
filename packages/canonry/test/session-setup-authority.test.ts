@@ -327,8 +327,9 @@ describe('first-run POST /session/setup authority', () => {
       { name: 'Forwarded is present', headers: { host: '127.0.0.1:4100', forwarded: 'for=203.0.113.9;proto=https' } },
       { name: 'X-Forwarded-Host is present', headers: { ...LOCAL_LOOKING, 'x-forwarded-host': PUBLIC_HOST } },
       { name: 'X-Forwarded-Proto is present', headers: { ...LOCAL_LOOKING, 'x-forwarded-proto': 'https' } },
-      // Any other X-Forwarded-* header, such as a sub-path middleware's prefix.
+      // Any other X-Forwarded-* header, named in the code or not. A proxy may add only one.
       { name: 'X-Forwarded-Prefix is present', headers: { ...LOCAL_LOOKING, 'x-forwarded-prefix': '/canonry' } },
+      { name: 'X-Forwarded-Port is present', headers: { ...LOCAL_LOOKING, 'x-forwarded-port': '443' } },
       { name: 'X-Real-IP is present', headers: { ...LOCAL_LOOKING, 'x-real-ip': '203.0.113.9' } },
       { name: 'Via is present', headers: { ...LOCAL_LOOKING, via: '1.1 edge-proxy' } },
       { name: 'CF-Connecting-IP is present', headers: { ...LOCAL_LOOKING, 'cf-connecting-ip': '203.0.113.9' } },

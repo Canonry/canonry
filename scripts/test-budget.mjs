@@ -1,6 +1,6 @@
 // The aggregate CI job needs only Node. Each supported Node version runs the
 // same files, so check its six shards together, never sum across versions.
-import { readFileSync, readdirSync } from 'node:fs'
+import { readFileSync, readdirSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -109,7 +109,8 @@ export function enforceBudget(reports, versions, shardCount) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Node resolves links in import.meta.url but not in argv. Comparing them raw would skip the check and exit 0.
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const [dir, count, ...versions] = process.argv.slice(2)
   if (!dir || !versions.length || !(Number(count) > 0)) throw new Error('Expected a report directory, shard count and Node versions')
   const reports = readdirSync(dir).map(subdir => readJSON(join(dir, subdir, 'test-budget-report.json')))

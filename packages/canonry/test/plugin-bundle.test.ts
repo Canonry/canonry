@@ -52,6 +52,9 @@ describe('native Canonry plugin bundle', () => {
     }
     const server = readJson<{ mcpServers: { canonry: unknown } }>(path.join(pluginRoot, '.mcp.json'))
     expect(server.mcpServers.canonry).toEqual({ command: 'canonry-mcp', args: [] })
+    // Hermes runs write-capable tools without asking unless the server is declared untrusted.
+    const portable = readJson<{ extensions: Record<string, { servers: Record<string, { trust: string }> }> }>(path.join(pluginRoot, 'plugin.json'))
+    expect(portable.extensions['com.nousresearch.hermes']!.servers).toEqual({ canonry: { trust: 'untrusted' } })
   })
 
   it('bundles Agent Skills-compliant frontmatter', () => {

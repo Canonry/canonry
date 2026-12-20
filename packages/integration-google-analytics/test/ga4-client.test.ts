@@ -539,6 +539,14 @@ describe('GA4 retry on transient errors', () => {
       name: 'GA4ApiError', status: 400, message: 'GA4 API error (400): Bad request containing ***',
     })
     expect(fetchSpy).toHaveBeenCalledTimes(1)
+
+    // A permission denial builds its message separately.
+    fetchSpy.mockImplementation(async () => Response.json({ error: { message: 'denied for fake-token' } }, { status: 403 }))
+    const denied = verifyConnectionWithToken('fake-token', '123456').catch((error: unknown) => error)
+    await vi.runAllTimersAsync()
+    expect(await denied).toMatchObject({
+      status: 403, message: 'GA4 API authentication failed — check service account permissions. denied for ***',
+    })
   })
 
   it('sanitizes the access token from the error details on batch report failure', async () => {
