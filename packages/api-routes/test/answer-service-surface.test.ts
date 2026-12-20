@@ -5,7 +5,8 @@ import Fastify from 'fastify'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { answerServiceCatalogFields, settingsDtoSchema } from '@canonry/canonry-contracts'
-import { apiKeys, createClient, migrate, projects, queries, researchRunQueries, researchRuns } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, projects, queries, researchRunQueries, researchRuns } from '@canonry/canonry-db'
 import { createFakeAnswerServiceAdapter, FAKE_SERVICE_ID, fakeServiceDescriptor } from '@canonry/canonry-provider-answer-services/testing'
 import { apiRoutes, type ApiRoutesOptions } from '../src/index.js'
 import type { ProviderAdapterInfo } from '../src/settings.js'
@@ -36,7 +37,7 @@ afterEach(() => cleanups.splice(0).forEach(fn => fn()))
 
 async function harness(options: Partial<ApiRoutesOptions> & { projectProviders?: string[] } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-answer-service-'))
-  const db = createClient(path.join(dir, 'test.db')); migrate(db)
+  const db = createTestDatabase(path.join(dir, 'test.db'));
   const now = new Date().toISOString()
   db.insert(projects).values({ id: 'alpha', name: 'alpha', displayName: 'Alpha', canonicalDomain: 'alpha.example', country: 'US', language: 'en', providers: options.projectProviders ?? [], createdAt: now, updatedAt: now }).run()
   const onProviderUpdate = vi.fn((name: string) => ({ name, configured: true }))
@@ -113,7 +114,7 @@ describe('project engine selection', () => {
 
   it('needs settings authority to add a profile, like choosing an OpenRouter model', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-answer-service-scope-'))
-    const db = createClient(path.join(dir, 'test.db')); migrate(db)
+    const db = createTestDatabase(path.join(dir, 'test.db'));
     const now = new Date().toISOString()
     db.insert(projects).values({ id: 'alpha', name: 'alpha', displayName: 'Alpha', canonicalDomain: 'alpha.example', country: 'US', language: 'en', providers: ['openai'], createdAt: now, updatedAt: now }).run()
     db.insert(apiKeys).values({ id: 'k', name: 'writer', keyHash: hashApiKey('cnry_writer'), keyPrefix: 'cnry_wri', scopes: ['projects.write'], createdAt: now }).run()

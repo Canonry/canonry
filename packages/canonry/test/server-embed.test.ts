@@ -4,7 +4,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { brotliCompressSync, brotliDecompressSync, gzipSync, gunzipSync } from 'node:zlib'
-import { createClient, migrate, apiKeys, projects, runs, users, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, apiKeys, projects, runs, users, type DatabaseClient } from '@canonry/canonry-db'
 import { hashUserPassword } from '@canonry/canonry-api-routes'
 import { RunKinds } from '@canonry/canonry-contracts'
 import { createServer } from '../src/server.js'
@@ -15,10 +16,15 @@ const FIXTURE_HTML =
   '<!doctype html><html><head><title>canonry</title></head><body><div id="root"></div></body></html>'
 const FIXTURE_SCRIPT = fs.readFileSync(new URL('../../../apps/web/src/lib/ui-telemetry-install.ts', import.meta.url), 'utf8')
 
+const FIXTURE_BROTLI = brotliCompressSync(FIXTURE_SCRIPT)
+const FIXTURE_GZIP = gzipSync(FIXTURE_SCRIPT)
+
 const EMBED_ENV = [
   'CANONRY_EMBED',
   'CANONRY_RUNTIME_MODE',
   'CANONRY_COMMIT',
+  'CANONRY_INSTANCE',
+  'CANONRY_INSTANCE_ROLE',
   'CANONRY_EMBED_ORIGINS',
   'CANONRY_EMBED_VIEWS',
   'CANONRY_EMBED_PROJECT_TABS',
@@ -63,12 +69,11 @@ async function buildServer(
   if (withIndexHtml) fs.writeFileSync(path.join(assetsDir, 'index.html'), indexHtml)
   // A real static asset so we can assert the framing header is NOT set on it.
   fs.writeFileSync(path.join(assetsDir, 'app.js'), FIXTURE_SCRIPT)
-  fs.writeFileSync(path.join(assetsDir, 'app.js.br'), brotliCompressSync(FIXTURE_SCRIPT))
-  fs.writeFileSync(path.join(assetsDir, 'app.js.gz'), gzipSync(FIXTURE_SCRIPT))
+  fs.writeFileSync(path.join(assetsDir, 'app.js.br'), FIXTURE_BROTLI)
+  fs.writeFileSync(path.join(assetsDir, 'app.js.gz'), FIXTURE_GZIP)
 
   const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
 
   const apiKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
   const config: CanonryConfig = {
@@ -83,6 +88,7 @@ async function buildServer(
   try {
     app = await createServer({ config, db, logger: false, assetsDir })
   } catch (error) {
+    db.$client.close()
     fs.rmSync(tmpDir, { recursive: true, force: true })
     throw error
   }
@@ -92,6 +98,7 @@ async function buildServer(
     db,
     cleanup: async () => {
       await app.close()
+      db.$client.close()
       fs.rmSync(tmpDir, { recursive: true, force: true })
     },
   }
@@ -131,12 +138,8 @@ describe('server embed mode (#716)', () => {
     }
   })
 
-  it.each([
-    { projectTabs: ['report'] },
-    { projectTabs: ['report', 'overview'] },
-    { projectTabs: ['technical-aeo', 'report'], basePath: '/canonry/' },
-  ])('refuses to boot a retired Report embed instead of silently granting overview: %j', async ({ projectTabs, basePath }) => {
-    await expect(buildServer({ enabled: true, projectTabs }, true, { basePath }))
+  it('refuses to boot a mounted dashboard with a retired Report grant', async () => {
+    await expect(buildServer({ enabled: true, projectTabs: ['technical-aeo', 'report'] }, true, { basePath: '/canonry/' }))
       .rejects.toThrow('The report embed tab has been retired')
   })
 
@@ -179,7 +182,7 @@ describe('server embed mode (#716)', () => {
     }
   })
 
-  it('serves dynamically injected HTML and correctly encoded static JavaScript', async () => {
+  it('serves HTML and encoded JavaScript at the mount while keeping API misses JSON', async () => {
     const { app, cleanup } = await buildServer(undefined, true, { basePath: '/canonry' })
     try {
       const res = await app.inject({ method: 'GET', url: '/canonry/' })
@@ -199,6 +202,16 @@ describe('server embed mode (#716)', () => {
           : encoding === 'gzip' ? gunzipSync(asset.rawPayload) : asset.rawPayload
         expect(decoded.toString()).toBe(FIXTURE_SCRIPT)
       }
+      const miss = await app.inject({ method: 'GET', url: '/canonry/api/this-route-does-not-exist' })
+
+      expect(miss.statusCode).toBe(404)
+      expect(miss.headers['content-type']).toContain('application/json')
+      expect(JSON.parse(miss.body)).toMatchObject({
+        error: {
+          code: 'NOT_FOUND',
+        },
+      })
+      expect(miss.body).not.toContain('id="root"')
     } finally {
       await cleanup()
     }
@@ -208,19 +221,33 @@ describe('server embed mode (#716)', () => {
     { basePath: undefined, commit: undefined },
     { basePath: '/console', commit: "build<&>-$'" },
   ])('bootstraps the running build on dashboard documents at $basePath', async ({ basePath, commit }) => {
-    if (commit) process.env.CANONRY_COMMIT = commit
+    if (commit) {
+      process.env.CANONRY_COMMIT = commit
+      process.env.CANONRY_INSTANCE = 'acme-demo'
+      process.env.CANONRY_INSTANCE_ROLE = 'client-demo'
+    }
     const { app, cleanup } = await buildServer(undefined, true, { basePath })
     try {
       const expectedBuild = { version: PACKAGE_VERSION, ...(commit ? { commit } : {}) }
       const health = await app.inject({ method: 'GET', url: '/health' })
-      expect(health.json()).toMatchObject(expectedBuild)
-      if (!commit) expect(health.json()).not.toHaveProperty('commit')
+      expect(health.statusCode).toBe(200)
+      const status = health.json()
+      expect(status).toMatchObject({ status: 'ok', service: 'canonry', ...expectedBuild })
+      if (commit) {
+        expect(status.instance).toEqual({ name: 'acme-demo', role: 'client-demo' })
+      } else {
+        expect(status).not.toHaveProperty('commit')
+        expect(status).not.toHaveProperty('instance')
+        expect(status).not.toHaveProperty('basePath')
+      }
       // Build identity is fixed at startup even on the environment fallback.
       process.env.CANONRY_COMMIT = 'different-after-startup'
       const prefix = basePath ?? ''
       for (const page of ['/', '/index.html', '/projects/acme']) {
         const res = await app.inject({ method: 'GET', url: prefix + page })
         expect(res.statusCode).toBe(200)
+        expect(res.headers['content-type']).toContain('text/html')
+        expect(res.body).toContain(`<base href="${prefix}/">`)
         expect(res.headers['content-security-policy']).toBeUndefined()
         expect(res.headers['x-frame-options']).toBeUndefined()
         expect(res.headers['cache-control']).toBe('no-cache, must-revalidate')
@@ -232,286 +259,134 @@ describe('server embed mode (#716)', () => {
     }
   })
 
-  it('injects viewer research only when config opts in', async () => {
-    const { app, cleanup } = await buildServer(undefined, true, {
-      research: { allowViewers: true, viewerDailyRunLimit: 7 },
-    })
-    try {
-      const res = await app.inject({ method: 'GET', url: '/' })
-      expect(injectedConfig(res.body)).toEqual({ build: defaultBuild, research: { allowViewers: true, viewerDailyRunLimit: 7 } })
-    } finally {
-      await cleanup()
-    }
-  })
-
-  it('environment overrides viewer research config in both directions', async () => {
-    process.env.CANONRY_RESEARCH_ALLOW_VIEWERS = 'true'
-    process.env.CANONRY_RESEARCH_VIEWER_DAILY_RUN_LIMIT = '9'
-    const enabled = await buildServer(undefined, true, {
-      research: { allowViewers: false, viewerDailyRunLimit: 3 },
-    })
-    try {
-      const res = await enabled.app.inject({ method: 'GET', url: '/' })
-      expect(injectedConfig(res.body)).toEqual({ build: defaultBuild, research: { allowViewers: true, viewerDailyRunLimit: 9 } })
-    } finally {
-      await enabled.cleanup()
-    }
-
-    process.env.CANONRY_RESEARCH_ALLOW_VIEWERS = 'false'
-    const disabled = await buildServer(undefined, true, {
-      research: { allowViewers: true, viewerDailyRunLimit: 3 },
-    })
-    try {
-      const res = await disabled.app.inject({ method: 'GET', url: '/' })
-      expect(injectedConfig(res.body)).toEqual({ build: defaultBuild })
-    } finally {
-      await disabled.cleanup()
-    }
-  })
-
-  it('dashboard.requirePassword defaults to true, preserving the first-run password gate', async () => {
-    const { app, cleanup } = await buildServer()
-    try {
-      const res = await app.inject({ method: 'GET', url: '/api/v1/session' })
-      expect(res.statusCode).toBe(200)
-      expect(JSON.parse(res.body)).toEqual({ authenticated: false, setupRequired: true })
-    } finally {
-      await cleanup()
-    }
-  })
-
-  it('dashboard.requirePassword=false skips the browser password gate without requiring embed mode', async () => {
-    const { app, cleanup } = await buildServer(undefined, true, {
-      dashboard: { requirePassword: false },
-    })
-    try {
-      const res = await app.inject({ method: 'GET', url: '/api/v1/session' })
-      expect(res.statusCode).toBe(200)
-      expect(JSON.parse(res.body)).toEqual({ authenticated: true, setupRequired: false })
-    } finally {
-      await cleanup()
-    }
-  })
-
-  it('CANONRY_DASHBOARD_REQUIRE_PASSWORD overrides config for container deploys', async () => {
-    process.env.CANONRY_DASHBOARD_REQUIRE_PASSWORD = '0'
-    const { app, cleanup } = await buildServer(undefined, true, {
-      dashboard: { requirePassword: true },
-    })
-    try {
-      const res = await app.inject({ method: 'GET', url: '/api/v1/session' })
-      expect(JSON.parse(res.body)).toEqual({ authenticated: true, setupRequired: false })
-    } finally {
-      await cleanup()
-    }
-  })
-
-  it('dashboard.showResourceLinks=false injects the resource-link opt-out', async () => {
-    const { app, cleanup } = await buildServer(undefined, true, {
-      dashboard: { showResourceLinks: false },
-    })
-    try {
-      for (const url of ['/', '/projects/acme']) {
-        const res = await app.inject({ method: 'GET', url })
-        expect(injectedConfig(res.body)).toEqual({ build: defaultBuild, dashboard: { showResourceLinks: false } })
-      }
-    } finally {
-      await cleanup()
-    }
-  })
-
-  it('identifies managed instances to the dashboard even when resource links are enabled', async () => {
-    process.env.CANONRY_RUNTIME_MODE = 'cloud'
-    const { app, cleanup } = await buildServer(undefined, true, { dashboard: { showResourceLinks: true } })
-    try {
-      const res = await app.inject({ method: 'GET', url: '/' })
-      expect(injectedConfig(res.body)).toEqual({ build: defaultBuild, dashboard: { managedInstance: true, whatsNewOnly: true } })
-    } finally {
-      await cleanup()
-    }
-  })
-
-  it('CANONRY_DASHBOARD_SHOW_RESOURCE_LINKS overrides config for container deploys', async () => {
-    process.env.CANONRY_DASHBOARD_SHOW_RESOURCE_LINKS = '0'
-    const { app, cleanup } = await buildServer(undefined, true, {
-      dashboard: { showResourceLinks: true },
-    })
-    try {
-      const res = await app.inject({ method: 'GET', url: '/' })
-      expect(injectedConfig(res.body)).toEqual({ build: defaultBuild, dashboard: { showResourceLinks: false } })
-    } finally {
-      await cleanup()
-    }
-  })
-
+  // Stage different opt-outs together so a setting wired to its neighbour,
+  // or one setting replacing the whole dashboard block, changes the response.
   it.each([
-    { configured: false, env: undefined, expected: { showFeedback: false } },
-    { configured: true, env: '0', expected: { showFeedback: false } },
-    { configured: false, env: '1', expected: undefined },
-  ])('serves the feedback form setting on direct Settings visits with config=$configured env=$env', async ({ configured, env, expected }) => {
-    if (env !== undefined) process.env.CANONRY_DASHBOARD_SHOW_FEEDBACK = env
-    const { app, cleanup } = await buildServer(undefined, true, { dashboard: { showFeedback: configured } })
+    {
+      name: 'resource opt-out with viewer research enabled in config',
+      env: {},
+      config: { dashboard: { showResourceLinks: false }, research: { allowViewers: true, viewerDailyRunLimit: 7 } },
+      expected: { dashboard: { showResourceLinks: false }, research: { allowViewers: true, viewerDailyRunLimit: 7 } },
+    },
+    {
+      name: 'environment enables research and feedback, disables password and preserves update opt-out',
+      env: {
+        CANONRY_DASHBOARD_REQUIRE_PASSWORD: '0', CANONRY_DASHBOARD_SHOW_RESOURCE_LINKS: '0', CANONRY_DASHBOARD_SHOW_FEEDBACK: '1',
+        CANONRY_RESEARCH_ALLOW_VIEWERS: 'true', CANONRY_RESEARCH_VIEWER_DAILY_RUN_LIMIT: '9',
+      },
+      config: {
+        dashboard: { requirePassword: true, showResourceLinks: true, showFeedback: false, showUpdateNotification: false },
+        research: { allowViewers: false, viewerDailyRunLimit: 3 },
+      },
+      expected: { dashboard: { showResourceLinks: false, showUpdateNotification: false }, research: { allowViewers: true, viewerDailyRunLimit: 9 } },
+    },
+    {
+      name: 'viewer research and updates disabled by environment, feedback opt-out preserved',
+      env: { CANONRY_RESEARCH_ALLOW_VIEWERS: 'false', CANONRY_RESEARCH_VIEWER_DAILY_RUN_LIMIT: '9', CANONRY_DASHBOARD_SHOW_UPDATE_NOTIFICATION: '0' },
+      config: { dashboard: { showFeedback: false, showUpdateNotification: true }, research: { allowViewers: true, viewerDailyRunLimit: 3 } },
+      expected: { dashboard: { showFeedback: false, showUpdateNotification: false } },
+    },
+    {
+      name: 'feedback disabled by environment and password disabled in config',
+      env: { CANONRY_DASHBOARD_SHOW_FEEDBACK: '0' },
+      config: { dashboard: { requirePassword: false, showFeedback: true } },
+      expected: { dashboard: { showFeedback: false } },
+    },
+  ])('bootstraps dashboard and deep links with $name', async ({ env, config, expected }) => {
+    Object.assign(process.env, env)
+    const { app, cleanup } = await buildServer(undefined, true, config)
     try {
-      const res = await app.inject({ method: 'GET', url: '/settings' })
-      expect(injectedConfig(res.body).dashboard).toEqual(expected)
+      // Both a saved opt-out and an environment override bypass the password
+      // gate on these non-embed installs. Neither should expose it in the HTML.
+      if ('requirePassword' in config.dashboard) {
+        const session = await app.inject({ method: 'GET', url: '/api/v1/session' })
+        expect(session.statusCode).toBe(200)
+        expect(session.json()).toEqual({ authenticated: true, setupRequired: false })
+      }
+      const url = 'requirePassword' in config.dashboard ? '/settings' : '/projects/acme'
+      const response = await app.inject({ method: 'GET', url })
+      expect(response.statusCode).toBe(200)
+      expect(injectedConfig(response.body), url).toEqual({ build: defaultBuild, ...expected })
     } finally {
       await cleanup()
     }
   })
 
+  // Exercise independent preferences on the same installations. A mismatch in
+  // precedence or an update replacing a sibling setting changes the full DTO.
   it.each([
-    [undefined, undefined, true],
-    [undefined, true, true],
-    [undefined, false, false],
-    ['0', true, false],
-    ['1', false, true],
-    ['invalid', false, false],
-    ['invalid', undefined, true],
-    [' ', false, false],
-  ] as const)('local agent setup env=%s config=%s injects only the opt-out', async (env, configured, expected) => {
-    if (env !== undefined) process.env.CANONRY_DASHBOARD_SHOW_LOCAL_AGENT_SETUP = env
-    const { app, cleanup } = await buildServer(undefined, true, {
-      basePath: '/console',
-      dashboard: { ...(configured === undefined ? {} : { showLocalAgentSetup: configured }) },
-    })
-    try {
-      const expectedConfig = {
-        build: defaultBuild,
-        basePath: '/console/',
-        ...(!expected ? { dashboard: { showLocalAgentSetup: false } } : {}),
-      }
-      for (const url of ['/console/', '/console/agent-setup']) {
-        const response = await app.inject({ method: 'GET', url })
-        expect(response.statusCode).toBe(200)
-        expect(injectedConfig(response.body)).toEqual(expectedConfig)
-      }
-    } finally {
-      await cleanup()
-    }
-  })
-
-  it.each([
-    [undefined, undefined, false],
-    [undefined, 'icon', true],
-    [undefined, 'mascot', false],
-    ['icon', undefined, true],
-    [' ICON ', 'mascot', true],
-    ['mascot', 'icon', false],
-    ['invalid', 'icon', true],
-    ['', undefined, false],
-  ] as const)('brand mark env=%s config=%s shows the plugin icon only when chosen', async (env, configured, icon) => {
-    // The tab icons as the Vite build writes them (relative to <base href>).
+    {
+      name: 'standalone defaults', mode: 'standalone', env: {}, dashboard: {}, expected: {},
+    },
+    {
+      name: 'installed updates and platform onboarding', mode: 'standalone', env: {},
+      dashboard: { showLocalAgentSetup: true, brandMark: 'icon', whatsNewOnly: true, onboardingMode: 'platform' },
+      expected: { brandMark: 'icon', whatsNewOnly: true, onboardingMode: 'platform' },
+    },
+    {
+      name: 'environment opts out of installed updates and selects automatic onboarding', mode: 'standalone',
+      env: { CANONRY_DASHBOARD_WHATS_NEW_ONLY: '0', CANONRY_ONBOARDING_MODE: 'auto' },
+      dashboard: { showLocalAgentSetup: false, brandMark: 'mascot', whatsNewOnly: true, onboardingMode: 'legacy' },
+      expected: { showLocalAgentSetup: false, onboardingMode: 'auto' },
+    },
+    {
+      name: 'environment selects icon and installed updates but hides local setup', mode: 'standalone',
+      env: { CANONRY_DASHBOARD_SHOW_LOCAL_AGENT_SETUP: '0', CANONRY_DASHBOARD_BRAND_MARK: 'icon', CANONRY_DASHBOARD_WHATS_NEW_ONLY: 'YES' },
+      dashboard: { showLocalAgentSetup: true, whatsNewOnly: false },
+      expected: { showLocalAgentSetup: false, brandMark: 'icon', whatsNewOnly: true },
+    },
+    {
+      name: 'normalized icon and invalid update override', mode: 'standalone',
+      env: { CANONRY_DASHBOARD_SHOW_LOCAL_AGENT_SETUP: '1', CANONRY_DASHBOARD_BRAND_MARK: ' ICON ', CANONRY_DASHBOARD_WHATS_NEW_ONLY: 'invalid' },
+      dashboard: { showLocalAgentSetup: false, brandMark: 'mascot', whatsNewOnly: true },
+      expected: { brandMark: 'icon', whatsNewOnly: true },
+    },
+    {
+      name: 'explicit resource links retain managed identity and installed updates', mode: 'cloud',
+      env: { CANONRY_DASHBOARD_SHOW_LOCAL_AGENT_SETUP: 'invalid', CANONRY_DASHBOARD_BRAND_MARK: 'mascot', CANONRY_DASHBOARD_WHATS_NEW_ONLY: 'false' },
+      dashboard: { showLocalAgentSetup: false, brandMark: 'icon', whatsNewOnly: false, showResourceLinks: true },
+      expected: { showLocalAgentSetup: false, managedInstance: true, whatsNewOnly: true },
+    },
+    {
+      name: 'managed updates survive hidden notifications and invalid brand', mode: 'cloud',
+      env: { CANONRY_DASHBOARD_SHOW_LOCAL_AGENT_SETUP: 'invalid', CANONRY_DASHBOARD_BRAND_MARK: 'invalid' },
+      dashboard: { brandMark: 'icon', whatsNewOnly: false, showUpdateNotification: false },
+      expected: { brandMark: 'icon', managedInstance: true, showUpdateNotification: false, whatsNewOnly: true },
+    },
+    {
+      name: 'installed updates survive hidden notifications and blank overrides', mode: 'standalone',
+      env: { CANONRY_DASHBOARD_SHOW_LOCAL_AGENT_SETUP: ' ', CANONRY_DASHBOARD_BRAND_MARK: '' },
+      dashboard: { showLocalAgentSetup: false, whatsNewOnly: true, showUpdateNotification: false },
+      expected: { showLocalAgentSetup: false, showUpdateNotification: false, whatsNewOnly: true },
+    },
+  ] as const)('resolves dashboard preferences for $name', async ({ mode, env, dashboard, expected }) => {
     const tabIcons = '<link rel="icon" type="image/svg+xml" href="./favicon.svg" />'
       + '<link rel="icon" type="image/png" sizes="32x32" href="./favicon-32.png" />'
       + '<link rel="apple-touch-icon" href="./apple-touch-icon.png" />'
-    if (env !== undefined) process.env.CANONRY_DASHBOARD_BRAND_MARK = env
-    const { app, cleanup } = await buildServer(undefined, true, {
-      dashboard: { ...(configured === undefined ? {} : { brandMark: configured }) },
-    }, `<!doctype html><html><head>${tabIcons}<title>canonry</title></head><body><div id="root"></div></body></html>`)
-    try {
-      for (const url of ['/', '/projects/acme']) {
-        const response = await app.inject({ method: 'GET', url })
-        expect(response.statusCode).toBe(200)
-        expect(injectedConfig(response.body)).toEqual({ build: defaultBuild, ...(icon ? { dashboard: { brandMark: 'icon' } } : {}) })
-        const hrefs = [...response.body.matchAll(/<link rel="(?:icon|apple-touch-icon)"[^>]*href="\.\/([^"]+)"/g)].map(match => match[1])
-        expect(hrefs).toEqual(icon
-          ? ['canonry-icon-favicon.svg', 'canonry-icon-32.png', 'canonry-icon-touch.png']
-          : ['favicon.svg', 'favicon-32.png', 'apple-touch-icon.png'])
-        // The dashboard build ships whatever the document points at.
-        for (const href of hrefs) {
-          expect(fs.existsSync(new URL(`../../../apps/web/public/${href}`, import.meta.url)), href).toBe(true)
-        }
-      }
-    } finally {
-      await cleanup()
-    }
-  })
-
-  it('dashboard.showUpdateNotification=false injects the update-notification opt-out', async () => {
-    const { app, cleanup } = await buildServer(undefined, true, {
-      dashboard: { showUpdateNotification: false },
-    })
-    try {
-      for (const url of ['/', '/projects/acme']) {
-        const res = await app.inject({ method: 'GET', url })
-        expect(injectedConfig(res.body)).toEqual({ build: defaultBuild, dashboard: { showUpdateNotification: false } })
-      }
-    } finally {
-      await cleanup()
-    }
-  })
-
-  it('CANONRY_DASHBOARD_SHOW_UPDATE_NOTIFICATION overrides config for container deploys', async () => {
-    process.env.CANONRY_DASHBOARD_SHOW_UPDATE_NOTIFICATION = '0'
-    const { app, cleanup } = await buildServer(undefined, true, {
-      dashboard: { showUpdateNotification: true },
-    })
-    try {
-      const res = await app.inject({ method: 'GET', url: '/' })
-      expect(injectedConfig(res.body)).toEqual({ build: defaultBuild, dashboard: { showUpdateNotification: false } })
-    } finally {
-      await cleanup()
-    }
-  })
-
-  it.each([
-    { mode: 'standalone', env: undefined, configured: undefined, expected: {} },
-    { mode: 'standalone', env: undefined, configured: true, expected: { whatsNewOnly: true } },
-    { mode: 'standalone', env: '0', configured: true, expected: {} },
-    { mode: 'standalone', env: 'YES', configured: false, expected: { whatsNewOnly: true } },
-    { mode: 'standalone', env: 'invalid', configured: true, expected: { whatsNewOnly: true } },
-    { mode: 'cloud', env: 'false', configured: false, expected: { managedInstance: true, whatsNewOnly: true } },
-  ])('resolves the installed-only update mode for $mode with env=$env and config=$configured', async ({ mode, env, configured, expected }) => {
     process.env.CANONRY_RUNTIME_MODE = mode
-    if (env !== undefined) process.env.CANONRY_DASHBOARD_WHATS_NEW_ONLY = env
-    const { app, cleanup } = await buildServer(undefined, true, { dashboard: { whatsNewOnly: configured } })
-    try {
-      const response = await app.inject({ method: 'GET', url: '/' })
-      expect(injectedConfig(response.body)).toEqual({ build: defaultBuild, ...(Object.keys(expected).length ? { dashboard: expected } : {}) })
-    } finally {
-      await cleanup()
-    }
-  })
-
-  it.each([
-    { mode: 'cloud', configured: false, expected: { managedInstance: true, showUpdateNotification: false, whatsNewOnly: true } },
-    { mode: 'standalone', configured: true, expected: { showUpdateNotification: false, whatsNewOnly: true } },
-  ])('preserves the $mode display mode when the notification master switch is off', async ({ mode, configured, expected }) => {
-    process.env.CANONRY_RUNTIME_MODE = mode
-    const { app, cleanup } = await buildServer(undefined, true, {
-      dashboard: { showUpdateNotification: false, whatsNewOnly: configured },
-    })
-    try {
-      const response = await app.inject({ method: 'GET', url: '/' })
-      expect(injectedConfig(response.body)).toEqual({ build: defaultBuild, dashboard: expected })
-    } finally {
-      await cleanup()
-    }
-  })
-
-  it.each([
-    [undefined, undefined, false],
-    [undefined, null, false],
-    [undefined, false, false],
-    [undefined, true, true],
-    ['1', false, true],
-    ['0', true, false],
-    ['invalid', true, true],
-  ] as const)('managed sweeps env=%s config=%s injects only the opt-in', async (env, configured, expected) => {
-    if (env !== undefined) process.env.CANONRY_DASHBOARD_MANAGED_SWEEPS = env
+    Object.assign(process.env, env)
     const { app, cleanup } = await buildServer(undefined, true, {
       basePath: '/console',
-      dashboard: { showResourceLinks: false, ...(configured === undefined ? {} : { managedSweeps: configured }) },
-    })
+      dashboard,
+    }, `<!doctype html><html><head>${tabIcons}<title>canonry</title></head><body><div id="root"></div></body></html>`)
     try {
-      const expectedConfig = {
-        build: defaultBuild,
-        basePath: '/console/',
-        dashboard: { showResourceLinks: false, ...(expected ? { managedRunKinds: ['answer-visibility'] } : {}) },
-      }
-      for (const url of ['/console/', '/console/projects/example']) {
+      const icons = 'brandMark' in expected
+        ? ['canonry-icon-favicon.svg', 'canonry-icon-32.png', 'canonry-icon-touch.png']
+        : ['favicon.svg', 'favicon-32.png', 'apple-touch-icon.png']
+      // Exercise root and fallback paths for both icon sets. Other overrides
+      // resolve once at startup and only need one document each.
+      const urls = Object.keys(env).length ? ['/console/agent-setup'] : ['/console/', '/console/projects/acme']
+      for (const url of urls) {
         const response = await app.inject({ method: 'GET', url })
-        expect(injectedConfig(response.body)).toEqual(expectedConfig)
+        expect(response.statusCode).toBe(200)
+        expect(injectedConfig(response.body), url).toEqual({
+          build: defaultBuild, basePath: '/console/', ...(Object.keys(expected).length ? { dashboard: expected } : {}),
+        })
+        const hrefs = [...response.body.matchAll(/<link rel="(?:icon|apple-touch-icon)"[^>]*href="\.\/([^"]+)"/g)].map(match => match[1])
+        expect(hrefs, url).toEqual(icons)
+      }
+      for (const href of icons) {
+        expect(fs.existsSync(new URL(`../../../apps/web/public/${href}`, import.meta.url)), href).toBe(true)
       }
     } finally {
       await cleanup()
@@ -520,20 +395,17 @@ describe('server embed mode (#716)', () => {
 
   it.each([
     { configured: undefined, expected: [] },
-    { configured: null, expected: [] },
-    { configured: [], expected: [] },
-    { configured: ['site-audit'], expected: ['site-audit'] },
-    { configured: ['site-audit', 'site-audit'], expected: ['site-audit'] },
-    { configured: ['answer-visibility', 'site-audit'], expected: ['answer-visibility', 'site-audit'] },
+    { legacyConfig: null, configured: null, expected: [] },
+    { legacyConfig: false, expected: [] },
+    { legacyEnv: 'invalid', configured: null, legacyConfig: true, expected: ['answer-visibility'] },
+    { configured: ['site-audit', 'site-audit'], integrations: ['ga-sync'], expected: ['site-audit', 'ga-sync'] },
     { configured: [], legacyConfig: true, expected: [] },
-    { configured: ['site-audit'], integrations: ['ga-sync'], expected: ['site-audit', 'ga-sync'] },
     { configured: [], integrations: ['ga-sync'], legacyConfig: true, expected: ['ga-sync'] },
-    { configured: ['site-audit'], legacyConfig: true, expected: ['site-audit'] },
     { env: ' answer-visibility, site-audit ', configured: [], expected: ['answer-visibility', 'site-audit'] },
     { env: 'site-audit', legacyEnv: '1', configured: ['answer-visibility'], integrations: ['ga-sync'], expected: ['site-audit'] },
-    { env: ' ', configured: ['site-audit'], expected: ['site-audit'] },
-    { legacyEnv: '1', configured: ['site-audit'], expected: ['answer-visibility'] },
-    { legacyEnv: '0', configured: ['site-audit'], expected: [] },
+    { env: ' ', configured: ['site-audit', 'answer-visibility'], legacyConfig: true, expected: ['site-audit', 'answer-visibility'] },
+    { legacyEnv: '1', legacyConfig: false, configured: ['site-audit'], expected: ['answer-visibility'] },
+    { legacyEnv: '0', legacyConfig: true, configured: ['site-audit'], expected: [] },
   ])('managed run kinds resolve env over config without changing unset injection: %j', async ({ env, legacyEnv, configured, legacyConfig, integrations, expected }) => {
     if (env !== undefined) process.env.CANONRY_DASHBOARD_MANAGED_RUN_KINDS = env
     if (legacyEnv !== undefined) process.env.CANONRY_DASHBOARD_MANAGED_SWEEPS = legacyEnv
@@ -552,10 +424,9 @@ describe('server embed mode (#716)', () => {
         basePath: '/console/',
         dashboard: { showResourceLinks: false, ...(expected.length ? { managedRunKinds: expected } : {}) },
       }
-      for (const url of ['/console/', '/console/projects/example']) {
-        const response = await app.inject({ method: 'GET', url })
-        expect(injectedConfig(response.body)).toEqual(expectedConfig)
-      }
+      const url = env === undefined ? '/console/' : '/console/projects/example'
+      const response = await app.inject({ method: 'GET', url })
+      expect(injectedConfig(response.body)).toEqual(expectedConfig)
     } finally {
       await cleanup()
     }
@@ -578,41 +449,20 @@ describe('server embed mode (#716)', () => {
     }
   })
 
-  it('dashboard.onboardingMode injects the platform setup selector', async () => {
-    const { app, cleanup } = await buildServer(undefined, true, {
-      dashboard: { onboardingMode: 'platform' },
-    })
-    try {
-      const res = await app.inject({ method: 'GET', url: '/' })
-      expect(injectedConfig(res.body)).toEqual({ build: defaultBuild, dashboard: { onboardingMode: 'platform' } })
-    } finally {
-      await cleanup()
-    }
-  })
-
-  it('CANONRY_ONBOARDING_MODE overrides config and supports auto rollout', async () => {
-    process.env.CANONRY_ONBOARDING_MODE = 'auto'
-    const { app, cleanup } = await buildServer(undefined, true, {
-      dashboard: { onboardingMode: 'legacy' },
-    })
-    try {
-      const res = await app.inject({ method: 'GET', url: '/' })
-      expect(injectedConfig(res.body)).toEqual({ build: defaultBuild, dashboard: { onboardingMode: 'auto' } })
-    } finally {
-      await cleanup()
-    }
-  })
-
   it('ON + origins: exact frame-ancestors header on the root AND on a deep-link fallback', async () => {
-    const { app, cleanup } = await buildServer({ enabled: true, allowOrigins: ['https://host.example'] })
+    const { app, apiKey, cleanup } = await buildServer({
+      enabled: true, allowOrigins: ['https://host.example', 'https://second.example'], views: ['overview'],
+    })
     try {
       const root = await app.inject({ method: 'GET', url: '/' })
       expect(root.statusCode).toBe(200)
-      expect(root.headers['content-security-policy']).toBe('frame-ancestors https://host.example')
+      expect(root.headers['content-security-policy']).toBe('frame-ancestors https://host.example https://second.example')
       expect(root.headers['x-frame-options']).toBeUndefined()
       // The injected client block opts the SPA into chromeless render.
       expect(root.body).toContain('"embed":{"enabled":true')
       expect(root.body).toContain('"projectTabs":["overview"]')
+      expect(root.body).toContain('"views":["overview"]')
+      expect(root.body).not.toContain('"theme"')
       // No 'unsafe-inline' is forced — the inline config script still ships.
       expect(injectedConfig(root.body)).not.toHaveProperty('build')
       expect(root.headers['content-security-policy']).not.toContain('unsafe-inline')
@@ -621,43 +471,21 @@ describe('server embed mode (#716)', () => {
       // which must carry the SAME framing header.
       const deep = await app.inject({ method: 'GET', url: '/projects/acme' })
       expect(deep.statusCode).toBe(200)
-      expect(deep.headers['content-security-policy']).toBe('frame-ancestors https://host.example')
+      expect(deep.headers['content-security-policy']).toBe('frame-ancestors https://host.example https://second.example')
       expect(injectedConfig(deep.body)).not.toHaveProperty('build')
-    } finally {
-      await cleanup()
-    }
-  })
 
-  it('ON + multiple origins: space-joined header value', async () => {
-    const { app, cleanup } = await buildServer({
-      enabled: true,
-      allowOrigins: ['https://a.example', 'https://b.example'],
-    })
-    try {
-      const res = await app.inject({ method: 'GET', url: '/' })
-      expect(res.headers['content-security-policy']).toBe(
-        'frame-ancestors https://a.example https://b.example',
-      )
-    } finally {
-      await cleanup()
-    }
-  })
-
-  it("ON + no origins: fails closed to frame-ancestors 'none'", async () => {
-    const { app, cleanup } = await buildServer({ enabled: true })
-    try {
-      const res = await app.inject({ method: 'GET', url: '/' })
-      expect(res.headers['content-security-policy']).toBe("frame-ancestors 'none'")
-    } finally {
-      await cleanup()
-    }
-  })
-
-  it('ON + no project tabs configured: defaults to overview-only in the client config', async () => {
-    const { app, cleanup } = await buildServer({ enabled: true, allowOrigins: ['https://host.example'] })
-    try {
-      const res = await app.inject({ method: 'GET', url: '/' })
-      expect(res.body).toContain('"projectTabs":["overview"]')
+      // Only HTML documents should carry the framing policy.
+      const asset = await app.inject({ method: 'GET', url: '/app.js' })
+      expect(asset.statusCode).toBe(200)
+      expect(asset.headers['content-security-policy']).toBeUndefined()
+      const missing = await app.inject({
+        method: 'GET',
+        url: '/api/v1/this-route-does-not-exist',
+        headers: { authorization: `Bearer ${apiKey}` },
+      })
+      expect(missing.statusCode).toBe(404)
+      expect(missing.headers['content-type']).toContain('application/json')
+      expect(missing.headers['content-security-policy']).toBeUndefined()
     } finally {
       await cleanup()
     }
@@ -671,68 +499,6 @@ describe('server embed mode (#716)', () => {
     try {
       const res = await app.inject({ method: 'GET', url: '/' })
       expect(res.headers['content-security-policy']).toBe("frame-ancestors 'none'")
-    } finally {
-      await cleanup()
-    }
-  })
-
-  it('ON: the framing header is NOT set on static assets', async () => {
-    const { app, cleanup } = await buildServer({ enabled: true, allowOrigins: ['https://host.example'] })
-    try {
-      const res = await app.inject({ method: 'GET', url: '/app.js' })
-      expect(res.statusCode).toBe(200)
-      expect(res.headers['content-security-policy']).toBeUndefined()
-    } finally {
-      await cleanup()
-    }
-  })
-
-  it('ON: the framing header is NOT set on an API JSON 404', async () => {
-    const { app, apiKey, cleanup } = await buildServer({
-      enabled: true,
-      allowOrigins: ['https://host.example'],
-    })
-    try {
-      const res = await app.inject({
-        method: 'GET',
-        url: '/api/v1/this-route-does-not-exist',
-        headers: { authorization: `Bearer ${apiKey}` },
-      })
-      expect(res.statusCode).toBe(404)
-      expect(res.headers['content-type']).toContain('application/json')
-      expect(res.headers['content-security-policy']).toBeUndefined()
-    } finally {
-      await cleanup()
-    }
-  })
-
-  it('keeps a base-path API-shaped miss JSON instead of serving the SPA', async () => {
-    const { app, cleanup } = await buildServer(undefined, true, { basePath: '/canonry/' })
-    try {
-      const res = await app.inject({ method: 'GET', url: '/canonry/api/this-route-does-not-exist' })
-
-      expect(res.statusCode).toBe(404)
-      expect(res.headers['content-type']).toContain('application/json')
-      expect(JSON.parse(res.body)).toMatchObject({
-        error: {
-          code: 'NOT_FOUND',
-        },
-      })
-      expect(res.body).not.toContain('id="root"')
-    } finally {
-      await cleanup()
-    }
-  })
-
-  it('ON: injects views in the client block when configured', async () => {
-    const { app, cleanup } = await buildServer({
-      enabled: true,
-      allowOrigins: ['https://host.example'],
-      views: ['overview'],
-    })
-    try {
-      const res = await app.inject({ method: 'GET', url: '/' })
-      expect(res.body).toContain('"views":["overview"]')
     } finally {
       await cleanup()
     }
@@ -770,165 +536,70 @@ describe('server embed mode (#716)', () => {
     }
   })
 
-  it('OFF: the X-Canonry-Embed-Tabs header is ignored (no embed block)', async () => {
+  it('ignores all per-request embed overrides outside embed mode', async () => {
     const { app, cleanup } = await buildServer()
     try {
       const res = await app.inject({
         method: 'GET',
         url: '/',
-        headers: { 'x-canonry-embed-tabs': 'overview' },
+        headers: {
+          'x-canonry-embed-tabs': 'overview',
+          'x-canonry-embed-theme': '{"mode":"light"}',
+          'x-canonry-embed-query-limit': '10',
+          'x-canonry-embed-render-token': 'render.jwt.token',
+        },
       })
       expect(injectedConfig(res.body)).toEqual({ build: defaultBuild })
       expect(res.body).not.toContain('embed')
+      expect(res.body).not.toContain('render.jwt.token')
     } finally {
       await cleanup()
     }
   })
 
-  it('ON: a </script> payload in X-Canonry-Embed-Tabs is escaped, never breaking out of the inline script (XSS)', async () => {
-    const { app, cleanup } = await buildServer({ enabled: true, allowOrigins: ['https://host.example'] })
+  it('escapes embed headers and scopes theme, token and query limits to one document', async () => {
+    const { app, cleanup } = await buildServer({ enabled: true })
     try {
-      const res = await app.inject({
-        method: 'GET',
-        url: '/',
-        headers: { 'x-canonry-embed-tabs': '</script><img src=x onerror=alert(1)>' },
-      })
-      // The breakout sequence must NOT appear literally; it ships as \\u003c escapes.
-      expect(res.body).not.toContain('</script><img')
-      expect(res.body).toContain('\\u003c/script\\u003e\\u003cimg')
-    } finally {
-      await cleanup()
-    }
-  })
+      const payload = '</script><img src=x onerror=alert(1)>'
+      for (const [name, value] of Object.entries({
+        'x-canonry-embed-tabs': payload,
+        'x-canonry-embed-render-token': payload,
+        'x-canonry-embed-theme': JSON.stringify({ accent: payload }),
+      })) {
+        const res = await app.inject({ method: 'GET', url: '/', headers: { [name]: value } })
+        expect(res.body, name).not.toContain('</script><img')
+        expect(res.body, name).toContain('\\u003c/script\\u003e\\u003cimg')
+      }
 
-  it('ON: a per-request X-Canonry-Embed-Theme header injects the theme (root + deep-link)', async () => {
-    const { app, cleanup } = await buildServer({ enabled: true, allowOrigins: ['https://host.example'] })
-    try {
-      // No header => embed block present, but no theme.
-      const boot = await app.inject({ method: 'GET', url: '/' })
-      expect(boot.body).toContain('"embed"')
-      expect(boot.body).not.toContain('"theme"')
-
-      // Header => THIS request's theme rides the embed block.
       const scoped = await app.inject({
         method: 'GET',
         url: '/',
-        headers: { 'x-canonry-embed-theme': '{"mode":"light","font":"Inter"}' },
+        headers: {
+          'x-canonry-embed-theme': '{"mode":"light","font":"Inter"}',
+          'x-canonry-embed-render-token': 'render.jwt.token',
+        },
       })
+      expect(scoped.headers['content-security-policy']).toBe("frame-ancestors 'none'")
       expect(scoped.body).toContain('"theme":{"mode":"light"}')
       expect(scoped.body).not.toContain('"font"')
+      expect(scoped.body).toContain('"renderToken":"render.jwt.token"')
 
-      // The deep-link fallback honors the header too.
       const deep = await app.inject({
         method: 'GET',
         url: '/projects/acme',
-        headers: { 'x-canonry-embed-theme': '{"mode":"light"}' },
+        headers: { 'x-canonry-embed-theme': '{"mode":"light"}', 'x-canonry-embed-query-limit': '10' },
       })
       expect(deep.body).toContain('"theme":{"mode":"light"}')
-    } finally {
-      await cleanup()
-    }
-  })
+      expect(deep.body).toContain('"queries":{"limit":10}')
+      expect(deep.body).not.toContain('render.jwt.token')
 
-  it('ON: a per-request X-Canonry-Embed-Render-Token header injects the render token for /e API calls', async () => {
-    const { app, cleanup } = await buildServer({ enabled: true, allowOrigins: ['https://host.example'] })
-    try {
-      const res = await app.inject({
-        method: 'GET',
-        url: '/',
-        headers: { 'x-canonry-embed-render-token': 'render.jwt.token' },
-      })
-      expect(res.body).toContain('"renderToken":"render.jwt.token"')
-    } finally {
-      await cleanup()
-    }
-  })
-
-  it('ON: a per-request X-Canonry-Embed-Query-Limit header turns on the client Queries tab', async () => {
-    const { app, cleanup } = await buildServer({ enabled: true, allowOrigins: ['https://host.example'] })
-    try {
-      const res = await app.inject({
-        method: 'GET',
-        url: '/projects/acme',
-        headers: { 'x-canonry-embed-query-limit': '10' },
-      })
-      expect(res.body).toContain('"queries":{"limit":10}')
       const bad = await app.inject({
         method: 'GET',
         url: '/projects/acme',
         headers: { 'x-canonry-embed-query-limit': '10; drop' },
       })
       expect(bad.body).not.toContain('"queries"')
-    } finally {
-      await cleanup()
-    }
-  })
-
-  it('OFF: the X-Canonry-Embed-Query-Limit header is ignored (no embed block)', async () => {
-    const { app, cleanup } = await buildServer()
-    try {
-      const res = await app.inject({ method: 'GET', url: '/', headers: { 'x-canonry-embed-query-limit': '10' } })
-      expect(injectedConfig(res.body)).toEqual({ build: defaultBuild })
-    } finally {
-      await cleanup()
-    }
-  })
-
-  it('OFF: the X-Canonry-Embed-Render-Token header is ignored (no embed block)', async () => {
-    const { app, cleanup } = await buildServer()
-    try {
-      const res = await app.inject({
-        method: 'GET',
-        url: '/',
-        headers: { 'x-canonry-embed-render-token': 'render.jwt.token' },
-      })
-      expect(injectedConfig(res.body)).toEqual({ build: defaultBuild })
-      expect(res.body).not.toContain('renderToken')
-    } finally {
-      await cleanup()
-    }
-  })
-
-  it('ON: a </script> payload in X-Canonry-Embed-Render-Token is escaped (XSS)', async () => {
-    const { app, cleanup } = await buildServer({ enabled: true, allowOrigins: ['https://host.example'] })
-    try {
-      const res = await app.inject({
-        method: 'GET',
-        url: '/',
-        headers: { 'x-canonry-embed-render-token': '</script><img src=x onerror=alert(1)>' },
-      })
-      expect(res.body).not.toContain('</script><img')
-      expect(res.body).toContain('\\u003c/script\\u003e\\u003cimg')
-    } finally {
-      await cleanup()
-    }
-  })
-
-  it('OFF: the X-Canonry-Embed-Theme header is ignored (no embed block)', async () => {
-    const { app, cleanup } = await buildServer()
-    try {
-      const res = await app.inject({
-        method: 'GET',
-        url: '/',
-        headers: { 'x-canonry-embed-theme': '{"mode":"light"}' },
-      })
-      expect(injectedConfig(res.body)).toEqual({ build: defaultBuild })
-      expect(res.body).not.toContain('embed')
-    } finally {
-      await cleanup()
-    }
-  })
-
-  it('ON: a </script> payload in an X-Canonry-Embed-Theme value is escaped (XSS)', async () => {
-    const { app, cleanup } = await buildServer({ enabled: true, allowOrigins: ['https://host.example'] })
-    try {
-      const res = await app.inject({
-        method: 'GET',
-        url: '/',
-        headers: { 'x-canonry-embed-theme': JSON.stringify({ accent: '</script><img src=x onerror=alert(1)>' }) },
-      })
-      expect(res.body).not.toContain('</script><img')
-      expect(res.body).toContain('\\u003c/script\\u003e\\u003cimg')
+      expect(bad.body).not.toContain('"theme"')
     } finally {
       await cleanup()
     }

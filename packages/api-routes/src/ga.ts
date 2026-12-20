@@ -1697,19 +1697,21 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
           .get()
       : null
 
-    const projectSummaryRow = app.db
-      .select({
-        periodStart: gaTrafficSummaries.periodStart,
-        periodEnd: gaTrafficSummaries.periodEnd,
-        totalSessions: gaTrafficSummaries.totalSessions,
-        totalOrganicSessions: gaTrafficSummaries.totalOrganicSessions,
-        totalUsers: gaTrafficSummaries.totalUsers,
-      })
-      .from(gaTrafficSummaries)
-      .where(eq(gaTrafficSummaries.projectId, project.id))
-      .get()
+    const projectSummaryRow = range.window === 'all' && !range.explicitDates
+      ? app.db
+          .select({
+            periodStart: gaTrafficSummaries.periodStart,
+            periodEnd: gaTrafficSummaries.periodEnd,
+            totalSessions: gaTrafficSummaries.totalSessions,
+            totalOrganicSessions: gaTrafficSummaries.totalOrganicSessions,
+            totalUsers: gaTrafficSummaries.totalUsers,
+          })
+          .from(gaTrafficSummaries)
+          .where(eq(gaTrafficSummaries.projectId, project.id))
+          .get()
+      : null
 
-    const retainedBounds = [
+    const retainedBounds = projectSummaryRow ? [
       app.db
         .select({ min: sql<string | null>`MIN(${gaTrafficSnapshots.date})`, max: sql<string | null>`MAX(${gaTrafficSnapshots.date})` })
         .from(gaTrafficSnapshots)
@@ -1725,7 +1727,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
         .from(gaSocialReferrals)
         .where(eq(gaSocialReferrals.projectId, project.id))
         .get(),
-    ]
+    ] : []
     const retainedDates = retainedBounds.flatMap(bound => [bound?.min, bound?.max]).filter((date): date is string => Boolean(date))
     const projectSummaryCoversAll = Boolean(
       projectSummaryRow?.periodStart
@@ -1754,8 +1756,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
     // Only an exact rolling-window aggregate can supply an un-dimensioned
     // denominator. `all` (including an omitted window) means full retained
     // history, so the latest sync summary must not silently narrow that read.
-    const denominatorRow = windowSummaryRow
-      ?? (range.window === 'all' && projectSummaryCoversAll ? projectSummaryRow : null)
+    const denominatorRow = windowSummaryRow ?? (projectSummaryCoversAll ? projectSummaryRow : null)
     const denominatorPeriod = denominatorRow?.periodStart && denominatorRow.periodEnd
       ? { startDate: denominatorRow.periodStart, endDate: denominatorRow.periodEnd }
       : null

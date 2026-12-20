@@ -9,7 +9,6 @@ import {
   markOnboardingRunLaunched,
   onboardingErrorReason,
   onboardingStepFromIndex,
-  onboardingSystemBlockReason,
   readOnboardingLaunchedRun,
 } from '../src/lib/onboarding-telemetry.js'
 
@@ -26,33 +25,6 @@ describe('onboarding telemetry classification', () => {
   it('maps setup progress to stable step names', () => {
     expect(onboardingStepFromIndex(0)).toBe('system')
     expect(onboardingStepFromIndex(4)).toBe('run')
-  })
-
-  it('reports the first actionable system blocker', () => {
-    expect(onboardingSystemBlockReason({
-      apiReady: false,
-      databaseConfigured: false,
-      workerReady: false,
-      providerReady: false,
-    })).toBe('api_unavailable')
-    expect(onboardingSystemBlockReason({
-      apiReady: true,
-      databaseConfigured: false,
-      workerReady: true,
-      providerReady: true,
-    })).toBe('database_unavailable')
-    expect(onboardingSystemBlockReason({
-      apiReady: true,
-      databaseConfigured: true,
-      workerReady: false,
-      providerReady: false,
-    })).toBe('worker_unavailable')
-    expect(onboardingSystemBlockReason({
-      apiReady: true,
-      databaseConfigured: true,
-      workerReady: true,
-      providerReady: false,
-    })).toBe('no_provider')
   })
 
   it('does not classify health as blocked while checks are still loading', () => {

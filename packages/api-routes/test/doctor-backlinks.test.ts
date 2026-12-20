@@ -1,9 +1,7 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import crypto from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { backlinkSummaries, ccReleaseSyncs, createClient, migrate, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { backlinkSummaries, ccReleaseSyncs, projects } from '@canonry/canonry-db'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import type { CcReleaseSyncStatus } from '@canonry/canonry-contracts'
 import { BACKLINKS_CHECKS } from '../src/doctor/checks/backlinks.js'
@@ -51,17 +49,14 @@ function seedCcSummary(db: DatabaseClient, projectId: string, source: 'commoncra
 }
 
 describe('backlinks.source.connected', () => {
-  let tmpDir: string
   let db: DatabaseClient
 
   beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-doctor-backlinks-'))
-    db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    db = createTestDatabase()
   })
 
   afterEach(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true })
+    db.$client.close()
   })
 
   function ctx(project: ProjectInfo | null): DoctorContext {

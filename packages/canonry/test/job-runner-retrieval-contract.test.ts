@@ -14,7 +14,8 @@ import type {
   RetrievalContract,
   RetrievalStatus,
 } from '@canonry/canonry-contracts'
-import { createClient, migrate, queries, projects, querySnapshots, runs } from '@canonry/canonry-db'
+import { createSchemaFixture } from '../../db/test/fixture.js'
+import { queries, projects, querySnapshots, runs } from '@canonry/canonry-db'
 import { openaiAdapter } from '@canonry/canonry-provider-openai'
 import { JobRunner } from '../src/job-runner.js'
 import { ProviderRegistry } from '../src/provider-registry.js'
@@ -101,8 +102,7 @@ async function runWithAdapter(prefix: string, adapter: ProviderAdapter, config: 
     else process.env.HOME = savedHome
   })
 
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createSchemaFixture()
 
   const projectId = crypto.randomUUID()
   const queryId = crypto.randomUUID()
@@ -240,10 +240,7 @@ test('rows written before the contract existed stay null rather than being assum
   // provider-native behaviour, but writing that in would launder an assumption
   // into an observation. Readers must treat null as "predates the field", never
   // as `not-used`.
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-retrieval-legacy-'))
-  onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createSchemaFixture()
 
   const now = new Date().toISOString()
   const projectId = crypto.randomUUID()

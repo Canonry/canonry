@@ -146,7 +146,6 @@ function renderSection(competitorDomains: readonly string[] = []) {
 // These model events and anchors are observed instants at UTC midnight, not
 // calendar dates. A New York viewer saw them on the preceding evening.
 const MODEL_EVENT_TIMEZONES = [
-  { timezone: 'UTC', changeDay: 'Apr 8', anchorDay: 'Mar 25' },
   { timezone: 'America/New_York', changeDay: 'Apr 7', anchorDay: 'Mar 24' },
   { timezone: 'Pacific/Auckland', changeDay: 'Apr 8', anchorDay: 'Mar 25' },
 ]

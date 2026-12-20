@@ -4,7 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createClient, measurementPlans, measurementPlanVersions, measurementQueryTemplates, migrate, projects, queries, researchRuns, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { measurementPlans, measurementPlanVersions, measurementQueryTemplates, projects, queries, researchRuns, runs } from '@canonry/canonry-db'
 import { eq } from 'drizzle-orm'
 import { canonicalMeasurementPlanJson, canonicalMeasurementPlanV2Json, compileMeasurementPlan, ResearchRunStatuses } from '@canonry/canonry-contracts'
 import { apiRoutes, type ApiRoutesOptions } from '../src/index.js'
@@ -15,7 +16,7 @@ afterEach(() => cleanups.splice(0).forEach(fn => fn()))
 
 function harness(options: Partial<ApiRoutesOptions> = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-research-'))
-  const db = createClient(path.join(dir, 'test.db')); migrate(db)
+  const db = createTestDatabase(path.join(dir, 'test.db'));
   const now = new Date().toISOString()
   for (const name of ['alpha', 'beta']) db.insert(projects).values({ id: name, name, displayName: name, canonicalDomain: `${name}.com`, country: 'US', language: 'en', providers: ['openai'], locations: [{ label: 'New York', city: 'New York', region: 'NY', country: 'US' }], defaultLocation: 'New York', createdAt: now, updatedAt: now }).run()
   const app = Fastify(); const requested: string[] = []

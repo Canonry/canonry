@@ -13,11 +13,10 @@ import {
   type RawQueryResult,
   type TrackedQueryInput,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
   competitors,
   measurementPlanVersions,
-  migrate,
   projects,
   queries,
   querySnapshots,
@@ -59,8 +58,7 @@ interface Fixture {
 }
 
 function buildDb(): DatabaseClient {
-  const db = createClient(':memory:')
-  migrate(db)
+  const db = createTestDatabase()
   return db
 }
 

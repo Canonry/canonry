@@ -1,10 +1,8 @@
-import { test, expect, onTestFinished, vi } from 'vitest'
+import { test, expect, vi } from 'vitest'
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { eq } from 'drizzle-orm'
-import { createClient, migrate, doctorHealthState, notifications, projects, siteLivenessState } from '@canonry/canonry-db'
+import { createSchemaFixture } from '../../db/test/fixture.js'
+import { doctorHealthState, notifications, projects, siteLivenessState } from '@canonry/canonry-db'
 import { Notifier, receivesHealthEvent } from '../src/notifier.js'
 
 // Health alerts reach every webhook on a project, routine warnings included,
@@ -21,10 +19,7 @@ const URGENT = 'https://hooks.example/urgent'
 const NEW_URGENT = 'https://hooks.example/new-urgent'
 
 function harness(opts: { urgentEvents?: string[] | null; accept?: (url: string) => boolean } = {}) {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cnry-urgent-'))
-  onTestFinished(() => fs.rmSync(tmp, { recursive: true, force: true }))
-  const db = createClient(path.join(tmp, 'test.db'))
-  migrate(db)
+  const db = createSchemaFixture()
   const now = new Date().toISOString()
   const projectId = crypto.randomUUID()
   db.insert(projects).values({

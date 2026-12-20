@@ -42,6 +42,17 @@ async function unusedPort(): Promise<number> {
   return address.port
 }
 
+function openMigratedDatabase(filename: string): DatabaseClient {
+  const db = createClient(filename)
+  try {
+    migrate(db)
+    return db
+  } catch (error) {
+    db.$client.close()
+    throw error
+  }
+}
+
 /**
  * Real engine listener with synthetic data only. Call sequentially: construction
  * temporarily sets CANONRY_CONFIG_DIR so all host configuration stays temporary.
@@ -56,8 +67,12 @@ export async function startSyntheticMcpInstance(input: {
     throw new Error('Synthetic MCP fixtures require disabled telemetry and update checks')
   }
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-gateway-fixture-'))
-  let db = createClient(path.join(directory, 'fixture.db'))
-  migrate(db)
+  // The documented standalone fixture also works outside Vitest. Only fresh
+  // Vitest databases have a shared migration image available.
+  const filename = path.join(directory, 'fixture.db')
+  let db = process.env.VITEST
+    ? (await import('../../db/test/fixture.js')).createTestDatabase(filename)
+    : openMigratedDatabase(filename)
   const port = await unusedPort()
   const origin = `http://127.0.0.1:${port}`
   const basePath = input.basePath ? `/${input.basePath.replace(/^\/+|\/+$/g, '')}` : ''
@@ -76,7 +91,7 @@ export async function startSyntheticMcpInstance(input: {
   }).run()
   const config: CanonryConfig = {
     apiUrl: `${origin}${basePath}`, basePath: basePath || undefined,
-    publicUrl: `${publicOrigin}${basePath}`, database: path.join(directory, 'fixture.db'),
+    publicUrl: `${publicOrigin}${basePath}`, database: filename,
     apiKey: rootKey, providers: {}, agent: { mode: 'disabled' },
     telemetry: false, updateCheck: false,
     dashboard: { managedSweeps: false }, research: { allowViewers: false },
@@ -128,8 +143,7 @@ export async function startSyntheticMcpInstance(input: {
     restart: async () => {
       await runningApp.close()
       db.$client.close()
-      db = createClient(config.database)
-      migrate(db)
+      db = openMigratedDatabase(config.database)
       runningApp = await boot()
     },
     close: async () => {

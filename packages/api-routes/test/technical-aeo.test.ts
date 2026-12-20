@@ -1,13 +1,10 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { and, eq, sql } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   createClient,
-  migrate,
   projects,
   runs,
   siteAuditSnapshots,
@@ -49,7 +46,6 @@ import { apiRoutes } from '../src/index.js'
 interface Ctx {
   app: ReturnType<typeof Fastify>
   db: ReturnType<typeof createClient>
-  tmpDir: string
   projectId: string
   runA: string
   runB: string
@@ -89,9 +85,7 @@ const LEGACY_PAGE_FACTORS_A = [
 ] as unknown as SiteAuditPageFactorDto[]
 
 function buildCtx(): Ctx {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-tech-aeo-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase()
   const app = Fastify()
   const siteAuditRequested: Ctx['siteAuditRequested'] = []
   app.register(apiRoutes, {
@@ -263,27 +257,40 @@ function buildCtx(): Ctx {
     factorAverages: [], crossCuttingIssues: [], prioritizedFixes: [], createdAt: tProbe,
   }).run()
 
-  return { app, db, tmpDir, projectId, runA, runB, probeRun, siteAuditRequested }
+  return { app, db, projectId, runA, runB, probeRun, siteAuditRequested }
 }
 
+let shared: Ctx
 let ctx: Ctx
-beforeEach(() => { ctx = buildCtx() })
+
+beforeAll(async () => {
+  shared = buildCtx()
+  await shared.app.ready()
+})
+beforeEach(() => {
+  ctx = shared
+  ctx.siteAuditRequested.length = 0
+  ctx.db.$client.exec('SAVEPOINT audit_fixture')
+})
 afterEach(async () => {
   vi.useRealTimers()
-  await closeCtx()
+  vi.restoreAllMocks()
+  if (ctx !== shared) await closeCtx(ctx)
+  shared.db.$client.exec('ROLLBACK TO audit_fixture; RELEASE audit_fixture')
 })
+afterAll(() => closeCtx(shared))
 
-async function closeCtx(): Promise<void> {
-  await ctx.app.close()
-  fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
+async function closeCtx(context: Ctx): Promise<void> {
+  await context.app.close()
+  context.db.$client.close()
 }
 
-/** Rebuilds the fixture with the Date clock pinned at `iso`; the clock stays pinned until the test ends. */
+/** The fallback-date scenario needs a separate history seeded under its pinned clock. */
 async function rebuildCtxAt(iso: string): Promise<void> {
-  await closeCtx()
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date(iso))
   ctx = buildCtx()
+  await ctx.app.ready()
 }
 
 async function get<T>(url: string): Promise<{ status: number; body: T }> {
@@ -333,7 +340,11 @@ describe('GET /technical-aeo (score)', () => {
     expect(body.trend).toBe('up')
     expect(body.previousScore).toBe(60)
     expect(body.pagesErrored).toBe(1)
-    expect(body.factors).toHaveLength(2)
+    expect(body.factors.map(({ id, weight, sharePct }) => ({ id, weight, sharePct }))).toEqual([
+      { id: 'structured-data', weight: 12, sharePct: 75 },
+      { id: 'ai-crawler-access', weight: 4, sharePct: 25 },
+    ])
+    expect(body.factors.reduce((sum, factor) => sum + (factor.sharePct ?? 0), 0)).toBe(100)
     expect(body.prioritizedFixes).toHaveLength(1)
     // The server-computed affected-pages share rides through to the API response verbatim.
     expect(body.crossCuttingIssues).toHaveLength(1)
@@ -399,6 +410,8 @@ describe('GET /technical-aeo (score)', () => {
     expect(body.aggregateScore).toBe(60)
     expect(body.deltaScore).toBeNull()
     expect(body.previousScore).toBeNull()
+    // A legacy factor's relative weight is known, its share is unrecorded.
+    expect(body.factors).toMatchObject([{ id: 'structured-data', weight: 12, avgScore: 60, sharePct: null }])
   })
 
   it('404s a run that is not a surfaceable audit for this project', async () => {
@@ -433,6 +446,8 @@ describe('GET /technical-aeo/pages', () => {
     expect(body.total).toBe(3)
     expect(body.pages).toHaveLength(1)
     expect(body.pages[0]!.overallScore).toBe(80)
+    expect(body.pages[0]!.url).toBe('https://example.com/good')
+    expect(body.pages[0]!.factors).toEqual(PAGE_FACTORS_B)
   })
 
   it('returns pages from a selected historical audit', async () => {
@@ -440,6 +455,9 @@ describe('GET /technical-aeo/pages', () => {
     expect(body.runId).toBe(ctx.runA)
     expect(body.total).toBe(1)
     expect(body.pages[0]?.url).toBe('https://example.com/old')
+    expect(body.pages[0]!.factors).toEqual([
+      { id: 'structured-data', name: 'Structured Data (JSON-LD)', weight: 12, score: 60, sharePct: null },
+    ])
   })
 })
 
@@ -454,34 +472,6 @@ describe('audit factor shares on the site audit reads', () => {
       id: 'structured-data', name: 'Structured Data', weight: 12, sharePct: 100,
       avgScore: 51, status: 'fail', pagesPassing: 1, pagesPartial: 2, pagesFailing: 1,
     }])
-  })
-
-  it('returns each factor share of the site score beside its weight', async () => {
-    const { body } = await get<SiteAuditScoreDto>('/api/v1/projects/tech-aeo/technical-aeo')
-    expect(body.runId).toBe(ctx.runB)
-    expect(body.factors.map(({ id, weight, sharePct }) => ({ id, weight, sharePct }))).toEqual([
-      { id: 'structured-data', weight: 12, sharePct: 75 },
-      { id: 'ai-crawler-access', weight: 4, sharePct: 25 },
-    ])
-  })
-
-  it('reads a scan stored before shares as not recorded, never as its weight', async () => {
-    const { body } = await get<SiteAuditScoreDto>(`/api/v1/projects/tech-aeo/technical-aeo?runId=${ctx.runA}`)
-    expect(body.factors).toHaveLength(1)
-    // Present and null on the wire, so a reader can tell "not recorded" from an older server.
-    expect(body.factors[0]).toHaveProperty('sharePct', null)
-    expect(body.factors[0]).toMatchObject({ id: 'structured-data', weight: 12, avgScore: 60 })
-  })
-
-  it('returns each page factor share, and null for a page stored before shares', async () => {
-    const current = await get<SiteAuditPagesResponseDto>('/api/v1/projects/tech-aeo/technical-aeo/pages?sort=score-desc&limit=1')
-    expect(current.body.pages[0]!.url).toBe('https://example.com/good')
-    expect(current.body.pages[0]!.factors).toEqual(PAGE_FACTORS_B)
-
-    const legacy = await get<SiteAuditPagesResponseDto>(`/api/v1/projects/tech-aeo/technical-aeo/pages?runId=${ctx.runA}`)
-    expect(legacy.body.pages[0]!.factors).toEqual([
-      { id: 'structured-data', name: 'Structured Data (JSON-LD)', weight: 12, score: 60, sharePct: null },
-    ])
   })
 
   it('returns a recorded page share with its evidence, and keeps a complete row stored before shares complete', async () => {
@@ -1369,25 +1359,22 @@ describe('GET /technical-aeo crawl reads', () => {
 })
 
 describe('POST /technical-aeo/runs', () => {
-  it('creates a queued site-audit run and fires the callback', async () => {
-    const res = await ctx.app.inject({ method: 'POST', url: '/api/v1/projects/tech-aeo/technical-aeo/runs', payload: { limit: 50 } })
-    expect(res.statusCode).toBe(200)
-    const body = res.json() as { runId: string; status: string }
-    expect(body.status).toBe('queued')
-    const row = ctx.db.select().from(runs).where(eq(runs.id, body.runId)).get()
-    expect(row?.kind).toBe('site-audit')
-    expect(ctx.siteAuditRequested).toHaveLength(1)
-    expect(ctx.siteAuditRequested[0]!.opts?.limit).toBe(50)
-  })
-
-  it('is idempotent — returns the in-flight run instead of starting a second', async () => {
+  it('queues and dispatches one scan for equivalent limit and maxPages requests', async () => {
     const first = await ctx.app.inject({ method: 'POST', url: '/api/v1/projects/tech-aeo/technical-aeo/runs', payload: { limit: 50 } })
-    const firstId = (first.json() as { runId: string }).runId
+    expect(first.statusCode).toBe(200)
+    const { runId: firstId, status } = first.json() as { runId: string; status: string }
+    expect(status).toBe('queued')
+    expect(ctx.db.select().from(runs).where(eq(runs.id, firstId)).get()).toMatchObject({
+      projectId: ctx.projectId, status, kind: 'site-audit',
+    })
+    expect(ctx.siteAuditRequested).toMatchObject([{ runId: firstId, projectId: ctx.projectId, opts: { limit: 50 } }])
+
     const second = await ctx.app.inject({
       method: 'POST',
       url: '/api/v1/projects/tech-aeo/technical-aeo/runs',
       payload: { maxPages: 50, checkDeadLinks: false },
     })
+    expect(second.statusCode).toBe(200)
     const secondId = (second.json() as { runId: string }).runId
     expect(secondId).toBe(firstId)
     // Only one callback fired (the second was a no-op dedupe).
@@ -1408,7 +1395,7 @@ describe('POST /technical-aeo/runs', () => {
     })
   })
 
-  it('persists an omitted edge budget as unset and still consolidates two such requests', async () => {
+  it('reuses only identical effective options and preserves the queued scan across budget changes', async () => {
     const first = await ctx.app.inject({ method: 'POST', url: '/api/v1/projects/tech-aeo/technical-aeo/runs', payload: {} })
     const second = await ctx.app.inject({ method: 'POST', url: '/api/v1/projects/tech-aeo/technical-aeo/runs', payload: {} })
     const runId = (first.json() as { runId: string }).runId
@@ -1423,6 +1410,50 @@ describe('POST /technical-aeo/runs', () => {
     expect(ctx.siteAuditRequested).toHaveLength(1)
     expect(ctx.siteAuditRequested[0]!.opts).toMatchObject({ maxPages: 50_000 })
     expect(ctx.siteAuditRequested[0]!.opts!.maxEdges).toBeUndefined()
+
+    const variants = [
+      { sitemapUrl: 'https://example.com/custom-sitemap.xml' },
+      { limit: 50 },
+      { maxPages: 60 },
+      { maxEdges: 500 },
+      { maxEdges: 100_000 }, // A formerly implicit cap still changes an unbounded request.
+      { maxDepth: 4 },
+      { checkDeadLinks: true },
+      { includeGeo: true },
+      { includeAgentSkills: false },
+    ]
+
+    for (const payload of variants) {
+      const response = await ctx.app.inject({
+        method: 'POST',
+        url: '/api/v1/projects/tech-aeo/technical-aeo/runs',
+        payload,
+      })
+      expect(response.statusCode, JSON.stringify(payload)).toBe(409)
+      expect(response.json()).toMatchObject({
+        error: {
+          code: 'OPERATION_IN_PROGRESS',
+          details: { activeRunId: runId },
+        },
+      })
+    }
+
+    await saveBudget(2_500)
+
+    const changed = await ctx.app.inject({ method: 'POST', url: '/api/v1/projects/tech-aeo/technical-aeo/runs', payload: {} })
+    expect(changed.statusCode).toBe(409)
+    expect(changed.json()).toMatchObject({
+      error: {
+        code: 'OPERATION_IN_PROGRESS',
+        details: {
+          activeRunId: runId,
+          activeOptions: { maxPages: 50_000 },
+          requestedOptions: { maxPages: 2_500 },
+        },
+      },
+    })
+    expect(ctx.siteAuditRequested).toHaveLength(1)
+    expect(ctx.db.select().from(runs).where(eq(runs.projectId, ctx.projectId)).all().filter((run) => run.status === 'queued')).toHaveLength(1)
   })
 
   // The saved budget reaches the run through the project write the dashboard
@@ -1474,75 +1505,6 @@ describe('POST /technical-aeo/runs', () => {
       effectiveOptions: { maxPages: 40 },
     })
     expect(ctx.siteAuditRequested[0]!.opts).toMatchObject({ maxPages: 40 })
-  })
-
-  it('refuses a scan with no budget once the saved budget changed under an active run', async () => {
-    // Full site first, then the budget is saved while that scan is still queued.
-    const first = await ctx.app.inject({ method: 'POST', url: '/api/v1/projects/tech-aeo/technical-aeo/runs', payload: {} })
-    const firstId = (first.json() as { runId: string }).runId
-    await saveBudget(2_500)
-
-    const second = await ctx.app.inject({ method: 'POST', url: '/api/v1/projects/tech-aeo/technical-aeo/runs', payload: {} })
-    expect(second.statusCode).toBe(409)
-    expect(second.json()).toMatchObject({
-      error: {
-        code: 'OPERATION_IN_PROGRESS',
-        details: {
-          activeRunId: firstId,
-          activeOptions: { maxPages: 50_000 },
-          requestedOptions: { maxPages: 2_500 },
-        },
-      },
-    })
-    expect(ctx.siteAuditRequested).toHaveLength(1)
-    expect(ctx.db.select().from(runs).where(eq(runs.projectId, ctx.projectId)).all().filter((run) => run.status === 'queued')).toHaveLength(1)
-  })
-
-  it('treats an explicit 100,000 as a different request from an omitted edge budget', async () => {
-    const omitted = await ctx.app.inject({ method: 'POST', url: '/api/v1/projects/tech-aeo/technical-aeo/runs', payload: {} })
-    const omittedId = (omitted.json() as { runId: string }).runId
-
-    const explicit = await ctx.app.inject({
-      method: 'POST', url: '/api/v1/projects/tech-aeo/technical-aeo/runs', payload: { maxEdges: 100_000 },
-    })
-    expect(explicit.statusCode).toBe(409)
-    expect(explicit.json()).toMatchObject({
-      error: { code: 'OPERATION_IN_PROGRESS', details: { activeRunId: omittedId } },
-    })
-    expect(ctx.siteAuditRequested).toHaveLength(1)
-  })
-
-  it('refuses to consolidate semantically different crawl requests onto an active run', async () => {
-    const first = await ctx.app.inject({ method: 'POST', url: '/api/v1/projects/tech-aeo/technical-aeo/runs', payload: {} })
-    const firstId = (first.json() as { runId: string }).runId
-    const variants = [
-      { sitemapUrl: 'https://example.com/custom-sitemap.xml' },
-      { limit: 50 },
-      { maxPages: 60 },
-      { maxEdges: 500 },
-      { maxDepth: 4 },
-      { checkDeadLinks: true },
-      { includeGeo: true },
-      { includeAgentSkills: false },
-    ]
-
-    for (const payload of variants) {
-      const response = await ctx.app.inject({
-        method: 'POST',
-        url: '/api/v1/projects/tech-aeo/technical-aeo/runs',
-        payload,
-      })
-      expect(response.statusCode, JSON.stringify(payload)).toBe(409)
-      expect(response.json()).toMatchObject({
-        error: {
-          code: 'OPERATION_IN_PROGRESS',
-          details: { activeRunId: firstId },
-        },
-      })
-    }
-
-    expect(ctx.siteAuditRequested).toHaveLength(1)
-    expect(ctx.db.select().from(runs).where(eq(runs.projectId, ctx.projectId)).all().filter((run) => run.status === 'queued')).toHaveLength(1)
   })
 
   it('rejects an invalid limit over the cap', async () => {

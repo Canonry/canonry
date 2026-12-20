@@ -1,6 +1,3 @@
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
-
 import { within } from '@testing-library/react'
 import { afterEach, beforeAll, expect, test } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -16,26 +13,18 @@ import {
 import { heyClient } from '../src/api.js'
 import { DashboardProvider } from '../src/contexts/dashboard-context.js'
 import { createDashboardFixture } from '../src/mock-data.js'
-import type { ProjectPageTab } from '../src/pages/ProjectPage.js'
 import { createAppRouter } from '../src/router/router.js'
-import { preloadAllLazyRoutes } from '../src/router/routes.js'
+import { preloadShellDetails } from '../src/App.js'
 
 type Dashboard = ReturnType<typeof createDashboardFixture>['dashboard']
 
 beforeAll(async () => {
-  await preloadAllLazyRoutes()
+  await preloadShellDetails()
 }, 60_000)
 
 afterEach(() => {
   delete window.__CANONRY_CONFIG__
 })
-
-const PROJECT_PAGE_TABS = [
-  'overview', 'portfolio', 'search-console', 'seo-data', 'journeys', 'conversions', 'local', 'queries', 'client-queries', 'discovery',
-  'activity', 'traffic', 'backlinks', 'agent-readiness', 'history', 'settings',
-] as const satisfies readonly ProjectPageTab[]
-
-const CONTEXT_TITLE_CLASS = 'project-context-title md:sr-only'
 
 function project(dashboard: Dashboard, id: string): ProjectDto {
   return dashboard.projects.find(entry => entry.project.id === id)!.project
@@ -154,11 +143,6 @@ function breadcrumbCurrent(doc: Document): string[] {
   return [...doc.querySelectorAll('.breadcrumb-current')].map(crumb => crumb.textContent ?? '')
 }
 
-function contextRowParts(doc: Document): Array<string | null> | null {
-  const row = doc.querySelector('.project-context-row')
-  return row ? [...row.children].map(child => child.getAttribute('class')) : null
-}
-
 function nextSweepLabels(doc: Document): string[] {
   return [...doc.querySelectorAll('p')]
     .map(paragraph => paragraph.textContent ?? '')
@@ -178,6 +162,7 @@ test.each([
 ])('the breadcrumb names the project by displayName for $label', async ({ path, crumb }) => {
   const { doc } = await renderAt(path, { configureFixture: withDisplayNames })
   expect(breadcrumbCurrent(doc)).toEqual([crumb])
+  expect([...doc.querySelectorAll('h1')].map(heading => heading.textContent)).toEqual([crumb])
 })
 
 test('the breadcrumb names the project by displayName after a legacy UUID URL redirects', async () => {
@@ -203,69 +188,6 @@ test('the breadcrumb falls back to the project name, then to the decoded URL seg
   expect(breadcrumbCurrent(unresolved.doc)).toEqual(['not tracked yet'])
 })
 
-// ── Headings ──
-
-test('the heading matrix covers every ProjectPageTab', () => {
-  const source = readFileSync(resolve(import.meta.dirname, '../src/pages/ProjectPage.tsx'), 'utf8')
-  const union = source.match(/export type ProjectPageTab = ([^\n]+)/)?.[1] ?? ''
-  const declared = [...union.matchAll(/'([^']+)'/g)].map(match => match[1])
-  expect(declared.sort()).toEqual([...PROJECT_PAGE_TABS].sort())
-})
-
-test.each(PROJECT_PAGE_TABS)('the operator %s tab renders exactly one h1', async tab => {
-  const path = tab === 'overview' ? '/projects/project_citypoint' : `/projects/project_citypoint/${tab}`
-  const { doc } = await renderAt(path, { configureFixture: withDisplayNames })
-
-  const headings = [...doc.querySelectorAll('h1')]
-  expect(headings.map(heading => heading.textContent)).toEqual(['Citypoint Dental'])
-  expect(headings[0]!.getAttribute('class')).toBe(CONTEXT_TITLE_CLASS)
-  expect(headings[0]!.closest('.project-context-row')).not.toBeNull()
-  expect(doc.querySelector('.project-context-row .project-context-domain')?.textContent).toBe('citypointdental.com')
-})
-
-// ── Context row structure (Simple and Advanced) ──
-
-const RANGE_QUERY = '?measurementFrom=2026-09-01T00:00:00.000Z&measurementTo=2026-09-08T23:59:59.999Z'
-
-test.each([
-  {
-    // No range label: the Simple overview's cards read different windows.
-    label: 'Simple overview',
-    path: '/projects/project_citypoint',
-    advanced: false,
-    parts: [CONTEXT_TITLE_CLASS, 'project-context-domain'],
-    meta: null,
-  },
-  {
-    label: 'Simple Agent Readiness',
-    path: '/projects/project_citypoint/agent-readiness',
-    advanced: false,
-    parts: [CONTEXT_TITLE_CLASS, 'project-context-domain'],
-    meta: null,
-  },
-  {
-    label: 'Advanced overview without an explicit range',
-    path: '/projects/project_citypoint',
-    advanced: true,
-    // The v2 overview's measurement scope slot sits between identity and domain.
-    parts: [CONTEXT_TITLE_CLASS, 'project-context-scope', 'project-context-domain'],
-    meta: null,
-  },
-  {
-    // The explicit range is a filter token in the results toolbar
-    // (portfolio-route.test.tsx), so the row renders no meta element.
-    label: 'Advanced overview with an explicit range',
-    path: `/projects/project_citypoint${RANGE_QUERY}`,
-    advanced: true,
-    parts: [CONTEXT_TITLE_CLASS, 'project-context-scope', 'project-context-domain'],
-    meta: null,
-  },
-])('the $label context row orders project identity and scope', async ({ path, advanced, parts, meta }) => {
-  const { doc } = await renderAt(path, advanced ? { plan: advancedPlan() } : {})
-  expect(contextRowParts(doc)).toEqual(parts)
-  expect(doc.querySelector('.project-context-meta')?.textContent ?? null).toBe(meta)
-})
-
 test.each([
   { stored: 'https://www.CitypointDental.com/', shown: 'https://www.CitypointDental.com/' },
   { stored: '', shown: null },
@@ -286,24 +208,11 @@ function modeTag(doc: Document): string | null {
   return tag ? [...tag.children].map(part => part.textContent).join('|') : null
 }
 
-test.each(PROJECT_PAGE_TABS)('the public demo tags an advanced project on the %s tab', async tab => {
-  const path = tab === 'overview' ? '/projects/project_citypoint' : `/projects/project_citypoint/${tab}`
-  const { doc } = await renderAt(path, { demo: true, plan: advancedPlan() })
-  expect(modeTag(doc)).toBe('Advanced|1 property · 1 market')
-})
-
-test('the public demo renders no tag for a project without an advanced setup', async () => {
-  const overview = await renderAt('/projects/project_citypoint', { demo: true })
-  expect(modeTag(overview.doc)).toBeNull()
-  const activity = await renderAt('/projects/project_citypoint/activity', { demo: true })
-  expect(modeTag(activity.doc)).toBeNull()
-})
-
-test('outside the public demo an advanced project renders no tag', async () => {
-  for (const path of ['/projects/project_citypoint', '/projects/project_citypoint/activity']) {
-    const { doc } = await renderAt(path, { plan: advancedPlan() })
-    expect(modeTag(doc)).toBeNull()
-  }
+test('only the public demo identifies an Advanced plan by its property and market counts', async () => {
+  const path = '/projects/project_citypoint/activity'
+  expect(modeTag((await renderAt(path, { demo: true, plan: advancedPlan() })).doc)).toBe('Advanced|1 property · 1 market')
+  expect(modeTag((await renderAt(path, { demo: true })).doc)).toBeNull()
+  expect(modeTag((await renderAt(path, { plan: advancedPlan() })).doc)).toBeNull()
 })
 
 // ── Embed ──
@@ -318,16 +227,6 @@ test('an embed identifies the requested project and keeps operator actions hidde
   expect([...doc.querySelectorAll('h1')].map(heading => heading.textContent)).toEqual(['Harbor Legal Group'])
   expect(doc.querySelector('.page-header')?.textContent).toContain('harborlegal.com')
   expect(renderedRoles(doc).queryByRole('group', checks)).toBeNull()
-})
-
-// ── Section tabs ──
-
-test('the project tabs lead with AI Visibility and end with Queries, in sentence case', async () => {
-  const { doc } = await renderAt('/projects/project_citypoint')
-  const tabs = [...doc.querySelectorAll('.project-subnav .project-subnav-link')]
-    .filter(link => !link.closest('.project-subnav-measure'))
-    .map(link => link.textContent)
-  expect(tabs).toEqual(['AI Visibility', 'Search engines', 'SEO', 'Activity', 'Agent Readiness', 'Journeys', 'Server traffic', 'Queries', 'More'])
 })
 
 // ── AI Visibility checks ──

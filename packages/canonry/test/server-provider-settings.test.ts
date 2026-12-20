@@ -3,8 +3,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { parse, stringify } from 'yaml'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  auditLog, createClient, measurementPlans, measurementPlanVersions, migrate,
+  auditLog, measurementPlans, measurementPlanVersions,
   projects, providerBatches, querySnapshots, runs, type DatabaseClient,
 } from '@canonry/canonry-db'
 import {
@@ -37,8 +38,7 @@ beforeEach(() => {
       quota: { maxConcurrency: 3, maxRequestsPerDay: 50 },
     } },
   }
-  db = createClient(config.database)
-  migrate(db)
+  db = createTestDatabase(config.database)
 })
 
 afterEach(async () => {

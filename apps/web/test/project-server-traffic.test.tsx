@@ -10,10 +10,12 @@ import { AccountProvider } from '../src/contexts/account-context.js'
 import { DashboardProvider } from '../src/contexts/dashboard-context.js'
 import { createDashboardFixture } from '../src/mock-data.js'
 import { createAppRouter } from '../src/router/router.js'
-import { preloadAllLazyRoutes } from '../src/router/routes.js'
+import { preloadShellDetails } from '../src/App.js'
 import { jsonResponse, mockFetch } from './mock-fetch.js'
 
-beforeAll(preloadAllLazyRoutes, 60_000)
+beforeAll(async () => {
+  await preloadShellDetails()
+}, 60_000)
 afterEach(cleanup)
 
 const sources = [

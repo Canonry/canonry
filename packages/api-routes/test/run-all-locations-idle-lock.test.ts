@@ -4,14 +4,14 @@ import path from 'node:path'
 import os from 'node:os'
 import Fastify from 'fastify'
 import { and, eq, or } from 'drizzle-orm'
-import { createClient, migrate, projects, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, runs } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 
 function buildApp() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-run-all-loc-test-'))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
   return { app, db, tmpDir }

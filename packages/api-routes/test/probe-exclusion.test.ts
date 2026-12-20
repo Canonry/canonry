@@ -1,14 +1,12 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import { RunKinds, RunStatuses, RunTriggers, SeoCapabilities, SeoProviders, SeoRunStatuses, emptySeoResults, type AnswerMentionsResponse, type AnswerabilityDto, type ContentTargetsResponseDto, type ProjectOverviewDto, type ProjectSetupDto, type SeoProfileInput, type SeoTrends, type VisibilityReportResponse } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   createClient,
-  migrate,
   projects,
   queries as queriesTable,
   competitors,
@@ -47,7 +45,6 @@ import { seedSeoEvidence, seoProfileFixture } from './seo-fixture.js'
 interface Ctx {
   app: ReturnType<typeof Fastify>
   db: ReturnType<typeof createClient>
-  tmpDir: string
   projectId: string
   queryId: string
   realRunId: string
@@ -55,9 +52,7 @@ interface Ctx {
 }
 
 function buildCtx(): Ctx {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-probe-excl-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase()
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
 
@@ -152,16 +147,13 @@ function buildCtx(): Ctx {
     createdAt: probeCreatedAt,
   }).run()
 
-  return { app, db, tmpDir, projectId, queryId, realRunId, probeRunId }
+  return { app, db, projectId, queryId, realRunId, probeRunId }
 }
 
 let ctx: Ctx
 
-beforeEach(() => { ctx = buildCtx() })
-afterEach(async () => {
-  await ctx.app.close()
-  fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-})
+beforeAll(() => { ctx = buildCtx() })
+useSharedRouteFixture(() => ctx)
 
 async function get<T>(path: string): Promise<{ status: number; body: T }> {
   const res = await ctx.app.inject({ method: 'GET', url: path })

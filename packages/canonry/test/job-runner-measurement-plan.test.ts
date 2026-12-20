@@ -1,8 +1,5 @@
-import { describe, expect, onTestFinished, test } from 'vitest'
+import { describe, expect, test } from 'vitest'
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import {
   buildMeasurementRunManifestV1,
@@ -15,11 +12,11 @@ import {
   type MeasurementRunManifestV1,
   type MeasurementRunScopeRequest,
 } from '@canonry/canonry-contracts'
+import { createSchemaFixture } from '../../db/test/fixture.js'
 import {
   createClient,
   measurementPlans,
   measurementPlanVersions,
-  migrate,
   projects,
   queries,
   querySnapshots,
@@ -52,10 +49,7 @@ function buildEnv(options: {
   scope?: MeasurementRunScopeRequest | null
   providerModels?: Record<string, string>
 } = { providers: ['openai'] }): Env {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-plan-run-'))
-  onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createSchemaFixture()
 
   const now = '2026-08-01T00:00:00.000Z'
   const projectId = crypto.randomUUID()

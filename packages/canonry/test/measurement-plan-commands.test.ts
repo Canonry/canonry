@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -22,27 +23,25 @@ const replaceMeasurementDraftAssignments = vi.fn()
 const previewMeasurementDraftGroupMembership = vi.fn()
 const applyMeasurementDraftGroupMembership = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    getMeasurementPlan,
-    listMeasurementPlanVersions,
-    getMeasurementPlanVersion,
-    publishMeasurementPlan,
-    retireMeasurementPlanSegment,
-    discoverMeasurementTargets,
-    getMeasurementReport,
-    getMeasurementOverview,
-    getMeasurementPropertyEvidence,
-    getMeasurementSetup,
-    listMeasurementQuerySets,
-    getMeasurementPlanDraft,
-    previewMeasurementDraftAssignments,
-    applyMeasurementDraftAssignments,
-    applyPairedMeasurementDraftAssignments,
-    replaceMeasurementDraftAssignments,
-    previewMeasurementDraftGroupMembership,
-    applyMeasurementDraftGroupMembership,
-  }),
+mockApiClient(() => ({
+  getMeasurementPlan,
+  listMeasurementPlanVersions,
+  getMeasurementPlanVersion,
+  publishMeasurementPlan,
+  retireMeasurementPlanSegment,
+  discoverMeasurementTargets,
+  getMeasurementReport,
+  getMeasurementOverview,
+  getMeasurementPropertyEvidence,
+  getMeasurementSetup,
+  listMeasurementQuerySets,
+  getMeasurementPlanDraft,
+  previewMeasurementDraftAssignments,
+  applyMeasurementDraftAssignments,
+  applyPairedMeasurementDraftAssignments,
+  replaceMeasurementDraftAssignments,
+  previewMeasurementDraftGroupMembership,
+  applyMeasurementDraftGroupMembership,
 }))
 
 const { MEASUREMENT_PLAN_CLI_COMMANDS } = await import('../src/cli-commands/measurement-plan.js')

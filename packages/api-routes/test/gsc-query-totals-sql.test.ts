@@ -1,9 +1,7 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { describe, test, expect, beforeEach, afterEach } from 'vitest'
-import { createClient, migrate, projects, runs, gscQueryDailyTotals, gscSearchData } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, runs, gscQueryDailyTotals, gscSearchData } from '@canonry/canonry-db'
 import {
   mergeGscQueryTotalsWithFallback, readGscQueryDailyFallbackRows, readGscQueryDailyRows,
   readGscQueryTotalsPage, type GscQueryAggregate,
@@ -68,12 +66,9 @@ function prng(seed: number): () => number {
 
 describe('readGscQueryTotalsPage', () => {
   let db: ReturnType<typeof createClient>
-  let tmpDir: string
 
   beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsc-query-totals-sql-'))
-    db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    db = createTestDatabase()
     for (const id of [PROJECT, OTHER]) {
       db.insert(projects).values({
         id, name: id, displayName: id, canonicalDomain: `${id}.example.com`,
@@ -87,7 +82,6 @@ describe('readGscQueryTotalsPage', () => {
 
   afterEach(() => {
     db.$client.close()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
   function accurate(date: string, query: string, clicks: number, impressions: number, position: string, projectId = PROJECT) {

@@ -3,13 +3,13 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import crypto from 'node:crypto'
-import { createClient, migrate, projects, runs, querySnapshots } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, runs, querySnapshots } from '@canonry/canonry-db'
 import { measurementRunCompleteness } from '../src/measurement-run-completeness.js'
 
 function harness() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-completeness-test-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const projectId = crypto.randomUUID()
   const now = new Date().toISOString()
   db.insert(projects).values({

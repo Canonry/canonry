@@ -40,41 +40,17 @@ describe('Sparkline', () => {
     expect(html).toContain('sparkline-provisional')
   })
 
-  it('does not mark a full-sample series provisional', () => {
+  it('draws full samples above the guide and gives a six-point move less height than a ninety-point move', () => {
     const html = renderToStaticMarkup(<Sparkline points={[69, 69, 63, 64]} tone="caution" />)
-
-    expect(html).toContain('<polyline')
     expect(html).not.toContain('sparkline-provisional')
-  })
-
-  it('never lets the lowest point sit on the guide line, which reads as zero', () => {
-    // Both used to resolve to the same y, so every sparkline's low point looked
-    // like it had bottomed out whatever its actual value was.
-    //
-    // The series must be WIDER than the minimum span, or centring keeps it away
-    // from the bottom on its own and the gap is never exercised. 90 points of
-    // spread pins the low point to the floor of the plot band, which is exactly
-    // where the collision used to happen.
-    const html = renderToStaticMarkup(<Sparkline points={[95, 70, 40, 5]} tone="negative" />)
-    const lowest = Math.max(...pointsOf(html).map(point => point.y))
-
-    expect(pointsOf(html)).toHaveLength(4)
-    expect(lowest).toBeLessThan(GUIDE_Y)
-  })
-
-  it('scales a small change to a small movement rather than the full height', () => {
-    // 6 points of movement on a 0-100 metric. Under min/max normalization this
-    // filled the box, making one query out of sixteen look like a collapse.
-    const small = pointsOf(renderToStaticMarkup(<Sparkline points={[69, 69, 63, 64]} tone="caution" />))
-    const smallSwing = Math.max(...small.map(p => p.y)) - Math.min(...small.map(p => p.y))
-
-    const large = pointsOf(renderToStaticMarkup(<Sparkline points={[95, 70, 40, 5]} tone="negative" />))
-    const largeSwing = Math.max(...large.map(p => p.y)) - Math.min(...large.map(p => p.y))
-
+    const small = pointsOf(html).map(point => point.y)
+    const large = pointsOf(renderToStaticMarkup(<Sparkline points={[95, 70, 40, 5]} tone="negative" />)).map(point => point.y)
+    expect(small).toHaveLength(4)
+    expect(large).toHaveLength(4)
+    expect(Math.max(...large)).toBeLessThan(GUIDE_Y)
+    const smallSwing = Math.max(...small) - Math.min(...small)
     expect(smallSwing).toBeGreaterThan(0)
-    // A 6-point move must read as materially smaller than a 90-point one. Under
-    // the old normalization these were identical.
-    expect(smallSwing).toBeLessThan(largeSwing / 2)
+    expect(smallSwing).toBeLessThan((Math.max(...large) - Math.min(...large)) / 2)
   })
 
   it('renders nothing at all for an empty series', () => {

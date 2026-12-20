@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { invokeCli } from './cli-test-utils.js'
+import { mockApiClient } from './helpers/mock-api-client.js'
 
-const { createApiClient } = vi.hoisted(() => ({ createApiClient: vi.fn(() => { throw new Error('Unexpected API request before window validation') }) }))
-vi.mock('../src/client.js', () => ({ createApiClient }))
+const createApiClient = vi.fn(() => { throw new Error('Unexpected API request before window validation') })
+mockApiClient(createApiClient)
 
 const metrics = ['7d', '30d', '90d', 'all']
 const selections: Array<[string[], string[]]> = [

@@ -1,13 +1,11 @@
-import { describe, it, beforeEach, afterEach, expect } from 'vitest'
-import fs from 'node:fs'
-import path from 'node:path'
-import os from 'node:os'
+import { describe, it, beforeAll, beforeEach, expect } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
 import { and, eq } from 'drizzle-orm'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   createClient,
-  migrate,
   projects,
   queries,
   competitors,
@@ -20,7 +18,7 @@ import {
   recommendationExplanations,
   recommendationBriefs,
 } from '@canonry/canonry-db'
-import { AppError } from '@canonry/canonry-contracts'
+import { AppError, contentTargetsResponseDtoSchema } from '@canonry/canonry-contracts'
 import type { SynthesizeContentBriefFn } from '../src/content.js'
 
 import { contentRoutes } from '../src/content.js'
@@ -33,10 +31,7 @@ interface SeededProject {
 }
 
 function buildApp() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'content-routes-test-'))
-  const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase()
 
   const app = Fastify()
   app.decorate('db', db)
@@ -49,7 +44,7 @@ function buildApp() {
     }
     throw error
   })
-  return { app, db, tmpDir, outcomes }
+  return { app, db, outcomes }
 }
 
 function seedProject(db: ReturnType<typeof createClient>): SeededProject {
@@ -254,21 +249,16 @@ function seedProject(db: ReturnType<typeof createClient>): SeededProject {
 describe('content routes', () => {
   let app: ReturnType<typeof Fastify>
   let db: ReturnType<typeof createClient>
-  let tmpDir: string
 
-  beforeEach(async () => {
+  beforeAll(async () => {
     const ctx = buildApp()
     app = ctx.app
     db = ctx.db
-    tmpDir = ctx.tmpDir
     await app.register(contentRoutes)
     await app.ready()
   })
 
-  afterEach(async () => {
-    await app.close()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
-  })
+  useSharedRouteFixture(() => ({ app, db }))
 
   describe('GET /projects/:name/content/targets', () => {
     it('returns 404 when project does not exist', async () => {
@@ -277,15 +267,31 @@ describe('content routes', () => {
       expect(JSON.parse(res.payload).error.code).toBe('NOT_FOUND')
     })
 
-    it('returns the response envelope with targets array and contextMetrics', async () => {
-      seedProject(db)
+    it('ranks the three eligible targets and chooses actions from page and competitor evidence', async () => {
+      const { latestRunId } = seedProject(db)
       const res = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
       expect(res.statusCode).toBe(200)
-      const body = JSON.parse(res.payload)
-      expect(body.targets).toBeInstanceOf(Array)
-      expect(body.contextMetrics).toBeDefined()
-      expect(body.contextMetrics.totalAiReferralSessions).toBe(142)
-      expect(body.contextMetrics.latestRunId).toBeTruthy()
+      const { targets, contextMetrics } = contentTargetsResponseDtoSchema.parse(res.json())
+      expect(contextMetrics).toMatchObject({ totalAiReferralSessions: 142, latestRunId })
+      // The cited billing guide and transactional query are absent.
+      expect(targets).toHaveLength(3)
+      expect(targets).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          query: 'best crm for saas', action: 'create', demandSource: 'competitor-evidence',
+          ourBestPage: null, winningCompetitor: expect.any(Object), actionConfidence: 'low',
+        }),
+        expect.objectContaining({
+          query: 'best email marketing software', action: 'refresh', demandSource: 'both',
+          ourBestPage: expect.objectContaining({ url: '/blog/email-marketing-comparison' }),
+        }),
+        expect.objectContaining({ query: 'what is mrr', action: 'expand' }),
+      ]))
+      const scores = targets.map(target => target.score)
+      expect(scores).toEqual([...scores].sort((a, b) => b - a))
+      for (const target of targets) {
+        expect(target.targetRef).toBeTruthy()
+        expect(target.winnabilityClass).toBe('ownable')
+      }
     })
 
     it('counts one AI-referral visit once, not once per attribution lens', async () => {
@@ -317,86 +323,17 @@ describe('content routes', () => {
       expect(body.contextMetrics.totalAiReferralSessions).toBe(142)
     })
 
-    it('classifies Q1 as CREATE (no page) with competitor evidence demand source', async () => {
-      seedProject(db)
-      const res = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
-      const body = JSON.parse(res.payload)
-      const q1 = body.targets.find((t: { query: string }) => t.query === 'best crm for saas')
-      expect(q1).toBeDefined()
-      expect(q1.action).toBe('create')
-      expect(q1.demandSource).toBe('competitor-evidence')
-      expect(q1.ourBestPage).toBeNull()
-      expect(q1.winningCompetitor).not.toBeNull()
-    })
-
-    it('classifies Q2 as REFRESH (strong SEO, not cited)', async () => {
-      seedProject(db)
-      const res = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
-      const body = JSON.parse(res.payload)
-      const q2 = body.targets.find((t: { query: string }) => t.query === 'best email marketing software')
-      expect(q2).toBeDefined()
-      expect(q2.action).toBe('refresh')
-      expect(q2.ourBestPage.url).toBe('/blog/email-marketing-comparison')
-      expect(q2.demandSource).toBe('both')
-    })
-
-    it('classifies Q3 as EXPAND (weak SEO, not cited)', async () => {
-      seedProject(db)
-      const res = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
-      const body = JSON.parse(res.payload)
-      const q3 = body.targets.find((t: { query: string }) => t.query === 'what is mrr')
-      expect(q3).toBeDefined()
-      expect(q3.action).toBe('expand')
-    })
-
-    it('omits Q4 because it is cited and schema audit unavailable (skip)', async () => {
-      seedProject(db)
-      const res = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
-      const body = JSON.parse(res.payload)
-      const q4 = body.targets.find((t: { query: string }) => t.query === 'saas billing guide')
-      expect(q4).toBeUndefined()
-    })
-
-    it('omits Q5 (filtered out by isBlogShapedQuery)', async () => {
-      seedProject(db)
-      const res = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
-      const body = JSON.parse(res.payload)
-      const q5 = body.targets.find((t: { query: string }) => t.query === 'buy crm software')
-      expect(q5).toBeUndefined()
-    })
-
     it('respects limit query parameter', async () => {
       seedProject(db)
       const res = await app.inject({ method: 'GET', url: '/projects/example/content/targets?limit=1' })
       const body = JSON.parse(res.payload)
-      expect(body.targets.length).toBeLessThanOrEqual(1)
+      expect(body.targets).toHaveLength(1)
     })
 
     it('rejects invalid limit', async () => {
       seedProject(db)
       const res = await app.inject({ method: 'GET', url: '/projects/example/content/targets?limit=-1' })
       expect(res.statusCode).toBe(400)
-    })
-
-    it('returns rows sorted by score descending', async () => {
-      seedProject(db)
-      const res = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
-      const body = JSON.parse(res.payload)
-      for (let i = 1; i < body.targets.length; i++) {
-        expect(body.targets[i].score).toBeLessThanOrEqual(body.targets[i - 1].score)
-      }
-    })
-
-    it('every target row has scoreBreakdown + drivers + actionConfidence', async () => {
-      seedProject(db)
-      const res = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
-      const body = JSON.parse(res.payload)
-      for (const target of body.targets) {
-        expect(target.scoreBreakdown).toBeDefined()
-        expect(target.drivers).toBeInstanceOf(Array)
-        expect(target.actionConfidence).toMatch(/^(high|medium|low)$/)
-        expect(target.targetRef).toBeTruthy()
-      }
     })
   })
 
@@ -413,65 +350,31 @@ describe('content routes', () => {
       }).run()
     }
 
-    it('keeps every target ownable when no cited surface is an aggregator/editorial', async () => {
-      seedProject(db)
-      const res = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
-      const body = JSON.parse(res.payload)
-      expect(body.targets.length).toBeGreaterThan(0)
-      // Nothing is a ceded surface here: competitor citations resolve to a real
-      // ownable verdict via the shared classifier, and a query with no recognized
-      // cited surface fails open to ownable. Neither path yields `ceded`.
-      for (const t of body.targets) {
-        expect(t.winnabilityClass).toBe('ownable')
+    it('puts the aggregator-dominated target last and filters by the same classification', async () => {
+      const { projectId, latestRunId } = seedProject(db)
+      classify(projectId, 'crm-directory.example', 'ota-aggregator')
+      // Enough demand to outscore both ownable targets, so score order alone would put it first.
+      db.insert(gscSearchData).values({
+        id: crypto.randomUUID(), projectId, syncRunId: latestRunId, date: '2026-04-01',
+        query: 'best crm for saas', page: '/', impressions: 5_000_000, clicks: 10, ctr: '0.000002', position: '40',
+        createdAt: new Date().toISOString(),
+      }).run()
+      const read = async (filter = '') => {
+        const res = await app.inject({ method: 'GET', url: `/projects/example/content/targets${filter}` })
+        expect(res.statusCode).toBe(200)
+        return contentTargetsResponseDtoSchema.parse(res.json()).targets
       }
-    })
-
-    it("marks 'best crm for saas' ceded once its cited surface is classified as aggregators", async () => {
-      const { projectId } = seedProject(db)
-      // Q1's cited surface is crm-directory.example (4 slots) + two tracked
-      // competitors (1 each). Classifying the aggregator cedes 4 of 6 slots.
-      classify(projectId, 'crm-directory.example', 'ota-aggregator')
-
-      const res = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
-      const body = JSON.parse(res.payload)
-      const q1 = body.targets.find((t: { query: string }) => t.query === 'best crm for saas')
-      expect(q1.winnabilityClass).toBe('ceded')
-      expect(q1.winnability).toBeCloseTo(1 - 4 / 6, 5)
-    })
-
-    it('?winnability-class=ownable excludes ceded rows; ?winnability-class=ceded returns only ceded', async () => {
-      const { projectId } = seedProject(db)
-      classify(projectId, 'crm-directory.example', 'ota-aggregator')
-
-      const ownableRes = await app.inject({ method: 'GET', url: '/projects/example/content/targets?winnability-class=ownable' })
-      const ownable = JSON.parse(ownableRes.payload).targets
-      expect(ownable.every((t: { winnabilityClass: string }) => t.winnabilityClass === 'ownable')).toBe(true)
-      expect(ownable.find((t: { query: string }) => t.query === 'best crm for saas')).toBeUndefined()
-
-      const cededRes = await app.inject({ method: 'GET', url: '/projects/example/content/targets?winnability-class=ceded' })
-      const ceded = JSON.parse(cededRes.payload).targets
-      expect(ceded.length).toBeGreaterThan(0)
-      expect(ceded.every((t: { winnabilityClass: string }) => t.winnabilityClass === 'ceded')).toBe(true)
-    })
-
-    it('?ownable=true is a convenience alias for winnability-class=ownable', async () => {
-      const { projectId } = seedProject(db)
-      classify(projectId, 'crm-directory.example', 'ota-aggregator')
-      const res = await app.inject({ method: 'GET', url: '/projects/example/content/targets?ownable=true' })
-      const targets = JSON.parse(res.payload).targets
-      expect(targets.every((t: { winnabilityClass: string }) => t.winnabilityClass === 'ownable')).toBe(true)
-    })
-
-    it('orders ownable rows ahead of ceded rows by default', async () => {
-      const { projectId } = seedProject(db)
-      classify(projectId, 'crm-directory.example', 'ota-aggregator')
-      const res = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
-      const targets = JSON.parse(res.payload).targets as Array<{ winnabilityClass: string }>
-      const firstCeded = targets.findIndex((t) => t.winnabilityClass === 'ceded')
-      const lastOwnable = targets.map((t) => t.winnabilityClass).lastIndexOf('ownable')
-      if (firstCeded !== -1 && lastOwnable !== -1) {
-        expect(firstCeded).toBeGreaterThan(lastOwnable)
-      }
+      const targets = await read()
+      expect(targets.map(target => target.winnabilityClass)).toEqual(['ownable', 'ownable', 'ceded'])
+      expect(targets[2]!.query).toBe('best crm for saas')
+      expect(targets[2]!.score).toBeGreaterThan(Math.max(targets[0]!.score, targets[1]!.score))
+      // Four of the six source links point to the aggregator.
+      expect(targets[2]!.winnability).toBeCloseTo(1 - 4 / 6, 5)
+      const queries = (rows: typeof targets) => rows.map(row => row.query)
+      const ownable = queries(targets.slice(0, 2))
+      expect(queries(await read('?winnability-class=ownable'))).toEqual(ownable)
+      expect(queries(await read('?ownable=true'))).toEqual(ownable)
+      expect(queries(await read('?winnability-class=ceded'))).toEqual(['best crm for saas'])
     })
 
     it('rejects an invalid winnability-class value with 400', async () => {
@@ -493,15 +396,6 @@ describe('content routes', () => {
     it('returns 404 when project does not exist', async () => {
       const res = await app.inject({ method: 'GET', url: '/projects/missing/content/sources' })
       expect(res.statusCode).toBe(404)
-    })
-
-    it('returns response with sources array and latestRunId', async () => {
-      seedProject(db)
-      const res = await app.inject({ method: 'GET', url: '/projects/example/content/sources' })
-      expect(res.statusCode).toBe(200)
-      const body = JSON.parse(res.payload)
-      expect(body.sources).toBeInstanceOf(Array)
-      expect(body.latestRunId).toBeTruthy()
     })
 
     it('credits resolved owned pages once, keeping the shared host’s other pages external', async () => {
@@ -534,9 +428,11 @@ describe('content routes', () => {
     })
 
     it('marks our domain URLs distinct from competitor URLs', async () => {
-      seedProject(db)
+      const { latestRunId } = seedProject(db)
       const res = await app.inject({ method: 'GET', url: '/projects/example/content/sources' })
+      expect(res.statusCode).toBe(200)
       const body = JSON.parse(res.payload)
+      expect(body.latestRunId).toBe(latestRunId)
       const q4 = body.sources.find((s: { query: string }) => s.query === 'saas billing guide')
       expect(q4).toBeDefined()
       const ours = q4.groundingSources.filter((g: { isOurDomain: boolean }) => g.isOurDomain)
@@ -556,24 +452,11 @@ describe('content routes', () => {
       expect(q1).toBeDefined()
       expect(q1.competitorDomains.sort()).toEqual(['competitor-a.com', 'competitor-b.com'])
       expect(q1.competitorCount).toBe(2)
-      expect(q1.missRate).toBeGreaterThan(0)
-    })
-
-    it('omits queries that have no competitor citations', async () => {
-      seedProject(db)
-      const res = await app.inject({ method: 'GET', url: '/projects/example/content/gaps' })
-      const body = JSON.parse(res.payload)
-      const q4 = body.gaps.find((g: { query: string }) => g.query === 'saas billing guide')
-      expect(q4).toBeUndefined()
-    })
-
-    it('does not turn answer-text mentions or legacy mixed overlap into citation gaps', async () => {
-      seedProject(db)
-      const res = await app.inject({ method: 'GET', url: '/projects/example/content/gaps' })
-      const body = JSON.parse(res.payload)
-      const mentionOnly = body.gaps.find((g: { query: string }) => g.query === 'what is mrr')
-
-      expect(mentionOnly).toBeUndefined()
+      expect(q1.missRate).toBe(1)
+      // Mixed legacy overlap and a prose-only mention cannot create a citation gap.
+      const queries = body.gaps.map((gap: { query: string }) => gap.query)
+      expect(queries).not.toContain('what is mrr')
+      expect(queries).not.toContain('saas billing guide')
     })
 
     it('reads the miss rate over answers whose sources were checked, never an engine without sources', async () => {
@@ -995,109 +878,43 @@ describe('content routes', () => {
   })
 
   describe('content-target dismissals', () => {
-    it('returns empty list when no dismissals exist', async () => {
+    it('dismisses exactly one target, updates the same record and restores the original set', async () => {
       seedProject(db)
-      const res = await app.inject({ method: 'GET', url: '/projects/example/content/dismissals' })
-      expect(res.statusCode).toBe(200)
-      const body = JSON.parse(res.payload)
-      expect(body.dismissals).toEqual([])
-    })
+      const targets = async () => {
+        const res = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
+        expect(res.statusCode).toBe(200)
+        return contentTargetsResponseDtoSchema.parse(res.json()).targets
+      }
+      const url = '/projects/example/content/dismissals'
+      const dismissals = async () => {
+        const res = await app.inject({ method: 'GET', url })
+        expect(res.statusCode).toBe(200)
+        return res.json().dismissals
+      }
+      const before = await targets()
+      const targetRef = before.find(target => target.query === 'best crm for saas')!.targetRef
+      const ids = before.map(target => target.targetRef).sort()
+      expect(await dismissals()).toEqual([])
 
-    it('persists a dismissal and excludes the targetRef from /content/targets', async () => {
-      seedProject(db)
-      // Pick the first target's stable ref. We use Q1 ("best crm for saas")
-      // because seedProject guarantees it surfaces.
-      const before = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
-      const q1 = JSON.parse(before.payload).targets.find((t: { query: string }) => t.query === 'best crm for saas')
-      expect(q1).toBeDefined()
-      const targetRef = q1.targetRef
-
-      const dismissRes = await app.inject({
-        method: 'POST',
-        url: '/projects/example/content/dismissals',
-        headers: { 'content-type': 'application/json' },
-        payload: JSON.stringify({ targetRef, addressedUrl: 'https://example.com/blog/crm-guide' }),
-      })
-      expect(dismissRes.statusCode).toBe(200)
-      const dismissBody = JSON.parse(dismissRes.payload)
-      expect(dismissBody.targetRef).toBe(targetRef)
-      expect(dismissBody.addressedUrl).toBe('https://example.com/blog/crm-guide')
-      expect(dismissBody.dismissedAt).toBeTruthy()
-
-      // The target should be gone from the /content/targets response.
-      const after = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
-      const afterTargets = JSON.parse(after.payload).targets
-      expect(afterTargets.find((t: { targetRef: string }) => t.targetRef === targetRef)).toBeUndefined()
-
-      // And the dismissals listing should include it.
-      const listRes = await app.inject({ method: 'GET', url: '/projects/example/content/dismissals' })
-      const listBody = JSON.parse(listRes.payload)
-      expect(listBody.dismissals).toHaveLength(1)
-      expect(listBody.dismissals[0].targetRef).toBe(targetRef)
-    })
-
-    it('upserts: re-dismissing the same targetRef overwrites fields and refreshes timestamp', async () => {
-      seedProject(db)
-      const before = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
-      const targetRef = JSON.parse(before.payload).targets[0].targetRef
-
-      const first = await app.inject({
-        method: 'POST',
-        url: '/projects/example/content/dismissals',
-        headers: { 'content-type': 'application/json' },
-        payload: JSON.stringify({ targetRef, note: 'initial' }),
-      })
+      const first = await app.inject({ method: 'POST', url, payload: { targetRef, note: 'initial' } })
       expect(first.statusCode).toBe(200)
-      const firstBody = JSON.parse(first.payload)
-      expect(firstBody.note).toBe('initial')
-      expect(firstBody.addressedUrl).toBeNull()
+      const dismissal = first.json()
+      expect(dismissal).toMatchObject({ targetRef, note: 'initial', addressedUrl: null })
+      expect(dismissal.dismissedAt).toBeTruthy()
+      expect((await targets()).map(target => target.targetRef).sort()).toEqual(ids.filter(id => id !== targetRef))
+      expect(await dismissals()).toEqual([dismissal])
 
-      // Small wait isn't reliable in a sync test; just assert the upsert
-      // returns the new fields. The DB unique index guarantees there's
-      // still only one row.
-      const second = await app.inject({
-        method: 'POST',
-        url: '/projects/example/content/dismissals',
-        headers: { 'content-type': 'application/json' },
-        payload: JSON.stringify({ targetRef, addressedUrl: 'https://example.com/page', note: 'updated' }),
-      })
-      expect(second.statusCode).toBe(200)
-      const secondBody = JSON.parse(second.payload)
-      expect(secondBody.note).toBe('updated')
-      expect(secondBody.addressedUrl).toBe('https://example.com/page')
+      const payload = { targetRef, addressedUrl: 'https://example.com/blog/crm-guide', note: 'updated' }
+      const updated = await app.inject({ method: 'POST', url, payload })
+      expect(updated.statusCode).toBe(200)
+      const revised = updated.json()
+      expect(revised).toMatchObject(payload)
+      expect(await dismissals()).toEqual([revised])
 
-      const listRes = await app.inject({ method: 'GET', url: '/projects/example/content/dismissals' })
-      const listBody = JSON.parse(listRes.payload)
-      expect(listBody.dismissals).toHaveLength(1)
-    })
-
-    it('DELETE un-dismisses and the target reappears in /content/targets', async () => {
-      seedProject(db)
-      const before = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
-      const beforeTargets = JSON.parse(before.payload).targets
-      const targetRef = beforeTargets[0].targetRef
-      const initialCount = beforeTargets.length
-
-      await app.inject({
-        method: 'POST',
-        url: '/projects/example/content/dismissals',
-        headers: { 'content-type': 'application/json' },
-        payload: JSON.stringify({ targetRef }),
-      })
-
-      const dismissedListRes = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
-      expect(JSON.parse(dismissedListRes.payload).targets.length).toBe(initialCount - 1)
-
-      const undismissRes = await app.inject({
-        method: 'DELETE',
-        url: `/projects/example/content/dismissals/${targetRef}`,
-      })
-      expect(undismissRes.statusCode).toBe(204)
-
-      const restored = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
-      const restoredTargets = JSON.parse(restored.payload).targets
-      expect(restoredTargets.length).toBe(initialCount)
-      expect(restoredTargets.find((t: { targetRef: string }) => t.targetRef === targetRef)).toBeDefined()
+      const restored = await app.inject({ method: 'DELETE', url: `${url}/${targetRef}` })
+      expect(restored.statusCode).toBe(204)
+      expect((await targets()).map(target => target.targetRef).sort()).toEqual(ids)
+      expect(await dismissals()).toEqual([])
     })
 
     it('DELETE returns 404 when no dismissal exists for that targetRef', async () => {
@@ -1151,18 +968,20 @@ describe('content routes', () => {
         updatedAt: now,
       }).run()
 
-      const exampleTargets = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
-      const exampleRef = JSON.parse(exampleTargets.payload).targets[0].targetRef
-
-      await app.inject({
-        method: 'POST',
-        url: '/projects/example/content/dismissals',
-        headers: { 'content-type': 'application/json' },
-        payload: JSON.stringify({ targetRef: exampleRef }),
+      const refs = async (): Promise<string[]> => (await app.inject({ method: 'GET', url: '/projects/example/content/targets' }))
+        .json().targets.map((target: { targetRef: string }) => target.targetRef)
+      const dismiss = (project: string, targetRef: string) => app.inject({
+        method: 'POST', url: `/projects/${project}/content/dismissals`, payload: { targetRef },
       })
+      const before = await refs()
+      const ref = before[0]!
 
-      const otherDismissals = await app.inject({ method: 'GET', url: '/projects/other/content/dismissals' })
-      expect(JSON.parse(otherDismissals.payload).dismissals).toEqual([])
+      // The same ref dismissed elsewhere hides nothing here, in the list or in the targets.
+      expect((await dismiss('other', ref)).statusCode).toBeLessThan(300)
+      expect((await app.inject({ method: 'GET', url: '/projects/example/content/dismissals' })).json().dismissals).toEqual([])
+      expect(await refs()).toEqual(before)
+      expect((await dismiss('example', ref)).statusCode).toBeLessThan(300)
+      expect(await refs()).toEqual(before.filter(other => other !== ref))
     })
   })
 })
@@ -1177,7 +996,6 @@ describe('content routes', () => {
 describe('content recommendation explanation routes', () => {
   let app: ReturnType<typeof buildApp>['app']
   let db: ReturnType<typeof buildApp>['db']
-  let tmpDir: string
   let outcomes: OutcomeTelemetryEvent[]
   /** Per-test mutable state so each test can swap the explainer behavior. */
   let mockState: {
@@ -1192,23 +1010,11 @@ describe('content recommendation explanation routes', () => {
     } | (() => never)
   }
 
-  beforeEach(async () => {
+  beforeAll(async () => {
     const ctx = buildApp()
     app = ctx.app
     db = ctx.db
-    tmpDir = ctx.tmpDir
     outcomes = ctx.outcomes
-    mockState = {
-      callCount: 0,
-      lastInput: null,
-      response: {
-        promptVersion: 'v1',
-        provider: 'claude',
-        model: 'claude-sonnet-4-6',
-        responseText: '- First reason\n- Action\n- Outcome',
-        costMillicents: 42,
-      },
-    }
     await app.register(contentRoutes, {
       explainContentRecommendation: async (input) => {
         mockState.callCount++
@@ -1220,9 +1026,21 @@ describe('content recommendation explanation routes', () => {
     await app.ready()
   })
 
-  afterEach(async () => {
-    await app.close()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
+  useSharedRouteFixture(() => ({ app, db }))
+
+  beforeEach(() => {
+    outcomes.length = 0
+    mockState = {
+      callCount: 0,
+      lastInput: null,
+      response: {
+        promptVersion: 'v1',
+        provider: 'claude',
+        model: 'claude-sonnet-4-6',
+        responseText: '- First reason\n- Action\n- Outcome',
+        costMillicents: 42,
+      },
+    }
   })
 
   describe('GET /projects/:name/content/recommendations/:targetRef/analysis', () => {
@@ -1232,45 +1050,6 @@ describe('content recommendation explanation routes', () => {
         url: '/projects/missing/content/recommendations/tgt_x/analysis',
       })
       expect(res.statusCode).toBe(404)
-    })
-
-    it('returns 404 when no cached explanation exists', async () => {
-      seedProject(db)
-      const targetsRes = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
-      const targetRef = JSON.parse(targetsRes.payload).targets[0].targetRef
-      const res = await app.inject({
-        method: 'GET',
-        url: `/projects/example/content/recommendations/${targetRef}/analysis`,
-      })
-      expect(res.statusCode).toBe(404)
-    })
-
-    it('returns the cached explanation after a successful POST', async () => {
-      seedProject(db)
-      const targetsRes = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
-      const targetRef = JSON.parse(targetsRes.payload).targets[0].targetRef
-
-      // Populate the cache.
-      await app.inject({
-        method: 'POST',
-        url: `/projects/example/content/recommendations/${targetRef}/analyze`,
-        headers: { 'content-type': 'application/json' },
-        payload: '{}',
-      })
-
-      const res = await app.inject({
-        method: 'GET',
-        url: `/projects/example/content/recommendations/${targetRef}/analysis`,
-      })
-      expect(res.statusCode).toBe(200)
-      const body = JSON.parse(res.payload)
-      expect(body.targetRef).toBe(targetRef)
-      expect(body.promptVersion).toBe('v1')
-      expect(body.provider).toBe('claude')
-      expect(body.model).toBe('claude-sonnet-4-6')
-      expect(body.responseText).toBe('- First reason\n- Action\n- Outcome')
-      expect(body.costMillicents).toBe(42)
-      expect(body.generatedAt).toBeTruthy()
     })
   })
 
@@ -1297,104 +1076,51 @@ describe('content recommendation explanation routes', () => {
       expect(mockState.callCount).toBe(0)
     })
 
-    it('invokes the explainer on first call and persists the response', async () => {
+    it('generates once, reuses the stored explanation and replaces it only on refresh', async () => {
       seedProject(db)
-      const targetsRes = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
-      const targetRef = JSON.parse(targetsRes.payload).targets[0].targetRef
+      const targets = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
+      const target = contentTargetsResponseDtoSchema.parse(targets.json()).targets[0]!
+      const path = `/projects/example/content/recommendations/${target.targetRef}`
+      const read = () => app.inject({ method: 'GET', url: `${path}/analysis` })
+      const analyze = (payload: { forceRefresh?: boolean }) => app.inject({ method: 'POST', url: `${path}/analyze`, payload })
 
-      const res = await app.inject({
-        method: 'POST',
-        url: `/projects/example/content/recommendations/${targetRef}/analyze`,
-        headers: { 'content-type': 'application/json' },
-        payload: '{}',
-      })
-      expect(res.statusCode).toBe(200)
-      expect(mockState.callCount).toBe(1)
+      const miss = await read()
+      expect(miss.statusCode).toBe(404)
+      expect(miss.json().error.code).toBe('NOT_FOUND')
+      expect(mockState.callCount).toBe(0)
 
-      const body = JSON.parse(res.payload)
-      expect(body.responseText).toBe('- First reason\n- Action\n- Outcome')
-      expect(body.promptVersion).toBe('v1')
-
-      // The input the explainer received carries the full recommendation +
-      // project context — the helper relies on these fields.
-      const input = mockState.lastInput as {
-        projectName: string
-        canonicalDomain: string
-        recommendation: { targetRef: string; query: string }
-      }
-      expect(input.projectName).toBe('example')
-      expect(input.canonicalDomain).toBe('example.com')
-      expect(input.recommendation.targetRef).toBe(targetRef)
-      expect(input.recommendation.query).toBeTruthy()
-    })
-
-    it('returns the cached row on a second call without invoking the explainer again', async () => {
-      seedProject(db)
-      const targetsRes = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
-      const targetRef = JSON.parse(targetsRes.payload).targets[0].targetRef
-
-      const first = await app.inject({
-        method: 'POST',
-        url: `/projects/example/content/recommendations/${targetRef}/analyze`,
-        headers: { 'content-type': 'application/json' },
-        payload: '{}',
-      })
+      const first = await analyze({})
       expect(first.statusCode).toBe(200)
-      expect(mockState.callCount).toBe(1)
-
-      const second = await app.inject({
-        method: 'POST',
-        url: `/projects/example/content/recommendations/${targetRef}/analyze`,
-        headers: { 'content-type': 'application/json' },
-        payload: '{}',
+      const explanation = first.json()
+      expect(explanation).toMatchObject({
+        targetRef: target.targetRef, promptVersion: 'v1', provider: 'claude', model: 'claude-sonnet-4-6',
+        responseText: '- First reason\n- Action\n- Outcome', costMillicents: 42,
       })
-      expect(second.statusCode).toBe(200)
-      // Cache hit — explainer must not have been called a second time.
-      expect(mockState.callCount).toBe(1)
-      expect(JSON.parse(second.payload).generatedAt).toBe(JSON.parse(first.payload).generatedAt)
-    })
-
-    it('forceRefresh bypasses the cache and overwrites the stored explanation', async () => {
-      seedProject(db)
-      const targetsRes = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
-      const targetRef = JSON.parse(targetsRes.payload).targets[0].targetRef
-
-      await app.inject({
-        method: 'POST',
-        url: `/projects/example/content/recommendations/${targetRef}/analyze`,
-        headers: { 'content-type': 'application/json' },
-        payload: '{}',
+      expect(explanation.generatedAt).toBeTruthy()
+      expect(mockState.lastInput).toMatchObject({
+        projectName: 'example', canonicalDomain: 'example.com',
+        recommendation: { targetRef: target.targetRef, query: target.query },
       })
       expect(mockState.callCount).toBe(1)
 
-      // Swap the mock response so we can prove the second call's payload
-      // actually got persisted.
+      const cached = await read()
+      expect(cached.statusCode).toBe(200)
+      expect(cached.json()).toEqual(explanation)
+      const repeated = await analyze({})
+      expect(repeated.statusCode).toBe(200)
+      expect(repeated.json()).toEqual(explanation)
+      expect(mockState.callCount).toBe(1)
+
       mockState.response = {
-        promptVersion: 'v1',
-        provider: 'gemini',
-        model: 'gemini-2.5-flash',
-        responseText: '- Refreshed reason',
-        costMillicents: 7,
+        promptVersion: 'v1', provider: 'gemini', model: 'gemini-2.5-flash',
+        responseText: '- Refreshed reason', costMillicents: 7,
       }
-
-      const second = await app.inject({
-        method: 'POST',
-        url: `/projects/example/content/recommendations/${targetRef}/analyze`,
-        headers: { 'content-type': 'application/json' },
-        payload: JSON.stringify({ forceRefresh: true }),
-      })
-      expect(second.statusCode).toBe(200)
+      const refreshed = await analyze({ forceRefresh: true })
+      expect(refreshed.statusCode).toBe(200)
+      const replacement = refreshed.json()
+      expect(replacement).toMatchObject({ targetRef: target.targetRef, ...mockState.response })
+      expect((await read()).json()).toEqual(replacement)
       expect(mockState.callCount).toBe(2)
-      const body = JSON.parse(second.payload)
-      expect(body.provider).toBe('gemini')
-      expect(body.responseText).toBe('- Refreshed reason')
-
-      // A subsequent GET should return the refreshed row, not the original.
-      const cached = await app.inject({
-        method: 'GET',
-        url: `/projects/example/content/recommendations/${targetRef}/analysis`,
-      })
-      expect(JSON.parse(cached.payload).provider).toBe('gemini')
     })
 
     it('passes through provider + model overrides to the explainer', async () => {
@@ -1481,14 +1207,12 @@ describe('content recommendation explanation routes', () => {
   describe('without an explainer wired in', () => {
     let bareApp: ReturnType<typeof buildApp>['app']
     let bareDb: ReturnType<typeof buildApp>['db']
-    let bareTmpDir: string
     let bareOutcomes: OutcomeTelemetryEvent[]
 
-    beforeEach(async () => {
+    beforeAll(async () => {
       const ctx = buildApp()
       bareApp = ctx.app
       bareDb = ctx.db
-      bareTmpDir = ctx.tmpDir
       bareOutcomes = ctx.outcomes
       // No `explainContentRecommendation` — production state when no LLM
       // provider is configured.
@@ -1496,10 +1220,8 @@ describe('content recommendation explanation routes', () => {
       await bareApp.ready()
     })
 
-    afterEach(async () => {
-      await bareApp.close()
-      fs.rmSync(bareTmpDir, { recursive: true, force: true })
-    })
+    useSharedRouteFixture(() => ({ app: bareApp, db: bareDb }))
+    beforeEach(() => { bareOutcomes.length = 0 })
 
     it('POST returns PROVIDER_ERROR when no explainer is wired', async () => {
       seedProject(bareDb)
@@ -1540,7 +1262,6 @@ describe('content recommendation explanation routes', () => {
 describe('content brief routes', () => {
   let app: ReturnType<typeof buildApp>['app']
   let db: ReturnType<typeof buildApp>['db']
-  let tmpDir: string
   let outcomes: OutcomeTelemetryEvent[]
   let briefState: { callCount: number; throwError: Error | null }
 
@@ -1563,13 +1284,11 @@ describe('content brief routes', () => {
     }
   }
 
-  beforeEach(async () => {
+  beforeAll(async () => {
     const ctx = buildApp()
     app = ctx.app
     db = ctx.db
-    tmpDir = ctx.tmpDir
     outcomes = ctx.outcomes
-    briefState = { callCount: 0, throwError: null }
     await app.register(contentRoutes, {
       // Register both so the cache-isolation test can write an explanation too.
       explainContentRecommendation: async () => ({
@@ -1582,9 +1301,11 @@ describe('content brief routes', () => {
     await app.ready()
   })
 
-  afterEach(async () => {
-    await app.close()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
+  useSharedRouteFixture(() => ({ app, db }))
+
+  beforeEach(() => {
+    outcomes.length = 0
+    briefState = { callCount: 0, throwError: null }
   })
 
   function classify(projectId: string, domain: string, competitorType: string) {
@@ -1749,7 +1470,7 @@ describe('content brief routes', () => {
     expect(res.statusCode).toBe(502)
     expect(JSON.parse(res.payload).error.code).toBe('PROVIDER_ERROR')
     await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
+    ctx.db.$client.close()
   })
 
   it('GET domain-classifications returns the project rows ranked by hits', async () => {

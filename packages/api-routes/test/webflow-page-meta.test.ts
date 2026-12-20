@@ -1,10 +1,10 @@
-import { expect, test, vi } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
+import * as publicHtmlReader from '../src/webflow-seo-html.js'
 import { webflowMetaRequestSchema } from '@canonry/canonry-contracts'
 import { createWebflowClient } from '@canonry/canonry-integration-webflow'
 import { editWebflowPageMetadata } from '../src/webflow-page-meta.js'
-import { readWebflowPublicHtml } from '../src/webflow-seo-html.js'
 
-vi.mock('../src/webflow-seo-html.js', () => ({ readWebflowPublicHtml: vi.fn() }))
+afterEach(() => { vi.restoreAllMocks() })
 
 const timestamp = '2026-12-01T00:00:00.000Z'
 const site = {
@@ -23,7 +23,7 @@ const publicHtml = {
 }
 
 function harness(ignoreUpdate = false, providerSite: { id: string; customDomains: typeof site.customDomains; locales: typeof site.locales | null } = site, page = original) {
-  vi.mocked(readWebflowPublicHtml).mockImplementation(async () => publicHtml as Awaited<ReturnType<typeof readWebflowPublicHtml>>)
+  vi.spyOn(publicHtmlReader, 'readWebflowPublicHtml').mockImplementation(async () => publicHtml as Awaited<ReturnType<typeof publicHtmlReader.readWebflowPublicHtml>>)
   const requests: Array<{ method: string; path: string; locale: string | null; body: unknown }> = []
   const pages = new Map([['one', page], ['two', { ...original, id: 'two', slug: 'two', publishedPath: '/two' }], ['template', { ...original, id: 'template', slug: 'template', collectionId: 'collection' }]])
   const client = createWebflowClient({ siteId: 'site', token: 'test-token', fetchImpl: async (input, init) => {

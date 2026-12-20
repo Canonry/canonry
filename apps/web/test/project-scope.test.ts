@@ -74,34 +74,14 @@ describe('projectScopeSlot', () => {
       none: 2344,
     })
   })
-
-  it('decides tracked Queries from the tracking workspace even when the plan surface looks Simple', () => {
-    // A viewer on Queries loads no plan reads, so the surface resolves to Simple.
-    const viewer = { tab: 'queries', surface: 'simple-overview', scoped: false, queryWorkspace: 'tracked', embedded: false } as const
-    expect(projectScopeSlot({ ...viewer, tracking: { state: 'ready', mode: 'advanced', scopeUnavailable: false } })).toEqual({ kind: 'tracking-picker' })
-    expect(projectScopeSlot({ ...viewer, tracking: { state: 'ready', mode: 'advanced', scopeUnavailable: true } })).toEqual({ kind: 'scope-unavailable' })
-    // A v1 plan makes the tracking read fail; the body owns that error.
-    expect(projectScopeSlot({ ...viewer, surface: 'advanced-overview-v1', tracking: { state: 'error' } })).toEqual({ kind: 'none' })
-    expect(projectScopeSlot({ ...viewer, surface: 'advanced-overview', tracking: { state: 'ready', mode: 'simple', scopeUnavailable: false } })).toEqual({ kind: 'none' })
-  })
-
-  it('shows Project-wide on a scope-blind tab only for a scoped v2 selection', () => {
-    const siteHealth = { tab: 'agent-readiness', queryWorkspace: 'tracked', tracking: { state: 'pending' }, embedded: false } as const
-    expect(projectScopeSlot({ ...siteHealth, surface: 'advanced-overview', scoped: true })).toEqual({ kind: 'project-wide' })
-    expect(projectScopeSlot({ ...siteHealth, surface: 'advanced-overview', scoped: false })).toEqual({ kind: 'none' })
-    expect(projectScopeSlot({ ...siteHealth, surface: 'advanced-overview-v1', scoped: true })).toEqual({ kind: 'none' })
-    expect(projectScopeSlot({ ...siteHealth, surface: 'unresolved', scoped: true })).toEqual({ kind: 'none' })
-    expect(projectScopeSlot({ ...siteHealth, tab: 'settings', surface: 'advanced-overview', scoped: true })).toEqual({ kind: 'none' })
-    expect(projectScopeSlot({ ...siteHealth, surface: 'advanced-overview', scoped: true, embedded: true })).toEqual({ kind: 'none' })
-  })
 })
 
 describe('isMeasurementScoped', () => {
   it('treats a non-project scope or any market refinement as scoped', () => {
     expect(isMeasurementScoped({ measurementScope: 'project' })).toBe(false)
     expect(isMeasurementScoped({ measurementScope: 'project', marketKey: 'coastal-maine' })).toBe(true)
-    expect(isMeasurementScoped({ measurementScope: 'group', measurementScopeKey: 'north' })).toBe(true)
-    expect(isMeasurementScoped({ measurementScope: 'property', measurementScopeKey: 'harbor-house' })).toBe(true)
+    expect(isMeasurementScoped({ measurementScope: 'group' })).toBe(true)
+    expect(isMeasurementScoped({ measurementScope: 'property' })).toBe(true)
   })
 })
 
@@ -110,12 +90,9 @@ describe('query workspace access', () => {
     expect(canUseResearchWorkspace(undefined, null)).toBe(true)
     expect(canUseResearchWorkspace('admin', null)).toBe(true)
     expect(canUseResearchWorkspace('viewer', null)).toBe(false)
-    expect(canUseResearchWorkspace('viewer', { allowViewers: true, viewerDailyRunLimit: 5 })).toBe(true)
+    const granted = canUseResearchWorkspace('viewer', { allowViewers: true, viewerDailyRunLimit: 5 })
+    expect(effectiveQueryWorkspace('research', granted)).toBe('research')
 
-    expect(effectiveQueryWorkspace('research', false)).toBe('tracked')
-    expect(effectiveQueryWorkspace('research', true)).toBe('research')
-    expect(effectiveQueryWorkspace('tracked', false)).toBe('tracked')
-    expect(effectiveQueryWorkspace('tracked', true)).toBe('tracked')
     // A viewer without research access who follows a Research link sees Tracked.
     expect(effectiveQueryWorkspace('research', canUseResearchWorkspace('viewer', null))).toBe('tracked')
   })

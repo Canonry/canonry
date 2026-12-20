@@ -3,7 +3,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import { expect, onTestFinished, test, vi } from 'vitest'
-import { createClient, gbpLocations, integrationSchedules, migrate, projects, runs, scheduledRefreshes, schedules } from '@canonry/canonry-db'
+import { waitForDispatch } from './helpers/wait-for-dispatch.js'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, gbpLocations, integrationSchedules, projects, runs, scheduledRefreshes, schedules } from '@canonry/canonry-db'
 import { refreshKinds, RunKinds, RunStatuses, RunTriggers, SchedulableRunKinds, type RefreshKind } from '@canonry/canonry-contracts'
 import { runBingJob, runInBingLane } from '../src/bing-job-lane.js'
 import { patchGoogleConnection } from '../src/google-config.js'
@@ -23,8 +25,7 @@ function setup() {
   vi.setSystemTime(new Date(now))
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'refresh-queue-'))
   const file = path.join(dir, 'test.db')
-  const db = createClient(file)
-  migrate(db)
+  const db = createTestDatabase(file)
   db.insert(projects).values({
     id: 'p', name: 'example', displayName: 'Example', canonicalDomain: 'example.com',
     country: 'US', language: 'en', createdAt: now, updatedAt: now,
@@ -171,7 +172,7 @@ test('upgraded GBP and Ads keep their combined refreshes and share one dispatch 
     }, config)
     try {
       queue.recover()
-      await vi.waitFor(() => expect(db.select().from(scheduledRefreshes).all().filter(row => !row.finishedAt)).toEqual([]))
+      await waitForDispatch(() => expect(db.select().from(scheduledRefreshes).all().filter(row => !row.finishedAt)).toEqual([]))
       return sent.splice(0).sort()
     } finally {
       queue.stop()
@@ -208,7 +209,7 @@ test.each(['pause', 'edit', 'rollback'])('pending GA4 survives only a modern sib
   const queue = new RefreshQueue(db, revision, async (_, kind) => { sent.push(kind) }, config)
   try {
     queue.recover()
-    await vi.waitFor(() => expect(ga()?.finishedAt).toEqual(expect.any(String)))
+    await waitForDispatch(() => expect(ga()?.finishedAt).toEqual(expect.any(String)))
     queue.recover()
     await vi.advanceTimersByTimeAsync(0)
     expect(sent.filter(kind => kind === SchedulableRunKinds['ga-sync'])).toHaveLength(event === 'rollback' ? 0 : 1)
@@ -243,13 +244,13 @@ test.each(['overdue', 'pending'])('a 7.172 rollback bundle covers the %s GA4 slo
     scheduler.start()
     scheduler.stop()
     queue.wake()
-    await vi.waitFor(() => expect(sent.sort()).toEqual(refreshKinds.filter(kind => kind !== SchedulableRunKinds['ga-sync']).sort()))
+    await waitForDispatch(() => expect(sent.sort()).toEqual(refreshKinds.filter(kind => kind !== SchedulableRunKinds['ga-sync']).sort()))
     // A later bundle edit changes its revision without changing what ran.
     db.update(schedules).set({ updatedAt: new Date(Date.parse(next) + 2).toISOString() }).where(eq(schedules.id, 'all')).run()
     db.update(integrationSchedules).set({ nextRunAt: next }).where(eq(integrationSchedules.id, 'ga')).run()
     scheduler.start()
     queue.wake()
-    await vi.waitFor(() => expect(sent.sort()).toEqual([...refreshKinds].sort()))
+    await waitForDispatch(() => expect(sent.sort()).toEqual([...refreshKinds].sort()))
     expect(warnings).toMatchObject([{
       action: 'skip.ambiguous-legacy-dispatch', projectId: 'p', kind: 'ga-sync', dueAt: due, otherLastRunAt: now,
     }])
@@ -303,7 +304,7 @@ test.each(['overdue', 'pending'])('a later combined catch-up cannot replay the %
   try {
     queue.recover()
     scheduler.start()
-    await vi.waitFor(() => expect(db.select().from(scheduledRefreshes).all().filter(row => !row.finishedAt)).toEqual([]))
+    await waitForDispatch(() => expect(db.select().from(scheduledRefreshes).all().filter(row => !row.finishedAt)).toEqual([]))
     expect(sent.sort()).toEqual(refreshKinds.filter(kind => kind !== SchedulableRunKinds['ga-sync']).sort())
   } finally { queue.stop() }
 })
@@ -396,7 +397,7 @@ test('bounded slots stay occupied after a queued HTTP response until the worker 
     expect(slots.filter(row => row.kind !== reconnected).map(row => row.dueAt)).toEqual(Array(8).fill(due))
     expect(seen).toHaveLength(3)
     workers.resolve()
-    await vi.waitFor(() => expect(seen).toHaveLength(9))
+    await waitForDispatch(() => expect(seen).toHaveLength(9))
     expect([...seen].sort()).toEqual([...refreshKinds].sort())
   } finally {
     workers.resolve()
@@ -461,14 +462,14 @@ test.each(['free', 'manual job'] as const)('a shared Bing key admits its waiting
     await new Promise(resolve => setImmediate(resolve))
     expect(starts.slice().sort()).toEqual(['alpha.test/bing-sync', 'example/ga-sync', 'other.test/bing-inspect-sitemap'])
     worker.resolve()
-    await vi.waitFor(() => expect(starts).toHaveLength(6))
+    await waitForDispatch(() => expect(starts).toHaveLength(6))
     expect(starts.slice(3).sort()).toEqual([
       'alpha.test/bing-inspect-sitemap', 'beta.test/bing-inspect-sitemap', 'gamma.test/bing-inspect-sitemap',
     ])
     if (held) expect(order).toEqual(['scheduled sync', 'manual inspection'])
     // alpha's follow-up coverage is still running, and holds no receipt or slot.
     const finished = () => db.select().from(scheduledRefreshes).all().filter(row => row.finishedAt)
-    await vi.waitFor(() => expect(finished()).toHaveLength(6))
+    await waitForDispatch(() => expect(finished()).toHaveLength(6))
     coverage.resolve()
   } finally {
     queue.stop()
@@ -495,7 +496,7 @@ test('a scheduled inspection stays pending behind manual Bing work and wakes whe
     expect(db.select().from(scheduledRefreshes).get()).toMatchObject({ kind, startedAt: null, finishedAt: null })
     manual.resolve()
     await held
-    await vi.waitFor(() => expect(dispatch).toHaveBeenCalledExactlyOnceWith('example', kind, expect.any(Date)))
+    await waitForDispatch(() => expect(dispatch).toHaveBeenCalledExactlyOnceWith('example', kind, expect.any(Date)))
   } finally {
     queue.stop()
     manual.resolve()

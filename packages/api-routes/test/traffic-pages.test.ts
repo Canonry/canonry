@@ -1,7 +1,9 @@
 import crypto from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import Fastify from 'fastify'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   aiReferralEventsHourly,
   aiUserFetchEventsHourly,
@@ -10,7 +12,6 @@ import {
   createClient,
   measurementPlans,
   measurementPlanVersions,
-  migrate,
   projects,
   queries,
   querySnapshots,
@@ -113,9 +114,8 @@ describe('GET /projects/:name/traffic/pages', () => {
   const zeroHops = { aiCrawler: 0, searchEngineCrawler: 0, aiUserFetch: 0, aiReferral: 0 }
   const noArrivals = { aiReferralArrivals: 0, aiReferralOrganicArrivals: 0, aiReferralPaidArrivals: 0, aiReferralUnknownArrivals: 0 }
 
-  beforeEach(async () => {
-    db = createClient(':memory:')
-    migrate(db)
+  beforeAll(async () => {
+    db = createTestDatabase()
     projectId = crypto.randomUUID()
     // The canonical domain as project upserts store it: a full URL with www.
     db.insert(projects).values({
@@ -133,7 +133,7 @@ describe('GET /projects/:name/traffic/pages', () => {
     await app.register(apiRoutes, { db, skipAuth: true })
     await app.ready()
   })
-  afterEach(async () => { await app.close(); db.$client.close() })
+  useSharedRouteFixture(() => ({ app, db }))
 
   function seedSite() {
     // /pricing, stored once with and once without its trailing slash.

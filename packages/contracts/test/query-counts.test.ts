@@ -1,97 +1,78 @@
-import { describe, expect, it } from 'vitest'
-import { CitationStates } from '../src/run.js'
+import fc from 'fast-check'
+import { expect, it } from 'vitest'
+import { CitationStates, type CitationState } from '../src/run.js'
 import { summarizeObservedQueryCounts, summarizeObservedQueryCountsByClass, type IdentifiedQuerySignal } from '../src/query-counts.js'
 import { QueryClasses, type QueryClass } from '../src/query-class.js'
 
-const cases: Array<{ name: string; snapshots: IdentifiedQuerySignal[]; expected: { totalQueries: number; citedQueries: number; mentionedQueries: number; citationNotMeasuredQueries: number } }> = [
-  { name: 'no observed queries', snapshots: [], expected: { totalQueries: 0, citedQueries: 0, mentionedQueries: 0, citationNotMeasuredQueries: 0 } },
-  {
-    name: 'opposite signals and repeated answers for one query',
-    snapshots: [
-      { queryId: 'q1', citationState: CitationStates.cited, answerMentioned: false },
-      { queryId: 'q1', citationState: CitationStates['not-cited'], answerMentioned: true },
-      { queryId: 'q1', citationState: CitationStates.cited, answerMentioned: true },
-      { queryId: 'q1', citationState: CitationStates['not-cited'], answerMentioned: false },
-    ],
-    expected: { totalQueries: 1, citedQueries: 1, mentionedQueries: 1, citationNotMeasuredQueries: 0 },
-  },
-  {
-    name: 'independent cited-only, mentioned-only, both and neither populations',
-    snapshots: [
-      { queryId: 'q1', citationState: CitationStates.cited, answerMentioned: false },
-      { queryId: 'q2', citationState: CitationStates['not-cited'], answerMentioned: true },
-      { queryId: 'q3', citationState: CitationStates.cited, answerMentioned: true },
-      { queryId: 'q4', citationState: CitationStates['not-cited'], answerMentioned: false },
-    ],
-    expected: { totalQueries: 4, citedQueries: 2, mentionedQueries: 2, citationNotMeasuredQueries: 0 },
-  },
-  {
-    name: 'nullable legacy mention signals do not invent a mention or erase citations',
-    snapshots: [
-      { queryId: 'q1', citationState: CitationStates.cited, answerMentioned: null },
-      { queryId: 'q2', citationState: CitationStates['not-cited'], answerMentioned: undefined },
-    ],
-    expected: { totalQueries: 2, citedQueries: 1, mentionedQueries: 0, citationNotMeasuredQueries: 0 },
-  },
-  {
-    // An engine with no sources leaves a query's citation unmeasured unless
-    // another engine checked it; its mention still counts.
-    name: 'answers without sources leave citation unmeasured but still mention',
-    snapshots: [
-      { queryId: 'q1', citationState: CitationStates['not-measured'], answerMentioned: true },
-      { queryId: 'q2', citationState: CitationStates['not-measured'], answerMentioned: false },
-      { queryId: 'q2', citationState: CitationStates['not-cited'], answerMentioned: false },
-      { queryId: 'q3', citationState: CitationStates['not-measured'], answerMentioned: false },
-      { queryId: 'q3', citationState: CitationStates.cited, answerMentioned: false },
-    ],
-    expected: { totalQueries: 3, citedQueries: 1, mentionedQueries: 1, citationNotMeasuredQueries: 1 },
-  },
-]
-
-describe('observed query counts', () => {
-  it.each(cases)('$name', ({ snapshots, expected }) => {
-    expect(summarizeObservedQueryCounts(snapshots)).toEqual(expected)
-  })
+it('credits each query once per independent signal across every ordered pair of answers', () => {
+  const states = [CitationStates.cited, CitationStates['not-cited'], CitationStates['not-measured']]
+  const answers = states.flatMap(citationState =>
+    [true, false, null, undefined].map(answerMentioned => ({ queryId: 'q1', citationState, answerMentioned })))
+  for (const first of answers) {
+    for (const second of answers) {
+      const pair = [first, second]
+      expect(summarizeObservedQueryCounts(pair), JSON.stringify(pair)).toEqual({
+        totalQueries: 1,
+        citedQueries: Number(pair.some(a => a.citationState === CitationStates.cited)),
+        mentionedQueries: Number(pair.some(a => a.answerMentioned === true)),
+        citationNotMeasuredQueries: Number(pair.every(a => a.citationState === CitationStates['not-measured'])),
+      })
+    }
+  }
 })
 
-describe('observed query counts by class', () => {
-  const classes = new Map<string, QueryClass | null>([
-    ['n1', QueryClasses['non-brand']],
-    ['n2', QueryClasses['non-brand']],
-    ['b1', QueryClasses.branded],
-    ['u1', null],
-  ])
-  const classOf = (queryId: string) => classes.get(queryId) ?? null
-  const zero = { totalQueries: 0, citedQueries: 0, mentionedQueries: 0, citationNotMeasuredQueries: 0 }
+it('partitions interleaved query answers by class without counting any identity twice', () => {
+  const hit = CitationStates.cited
+  const miss = CitationStates['not-cited']
+  const unknown = CitationStates['not-measured']
+  const answer = fc.tuple(fc.constantFrom(hit, miss, unknown), fc.constantFrom(true, false, null, undefined))
+  const group = fc.tuple(fc.constantFrom(QueryClasses.branded, QueryClasses['non-brand'], null),
+    fc.array(answer, { minLength: 1, maxLength: 8 }))
+  type Group = [QueryClass | null, Array<[CitationState, boolean | null | undefined]>]
 
-  it('counts each query once, in its own class, and the classes add up to the pooled total', () => {
-    const snapshots: IdentifiedQuerySignal[] = [
-      { queryId: 'n1', citationState: CitationStates.cited, answerMentioned: false },
-      { queryId: 'n1', citationState: CitationStates['not-cited'], answerMentioned: true },
-      { queryId: 'n2', citationState: CitationStates['not-measured'], answerMentioned: false },
-      { queryId: 'b1', citationState: CitationStates['not-cited'], answerMentioned: true },
-      { queryId: 'u1', citationState: CitationStates.cited, answerMentioned: true },
-    ]
-    const split = summarizeObservedQueryCountsByClass(snapshots, classOf)
-    expect(split).toEqual({
-      nonBrand: { totalQueries: 2, citedQueries: 1, mentionedQueries: 1, citationNotMeasuredQueries: 1 },
-      branded: { totalQueries: 1, citedQueries: 0, mentionedQueries: 1, citationNotMeasuredQueries: 0 },
-      unclassifiedQueries: 1,
+  // Start with distinct queries. Calculate expectations before flattening
+  // them into stored answers, so the oracle never needs to deduplicate IDs.
+  function counts(groups: Group[]) {
+    return {
+      totalQueries: groups.length,
+      citedQueries: groups.filter(([, rows]) => rows.some(([state]) => state === hit)).length,
+      mentionedQueries: groups.filter(([, rows]) => rows.some(([, mentioned]) => mentioned)).length,
+      citationNotMeasuredQueries: groups.filter(([, rows]) => rows.every(([state]) => state === unknown)).length,
+    }
+  }
+  fc.assert(fc.property(fc.array(group, { maxLength: 24 }), groups => {
+    const snapshots: IdentifiedQuerySignal[] = []
+    const classes = new Map<string, QueryClass | null>()
+    for (const [i, [queryClass, answers]] of groups.entries()) {
+      const queryId = `query-${i}`
+      classes.set(queryId, queryClass)
+      for (const [citationState, answerMentioned] of answers) {
+        snapshots.push({ queryId, citationState, answerMentioned })
+      }
+    }
+    // Interleave repeated IDs as in a sweep ordered by provider.
+    snapshots.sort((a, b) => a.citationState.localeCompare(b.citationState))
+    const unclassifiedQueries = groups.filter(([kind]) => kind === null).length
+    const split = summarizeObservedQueryCountsByClass(snapshots, id => classes.get(id) ?? null)
+    expect(summarizeObservedQueryCounts(snapshots)).toEqual(counts(groups))
+    expect(split).toEqual(groups.length > 0 && unclassifiedQueries === groups.length ? null : {
+      nonBrand: counts(groups.filter(([kind]) => kind === QueryClasses['non-brand'])),
+      branded: counts(groups.filter(([kind]) => kind === QueryClasses.branded)),
+      unclassifiedQueries,
     })
-    // No query is double counted or dropped: the classes and the unclassified ones make up the pooled total.
-    const pooled = summarizeObservedQueryCounts(snapshots)
-    expect(pooled.totalQueries).toBe(4)
-    expect(split!.nonBrand.totalQueries + split!.branded.totalQueries + split!.unclassifiedQueries).toBe(pooled.totalQueries)
-  })
-
-  it('is null when queries were observed and none has a class, so the counts can only be pooled', () => {
-    expect(summarizeObservedQueryCountsByClass([
-      { queryId: 'u1', citationState: CitationStates.cited, answerMentioned: true },
-      { queryId: 'u1', citationState: CitationStates['not-cited'], answerMentioned: false },
-    ], classOf)).toBeNull()
-  })
-
-  it('reports zero for both classes when no query was observed', () => {
-    expect(summarizeObservedQueryCountsByClass([], classOf)).toEqual({ nonBrand: zero, branded: zero, unclassifiedQueries: 0 })
+  }), {
+    seed: 1729, numRuns: 64,
+    examples: [
+      [[]],
+      [[[null, [[hit, true], [miss, false]]]]],
+      [[
+        [QueryClasses['non-brand'], [[hit, false], [miss, true], [hit, true], [miss, false]]],
+        [QueryClasses['non-brand'], [[unknown, true]]],
+        [QueryClasses.branded, [[hit, true]]],
+        [QueryClasses.branded, [[hit, null]]],
+        [QueryClasses.branded, [[miss, undefined]]],
+        [null, [[miss, true], [miss, false]]],
+      ]],
+    ],
   })
 })

@@ -38,6 +38,7 @@ beforeAll(async () => {
   mkdirSync(join(dir, 'assets'))
   writeFileSync(join(dir, 'index.html'), '<!doctype html><html><head></head><body><div id="root"></div></body></html>')
   app = await createDemoServer({ assetsDir: dir, now: NOW })
+  expect((await read('/api/v1/demo')).seededAt).toBe(NOW.toISOString())
   for (const project of PROJECTS) {
     previews.set(project, aeroPreviewResponseSchema.parse(await read(`/api/v1/projects/${project}/agent/preview`)))
   }
@@ -45,11 +46,10 @@ beforeAll(async () => {
 afterAll(async () => { await app?.close(); network.mockRestore(); rmSync(dir, { recursive: true, force: true }) })
 
 describe('scripted Aero preview on the public demo', () => {
-  it.each(PROJECTS)('serves the four dashboard starters for %s under the shared contract', async project => {
+  it.each(PROJECTS)('serves the four dashboard starters for %s under the shared contract', project => {
     const preview = previews.get(project)!
     expect(preview.project).toBe(project)
     expect(preview.seededAt).toBe(NOW.toISOString())
-    expect(preview.seededAt).toBe((await read('/api/v1/demo')).seededAt)
     expect(preview.starters.map(starter => starter.id)).toEqual([...aeroPreviewStarterIds])
   })
 
@@ -103,8 +103,9 @@ describe('scripted Aero preview on the public demo', () => {
     expect(JSON.stringify(previews.get(project))).not.toMatch(/\b(?:Aug|Sep)\b/)
   })
 
-  it('states the Summit status numbers the visibility report serves', async () => {
+  it('grounds Summit status, changes, gaps and insights in the same measured populations', async () => {
     const status = answer('summit-roofing', 'status')
+    const changes = answer('summit-roofing', 'changes')
     const branded = await report('summit-roofing', 'queryClass=branded')
     const nonBrand = await report('summit-roofing', 'queryClass=non-brand')
     expect(status).toContain(`| Branded (${branded.summary.queryCount}) | ${ratio(branded.summary.mentionCoverage)} | ${ratio(branded.summary.citationCoverage)} |`)
@@ -113,33 +114,27 @@ describe('scripted Aero preview on the public demo', () => {
     for (const [provider, name] of Object.entries(ENGINES)) {
       const engine = await report('summit-roofing', `queryClass=non-brand&provider=${provider}`)
       expect(status).toContain(`${name} ${ratio(engine.summary.mentionCoverage)} and ${ratio(engine.summary.citationCoverage)}`)
+      if (provider === 'openai') {
+        expect(changes).toContain(`OpenAI: its non-brand mentions have not dropped in ${engine.trend.length} sweeps (${engine.trend.map((point: Json) => point.mentionCoverage.numerator).join(', ')} of ${engine.summary.answerCount})`)
+      }
     }
-  })
 
-  it('states the Summit changes the visibility report compares', async () => {
-    const changes = answer('summit-roofing', 'changes')
     const movement = (current: { numerator: number; denominator: number }, previous: { numerator: number; denominator: number }) => current.numerator === previous.numerator
       ? `${ratio(current)}, unchanged`
       : `${ratio(current)}, ${current.numerator > previous.numerator ? 'up' : 'down'} from ${ratio(previous)}`
-    for (const [queryClass, label] of [['non-brand', 'Non-brand'], ['branded', 'Branded']] as const) {
-      const population = await report('summit-roofing', `queryClass=${queryClass}`)
+    for (const [population, label] of [[nonBrand, 'Non-brand'], [branded, 'Branded']] as const) {
       expect(population.comparison.state).toBe('available')
       expect(population.comparison.previousRun.id).toBe('demo-summit-week-5')
       expect(changes).toContain(`- ${label}: ${movement(population.summary.mentionCoverage, population.comparison.mentionCoverage.previous)}.`)
       expect(changes).toContain(`- ${label}: ${movement(population.summary.citationCoverage, population.comparison.citationCoverage.previous)}.`)
-      if (queryClass === 'non-brand') {
+      if (label === 'Non-brand') {
         expect(changes).toContain(`(${population.trend.map((point: Json) => point.mentionCoverage.numerator).join(', ')})`)
       }
     }
-    const openai = await report('summit-roofing', 'queryClass=non-brand&provider=openai')
-    expect(changes).toContain(`OpenAI: its non-brand mentions have not dropped in ${openai.trend.length} sweeps (${openai.trend.map((point: Json) => point.mentionCoverage.numerator).join(', ')} of ${openai.summary.answerCount})`)
     expect(changes).toContain('Within normal run-to-run noise')
     expect(changes).not.toContain('Bigger than normal run-to-run noise')
-  })
 
-  it('grounds the Summit gaps and insights in the stored answers and insights', async () => {
     const gaps = answer('summit-roofing', 'gaps')
-    const nonBrand = await report('summit-roofing', 'queryClass=non-brand')
     const unnamed = new Set<string>()
     const byQuery = new Map<string, number>()
     for (const row of nonBrand.queries.items as Json[]) byQuery.set(row.query, (byQuery.get(row.query) ?? 0) + row.mentionCoverage.numerator)
@@ -195,12 +190,16 @@ describe('scripted Aero preview on the public demo', () => {
     for (const queryClass of ['branded', 'non-brand']) {
       const population = await report('harbor-resorts', `queryClass=${queryClass}`)
       const engines = []
-      for (const provider of Object.keys(ENGINES)) engines.push(ratio((await report('harbor-resorts', `queryClass=${queryClass}&provider=${provider}`)).summary.mentionCoverage))
+      for (const provider of Object.keys(ENGINES)) {
+        const engine = await report('harbor-resorts', `queryClass=${queryClass}&provider=${provider}`)
+        engines.push(ratio(engine.summary.mentionCoverage))
+        if (queryClass === 'non-brand' && provider === 'gemini') {
+          expect(engine.summary.mentionCoverage.numerator).toBe(0)
+          expect(status).toContain(`Gemini named Harbor on 0 of ${engine.summary.mentionCoverage.denominator} non-brand queries and named Coastal Stays`)
+        }
+      }
       expect(status).toContain(`| ${ratio(population.summary.mentionCoverage)} | ${ratio(population.summary.citationCoverage)} | ${engines.join(' | ')} |`)
     }
-    const gemini = await report('harbor-resorts', 'queryClass=non-brand&provider=gemini')
-    expect(gemini.summary.mentionCoverage.numerator).toBe(0)
-    expect(status).toContain(`Gemini named Harbor on 0 of ${gemini.summary.mentionCoverage.denominator} non-brand queries and named Coastal Stays`)
     const quality = await read('/api/v1/projects/harbor-resorts/measurement-data-quality')
     expect(status).toContain(`${quality.completeness.answered} of ${quality.completeness.expected} expected answers`)
     const deadLinks = await read('/api/v1/projects/harbor-resorts/technical-aeo/dead-links')

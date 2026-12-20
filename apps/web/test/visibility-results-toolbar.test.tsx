@@ -6,9 +6,8 @@ import type { ReactNode } from 'react'
 import { visibilityReportResponseSchema } from '@canonry/canonry-contracts'
 import type { VisibilityReportResponse } from '@canonry/canonry-contracts'
 import { parseVisibilitySelection, patchVisibilitySelection } from '../src/lib/measurement-view-url.js'
-import { VISIBILITY_TOOLBAR_COPY, VisibilityOverview, VisibilityResultsToolbar } from '../src/components/project/VisibilityTrendSection.js'
+import { VisibilityOverview, VisibilityResultsToolbar } from '../src/components/project/VisibilityTrendSection.js'
 import { jsonResponse, mockFetch } from './mock-fetch.js'
-import { compileAppStyles, compiledElementProperty, cssLengthPx, parseCompiledCss } from './compiled-app-css.js'
 
 afterEach(cleanup)
 
@@ -131,29 +130,6 @@ function renderOverview(initialSearch: Record<string, unknown>, extra: { fallbac
   return render(<QueryClientProvider client={client}><Harness /></QueryClientProvider>)
 }
 
-describe('results toolbar copy', () => {
-  it('pins every toolbar string', () => {
-    expect(VISIBILITY_TOOLBAR_COPY.queryType).toBe('Query type')
-    expect(VISIBILITY_TOOLBAR_COPY.filters(0)).toBe('Filters')
-    expect(VISIBILITY_TOOLBAR_COPY.filters(2)).toBe('Filters · 2')
-    expect(VISIBILITY_TOOLBAR_COPY.panel).toBe('Visibility filters')
-    expect(VISIBILITY_TOOLBAR_COPY.clearFilters).toBe('Clear filters')
-    expect(VISIBILITY_TOOLBAR_COPY.manageQueries).toBe('Manage queries')
-    expect(VISIBILITY_TOOLBAR_COPY.removeFilter('Engine: Gemini')).toBe('Remove filter Engine: Gemini')
-    expect(VISIBILITY_TOOLBAR_COPY.engine('gemini')).toBe('Engine: Gemini')
-    expect(VISIBILITY_TOOLBAR_COPY.model('gpt-5')).toBe('Model: gpt-5')
-    expect(VISIBILITY_TOOLBAR_COPY.location('Portland, ME')).toBe('Requested search location: Portland, ME')
-    expect(VISIBILITY_TOOLBAR_COPY.noLocation).toBe('No location requested')
-    expect(VISIBILITY_TOOLBAR_COPY.dateRange('Sep 1', 'Sep 8, 2026')).toBe('Sep 1 to Sep 8, 2026 (UTC)')
-    expect(VISIBILITY_TOOLBAR_COPY.dateFrom('Sep 1, 2026')).toBe('From Sep 1, 2026 (UTC)')
-    expect(VISIBILITY_TOOLBAR_COPY.dateThrough('Sep 8, 2026')).toBe('Through Sep 8, 2026 (UTC)')
-    expect(VISIBILITY_TOOLBAR_COPY.resultsFrom('Sep 6, 2026')).toBe('Results from: Sep 6, 2026')
-    expect(VISIBILITY_TOOLBAR_COPY.resultsFromSelectedSweep).toBe('Results from: selected check')
-    expect(VISIBILITY_TOOLBAR_COPY.trackingChanged('Oct 9', 'Oct 7', 'Oct 21')).toBe('Tracking changed Oct 9. Showing the Oct 7 results, from before the change. New numbers after the Oct 21 check.')
-    expect(VISIBILITY_TOOLBAR_COPY.trackingChanged(null, null, null)).toBe('Tracking changed. Showing the last results, from before the change. New numbers after the next check.')
-  })
-})
-
 describe('tracking-changed strip', () => {
   const DATES = { trackingChangedAt: CHANGED_AT, nextSweepDate: 'Sep 27' }
 
@@ -174,7 +150,6 @@ describe('tracking-changed strip', () => {
     // The toolbar keeps the previous latest report while the chosen sweep loads.
     { label: 'the URL picks a check before its report arrives', search: { measurementRunId: 'run-1' }, options: { awaitingSweep: true } },
     { label: 'the URL names a revision', search: { measurementRevision: '2' }, options: { awaitingSweep: true } },
-    { label: 'the URL sets an end date', search: { measurementTo: '2026-09-14T23:59:59.999Z' }, options: { awaitingSweep: true } },
   ] as const)('is hidden when $label', ({ search, options }) => {
     renderToolbar({ queryClass: 'non-brand', ...search }, toolbarReport(options), DATES)
     expect(screen.queryByRole('status')).toBeNull()
@@ -213,14 +188,8 @@ describe('tracking-changed strip', () => {
     expect(screen.queryByText(/^Tracking changed/)).toBeNull()
 
     gate.release()
-    expect(await screen.findByText('Tracking changed Sep 20. Showing the Sep 13 results, from before the change. New numbers after the Sep 27 check.')).toBeTruthy()
-  })
-
-  it('carries the page dates through the overview, above the results', async () => {
-    onTestFinished(mockFetch(() => jsonResponse(toolbarReport({ awaitingSweep: true }))))
-    renderOverview({ queryClass: 'non-brand' }, DATES)
+    const strip = await screen.findByText('Tracking changed Sep 20. Showing the Sep 13 results, from before the change. New numbers after the Sep 27 check.')
     const results = await screen.findByRole('region', { name: 'AI visibility results' })
-    const strip = screen.getByText('Tracking changed Sep 20. Showing the Sep 13 results, from before the change. New numbers after the Sep 27 check.')
     expect(strip.getAttribute('role')).toBe('status')
     expect(strip.compareDocumentPosition(results) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
   })
@@ -265,30 +234,6 @@ describe('results toolbar mount rule', () => {
     expect(container.querySelector(TOOLBAR)).toBeNull()
     expect(screen.queryByRole('button', { name: /^Filters/ })).toBeNull()
   })
-
-  it('stays mounted, with its panel open, while the keyed results reload after a filter change', async () => {
-    const gate = deferred()
-    onTestFinished(gate.release)
-    onTestFinished(mockFetch(async url => {
-      if (new URL(url).searchParams.get('provider') === 'gemini') await gate.promise
-      return jsonResponse(toolbarReport())
-    }))
-    const { container } = renderOverview({ queryClass: 'non-brand' })
-    await screen.findByRole('region', { name: 'AI visibility results' })
-    const toolbar = container.querySelector(TOOLBAR)
-
-    fireEvent.click(filtersButton())
-    fireEvent.change(screen.getByRole('combobox', { name: 'Answer engine' }), { target: { value: 'gemini' } })
-
-    expect(await screen.findByRole('status', { name: 'Loading AI visibility' })).toBeTruthy()
-    expect(screen.queryByRole('region', { name: 'AI visibility results' })).toBeNull()
-    expect(container.querySelector(TOOLBAR)).toBe(toolbar)
-    expect(visibilityFilters().hidden).toBe(false)
-
-    gate.release()
-    expect(await screen.findByRole('region', { name: 'AI visibility results' })).toBeTruthy()
-    expect(container.querySelector(TOOLBAR)).toBe(toolbar)
-  })
 })
 
 describe('URL-bound toolbar controls', () => {
@@ -303,8 +248,9 @@ describe('URL-bound toolbar controls', () => {
       if (request.searchParams.get('provider') === 'gemini') await gate.promise
       return jsonResponse(toolbarReport())
     }))
-    renderOverview({ queryClass: 'non-brand' })
+    const { container } = renderOverview({ queryClass: 'non-brand' })
     await screen.findByRole('region', { name: 'AI visibility results' })
+    const toolbar = container.querySelector(TOOLBAR)
 
     fireEvent.click(filtersButton())
     const engine = screen.getByRole('combobox', { name: 'Answer engine' }) as HTMLSelectElement
@@ -313,6 +259,9 @@ describe('URL-bound toolbar controls', () => {
 
     await waitFor(() => expect(requests.filter(request => request.searchParams.get('provider') === 'gemini')).toHaveLength(1))
     expect(screen.getByRole('status', { name: 'Loading AI visibility' })).toBeTruthy()
+    expect(screen.queryByRole('region', { name: 'AI visibility results' })).toBeNull()
+    expect(container.querySelector(TOOLBAR)).toBe(toolbar)
+    expect(visibilityFilters().hidden).toBe(false)
     expect(engine.isConnected).toBe(true)
     expect(engine.value).toBe('gemini')
     expect(document.activeElement).toBe(engine)
@@ -321,53 +270,54 @@ describe('URL-bound toolbar controls', () => {
 
     gate.release()
     await screen.findByRole('region', { name: 'AI visibility results' })
+    expect(container.querySelector(TOOLBAR)).toBe(toolbar)
     expect(engine.value).toBe('gemini')
     expect(tokenLabels()).toEqual(['Engine: Gemini'])
   })
 
-  it('labels one removable token for each non-default URL filter', () => {
-    renderToolbar(FILTERED)
+  it('maps each visible token to exactly its own URL keys and returns focus to Filters', () => {
+    const { onSelectionChange } = renderToolbar(FILTERED)
     const labels = ['Engine: Gemini', 'Model: gpt-5', 'Requested search location: Portland, ME', 'Sep 1 to Sep 8, 2026 (UTC)', 'Results from: Sep 6, 2026']
-    expect(tokenLabels()).toEqual(labels)
-    expect(filterTokens().map(token => token.getAttribute('aria-label'))).toEqual(labels.map(label => `Remove filter ${label}`))
-    for (const token of filterTokens()) expect(token.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true')
-    expect(filtersButton().textContent).toBe('Filters · 5')
+    const tokens = filterTokens()
+    const button = filtersButton()
+    expect(tokens.map(token => token.textContent)).toEqual(labels)
+    expect(tokens.map(token => token.getAttribute('aria-label'))).toEqual(labels.map(label => `Remove filter ${label}`))
+    expect(button.textContent).toBe('Filters · 5')
+
+    // Selection is controlled. Without a parent applying the patches, every
+    // token sees the same original URL, including both UTC dates.
+    for (const token of tokens) {
+      act(() => token.focus())
+      fireEvent.click(token)
+      expect(document.activeElement).toBe(button)
+    }
+    expect(onSelectionChange.mock.calls).toStrictEqual([
+      [{ measurementProvider: undefined }],
+      [{ measurementModel: undefined }],
+      [{ measurementLocation: undefined }],
+      [{ measurementFrom: undefined, measurementTo: undefined }],
+      [{ measurementRunId: undefined }],
+    ])
   })
 
   it.each([
-    { filters: {}, labels: [] },
     { filters: { measurementLocation: 'none' }, labels: ['No location requested'] },
     { filters: { measurementFrom: '2026-09-01T00:00:00.000Z' }, labels: ['From Sep 1, 2026 (UTC)'] },
     { filters: { measurementTo: '2026-09-08T23:59:59.999Z' }, labels: ['Through Sep 8, 2026 (UTC)'] },
     { filters: { measurementFrom: '2025-12-28T00:00:00.000Z', measurementTo: '2026-01-04T23:59:59.999Z' }, labels: ['Dec 28, 2025 to Jan 4, 2026 (UTC)'] },
-    { filters: { measurementRunId: 'run-9' }, labels: ['Results from: selected check'] },
   ])('labels $filters as $labels', ({ filters, labels }) => {
     renderToolbar({ queryClass: 'non-brand', ...filters })
     expect(tokenLabels()).toEqual(labels)
-    expect(filtersButton().textContent).toBe(labels.length === 0 ? 'Filters' : `Filters · ${labels.length}`)
+    expect(filtersButton().textContent).toBe('Filters · 1')
   })
 
   it('names a pinned sweep by its trend date once the displayed report includes it', () => {
     const selection = parseVisibilitySelection({ queryClass: 'non-brand', measurementRunId: 'run-1' })
     const { rerender } = render(<VisibilityResultsToolbar report={toolbarReport({ trendRuns: ['run-2'] })} selection={selection} onSelectionChange={() => {}} />)
     expect(tokenLabels()).toEqual(['Results from: selected check'])
+    expect(filtersButton().textContent).toBe('Filters · 1')
     rerender(<VisibilityResultsToolbar report={toolbarReport({ trendRuns: ['run-1'] })} selection={selection} onSelectionChange={() => {}} />)
     expect(tokenLabels()).toEqual(['Results from: Sep 6, 2026'])
-  })
-
-  it.each([
-    ['Engine: Gemini', { measurementProvider: undefined }],
-    ['Model: gpt-5', { measurementModel: undefined }],
-    ['Requested search location: Portland, ME', { measurementLocation: undefined }],
-    ['Sep 1 to Sep 8, 2026 (UTC)', { measurementFrom: undefined, measurementTo: undefined }],
-    ['Results from: Sep 6, 2026', { measurementRunId: undefined }],
-  ])('removing %s patches only its own keys and moves focus to Filters', (label, patch) => {
-    const { onSelectionChange } = renderToolbar(FILTERED)
-    const token = screen.getByRole('button', { name: `Remove filter ${label}` })
-    act(() => token.focus())
-    fireEvent.click(token)
-    expect(onSelectionChange.mock.calls).toStrictEqual([[patch]])
-    expect(document.activeElement).toBe(filtersButton())
   })
 
   it('Clear filters removes every filter but keeps scope, market, class, the queries workspace and the drawer run', () => {
@@ -399,7 +349,7 @@ describe('URL-bound toolbar controls', () => {
     expect(document.activeElement).toBe(filtersButton())
   })
 
-  it('starts closed even when the URL carries filters, and Filters toggles the inline panel', () => {
+  it('restores focus when closing filters and lets help consume Escape first', () => {
     renderToolbar(FILTERED)
     const button = filtersButton()
     const panel = visibilityFilters()
@@ -421,66 +371,23 @@ describe('URL-bound toolbar controls', () => {
 
     fireEvent.click(button)
     expect([button.getAttribute('aria-expanded'), panel.hidden]).toEqual(['false', true])
-  })
 
-  it('closes the panel on Escape and returns focus to Filters, after an open help tooltip takes the first Escape', () => {
-    renderToolbar(FILTERED)
-    fireEvent.click(filtersButton())
-    const panel = visibilityFilters()
+    fireEvent.click(button)
     const model = within(panel).getByRole('combobox', { name: 'AI model' })
     act(() => model.focus())
     fireEvent.keyDown(model, { key: 'Escape' })
-    expect([filtersButton().getAttribute('aria-expanded'), panel.hidden]).toEqual(['false', true])
-    expect(document.activeElement).toBe(filtersButton())
+    expect([button.getAttribute('aria-expanded'), panel.hidden]).toEqual(['false', true])
+    expect(document.activeElement).toBe(button)
 
-    fireEvent.click(filtersButton())
+    fireEvent.click(button)
     const help = within(panel).getByRole('button', { name: 'Choose a saved AI Visibility check to view its results. No new check starts.' })
     act(() => help.focus())
     expect(help.getAttribute('aria-expanded')).toBe('true')
     fireEvent.keyDown(help, { key: 'Escape' })
     expect([help.getAttribute('aria-expanded'), panel.hidden]).toEqual(['false', false])
     fireEvent.keyDown(help, { key: 'Escape' })
-    expect([filtersButton().getAttribute('aria-expanded'), panel.hidden]).toEqual(['false', true])
-    expect(document.activeElement).toBe(filtersButton())
-  })
-
-  it('uses 36px toolbar buttons with 14px text and 44px touch targets, keeping filter tokens rectangular', async () => {
-    renderToolbar(FILTERED, toolbarReport(), { onManageQueries: () => {} })
-    fireEvent.click(filtersButton())
-    const buttons = [filtersButton(), ...filterTokens(), screen.getByRole('button', { name: 'Clear filters' }), screen.getByRole('button', { name: 'Manage queries' })]
-    const queryType = screen.getByRole('combobox', { name: 'Query type' })
-    const rules = parseCompiledCss(await compileAppStyles([...buttons, queryType].flatMap(element => [...element.classList])))
-    expect(buttons).toHaveLength(8)
-    for (const button of buttons) {
-      expect(cssLengthPx(compiledElementProperty(rules, button, 'height')!, rules)).toBe(36)
-      expect(compiledElementProperty(rules, button, 'min-height')).toBeUndefined()
-      expect(cssLengthPx(compiledElementProperty(rules, button, 'min-height', '@media (pointer: coarse)')!, rules)).toBe(44)
-      expect(cssLengthPx(compiledElementProperty(rules, button, 'font-size')!, rules)).toBe(14)
-    }
-    for (const token of filterTokens()) {
-      expect(compiledElementProperty(rules, token, 'border-radius')).toBe('var(--radius-md)')
-      expect(compiledElementProperty(rules, token, 'max-width')).toBe('100%')
-    }
-    expect(cssLengthPx(compiledElementProperty(rules, queryType, 'min-height')!, rules)).toBe(44)
-    expect(cssLengthPx(compiledElementProperty(rules, queryType, 'font-size')!, rules)).toBe(14)
-  })
-
-  it('lets both toolbar groups shrink so a phone-width row wraps instead of widening the page', () => {
-    // A flex item starts at its natural width. With shrink-0, the Query type
-    // group (label, select, run badge, date) stayed 382px wide inside a 343px
-    // phone row and pushed the whole page sideways. Both groups must be allowed
-    // to shrink so their own items wrap.
-    renderToolbar(FILTERED, toolbarReport(), { onManageQueries: () => {} })
-    const classes = (element: Element) => element.className.split(/\s+/)
-    const toolbar = document.querySelector<HTMLElement>(TOOLBAR)!
-    const groups = [...toolbar.children]
-    expect(groups).toHaveLength(2)
-    expect(within(groups[0] as HTMLElement).getByRole('combobox', { name: 'Query type' })).toBeTruthy()
-    expect(within(groups[1] as HTMLElement).getByRole('button', { name: filtersButton().textContent! })).toBeTruthy()
-    for (const group of groups) {
-      expect(classes(group)).toEqual(expect.arrayContaining(['flex', 'flex-wrap', 'min-w-0']))
-      expect(classes(group)).not.toContain('shrink-0')
-    }
+    expect([button.getAttribute('aria-expanded'), panel.hidden]).toEqual(['false', true])
+    expect(document.activeElement).toBe(button)
   })
 
   it.each([

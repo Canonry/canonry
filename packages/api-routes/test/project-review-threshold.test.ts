@@ -4,7 +4,8 @@ import path from 'node:path'
 import os from 'node:os'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { createClient, migrate, projects, readNegativeReviewMaxStars } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, readNegativeReviewMaxStars } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 
 // A project's negative-review threshold (`negativeReviewMaxStars`) decides what
@@ -20,8 +21,7 @@ afterEach(() => {
 async function buildApp() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'project-review-threshold-'))
   cleanups.push(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true, allowLoopbackWebhooks: true })
   await app.ready()

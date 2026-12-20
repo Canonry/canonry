@@ -8,8 +8,9 @@ import {
   type SentimentClassifierOutput,
   type SentimentOutcome,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient, measurementPlanVersions, migrate, projects, queries, querySnapshots, runs,
+ measurementPlanVersions, projects, queries, querySnapshots, runs,
   SentimentRepository, type DatabaseClient,
 } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
@@ -23,7 +24,7 @@ const NOW = '2026-10-22T00:00:00.000Z'
 let db: DatabaseClient
 
 beforeEach(() => {
-  db = createClient(':memory:'); migrate(db)
+  db = createTestDatabase();
   db.insert(projects).values({ id: 'p', name: 'p', displayName: 'Acme', canonicalDomain: 'acme.example', country: 'US', language: 'en', createdAt: NOW, updatedAt: NOW }).run()
 })
 afterEach(() => db.$client.close())

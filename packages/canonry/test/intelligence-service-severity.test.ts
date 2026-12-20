@@ -6,13 +6,10 @@
  */
 
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
-import { describe, it, expect, onTestFinished } from 'vitest'
+import { describe, it, expect } from 'vitest'
+import { createSchemaFixture } from '../../db/test/fixture.js'
 import {
   createClient,
-  migrate,
   projects,
   runs,
   queries,
@@ -22,14 +19,6 @@ import {
   gscSearchData,
 } from '@canonry/canonry-db'
 import { IntelligenceService } from '../src/intelligence-service.js'
-
-function createTempDb(prefix: string) {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
-  onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
-  return db
-}
 
 interface SeededRegression {
   projectId: string
@@ -188,7 +177,7 @@ import { eq } from 'drizzle-orm'
 
 describe('IntelligenceService — regression severity tiering', () => {
   it('persists "critical" when both high traffic and recurrence are present', () => {
-    const db = createTempDb('intel-sev-')
+    const db = createSchemaFixture()
     const { projectId, currentRunId } = seedRegressionScenario(db, {
       gscImpressions: 500,
       priorRegressions: 3,
@@ -200,7 +189,7 @@ describe('IntelligenceService — regression severity tiering', () => {
   })
 
   it('persists "high" when only one signal qualifies (high traffic, no history)', () => {
-    const db = createTempDb('intel-sev-')
+    const db = createSchemaFixture()
     const { projectId, currentRunId } = seedRegressionScenario(db, { gscImpressions: 500 })
 
     new IntelligenceService(db).analyzeAndPersist(currentRunId, projectId)
@@ -209,7 +198,7 @@ describe('IntelligenceService — regression severity tiering', () => {
   })
 
   it('persists "medium" when traffic is moderate and no recurrence', () => {
-    const db = createTempDb('intel-sev-')
+    const db = createSchemaFixture()
     const { projectId, currentRunId } = seedRegressionScenario(db, { gscImpressions: 25 })
 
     new IntelligenceService(db).analyzeAndPersist(currentRunId, projectId)
@@ -224,7 +213,7 @@ describe('IntelligenceService — regression severity tiering', () => {
     // would report zero impressions for every query and tier every regression
     // DOWN, which is the direction the fixed 100/10 thresholds are least able
     // to survive. 500 page-summed impressions must still reach "high".
-    const db = createTempDb('intel-sev-')
+    const db = createSchemaFixture()
     const { projectId, currentRunId } = seedRegressionScenario(db, {
       gscImpressions: 500,
       skipAccurateGsc: true,
@@ -236,7 +225,7 @@ describe('IntelligenceService — regression severity tiering', () => {
   })
 
   it('persists "low" when neither traffic nor recurrence qualify', () => {
-    const db = createTempDb('intel-sev-')
+    const db = createSchemaFixture()
     const { projectId, currentRunId } = seedRegressionScenario(db, { gscImpressions: 0 })
 
     new IntelligenceService(db).analyzeAndPersist(currentRunId, projectId)
@@ -248,7 +237,7 @@ describe('IntelligenceService — regression severity tiering', () => {
     // Scenario seeds a previous run with no prior regression — history is
     // available and reports "no recurrence", so we trust that signal even
     // without GSC traffic data.
-    const db = createTempDb('intel-sev-')
+    const db = createSchemaFixture()
     const { projectId, currentRunId } = seedRegressionScenario(db) // no GSC, prior run is clean
 
     new IntelligenceService(db).analyzeAndPersist(currentRunId, projectId)
@@ -262,7 +251,7 @@ describe('IntelligenceService — regression severity tiering', () => {
     // legacy 'high' severity, persisted 'critical' regressions would never fire
     // insight.critical webhooks and 'low' regressions would still announce as
     // 'high' to Aero.
-    const db = createTempDb('intel-sev-')
+    const db = createSchemaFixture()
     const { projectId, currentRunId } = seedRegressionScenario(db, {
       gscImpressions: 500,
       priorRegressions: 3,
@@ -285,7 +274,7 @@ describe('IntelligenceService — regression severity tiering', () => {
       { locationCount: 8, priorGroups: 5, regressionDays: [4, 5], expectedSeverity: 'critical' },
     ]
     for (const scenario of scenarios) {
-      const groupedDb = createTempDb('intel-sev-group-')
+      const groupedDb = createSchemaFixture()
       const { projectId: groupedProject, queryId, previousRunId, currentRunId: groupedCurrent } = seedRegressionScenario(groupedDb, {
         gscImpressions: 500,
       })
@@ -345,7 +334,7 @@ describe('IntelligenceService — regression severity tiering', () => {
     // Without filtering by run kind, intervening sync runs would consume the
     // recurrence-lookback budget and push prior visibility regressions out of
     // the window — dropping severity from 'critical' to 'high'.
-    const db = createTempDb('intel-sev-')
+    const db = createSchemaFixture()
     const { projectId, currentRunId } = seedRegressionScenario(db, {
       gscImpressions: 500,
       priorRegressions: 3,

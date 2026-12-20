@@ -1,12 +1,8 @@
-import { describe, it, beforeEach, afterEach, expect, onTestFinished, vi } from 'vitest'
-import os from 'node:os'
-import fs from 'node:fs'
-import path from 'node:path'
+import { describe, it, expect, onTestFinished, vi } from 'vitest'
 import crypto from 'node:crypto'
+import type { ContentTargetsResponseDto, ContentSourcesResponseDto, ContentGapsResponseDto } from '@canonry/canonry-contracts'
 import {
-  createClient,
-  migrate,
-  apiKeys,
+  type DatabaseClient,
   projects,
   queries as queriesTable,
   competitors,
@@ -19,13 +15,8 @@ import {
   gaAiReferrals,
 } from '@canonry/canonry-db'
 
-import { createServer } from '../src/server.js'
-import { ApiClient } from '../src/client.js'
-import {
-  listContentTargets,
-  listContentSources,
-  listContentGaps,
-} from '../src/commands/content.js'
+import type { ApiClient } from '../src/client.js'
+import { startServer } from './helpers/cli-server.js'
 import { invokeCli, parseJsonOutput } from './cli-test-utils.js'
 
 interface SeededProject {
@@ -33,7 +24,7 @@ interface SeededProject {
   latestRunId: string
 }
 
-function seedProject(db: ReturnType<typeof createClient>): SeededProject {
+function seedProject(db: DatabaseClient): SeededProject {
   const projectId = crypto.randomUUID()
   const now = new Date().toISOString()
   db.insert(projects).values({
@@ -192,72 +183,15 @@ function seedProject(db: ReturnType<typeof createClient>): SeededProject {
 }
 
 describe('content CLI commands + CLI/API parity', () => {
-  let tmpDir: string
-  let origConfigDir: string | undefined
-  let serverUrl: string
-  let close: () => Promise<void>
   let client: ApiClient
-  let db: ReturnType<typeof createClient>
+  let db: DatabaseClient
   let seeded: SeededProject
 
-  beforeEach(async () => {
-    tmpDir = path.join(os.tmpdir(), `canonry-content-test-${crypto.randomUUID()}`)
-    fs.mkdirSync(tmpDir, { recursive: true })
-    origConfigDir = process.env.CANONRY_CONFIG_DIR
-    process.env.CANONRY_CONFIG_DIR = tmpDir
-
-    const dbPath = path.join(tmpDir, 'data.db')
-    const configPath = path.join(tmpDir, 'config.yaml')
-    db = createClient(dbPath)
-    migrate(db)
-
-    const apiKeyPlain = `cnry_${crypto.randomBytes(16).toString('hex')}`
-    const hashed = crypto.createHash('sha256').update(apiKeyPlain).digest('hex')
-    db.insert(apiKeys).values({
-      id: crypto.randomUUID(),
-      name: 'test',
-      keyHash: hashed,
-      keyPrefix: apiKeyPlain.slice(0, 8),
-      createdAt: new Date().toISOString(),
-    }).run()
-
-    const config = {
-      apiUrl: 'http://localhost:0',
-      database: dbPath,
-      apiKey: apiKeyPlain,
-      providers: { gemini: { apiKey: 'test-key' } },
-    }
-    fs.writeFileSync(configPath, JSON.stringify(config), 'utf-8')
-
-    const app = await createServer({
-      config: config as Parameters<typeof createServer>[0]['config'],
-      db,
-      logger: false,
-    })
-    await app.listen({ host: '127.0.0.1', port: 0 })
-
-    const addr = app.server.address()
-    const port = typeof addr === 'object' && addr ? addr.port : 0
-    serverUrl = `http://127.0.0.1:${port}`
-
-    config.apiUrl = serverUrl
-    fs.writeFileSync(configPath, JSON.stringify(config), 'utf-8')
-
-    close = () => app.close()
-    client = new ApiClient(serverUrl, apiKeyPlain)
-
+  startServer(context => {
+    client = context.client
+    db = context.db
     seeded = seedProject(db)
-  })
-
-  afterEach(async () => {
-    await close()
-    if (origConfigDir === undefined) {
-      delete process.env.CANONRY_CONFIG_DIR
-    } else {
-      process.env.CANONRY_CONFIG_DIR = origConfigDir
-    }
-    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true })
-  })
+  }, { providers: { gemini: { apiKey: 'test-key' } } })
 
   it('reads a saved explanation and never generates a brief on a cache miss in stored-only mode', async () => {
     const saved = {
@@ -276,113 +210,89 @@ describe('content CLI commands + CLI/API parity', () => {
     expect(JSON.parse(missing.stderr)).toMatchObject({ error: { code: 'NOT_FOUND' } })
   })
 
-  function captureStdout(fn: () => Promise<void>): Promise<string> {
-    const logs: string[] = []
-    const orig = console.log
-    console.log = (...args: unknown[]) => logs.push(args.join(' '))
-    return fn().finally(() => {
-      console.log = orig
-    }).then(() => logs.join('\n'))
+  // Compare stdout with the actual response to this command. A second client
+  // read could observe different data or repeat the same serialization bug.
+  type Responses = { targets: ContentTargetsResponseDto; sources: ContentSourcesResponseDto; gaps: ContentGapsResponseDto }
+  async function readJson<K extends keyof Responses>(kind: K, flags: string[] = []) {
+    const forward = globalThis.fetch
+    const reads: { url: URL; body: unknown }[] = []
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const response = await forward(input, init)
+      const url = new URL(response.url)
+      if (url.pathname === `/api/v1/projects/example/content/${kind}`) {
+        reads.push({ url, body: await response.clone().json() })
+      }
+      return response
+    })
+    const result = await invokeCli(['content', kind, 'example', ...flags, '--format', 'json'])
+      .finally(() => spy.mockRestore())
+    expect(result.exitCode, result.stderr).toBeUndefined()
+    expect(reads).toHaveLength(1)
+    const { body, url } = reads[0]!
+    expect(JSON.parse(result.stdout)).toEqual(body)
+    return { body: body as Responses[K], query: url.searchParams }
   }
 
-  function classify(domain: string, competitorType: string) {
+  it('preserves the same stored run in targets, sources and gaps across API and CLI', async () => {
+    const { body: targets, query } = await readJson('targets')
+    expect([...query]).toEqual([])
+    const { body: sources } = await readJson('sources')
+    const { body: gaps } = await readJson('gaps')
+    expect(targets.contextMetrics.latestRunId).toBe(seeded.latestRunId)
+    expect(sources.latestRunId).toBe(seeded.latestRunId)
+    expect(gaps.latestRunId).toBe(seeded.latestRunId)
+    expect(sources.sources.map(row => row.query)).toContain('best crm for saas')
+    expect(gaps.gaps.map(row => row.query)).toContain('best crm for saas')
+    expect(gaps.gaps.map(row => row.query)).not.toContain('what is mrr') // Mentioned only.
+
+    // With no actions in flight, the full ranking must be identical.
+    expect(targets.targets.length).toBeGreaterThan(1)
+    const all = await readJson('targets', ['--include-in-progress'])
+    expect([...all.query]).toEqual([['include-in-progress', 'true']])
+    expect(all.body.targets).toEqual(targets.targets)
+    const first = await readJson('targets', ['--limit', '1', '--include-in-progress'])
+    expect([...first.query].sort()).toEqual([['include-in-progress', 'true'], ['limit', '1']])
+    expect(first.body.targets).toEqual(targets.targets.slice(0, 1))
+
+    const text = await invokeCli(['content', 'targets', 'example'])
+    expect(text.exitCode, text.stderr).toBeUndefined()
+    expect(text.stdout).toContain(`${targets.targets.length} targets (latestRunId=${seeded.latestRunId})`)
+    for (const target of targets.targets) {
+      expect(text.stdout).toContain(target.query)
+      expect(text.stdout).toContain(`target ref: ${target.targetRef}`)
+    }
+  })
+
+  it('content targets accepts --winnability-class and filters ceded rows', async () => {
     db.insert(domainClassifications).values({
       id: crypto.randomUUID(),
       projectId: seeded.projectId,
-      domain,
-      competitorType,
+      domain: 'crm-listings.example',
+      competitorType: 'ota-aggregator',
       hits: 5,
       sessionId: 'sess_cli',
       updatedAt: new Date().toISOString(),
     }).run()
-  }
-
-  // ─── Phase K: CLI behavior ─────────────────────────────────────────
-
-  it('content targets --format json outputs valid JSON parsing as ContentTargetsResponseDto', async () => {
-    const out = await captureStdout(() => listContentTargets('example', { format: 'json' }))
-    const parsed = JSON.parse(out)
-    expect(parsed.targets).toBeInstanceOf(Array)
-    expect(parsed.contextMetrics).toBeDefined()
-    expect(parsed.contextMetrics.latestRunId).toBeTruthy()
+    const filtered = await readJson('targets', ['--winnability-class', 'ceded'])
+    expect(filtered.body.targets).toMatchObject([
+      { query: 'best crm for saas', winnabilityClass: 'ceded' },
+    ])
   })
 
-  it('content targets without --format renders human-readable table', async () => {
-    const out = await captureStdout(() => listContentTargets('example', {}))
-    // Either "N targets" with a body or the empty-state line — both are acceptable
-    // human output. Just assert it's not JSON.
-    expect(() => JSON.parse(out)).toThrow()
-  })
+  it('content map warns about missing classifications only in human output', async () => {
+    const text = await invokeCli(['content', 'map', 'example'])
+    expect(text.exitCode, text.stderr).toBeUndefined()
+    expect(text.stderr).toContain('Warning: 0 of 1 cited-surface domain')
+    expect(text.stderr).toContain('winnability gate is failing open')
+    expect(text.stderr).toContain('canonry discover run example --wait')
 
-  it('content sources --format json outputs valid JSON', async () => {
-    const out = await captureStdout(() => listContentSources('example', { format: 'json' }))
-    const parsed = JSON.parse(out)
-    expect(parsed.sources).toBeInstanceOf(Array)
-    expect(parsed.latestRunId).toBeTruthy()
-  })
-
-  it('content gaps --format json outputs valid JSON', async () => {
-    const out = await captureStdout(() => listContentGaps('example', { format: 'json' }))
-    const parsed = JSON.parse(out)
-    expect(parsed.gaps).toBeInstanceOf(Array)
-    expect(parsed.latestRunId).toBeTruthy()
-  })
-
-  it('content targets respects --limit', async () => {
-    const out = await captureStdout(() =>
-      listContentTargets('example', { limit: 1, format: 'json' }),
-    )
-    const parsed = JSON.parse(out)
-    expect(parsed.targets.length).toBeLessThanOrEqual(1)
-  })
-
-  it('content targets respects --include-in-progress (no in-flight rows in fixture, so identical)', async () => {
-    const without = JSON.parse(
-      await captureStdout(() => listContentTargets('example', { format: 'json' })),
-    )
-    const withFlag = JSON.parse(
-      await captureStdout(() =>
-        listContentTargets('example', { includeInProgress: true, format: 'json' }),
-      ),
-    )
-    expect(withFlag.targets).toEqual(without.targets)
-  })
-
-  it('content targets accepts --winnability-class and filters ceded rows', async () => {
-    classify('crm-listings.example', 'ota-aggregator')
-    const result = await invokeCli(['content', 'targets', 'example', '--winnability-class', 'ceded', '--format', 'json'])
-    expect(result.exitCode).toBeUndefined()
-    const parsed = parseJsonOutput(result.stdout) as { targets: Array<{ query: string; winnabilityClass: string }> }
-    expect(parsed.targets.length).toBeGreaterThan(0)
-    expect(parsed.targets.every((t) => t.winnabilityClass === 'ceded')).toBe(true)
-    expect(parsed.targets.some((t) => t.query === 'best crm for saas')).toBe(true)
-  })
-
-  it('API client sends winnability-class when filtering content targets', async () => {
-    classify('crm-listings.example', 'ota-aggregator')
-    const response = await client.getContentTargets('example', { winnabilityClass: 'ceded' })
-    expect(response.targets.length).toBeGreaterThan(0)
-    expect(response.targets.every((t) => t.winnabilityClass === 'ceded')).toBe(true)
-  })
-
-  it('content map warns when cited-surface classifications are missing', async () => {
-    const result = await invokeCli(['content', 'map', 'example'])
-    expect(result.exitCode).toBeUndefined()
-    expect(result.stderr).toContain('Warning: 0 of 1 cited-surface domain')
-    expect(result.stderr).toContain('winnability gate is failing open')
-    expect(result.stderr).toContain('canonry discover run example --wait')
-  })
-
-  it('content map keeps the winnability coverage warning out of JSON output', async () => {
     const result = await invokeCli(['content', 'map', 'example', '--format', 'json'])
-    expect(result.exitCode).toBeUndefined()
+    expect(result.exitCode, result.stderr).toBeUndefined()
     expect(result.stderr).not.toContain('winnability gate')
-    const parsed = parseJsonOutput(result.stdout) as { classifications: unknown[]; ownable: unknown[] }
-    expect(parsed.classifications).toBeInstanceOf(Array)
-    expect(parsed.ownable).toBeInstanceOf(Array)
+    const map = JSON.parse(result.stdout) as { classifications: unknown[]; ownable: Array<{ query: string }> }
+    expect(map.classifications).toEqual([])
+    expect(map.ownable.map(row => row.query)).toContain('best crm for saas')
   })
-
-  // ─── Phase M: CLI/API parity ───────────────────────────────────────
 
   it('can list and reverse a dismissal after Report removal, restoring the same content target', async () => {
     const targets = await client.getContentTargets('example')
@@ -417,23 +327,5 @@ describe('content CLI commands + CLI/API parity', () => {
     expect(result.exitCode).toBe(1)
     expect(result.stdout).toBe('')
     expect(JSON.parse(result.stderr).error.code).toBe('CLI_USAGE_ERROR')
-  })
-
-  it('parity: content targets CLI matches API byte-for-byte', async () => {
-    const apiResponse = await client.getContentTargets('example')
-    const cliOut = await captureStdout(() => listContentTargets('example', { format: 'json' }))
-    expect(JSON.parse(cliOut)).toEqual(apiResponse)
-  })
-
-  it('parity: content sources CLI matches API byte-for-byte', async () => {
-    const apiResponse = await client.getContentSources('example')
-    const cliOut = await captureStdout(() => listContentSources('example', { format: 'json' }))
-    expect(JSON.parse(cliOut)).toEqual(apiResponse)
-  })
-
-  it('parity: content gaps CLI matches API byte-for-byte', async () => {
-    const apiResponse = await client.getContentGaps('example')
-    const cliOut = await captureStdout(() => listContentGaps('example', { format: 'json' }))
-    expect(JSON.parse(cliOut)).toEqual(apiResponse)
   })
 })

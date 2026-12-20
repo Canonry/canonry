@@ -4,7 +4,8 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { expect, it, vi } from 'vitest'
 import { apiRoutes } from '@canonry/canonry-api-routes'
-import { createClient, migrate, projects, schedules } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, schedules } from '@canonry/canonry-db'
 import { addLogListener, type LogEntry } from '../src/logger.js'
 import { Scheduler } from '../src/scheduler.js'
 
@@ -29,8 +30,7 @@ it.each([
   { cronExpr: '5/15 * * * *', timezone: 'UTC', runs: false },
 ])('grades a stored cron $cronExpr in $timezone the way the scheduler does', async ({ cronExpr, timezone, runs }) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-schedule-cron-parity-'))
-  const db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(directory, 'test.db'))
   const now = new Date().toISOString()
   db.insert(projects).values({
     id: 'project', name: 'example', displayName: 'Example', canonicalDomain: 'example.test',

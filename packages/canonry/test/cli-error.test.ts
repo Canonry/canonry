@@ -2,12 +2,7 @@ import { vi, describe, it, expect, afterEach } from 'vitest'
 import { validationError, providerError } from '@canonry/canonry-contracts'
 import { systemError, CliError, EXIT_SYSTEM_ERROR, EXIT_USER_ERROR, errorCodeFor, exitCodeFor, mostSevereExitCode, printCliError } from '../src/cli-error.js'
 import { runCli } from '../src/cli.js'
-import { dispatchRegisteredCommand } from '../src/cli-dispatch.js'
-
-vi.mock('../src/cli-dispatch.js', async () => ({
-  ...(await vi.importActual<typeof import('../src/cli-dispatch.js')>('../src/cli-dispatch.js')),
-  dispatchRegisteredCommand: vi.fn(),
-}))
+import * as dispatch from '../src/cli-dispatch.js'
 
 describe('systemError()', () => {
   it('creates a CliError with code CLI_SYSTEM_ERROR and exitCode 2', () => {
@@ -82,11 +77,11 @@ describe('printCliError() machine formats', () => {
 
 describe('runCli() exit code propagation', () => {
   afterEach(() => {
-    vi.resetAllMocks()
+    vi.restoreAllMocks()
   })
 
   it('returns 2 when a systemError is thrown by a command', async () => {
-    vi.mocked(dispatchRegisteredCommand).mockRejectedValueOnce(
+    vi.spyOn(dispatch, 'dispatchRegisteredCommand').mockRejectedValueOnce(
       systemError('provider unavailable'),
     )
     const origError = console.error
@@ -99,7 +94,7 @@ describe('runCli() exit code propagation', () => {
   })
 
   it('returns 2 when an unexpected non-CliError exception is thrown', async () => {
-    vi.mocked(dispatchRegisteredCommand).mockRejectedValueOnce(
+    vi.spyOn(dispatch, 'dispatchRegisteredCommand').mockRejectedValueOnce(
       new Error('unexpected crash'),
     )
     const origError = console.error

@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OperationAccesses } from '@canonry/canonry-contracts'
+import * as search from '../src/commands/search.js'
 import type { CliCommandSpec } from '../src/cli-dispatch.js'
 
 // After `--` every word is the command's text, as parseArgs reads it: a query
 // that reads --help or -v is searched for, never taken as a help or version
 // request, and it never changes the call's format or a stored-only refusal.
 
-const searchProject = vi.hoisted(() => vi.fn())
-vi.mock('../src/commands/search.js', () => ({ searchProject }))
+const searchProject = vi.fn()
 
 const { invokeCli } = await import('./cli-test-utils.js')
 const { dispatchRegisteredCommand } = await import('../src/cli-dispatch.js')
@@ -17,12 +17,14 @@ const stdoutTTY = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY')
 
 beforeEach(() => {
   searchProject.mockReset()
+  vi.spyOn(search, 'searchProject').mockImplementation(searchProject)
   // The shared test setup pins text; these tests read the real default, JSON off a terminal.
   vi.stubEnv('CANONRY_FORMAT', undefined)
   Object.defineProperty(process.stdout, 'isTTY', { value: undefined, configurable: true, writable: true })
 })
 
 afterEach(() => {
+  vi.restoreAllMocks()
   vi.unstubAllEnvs()
   if (stdoutTTY) Object.defineProperty(process.stdout, 'isTTY', stdoutTTY)
   else delete (process.stdout as { isTTY?: boolean }).isTTY

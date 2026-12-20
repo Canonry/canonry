@@ -1,10 +1,8 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import {
   buildProviderRunError,
   canonicalMeasurementPlanV2Json,
@@ -15,11 +13,10 @@ import {
   type MeasurementPlanV2,
   type SnapshotUsage,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
   measurementPlans,
   measurementPlanVersions,
-  migrate,
   projects,
   providerBatches,
   queries,
@@ -51,7 +48,6 @@ const ADAPTERS: ProviderAdapterInfo[] = ['claude', 'openai', 'gemini'].map(name 
   modelValidationHint: '',
 }))
 
-let tmpDir: string
 let db: DatabaseClient
 let app: ReturnType<typeof Fastify>
 let batchEligible: string[]
@@ -170,12 +166,8 @@ function runRow(runId: string) {
   return db.select().from(runs).where(eq(runs.id, runId)).get()!
 }
 
-beforeEach(async () => {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-run-dispatch-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
-  batchEligible = ['claude', 'openai']
-  created.length = 0
+beforeAll(async () => {
+  db = createTestDatabase()
   app = Fastify()
   app.register(apiRoutes, {
     db,
@@ -189,9 +181,11 @@ beforeEach(async () => {
   await app.ready()
 })
 
-afterEach(async () => {
-  await app.close()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
+useSharedRouteFixture(() => ({ app, db }))
+
+beforeEach(() => {
+  batchEligible = ['claude', 'openai']
+  created.length = 0
 })
 
 describe.each(['simple', 'advanced'] as const)('queue-time dispatch freezing (%s portfolio)', (portfolio) => {

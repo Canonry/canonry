@@ -1,7 +1,9 @@
 import { eq } from 'drizzle-orm'
 import { expect, onTestFinished, test, vi } from 'vitest'
+import { waitForDispatch } from './helpers/wait-for-dispatch.js'
 import { refreshKinds, RunStatuses, SchedulableRunKinds, type RefreshKind } from '@canonry/canonry-contracts'
-import { createClient, integrationSchedules, migrate, projects, runs, scheduledRefreshes, schedules } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { integrationSchedules, projects, runs, scheduledRefreshes, schedules } from '@canonry/canonry-db'
 import { RefreshQueue } from '../src/refresh-queue.js'
 import { SCHEDULE_SPREAD_MS, Scheduler } from '../src/scheduler.js'
 
@@ -18,8 +20,7 @@ function setup(first: string, projectId = 'p', spreadMs = 60_000) {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setImmediate', 'clearImmediate'] })
   vi.setSystemTime(Date.parse(due) - 1_000)
   const now = new Date().toISOString()
-  const db = createClient(':memory:')
-  migrate(db)
+  const db = createTestDatabase()
   db.insert(projects).values({
     id: projectId, name: 'example', displayName: 'Example', canonicalDomain: 'example.com',
     country: 'US', language: 'en', createdAt: now, updatedAt: now,
@@ -64,7 +65,7 @@ function setup(first: string, projectId = 'p', spreadMs = 60_000) {
     'SELECT kind FROM schedules WHERE enabled = 1 AND next_run_at < ? ORDER BY kind',
   ).pluck().all(new Date().toISOString())
   const drain = async () => {
-    await vi.waitFor(() => expect(db.select().from(scheduledRefreshes).all().filter(row => row.finishedAt)).toHaveLength(refreshKinds.length))
+    await waitForDispatch(() => expect(db.select().from(scheduledRefreshes).all().filter(row => row.finishedAt)).toHaveLength(refreshKinds.length))
     return sent.splice(0).sort()
   }
   return { db, scheduler, queue, sent, gaSlots, inTransaction, legacyCatchUp, drain }
@@ -163,7 +164,7 @@ test('a predicted cron time that the live scheduler rejects cannot dispatch thro
   scheduler.start()
   await vi.advanceTimersByTimeAsync(1_001)
   scheduler.stop()
-  await vi.waitFor(() => expect(sent).toEqual([ga]))
+  await waitForDispatch(() => expect(sent).toEqual([ga]))
   expect(legacyCatchUp()).toEqual([])
   expect(db.select().from(scheduledRefreshes).all().map(row => row.kind)).toEqual([ga])
 })
@@ -206,7 +207,7 @@ test.each([ga, bundle])('a stale %s forecast cannot be claimed by a real sibling
     .toMatchObject({ lastRunAt: null, nextRunAt: '2026-11-23T04:00:00.000Z' })
   const expected = stale === ga ? refreshKinds.filter(kind => kind !== ga).sort() : [ga]
   expect(db.select().from(scheduledRefreshes).all().map(row => row.kind).sort()).toEqual(expected)
-  await vi.waitFor(() => expect([...sent].sort()).toEqual(expected))
+  await waitForDispatch(() => expect([...sent].sort()).toEqual(expected))
 })
 
 test('repairing a legacy forecast keeps the previous real slot pending until its first dispatch', async () => {
@@ -224,7 +225,7 @@ test('repairing a legacy forecast keeps the previous real slot pending until its
   scheduler.start(() => queue.recover())
   expect(db.select().from(integrationSchedules).get()?.nextRunAt).toBe('2026-12-23T04:00:00.000Z')
   expect(db.select().from(scheduledRefreshes).get()).toMatchObject({ dueAt: due, finishedAt: null })
-  await vi.waitFor(() => expect(sent).toEqual([ga]))
+  await waitForDispatch(() => expect(sent).toEqual([ga]))
   expect(db.select().from(scheduledRefreshes).all().map(row => row.dueAt)).toEqual([due])
 })
 
@@ -236,7 +237,7 @@ test('a failed forecast repair cannot block a due sibling or dispatch through it
     WHEN OLD.kind = 'data-refresh' BEGIN SELECT RAISE(ABORT, 'busy'); END`)
   vi.setSystemTime(Date.parse(due) + 1_000)
   scheduler.start(() => queue.recover())
-  await vi.waitFor(() => expect(sent).toEqual([ga]))
+  await waitForDispatch(() => expect(sent).toEqual([ga]))
   expect(db.select().from(scheduledRefreshes).all().map(row => row.kind)).toEqual([ga])
   expect(db.select().from(schedules).where(eq(schedules.kind, bundle)).get()?.nextRunAt).toBe(due)
   scheduler.stop()

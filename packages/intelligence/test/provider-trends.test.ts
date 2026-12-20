@@ -1,119 +1,44 @@
-import { describe, expect, it } from 'vitest'
-import {
-  buildProviderTrends,
-  providerKey,
-  type ProviderTrendRun,
-  type ProviderTrendSnapshot,
-} from '../src/provider-trends.js'
+import { CitationStates } from '@canonry/canonry-contracts'
+import fc from 'fast-check'
+import { expect, it } from 'vitest'
+import { buildProviderTrends, type ProviderTrendSnapshot } from '../src/provider-trends.js'
 
-function snap(
-  provider: string,
-  model: string | null,
-  queryId: string,
-  citationState: 'cited' | 'not-cited' | 'not-measured' = 'not-cited',
-): ProviderTrendSnapshot {
-  return { provider, model, queryId, citationState }
-}
-
-function run(id: string, createdAt: string): ProviderTrendRun {
-  return { id, createdAt }
-}
-
-describe('buildProviderTrends', () => {
-  it('returns empty map when no runs', () => {
-    const result = buildProviderTrends([], new Map())
-    expect(result.size).toBe(0)
+it('keeps the most recent runs oldest-first and rates distinct checked queries per model', () => {
+  const counts = fc.tuple(fc.nat(8), fc.nat(8))
+  fc.assert(fc.property(fc.array(counts, { maxLength: 20 }), fc.integer({ min: 1, max: 12 }), (history, limit) => {
+    const runs = history.map((_, i) => ({ id: 'run' + i, createdAt: '2026-05-' + String(i + 1).padStart(2, '0') }))
+    const snapshots = new Map<string, ProviderTrendSnapshot[]>()
+    const expected = history.map(([hits, misses], i) => {
+      const sample = { provider: 'gemini', model: 'flash' }
+      const rows: ProviderTrendSnapshot[] = [{ ...sample, queryId: 'local', citationState: CitationStates['not-measured'] }]
+      for (let j = 0; j < hits + misses; j++) {
+        const queryId = 'q' + j
+        rows.push({ ...sample, queryId, citationState: CitationStates['not-cited'] })
+        if (j < hits) rows.push({ ...sample, queryId, citationState: CitationStates.cited })
+      }
+      snapshots.set(runs[i]!.id, rows)
+      const rate = hits + misses ? Math.round(hits * 100_000_000 / (hits + misses)) / 1_000_000 : null
+      return { rate, createdAt: runs[i]!.createdAt }
+    })
+    const trends = buildProviderTrends(runs.reverse(), snapshots, limit)
+    expect(trends).toEqual(new Map(history.length ? [['gemini::flash', expected.slice(-limit)]] : []))
+  }), {
+    seed: 76, numRuns: 16,
+    examples: [[[], 1], [[[1, 0], [0, 0], [2, 1], [1, 249]], 3], [[[1, 0], [0, 1]], 2]],
   })
+})
 
-  it('computes per-run citation rate per (provider, model) key', () => {
-    const runs = [run('r1', '2026-05-10'), run('r2', '2026-05-11')]
-    const snapshotsByRun = new Map([
-      ['r1', [
-        snap('gemini', 'flash', 'q1', 'cited'),
-        snap('gemini', 'flash', 'q2', 'not-cited'),
-        snap('openai', 'gpt-5', 'q1', 'cited'),
-      ]],
-      ['r2', [
-        snap('gemini', 'flash', 'q1', 'cited'),
-        snap('gemini', 'flash', 'q2', 'cited'),
-        snap('openai', 'gpt-5', 'q1', 'not-cited'),
-      ]],
-    ])
-    const result = buildProviderTrends(runs, snapshotsByRun)
-    const geminiKey = providerKey('gemini', 'flash')
-    const openaiKey = providerKey('openai', 'gpt-5')
-
-    expect(result.get(geminiKey)?.map(p => p.rate)).toEqual([50, 100])
-    expect(result.get(openaiKey)?.map(p => p.rate)).toEqual([100, 0])
-  })
-
-  it('keeps each run rate at wire precision, not a whole percent', () => {
-    // 2 of 3 queries cited is 66.666667; 1 of 250 is 0.4, which a whole percent sent as 0.
-    const runs = [run('r1', '2026-05-10'), run('r2', '2026-05-11')]
-    const snapshotsByRun = new Map([
-      ['r1', [
-        snap('gemini', 'flash', 'q1', 'cited'),
-        snap('gemini', 'flash', 'q2', 'cited'),
-        snap('gemini', 'flash', 'q3', 'not-cited'),
-      ]],
-      ['r2', Array.from({ length: 250 }, (_, i) => snap('gemini', 'flash', `q${i}`, i === 0 ? 'cited' : 'not-cited'))],
-    ])
-    const result = buildProviderTrends(runs, snapshotsByRun)
-    expect(result.get(providerKey('gemini', 'flash'))?.map(p => p.rate)).toEqual([66.666667, 0.4])
-  })
-
-  it('sorts oldest-first so sparklines read left-to-right', () => {
-    const runs = [run('r2', '2026-05-11'), run('r1', '2026-05-10')]
-    const snapshotsByRun = new Map([
-      ['r1', [snap('gemini', null, 'q1', 'cited')]],
-      ['r2', [snap('gemini', null, 'q1', 'not-cited')]],
-    ])
-    const result = buildProviderTrends(runs, snapshotsByRun)
-    const points = result.get(providerKey('gemini', null))!
-    expect(points.map(p => p.createdAt)).toEqual(['2026-05-10', '2026-05-11'])
-    expect(points.map(p => p.rate)).toEqual([100, 0])
-  })
-
-  it('respects the limit (most-recent N runs)', () => {
-    const runs = Array.from({ length: 20 }, (_, i) =>
-      run(`r${i}`, `2026-05-${String(i + 1).padStart(2, '0')}`),
-    )
-    const snapshotsByRun = new Map(
-      runs.map(r => [r.id, [snap('gemini', null, 'q1', 'cited')]]),
-    )
-    const result = buildProviderTrends(runs, snapshotsByRun, 5)
-    expect(result.get(providerKey('gemini', null))).toHaveLength(5)
-  })
-
-  it('emits a 0-rate point when a (provider, model) has no snapshots in a run', () => {
-    const runs = [run('r1', '2026-05-10'), run('r2', '2026-05-11')]
-    const snapshotsByRun = new Map([
-      ['r1', [snap('gemini', null, 'q1', 'cited')]],
-      // r2 has no gemini snapshots
-      ['r2', [snap('openai', null, 'q1', 'cited')]],
-    ])
-    const result = buildProviderTrends(runs, snapshotsByRun)
-    expect(result.get(providerKey('gemini', null))?.map(p => p.rate)).toEqual([100, 0])
-    expect(result.get(providerKey('openai', null))?.map(p => p.rate)).toEqual([0, 100])
-  })
-
-  it('emits a null point, never 0, for a run whose answers from the engine carry no sources', () => {
-    const runs = [run('r1', '2026-05-10'), run('r2', '2026-05-11')]
-    const snapshotsByRun = new Map([
-      ['r1', [snap('local', 'llama3', 'q1', 'not-measured'), snap('gemini', null, 'q1', 'cited'), snap('gemini', null, 'q2')]],
-      // Mixed answers from one engine: rated over the checked one only.
-      ['r2', [snap('local', 'llama3', 'q1', 'not-measured'), snap('gemini', null, 'q1', 'not-measured'), snap('gemini', null, 'q2', 'cited')]],
-    ])
-    const result = buildProviderTrends(runs, snapshotsByRun)
-    expect(result.get(providerKey('local', 'llama3'))?.map(p => p.rate)).toEqual([null, null])
-    expect(result.get(providerKey('gemini', null))?.map(p => p.rate)).toEqual([50, 100])
-  })
-
-  it('keeps unknown model as the "unknown" key', () => {
-    const result = buildProviderTrends(
-      [run('r1', '2026-05-10')],
-      new Map([['r1', [snap('gemini', null, 'q1', 'cited')]]]),
-    )
-    expect([...result.keys()]).toEqual(['gemini::unknown'])
-  })
+it('distinguishes a missing engine from a present one without sources', () => {
+  const runs = [{ id: 'r1', createdAt: '2026-05-10' }, { id: 'r2', createdAt: '2026-05-11' }]
+  const first = { queryId: 'q1', provider: 'gemini', model: null, citationState: CitationStates.cited }
+  const local = { ...first, provider: 'local', model: 'llama3', citationState: CitationStates['not-measured'] }
+  const openai = { ...first, provider: 'openai', model: 'gpt-5' }
+  const results = buildProviderTrends(runs, new Map<string, ProviderTrendSnapshot[]>([
+    ['r1', [local, first, { ...first, model: 'flash' }, { ...first, queryId: 'q2', citationState: CitationStates['not-cited'] }]],
+    ['r2', [local, openai, { ...first, citationState: CitationStates['not-measured'] }, { ...first, queryId: 'q2' }]],
+  ]))
+  expect(results.get('local::llama3')?.map(point => point.rate)).toEqual([null, null])
+  expect(results.get('gemini::unknown')?.map(point => point.rate)).toEqual([50, 100])
+  expect(results.get('gemini::flash')?.map(point => point.rate)).toEqual([100, 0])
+  expect(results.get('openai::gpt-5')?.map(point => point.rate)).toEqual([0, 100])
 })

@@ -1,17 +1,16 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import {
   AppError,
   EMBED_QUERIES_WRITE_SCOPE,
   queryTrackingPreviewResponseSchema,
   queryTrackingWorkspaceResponseSchema,
 } from '@canonry/canonry-contracts'
-import { apiKeys, auditLog, createClient, migrate, projects, queries, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, auditLog, projects, queries, type DatabaseClient } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 import { hashApiKey } from '../src/auth.js'
 import { assertEmbedQueryWorkspace } from '../src/embed-queries.js'
@@ -22,7 +21,6 @@ const QUESTION_KEY = 'cnry_embed_questions_dashboard'
 const UNSCOPED_QUESTION_KEY = 'cnry_embed_questions_unscoped'
 const READ_KEY = 'cnry_embed_questions_read'
 
-let tmpDir: string
 let db: DatabaseClient
 let app: ReturnType<typeof Fastify>
 
@@ -100,10 +98,8 @@ function trackedQuestions(): string[] {
 
 const ADD = (text: string) => ({ additions: [{ input: { source: 'manual', text } }] })
 
-beforeEach(async () => {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-embed-questions-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+beforeAll(async () => {
+  db = createTestDatabase()
   addProject('project-northwind', 'northwind')
   addProject('project-other', 'other')
   addQuestion('q-existing', 'best solar installer in phoenix')
@@ -117,10 +113,7 @@ beforeEach(async () => {
   await app.ready()
 })
 
-afterEach(async () => {
-  await app.close()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
-})
+useSharedRouteFixture(() => ({ app, db }))
 
 describe('embedded dashboards: the Questions tab reads', () => {
   it('reads the question workspace only when the proxy grants editing', async () => {

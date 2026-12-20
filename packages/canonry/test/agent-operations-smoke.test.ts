@@ -1,27 +1,26 @@
+import * as config from '../src/config.js'
+import { mockApiClient } from './helpers/mock-api-client.js'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { Client } from '@modelcontextprotocol/client'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { apiRoutes, hashApiKey, type ApiRoutesOptions } from '@canonry/canonry-api-routes'
-import { apiKeys, createClient, migrate, projects, OperationalLogStore } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, projects, OperationalLogStore } from '@canonry/canonry-db'
 import { providerConnectionFixture } from './fixtures/provider-connection.js'
 import { dispatchRegisteredCommand } from '../src/cli-dispatch.js'
 import { SETTINGS_CLI_COMMANDS } from '../src/cli-commands/settings.js'
 import { ApiClient } from '../src/client.js'
 import { registerMcpHttpRoutes, type McpHttpOptions } from '../src/mcp-http.js'
 
-const state = vi.hoisted(() => ({ client: undefined as unknown }))
-vi.mock('../src/client.js', async importOriginal => ({
-  ...await importOriginal(),
-  createApiClient: () => state.client,
-}))
-vi.mock('../src/config.js', async importOriginal => ({
-  ...await importOriginal(),
-  loadConfig: () => ({ apiUrl: 'https://unused.invalid', apiKey: 'fake', database: ':memory:' }),
-}))
+let activeClient: ApiClient
+mockApiClient(() => activeClient)
+beforeEach(() => {
+  vi.spyOn(config, 'loadConfig').mockReturnValue({ apiUrl: 'https://unused.invalid', apiKey: 'fake', database: ':memory:' })
+})
 const { showSettings, setProvider } = await import('../src/commands/settings.js')
 const { telemetryCommand } = await import('../src/commands/telemetry.js')
 const { showOperationalLogs } = await import('../src/commands/logs.js')
@@ -35,8 +34,7 @@ afterEach(async () => {
 
 async function harness(lifecycle = false) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-agent-ops-smoke-'))
-  const db = createClient(path.join(dir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(dir, 'test.db'))
   const now = new Date().toISOString()
   db.insert(projects).values({ id: 'project-demo', name: 'demo', displayName: 'Demo', canonicalDomain: 'demo.example', country: 'US', language: 'en', providers: ['openai'], createdAt: now, updatedAt: now }).run()
   for (const [name, scopes] of Object.entries({ root: ['*'], unrelated: ['runs.write'], read: ['read'], research: ['read', 'research.run'], settings: ['read', 'settings.write'], logs: ['read', 'logs.read'], scopedLogs: ['read', 'logs.read'], projectAdmin: ['*'] })) {
@@ -84,7 +82,7 @@ async function harness(lifecycle = false) {
   const origin = `http://127.0.0.1:${address.port}`
   options.selfApiUrl = origin
   const api = new ApiClient(origin, 'cnry_smoke_root', { skipProbe: true })
-  state.client = api
+  activeClient = api
   async function connect(name: string) {
     const mcp = new Client({ name: 'agent-operations-smoke', version: '1' })
     await mcp.connect(new StreamableHTTPClientTransport(new URL(`${origin}/api/v1/mcp`), {
@@ -142,9 +140,9 @@ describe('agent operations cross-surface smoke', () => {
     const denied = await connect('settings')
     expect((await denied.callTool({ name: 'canonry_provider_disconnect', arguments: { provider: 'openai', expectedImpactRevision: preview.impactRevision } })).isError).toBe(true)
     expect(providerDisconnect).not.toHaveBeenCalled()
-    state.client = new ApiClient(origin, 'cnry_smoke_read', { skipProbe: true })
+    activeClient = new ApiClient(origin, 'cnry_smoke_read', { skipProbe: true })
     await expect(dispatchRegisteredCommand(['settings', 'provider-info', 'openai', '--format', 'json'], 'human', SETTINGS_CLI_COMMANDS)).rejects.toMatchObject({ details: { httpStatus: 403 } })
-    state.client = api
+    activeClient = api
     await dispatchRegisteredCommand(['settings', 'disconnect-provider', 'openai', '--confirm', '--if-impact-revision', preview.impactRevision, '--format', 'json'], 'human', SETTINGS_CLI_COMMANDS)
     expect(JSON.parse(out.mock.calls.at(-1)![0])).toMatchObject({ configured: false, apiKeyConfigured: false, usage: preview.usage })
     expect(providerDisconnect).toHaveBeenCalledTimes(1)
@@ -187,7 +185,7 @@ describe('agent operations cross-surface smoke', () => {
     const unrelated = await connect('unrelated')
     await expect(unrelated.callTool({ name: 'canonry_provider_test', arguments: { provider: 'openai' } }))
       .rejects.toMatchObject({ code: -32602, message: 'Tool canonry_provider_test not found' })
-    state.client = new ApiClient(origin, 'cnry_smoke_unrelated', { skipProbe: true })
+    activeClient = new ApiClient(origin, 'cnry_smoke_unrelated', { skipProbe: true })
     await expect(run(['openai', '--format', 'json'])).rejects.toMatchObject({ exitCode: 1, details: { httpStatus: 403 } })
     expect(providerTest).toHaveBeenCalledTimes(7)
 
@@ -197,7 +195,7 @@ describe('agent operations cross-surface smoke', () => {
     const refused = await projectAdmin.callTool({ name: 'canonry_provider_test', arguments: { provider: 'openai' } })
     expect(refused.isError).toBe(true)
     expect(JSON.stringify(refused.content)).toContain(narrow)
-    state.client = new ApiClient(origin, 'cnry_smoke_projectAdmin', { skipProbe: true })
+    activeClient = new ApiClient(origin, 'cnry_smoke_projectAdmin', { skipProbe: true })
     await expect(run(['openai', '--format', 'json'])).rejects.toMatchObject({ exitCode: 1, message: expect.stringContaining(narrow), details: { httpStatus: 403 } })
     expect(providerTest).toHaveBeenCalledTimes(7)
   })
@@ -205,13 +203,13 @@ describe('agent operations cross-surface smoke', () => {
   it('denies internal diagnostics in the actual CLI while exposing host-derived identity', async () => {
     const { origin } = await harness()
     const out = vi.spyOn(console, 'log').mockImplementation(() => {})
-    state.client = new ApiClient(origin, 'cnry_smoke_unrelated', { skipProbe: true })
+    activeClient = new ApiClient(origin, 'cnry_smoke_unrelated', { skipProbe: true })
     await expect(showOperationalLogs({}, 'json')).rejects.toMatchObject({ details: { httpStatus: 403 } })
     await expect(telemetryCommand('status', 'json', 'server')).rejects.toMatchObject({ details: { httpStatus: 403 } })
     expect(out).not.toHaveBeenCalled()
     await showApiKeySelf('json')
     expect(JSON.parse(out.mock.calls.at(-1)![0])).toMatchObject({ operator: false })
-    state.client = new ApiClient(origin, 'cnry_smoke_logs', { skipProbe: true })
+    activeClient = new ApiClient(origin, 'cnry_smoke_logs', { skipProbe: true })
     await showApiKeySelf('json')
     expect(JSON.parse(out.mock.calls.at(-1)![0])).toMatchObject({ operator: true, readOnly: true })
     await showOperationalLogs({}, 'json')

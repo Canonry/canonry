@@ -4,16 +4,15 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
 import { afterEach, describe, expect, it } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   agentMemory,
   agentSessions,
   bingCoverageSnapshots,
   competitors,
-  createClient,
   gbpLocations,
   gbpReviewRatings,
   gbpReviews,
-  migrate,
   insights,
   gscCoverageSnapshots,
   gscSearchData,
@@ -36,8 +35,7 @@ import { PROJECT_OVERVIEW_QUERY_CLASS_SCOPE, projectOverviewDtoSchema, type Proj
 function buildApp() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-composites-'))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
 
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true } satisfies ApiRoutesOptions)

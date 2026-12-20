@@ -1,10 +1,8 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import Fastify from 'fastify'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import {
   CitationStates,
   RunKinds,
@@ -15,7 +13,8 @@ import {
   type TrafficPagesResponse,
   type VisibilityReportResponse,
 } from '@canonry/canonry-contracts'
-import { createClient, healthSnapshots, migrate, projects, queries, querySnapshots, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, healthSnapshots, projects, queries, querySnapshots, runs } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 
 /**
@@ -43,7 +42,6 @@ const B = 'aeo monitoring tools'
 interface Ctx {
   app: ReturnType<typeof Fastify>
   db: ReturnType<typeof createClient>
-  tmpDir: string
   previousSweep: { id: string; createdAt: string; finishedAt: string }
   latestSweep: { id: string; createdAt: string; finishedAt: string }
   spotBetween: string
@@ -51,9 +49,7 @@ interface Ctx {
 }
 
 function buildCtx(): Ctx {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-spot-check-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase()
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
 
@@ -140,16 +136,13 @@ function buildCtx(): Ctx {
   answer(spotAfter.id, queryA, spotAfter.createdAt, false)
   health(spotAfter.id, spotAfter.finishedAt, 1, 0)
 
-  return { app, db, tmpDir, previousSweep, latestSweep, spotBetween: spotBetween.id, spotAfter: spotAfter.id }
+  return { app, db, previousSweep, latestSweep, spotBetween: spotBetween.id, spotAfter: spotAfter.id }
 }
 
 let ctx: Ctx
 
-beforeEach(() => { ctx = buildCtx() })
-afterEach(async () => {
-  await ctx.app.close()
-  fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-})
+beforeAll(() => { ctx = buildCtx() })
+useSharedRouteFixture(() => ctx)
 
 async function get<T>(url: string): Promise<{ status: number; body: T }> {
   const res = await ctx.app.inject({ method: 'GET', url })
@@ -157,7 +150,7 @@ async function get<T>(url: string): Promise<{ status: number; body: T }> {
 }
 
 describe('spot checks stay out of sweep series and latest-sweep picks', () => {
-  it('overview trends plot the two sweeps only', async () => {
+  it('overview trends, headline and movement use just the two full sweeps', async () => {
     const { body } = await get<ProjectOverviewDto>('/api/v1/projects/spot/overview')
     expect(body.runHistory.map(point => ({
       runId: point.runId,
@@ -175,10 +168,6 @@ describe('spot checks stay out of sweep series and latest-sweep picks', () => {
     expect(body.providerScores.map(score => ({ provider: score.provider, trend: score.trend }))).toEqual([
       { provider: 'openai', trend: [50, 100] },
     ])
-  })
-
-  it('overview headline and movement read the latest sweep against the sweep before it', async () => {
-    const { body } = await get<ProjectOverviewDto>('/api/v1/projects/spot/overview')
     // The newest run of any kind is still the spot check, and it still counts.
     expect(body.latestRun.run?.id).toBe(ctx.spotAfter)
     expect(body.latestRun.totalRuns).toBe(4)

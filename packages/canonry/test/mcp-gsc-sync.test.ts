@@ -1,8 +1,10 @@
+import * as google from '@canonry/canonry-integration-google'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
-import { apiKeys, createClient, gscDailyTotals, gscQueryDailyTotals, gscSearchData, gscSitemaps, migrate, projects, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, createClient, gscDailyTotals, gscQueryDailyTotals, gscSearchData, gscSitemaps, projects, runs } from '@canonry/canonry-db'
 import { apiRoutes, hashApiKey, type ApiRoutesOptions } from '@canonry/canonry-api-routes'
 import type { GscSearchAnalyticsRow, GscSitemap } from '@canonry/canonry-integration-google'
 import type { ApiClient } from '../src/client.js'
@@ -13,11 +15,11 @@ import type { CanonryMcpTool } from '../src/mcp/tool-registry.js'
 // route, background sync and database are the real ones.
 const fetchSearchAnalyticsMock = vi.fn<(token: string, property: string, opts: { dimensions?: string[] }) => Promise<GscSearchAnalyticsRow[]>>()
 const listSitemapsMock = vi.fn<(token: string, property: string, index?: string) => Promise<GscSitemap[]>>()
-vi.mock('@canonry/canonry-integration-google', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@canonry/canonry-integration-google')>()),
-  fetchSearchAnalytics: (token: string, property: string, opts: { dimensions?: string[] }) => fetchSearchAnalyticsMock(token, property, opts),
-  listSitemaps: (token: string, property: string, index?: string) => listSitemapsMock(token, property, index),
-}))
+beforeEach(() => {
+  vi.spyOn(google, 'fetchSearchAnalytics').mockImplementation(fetchSearchAnalyticsMock)
+  vi.spyOn(google, 'listSitemaps').mockImplementation(listSitemapsMock)
+  return () => { vi.restoreAllMocks() }
+})
 const { ApiClient: RealApiClient } = await import('../src/client.js')
 const { executeGscSync } = await import('../src/gsc-sync.js')
 const { getGoogleConnection } = await import('../src/google-config.js')
@@ -91,8 +93,7 @@ let syncs: Promise<unknown>[]
 
 async function start(connected: boolean): Promise<void> {
   const config = testConfig(connected)
-  db = createClient(':memory:')
-  migrate(db)
+  db = createTestDatabase()
   db.insert(projects).values({ id: 'proj-harborline', name: 'harborline', displayName: 'Harborline', canonicalDomain: DOMAIN, country: 'US', language: 'en', createdAt: NOW, updatedAt: NOW }).run()
   db.insert(apiKeys).values({ id: 'writer', name: 'Writer', keyHash: hashApiKey(TOKEN), keyPrefix: TOKEN.slice(0, 9), scopes: ['*'], createdAt: NOW }).run()
   syncs = []

@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import { emptySeoResults, RunStatuses, SeoAdapterOutcomes, SeoCapabilities, SeoProviders, SeoRunStatuses, type SeoTarget, type WebflowSnapshotObservationDto } from '@canonry/canonry-contracts'
-import { backlinkDomains, backlinkSummaries, createClient, migrate, projects, SeoRepository, seoTasks, WebflowSnapshotRepository } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { backlinkDomains, backlinkSummaries, projects, SeoRepository, seoTasks, WebflowSnapshotRepository } from '@canonry/canonry-db'
 import { extractWebflowHtml } from '../src/webflow-seo-extract.js'
 import { captureWebflowSeoSignals } from '../src/webflow-seo-signals.js'
 import { seedSeoEvidence, seoProfileFixture } from './seo-fixture.js'
@@ -30,8 +31,7 @@ afterEach(() => {
 
 function testDatabase() {
   folder = mkdtempSync(join(tmpdir(), 'webflow-snapshot-test-'))
-  const db = createClient(join(folder, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(join(folder, 'test.db'))
   db.insert(projects).values({
     id: scope.projectId, name: 'webflow-test', displayName: 'Test', canonicalDomain: 'example.test',
     country: 'US', language: 'en', createdAt: time, updatedAt: time,

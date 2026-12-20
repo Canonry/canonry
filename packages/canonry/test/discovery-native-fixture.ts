@@ -4,7 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { onTestFinished, vi } from 'vitest'
 import { z } from 'zod'
-import { createClient, migrate, projects, competitors, discoverySessions, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, competitors, discoverySessions, runs } from '@canonry/canonry-db'
 import type { GroundingSource, ProviderAdapter, ProviderConfig, RawQueryResult, NormalizedQueryResult, TrackedQueryInput } from '@canonry/canonry-contracts'
 import { ProviderRegistry } from '../src/provider-registry.js'
 
@@ -22,8 +23,7 @@ export function nativeDiscoveryFixture(options: {
   vectors?: number[][]
 } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-native-discovery-'))
-  const db = createClient(path.join(dir, 'native.sqlite'))
-  migrate(db)
+  const db = createTestDatabase(path.join(dir, 'native.sqlite'))
   onTestFinished(() => { db.$client.close(); fs.rmSync(dir, { recursive: true, force: true }) })
   const projectId = crypto.randomUUID(), runId = crypto.randomUUID(), sessionId = crypto.randomUUID()
   const now = new Date().toISOString()

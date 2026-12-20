@@ -1,5 +1,6 @@
 import { RunKinds } from '@canonry/canonry-contracts'
-import { createClient, gbpLocations, migrate, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { gbpLocations, projects } from '@canonry/canonry-db'
 import { eq } from 'drizzle-orm'
 import { expect, onTestFinished, test } from 'vitest'
 import type { CanonryConfig } from '../src/config.js'
@@ -11,9 +12,8 @@ const NOW = '2026-12-17T11:00:00.000Z'
 const LATER = '2026-12-17T12:00:00.000Z'
 
 function setup() {
-  const db = createClient(':memory:')
+  const db = createTestDatabase()
   onTestFinished(() => { db.$client.close() })
-  migrate(db)
   db.insert(projects).values({
     id: PROJECT, name: 'harborline', displayName: 'Harborline', canonicalDomain: DOMAIN,
     country: 'US', language: 'en', createdAt: NOW, updatedAt: NOW,

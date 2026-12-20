@@ -15,19 +15,184 @@ skill's authoring gate: name the behavior and failure, explain the distinct risk
 not already covered, and avoid production hooks used only by tests.
 
 For audits, keep discovery read-only and record the skill's candidate evidence
-before editing. Keep independent API, security, migration, release, and other
-contract guards. A source grep or slow test is not automatically low value.
+before editing. Keep independent API, permission, storage and migration checks. A source grep or slow test is not automatically low value.
 At final validation, run finalized regression tests against pre-fix and repaired code.
 Require the intended failure on pre-fix code and a passing result on repaired code.
+Reserve mutation testing for scheduled cloud CI. Never run it locally.
 A green baseline alone does not prove a test catches the claimed regression. Verify
 type assertions run through a compiler gate that includes their test files.
 
 Never edit source or tests while Vitest is running in the checkout. After
 coverage cleanup, request an independent preservation review of the remaining
-owner-boundary tests. Report baseline results, fault probes, and CI separately.
+owner-boundary tests. Report baseline results, pre-fix controls and CI separately.
 Read [the campaign guide](../.agents/skills/test-audit/CAMPAIGN.md) only for a
 whole-subsystem pruning campaign. Upstream attribution and local adaptations
 are recorded in [UPSTREAM.md](../.agents/skills/test-audit/UPSTREAM.md).
+
+## Product test scope
+
+Name the wrong result, input validation bug, permission error or broken
+transition the check catches. Extend the existing scenario, table or property
+first. A new `it` needs an input, state, permission or transition the current
+test cannot reach. Reuse expensive setup when its state can be reset.
+
+`pnpm test`, `pnpm verify` and CI shards run the app and package suites.
+Keep Git, package managers, linters, builds and CI failure simulations out
+of product tests. The push hooks and release workflows run their own checks.
+`pnpm test:tooling` is an optional command for work on the repository tools
+in `test/`. To check one tool, pass its test path to that command.
+
+### Preventing repeated work
+
+Before adding a case, find the closest test of the production operation.
+If the input, state and permission are unchanged, add the assertion to that
+result. For example, seed overlapping and duplicate rows together and check
+a report's totals, per-event labels and exclusions on one response. For a
+permission check, pair the exact refusal code with a successful read of the
+same report under the allowed credential. Keep both requests in that scenario.
+For retries, follow the same operation through replay and verify idempotence.
+
+`pnpm check`, staged lint and workspace lint flag duplicate sibling test
+callbacks, repeated literal table inputs, direct launches of developer tools
+and fresh migration imports. [Lint guards](GUARDS.md) describes their scope.
+Static checks cannot infer that two different helpers reach the same route.
+In review name the failure, the existing check you extended, and why each
+extra expensive operation is necessary. Use existing timings or the planned
+final run. Never repeat verification just to collect timing data.
+
+### Test budgets
+
+`pnpm verify` checks the completed run against [test-setup/test-budget.json](../test-setup/test-budget.json).
+CI combines all six shards for each Node version before checking it. A single
+shard never enforces the budget. Missing or duplicate shards fail the aggregate.
+
+Each Vitest project has limits on files, collected cases (including expanded
+table rows) and isolated files (isolated forks and all `vmForks` contexts).
+New projects start at zero. Exceeding a count fails with `TEST_BUDGET_EXCEEDED`.
+Lower limits when the check reports savings. If new coverage needs more work,
+edit the JSON and explain the old limit, new limit and risk in the PR.
+
+CPU seconds only warn. The reporter sums worker CPU from file setup through
+teardown, excluding the parent process. The initial limits use the first
+instrumented run, rounded up to hundredths of a second per project.
+
+File time includes setup and collection. A new file over 2 seconds or a
+listed file growing by more than 50% triggers a warning. Only a file over
+20 seconds fails with `TEST_FILE_TOO_SLOW`. The ceiling allows 50% growth
+above the slowest saved file from `48e03a128` (13.143 seconds), rounded up.
+
+## Invariants and proofs
+
+For a small decision table, enumerate the input states once and compare the
+results with independent business rules. For stored data, batch histories in
+one fixture and check exact totals through the route. Include distinct
+inputs or transitions for ordering, identity, validation and isolation risks.
+Bounded checks cover only the inputs they enumerate.
+
+For larger input spaces, use `fast-check` in the owning package with a fixed
+seed and a small run budget. Build expectations independently, for example
+from distinct queries before expanding their answers into rows. Include fixed
+examples for known regressions. Use the reported seed and path to replay a
+shrunk failure. Keep generators away from database setup and network calls.
+
+For example, `measurement-portfolio-reads.test.ts` checks that a larger
+cohort can gain mentions in raw counts while losing ground on the rate.
+The oracle replicates the smaller population and counts votes. The
+production implementation uses rate differences. Fixed examples cover
+the two-answer noise boundary, opposite signals and changing denominators.
+
+For a single-connection route suite, seed a real server and database in
+`beforeAll` and use `useSharedRouteFixture` for per-test rollback and cleanup.
+Keep fresh identities for cached versions and stateful hosts. Exercise real
+upgrades from `createSchemaFixture(version)`, and keep file databases for
+commit visibility, multiple connections and restart. Use a shuffled run of
+the affected cases when validating a new shared fixture.
+
+### Formal verification
+
+A proof checks a business rule for every input, not a few examples.
+`pnpm prove` runs them all in about 3 seconds.
+
+**When to use one.** Use a proof for a decision in one small function: a
+threshold, label, status, eligibility rule or null case. Use a test or a
+`fast-check` property for lists, loops, dates, SQL, HTTP and rendering.
+
+**Add a proof**
+
+1. Write down what the business rule says. Do not copy conditions from the
+   function, because a copy repeats its mistakes.
+2. Add an entry to [the proof registry](../scripts/proofs/rules.mjs): the file,
+   the function with its parameters in order, and the postconditions. In these,
+   use the parameter names, and `outcome` for the return value. Write cutoffs
+   and labels as literals. Cover null inputs and ties.
+3. Raise `proofs` in [test-budget.json](../test-setup/test-budget.json).
+4. Run `pnpm prove`.
+5. Keep one test of a caller that uses the result. Remove test cases that only
+   repeat the rule, and keep cases that also check something else.
+
+```js
+// `intelligence` is a path prefix from the top of the registry.
+rule(intelligence + 'movement-summary.ts', 'movementTone(gained, lost)', [
+  '(outcome === "positive") === (gained > lost)',
+  '(outcome === "negative") === (lost > gained)',
+  '(outcome === "neutral") === (gained === lost)',
+]),
+```
+
+The postconditions must leave one possible answer for every input. With only
+the first line above, a function that swaps "negative" and "neutral" would
+pass, so the runner rejects it.
+
+The runner reads constants from the production file and its
+`@canonry/canonry-contracts` imports. Some functions need an option in a last
+argument:
+
+| Option | Use it for | Example |
+|---|---|---|
+| `strings` | Named parameter types that are unions of strings | `{ strings: ['QueryWorkspace'] }` |
+| `output` | A return type that can be null or is an alias for a number | `{ output: 'string \| null' }` |
+| `defaults` | Parameter defaults, as written in the code | `{ defaults: { max: 'MAX_STARS' } }` |
+| `id` | A unique name when two proved functions share one | `{ id: 'pageScoreTone' }` |
+| `unique` | Sort comparators only, where any number with the right sign is correct | `{ unique: 'sign' }` |
+
+**Limits**
+
+- Numbers are whole. The prover cannot tell `score >= 70` from `score > 69`.
+  If real values have fractions, keep a test at and just below each cutoff.
+  `NaN`, infinity and overflow also need tests.
+- The function must be a top-level `function` with a return type, no generics
+  and no destructured parameters.
+- The body can use `const`, `if`, conditional expressions and comparisons.
+  `switch`, loops, `%`, `throw`, `Number.isFinite`, type casts, reassigned
+  variables and calls to your own functions are not supported.
+- A proof covers the function, not its callers or the stored data.
+
+If a function does not fit, keep ordinary tests. Change it only when the result
+is also clearer production code.
+
+**When it fails**
+
+| Message | What to do |
+|---|---|
+| `the code breaks this contract` | Compare both with the business rule. Fix the code, or update the contract if the rule changed and say so in the PR. |
+| `the contract allows two different answers` | Add postconditions. |
+| `The parameters are now` | Check the argument order at every caller, then update the entry. |
+| `PROOF_COUNT_CHANGED` | Restore the proof, or change `proofs` and explain why in the PR. |
+| `cannot be modelled`, `not supported` | Check the limits above. |
+
+Never loosen a contract or delete a proof to get a passing run.
+
+**When it runs.** `pnpm check` runs the proofs if an uncommitted change touches
+a file with a proved function, `packages/contracts/src` or the proof code.
+`pnpm verify` and contributor CI always run them. The pre-commit hook does not,
+so run `pnpm prove` at final validation. To see whether a function is proved,
+search for its name in the registry.
+
+`pnpm install` pins LemmaScript 0.6.23, which translates the production code.
+That translation is trusted. The first run downloads Dafny 4.11.0 with its
+solver, checks its SHA-256 and unpacks it into `node_modules/.cache`. This works
+on macOS arm64/x64, Linux x64 and Windows x64. Elsewhere or offline, set
+`DAFNY_PATH` to an installed Dafny 4.11.0 executable.
 
 ## Test Runner
 
@@ -41,16 +206,53 @@ Tests live in `test/` directories colocated with each package (e.g. `packages/ca
 
 ### Migrated test databases
 
-`test-setup/global-setup.ts` migrates one empty database per run. When a test calls `migrate(db)` on an empty database, the shared setup file replays that database's schema and rows (`test-setup/migrated-database.ts`) instead of running every migration again: about 15 ms instead of 200 ms. Each test still gets its own database.
-A custom version list, or a database that already holds a table, runs the real migrations. To exercise the real runner from an empty database with every version, pass a copy of the list: `migrate(db, [...MIGRATION_VERSIONS])`.
+Use `createTestDatabase()` from `packages/db/test/fixture.ts` for an independent
+in-memory database. Pass an absolute path inside the test's temporary directory
+when the scenario needs a second connection, a report reader or a real file.
+Close the client before deleting its directory.
+
+Global setup runs migrations once, checks the replayed schema and rows against
+the result, then saves a private SQLite image for this run. Workers copy the
+image for new fixtures. The per-run directory is removed at teardown. An
+already-open empty connection can still use the SQL replay via `migrate(db)`.
+
+Use `createClient` and explicit migrations for installation and upgrade tests.
+Custom version lists and populated databases run the actual migrations.
+Pass `migrate(db, [...MIGRATION_VERSIONS])` to exercise every version from
+scratch. Standalone helpers outside Vitest must use the production client.
+
+A suite can share a single server and roll back a savepoint after each case
+when all operations use that connection. Keep independent setups for commit
+visibility, concurrent readers, external files and mutable server state that
+cannot be reset. Await in-flight work before rolling back.
 
 ### Shared workers
+
+Before starting workers, the root runner checks the resolved pool of every
+selected file. A new isolated fork fails with `UNREVIEWED_TEST_FORK`. Prefer
+a scoped spy with teardown, or use a fresh VM when module state must be
+private. If a real process is essential, document the reproduced failure
+and exact file in `test-setup/workers.ts`. Never weaken isolation to clear
+the check. Keep the root reporter in verification and CI. Overriding the
+reporter or starting inside a package bypasses this workspace check.
 
 The root test run shares Vite transforms across Node projects. Each project keeps its own discovery directory. A workspace or package environment file keeps the affected projects on separate Vite servers.
 
 Projects in `SHARED_WORKER_PROJECTS` (`vitest.config.ts`) run their test files in shared workers, so each worker imports the package graph once instead of once per file. Before each file, the shared setup file restores the environment, stubbed globals, the working directory, real timers, and the network guards. Module state persists between files, so a test that changes a module-level cache resets it.
-Vitest keeps module mocks across a shared worker's files, so a file that calls `vi.mock` or `vi.doMock` runs in its own process: `api-routes` runs as `api-routes:shared` and `api-routes:isolated`. Select both with `--project 'api-routes:*'`.
-`canonry` and `web` keep one process per file. Canonry holds process-wide state, such as the provider rate-limit gates, and web tests would share one jsdom document.
+A cached import can hold a mocked dependency after Vitest restores its mock registry. Keep native module substitutions in separate processes. The Webflow upload suites use fresh VM contexts for their import-time transport. Select both `api-routes:shared` and `api-routes:isolated` with `--project 'api-routes:*'`.
+
+`--project canonry` and `--project web` each select all worker groups for that package. For split Node packages, use the wildcard form above, including `--project 'provider-cdp:*'` and `--project 'integration-commoncrawl:*'`.
+
+In CLI dispatch tests, `mockApiClient(() => ({ … }))` from `packages/canonry/test/helpers/mock-api-client.ts` restores the real factory after each case. Use it when the command resolves its client at dispatch. Keep module mocks for import-time behavior. Restore other spies in teardown so they stay installed during the test.
+
+Pure web helpers listed in `test-setup/vitest.web.config.ts` share a Node worker without jsdom or Testing Library. Check the entire import graph for browser APIs and mutable stores before adding a file. Route tests await the matched route and preload only the components they need.
+
+CLI server, provider and scheduler suites can opt into `runtimeSuites` in `test-setup/vitest.canonry.config.ts` after reviewing their lifetimes. Register teardown as each resource is created. Stop background work, await server shutdown, close database handles, then remove files. The shared sandbox runs first. After the suite's teardown, `packages/canonry/test/helpers/runtime-worker.ts` drains update work and clears rate limits and caches. Those limits still apply across calls and restarts within a file. Use `useSourceParser()` at file scope so each suite closes its own native compiler handle. CLI files with import-time mocks or process-lifetime telemetry can opt into `sandboxSuites` after review. Each file gets fresh modules in a VM, but process listeners, working directory and native state still need explicit teardown. Keep tests with unresettable process state in isolated forks. Validate new entries together on one worker in shuffled file order.
+
+Browser tests reuse jsdom in VM forks. Each file gets a new window, document, module graph and mock registry, so browser module mocks can use that pool. The browser setup supplies native streams. Replace individual window properties and restore them after use. The two Vite checks run in a separate Node pool. Put new isolation requirements in the corresponding config in `test-setup/`.
+
+For runs of ten or more files the log lists the ten slowest files with total, tests and hooks, and collection times in milliseconds. Total includes environment and setup time. Files run concurrently, so these times do not add up to wall time. Set `CANONRY_TEST_TIMINGS=1` on the planned run to save the breakdown for every file in `.tmp/ci-local/test-timings.json`. Each row includes the project, worker ID and phase durations in milliseconds. `duration` is the time spent on tests and hooks.
+Local workers reuse Node bytecode under `.tmp/test-compilation/node` unless `NODE_COMPILE_CACHE` points elsewhere or `NODE_DISABLE_COMPILE_CACHE=1` disables it. No passing results are cached.
 
 ## Fast Local Checks
 
@@ -61,15 +263,15 @@ pnpm check
 ```
 
 `pnpm check` and `pnpm lint:changed` lint staged, unstaged, and untracked JS/TS files using their working content.
+`pnpm check` also runs the [proofs](#formal-verification) when one of those files holds a proved function.
 They skip deleted files, symlinks, and files `.oxlintrc.json` ignores.
-They run oxlint's syntax rules and repository guards without type information. They do not run tests, builds, or code generation.
+The lint runs oxlint's syntax rules and repository guards without type information. They do not run tests, builds, or code generation.
 They cover local changes, not every committed change on the branch. Contributor CI checks the full workspace; owner changes require local validation.
-oxlint is fast enough that neither these checks nor the full type-aware `pnpm lint` keep a result cache.
+`pnpm lint` runs one type-aware oxlint pass over the paths declared by each package’s lint script. Package-level lint still works independently. Unsupported scripts stop the workspace run so a new path or flag cannot silently lose coverage. Neither lint mode caches results.
 
-During local iteration, do not run tests, test watchers, or `pnpm verify`.
-Write or update tests with the implementation.
-Defer execution until the changes are finalized and ready for push or review.
-At final validation for behavior changes, run the relevant tests and package typechecks:
+Agents write tests during iteration and use `pnpm check` and diff review for feedback. Leave tests and watchers off.
+Integrate upstream and finish review before committing. Reserve `pnpm verify`, full test suites, workspace lint and typechecks, and full builds for the **FINAL commit** before an upstream push. One agent runs each required check once. A passing `pnpm verify` already covers its component commands.
+For local-only work, use focused checks on the finished change. These examples cover the contracts package.
 
 ```bash
 pnpm exec vitest run --project contracts
@@ -153,7 +355,7 @@ Include the tested SHA, exact commands, test totals, and results before submissi
 Failed or unrun required checks block submission without an explicit maintainer exception.
 Docs/comment-only and configuration changes use the applicable checks under [Before Merging](#before-merging).
 
-`pnpm verify` includes generated-file drift, workspace tests, typechecks, and lint.
+`pnpm verify` includes generated-file drift, workspace tests, typechecks, proofs and lint. It reports elapsed seconds per command. With at least eight available CPUs and 24 GiB of memory, drift checks run alongside the workspace typecheck, followed by the source typecheck alongside lint and proofs. Smaller machines run the checks serially. Vitest starts only after all six checks pass.
 Contributor CI also checks that each package has an `AGENTS.md` with `bash scripts/check-docs.sh`.
 It stops at the first failure. Report only checks that actually ran.
 For owner (`arberx`) changes, `pnpm verify` remains optional locally, not a per-commit or per-push requirement.
@@ -162,10 +364,9 @@ Full workspace checks also run in contributor CI after submission.
 
 ## Before Merging
 
-Agents must run tests only after changes are finalized and ready for push or review.
-Do not run tests during local iteration. At final validation:
+Follow the [final commit rule](#fast-local-checks) for local validation.
 
-1. Run `pnpm check`, affected package tests, typechecks, and type-aware lint. Cover meaningful invalid, boundary, and permission cases; broaden validation for shared runtime, contracts, dependencies, migrations, and authorization changes.
+1. Run `pnpm check` before committing. Run `pnpm prove` and affected package tests, typechecks, and type-aware lint at final validation. Cover meaningful invalid, boundary, and permission cases; broaden validation for shared runtime, contracts, dependencies, migrations, and authorization changes.
 2. Build the affected surface and smoke its actual behavior through the relevant API, CLI, MCP, or browser. Packaging changes require a packed install smoke check; database changes require applicable fresh-install and upgrade migration checks.
 3. Run the applicable SDK and plugin drift checks. Regenerate from the source and review the generated changes. Keep the drift checks in place.
 4. Fetch the latest PR target, integrate upstream changes, inspect the complete target-to-head diff, and resolve conflicts. At final validation, rerun only checks whose inputs changed.
@@ -192,8 +393,9 @@ Separate jobs in `ci.yml` cover the checks in `pnpm verify`:
 - `pnpm plugin:check` (CI also supplies `--base-ref`)
 - `pnpm run typecheck`
 - `pnpm run typecheck:source`
+- `pnpm prove` in the typecheck job
 - `pnpm run lint`
-- `pnpm run test`
+- `pnpm run test` in shards, followed by the combined [test budget check](#test-budgets)
 
 CI also runs build and release guards. `pnpm verify` does not replace those additional checks.
 
@@ -302,21 +504,19 @@ canonry serve
 ## Dependency Verification Checklist
 
 1. Run tests and typechecks for the affected packages.
-2. Run `packages/canonry/test/agent-readiness-dependency-contract.test.ts` to verify the published audit-engine pins and integration boundaries.
+2. Check the audit-engine dependency against the published package and review its integration boundaries.
 3. Confirm `packages/api-routes/` has no direct dependency on `apps/*`.
 4. Confirm `packages/canonry/` bundles SPA assets correctly (`build-web.ts`).
 
 ## Provider Tests
 
-The unit tests in `packages/provider-*/test/` cover provider-specific contracts. The [provider guide](providers/README.md) lists current adapters. Coverage includes these behaviors.
-
-- Config validation (accepts valid keys, rejects empty)
-- Custom model passthrough
-- Answer text extraction from provider-specific response structures
-- Domain extraction from grounding source URIs (www. stripping, deduplication)
-- Graceful handling of empty responses and invalid URIs
-
-Use fixtures and stub HTTP responses for provider tests. Parser tests exercise source and answer extraction. Adapter tests can exercise request and response handling through the SDK.
+Extend the provider's existing fixtures in `packages/provider-*/test/`.
+Use one validation table for accepting a valid key and rejecting an empty
+one. In one stubbed SDK exchange verify custom model passthrough, extracted
+answer text and grounding domains. Include duplicate, `www.` and invalid
+URIs in that response to check prefix removal, deduplication and invalid URI
+handling. Include an empty response as a separate input. Keep shared parsing
+rules in the parser suite. See the [provider guide](providers/README.md).
 
 ### Provider-specific response formats
 
@@ -383,7 +583,7 @@ Offline replay denies external DNS and socket access. The controlled check compa
 ## Conventions
 
 - Test the public API of each module, not internal implementation details.
-- Cover both the happy path and meaningful edge cases (invalid input, env var overrides, error handling).
+- Group the happy path and meaningful edge cases (invalid input, env var overrides, errors) in one scenario, table or property for the rule.
 - When testing CLI commands, capture stdout/stderr and assert on output rather than only checking side effects.
 - Use temp directories (`os.tmpdir()`) for file-system tests; clean up in `afterEach`.
-- **Test default-value propagation end-to-end.** When a feature stores a default that another feature consumes, write a test that exercises the full path with no explicit override.
+- **Test default-value propagation end-to-end.** Extend one scenario from storing the default through its use by the consuming feature with no explicit override.

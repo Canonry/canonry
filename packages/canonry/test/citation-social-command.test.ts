@@ -1,55 +1,24 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import os from 'node:os'
-import fs from 'node:fs'
-import path from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import crypto from 'node:crypto'
-import { apiKeys, citedSourceDetails, createClient, migrate, projects, queries, querySnapshots, runs } from '@canonry/canonry-db'
-import { createServer } from '../src/server.js'
-import { ApiClient } from '../src/client.js'
+import { citedSourceDetails, type DatabaseClient, queries, querySnapshots, runs } from '@canonry/canonry-db'
+import { startServer } from './helpers/cli-server.js'
+import type { ApiClient } from '../src/client.js'
 import { invokeCli, parseJsonOutput } from './cli-test-utils.js'
 
 describe('canonry citations social and source-owners', () => {
-  let tmpDir: string
-  let origConfigDir: string | undefined
-  let origStoredOnly: string | undefined
-  let db: ReturnType<typeof createClient>
-  let close: () => Promise<void>
+  let db: DatabaseClient
   let client: ApiClient
   let projectId: string
   /** One sweep with one answer to the tracked query that cites these links. */
   let seedRun: (createdAt: string, citedUrls: string[]) => void
 
-  beforeEach(async () => {
-    origStoredOnly = process.env.CANONRY_STORED_ONLY
-    delete process.env.CANONRY_STORED_ONLY
-    tmpDir = path.join(os.tmpdir(), `canonry-cli-citation-social-${crypto.randomUUID()}`)
-    fs.mkdirSync(tmpDir, { recursive: true })
-    origConfigDir = process.env.CANONRY_CONFIG_DIR
-    process.env.CANONRY_CONFIG_DIR = tmpDir
-
-    const dbPath = path.join(tmpDir, 'data.db')
-    const configPath = path.join(tmpDir, 'config.yaml')
-    db = createClient(dbPath)
-    migrate(db)
-    const apiKeyPlain = `cnry_${crypto.randomBytes(16).toString('hex')}`
-    db.insert(apiKeys).values({
-      id: crypto.randomUUID(), name: 'test', keyHash: crypto.createHash('sha256').update(apiKeyPlain).digest('hex'),
-      keyPrefix: apiKeyPlain.slice(0, 8), createdAt: new Date().toISOString(),
-    }).run()
-    const config = { apiUrl: 'http://localhost:0', publicUrl: 'https://canonry.test', database: dbPath, apiKey: apiKeyPlain, providers: {} }
-    fs.writeFileSync(configPath, JSON.stringify(config), 'utf-8')
-    const app = await createServer({ config: config as Parameters<typeof createServer>[0]['config'], configPath, db, logger: false })
-    await app.listen({ host: '127.0.0.1', port: 0 })
-    const addr = app.server.address()
-    const port = typeof addr === 'object' && addr ? addr.port : 0
-    config.apiUrl = `http://127.0.0.1:${port}`
-    fs.writeFileSync(configPath, JSON.stringify(config), 'utf-8')
-    close = () => app.close()
-    client = new ApiClient(config.apiUrl, apiKeyPlain)
-    await client.putProject('test-proj', { displayName: 'Northwind Outfitters', canonicalDomain: 'northwind-outfitters.example', country: 'US', language: 'en' })
+  startServer(async context => {
+    client = context.client
+    db = context.db
+    const project = await client.putProject('test-proj', { displayName: 'Northwind Outfitters', canonicalDomain: 'northwind-outfitters.example', country: 'US', language: 'en' })
     await client.appendCompetitors('test-proj', ['summitgear.example'])
 
-    projectId = db.select().from(projects).all()[0]!.id
+    projectId = project.id
     const queryId = crypto.randomUUID()
     db.insert(queries).values({ id: queryId, projectId, query: 'best four season tent', createdAt: '2026-10-01T00:00:00.000Z' }).run()
     seedRun = (createdAt: string, citedUrls: string[]) => {
@@ -68,17 +37,8 @@ describe('canonry citations social and source-owners', () => {
       'https://www.tiktok.com/@summitgear/video/7301234567890123456',
       'https://news.example/review',
     ])
-  })
-
-  afterEach(async () => {
-    vi.unstubAllGlobals()
-    await close()
-    if (origStoredOnly === undefined) delete process.env.CANONRY_STORED_ONLY
-    else process.env.CANONRY_STORED_ONLY = origStoredOnly
-    if (origConfigDir === undefined) delete process.env.CANONRY_CONFIG_DIR
-    else process.env.CANONRY_CONFIG_DIR = origConfigDir
-    fs.rmSync(tmpDir, { recursive: true, force: true })
-  })
+  }, { publicUrl: 'https://canonry.test', persistConfig: true })
+  afterEach(() => { vi.unstubAllGlobals() })
 
   it('records who owns a community and a channel, then reads the cited posts by owner', async () => {
     const own = await invokeCli(['source-owners', 'set', 'test-proj', 'https://www.reddit.com/r/Northwind/', '--owner', 'own', '--format', 'json'])

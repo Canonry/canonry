@@ -5,7 +5,8 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
-import { apiKeys, createClient, gscDailyTotals, migrate, projects, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, gscDailyTotals, projects, runs } from '@canonry/canonry-db'
 import { expect, test } from 'vitest'
 import { apiRoutes } from '../src/index.js'
 import { hashApiKey } from '../src/auth.js'
@@ -21,8 +22,7 @@ const document = (name: string) => ({
 function googleApplyFixture(
   save: (connection: GoogleConnectionRecord, patch: Partial<GoogleConnectionRecord>) => GoogleConnectionRecord = Object.assign,
 ) {
-  const db = createClient(':memory:')
-  migrate(db)
+  const db = createTestDatabase()
   const now = new Date().toISOString()
   const domain = 'owner.example'
   const website = 'https://owner.example/'
@@ -191,8 +191,7 @@ test('apply preserves the old site on a config write failure and retires old-sit
 
 test('apply preview enforces project scoped read, named, foreign and create boundaries', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-apply-preview-auth-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const now = new Date().toISOString()
   const projectAId = crypto.randomUUID()
   const projectBId = crypto.randomUUID()

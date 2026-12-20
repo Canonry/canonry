@@ -1,23 +1,19 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { apiKeys, auditLog, competitors, createClient, migrate, projects, queries, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
+import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, auditLog, competitors, projects, queries, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 import { hashApiKey } from '../src/auth.js'
 import { selectLandscapePopulation } from '../src/competitor-landscape.js'
 
 const NOW = '2026-08-20T12:00:00.000Z'
-let tempDir: string
 let db: DatabaseClient
 let app: ReturnType<typeof Fastify>
 
-beforeEach(async () => {
-  tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-competitor-suggestions-'))
-  db = createClient(path.join(tempDir, 'test.db'))
-  migrate(db)
+beforeAll(async () => {
+  db = createTestDatabase()
   db.insert(projects).values({
     id: 'project_demo', name: 'demo', displayName: 'Demo', canonicalDomain: 'demo.example', ownedDomains: [],
     country: 'US', language: 'en', providers: ['openai'], locations: [], createdAt: NOW, updatedAt: NOW,
@@ -45,10 +41,7 @@ beforeEach(async () => {
   await app.ready()
 })
 
-afterEach(async () => {
-  await app.close()
-  fs.rmSync(tempDir, { recursive: true, force: true })
-})
+useSharedRouteFixture(() => ({ app, db }))
 
 describe('GET competitor suggestions', () => {
   it('ranks uncited alternatives by distinct eligible answers before applying the row limit', async () => {
@@ -237,15 +230,16 @@ describe('GET competitor suggestions', () => {
       id: 'suggestions-reader', name: 'Suggestions reader', keyHash: hashApiKey(key), keyPrefix: key.slice(0, 9),
       scopes: ['read'], projectId: 'project_demo', createdAt: NOW,
     }).run()
-    await app.close()
-    app = Fastify()
-    app.register(apiRoutes, { db })
-    await app.ready()
+    const secured = Fastify()
+    onTestFinished(async () => { await secured.close() })
+    secured.register(apiRoutes, { db })
+    await secured.ready()
     const headers = { authorization: `Bearer ${key}` }
-    const own = await app.inject({ method: 'GET', headers, url: '/api/v1/projects/demo/competitor-suggestions?window=all' })
+    const own = await secured.inject({ method: 'GET', headers, url: '/api/v1/projects/demo/competitor-suggestions?window=all' })
     expect(own.statusCode, own.body).toBe(200)
-    const foreign = await app.inject({ method: 'GET', headers, url: '/api/v1/projects/foreign/competitor-suggestions?window=all' })
+    const foreign = await secured.inject({ method: 'GET', headers, url: '/api/v1/projects/foreign/competitor-suggestions?window=all' })
     expect(foreign.statusCode, foreign.body).toBe(403)
+    expect(foreign.json().error.code).toBe('FORBIDDEN')
   })
 
   it('keeps minAnswers=4 metrics byte-equivalent when a bare competitor is tracked', async () => {

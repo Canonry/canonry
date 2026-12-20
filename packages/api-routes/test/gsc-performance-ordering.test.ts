@@ -2,9 +2,10 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
-import { describe, it, beforeEach, afterEach, expect } from 'vitest'
+import { describe, it, beforeAll, afterAll, expect } from 'vitest'
 import Fastify from 'fastify'
-import { createClient, migrate, projects, runs, gscSearchData } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, runs, gscSearchData } from '@canonry/canonry-db'
 import { AppError } from '@canonry/canonry-contracts'
 import { googleRoutes } from '../src/google.js'
 
@@ -29,21 +30,10 @@ type PerformanceResponse = {
   latestAvailableDate: string | null
 }
 
-/**
- * Shape-tolerant row reader. The ordering assertions below are about ordering,
- * not about the envelope, so they read rows from either the pre-envelope bare
- * array or the envelope. That keeps the ordering failure legible on its own.
- */
-function rowsOf(body: unknown): PerformanceRow[] {
-  if (Array.isArray(body)) return body as PerformanceRow[]
-  return (body as PerformanceResponse).rows
-}
-
 function buildApp() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsc-perf-order-test-'))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
 
   const app = Fastify()
   app.decorate('db', db)
@@ -76,12 +66,11 @@ const NEWEST_DAY_ROWS = 620
 
 describe('googleRoutes: GET /projects/:name/google/gsc/performance ordering', () => {
   let context: ReturnType<typeof buildApp>
-  let projectId: string
 
-  beforeEach(async () => {
+  beforeAll(async () => {
     context = buildApp()
     await context.app.ready()
-    projectId = crypto.randomUUID()
+    const projectId = crypto.randomUUID()
     const now = '2026-01-21T00:00:00.000Z'
     context.db.insert(projects).values({
       id: projectId,
@@ -127,13 +116,14 @@ describe('googleRoutes: GET /projects/:name/google/gsc/performance ordering', ()
         })
       }
     }
-    for (const row of rows) {
-      context.db.insert(gscSearchData).values(row).run()
+    for (let i = 0; i < rows.length; i += 100) {
+      context.db.insert(gscSearchData).values(rows.slice(i, i + 100)).run()
     }
   })
 
-  afterEach(async () => {
+  afterAll(async () => {
     await context.app.close()
+    context.db.$client.close()
     fs.rmSync(context.tmpDir, { recursive: true, force: true })
   })
 
@@ -141,7 +131,7 @@ describe('googleRoutes: GET /projects/:name/google/gsc/performance ordering', ()
     // `rows.length < totalMatching` alone is wrong here: the page is empty
     // because it starts past the last row, and there is nothing further to
     // fetch. Truncation has to be measured from where this page ends.
-    const total = DATES.length === 3 ? NEWEST_DAY_ROWS + 40 + 40 : 0
+    const total = NEWEST_DAY_ROWS + 40 + 40
     const res = await context.app.inject({
       method: 'GET',
       url: `/projects/perf/google/gsc/performance?offset=${total}&limit=10`,
@@ -183,7 +173,7 @@ describe('googleRoutes: GET /projects/:name/google/gsc/performance ordering', ()
     })
     expect(res.statusCode).toBe(200)
     // A 1-day span ends at the frontier and covers exactly that one date.
-    const dates = new Set(rowsOf(res.json()).map((r) => r.date))
+    const dates = new Set(res.json<PerformanceResponse>().rows.map((r) => r.date))
     expect(dates.size).toBe(1)
     expect([...dates][0]).toBe(DATES[0])
   })
@@ -194,7 +184,7 @@ describe('googleRoutes: GET /projects/:name/google/gsc/performance ordering', ()
     })
     expect(res.statusCode).toBe(200)
     expect(res.json()).toMatchObject({ totalMatching: 80, latestAvailableDate: '2026-01-20' })
-    expect(new Set(rowsOf(res.json()).map(row => row.date))).toEqual(new Set(['2026-01-18', '2026-01-19']))
+    expect(new Set(res.json<PerformanceResponse>().rows.map(row => row.date))).toEqual(new Set(['2026-01-18', '2026-01-19']))
   })
 
   it('rejects a non-positive or non-integer ?days=', async () => {
@@ -216,29 +206,18 @@ describe('googleRoutes: GET /projects/:name/google/gsc/performance ordering', ()
     expect(res.json().error.message).toMatch(/is after endDate/)
   })
 
-  it('returns rows spanning more than one date on a default call', async () => {
+  it('orders by clicks across days even when the newest day exceeds the default limit', async () => {
     const res = await context.app.inject({
       method: 'GET',
       url: '/projects/perf/google/gsc/performance',
     })
     expect(res.statusCode).toBe(200)
-    const dates = new Set(rowsOf(res.json()).map((r) => r.date))
-    expect(dates.size).toBeGreaterThan(1)
+    const { rows } = res.json() as PerformanceResponse
+    expect(new Set(rows.map(row => row.date))).toEqual(new Set(DATES))
+    expect(rows.slice(0, 10).map(row => row.clicks)).toEqual([139, 139, 138, 138, 137, 137, 136, 136, 135, 135])
   })
 
-  it('defaults to clicks descending', async () => {
-    const res = await context.app.inject({
-      method: 'GET',
-      url: '/projects/perf/google/gsc/performance?limit=10',
-    })
-    const clicks = rowsOf(res.json()).map((r) => r.clicks)
-    expect(clicks).toHaveLength(10)
-    expect([...clicks].sort((a, b) => b - a)).toEqual(clicks)
-    // Top clicks live on the older dates in this fixture.
-    expect(clicks[0]).toBe(139)
-  })
-
-  it('reports totalMatching, truncated and latestAvailableDate', async () => {
+  it('reports the size and frontier of an explicitly date-ordered page', async () => {
     const total = NEWEST_DAY_ROWS + 40 + 40
     const res = await context.app.inject({
       method: 'GET',
@@ -248,7 +227,7 @@ describe('googleRoutes: GET /projects/:name/google/gsc/performance ordering', ()
     const body = res.json() as PerformanceResponse
     expect(body.rows).toHaveLength(500)
     expect(body.totalMatching).toBe(total)
-    expect(body.totalMatching).toBeGreaterThan(500)
+    expect(body.rows.every(row => row.date === '2026-01-20')).toBe(true)
     expect(body.truncated).toBe(true)
     expect(body.latestAvailableDate).toBe('2026-01-20')
   })
@@ -269,17 +248,8 @@ describe('googleRoutes: GET /projects/:name/google/gsc/performance ordering', ()
       method: 'GET',
       url: '/projects/perf/google/gsc/performance?orderBy=impressions&limit=5',
     })
-    const impressions = rowsOf(res.json()).map((r) => r.impressions)
-    expect([...impressions].sort((a, b) => b - a)).toEqual(impressions)
-    expect(impressions[0]).toBe(NEWEST_DAY_ROWS * 10)
-  })
-
-  it('orders by date descending when asked', async () => {
-    const res = await context.app.inject({
-      method: 'GET',
-      url: '/projects/perf/google/gsc/performance?orderBy=date&limit=5',
-    })
-    expect(rowsOf(res.json()).map((r) => r.date)).toEqual(Array(5).fill('2026-01-20'))
+    const impressions = res.json<PerformanceResponse>().rows.map((r) => r.impressions)
+    expect(impressions).toEqual([6200, 6190, 6180, 6170, 6160])
   })
 
   it('rejects an unknown orderBy with 400 instead of silently falling back', async () => {

@@ -1,11 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import Fastify from 'fastify'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   aiReferralEventsHourly,
   aiUserFetchEventsHourly,
   crawlerEventsHourly,
   createClient,
-  migrate,
   projects,
   trafficSources,
 } from '@canonry/canonry-db'
@@ -50,9 +51,8 @@ describe('traffic events paging, filters and groups', () => {
     return { rows, pages }
   }
 
-  beforeEach(async () => {
-    db = createClient(':memory:')
-    migrate(db)
+  beforeAll(async () => {
+    db = createTestDatabase()
     for (const [id, name] of [['project', 'example'], ['other', 'other']] as const) {
       db.insert(projects).values({ id, name, displayName: name, canonicalDomain: `${name}.example`, country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
     }
@@ -62,7 +62,7 @@ describe('traffic events paging, filters and groups', () => {
     await app.register(apiRoutes, { db, skipAuth: true })
     await app.ready()
   })
-  afterEach(async () => { await app.close(); db.$client.close() })
+  useSharedRouteFixture(() => ({ app, db }))
 
   it('pages through every row exactly once, newest hour first, across all three kinds', async () => {
     // Several kinds share each hour, so the order inside an hour decides

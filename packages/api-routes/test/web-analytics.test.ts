@@ -6,7 +6,8 @@ import Fastify from 'fastify'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { and, eq, getTableName, type Table } from 'drizzle-orm'
 import { AppError, RunKinds, RunStatuses, type WebAnalyticsAiReferralsResponse, type WebAnalyticsConnectResponse, type WebAnalyticsStatusResponse, type WebAnalyticsSyncResponse } from '@canonry/canonry-contracts'
-import { auditLog, createClient, measurementPlans, measurementPlanVersions, migrate, projects, runs, webAnalyticsAiReferrals, webAnalyticsDailyTotals } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { auditLog, measurementPlans, measurementPlanVersions, projects, runs, webAnalyticsAiReferrals, webAnalyticsDailyTotals } from '@canonry/canonry-db'
 import { amplitudeProvider, type WebAnalyticsProviderDefinition } from '@canonry/canonry-integration-web-analytics'
 import { createFakeWebAnalyticsProvider, fakeAmplitude, FAKE_WEB_ANALYTICS_PROVIDER_ID } from '@canonry/canonry-integration-web-analytics/testing'
 import { openApiRoutes } from '../src/openapi.js'
@@ -51,8 +52,7 @@ function memoryStore(): WebAnalyticsCredentialStore & { entries: WebAnalyticsSto
 async function buildApp(options: { withoutStore?: boolean; providers?: WebAnalyticsProviderDefinition[]; fetchImpl?: typeof fetch; claimScheduledSync?: (projectName: string, kind: string) => boolean } = {}) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'web-analytics-routes-'))
   tmpDirs.push(tmpDir)
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const projectId = crypto.randomUUID()
   db.insert(projects).values({
     id: projectId,

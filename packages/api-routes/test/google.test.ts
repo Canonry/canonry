@@ -5,7 +5,8 @@ import path from 'node:path'
 import os from 'node:os'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { createClient, migrate, projects, runs, auditLog, gscCoverageSnapshots, gscUrlInspections, gscSearchData, gscDailyTotals, gscDataWatermarks } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, runs, auditLog, gscCoverageSnapshots, gscUrlInspections, gscSearchData, gscDailyTotals, gscDataWatermarks } from '@canonry/canonry-db'
 import { AppError, formatPercent, googleOAuthStartResponseSchema, gscCoverageSummaryDtoSchema, gscSubmitSitemapsResponseDtoSchema, indexingRequestResponseDtoSchema, RatioUnits, type GscCoverageSummaryDto, type GscPerformanceDailyDto } from '@canonry/canonry-contracts'
 import { googleOAuthSuccessHtml, googleRoutes, type GoogleConnectionRecord } from '../src/google.js'
 
@@ -23,8 +24,7 @@ function buildSignedState(data: Record<string, unknown>, secret: string): string
 function buildApp(opts: { googleClientId?: string; googleClientSecret?: string; googleStateSecret?: string } = {}) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'google-routes-test-'))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
   const connections: GoogleConnectionRecord[] = []
 
   const app = Fastify()
@@ -289,8 +289,7 @@ describe('googleRoutes: connect uses publicUrl', () => {
   beforeAll(async () => {
     const tmpDirPath = fs.mkdtempSync(path.join(os.tmpdir(), 'google-routes-publicurl-'))
     const dbPath = path.join(tmpDirPath, 'test.db')
-    const db = createClient(dbPath)
-    migrate(db)
+    const db = createTestDatabase(dbPath)
 
     // Seed a project
     const now = new Date().toISOString()
@@ -371,8 +370,7 @@ describe('googleRoutes: connect does not double basePath in redirectUri', () => 
   beforeAll(async () => {
     const tmpDirPath = fs.mkdtempSync(path.join(os.tmpdir(), 'google-routes-basepath-'))
     const dbPath = path.join(tmpDirPath, 'test.db')
-    const db = createClient(dbPath)
-    migrate(db)
+    const db = createTestDatabase(dbPath)
 
     const now = new Date().toISOString()
     db.insert(projects).values({
@@ -451,8 +449,7 @@ describe('googleRoutes: connect auto-detect uses per-project URI', () => {
   beforeAll(async () => {
     const tmpDirPath = fs.mkdtempSync(path.join(os.tmpdir(), 'google-routes-autodetect-'))
     const dbPath = path.join(tmpDirPath, 'test.db')
-    const db = createClient(dbPath)
-    migrate(db)
+    const db = createTestDatabase(dbPath)
 
     const now = new Date().toISOString()
     db.insert(projects).values({
@@ -521,8 +518,7 @@ describe('googleRoutes: GET /projects/:name/google/gsc/coverage/history', () => 
   beforeAll(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'google-coverage-history-'))
     const dbPath = path.join(tmpDir, 'test.db')
-    db = createClient(dbPath)
-    migrate(db)
+    db = createTestDatabase(dbPath)
 
     const now = new Date().toISOString()
     db.insert(projects).values({
@@ -673,8 +669,7 @@ describe('googleRoutes: GET /projects/:name/google/gsc/coverage', () => {
   beforeAll(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'google-coverage-summary-'))
     const dbPath = path.join(tmpDir, 'test.db')
-    db = createClient(dbPath)
-    migrate(db)
+    db = createTestDatabase(dbPath)
 
     const now = new Date().toISOString()
     db.insert(projects).values({
@@ -921,8 +916,7 @@ describe('googleRoutes: GSC coverage shares', () => {
 
   beforeAll(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'google-coverage-shares-'))
-    db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    db = createTestDatabase(path.join(tmpDir, 'test.db'))
     const fastify = Fastify()
     fastify.setErrorHandler((error, _request, reply) => {
       if (error instanceof AppError) return reply.status(error.statusCode).send(error.toJSON())
@@ -1060,8 +1054,7 @@ describe('googleRoutes: POST /projects/:name/google/indexing/request', () => {
     gscScopes = ['https://www.googleapis.com/auth/webmasters.readonly']
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'google-indexing-request-'))
     const dbPath = path.join(tmpDir, 'test.db')
-    db = createClient(dbPath)
-    migrate(db)
+    db = createTestDatabase(dbPath)
 
     const now = new Date().toISOString()
     db.insert(projects).values({

@@ -4,7 +4,8 @@ import tls from 'node:tls'
 import Fastify from 'fastify'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { and, eq } from 'drizzle-orm'
-import { adsConnections, createClient, gbpLocations, migrate, projects, runs, trafficSources } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { adsConnections, createClient, gbpLocations, projects, runs, trafficSources } from '@canonry/canonry-db'
 import { instanceStatusDtoSchema, type RunKind } from '@canonry/canonry-contracts'
 import { statusRoutes, type StatusRoutesOptions } from '../src/status.js'
 import { INTEGRATION_SYNC_CHECKS } from '../src/doctor/checks/integration-sync.js'
@@ -15,8 +16,7 @@ const daysAgo = (days: number) => new Date(Date.now() - days * DAY).toISOString(
 afterEach(() => vi.restoreAllMocks())
 
 async function fixture() {
-  const db = createClient(':memory:')
-  migrate(db)
+  const db = createTestDatabase()
   const project = { id: 'p', name: 'demo', displayName: 'Demo', canonicalDomain: 'demo.example' }
   db.insert(projects).values({ ...project, country: 'US', language: 'en', createdAt: daysAgo(60), updatedAt: daysAgo(60) }).run()
   db.insert(gbpLocations).values({ id: 'location', projectId: 'p', accountName: 'accounts/1', locationName: 'locations/1', displayName: 'Demo', selected: true, createdAt: daysAgo(60), updatedAt: daysAgo(60) }).run()

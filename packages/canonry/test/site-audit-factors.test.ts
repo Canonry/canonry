@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import { FACTOR_DEFINITIONS, scoreFactors } from '@canonry/agent-readiness/scoring'
 import { computeFactorAverages, recordedSharePct } from '../src/site-audit-factors.js'
@@ -45,24 +46,22 @@ const ALL_APPLY_SHARES = {
 }
 
 describe('computeFactorAverages', () => {
-  it('averages successful audit reports and preserves per-band counts', () => {
-    const pages = [
-      { audit: { factors: [{ id: 'sd', name: 'Structured Data', weight: 12, score: 90, sharePct: 100 }] } },
-      { audit: { factors: [{ id: 'sd', name: 'Structured Data', weight: 12, score: 50, sharePct: 100 }] } },
-      { audit: null },
-    ]
-    const [sd] = computeFactorAverages(pages)
-    expect(sd).toMatchObject({ id: 'sd', avgScore: 70, status: 'partial', pagesPassing: 1, pagesPartial: 1, pagesFailing: 0 })
-  })
-
-  it('retains failing pages even when their site-level average is partial', () => {
-    const factors = [0, 50, 60, 95].map(score => ({
-      audit: { factors: [{ id: 'structured-data', name: 'Structured Data', weight: 12, score, sharePct: 100 }] },
-    }))
-    expect(computeFactorAverages(factors)).toEqual([{
-      id: 'structured-data', name: 'Structured Data', weight: 12, sharePct: 100,
-      avgScore: 51, status: 'fail', pagesPassing: 1, pagesPartial: 2, pagesFailing: 1,
-    }])
+  it('partitions audited pages exactly and keeps the worst band even when the average hides it', () => {
+    const scores = fc.array(fc.integer({ min: 0, max: 100 }), { minLength: 1, maxLength: 30 })
+    fc.assert(fc.property(scores, values => {
+      const pages = values.map(score => ({
+        audit: { factors: [{ id: 'structured-data', name: 'Structured Data', weight: 12, score, sharePct: 100 }] },
+      }))
+      const passing = values.filter(score => score >= 70).length
+      const failing = values.filter(score => score < 40).length
+      const worst = Math.min(...values)
+      expect(computeFactorAverages([{ audit: null }, ...pages])).toEqual([{
+        id: 'structured-data', name: 'Structured Data', weight: 12, sharePct: 100,
+        avgScore: Math.round(values.reduce((total, n) => total + n, 0) / values.length),
+        status: worst < 40 ? 'fail' : worst < 70 ? 'partial' : 'pass',
+        pagesPassing: passing, pagesPartial: values.length - passing - failing, pagesFailing: failing,
+      }])
+    }), { seed: 110, numRuns: 24, examples: [[[90, 50]], [[0, 50, 60, 95]], [[39, 40, 69, 70]], [[70, 90]]] })
   })
 
   it('reports the engine share, not the weight, for a real factor set, and the shares add up to exactly 100', () => {
@@ -70,7 +69,7 @@ describe('computeFactorAverages', () => {
     // The engine's own page shares, so this test fails if the installed engine changes them.
     expect(Object.fromEntries(page.factors.map((factor) => [factor.id, factor.sharePct]))).toEqual(ALL_APPLY_SHARES)
 
-    const summaries = computeFactorAverages([{ audit: page }, { audit: enginePage(95) }, { audit: enginePage(40) }])
+    const summaries = computeFactorAverages([{ audit: page }, { audit: null }, { audit: enginePage(95) }, { audit: enginePage(40) }])
     expect(sharesById(summaries)).toEqual(ALL_APPLY_SHARES)
     expect(shareSum(summaries.map((summary) => summary.sharePct))).toBe(100)
     // The weights stay what the engine reports: relative, summing to 111, not a percentage of anything.
@@ -120,12 +119,6 @@ describe('computeFactorAverages', () => {
       { audit: { factors: [{ id: 'a', name: 'A', weight: 6, score: 100, sharePct: 100 }] } },
     ])
     expect(sharesById(summaries)).toEqual({ a: 80, b: 20 })
-  })
-
-  it('does not let an unaudited page dilute the shares', () => {
-    const page = enginePage(80)
-    const summaries = computeFactorAverages([{ audit: page }, { audit: null }, { audit: null }])
-    expect(sharesById(summaries)).toEqual(ALL_APPLY_SHARES)
   })
 
   it('reports no share at all when an audited page did not record one, never the weight', () => {

@@ -4,13 +4,13 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { expect, it } from 'vitest'
 import { apiRoutes, hashApiKey } from '@canonry/canonry-api-routes'
-import { apiKeys, createClient, migrate, OperationalLogStore } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, OperationalLogStore } from '@canonry/canonry-db'
 import { addLogListener, createFastifyLogger, createLogger } from '../src/logger.js'
 
 it('keeps authenticated identity, error detail, and typed diagnostics through log capture and REST', async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'runtime-observability-'))
-  const db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(directory, 'test.db'))
   const token = 'cnry_observability_test_only'
   db.insert(apiKeys).values({ id: 'key-fixture', name: 'fixture', keyHash: hashApiKey(token), keyPrefix: token.slice(0, 9), scopes: ['*'], createdAt: new Date().toISOString() }).run()
   const store = new OperationalLogStore(db)

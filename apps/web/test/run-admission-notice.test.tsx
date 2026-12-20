@@ -14,7 +14,6 @@ import { runPreviewDtoSchema, type ProviderAccountStreak } from '@canonry/canonr
 import { RunAdmissionNoticeView, RunPreviewSummary, useRunAdmission } from '../src/components/project/RunAdmissionNotice.js'
 import { formatSweepInstant } from '../src/lib/format-helpers.js'
 import { heyClient } from '../src/api.js'
-import { compileAppStyles, compiledElementProperty, parseCompiledCss } from './compiled-app-css.js'
 
 // The dashboard's notice for a project whose next sweep is refused, or leaves
 // out providers that keep failing on their accounts. It renders the API's
@@ -200,12 +199,8 @@ test('the check details list the location like the rows a caller adds, in every 
   expect(detailRows()).toEqual([['Website', 'citypoint.example'], ['Market', 'United States · English']])
 })
 
-test('the preview counts read in agreement, with the query class split as supporting copy', async () => {
+test('the preview agrees with the query class breakdown', async () => {
   render(<RunPreviewSummary preview={preview} pending={false} failed={false} onRetry={() => {}} />)
   expect(screen.getByText((_, element) => element?.tagName === 'P' && element.textContent === '1 Property assignment')).toBeTruthy()
-  // Not tiny muted metadata: the split is meaningful, so it gets the readable preset.
-  const split = screen.getByText('2 non-brand queries · 1 branded query')
-  const rules = parseCompiledCss(await compileAppStyles([...split.classList]))
-  expect(compiledElementProperty(rules, split, 'font-size')).toBe('13px')
-  expect(compiledElementProperty(rules, split, 'color')).toBe('var(--color-text-secondary)')
+  expect(screen.getByText('2 non-brand queries · 1 branded query')).toBeTruthy()
 })

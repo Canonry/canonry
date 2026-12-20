@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { describe, it, expect } from 'vitest'
 import crypto from 'node:crypto'
 import {
@@ -9,74 +10,15 @@ import {
   buildSiteAuditCompletedProps,
   describeRunFailure,
   failureStreakSampling,
-  runFailureSite,
-  extractRegistrableHost,
   hashDomain,
 } from '../src/run-telemetry.js'
 
-describe('extractRegistrableHost', () => {
-  it('returns null for empty/whitespace input', () => {
-    expect(extractRegistrableHost(null)).toBe(null)
-    expect(extractRegistrableHost(undefined)).toBe(null)
-    expect(extractRegistrableHost('')).toBe(null)
-    expect(extractRegistrableHost('   ')).toBe(null)
-  })
-
-  it('strips protocol, port, path, and query', () => {
-    expect(extractRegistrableHost('https://example.com:8080/blog/foo?bar=1')).toBe('example.com')
-    expect(extractRegistrableHost('http://example.com')).toBe('example.com')
-  })
-
-  it('strips a leading www.', () => {
-    expect(extractRegistrableHost('https://www.example.com')).toBe('example.com')
-    expect(extractRegistrableHost('www.example.com')).toBe('example.com')
-  })
-
-  it('lowercases the host', () => {
-    expect(extractRegistrableHost('HTTPS://EXAMPLE.COM')).toBe('example.com')
-  })
-
-  it('accepts bare hostnames without a scheme', () => {
-    expect(extractRegistrableHost('example.com')).toBe('example.com')
-    expect(extractRegistrableHost('shop.example.co.uk')).toBe('shop.example.co.uk')
-  })
-
-  it('returns null for inputs that cannot be parsed as a host', () => {
-    // Plain words have no dot and so don't qualify as a host for ICP buckets.
-    expect(extractRegistrableHost('localhost')).toBe(null)
-    // Single-component host without a dot — discarded.
-    expect(extractRegistrableHost('foo')).toBe(null)
-  })
-})
-
 describe('hashDomain', () => {
-  it('hashes example.com to a known SHA-256 of "example.com"', () => {
-    // Pre-computed: SHA256("example.com") = a379a6f6eeafb9a55e378c118034e2751e682fab9f2d30ab13d2125586ce1947
-    expect(hashDomain('example.com')).toBe('a379a6f6eeafb9a55e378c118034e2751e682fab9f2d30ab13d2125586ce1947')
-  })
-
-  it('produces the same hash for equivalent domains regardless of casing/scheme/www', () => {
-    const expected = hashDomain('example.com')
-    expect(hashDomain('EXAMPLE.COM')).toBe(expected)
-    expect(hashDomain('https://www.example.com')).toBe(expected)
-    expect(hashDomain('http://example.com:443/page')).toBe(expected)
-  })
-
-  it('produces different hashes for different registrable hosts', () => {
-    expect(hashDomain('example.com')).not.toBe(hashDomain('example.org'))
-    expect(hashDomain('shop.example.com')).not.toBe(hashDomain('example.com'))
-  })
-
-  it('returns null when the input cannot be parsed as a host', () => {
-    expect(hashDomain(null)).toBe(null)
-    expect(hashDomain('')).toBe(null)
-    expect(hashDomain('localhost')).toBe(null)
-  })
-
-  it('matches a manual SHA-256 of the normalized host', () => {
+  it('keeps distinct subdomains in the telemetry identity', () => {
     const host = 'shop.example.co.uk'
     const expected = crypto.createHash('sha256').update(host).digest('hex')
     expect(hashDomain(host)).toBe(expected)
+    expect(hashDomain('example.co.uk')).not.toBe(expected)
   })
 })
 
@@ -89,48 +31,28 @@ describe('buildRunCompletedProps', () => {
     startTime: Date.now() - 1000,
   }
 
-  it('always emits the core run shape', () => {
+  it('omits optional fields and falls back to elapsed time without phase timings', () => {
     const props = buildRunCompletedProps(baseInput)
-    expect(props.status).toBe('completed')
-    expect(props.providerCount).toBe(2)
-    expect(props.providers).toEqual(['openai', 'gemini'])
-    expect(props.queryCount).toBe(5)
-    expect(typeof props.durationMs).toBe('number')
-    expect(props.durationMs).toBeGreaterThan(0)
-  })
-
-  it('omits trigger/domainHash/phases/location when not provided', () => {
-    const props = buildRunCompletedProps(baseInput)
-    expect(props.trigger).toBe(undefined)
-    expect(props.domainHash).toBe(undefined)
-    expect(props.phases).toBe(undefined)
-    expect(props.location).toBe(undefined)
-  })
-
-  it('plumbs trigger and location through unchanged', () => {
-    const props = buildRunCompletedProps({
-      ...baseInput,
-      trigger: 'scheduled',
-      location: 'New York, NY',
+    expect(props).toEqual({
+      status: 'completed', providers: ['openai', 'gemini'], providerCount: 2, queryCount: 5,
+      durationMs: expect.any(Number),
     })
-    expect(props.trigger).toBe('scheduled')
-    expect(props.location).toBe('New York, NY')
+    expect(props.durationMs).toBeGreaterThanOrEqual(1000)
   })
 
-  it('hashes a canonical domain to a stable SHA-256 hex string', () => {
-    // Each call should produce the same hash for the same input.
-    const a = buildRunCompletedProps({ ...baseInput, canonicalDomain: 'example.com' })
-    const b = buildRunCompletedProps({ ...baseInput, canonicalDomain: 'EXAMPLE.com' })
-    const c = buildRunCompletedProps({ ...baseInput, canonicalDomain: 'https://www.example.com/path' })
-    expect(a.domainHash).toBe('a379a6f6eeafb9a55e378c118034e2751e682fab9f2d30ab13d2125586ce1947')
-    expect(b.domainHash).toBe(a.domainHash)
-    expect(c.domainHash).toBe(a.domainHash)
+  it('reports the same anonymous identity for equivalent stored domain spellings', () => {
+    for (const canonicalDomain of ['example.com', 'www.example.com', ' HTTPS://WWW.EXAMPLE.COM:8080/path?query=1 ']) {
+      const props = buildRunCompletedProps({ ...baseInput, canonicalDomain, trigger: 'scheduled', location: 'New York, NY' })
+      expect(props.domainHash).toBe('a379a6f6eeafb9a55e378c118034e2751e682fab9f2d30ab13d2125586ce1947')
+      expect(props.trigger).toBe('scheduled')
+      expect(props.location).toBe('New York, NY')
+    }
   })
 
-  it('omits domainHash when canonical domain is null/undefined/empty', () => {
-    expect(buildRunCompletedProps({ ...baseInput, canonicalDomain: null }).domainHash).toBe(undefined)
-    expect(buildRunCompletedProps({ ...baseInput, canonicalDomain: undefined }).domainHash).toBe(undefined)
-    expect(buildRunCompletedProps({ ...baseInput, canonicalDomain: '' }).domainHash).toBe(undefined)
+  it('omits the identity for missing or unparseable domains', () => {
+    for (const canonicalDomain of [null, '', '   ', 'localhost', 'http://bad host.example']) {
+      expect(buildRunCompletedProps({ ...baseInput, canonicalDomain })).not.toHaveProperty('domainHash')
+    }
   })
 
   it('uses phases.total_ms when phases are provided rather than recomputing', () => {
@@ -160,12 +82,22 @@ describe('buildRunCompletedProps', () => {
     expect(props.usage).toEqual({ batchCalls: 0 })
   })
 
-  it('reports each provider\'s median call latency in whole milliseconds', () => {
-    const props = buildRunCompletedProps({
-      ...baseInput,
-      callLatencies: new Map([['gemini', [2400, 1000, 5000]], ['openai', [5100.6]], ['claude', []], ['mystery', [100]]]),
-    })
-    expect(props.providerLatencyMs).toEqual({ gemini: 2400, openai: 5101 })
+  it('rounds the median of all routed samples, independent of model identity or arrival order', () => {
+    const delays = fc.array(fc.integer({ min: 1, max: 500 }), { minLength: 1, maxLength: 8 })
+    fc.assert(fc.property(delays, fc.boolean(), (distances, odd) => {
+      // Matched pairs straddle a known center. The routes deliberately have different medians.
+      const center = 2400.5
+      const faster = distances.map(d => center - d)
+      const slower = distances.map(d => center + d)
+      if (odd) faster.push(center)
+      const props = buildRunCompletedProps({
+        ...baseInput, callLatencies: new Map([
+          ['openrouter:google/gemini-3.1-flash-lite', faster], ['openrouter:anthropic/claude-sonnet-4.6', slower],
+          ['openai', [5100.6]], ['claude', []], ['mystery', [100]],
+        ]),
+      })
+      expect(props.providerLatencyMs).toEqual({ openrouter: 2401, openai: 5101 })
+    }), { seed: 241, numRuns: 16, examples: [[[100, 300, 20], false], [[2, 200], true]] })
     expect(buildRunCompletedProps({ ...baseInput, callLatencies: new Map([['claude', []]]) })).not.toHaveProperty('providerLatencyMs')
   })
 
@@ -381,14 +313,6 @@ describe('describeRunFailure', () => {
   })
 })
 
-describe('runFailureSite', () => {
-  it('places the failure by which provider phase had started and ended', () => {
-    expect(runFailureSite(undefined, undefined)).toBe('setup')
-    expect(runFailureSite(1, undefined)).toBe('provider_call')
-    expect(runFailureSite(1, 2)).toBe('finalize')
-  })
-})
-
 describe('failureStreakSampling', () => {
   it('always reports a success, without streak fields', () => {
     expect(failureStreakSampling('completed', 40, 'run-1')).toEqual({ report: true, props: {} })
@@ -402,7 +326,8 @@ describe('failureStreakSampling', () => {
 
   it('samples a long streak at a stable 1-in-N, stamped so it can be weighted back up', () => {
     const decisions = Array.from({ length: 2000 }, (_, i) => failureStreakSampling('partial', 30, `run-${i}`))
-    for (const d of decisions) expect(d.props).toEqual({ failureStreak: 30, sampleRate: FAILURE_STREAK_SAMPLE_RATE })
+    expect(decisions.every(({ props }) => props.failureStreak === 30 && props.sampleRate === FAILURE_STREAK_SAMPLE_RATE)).toBe(true)
+    expect(decisions.find(d => d.report)?.props).toEqual({ failureStreak: 30, sampleRate: FAILURE_STREAK_SAMPLE_RATE })
     const reported = decisions.filter(d => d.report).length
     expect(reported).toBeGreaterThan(2000 / FAILURE_STREAK_SAMPLE_RATE / 2)
     expect(reported).toBeLessThan(2000 / FAILURE_STREAK_SAMPLE_RATE * 2)

@@ -211,6 +211,7 @@ describe('buildContentTargetRows', () => {
     expect(rows).toHaveLength(1)
     expect(rows[0].action).toBe('create')
     expect(rows[0].ourBestPage).toBeNull()
+    expect(rows[0].actionConfidence).toBe('low')
     expect(rows[0].winningCompetitor?.domain).toBe('competitor-a.com')
     expect(rows[0].demandSource).toBe('competitor-evidence')
     expect(rows[0].score).toBeGreaterThan(0)
@@ -237,6 +238,7 @@ describe('buildContentTargetRows', () => {
     )
     expect(rows).toHaveLength(1)
     expect(rows[0].action).toBe('refresh')
+    expect(rows[0].actionConfidence).toBe('high')
     expect(rows[0].ourBestPage?.url).toBe('/blog/email-marketing-comparison')
     expect(rows[0].demandSource).toBe('both')
   })
@@ -323,6 +325,7 @@ describe('buildContentTargetRows', () => {
     // Inventory match has no GSC ranking — gscAvgPosition is null so the
     // DTO doesn't masquerade as a #1 ranking on the way out.
     expect(rows[0].ourBestPage?.gscAvgPosition).toBeNull()
+    expect(rows[0].actionConfidence).toBe('medium')
     // Classifier still treats it as effectively invisible → CREATE.
     expect(rows[0].action).toBe('create')
   })

@@ -3,6 +3,7 @@ import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
+import { useServeListenerCleanup } from './helpers/serve-listeners.js'
 
 /**
  * The `--format jsonl` degrade trap: system/lifecycle and mutation commands that
@@ -186,6 +187,7 @@ vi.mock('../src/startup-sentiment-mention-identity.js', () => ({
 }))
 
 describe('serve jsonl degrade', () => {
+  useServeListenerCleanup()
   beforeEach(() => {
     vi.clearAllMocks()
     mockConfigExists.mockReturnValue(true)

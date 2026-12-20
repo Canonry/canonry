@@ -3,7 +3,8 @@ import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import { createClient, migrate, projects, queries as queriesTable } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, queries as queriesTable } from '@canonry/canonry-db'
 import { saveConfig } from '../src/config.js'
 import { buildSetupState } from '../src/setup-state.js'
 
@@ -111,8 +112,7 @@ describe('buildSetupState', () => {
 
     // Create + migrate the DB before saving the config so buildSetupState
     // sees a populated schema.
-    const db = createClient(dbPath)
-    migrate(db)
+    const db = createTestDatabase(dbPath)
 
     const now = new Date().toISOString()
     const projectId = crypto.randomUUID()

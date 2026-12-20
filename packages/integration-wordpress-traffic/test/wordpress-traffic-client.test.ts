@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import fc from 'fast-check'
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest'
 import {
   WordpressTrafficApiError,
   listWordpressTrafficEvents,
@@ -46,121 +47,45 @@ describe('normalizeWordpressTrafficEvent', () => {
     })
   })
 
-  it.each([
-    ['missing timestamp', { observed_at: '' }],
-    ['NaN id', { id: Number.NaN }],
-    ['positive infinite id', { id: Number.POSITIVE_INFINITY }],
-    ['negative infinite id', { id: Number.NEGATIVE_INFINITY }],
-    ['missing path', { path: '' }],
-  ])('returns null for an otherwise valid event with %s', (_description, invalidField) => {
-    expect(normalizeWordpressTrafficEvent({
-      id: 1,
-      observed_at: '2026-05-11T12:00:00.000Z',
-      method: null,
-      host: null,
-      path: '/valid',
-      query_string: null,
-      status: null,
-      user_agent: null,
-      remote_ip: null,
-      referer: null,
-      ...invalidField,
-    })).toBeNull()
+  const row = {
+    id: 1, observed_at: '2026-05-11T12:00:00.000Z', path: '/valid',
+    method: null, host: null, query_string: null, status: null, user_agent: null, remote_ip: null, referer: null,
+  }
+
+  it('requires a finite identity, timestamp and nonblank path independently', () => {
+    expect(normalizeWordpressTrafficEvent(row)?.path).toBe('/valid')
+    expect(normalizeWordpressTrafficEvent({ ...row, observed_at: '' })).toBeNull()
+    expect(normalizeWordpressTrafficEvent({ ...row, path: '' })).toBeNull()
+    expect(normalizeWordpressTrafficEvent({ ...row, path: '   ' })).toBeNull()
+    for (const id of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      expect(normalizeWordpressTrafficEvent({ ...row, id })).toBeNull()
+    }
   })
 
-  it('omits the host from labels when the plugin did not capture it', () => {
-    const event = normalizeWordpressTrafficEvent({
-      id: 1,
-      observed_at: '2026-05-11T12:00:00.000Z',
-      method: 'GET',
-      host: null,
-      path: '/about',
-      query_string: null,
-      status: 200,
-      user_agent: 'Mozilla/5.0',
-      remote_ip: null,
-      referer: null,
-    })
+  it('trims optional evidence and keeps site identity independent of host and query', () => {
+    const anonymousId = '11111111-2222-5333-8444-555555555555'
+    const part = fc.integer({ min: 1, max: 1_000_000 })
+    fc.assert(fc.property(part, fc.boolean(), fc.boolean(), fc.boolean(), (id, hosted, identified, tagged) => {
+      const host = hosted ? 'example.com' : null
+      const path = `/blog/${id}`
+      const queryString = tagged ? 'utm_source=chatgpt' : null
+      const result = normalizeWordpressTrafficEvent({
+        ...row, id, host, path: `  ${path}  `, method: '  ', user_agent: '', query_string: queryString ?? '   ',
+      }, identified ? { anonymous_id: anonymousId } : undefined)
 
-    expect(event).not.toBeNull()
-    expect(event?.host).toBeNull()
-    expect(event?.requestUrl).toBe('/about')
-    expect(event?.providerResource.labels).toEqual({})
-  })
-
-  it('carries the stable WordPress anonymous id as a provider resource label', () => {
-    const event = normalizeWordpressTrafficEvent({
-      id: 1,
-      observed_at: '2026-05-11T12:00:00.000Z',
-      method: 'GET',
-      host: 'example.com',
-      path: '/about',
-      query_string: null,
-      status: 200,
-      user_agent: 'Mozilla/5.0',
-      remote_ip: null,
-      referer: null,
-    }, { anonymous_id: '11111111-2222-5333-8444-555555555555' })
-
-    expect(event?.providerResource.labels).toEqual({
-      host: 'example.com',
-      anonymousId: '11111111-2222-5333-8444-555555555555',
-    })
-  })
-
-  it('trims empty strings to null so blanks do not survive into the rollup', () => {
-    const event = normalizeWordpressTrafficEvent({
-      id: 1,
-      observed_at: '2026-05-11T12:00:00.000Z',
-      method: '  ',
-      host: 'example.com',
-      path: '/x',
-      query_string: '   ',
-      status: 200,
-      user_agent: '',
-      remote_ip: null,
-      referer: null,
-    })
-
-    expect(event?.method).toBeNull()
-    expect(event?.userAgent).toBeNull()
-    expect(event?.queryString).toBeNull()
-  })
-
-  it('trims surrounding whitespace on path and rejects whitespace-only paths', () => {
-    const trimmed = normalizeWordpressTrafficEvent({
-      id: 1,
-      observed_at: '2026-05-11T12:00:00.000Z',
-      method: 'GET',
-      host: 'example.com',
-      path: '  /blog  ',
-      query_string: null,
-      status: 200,
-      user_agent: 'GPTBot/1.2',
-      remote_ip: null,
-      referer: null,
-    })
-
-    expect(trimmed?.path).toBe('/blog')
-    expect(trimmed?.requestUrl).toBe('https://example.com/blog')
-
-    expect(normalizeWordpressTrafficEvent({
-      id: 1,
-      observed_at: '2026-05-11T12:00:00.000Z',
-      method: 'GET',
-      host: 'example.com',
-      path: '   ',
-      query_string: null,
-      status: 200,
-      user_agent: 'GPTBot/1.2',
-      remote_ip: null,
-      referer: null,
-    })).toBeNull()
+      expect(result).toMatchObject({
+        host, path, method: null, userAgent: null, queryString,
+        requestUrl: (hosted ? 'https://example.com' : '') + path + (tagged ? '?utm_source=chatgpt' : ''),
+      })
+      expect(result?.providerResource.labels).toEqual({
+        ...(hosted ? { host: 'example.com' } : {}), ...(identified ? { anonymousId } : {}),
+      })
+    }), { seed: 1519, numRuns: 16, examples: [[1, false, false, false], [2, true, true, false], [3, false, true, true]] })
   })
 })
 
 describe('listWordpressTrafficEvents', () => {
-  let fetchSpy: ReturnType<typeof vi.spyOn>
+  let fetchSpy: MockInstance<typeof fetch>
 
   beforeEach(() => {
     fetchSpy = vi.spyOn(globalThis, 'fetch')

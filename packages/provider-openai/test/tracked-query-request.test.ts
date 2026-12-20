@@ -56,12 +56,10 @@ afterEach(() => {
 
 test("buildTrackedQueryRequest returns the exact body the sync path sends", async () => {
   const rows: Array<{ name: string; query: string; config: ProviderConfig; model: string }> = [
-    { name: 'original tracked query', query: 'best crm for agencies', config: CONFIG, model: 'gpt-5.4' },
+    { name: 'verbatim query', query: '  best crm\nfor agencies  ', config: CONFIG, model: 'gpt-5.4' },
     { name: 'omitted default model', query: 'best crm for agencies', config: { provider: 'openai', apiKey: 'k', quotaPolicy }, model: 'gpt-5.4' },
     { name: 'configured alias', query: 'best crm for agencies', config: { ...CONFIG, model: 'chat-latest' }, model: 'chat-latest' },
-    { name: 'verbatim query', query: 'best crm software', config: CONFIG, model: 'gpt-5.4' },
     { name: 'empty query bytes', query: '', config: CONFIG, model: 'gpt-5.4' },
-    { name: 'forced-search policy fixture', query: 'commercial roof restoration', config: CONFIG, model: 'gpt-5.4' },
   ]
   for (const row of rows) {
     const sent = stubResponsesApi(RESPONSE)
@@ -196,18 +194,6 @@ test("the sync result is exactly parseTrackedQueryResponse of the response it st
       ...expected, rawResponse: row.response,
     })
   }
-})
-
-test('parse extracts usage and stop reason exactly', () => {
-  const raw = openaiAdapter.parseTrackedQueryResponse!(structuredClone(RESPONSE), 'gpt-5.4')
-  expect(raw.usage).toEqual({
-    inputTokens: 5230 - 1024,
-    cachedInputTokens: 1024,
-    cacheWriteTokens: 0,
-    outputTokens: 734,
-    searchCount: 2,
-  })
-  expect(raw.stopReason).toBe('completed')
 })
 
 test('an incomplete response reports why it stopped', () => {

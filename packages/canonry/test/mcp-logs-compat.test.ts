@@ -8,7 +8,8 @@ import { McpServer } from '@modelcontextprotocol/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { apiRoutes, hashApiKey } from '@canonry/canonry-api-routes'
 import { OPERATIONAL_LOG_FIELDS_HEADER } from '@canonry/canonry-contracts'
-import { apiKeys, createClient, migrate, OperationalLogStore } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, OperationalLogStore } from '@canonry/canonry-db'
 import { ApiClient } from '../src/client.js'
 import { jsonToolResult } from '../src/mcp/results.js'
 import { createCanonryMcpServer } from '../src/mcp/server.js'
@@ -26,8 +27,7 @@ afterEach(async () => {
 /** The current server, with one saved sweep failure that carries its provider. */
 async function currentServer(): Promise<string> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-logs-compat-'))
-  const db = createClient(path.join(dir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(dir, 'test.db'))
   const now = new Date().toISOString()
   db.insert(apiKeys).values({ id: 'logs', name: 'logs', keyHash: hashApiKey(TOKEN), keyPrefix: TOKEN.slice(0, 9), scopes: ['logs.read'], createdAt: now }).run()
   const logs = new OperationalLogStore(db)

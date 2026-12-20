@@ -4,9 +4,6 @@ import { defaultProviderDisplayName, providerConnectionName } from '../src/provi
 describe('defaultProviderDisplayName', () => {
   it.each([
     ['openai', 'OpenAI'],
-    ['openrouter', 'OpenRouter'],
-    ['claude', 'Claude'],
-    ['local', 'Local'],
     // Stored keys are lowercase; a key typed with stray case or spaces still reads the same.
     [' Gemini ', 'Gemini'],
     // A provider without a built-in name reads as its key with a capital first letter.

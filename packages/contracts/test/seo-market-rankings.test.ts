@@ -23,23 +23,8 @@ const partial = (depth: number) => ({ searchStatus: 'partial' as const, depth })
 const failedRow = (queryText: string, status: 'failed' | 'cancelled' = 'failed', marketKey = 'm1') => row(queryText, null, { marketKey, searchStatus: status, depth: 0, provenance: null })
 
 describe('market-ranking rows', () => {
-  it.each([
-    [1, 'page-1'], [10, 'page-1'], [11, 'ranks-11-20'], [20, 'ranks-11-20'], [21, 'ranks-21-plus'], [50, 'ranks-21-plus'], [null, 'not-ranked'],
-  ] as const)('reads Google rank %s as %s', (rank, outcome) => {
-    expect(row('q', rank).outcome).toBe(outcome)
-  })
-
-  it.each([
-    ['a rival above the site', 12, [{ domain: 'rival.com', rankOrganic: 3 }], true],
-    ['a rival while the site is not in the results', null, [{ domain: 'rival.com', rankOrganic: 40 }], true],
-    ['only rivals below the site', 3, [{ domain: 'rival.com', rankOrganic: 4 }], false],
-    ['no rival in the results', null, [], false],
-  ] as const)('marks a rival ahead with %s: %s', (_label, rank, competitors, ahead) => {
-    expect(row('q', rank, { competitors: [...competitors] }).rivalAhead).toBe(ahead)
-  })
-
   it('reads a partial search without the site as partly checked, and a rank it did return as that rank', () => {
-    expect(row('whole', null)).toMatchObject({ searchStatus: 'completed', depth: 50, outcome: 'not-ranked' })
+    expect(row('whole', null)).toMatchObject({ searchStatus: 'completed', depth: 50, outcome: 'not-ranked', rivalAhead: false })
     // Ranks 31-50 were never checked, so the site is partly checked, never "not in the top 50".
     expect(row('partial', null, partial(30))).toMatchObject({ searchStatus: 'partial', depth: 30, outcome: 'partly-checked' })
     expect(row('partial ranked', 12, partial(30))).toMatchObject({ searchStatus: 'partial', depth: 30, outcome: 'ranks-11-20' })
@@ -55,7 +40,7 @@ describe('market-ranking rows', () => {
     expect(row('behind', 12, { competitors })).toMatchObject({ topCompetitor: { domain: 'alpha.com', rankOrganic: 3 }, rankGap: 9, rivalAhead: true })
     expect(row('ahead', 1, { competitors })).toMatchObject({ rankGap: -2, rivalAhead: false })
     expect(row('tied', 3, { competitors })).toMatchObject({ rankGap: 0, rivalAhead: false })
-    expect(row('unranked', null, { competitors })).toMatchObject({ topCompetitor: { domain: 'alpha.com', rankOrganic: 3 }, rankGap: null })
+    expect(row('unranked', null, { competitors })).toMatchObject({ topCompetitor: { domain: 'alpha.com', rankOrganic: 3 }, rankGap: null, rivalAhead: true })
     expect(row('partial', null, { ...partial(20), competitors })).toMatchObject({ rankGap: null })
     expect(row('alone', 1)).toMatchObject({ topCompetitor: null, rankGap: null })
     expect(row('failed', null, { searchStatus: 'failed', competitors })).toMatchObject({ topCompetitor: null, rankGap: null, rivalAhead: false })
@@ -65,12 +50,16 @@ describe('market-ranking rows', () => {
 describe('countMarketRankings', () => {
   it('partitions rows by outcome, with needs work and rival ahead counted across them', () => {
     const rows = [
-      row('a', 3), row('b', 9, { competitors: [{ domain: 'rival.com', rankOrganic: 2 }] }),
-      row('c', 11), row('d', 14, { competitors: [{ domain: 'rival.com', rankOrganic: 1 }] }), row('e', 19),
-      row('f', 22), row('g', 48),
+      row('a', 1), row('b', 10, { competitors: [{ domain: 'rival.com', rankOrganic: 2 }] }),
+      row('c', 11), row('d', 14, { competitors: [{ domain: 'rival.com', rankOrganic: 1 }] }), row('e', 20),
+      row('f', 21), row('g', 50),
       row('h', null, { competitors: [{ domain: 'rival.com', rankOrganic: 30 }] }), row('i', null), row('j', null), row('k', null, partial(20)),
       failedRow('l'), failedRow('m'), failedRow('n', 'cancelled'),
     ]
+    expect(rows.map(entry => entry.outcome)).toEqual([
+      'page-1', 'page-1', 'ranks-11-20', 'ranks-11-20', 'ranks-11-20', 'ranks-21-plus', 'ranks-21-plus',
+      'not-ranked', 'not-ranked', 'not-ranked', 'partly-checked', 'failed', 'failed', 'cancelled',
+    ])
     const counts = countMarketRankings(rows)
     expect(counts).toEqual({ queries: 14, page1: 2, ranks11To20: 3, ranks21Plus: 2, notRanked: 3, partlyChecked: 1, failed: 2, cancelled: 1, needsWork: 9, rivalAhead: 3 })
     // The outcomes partition the rows; needs work is everything off page 1 that came back, a partial page included.

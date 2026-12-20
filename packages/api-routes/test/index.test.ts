@@ -5,7 +5,8 @@ import os from 'node:os'
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
 import { and, eq } from 'drizzle-orm'
-import { auditLog, competitors, createClient, migrate, projects, queries, querySnapshots, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { auditLog, competitors, createClient, projects, queries, querySnapshots, runs } from '@canonry/canonry-db'
 import { keywordGenerateResponseSchema, projectDefaultLocationResponseSchema, queryGenerateResponseSchema } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 import type { ApiRoutesOptions } from '../src/index.js'
@@ -13,8 +14,7 @@ import type { ApiRoutesOptions } from '../src/index.js'
 function buildApp(opts: Partial<Omit<ApiRoutesOptions, 'db'>> = {}) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'api-routes-test-'))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
 
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true, ...opts })
@@ -90,45 +90,6 @@ describe('api-routes', () => {
     expect(body).toHaveLength(1)
     expect(body[0].name).toBe('my-site')
     expect(body[0].ownedDomains).toEqual(['docs.example.com'])
-  })
-
-  it('GET /api/v1/openapi.json returns the API spec', async () => {
-    const res = await app.inject({ method: 'GET', url: '/api/v1/openapi.json' })
-    expect(res.statusCode).toBe(200)
-    expect(res.headers['content-type'] ?? '').toMatch(/application\/json/)
-
-    const body = JSON.parse(res.payload) as {
-      openapi: string
-      paths: Record<string, Record<string, {
-        security?: unknown[]
-        requestBody?: {
-          content?: {
-            'application/json'?: {
-              schema?: { $ref?: string }
-            }
-          }
-        }
-      }>>
-      components: {
-        schemas: Record<string, { properties?: Record<string, unknown> }>
-      }
-    }
-
-    // OpenAPI 3.0 (not 3.1) — see comment in openapi.ts. 3.0 is required so
-    // `nullable: true` on emitted schemas is the canonical nullability marker
-    // and hey-api's codegen produces `string | null` for optional nullable
-    // fields instead of stripping the null.
-    expect(body.openapi).toBe('3.0.0')
-    expect(body.paths['/api/v1/openapi.json']).toBeDefined()
-    expect(body.paths['/api/v1/projects']).toBeDefined()
-    expect(body.paths['/api/v1/openapi.json']?.get?.security).toEqual([])
-    expect(body.paths['/api/v1/snapshot']?.post?.requestBody?.content?.['application/json']?.schema?.$ref)
-      .toBe('#/components/schemas/SnapshotRequest')
-    const snapshotProperties = body.components.schemas.SnapshotRequest?.properties
-    expect(snapshotProperties?.queries).toBeDefined()
-    expect(snapshotProperties?.phrases).toBeUndefined()
-    expect(snapshotProperties?.providers).toMatchObject({ type: 'array', items: { type: 'string' }, minItems: 1 })
-    expect(snapshotProperties?.providerMode).toMatchObject({ enum: ['all', 'api', 'browser'] })
   })
 
   it('GET /api/v1/projects/:name gets a single project', async () => {

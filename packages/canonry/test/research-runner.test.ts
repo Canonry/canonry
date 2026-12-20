@@ -1,21 +1,15 @@
+import { captureTelemetryEvents } from './helpers/capture-telemetry.js'
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { registerRequestContext } from '@canonry/canonry-api-routes/request-context'
-import { competitors, createClient, migrate, projects, researchRunQueries, researchRuns, usageCounters } from '@canonry/canonry-db'
+import { createSchemaFixture } from '../../db/test/fixture.js'
+import { competitors, createClient, projects, researchRunQueries, researchRuns, usageCounters } from '@canonry/canonry-db'
 import { executeResearchRun } from '../src/research-runner.js'
 import { ProviderRegistry } from '../src/provider-registry.js'
 import { reserveDailyQueryQuota } from '../src/usage-quota.js'
 
-const trackEvent = vi.hoisted(() => vi.fn())
-vi.mock('../src/telemetry.js', () => ({ trackEvent }))
-beforeEach(() => trackEvent.mockReset())
-
-const cleanup: string[] = []
-afterEach(() => cleanup.splice(0).forEach(dir => fs.rmSync(dir, { recursive: true, force: true })))
+const trackEvent = captureTelemetryEvents()
 
 function setup(opts: {
   answer?: string
@@ -37,10 +31,7 @@ function setup(opts: {
 } = {}) {
   const provider = opts.provider ?? 'test'
   const connectionProvider = opts.connectionProvider ?? provider
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-research-runner-'))
-  cleanup.push(dir)
-  const db = createClient(path.join(dir, 'test.db'))
-  migrate(db)
+  const db = createSchemaFixture()
   const now = new Date().toISOString()
   db.insert(projects).values({ id: 'p', name: 'p', displayName: 'Alpha', canonicalDomain: 'alpha.com', country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
   for (const domain of opts.competitorDomains ?? []) {

@@ -1,7 +1,4 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
@@ -12,11 +9,10 @@ import {
   type ProviderModels,
 } from '@canonry/canonry-contracts'
 import { queueRunIfProjectIdle } from '@canonry/canonry-api-routes'
+import { createSchemaFixture } from '../../db/test/fixture.js'
 import {
-  createClient,
   measurementPlans,
   measurementPlanVersions,
-  migrate,
   projects,
   queries,
   querySnapshots,
@@ -85,11 +81,8 @@ function claudeRegistry() {
   return registry
 }
 
-function seedDb(prefix: string): DatabaseClient {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
-  onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+function seedDb(): DatabaseClient {
+  const db = createSchemaFixture()
   return db
 }
 
@@ -114,7 +107,7 @@ function insertProject(db: DatabaseClient, providerModels: ProviderModels) {
 
 /** Simple portfolio: the project's own basket, with an optional per-project model pin. */
 async function runSimplePortfolio(providerModels: ProviderModels) {
-  const db = seedDb('canonry-claude-tool-choice-simple-')
+  const db = seedDb()
   const projectId = insertProject(db, providerModels)
   const runId = crypto.randomUUID()
   db.insert(runs).values({ id: runId, projectId, status: 'queued', createdAt: NOW }).run()
@@ -162,7 +155,7 @@ function plannedRevision(model: string): MeasurementPlanV2 {
 
 /** Custom portfolio: an Advanced Measurement revision freezes the model per execution node. */
 async function runCustomPortfolio(model: string) {
-  const db = seedDb('canonry-claude-tool-choice-custom-')
+  const db = seedDb()
   const projectId = insertProject(db, {})
   const plan = plannedRevision(model)
   const canonicalJson = canonicalMeasurementPlanV2Json(plan)

@@ -4,7 +4,8 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { and, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { auditLog, createClient, migrate } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { auditLog } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 import type { Ga4CredentialRecord, Ga4CredentialStore } from '../src/ga.js'
 import type { BingConnectionRecord, BingConnectionStore } from '../src/bing.js'
@@ -19,8 +20,7 @@ const KEY_JSON = JSON.stringify({ client_email: 'sa@demo.iam.gserviceaccount.com
 
 async function buildApp() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'connect-repeat-test-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
 
   const credentials = new Map<string, Ga4CredentialRecord>()
   const ga4CredentialStore: Ga4CredentialStore = {

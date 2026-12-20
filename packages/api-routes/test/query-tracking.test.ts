@@ -1,10 +1,7 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { and, eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   buildSimpleMeasurementDefinition,
   canonicalSimpleMeasurementDefinitionJson,
@@ -17,17 +14,17 @@ import {
   queryTrackingPreviewResponseSchema,
   queryTrackingWorkspaceResponseSchema,
 } from '@canonry/canonry-contracts'
+import { useSharedRouteFixture } from './route-fixture.js'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   apiKeys,
   auditLog,
-  createClient,
   discoveryProbes,
   discoverySessions,
   measurementPlanVersions,
   measurementOperationReceipts,
   measurementPlans,
   measurementQueryTemplates,
-  migrate,
   projects,
   queries,
   querySnapshots,
@@ -45,7 +42,6 @@ const ROOT_KEY = 'cnry_query_tracking_root'
 const NOW = '2026-09-04T00:00:00.000Z'
 const PROJECT = 'northwind'
 
-let tmpDir: string
 let db: DatabaseClient
 let app: ReturnType<typeof Fastify>
 let providerSummary: Array<{ name: string; configured: boolean; model?: string }>
@@ -309,10 +305,8 @@ function seedOtherProject() {
   }).run()
 }
 
-beforeEach(async () => {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-query-tracking-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+beforeAll(async () => {
+  db = createTestDatabase()
   db.insert(apiKeys).values({
     id: crypto.randomUUID(), name: 'root', keyHash: hashApiKey(ROOT_KEY), keyPrefix: ROOT_KEY.slice(0, 9),
     scopes: ['*'], projectId: null, createdAt: NOW,
@@ -341,11 +335,12 @@ beforeEach(async () => {
   await app.ready()
 })
 
-afterEach(async () => {
-  vi.useRealTimers()
-  await app.close()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
+useSharedRouteFixture(() => ({ app, db }))
+beforeEach(() => {
+  providerSummary[0]!.model = 'gemini-test'
+  providerSummary[1]!.model = 'gpt-test'
 })
+afterEach(() => { vi.useRealTimers() })
 
 describe('query tracking workspace: simple projects', () => {
   it('returns project-owned saved research and discovery candidates, then commits without provider work', async () => {
@@ -607,8 +602,13 @@ describe('query tracking workspace: simple projects', () => {
 
 describe('query tracking workspace: retired provider models', () => {
   it('keeps simple evidence tracked when a stored override names the retired id of the model that ran', async () => {
-    await app.close()
+    const shared = app
     app = Fastify()
+    onTestFinished(async () => {
+      const retired = app
+      app = shared
+      await retired.close()
+    })
     app.register(apiRoutes, { db, getRunnableProviderNames: () => ['gemini', 'openai', 'perplexity'], providerSummary })
     await app.ready()
 

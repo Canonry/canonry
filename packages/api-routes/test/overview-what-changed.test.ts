@@ -1,10 +1,8 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { and, eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import {
   projectOverviewDtoSchema,
   projectOverviewSummaryDtoSchema,
@@ -15,10 +13,9 @@ import {
   type MentionIdentity,
   type ProjectOverviewWhatChangedDto,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
   competitors,
-  migrate,
   projects,
   queries,
   querySnapshots,
@@ -40,23 +37,17 @@ const FIRST = '2026-09-01T00:00:00.000Z'
 const SECOND = '2026-09-08T00:00:00.000Z'
 const THIRD = '2026-09-15T00:00:00.000Z'
 
-let directory: string
 let db: DatabaseClient
 let app: FastifyInstance
 
-beforeEach(async () => {
-  directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-what-changed-'))
-  db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
+beforeAll(async () => {
+  db = createTestDatabase()
   app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
   await app.ready()
 })
 
-afterEach(async () => {
-  await app.close()
-  fs.rmSync(directory, { recursive: true, force: true })
-})
+useSharedRouteFixture(() => ({ app, db }))
 
 async function readWhatChanged(project: string, query = ''): Promise<ProjectOverviewWhatChangedDto> {
   const response = await app.inject({ method: 'GET', url: `/api/v1/projects/${project}/overview${query}` })

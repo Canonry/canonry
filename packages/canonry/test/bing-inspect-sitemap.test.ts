@@ -1,3 +1,4 @@
+import { captureTelemetryEvents } from './helpers/capture-telemetry.js'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
@@ -6,7 +7,8 @@ import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
-import { bingCoverageSnapshots, bingUrlInspections, createClient, migrate, projects, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { bingCoverageSnapshots, bingUrlInspections, createClient, projects, runs } from '@canonry/canonry-db'
 import { BingApiError } from '@canonry/canonry-integration-bing'
 import { BING_INSPECT_RUN_MAX_URLS, executeBingInspectSitemap } from '../src/bing-inspect-sitemap.js'
 import { runBingJob } from '../src/bing-job-lane.js'
@@ -14,11 +16,7 @@ import type { CanonryConfig } from '../src/config.js'
 import { INSPECT_FAILFAST_THRESHOLD } from '../src/gsc-inspect-paced.js'
 import { addLogListener, type LogEntry } from '../src/logger.js'
 
-const trackEvent = vi.hoisted(() => vi.fn())
-vi.mock('../src/telemetry.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../src/telemetry.js')>()),
-  trackEvent,
-}))
+const trackEvent = captureTelemetryEvents()
 
 function startSitemapServer(routes: Record<string, string | undefined>): Promise<{ server: http.Server; baseUrl: string }> {
   return new Promise((resolve) => {
@@ -67,8 +65,7 @@ describe('executeBingInspectSitemap', () => {
 
   beforeAll(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bing-inspect-sitemap-test-'))
-    db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    db = createTestDatabase(path.join(tmpDir, 'test.db'))
 
     projectId = crypto.randomUUID()
     const now = new Date().toISOString()
@@ -94,6 +91,7 @@ describe('executeBingInspectSitemap', () => {
 
   afterAll(async () => {
     vi.restoreAllMocks()
+    db.$client.close()
     fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
@@ -607,8 +605,6 @@ describe('executeBingInspectSitemap', () => {
       expect(calls).toHaveLength(1)
       return calls[0]!.slice(1)
     }
-
-    beforeEach(() => trackEvent.mockReset())
 
     it('reports the coverage sweep as bing inspection, with URL counts, after it is saved', async () => {
       const s = await startSitemapServer({ '/sitemap.xml': sitemapOf(2) })

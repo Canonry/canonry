@@ -1,11 +1,10 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createClient, migrate, apiKeys, auditLog, doctorHealthState, projects, queries, querySnapshots, runs, schedules, type DatabaseClient } from '@canonry/canonry-db'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, auditLog, doctorHealthState, projects, queries, querySnapshots, runs, schedules, type DatabaseClient } from '@canonry/canonry-db'
 import { CitationStates, projectOverviewDtoSchema } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 import { hashApiKey } from '../src/auth.js'
@@ -18,7 +17,6 @@ import { hashApiKey } from '../src/auth.js'
  * a sibling. A NULL `project_id` key keeps full-instance access (the historical
  * default) byte-for-byte.
  */
-let tmpDir: string
 let db: DatabaseClient
 let app: ReturnType<typeof Fastify>
 
@@ -90,10 +88,8 @@ function seedAudit(projectId: string, action: string): void {
   }).run()
 }
 
-beforeEach(async () => {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'key-scope-test-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+beforeAll(async () => {
+  db = createTestDatabase()
   projectAId = seedProject('project-a')
   projectBId = seedProject('project-b')
   runAId = seedRun(projectAId)
@@ -112,18 +108,21 @@ beforeEach(async () => {
   await app.ready()
 })
 
-afterEach(async () => {
-  await app.close()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
-})
+useSharedRouteFixture(() => ({ app, db }))
 
 function authed(method: 'GET' | 'POST', url: string, token: string, body?: unknown) {
   return app.inject({ method, url, headers: { authorization: `Bearer ${token}` }, ...(body !== undefined ? { payload: body } : {}) })
 }
 
 describe('project-scoped API keys', () => {
-  it('a scoped key reads its OWN project (200)', async () => {
-    expect((await authed('GET', '/api/v1/projects/project-a', SCOPED_KEY)).statusCode).toBe(200)
+  it('limits project reads to the key’s own project and conceals unknown names', async () => {
+    const read = (name: string, key = SCOPED_KEY) => authed('GET', `/api/v1/projects/${name}`, key)
+    expect((await read('project-a')).statusCode).toBe(200)
+    const sibling = await read('project-b')
+    expect([sibling.statusCode, sibling.json().error.code]).toEqual([403, 'FORBIDDEN'])
+    const unknown = await read('not-a-real-project')
+    expect([unknown.statusCode, unknown.json().error.code]).toEqual([403, 'FORBIDDEN'])
+    expect((await read('project-b', ROOT_KEY)).statusCode).toBe(200)
   })
 
   it('only reports a future enabled visibility check for this dashboard project', async () => {
@@ -170,8 +169,10 @@ describe('project-scoped API keys', () => {
     expect(restrictedTab.json()).toMatchObject({ error: { code: 'FORBIDDEN' } })
   })
 
-  it('a scoped read-only key can download its own project results', async () => {
+  it('limits results export to the key’s own project', async () => {
     expect((await authed('GET', '/api/v1/projects/project-a/results/export', SCOPED_KEY)).statusCode).toBe(200)
+    const denied = await authed('GET', '/api/v1/projects/project-b/results/export', SCOPED_KEY)
+    expect([denied.statusCode, denied.json().error.code]).toEqual([403, 'FORBIDDEN'])
   })
 
   it('a scoped read-only key can read its own bounded technical crawl surface but not a sibling', async () => {
@@ -180,31 +181,14 @@ describe('project-scoped API keys', () => {
     expect((await authed('GET', '/api/v1/projects/project-b/technical-aeo/internal-links?limit=1', SCOPED_KEY)).statusCode).toBe(403)
   })
 
-  it('a scoped key cannot download a sibling project results export', async () => {
-    expect((await authed('GET', '/api/v1/projects/project-b/results/export', SCOPED_KEY)).statusCode).toBe(403)
-  })
-
-  it('a scoped key is FORBIDDEN on a sibling project (403, central URL gate)', async () => {
-    const res = await authed('GET', '/api/v1/projects/project-b', SCOPED_KEY)
-    expect(res.statusCode).toBe(403)
-    expect((res.json() as { error: { code: string } }).error.code).toBe('FORBIDDEN')
-  })
-
-  it('a scoped key gets the SAME denial for an unknown project name (no name probing)', async () => {
-    const res = await authed('GET', '/api/v1/projects/not-a-real-project', SCOPED_KEY)
-    expect(res.statusCode).toBe(403)
-    expect((res.json() as { error: { code: string } }).error.code).toBe('FORBIDDEN')
-  })
-
-  it('GET /projects returns ONLY the scoped project for a scoped key', async () => {
-    const res = await authed('GET', '/api/v1/projects', SCOPED_KEY)
-    expect(res.statusCode).toBe(200)
-    expect((res.json() as Array<{ name: string }>).map(p => p.name)).toEqual(['project-a'])
-  })
-
-  it('GET /projects returns ALL projects for a full-instance key (unchanged)', async () => {
-    const res = await authed('GET', '/api/v1/projects', ROOT_KEY)
-    expect((res.json() as Array<{ name: string }>).map(p => p.name).sort()).toEqual(['project-a', 'project-b'])
+  it('lists the key’s own project, or both projects for a full-instance key', async () => {
+    const names = async (key: string) => {
+      const res = await authed('GET', '/api/v1/projects', key)
+      expect(res.statusCode).toBe(200)
+      return (res.json() as Array<{ name: string }>).map(p => p.name).sort()
+    }
+    expect(await names(SCOPED_KEY)).toEqual(['project-a'])
+    expect(await names(ROOT_KEY)).toEqual(['project-a', 'project-b'])
   })
 
   it('status uses the real auth plugin, respects scoped keys, and does not mutate stored health', async () => {
@@ -218,28 +202,24 @@ describe('project-scoped API keys', () => {
     expect(after).toEqual(before)
   })
 
-  it('a scoped key is FORBIDDEN on a sibling run via /runs/:id (entity gate)', async () => {
-    expect((await authed('GET', `/api/v1/runs/${runBId}`, SCOPED_KEY)).statusCode).toBe(403)
+  it('checks the owning project even when a run is addressed directly', async () => {
+    const read = (runId: string, key = SCOPED_KEY) => authed('GET', `/api/v1/runs/${runId}`, key)
+    const denied = await read(runBId)
+    expect([denied.statusCode, denied.json().error.code]).toEqual([403, 'FORBIDDEN'])
+    expect((await read(runAId)).statusCode).toBe(200)
+    expect((await read(runBId, ROOT_KEY)).statusCode).toBe(200)
+    const sibling = await read(`${runBId}/completeness`)
+    expect([sibling.statusCode, sibling.json().error.code]).toEqual([403, 'FORBIDDEN'])
+    expect((await read(`${runAId}/completeness`)).statusCode).toBe(200)
   })
 
-  it('a scoped key CAN read its own run via /runs/:id', async () => {
-    expect((await authed('GET', `/api/v1/runs/${runAId}`, SCOPED_KEY)).statusCode).toBe(200)
-  })
-
-  it('a scoped key cannot smuggle a sibling run into project snapshot diff', async () => {
-    const res = await authed('GET', `/api/v1/projects/project-a/snapshots/diff?run1=${runAId}&run2=${runBId}`, SCOPED_KEY)
-    expect(res.statusCode).toBe(404)
-  })
-
-  it('a scoped key CAN diff runs from its own project', async () => {
-    const res = await authed('GET', `/api/v1/projects/project-a/snapshots/diff?run1=${runAId}&run2=${runAId}`, SCOPED_KEY)
-    expect(res.statusCode).toBe(200)
-    expect(JSON.stringify(res.json())).not.toContain('project-b private answer')
-  })
-
-  it('a full-instance key reads any project + any run (unchanged)', async () => {
-    expect((await authed('GET', '/api/v1/projects/project-b', ROOT_KEY)).statusCode).toBe(200)
-    expect((await authed('GET', `/api/v1/runs/${runBId}`, ROOT_KEY)).statusCode).toBe(200)
+  it('conceals a sibling run in a project snapshot diff', async () => {
+    const diff = (id: string) => authed('GET', `/api/v1/projects/project-a/snapshots/diff?run1=${runAId}&run2=${id}`, SCOPED_KEY)
+    const denied = await diff(runBId)
+    expect([denied.statusCode, denied.json().error.code]).toEqual([404, 'NOT_FOUND'])
+    const allowed = await diff(runAId)
+    expect(allowed.statusCode).toBe(200)
+    expect(allowed.body).not.toContain('project-b private answer')
   })
 
   it('GET /keys returns ONLY same-project scoped keys for a scoped key', async () => {
@@ -297,17 +277,14 @@ describe('project-scoped API keys', () => {
     expect(pids).toEqual(new Set([projectAId, projectBId]))
   })
 
-  it('GET /history returns ONLY the scoped project\'s audit log', async () => {
-    const res = await authed('GET', '/api/v1/history', SCOPED_KEY)
-    expect(res.statusCode).toBe(200)
-    const pids = new Set((res.json() as Array<{ projectId: string }>).map(r => r.projectId))
-    expect(pids).toEqual(new Set([projectAId]))
-  })
-
-  it('GET /history returns ALL audit entries for a full-instance key', async () => {
-    const res = await authed('GET', '/api/v1/history', ROOT_KEY)
-    const pids = new Set((res.json() as Array<{ projectId: string }>).map(r => r.projectId))
-    expect(pids).toEqual(new Set([projectAId, projectBId]))
+  it('limits history to the key’s own project except for full-instance keys', async () => {
+    const projectIds = async (key: string) => {
+      const res = await authed('GET', '/api/v1/history', key)
+      expect(res.statusCode).toBe(200)
+      return new Set((res.json() as Array<{ projectId: string }>).map(r => r.projectId))
+    }
+    expect(await projectIds(SCOPED_KEY)).toEqual(new Set([projectAId]))
+    expect(await projectIds(ROOT_KEY)).toEqual(new Set([projectAId, projectBId]))
   })
 
   it('POST /runs (batch) triggers ONLY the scoped project for a scoped write key', async () => {
@@ -317,47 +294,43 @@ describe('project-scoped API keys', () => {
     expect(pids).toEqual(new Set([projectAId]))
   })
 
-  it('POST /apply is FORBIDDEN for a scoped key applying a SIBLING project', async () => {
-    const res = await authed('POST', '/api/v1/apply', SCOPED_WRITE_KEY, {
-      apiVersion: 'canonry/v1', kind: 'Project', metadata: { name: 'project-b' },
-      spec: { displayName: 'B', canonicalDomain: 'project-b.example', country: 'US', language: 'en' },
+  it('restricts config application to the key’s own project', async () => {
+    const apply = (name: string) => authed('POST', '/api/v1/apply', SCOPED_WRITE_KEY, {
+      apiVersion: 'canonry/v1', kind: 'Project', metadata: { name },
+      spec: { displayName: `Updated ${name}`, canonicalDomain: `${name}.example`, country: 'US', language: 'en' },
     })
-    expect(res.statusCode).toBe(403)
+    const denied = await apply('project-b')
+    expect([denied.statusCode, denied.json().error.code]).toEqual([403, 'FORBIDDEN'])
+    expect((await apply('project-a')).statusCode).toBe(200)
+    expect(db.select({ displayName: projects.displayName }).from(projects).where(eq(projects.id, projectAId)).get())
+      .toEqual({ displayName: 'Updated project-a' })
+    expect(db.select({ displayName: projects.displayName }).from(projects).where(eq(projects.id, projectBId)).get())
+      .toEqual({ displayName: 'project-b' })
   })
 
-  it('POST /apply ALLOWS a scoped key applying its OWN project', async () => {
-    const res = await authed('POST', '/api/v1/apply', SCOPED_WRITE_KEY, {
-      apiVersion: 'canonry/v1', kind: 'Project', metadata: { name: 'project-a' },
-      spec: { displayName: 'A', canonicalDomain: 'project-a.example', country: 'US', language: 'en' },
-    })
-    expect(res.statusCode).toBe(200)
+  it('restricts revocation to keys belonging to the same project', async () => {
+    const revoke = (id: string) => authed('POST', `/api/v1/keys/${id}/revoke`, SCOPED_WRITE_KEY)
+    const root = await revoke(rootKeyId)
+    expect([root.statusCode, root.json().error.code]).toEqual([403, 'FORBIDDEN'])
+    const sibling = await revoke(scopedBKeyId)
+    expect([sibling.statusCode, sibling.json().error.code]).toEqual([403, 'FORBIDDEN'])
+    const own = await revoke(scopedKeyId)
+    expect(own.statusCode).toBe(200)
+    expect(own.json().revokedAt).not.toBeNull()
   })
 
-  it('POST /keys is FORBIDDEN when a scoped key mints an UNSCOPED key (no escalation)', async () => {
-    const res = await authed('POST', '/api/v1/keys', SCOPED_WRITE_KEY, { name: 'escalate', scopes: ['*'] })
-    expect(res.statusCode).toBe(403)
-  })
-
-  it('POST /keys/:id/revoke is FORBIDDEN when a scoped key targets a full-instance key', async () => {
-    const res = await authed('POST', `/api/v1/keys/${rootKeyId}/revoke`, SCOPED_WRITE_KEY)
-    expect(res.statusCode).toBe(403)
-  })
-
-  it('POST /keys/:id/revoke is FORBIDDEN when a scoped key targets a sibling project key', async () => {
-    const res = await authed('POST', `/api/v1/keys/${scopedBKeyId}/revoke`, SCOPED_WRITE_KEY)
-    expect(res.statusCode).toBe(403)
-  })
-
-  it('POST /keys/:id/revoke ALLOWS a scoped key revoking another key from its OWN project', async () => {
-    const res = await authed('POST', `/api/v1/keys/${scopedKeyId}/revoke`, SCOPED_WRITE_KEY)
-    expect(res.statusCode).toBe(200)
-    expect((res.json() as { revokedAt: string | null }).revokedAt).not.toBeNull()
-  })
-
-  it('POST /keys ALLOWS a scoped key minting a key for its OWN project', async () => {
-    const res = await authed('POST', '/api/v1/keys', SCOPED_WRITE_KEY, { name: 'ok', scopes: ['read'], projectId: projectAId })
-    expect(res.statusCode).toBe(200)
-    expect((res.json() as { projectId: string }).projectId).toBe(projectAId)
+  it('prevents a scoped writer from minting an unscoped key or one for another project', async () => {
+    const payload = { name: 'embed', scopes: ['*'] }
+    const denied = await authed('POST', '/api/v1/keys', SCOPED_WRITE_KEY, payload)
+    expect([denied.statusCode, denied.json().error.code]).toEqual([403, 'FORBIDDEN'])
+    const sibling = await authed('POST', '/api/v1/keys', SCOPED_WRITE_KEY, { ...payload, projectId: projectBId })
+    expect([sibling.statusCode, sibling.json().error.code]).toEqual([403, 'FORBIDDEN'])
+    const own = await authed('POST', '/api/v1/keys', SCOPED_WRITE_KEY, { ...payload, projectId: projectAId })
+    expect(own.statusCode).toBe(200)
+    expect(own.json()).toMatchObject({ projectId: projectAId, scopes: ['*'], readOnly: false })
+    const reader = await authed('POST', '/api/v1/keys', SCOPED_WRITE_KEY, { name: 'viewer', scopes: ['read'], projectId: projectAId })
+    expect(reader.statusCode).toBe(200)
+    expect(reader.json()).toMatchObject({ projectId: projectAId, scopes: ['read'], readOnly: true })
   })
 
   /**

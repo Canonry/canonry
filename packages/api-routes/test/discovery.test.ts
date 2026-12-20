@@ -5,6 +5,7 @@ import crypto from 'node:crypto'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   apiKeys,
   auditLog,
@@ -13,7 +14,6 @@ import {
   discoveryProbes,
   discoverySessions,
   domainClassifications,
-  migrate,
   projects,
   queries,
   runs,
@@ -43,8 +43,7 @@ import type {
 function buildApp() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-discovery-'))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
 
   const app = Fastify()
   return { app, db, tmpDir }

@@ -1,12 +1,10 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import { and, eq } from 'drizzle-orm'
 import { canonicalMeasurementPlanV2Json, gaSearchLandingPagesResponseSchema, ga4SyncResponseDtoSchema, RunStatuses } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
   gaAcquisitionDaily,
   gaMeasurementSyncStates,
   gaSearchLandingPages,
@@ -14,7 +12,6 @@ import {
   gscDailyTotals,
   measurementPlans,
   measurementPlanVersions,
-  migrate,
   runs,
 } from '@canonry/canonry-db'
 import { GA4ApiError } from '@canonry/canonry-integration-google-analytics'
@@ -34,9 +31,7 @@ function dateDaysAgo(days: number): string {
 }
 
 function buildApp() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-ga-search-landing-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase()
   const credentials = new Map<string, Ga4CredentialRecord>()
   const ga4CredentialStore: Ga4CredentialStore = {
     getConnection: projectName => credentials.get(projectName),
@@ -72,7 +67,7 @@ function buildApp() {
     googleConnectionStore,
     getGoogleAuthConfig: () => ({ clientId: 'test-client-id', clientSecret: 'test-client-secret' }),
   })
-  return { app, db, credentials, googleConnections, tmpDir }
+  return { app, db, credentials, googleConnections }
 }
 
 /** A live (unexpired) OAuth `ga4` connection for example.com on `propertyId`. */
@@ -192,17 +187,26 @@ function stateOf(ctx: Context) {
 describe('GA4 Search Console landing pages', () => {
   let ctx: Context
 
-  beforeEach(async () => {
+  let initialCredential: Ga4CredentialRecord
+
+  beforeAll(async () => {
     const base = buildApp()
     await base.app.ready()
     ctx = { ...base, projectId: await seedProject(base) }
+    initialCredential = ctx.credentials.get(PROJECT)!
   })
 
-  afterEach(async () => {
+  useSharedRouteFixture(() => ctx)
+
+  beforeEach(() => {
+    ctx.credentials.clear()
+    ctx.credentials.set(PROJECT, { ...initialCredential })
+    ctx.googleConnections.clear()
+  })
+
+  afterEach(() => {
     vi.restoreAllMocks()
     vi.useRealTimers()
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
   })
 
   it('stores every window from a sync and reads GA4\'s Total, never the row sum', async () => {

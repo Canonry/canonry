@@ -5,18 +5,17 @@ import path from 'node:path'
 import { sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { installStatePropertiesSchema, type LocationContext, type SnapshotUsage } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   adsConnections,
   auditLog,
   backlinkSummaries,
   bingConnections,
   competitors,
-  createClient,
   discoverySessions,
   googleAdsConnections,
   googleConnections,
   llmUsageEvents,
-  migrate,
   notifications,
   projects,
   queries,
@@ -54,8 +53,8 @@ const installStates = () => telemetry.trackEvent.mock.calls.filter(([event]) => 
 function tempDb(): DatabaseClient {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-install-state-'))
   onTestFinished(() => fs.rmSync(dir, { recursive: true, force: true }))
-  const db = createClient(path.join(dir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(dir, 'test.db'))
+  onTestFinished(() => { db.$client.close() })
   return db
 }
 

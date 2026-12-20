@@ -7,7 +7,8 @@ import { CookieJar, JSDOM } from 'jsdom'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { hashUserPassword, USER_SESSION_COOKIE_NAME } from '@canonry/canonry-api-routes'
 import { canonicalMeasurementPlanV2Json } from '@canonry/canonry-contracts'
-import { apiKeys, createClient, measurementPlans, measurementPlanVersions, migrate, projects, users } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, measurementPlans, measurementPlanVersions, projects, users } from '@canonry/canonry-db'
 import { measurementPlanV2Fixture } from '../../api-routes/test/measurement-plan-v2-fixture.js'
 import { createServer } from '../src/server.js'
 import { handoffTarget } from './oauth-handoff.js'
@@ -67,7 +68,7 @@ function browserSession() {
 async function buildHost(basePath: string) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-hosted-onboarding-'))
   const database = path.join(directory, 'test.db')
-  const db = createClient(database)
+  const db = createTestDatabase(database)
   let app: Awaited<ReturnType<typeof createServer>> | undefined = undefined
   onTestFinished(async () => {
     try {
@@ -82,7 +83,6 @@ async function buildHost(basePath: string) {
   vi.stubEnv('CANONRY_BASE_PATH', undefined)
   vi.stubEnv('CANONRY_AGENT_DISABLED', '1')
   vi.stubEnv('CANONRY_DISABLE_UPDATE_CHECK', '1')
-  migrate(db)
   const now = new Date().toISOString()
   const rootKey = 'cnry_hosted_onboarding_fixture'
   db.insert(apiKeys).values({ id: 'root', name: 'fixture', keyHash: crypto.createHash('sha256').update(rootKey).digest('hex'),

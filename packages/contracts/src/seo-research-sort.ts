@@ -222,12 +222,14 @@ function isBetterRepresentativeKeyword(candidate: SeoRankedKeyword, current: Seo
 }
 
 function compareNullableAsc(a: number | null, b: number | null): number {
-  if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1
+  if (a === null) return b === null ? 0 : 1
+  if (b === null) return -1
   return a - b
 }
 
 function compareNullableDesc(a: number | null, b: number | null): number {
-  if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1
+  if (a === null) return b === null ? 0 : 1
+  if (b === null) return -1
   return b - a
 }
 

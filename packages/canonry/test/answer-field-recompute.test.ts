@@ -1,7 +1,8 @@
 import crypto from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import { describe, expect, it, onTestFinished } from 'vitest'
-import { competitors, createClient, migrate, projects, queries, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { competitors, projects, queries, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { createAnswerFieldRecomputeQueue } from '../src/answer-field-recompute.js'
 
 // The one queue every identity-change recompute of the stored answer fields
@@ -13,9 +14,8 @@ const NOW = '2026-10-05T12:00:00.000Z'
 const ANSWER = 'Top picks for bike repair:\n- **TuneSpoke**: fast quotes.\n- **Rotorwise**: strong reviews.'
 
 function seeded() {
-  const db: DatabaseClient = createClient(':memory:')
+  const db: DatabaseClient = createTestDatabase()
   onTestFinished(() => db.$client.close())
-  migrate(db)
   const projectId = crypto.randomUUID()
   db.insert(projects).values({ id: projectId, name: 'rotorwise', displayName: 'Rotorwise', canonicalDomain: 'rotorwise.example', country: 'US', language: 'en', createdAt: NOW, updatedAt: NOW }).run()
   db.insert(competitors).values({ id: 'spoke', projectId, domain: 'spoketuneworks.example', aliases: ['TuneSpoke'], createdAt: NOW }).run()

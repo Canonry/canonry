@@ -1,17 +1,14 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import Fastify from 'fastify'
-import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest'
+import { beforeAll, describe, expect, it, onTestFinished } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   auditLog,
   apiKeys,
   competitors,
-  createClient,
   domainClassifications,
-  migrate,
   measurementPlans,
   measurementPlanDrafts,
   measurementPlanVersions,
@@ -35,14 +32,11 @@ import { buildMeasurementPlanV2Manifest } from '../src/measurement-report-adapte
 
 const NOW = '2026-08-20T12:00:00.000Z'
 
-let tmpDir: string
 let db: DatabaseClient
 let app: ReturnType<typeof Fastify>
 
-beforeEach(async () => {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-competitor-landscape-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+beforeAll(async () => {
+  db = createTestDatabase()
   db.insert(projects).values({
     id: 'project_northwind',
     name: 'northwind',
@@ -183,10 +177,7 @@ beforeEach(async () => {
   await app.ready()
 })
 
-afterEach(async () => {
-  await app.close()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
-})
+useSharedRouteFixture(() => ({ app, db }))
 
 describe('GET /projects/:name/analytics/competitors', () => {
   it('withholds competitive shares for a mention-conditioned answer selection, including every model group', async () => {
@@ -711,22 +702,14 @@ describe('GET /projects/:name/analytics/competitors', () => {
   })
 
   it('refuses a class-scoped read it cannot classify instead of reporting an empty landscape', async () => {
-    const previous = db.select().from(projects).where(eq(projects.id, 'project_northwind')).get()!
     db.update(projects)
       .set({ displayName: '', canonicalDomain: '', ownedDomains: [] })
       .where(eq(projects.id, 'project_northwind'))
       .run()
-    onTestFinished(() => {
-      db.update(projects).set({
-        displayName: previous.displayName,
-        canonicalDomain: previous.canonicalDomain,
-        ownedDomains: previous.ownedDomains,
-      }).where(eq(projects.id, 'project_northwind')).run()
-    })
 
     const scoped = await app.inject({ method: 'GET', url: '/api/v1/projects/northwind/analytics/competitors?window=all&queryClass=non-brand' })
     expect(scoped.statusCode, scoped.body).toBe(400)
-    expect(scoped.json().error.message).toContain('brand name or alias')
+    expect(scoped.json().error).toMatchObject({ code: 'VALIDATION_ERROR', message: expect.stringContaining('brand name or alias') })
 
     // The pooled reading is still honest without a brand, so it still answers.
     const pooled = await app.inject({ method: 'GET', url: '/api/v1/projects/northwind/analytics/competitors?window=all' })
@@ -1503,8 +1486,13 @@ describe('GET /projects/:name/analytics/competitors', () => {
       id: 'model-writer-key', name: 'Model writer', keyHash: hashApiKey(writeKey), keyPrefix: writeKey.slice(0, 9),
       scopes: ['write'], projectId: 'project_northwind', createdAt: NOW,
     }).run()
-    await app.close()
+    const shared = app
     app = Fastify()
+    onTestFinished(async () => {
+      const secured = app
+      app = shared
+      await secured.close()
+    })
     app.register(apiRoutes, { db })
     await app.ready()
     const before = {

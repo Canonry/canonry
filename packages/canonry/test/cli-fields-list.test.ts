@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -29,21 +30,19 @@ const agentClient = {
   resetAgentTranscript: vi.fn(),
 }
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    listRuns: mockListRuns,
-    getTechnicalAeoCrawlPages: mockCrawlPages,
-    createApiKey: mockCreateApiKey,
-    getDoctor: mockDoctor,
-    getProjectDoctor: mockDoctor,
-    getMeasurementPropertyEvidence: mockPropertyEvidence,
-    getMeasurementOverview: mockOverview,
-    commitQueryTracking: mockCommitQueryTracking,
-    downloadResultsExport: mockResultsExport,
-    getProjectOverviews: mockGetProjectOverviews,
-    searchProject: mockSearchProject,
-    ...agentClient,
-  }),
+mockApiClient(() => ({
+  listRuns: mockListRuns,
+  getTechnicalAeoCrawlPages: mockCrawlPages,
+  createApiKey: mockCreateApiKey,
+  getDoctor: mockDoctor,
+  getProjectDoctor: mockDoctor,
+  getMeasurementPropertyEvidence: mockPropertyEvidence,
+  getMeasurementOverview: mockOverview,
+  commitQueryTracking: mockCommitQueryTracking,
+  downloadResultsExport: mockResultsExport,
+  getProjectOverviews: mockGetProjectOverviews,
+  searchProject: mockSearchProject,
+  ...agentClient,
 }))
 
 const { runCli } = await import('../src/cli.js')

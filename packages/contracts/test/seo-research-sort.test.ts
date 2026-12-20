@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import {
   compareSeoCompetitorsBy, compareSeoKeywordGapsBy, compareSeoRankedKeywordsBy, countSeoKeywordGaps,
@@ -117,10 +118,17 @@ describe('ranked-keyword bands, sorting, gap counts, and page roll-ups', () => {
     expect(matchesSeoRankedKeywordBand(null, SeoRankedKeywordBands['21-plus'])).toBe(false)
   })
 
-  it('computes domainBeyond20 without fabricating counts when any band or total is missing', () => {
-    expect(domainBeyond20({ organicKeywords: 100, top1: 5, top2To3: 10, top4To10: 20, top11To20: 15 })).toBe(50)
-    expect(domainBeyond20({ organicKeywords: 20, top1: 10, top2To3: 10, top4To10: 5, top11To20: 0 })).toBe(0)
-    expect(domainBeyond20({ organicKeywords: 100, top1: 5, top2To3: 10, top4To10: 20, top11To20: null })).toBeNull()
+  it('reconciles the known rank bands with the total, including missing fields and inconsistent provider totals', () => {
+    const count = fc.nat(1_000_000)
+    const coverage = fc.record({ top1: count, top2To3: count, top4To10: count, top11To20: count })
+    const field = fc.constantFrom('organicKeywords', 'top1', 'top2To3', 'top4To10', 'top11To20')
+    fc.assert(fc.property(coverage, count, field, (known, rest, missing) => {
+      const accounted = Object.values(known).reduce((sum, value) => sum + value, 0)
+      const row = { ...known, organicKeywords: accounted + rest }
+      expect(domainBeyond20(row)).toBe(rest)
+      expect(domainBeyond20({ ...row, organicKeywords: Math.floor(accounted / 2) })).toBe(0)
+      expect(domainBeyond20({ ...row, [missing]: null })).toBeNull()
+    }), { seed: 1397, numRuns: 24, examples: [[{ top1: 5, top2To3: 10, top4To10: 20, top11To20: 15 }, 50, 'top11To20']] })
   })
 
   it('counts 3-way keyword gaps into disjoint buckets summing to the total', () => {

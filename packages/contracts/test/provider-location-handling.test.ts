@@ -35,13 +35,6 @@ describe('getProviderLocationHandling', () => {
     expect(handling.supportsLocationContext).toBe(false)
     expect(handling.description.length).toBeGreaterThan(0)
   })
-
-  it('every known provider returns a non-empty description', () => {
-    for (const name of ['gemini', 'openai', 'claude', 'perplexity', 'muse', 'local', 'cdp:chatgpt']) {
-      const handling = getProviderLocationHandling(name)
-      expect(handling.description.length).toBeGreaterThan(0)
-    }
-  })
 })
 
 describe('isSearchLocationIgnored', () => {

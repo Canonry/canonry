@@ -1,11 +1,11 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { invokeCli } from './cli-test-utils.js'
 
-const client = vi.hoisted(() => ({ getProject: vi.fn(), previewCompetitorAutoAliases: vi.fn(), patchProject: vi.fn(), putProject: vi.fn() }))
-vi.mock('../src/client.js', () => ({ createApiClient: () => client }))
-vi.mock('../src/skills-autosync.js', () => ({ autoSyncSkills: async () => null, formatAutoSyncNotice: () => null }))
+const client = { getProject: vi.fn(), previewCompetitorAutoAliases: vi.fn(), patchProject: vi.fn(), putProject: vi.fn() }
 beforeEach(() => {
   vi.resetAllMocks()
+  vi.stubEnv('CANONRY_NO_AUTO_SKILLS_SYNC', '1')
   vi.stubEnv('DO_NOT_TRACK', '1')
   vi.stubEnv('CANONRY_DISABLE_UPDATE_CHECK', '1')
   client.getProject.mockResolvedValue({ name: 'demo', configRevision: 1, competitorAutoAliases: 'preview' })
@@ -14,6 +14,7 @@ beforeEach(() => {
     runIds: ['sweep'], restatesHistory: true,
   } })
 })
+mockApiClient(() => client)
 afterEach(() => vi.unstubAllEnvs())
 
 it.each([

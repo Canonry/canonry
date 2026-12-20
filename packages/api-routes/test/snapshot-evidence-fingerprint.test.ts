@@ -3,7 +3,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { createClient, migrate, projects, querySnapshots, runs } from '@canonry/canonry-db'
+import { createClient, projects, querySnapshots, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import { readRunSnapshotEvidenceFingerprint, snapshotEvidenceFingerprint } from '../src/snapshot-evidence-fingerprint.js'
 
 type SnapshotRow = typeof querySnapshots.$inferSelect
@@ -79,10 +80,9 @@ describe('snapshotEvidenceFingerprint', () => {
   it('reuses the cached run fingerprint while unchanged and invalidates on same-connection and cross-connection writes', () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-fp-cache-'))
     const dbPath = path.join(tmpDir, 'test.db')
-    const db = createClient(dbPath)
+    const db = createTestDatabase(dbPath)
     const writer = createClient(dbPath)
     try {
-      migrate(db)
       const now = '2026-09-24T00:00:00.000Z'
       db.insert(projects).values({
         id: 'p1', name: 'acme', displayName: 'Acme', canonicalDomain: 'acme.com',

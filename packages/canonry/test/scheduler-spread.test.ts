@@ -1,8 +1,6 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createClient, migrate, projects, schedules } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, schedules } from '@canonry/canonry-db'
 
 /**
  * Background syncs start at a fixed offset after their cron minute, so every
@@ -39,7 +37,6 @@ describe('scheduleSpreadMs', () => {
 })
 
 describe('a spread scheduler', () => {
-  let tmpDir: string
   let db: ReturnType<typeof createClient>
   const synced: string[] = []
 
@@ -48,9 +45,7 @@ describe('a spread scheduler', () => {
     vi.setSystemTime(new Date('2026-12-01T00:00:00Z'))
     cron.tasks.clear()
     synced.length = 0
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-scheduler-spread-'))
-    db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    db = createTestDatabase()
     const now = new Date().toISOString()
     db.insert(projects).values({
       id: 'proj_1', name: 'spread', displayName: 'Spread', canonicalDomain: 'spread.example',
@@ -64,7 +59,7 @@ describe('a spread scheduler', () => {
 
   afterEach(() => {
     vi.useRealTimers()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
+    db.$client.close()
   })
 
   const trafficTick = () => [...cron.tasks.entries()].find(([key]) => key.startsWith('0 * * * *'))![1]

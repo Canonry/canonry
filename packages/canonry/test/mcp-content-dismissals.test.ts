@@ -9,7 +9,8 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { canonicalMeasurementPlanV2Json } from '@canonry/canonry-contracts'
 import { apiRoutes } from '@canonry/canonry-api-routes'
-import { apiKeys, createClient, measurementPlans, measurementPlanVersions, migrate, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, measurementPlans, measurementPlanVersions, projects } from '@canonry/canonry-db'
 import { measurementPlanV2Fixture } from '../../api-routes/test/measurement-plan-v2-fixture.js'
 import { ApiClient } from '../src/client.js'
 import { registerMcpHttpRoutes, type McpHttpOptions } from '../src/mcp-http.js'
@@ -27,8 +28,7 @@ beforeEach(async () => {
   vi.stubEnv('CANONRY_CONFIG_DIR', directory)
   vi.stubEnv('CANONRY_TELEMETRY_DISABLED', '1')
   const database = path.join(directory, 'test.db')
-  const db = createClient(database)
-  migrate(db)
+  const db = createTestDatabase(database)
   for (const name of ['simple', 'advanced']) {
     db.insert(projects).values({ id: name, name, displayName: name, canonicalDomain: `${name}.example`,
       country: 'US', language: 'en', createdAt: NOW, updatedAt: NOW }).run()

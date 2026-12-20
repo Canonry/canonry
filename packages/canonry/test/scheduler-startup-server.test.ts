@@ -4,14 +4,15 @@ import os from 'node:os'
 import path from 'node:path'
 import cron from 'node-cron'
 import { expect, it, vi } from 'vitest'
-import { apiKeys, createClient, migrate, projects, schedules } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, projects, schedules } from '@canonry/canonry-db'
 import { createServer, waitForServerRuntimeStartup } from '../src/server.js'
 import type { CanonryConfig } from '../src/config.js'
 
 it('starts the server over a stored cron the scheduler cannot run, and keeps that schedule readable', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-scheduler-startup-'))
   const database = path.join(tmp, 'test.db')
-  const db = createClient(database); migrate(db)
+  const db = createTestDatabase(database);
   const apiKey = 'cnry_synthetic_startup_key', now = new Date().toISOString()
   db.insert(projects).values({ id: 'project', name: 'example', displayName: 'Example', canonicalDomain: 'example.test', country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
   db.insert(apiKeys).values({ id: 'key', name: 'test', keyHash: crypto.createHash('sha256').update(apiKey).digest('hex'), keyPrefix: 'cnry_', scopes: ['*'], createdAt: now }).run()

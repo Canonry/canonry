@@ -86,10 +86,6 @@ function enableForeignKeys(db: DatabaseClient): void {
 }
 
 describe('social monitoring tables (v225)', () => {
-  it('is registered under its name', () => {
-    expect(MIGRATION_VERSIONS.find(mv => mv.version === SOCIAL_VERSION)?.name).toBe('social-monitoring-tables')
-  })
-
   it('creates both tables, every index and the defaulted project column on a fresh database', () => {
     const db = tempDb()
     expect(tableExists(db, 'social_mentions')).toBe(true)

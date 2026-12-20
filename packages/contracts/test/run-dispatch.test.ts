@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import {
   batchDispatchRefusalMessage,
@@ -179,19 +180,26 @@ describe('summarizeRunUsage', () => {
     ])
   })
 
-  it('reports a group with no priced answer as unknown cost, never as free', () => {
-    expect(summarizeRunUsage([
-      { provider: 'local', usage: usage({ inputTokens: 10, outputTokens: 5, estimatedCostMicros: null, priceSource: null }) },
-      { provider: 'local', usage: usage({ inputTokens: 20, outputTokens: 7, estimatedCostMicros: null, priceSource: null }) },
-    ])).toEqual([{
-      provider: 'local', pricingTier: 'standard', answers: 2,
-      inputTokens: 30, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 12, searchCount: 0,
-      estimatedCostMicros: null, unpricedAnswers: 2,
-    }])
-  })
-
-  it('keeps a priced zero as a real zero', () => {
-    expect(summarizeRunUsage([{ provider: 'claude', usage: usage() }])[0]).toMatchObject({ answers: 1, estimatedCostMicros: 0, unpricedAnswers: 0 })
+  it('preserves unknown pricing separately from measured zero and still counts every answer', () => {
+    const prices = fc.array(fc.option(fc.nat(50_000)), { minLength: 1, maxLength: 8 })
+    fc.assert(fc.property(prices, costs => {
+      const rows = costs.map((price, i) => ({
+        provider: 'local',
+        usage: usage({
+          inputTokens: 10 * (i + 1), outputTokens: 5 + 2 * i, estimatedCostMicros: price,
+          priceSource: price === null ? null : 'default',
+        }),
+      }))
+      const priced = costs.filter(n => n !== null)
+      const n = costs.length
+      expect(summarizeRunUsage(rows)).toEqual([{
+        provider: 'local', pricingTier: 'standard', answers: n,
+        inputTokens: 5 * n * (n + 1), cachedInputTokens: 0, cacheWriteTokens: 0,
+        outputTokens: n * (n + 4), searchCount: 0,
+        estimatedCostMicros: priced.length ? priced.reduce((a, b) => a + b, 0) : null,
+        unpricedAnswers: n - priced.length,
+      }])
+    }), { seed: 1201, numRuns: 16, examples: [[[null, null]], [[0]], [[null, 0]], [[204, null, 51]]] })
   })
 
   it('returns nothing when no row carries usage', () => {

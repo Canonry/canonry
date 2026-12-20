@@ -1,10 +1,8 @@
 import { createHmac } from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   agentJourneyEvents,
   aiReferralEventsHourly,
@@ -12,9 +10,7 @@ import {
   aiUserFetchLikelyFakeHourly,
   auditLog,
   crawlerEventsHourly,
-  createClient,
   journeyEvents,
-  migrate,
   projects,
   rawEventSamples,
   runs,
@@ -84,9 +80,7 @@ type WordpressPage = Omit<WordpressTrafficEventsPage, 'endpoint'>
 const EMPTY_WORDPRESS_PAGE: WordpressPage = { events: [], rawEntryCount: 0, skippedEntryCount: 0, nextCursor: undefined, hasMore: false }
 
 async function harness(options: { journeyKeySecret?: string, failingPulls?: number, wordpressMaxPages?: number, sampleLimit?: number } = { journeyKeySecret: SECRET }) {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'traffic-log-import-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase()
   const credentials = new Map<string, CloudRunCredentialRecord>()
   const ingested: TrafficIngestedEvent[] = []
   const outcomes: OutcomeTelemetryEvent[] = []
@@ -157,7 +151,7 @@ async function harness(options: { journeyKeySecret?: string, failingPulls?: numb
     }),
   })
   await app.ready()
-  closers.push(async () => { await app.close(); fs.rmSync(tmpDir, { recursive: true, force: true }) })
+  closers.push(async () => { await app.close(); db.$client.close() })
   // Stored as the operator typed it: a full URL with www.
   const created = await app.inject({
     method: 'PUT', url: PROJECT_URL,
