@@ -12,6 +12,7 @@ import { domClaims } from './proofs/dom.mjs'
 import { scalarClaims } from './proofs/ecmascript.mjs'
 import { locationHistoryProof } from './proofs/location-history.mjs'
 import { metricsProof } from './proofs/metrics.mjs'
+import { modelHistoryProof } from './proofs/model-history.mjs'
 import { modelKeyClaims } from './proofs/model-key.mjs'
 import { numberClaims } from './proofs/numbers.mjs'
 import { orderClaims } from './proofs/order.mjs'
@@ -44,9 +45,9 @@ try {
   execFileSync(process.execPath, [compiler, 'gen', '--backend=dafny', 'rules.ts'], {
     cwd, stdio: 'inherit', env: { ...process.env, LSC_RUN_LOG: 'false' },
   })
-  const histories = [aggregationProof(), locationHistoryProof(), metricsProof()].join('\n')
+  const histories = [aggregationProof(), locationHistoryProof(), metricsProof(), modelHistoryProof()].join('\n')
   const inductive = ['CitationHistories', 'IndependentSignals', 'QueryHistories', 'ConsecutiveRuns', 'RunReduction', 'DuplicateAnswers', 'QueryTotals', 'MapReduction', 'GaugeInputs',
-    'TimelineBaselines', 'TimelinePoints', 'TimelineScopes',
+    'TimelineBaselines', 'TimelinePoints', 'TimelineScopes', 'ModelBaselines', 'ModelChanges',
     'ObservedQueryTotals', 'ObservedClassTotals', 'HistoryCoverage', 'HistoryCounts', 'HistoryRates',
   ]
   for (const name of inductive) {
