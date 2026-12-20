@@ -923,11 +923,12 @@ describe('api-routes', () => {
         competitorOverlap: [],
         recommendedCompetitors: [],
         rawResponse: '{"groundingSources":[],"searchQueries":[]}',
-        createdAt: run1At,
+        // A fill can write an older sweep after the newer sweep has finished.
+        createdAt: '2026-01-03T00:00:00.000Z',
       },
       {
         ...answer, id: crypto.randomUUID(), runId: run1Id, location: 'florida',
-        citationState: 'not-cited', answerMentioned: false, createdAt: '2026-01-01T00:00:01.000Z',
+        citationState: 'not-cited', answerMentioned: false, createdAt: '2026-01-03T00:00:01.000Z',
       },
       {
         ...answer, id: crypto.randomUUID(), runId: run2Id,
@@ -950,7 +951,7 @@ describe('api-routes', () => {
       },
       {
         id: crypto.randomUUID(), queryId, runId: run1Id, provider: 'cdp:chatgpt', model: null,
-        citationState: 'not-cited', answerMentioned: false, createdAt: run1At,
+        citationState: 'not-cited', answerMentioned: false, createdAt: '2026-01-03T00:00:00.000Z',
       },
       {
         id: crypto.randomUUID(), queryId, runId: run2Id, provider: 'cdp:chatgpt', model: 'unknown',

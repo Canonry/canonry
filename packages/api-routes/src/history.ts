@@ -316,13 +316,13 @@ export async function historyRoutes(app: FastifyInstance) {
         .select()
         .from(runs)
         .where(runKindFilter)
-        .orderBy(asc(runs.createdAt))
+        .orderBy(asc(runs.createdAt), asc(runs.id))
         .all()
       : app.db
         .select()
         .from(runs)
         .where(runKindFilter)
-        .orderBy(desc(runs.createdAt))
+        .orderBy(desc(runs.createdAt), desc(runs.id))
         .limit(requestedLimit)
         .all()
         .reverse()
@@ -397,6 +397,13 @@ export async function historyRoutes(app: FastifyInstance) {
     }
 
     type ResolvedTimelineSnapshot = typeof allSnapshots[number] & { resolvedQueryId: string }
+
+    // A fill can arrive after later sweeps. Compare runs in the selected
+    // window's order, using answer times only within the same sweep.
+    const runPosition = new Map(runIds.map((id, index) => [id, index]))
+    function bySweep(a: ResolvedTimelineSnapshot, b: ResolvedTimelineSnapshot) {
+      return runPosition.get(a.runId)! - runPosition.get(b.runId)! || a.createdAt.localeCompare(b.createdAt)
+    }
 
     // Single pass: deduplicate per (runId, queryId) and pre-index by query,
     // query->provider, and query->model so assembling per-query timelines is
@@ -474,7 +481,7 @@ export async function historyRoutes(app: FastifyInstance) {
       }
       return [...slots.values()]
         .map(({ snap, states }) => ({ ...snap, citationState: combineCitationStates(states)! }))
-        .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+        .sort(bySweep)
     }
 
     function computeTransitions(snaps: readonly ResolvedTimelineSnapshot[], scope: 'query' | 'location') {
@@ -523,7 +530,7 @@ export async function historyRoutes(app: FastifyInstance) {
     // Build per-query timeline
     const timeline = projectQueries.map(q => {
       const qSnapshots = (dedupedByQuery.get(q.id) ?? [])
-        .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+        .sort(bySweep)
 
       const runEntries = computeTransitions(qSnapshots, 'query')
 
