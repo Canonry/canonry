@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import * as ts from 'typescript/ast'
-import { API } from 'typescript/sync'
+import { acquireParser } from './sources.mjs'
 import { CitationStates } from '../../packages/contracts/src/run.ts'
 import { binary, call, declaration, method, name } from './syntax.mjs'
 
@@ -592,7 +592,7 @@ function checkBindings(tree, file) {
 }
 
 export function aggregationProof() {
-  const api = new API()
+  const { api, release } = acquireParser()
   const files = new Map()
   function lookup(file, fn) {
     const path = resolve(file)
@@ -643,6 +643,6 @@ lemma IndependentSignals(row: GaugeRow, coverage: map<string, bool>, gaps: map<s
 `
   } finally {
     for (const lease of files.values()) lease.dispose()
-    api.close()
+    release()
   }
 }

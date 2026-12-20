@@ -6,12 +6,18 @@ import { API } from 'typescript/sync'
 // independent readers but needs only one parser. Standalone calls still
 // own and close their own process. No trees or results survive a phase.
 const parsers = new AsyncLocalStorage()
+export function acquireParser() {
+  const shared = parsers.getStore()
+  const api = shared ?? new API()
+  return { api, release() { if (!shared) api.close() } }
+}
+
 export async function withProofParser(extract) {
-  const api = new API()
+  const { api, release } = acquireParser()
   try {
-    return await parsers.run(api, extract)
+    return await parsers.run(api, extract, api)
   } finally {
-    api.close()
+    release()
   }
 }
 
@@ -21,8 +27,7 @@ export function* proofSources(rules) {
   const paths = rules.map(rule => resolve(rule.file))
   const last = new Map(paths.map((path, index) => [path, index]))
   const leases = new Map()
-  const shared = parsers.getStore()
-  const api = shared ?? new API()
+  const { api, release } = acquireParser()
   try {
     for (const [index, rule] of rules.entries()) {
       const path = paths[index]
@@ -36,6 +41,6 @@ export function* proofSources(rules) {
     }
   } finally {
     for (const lease of leases.values()) lease.dispose()
-    if (!shared) api.close()
+    release()
   }
 }

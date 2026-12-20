@@ -3,7 +3,7 @@
 // uses integer identities, also prove every intermediate is exact in JS.
 import assert from 'node:assert/strict'
 import * as ts from 'typescript/ast'
-import { API } from 'typescript/sync'
+import { acquireParser } from './sources.mjs'
 import { fp } from './float.mjs'
 
 const integral = new Set(`
@@ -277,10 +277,11 @@ function formula(spec) {
 }
 
 export function scalarClaims(program, rules) {
-  const api = new API()
   const specs = rules.map(r => '[' + r.ensures.map(formula).join(',') + ']').join(',\n')
-  const lease = api.createSourceFile('refinement.ts', program + '\nconst contracts = [' + specs + ']')
+  const { api, release } = acquireParser()
+  let lease
   try {
+    lease = api.createSourceFile('refinement.ts', program + '\nconst contracts = [' + specs + ']')
     const tree = lease.sourceFile
     const interfaces = new Map()
     const functions = new Map()
@@ -315,7 +316,7 @@ export function scalarClaims(program, rules) {
     for (const name of integral) assert.ok(checked.has(name), 'Missing integer refinement ' + name)
     return claims
   } finally {
-    lease.dispose()
-    api.close()
+    lease?.dispose()
+    release()
   }
 }

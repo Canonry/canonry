@@ -584,7 +584,7 @@ function paths(tree, fn, add) {
   return Object.entries(parsers).map(([platform, closure]) => parser(closure, platform, facebookItems, add))
 }
 
-function model() {
+export function socialModel() {
   for (const { tree } of proofSources([{ file }])) {
     const sites = []
     const add = fn => sites.push({ file, start: fn.getStart() })
@@ -610,6 +610,4 @@ function model() {
   }
 }
 
-export const socialProof = () => model().proof
-export const socialSites = () => model().sites
-export const socialClaims = () => model().claims
+export const socialSites = () => socialModel().sites

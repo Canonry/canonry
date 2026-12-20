@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import { dirname, resolve } from 'node:path'
 import * as ts from 'typescript/ast'
-import { API } from 'typescript/sync'
+import { acquireParser } from './sources.mjs'
 import { WILDCARD_SCOPE } from '../../packages/contracts/src/scopes.ts'
 
 function only(nodes, description) {
@@ -521,7 +521,7 @@ function callerClaims(read, claim, gate) {
 }
 
 export function domClaims() {
-  const api = new API()
+  const { api, release } = acquireParser()
   const leases = new Map()
   const read = (file, extension = '.tsx') => {
     const source = resolve('apps/web/src/' + file + extension)
@@ -773,6 +773,6 @@ export function domClaims() {
     return claims
   } finally {
     for (const lease of leases.values()) lease.dispose()
-    api.close()
+    release()
   }
 }

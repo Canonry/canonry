@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import * as ts from 'typescript/ast'
-import { API } from 'typescript/sync'
+import { acquireParser } from './sources.mjs'
 import * as seo from '../../packages/contracts/src/seo.ts'
 import { compareText as publicText } from '../../packages/contracts/src/index.ts'
 import { compareText as directText } from '../../packages/contracts/src/text-order.ts'
@@ -412,7 +412,7 @@ function assemble(read) {
 }
 
 export function orderClaims() {
-  const api = new API()
+  const { api, release } = acquireParser()
   const leases = []
   try {
     return assemble(file => {
@@ -422,6 +422,6 @@ export function orderClaims() {
     })
   } finally {
     for (const lease of leases) lease.dispose()
-    api.close()
+    release()
   }
 }

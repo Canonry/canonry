@@ -717,8 +717,8 @@ function checkRecognizer(analyses: Analysis[]): void {
   conditional('traffic.connect.cloudflare', '--zone-id')
 }
 
-export function cliRegistration() {
-  api = new API()
+export function cliRegistration(parser?: API) {
+  api = parser ?? new API()
   try {
     const { analyses, unmatched } = analyzeSpecs()
     assert.deepEqual(unmatched, [])
@@ -746,6 +746,6 @@ export function cliRegistration() {
   } finally {
     parsed.clear()
     functionsByFile.clear()
-    api.close()
+    if (!parser) api.close()
   }
 }

@@ -74,7 +74,7 @@ import { webKeySites } from './proofs/web-keys.mjs'
 import { aliasLemmas, aliasProof } from './proofs/alias-conflict.mjs'
 import { autoAliasClaims } from './proofs/auto-alias.mjs'
 import { gaGroupingLemmas, gaGroupingProof } from './proofs/ga-grouping.mjs'
-import { socialClaims, socialLemmas, socialProof } from './proofs/social-identity.mjs'
+import { socialLemmas, socialModel } from './proofs/social-identity.mjs'
 import { repairLemmas, repairProof } from './proofs/landing-repair.mjs'
 import { ownershipLemmas, ownershipModel } from './proofs/url-ownership.mjs'
 import { queryModel } from './proofs/url-query.mjs'
@@ -88,26 +88,32 @@ assert.ok(obligations.size, 'Empty proof registry')
 assert.equal(obligations.size, rules.length, 'Duplicate proof names')
 const total = rules.reduce((sum, rule) => sum + rule.ensures.length, 0)
 console.log(`[prove] ${rules.length} production decisions, ${total} postconditions`)
-const { program, claims, exits } = await withProofParser(async () => {
+function verifyBindings(parser) {
   verifyCatalog()
   const formats = schemaLanguages()
   console.log(`[prove] ${formats.languages} input languages across ${formats.bindings} schema bindings and ${cronLanguages()} cron fields`)
-  const cli = cliRegistration()
+  const cli = cliRegistration(parser)
   assert.ok(cli.checked && cli.sites.length)
   console.log(`[prove] ${cli.commands} CLI commands, ${cli.checked} direct option reads, ${routeParamSites().length} route parameter readers, ${webKeySites().length} web cache bindings`)
-  const exits = exitModel()
   console.log(`[prove] Checked ${errorSites().length} error bindings, ${exits.sites.length} CLI error paths and ${resultSites().length} MCP result helpers`)
   const schema = schemaProof()
   console.log(`[prove] ${schema.tables} tables, ${schema.indexes} indexes, ${schema.foreignKeys} foreign keys, ${schema.scoped} project paths`)
+}
+
+// Lower each mixed model once and feed the same extraction to both solvers.
+const { program, claims, exits, queryProof, socialProof } = await withProofParser(async () => {
+  const exits = exitModel()
+  const query = queryModel()
+  const social = socialModel()
   const program = await translate(rules)
   const refinements = scalarClaims(program, rules)
   console.log(`[prove] ${refinements.length} JS numeric refinements`)
   const claims = [
     ...apiWindowClaims(), ...cliNumberClaims(), ...integerParamClaims(), ...responseClaims(), ...webErrorClaims(), ...extraContractClaims(), ...webExtraClaims(),
     ...contentClaims(), ...dashboardModeClaims(), ...dictionaryClaims(), ...dispatchClaims(), ...domClaims(), ...domainClaims(), ...exactSumClaims(), ...mismatchClaims(), ...modelKeyClaims(), ...numberClaims(), ...orderClaims(), ...refinements,
-    ...autoAliasClaims(), ...socialClaims(), ...queryModel().claims, ...readClaims(), ...referralClaims(), ...sweepOrderClaims(), ...trafficRollupClaims(), ...trafficPathClaims(), ...trafficCursorClaims(), ...wordpressClaims(),
+    ...autoAliasClaims(), ...social.claims, ...query.claims, ...readClaims(), ...referralClaims(), ...sweepOrderClaims(), ...trafficRollupClaims(), ...trafficPathClaims(), ...trafficCursorClaims(), ...wordpressClaims(),
   ]
-  return { program, claims, exits }
+  return { program, claims, exits, queryProof: query.proof, socialProof: social.proof }
 })
 const verifier = dafny()
 const compiler = fileURLToPath(new URL('../node_modules/lemmascript/tools/dist/lsc.js', import.meta.url))
@@ -134,9 +140,9 @@ function historyProgram() {
   const histories = [
     readFileSync(new URL('./proofs/indexes.dfy', import.meta.url), 'utf8'),
     readFileSync(new URL('./proofs/array-folds.dfy', import.meta.url), 'utf8'),
-    readFileSync(new URL('./proofs/url-query.dfy', import.meta.url), 'utf8'), queryModel().proof,
+    readFileSync(new URL('./proofs/url-query.dfy', import.meta.url), 'utf8'), queryProof,
     amplitudeProof(), cliMatchProof(), unicodeProof(), planIdentityProof(), landscapeProof(),
-    aliasProof(), gaGroupingProof(), ownershipModel().proof, repairProof(), socialProof(),
+    aliasProof(), gaGroupingProof(), ownershipModel().proof, repairProof(), socialProof,
     exits.program, streamSizeProof(), planPresenceProof(), attributionProof(), modelEvidenceProof(),
     aggregationProof(), healthProof(), lexical.program, wordpressWindowProof(), locationHistoryProof(), metricsProof(), modelHistoryProof(),
     mentionProof(), movementProof(), providerTotalsProof(), slotProof(), streakProof(), transitionProof(), rivalProof(),
@@ -203,14 +209,16 @@ async function proveHistories(cwd) {
   // with Dafny on the same large hosts that run verify checks in parallel.
   const overlap = cores >= 8 && (process.constrainedMemory() || totalmem()) >= 24 * 1024 ** 3
   if (overlap) {
-    await together(verify, verifyTransactions)
+    await together(verify, checkBindings)
   } else {
-    verifyTransactions()
+    await checkBindings()
     await verify()
   }
 }
 
-function verifyTransactions() {
+async function checkBindings() {
+  // Release syntax trees before loading the workspace type graph.
+  await withProofParser(verifyBindings)
   const sites = transactionSites()
   assert.ok(sites.length, 'Missing SQLite transaction callbacks')
   console.log(`[prove] Checked ${sites.length} synchronous transaction callbacks`)

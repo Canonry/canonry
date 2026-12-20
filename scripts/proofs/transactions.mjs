@@ -62,7 +62,16 @@ function collect({ program, languageService, checker }) {
   const sites = new Set()
   const forwarded = new Set()
   const inputs = new Set()
-  const declaration = call => checker.getResolvedSignature(call).declaration?.resolve()
+  // Traversal and consumption visit the same calls. Each checker query is
+  // a synchronous request to the TypeScript process. Reuse answers only
+  // for this immutable program and still validate each use in context.
+  const signatures = new WeakMap()
+  const thenProperties = new WeakMap()
+  function signatureFor(call) {
+    if (!signatures.has(call)) signatures.set(call, checker.getResolvedSignature(call))
+    return signatures.get(call)
+  }
+  const declaration = call => signatureFor(call).declaration?.resolve()
   function uses(binding) {
     const symbol = checker.getSymbolAtLocation(binding)
     requireAt(binding, symbol, 'Unresolved local')
@@ -107,7 +116,7 @@ function collect({ program, languageService, checker }) {
   // Read the instantiated callback contract even for a zero-argument arrow.
   // The two nested savepoint interfaces deliberately expose only a subset.
   function transaction(call) {
-    const signature = checker.getResolvedSignature(call)
+    const signature = signatureFor(call)
     const source = signature.declaration?.resolve()
     requireAt(call, source && call.arguments.length, 'Unresolved transaction')
     const file = fileOf(source)
@@ -188,7 +197,7 @@ function collect({ program, languageService, checker }) {
     } else {
       requireAt(value, ts.isPropertyAccessExpression(parent) && parent.expression === value, 'Transaction value may escape')
       const call = directCall(parent)
-      requireAt(call, checker.getResolvedSignature(call).declaration?.path.includes('/drizzle-orm/sqlite-core/'),
+      requireAt(call, signatureFor(call).declaration?.path.includes('/drizzle-orm/sqlite-core/'),
         'Unknown transaction method')
       if (!['run', 'get', 'all'].includes(member(parent))) consume(call, root, true)
     }
@@ -266,7 +275,8 @@ function collect({ program, languageService, checker }) {
         if (part.flags & (TypeFlags.AnyOrUnknown | TypeFlags.InstantiableNonPrimitive)) {
           requireAt(node, !part.isErrorType() && opaque(node), 'Unresolved transaction result')
         }
-        const then = part.getProperty('then')
+        if (!thenProperties.has(part)) thenProperties.set(part, part.getProperty('then'))
+        const then = thenProperties.get(part)
         if (!then) continue
         requireAt(node, then.declarations.length === 1 && then.declarations[0].path.endsWith('/drizzle-orm/query-promise.d.ts'),
           'Promise inside transaction')
