@@ -140,6 +140,14 @@ and lost query sets with the measured intersection, including changed baskets
 and missing labels. A first sweep has no losses. Mention movement can include
 sourceless answers. Native sorting and route selection stay in runtime checks.
 
+The [content scorer](../scripts/proofs/content.mjs) checks the arithmetic
+and action weights, the attribution of demand, and each driver. The caller
+check starts at the resolved page and competitor lists. It distinguishes
+cited domains from the additional mention-only domains and rejects ranks
+without GSC data. It assumes standard set membership and fixed functions
+for logarithms, division, rounding and formatting. Route tests cover evidence
+selection and examples retain the native logarithm and percent output.
+
 The [health proofs](../scripts/proofs/health.dfy) partition answers by provider,
 compare the measured and total populations, and check the final two rates
 used for each trend. They check division and subtraction operands and order.

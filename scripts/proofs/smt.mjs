@@ -36,8 +36,10 @@ export function proveEquivalences(dafny, claims) {
       // including the JS round-to-nearest operation. Keeping division abstract
       // avoids bit-blasting the same 53-bit quotient on both sides.
       ...(actual.includes('(divide ') || expected.includes('(divide ') ? ['(declare-fun divide (Float64 Float64) Float64)'] : []),
-      ...['jsRound', 'fromFixed6', 'wirePercent'].filter(op => actual.includes('(' + op + ' ') || expected.includes('(' + op + ' '))
+      ...['jsRound', 'jsLog', 'fromFixed6', 'wirePercent'].filter(op => actual.includes('(' + op + ' ') || expected.includes('(' + op + ' '))
         .map(op => `(declare-fun ${op} (Float64) Float64)`),
+      ...['jsString', 'percentLabel'].filter(op => actual.includes('(' + op + ' ') || expected.includes('(' + op + ' '))
+        .map(op => `(declare-fun ${op} (Float64) String)`),
       ...(nullable ? ['(declare-datatypes () ((OptionalNumber none (some (number Float64)))))'] : []),
       ...declarations,
       `(assert (distinct ${actual} ${expected}))`,

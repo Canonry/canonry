@@ -6,6 +6,7 @@ import { globSync } from 'node:fs'
 import { resolve, sep } from 'node:path'
 import * as ts from 'typescript/ast'
 import { API } from 'typescript/sync'
+import { contentRules } from './content.mjs'
 import { dashboardModeRules } from './dashboard-mode.mjs'
 import { scalarClaims } from './ecmascript.mjs'
 import { healthRules } from './health.mjs'
@@ -27,6 +28,7 @@ function register(list, model) {
 register(rules, 'dafny')
 const numeric = scalarClaims(await translate(rules), rules)
 for (const { rule, model } of numeric) register([rule], model)
+register(contentRules, 'content')
 register(healthRules, 'history')
 register(movementRules, 'history')
 register(transitionRules, 'history')
