@@ -1,8 +1,8 @@
-import { isRefreshKind, SchedulableRunKinds, schedulePreviewRequestSchema, formatZonedTimestamp, type SchedulePreviewRequest } from '@canonry/canonry-contracts'
+import { isRefreshKind, SchedulableRunKinds, schedulePreviewRequestSchema, scheduleUpsertRequestSchema, formatZonedTimestamp, type SchedulePreviewRequest } from '@canonry/canonry-contracts'
 import type { ScheduleDto, SiteAuditScheduleChecks } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { positiveIntegerFlag } from '../cli-command-helpers.js'
-import { CliError, isMachineFormat, usageError } from '../cli-error.js'
+import { CliError, isMachineFormat, parseCliInput, usageError } from '../cli-error.js'
 import { emitJsonl, printJson } from '../cli-output.js'
 
 export async function previewSchedule(project: string, timing: Partial<SchedulePreviewRequest>, format?: string): Promise<void> {
@@ -41,9 +41,15 @@ export async function setSchedule(project: string, opts: {
   providers?: string[]
   format?: string
 }): Promise<void> {
-  const everyDays = opts.everyDays === undefined
-    ? undefined
-    : positiveIntegerFlag(opts.everyDays, 'Error: --every-days must be a positive integer')
+  const recurrence = [opts.everyDays, opts.startDate, opts.at].some(value => value !== undefined)
+    ? parseCliInput(scheduleUpsertRequestSchema, {
+        recurrence: {
+          everyDays: positiveIntegerFlag(opts.everyDays ?? '', 'Error: --every-days must be a positive integer'),
+          startDate: opts.startDate,
+          time: opts.at,
+        },
+      }, 'The schedule').recurrence
+    : undefined
   const client = getClient()
   // PUT /schedule REPLACES the row: the request schema defaults `timezone` to
   // 'UTC' and `providers` to [] when they are absent. So a flag-only body
@@ -57,7 +63,7 @@ export async function setSchedule(project: string, opts: {
     if (refreshSchedule && !(error instanceof CliError && error.code === 'NOT_FOUND')) throw error
     return undefined
   })
-  const timingGiven = Boolean(opts.everyDays || opts.startDate || opts.at || opts.preset || opts.cron)
+  const timingGiven = Boolean(recurrence || opts.preset || opts.cron)
   if (!current && !timingGiven) {
     // Check flags alone keep the current timing, so there has to be one.
     throw usageError(`Error: "${project}" has no ${opts.kind ?? 'answer-visibility'} schedule yet; add --preset, --cron, or --every-days with --start-date and --at`, {
@@ -70,9 +76,8 @@ export async function setSchedule(project: string, opts: {
   else if (current) body.kind = current.kind
 
   // Timing is exclusive: an explicitly supplied one replaces whatever is set.
-  if (opts.everyDays || opts.startDate || opts.at) {
-    body.recurrence = { everyDays, startDate: opts.startDate, time: opts.at }
-  } else if (opts.preset) body.preset = opts.preset
+  if (recurrence) body.recurrence = recurrence
+  else if (opts.preset) body.preset = opts.preset
   else if (opts.cron) body.cron = opts.cron
   else if (current?.recurrence) body.recurrence = current.recurrence
   else if (current?.preset) body.preset = current.preset
