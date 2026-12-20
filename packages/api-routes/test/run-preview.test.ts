@@ -21,23 +21,23 @@ const READ = 'cnry_sweep_preview_read'
 const WRITE = 'cnry_sweep_preview_write'
 const EMPTY_DRAFT = JSON.stringify({ defaultContext: { providers: ['openai'], locations: [] }, targets: [], assignments: [], groups: [] })
 
-async function harness() {
+async function harness(providers = ['openai', 'gemini']) {
   const db = createTestDatabase()
   const dispatched: string[] = []
   const requestErrors: string[] = []
-  let available = ['openai', 'gemini']
+  let available = providers
   const app = Fastify()
   app.addHook('onError', async (_request, _reply, error) => { requestErrors.push(error.message) })
   app.register(apiRoutes, {
     db, getRunnableProviderNames: () => available,
-    getEffectiveProviderModels: () => ({ openai: 'gpt-5', gemini: 'gemini-2.5-flash' }),
+    getEffectiveProviderModels: () => ({ openai: 'gpt-5', gemini: 'gemini-2.5-flash', ['__proto__']: 'custom-default' }),
     onRunCreated: (id: string) => { dispatched.push(id) },
   })
   await app.ready()
   onTestFinished(async () => { await app.close(); db.$client.close() })
   for (const name of ['northstar', 'other']) db.insert(projects).values({
     id: name, name, displayName: 'Northstar', canonicalDomain: 'northstar.example',
-    country: 'US', language: 'en', providers: ['openai', 'gemini'],
+    country: 'US', language: 'en', providers,
     locations: [HARBOR_CONTEXT], defaultLocation: HARBOR_CONTEXT.label,
     createdAt: AT, updatedAt: AT,
   }).run()
@@ -56,7 +56,7 @@ async function harness() {
 
 describe('stored manual sweep preview', () => {
   it('projects saved Simple defaults and classes without dispatching or writing, then launches with the same location', async () => {
-    const { db, preview, launch, dispatched } = await harness()
+    const { db, preview, launch, dispatched } = await harness(['openai', 'gemini', 'constructor', '__proto__'])
     const response = await preview()
     expect(response.statusCode, response.body).toBe(200)
     const body = runPreviewDtoSchema.parse(response.json())
@@ -67,12 +67,14 @@ describe('stored manual sweep preview', () => {
         { queryClass: 'branded', queryCount: 1, assignmentCount: null },
         { queryClass: 'unknown', queryCount: 0, assignmentCount: null },
       ],
-      requestCount: 6, expectedRequestCount: 6,
+      requestCount: 12, expectedRequestCount: 12,
       engines: [
+        { provider: '__proto__', models: ['custom-default'], requestCount: 3, expectedRequestCount: 3, available: true },
+        { provider: 'constructor', models: [], requestCount: 3, expectedRequestCount: 3, available: true },
         { provider: 'gemini', models: ['gemini-2.5-flash'], requestCount: 3, expectedRequestCount: 3, available: true },
         { provider: 'openai', models: ['gpt-5'], requestCount: 3, expectedRequestCount: 3, available: true },
       ],
-      locations: [{ location: HARBOR_CONTEXT.label, requestCount: 6 }],
+      locations: [{ location: HARBOR_CONTEXT.label, requestCount: 12 }],
       admission: { refused: false, retryAfter: null, providers: {} }, activeRunId: null, canStart: true, blockedReason: null,
     })
     expect(db.select().from(runs).all()).toEqual([])
