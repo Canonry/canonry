@@ -74,7 +74,10 @@ function lower(tree, fn, interfaces, specs) {
     const [type] = base
     // 0 = present, 1 = null, 2 = omitted or explicitly undefined.
     let tag = '0'
-    if (field.questionToken || types.includes('undefined')) tag = ite(declare('Bool'), '2', tag)
+    // TypeScript 7 stores the '?' on a property separately from a parameter.
+    const optional = ts.isParameterDeclaration(field) ? field.questionToken : field.postfixToken
+    assert.ok(!optional || optional.kind === ts.SyntaxKind.QuestionToken)
+    if (optional || types.includes('undefined')) tag = ite(declare('Bool'), '2', tag)
     if (types.includes('null')) tag = ite(declare('Bool'), '1', tag)
     if (interfaces.has(type)) {
       const fields = interfaces.get(type).members.map(m => {

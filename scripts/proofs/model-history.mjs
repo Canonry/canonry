@@ -13,7 +13,7 @@ function id(node) {
 function parameter(fn) {
   assert.ok(!fn.asteriskToken && ts.isBlock(fn.body) && fn.parameters.length === 1)
   const [input] = fn.parameters
-  assert.ok(!input.initializer && !input.postfixToken && !ts.isRestParameter(input))
+  assert.ok(!input.initializer && !input.questionToken && !ts.isRestParameter(input))
   return id(input.name)
 }
 

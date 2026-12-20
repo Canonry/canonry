@@ -79,7 +79,7 @@ function outputInterface(tree, name, strings) {
   const [iface] = declarations
   assert.ok(!iface.typeParameters && !iface.heritageClauses, name)
   const fields = iface.members.map(member => {
-    assert.ok(ts.isPropertySignatureDeclaration(member) && ts.isIdentifier(member.name) && member.type && !member.questionToken, name)
+    assert.ok(ts.isPropertySignatureDeclaration(member) && ts.isIdentifier(member.name) && member.type && !member.postfixToken, name)
     const type = member.type.getText(tree)
     const scalar = strings.includes(type) ? 'string' : type
     assert.ok(['number', 'string', 'boolean'].includes(scalar), 'Unsupported output field ' + type)
