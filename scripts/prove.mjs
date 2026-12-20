@@ -21,6 +21,7 @@ import { referralClaims } from './proofs/referrals.mjs'
 import { proveEquivalences } from './proofs/smt.mjs'
 import { rules } from './proofs/rules.mjs'
 import { streakProof } from './proofs/streak.mjs'
+import { sweepOrderClaims } from './proofs/sweep-order.mjs'
 import { trafficCursorClaims } from './proofs/traffic-cursors.mjs'
 import { trafficPathClaims } from './proofs/traffic-paths.mjs'
 import { translate } from './proofs/translate.mjs'
@@ -37,7 +38,7 @@ const refinements = scalarClaims(program, rules)
 console.log(`[prove] ${refinements.length} JS numeric refinements`)
 proveEquivalences(verifier, [
   ...dashboardModeClaims(), ...domClaims(), ...modelKeyClaims(), ...numberClaims(), ...orderClaims(), ...refinements,
-  ...readClaims(), ...referralClaims(), ...trafficPathClaims(), ...trafficCursorClaims(),
+  ...readClaims(), ...referralClaims(), ...sweepOrderClaims(), ...trafficPathClaims(), ...trafficCursorClaims(),
 ])
 const compiler = fileURLToPath(new URL('../node_modules/lemmascript/tools/dist/lsc.js', import.meta.url))
 const cwd = mkdtempSync(join(tmpdir(), 'canonry-proof-'))
@@ -47,7 +48,8 @@ try {
     cwd, stdio: 'inherit', env: { ...process.env, LSC_RUN_LOG: 'false' },
   })
   const histories = [aggregationProof(), locationHistoryProof(), metricsProof(), modelHistoryProof(), streakProof()].join('\n')
-  const inductive = ['CitationHistories', 'IndependentSignals', 'QueryHistories', 'ConsecutiveRuns', 'RunReduction', 'DuplicateAnswers', 'QueryTotals', 'MapReduction', 'GaugeInputs',
+  const inductive = [
+    'CitationHistories', 'IndependentSignals', 'QueryHistories', 'ConsecutiveRuns', 'RunReduction', 'DuplicateAnswers', 'QueryTotals', 'MapReduction', 'GaugeInputs',
     'TimelineBaselines', 'TimelinePoints', 'TimelineScopes', 'ModelBaselines', 'ModelChanges',
     'StreakPrefixes', 'CitationStreak', 'MentionStreak',
     'ObservedQueryTotals', 'ObservedClassTotals', 'HistoryCoverage', 'HistoryCounts', 'HistoryRates',

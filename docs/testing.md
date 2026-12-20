@@ -134,11 +134,14 @@ queries, keep branded, non-brand and unclassified populations separate, and
 check both denominators. A query's classification must stay fixed for a read.
 The [timeline](../scripts/proofs/location-history.dfy) and
 [model history](../scripts/proofs/model-history.dfy) proofs compare each
-point with a backwards scan of the same location. Unknown models interrupt
+point with a backwards scan of the same location. Missing models interrupt
 comparison. The literal model name `unknown` is an ordinary name.
 [Streaks](../scripts/proofs/streak.dfy) count the maximal matching suffix
-of the selected series. Keep route and dashboard coverage for selection,
-merging and the displayed precision.
+of the selected series. [Sweep ordering](../scripts/proofs/sweep-order.mjs)
+checks both window queries and the comparator that places late fills back
+in their original sweep. It assumes canonical UTC stamps and standard SQLite
+ordering. Keep route and dashboard coverage for selection, merging and the
+displayed precision.
 
 The [model key checks](../scripts/proofs/model-key.mjs) follow the provider
 and nullable model into scores, trends and timeline groups. They check the
