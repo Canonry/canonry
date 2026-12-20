@@ -62,12 +62,31 @@ lemma RepairCursor(ids: seq<int>, cap: nat, last: int, i: int)
 // row visible at UPDATE. Missing rows give a zero affected-row count.
 // Allow a different transaction marker for every row. A single snapshot
 // for the entire transaction is a special case.
-datatype RepairAttempt = RepairAttempt(seen: RepairRow, goal: RepairOpt, present: bool, live: RepairRow, marker: RepairOpt, version: int)
+datatype RepairAttempt = RepairAttempt(seen: RepairRow, goal: RepairOpt, present: bool, live: RepairRow, started: RepairOpt, completed: RepairOpt, version: int)
+
+// Each name has two possible receipts. The descending SQL read returns
+// the highest version, including a start whose scan has yet to finish.
+ghost function RepairLatest(started: RepairOpt, completed: RepairOpt): RepairOpt {
+  if started == RepairNone then completed
+  else if completed == RepairNone || started.value >= completed.value then started
+  else completed
+}
+
+ghost function RepairReserve(live: RepairOpt, version: int): RepairOpt {
+  if live == RepairNone || @RESERVE@ then RepairSome(version) else live
+}
+
+ghost predicate RepairRefused(live: RepairOpt, version: int) {
+  var changes := if live == RepairNone || @RESERVE@ then 1 else 0;
+  @REFUSED@
+}
+
 ghost predicate RepairCandidate(a: RepairAttempt) {
   !(@SKIP@)
 }
 
 ghost predicate RepairWrite(t: RepairTable, a: RepairAttempt) {
+  var marker := RepairLatest(a.started,a.completed);
   RepairCandidate(a) && !(@NEWER@) && a.present && @MATCH@
 }
 
@@ -79,23 +98,39 @@ lemma RepairCompareSwap(t: RepairTable, a: RepairAttempt)
   ensures RepairCandidate(a) <==> a.goal != RepairNone && a.goal != a.seen.key
   ensures RepairWrite(t,a) <==>
     a.present && RepairCandidate(a) && RepairEligible(t,a.live) &&
-    (a.marker == RepairNone || a.marker.value <= a.version) &&
+    (a.started == RepairNone || a.started.value <= a.version) &&
+    (a.completed == RepairNone || a.completed.value <= a.version) &&
     a.live.id == a.seen.id && a.live.project == a.seen.project &&
     a.live.raw == a.seen.raw && a.live.key == a.seen.key
   ensures RepairWrite(t,a) ==> RepairAfter(t,a) == a.live.(key := a.goal) && RepairAfter(t,a) != a.live
   ensures !RepairWrite(t,a) ==> RepairAfter(t,a) == a.live
 {}
 
+// A reservation never regresses, even after an older worker retries.
+// Once the reservation is visible an older worker cannot write a page.
+lemma RepairReservation(t: RepairTable, a: RepairAttempt, version: int)
+  ensures RepairRefused(a.started,version) <==> a.started.RepairSome? && a.started.value > version
+  ensures !RepairRefused(RepairReserve(a.started,version),version) <==> !RepairRefused(a.started,version)
+  ensures var started := RepairReserve(a.started,version);
+    started.RepairSome? && started.value >= version &&
+    (a.started.RepairSome? ==> started.value >= a.started.value) &&
+    RepairReserve(started,version) == started
+  ensures a.version < version ==>
+    !RepairWrite(t,a.(started := RepairReserve(a.started,version)))
+{
+  RepairCompareSwap(t,a.(started := RepairReserve(a.started,version)));
+}
+
 // On restart a fresh read uses the same deterministic normalization for
 // an unchanged raw path. No fixed-point property of the key is necessary.
-lemma RepairReplay(t: RepairTable, r: RepairRow, goal: RepairOpt)
-  ensures var first := RepairAttempt(r,goal,true,r,RepairNone,0);
+lemma RepairReplay(t: RepairTable, r: RepairRow, goal: RepairOpt, version: int)
+  ensures var first := RepairAttempt(r,goal,true,r,RepairSome(version),RepairNone,version);
     var after := RepairAfter(t,first);
     RepairEligible(t,r) ==>
       after.key == (if goal == RepairNone then r.key else goal) &&
-      !RepairCandidate(RepairAttempt(after,goal,true,after,RepairNone,0))
+      !RepairCandidate(RepairAttempt(after,goal,true,after,RepairSome(version),RepairNone,version))
 {
-  RepairCompareSwap(t,RepairAttempt(r,goal,true,r,RepairNone,0));
+  RepairCompareSwap(t,RepairAttempt(r,goal,true,r,RepairSome(version),RepairNone,version));
 }
 
 ghost function RepairChanges(xs: seq<RepairAttempt>): nat {
@@ -184,19 +219,20 @@ ghost predicate RepairSkip(seen: RepairOpt, version: int) {
   @CURRENT@
 }
 
-ghost function RepairMark(seen: RepairOpt, live: RepairOpt, version: int, committed: bool, conflicted: bool): RepairOpt {
-  if !RepairSkip(seen,version) && committed && @PUBLISH@ && (live == RepairNone || @OLDER@)
+ghost function RepairMark(seen: RepairOpt, reservation: RepairOpt, live: RepairOpt, version: int, committed: bool, conflicted: bool): RepairOpt {
+  if !RepairSkip(seen,version) && !RepairRefused(reservation,version) && committed && @PUBLISH@ && (live == RepairNone || @OLDER@)
   then RepairSome(version) else live
 }
 
-lemma RepairFence(t: RepairTable, pages: seq<seq<RepairAttempt>>, seen: RepairOpt, live: RepairOpt, version: int, committed: bool)
+lemma RepairFence(t: RepairTable, pages: seq<seq<RepairAttempt>>, seen: RepairOpt, reservation: RepairOpt, live: RepairOpt, version: int, committed: bool)
   ensures RepairSkip(seen,version) <==> seen.RepairSome? && seen.value >= version
-  ensures var result := RepairMark(seen,live,version,committed,RepairPass(t,pages).conflicted);
+  ensures var result := RepairMark(seen,reservation,live,version,committed,RepairPass(t,pages).conflicted);
     result == (if committed && (seen == RepairNone || seen.value < version)
+      && (reservation == RepairNone || reservation.value <= version)
       && (live == RepairNone || live.value < version)
       && !RepairAnyMiss(t,pages) then RepairSome(version) else live)
   ensures !RepairSkip(seen,version) && !committed ==>
-    !RepairSkip(RepairMark(seen,seen,version,committed,RepairPass(t,pages).conflicted),version)
+    !RepairSkip(RepairMark(seen,reservation,seen,version,committed,RepairPass(t,pages).conflicted),version)
 {
   RepairHistory(t,pages);
 }

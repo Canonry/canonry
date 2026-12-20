@@ -11,7 +11,7 @@ import { call, declaration, declarations, imported, method, name } from './synta
 
 const file = 'packages/db/src/landing-paths.ts'
 export const repairLemmas = [
-  'RepairSelection', 'RepairPageSize', 'RepairCursor', 'RepairCompareSwap', 'RepairReplay',
+  'RepairSelection', 'RepairPageSize', 'RepairCursor', 'RepairCompareSwap', 'RepairReservation', 'RepairReplay',
   'RepairPage', 'RepairHistory', 'RepairMissedPage', 'RepairFence',
 ]
 
@@ -103,7 +103,7 @@ function sources(tree) {
     'web-analytics-referral-paths': 'webAnalyticsAiReferrals',
   }
   imported(tree, './schema.js', 'dataRepairCompletions', ...Object.values(tables))
-  imported(tree, 'drizzle-orm', 'and', 'asc', 'desc', 'eq', 'gt', 'isNull', 'lt', 'lte', 'notInArray', 'sql')
+  imported(tree, 'drizzle-orm', 'and', 'asc', 'desc', 'eq', 'gt', 'inArray', 'isNull', 'lt', 'lte', 'notInArray', 'sql')
   imported(tree, '@canonry/canonry-contracts', 'gaLeadAttributionScopeSchema', 'normalizeUrlPath',
     'URL_PATH_NORMALIZATION_VERSION', 'WEB_ANALYTICS_OTHER_LANDING_PAGES', 'WEB_ANALYTICS_UNKNOWN_LANDING_PAGE')
   function binding(id) {
@@ -224,7 +224,7 @@ function write(changes, transaction, out, callback) {
   const [read, guard, start, each, end] = callback(tx, ['tx'], 5)
   completionRead(read, 'tx')
   out.NEWER = lower(branch(guard), {
-    completed: 'a.marker.RepairSome?', 'completed.version': 'a.marker.value', URL_PATH_NORMALIZATION_VERSION: 'a.version',
+    completed: 'marker.RepairSome?', 'completed.version': 'marker.value', URL_PATH_NORMALIZATION_VERSION: 'a.version',
   })
   exact(result(guard.thenStatement), '0')
   exact(start, 'let written = 0')
@@ -254,18 +254,40 @@ function write(changes, transaction, out, callback) {
 }
 
 function completionRead(read, owner) {
-  const receipt = chain(local(read, 'completed'), owner, ['select', 'from', 'where', 'get'])
+  const order = owner === 'tx' ? ['orderBy'] : []
+  const receipt = chain(local(read, 'completed'), owner, ['select', 'from', 'where', ...order, 'get'])
   exact(fields(receipt.select, ['version'])[0], 'dataRepairCompletions.version')
   exact(receipt.from, 'dataRepairCompletions')
-  exact(receipt.where, 'eq(dataRepairCompletions.name, name)')
+  if (owner === 'tx') {
+    const [column, names] = call(receipt.where, 'inArray', 2)
+    exact(column, 'dataRepairCompletions.name')
+    exact(names, '[name, `${name}:started`]')
+    exact(receipt.orderBy, 'desc(dataRepairCompletions.version)')
+  } else exact(receipt.where, 'eq(dataRepairCompletions.name, name)')
 }
 
-function startup([read, skip, latch, pass, publish, done], out, callback) {
+function upsertGuard(data, statement, id, values) {
+  const [version, time] = fields(local(data, id), ['version', 'completedAt'])
+  exact(version, 'URL_PATH_NORMALIZATION_VERSION')
+  exact(time, 'new Date().toISOString()')
+  const upsert = chain(statement, 'db', ['insert', 'values', 'onConflictDoUpdate', 'run'])
+  exact(upsert.insert, 'dataRepairCompletions')
+  exact(upsert.values, values)
+  const [target, set, where] = fields(upsert.onConflictDoUpdate, ['target', 'set', 'setWhere'])
+  exact(target, 'dataRepairCompletions.name')
+  exact(set, id)
+  return lower(where, { 'dataRepairCompletions.version': 'live.value', URL_PATH_NORMALIZATION_VERSION: 'version' })
+}
+
+function startup([read, skip, started, reserve, refused, latch, pass, publish, done], out, callback) {
   completionRead(read, 'db')
   out.CURRENT = lower(branch(skip), {
     completed: 'seen.RepairSome?', 'completed.version': 'seen.value', URL_PATH_NORMALIZATION_VERSION: 'version',
   })
   exact(result(skip.thenStatement), 'null')
+  out.RESERVE = upsertGuard(started, local(reserve, 'reserved'), 'started', '{ name: `${name}:started`, ...started }')
+  out.REFUSED = lower(branch(refused), { 'reserved.changes': 'changes', 0: '0' })
+  exact(result(refused.thenStatement), 'null')
   exact(latch, 'let conflicted = false')
   const run = local(pass, 'result')
   assert.ok(ts.isAwaitExpression(run))
@@ -281,17 +303,8 @@ function startup([read, skip, latch, pass, publish, done], out, callback) {
   out.LATCH = lower(record.expression.right, { true: 'true', false: 'false' })
   out.PUBLISH = lower(branch(publish), { conflicted: 'conflicted' })
   const [completion, mark] = block(publish.thenStatement, 2)
-  const [version, time] = fields(local(completion, 'completion'), ['version', 'completedAt'])
-  exact(version, 'URL_PATH_NORMALIZATION_VERSION')
-  exact(time, 'new Date().toISOString()')
   assert.ok(ts.isExpressionStatement(mark))
-  const upsert = chain(mark.expression, 'db', ['insert', 'values', 'onConflictDoUpdate', 'run'])
-  exact(upsert.insert, 'dataRepairCompletions')
-  exact(upsert.values, '{ name, ...completion }')
-  const [target, set, where] = fields(upsert.onConflictDoUpdate, ['target', 'set', 'setWhere'])
-  exact(target, 'dataRepairCompletions.name')
-  exact(set, 'completion')
-  out.OLDER = lower(where, { 'dataRepairCompletions.version': 'live.value', URL_PATH_NORMALIZATION_VERSION: 'version' })
+  out.OLDER = upsertGuard(completion, mark.expression, 'completion', '{ name, ...completion }')
   exact(result(done), 'result')
 }
 
@@ -320,7 +333,7 @@ function extract() {
     }
     out.ELIGIBLE = eligibility(owner('eligibility', ['name'], 3))
     scan(owner('repairStoredPaths', ['db', 'name', 'opts'], 12), out, callback)
-    startup(owner('repairLandingPathsOnStartup', ['db', 'name'], 6), out, callback)
+    startup(owner('repairLandingPathsOnStartup', ['db', 'name'], 9), out, callback)
   }
   return { sites, out }
 }
