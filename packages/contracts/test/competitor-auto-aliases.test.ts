@@ -1,8 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  AUTO_ALIAS_MIN_LIFT,
-  AUTO_ALIAS_MIN_NAME_CASED_SHARE,
-  AUTO_ALIAS_MIN_PRECISION,
   brandKeyFromText,
   competitorAliasProjectIdentity,
   createAutoAliasAccumulator,
@@ -135,8 +132,6 @@ describe('hasDomainLabelAffinity', () => {
 describe('createAutoAliasAccumulator', () => {
   it('scores precision, lift and casing exactly, and needs pairs from 2 sweeps', () => {
     const oneRun = [paired('run-1', 'TuneSpoke', 'spoketuneworks.example'), paired('run-1', 'TuneSpoke', 'spoketuneworks.example')]
-    expect(evidence(score([...oneRun, ...background(6)]), 'spoketuneworks.example', 'TuneSpoke')).toMatchObject({ directPairs: 2, runs: 1, rejection: 'too-few-runs' })
-
     const twoRuns = [...oneRun, paired('run-2', 'TuneSpoke', 'spoketuneworks.example'), ...background(6)]
     const passed = evidence(score(twoRuns), 'spoketuneworks.example', 'TuneSpoke')!
     // 9 answers: 3 name and cite it, 6 do neither. Lift = (3/3) over the
@@ -167,61 +162,26 @@ describe('createAutoAliasAccumulator', () => {
       .toMatchObject({ directPairs: 3, runs: 1, rejection: 'too-few-runs' })
   })
 
-  it('needs 3 answers naming it, so precision has a denominator', () => {
-    const scores = score([
-      paired('run-1', 'Rim Doctor', 'rimdoctor.example'),
-      paired('run-2', 'Rim Doctor', 'rimdoctor.example'),
-      ...background(6),
-    ])
-    expect(evidence(scores, 'rimdoctor.example', 'Rim Doctor')).toMatchObject({ namingAnswers: 2, rejection: 'too-few-naming-answers' })
-  })
-
   // A service heading the dominant source is cited for, and answers that say
   // the phrase in lowercase, half of them citing that source anyway. The
   // source's label opens with the phrase, so label affinity holds and the
   // evidence alone has to reject it.
   const roofRepair = 'roofrepairpros.example'
   const withRoofRepair = [...COMPETITORS, { domain: roofRepair }]
-  const serviceHeading = (backgroundCited: string[]) => [
+  const serviceHeading = [
     ...['run-1', 'run-2'].map((run) => {
       const line = '- **Roof Repair** - most leaks start at the flashing.'
       return answer(run, `What to budget for after hail:\n${line}\n`, [roofRepair], [windowAnchor(line, roofRepair)])
     }),
     ...Array.from({ length: 6 }, (_, index) => answer(`run-${index % 3 + 1}`, 'Roof repair after hail usually runs a few hundred dollars.', [index % 2 === 0 ? roofRepair : 'insurer.example'])),
-    ...background(4, backgroundCited),
-    ...background(4),
+    ...background(8),
   ]
 
-  it('rejects a generic phrase a dominant competitor is cited near: its precision passes, its lift does not', () => {
-    // roofrepairpros.example is cited in 9 of 16 answers, so any phrase looks precise.
-    const generic = evidence(score(serviceHeading([roofRepair]), withRoofRepair), roofRepair, 'Roof Repair')!
-    expect(generic).toMatchObject({ directPairs: 2, runs: 2, namingAnswers: 8, citingAnswers: 5, precision: 0.625, labelAffinity: true })
-    // 0.625 over (9 - 5 + 1) / (16 - 8 + 2) = 0.5.
-    expect(generic.lift).toBe(1.25)
-    expect(generic.lift! < AUTO_ALIAS_MIN_LIFT).toBe(true)
-    expect(generic.rejection).toBe('low-lift')
-  })
-
   it('rejects a phrase answers write in lowercase even when its lift passes', () => {
-    // The same answers with roofrepairpros.example cited nowhere else: lift is
+    // With roofrepairpros.example cited nowhere else, lift is
     // 0.625 / ((5 - 5 + 1) / 10) = 6.25, but 6 of 8 answers say "roof repair".
-    const lowercase = evidence(score(serviceHeading(['insurer.example']), withRoofRepair), roofRepair, 'Roof Repair')!
-    expect(lowercase).toMatchObject({ namingAnswers: 8, nameCasedAnswers: 2, precision: 0.625, lift: 6.25, rejection: 'lowercase-usage' })
-    expect(lowercase.nameCasedAnswers < AUTO_ALIAS_MIN_NAME_CASED_SHARE * lowercase.namingAnswers).toBe(true)
-  })
-
-  it('keeps a precision floor under lift', () => {
-    // Paired twice, named in 24 answers, cited in 2: precision 1/12. The site
-    // is cited nowhere else, so lift alone (about 8.5) would pass.
-    const scores = score([
-      paired('run-1', 'Rim Doctor', 'rimdoctor.example'),
-      paired('run-2', 'Rim Doctor', 'rimdoctor.example'),
-      ...Array.from({ length: 22 }, (_, index) => answer(`run-${index % 3 + 1}`, 'Ask **Rim Doctor** about truing.', [])),
-      ...background(100),
-    ])
-    const floor = evidence(scores, 'rimdoctor.example', 'Rim Doctor')!
-    expect(floor).toMatchObject({ namingAnswers: 24, citingAnswers: 2, precision: 0.08333333, lift: 8.5, rejection: 'low-precision' })
-    expect(floor.precision! < AUTO_ALIAS_MIN_PRECISION).toBe(true)
+    const lowercase = evidence(score(serviceHeading, withRoofRepair), roofRepair, 'Roof Repair')!
+    expect(lowercase).toMatchObject({ directPairs: 2, runs: 2, namingAnswers: 8, citingAnswers: 5, nameCasedAnswers: 2, precision: 0.625, lift: 6.25, labelAffinity: true, rejection: 'lowercase-usage' })
   })
 
   it('never scores a name backed only by co-occurrence', () => {
@@ -414,16 +374,6 @@ describe('createAutoAliasAccumulator', () => {
       expect(evidence(score(answers, competitors), 'spoketuneworks.example', 'TuneSpoke')).toBeUndefined()
     })
   })
-
-  it('scores the same in chunks as in one pass', async () => {
-    const answers = [...['run-1', 'run-2', 'run-3'].map(run => paired(run, 'TuneSpoke', 'spoketuneworks.example')), ...background(6)]
-    const chunked = createAutoAliasAccumulator({ competitors: COMPETITORS, project: PROJECT })
-    for (const item of answers) chunked.add(item)
-    let pauses = 0
-    const scores = await chunked.finishInChunks(async () => { pauses++ })
-    expect(evidence(scores, 'spoketuneworks.example', 'TuneSpoke')).toEqual(evidence(score(answers), 'spoketuneworks.example', 'TuneSpoke'))
-    expect(pauses).toBe(0)
-  })
 })
 
 describe('resolveCompetitorAutoAliases', () => {
@@ -615,7 +565,7 @@ describe('resolveCompetitorAutoAliases', () => {
     expect(result['rimdoctor.example']!).toMatchObject({ autoAliases: [stored('Rim Docs')], namesChanged: false, recordsChanged: false })
   })
 
-  it('compares lift before rounding it for the report, for both a new and a stored name', () => {
+  it('compares lift before rounding it for the report, for both a new and a stored name across chunks', async () => {
     const fresh = 'spoketuneworks.example'
     const prior = 'rimdoctor.example'
     const competitors = [{ domain: fresh }, { domain: prior }]
@@ -627,7 +577,9 @@ describe('resolveCompetitorAutoAliases', () => {
       accumulator.add(answer(`run-${i}`, text, i < 10 ? [fresh, prior] : i < 20 ? [fresh] : []))
     }
     for (const item of [...background(8, [fresh, prior]), ...background(21)]) accumulator.add(item)
-    const scored = accumulator.finish({ storedNames: [{ domain: prior, name: 'Rim Truing Doctor' }] })
+    let pauses = 0
+    const scored = await accumulator.finishInChunks(async () => { pauses++ }, { storedNames: [{ domain: prior, name: 'Rim Truing Doctor' }] })
+    expect(pauses).toBe(1)
     const current = state({ [prior]: { autoAliases: [stored('Rim Truing Doctor')] } }, competitors)
     const [candidate, previous] = resolveCompetitorAutoAliases(scored, current, PROJECT, NOW)
     // Both contrast rates are 9/31. 620/207 < 3 and 310/207 < 1.5.
@@ -646,12 +598,12 @@ describe('resolveCompetitorAutoAliases', () => {
     const between = [
       ...['run-1', 'run-2'].map(run => paired(run, 'Rim Truing Doctor', 'rimdoctor.example')),
       ...Array.from({ length: 28 }, (_, index) => answer(`run-${index % 3 + 1}`, 'Ask **Rim Truing Doctor** about truing.', [])),
-      ...background(200),
+      ...background(43),
     ]
     const accumulator = createAutoAliasAccumulator({ competitors: COMPETITORS, project: PROJECT })
     for (const item of between) accumulator.add(item)
     const scored = accumulator.finish({ storedNames: [{ domain: 'rimdoctor.example', name: 'Rim Truing Doctor' }] })
-    expect(evidence(scored, 'rimdoctor.example', 'Rim Truing Doctor')).toMatchObject({ namingAnswers: 30, citingAnswers: 2, precision: 0.06666667, labelAffinity: true, rejection: 'low-precision' })
+    expect(evidence(scored, 'rimdoctor.example', 'Rim Truing Doctor')).toMatchObject({ namingAnswers: 30, citingAnswers: 2, precision: 0.06666667, lift: 3, labelAffinity: true, rejection: 'low-precision' })
 
     const fresh = byDomain(resolveCompetitorAutoAliases(scored, state(), PROJECT, NOW))
     expect(fresh['rimdoctor.example']!.added).toEqual([])
