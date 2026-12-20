@@ -44,6 +44,7 @@ import { rivalLemmas, rivalProof } from './proofs/rivals.mjs'
 import { slotProof } from './proofs/slots.mjs'
 import { proveEquivalences } from './proofs/smt.mjs'
 import { rules } from './proofs/rules.mjs'
+import { withProofParser } from './proofs/sources.mjs'
 import { streakProof } from './proofs/streak.mjs'
 import { streamSizeProof } from './proofs/stream-size.mjs'
 import { indexSites } from './proofs/index-sites.mjs'
@@ -65,20 +66,23 @@ assert.ok(obligations.size, 'Empty proof registry')
 assert.equal(obligations.size, rules.length, 'Duplicate proof names')
 const total = rules.reduce((sum, rule) => sum + rule.ensures.length, 0)
 console.log(`[prove] ${rules.length} production decisions, ${total} postconditions`)
-verifyCatalog()
-const exits = exitModel()
-console.log(`[prove] Checked ${errorSites().length} error bindings and ${exits.sites.length} CLI error paths`)
-const schema = schemaProof()
-console.log(`[prove] ${schema.tables} tables, ${schema.indexes} indexes, ${schema.foreignKeys} foreign keys, ${schema.scoped} project paths`)
-const program = await translate(rules)
+const { program, claims, exits } = await withProofParser(async () => {
+  verifyCatalog()
+  const exits = exitModel()
+  console.log(`[prove] Checked ${errorSites().length} error bindings and ${exits.sites.length} CLI error paths`)
+  const schema = schemaProof()
+  console.log(`[prove] ${schema.tables} tables, ${schema.indexes} indexes, ${schema.foreignKeys} foreign keys, ${schema.scoped} project paths`)
+  const program = await translate(rules)
+  const refinements = scalarClaims(program, rules)
+  console.log(`[prove] ${refinements.length} JS numeric refinements`)
+  const claims = [
+    ...apiWindowClaims(), ...responseClaims(), ...extraContractClaims(), ...webExtraClaims(),
+    ...contentClaims(), ...dashboardModeClaims(), ...dictionaryClaims(), ...dispatchClaims(), ...domClaims(), ...domainClaims(), ...exactSumClaims(), ...mismatchClaims(), ...modelKeyClaims(), ...numberClaims(), ...orderClaims(), ...refinements,
+    ...readClaims(), ...referralClaims(), ...sweepOrderClaims(), ...trafficPathClaims(), ...trafficCursorClaims(), ...wordpressClaims(),
+  ]
+  return { program, claims, exits }
+})
 const verifier = dafny()
-const refinements = scalarClaims(program, rules)
-console.log(`[prove] ${refinements.length} JS numeric refinements`)
-const claims = [
-  ...apiWindowClaims(), ...responseClaims(), ...extraContractClaims(), ...webExtraClaims(),
-  ...contentClaims(), ...dashboardModeClaims(), ...dictionaryClaims(), ...dispatchClaims(), ...domClaims(), ...domainClaims(), ...exactSumClaims(), ...mismatchClaims(), ...modelKeyClaims(), ...numberClaims(), ...orderClaims(), ...refinements,
-  ...readClaims(), ...referralClaims(), ...sweepOrderClaims(), ...trafficPathClaims(), ...trafficCursorClaims(), ...wordpressClaims(),
-]
 const compiler = fileURLToPath(new URL('../node_modules/lemmascript/tools/dist/lsc.js', import.meta.url))
 const cores = availableParallelism()
 
@@ -93,9 +97,7 @@ function run(command, args, cwd) {
   })
 }
 
-async function proveHistories(cwd) {
-  writeFileSync(join(cwd, 'rules.ts'), program)
-  await run(process.execPath, [compiler, 'gen', '--backend=dafny', 'rules.ts'], cwd)
+function historyProgram() {
   const lexical = lexicalProof()
   const sums = sumSites()
   const counts = countSites()
@@ -127,9 +129,31 @@ async function proveHistories(cwd) {
     assert.equal(declaration.length, 2, name)
     assert.match(declaration[1].split('\n{')[0], /\n +ensures /, name)
   }
+  console.log(`[prove] ${inductive.length} aggregation, ordering and history lemmas`)
+  return histories
+}
+
+// Drain both operations before disposing compiler inputs, including on
+// translation failure. Keep small hosts serial.
+async function together(first, second) {
+  if (cores < 4) {
+    await first()
+    return second()
+  }
+  const results = await Promise.allSettled([Promise.resolve().then(first), Promise.resolve().then(second)])
+  const errors = results.filter(r => r.status === 'rejected').map(r => r.reason)
+  if (errors.length) throw new AggregateError(errors, 'Business rule verification failed')
+  return results[1].value
+}
+
+async function proveHistories(cwd) {
+  writeFileSync(join(cwd, 'rules.ts'), program)
+  const histories = await together(
+    () => run(process.execPath, [compiler, 'gen', '--backend=dafny', 'rules.ts'], cwd),
+    () => withProofParser(historyProgram),
+  )
   const proof = readFileSync(join(cwd, 'rules.dfy'), 'utf8') + histories
   writeFileSync(join(cwd, 'rules.dfy'), proof)
-  console.log(`[prove] ${inductive.length} aggregation, ordering and history lemmas`)
   // LemmaScript proves expression functions with a companion lemma. Switch
   // statements compile to a method with the contract on the method itself.
   const blocks = proof.split(/\n(?=(?:lemma|method|function|datatype) )/)
@@ -146,12 +170,7 @@ async function proveHistories(cwd) {
   // with Dafny on the same large hosts that run verify checks in parallel.
   const overlap = cores >= 8 && (process.constrainedMemory() || totalmem()) >= 24 * 1024 ** 3
   if (overlap) {
-    const solver = verify()
-    try {
-      verifyTransactions()
-    } finally {
-      await solver
-    }
+    await together(verify, verifyTransactions)
   } else {
     verifyTransactions()
     await verify()
@@ -168,14 +187,7 @@ function verifyTransactions() {
 // two Dafny workers. Drain both before removing their private inputs.
 const cwd = mkdtempSync(join(tmpdir(), 'canonry-proof-'))
 try {
-  if (cores >= 4) {
-    const results = await Promise.allSettled([proveEquivalences(verifier, claims, cwd), proveHistories(cwd)])
-    const errors = results.filter(r => r.status === 'rejected').map(r => r.reason)
-    if (errors.length) throw new AggregateError(errors, 'Business rule verification failed')
-  } else {
-    await proveEquivalences(verifier, claims, cwd)
-    await proveHistories(cwd)
-  }
+  await together(() => proveEquivalences(verifier, claims, cwd), () => proveHistories(cwd))
 } finally {
   rmSync(cwd, { recursive: true, force: true })
 }
