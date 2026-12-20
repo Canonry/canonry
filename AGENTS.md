@@ -264,16 +264,13 @@ Canonry can run behind a reverse proxy sub-path (e.g. `/canonry/`); code that ig
 
 ## Testing
 
-**Use the repository [test-audit skill](.agents/skills/test-audit/SKILL.md) whenever writing, changing, reviewing, running, or auditing tests.** Read it before selecting tests. Apply its authoring gate to changes and its retention bar to deletions. For routine runs check the contract and failure mode. See [docs/testing.md](docs/testing.md).
+**Use [test-audit](.agents/skills/test-audit/SKILL.md) before selecting, writing, reviewing, auditing, running or removing tests.** Follow its authoring and retention rules and [docs/testing.md](docs/testing.md).
 
-**Test Canonry logic and data.** Name the wrong result, bad input, permission failure or broken transition. Extend the strongest owner check. Prefer one independent invariant over repeated examples. Prove supported pure rules with `pnpm prove`, generate inputs with `fast-check`, and exercise each distinct SQL, HTTP or UI behavior once. See [proof limits](docs/testing.md#invariants-and-proofs).
-
-Product tests must not run Git, npm, pnpm, builds or linters, or simulate CI and release failures. Keep infrastructure checks in their owning workflows.
-
-For fresh Vitest databases use `createTestDatabase` in `packages/db/test/fixture.ts`. For migration, upgrade and restart behavior use the real client and migrations.
-
-Every non-trivial product change needs coverage. Reuse existing tests when they already catch the failure.
-
+- Every non-trivial product change needs coverage. Name the wrong result, invalid input, permission error or broken transition. Find and extend the strongest existing check first.
+- Prefer one independent invariant. Use `pnpm prove` for supported pure rules and seeded `fast-check` for larger domains. Keep real SQL, HTTP and UI checks for distinct behavior.
+- One expensive operation per scenario. Assert related fields on one result. Reuse resettable fixtures. Use `createTestDatabase` for fresh DBs and real clients for migrations, upgrades and restarts.
+- In review, explain each extra setup, request, render or fork. Never weaken isolation or skip coverage to clear a guard.
+- Keep Git, package managers, builds, linters and simulated CI or release failures out of product tests. Infrastructure checks belong in their workflows.
 - Test the public API of each module, not internals. Cover the happy path plus meaningful edge cases (invalid input, env var overrides, error handling).
 - **Test boundary matchers with data as STORED, not idealized.** Check how a column is actually populated before matching on it (project upsert/apply store `canonicalDomain` raw — full URLs and mixed case included) and use the canonical helpers (`hostOf`, `normalizeQueryText`). A clean-fixture-only suite passes while production values miss the match.
 - **Test default-value propagation end-to-end.** When a stored default (e.g. a project's `defaultLocation`) feeds another feature (run creation), exercise the full path with no explicit override — not just "the default is stored" and "the consumer accepts a value".

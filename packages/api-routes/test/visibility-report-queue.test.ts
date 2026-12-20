@@ -7,16 +7,16 @@ import { join } from 'node:path'
 import process from 'node:process'
 import type { Worker } from 'node:worker_threads'
 import { expect, it } from 'vitest'
-import { createClient, migrate, projects, readerFile } from '@canonry/canonry-db'
+import { projects, readerFile } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import { VisibilityReportQueue } from '../src/visibility-report-queue.js'
 
 it('drops disconnected waiters and never follows a reused name to a different project', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'canonry-report-queue-'))
-  const db = createClient(join(dir, 'report.db'))
+  const db = createTestDatabase(join(dir, 'report.db'))
   const queue = new VisibilityReportQueue(readerFile(db)!)
   const response = () => new ServerResponse(new IncomingMessage(new Socket()))
   try {
-    migrate(db)
     const now = '2026-09-01T12:00:00.000Z'
     const name = 'northstar'
     db.insert(projects).values({
@@ -42,15 +42,18 @@ it('drops disconnected waiters and never follows a reused name to a different pr
     await Promise.all(waiting)
     await expect(subsequent).resolves.toMatchObject({ selection: { run: { id: null } } })
   } finally {
-    await queue.close()
-    db.$client.close()
-    rmSync(dir, { recursive: true, force: true })
+    try {
+      await queue.close()
+    } finally {
+      db.$client.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
   }
 }, 15_000)
 
 it('attributes worker failure logs to the failing request scope instead of the request that booted the worker', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'canonry-report-queue-als-'))
-  const db = createClient(join(dir, 'report.db'))
+  const db = createTestDatabase(join(dir, 'report.db'))
   const als = new AsyncLocalStorage<string>()
   const logged: Array<{ scope: string | undefined; reason: unknown }> = []
   const queue = new VisibilityReportQueue(readerFile(db)!, {
@@ -58,7 +61,6 @@ it('attributes worker failure logs to the failing request scope instead of the r
   })
   const response = () => new ServerResponse(new IncomingMessage(new Socket()))
   try {
-    migrate(db)
     const now = '2026-09-01T12:00:00.000Z'
     db.insert(projects).values({
       id: 'current', name: 'northstar', displayName: 'Northstar', canonicalDomain: 'northstar.example',
@@ -82,8 +84,11 @@ it('attributes worker failure logs to the failing request scope instead of the r
     await expect(second).rejects.toMatchObject({ code: 'INTERNAL_ERROR', statusCode: 500 })
     expect(logged).toEqual([{ scope: 'req-2', reason: 'worker-exit' }])
   } finally {
-    await queue.close()
-    db.$client.close()
-    rmSync(dir, { recursive: true, force: true })
+    try {
+      await queue.close()
+    } finally {
+      db.$client.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
   }
 }, 15_000)

@@ -6,6 +6,9 @@ Source of truth for `AGENTS.md` “Lint Guards (Critical)” summary. Lint runs 
 
 | Guard | Scope | Bans |
 |---|---|---|
+| `canonry-guards/no-duplicate-test` | App and package tests and helpers | Repeated zero-argument arrow callbacks with literal test titles in the same block, or duplicate primitive inputs and tuples in inline `it.each` tables. Extend the existing check. |
+| `canonry-guards/no-product-test-tools` | App and package tests and helpers | Starting Git, package managers, builds or linters via `child_process` with a recognizable command. Keep tool checks in release jobs or the opt-in tooling suite. |
+| `canonry-guards/no-fresh-test-migrations` | App and package tests and helpers outside `packages/db/test` and the standalone MCP gateway fixture | Importing `migrate` directly from `@canonry/canonry-db` without `MIGRATION_VERSIONS` for a historical upgrade. Use `createTestDatabase()` for a fresh SQLite fixture. |
 | `canonry-vocabulary/no-banned-metric-literal` | `packages/canonry/src/commands`, `…/cli-commands`, `packages/api-routes/src`, `apps/web/src`, `packages/contracts/src/visibility-display.ts` | Legacy/conflated AEO metric literals ("Vocabulary (Critical)" rule 7) |
 | `canonry-vocabulary/no-question-ui-copy` | `apps/web/src`, `packages/contracts/src/visibility-display.ts` | "question" in UI copy ("Query vs question") |
 | `canonry-vocabulary/no-retired-feature-name` | `apps/web/src`, `packages/contracts/src/visibility-display.ts` | The retired names Site Health, Technical AEO, technical audit and Page health, a bare "Agent Readiness scan", "site scan" and "Map site", in UI copy — the feature is Agent Readiness and one run is an Agent Readiness audit scan |

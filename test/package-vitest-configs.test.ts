@@ -87,6 +87,20 @@ test('vitest started at the repository root gives every project the shared setup
   const expected = testedDirs.flatMap(dir => fs.globSync('test/**/*.test.{ts,tsx}', { cwd: dir }).map(file => path.resolve(dir, file)))
   expect(specs.map(spec => path.resolve(spec.moduleId)).sort()).toEqual(expected.sort())
 
+  // Exercise the configured guard without spawning a worker. The same CLI
+  // file must pass in its shared pool and fail if assigned a fresh process.
+  async function checkAssignments(assignments: typeof specs) {
+    for (const reporter of vitest.config.reporters) {
+      if (!Array.isArray(reporter)) await reporter.onTestRunStart?.(assignments)
+    }
+  }
+  await checkAssignments(specs)
+  const isolated = specs.find(spec => path.resolve(spec.moduleId) === path.join(repoRoot, 'packages/canonry/test/execute-site-audit.test.ts'))!
+  const moved = 'packages/canonry/test/cli-fields-list.test.ts'
+  await expect(checkAssignments([isolated.project.createSpecification(path.join(repoRoot, moved))])).rejects.toMatchObject({
+    code: 'UNREVIEWED_TEST_FORK', message: expect.stringContaining(moved),
+  })
+
   function workers(file: string) {
     return specs.filter(spec => path.resolve(spec.moduleId) === path.join(repoRoot, file))
       .map(({ project }) => [project.config.pool, project.config.isolate])

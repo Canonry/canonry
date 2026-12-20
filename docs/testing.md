@@ -42,6 +42,22 @@ of product tests. The push hooks and release workflows run their own checks.
 `pnpm test:tooling` is an optional command for work on the repository tools
 in `test/`. To check one tool, pass its test path to that command.
 
+### Preventing repeated work
+
+Before adding a case, find the closest test of the production operation.
+If the input, state and permission are unchanged, add the assertion to that
+result. For example, check a report's totals, per-event labels and exclusions
+on one response. Keep a second request to prove a retry is idempotent or
+a different credential cannot read the report.
+
+`pnpm check`, staged lint and workspace lint flag duplicate sibling test
+callbacks, repeated literal table inputs, direct launches of developer tools
+and fresh migration imports. [Lint guards](GUARDS.md) describes their scope.
+Static checks cannot infer that two different helpers reach the same route.
+In review name the failure, the existing check you extended, and why each
+extra expensive operation is necessary. Use existing timings or the planned
+final run. Never repeat verification just to collect timing data.
+
 ## Invariants and proofs
 
 For a small decision table, enumerate the input states once and compare the
@@ -115,6 +131,14 @@ visibility, concurrent readers, external files and mutable server state that
 cannot be reset. Await in-flight work before rolling back.
 
 ### Shared workers
+
+Before starting workers, the root runner checks the resolved pool of every
+selected file. A new isolated fork fails with `UNREVIEWED_TEST_FORK`. Prefer
+a scoped spy with teardown, or use a fresh VM when module state must be
+private. If a real process is essential, document the reproduced failure
+and exact file in `test-setup/workers.ts`. Never weaken isolation to clear
+the check. Keep the root reporter in verification and CI. Overriding the
+reporter or starting inside a package bypasses this workspace check.
 
 The root test run shares Vite transforms across Node projects. Each project keeps its own discovery directory. A workspace or package environment file keeps the affected projects on separate Vite servers.
 

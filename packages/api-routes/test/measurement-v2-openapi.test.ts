@@ -1,6 +1,6 @@
 import Fastify from 'fastify'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { createClient, migrate } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import { apiRoutes } from '../src/index.js'
 
 interface SpecParameter {
@@ -35,17 +35,19 @@ const OVERVIEW_SORTS = [
 describe('advanced measurement v2 openapi surface', () => {
   let document: Spec
   beforeAll(async () => {
-    const db = createClient(':memory:')
+    const db = createTestDatabase()
     const app = Fastify()
     try {
-      migrate(db)
       app.register(apiRoutes, { db, skipAuth: true })
       const response = await app.inject({ method: 'GET', url: '/api/v1/openapi.json' })
       expect(response.statusCode).toBe(200)
       document = response.json() as Spec
     } finally {
-      await app.close()
-      db.$client.close()
+      try {
+        await app.close()
+      } finally {
+        db.$client.close()
+      }
     }
   })
 

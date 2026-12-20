@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { configDefaults, defineConfig } from 'vitest/config'
-import { aggregateDefaults, isolatedTests, testFiles } from './test-setup/workers.js'
+import { aggregateDefaults, assertReviewedForks, isolatedTests, testFiles } from './test-setup/workers.js'
 
 /**
  * Workspace-level vitest config — defines every package + app as a
@@ -140,11 +140,13 @@ function nodeProjects(name: string, root: string) {
   if (mocking.length === 0) return [{ test: { ...base, name, isolate: false } }]
   // The upload tests substitute guarded fetch at import time. A fresh VM
   // graph preserves that boundary. Native module mocks still use forks.
-  const vm = name === 'api-routes' && mocking.every(file =>
-    file === 'test/webflow.test.ts' || file === 'test/webflow-authorization.test.ts')
+  const vm = mocking.filter(file => name === 'api-routes'
+    && (file === 'test/webflow.test.ts' || file === 'test/webflow-authorization.test.ts'))
+  const forks = mocking.filter(file => !vm.includes(file))
   return [
     { test: { ...base, name: `${name}:shared`, isolate: false, exclude: [...configDefaults.exclude, ...mocking] } },
-    { test: { ...base, name: `${name}:isolated`, include: mocking, pool: vm ? 'vmForks' as const : 'forks' as const } },
+    ...(vm.length ? [{ test: { ...base, name: `${name}:isolated`, include: vm, pool: 'vmForks' as const } }] : []),
+    ...(forks.length ? [{ test: { ...base, name: vm.length ? `${name}:forks` : `${name}:isolated`, include: forks, pool: 'forks' as const } }] : []),
   ]
 }
 
@@ -154,6 +156,9 @@ export default defineConfig({
     // Node's NODE_DISABLE_COMPILE_CACHE opt-out. Vitest disables it for coverage.
     env: { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE ?? path.resolve(import.meta.dirname, '.tmp/test-compilation/node') },
     reporters: [...configDefaults.reporters, {
+      onTestRunStart(specs) {
+        assertReviewedForks(import.meta.dirname, specs)
+      },
       onTestRunEnd(modules) {
         if (modules.length < 10 && process.env.CANONRY_TEST_TIMINGS !== '1') return
         const timings = modules.map(file => {

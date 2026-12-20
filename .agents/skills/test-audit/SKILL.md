@@ -46,6 +46,14 @@ related fields on the same response. Keep separate calls for a transition,
 concurrency, or a materially different input. Avoid one test per constant,
 fixture row, flag or layer when they all exercise the same behavior.
 
+For a test diff, compare the number of database setups, server starts,
+requests, renders and isolated workers before and after. Count from the
+changed code and existing timing evidence. Do not start another full run
+to gather counts. In the handoff identify the regression, the existing
+test extended and why any extra work needs a separate scenario. Reject a
+second fixture that only checks another field of the same result. Keep
+separate controls for distinct permissions and state transitions.
+
 Product tests must not start Git, npm, pnpm, builds or linters, mirror
 workflows, or simulate infrastructure outages. Hooks and release jobs own
 their checks. Existing root tooling checks are opt-in for work on the

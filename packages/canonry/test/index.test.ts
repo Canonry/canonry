@@ -13,7 +13,6 @@ import {
   adsActivationGrants,
   apiKeys,
   auditLog,
-  migrate,
   projects,
 } from '@canonry/canonry-db'
 import { bootstrapCommand } from '../src/commands/bootstrap.js'
@@ -492,10 +491,9 @@ describe('canonry', () => {
 
     const configPath = path.join(tmpDir, 'config.yaml')
     const dbPath = path.join(tmpDir, 'test.db')
-    let db = databaseModule.createClient(dbPath)
+    let db = createTestDatabase(dbPath)
     let app: Awaited<ReturnType<typeof createServer>> | undefined
     try {
-      migrate(db)
       const startupKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
       const liveKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
       for (const rawKey of [startupKey, liveKey]) {
