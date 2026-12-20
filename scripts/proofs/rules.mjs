@@ -107,7 +107,7 @@ export const rules = [
     'trailing !== null && prior !== null ? outcome === trailing - prior : true',
     'trailing !== null && prior !== null ? (outcome > 0) === (trailing > prior) : true',
     'trailing !== null && prior !== null ? (outcome === 0) === (trailing === prior) : true',
-  ], { output: 'number | null' }),
+  ], { id: 'gscPeriodDifference', output: 'number | null' }),
   rule(routes + 'analytics.ts', 'bucketSizeForSpan', [
     '(outcome === 1) === (spanDays <= 14)',
     '(outcome === 7) === (spanDays > 14 && spanDays <= 60)',

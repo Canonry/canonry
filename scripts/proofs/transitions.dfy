@@ -52,13 +52,13 @@ ghost function ExpectedEvidence(xs: seq<AnswerRow>, r: AnswerRow, pairOnly: bool
   else if Reported(xs, r, pairOnly, false) then Some(false) else None
 }
 
-ghost function LastCitation(xs: seq<AnswerRow>, r: AnswerRow): Option<string>
+ghost function LastMarketCitation(xs: seq<AnswerRow>, r: AnswerRow): Option<string>
   decreases |xs|
 {
   if |xs| == 0 then None else
   var row := xs[|xs|-1];
   if row.cited == Some(true) && SameBasket(row, r) && row.provider == r.provider
-    then row.citationUrl else LastCitation(xs[..|xs|-1], r)
+    then row.citationUrl else LastMarketCitation(xs[..|xs|-1], r)
 }
 
 ghost predicate CitedAnywhere(xs: seq<AnswerRow>, r: AnswerRow, pair: bool) {
@@ -71,7 +71,7 @@ lemma TransitionBaseline(xs: seq<AnswerRow>, r: AnswerRow)
   ensures EvidenceAt(PriorAnswers(xs).pairs, snapshotKey(r)) == ExpectedEvidence(xs, r, true)
   ensures (r.query in PriorAnswers(xs).citedQueries) == CitedAnywhere(xs, r, false)
   ensures (queryProviderKey(r) in PriorAnswers(xs).citedPairs) == CitedAnywhere(xs, r, true)
-  ensures PreviousUrl(PriorAnswers(xs).urls, snapshotKey(r)) == LastCitation(xs, r)
+  ensures PreviousUrl(PriorAnswers(xs).urls, snapshotKey(r)) == LastMarketCitation(xs, r)
   decreases |xs|
 {
   if |xs| > 0 {
@@ -113,7 +113,7 @@ lemma CitationEvents(xs: seq<AnswerRow>, r: AnswerRow, now: SweepId, earlier: Sw
     var sibling := CitedAnywhere(xs, r, false);
     e.gain == (if cited && miss && id !in changed then Some(GainRow(r.query, r.provider, r.citationUrl, r.snippet, now.runId)) else None) &&
     e.loss == (if same && r.cited == Some(false) && Reported(xs, r, true, true) && !CitedAnywhere(rows, r, true) && id !in changed
-      then Some(LossRow(r.query, r.provider, LastCitation(xs, r), earlier.runId, now.runId)) else None) &&
+      then Some(LossRow(r.query, r.provider, LastMarketCitation(xs, r), earlier.runId, now.runId)) else None) &&
     e.first == (if newCitation && Reported(xs, r, false, false) && !sibling then Some(started) else None) &&
     e.pickup == (if newCitation && miss && sibling then Some(started) else None) &&
     e.changed == (if e.gain.Some? || e.loss.Some? then changed + {id} else changed) &&

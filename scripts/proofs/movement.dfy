@@ -169,11 +169,11 @@ lemma MovementReversal(now: set<GaugeRow>, prior: set<GaugeRow>, opts: MovementO
 // to the other signal, repeated answers, provider overlap and ordering.
 lemma MovementIndependence(now: set<GaugeRow>, prior: set<GaugeRow>, otherNow: set<GaugeRow>,
                            otherPrior: set<GaugeRow>, opts: MovementOptions, mentions: bool)
-  ensures (prior == {} <==> otherPrior == {}) &&
+  ensures ((prior == {} <==> otherPrior == {}) &&
     MovementActive(now, mentions) == MovementActive(otherNow, mentions) &&
     MovementActive(prior, mentions) == MovementActive(otherPrior, mentions) &&
     MovementObserved(now, mentions) == MovementObserved(otherNow, mentions) &&
-    MovementObserved(prior, mentions) == MovementObserved(otherPrior, mentions) ==>
+    MovementObserved(prior, mentions) == MovementObserved(otherPrior, mentions)) ==>
       MovementResult(now, prior, opts, mentions) == MovementResult(otherNow, otherPrior, opts, mentions)
 {
   MovementSignals(now, prior, opts, mentions);
