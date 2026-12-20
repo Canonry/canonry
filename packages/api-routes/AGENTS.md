@@ -409,16 +409,16 @@ The pattern:
 
 `test/openapi-contract.test.ts` requires every registered schema to be referenced by a route.
 
-`rawJsonResponse(..., looseObjectSchema)` is **capped** by the test
-`packages/api-routes/test/no-new-loose-routes.test.ts` — the current count is
-the high-water mark, and CI fails if it grows. To add an endpoint without a
-schema you'd have to raise the cap, which is reviewable as a deliberate
-decision. Don't.
+When you type a loose response, lower the corresponding object or array
+limit in `test/no-new-loose-routes.test.ts`. New routes must use typed DTOs.
 
-For existing loose endpoints that you're typing for the first time, the same
-test's TODO-comment cap will go DOWN by one as you remove the `// TODO: Add
-`XxxDto` Zod schema in contracts.` placeholder. Drive both numbers toward 0
-incrementally.
+### Route tests
+
+Exercise the route with stored data. Never copy its filter, validation or
+calculation into a test helper. Reuse one request for related assertions.
+Make a second request only when the input, permissions or state change.
+Keep a control that distinguishes the correct result from the original bug,
+such as an explicit date range outside a populated sync window.
 
 ### Event callbacks
 
