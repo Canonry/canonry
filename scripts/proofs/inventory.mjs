@@ -34,6 +34,7 @@ import { slotRules } from './slots.mjs'
 import { rawStorage } from './stream-size.mjs'
 import { sumSites } from './sum-sites.mjs'
 import { transitionRules } from './transitions.mjs'
+import { schemaProof } from './relations.mjs'
 import { phpBodies } from './php.mjs'
 import { wordpressClaims } from './wordpress.mjs'
 import { translate } from './translate.mjs'
@@ -84,11 +85,13 @@ register([
 // Bind the extracted methods and anonymous handlers to the exact nodes in
 // this checkout. An unrelated callback on the same line must stay unmarked.
 const { clients, operations } = verifyClient()
-const cache = new Set()
-for (const { file, start } of cacheBindings(operations)) {
-  const key = file + '#' + start
-  assert.ok(!cache.has(key), 'Duplicate query binding ' + key)
-  cache.add(key)
+const bindings = new Map()
+for (const [model, sites] of [['sdk-cache', cacheBindings(operations)], ['schema', schemaProof().sites]]) {
+  for (const { file, start } of sites) {
+    const key = file + '#' + start
+    assert.ok(!bindings.has(key), 'Duplicate binding ' + key)
+    bindings.set(key, model)
+  }
 }
 const comparisons = new Map(lexicalSites().map(({ file, start, keys }) => [file + '#' + start, keys]))
 const folds = new Map()
@@ -110,7 +113,8 @@ function describe(tree, file) {
       const models = declaration ? registered.get(key) ?? [] : []
       if (models.length) registered.delete(key)
       const handlerKey = file + '#' + node.getStart(tree)
-      if (cache.delete(handlerKey)) models.push('sdk-cache')
+      const binding = bindings.get(handlerKey)
+      if (bindings.delete(handlerKey)) models.push(binding)
       const tool = handlers.get(handlerKey)
       const ordering = comparisons.get(handlerKey)
       const fold = folds.get(handlerKey)
@@ -167,7 +171,7 @@ try {
 }
 assert.deepEqual([...registered.keys()], [], 'Missing registered function bodies')
 assert.equal(clients.size + handlers.size + operations.size, 0, 'Missing registered dispatch bodies')
-assert.equal(cache.size, 0, 'Missing generated query bindings')
+assert.equal(bindings.size, 0, 'Missing SDK or schema bindings')
 assert.equal(comparisons.size, 0, 'Missing registered sort callbacks')
 assert.equal(folds.size, 0, 'Missing registered array folds')
 const bodies = files.flatMap(file => file.bodies ?? [])

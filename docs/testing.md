@@ -327,6 +327,21 @@ check job settlement, write guards, retry eligibility and cursor advances by
 translating the supported query fragments into predicates over typed values.
 The route tests still check persistence and aggregation in SQLite.
 
+The [schema check](../scripts/proofs/relations.mjs) enumerates Drizzle tables,
+unique targets and foreign keys, then follows required links to a project
+for every non-null `project_id` except the runtime log correlation label.
+It checks declared types and nullability. It cannot prove that unrelated
+links agree on project identity or that historical rows are well formed.
+The migration test compares actual key tuples and delete actions, including
+composite keys, against the declarations. Partial index predicates and
+constraint enforcement on live connections are separate concerns.
+
+[Search Console checks](../scripts/proofs/api-windows.mjs) follow the emitted
+queries for query-day selection, legacy fallback, aggregation operands,
+ordering and page boundaries. They assume canonical dates, SQLite binary
+order and integer pagination. SQL rounding, returned rows and response
+mapping stay covered by stored-data checks.
+
 The [WordPress checks](../scripts/proofs/wordpress.mjs) parse the plugin with
 `php-parser` and follow the inputs to its SQL, row projection and cursor.
 They verify all eight combinations of cursor and date bounds, including tied

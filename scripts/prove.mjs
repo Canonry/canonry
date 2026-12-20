@@ -4,6 +4,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { availableParallelism, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { schemaProof } from './proofs/relations.mjs'
+import { apiWindowClaims } from './proofs/api-windows.mjs'
 import { aggregationProof, visibilityLemmas } from './proofs/aggregation.mjs'
 import { attributionLemmas, attributionProof } from './proofs/attribution.mjs'
 import { verifyCatalog } from './proofs/catalog.mjs'
@@ -55,12 +57,14 @@ assert.equal(obligations.size, rules.length, 'Duplicate proof names')
 const total = rules.reduce((sum, rule) => sum + rule.ensures.length, 0)
 console.log(`[prove] ${rules.length} production decisions, ${total} postconditions`)
 verifyCatalog()
+const schema = schemaProof()
+console.log(`[prove] ${schema.tables} tables, ${schema.indexes} indexes, ${schema.foreignKeys} foreign keys, ${schema.scoped} project paths`)
 const program = await translate(rules)
 const verifier = dafny()
 const refinements = scalarClaims(program, rules)
 console.log(`[prove] ${refinements.length} JS numeric refinements`)
 const claims = [
-  ...extraContractClaims(), ...webExtraClaims(),
+  ...apiWindowClaims(), ...extraContractClaims(), ...webExtraClaims(),
   ...contentClaims(), ...dashboardModeClaims(), ...dictionaryClaims(), ...dispatchClaims(), ...domClaims(), ...domainClaims(), ...exactSumClaims(), ...mismatchClaims(), ...modelKeyClaims(), ...numberClaims(), ...orderClaims(), ...refinements,
   ...readClaims(), ...referralClaims(), ...sweepOrderClaims(), ...trafficPathClaims(), ...trafficCursorClaims(), ...wordpressClaims(),
 ]
