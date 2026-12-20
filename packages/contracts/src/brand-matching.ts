@@ -415,7 +415,19 @@ export function matcherMatchesText(
   if (!text || matcher.keys.size === 0) return false
   const prepared = typeof text === 'string' ? prepareBrandMatchText(text) : text
   if (!prepared) return false
+  return preparedTextMatches(matcher, prepared, null)
+}
 
+/**
+ * {@link matcherMatchesText}'s walk over one prepared text. `inCapitals`, when
+ * given, replaces the text's own reading of case
+ * ({@link textContainsAnyBrandAliasInAnyCase}).
+ */
+function preparedTextMatches(
+  matcher: BrandAliasMatcher,
+  prepared: PreparedBrandMatchText,
+  inCapitals: InCapitals | null,
+): boolean {
   let possible = false
   for (const key of matcher.keys) {
     if (prepared.stripped.includes(key)) {
@@ -427,14 +439,14 @@ export function matcherMatchesText(
 
   const runs = wordsOfPreparedText(prepared)
   const { words, tight, hyphenTails } = runs
-  const inCapitals = capitalsInPlace(prepared, runs)
+  const capitals = inCapitals ?? capitalsInPlace(prepared, runs)
   for (let start = 0; start < words.length; start++) {
     let candidate = ''
     let loose = false
     for (let end = start; end < words.length; end++) {
       if (end > start && !tight[end]) loose = true
       candidate += words[end]
-      if (keyCounts(matcher, candidate, loose, hyphenTails, start, end, inCapitals)) return true
+      if (keyCounts(matcher, candidate, loose, hyphenTails, start, end, capitals)) return true
       if (candidate.length >= matcher.longest) break
     }
   }
@@ -626,4 +638,29 @@ export function textContainsAnyBrandAlias(
   aliases: readonly string[],
 ): boolean {
   return matcherMatchesText(compileBrandAliases(aliases), text)
+}
+
+/** Every case counts: the capitals rule never refuses a match. */
+const IN_ANY_CASE: InCapitals = () => true
+
+/**
+ * {@link textContainsAnyBrandAlias} with the capitals rule off: a short key at
+ * the end of a hyphenated word counts however it is written, so `Hyundai-Kia`
+ * holds `Kia`. Every other rule still holds: complete words, and tight joins
+ * for a short key.
+ *
+ * For comparing NAMES with names (do a competitor's own names already cover a
+ * name it could learn?), never answer prose. A learned name matches answers
+ * in any case once its key is 4 letters or longer, so a check that read
+ * capitals would let `kia.com` learn "Hyundai-Kia" and then count "the
+ * hyundai-kia group" for Kia, which the capitals rule refuses.
+ */
+export function textContainsAnyBrandAliasInAnyCase(
+  text: string | null | undefined,
+  aliases: readonly string[],
+): boolean {
+  const matcher = compileBrandAliases(aliases)
+  if (!text || matcher.keys.size === 0) return false
+  const prepared = prepareBrandMatchText(text)
+  return prepared !== null && preparedTextMatches(matcher, prepared, IN_ANY_CASE)
 }

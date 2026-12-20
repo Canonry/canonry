@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { MIN_BRAND_ALIAS_KEY_LENGTH, MIN_DOMAIN_BRAND_KEY_LENGTH, usableBrandAliases } from './answer-visibility.js'
-import { brandKeyFromText, brandWords, textContainsAnyBrandAlias } from './brand-matching.js'
+import { brandKeyFromText, brandWords, textContainsAnyBrandAliasInAnyCase } from './brand-matching.js'
 import { validationError } from './errors.js'
 import { brandLabelFromDomain, hostMatchesDomain, hostOf, normalizeCompetitorDomain, registrableDomain } from './url-normalize.js'
 
@@ -936,8 +936,8 @@ export function planCompetitorAutoAliases(
     if (alias.length > COMPETITOR_ALIAS_MAX_LENGTH) return drop('too-long')
     if (name.key.length < minKeyLength) return drop('too-short')
     if (entry.blocked.has(name.key)) return drop('blocked')
-    if (textContainsAnyBrandAlias(alias, entry.ownNames)) return drop('already-matched')
-    if (!stored && textContainsAnyBrandAlias(alias, entry.ownPinNames)) return drop('already-matched')
+    if (textContainsAnyBrandAliasInAnyCase(alias, entry.ownNames)) return drop('already-matched')
+    if (!stored && textContainsAnyBrandAliasInAnyCase(alias, entry.ownPinNames)) return drop('already-matched')
     const claim = overlappingName(name, projectNames)
     if (claim) return drop('project-brand', conflictingNameField(name, claim))
     for (let other = 0; other < prepared.length; other++) {
@@ -1008,11 +1008,11 @@ export function planCompetitorAutoAliases(
       if (storedKeys.has(name.key)) continue
       const rejection = baseRejection(index, alias, false)
       if (rejection) { drops.push({ order, drop: rejection }); continue }
-      if (textContainsAnyBrandAlias(alias, keptByEntry[index]!)) {
+      if (textContainsAnyBrandAliasInAnyCase(alias, keptByEntry[index]!)) {
         drops.push({ order, drop: { domain: entry.domain, alias, reason: 'already-matched', stored: false } })
         continue
       }
-      if (textContainsAnyBrandAlias(alias, acceptedHere)) {
+      if (textContainsAnyBrandAliasInAnyCase(alias, acceptedHere)) {
         drops.push({ order, drop: { domain: entry.domain, alias, reason: 'subsumed', stored: false } })
         continue
       }
@@ -1061,7 +1061,7 @@ export function planCompetitorAutoAliases(
     const names: string[] = []
     const placed = new Set<string>()
     for (const alias of keptByEntry[index]!) {
-      const covering = acceptedHere.find(candidate => textContainsAnyBrandAlias(alias, [candidate]))
+      const covering = acceptedHere.find(candidate => textContainsAnyBrandAliasInAnyCase(alias, [candidate]))
       if (!covering) {
         names.push(alias)
         continue
@@ -1080,7 +1080,7 @@ export function planCompetitorAutoAliases(
   const reviewDropped: CompetitorAutoAliasDrop[] = []
   const review = prepared.map((entry, index) => entry.review.filter((alias) => {
     const rejection = baseRejection(index, alias, false, MIN_BRAND_ALIAS_KEY_LENGTH)
-      ?? (textContainsAnyBrandAlias(alias, competitors[index]!.autoAliases)
+      ?? (textContainsAnyBrandAliasInAnyCase(alias, competitors[index]!.autoAliases)
         ? { domain: entry.domain, alias, reason: 'already-matched' as const, stored: false }
         : null)
     if (rejection) reviewDropped.push(rejection)
