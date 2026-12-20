@@ -5,6 +5,7 @@ import { availableParallelism, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { aggregationProof } from './proofs/aggregation.mjs'
+import { attributionLemmas, attributionProof } from './proofs/attribution.mjs'
 import { verifyCatalog } from './proofs/catalog.mjs'
 import { contentClaims } from './proofs/content.mjs'
 import { countSites } from './proofs/count-sites.mjs'
@@ -18,8 +19,10 @@ import { lexicalProof } from './proofs/lexical-order.mjs'
 import { locationHistoryProof } from './proofs/location-history.mjs'
 import { mentionLemmas, mentionProof } from './proofs/mention.mjs'
 import { metricsProof } from './proofs/metrics.mjs'
+import { modelEvidenceLemmas, modelEvidenceProof } from './proofs/model-evidence.mjs'
 import { modelHistoryProof } from './proofs/model-history.mjs'
 import { modelKeyClaims } from './proofs/model-key.mjs'
+import { mismatchClaims } from './proofs/model-mismatch.mjs'
 import { movementLemmas, movementProof } from './proofs/movement.mjs'
 import { numberClaims } from './proofs/numbers.mjs'
 import { orderClaims } from './proofs/order.mjs'
@@ -51,7 +54,7 @@ const verifier = dafny()
 const refinements = scalarClaims(program, rules)
 console.log(`[prove] ${refinements.length} JS numeric refinements`)
 const claims = [
-  ...contentClaims(), ...dashboardModeClaims(), ...domClaims(), ...exactSumClaims(), ...modelKeyClaims(), ...numberClaims(), ...orderClaims(), ...refinements,
+  ...contentClaims(), ...dashboardModeClaims(), ...domClaims(), ...exactSumClaims(), ...mismatchClaims(), ...modelKeyClaims(), ...numberClaims(), ...orderClaims(), ...refinements,
   ...readClaims(), ...referralClaims(), ...sweepOrderClaims(), ...trafficPathClaims(), ...trafficCursorClaims(),
 ]
 const compiler = fileURLToPath(new URL('../node_modules/lemmascript/tools/dist/lsc.js', import.meta.url))
@@ -78,7 +81,7 @@ async function proveHistories(cwd) {
   console.log(`[prove] ${sums.length} sum projections and ${counts.length} filter counts`)
   const histories = [
     readFileSync(new URL('./proofs/array-folds.dfy', import.meta.url), 'utf8'),
-    streamSizeProof(), planPresenceProof(),
+    streamSizeProof(), planPresenceProof(), attributionProof(), modelEvidenceProof(),
     aggregationProof(), healthProof(), lexical.program, locationHistoryProof(), metricsProof(), modelHistoryProof(),
     mentionProof(), movementProof(), providerTotalsProof(), slotProof(), streakProof(), transitionProof(), rivalProof(),
   ].join('\n')
@@ -87,6 +90,7 @@ async function proveHistories(cwd) {
     'CitationHistories', 'IndependentSignals', 'QueryHistories', 'ConsecutiveRuns', 'RunReduction', 'AppendGapRow', 'GapRows', 'GapPublication', 'DuplicateAnswers', 'QueryTotals', 'MapReduction', 'GaugeInputs',
     'HealthPairCounts', 'HealthPartition', 'HealthProviderTotals', 'HealthRates', 'HealthTrends',
     'SlotIdentity', 'SlotEvidence', 'SlotPartition',
+    ...attributionLemmas, ...modelEvidenceLemmas,
     ...lexical.lemmas, ...mentionLemmas, ...movementLemmas, ...providerTotalsLemmas, ...rivalLemmas,
     'AnswerKeys', 'TransitionBaseline', 'CurrentCitations', 'CitationEvents', 'MarketIdentity',
     'TimelineBaselines', 'TimelinePoints', 'TimelineScopes', 'ModelBaselines', 'ModelChanges',

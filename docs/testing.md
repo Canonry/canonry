@@ -204,6 +204,18 @@ can use the live query set. One field alone fails before the manifest parser.
 These checks trust SQL null preservation, standard string normalization,
 JSON tuples and Map/Set semantics. SQLite reads, damaged manifests and fill jobs keep runtime tests.
 
+The [model evidence proofs](../scripts/proofs/model-evidence.dfy) check
+known, missing and mixed observations, equality and monthly continuity. IDs
+have ranks in default JavaScript string order after trimming. The
+[attribution proof](../scripts/proofs/attribution.dfy) starts with grouped,
+ordered sweeps. It checks which provider observations to compare, the first
+transition from an anchor, the latest state, the exact retained suffix of
+changes and the full count. It takes classification, equality and bucket
+assignment as inputs. [Substitution checks](../scripts/proofs/model-mismatch.mjs)
+require both observations to be known and from the same sweep. They check
+the month and day bounds after a native suffix match. Route checks still
+cover grouping, query scope, stored timestamps and raw served IDs.
+
 The [model key checks](../scripts/proofs/model-key.mjs) follow the provider
 and nullable model into scores, trends and timeline groups. They check the
 legacy label owner and collision fallback, assuming standard JSON tuple

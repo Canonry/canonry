@@ -6,6 +6,9 @@ import { globSync } from 'node:fs'
 import { resolve, sep } from 'node:path'
 import * as ts from 'typescript/ast'
 import { API } from 'typescript/sync'
+import { attributionRules } from './attribution.mjs'
+import { modelEvidenceRules } from './model-evidence.mjs'
+import { mismatchRules } from './model-mismatch.mjs'
 import { verifyClient } from './client.mjs'
 import { contentRules } from './content.mjs'
 import { countSites } from './count-sites.mjs'
@@ -45,6 +48,9 @@ register(movementRules, 'history')
 register(providerTotalsRules, 'history')
 register(rivalRules, 'history')
 register(slotRules, 'slots')
+register(attributionRules, 'attribution')
+register(modelEvidenceRules, 'model-evidence')
+register(mismatchRules, 'model-mismatch')
 register([rawStorage], 'stream-bytes')
 register(transitionRules, 'history')
 register(numberRules, 'binary64')
