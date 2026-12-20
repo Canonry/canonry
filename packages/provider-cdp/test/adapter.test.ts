@@ -74,10 +74,13 @@ describe('cdpChatgptAdapter.normalizeResult', () => {
     const result = cdpChatgptAdapter.normalizeResult({
       ...browser,
       rawResponse: { answerText: 'Try this guide.' },
-      groundingSources: [{ uri: 'not-a-url', title: 'other.org - Coffee in Brooklyn' }],
+      groundingSources: [
+        { uri: 'not-a-url', title: 'brooklyn-coffee.org - Coffee in Brooklyn' },
+        { uri: 'not-a-url', title: 'openai.com - ChatGPT' },
+      ],
       searchQueries: ['best coffee NYC'],
     })
-    expect(result.citedDomains).toEqual(['other.org'])
+    expect(result.citedDomains).toEqual(['brooklyn-coffee.org'])
   })
 
   it('preserves answer text without sources and defaults missing text to empty', () => {
