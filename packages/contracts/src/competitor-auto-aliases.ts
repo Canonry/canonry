@@ -5,6 +5,7 @@ import { MIN_BRAND_ALIAS_KEY_LENGTH, MIN_DOMAIN_BRAND_KEY_LENGTH } from './answe
 import {
   aliasOccurrencesAsWritten,
   brandKeyFromText,
+  brandKeyLength,
   brandWords,
   compileBrandAliases,
   matchedAliasKeys,
@@ -379,10 +380,10 @@ function wordsSpellLabel(words: readonly string[], labelKey: string): boolean {
  */
 function wordsCoverLabel(words: readonly string[], labelKey: string, opening: number, identityLabelKeys: readonly string[]): boolean {
   const usable = [...new Set(words)]
-    .filter(word => word.length >= 3 && !NAME_CONNECTOR_WORDS.has(word) && !LEGAL_SUFFIX_KEYS.includes(word))
-    .sort((left, right) => right.length - left.length)
+    .filter(word => brandKeyLength(word) >= 3 && !NAME_CONNECTOR_WORDS.has(word) && !LEGAL_SUFFIX_KEYS.includes(word))
+    .sort((left, right) => brandKeyLength(right) - brandKeyLength(left))
   const distinctive = (word: string): boolean =>
-    word.length >= 4 && identityLabelKeys.filter(key => key.includes(word)).length < 2
+    brandKeyLength(word) >= 4 && identityLabelKeys.filter(key => key.includes(word)).length < 2
   for (const opener of usable) {
     if (!labelKey.startsWith(opener, opening)) continue
     const placed = [opener]
@@ -392,7 +393,8 @@ function wordsCoverLabel(words: readonly string[], labelKey: string, opening: nu
       placed.push(next)
       end += next.length
     }
-    if (placed.length < 2 || (end - opening) * 2 < labelKey.length) continue
+    // Offsets into the string are UTF-16 indices. Coverage is in letters.
+    if (placed.length < 2 || brandKeyLength(labelKey.slice(opening, end)) * 2 < brandKeyLength(labelKey)) continue
     if (placed.some(distinctive)) return true
   }
   return false
@@ -409,7 +411,7 @@ function isSubsequence(needle: string, haystack: string): boolean {
 
 function withoutLegalSuffix(key: string): string {
   for (const suffix of LEGAL_SUFFIX_KEYS) {
-    if (key.length > suffix.length + 3 && key.endsWith(suffix)) return key.slice(0, -suffix.length)
+    if (key.endsWith(suffix) && brandKeyLength(key) > suffix.length + 3) return key.slice(0, -suffix.length)
   }
   return key
 }
@@ -464,15 +466,16 @@ export function hasDomainLabelAffinity(
   const multiWord = words.filter(word => !NAME_CONNECTOR_WORDS.has(word) && !LEGAL_SUFFIX_KEYS.includes(word)).length >= 2
   const openings = [0, ...LABEL_LEAD_WORDS.filter(lead => labelKey.length > lead.length && labelKey.startsWith(lead)).map(lead => lead.length)]
   for (const opening of openings) {
-    if (multiWord && labelKey.startsWith(nameKey, opening) && nameKey.length * 2 >= labelKey.length) return true
+    if (multiWord && labelKey.startsWith(nameKey, opening) && brandKeyLength(nameKey) * 2 >= brandKeyLength(labelKey)) return true
     if (wordsCoverLabel(words, labelKey, opening, identityLabelKeys)) return true
   }
   if (!multiWord) return false
   const core = withoutLegalSuffix(nameKey)
-  if (core.length < 4 || !isSubsequence(core, labelKey)) return false
-  if (core.slice(0, 4) === labelKey.slice(0, 4)) return true
+  const prefix = [...core].slice(0, 4)
+  if (prefix.length < 4 || !isSubsequence(core, labelKey)) return false
+  if (labelKey.startsWith(prefix.join(''))) return true
   const firstWord = brandKeyFromText(name.trim().split(/\s+/)[0] ?? '')
-  return firstWord.length >= 3 && labelKey.startsWith(firstWord)
+  return brandKeyLength(firstWord) >= 3 && labelKey.startsWith(firstWord)
 }
 
 /** `[Name](https://site.example/...)`, or a link whose target is a bare host (`[Name](site.example)`). */
@@ -980,14 +983,14 @@ export function createAutoAliasAccumulator(input: {
         const names = anchor.kind === 'name' ? [cleanBusinessNameCandidate(anchor.text)] : extractBusinessNameCandidates(anchor.text)
         for (const name of names) {
           const key = brandKeyFromText(name)
-          if (key.length < MIN_BRAND_ALIAS_KEY_LENGTH) continue
+          if (brandKeyLength(key) < MIN_BRAND_ALIAS_KEY_LENGTH) continue
           for (const index of matched) recordPair(key, name, index, answer, anchor.via)
         }
       }
       if (cited.length > 0) {
         for (const name of extractBusinessNameCandidates(answer.answerText)) {
           const key = brandKeyFromText(name)
-          if (key.length < MIN_BRAND_ALIAS_KEY_LENGTH) continue
+          if (brandKeyLength(key) < MIN_BRAND_ALIAS_KEY_LENGTH) continue
           let byCompetitor = cooccurrences.get(key)
           if (!byCompetitor) cooccurrences.set(key, byCompetitor = new Map<number, Set<string>>())
           for (const index of cited) {
@@ -1068,7 +1071,7 @@ function candidateRejection(evidence: AutoAliasEvidence): AutoAliasCandidateReje
 function passingStatus(evidence: AutoAliasEvidence): 'apply' | 'needs-approval' | 'no-label-affinity' | null {
   if (evidence.rejection !== null) return null
   if (!evidence.labelAffinity) return 'no-label-affinity'
-  if (evidence.key.length < AUTO_ALIAS_MIN_KEY_LENGTH) return 'needs-approval'
+  if (brandKeyLength(evidence.key) < AUTO_ALIAS_MIN_KEY_LENGTH) return 'needs-approval'
   return 'apply'
 }
 

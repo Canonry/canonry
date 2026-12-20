@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { MIN_BRAND_ALIAS_KEY_LENGTH, MIN_DOMAIN_BRAND_KEY_LENGTH, usableBrandAliases } from './answer-visibility.js'
-import { brandKeyFromText, textContainsAnyBrandAlias, textContainsBrandAlias } from './brand-matching.js'
+import { brandKeyFromText, brandKeyLength, textContainsAnyBrandAlias, textContainsBrandAlias } from './brand-matching.js'
 import { validationError } from './errors.js'
 import { asRecord } from './record.js'
 import { brandLabelFromDomain, hostMatchesDomain, hostOf, normalizeCompetitorDomain, registrableDomain } from './url-normalize.js'
@@ -110,7 +110,7 @@ export function competitorAutoAliasNames(competitor: CompetitorIdentityInput): s
 export function competitorNameAliases(competitor: CompetitorIdentityInput): string[] {
   const label = brandLabelFromDomain(competitor.domain)
   return usableBrandAliases([
-    ...(brandKeyFromText(label).length >= MIN_DOMAIN_BRAND_KEY_LENGTH ? [label] : []),
+    ...(brandKeyLength(brandKeyFromText(label)) >= MIN_DOMAIN_BRAND_KEY_LENGTH ? [label] : []),
     ...competitorIdentityAliases(competitor),
   ])
 }
@@ -865,7 +865,7 @@ export function planCompetitorAutoAliases(
     const drop = (reason: CompetitorAutoAliasDropReason, extra: Partial<CompetitorAutoAliasDrop> = {}): CompetitorAutoAliasDrop =>
       ({ domain: entry.domain, alias, reason, stored, ...extra })
     if (alias.length > COMPETITOR_ALIAS_MAX_LENGTH) return drop('too-long')
-    if (name.key.length < minKeyLength) return drop('too-short')
+    if (brandKeyLength(name.key) < minKeyLength) return drop('too-short')
     if (entry.blocked.has(name.key)) return drop('blocked')
     if (textContainsAnyBrandAlias(alias, entry.ownNames)) return drop('already-matched')
     if (!stored && textContainsAnyBrandAlias(alias, entry.ownPinNames)) return drop('already-matched')

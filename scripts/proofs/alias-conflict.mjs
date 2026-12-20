@@ -93,6 +93,9 @@ function readLoop(fn) {
   const key = params(fn('brandKeyFromText'), ['value']).statements
   assert.equal(key.length, 1)
   statement(ret(key[0]), "brandWords(value).join('')")
+  const size = params(fn('brandKeyLength', false), ['key']).statements
+  assert.equal(size.length, 1)
+  statement(ret(size[0]), '[...key].length')
   const compiler = params(fn('compileBrandAliases'), ['aliases']).statements
   assert.equal(compiler.length, 4)
   const [keys, longest, each, result] = compiler
@@ -389,7 +392,7 @@ function automatic(fn, site) {
     else return expr(test, conditions)
   }
   dropIf(statements[3], 'too-long', 'alias.length > COMPETITOR_ALIAS_MAX_LENGTH')
-  dropIf(statements[4], 'too-short', 'name.key.length < minKeyLength')
+  dropIf(statements[4], 'too-short', 'brandKeyLength(name.key) < minKeyLength')
   const tests = [
     dropIf(statements[5], 'blocked'),
     dropIf(statements[6], 'already-matched'),
@@ -556,7 +559,7 @@ function extract() {
     if (file === reader) code += readLoop(fn)
     else {
       imported(tree, './answer-visibility.js', 'MIN_BRAND_ALIAS_KEY_LENGTH', 'MIN_DOMAIN_BRAND_KEY_LENGTH')
-      imported(tree, './brand-matching.js', 'brandKeyFromText', 'textContainsBrandAlias', 'textContainsAnyBrandAlias')
+      imported(tree, './brand-matching.js', 'brandKeyFromText', 'brandKeyLength', 'textContainsBrandAlias', 'textContainsAnyBrandAlias')
       imported(tree, './record.js', 'asRecord')
       assert.equal(MIN_DOMAIN_BRAND_KEY_LENGTH, 4)
       code += layers(fn, site)

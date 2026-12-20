@@ -532,9 +532,9 @@ describe('resolveCompetitorAutoAliases', () => {
     expect(result['rimdoctor.example']!.removed).toEqual([{ name: 'Rim Docs', reason: 'already-matched' }])
   })
 
-  it('drops a stored 3-letter auto name: the domain-label floor applies', () => {
-    const result = byDomain(resolveCompetitorAutoAliases(scores, state({ 'qvx.example': { autoAliases: [stored('QVX')] } }), PROJECT, NOW))
-    expect(result['qvx.example']!.removed).toEqual([{ name: 'QVX', reason: 'too-short' }])
+  it('drops stored 3-letter names even when one letter takes two UTF-16 units', () => {
+    const result = byDomain(resolveCompetitorAutoAliases(scores, state({ 'qvx.example': { autoAliases: [stored('QVX'), stored('Q𠮷X')] } }), PROJECT, NOW))
+    expect(result['qvx.example']!.removed).toEqual([{ name: 'QVX', reason: 'too-short' }, { name: 'Q𠮷X', reason: 'too-short' }])
   })
 
   it('keeps another competitor\'s stored auto name over a new candidate it contains', () => {

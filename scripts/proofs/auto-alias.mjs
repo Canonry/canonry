@@ -56,6 +56,7 @@ function compile(tree) {
   }
   const bound = policy.AUTO_ALIAS_SCAN_MAX_SNAPSHOTS
   assert.ok(Number.isSafeInteger(bound) && bound > 0 && Number.isSafeInteger(6 * bound * (bound + 2)))
+  imported(tree, './brand-matching.js', 'brandKeyLength')
   imported(tree, './ratio-unit.js', 'roundRatio', 'RatioUnits')
   imported(tree, './business-name-candidates.js', 'MAX_BUSINESS_NAME_WORDS')
   const lift = bind('belowLift', 'evidence', 'threshold')
@@ -98,7 +99,7 @@ function compile(tree) {
       subject,
       ...Object.fromEntries([...Object.keys(counts), 'nameCasedAnswers', 'directPairs', 'otherCompetitorPairs', 'runs', 'precision']
         .map(id => [subject + '.' + id, id])),
-      [subject + '.labelAffinity']: 'affinity', [subject + '.key.length']: 'keyLength',
+      [subject + '.labelAffinity']: 'affinity', ['brandKeyLength(' + subject + '.key)']: 'keyLength',
       'isAutoAliasNameShaped(evidence.name)': 'shape', 'evidence.precision === null': '(not measured)',
       'evidence.rejection !== null': 'rejected', seen: 'present', 'seen.precision ?? 0': `(ite measured precision ${fp(0)})`,
     }
