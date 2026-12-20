@@ -129,9 +129,11 @@ row on which the query and the contract disagree. AI and social arrivals
 exclude redirect hops and asset paths. The underscore in `/_next/static/`
 is literal. The proof covers arbitrary integer statuses and ASCII-folded
 paths without embedded NUL, assuming non-null schema columns and SQLite's
-default `LIKE` semantics. Traffic path filters use SQLite character counts
-for both the prefix and the stored path. The prefix proof covers arbitrary
-Unicode strings after normalization, including supplementary characters.
+default `LIKE` semantics. For traffic path filters the gate checks the SQL
+and bindings emitted for the root and a representative page with and without
+a trailing slash. It proves the resulting prefix law over arbitrary byte
+sequences after normalization. SQLite slices the stored bytes, preserving
+supplementary characters and embedded NUL.
 The gate also checks probe and spot-check exclusion, site audit scope
 and status, and case-folded crawler domain exclusions on the emitted queries.
 For each ordered pair of traffic tables it checks the generated cursor

@@ -112,10 +112,10 @@ export interface TrafficEventFilters {
 export function trafficEventPathPredicate(column: SQLiteColumn, path: string): SQL {
   const page = path.length > 1 ? path.replace(/\/+$/u, '') || '/' : path
   if (page === '/') return sql`substr(${column}, 1, 1) = '/'`
-  // SQLite substr counts code points. Measuring the prefix in JavaScript
-  // would count a supplementary character twice and consume part of the child.
+  // Count and slice the same bytes. SQLite text length stops at NUL, and
+  // JavaScript counts supplementary characters as two UTF-16 code units.
   const under = `${page}/`
-  return or(sql`${column} = ${page}`, sql`substr(${column}, 1, length(${under})) = ${under}`)!
+  return or(sql`${column} = ${page}`, sql`substr(cast(${column} as blob), 1, length(cast(${under} as blob))) = cast(${under} as blob)`)!
 }
 
 /** The path and agent predicates for one table; the route adds project, window and source. */

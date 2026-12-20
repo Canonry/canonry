@@ -3,7 +3,7 @@ import { TRAFFIC_EVENT_TABLES, trafficEventPathPredicate } from '../../packages/
 import { getTableConfig, query } from './query.mjs'
 
 // Check the emitted SQL and its parameter relationships before generalizing
-// the normalized page key and stored path to arbitrary Unicode strings.
+// the normalized keys to arbitrary byte sequences. Each byte is one SMT character.
 export function trafficPathClaims() {
   const sources = Object.values(TRAFFIC_EVENT_TABLES)
   assert.ok(sources.length > 0)
@@ -15,9 +15,9 @@ export function trafficPathClaims() {
     assert.equal(root.sql, `substr(${ref}, 1, 1) = '/'`)
     assert.deepEqual(root.params, [])
 
-    const key = '/🚲products%_'
+    const key = '/🚲products%_\0v1'
     const child = query(trafficEventPathPredicate(path, key + '/'))
-    assert.equal(child.sql, `(${ref} = ? or substr(${ref}, 1, length(?)) = ?)`)
+    assert.equal(child.sql, `(${ref} = ? or substr(cast(${ref} as blob), 1, length(cast(? as blob))) = cast(? as blob))`)
     assert.deepEqual(child.params, [key, key + '/', key + '/'])
     assert.deepEqual(query(trafficEventPathPredicate(path, key)), child)
   }

@@ -159,7 +159,7 @@ describe('traffic events paging, filters and groups', () => {
   })
 
   it('matches a page and the pages under it, literally and with case', async () => {
-    crawler(1, 'gptbot', '/blog%_/one', 1)
+    crawler(1, 'gptbot', '/blog%_\0v1/one', 1)
     crawler(1, 'gptbot', '/blogXY/one', 1)
     crawler(1, 'gptbot', '/About', 1)
     crawler(1, 'gptbot', '/about/team', 1)
@@ -168,7 +168,7 @@ describe('traffic events paging, filters and groups', () => {
     crawler(1, 'gptbot', '/🚲productsale', 1)
     const paths = async (path: string) =>
       ((await read(`${window}&path=${encodeURIComponent(path)}`)).json().events as EventRow[]).map((row) => row.pathNormalized).sort()
-    expect(await paths('/blog%_')).toEqual(['/blog%_/one'])
+    expect(await paths('/blog%_\0v1')).toEqual(['/blog%_\0v1/one'])
     expect(await paths('/about')).toEqual(['/about/team'])
     expect(await paths('/🚲products/')).toEqual(['/🚲products', '/🚲products/a'])
     expect((await paths('/')).length).toBe(7)
