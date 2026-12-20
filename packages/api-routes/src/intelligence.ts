@@ -79,7 +79,7 @@ function mapInsightRow(r: typeof insights.$inferSelect): InsightDto {
 function coalesceProviderBreakdown(
   breakdown: Record<string, { citedRate: number | null; mentionRate?: number; cited: number; mentioned?: number; total: number; citationNotMeasured?: number }>,
 ): HealthSnapshotDto['providerBreakdown'] {
-  const out: HealthSnapshotDto['providerBreakdown'] = {}
+  const out: HealthSnapshotDto['providerBreakdown'] = Object.create(null)
   for (const [provider, entry] of Object.entries(breakdown)) {
     out[provider] = {
       citedRate: entry.citedRate,
@@ -143,7 +143,7 @@ function aggregateHealthSnapshots(
   let totalPairs = 0
   let citedPairs = 0
   let mentionedPairs = 0
-  const mergedProviders: HealthSnapshotDto['providerBreakdown'] = {}
+  const mergedProviders: HealthSnapshotDto['providerBreakdown'] = Object.create(null)
   let newestCreatedAt = ''
   const runIds: string[] = []
 
