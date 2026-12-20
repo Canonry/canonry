@@ -35,6 +35,7 @@ describe('parseCitedSocialUrl', () => {
     ['https://www.instagram.com/northwind.outfitters/', { platform: 'instagram', kind: 'account', account: 'instagram.com/northwind.outfitters' }],
     ['https://www.facebook.com/groups/123456789/posts/987654321/', { platform: 'facebook', kind: 'post', community: 'facebook.com/groups/123456789', ownerKeys: ['facebook.com/groups/123456789'] }],
     ['https://www.facebook.com/SummitGear/videos/winter-setup/1122334455/', { platform: 'facebook', kind: 'video', account: 'facebook.com/summitgear' }],
+    ['https://www.facebook.com/SummitGear/constructor/1122334455/', { platform: 'facebook', kind: 'account', account: 'facebook.com/summitgear' }],
     ['https://www.facebook.com/people/Trail-Jane/100012345678901/', { platform: 'facebook', kind: 'account', account: 'facebook.com/people/trail-jane/100012345678901' }],
     ['https://www.linkedin.com/company/northwind-outfitters', { platform: 'linkedin', kind: 'account', account: 'linkedin.com/company/northwind-outfitters' }],
     // A post link opens with its author's slug, a company page or a member profile.
