@@ -5,6 +5,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import * as ts from 'typescript/ast'
 import { proofSources } from './sources.mjs'
+import { isCitationStateMeasured as direct } from '../../packages/contracts/src/citation-measurement.ts'
+import { isCitationStateMeasured as published } from '../../packages/contracts/src/index.ts'
 import { CitationStates, ComputedTransitions } from '../../packages/contracts/src/run.ts'
 
 const file = 'packages/api-routes/src/history.ts'
@@ -262,6 +264,7 @@ function ComputeTransitions(xs: seq<TimelineAnswer>, times: map<string, string>,
 }
 
 export function locationHistoryProof() {
+  assert.equal(published, direct)
   assert.deepEqual(Object.values(CitationStates).sort(), ['cited', 'not-cited', 'not-measured'])
   for (const { tree } of proofSources(locationHistoryRules)) {
     return sweep(route(tree)) + readFileSync(new URL('./location-history.dfy', import.meta.url), 'utf8')

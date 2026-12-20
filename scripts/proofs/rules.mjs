@@ -101,7 +101,10 @@ export const rules = [
   ], { output: 'string | null' }),
   rule(routes + 'gsc-period-comparison.ts', 'difference', [
     '(outcome === null) === (trailing === null || prior === null)',
-    'outcome !== null && prior !== null ? outcome + prior === trailing : true',
+    // CTR and position are fractional. Adding prior back may lose bits.
+    'trailing !== null && prior !== null ? outcome === trailing - prior : true',
+    'trailing !== null && prior !== null ? (outcome > 0) === (trailing > prior) : true',
+    'trailing !== null && prior !== null ? (outcome === 0) === (trailing === prior) : true',
   ], { output: 'number | null' }),
   rule(routes + 'analytics.ts', 'bucketSizeForSpan', [
     '(outcome === 1) === (spanDays <= 14)',

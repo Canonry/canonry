@@ -8,6 +8,7 @@ import { aggregationProof } from './proofs/aggregation.mjs'
 import { verifyCatalog } from './proofs/catalog.mjs'
 import { dafny } from './proofs/dafny.mjs'
 import { domClaims } from './proofs/dom.mjs'
+import { scalarClaims } from './proofs/ecmascript.mjs'
 import { locationHistoryProof } from './proofs/location-history.mjs'
 import { numberClaims } from './proofs/numbers.mjs'
 import { orderClaims } from './proofs/order.mjs'
@@ -25,14 +26,18 @@ assert.equal(obligations.size, rules.length, 'Duplicate proof names')
 const total = rules.reduce((sum, rule) => sum + rule.ensures.length, 0)
 console.log(`[prove] ${rules.length} production decisions, ${total} postconditions`)
 verifyCatalog()
+const program = await translate(rules)
 const verifier = dafny()
+const refinements = scalarClaims(program, rules)
+console.log(`[prove] ${refinements.length} JS numeric refinements`)
 proveEquivalences(verifier, [
-  ...domClaims(), ...numberClaims(), ...orderClaims(), ...readClaims(), ...referralClaims(), ...trafficPathClaims(), ...trafficCursorClaims(),
+  ...domClaims(), ...numberClaims(), ...orderClaims(), ...refinements,
+  ...readClaims(), ...referralClaims(), ...trafficPathClaims(), ...trafficCursorClaims(),
 ])
 const compiler = fileURLToPath(new URL('../node_modules/lemmascript/tools/dist/lsc.js', import.meta.url))
 const cwd = mkdtempSync(join(tmpdir(), 'canonry-proof-'))
 try {
-  writeFileSync(join(cwd, 'rules.ts'), await translate(rules))
+  writeFileSync(join(cwd, 'rules.ts'), program)
   execFileSync(process.execPath, [compiler, 'gen', '--backend=dafny', 'rules.ts'], {
     cwd, stdio: 'inherit', env: { ...process.env, LSC_RUN_LOG: 'false' },
   })
