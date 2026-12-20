@@ -1,4 +1,6 @@
 // The expected bands are the product contract. Never infer them from the implementation.
+import { databaseRules } from './database.mjs'
+import { databaseSqlRules } from './database-sql.mjs'
 import { dashboardRules } from './dashboard.mjs'
 import { httpRules } from './http.mjs'
 import { MIN_PCT_BASE } from '../../packages/contracts/src/formatting.ts'
@@ -34,6 +36,8 @@ const page = web + 'components/project/PageAuditEvidence.tsx'
 const factorBands = bands('score', 70, 40, ['pass', 'partial', 'fail'])
 
 export const rules = [
+  ...databaseRules,
+  ...databaseSqlRules,
   ...dashboardRules,
   ...httpRules,
   rule(intelligence + 'content-confidence.ts', 'calculateActionConfidence', [

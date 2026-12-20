@@ -88,6 +88,8 @@ function extract(tree, { name, id = name, ensures, output, constants = [], bindi
       type = label
     } else if (strings.includes(type) || (ts.isUnionTypeNode(param.type) && param.type.types.every(t => ts.isLiteralTypeNode(t) && ts.isStringLiteral(t.literal)))) {
       type = 'string'
+    } else if (ts.isArrayTypeNode(param.type) && strings.includes(param.type.elementType.getText(tree))) {
+      type = 'string[]'
     } else if (ts.isUnionTypeNode(param.type)) {
       type = param.type.types.map(t => strings.includes(t.getText(tree)) ? 'string' : t.getText(tree)).join(' | ')
     } else if (ts.isTypeReferenceNode(param.type) && type !== 'ReadonlyMap<string, number>') {
