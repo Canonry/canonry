@@ -36,8 +36,7 @@ export interface ProviderTrendPoint {
  * point so the sparkline length matches across rows. A run whose answers from
  * it all lack sources contributes a null point: not measured, never a 0.
  *
- * The key shape `${provider}::${model ?? 'unknown'}` matches the key used
- * by `buildProviderScores` so the dashboard can zip them without re-deriving.
+ * Scores and trends use the same opaque providerKey to join each model.
  */
 export function buildProviderTrends(
   runs: readonly ProviderTrendRun[],
@@ -79,7 +78,8 @@ export function buildProviderTrends(
 }
 
 export function providerKey(provider: string, model: string | null | undefined): string {
-  return `${provider}::${model ?? 'unknown'}`
+  // Preserve literal model names (including "unknown") and delimiters.
+  return JSON.stringify([provider, model ?? null])
 }
 
 function collectProviderKeys(

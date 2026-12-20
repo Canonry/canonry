@@ -1,7 +1,7 @@
 import { CitationStates } from '@canonry/canonry-contracts'
 import fc from 'fast-check'
 import { expect, it } from 'vitest'
-import { buildProviderTrends, type ProviderTrendSnapshot } from '../src/provider-trends.js'
+import { buildProviderTrends, providerKey, type ProviderTrendSnapshot } from '../src/provider-trends.js'
 
 it('keeps the most recent runs oldest-first and rates distinct checked queries per model', () => {
   const counts = fc.tuple(fc.nat(8), fc.nat(8))
@@ -21,7 +21,7 @@ it('keeps the most recent runs oldest-first and rates distinct checked queries p
       return { rate, createdAt: runs[i]!.createdAt }
     })
     const trends = buildProviderTrends(runs.reverse(), snapshots, limit)
-    expect(trends).toEqual(new Map(history.length ? [['gemini::flash', expected.slice(-limit)]] : []))
+    expect(trends).toEqual(new Map(history.length ? [[providerKey('gemini', 'flash'), expected.slice(-limit)]] : []))
   }), {
     seed: 76, numRuns: 16,
     examples: [[[], 1], [[[1, 0], [0, 0], [2, 1], [1, 249]], 3], [[[1, 0], [0, 1]], 2]],
@@ -35,10 +35,11 @@ it('distinguishes a missing engine from a present one without sources', () => {
   const openai = { ...first, provider: 'openai', model: 'gpt-5' }
   const results = buildProviderTrends(runs, new Map<string, ProviderTrendSnapshot[]>([
     ['r1', [local, first, { ...first, model: 'flash' }, { ...first, queryId: 'q2', citationState: CitationStates['not-cited'] }]],
-    ['r2', [local, openai, { ...first, citationState: CitationStates['not-measured'] }, { ...first, queryId: 'q2' }]],
+    ['r2', [local, openai, { ...first, model: 'unknown', citationState: CitationStates['not-measured'] }, { ...first, citationState: CitationStates['not-measured'] }, { ...first, queryId: 'q2' }]],
   ]))
-  expect(results.get('local::llama3')?.map(point => point.rate)).toEqual([null, null])
-  expect(results.get('gemini::unknown')?.map(point => point.rate)).toEqual([50, 100])
-  expect(results.get('gemini::flash')?.map(point => point.rate)).toEqual([100, 0])
-  expect(results.get('openai::gpt-5')?.map(point => point.rate)).toEqual([0, 100])
+  expect(results.get(providerKey('local', 'llama3'))?.map(point => point.rate)).toEqual([null, null])
+  expect(results.get(providerKey('gemini', null))?.map(point => point.rate)).toEqual([50, 100])
+  expect(results.get(providerKey('gemini', 'unknown'))?.map(point => point.rate)).toEqual([0, null])
+  expect(results.get(providerKey('gemini', 'flash'))?.map(point => point.rate)).toEqual([100, 0])
+  expect(results.get(providerKey('openai', 'gpt-5'))?.map(point => point.rate)).toEqual([0, 100])
 })

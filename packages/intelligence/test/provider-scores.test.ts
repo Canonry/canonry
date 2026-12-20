@@ -9,6 +9,7 @@ it('keeps each model’s measured denominator, total and wire precision in provi
     { provider: 'gemini', model: null },
     { provider: 'gemini', model: 'flash' },
     { provider: 'gemini', model: 'pro' },
+    { provider: 'gemini', model: 'unknown' },
     { provider: 'openrouter', model: 'flash' },
   ]
   const counts = fc.tuple(fc.nat(6), fc.nat(6), fc.nat(6))
@@ -26,7 +27,7 @@ it('keeps each model’s measured denominator, total and wire precision in provi
   }), {
     seed: 82, numRuns: 18,
     examples: [
-      [[]], [[[0, 0, 2], [1, 2, 1], [2, 1, 0], [0, 2, 0]]],
+      [[]], [[[0, 0, 2], [1, 2, 1], [2, 1, 0], [2, 0, 0], [0, 2, 0]]],
       [[[1, 249, 0], [249, 1, 0]]],
     ],
   })
