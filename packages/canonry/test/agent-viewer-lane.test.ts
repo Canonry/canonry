@@ -302,6 +302,17 @@ describe('agent routes with viewers allowed', () => {
     db.$client.close()
   })
 
+  /** An answer with every field that names the model, its cost or the provider account. */
+  const providerAnswer = {
+    role: 'assistant', content: [{ type: 'text', text: 'Mentioned in 3 of 4 answers.' }], api: 'openai-completions', provider: 'deepinfra',
+    model: 'secret-model-id', responseId: 'resp_1', usage: { cost: { total: 0.01 } }, errorMessage: 'org org-123 rate limited', stopReason: 'stop', timestamp: 3,
+    // Fields pi-ai 0.83+ adds: the model that actually served, provider diagnostics, thinking level, raw stop reason.
+    responseModel: 'secret-served-model', diagnostics: [{ note: 'secret-diagnostic' }], providerThinkingLevel: 'secret-level', rawStopReason: 'secret-raw-stop',
+    // pi-agent-core 1.0 stamps the thinking level the loop requested on every answer.
+    thinkingLevel: 'secret-requested-reasoning',
+  }
+  const PROVENANCE = ['secret-model-id', 'deepinfra', 'openai-completions', 'resp_1', 'cost', 'org-123', 'secret-served-model', 'secret-diagnostic', 'secret-level', 'secret-raw-stop', 'secret-requested-reasoning']
+
   it('keeps a private transcript through two turns in the same millisecond and a viewer reset', async () => {
     principal = viewer
     const url = '/projects/acme/agent/transcript'
@@ -317,21 +328,12 @@ describe('agent routes with viewers allowed', () => {
     turn.agent.state.messages = [
       { role: 'user', content: 'how are we doing?', timestamp: 1 },
       { role: 'toolResult', toolCallId: 't1', toolName: 'canonry_project_overview', content: [{ type: 'text', text: 'ok' }], details: { big: 'payload' }, isError: false, timestamp: 2 },
-      {
-        role: 'assistant', content: [{ type: 'text', text: 'Mentioned in 3 of 4 answers.' }], api: 'openai-completions', provider: 'deepinfra',
-        model: 'secret-model-id', responseId: 'resp_1', usage: { cost: { total: 0.01 } }, errorMessage: 'org org-123 rate limited', stopReason: 'stop', timestamp: 3,
-        // Fields pi-ai 0.83+ adds: the model that actually served, provider diagnostics, thinking level, raw stop reason.
-        responseModel: 'secret-served-model', diagnostics: [{ note: 'secret-diagnostic' }], providerThinkingLevel: 'secret-level', rawStopReason: 'secret-raw-stop',
-        // pi-agent-core 1.0 stamps the thinking level the loop requested on every answer.
-        thinkingLevel: 'secret-requested-reasoning',
-      },
+      providerAnswer,
     ] as never
     turn.release()
     const res = await read()
     expect(res.body).toContain('Mentioned in 3 of 4 answers.')
-    for (const hidden of ['secret-model-id', 'deepinfra', 'openai-completions', 'resp_1', 'cost', 'org-123', 'payload', 'secret-served-model', 'secret-diagnostic', 'secret-level', 'secret-raw-stop', 'secret-requested-reasoning']) {
-      expect(res.body).not.toContain(hidden)
-    }
+    for (const hidden of [...PROVENANCE, 'payload']) expect(res.body).not.toContain(hidden)
 
     expect(res.json().updatedAt).toBe('2026-09-23T00:00:00.000Z')
     ;(await lane.acquireForTurn({ id: 'proj_acme', name: 'acme' }, 'viewer-a')).release()
@@ -341,6 +343,25 @@ describe('agent routes with viewers allowed', () => {
     expect(reset.statusCode).toBe(200)
     expect(lane.transcript('acme', 'viewer-a')).toEqual([])
     expect(db.select().from(agentSessions).get()!.messages).toContain(OPERATOR_SECRET)
+  })
+
+  it('streams a viewer the answer without the model, its cost or the provider account', async () => {
+    principal = viewer
+    const acquire = lane.acquireForTurn.bind(lane)
+    vi.spyOn(lane, 'acquireForTurn').mockImplementationOnce(async (...args) => {
+      const turn = await acquire(...args)
+      const listeners: Array<(event: never) => void> = []
+      turn.agent.subscribe = ((listener: (event: never) => void) => { listeners.push(listener); return () => {} }) as never
+      turn.agent.prompt = async () => {
+        for (const listener of listeners) listener({ type: 'message_end', message: providerAnswer } as never)
+      }
+      return turn
+    })
+    const res = await app.inject({ method: 'POST', url: '/projects/acme/agent/prompt', payload: { prompt: 'how are we doing?' } })
+
+    expect(res.headers['content-type']).toBe('text/event-stream')
+    expect(res.body).toContain('Mentioned in 3 of 4 answers.')
+    for (const hidden of PROVENANCE) expect(res.body).not.toContain(hidden)
   })
 
   it('refuses an overlong viewer question before any turn starts', async () => {
