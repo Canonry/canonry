@@ -208,6 +208,9 @@ describe('project-scoped API keys', () => {
     expect([denied.statusCode, denied.json().error.code]).toEqual([403, 'FORBIDDEN'])
     expect((await read(runAId)).statusCode).toBe(200)
     expect((await read(runBId, ROOT_KEY)).statusCode).toBe(200)
+    const sibling = await read(`${runBId}/completeness`)
+    expect([sibling.statusCode, sibling.json().error.code]).toEqual([403, 'FORBIDDEN'])
+    expect((await read(`${runAId}/completeness`)).statusCode).toBe(200)
   })
 
   it('conceals a sibling run in a project snapshot diff', async () => {
@@ -316,10 +319,12 @@ describe('project-scoped API keys', () => {
     expect(own.json().revokedAt).not.toBeNull()
   })
 
-  it('prevents a scoped writer from minting an unscoped key', async () => {
+  it('prevents a scoped writer from minting an unscoped key or one for another project', async () => {
     const payload = { name: 'embed', scopes: ['*'] }
     const denied = await authed('POST', '/api/v1/keys', SCOPED_WRITE_KEY, payload)
     expect([denied.statusCode, denied.json().error.code]).toEqual([403, 'FORBIDDEN'])
+    const sibling = await authed('POST', '/api/v1/keys', SCOPED_WRITE_KEY, { ...payload, projectId: projectBId })
+    expect([sibling.statusCode, sibling.json().error.code]).toEqual([403, 'FORBIDDEN'])
     const own = await authed('POST', '/api/v1/keys', SCOPED_WRITE_KEY, { ...payload, projectId: projectAId })
     expect(own.statusCode).toBe(200)
     expect(own.json()).toMatchObject({ projectId: projectAId, scopes: ['*'], readOnly: false })
