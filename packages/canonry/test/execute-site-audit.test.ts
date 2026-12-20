@@ -1312,11 +1312,14 @@ describe('executeSiteAudit', () => {
       db.update(runs).set({ status: 'cancelled', finishedAt: NOW }).where(eq(runs.id, runId)).run()
       return result
     })
-    vi.spyOn(db, 'delete').mockImplementationOnce(() => {
+    const cleanup = vi.spyOn(db, 'delete').mockImplementationOnce(() => {
       throw new Error('graph cleanup storage failed')
     })
 
-    await expect(executeSiteAudit(db, runId, projectId)).rejects.toThrow(/cancelled before publication/i)
+    await expect(executeSiteAudit(db, runId, projectId)).rejects.toMatchObject({
+      name: 'SiteAuditCancelledError', message: expect.stringMatching(/cancelled before publication/i),
+    })
+    expect(cleanup).toHaveBeenCalledWith(siteCrawlGraphLayouts)
     expect(db.select().from(runs).where(eq(runs.id, runId)).get()?.status).toBe('cancelled')
   })
 

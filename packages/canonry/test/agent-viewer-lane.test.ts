@@ -479,7 +479,7 @@ describe.each([
       payload: { prompt: '' },
     })
     expect(foreign.statusCode).toBe(403)
-    expect(foreign.json()).toMatchObject({ error: { code: 'FORBIDDEN', message: 'This change did not come from the dashboard, so it was not applied.' } })
+    expect(foreign.json()).toMatchObject({ error: { code: 'FORBIDDEN', message: 'Cross-origin request refused' } })
 
     const res = await app.inject({ method: 'GET', url: '/' })
     const injected = res.body.match(/window\.__CANONRY_CONFIG__=(.*?)<\/script>/)?.[1] ?? ''
