@@ -62,6 +62,38 @@ function expression(node, vars) {
   assert.fail('Unsupported URL predicate ' + text)
 }
 
+// An otherwise-correct comparison inside a broader disjunction would
+// prove too little. Require the complete returned predicate or mode arm.
+function requireDecision(node, owner) {
+  const guard = {
+    findOwnedUrlPrefix: "normalized.includes('/')",
+    isSitemapOwnedByProperty: 'domain !== null',
+    createAutoAliasAccumulator: 'domainHost !== null',
+  }[owner]
+  if (guard) {
+    assert.ok(ts.isParenthesizedExpression(node.parent))
+    const conjunction = node.parent.parent
+    assert.ok(ts.isBinaryExpression(conjunction) && conjunction.operatorToken.getText() === '&&'
+      && conjunction.right === node.parent && conjunction.left.getText() === guard)
+    node = conjunction
+  }
+  if (owner === 'routeClaim') {
+    const branch = node.parent
+    assert.ok(ts.isConditionalExpression(branch) && branch.whenFalse === node)
+    assert.equal(branch.condition.getText(), "url.mode === 'exact'")
+    assert.equal(branch.whenTrue.getText(), 'sourcePath === matcherPath')
+    assert.ok(ts.isVariableDeclaration(branch.parent) && name(branch.parent.name) === 'matches')
+    return
+  }
+  if (ts.isArrowFunction(node.parent)) {
+    assert.ok(node.parent.body === node)
+    return
+  }
+  assert.ok(ts.isReturnStatement(node.parent) && node.parent.expression === node, owner)
+  const block = node.parent.parent
+  assert.ok(ts.isBlock(block) && block.statements.at(-1) === node.parent, owner)
+}
+
 function comparison(tree, rule) {
   const { key, scope, owner, kind } = rule
   assert.equal(declarations(tree).get(owner), 1, owner)
@@ -75,6 +107,7 @@ function comparison(tree, rule) {
       && ts.isBinaryExpression(n.parent) && n.parent.operatorToken.getText() === '||') {
       const predicate = kind === 'root' ? n.parent.parent : n.parent
       assert.ok(ts.isBinaryExpression(predicate) && predicate.operatorToken.getText() === '||')
+      requireDecision(predicate, owner)
       const vars = { [key]: 'k', [scope]: 'd' }
       if (kind === 'seo') {
         imported(tree, '@canonry/canonry-contracts', 'SeoTargetKinds')

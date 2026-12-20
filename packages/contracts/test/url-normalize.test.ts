@@ -123,7 +123,8 @@ describe('owned URL prefixes', () => {
     expect(findOwnedUrlPrefix('https://example.com/école%2Fprogramme', [prefix])).toBeUndefined()
   })
 
-  it('applies path boundaries after URL parsing resolves dot segments', () => {
+  it('retains the full host and resolves dot segments before applying the boundary', () => {
+    expect(findOwnedUrlPrefix('https://gist.github.com/Canonry/canonry', [repo, npm])).toBeUndefined()
     expect(findOwnedUrlPrefix('https://github.com/Canonry/canonry/../aeo-audit', [repo, npm])).toBeUndefined()
   })
 })
