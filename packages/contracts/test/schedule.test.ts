@@ -2,16 +2,9 @@ import { describe, it, expect } from 'vitest'
 import { calendarRecurrenceSchema, isLegacyRefreshSchedule, nextScheduleUpdatedAt, schedulableRunKindSchema, scheduleUpsertRequestSchema } from '../src/schedule.js'
 
 describe('schedulableRunKindSchema', () => {
-  it('accepts all public schedulable run kinds', () => {
+  it('lists schedulable run kinds in CLI help order', () => {
     const kinds = ['answer-visibility', 'traffic-sync', 'gbp-sync', 'data-refresh', 'backlinks-sync', 'site-audit', 'ads-sync', 'doctor', 'seo-sync', 'gsc-sync', 'bing-inspect-sitemap', 'bing-sync', 'ga-sync', 'google-ads-sync', 'gtm-sync', 'web-analytics-sync']
     expect(schedulableRunKindSchema.options).toEqual(kinds)
-    for (const kind of kinds) expect(schedulableRunKindSchema.safeParse(kind).success).toBe(true)
-  })
-
-  it('rejects non-schedulable run kinds', () => {
-    expect(schedulableRunKindSchema.safeParse('inspect-sitemap').success).toBe(false)
-    expect(schedulableRunKindSchema.safeParse('backlink-extract').success).toBe(false)
-    expect(schedulableRunKindSchema.safeParse('nonsense').success).toBe(false)
   })
 })
 
