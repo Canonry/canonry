@@ -214,26 +214,34 @@ final class Rest {
      * Parse an optional ISO 8601 timestamp window bound. Returns:
      *   - null  if the param is absent/empty (no bound)
      *   - false on invalid input (caller should emit 400)
-     *   - string on success — the original ISO string, used in SQL string
-     *     comparisons against `observed_at` (also stored as ISO 8601), so
-     *     we don't need to re-format.
+     *   - string on success in the same sortable UTC format as stored rows
      *
      * @return null|false|string
      */
     private static function parseWindowBound($raw) {
         if ($raw === null || $raw === '') return null;
         if (!is_string($raw)) return false;
-        // `DateTime` is the cheapest cross-version (PHP 7.4+) way to validate
-        // an ISO 8601 string without pulling in a parser dep. We pass on the
-        // verbatim string to the SQL layer to preserve precision (sub-second
-        // fragments are part of the lexicographic comparison key).
+        // PHP also accepts relative dates and silently rolls invalid calendar
+        // dates forward. Neither is a stable boundary for a paginated walk.
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.(\d+))?)?(?:Z|[+-](?:[01]\d|2[0-3])(?::?[0-5]\d)?)?)?$/iD', $raw, $parts)) {
+            return false;
+        }
         try {
-            $dt = new \DateTime($raw);
-            if ($dt === false) return false;
+            $utc = new \DateTimeZone('UTC');
+            $dt = new \DateTimeImmutable($raw, $utc);
+            $errors = \DateTimeImmutable::getLastErrors();
+            if ($errors && ($errors['warning_count'] || $errors['error_count'])) return false;
+            $dt = $dt->setTimezone($utc);
+            // On a millisecond grid both >= since and < until compare against
+            // the ceiling. Check the source digits even beyond PHP microseconds.
+            if (preg_match('/[1-9]/', substr($parts[1] ?? '', 3) ?: '')) {
+                $dt = $dt->modify('+1 millisecond');
+            }
+            $bound = $dt->format('Y-m-d\\TH:i:s.v\\Z');
+            return strlen($bound) === 24 ? $bound : false;
         } catch (\Throwable $e) {
             return false;
         }
-        return $raw;
     }
 
     private static function encodeCursor(string $observedAt, int $id): string {

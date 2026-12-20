@@ -109,14 +109,14 @@ final class Recorder {
     }
 
     private static function nowIsoUtc(): string {
-        // Microsecond-precision ISO 8601 in UTC. Real WP has `current_time('mysql', true)`
+        // Millisecond-precision ISO 8601 in UTC. Real WP has `current_time('mysql', true)`
         // which is "Y-m-d H:i:s"; we want ISO 8601 because the adapter normalizes against it.
         // gmdate('c') gives ISO 8601 in UTC; we add milliseconds for ordering granularity.
         try {
             $now = (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->format('Y-m-d\\TH:i:s.v\\Z');
             return $now;
         } catch (\Throwable $e) {
-            return gmdate('Y-m-d\\TH:i:s\\Z');
+            return gmdate('Y-m-d\\TH:i:s.000\\Z');
         }
     }
 }
