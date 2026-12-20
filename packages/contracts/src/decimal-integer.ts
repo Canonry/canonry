@@ -7,7 +7,8 @@ export function parseDecimalInteger(raw: string): number | null {
   return /^[+-]?\d+$/.test(decimal) && Number.isSafeInteger(parsed) ? parsed : null
 }
 
-function integerInput(value: unknown): unknown {
+/** Keep missing and non-string inputs intact for the owning schema to validate. */
+export function integerInput(value: unknown): unknown {
   return typeof value === 'string' ? parseDecimalInteger(value) : value
 }
 
