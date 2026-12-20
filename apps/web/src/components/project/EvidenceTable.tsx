@@ -10,7 +10,7 @@ import {
   useClientTable,
 } from '../shared/DataTableControls.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
-import { SourceLink } from '../shared/SourceLink.js'
+import { MergedSources, SourceLink } from '../shared/SourceLink.js'
 import { AnswerMarkdown } from '../shared/AnswerMarkdown.js'
 import { SentimentControls, SentimentHeadlines, SentimentQueryScore, SentimentAnswerOutcome, useSentimentConfigured } from './SentimentSection.js'
 import { CitationTimeline, mergeProviderHistories } from './CitationTimeline.js'
@@ -626,37 +626,41 @@ function EvidenceInlinePanel({ item, mode, onViewFull }: {
   const sources = item.evidenceUrls.length > 0
     ? item.evidenceUrls.map(url => ({ uri: url, title: item.groundingSources.find(source => source.uri === url)?.title }))
     : item.groundingSources
+  const onlyMergedSources = !!item.mergedSources?.length && sources.length === 0 && item.citedDomains.length === 0
   const notMeasured = item.citationState === 'not-measured'
   return (
     <div className="query-evidence-preview space-y-3">
-      <p className="text-copy-13-strong text-secondary">
-        {item.evidenceUrls.length > 0 ? 'Cited sources' : sources.length > 0 ? 'Grounding sources' : notMeasured ? 'Sources' : 'Cited domains'}
-      </p>
-      {notMeasured && sources.length === 0 && item.citedDomains.length === 0 ? (
-        <p className="text-copy-14 text-secondary">{CITATION_NOT_MEASURED.sources}</p>
-      ) : sources.length > 0 ? (
-        <ul className="space-y-4">
-          {sources.slice(0, sourcesExpanded ? undefined : 6).map((source, index) => (
-            <li key={`${index}-${source.uri}`} className="min-w-0">
-              <SourceLink url={source.uri} title={source.title} />
-              {isCitedCompetitorDomain(item, hostOf(source.uri) ?? '') && <p className="mt-1 text-copy-13 text-secondary">Competitor source</p>}
-            </li>
-          ))}
-        </ul>
-      ) : item.citedDomains.length > 0 ? (
-        <ul className="space-y-1 text-label-14 text-secondary">
-          {item.citedDomains.slice(0, sourcesExpanded ? undefined : 6).map(domain => (
-            <li key={domain} className="[overflow-wrap:anywhere]">
-              {domain}{isCitedCompetitorDomain(item, domain) ? ' · competitor source' : ''}
-            </li>
-          ))}
-        </ul>
-      ) : <p className="text-copy-14 text-secondary">No cited sources captured for this run.</p>}
-      {(sources.length > 6 || (sources.length === 0 && item.citedDomains.length > 6)) && (
-        <Button type="button" variant="ghost" className="pointer-coarse:min-h-11" aria-expanded={sourcesExpanded} onClick={() => setSourcesExpanded(expanded => !expanded)}>
-          {sourcesExpanded ? 'Show fewer sources' : 'View all sources'}
-        </Button>
-      )}
+      {!onlyMergedSources && <>
+        <p className="text-copy-13-strong text-secondary">
+          {item.evidenceUrls.length > 0 ? 'Cited sources' : sources.length > 0 ? 'Grounding sources' : notMeasured ? 'Sources' : 'Cited domains'}
+        </p>
+        {notMeasured && sources.length === 0 && item.citedDomains.length === 0 ? (
+          <p className="text-copy-14 text-secondary">{CITATION_NOT_MEASURED.sources}</p>
+        ) : sources.length > 0 ? (
+          <ul className="space-y-4">
+            {sources.slice(0, sourcesExpanded ? undefined : 6).map((source, index) => (
+              <li key={`${index}-${source.uri}`} className="min-w-0">
+                <SourceLink url={source.uri} title={source.title} />
+                {isCitedCompetitorDomain(item, hostOf(source.uri) ?? '') && <p className="mt-1 text-copy-13 text-secondary">Competitor source</p>}
+              </li>
+            ))}
+          </ul>
+        ) : item.citedDomains.length > 0 ? (
+          <ul className="space-y-1 text-label-14 text-secondary">
+            {item.citedDomains.slice(0, sourcesExpanded ? undefined : 6).map(domain => (
+              <li key={domain} className="[overflow-wrap:anywhere]">
+                {domain}{isCitedCompetitorDomain(item, domain) ? ' · competitor source' : ''}
+              </li>
+            ))}
+          </ul>
+        ) : <p className="text-copy-14 text-secondary">No cited sources captured for this run.</p>}
+        {(sources.length > 6 || (sources.length === 0 && item.citedDomains.length > 6)) && (
+          <Button type="button" variant="ghost" className="pointer-coarse:min-h-11" aria-expanded={sourcesExpanded} onClick={() => setSourcesExpanded(expanded => !expanded)}>
+            {sourcesExpanded ? 'Show fewer sources' : 'View all sources'}
+          </Button>
+        )}
+      </>}
+      <MergedSources answers={item.mergedSources} />
       {item.answerSnippet.trim() ? (
         <details open={answerExpanded} className="border-t border-subtle pt-1">
           <summary className="min-h-11 cursor-pointer py-3 text-label-14 text-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400" onClick={event => { event.preventDefault(); setAnswerExpanded(expanded => !expanded) }}>Answer text</summary>

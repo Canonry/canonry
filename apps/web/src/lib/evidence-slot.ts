@@ -1,9 +1,11 @@
 import { combineCitationStates, MentionStates } from '@canonry/canonry-contracts'
 import type { ApiSnapshot } from '../api.js'
+import type { MergedAnswerSources } from '../view-models.js'
 import { mentionDisplayStatus, type MentionDisplayStatus } from './mention-display-status.js'
 
 export interface EvidenceSlot {
   answer: ApiSnapshot
+  mergedSources?: MergedAnswerSources[]
   citationState: ApiSnapshot['citationState']
 }
 
@@ -18,8 +20,20 @@ function preferIncomingAnswer(previous: MentionDisplayStatus, incoming: MentionD
 // whole slot and must never be written onto the selected answer.
 export function addEvidenceAnswer(slot: EvidenceSlot | undefined, answer: ApiSnapshot): EvidenceSlot {
   if (!slot || slot.answer.runId !== answer.runId) return { answer, citationState: answer.citationState }
+  const incoming = preferIncomingAnswer(mentionDisplayStatus(slot.answer), mentionDisplayStatus(answer))
+  const other = incoming ? slot.answer : answer
+  const domains = other.citedDomains ?? []
+  const links = new Map<string, string | null | undefined>((other.groundingSources ?? []).map(source => [source.uri, source.title]))
+  for (const uri of other.citedUrls ?? []) {
+    if (!links.has(uri)) links.set(uri, null)
+  }
+  const mergedSources = [...(slot.mergedSources ?? [])]
+  if (domains.length || links.size) {
+    mergedSources.push({ snapshotId: other.id, domains, links: [...links].map(([uri, title]) => ({ uri, title })) })
+  }
   return {
-    answer: preferIncomingAnswer(mentionDisplayStatus(slot.answer), mentionDisplayStatus(answer)) ? answer : slot.answer,
+    answer: incoming ? answer : slot.answer,
+    mergedSources,
     citationState: combineCitationStates([slot.citationState, answer.citationState])!,
   }
 }

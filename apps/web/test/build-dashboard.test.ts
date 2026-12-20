@@ -1613,7 +1613,10 @@ test('evidence rows label a lost mention and a lost citation apart, from each ro
 
   // Three rows lost one signal each, and only their own check counts.
   const rows = buildProjectCommandCenter(data).visibilityEvidence
-  expect(rows.at(-1)).toMatchObject({ sourceSnapshotId: 'mention', answerSnippet: 'Acme Roofing.', citationState: 'cited' })
+  expect(rows.at(-1)).toMatchObject({
+    sourceSnapshotId: 'mention', answerSnippet: 'Acme Roofing.', citationState: 'cited', citedDomains: [],
+    mergedSources: [{ snapshotId: 'citation', domains: ['example.com'] }],
+  })
   expect(rows.at(-1)!.runHistory.map(point => point.answerMentioned)).toEqual([true, true, false])
   expect(rows.map(row => [row.query, row.provider, row.citationState, row.visibilityChangeLabel])).toEqual([
     ['best polyurea roof coating', 'gemini', 'not-cited', 'Lost since the previous check'],

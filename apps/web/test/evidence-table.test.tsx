@@ -500,7 +500,10 @@ test('each engine shows only its own recorded sources and distinguishes missing 
     evidence(query, 'claude', {
       ...answer, citedDomains: ['research.example'], groundingSources: [{ uri: groundingUrl, title: 'Grounding evidence' }],
     }),
-    evidence(query, 'openai', { ...answer, citationState: 'cited', citedDomains: ['northwind.example'] }),
+    evidence(query, 'openai', {
+      ...answer, citationState: 'cited',
+      mergedSources: [{ snapshotId: 'other', domains: ['northwind.example'], links: [] }],
+    }),
     evidence(query, 'perplexity', answer),
     evidence(query, 'local', { ...answer, citationState: 'not-measured' }),
   ]} />)
@@ -524,6 +527,8 @@ test('each engine shows only its own recorded sources and distinguishes missing 
   expect(grounded.getByRole('link', { name: groundingUrl }).getAttribute('href')).toBe(groundingUrl)
   expect(grounded.getByText('Grounding evidence')).toBeTruthy()
   const domain = within(preview('OpenAI')).getByText('northwind.example')
+  expect(within(preview('OpenAI')).getByText(/another answer to this merged query/)).toBeTruthy()
+  expect(within(preview('OpenAI')).queryByText('No cited sources captured for this run.')).toBeNull()
   expect(domain.closest('a')).toBeNull()
   expect(domain.closest('details')).toBeNull()
 

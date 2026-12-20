@@ -13,9 +13,9 @@ import { Drawer } from './Drawer.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { DIFFERENT_SUBJECT_COPY } from '../../lib/mention-identity-copy.js'
 import { AnswerMarkdown } from '../shared/AnswerMarkdown.js'
-import { SourceLink } from '../shared/SourceLink.js'
+import { MergedSources, SourceLink } from '../shared/SourceLink.js'
 import { competitorHighlightTerms, type HighlightTermGroup } from '../../lib/highlight.js'
-import { fetchRunDetail, type ApiSnapshot, type GroundingSource } from '../../api.js'
+import { fetchRunDetail, type GroundingSource } from '../../api.js'
 import type { CitationInsightVm, DashboardVm, ProjectCommandCenterVm, RunHistoryPoint } from '../../view-models.js'
 import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
 import { CITATION_NOT_MEASURED } from '../../lib/citation-not-measured-copy.js'
@@ -130,15 +130,16 @@ async function fetchAnswer(runId: string, query: string, provider: string, locat
       slot = addEvidenceAnswer(slot, answer)
     }
   }
-  return slot?.answer ?? null
+  return slot ?? null
 }
 
-function historicalDisplay(run: RunHistoryPoint, provider: string, snap: ApiSnapshot | null | undefined, failed: boolean): EvidenceDisplayData {
+function historicalDisplay(run: RunHistoryPoint, provider: string, slot: EvidenceSlot | null | undefined, failed: boolean): EvidenceDisplayData {
+  const snap = slot?.answer
   const signal = snap && mentionDisplayStatus(snap) !== 'unmeasured' ? snap : run
   const status = mentionDisplayStatus(signal)
   const transition = mentionDisplayTransition(status, run.mentionTransition ?? run.visibilityTransition)
   return {
-    citationState: snap?.citationState ?? run.citationState,
+    citationState: slot?.citationState ?? run.citationState,
     answerMentioned: signal.answerMentioned,
     mentionState: signal.mentionState,
     visibilityState: signal.visibilityState,
@@ -202,7 +203,7 @@ export function EvidenceDetailModal({
   const [showFullAnswer, setShowFullAnswer] = useState(false)
   const [sidebarTab, setSidebarTab] = useState<'mentions' | 'sources'>('mentions')
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
-  const [runCache, setRunCache] = useState<Partial<Record<string, ApiSnapshot | null>>>({})
+  const [runCache, setRunCache] = useState<Partial<Record<string, EvidenceSlot | null>>>({})
   const [failedKey, setFailedKey] = useState<string | null>(null)
 
   const projectDomains = effectiveDomains(project.project)
@@ -250,14 +251,15 @@ export function EvidenceDetailModal({
 
   // A refresh may rescore a check while its missing answer is in flight.
   // Cache only the snapshot. A saved row can supersede it on refresh.
-  const [fetched, setFetched] = useState<{ key: string; snapshot: ApiSnapshot } | null>(null)
+  const [fetched, setFetched] = useState<{ key: string; snapshot: EvidenceSlot } | null>(null)
   const latestRunId = evidence.sourceRunId ?? latestRun?.runId
   const latestLocation = latestRun?.location ?? evidence.location
   const currentStatus = mentionDisplayStatus(evidence)
   const needsAnswer = !evidence.answerSnippet || currentStatus === 'unmeasured'
   const requestKey = needsAnswer && latestRunId
     ? JSON.stringify([latestRunId, evidence.query, evidence.provider, latestLocation, currentStatus]) : null
-  const loaded = fetched?.key === requestKey ? fetched.snapshot : undefined
+  const loadedSlot = fetched?.key === requestKey ? fetched.snapshot : undefined
+  const loaded = loadedSlot?.answer
   useEffect(() => {
     if (!requestKey || !latestRunId || loaded) return
     let cancelled = false
@@ -278,7 +280,7 @@ export function EvidenceDetailModal({
   const display: EvidenceDisplayData = selectedRun
     ? historicalDisplay(selectedRun, evidence.provider, snapshot, failed)
     : {
-      citationState: loaded?.citationState ?? evidence.citationState,
+      citationState: loadedSlot?.citationState ?? evidence.citationState,
       answerMentioned: current.answerMentioned,
       mentionState: current.mentionState,
       visibilityState: current.visibilityState,
@@ -307,12 +309,13 @@ export function EvidenceDetailModal({
   const hasMentionData = !isUnmeasured
     || display.mentionedCompetitorDomains.length > 0
     || display.recommendedCompetitors.length > 0
-  const hasSourceData = display.citedDomains.length > 0
+  const mergedSources = selectedRun ? snapshot?.mergedSources : loadedSlot?.mergedSources ?? evidence.mergedSources
+  const hasSourceData = !!mergedSources?.length || display.citedDomains.length > 0
     || display.citedCompetitorDomains.length > 0
     || display.groundingSources.length > 0
     || display.evidenceUrls.length > 0
   // The engine returns no sources, so the Sources tab explains why it is empty.
-  const sourcesNotMeasured = display.citationState === CitationStates['not-measured']
+  const sourcesNotMeasured = !mergedSources?.length && display.citationState === CitationStates['not-measured']
     && display.citedDomains.length === 0 && display.groundingSources.length === 0 && display.evidenceUrls.length === 0
   // A recorded answer without links has no sources; with no answer recorded,
   // nothing says whether it would have had any.
@@ -733,11 +736,12 @@ export function EvidenceDetailModal({
                         </div>
                       )}
 
+                      <MergedSources answers={mergedSources} />
                       {sourcesNotMeasured && (
                         <p className="text-copy-14 text-secondary">{CITATION_NOT_MEASURED.sources}</p>
                       )}
 
-                      {!sourcesNotMeasured && display.citedDomains.length === 0 && display.groundingSources.length === 0 && display.evidenceUrls.length === 0 && (
+                      {!sourcesNotMeasured && !mergedSources?.length && display.citedDomains.length === 0 && display.groundingSources.length === 0 && display.evidenceUrls.length === 0 && (
                         <p className="flex items-center justify-center h-24 text-center text-copy-14 text-secondary">
                           {noSourcesCopy}
                         </p>

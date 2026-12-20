@@ -377,6 +377,7 @@ export function buildEvidenceFromTimeline(
             query: entry.query,
             queryId: snap?.queryId ?? null,
             sourceSnapshotId: snap?.id ?? null,
+            mergedSources: slot?.mergedSources,
             sourceRunId: snap?.runId ?? null,
             queryClass: queryClassifier?.classify(entry.query) ?? null,
             provider: snap?.provider ?? provider,
