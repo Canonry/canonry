@@ -1,3 +1,4 @@
+import { answerProseForMentions } from './answer-prose.js'
 import { MIN_BRAND_ALIAS_KEY_LENGTH, MIN_DOMAIN_BRAND_KEY_LENGTH } from './answer-visibility.js'
 import { brandKeyFromText, compileBrandAliases, matcherMatchesText, prepareBrandMatchText } from './brand-matching.js'
 import { extractLaidOutBusinessNames } from './business-name-candidates.js'
@@ -45,9 +46,12 @@ export function computeCompetitorOverlap(
   if (normalized.answerText) {
     // The answer is read once (written hosts, normalized words) and checked
     // against every competitor: a recompute runs this over every stored
-    // answer of a project, once per tracked competitor.
+    // answer of a project, once per tracked competitor. A written host counts
+    // anywhere in the text, links included. A name counts in the prose, with
+    // citation links removed, as every reader matches it: a link such as
+    // `.../what-is-a-heat-pump/` never names ISA.
     const writtenHosts = extractDomainsFromText(normalized.answerText)
-    const prepared = prepareBrandMatchText(normalized.answerText)
+    const prepared = prepareBrandMatchText(answerProseForMentions(normalized.answerText))
     for (const cd of competitorDomains) {
       if (writtenHosts.some(host => hostMatchesDomain(host, cd))) {
         overlapSet.add(cd)
