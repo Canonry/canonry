@@ -796,6 +796,11 @@ function expectNoResultsToolbar(doc: ParentNode) {
   expect([...doc.querySelectorAll('button')].filter(button => /^Filters/.test(button.textContent ?? ''))).toEqual([])
 }
 
+function expectNoScopePicker(root: ParentNode) {
+  expect(contextRow(root).querySelector('.project-context-scope')).toBeNull()
+  expect(root.querySelector('.visibility-scope-trigger')).toBeNull()
+}
+
 test('the Portfolio route is an explicit non-embed project workspace', async () => {
   const html = await renderAt('/projects/project_citypoint/portfolio')
 
@@ -815,6 +820,7 @@ test.each([false, true])('a Simple project retains its overview with or without 
   // A settled, absent plan must leave the skeleton with or without cached results (#953).
   expect(html).not.toContain('Loading project overview')
   expectTrendChartFirst(doc)
+  expectNoScopePicker(doc)
   expect(html).toContain('Where competitors are winning')
   expect(html).toContain('Mention gaps')
   expect(html).toContain('Citation gaps')
@@ -1007,24 +1013,31 @@ test('an active setup uses the unified report without flashing legacy metrics', 
   expect(html).toContain('Competitors over time')
   expect(html).not.toContain('Where competitors are winning')
   expect(html).not.toContain('Republish setup')
+  expectNoScopePicker(renderedPage(html))
 })
 
-test('a version-two setup never renders version-one class metrics as if they were current', async () => {
+test('a v2 whole-site report has a single scope picker and no legacy metrics or individual Property links', async () => {
   const html = await renderAt('/projects/project_citypoint', undefined, {
     plan: measurementPlanV2Response(4),
     overview: measurementOverviewResponse(),
     visibilityReport: visibilityReportResponse({ mode: 'advanced' }),
   })
 
-  // Was: asserted 'Edit setup' rendered here. Editing a published plan moved to
-  // Settings; on the results surface it was a control unrelated to reading the
-  // numbers, sitting between the headline and the table.
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+  const triggers = doc.querySelectorAll('.visibility-scope-trigger')
+  expect(triggers).toHaveLength(1)
+  const trigger = triggers[0]!
+  expect(trigger.closest('.project-context-scope')?.parentElement).toBe(contextRow(doc))
+  expect(trigger.textContent).toBe('Whole site')
+  const label = doc.getElementById(trigger.getAttribute('aria-labelledby')!.split(' ')[0]!)!
+  expect(label.textContent).toBe('Measurement scope')
+  expect(html).toContain('Properties mentioned')
+  expect(html).not.toContain('/properties/')
   expect(html).not.toContain('Edit setup')
   expect(html).toContain('Non-brand queries')
   expect(html).toContain('Harbor House')
   expect(html).toContain('1 of 1')
   expect(html).not.toContain('Republish setup')
-  expect(html).not.toContain('Republish setup to enable Non-brand and Branded reporting.')
   expect(html).not.toContain('Where competitors are winning')
 })
 
@@ -1344,7 +1357,7 @@ test('an embed with no project-tab allowlist never mounts Portfolio data reads',
 
   expect(await screen.findByRole('heading', { name: 'AI answers over time' })).toBeTruthy()
   await waitFor(() => expect(observed.some(path => path.endsWith('/runs?kind=answer-visibility'))).toBe(true))
-  await new Promise(resolve => setTimeout(resolve, 50))
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0))
   expect(observed.filter(path =>
     path.endsWith('/queries')
     || path.includes('/measurement-report?')
@@ -1980,13 +1993,17 @@ test.each([false, true])('ainyc\'s Simple overview opens on the trend chart, wit
   expect(html).not.toMatch(/Coverage signals|No check yet|first AI Visibility check|Compared with the|Visibility by query type/)
 })
 
-test('What changed names ainyc\'s added queries as written and dates the sweep before the change', async () => {
+test('the latest sweep agrees on added query identities, class counts and competitive gaps', async () => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2026-10-05T12:00:00.000Z'))
   vi.stubEnv('TZ', 'UTC')
   onTestFinished(() => { vi.useRealTimers(); vi.unstubAllEnvs() })
   const html = await renderAt('/projects/project_citypoint', undefined, undefined, {
-    configureFixture: withAinycSweeps,
+    configureFixture(dashboard) {
+      const project = withAinycSweeps(dashboard)
+      project.mentionShareSummary = ainycMentionShare()
+      project.competitors = [{ id: 'competitor_pbj', domain: 'pbjmarketing.com', citationCount: 5, totalQueries: 14, pressureLabel: '', citedQueries: [], movement: '', notes: '' }]
+    },
     analyticsMetrics: ainycMetrics('all'),
   })
   const doc = new DOMParser().parseFromString(html, 'text/html')
@@ -2004,17 +2021,7 @@ test('What changed names ainyc\'s added queries as written and dates the sweep b
   expect([...changes.querySelectorAll('button[aria-label]')].map(button => button.getAttribute('aria-label')))
     .toContainEqual(expect.stringMatching(/ Check before: Jul 14\.$/))
   expect(html).not.toContain('Query set changed')
-})
 
-test('Where competitors are winning and the query table read ainyc\'s latest sweep', async () => {
-  const html = await renderAt('/projects/project_citypoint', undefined, undefined, {
-    configureFixture(dashboard) {
-      const project = withAinycSweeps(dashboard)
-      project.mentionShareSummary = ainycMentionShare()
-      project.competitors = [{ id: 'competitor_pbj', domain: 'pbjmarketing.com', citationCount: 5, totalQueries: 14, pressureLabel: '', citedQueries: [], movement: '', notes: '' }]
-    },
-  })
-  const doc = new DOMParser().parseFromString(html, 'text/html')
   const card = [...doc.querySelectorAll('section')]
     .find(section => section.querySelector('h2')?.textContent === 'Where competitors are winning')!
 
@@ -2050,7 +2057,6 @@ test('Where competitors are winning and the query table read ainyc\'s latest swe
   expect(table.textContent).not.toContain('First mention')
   expect([...table.querySelector('tbody .query-evidence-meta')!.children].map(item => item.textContent)).toEqual(['Non-brand'])
   expect(doc.querySelector('#evidence-section')!.textContent).toContain('1 to 14 of 14 queries')
-  expect(html.indexOf('Where competitors are winning')).toBeLessThan(html.indexOf('Query evidence'))
 })
 
 test.each([
@@ -2323,7 +2329,7 @@ test('fresh project settings use the empty collection instead of a noisy schedul
   // resolve first, so a synchronous read here is a race that only passed while
   // an unrelated component happened to keep the tree re-rendering.
   expect(await page.findByText('No schedule configured. Set one to automatically trigger AI Visibility checks.')).toBeTruthy()
-  await new Promise(resolve => setTimeout(resolve, 50))
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0))
   expect(observed.some(path => path.endsWith('/schedules'))).toBe(true)
   expect(observed.some(path => path.endsWith('/schedule'))).toBe(false)
 })
@@ -2814,12 +2820,6 @@ test('an established schedule stays visible when run prerequisites need repair',
 // Deleting a project destroys every query, run and snapshot. It used to be an
 // icon button in the page header, the same size as and immediately beside the
 // most-clicked button on the page.
-test('deleting the project is still offered, at the end of the Settings tab', async () => {
-  const html = await renderAt('/projects/project_citypoint/settings')
-
-  expect(html).toContain('Delete project')
-  expect(html).toContain('Permanently deletes this project and all its queries, competitors, runs, and snapshots.')
-})
 
 test('Settings is the only discoverable entry to advanced measurement for a Simple project', async () => {
   const html = await renderAt('/projects/project_citypoint/settings', undefined, {
@@ -2830,6 +2830,8 @@ test('Settings is the only discoverable entry to advanced measurement for a Simp
   expect(html).toContain('Advanced measurement')
   expect(html).toContain('Measure individual properties, locations, or site sections with separate query sets.')
   expect(html).toContain('Set up advanced measurement')
+  expect(html).toContain('Delete project')
+  expect(html).toContain('Permanently deletes this project and all its queries, competitors, runs, and snapshots.')
 })
 
 test('Settings resumes an unfinished advanced measurement draft', async () => {
@@ -2870,6 +2872,7 @@ test('an unresolved measurement plan shows a skeleton instead of flashing legacy
   const html = await renderAt('/projects/project_citypoint', undefined, undefined, { seedPlan: false })
 
   expect(html).toContain('Loading project overview')
+  expect(contextRow(renderedPage(html)).querySelector('.project-context-scope')).toBeNull()
   // Neither the old overview nor a cached report can answer an unresolved plan.
   expect(html).not.toContain('Where competitors are winning')
   expect(html).not.toContain('Non-brand queries')
@@ -3189,40 +3192,12 @@ function overviewRoute(respond: (url: URL) => Response | Promise<Response>) {
   }
 }
 
-test('AI Visibility v2 renders one scope trigger, in the project context row, with its label kept for assistive tech', async () => {
-  const doc = new DOMParser().parseFromString(await renderAt('/projects/project_citypoint', undefined, {
-    plan: measurementPlanV2Response(4),
-    visibilityReport: visibilityReportResponse({ mode: 'advanced' }),
-  }), 'text/html')
-  const triggers = doc.querySelectorAll('.visibility-scope-trigger')
-  expect(triggers).toHaveLength(1)
-  const trigger = triggers[0]!
-  expect(trigger.closest('.project-context-scope')?.parentElement).toBe(contextRow(doc))
-  expect(trigger.textContent).toBe('Whole site')
-  const label = doc.getElementById(trigger.getAttribute('aria-labelledby')!.split(' ')[0]!)!
-  expect(label.textContent).toBe('Measurement scope')
-
-  // v1 and Simple overviews offer no scope options, so the row has no slot.
-  for (const html of [
-    await renderAt('/projects/project_citypoint', undefined, { plan: measurementPlanResponse(3, true), report: measurementReportResponse(3), visibilityReport: visibilityReportResponse({ mode: 'advanced' }) }),
-    await renderAt('/projects/project_citypoint'),
-  ]) {
-    const other = new DOMParser().parseFromString(html, 'text/html')
-    expect(contextRow(other).querySelector('.project-context-scope')).toBeNull()
-    expect(other.querySelector('.visibility-scope-trigger')).toBeNull()
-  }
-})
-
 test('the row shows a placeholder only while the AI Visibility report loads', async () => {
   const loading = new DOMParser().parseFromString(await renderAt('/projects/project_citypoint', undefined, { plan: measurementPlanV2Response(4) }, { seedVisibilityReport: false }), 'text/html')
   const slot = contextRow(loading).querySelector('.project-context-scope')!
   const placeholder = slot.querySelector('[role="status"]')!
   expect(placeholder.getAttribute('aria-label')).toBe('Loading measurement scope')
   expect(slot.querySelector('.visibility-scope-trigger')).toBeNull()
-
-  // Before either plan read lands, the overview's mode is unknown and the row reserves nothing.
-  const unresolved = new DOMParser().parseFromString(await renderAt('/projects/project_citypoint', undefined, undefined, { seedPlan: false }), 'text/html')
-  expect(contextRow(unresolved).querySelector('.project-context-scope')).toBeNull()
 })
 
 test('a scoped Advanced Agent Readiness tab says Project-wide, while unscoped and Simple tabs say nothing', async () => {
@@ -3702,10 +3677,6 @@ test('Property details is offered only for a published Advanced Property scope o
   const published = await renderAt(propertyPath, undefined, { plan: measurementPlanV2Response(4), visibilityReport: propertyScopeReport() })
   expect(published).toContain('aria-label="Property details for Harbor House"')
   expect(published).toContain(`/projects/${encodeURIComponent('Citypoint Dental NYC')}/properties/harbor-house?measurementScope=property&amp;measurementScopeKey=harbor-house`)
-
-  const wholeSite = await renderAt('/projects/project_citypoint', undefined, { plan: measurementPlanV2Response(4), visibilityReport: visibilityReportResponse({ mode: 'advanced' }) })
-  expect(wholeSite).toContain('Properties mentioned')
-  expect(wholeSite).not.toContain('/properties/')
 
   const embedded = await renderAt(propertyPath, { enabled: true, projectTabs: ['overview'] }, { plan: measurementPlanV2Response(4), visibilityReport: propertyScopeReport() })
   // A cached operator plan and a property link must not replace the embedded

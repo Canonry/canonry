@@ -576,18 +576,17 @@ test('leads with the map, truthful crawl metrics, and an explicit disabled dead-
   const queryClient = renderSection()
 
   // The selected tab names the feature; the section heads the scan it shows.
-  expect(screen.getByRole('heading', { name: 'Audit scan', level: 2 })).not.toBeNull()
+  const scanHeading = screen.getByRole('heading', { name: 'Audit scan', level: 2 })
+  expect(screen.getByRole('heading', { name: 'Site map', level: 2 })).not.toBeNull()
+  expect(scanHeading.nextElementSibling?.contains(screen.getByRole('button', { name: MAP_VIEW_HELP }))).toBe(true)
+  expect(screen.getByRole('button', { name: MAP_NAVIGATION_HELP })).not.toBeNull()
+  expect(screen.queryByRole('link', { name: 'Build measurement plan' })).toBeNull()
+  expect(screen.queryByRole('region', { name: 'Define what to measure' })).toBeNull()
   expect(screen.queryByRole('heading', { name: 'Agent Readiness' })).toBeNull()
   expect(screen.getByRole('option', { name: 'Latest scan' })).not.toBeNull()
   expect(screen.getByRole('button', { name: 'Shows the most complete scan from the latest day with results. Choose a dated entry to view another scan.' })).not.toBeNull()
   expect(screen.getByRole('tab', { name: 'Map' }).getAttribute('aria-selected')).toBe('true')
   expect(screen.getByRole('img', { name: 'Interactive site map' })).not.toBeNull()
-  expect(screen.getByText('Indexable')).not.toBeNull()
-  expect(screen.getByText('37')).not.toBeNull()
-  const internalLinksMetric = screen.getByText('Internal links').parentElement
-  expect(internalLinksMetric).not.toBeNull()
-  expect(within(internalLinksMetric as HTMLElement).getByText('1')).not.toBeNull()
-  expect(within(internalLinksMetric as HTMLElement).queryByText('294')).toBeNull()
   expect(screen.getByText('Dead-link check')).not.toBeNull()
   expect(screen.getByText('Broken links: not checked')).not.toBeNull()
   expect(screen.queryByText('0 broken links')).toBeNull()
@@ -872,7 +871,7 @@ test('connects a selected graph page score to its exact audit finding in the sam
   }))).not.toBeUndefined()
 })
 
-test('uses a labelled, roving-focus tab interface for Agent Readiness views', () => {
+test('keyboard navigation preserves the scan totals across Map, Pages and Score', () => {
   renderSection()
 
   // One feature name; the views say what each one shows.
@@ -887,15 +886,36 @@ test('uses a labelled, roving-focus tab interface for Agent Readiness views', ()
   expect(inventory.getAttribute('tabindex')).toBe('-1')
   expect(document.getElementById(screen.getByRole('tabpanel').getAttribute('aria-labelledby') ?? '')).toBe(map)
 
+  // The four scan counts, label and value, so each view's own count
+  // ("2 pages", "N pages scored") reads against the same numbers.
+  const scanCounts = () => {
+    const strip = screen.getByText('Pages found').parentElement!.parentElement!
+    return ['Pages found', 'Pages checked', 'Indexable', 'Internal links']
+      .map(label => [label, within(strip).getByText(label).parentElement!.lastElementChild!.textContent])
+  }
+  const counts = [['Pages found', '42'], ['Pages checked', '40'], ['Indexable', '37'], ['Internal links', '1']]
+
+  const helpFor = (name: string) => within(screen.getByText(name)).getByRole('button').getAttribute('aria-label')
+  expect(helpFor('Pages found')).toMatch(/pages this scan discovered.*Hiding menu and footer links does not change it/)
+  expect(helpFor('Pages checked')).toMatch(/pages it found this scan actually loaded.*Hiding menu and footer links does not change it/)
+  expect(helpFor('Internal links')).toMatch(/links between pages.*including menu and footer/)
+  expect(scanCounts()).toEqual(counts)
+  expect(within(screen.getByRole('complementary', { name: 'Site sections' })).getByText('Folders in this scan')).not.toBeNull()
   map.focus()
   fireEvent.keyDown(map, { key: 'ArrowRight' })
   expect(document.activeElement).toBe(inventory)
   expect(inventory.getAttribute('aria-selected')).toBe('true')
   expect(document.getElementById(screen.getByRole('tabpanel').getAttribute('aria-labelledby') ?? '')).toBe(inventory)
+  expect(scanCounts()).toEqual(counts)
+  expect(screen.queryByRole('combobox', { name: 'Filter pages by site' })).toBeNull()
 
   fireEvent.keyDown(inventory, { key: 'End' })
   expect(document.activeElement).toBe(technical)
   expect(technical.getAttribute('aria-selected')).toBe('true')
+  expect(screen.getByRole('button', { name: TECHNICAL_VIEW_HELP })).not.toBeNull()
+  expect(scanCounts()).toEqual(counts)
+  expect(screen.queryByText('Dead-link check')).toBeNull()
+  expect(screen.getByText('Score view for run_1')).not.toBeNull()
 
   fireEvent.keyDown(technical, { key: 'Home' })
   expect(document.activeElement).toBe(map)
@@ -1168,6 +1188,7 @@ test('dismisses Scan settings on outside click, Escape or launch and starts one 
   const pageBudget = screen.getByRole('combobox', { name: 'Page budget' })
 
   fireEvent.click(summary)
+  expect(screen.queryByRole('checkbox', { name: 'Scan citypoint.example' })).toBeNull()
   expect(screen.getByRole('checkbox', { name: 'Check dead links' })).toHaveProperty('checked', false)
   fireEvent.pointerDown(pageBudget)
   expect(settings.open).toBe(true)
@@ -1765,13 +1786,6 @@ test('offers rerun recovery when a pinned scan is cancelled before a map exists'
   expect(onReleaseInitialRun).toHaveBeenCalledOnce()
 })
 
-test('keeps measurement-plan setup out of Agent Readiness', () => {
-  renderSection()
-
-  expect(screen.queryByRole('link', { name: 'Build measurement plan' })).toBeNull()
-  expect(screen.queryByRole('region', { name: 'Define what to measure' })).toBeNull()
-})
-
 test('names the remedy beside the stop reason of a partial scan', () => {
   const queryClient = makeClient()
   queryClient.setQueryData(scanHistoryKey(), scanHistory(scan('run_partial', 'partial')))
@@ -1874,6 +1888,7 @@ test('expands site sections lazily while preserving the selected run', async () 
   } })
   renderSection(queryClient)
   const sections = screen.getByRole('complementary', { name: 'Site sections' })
+  expect(sections.compareDocumentPosition(screen.getByRole('img', { name: 'Interactive site map' })) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
   await act(async () => {})
   expect(reads.filter(read => read.path.endsWith('/structure') && read.query.parentPath === '/services')).toHaveLength(0)
   fireEvent.click(within(sections).getByRole('button', { name: 'Expand /services' }))
@@ -1881,15 +1896,6 @@ test('expands site sections lazily while preserving the selected run', async () 
   expect(reads.filter(read => read.path.endsWith('/structure'))).toEqual([{ method: 'GET', path: '/api/v1/projects/citypoint/agent-readiness/structure', query: { runId: 'run_1', parentPath: '/services', limit: '100' } }])
   fireEvent.click(within(sections).getByRole('button', { name: 'Collapse /services' }))
   expect(within(sections).queryByRole('button', { name: '/services/roof-repair' })).toBeNull()
-})
-
-test('orders Site sections before the map for keyboard navigation', async () => {
-  const queryClient = makeClient()
-
-  renderSection(queryClient)
-
-  const sections = screen.getByRole('complementary', { name: 'Site sections' })
-  expect(sections.compareDocumentPosition(screen.getByRole('img', { name: 'Interactive site map' })) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
 })
 
 test('queries dead-link details only when the summary says the check ran', async () => {
@@ -2103,14 +2109,6 @@ test('shows the selected page’s incoming and outgoing links', async () => {
   expect(within(linksOut).getByText('Roof repair')).not.toBeNull()
 })
 
-test('page-count help talks about pages, and link-count help about links', () => {
-  renderSection()
-
-  expect(screen.getByRole('button', { name: 'How many pages this scan discovered, whether or not it could load them. Hiding menu and footer links does not change it.' })).toBeTruthy()
-  expect(screen.getByRole('button', { name: 'How many of the pages it found this scan actually loaded. Hiding menu and footer links does not change it.' })).toBeTruthy()
-  expect(screen.getByRole('button', { name: 'How many links between pages on this site the scan recorded. This always counts every link, including menu and footer.' })).toBeTruthy()
-})
-
 test('a failed latest scan promises earlier results only when there are some', () => {
   const withEarlier = makeClient()
   withEarlier.setQueryData(scanHistoryKey(), scanHistory(scan('run_new', 'failed', false), scan('run_1')))
@@ -2149,31 +2147,6 @@ test.each([1, 3])('shows %i recorded crawl errors for a scored run and opens its
   expect(screen.getByRole('table')).not.toBeNull()
   expect(screen.getByLabelText<HTMLSelectElement>('View an Agent Readiness audit scan').value).toBe('run_old')
   expect(reads.some(read => read.path.endsWith('/progress'))).toBe(false)
-})
-
-test('keeps the scan counts on every view and removes only map chrome from Score', () => {
-  renderSection()
-  // The four scan counts, label and value, so each view's own count
-  // ("2 pages", "N pages scored") reads against the same numbers.
-  const scanCounts = () => {
-    const strip = screen.getByText('Pages found').parentElement!.parentElement!
-    return ['Pages found', 'Pages checked', 'Indexable', 'Internal links']
-      .map(label => [label, within(strip).getByText(label).parentElement!.lastElementChild!.textContent])
-  }
-  const counts = [['Pages found', '42'], ['Pages checked', '40'], ['Indexable', '37'], ['Internal links', '1']]
-
-  // The view description is a tooltip on the heading now, so it is reachable
-  // by its accessible name rather than rendered as a second line of prose.
-  expect(screen.getByRole('button', { name: MAP_VIEW_HELP })).not.toBeNull()
-  expect(scanCounts()).toEqual(counts)
-  fireEvent.click(screen.getByRole('tab', { name: 'Pages' }))
-  expect(scanCounts()).toEqual(counts)
-  fireEvent.click(screen.getByRole('tab', { name: 'Score' }))
-
-  expect(screen.getByRole('button', { name: TECHNICAL_VIEW_HELP })).not.toBeNull()
-  expect(scanCounts()).toEqual(counts)
-  expect(screen.queryByText('Dead-link check')).toBeNull()
-  expect(screen.getByText('Score view for run_1')).not.toBeNull()
 })
 
 test('marks a score-only scan in the history and renders its legacy state, not an error', () => {
@@ -2614,7 +2587,7 @@ function seedTemplateLinkGraph(overrides: Record<string, unknown> = {}) {
   return queryClient
 }
 
-test('the map opens on page-text links only and says what it is hiding', () => {
+test('toggling menu and footer links changes the visible count without moving a page', () => {
   renderSection(seedTemplateLinkGraph())
 
   const toggle = screen.getByRole('checkbox', { name: 'Show menu and footer links' }) as HTMLInputElement
@@ -2628,6 +2601,19 @@ test('the map opens on page-text links only and says what it is hiding', () => {
   // checkbox, which is what used to kill the map.
   expect(screen.getByTestId('site-map-edge-keys').textContent).toBe('home-services,nav-contact')
   expect(screen.getByTestId('site-map-show-template').textContent).toBe('false')
+
+  const positionsBefore = screen.getByTestId('site-map-node-positions').textContent
+  const edgeIdentityBefore = screen.getByTestId('site-map-edges-identity').textContent
+  fireEvent.click(toggle)
+
+  expect(screen.getByTestId('site-map-edge-keys').textContent).toBe('home-services,nav-contact')
+  expect(screen.getByTestId('site-map-show-template').textContent).toBe('true')
+  expect(screen.getByTestId('site-map-link-counts').textContent)
+    .toBe('1 link in your page text, 1 menu and footer.')
+  // The layout was published without template links, so drawing them is a
+  // rendering change only: nothing re-runs and no page moves.
+  expect(screen.getByTestId('site-map-node-positions').textContent).toBe(positionsBefore)
+  expect(screen.getByTestId('site-map-edges-identity').textContent).toBe(edgeIdentityBefore)
 })
 
 test('omits link-filter explanations and controls when the map has no links', () => {
@@ -2658,23 +2644,6 @@ test('omits link-filter explanations and controls when the map has no links', ()
   expect(screen.queryByRole('button', {
     name: `${LINK_SPLIT_HELP} ${RULE_HELP.applied}`,
   })).toBeNull()
-})
-
-test('switching menu and footer links on draws them without moving a page', () => {
-  renderSection(seedTemplateLinkGraph())
-
-  const positionsBefore = screen.getByTestId('site-map-node-positions').textContent
-  const edgeIdentityBefore = screen.getByTestId('site-map-edges-identity').textContent
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Show menu and footer links' }))
-
-  expect(screen.getByTestId('site-map-edge-keys').textContent).toBe('home-services,nav-contact')
-  expect(screen.getByTestId('site-map-show-template').textContent).toBe('true')
-  expect(screen.getByTestId('site-map-link-counts').textContent)
-    .toBe('1 link in your page text, 1 menu and footer.')
-  // The layout was published without template links, so drawing them is a
-  // rendering change only: nothing re-runs and no page moves.
-  expect(screen.getByTestId('site-map-node-positions').textContent).toBe(positionsBefore)
-  expect(screen.getByTestId('site-map-edges-identity').textContent).toBe(edgeIdentityBefore)
 })
 
 test('disables the toggle in plain words when a scan is too small to classify', () => {
@@ -2735,21 +2704,6 @@ test.each([
   // Every one of these states DID split the links, so the toggle works and the
   // counts are real.
   expect((screen.getByRole('checkbox', { name: 'Show menu and footer links' }) as HTMLInputElement).disabled).toBe(false)
-})
-
-test('the compressed headings keep their own accessible names', () => {
-  // The tooltip is a SIBLING of each heading, never a child. Nesting it would
-  // append the help text to the heading's accessible name and to any landmark
-  // that points at it with aria-labelledby, which is a worse outcome than the
-  // second line of prose it replaced.
-  renderSection()
-
-  const scanHeading = screen.getByRole('heading', { name: 'Audit scan', level: 2 })
-  expect(screen.getByRole('heading', { name: 'Site map', level: 2 })).not.toBeNull()
-  // ...and each explanation is still reachable, on its own control.
-  expect(screen.getByRole('button', { name: MAP_VIEW_HELP })).not.toBeNull()
-  expect(scanHeading.nextElementSibling?.contains(screen.getByRole('button', { name: MAP_VIEW_HELP }))).toBe(true)
-  expect(screen.getByRole('button', { name: MAP_NAVIGATION_HELP })).not.toBeNull()
 })
 
 test('names what a capped map was given against the whole scan', () => {
@@ -3364,13 +3318,4 @@ describe('a scan that covered two sites', () => {
     expect((screen.getByRole('checkbox', { name: `Scan ${LOCATOR}` }) as HTMLInputElement).checked).toBe(true)
   })
 
-  test('a scan of one site shows no site controls', () => {
-    const queryClient = makeClient()
-    renderSection(queryClient)
-    expect(within(screen.getByRole('complementary', { name: 'Site sections' })).getByText('Folders in this scan')).not.toBeNull()
-    fireEvent.click(screen.getByRole('tab', { name: 'Pages' }))
-    expect(screen.queryByRole('combobox', { name: 'Filter pages by site' })).toBeNull()
-    fireEvent.click(screen.getByText('Scan settings'))
-    expect(screen.queryByRole('checkbox', { name: 'Scan citypoint.example' })).toBeNull()
-  })
 })

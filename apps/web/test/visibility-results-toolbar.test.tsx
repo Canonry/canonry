@@ -6,7 +6,7 @@ import type { ReactNode } from 'react'
 import { visibilityReportResponseSchema } from '@canonry/canonry-contracts'
 import type { VisibilityReportResponse } from '@canonry/canonry-contracts'
 import { parseVisibilitySelection, patchVisibilitySelection } from '../src/lib/measurement-view-url.js'
-import { VISIBILITY_TOOLBAR_COPY, VisibilityOverview, VisibilityResultsToolbar } from '../src/components/project/VisibilityTrendSection.js'
+import { VisibilityOverview, VisibilityResultsToolbar } from '../src/components/project/VisibilityTrendSection.js'
 import { jsonResponse, mockFetch } from './mock-fetch.js'
 
 afterEach(cleanup)
@@ -129,29 +129,6 @@ function renderOverview(initialSearch: Record<string, unknown>, extra: { fallbac
   }
   return render(<QueryClientProvider client={client}><Harness /></QueryClientProvider>)
 }
-
-describe('results toolbar copy', () => {
-  it('pins every toolbar string', () => {
-    expect(VISIBILITY_TOOLBAR_COPY.queryType).toBe('Query type')
-    expect(VISIBILITY_TOOLBAR_COPY.filters(0)).toBe('Filters')
-    expect(VISIBILITY_TOOLBAR_COPY.filters(2)).toBe('Filters · 2')
-    expect(VISIBILITY_TOOLBAR_COPY.panel).toBe('Visibility filters')
-    expect(VISIBILITY_TOOLBAR_COPY.clearFilters).toBe('Clear filters')
-    expect(VISIBILITY_TOOLBAR_COPY.manageQueries).toBe('Manage queries')
-    expect(VISIBILITY_TOOLBAR_COPY.removeFilter('Engine: Gemini')).toBe('Remove filter Engine: Gemini')
-    expect(VISIBILITY_TOOLBAR_COPY.engine('gemini')).toBe('Engine: Gemini')
-    expect(VISIBILITY_TOOLBAR_COPY.model('gpt-5')).toBe('Model: gpt-5')
-    expect(VISIBILITY_TOOLBAR_COPY.location('Portland, ME')).toBe('Requested search location: Portland, ME')
-    expect(VISIBILITY_TOOLBAR_COPY.noLocation).toBe('No location requested')
-    expect(VISIBILITY_TOOLBAR_COPY.dateRange('Sep 1', 'Sep 8, 2026')).toBe('Sep 1 to Sep 8, 2026 (UTC)')
-    expect(VISIBILITY_TOOLBAR_COPY.dateFrom('Sep 1, 2026')).toBe('From Sep 1, 2026 (UTC)')
-    expect(VISIBILITY_TOOLBAR_COPY.dateThrough('Sep 8, 2026')).toBe('Through Sep 8, 2026 (UTC)')
-    expect(VISIBILITY_TOOLBAR_COPY.resultsFrom('Sep 6, 2026')).toBe('Results from: Sep 6, 2026')
-    expect(VISIBILITY_TOOLBAR_COPY.resultsFromSelectedSweep).toBe('Results from: selected check')
-    expect(VISIBILITY_TOOLBAR_COPY.trackingChanged('Oct 9', 'Oct 7', 'Oct 21')).toBe('Tracking changed Oct 9. Showing the Oct 7 results, from before the change. New numbers after the Oct 21 check.')
-    expect(VISIBILITY_TOOLBAR_COPY.trackingChanged(null, null, null)).toBe('Tracking changed. Showing the last results, from before the change. New numbers after the next check.')
-  })
-})
 
 describe('tracking-changed strip', () => {
   const DATES = { trackingChangedAt: CHANGED_AT, nextSweepDate: 'Sep 27' }
@@ -324,13 +301,29 @@ describe('URL-bound toolbar controls', () => {
     expect(tokenLabels()).toEqual(['Engine: Gemini'])
   })
 
-  it('labels one removable token for each non-default URL filter', () => {
-    renderToolbar(FILTERED)
+  it('maps each visible token to exactly its own URL keys and returns focus to Filters', () => {
+    const { onSelectionChange } = renderToolbar(FILTERED)
     const labels = ['Engine: Gemini', 'Model: gpt-5', 'Requested search location: Portland, ME', 'Sep 1 to Sep 8, 2026 (UTC)', 'Results from: Sep 6, 2026']
-    expect(tokenLabels()).toEqual(labels)
-    expect(filterTokens().map(token => token.getAttribute('aria-label'))).toEqual(labels.map(label => `Remove filter ${label}`))
-    for (const token of filterTokens()) expect(token.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true')
-    expect(filtersButton().textContent).toBe('Filters · 5')
+    const tokens = filterTokens()
+    const button = filtersButton()
+    expect(tokens.map(token => token.textContent)).toEqual(labels)
+    expect(tokens.map(token => token.getAttribute('aria-label'))).toEqual(labels.map(label => `Remove filter ${label}`))
+    expect(button.textContent).toBe('Filters · 5')
+
+    // Selection is controlled. Without a parent applying the patches, every
+    // token sees the same original URL, including both UTC dates.
+    for (const token of tokens) {
+      act(() => token.focus())
+      fireEvent.click(token)
+      expect(document.activeElement).toBe(button)
+    }
+    expect(onSelectionChange.mock.calls).toStrictEqual([
+      [{ measurementProvider: undefined }],
+      [{ measurementModel: undefined }],
+      [{ measurementLocation: undefined }],
+      [{ measurementFrom: undefined, measurementTo: undefined }],
+      [{ measurementRunId: undefined }],
+    ])
   })
 
   it.each([
@@ -352,21 +345,6 @@ describe('URL-bound toolbar controls', () => {
     expect(tokenLabels()).toEqual(['Results from: selected check'])
     rerender(<VisibilityResultsToolbar report={toolbarReport({ trendRuns: ['run-1'] })} selection={selection} onSelectionChange={() => {}} />)
     expect(tokenLabels()).toEqual(['Results from: Sep 6, 2026'])
-  })
-
-  it.each([
-    ['Engine: Gemini', { measurementProvider: undefined }],
-    ['Model: gpt-5', { measurementModel: undefined }],
-    ['Requested search location: Portland, ME', { measurementLocation: undefined }],
-    ['Sep 1 to Sep 8, 2026 (UTC)', { measurementFrom: undefined, measurementTo: undefined }],
-    ['Results from: Sep 6, 2026', { measurementRunId: undefined }],
-  ])('removing %s patches only its own keys and moves focus to Filters', (label, patch) => {
-    const { onSelectionChange } = renderToolbar(FILTERED)
-    const token = screen.getByRole('button', { name: `Remove filter ${label}` })
-    act(() => token.focus())
-    fireEvent.click(token)
-    expect(onSelectionChange.mock.calls).toStrictEqual([[patch]])
-    expect(document.activeElement).toBe(filtersButton())
   })
 
   it('Clear filters removes every filter but keeps scope, market, class, the queries workspace and the drawer run', () => {
@@ -398,7 +376,7 @@ describe('URL-bound toolbar controls', () => {
     expect(document.activeElement).toBe(filtersButton())
   })
 
-  it('starts closed even when the URL carries filters, and Filters toggles the inline panel', () => {
+  it('restores focus when closing filters and lets help consume Escape first', () => {
     renderToolbar(FILTERED)
     const button = filtersButton()
     const panel = visibilityFilters()
@@ -420,27 +398,23 @@ describe('URL-bound toolbar controls', () => {
 
     fireEvent.click(button)
     expect([button.getAttribute('aria-expanded'), panel.hidden]).toEqual(['false', true])
-  })
 
-  it('closes the panel on Escape and returns focus to Filters, after an open help tooltip takes the first Escape', () => {
-    renderToolbar(FILTERED)
-    fireEvent.click(filtersButton())
-    const panel = visibilityFilters()
+    fireEvent.click(button)
     const model = within(panel).getByRole('combobox', { name: 'AI model' })
     act(() => model.focus())
     fireEvent.keyDown(model, { key: 'Escape' })
-    expect([filtersButton().getAttribute('aria-expanded'), panel.hidden]).toEqual(['false', true])
-    expect(document.activeElement).toBe(filtersButton())
+    expect([button.getAttribute('aria-expanded'), panel.hidden]).toEqual(['false', true])
+    expect(document.activeElement).toBe(button)
 
-    fireEvent.click(filtersButton())
+    fireEvent.click(button)
     const help = within(panel).getByRole('button', { name: 'Choose a saved AI Visibility check to view its results. No new check starts.' })
     act(() => help.focus())
     expect(help.getAttribute('aria-expanded')).toBe('true')
     fireEvent.keyDown(help, { key: 'Escape' })
     expect([help.getAttribute('aria-expanded'), panel.hidden]).toEqual(['false', false])
     fireEvent.keyDown(help, { key: 'Escape' })
-    expect([filtersButton().getAttribute('aria-expanded'), panel.hidden]).toEqual(['false', true])
-    expect(document.activeElement).toBe(filtersButton())
+    expect([button.getAttribute('aria-expanded'), panel.hidden]).toEqual(['false', true])
+    expect(document.activeElement).toBe(button)
   })
 
   it.each([

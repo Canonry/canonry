@@ -471,12 +471,13 @@ test('switching tabs keeps the formatted answer while giving sources precedence 
 
 test('each engine shows only its own recorded sources and distinguishes missing data from unmeasured citations', () => {
   const query = 'Best widgets'
+  const thirdPartyUrl = 'https://reviews.example/widgets'
   const groundingUrl = 'https://research.example/widgets'
   const unsafeUrl = 'javascript:alert(1)'
   const answer = { answerSnippet: 'Northwind makes widgets for local businesses.', matchedTerms: ['Northwind'], answerMentioned: true }
   render(<EvidenceTable evidence={[
     evidence(query, 'gemini', {
-      citationState: 'cited', citedDomains: ['northwind.example'], evidenceUrls: [sourceUrl, unsafeUrl],
+      citationState: 'not-cited', citedDomains: ['reviews.example'], evidenceUrls: [thirdPartyUrl, unsafeUrl],
       groundingSources: [{ uri: groundingUrl, title: 'Other grounding evidence' }, { uri: unsafeUrl, title: 'Recorded unsafe source' }],
     }),
     evidence(query, 'claude', {
@@ -494,7 +495,7 @@ test('each engine shows only its own recorded sources and distinguishes missing 
   const cited = within(preview('Gemini'))
   expect(cited.getByText('Cited sources')).toBeTruthy()
   expect(cited.getByText('No answer text captured for this run.')).toBeTruthy()
-  expect(cited.getByRole('link', { name: sourceUrl }).getAttribute('href')).toBe(sourceUrl)
+  expect(cited.getByRole('link', { name: thirdPartyUrl }).getAttribute('href')).toBe(thirdPartyUrl)
   expect(cited.queryByText(groundingUrl)).toBeNull()
   expect(cited.getByText('Recorded unsafe source')).toBeTruthy()
   expect(cited.getByText(unsafeUrl).closest('a')).toBeNull()

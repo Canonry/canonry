@@ -188,7 +188,6 @@ test('does not show a view-only user provider state or administrator settings', 
   expect(screen.getByRole('button', { name: /Ask Aero about citypoint/i })).toBeTruthy()
 })
 
-
 test('managed sweeps hides the Aero sweep shortcut while retaining read shortcuts', async () => {
   window.__CANONRY_CONFIG__ = { dashboard: { managedSweeps: true } }
   await renderWithProviderReadiness({
@@ -1109,7 +1108,6 @@ test('Stop preserves a partial answer and offers an explicit retry', async () =>
   expect(prompt).toHaveBeenCalledTimes(1)
 })
 
-
 test('new conversation preserves history; reopen and explicit delete use distinct controls', async () => {
   const { input } = await openAeroWithSavedWriteScope(true)
   const archived = { id: 'old', title: 'London Property diagnosis', active: false, modelProvider: 'openai', modelId: 'test', createdAt: '2026-09-21T10:00:00Z', updatedAt: '2026-09-21T10:00:00Z' }
@@ -1249,7 +1247,7 @@ async function renderPreview({ reducedMotion = true } = {}) {
   return { ...rendered, fetchMock, requestedUrls, expectNoLiveCalls }
 }
 
-test('the demo preview shows the bar with no provider check and no operator controls', async () => {
+test('demo conversations load once, play locally and reset without operator requests', async () => {
   const { requestedUrls, expectNoLiveCalls } = await renderPreview()
   expect(screen.queryByRole('status')).toBeNull()
   expect(requestedUrls()).toEqual([])
@@ -1266,12 +1264,6 @@ test('the demo preview shows the bar with no provider check and no operator cont
   expect(site.getAttribute('href')).toBe('https://canonry.ai')
   expect(site.getAttribute('target')).toBe('_blank')
   expect(site.getAttribute('rel')).toBe('noopener noreferrer')
-  expectNoLiveCalls()
-})
-
-test('a demo starter plays its scripted answer, shows the tool once and completes', async () => {
-  const { requestedUrls, expectNoLiveCalls } = await renderPreview()
-  fireEvent.click(screen.getByRole('button', { name: /Ask Aero about citypoint/i }))
   fireEvent.click(await screen.findByRole('button', { name: 'Status' }))
 
   await screen.findByText('The latest check completed on all three engines.')
@@ -1293,6 +1285,10 @@ test('a demo starter plays its scripted answer, shows the tool once and complete
   fireEvent.click(screen.getByRole('button', { name: 'Top insights' }))
   await screen.findByText('Three medium insights lead the list.')
   expect(requestedUrls()).toEqual([PREVIEW_URL])
+  fireEvent.click(screen.getByRole('button', { name: /New conversation/i }))
+  expect(screen.queryByText('The latest check completed on all three engines.')).toBeNull()
+  expect(screen.queryByText('Three medium insights lead the list.')).toBeNull()
+  expect(screen.getByText(/See how Aero answers about/)).toBeTruthy()
   expectNoLiveCalls()
 })
 
@@ -1329,18 +1325,6 @@ test('the demo never sends free text', async () => {
   expect(await screen.findByText('This demo plays sample answers only. Pick a starting point, or type / to choose one.')).toBeTruthy()
   expect(screen.queryByText('You')).toBeNull()
   expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
-  expectNoLiveCalls()
-})
-
-test('New conversation in the demo clears the page only', async () => {
-  const { expectNoLiveCalls } = await renderPreview()
-  fireEvent.click(screen.getByRole('button', { name: /Ask Aero about citypoint/i }))
-  fireEvent.click(await screen.findByRole('button', { name: 'Status' }))
-  await screen.findByText('The latest check completed on all three engines.')
-
-  fireEvent.click(screen.getByRole('button', { name: /New conversation/i }))
-  expect(screen.queryByText('The latest check completed on all three engines.')).toBeNull()
-  expect(screen.getByText(/See how Aero answers about/)).toBeTruthy()
   expectNoLiveCalls()
 })
 

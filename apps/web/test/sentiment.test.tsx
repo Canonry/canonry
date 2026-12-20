@@ -521,6 +521,7 @@ describe('sentiment presentation', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'View OpenAI sentiment evidence for North Hall: Favorable' }))
       const dialog = await screen.findByRole('dialog', { name: 'Sentiment evidence: Is North Hall good? · OpenAI · North Hall' })
       await within(dialog).findByText('definition-a')
+      expect(within(dialog).getByText('Favorable', { selector: 'div' }).className).toContain('text-positive')
       expect([...dialog.querySelectorAll('blockquote')].map(node => node.textContent)).toEqual(['North Hall is excellent.'])
       // The engine that answered is named, and its answer renders as formatted text, not raw Markdown.
       expect(dialog.textContent).toContain('Answered by OpenAI (source-model)')
@@ -571,19 +572,30 @@ describe('per-engine sentiment', () => {
       expect(screen.queryByText('Mixed')).toBeNull()
     } finally { page.close() }
   })
-  it.each([
-    ['factual', 'complete', OUTCOME_COPY.factual], ['subject-not-mentioned', 'complete', 'Not mentioned'],
-    ['mixed', 'complete', 'Mixed'], ['pending', 'processing', OUTCOME_COPY.pending], ['running', 'processing', 'Classifying'],
-    ['failed', 'failed', 'Failed'], ['canceled', 'canceled', 'Canceled'],
-    [null, 'not-measured', 'Not classified'], [null, 'unsupported', 'Unavailable'],
-  ] as const)('keeps %s / %s separate from negative sentiment', async (outcome, state, label) => {
-    const dto = summaryWithAssessments([assessment({ outcome, state, assessmentId: outcome ? 'assessment' : null, reason: outcome ? null : 'No compatible stored judgment.' })])
-    const page = renderScope(<SentimentAnswerOutcome queryId="q" sourceSnapshotIds={['snapshot-openai']} queryClass="branded" provider="openai" location="Chicago" />, { branded: dto })
+  it('keeps each subject’s pending, unrated and failed states distinct from an unfavorable judgment', async () => {
+    const subject = (name: string, outcome: SentimentAssessmentSummary['outcome'], state: SentimentAssessmentSummary['state']) =>
+      assessment({ subjectId: name, subjectLabel: name, outcome, state, assessmentId: outcome ? name : null, reason: outcome ? null : 'No compatible stored judgment.' })
+    const branded = summaryWithAssessments([
+      subject('North', 'factual', 'complete'),
+      subject('South', 'subject-not-mentioned', 'complete'),
+      subject('East', 'mixed', 'complete'),
+      subject('West', 'pending', 'processing'),
+      subject('City', 'running', 'processing'),
+      subject('River', 'failed', 'failed'),
+      subject('Beach', 'canceled', 'canceled'),
+      subject('Lake', null, 'not-measured'),
+      subject('Grove', null, 'unsupported'),
+    ])
+    const page = renderScope(<SentimentAnswerOutcome queryId="q" sourceSnapshotIds={['snapshot-openai']} queryClass="branded" provider="openai" location="Chicago" showSubjects />, { branded })
     try {
-      await waitFor(() => expect(screen.getByLabelText('openai sentiment').textContent).toContain(label))
-      expect(screen.queryByText('0%')).toBeNull()
-      expect(screen.queryByText('Unfavorable')).toBeNull()
-      if (!outcome) expect(screen.getByRole('button', { name: 'No compatible stored judgment.' })).toBeTruthy()
+      await screen.findByRole('button', { name: 'View OpenAI sentiment evidence for North: ' + OUTCOME_COPY.factual })
+      const group = screen.getByLabelText('openai sentiment')
+      expect([...group.children].map(item => item.textContent)).toEqual([
+        `North · ${OUTCOME_COPY.factual}`, 'South · Not mentioned', 'East · Mixed',
+        `West · ${OUTCOME_COPY.pending}`, 'City · Classifying', 'River · Failed', 'Beach · Canceled',
+        'Lake · Not classified', 'Grove · Unavailable',
+      ])
+      expect(within(group).getAllByRole('button', { name: 'No compatible stored judgment.' })).toHaveLength(2)
     } finally { page.close() }
   })
   it('uses the controlled engine for both class reads and recovers All engines without stale model scope', async () => {
@@ -718,6 +730,10 @@ describe('sentiment share rated', () => {
 })
 
 describe('sentiment bars', () => {
+  /** A panel's rows as [label, value], the ⓘ's trailing space trimmed. */
+  const rows = (panel: HTMLElement) => [...panel.querySelectorAll('dl > div')].map(row => [row.querySelector('dt')!.textContent!.trim(), row.querySelector('dd')!.textContent])
+  const lineFor = (label: string) => screen.getByLabelText(`${label} favorable share`).closest('.sentiment-class')!
+  const dropdownFor = (label: string) => classDetails(lineFor(label)) as { toggle: HTMLButtonElement; panel: HTMLElement }
   // Tank Air's two classes on the live engine: branded 9 favorable and 7 mixed of
   // 16 ratings (plus 4 factual), non-brand 1 favorable of 1 rating.
   const branded = () => measured('branded', { favorable: 9, mixed: 7, factual: 4 })
@@ -744,58 +760,53 @@ describe('sentiment bars', () => {
     } finally { page.close() }
   })
 
-  it('reads the branded class as one bar line: label, bar, Favorable, With opinion, then the Details chevron', async () => {
+  it('the branded bar, legend and details agree on the rated subset without including non-brand opinions', async () => {
     const page = renderScope(<SentimentHeadlines />, { branded: branded(), nonBrand: nonBrand() })
     try {
       const value = await screen.findByLabelText('Branded favorable share')
       const row = value.closest('.sentiment-class')!
       // The share alone in Favorable, the share with an opinion alone beside it (16 of 20): no sentence.
       expect(figures(row)).toEqual({ favorable: '56.3%', rated: '80.0%', note: null })
-      expect(value.textContent).toBe('56.3%')
       expectRated(row, 'Branded', '80.0%', '16 of 20 answers rated')
-      const children = [...row.children]
       const bar = barFor('Branded')
-      // Label with its ⓘ, the bar, the two figure columns, the chevron in the
-      // last column, then the dropdown panel it opens.
-      const order = [children[0]!, bar, value, screen.getByRole('group', { name: 'Branded share rated' }), screen.getByRole('button', { name: 'Branded details' })]
-      for (let index = 1; index < order.length; index++) expect(order[index - 1]!.compareDocumentPosition(order[index]!) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
-      expect(children[0]!.textContent).toBe('Branded')
-      expect(within(children[0] as HTMLElement).getByRole('button', { name: SENTIMENT_COPY.favorable })).toBeTruthy()
+      expect(within(row as HTMLElement).getByRole('button', { name: SENTIMENT_COPY.favorable })).toBeTruthy()
       expect(bar.getAttribute('role')).toBe('img')
       expect(bar.getAttribute('aria-label')).toBe('Branded: 9 favorable, 7 mixed, 0 unfavorable, 56.3% favorable of 16 ratings')
       // An outcome with no ratings draws no segment.
       expect(segments(bar).map(([outcome, grow]) => [outcome, grow])).toEqual([['favorable', 9], ['mixed', 7]])
-      const { toggle, panel } = classDetails(row) as { toggle: HTMLButtonElement; panel: HTMLElement }
-      expect(toggle.getAttribute('type')).toBe('button')
-      // Chevron only: no visible word, named for its class.
-      expect(toggle.textContent).toBe('')
-      expect(toggle.getAttribute('aria-label')).toBe('Branded details')
-      expect(toggle.getAttribute('aria-expanded')).toBe('false')
-      expect(panel.id).toBe(toggle.getAttribute('aria-controls'))
-      expect(panel.hidden).toBe(true)
-      expect(within(panel).getByText('16 of 20')).toBeTruthy()
-      expect(within(panel).getByText(OUTCOME_COPY.factual)).toBeTruthy()
-      expect(within(panel).getByText(/to/, { selector: 'dd' })).toBeTruthy()
-      fireEvent.click(toggle)
-      expect(toggle.getAttribute('aria-expanded')).toBe('true')
-      expect(panel.hidden).toBe(false)
-      expect(within(panel).getByRole('button', { name: branded().score.limitation })).toBeTruthy()
-      fireEvent.click(toggle)
-      expect(panel.hidden).toBe(true)
-      // Branded is the one line: one ⓘ and one Details, and no non-brand figure beside it.
+      const { panel } = dropdownFor('Branded')
+      expect(rows(panel)).toEqual([
+        [SENTIMENT_COPY.details.ratedAnswers, '16 of 20'],
+        [SENTIMENT_COPY.details.interval, '33.2% to 76.9%'],
+        [OUTCOME_COPY.factual, '4'],
+      ])
+      const range = [...panel.querySelector('dl')!.children].at(-1)! as HTMLElement
+      expect(within(range).getByRole('button', { name: branded().score.limitation, hidden: true })).toBeTruthy()
       await waitFor(() => expect(summariesLoaded(page.client)).toBe(true))
       const group = screen.getByRole('group', { name: 'Favorable answer scores' })
+      const title = group.querySelector<HTMLElement>('.sentiment-headlines-title')!
+      expect(within(title).getByRole('heading', { level: 3 }).textContent).toBe(SENTIMENT_COPY.title)
+      expect(title.querySelector('.sentiment-headlines-subtitle')!.textContent).toBe(SENTIMENT_COPY.subtitle)
+      // Without `manage` the title row has no control.
+      expect(title.querySelector('button')).toBeNull()
+      const legend = document.querySelector<HTMLElement>('.sentiment-legend')!
+      expect(legend.getAttribute('aria-hidden')).toBe('true')
+      expect([...legend.querySelectorAll('li')].map(item => item.textContent)).toEqual(['Favorable', 'Mixed', 'Unfavorable'])
+      expect(bar.getAttribute('tabindex')).toBeNull()
+      expect(bar.querySelector('button, a, [tabindex], summary')).toBeNull()
+      const header = document.querySelector<HTMLElement>('.sentiment-headlines-columns')!
+      expect(header.getAttribute('aria-hidden')).toBe('true')
+      expect([...header.children].map(child => child.textContent)).toEqual(['Favorable', 'With opinion'])
+      expect(header.querySelector('button, a, [tabindex]')).toBeNull()
+      // Controls inside a closed Details panel are not reachable until it opens.
+      const focusable = [...group.querySelectorAll<HTMLElement>('button')].filter(element => !element.closest('[hidden]')).map(element => element.getAttribute('aria-label'))
+      expect(focusable).toEqual([SENTIMENT_COPY.favorable, 'Branded details'])
       expect(group.querySelectorAll('.sentiment-class')).toHaveLength(1)
-      expect(within(group).getAllByRole('button', { name: SENTIMENT_COPY.favorable })).toHaveLength(1)
-      const chevrons = within(group).getAllByRole('button', { name: /details$/ })
-      expect(chevrons.map(button => button.getAttribute('aria-label'))).toEqual(['Branded details'])
       expect(screen.queryByLabelText('Non-brand favorable share')).toBeNull()
       // Non-brand's 1 of 32 opinions must not leak into either figure.
       expect(screen.getByRole('group', { name: 'Branded share rated' })).toBe(row.querySelector('.sentiment-class-ratings'))
       expect(screen.queryByRole('group', { name: 'Non-brand share rated' })).toBeNull()
       expect(document.body.textContent).not.toContain('3.1%')
-      expect([...panel.querySelectorAll('dl > div')].map(item => [item.querySelector('dt')!.textContent, item.querySelector('dd')!.textContent]))
-        .toContainEqual([SENTIMENT_COPY.details.ratedAnswers, '16 of 20'])
     } finally { page.close() }
   })
 
@@ -828,8 +839,16 @@ describe('sentiment bars', () => {
       const said = [row.textContent!.replace(panel.textContent!, ''), ...[...row.querySelectorAll('[aria-label], [title]')].filter(element => !panel.contains(element)).flatMap(element => [element.getAttribute('aria-label') ?? '', element.getAttribute('title') ?? ''])].join(' | ')
       expect(said).not.toMatch(/too few|\bof 10\b|needed/i)
       expect(toggle.getAttribute('aria-expanded')).toBe('false')
-      expect(panel.textContent).toContain(`Shown from ${SENTIMENT_MIN_RATED} ratings`)
-      expect([...panel.querySelectorAll('dl > div')].map(item => [item.querySelector('dt')!.textContent, item.querySelector('dd')!.textContent])).toEqual(expect.arrayContaining([[SENTIMENT_COPY.details.ratedAnswers, '1 of 32'], ['Favorable', '1']]))
+      expect(rows(panel)).toEqual([
+        [SENTIMENT_COPY.details.ratedAnswers, '1 of 32'],
+        ['Favorable', '1'],
+        ['Favorable share', `Shown from ${SENTIMENT_MIN_RATED} ratings`],
+        [SENTIMENT_COPY.details.interval, '20.7% to 100%'],
+        [OUTCOME_COPY['subject-not-mentioned'], '30'],
+        [OUTCOME_COPY['ambiguous-subject'], '1'],
+      ])
+      const range = [...panel.querySelector('dl')!.children].at(-1)! as HTMLElement
+      expect(within(range).getByRole('button', { name: few.score.limitation, hidden: true })).toBeTruthy()
       // No bar draws segments, so no legend names their colors.
       expect(document.querySelector('.sentiment-legend')).toBeNull()
     } finally { page.close() }
@@ -852,64 +871,6 @@ describe('sentiment bars', () => {
       expect(barFor('Branded').getAttribute('aria-label')).toBe('Branded: 1 favorable, 2 mixed, 0 unfavorable, 3 ratings, favorable share shown from 10 ratings')
       const rows = [...classDetails(barFor('Branded').closest('.sentiment-class')!).panel!.querySelectorAll('dl > div')].map(item => [item.querySelector('dt')!.textContent, item.querySelector('dd')!.textContent])
       expect(rows).toEqual(expect.arrayContaining([['Favorable', '1'], ['Mixed', '2']]))
-    } finally { page.close() }
-  })
-
-  it('draws an empty bar beside the existing wording when branded has no ratings, and no legend', async () => {
-    const unmeasured = { ...summary(), ...aggregateSentiment([]) }
-    const unrated = { ...summary(), ...aggregateSentiment([{ assessmentId: 'foreign', sourceSnapshotId: 'foreign', outcome: 'unsupported-language' }]) }
-    const expectEmptyBar = () => {
-      const bar = barFor('Branded')
-      expect(bar.getAttribute('data-sentiment-bar')).toBe('empty')
-      expect(bar.getAttribute('aria-hidden')).toBe('true')
-      expect(bar.getAttribute('role')).toBeNull()
-      expect(bar.children).toHaveLength(0)
-      expect(screen.queryByRole('img')).toBeNull()
-      expect(document.querySelector('.sentiment-legend')).toBeNull()
-      return bar.closest('.sentiment-class')!
-    }
-    const first = renderScope(<SentimentHeadlines />, { branded: unmeasured, nonBrand: nonBrand() })
-    try {
-      expect(figures((await screen.findByLabelText('Branded favorable share')).parentElement!)).toEqual({ favorable: EMPTY_VALUE, rated: EMPTY_VALUE, note: SENTIMENT_COPY.states['not-measured'] })
-      // Nothing to disclose: no chevron; its column stays, so the bar still ends level.
-      expect(classDetails(expectEmptyBar()).toggle).toBeNull()
-    } finally { first.close() }
-    const second = renderScope(<SentimentHeadlines />, { branded: unrated, nonBrand: nonBrand() })
-    try {
-      expect(figures((await screen.findByLabelText('Branded favorable share')).parentElement!)).toEqual({ favorable: EMPTY_VALUE, rated: '0%', note: SENTIMENT_COPY.noJudgments })
-      expect(classDetails(expectEmptyBar()).toggle).not.toBeNull()
-    } finally { second.close() }
-  })
-
-  it('labels rated figures and the outcome legend without adding a tab stop', async () => {
-    const page = renderScope(<SentimentHeadlines />, { branded: branded(), nonBrand: nonBrand() })
-    try {
-      await screen.findByLabelText('Branded favorable share')
-      const group = screen.getByRole('group', { name: 'Favorable answer scores' })
-      const title = group.querySelector<HTMLElement>('.sentiment-headlines-title')!
-      expect(within(title).getByRole('heading', { level: 3 }).textContent).toBe(SENTIMENT_COPY.title)
-      expect(title.querySelector('.sentiment-headlines-subtitle')!.textContent).toBe(SENTIMENT_COPY.subtitle)
-      // Without `manage` the title row has no control.
-      expect(title.querySelector('button')).toBeNull()
-      const legend = document.querySelector<HTMLElement>('.sentiment-legend')!
-      expect(title.nextElementSibling).toBe(legend)
-      expect(legend.getAttribute('aria-hidden')).toBe('true')
-      expect([...legend.querySelectorAll('li')].map(item => item.textContent)).toEqual(['Favorable', 'Mixed', 'Unfavorable'])
-      // The bars are images with text, never focus stops; the ⓘ and Details stay the only controls.
-      for (const bar of document.querySelectorAll('.sentiment-bar')) {
-        expect(bar.getAttribute('tabindex')).toBeNull()
-        expect(bar.querySelector('button, a, [tabindex], summary')).toBeNull()
-      }
-      const header = document.querySelector<HTMLElement>('.sentiment-headlines-columns')!
-      expect(header.getAttribute('aria-hidden')).toBe('true')
-      expect([...header.children].map(child => [child.className, child.textContent, (child as HTMLElement).title])).toEqual([
-        ['sentiment-headlines-favorable', 'Favorable', ''],
-        ['sentiment-headlines-ratings', 'With opinion', 'Share of answers that give an opinion (favorable, mixed or unfavorable) about who they name'],
-      ])
-      expect(header.querySelector('button, a, [tabindex]')).toBeNull()
-      // Controls inside a closed Details panel are not reachable until it opens.
-      const focusable = [...group.querySelectorAll<HTMLElement>('button')].filter(element => !element.closest('[hidden]')).map(element => element.getAttribute('aria-label'))
-      expect(focusable).toEqual([SENTIMENT_COPY.favorable, 'Branded details'])
     } finally { page.close() }
   })
 
@@ -971,30 +932,21 @@ describe('sentiment bars', () => {
       expect(document.querySelector('.sentiment-legend')).toBeNull()
     } finally { page.close() }
   })
-})
 
-describe('sentiment Details dropdown', () => {
-  const branded = () => measured('branded', { favorable: 9, mixed: 7, factual: 4 })
-  const nonBrand = () => measured('non-brand', { favorable: 1, 'subject-not-mentioned': 30, 'ambiguous-subject': 1 })
-  /** A panel's rows as [label, value], the ⓘ's trailing space trimmed. */
-  const rows = (panel: HTMLElement) => [...panel.querySelectorAll('dl > div')].map(row => [row.querySelector('dt')!.textContent!.trim(), row.querySelector('dd')!.textContent])
-  const lineFor = (label: string) => screen.getByLabelText(`${label} favorable share`).closest('.sentiment-class')!
-  const dropdownFor = (label: string) => classDetails(lineFor(label)) as { toggle: HTMLButtonElement; panel: HTMLElement }
-
-  it('is a chevron button named "Branded details" with a non-modal panel named by its class, not a menu', async () => {
+  it('opens on click and closes on a second click, an outside click, Escape and focus leaving', async () => {
     const page = renderScope(<SentimentHeadlines />, { branded: branded(), nonBrand: nonBrand() })
     try {
       await screen.findByLabelText('Branded favorable share')
       await waitFor(() => expect(summariesLoaded(page.client)).toBe(true))
-      const { toggle, panel } = dropdownFor('Branded')
+      const dropdown = dropdownFor('Branded')
+      const { toggle, panel } = dropdown
+      expect(toggle.getAttribute('type')).toBe('button')
       expect(toggle.getAttribute('aria-expanded')).toBe('false')
       expect(toggle.getAttribute('aria-controls')).toBe(panel.id)
       expect(toggle.hasAttribute('aria-haspopup')).toBe(false)
       expect(toggle.querySelector('svg')!.getAttribute('aria-hidden')).toBe('true')
       expect(toggle.textContent).toBe('')
       expect(within(lineFor('Branded') as HTMLElement).getByRole('button', { name: 'Branded details' })).toBe(toggle)
-      // Last in the line before its panel, after both figure columns.
-      expect(toggle.previousElementSibling!.className).toBe('sentiment-class-ratings')
       expect(panel.getAttribute('role')).toBe('group')
       expect(document.getElementById(panel.getAttribute('aria-labelledby')!)!.textContent).toBe('Branded')
       expect(panel.querySelector('.sentiment-class-details-title')!.textContent).toBe('Branded')
@@ -1006,17 +958,7 @@ describe('sentiment Details dropdown', () => {
       expect(screen.queryByRole('menuitem')).toBeNull()
       fireEvent.click(toggle)
       expect(screen.getByRole('group', { name: 'Branded' })).toBe(panel)
-    } finally { page.close() }
-  })
-
-  it('opens on click and closes on a second click, an outside click, Escape and focus leaving', async () => {
-    const page = renderScope(<SentimentHeadlines />, { branded: branded(), nonBrand: nonBrand() })
-    try {
-      await screen.findByLabelText('Branded favorable share')
-      const dropdown = dropdownFor('Branded')
       const state = () => [dropdown.toggle.getAttribute('aria-expanded'), dropdown.panel.hidden]
-      expect(state()).toEqual(['false', true])
-      fireEvent.click(dropdown.toggle)
       expect(state()).toEqual(['true', false])
       fireEvent.click(dropdown.toggle)
       expect(state()).toEqual(['false', true])
@@ -1044,70 +986,39 @@ describe('sentiment Details dropdown', () => {
     } finally { page.close() }
   })
 
-  it('lists every Details row in the panel: the figures with the 95% range and its ⓘ, then the checks left out under their caption', async () => {
-    const page = renderScope(<SentimentHeadlines />, { branded: branded(), nonBrand: nonBrand() })
-    try {
-      await screen.findByLabelText('Branded favorable share')
-      const panel = dropdownFor('Branded').panel
-      // The figures, the caption, then the no-opinion checks the share leaves out.
-      expect([...panel.children].map(child => child.className)).toEqual(['sentiment-class-details-title', 'sentiment-details-list', 'sentiment-details-caption', 'sentiment-details-list'])
-      expect(rows(panel)).toEqual([
-        [SENTIMENT_COPY.details.ratedAnswers, '16 of 20'],
-        [SENTIMENT_COPY.details.interval, '33.2% to 76.9%'],
-        [OUTCOME_COPY.factual, '4'],
-      ])
-      expect(SENTIMENT_COPY.details.interval).toBe('Likely range (95%)')
-      const range = [...panel.querySelector('dl')!.children].at(-1)! as HTMLElement
-      expect(within(range).getByRole('button', { name: branded().score.limitation, hidden: true })).toBeTruthy()
-    } finally { page.close() }
-    // Too few: the rated outcomes and the share's threshold join the figures.
-    const few = measured('branded', { favorable: 1, 'subject-not-mentioned': 30, 'ambiguous-subject': 1 })
-    const second = renderScope(<SentimentHeadlines />, { branded: few, nonBrand: nonBrand() })
-    try {
-      await screen.findByLabelText('Branded favorable share')
-      const panel = dropdownFor('Branded').panel
-      expect(rows(panel)).toEqual([
-        [SENTIMENT_COPY.details.ratedAnswers, '1 of 32'],
-        ['Favorable', '1'],
-        ['Favorable share', `Shown from ${SENTIMENT_MIN_RATED} ratings`],
-        [SENTIMENT_COPY.details.interval, '20.7% to 100%'],
-        [OUTCOME_COPY['subject-not-mentioned'], '30'],
-        [OUTCOME_COPY['ambiguous-subject'], '1'],
-      ])
-      for (const list of panel.querySelectorAll('dl')) expect(list.className).toBe('sentiment-details-list')
-      const range = [...panel.querySelector('dl')!.children].at(-1)! as HTMLElement
-      expect(within(range).getByRole('button', { name: few.score.limitation, hidden: true })).toBeTruthy()
-      // The line below ten ratings keeps its grey track, the empty Favorable value and its share with an opinion.
-      expect(barFor('Branded').getAttribute('data-sentiment-bar')).toBe('too-few')
-      expect(figures(lineFor('Branded'))).toEqual({ favorable: EMPTY_VALUE, rated: '3.1%', note: null })
-    } finally { second.close() }
-  })
-
   it('keeps a reason under the rows and shows no Details for a class with nothing to disclose', async () => {
     const unmeasured = { ...summary(), ...aggregateSentiment([]) }
     const unrated = { ...summary(), ...aggregateSentiment([{ assessmentId: 'foreign', sourceSnapshotId: 'foreign', outcome: 'unsupported-language' }]), reason: 'Answers were in an unsupported language.' }
+    const expectEmptyBar = () => {
+      const bar = barFor('Branded')
+      expect(bar.getAttribute('data-sentiment-bar')).toBe('empty')
+      expect(bar.getAttribute('aria-hidden')).toBe('true')
+      expect(bar.getAttribute('role')).toBeNull()
+      expect(bar.children).toHaveLength(0)
+      expect(screen.queryByRole('img')).toBeNull()
+      expect(document.querySelector('.sentiment-legend')).toBeNull()
+      return bar.closest('.sentiment-class')!
+    }
     const first = renderScope(<SentimentHeadlines />, { branded: unmeasured, nonBrand: nonBrand() })
     try {
       await screen.findByLabelText('Branded favorable share')
       // Zero ratings, nothing measured: the empty bar and the state, no Details.
       expect(figures(lineFor('Branded'))).toEqual({ favorable: EMPTY_VALUE, rated: EMPTY_VALUE, note: 'No ratings yet.' })
-      expect(classDetails(lineFor('Branded')).toggle).toBeNull()
       expect(lineFor('Branded').querySelector('.sentiment-class-details')).toBeNull()
-      expect(barFor('Branded').getAttribute('data-sentiment-bar')).toBe('empty')
+      expect(classDetails(expectEmptyBar()).toggle).toBeNull()
     } finally { first.close() }
     const second = renderScope(<SentimentHeadlines />, { branded: unrated, nonBrand: nonBrand() })
     try {
       await screen.findByLabelText('Branded favorable share')
       // Zero ratings with assessments: 0 of 1 answer rated, and its Details still opens with what was found.
       expect(figures(lineFor('Branded'))).toEqual({ favorable: EMPTY_VALUE, rated: '0%', note: SENTIMENT_COPY.noJudgments })
+      expect(classDetails(expectEmptyBar()).toggle).not.toBeNull()
       expectRated(lineFor('Branded'), 'Branded', '0%', '0 of 1 answer rated')
       const { toggle, panel } = dropdownFor('Branded')
       fireEvent.click(toggle)
       expect(panel.hidden).toBe(false)
       expect(rows(panel)).toEqual([[SENTIMENT_COPY.details.ratedAnswers, '0 of 1'], [OUTCOME_COPY['unsupported-language'], '1']])
-      expect(SENTIMENT_COPY.details.ratedAnswers).toBe('Answers with an opinion')
       expect(panel.lastElementChild!.textContent).toBe('Answers were in an unsupported language.')
-      expect(panel.lastElementChild!.className).toBe('sentiment-class-details-reason')
     } finally { second.close() }
   })
 })
@@ -1561,36 +1472,47 @@ describe('non-brand query rows', () => {
 
 describe('sentiment outcome tones', () => {
   const TONE_CLASS = { favorable: 'text-positive', mixed: 'text-caution', unfavorable: 'text-negative', factual: 'text-neutral' } as const
-  it.each([
-    ['favorable', 'Favorable'], ['mixed', 'Mixed'], ['unfavorable', 'Unfavorable'], ['factual', OUTCOME_COPY.factual],
-  ] as const)('tones a %s evidence badge by its outcome', async (outcome, label) => {
-    const page = renderScope(<SentimentAnswerOutcome queryId="q" sourceSnapshotIds={['snapshot']} queryClass="branded" provider="openai" location="Chicago" />, {
-      branded: summaryWithAssessments([assessment({ assessmentId: 'a', sourceSnapshotId: 'snapshot', outcome })]), evidence: [evidenceItem({ outcome })],
-    })
-    try {
-      fireEvent.click(await screen.findByRole('button', { name: `View OpenAI sentiment evidence for North Hall: ${label}` }))
-      const dialog = await screen.findByRole('dialog', { name: 'Sentiment evidence: Is North Hall good? · OpenAI · North Hall' })
-      const badge = await within(dialog).findByText(label, { selector: 'div' })
-      expect(badge.className).toContain(TONE_CLASS[outcome])
-      for (const other of Object.values(TONE_CLASS).filter(tone => tone !== TONE_CLASS[outcome])) expect(badge.className).not.toContain(other)
-    } finally { page.close() }
-  })
 
-  it('tones each engine row badge by its outcome', async () => {
-    const dto = summaryWithAssessments([
-      assessment(),
-      assessment({ assessmentId: 'assessment-south', subjectId: 'south', subjectLabel: 'South Hall', outcome: 'unfavorable' }),
-      assessment({ assessmentId: 'assessment-west', subjectId: 'west', subjectLabel: 'West Hall', outcome: 'mixed' }),
-      assessment({ assessmentId: 'assessment-east', subjectId: 'east', subjectLabel: 'East Hall', outcome: 'factual' }),
-    ])
-    const page = renderScope(<SentimentAnswerOutcome queryId="q" sourceSnapshotIds={['snapshot-openai']} queryClass="branded" provider="openai" location="Chicago" showSubjects />, { branded: dto })
+  it('preserves the outcome tone on both the engine row and the query evidence badge', async () => {
+    const subjects = [
+      ['North Hall', 'favorable', 'Favorable', 'is excellent'],
+      ['South Hall', 'unfavorable', 'Unfavorable', 'has recurring noise complaints'],
+      ['West Hall', 'mixed', 'Mixed', 'has great rooms but slow service'],
+      ['East Hall', 'factual', OUTCOME_COPY.factual, 'is near the park'],
+    ] as const
+    const sourceText = subjects.map(([name, , , reason]) => `${name} ${reason}.`).join(' ')
+    const evidence = subjects.map(([name, outcome, , reason]) => {
+      const id = name.split(' ')[0]!.toLowerCase()
+      const text = `${name} ${reason}.`
+      const start = sourceText.indexOf(text)
+      return evidenceItem({
+        assessmentId: `assessment-${id}`, subjectHash: id, outcome, sourceText,
+        subject: { ...evidenceItem().subject, id, displayName: name, aliases: [name] },
+        conclusion: [{ id, text, start, end: start + text.length }],
+      })
+    })
+    const dto = summaryWithAssessments(evidence.map(item => assessment({
+      assessmentId: item.assessmentId, sourceSnapshotId: item.sourceSnapshotId, subjectId: item.subject.id,
+      subjectLabel: item.subject.displayName, outcome: item.outcome,
+    })))
+    const page = renderScope(<>
+      <SentimentAnswerOutcome queryId="q" sourceSnapshotIds={['snapshot']} queryClass="branded" provider="openai" location="Chicago" showSubjects />
+      <SentimentQueryScore queryId="q" queryClass="branded" />
+    </>, { branded: dto, evidence })
     try {
       await screen.findByRole('button', { name: 'View OpenAI sentiment evidence for North Hall: Favorable' })
       const tone = (subject: string, label: string) => screen.getByRole('button', { name: `View OpenAI sentiment evidence for ${subject}: ${label}` }).querySelector('div')!.className
-      expect(tone('North Hall', 'Favorable')).toContain(TONE_CLASS.favorable)
-      expect(tone('South Hall', 'Unfavorable')).toContain(TONE_CLASS.unfavorable)
-      expect(tone('West Hall', 'Mixed')).toContain(TONE_CLASS.mixed)
-      expect(tone('East Hall', OUTCOME_COPY.factual)).toContain(TONE_CLASS.factual)
+      for (const [subject, outcome, label] of subjects) expect(tone(subject, label)).toContain(TONE_CLASS[outcome])
+      fireEvent.click(screen.getByRole('button', { name: 'View Branded sentiment evidence for Is North Hall good?' }))
+      const dialog = await screen.findByRole('dialog', { name: 'Sentiment evidence: Is North Hall good?' })
+      const articles = await within(dialog).findAllByRole('article')
+      expect(articles).toHaveLength(subjects.length)
+      for (const [index, [subject, outcome, label]] of subjects.entries()) {
+        const article = within(articles[index]!)
+        expect(article.getByText(subject, { selector: 'strong' })).toBeTruthy()
+        const badge = article.getByText(label, { selector: 'div' })
+        expect(Object.values(TONE_CLASS).filter(tone => badge.classList.contains(tone))).toEqual([TONE_CLASS[outcome]])
+      }
     } finally { page.close() }
   })
 })

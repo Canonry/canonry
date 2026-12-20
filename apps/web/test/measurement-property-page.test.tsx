@@ -505,9 +505,7 @@ describe('Property page in a read-only embed', () => {
 
     expect(await screen.findByText('This view is not available here.')).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Back to AI Visibility' }).getAttribute('href')).toBe(`/projects/${encodeURIComponent(projectName)}`)
-    // The message is on the first render, so give any query that did start time
-    // to reach the mocked fetch, then check the cache: the queries exist but never ran.
-    await new Promise(resolve => setTimeout(resolve, 50))
+    // An unauthorized query would already be fetching or have a success/error timestamp.
     expect(fetched.filter(path => path.includes('/measurement-'))).toEqual([])
     const measurementQueries = queryClient.getQueryCache().findAll()
       .filter(query => JSON.stringify(query.queryKey).includes('Measurement'))

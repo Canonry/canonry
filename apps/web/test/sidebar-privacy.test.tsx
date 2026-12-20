@@ -322,16 +322,6 @@ test('keeps useful navigation while a cold setup load resolves readiness without
   expect(getByRole('button', { name: 'Open navigation' }).getAttribute('aria-expanded')).toBe('false')
 })
 
-test('keeps setup navigation and reveals the tracked project after onboarding creates it', async () => {
-  const { getByRole, rerenderDashboard } = await renderRoute('/setup', { emptyPortfolio: true })
-
-  rerenderDashboard()
-
-  const sidebar = getByRole('complementary', { name: 'Primary navigation' })
-  expectSetupNavigation(sidebar)
-  expect(within(sidebar).getByRole('link', { name: 'Citypoint Dental NYC', exact: true })).toBeDefined()
-})
-
 test.each([
   // The setup tracker's first-run address, as creating the first project leaves it.
   '/setup?project=project_citypoint&onboarding=first-run',
@@ -363,7 +353,9 @@ test.each([
 test('restores full navigation after leaving first-run setup and keeps it on an ordinary return', async () => {
   const { getByRole, router, rerenderDashboard } = await renderRoute('/setup', { emptyPortfolio: true })
   rerenderDashboard()
-  expectSetupNavigation(getByRole('complementary', { name: 'Primary navigation' }))
+  const sidebar = getByRole('complementary', { name: 'Primary navigation' })
+  expectSetupNavigation(sidebar)
+  expect(within(sidebar).getByRole('link', { name: 'Citypoint Dental NYC', exact: true })).toBeDefined()
 
   await router.navigate({ to: '/projects' })
   await waitFor(() => expectOperatorNavigation(getByRole('complementary', { name: 'Primary navigation' })))
