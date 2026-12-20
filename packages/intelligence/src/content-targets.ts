@@ -131,6 +131,10 @@ export interface OrchestratorInput {
 
 // ─── Targets ────────────────────────────────────────────────────────────────
 
+function hasTargetEvidence(impressions: number, competitorCount: number, cited: boolean): boolean {
+  return impressions > 0 || competitorCount > 0 || cited
+}
+
 export function buildContentTargetRows(input: OrchestratorInput): ContentTargetRowDto[] {
   const rows: ContentTargetRowDto[] = []
 
@@ -152,9 +156,7 @@ export function buildContentTargetRows(input: OrchestratorInput): ContentTargetR
     // zero GSC traffic, zero competitor citations, and no AI citation of
     // our own gives the scorer nothing to anchor `demandSource` on and
     // produces a misleading row at score 0.
-    const hasGsc = cq.gscImpressions > 0
-    const hasCompetitor = competitiveDomains.length > 0
-    if (!hasGsc && !hasCompetitor && !cq.ourCitedInLatestRun) continue
+    if (!hasTargetEvidence(cq.gscImpressions, competitiveDomains.length, cq.ourCitedInLatestRun)) continue
 
     const aiReferralFactor = computeAiReferralFactor(
       input.totalAiReferralSessions,

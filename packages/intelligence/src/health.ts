@@ -1,5 +1,19 @@
 import type { RunData, HealthScore, HealthTrend } from './types.js'
 
+interface PairContribution {
+  cited: number
+  citationNotMeasured: number
+  mentioned: number
+}
+
+function pairContribution(cited: boolean | null, mentioned: boolean | null | undefined): PairContribution {
+  return {
+    cited: cited === true ? 1 : 0,
+    citationNotMeasured: cited === null ? 1 : 0,
+    mentioned: mentioned === true ? 1 : 0,
+  }
+}
+
 /**
  * Citation and mention health for one run, per (query × provider) pair.
  *
@@ -17,25 +31,21 @@ export function computeHealth(run: RunData): HealthScore {
   let mentionedPairs = 0
 
   for (const snap of run.snapshots) {
-    totalPairs++
-    if (snap.cited === true) citedPairs++
-    if (snap.cited === null) citationNotMeasuredPairs++
-    // Mention is the independent answer-text signal. Tri-state: count a pair
-    // ONLY when it is exactly `true`. `false` and `null`/`undefined` ("not
-    // checked") both leave the numerator untouched — null is never coerced to
-    // false. Never derive this from `cited`.
-    if (snap.answerMentioned === true) mentionedPairs++
-
+    const pair = pairContribution(snap.cited, snap.answerMentioned)
     const stats = providerStats.get(snap.provider) ?? { cited: 0, mentioned: 0, total: 0, citationNotMeasured: 0 }
     stats.total++
-    if (snap.cited === true) stats.cited++
-    if (snap.cited === null) stats.citationNotMeasured++
-    if (snap.answerMentioned === true) stats.mentioned++
+    stats.cited += pair.cited
+    stats.citationNotMeasured += pair.citationNotMeasured
+    stats.mentioned += pair.mentioned
     providerStats.set(snap.provider, stats)
   }
 
   const providerBreakdown: HealthScore['providerBreakdown'] = {}
   for (const [provider, stats] of providerStats) {
+    totalPairs += stats.total
+    citedPairs += stats.cited
+    citationNotMeasuredPairs += stats.citationNotMeasured
+    mentionedPairs += stats.mentioned
     providerBreakdown[provider] = {
       citedRate: citedRateOver(stats.cited, stats.total - stats.citationNotMeasured),
       mentionRate: stats.total > 0 ? stats.mentioned / stats.total : 0,

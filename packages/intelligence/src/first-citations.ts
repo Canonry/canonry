@@ -1,5 +1,5 @@
 import type { RunData, FirstCitation } from './types.js'
-import { observedKeys } from './observation-coverage.js'
+import { gainDetector } from './snapshot-key.js'
 
 /**
  * A first-citation is a (query, provider) pair where the query had **no
@@ -12,18 +12,12 @@ export function detectFirstCitations(currentRun: RunData, previousRun: RunData):
   // baseline actually measured. A newly-added query, or one every provider
   // errored on, has no rows — that is not evidence of a first citation.
   // See `observation-coverage.ts`.
-  const previousObservedQueries = observedKeys(previousRun, snap => snap.query)
-  const previousCitedQueries = new Set<string>()
-  for (const snap of previousRun.snapshots) {
-    if (snap.cited === true) previousCitedQueries.add(snap.query)
-  }
+  const gained = gainDetector(previousRun, snap => snap.query)
 
   const result: FirstCitation[] = []
   const seen = new Set<string>()
   for (const snap of currentRun.snapshots) {
-    if (snap.cited !== true) continue
-    if (!previousObservedQueries.has(snap.query)) continue
-    if (previousCitedQueries.has(snap.query)) continue
+    if (!gained(snap.query, snap.cited)) continue
     const key = `${snap.query}:${snap.provider}`
     if (seen.has(key)) continue
     seen.add(key)

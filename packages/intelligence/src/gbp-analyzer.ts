@@ -226,10 +226,7 @@ export function analyzeGbp(signals: GbpLocationSignals[]): GbpInsightDraft[] {
       drafts.push({
         ...base,
         type: 'gbp-keyword-drop',
-        severity:
-          worstKeyword.dropPct >= GBP_KEYWORD_SEVERE_PCT && !actionsHeldUp(loc)
-            ? 'high'
-            : 'medium',
+        severity: keywordSeverity(worstKeyword.dropPct, actionsHeldUp(loc)),
         title: `${loc.displayName}: "${worstKeyword.keyword}" impressions down ${formatPercent(worstKeyword.dropPct, RatioUnits.percent)} month-over-month${window}`,
         recommendation: {
           action: 'Check whether the property still ranks for this local search term and refresh the profile',
@@ -256,13 +253,26 @@ function actionsHeldUp(loc: GbpLocationSignals): boolean {
   return deltas.every(d => d >= GBP_ACTIONS_HELD_PCT)
 }
 
+function worseMetric(delta: number, prior: number, incumbent: number | undefined): boolean {
+  if (delta > -GBP_METRIC_DROP_PCT || prior < GBP_METRIC_MIN_BASELINE) return false
+  return incumbent === undefined || delta < incumbent
+}
+
+function worseKeyword(dropPct: number, incumbent: number | undefined): boolean {
+  if (dropPct < GBP_KEYWORD_DROP_PCT) return false
+  return incumbent === undefined || dropPct > incumbent
+}
+
+function keywordSeverity(dropPct: number, actionsHeld: boolean): 'high' | 'medium' {
+  return dropPct >= GBP_KEYWORD_SEVERE_PCT && !actionsHeld ? 'high' : 'medium'
+}
+
 function pickWorstMetricDrop(loc: GbpLocationSignals): { metric: string; deltaPct: number; recent: number; prior: number } | null {
   let worst: { metric: string; deltaPct: number; recent: number; prior: number } | null = null
   for (const metric of GBP_HEADLINE_METRICS) {
     const delta = loc.metricDeltaPct[metric]
     const prior = loc.metricPrior7d[metric] ?? 0
-    if (delta == null || delta > -GBP_METRIC_DROP_PCT || prior < GBP_METRIC_MIN_BASELINE) continue
-    if (!worst || delta < worst.deltaPct) {
+    if (delta != null && worseMetric(delta, prior, worst?.deltaPct)) {
       worst = { metric, deltaPct: delta, recent: loc.metricRecent7d[metric] ?? 0, prior }
     }
   }
@@ -277,8 +287,7 @@ function pickWorstKeywordDrop(loc: GbpLocationSignals): { keyword: string; dropP
     const changeRatio = relativeChangeRatio(point.recent, point.prior)
     if (changeRatio === null) continue
     const dropPct = roundRatio(-changeRatio * 100, RatioUnits.percent)
-    if (dropPct < GBP_KEYWORD_DROP_PCT) continue
-    if (!worst || dropPct > worst.dropPct) {
+    if (worseKeyword(dropPct, worst?.dropPct)) {
       worst = { keyword: point.keyword, dropPct, recent: point.recent, prior: point.prior }
     }
   }

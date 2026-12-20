@@ -1,4 +1,5 @@
-import type { Snapshot } from './types.js'
+import { observedKeys } from './observation-coverage.js'
+import type { RunData, Snapshot } from './types.js'
 
 /**
  * Key composition for transition detection. Location is included so two
@@ -10,6 +11,29 @@ import type { Snapshot } from './types.js'
 export function snapshotKey(snap: Pick<Snapshot, 'query' | 'provider' | 'location'>): string {
   const loc = snap.location ?? '__none__'
   return JSON.stringify([snap.query, snap.provider, loc])
+}
+
+export function sameRunLocation(current: string | null | undefined, previous: string | null | undefined): boolean {
+  return (current ?? null) === (previous ?? null)
+}
+
+// Collect both sets in the same traversal so the keys and measurement gate
+// cannot drift. A single citation vetoes a gain even when another engine missed.
+export function gainDetector(
+  run: RunData,
+  keyOf: (snap: Snapshot) => string,
+): (key: string, current: boolean | null) => boolean {
+  const cited = new Set<string>()
+  const observed = observedKeys(run, snap => {
+    const key = keyOf(snap)
+    if (snap.cited === true) cited.add(key)
+    return key
+  })
+  return (key, current) => gainedCitation(observed.has(key), cited.has(key), current)
+}
+
+function gainedCitation(observed: boolean, previouslyCited: boolean, current: boolean | null): boolean {
+  return observed && !previouslyCited && current === true
 }
 
 /**

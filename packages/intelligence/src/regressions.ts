@@ -1,5 +1,9 @@
 import type { RunData, Regression } from './types.js'
-import { snapshotKey } from './snapshot-key.js'
+import { sameRunLocation, snapshotKey } from './snapshot-key.js'
+
+function lostCitation(previouslyCited: boolean, current: boolean | null): boolean {
+  return previouslyCited && current === false
+}
 
 export function detectRegressions(currentRun: RunData, previousRun: RunData): Regression[] {
   // Defense-in-depth: comparing two RunDatas with different locations would
@@ -7,7 +11,7 @@ export function detectRegressions(currentRun: RunData, previousRun: RunData): Re
   // service is the authoritative source for "previous run at same location",
   // but the pure detector also bails out if the caller feeds a mismatched
   // pair — better to produce nothing than false transitions.
-  if ((currentRun.location ?? null) !== (previousRun.location ?? null)) {
+  if (!sameRunLocation(currentRun.location, previousRun.location)) {
     return []
   }
   const regressions: Regression[] = []
@@ -25,7 +29,7 @@ export function detectRegressions(currentRun: RunData, previousRun: RunData): Re
     const key = snapshotKey(snap)
     // A loss needs a measured "not cited" now. An answer whose engine returns
     // no sources (`cited === null`) observed nothing about citation.
-    if (snap.cited === false && previousCited.has(key)) {
+    if (lostCitation(previousCited.has(key), snap.cited)) {
       const prev = previousCited.get(key)!
       regressions.push({
         query: snap.query,

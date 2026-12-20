@@ -1,4 +1,5 @@
-import { CitationStates, isCitationStateMeasured, percentOf, type CitationState } from '@canonry/canonry-contracts'
+import { percentOf, type CitationState } from '@canonry/canonry-contracts'
+import { recordCitation } from './query-coverage.js'
 
 export interface ProviderTrendRun {
   id: string
@@ -59,9 +60,7 @@ export function buildProviderTrends(
       const key = providerKey(snap.provider, snap.model)
       const queryMap = perKey.get(key) ?? new Map<string, boolean>()
       perKey.set(key, queryMap)
-      if (!isCitationStateMeasured(snap.citationState)) continue
-      if (!queryMap.has(snap.queryId)) queryMap.set(snap.queryId, false)
-      if (snap.citationState === CitationStates.cited) queryMap.set(snap.queryId, true)
+      recordCitation(queryMap, snap.queryId, snap.citationState)
     }
     for (const key of keys) {
       const queryMap = perKey.get(key)

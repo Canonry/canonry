@@ -13,6 +13,24 @@ export interface GapQueryScoreSnapshot {
   answerMentioned?: boolean | null
 }
 
+type GapEvidence = 'project' | 'competitor-only' | 'neither'
+
+// A project hit settles the query across every provider. Competitor identities
+// and multiplicity cannot change the count, so keep one state per query.
+function addGapEvidence(previous: GapEvidence | undefined, project: boolean, rivalCount: number): GapEvidence {
+  if (project || previous === 'project') return 'project'
+  if (rivalCount > 0 || previous === 'competitor-only') return 'competitor-only'
+  return 'neither'
+}
+
+function countGaps(queries: ReadonlyMap<string, GapEvidence>): number {
+  let count = 0
+  for (const evidence of queries.values()) {
+    if (evidence === 'competitor-only') count++
+  }
+  return count
+}
+
 /**
  * Computes the "Gap Queries" score gauge — tracked queries where a competitor
  * is cited but the project is not. A query counts as a gap when:
@@ -45,14 +63,12 @@ export function buildGapQueryScore(
     }
   }
 
-  const byQuery = new Map<string, { cited: boolean; citedCompetitors: Set<string> }>()
+  const byQuery = new Map<string, GapEvidence>()
   for (const snap of snapshots) {
     if (!isCitationStateMeasured(snap.citationState)) continue
-    const key = snap.queryId
-    const current = byQuery.get(key) ?? { cited: false, citedCompetitors: new Set<string>() }
-    if (snap.citationState === CitationStates.cited) current.cited = true
-    for (const domain of snap.citedCompetitorDomains) current.citedCompetitors.add(domain)
-    byQuery.set(key, current)
+    byQuery.set(snap.queryId, addGapEvidence(
+      byQuery.get(snap.queryId), snap.citationState === CitationStates.cited, snap.citedCompetitorDomains.length,
+    ))
   }
 
   if (byQuery.size === 0) {
@@ -68,9 +84,7 @@ export function buildGapQueryScore(
   }
 
   const totalCount = byQuery.size
-  const gapCount = [...byQuery.values()].filter(
-    entry => !entry.cited && entry.citedCompetitors.size > 0,
-  ).length
+  const gapCount = countGaps(byQuery)
   const gapQueryLabel = gapCount === 1 ? 'query' : 'queries'
 
   return {
@@ -115,19 +129,15 @@ export function buildMentionGapScore(
     }
   }
 
-  const byQuery = new Map<string, { mentioned: boolean; mentionedCompetitors: Set<string> }>()
+  const byQuery = new Map<string, GapEvidence>()
   for (const snap of snapshots) {
-    const key = snap.queryId
-    const current = byQuery.get(key) ?? { mentioned: false, mentionedCompetitors: new Set<string>() }
-    if (snap.answerMentioned === true) current.mentioned = true
-    for (const domain of snap.mentionedCompetitorDomains) current.mentionedCompetitors.add(domain)
-    byQuery.set(key, current)
+    byQuery.set(snap.queryId, addGapEvidence(
+      byQuery.get(snap.queryId), snap.answerMentioned === true, snap.mentionedCompetitorDomains.length,
+    ))
   }
 
   const totalCount = byQuery.size
-  const gapCount = [...byQuery.values()].filter(
-    entry => !entry.mentioned && entry.mentionedCompetitors.size > 0,
-  ).length
+  const gapCount = countGaps(byQuery)
   const gapQueryLabel = gapCount === 1 ? 'query' : 'queries'
 
   return {

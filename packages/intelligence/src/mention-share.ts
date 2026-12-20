@@ -201,6 +201,12 @@ function rankMentionShare(
   return [...rivals.slice(0, at), project, ...rivals.slice(at)]
 }
 
+// A populated class proves a classifier exists, even when the caller omits
+// the hint. An explicit hint also protects empty windows against pooling.
+function mentionShareScope(available: boolean | undefined, branded: number, nonBrand: number): MentionShareScope {
+  return available === true || branded > 0 || nonBrand > 0 ? 'non-brand' : 'pooled'
+}
+
 /**
  * Mention Share — the head-to-head competitive metric. Counts how often the
  * project's brand surfaces in answer text vs how often competitor brands do.
@@ -268,11 +274,7 @@ export function buildMentionShare(
     }
   }
 
-  const classified = nonBrand.snapshotsTotal + branded.snapshotsTotal
-  // A populated classified basket proves a classifier exists. The explicit
-  // hint covers the empty-window case, where the rows alone cannot prove it.
-  const classificationAvailable = options.classificationAvailable === true || classified > 0
-  const scope: MentionShareScope = classificationAvailable ? 'non-brand' : 'pooled'
+  const scope = mentionShareScope(options.classificationAvailable, branded.snapshotsTotal, nonBrand.snapshotsTotal)
   let headline = toBreakdown(scope === 'non-brand' ? nonBrand : unclassified, options.competitors)
   let brandedBreakdown = toBreakdown(branded, options.competitors)
   const tooltip = scope === 'non-brand'
