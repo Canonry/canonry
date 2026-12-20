@@ -15,7 +15,7 @@
  */
 
 import { eq } from 'drizzle-orm'
-import { parseMeasurementRunManifestV1 } from '@canonry/canonry-contracts'
+import { measurementSlotKey, parseMeasurementRunManifestV1 } from '@canonry/canonry-contracts'
 import { querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
 
 export interface MeasurementRunCompleteness {
@@ -46,10 +46,7 @@ export interface MeasurementRunSlotState {
   hasUnboundSnapshot: boolean
 }
 
-/** Same identity the manifest itself uses to reject duplicate slots. */
-export function measurementSlotKey(executionId: string, provider: string): string {
-  return [executionId, provider.trim().toLocaleLowerCase('en')].join(' ')
-}
+export { measurementSlotKey }
 
 /**
  * Which of a run's expected slots have a snapshot and which do not. The single

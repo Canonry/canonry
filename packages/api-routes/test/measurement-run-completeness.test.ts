@@ -64,6 +64,7 @@ describe('measurementRunCompleteness', () => {
 
   it('reports complete once every expected slot has exactly one matching row', () => {
     const { db, projectId, now } = harness()
+    // Separating execution and provider with a space used to merge these slots.
     const runId = 'r-filled'
     db.insert(runs).values({
       id: runId,
@@ -73,8 +74,8 @@ describe('measurementRunCompleteness', () => {
       measurementManifest: {
         schemaVersion: 1,
         expectedSlots: [
-          { executionId: 'e1', queryText: 'widget pricing', provider: 'openai', context: null },
-          { executionId: 'e2', queryText: 'widget pricing', provider: 'gemini', context: null },
+          { executionId: 'group north', queryText: 'widget pricing', provider: 'openai', context: null },
+          { executionId: 'group', queryText: 'widget pricing', provider: 'north openai', context: null },
         ],
       },
       createdAt: now,
@@ -83,12 +84,12 @@ describe('measurementRunCompleteness', () => {
       {
         id: crypto.randomUUID(), runId, queryId: null, provider: 'openai',
         citationState: 'cited', citedDomains: [], competitorOverlap: [],
-        measurementExecutionId: 'e1', createdAt: now,
+        measurementExecutionId: 'group north', createdAt: now,
       },
       {
-        id: crypto.randomUUID(), runId, queryId: null, provider: 'gemini',
+        id: crypto.randomUUID(), runId, queryId: null, provider: 'north openai',
         citationState: 'not-cited', citedDomains: [], competitorOverlap: [],
-        measurementExecutionId: 'e2', createdAt: now,
+        measurementExecutionId: 'group', createdAt: now,
       },
     ]).run()
 
