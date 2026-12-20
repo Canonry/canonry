@@ -6340,7 +6340,7 @@ export class ApiClient {
       getApiV1ProjectsByNameVisibilityCompare({
         client: this.heyClient,
         path: { name: project },
-        query: { from, to, ...selection },
+        query: { ...selection, from, to },
       }),
     )
   }

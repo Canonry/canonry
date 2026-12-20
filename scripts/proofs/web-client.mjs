@@ -288,6 +288,11 @@ function origins(fn, operation, options, delegates) {
   if (Object.hasOwn(projected, action)) {
     const [part, ...slots] = projected[action]
     const record = fields(options.get(part), slots.includes('*'))
+    // Even an extra literal after ...selection can replace a caller's scope.
+    // Only the summary and evidence readers add their own paging fields.
+    const fixed = action === 'fetchSentiment' ? ['include', 'queryLimit', 'queryCursor']
+      : action === 'fetchSentimentEvidence' ? ['limit'] : []
+    assert.deepEqual(new Set(record.keys()), new Set([...slots, ...fixed]), action)
     for (const key of slots) forward(record.get(key), key, false)
     assert.equal(position, fn.parameters.length)
   } else if (bodies.has(action) || queries.has(action)) {

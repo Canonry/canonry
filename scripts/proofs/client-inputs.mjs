@@ -5,7 +5,7 @@
 // This stops at the request options, before URL/JSON serialization.
 import assert from 'node:assert/strict'
 import * as ts from 'typescript/ast'
-import { buildOpenApiDocument } from '../../packages/api-routes/src/openapi.ts'
+import { document } from './document.mjs'
 import { call, declaration, declarations, method, name } from './syntax.mjs'
 
 function unwrap(node) {
@@ -114,7 +114,7 @@ export function inputContracts(tree, client) {
   const helpers = client.members.filter(m => m.name?.text === 'measurementDraftMutationHeaders')
   assert.equal(helpers.length, 1)
   headerHelper(helpers[0])
-  const { paths, components } = buildOpenApiDocument({ includeCanonryLocal: true })
+  const { paths, components } = document
   const inputs = new Map()
   for (const [path, routes] of Object.entries(paths)) {
     for (const [verb, route] of Object.entries(routes)) {
@@ -313,6 +313,27 @@ function screenshot(stmt, inputs) {
   assert.equal(remaining.size, 0)
 }
 
+// The API declares wire keys, but callers supply these groups positionally.
+// Check the input order before matching keys, independently of object order.
+// Path parameters and trailing headers/signals have their own slot checks.
+const payloadOrder = new Map([
+  ['generateQueries', ['provider', 'count']],
+  ['generateKeywords', ['provider', 'count']],
+  ['setQueryTopicAssignments', ['topic', 'queries']],
+  ['appendCompetitors', ['competitors', 'acknowledgeBulkAdd']],
+  ['getMeasurementReport', ['revision', 'runId', 'queryClass']],
+  ['listRuns', ['limit', 'kind', 'status', 'excludeKind', 'excludeKinds', 'since', 'until']],
+  ['getTimeline', ['location', 'limit']],
+  ['getSnapshotDiff', ['run1', 'run2']],
+  ['getAnalyticsMetrics', ['window', 'queryClass', 'topic']],
+  ['deleteSchedule', ['kind', 'expectedUpdatedAt']],
+  ['getGbpLocalPostAttempt', ['attemptId', 'packageId']],
+  ['cdpScreenshot', ['query', 'targets']],
+  ['wordpressPage', ['slug', 'env']],
+  ['wordpressSchema', ['slug', 'env']],
+  ['getVisibilityCompare', ['from', 'to', 'selection']],
+])
+
 function sources(params, fields) {
   const inputs = new Map()
   function add(key, value) {
@@ -373,9 +394,9 @@ function project(id, record, inputs, fields, outer, spread) {
     }
     const wire = ts.isStringLiteral(key) ? key.text : name(key)
     assert.ok(fields.delete(wire) && inputs.has(wire), wire)
-    if (wire === 'map') assert.ok(!spread, 'Options would overwrite the encoded mapping')
+    assert.ok(!spread, 'A later spread can overwrite ' + wire)
     if (wire === 'advanceToNow' || wire === 'apply') {
-      assert.ok(!guard && !outer && !spread && value.kind === ts.SyntaxKind.TrueKeyword)
+      assert.ok(!guard && !outer && value.kind === ts.SyntaxKind.TrueKeyword)
     } else {
       assert.ok(!outer || !guard)
       projection(id, wire, inputs.get(wire), value, outer ?? guard)
@@ -459,6 +480,9 @@ export function verifyInputs(fn, pathSize, options, queryGuard, prior, contract)
   }
 
   const inputs = sources(params, fields)
+  if (params.length > 1 || payloadOrder.has(id)) {
+    assert.deepEqual([...inputs.keys()], payloadOrder.get(id), 'Payload argument order for ' + id)
+  }
   let spread
   if (id === 'getAnalyticsReport' || id === 'listAllRuns') {
     const locals = localBindings(prior.shift(), name(params[0].name))
@@ -476,7 +500,6 @@ export function verifyInputs(fn, pathSize, options, queryGuard, prior, contract)
   if (id === 'cdpScreenshot') screenshot(prior.shift(), inputs)
   if (id === 'trafficReset') inputs.set('advanceToNow', true)
   if (id === 'getVisibilityCompare') {
-    // Closed selection record: the caller's options exclude from and to.
     assert.ok(inputs.delete('selection'))
     spread = 'selection'
     for (const key of ['scope', 'scopeKey', 'marketKey', 'provider', 'location']) assert.ok(fields.delete(key))
