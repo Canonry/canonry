@@ -517,7 +517,7 @@ function socialReferralSessionKey(
   ].join('\t')
 }
 
-function socialEvidenceRank(evidenceType: SocialReferralEvidenceType): number {
+function evidenceRank(evidenceType: AiReferralEvidenceType | SocialReferralEvidenceType): number {
   switch (evidenceType) {
     case 'referer': return 4
     case 'utm': return 3
@@ -538,16 +538,16 @@ function referralSessionClass(current: AiReferralTrafficClass, next: AiReferralT
     : AiReferralTrafficClasses.organic
 }
 
-function mergeSocialReferralSession(
-  current: SocialReferralSession,
-  next: SocialReferralSession,
-): SocialReferralSession {
+function mergeReferralSession<T extends AiReferralSession | SocialReferralSession>(
+  current: T,
+  next: T,
+): T {
   // Always prefer a landed (non-Location-redirect) response over a redirect hop
   // when HTTP→HTTPS or www→apex redirects share the same session key and
   // evidence tier, while preserving paid attribution from either request.
   const currentIsHop = current.status !== null && isLocationRedirectStatus(current.status)
   const nextIsHop = next.status !== null && isLocationRedirectStatus(next.status)
-  const winner = preferReferralCandidate(currentIsHop, nextIsHop, socialEvidenceRank(current.evidenceType), socialEvidenceRank(next.evidenceType)) ? next : current
+  const winner = preferReferralCandidate(currentIsHop, nextIsHop, evidenceRank(current.evidenceType), evidenceRank(next.evidenceType)) ? next : current
   return { ...winner, trafficClass: referralSessionClass(current.trafficClass, next.trafficClass) }
 }
 
@@ -572,26 +572,6 @@ function aiReferralSessionKey(
     aiReferral.sourceDomain,
     landingPathNormalized,
   ].join('\t')
-}
-
-function evidenceRank(evidenceType: AiReferralEvidenceType): number {
-  switch (evidenceType) {
-    case 'referer': return 3
-    case 'utm': return 2
-    case 'referer-utm': return 1
-  }
-}
-
-function mergeReferralSession(
-  current: AiReferralSession,
-  next: AiReferralSession,
-): AiReferralSession {
-  const winner = evidenceRank(next.evidenceType) > evidenceRank(current.evidenceType) ? next : current
-  // Paid evidence anywhere in the session settles the class. A session's hits
-  // are one actor's burst: the landing request carries the ad's UTM tags, the
-  // sub-resource requests that follow carry none. Absence of the tags on a
-  // later hit is not evidence the click was organic.
-  return { ...winner, trafficClass: referralSessionClass(current.trafficClass, next.trafficClass) }
 }
 
 function sortCrawlerBuckets(a: CrawlerEventHourlyBucket, b: CrawlerEventHourlyBucket): number {
@@ -828,7 +808,7 @@ export function buildTrafficProbeReport(
       if (!socialReferralFollowOns.has(event.eventId) && !isLikelySubresourcePath(landingPathNormalized)) {
         const key = socialReferralSessionKey(event, socialReferral, landingPathNormalized, aiReferralSessionWindowMs)
         const existing = socialReferralSessions.get(key)
-        socialReferralSessions.set(key, existing ? mergeSocialReferralSession(existing, session) : session)
+        socialReferralSessions.set(key, existing ? mergeReferralSession(existing, session) : session)
       }
     }
 
