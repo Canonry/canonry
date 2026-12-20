@@ -158,15 +158,18 @@ test('still returns 404 when the project itself does not exist', async () => {
   expect(JSON.parse(res.body).error.code).toBe('NOT_FOUND')
 })
 
-test('aggregates healthSnapshots across the latest fan-out group when a multi-location sweep wrote one snapshot per location (#480)', async () => {
+test('selects the latest analyzed fan-out while a newer sweep awaits health and an older run was reanalyzed', async () => {
   const { runs } = await import('@canonry/canonry-db')
   const projectId = insertProject(ctx.db, 'multi-loc-health')
   const createdAt = '2026-05-13T17:23:20.060Z'
   const flRunId = '00000000-0000-0000-0000-0000000000ff'
   const miRunId = 'ffffffff-ffff-ffff-ffff-ffffffffff00'
 
-  // Two runs, one per location, same `createdAt`.
+  // Two runs, one per location, same `createdAt`. The next sweep has no
+  // analysis yet. An older sweep was reanalyzed after both locations.
   ctx.db.insert(runs).values([
+    { id: 'pending', projectId, kind: 'answer-visibility', status: 'completed', trigger: 'manual', createdAt: '2026-05-14T10:00:00Z' },
+    { id: 'older', projectId, kind: 'answer-visibility', status: 'completed', trigger: 'manual', createdAt: '2026-05-12T10:00:00Z' },
     { id: flRunId, projectId, kind: 'answer-visibility', status: 'completed', trigger: 'manual', location: 'florida',  createdAt, finishedAt: createdAt },
     { id: miRunId, projectId, kind: 'answer-visibility', status: 'completed', trigger: 'manual', location: 'michigan', createdAt, finishedAt: createdAt },
   ]).run()
@@ -174,6 +177,7 @@ test('aggregates healthSnapshots across the latest fan-out group when a multi-lo
   // florida: 6 of 10 pairs cited, 4 mentioned. michigan: 2 of 10 cited, 1 mentioned.
   // Project-level aggregate: cited 8/20 (40%), mentioned 5/20 (25%).
   ctx.db.insert(healthSnapshots).values([
+    { id: 'reanalysis', projectId, runId: 'older', overallCitedRate: '1', totalPairs: 1, citedPairs: 1, createdAt: '2026-05-14T10:30:00Z' },
     {
       id: 'snap-fl',
       projectId,
@@ -220,8 +224,7 @@ test('aggregates healthSnapshots across the latest fan-out group when a multi-lo
   expect(body.providerBreakdown.gemini?.mentioned).toBe(5)
   expect(body.providerBreakdown.gemini?.mentionRate).toBeCloseTo(0.25, 5)
 
-  // Synthesized id signals this is a group aggregate.
-  expect(body.id).toMatch(/^group:/)
+  expect(body.id).toBe(`group:${miRunId},${flRunId}`)
 })
 
 test('aggregates a fan-out group over the pairs whose sources were checked (mixed engines)', async () => {

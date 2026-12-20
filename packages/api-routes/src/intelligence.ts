@@ -1,6 +1,6 @@
 import { eq, desc, and, inArray, like, isNull, or, type SQL } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
-import { groupRunsByCreatedAt, insights, healthSnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
+import { insights, healthSnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { notFound, validationError, RunKinds, RunStatuses, InsightActionGroups, insightActionGroupByType, insightSeveritySchema, type InsightDto, type HealthSnapshotDto } from '@canonry/canonry-contracts'
 import { notProbeRun, notScopedRun, resolveProject } from './helpers.js'
 
@@ -213,7 +213,41 @@ function readHealthHistory(db: DatabaseClient, projectId: string, limit: number)
     .map(row => mapHealthSnapshotRow(row.health))
 }
 
-// Both callers already selected the latest completed, non-probe sweep.
+// Order by the sweep, not the time its analysis last ran. Selecting the
+// timestamp first retains every analyzed location without loading history.
+function latestProjectHealth(db: DatabaseClient, projectId: string): HealthSnapshotDto | null {
+  const eligible = and(
+    eq(runs.projectId, projectId),
+    eq(healthSnapshots.projectId, projectId),
+    eq(runs.kind, RunKinds['answer-visibility']),
+    inArray(runs.status, [RunStatuses.completed, RunStatuses.partial]),
+    notProbeRun(),
+    notScopedRun(),
+  )
+  const latestSweep = db.select({ createdAt: runs.createdAt })
+    .from(runs)
+    .innerJoin(healthSnapshots, eq(runs.id, healthSnapshots.runId))
+    .where(eligible)
+    .orderBy(desc(runs.createdAt))
+    .limit(1)
+  const rows = db.select({ health: healthSnapshots })
+    .from(runs)
+    .innerJoin(healthSnapshots, eq(runs.id, healthSnapshots.runId))
+    .where(and(eligible, eq(runs.createdAt, latestSweep)))
+    .orderBy(desc(runs.id))
+    .all()
+  if (rows.length > 0) return aggregateHealthSnapshots(projectId, rows.map(row => row.health))
+
+  // Only snapshots predating run references have no sweep to match.
+  const legacy = db.select().from(healthSnapshots)
+    .where(and(eq(healthSnapshots.projectId, projectId), isNull(healthSnapshots.runId)))
+    .orderBy(desc(healthSnapshots.createdAt))
+    .limit(1)
+    .get()
+  return legacy ? mapHealthSnapshotRow(legacy) : null
+}
+
+// Overview already selected its latest, possibly narrowed, non-probe sweep.
 export function readLatestHealth(
   db: DatabaseClient, projectId: string, latestGroup: readonly { id: string }[], allowProjectFallback: boolean,
 ): HealthSnapshotDto | null {
@@ -223,12 +257,11 @@ export function readLatestHealth(
         eq(healthSnapshots.projectId, projectId),
         inArray(healthSnapshots.runId, latestGroup.map(run => run.id)),
       ))
+      .orderBy(desc(healthSnapshots.runId))
       .all()
     if (rows.length > 0) return aggregateHealthSnapshots(projectId, rows)
   }
-  // The latest sweep may still await analysis. Legacy project-wide data
-  // has no location or sweep timestamp to match against a narrowed read.
-  return allowProjectFallback ? readHealthHistory(db, projectId, 1)[0] ?? null : null
+  return allowProjectFallback ? latestProjectHealth(db, projectId) : null
 }
 
 // Only an explicit run read may include a probe.
@@ -345,27 +378,7 @@ export async function intelligenceRoutes(app: FastifyInstance) {
   }>('/projects/:name/health/latest', async (request, reply) => {
     const project = resolveProject(app.db, request.params.name)
 
-    // Multi-location `--all-locations` sweeps write one healthSnapshot per
-    // run. Picking the single newest row would return one location's stats
-    // arbitrarily. Aggregate across the latest fan-out group instead so the
-    // "current project health" headline reflects all configured locations.
-    // See #480.
-    const projectVisRuns = app.db
-      .select({ id: runs.id, createdAt: runs.createdAt })
-      .from(runs)
-      .where(and(
-        eq(runs.projectId, project.id),
-        eq(runs.kind, RunKinds['answer-visibility']),
-        inArray(runs.status, [RunStatuses.completed, RunStatuses.partial]),
-        // Health-latest is the dashboard headline; probe runs and spot
-        // checks must not displace the most recent real visibility sweep.
-        notProbeRun(),
-        notScopedRun(),
-      ))
-      .orderBy(desc(runs.createdAt), desc(runs.id))
-      .all()
-    const latestGroup = groupRunsByCreatedAt(projectVisRuns)[0] ?? []
-    return reply.send(readLatestHealth(app.db, project.id, latestGroup, true) ?? emptyHealthSnapshot(project.id))
+    return reply.send(latestProjectHealth(app.db, project.id) ?? emptyHealthSnapshot(project.id))
   })
 
   // GET /projects/:name/health/history — health snapshot history
