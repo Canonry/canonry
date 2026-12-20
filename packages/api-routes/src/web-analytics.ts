@@ -4,6 +4,7 @@ import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { runs, webAnalyticsAiReferrals, webAnalyticsDailyTotals, webAnalyticsSyncRevisions, type DatabaseClient } from '@canonry/canonry-db'
 import {
+  parseDecimalInteger,
   AppError,
   FeatureNames,
   OutcomeReasonCodes,
@@ -771,8 +772,8 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
     const range = resolveDateRange({ window: query.window ?? WEB_ANALYTICS_DEFAULT_WINDOW, startDate: query.startDate, endDate: query.endDate }, WEB_ANALYTICS_WINDOWS)
     let limit = DEFAULT_LANDING_PAGE_LIMIT
     if (query.limit !== undefined && query.limit !== '') {
-      const parsedLimit = Number(query.limit)
-      if (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > MAX_LANDING_PAGE_LIMIT) {
+      const parsedLimit = parseDecimalInteger(query.limit)
+      if (parsedLimit === null || parsedLimit < 1 || parsedLimit > MAX_LANDING_PAGE_LIMIT) {
         throw validationError(`limit must be a whole number from 1 to ${MAX_LANDING_PAGE_LIMIT}.`, { field: 'limit', value: query.limit })
       }
       limit = parsedLimit

@@ -4,6 +4,7 @@ import { eq, and, desc, sql, inArray } from 'drizzle-orm'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { gscSearchData, gscUrlInspections, gscCoverageSnapshots, gbpLocations, gbpDailyMetrics, gbpKeywordImpressions, gbpKeywordMonthly, gbpPlaceActions, gbpLodgingSnapshots, gbpAttributesSnapshots, gbpPlaceDetails, gbpReviews, gbpReviewRatings, readNegativeReviewMaxStars, runs, projects, type DatabaseClient } from '@canonry/canonry-db'
 import {
+  parseDecimalInteger,
   validationError, googleOAuthNotConfigured, integrationNotConnected, notConnectedRefusal, connectSteps, shellQuote, notFound, normalizeProjectDomain, parseWindow,
   forbidden, operationInProgress, quotaExceeded, providerError, providerRateLimited, isRateLimitError, escapeLikePattern, AppError,
   isSitemapOwnedByProperty, normalizeHostname, searchSiteUrl,
@@ -1115,8 +1116,8 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     // explicit bounds, which the route honours over its own anchor — so the
     // relative window skipped the anchoring entirely, could end a Pacific day
     // in the future, and covered N+1 inclusive dates.
-    const daysParam = request.query.days === undefined ? null : Number(request.query.days)
-    if (daysParam !== null && (!Number.isInteger(daysParam) || daysParam < 1)) {
+    const daysParam = request.query.days === undefined ? null : parseDecimalInteger(request.query.days)
+    if (request.query.days !== undefined && (daysParam === null || daysParam < 1)) {
       throw validationError('"days" must be a positive integer')
     }
     const latestDataDate = readLatestGscDataDate(app.db, project.id)
@@ -3213,8 +3214,8 @@ function reviewIdentity(review: { locationName: string; reviewerName: string | n
 
 function parseReviewLimit(value: string | undefined): number {
   if (value === undefined || value === '') return REVIEW_LIST_DEFAULT_LIMIT
-  const parsed = Number(value)
-  if (!Number.isInteger(parsed) || parsed < 1 || parsed > REVIEW_LIST_MAX_LIMIT) {
+  const parsed = parseDecimalInteger(value)
+  if (parsed === null || parsed < 1 || parsed > REVIEW_LIST_MAX_LIMIT) {
     throw validationError(`"limit" must be an integer from 1 to ${REVIEW_LIST_MAX_LIMIT}`)
   }
   return parsed
