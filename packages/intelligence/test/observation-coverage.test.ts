@@ -109,7 +109,7 @@ describe('citation transitions require measured evidence', () => {
   it('requires matching run and snapshot locations for both gains and losses', () => {
     const locations = [
       { label: undefined, timeline: 0 }, { label: null, timeline: 0 },
-      { label: 'florida', timeline: 1 }, { label: 'michigan', timeline: 2 },
+      { label: 'florida', timeline: 1 }, { label: '__none__', timeline: 2 },
     ]
     for (const a of locations) {
       for (const b of locations) {
