@@ -149,6 +149,7 @@ const INTEGRATION_SYNC_KINDS: ReadonlySet<string> = new Set<RunKind>([
 const overviewRunColumns = {
   id: runs.id, createdAt: runs.createdAt, kind: runs.kind, status: runs.status,
   trigger: runs.trigger, location: runs.location, queries: runs.queries, measurementScope: runs.measurementScope,
+  measurementPlanVersionId: runs.measurementPlanVersionId,
   planned: sql<number>`${runs.measurementManifest} is not null`,
 }
 
@@ -159,17 +160,33 @@ type OverviewRun = Pick<typeof runs.$inferSelect,
 // never occupy both sides of a comparison. Only read plan slots as far back
 // as the visible history and comparison need.
 function overviewMeasurements<T extends Pick<typeof runs.$inferSelect,
-  'id' | 'createdAt' | 'kind' | 'status' | 'queries' | 'measurementScope'> & { planned: number }>(
-  db: DatabaseClient, candidates: readonly T[], mode: 'summary' | 'detail',
+  'id' | 'createdAt' | 'kind' | 'status' | 'queries' | 'measurementScope' | 'measurementPlanVersionId'> & { planned: number }>(
+  db: DatabaseClient, project: typeof projects.$inferSelect, candidates: readonly T[], mode: 'summary' | 'detail',
+  location: string | null, since: string | null,
 ) {
-  const visible = candidates.filter(run => run.kind === RunKinds['answer-visibility'] && !isScopedRun(run))
+  const { coverage, advanced } = readOverviewVisibility(db, project, {
+    queryClass: 'all',
+    limit: 1,
+    ...(location ? { location } : {}),
+    ...(since ? { from: since } : {}),
+  })
+  let visible = candidates.filter(run => run.kind === RunKinds['answer-visibility'] && !isScopedRun(run))
+  const verified = new Set<string>()
+  // The active plan can prefer an older, compatible revision. Anchor the
+  // project metrics to the same run as the frozen Property coverage.
+  if (advanced?.plan === 'v2') {
+    const start = visible.findIndex(run => run.id === advanced.current?.id)
+    visible = start < 0 ? [] : visible.slice(start).filter(run => run.measurementPlanVersionId !== null && run.planned)
+    if (advanced.current) verified.add(advanced.current.id)
+    if (advanced.previous && 'run' in advanced.previous) verified.add(advanced.previous.run.id)
+  }
   const groups = groupRunsByCreatedAt(visible)
   const history: T[] = []
   const sweeps: T[][] = []
   for (let offset = 0; offset < groups.length;) {
     const size = mode === 'summary' && offset === 0 ? 1 : DEFAULT_RUN_HISTORY_LIMIT
     const page = groups.slice(offset, offset + size)
-    const ids = page.flat().filter(run => run.planned).map(run => run.id)
+    const ids = page.flat().filter(run => run.planned && !verified.has(run.id)).map(run => run.id)
     const incomplete = incompleteMeasurementRuns(db, ids)
     for (const group of page) {
       const measured = group.filter(run => !incomplete.has(run.id))
@@ -177,12 +194,12 @@ function overviewMeasurements<T extends Pick<typeof runs.$inferSelect,
       const completed = measured.filter(run => run.status === RunStatuses.completed || run.status === RunStatuses.partial)
       if (completed.length > 0) sweeps.push(completed)
       if (mode === 'summary' ? sweeps.length > 0 : sweeps.length >= 2 && history.length === DEFAULT_RUN_HISTORY_LIMIT) {
-        return { history, sweeps }
+        return { history, sweeps, coverage, advanced }
       }
     }
     offset += size
   }
-  return { history, sweeps }
+  return { history, sweeps, coverage, advanced }
 }
 
 export async function compositeRoutes(app: FastifyInstance, options: {
@@ -242,7 +259,8 @@ export async function compositeRoutes(app: FastifyInstance, options: {
       .where(and(eq(runs.projectId, project.id), eq(runs.kind, RunKinds['answer-visibility']), notProbeRun()))
       .orderBy(desc(runs.createdAt), desc(runs.id)).all()
       .filter(run => runMatchesFilters(run, filterLocation, sinceIso))
-    const latestSweep = overviewMeasurements(app.db, visibilityRuns, 'summary').sweeps[0] ?? []
+    const { sweeps, coverage, advanced } = overviewMeasurements(app.db, project, visibilityRuns, 'summary', filterLocation, sinceIso)
+    const latestSweep = sweeps[0] ?? []
     const trackedQueries = app.db.select({ id: queries.id, query: queries.query }).from(queries)
       .where(eq(queries.projectId, project.id)).all()
     const queryIdByText = new Map(trackedQueries.map(query => [normalizeQueryText(query.query), query.id]))
@@ -270,12 +288,6 @@ export async function compositeRoutes(app: FastifyInstance, options: {
       })
     const competitorRows = app.db.select({ domain: competitors.domain }).from(competitors)
       .where(eq(competitors.projectId, project.id)).all()
-    const { coverage, advanced } = readOverviewVisibility(app.db, project, {
-      queryClass: 'all',
-      limit: 1,
-      ...(filterLocation ? { location: filterLocation } : {}),
-      ...(sinceIso ? { from: sinceIso } : {}),
-    })
     const configuredApiProviders = project.providers.filter(provider => !provider.startsWith('cdp:'))
     const visibility = buildVisibilityScore(latestSnapshots, { configuredApiProviders })
     const { totalQueries, citedQueries, citationNotMeasuredQueries = 0 } = summarizeObservedQueryCounts(latestSnapshots)
@@ -331,7 +343,8 @@ export async function compositeRoutes(app: FastifyInstance, options: {
     // trend point or picking it as the latest/previous sweep would report a
     // 2-query check as the whole basket. It still counts in `latestRun`,
     // `totalRuns`, run status, and What changed's runs in progress.
-    const { history: visibilityRuns, sweeps: visRunGroups } = overviewMeasurements(app.db, allRuns, 'detail')
+    const { history: visibilityRuns, sweeps: visRunGroups, coverage, advanced } =
+      overviewMeasurements(app.db, project, allRuns, 'detail', filterLocation, sinceIso)
     const latestVisRunGroup = visRunGroups[0] ?? []
     const previousVisRunGroup = visRunGroups[1] ?? []
     // Representative previous run is only needed for the transition's `since`
@@ -514,16 +527,6 @@ export async function compositeRoutes(app: FastifyInstance, options: {
       projectQueries.map(q => q.query),
     )
 
-    // One canonical read keeps the collection and detailed report on the same
-    // frozen identities, completed sweep, class split, and missing-answer rules.
-    // On an Advanced project it also hands What changed the sweep it selected
-    // and the one before it.
-    const { coverage, advanced } = readOverviewVisibility(app.db, project, {
-      queryClass: 'all',
-      limit: 1,
-      ...(filterLocation ? { location: filterLocation } : {}),
-      ...(sinceIso ? { from: sinceIso } : {}),
-    })
     const whatChanged = buildOverviewWhatChanged(app.db, {
       project,
       runs: allRuns,

@@ -1,6 +1,6 @@
 import crypto from 'node:crypto'
 import Fastify, { type FastifyInstance } from 'fastify'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { useSharedRouteFixture } from './route-fixture.js'
 import {
@@ -666,7 +666,19 @@ describe('What changed: Advanced projects', () => {
       id: query.queryId, projectId: PROJECT_ID, query: query.queryText, createdAt: FIRST,
     }))).run()
     sweep('run_1', { versionId, frozenPlan, createdAt: FIRST, nearby: NAMED_AND_CITED })
+    sweep('unfinished', { versionId, frozenPlan, createdAt: '2026-09-05T00:00:00.000Z', nearby: NOTHING_NAMED })
+    db.delete(querySnapshots).where(and(
+      eq(querySnapshots.runId, 'unfinished'), eq(querySnapshots.measurementExecutionId, 'exec-nearby'),
+      eq(querySnapshots.provider, 'openai'),
+    )).run()
+    db.update(runs).set({ status: RunStatuses.partial }).where(eq(runs.id, 'unfinished')).run()
     sweep('run_2', { versionId, frozenPlan, createdAt: SECOND, nearby: NOTHING_NAMED })
+    // Both overview reads should use the last measured pair. The newest
+    // manifest cannot be read and the intervening sweep missed an answer.
+    db.insert(runs).values({
+      id: 'damaged', projectId: PROJECT_ID, status: RunStatuses.completed, createdAt: THIRD,
+      measurementPlanVersionId: versionId, measurementManifest: sql`'{"schemaVersion":'`,
+    }).run()
 
     const expected = {
       mode: 'advanced',
@@ -685,7 +697,7 @@ describe('What changed: Advanced projects', () => {
     expect(await readWhatChanged('northstar')).toEqual(expected)
     const summary = await readSummary('northstar')
     expect(summary.whatChanged).toEqual(expected)
-    expect(summary.mentionCoverage.selection.mode).toBe('advanced')
+    expect(summary.mentionCoverage.selection).toMatchObject({ mode: 'advanced', run: { id: 'run_2' } })
     expect(summary.mentionCoverage.populations.find(row => row.queryClass === 'non-brand')).toMatchObject({
       queryCount: 1, answerCount: 2,
       mentionCoverage: { numerator: 0, denominator: 2, rate: 0 },

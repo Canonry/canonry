@@ -49,6 +49,7 @@ import {
 } from '@canonry/canonry-db'
 import { isScopedRun, notProbeRun, notScopedRun, resolveProject } from './helpers.js'
 import { activeMeasurementPlan } from './measurement-overview.js'
+import { incompleteMeasurementRuns } from './measurement-run-completeness.js'
 import {
   buildMeasurementPlanV2Manifest,
   buildMeasurementPlanV2ReportInput,
@@ -678,8 +679,9 @@ function completedVisibilityRuns(
   projectId: string,
   planless: boolean,
   query: Pick<VisibilityReportQuery, 'from' | 'to' | 'runId'>,
+  overview?: { versions: ReadonlyMap<string, ParsedV2Version>; comparable: ReadonlySet<string> },
 ) {
-  return db.select().from(runs).where(and(
+  const eligible = and(
     eq(runs.projectId, projectId),
     eq(runs.kind, RunKinds['answer-visibility']),
     inArray(runs.status, [RunStatuses.completed, RunStatuses.partial]),
@@ -691,7 +693,34 @@ function completedVisibilityRuns(
     query.runId === undefined ? undefined : eq(runs.id, query.runId),
     query.from === undefined ? undefined : gte(runs.createdAt, query.from),
     query.to === undefined ? undefined : lte(runs.createdAt, query.to),
-  )).orderBy(desc(runs.createdAt), desc(runs.id)).limit(VISIBILITY_REPORT_MAX_RUNS).all()
+  )
+  const order = [desc(runs.createdAt), desc(runs.id)]
+  if (!overview || query.runId !== undefined) {
+    return db.select().from(runs).where(eligible).orderBy(...order).limit(VISIBILITY_REPORT_MAX_RUNS).all()
+  }
+
+  // An overview needs only the latest measured pair. Prefer the active
+  // revision chain, then fall back to older v2 evidence. Find the predecessor
+  // in chronological order so a material revision still breaks comparison.
+  const candidates = db.select({ id: runs.id, version: runs.measurementPlanVersionId }).from(runs)
+    .where(and(eligible, isNotNull(runs.measurementManifest))).orderBy(...order).all()
+  function firstMeasured(rows: typeof candidates) {
+    for (let start = 0; start < rows.length;) {
+      const page = rows.slice(start, start + (start === 0 ? 1 : 16))
+      const incomplete = incompleteMeasurementRuns(db, page.map(row => row.id))
+      const match = page.find(row => !incomplete.has(row.id))
+      if (match) return match
+      start += page.length
+    }
+    return undefined
+  }
+  const v2 = candidates.filter(row => row.version !== null && overview.versions.has(row.version))
+  const compatible = (row: typeof candidates[number]) => row.version !== null && overview.comparable.has(row.version)
+  const current = firstMeasured(v2.filter(compatible)) ?? firstMeasured(v2.filter(row => !compatible(row)))
+  if (!current) return []
+  const previous = firstMeasured(candidates.slice(candidates.indexOf(current) + 1))
+  const ids = previous ? [current.id, previous.id] : [current.id]
+  return db.select().from(runs).where(and(eligible, inArray(runs.id, ids))).orderBy(...order).all()
 }
 
 /**
@@ -817,12 +846,11 @@ function advancedReaderInput(
   projectId: string,
   active: NonNullable<ReturnType<typeof activeMeasurementPlan>>,
   query: VisibilityReportQuery,
-  includeHistory: boolean,
-  /** Read the predecessor even without history: the overview compares it for What changed. */
-  includePrevious = includeHistory,
-  /** Reconstruct the selected run's evidence (answer bodies, sources); a reader that only compares signals skips it. */
-  selectedEvidence = true,
+  options: { includeHistory: boolean; overview: boolean },
 ): VisibilityReportReaderInput {
+  const { includeHistory } = options
+  const includePrevious = includeHistory || options.overview
+  const selectedEvidence = !options.overview
   if (active.plan.schemaVersion !== MEASUREMENT_PLAN_V2_SCHEMA_VERSION) throw new Error('Expected a v2 active plan')
   const allVersionRows = db.select().from(measurementPlanVersions)
     .where(eq(measurementPlanVersions.projectId, projectId)).all()
@@ -840,7 +868,9 @@ function advancedReaderInput(
   }
   const presentationComparableIds = new Set(comparableVersionIds(allVersionRowsById, presentationVersion.id))
   const activeComparableIds = new Set(comparableVersionIds(allVersionRowsById, active.version.id))
-  const sourceRuns = completedVisibilityRuns(db, projectId, false, query)
+  const overview = options.overview && query.runId === undefined
+  const sourceRuns = completedVisibilityRuns(db, projectId, false, query,
+    overview ? { versions, comparable: activeComparableIds } : undefined)
   // Decide which run supplies details before reconstructing historical
   // evidence. A trend needs attribution signals, never answer bodies, source
   // drawers or competitor rows from every previous sweep.
@@ -887,7 +917,7 @@ function advancedReaderInput(
     // first), so it needs no predecessor read.
     if (!includePrevious || selectedSource === undefined || isScopedRun(selectedSource.run)) return null
     return readPreviousSweep(() => {
-      const predecessor = previousEligibleVisibilityRun(db, projectId, false, selectedSource.run)
+      const predecessor = overview ? sourceRuns[1] : previousEligibleVisibilityRun(db, projectId, false, selectedSource.run)
       if (predecessor === undefined) return null
       const loaded = candidates.find(candidate => candidate.id === predecessor.id)
       if (loaded !== undefined) return { run: loaded }
@@ -1159,7 +1189,7 @@ export function readAdvancedSweepPair(
   if (active === null) return null
   if (active.plan.schemaVersion !== MEASUREMENT_PLAN_V2_SCHEMA_VERSION) return { plan: 'legacy' }
   // Signals only: the comparison reads observations, never answer bodies or sources.
-  const input = advancedReaderInput(db, projectId, active, parseQuery({ mode: 'advanced', runId }), false, true, false)
+  const input = advancedReaderInput(db, projectId, active, parseQuery({ mode: 'advanced', runId }), { includeHistory: false, overview: true })
   return { plan: 'v2', current: input.runs.find(run => run.id === runId) ?? null, previous: input.previous ?? null }
 }
 
@@ -1179,7 +1209,7 @@ function readReport(
       if (active.plan.schemaVersion !== MEASUREMENT_PLAN_V2_SCHEMA_VERSION) {
         return { report: unsupportedAdvancedResponse(query, active), advanced: { plan: 'legacy' } }
       }
-      const input = advancedReaderInput(db, project.id, active, query, includeHistory, includeHistory || options.overview, !options.overview)
+      const input = advancedReaderInput(db, project.id, active, query, options)
       const report = buildVisibilityReport(input)
       const current = input.runs.find(run => run.id === report.selection.run.id) ?? null
       return { report, advanced: { plan: 'v2', current, previous: input.previous ?? null } }
