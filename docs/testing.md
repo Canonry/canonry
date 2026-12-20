@@ -352,6 +352,10 @@ They assume successful PHP conversions, date parsing, a stable ordered
 snapshot, canonical stored timestamps, representable IDs and the documented
 WordPress database operations. The PHP job covers the runtime boundaries.
 The local proof command needs no PHP interpreter.
+For the pull client, [decimal proofs](../scripts/proofs/wordpress-window.dfy)
+show that trimming fractional zeros preserves the exact instant, compare
+arbitrary-length digit sequences and check both bounds against the stored
+millisecond grid. They start after parsing the UTC floor and fraction.
 
 Add an independent contract for the production function to
 [the proof registry](../scripts/proofs/rules.mjs). Write postconditions using the

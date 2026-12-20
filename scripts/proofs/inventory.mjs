@@ -36,6 +36,7 @@ import { sumSites } from './sum-sites.mjs'
 import { transitionRules } from './transitions.mjs'
 import { schemaProof } from './relations.mjs'
 import { phpBodies } from './php.mjs'
+import { wordpressWindowRules } from './wordpress-window.mjs'
 import { wordpressClaims } from './wordpress.mjs'
 import { translate } from './translate.mjs'
 
@@ -53,6 +54,7 @@ for (const { rule, model } of numeric) register([rule], model)
 register(contentRules, 'content')
 register(extraContractRules, 'coverage-rate')
 register(webExtraRules, 'web-scope')
+register(wordpressWindowRules, 'wordpress-window')
 register(healthRules, 'history')
 register(visibilityRules, 'history')
 register(mentionRules, 'history')

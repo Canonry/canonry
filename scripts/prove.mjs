@@ -48,6 +48,7 @@ import { sweepOrderClaims } from './proofs/sweep-order.mjs'
 import { trafficCursorClaims } from './proofs/traffic-cursors.mjs'
 import { transitionProof } from './proofs/transitions.mjs'
 import { trafficPathClaims } from './proofs/traffic-paths.mjs'
+import { wordpressWindowProof, wordpressWindowLemmas } from './proofs/wordpress-window.mjs'
 import { wordpressClaims } from './proofs/wordpress.mjs'
 import { translate } from './proofs/translate.mjs'
 
@@ -93,7 +94,7 @@ async function proveHistories(cwd) {
   const histories = [
     readFileSync(new URL('./proofs/array-folds.dfy', import.meta.url), 'utf8'),
     streamSizeProof(), planPresenceProof(), attributionProof(), modelEvidenceProof(),
-    aggregationProof(), healthProof(), lexical.program, locationHistoryProof(), metricsProof(), modelHistoryProof(),
+    aggregationProof(), healthProof(), lexical.program, wordpressWindowProof(), locationHistoryProof(), metricsProof(), modelHistoryProof(),
     mentionProof(), movementProof(), providerTotalsProof(), slotProof(), streakProof(), transitionProof(), rivalProof(),
   ].join('\n')
   const inductive = [
@@ -102,7 +103,7 @@ async function proveHistories(cwd) {
     'HealthPairCounts', 'HealthPartition', 'HealthProviderTotals', 'HealthRates', 'HealthTrends',
     'SlotIdentity', 'SlotEvidence', 'SlotPartition',
     ...attributionLemmas, ...modelEvidenceLemmas,
-    ...visibilityLemmas, ...lexical.lemmas, ...mentionLemmas, ...movementLemmas, ...providerTotalsLemmas, ...rivalLemmas,
+    ...wordpressWindowLemmas, ...visibilityLemmas, ...lexical.lemmas, ...mentionLemmas, ...movementLemmas, ...providerTotalsLemmas, ...rivalLemmas,
     'AnswerKeys', 'TransitionBaseline', 'CurrentCitations', 'CitationEvents', 'MarketIdentity',
     'TimelineBaselines', 'TimelinePoints', 'TimelineScopes', 'ModelBaselines', 'ModelChanges',
     'StreakPrefixes', 'CitationStreak', 'MentionStreak',
