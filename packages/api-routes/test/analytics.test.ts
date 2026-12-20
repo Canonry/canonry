@@ -1760,7 +1760,7 @@ describe('GET /projects/:name/analytics/sources: run, query class and byQuery fi
     const nonBrandQ = crypto.randomUUID()
     db.insert(queries).values([
       { id: brandedQ, projectId, query: 'harbor homes reviews', createdAt: iso(20) },
-      { id: nonBrandQ, projectId, query: 'apartments near the waterfront', createdAt: iso(20) },
+      { id: nonBrandQ, projectId, query: '__proto__', createdAt: iso(20) },
     ]).run()
     db.insert(runs).values([
       { id: RUN_OLD, projectId, kind: 'answer-visibility', status: 'completed', trigger: 'manual', location: null, createdAt: iso(10) },
@@ -1832,7 +1832,9 @@ describe('GET /projects/:name/analytics/sources: run, query class and byQuery fi
 
   it('sums the per-query breakdown over every answer to the query', async () => {
     const { body } = await get()
-    const rows = body.byQuery['apartments near the waterfront'] as Array<{ topDomains: Array<{ domain: string; count: number }> }>
+    const query = '__proto__'
+    expect(Object.hasOwn(body.byQuery, query)).toBe(true)
+    const rows = body.byQuery[query] as Array<{ topDomains: Array<{ domain: string; count: number }> }>
     const listings = rows.flatMap(row => row.topDomains).find(d => d.domain === 'listings.example')
     // gemini and openai both cite it; the last-read answer no longer wins.
     expect(listings?.count).toBe(2)

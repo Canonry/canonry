@@ -1132,7 +1132,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
 
     let byQuery: Record<string, SourceCategoryCount[]> | undefined
     if (includeByQuery) {
-      byQuery = {}
+      byQuery = Object.create(null) as Record<string, SourceCategoryCount[]>
       for (const [query, counts] of queryCounts) byQuery[query] = buildCategoryCounts(counts)
     }
 
