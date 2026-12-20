@@ -1,0 +1,82 @@
+// Count every executable JS/TS body in product sources, including callbacks,
+// generated code and methods. A registered decision is not a proof of its
+// callers. Database and transport fragments are deliberately counted separately.
+import assert from 'node:assert/strict'
+import { globSync } from 'node:fs'
+import { resolve, sep } from 'node:path'
+import * as ts from 'typescript/ast'
+import { API } from 'typescript/sync'
+import { numberRules } from './numbers.mjs'
+import { rules } from './rules.mjs'
+
+const registered = new Map()
+function register(list, model) {
+  for (const { file, name, derive } of list) {
+    if (derive) continue
+    const key = file + '#' + name
+    registered.set(key, [...(registered.get(key) ?? []), model])
+  }
+}
+register(rules, 'dafny')
+register(numberRules, 'binary64')
+
+function describe(tree, file) {
+  const bodies = []
+  function visit(node) {
+    if (ts.isFunctionLikeDeclaration(node) && node.body) {
+      const line = tree.getLineAndCharacterOfPosition(node.getStart(tree)).line + 1
+      const declaration = ts.isFunctionDeclaration(node) && node.parent === tree
+      const key = file + '#' + node.name?.text
+      const models = declaration ? registered.get(key) ?? [] : []
+      if (models.length) registered.delete(key)
+      const name = node.name?.getText(tree) ?? (ts.isVariableDeclaration(node.parent) ? node.parent.name.getText(tree) : null)
+      bodies.push({ line, name, kind: ts.SyntaxKind[node.kind], models })
+    }
+    node.forEachChild(visit)
+  }
+  visit(tree)
+  return { file, bodies }
+}
+
+const api = new API()
+const files = []
+const paths = globSync('{apps,packages}/*/{src,plugin,bin}/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,php}').sort()
+try {
+  for (const path of paths) {
+    const file = path.split(sep).join('/')
+    if (file.endsWith('.php')) {
+      files.push({ file, unsupported: 'php' })
+      continue
+    }
+    const lease = api.createSourceFileFromFile(resolve(path))
+    try {
+      files.push(describe(lease.sourceFile, file))
+    } finally {
+      lease.dispose()
+    }
+  }
+} finally {
+  api.close()
+}
+assert.deepEqual([...registered.keys()], [], 'Missing registered function bodies')
+const bodies = files.flatMap(file => file.bodies ?? [])
+const summary = {
+  files: files.length,
+  unsupportedFiles: files.filter(file => file.unsupported).length,
+  bodies: bodies.length,
+  registered: bodies.filter(body => body.models.length).length,
+  unregistered: bodies.filter(body => !body.models.length).length,
+  derivedRules: rules.filter(rule => rule.derive).length,
+}
+if (process.argv.includes('--json')) {
+  console.log(JSON.stringify({ summary, files }))
+} else {
+  console.log(summary)
+  const groups = Map.groupBy(files, row => row.file.split('/').slice(0, 2).join('/'))
+  console.table([...groups].map(([workspace, group]) => {
+    const items = group.flatMap(file => file.bodies ?? [])
+    const registered = items.filter(body => body.models.length).length
+    const unsupported = group.filter(file => file.unsupported).length
+    return { workspace, files: group.length, unsupported, registered, unregistered: items.length - registered }
+  }))
+}

@@ -156,6 +156,15 @@ that model, coercion, unsupported types, callers and persisted or transported
 data. Replace equivalent examples once
 the invariant covers them. No separate fault run is required.
 
+Use `pnpm proof:inventory` to find gaps by package. Run
+`pnpm --silent proof:inventory --json` for file, line, name and model. This
+counts registered JS/TS function bodies once each, including private decisions,
+and lists unregistered bodies including methods, callbacks and generated code
+under app and package `src`, `bin` and `plugin` directories. PHP is listed
+separately. A registered function has specific obligations, with no implication
+for other behavior, its callers or I/O. SQL predicate proofs do not mark a
+whole containing function as covered. The inventory does not run a verifier.
+
 For a single-connection route suite, seed a real server and database in
 `beforeAll` and use `useSharedRouteFixture` for per-test rollback and cleanup.
 Keep fresh identities for cached versions and stateful hosts. Exercise real
