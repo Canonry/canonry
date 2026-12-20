@@ -1,4 +1,4 @@
-import { describe, it, beforeAll, afterAll, expect, vi } from 'vitest'
+import { describe, it, beforeAll, beforeEach, afterEach, afterAll, expect, vi } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
@@ -63,8 +63,15 @@ describe('GA4 routes', () => {
     projectId = JSON.parse(res.payload).id
   })
 
+  beforeEach(() => { db.$client.exec('SAVEPOINT ga_case') })
+  afterEach(() => {
+    credentials.clear()
+    db.$client.exec('ROLLBACK TO ga_case; RELEASE ga_case')
+  })
+
   afterAll(async () => {
     await app.close()
+    db.$client.close()
     fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
@@ -234,8 +241,8 @@ describe('GA4 routes', () => {
     const gaModule = await import('@canonry/canonry-integration-google-analytics')
     const getAccessTokenSpy = vi.spyOn(gaModule, 'getAccessToken').mockResolvedValue('mock-token')
     const fetchTrafficSpy = vi.spyOn(gaModule, 'fetchTrafficByLandingPage').mockResolvedValue([
-      { date: '2026-03-19', landingPage: '/synced-a', sessions: 50, organicSessions: 20, users: 40 },
-      { date: '2026-03-20', landingPage: '/synced-b', sessions: 30, organicSessions: 10, users: 25 },
+      { date: '2026-03-19', landingPage: '/synced-a', directSessions: 7, sessions: 50, organicSessions: 20, users: 40 },
+      { date: '2026-03-20', landingPage: '/synced-b', directSessions: 3, sessions: 30, organicSessions: 10, users: 25 },
     ])
     const fetchAggregateSpy = vi.spyOn(gaModule, 'fetchAggregateSummary').mockResolvedValue({
       periodStart: '2026-02-19',
@@ -623,7 +630,7 @@ describe('GA4 routes', () => {
     expect(body.error.message).toMatch(/No GA4 connection/)
   })
 
-  it('GET /ga/traffic returns aggregated data', async () => {
+  it('GET /ga/traffic groups stored paths and keeps totals across page limits and date filters', async () => {
     const now = new Date().toISOString()
     credentials.set('test-project', {
       projectName: 'test-project',
@@ -649,7 +656,9 @@ describe('GA4 routes', () => {
       id: crypto.randomUUID(),
       projectId,
       date: '2026-03-20',
-      landingPage: '/page-a',
+      // The prior day's legacy row has only its raw path. Both must count toward /page-a.
+      landingPage: '/page-a?fbclid=foo',
+      landingPageNormalized: '/page-a',
       sessions: 200,
       organicSessions: 100,
       users: 150,
@@ -756,7 +765,30 @@ describe('GA4 routes', () => {
       totalSessions: 0, totalUsers: null, topPages: [], aiReferrals: [],
     })
 
-    credentials.delete('test-project')
+    const cutoff = new Date()
+    cutoff.setDate(cutoff.getDate() - 7)
+    const start = cutoff.toISOString().slice(0, 10)
+    const recent = await app.inject({ method: 'GET', url: '/api/v1/projects/test-project/ga/traffic?window=7d' })
+    expect(recent.statusCode).toBe(200)
+    expect(recent.json()).toMatchObject({
+      totalSessions: 0, topPages: [], aiReferrals: [],
+      windowStart: start, windowEnd: null, windowDays: null, periodStart: start, periodEnd: null,
+    })
+
+    // The larger first-user lens overlaps the session lens. Only six more
+    // sessions belong to AI, even when the caller requests just the top page.
+    const referral = { projectId, date: '2026-03-15', source: 'claude.ai', medium: 'referral', syncedAt: now }
+    db.insert(gaAiReferrals).values([
+      { ...referral, id: crypto.randomUUID(), sourceDimension: 'session', sessions: 6, users: 5 },
+      { ...referral, id: crypto.randomUUID(), sourceDimension: 'first_user', sessions: 14, users: 12 },
+    ]).run()
+    const limited = await app.inject({ method: 'GET', url: '/api/v1/projects/test-project/ga/traffic?limit=1' })
+    expect(limited.statusCode).toBe(200)
+    expect(limited.json()).toMatchObject({
+      topPages: [{ landingPage: '/page-a', sessions: 300 }],
+      totalSessions: 350, totalOrganicSessions: 175, totalUsers: 270,
+      aiSessionsDeduped: 23, aiSessionsBySession: 23,
+    })
   })
 
   it('GET /ga/traffic splits tagged ChatGPT ads from organic AI referrals', async () => {
@@ -1249,79 +1281,6 @@ describe('GA4 routes', () => {
     }
   })
 
-  it('GET /ga/traffic respects limit parameter and computes totals across all pages', async () => {
-    const now = new Date().toISOString()
-    credentials.set('test-project', {
-      projectName: 'test-project',
-      propertyId: '999888',
-      clientEmail: 'sa@test.iam.gserviceaccount.com',
-      privateKey: 'fake-key',
-      createdAt: now,
-      updatedAt: now,
-    })
-
-    const res = await app.inject({
-      method: 'GET',
-      url: '/api/v1/projects/test-project/ga/traffic?limit=1',
-    })
-    expect(res.statusCode).toBe(200)
-    const body = JSON.parse(res.payload)
-    // Only 1 page returned due to limit
-    expect(body.topPages).toHaveLength(1)
-    // But totals must reflect ALL pages, not just the limited set
-    expect(body.totalSessions).toBe(350)
-    expect(body.totalOrganicSessions).toBe(175)
-    expect(body.totalUsers).toBe(270)
-
-    credentials.delete('test-project')
-  })
-
-  it('GET /ga/traffic filters by window parameter', async () => {
-    const now = new Date().toISOString()
-    credentials.set('test-project', {
-      projectName: 'test-project',
-      propertyId: '999888',
-      clientEmail: 'sa@test.iam.gserviceaccount.com',
-      privateKey: 'fake-key',
-      createdAt: now,
-      updatedAt: now,
-    })
-
-    // The existing test data has snapshots from 2026-03-19 and 2026-03-20.
-    // Query with window=7d — the cutoff will be ~7 days ago from today (2026-04-11),
-    // so all the old data from March should be excluded.
-    //
-    // Derived the same way `windowCutoff` derives it, so this asserts the
-    // reported window IS the filter that ran, not a date recomputed here by a
-    // second rule that could drift from it.
-    const cutoff = new Date()
-    cutoff.setDate(cutoff.getDate() - 7)
-    const sevenDayCutoff = cutoff.toISOString().slice(0, 10)
-
-    const res = await app.inject({
-      method: 'GET',
-      url: '/api/v1/projects/test-project/ga/traffic?window=7d',
-    })
-    expect(res.statusCode).toBe(200)
-    const body = JSON.parse(res.payload)
-    // No snapshots within last 7 days → totals should be 0
-    expect(body.totalSessions).toBe(0)
-    expect(body.topPages).toHaveLength(0)
-    expect(body.aiReferrals).toEqual([])
-    // The window reported is the window MEASURED: the 7d cutoff, open at the
-    // top because no endDate was asked for. It used to report the synced range
-    // (2026-02-19..2026-03-20) here — dates that do have data — next to totals
-    // of 0, which reads as "this period was empty" about a period that was not.
-    expect(body.windowStart).toBe(sevenDayCutoff)
-    expect(body.windowEnd).toBeNull()
-    // Open on one side, so there is no span to state.
-    expect(body.windowDays).toBeNull()
-    expect(body.periodStart).toBe(body.windowStart)
-    expect(body.periodEnd).toBe(body.windowEnd)
-
-    credentials.delete('test-project')
-  })
-
   it('GET /ga/traffic computes every share from the same window as its total', async () => {
     // Regression for the mixed-window share bug. `/ga/sync` replaces the
     // project summary row on every run but only range-replaces the detail
@@ -1683,8 +1642,7 @@ describe('GA4 routes', () => {
     })
 
     // Seed two pages with explicit Direct counts at today's date so they
-    // fall inside any window filter. Use unique landingPage paths so the
-    // shared-DB coverage test downstream isn't polluted.
+    // fall inside any window filter.
     const idA = crypto.randomUUID()
     const idB = crypto.randomUUID()
     db.insert(gaTrafficSnapshots).values({
@@ -1778,70 +1736,6 @@ describe('GA4 routes', () => {
     }
   })
 
-  it('GET /ga/traffic exposes aiSessionsBySession disjoint from firstUserSource overlap', async () => {
-    const now = new Date().toISOString()
-    credentials.set('test-project', {
-      projectName: 'test-project',
-      propertyId: '999888',
-      clientEmail: 'sa@test.iam.gserviceaccount.com',
-      privateKey: 'fake-key',
-      createdAt: now,
-      updatedAt: now,
-    })
-
-    // Seed two AI referral rows on a unique date for the same source/medium:
-    // - sessionSource lens reports 6 (current-session referrals)
-    // - firstUserSource lens reports 14 (returning users whose lifetime first
-    //   source was AI; 6 of these are also in sessionSource, the other 8 are
-    //   currently arriving via Direct/Organic/Social and would be double-counted)
-    const sessionRowId = crypto.randomUUID()
-    const firstUserRowId = crypto.randomUUID()
-    // Inside the seeded summary period (2026-02-19..2026-03-20) and distinct
-    // from the pre-existing 2026-03-20 row. An unfiltered /ga/traffic measures
-    // exactly that period, so a date outside it contributes nothing — which is
-    // the point of the window fix, not a limitation of this test.
-    const distinctDate = '2026-03-15'
-    db.insert(gaAiReferrals).values({
-      id: sessionRowId,
-      projectId,
-      date: distinctDate,
-      source: 'claude.ai',
-      medium: 'referral',
-      sourceDimension: 'session',
-      sessions: 6,
-      users: 5,
-      syncedAt: now,
-    }).run()
-    db.insert(gaAiReferrals).values({
-      id: firstUserRowId,
-      projectId,
-      date: distinctDate,
-      source: 'claude.ai',
-      medium: 'referral',
-      sourceDimension: 'first_user',
-      sessions: 14,
-      users: 12,
-      syncedAt: now,
-    }).run()
-
-    try {
-      const res = await app.inject({
-        method: 'GET',
-        url: '/api/v1/projects/test-project/ga/traffic',
-      })
-      expect(res.statusCode).toBe(200)
-      const body = JSON.parse(res.payload)
-      // Pre-existing chatgpt.com row contributes 17 to both lenses.
-      // claude.ai contributes its session lens, 6: the 14 returning first_user
-      // visits arriving through other channels are not AI sessions.
-      expect(body.aiSessionsDeduped).toBe(17 + 6)
-      expect(body.aiSessionsBySession).toBe(17 + 6)
-    } finally {
-      db.delete(gaAiReferrals).where(inArray(gaAiReferrals.id, [sessionRowId, firstUserRowId])).run()
-      credentials.delete('test-project')
-    }
-  })
-
   it('GET /ga/traffic dedupes aiReferrals + aiReferralLandingPages to the winning attribution dimension', async () => {
     // Regression for the inflated-row-count bug: GA4 emits one row per
     // attribution dimension (session, first_user, manual_utm) and our SQL
@@ -1868,7 +1762,6 @@ describe('GA4 routes', () => {
     const idClaudeSession = crypto.randomUUID()
     const idClaudeFirst = crypto.randomUUID()
     const seededIds = [idChatgptSession, idChatgptFirst, idChatgptUtm, idClaudeSession, idClaudeFirst]
-    // Inside the seeded summary period — see the note on `distinctDate` above.
     const dedupDate = '2026-03-14'
     db.insert(gaAiReferrals).values([
       {
@@ -2561,29 +2454,6 @@ describe('GA4 routes', () => {
     }
   })
 
-  it('GET /ga/coverage returns all pages', async () => {
-    const now = new Date().toISOString()
-    credentials.set('test-project', {
-      projectName: 'test-project',
-      propertyId: '999888',
-      clientEmail: 'sa@test.iam.gserviceaccount.com',
-      privateKey: 'fake-key',
-      createdAt: now,
-      updatedAt: now,
-    })
-
-    const res = await app.inject({
-      method: 'GET',
-      url: '/api/v1/projects/test-project/ga/coverage',
-    })
-    expect(res.statusCode).toBe(200)
-    const body = JSON.parse(res.payload)
-    expect(body.pages).toHaveLength(2)
-    expect(body.pages[0].landingPage).toBe('/page-a')
-
-    credentials.delete('test-project')
-  })
-
   it('GET /ga/coverage collapses click-ID variants via landing_page_normalized', async () => {
     const now = new Date().toISOString()
     credentials.set('test-project', {
@@ -2658,17 +2528,10 @@ describe('GA4 routes', () => {
       })
       expect(res.statusCode).toBe(200)
       const body = JSON.parse(res.payload)
-      const root = body.pages.find(
-        (p: { landingPage: string }) => p.landingPage === '/__cov-test-root',
-      )
-      expect(root).toBeDefined()
-      expect(root.sessions).toBe(57) // 5 + 2 + 50
-      // Raw fragment variants must not appear separately
-      expect(
-        body.pages.some(
-          (p: { landingPage: string }) => p.landingPage.includes('fbclid='),
-        ),
-      ).toBe(false)
+      expect(body.pages).toMatchObject([
+        { landingPage: '/__cov-test-root', sessions: 57 },
+        { landingPage: '/__cov-test-other', sessions: 4 },
+      ])
     } finally {
       db.delete(gaTrafficSnapshots).where(inArray(gaTrafficSnapshots.id, ids)).run()
       credentials.delete('test-project')

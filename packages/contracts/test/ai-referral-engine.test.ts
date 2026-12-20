@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import {
   AI_REFERRAL_ENGINE_DEFINITIONS,
@@ -8,30 +9,32 @@ import {
 } from '../src/index.js'
 
 describe('aiEngineForReferralSource', () => {
+  it('credits engine hosts and subdomains but excludes lookalikes and links in unrelated paths', () => {
+    // Independently named source contracts, including historical hosts.
+    const hosts = [
+      ['chatgpt.com', 'chatgpt'], ['chat.openai.com', 'chatgpt'], ['perplexity.ai', 'perplexity'],
+      ['gemini.google.com', 'gemini'], ['bard.google.com', 'gemini'], ['claude.ai', 'claude'],
+      ['copilot.microsoft.com', 'copilot'], ['copilot.com', 'copilot'], ['grok.com', 'grok'],
+      ['deepseek.com', 'deepseek'], ['meta.ai', 'meta-ai'], ['phind.com', 'phind'], ['you.com', 'you-com'],
+    ] as const
+    const prefix = fc.constantFrom('', 'www.', 'chat.', 'search.us.')
+    fc.assert(fc.property(fc.constantFrom(...hosts), prefix, fc.boolean(), ([host, engine], subdomain, absolute) => {
+      const source = (subdomain + host).toUpperCase()
+      expect(aiEngineForReferralSource(absolute ? `https://${source}/c/abc123` : `  ${source}  `)).toBe(engine)
+      expect(aiEngineForReferralSource(`${host}.example.org`)).toBeNull()
+      expect(aiEngineForReferralSource(`https://example.org/${host}_ref`)).toBeNull()
+    }), {
+      seed: 404, numRuns: 20,
+      examples: [
+        ...hosts.map(pair => [pair, '', false] as [typeof pair, '', boolean]),
+        [hosts[0], '', true], [hosts[2], 'www.', false], [hosts[9], 'chat.', false],
+      ],
+    })
+  })
+
   it.each([
-    // GA4 sessionSource values as stored: referrer hosts, utm_source tags, mixed case.
-    ['  ChatGPT.com  ', 'chatgpt'],
-    ['chat.openai.com', 'chatgpt'],
-    ['chatgpt', 'chatgpt'],
-    ['OpenAI', 'chatgpt'],
-    ['https://chatgpt.com/c/abc123', 'chatgpt'],
-    ['www.perplexity.ai', 'perplexity'],
-    ['perplexity', 'perplexity'],
-    ['gemini.google.com', 'gemini'],
-    ['bard.google.com', 'gemini'],
-    ['gemini', 'gemini'],
-    ['claude.ai', 'claude'],
-    ['claude', 'claude'],
-    ['anthropic', 'claude'],
-    ['copilot.microsoft.com', 'copilot'],
-    ['copilot.com', 'copilot'],
-    ['copilot', 'copilot'],
-    ['grok.com', 'grok'],
-    ['chat.deepseek.com', 'deepseek'],
-    ['deepseek', 'deepseek'],
-    ['meta.ai', 'meta-ai'],
-    ['phind.com', 'phind'],
-    ['you.com', 'you-com'],
+    ['chatgpt', 'chatgpt'], ['OpenAI', 'chatgpt'], ['perplexity', 'perplexity'],
+    ['gemini', 'gemini'], ['claude', 'claude'], ['anthropic', 'claude'], ['copilot', 'copilot'], ['deepseek', 'deepseek'],
     // Mobile app ids GA4 stores as the source of an in-app link.
     ['android-app://com.openai.chatgpt', 'chatgpt'],
     ['ai.perplexity.app.android', 'perplexity'],
@@ -62,7 +65,6 @@ describe('aiEngineForReferralSource', () => {
     'you',
     // Domain boundary: a lookalike host is not the engine.
     'notchatgpt.com',
-    'chatgpt.com.example.com',
     'claude.example.com',
     // App ids and tags only match unambiguous names: other apps, and names
     // that also belong to non-AI products, stay out.

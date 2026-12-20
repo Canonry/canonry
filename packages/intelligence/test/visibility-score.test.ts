@@ -1,125 +1,89 @@
-import { describe, expect, it } from 'vitest'
-import {
-  buildVisibilityScore,
-  type VisibilityScoreSnapshot,
-} from '../src/visibility-score.js'
+import { CitationStates, formatPercent } from '@canonry/canonry-contracts'
+import fc from 'fast-check'
+import { expect, it } from 'vitest'
+import { buildMentionCoverage } from '../src/mention-coverage.js'
+import { buildVisibilityScore } from '../src/visibility-score.js'
 
-function snap(overrides: Partial<VisibilityScoreSnapshot> = {}): VisibilityScoreSnapshot {
-  return {
-    queryId: 'q1',
-    provider: 'gemini',
-    citationState: 'cited',
-    ...overrides,
+const bothEngines = { configuredApiProviders: ['gemini', 'openai'] }
+
+it('distinguishes a missing sweep from a sweep where no engine supplied sources', () => {
+  for (const gauge of [buildVisibilityScore([], bothEngines), buildMentionCoverage([], bothEngines)]) {
+    expect(gauge).toMatchObject({ value: 'No data', tone: 'neutral' })
+    expect(gauge.progress).toBeUndefined()
+    expect(gauge.providerCoverage).toBeUndefined()
   }
-}
 
-describe('buildVisibilityScore', () => {
-  it('returns "No data" tone:neutral when there are no snapshots', () => {
-    const result = buildVisibilityScore([], { configuredApiProviders: ['gemini', 'openai'] })
-    expect(result.value).toBe('No data')
-    expect(result.tone).toBe('neutral')
-    expect(result.progress).toBeUndefined()
-    expect(result.providerCoverage).toBeUndefined()
-  })
+  const local = ['q1', 'q2'].map(queryId => ({
+    queryId, provider: 'local', citationState: CitationStates['not-measured'], answerMentioned: queryId === 'q1',
+  }))
+  const options = { configuredApiProviders: ['local'] }
+  const coverage = buildVisibilityScore(local, options)
+  expect(coverage).toMatchObject({ value: 'Not measured', tone: 'neutral', delta: '2 queries without sources' })
+  expect(coverage.progress).toBeUndefined()
+  expect(buildMentionCoverage(local, options).value).toBe('50.0%')
+})
 
-  it('keeps the share at wire precision in progress and formats value from the unrounded share', () => {
-    const snapshots = [
-      snap({ queryId: 'q1', citationState: 'cited' }),
-      snap({ queryId: 'q2', citationState: 'cited' }),
-      snap({ queryId: 'q3', citationState: 'not-cited' }),
-    ]
-    const result = buildVisibilityScore(snapshots, { configuredApiProviders: ['gemini'] })
-    expect(result.label).toBe('Citation Coverage')
-    expect(result.value).toBe('66.7%')
-    expect(result.progress).toBe(66.666667)
-    // Delta vocabulary tracks the label vocabulary — "cited", not "visible".
-    expect(result.delta).toBe('2 of 3 queries cited')
-  })
-
-  // Local returns no sources: its answers are neither cited nor not cited.
-  it('rates over queries with a checked answer, leaving Local-only queries out (mixed engines)', () => {
-    const snapshots = [
-      snap({ queryId: 'q1', provider: 'gemini', citationState: 'cited' }),
-      snap({ queryId: 'q1', provider: 'local', citationState: 'not-measured' }),
-      snap({ queryId: 'q2', provider: 'gemini', citationState: 'not-cited' }),
-      snap({ queryId: 'q2', provider: 'local', citationState: 'not-measured' }),
-      snap({ queryId: 'q3', provider: 'local', citationState: 'not-measured' }),
-    ]
-    const result = buildVisibilityScore(snapshots, { configuredApiProviders: ['gemini', 'local'] })
-    expect(result.value).toBe('50.0%')
-    expect(result.progress).toBe(50)
-    expect(result.delta).toBe('1 of 2 queries cited')
-    expect(result.description).toContain('1 more query has only answers without sources')
-  })
-
-  it('reads "Not measured" with no progress when no answer carries sources', () => {
-    const snapshots = [
-      snap({ queryId: 'q1', provider: 'local', citationState: 'not-measured' }),
-      snap({ queryId: 'q2', provider: 'local', citationState: 'not-measured' }),
-    ]
-    const result = buildVisibilityScore(snapshots, { configuredApiProviders: ['local'] })
-    expect(result.value).toBe('Not measured')
-    expect(result.tone).toBe('neutral')
-    expect(result.progress).toBeUndefined()
-    expect(result.delta).toBe('2 queries without sources')
-  })
-
-  it('treats a query as cited when ANY provider snapshot is cited', () => {
-    const snapshots = [
-      snap({ queryId: 'q1', provider: 'gemini', citationState: 'not-cited' }),
-      snap({ queryId: 'q1', provider: 'openai', citationState: 'cited' }),
-    ]
-    const result = buildVisibilityScore(snapshots, { configuredApiProviders: ['gemini', 'openai'] })
-    expect(result.value).toBe('100%')
-    expect(result.progress).toBe(100)
-  })
-
-  it('never shows an edge a whole percent used to invent, and tones by the unrounded share', () => {
-    const cited = (count: number, total: number) => Array.from({ length: total }, (_, i) =>
-      snap({ queryId: `q${i}`, citationState: i < count ? 'cited' : 'not-cited' }))
-    const low = buildVisibilityScore(cited(1, 250), { configuredApiProviders: ['gemini'] })
-    expect([low.value, low.progress, low.tone]).toEqual(['0.4%', 0.4, 'negative'])
-    const high = buildVisibilityScore(cited(249, 250), { configuredApiProviders: ['gemini'] })
-    expect([high.value, high.progress, high.tone]).toEqual(['99.6%', 99.6, 'positive'])
-    // 99 of 250 is 39.6%: negative, where a whole percent read 40 and caution.
-    const nearBand = buildVisibilityScore(cited(99, 250), { configuredApiProviders: ['gemini'] })
-    expect([nearBand.value, nearBand.progress, nearBand.tone]).toEqual(['39.6%', 39.6, 'negative'])
-  })
-
-  it('changes tone at 40% and 70% of queries cited', () => {
-    const tone = (count: number) => buildVisibilityScore(
-      Array.from({ length: 10 }, (_, i) => snap({ queryId: `q${i}`, citationState: i < count ? 'cited' : 'not-cited' })),
-      { configuredApiProviders: ['gemini'] },
-    ).tone
-    expect([tone(3), tone(4), tone(6), tone(7)]).toEqual(['negative', 'caution', 'caution', 'positive'])
-  })
-
-  it('overrides tone to caution and sets providerCoverage when only some providers ran', () => {
-    const snapshots = [
-      snap({ provider: 'gemini', citationState: 'cited' }),
-    ]
-    const result = buildVisibilityScore(snapshots, {
-      configuredApiProviders: ['gemini', 'openai', 'claude'],
-    })
-    expect(result.tone).toBe('caution')
-    expect(result.providerCoverage).toBe('1 of 3 engines')
-  })
-
-  it('does not flag partial coverage when only one provider is configured', () => {
-    const snapshots = [snap({ provider: 'gemini', citationState: 'cited' })]
-    const result = buildVisibilityScore(snapshots, { configuredApiProviders: ['gemini'] })
+it('warns on a partial provider run even when every query is cited and mentioned', () => {
+  const rows = [{ queryId: 'q1', provider: 'gemini', citationState: CitationStates.cited, answerMentioned: true }]
+  const partial = { configuredApiProviders: ['gemini', 'openai', 'claude'] }
+  const complete = { configuredApiProviders: ['gemini'] }
+  for (const build of [buildVisibilityScore, buildMentionCoverage]) {
+    expect(build(rows, partial)).toMatchObject({ tone: 'caution', providerCoverage: '1 of 3 engines' })
+    const result = build(rows, complete)
     expect(result.providerCoverage).toBeUndefined()
     expect(result.tone).toBe('positive')
-  })
+  }
+})
 
-  it('does not flag partial coverage when all configured providers ran', () => {
-    const snapshots = [
-      snap({ queryId: 'q1', provider: 'gemini', citationState: 'cited' }),
-      snap({ queryId: 'q1', provider: 'openai', citationState: 'cited' }),
-    ]
-    const result = buildVisibilityScore(snapshots, {
-      configuredApiProviders: ['gemini', 'openai'],
+it('counts distinct queries independently for citations and mentions across engines', () => {
+  const size = fc.nat(12)
+  // Decide the answer at query level before expanding into conflicting provider rows.
+  const counts = fc.tuple(size, size, size, size, size).filter(([both, cite, mention, neither]) => both + cite + mention + neither > 0)
+  fc.assert(fc.property(counts, ([both, cite, mention, neither, localOnly]) => {
+    const measured = both + cite + mention + neither
+    const answered = measured + localOnly
+    const rows = Array.from({ length: answered }, (_, i) => {
+      const queryId = 'q' + i
+      const local = { queryId, provider: 'local', citationState: CitationStates['not-measured'], answerMentioned: true }
+      if (i >= measured) return [local]
+      const legacy = i % 2 ? undefined : null
+      const answers = [
+        { queryId, provider: 'gemini', citationState: CitationStates['not-cited'], answerMentioned: legacy },
+        {
+          queryId, provider: 'openai',
+          citationState: i < both + cite ? CitationStates.cited : CitationStates['not-cited'],
+          // Keep legacy-only answers in the mention denominator.
+          answerMentioned: i >= both + cite + mention ? legacy : i < both || i >= both + cite,
+        },
+      ]
+      if (i % 2) answers.reverse()
+      if (localOnly && i === 0) return [...answers, { ...local, answerMentioned: false }]
+      return answers
+    }).flat()
+    const citations = buildVisibilityScore(rows, bothEngines)
+    const mentions = buildMentionCoverage(rows, bothEngines)
+    if (localOnly === 1) expect(citations.description).toContain('1 more query has only answers without sources')
+    function expected(hits: number, total: number) {
+      return {
+        value: formatPercent(hits / total),
+        progress: Math.round(hits * 100_000_000 / total) / 1_000_000,
+        tone: 10 * hits < 4 * total ? 'negative' : 10 * hits < 7 * total ? 'caution' : 'positive',
+        providerCoverage: undefined,
+      }
+    }
+    const named = both + mention + localOnly
+    expect(citations).toMatchObject({
+      ...expected(both + cite, measured), label: 'Citation Coverage', delta: `${both + cite} of ${measured} queries cited`,
     })
-    expect(result.providerCoverage).toBeUndefined()
+    expect(mentions).toMatchObject({
+      ...expected(named, answered), label: 'Mention Coverage', delta: `${named} of ${answered} queries mentioned`,
+    })
+  }), {
+    seed: 605, numRuns: 32,
+    examples: [
+      [[1, 1, 1, 0, 0]], [[1, 0, 0, 2, 0]], [[0, 1, 0, 1, 1]], [[0, 0, 0, 2, 0]], [[1, 0, 0, 0, 0]],
+      [[0, 1, 249, 0, 0]], [[0, 249, 1, 0, 0]], [[99, 0, 75, 76, 0]],
+      [[0, 3, 7, 0, 0]], [[0, 4, 6, 0, 0]], [[0, 6, 4, 0, 0]], [[0, 7, 3, 0, 0]],
+    ],
   })
 })

@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { describe, it, expect } from 'vitest'
 import {
   MODEL_ATTRIBUTION_EVENT_LIMIT,
@@ -351,17 +352,23 @@ describe('sources DTO schemas', () => {
 })
 
 describe('normalizeModelId', () => {
-  it('strips a dated snapshot suffix — a dated snapshot IS the same model', () => {
-    expect(normalizeModelId('gpt-5.4-2026-03-05')).toBe('gpt-5.4')
-    expect(normalizeModelId('gpt-4o-2024-08-06')).toBe('gpt-4o')
-    // The compact form providers also ship.
-    expect(normalizeModelId('claude-3-5-sonnet-20241022')).toBe('claude-3-5-sonnet')
-  })
-
-  it('preserves a capability tier — a different model at a different price', () => {
-    expect(normalizeModelId('gpt-5.6-sol')).toBe('gpt-5.6-sol')
-    expect(normalizeModelId('gpt-5.6-terra')).toBe('gpt-5.6-terra')
-    expect(normalizeModelId('gpt-5.6-luna')).toBe('gpt-5.6-luna')
+  it('identifies a dated snapshot with its base and preserves distinct capability tiers', () => {
+    const base = fc.constantFrom('gpt-5.4', 'gpt-5.6', 'gpt-4o', 'claude-3-5-sonnet')
+    const tier = fc.constantFrom('sol', 'terra', 'luna', 'quasar')
+    const date = fc.integer({ min: 19_000, max: 23_000 }).map(day => new Date(day * 86_400_000).toISOString().slice(0, 10))
+    fc.assert(fc.property(base, tier, date, (name, variant, snapshot) => {
+      const priced = `${name}-${variant}`
+      expect(modelIdsEquivalent(name, `${name}-${snapshot}`)).toBe(true)
+      expect(normalizeModelId(`${name}-${snapshot.replaceAll('-', '')}`)).toBe(name)
+      expect(normalizeModelId(`${priced}-${snapshot}`)).toBe(priced)
+      expect(modelIdsEquivalent(name, priced)).toBe(false)
+    }), {
+      seed: 54, numRuns: 18,
+      examples: [
+        ['gpt-5.4', 'terra', '2026-03-05'], ['gpt-4o', 'luna', '2024-08-06'],
+        ['claude-3-5-sonnet', 'quasar', '2024-10-22'], ['gpt-5.6', 'sol', '2026-03-05'],
+      ],
+    })
   })
 
   it('preserves an UNKNOWN suffix rather than silently swallowing it', () => {
@@ -375,19 +382,25 @@ describe('normalizeModelId', () => {
     // Never normalize an id away to nothing.
     expect(normalizeModelId('-2026-03-05')).toBe('-2026-03-05')
   })
-
-  it('treats a dated snapshot as equivalent and a tier as different', () => {
-    expect(modelIdsEquivalent('gpt-5.4', 'gpt-5.4-2026-03-05')).toBe(true)
-    expect(modelIdsEquivalent('gpt-5.6', 'gpt-5.6-sol')).toBe(false)
-  })
 })
 
 describe('parseWindow', () => {
-  it('accepts every supported window value unchanged', () => {
-    expect(parseWindow('7d')).toBe('7d')
-    expect(parseWindow('30d')).toBe('30d')
-    expect(parseWindow('30')).toBe('30d')
-    expect(parseWindow('90d')).toBe('90d')
+  it('allows only the supported metric day counts with an optional lowercase unit', () => {
+    fc.assert(fc.property(fc.nat(365), fc.constantFrom('', 'd', 'D'), (days, suffix) => {
+      const value = `${days}${suffix}`
+      if ([7, 30, 90].includes(days) && suffix !== 'D') {
+        expect(parseWindow(value)).toBe(`${days}d`)
+      } else {
+        expect(() => parseWindow(value)).toThrow(expect.objectContaining({
+          statusCode: 400, code: 'VALIDATION_ERROR',
+          message: `Invalid window "${value}". Must be one of: 7d, 30d, 90d, all.`,
+          details: { field: 'window', value, allowed: ['7d', '30d', '90d', 'all'] },
+        }))
+      }
+    }), {
+      seed: 90, numRuns: 24,
+      examples: [[7, 'd'], [30, 'd'], [30, ''], [90, 'd'], [60, 'd'], [180, 'd'], [28, 'd'], [7, 'D']],
+    })
     expect(parseWindow('all')).toBe('all')
   })
 
@@ -397,22 +410,22 @@ describe('parseWindow', () => {
     // window asked for", not an unrecognised one.
     expect(parseWindow('')).toBe('all')
   })
-
-  it.each(['60d', '180d', '28d', '7D'])('refuses unsupported window %s instead of widening to all history', value => {
-    expect(() => parseWindow(value)).toThrow(expect.objectContaining({
-      statusCode: 400, code: 'VALIDATION_ERROR',
-      message: `Invalid window "${value}". Must be one of: 7d, 30d, 90d, all.`,
-      details: { field: 'window', value, allowed: ['7d', '30d', '90d', 'all'] },
-    }))
-  })
 })
 
 describe('resolveDateRange', () => {
-  it('returns an explicit calendar month exactly as asked', () => {
-    const range = resolveDateRange({ startDate: '2026-05-01', endDate: '2026-05-31' })
-    expect(range.startDate).toBe('2026-05-01')
-    expect(range.endDate).toBe('2026-05-31')
-    expect(range.explicitDates).toBe(true)
+  it('keeps explicit calendar boundaries even when a rolling window is also supplied', () => {
+    const start = fc.integer({ min: 19_000, max: 23_000 })
+    const isoDay = (day: number) => new Date(day * 86_400_000).toISOString().slice(0, 10)
+    fc.assert(fc.property(start, fc.nat(366), fc.constantFrom('7d', '30d', '90d', undefined), (day, span, window) => {
+      const startDate = isoDay(day)
+      const endDate = isoDay(day + span)
+      expect(resolveDateRange({ startDate, endDate, window })).toEqual({
+        startDate, endDate, window: window ?? 'all', explicitDates: true,
+      })
+    }), {
+      seed: 731, numRuns: 14,
+      examples: [[20574, 30, '7d'], [20574, 30, undefined], [20000, 0, '90d']],
+    })
   })
 
   it('computes a rolling cutoff from the window when no startDate is given', () => {
@@ -431,11 +444,6 @@ describe('resolveDateRange', () => {
     expect(range.endDate).toBeNull()
     expect(range.window).toBe('all')
     expect(range.explicitDates).toBe(false)
-  })
-
-  it('lets explicit dates win over a window supplied alongside them', () => {
-    const range = resolveDateRange({ startDate: '2026-05-01', endDate: '2026-05-31', window: '7d' })
-    expect(range).toMatchObject({ startDate: '2026-05-01', endDate: '2026-05-31', window: '7d', explicitDates: true })
   })
 
   it('applies the window cutoff when only an endDate is given', () => {

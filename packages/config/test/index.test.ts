@@ -36,6 +36,7 @@ test('getPlatformEnv configures Gemini provider from env vars', () => {
     GEMINI_MAX_REQUESTS_PER_DAY: '1500',
   })
 
+  expect(env.providers.gemini!.baseUrl).toBeUndefined()
   expect(env.providers.openai).toBeUndefined()
   expect(env.providers.claude).toBeUndefined()
   expect(env.databaseUrl).toBe('postgresql://custom')
@@ -51,16 +52,21 @@ test('getPlatformEnv configures Gemini provider from env vars', () => {
   })
 })
 
-test('getPlatformEnv configures multiple providers', () => {
-  const env = getPlatformEnv({
+test('platform and bootstrap keep provider endpoints and keys paired', () => {
+  const source = {
+    GEMINI_BASE_URL: 'https://gemini-proxy.example.com',
+    OPENAI_BASE_URL: 'https://openai-proxy.example.com',
     GEMINI_API_KEY: 'gemini-key',
     OPENAI_API_KEY: 'openai-key',
     ANTHROPIC_API_KEY: 'claude-key',
-  })
-
-  expect(env.providers.gemini!.apiKey).toBe('gemini-key')
-  expect(env.providers.openai!.apiKey).toBe('openai-key')
-  expect(env.providers.claude!.apiKey).toBe('claude-key')
+  }
+  const direct = getPlatformEnv({ GEMINI_API_KEY: 'g', OPENAI_API_KEY: 'o' })
+  expect(direct.providers.openai!.baseUrl).toBeUndefined()
+  for (const { providers } of [getPlatformEnv(source), getBootstrapEnv(source)]) {
+    expect(providers.gemini).toMatchObject({ apiKey: 'gemini-key', baseUrl: source.GEMINI_BASE_URL })
+    expect(providers.openai).toMatchObject({ apiKey: 'openai-key', baseUrl: source.OPENAI_BASE_URL })
+    expect(providers.claude?.apiKey).toBe('claude-key')
+  }
 })
 
 test('OpenRouter shares trimmed identity while bootstrap preserves saved model and quotas', () => {
@@ -144,6 +150,8 @@ test('getBootstrapEnv leaves model and quota unset unless set; a new entry takes
     GEMINI_API_KEY: 'g', OPENAI_API_KEY: 'o', ANTHROPIC_API_KEY: 'a', PERPLEXITY_API_KEY: 'p',
     MUSE_API_KEY: 'm', LOCAL_BASE_URL: 'http://localhost:11434/v1',
   })
+  expect(env.providers.gemini!.baseUrl).toBeUndefined()
+  expect(env.providers.openai!.baseUrl).toBeUndefined()
   const setupModels = {
     gemini: 'gemini-flash-latest', openai: 'gpt-5.4', claude: 'claude-sonnet-4-6',
     perplexity: 'fast', muse: 'muse-spark-1.3', local: 'llama3',

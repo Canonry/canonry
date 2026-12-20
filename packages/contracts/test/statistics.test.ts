@@ -172,25 +172,23 @@ it('breakdownShares assigns each row its exact fraction in order, conserving the
 })
 
 describe('median', () => {
-  it('takes the middle value of an odd sample, whatever the input order', () => {
-    expect(median([5100, 2400, 3000])).toBe(3000)
-    expect(median([7])).toBe(7)
+  it('returns the middle value or midpoint despite unsorted tails and missing observations', () => {
+    const tail = fc.array(fc.tuple(fc.nat(10_000), fc.nat(10_000)), { maxLength: 20 })
+    fc.assert(fc.property(fc.integer({ min: -5000, max: 5000 }), fc.option(fc.nat(5000)), tail,
+      (left, gap, offsets) => {
+        // Equal numbers of smaller and larger values pin the center by construction.
+        const right = left + (gap ?? 0)
+        const sample = [left, Number.NaN, ...offsets.flatMap(([lo, hi]) => [right + hi, left - lo]), Infinity]
+        if (gap !== null) sample.push(right)
+        expect(median(Object.freeze(sample))).toBe((left + right) / 2)
+      }), {
+      seed: 1000, numRuns: 24,
+      examples: [[7, null, []], [3000, null, [[600, 2100]]], [10, 20, []], [2, 1, [[1, 1]]]],
+    })
   })
 
-  it('averages the two middle values of an even sample', () => {
-    expect(median([1000, 3000])).toBe(2000)
-    expect(median([4, 1, 3, 2])).toBe(2.5)
-  })
-
-  it('ignores values that are not finite, and has no median for nothing', () => {
-    expect(median([Number.NaN, 10, Number.POSITIVE_INFINITY, 30])).toBe(20)
+  it('has no median without a finite reading', () => {
     expect(median([])).toBeNull()
     expect(median([Number.NaN])).toBeNull()
-  })
-
-  it('leaves the caller\'s array unsorted', () => {
-    const sample = [3, 1, 2]
-    expect(median(sample)).toBe(2)
-    expect(sample).toEqual([3, 1, 2])
   })
 })

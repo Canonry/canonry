@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { describe, it, expect } from 'vitest'
 
 import {
@@ -300,80 +301,40 @@ describe('deriveWinnabilityClass', () => {
   const classes = (entries: [string, SurfaceClass][]) =>
     new Map<string, SurfaceClass>(entries)
 
-  it('marks an OTA-aggregator-dominated surface ceded', () => {
-    const result = deriveWinnabilityClass(
-      [{ domain: 'booking.com', citationCount: 8 }, { domain: 'expedia.com', citationCount: 2 }],
-      classes([
-        ['booking.com', SurfaceClasses['ota-aggregator']],
-        ['expedia.com', SurfaceClasses['ota-aggregator']],
-      ]),
-    )
-    expect(result).toEqual({ winnabilityClass: 'ceded', winnability: 0 })
-  })
-
-  it('marks an editorial-media-dominated surface ceded', () => {
-    const result = deriveWinnabilityClass(
-      [{ domain: 'timeout.com', citationCount: 5 }, { domain: 'someblog.com', citationCount: 5 }],
-      classes([
-        ['timeout.com', SurfaceClasses['editorial-media']],
-        ['someblog.com', SurfaceClasses['editorial-media']],
-      ]),
-    )
-    expect(result).toEqual({ winnabilityClass: 'ceded', winnability: 0 })
-  })
-
-  it('marks a direct-competitor-dominated surface ownable (a competitor surface is winnable)', () => {
-    const result = deriveWinnabilityClass(
-      [{ domain: 'rival-a.com', citationCount: 6 }, { domain: 'rival-b.com', citationCount: 4 }],
-      classes([
-        ['rival-a.com', SurfaceClasses['direct-competitor']],
-        ['rival-b.com', SurfaceClasses['direct-competitor']],
-      ]),
-    )
-    expect(result).toEqual({ winnabilityClass: 'ownable', winnability: 1 })
-  })
-
-  it('treats the threshold as inclusive (cededShare === 0.6 is ceded)', () => {
-    const result = deriveWinnabilityClass(
-      [{ domain: 'booking.com', citationCount: 6 }, { domain: 'rival.com', citationCount: 4 }],
-      classes([
-        ['booking.com', SurfaceClasses['ota-aggregator']],
-        ['rival.com', SurfaceClasses['direct-competitor']],
-      ]),
-    )
-    expect(result).toEqual({ winnabilityClass: 'ceded', winnability: 0.4 })
-  })
-
-  it('stays ownable when ceded share is below the threshold', () => {
-    const result = deriveWinnabilityClass(
-      [{ domain: 'booking.com', citationCount: 5999 }, { domain: 'rival.com', citationCount: 4001 }],
-      classes([
-        ['booking.com', SurfaceClasses['ota-aggregator']],
-        ['rival.com', SurfaceClasses['direct-competitor']],
-      ]),
-    )
-    expect(result).toEqual({ winnabilityClass: 'ownable', winnability: 1 - 5999 / 10_000 })
-  })
-
-  it('weights by citation count, not domain count (one heavily-cited OTA dominates many lightly-cited rivals)', () => {
-    const result = deriveWinnabilityClass(
-      [
-        { domain: 'booking.com', citationCount: 40 },
-        { domain: 'r1.com', citationCount: 1 },
-        { domain: 'r2.com', citationCount: 1 },
-        { domain: 'r3.com', citationCount: 1 },
-        { domain: 'r4.com', citationCount: 1 },
+  it('weights every citation and cedes the surface at three fifths, including the exact boundary', () => {
+    const count = fc.nat(10_000)
+    const rivals = fc.array(fc.integer({ min: 1, max: 10_000 }), { maxLength: 6 })
+    fc.assert(fc.property(count, count, rivals, count, count, (ota, editorial, direct, other, unknown) => {
+      const classified = classes([])
+      const citations: { domain: string; citationCount: number }[] = []
+      function add(domain: string, citationCount: number, surface?: SurfaceClass) {
+        if (!citationCount) return
+        citations.push({ domain, citationCount })
+        if (surface) classified.set(domain, surface)
+      }
+      add('booking.com', ota, SurfaceClasses['ota-aggregator'])
+      add('timeout.com', editorial, SurfaceClasses['editorial-media'])
+      direct.forEach((n, i) => add(`rival-${i}.com`, n, SurfaceClasses['direct-competitor']))
+      add('gov.example', other, SurfaceClasses.other)
+      add('unrated.example', unknown)
+      const result = deriveWinnabilityClass(citations, classified)
+      const controlled = direct.reduce((a, b) => a + b, other)
+      const remaining = controlled + unknown
+      const total = remaining + ota + editorial
+      // Unrated domains dilute a measured share but alone provide no assessment.
+      if (total === unknown) {
+        expect(result).toEqual({ winnabilityClass: 'ownable', winnability: null })
+      } else {
+        expect(result.winnabilityClass).toBe(5 * remaining <= 2 * total ? 'ceded' : 'ownable')
+        expect(result.winnability).toBeCloseTo(remaining / total, 12)
+      }
+    }), {
+      seed: 675, numRuns: 24,
+      examples: [
+        [10, 0, [], 0, 0], [0, 10, [], 0, 0], [0, 0, [6, 4], 0, 0], [6, 0, [4], 0, 0],
+        [5999, 0, [4001], 0, 0], [40, 0, [1, 1, 1, 1], 0, 0], [0, 0, [], 10, 0], [5, 0, [], 0, 5],
       ],
-      classes([
-        ['booking.com', SurfaceClasses['ota-aggregator']],
-        ['r1.com', SurfaceClasses['direct-competitor']],
-        ['r2.com', SurfaceClasses['direct-competitor']],
-        ['r3.com', SurfaceClasses['direct-competitor']],
-        ['r4.com', SurfaceClasses['direct-competitor']],
-      ]),
-    )
-    // 40/44 ≈ 0.91 → ceded. By domain count it would be 1/5 = 0.2 → ownable.
-    expect(result).toEqual({ winnabilityClass: 'ceded', winnability: 1 - 40 / 44 })
+    })
   })
 
   it('fails open to ownable + null winnability when there is no cited surface', () => {
@@ -398,23 +359,6 @@ describe('deriveWinnabilityClass', () => {
     )
     expect(result.winnabilityClass).toBe(WinnabilityClasses.ownable)
     expect(result.winnability).toBeNull()
-  })
-
-  it('treats an explicit other surface as assessed and non-ceded', () => {
-    const result = deriveWinnabilityClass(
-      [{ domain: 'gov.example', citationCount: 10 }],
-      classes([['gov.example', SurfaceClasses.other]]),
-    )
-    expect(result).toEqual({ winnabilityClass: 'ownable', winnability: 1 })
-  })
-
-  it('counts unclassified cited domains in the denominator (dilutes toward ownable)', () => {
-    const result = deriveWinnabilityClass(
-      [{ domain: 'booking.com', citationCount: 5 }, { domain: 'unrated.com', citationCount: 5 }],
-      classes([['booking.com', SurfaceClasses['ota-aggregator']]]),
-    )
-    // numerator 5 (booking), denominator 10 (both) → 0.5 < 0.6 → ownable
-    expect(result).toEqual({ winnabilityClass: 'ownable', winnability: 0.5 })
   })
 })
 

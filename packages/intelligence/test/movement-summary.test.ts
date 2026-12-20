@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import type { CitationState } from '@canonry/canonry-contracts'
 import {
@@ -15,62 +16,60 @@ function snap(
   return { queryId, citationState, answerMentioned }
 }
 
-describe('buildMovementSummary', () => {
-  it('returns hasPreviousRun=false and current cited coverage on the first run', () => {
-    const result = buildMovementSummary([snap('q1'), snap('q2')], [])
-    expect(result).toMatchObject({ hasPreviousRun: false, gained: 2, lost: 0, tone: 'positive' })
-  })
+it('counts first-run coverage, omits query lists without a lookup and ignores empty IDs', () => {
+  const rows = [snap(''), snap('q1', 'not-cited'), snap('q1', 'cited', true), snap('q2')]
+  expect(buildMovementSummary(rows, [])).toEqual({ hasPreviousRun: false, gained: 2, lost: 0, tone: 'positive' })
+  expect(buildMentionMovementSummary(rows, [])).toEqual({ hasPreviousRun: false, gained: 1, lost: 0, tone: 'positive' })
+  expect(buildMovementSummary([snap('q1', 'not-cited')], [])).toEqual({ hasPreviousRun: false, gained: 0, lost: 0, tone: 'neutral' })
+})
 
-  it('returns neutral tone when the first run has zero cited queries', () => {
-    const result = buildMovementSummary([snap('q1', 'not-cited')], [])
-    expect(result).toMatchObject({ gained: 0, lost: 0, tone: 'neutral' })
+it('moves only shared, observed queries, counting each signal and each query once', () => {
+  // Generate transitions first. Supply conflicting provider observations
+  // and growing/shrinking baskets without changing those transitions.
+  const transition = fc.constantFrom('gain', 'loss', 'steady', 'never')
+  const basket = fc.array(fc.tuple(transition, transition), { minLength: 1, maxLength: 12 })
+  fc.assert(fc.property(basket, changes => {
+    const previous = [snap('removed', 'cited', true)]
+    const latest = [snap('added', 'cited', true)]
+    const queryLookup = new Map([['added', 'new query'], ['removed', 'old query']])
+    const label = (i: number) => 'query ' + (changes.length - i)
+    for (const [i, [citation, mention]] of changes.entries()) {
+      const id = 'q' + i
+      queryLookup.set(id, label(i))
+      previous.push(snap(id, 'not-cited'), snap(id,
+        citation === 'loss' || citation === 'steady' ? 'cited' : 'not-cited',
+        mention === 'loss' || mention === 'steady'))
+      latest.push(snap(id,
+        citation === 'gain' || citation === 'steady' ? 'cited' : 'not-cited',
+        mention === 'gain' || mention === 'steady'), snap(id, 'not-cited'))
+    }
+    function expected(signal: 0 | 1) {
+      const names = (state: string) => changes.flatMap((pair, i) => pair[signal] === state ? [label(i)] : []).sort()
+      const gainedQueries = names('gain')
+      const lostQueries = names('loss')
+      const delta = gainedQueries.length - lostQueries.length
+      return {
+        gainedQueries, lostQueries, gained: gainedQueries.length, lost: lostQueries.length,
+        tone: delta === 0 ? 'neutral' : delta > 0 ? 'positive' : 'negative', hasPreviousRun: true,
+      }
+    }
+    expect(buildMovementSummary(latest, previous, { queryLookup })).toEqual(expected(0))
+    expect(buildMentionMovementSummary(latest, previous, { queryLookup })).toEqual(expected(1))
+    expect(buildMovementComparison(latest, previous, { queryLookup })).toMatchObject({
+      comparable: false, querySetChanged: true, comparableQueryCount: changes.length,
+      currentQueryCount: changes.length + 1, previousQueryCount: changes.length + 1,
+      addedQueryCount: 1, removedQueryCount: 1, addedQueries: ['new query'], removedQueries: ['old query'],
+    })
+  }), {
+    seed: 195, numRuns: 20,
+    examples: [
+      [[['steady', 'steady']]], [[['steady', 'gain'], ['never', 'loss']]],
+      [[['gain', 'loss'], ['gain', 'loss'], ['loss', 'gain']]], [[['loss', 'gain']]],
+    ],
   })
+})
 
-  it('counts gains and losses only within the shared query basket', () => {
-    const latest = [snap('q1'), snap('q2'), snap('q3', 'not-cited')]
-    const previous = [snap('q1'), snap('q2', 'not-cited'), snap('q3')]
-    const result = buildMovementSummary(latest, previous)
-    expect(result).toMatchObject({ gained: 1, lost: 1, tone: 'neutral', hasPreviousRun: true })
-  })
-
-  it('returns positive tone when comparable gains exceed losses', () => {
-    const latest = [snap('q1'), snap('q2'), snap('q3'), snap('q4', 'not-cited')]
-    const previous = [snap('q1', 'not-cited'), snap('q2', 'not-cited'), snap('q3', 'not-cited'), snap('q4')]
-    const result = buildMovementSummary(latest, previous)
-    expect(result).toMatchObject({ gained: 3, lost: 1, tone: 'positive' })
-  })
-
-  it('returns negative tone when comparable losses exceed gains', () => {
-    const latest = [snap('q1'), snap('q2', 'not-cited'), snap('q3', 'not-cited')]
-    const previous = [snap('q1'), snap('q2'), snap('q3')]
-    const result = buildMovementSummary(latest, previous)
-    expect(result).toMatchObject({ gained: 0, lost: 2, tone: 'negative' })
-  })
-
-  it('does not count a newly tracked cited query as a citation gain', () => {
-    const result = buildMovementSummary(
-      [snap('shared'), snap('added')],
-      [snap('shared')],
-    )
-    expect(result).toMatchObject({ gained: 0, lost: 0, tone: 'neutral' })
-  })
-
-  it('does not count a removed cited query as a citation loss', () => {
-    const result = buildMovementSummary(
-      [snap('shared')],
-      [snap('shared'), snap('removed')],
-    )
-    expect(result).toMatchObject({ gained: 0, lost: 0, tone: 'neutral' })
-  })
-
-  it('treats a query as cited when any provider snapshot is cited', () => {
-    const result = buildMovementSummary([
-      snap('q1', 'not-cited'),
-      snap('q1', 'cited'),
-    ], [])
-    expect(result.gained).toBe(1)
-  })
-
+describe('movement with missing evidence', () => {
   // An answer without sources (Local) observed nothing about citation.
   it('never moves a citation on an answer whose citation was not measured', () => {
     const previous = [snap('q1', 'cited'), snap('q2', 'cited'), snap('q3', 'not-measured')]
@@ -88,82 +87,14 @@ describe('buildMovementSummary', () => {
     expect(buildMovementSummary(latest, previous)).toMatchObject({ gained: 0, lost: 0, hasPreviousRun: true })
   })
 
-  it('ignores snapshots with empty queryId', () => {
-    const result = buildMovementSummary([snap(''), snap('q1')], [])
-    expect(result.gained).toBe(1)
-  })
-
-  describe('with queryLookup option', () => {
-    const lookup = new Map([
-      ['q1', 'best dentist nyc'],
-      ['q2', 'invisalign brooklyn'],
-      ['q3', 'emergency dental'],
-    ])
-
-    it('returns sorted gained and lost query strings', () => {
-      const latest = [snap('q1'), snap('q2'), snap('q3', 'not-cited')]
-      const previous = [snap('q1'), snap('q2', 'not-cited'), snap('q3')]
-      const result = buildMovementSummary(latest, previous, { queryLookup: lookup })
-      expect(result.gainedQueries).toEqual(['invisalign brooklyn'])
-      expect(result.lostQueries).toEqual(['emergency dental'])
-    })
-
-    it('omits lists when no lookup is passed', () => {
-      const result = buildMovementSummary(
-        [snap('q1'), snap('q2')],
-        [snap('q1', 'not-cited'), snap('q2')],
-      )
-      expect(result.gainedQueries).toBeUndefined()
-      expect(result.lostQueries).toBeUndefined()
-    })
-
-    it('keeps counts when a query text cannot be resolved', () => {
-      const result = buildMovementSummary(
-        [snap('q1'), snap('q9-unknown')],
-        [snap('q1', 'not-cited'), snap('q9-unknown', 'not-cited')],
-        { queryLookup: lookup },
-      )
-      expect(result.gained).toBe(2)
-      expect(result.gainedQueries).toEqual(['best dentist nyc'])
-    })
-
-    it('returns empty arrays when nothing moved', () => {
-      const result = buildMovementSummary([snap('q1')], [snap('q1')], { queryLookup: lookup })
-      expect(result.gainedQueries).toEqual([])
-      expect(result.lostQueries).toEqual([])
-    })
-  })
-})
-
-describe('buildMentionMovementSummary', () => {
-  it('computes mention movement independently of citation movement', () => {
-    const latest = [
-      snap('q1', 'cited', false),
-      snap('q2', 'not-cited', true),
-    ]
-    const previous = [
-      snap('q1', 'cited', true),
-      snap('q2', 'not-cited', false),
-    ]
-
-    expect(buildMovementSummary(latest, previous)).toMatchObject({ gained: 0, lost: 0 })
-    expect(buildMentionMovementSummary(latest, previous)).toMatchObject({ gained: 1, lost: 1 })
-  })
-
-  it('treats a query as mentioned when any provider answer mentions it', () => {
-    const result = buildMentionMovementSummary([
-      snap('q1', 'not-cited', false),
-      snap('q1', 'not-cited', true),
-    ], [])
-    expect(result.gained).toBe(1)
-  })
-
-  it('excludes newly added queries from mention gains', () => {
-    const result = buildMentionMovementSummary(
-      [snap('shared', 'not-cited', false), snap('added', 'not-cited', true)],
-      [snap('shared', 'not-cited', false)],
+  it('keeps counts when a query text cannot be resolved', () => {
+    const result = buildMovementSummary(
+      [snap('q1'), snap('q9-unknown')],
+      [snap('q1', 'not-cited'), snap('q9-unknown', 'not-cited')],
+      { queryLookup: new Map([['q1', 'best dentist nyc']]) },
     )
-    expect(result).toMatchObject({ gained: 0, lost: 0 })
+    expect(result.gained).toBe(2)
+    expect(result.gainedQueries).toEqual(['best dentist nyc'])
   })
 })
 
@@ -192,26 +123,6 @@ describe('buildMovementComparison', () => {
       removedQueryCount: 0,
       addedQueries: [],
       removedQueries: [],
-    })
-  })
-
-  it('reports added and removed queries without conflating them with movement', () => {
-    const result = buildMovementComparison(
-      [snap('q1'), snap('q2')],
-      [snap('q1'), snap('q3')],
-      { queryLookup: lookup },
-    )
-    expect(result).toMatchObject({
-      hasPreviousRun: true,
-      comparable: false,
-      querySetChanged: true,
-      currentQueryCount: 2,
-      previousQueryCount: 2,
-      comparableQueryCount: 1,
-      addedQueryCount: 1,
-      removedQueryCount: 1,
-      addedQueries: ['beta query'],
-      removedQueries: ['gamma query'],
     })
   })
 

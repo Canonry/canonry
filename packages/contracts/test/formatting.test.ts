@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { describe, expect, onTestFinished, test, vi } from 'vitest'
 import {
   compactDateToIso,
@@ -26,57 +27,40 @@ import {
   startOfNextDayHourInTimeZone,
 } from '../src/formatting.js'
 
-describe('formatPercent', () => {
-  test('distinguishes fraction and percent inputs and drops decimals only at the endpoints', () => {
-    expect(formatPercent(0.0207)).toBe('2.1%')
-    expect(formatPercent(2.07, 'percent')).toBe('2.1%')
-    expect(formatPercent(0.5)).toBe('50.0%')
-    expect(formatPercent(0)).toBe('0%')
-    expect(formatPercent(-0)).toBe('0%')
-    expect(formatPercent(1)).toBe('100%')
-    expect(formatPercent(100, 'percent')).toBe('100%')
+test('percent and point labels retain units, sign and endpoint precision after rounding', () => {
+  // Work in millionths of a fraction. Exactly 500 of these make a half
+  // tenth of a point even where scaling a binary float would round down.
+  fc.assert(fc.property(fc.integer({ min: -2_000_000, max: 2_000_000 }), ticks => {
+    const size = Math.abs(ticks)
+    const tenths = Math.floor((size + 500) / 1000)
+    const decimal = `${Math.floor(tenths / 10)}.${tenths % 10}`
+    const magnitude = !size ? '0' : tenths ? decimal : '<0.1'
+    const percent = size === 1_000_000 ? '100' : size < 1_000_000 && tenths === 1000 ? '>99.9' : magnitude
+    const label = `${ticks < 0 ? '-' : ''}${percent}%`
+    const direction = ticks < 0 ? 'down' : ticks > 0 ? 'up' : 'none'
+    const points = `${ticks < 0 ? '-' : ticks > 0 ? '+' : ''}${magnitude} pts`
+    const fraction = ticks / 1_000_000
+    const scaled = ticks / 10_000
+    expect(formatPercent(fraction)).toBe(label)
+    expect(formatPercent(scaled, 'percent')).toBe(label)
+    expect(formatPointDelta(fraction)).toEqual({ direction, magnitude })
+    expect(formatPointDelta(scaled, 'percent')).toEqual({ direction, magnitude })
+    expect(formatSignedPointDelta(fraction)).toBe(points)
+    expect(formatSignedPointDelta(scaled, 'percent')).toBe(points)
+  }), {
+    seed: 207, numRuns: 40,
+    examples: [
+      [0], [-0], [1], [100], [400], [-400], [500], [1500], [-1500], [4500], [12_490], [20_700],
+      [-25_000], [-35_000], [150_000], [500_000], [999_490], [999_600], [1_000_000], [-1_000_000], [1_200_000],
+    ],
   })
+  expect(formatPercent(1 - 17 / 40)).toBe('57.5%')
+  expect(formatPointDelta(24 / 36 - 0.5)).toEqual({ direction: 'up', magnitude: '16.7' })
+  expect(formatSignedPointDelta(0.35 - 0.2)).toBe('+15.0 pts')
+})
 
-  test('a non-zero value too small to show reads <0.1%, never 0%', () => {
-    expect(formatPercent(0.0004)).toBe('<0.1%')
-    expect(formatPercent(0.000001)).toBe('<0.1%')
-    expect(formatPercent(0.04, 'percent')).toBe('<0.1%')
-    // Exactly 0.05 points is on the boundary and rounds up to a real 0.1%.
-    expect(formatPercent(0.0005)).toBe('0.1%')
-  })
-
-  test('a value short of 100% that would round to it reads >99.9%, never 100%', () => {
-    // Keeps a branded change like 99.6% -> 99.8% readable at the top of the range.
-    expect(formatPercent(0.9996)).toBe('>99.9%')
-    expect(formatPercent(0.99949)).toBe('99.9%')
-    expect(formatPercent(99.96, 'percent')).toBe('>99.9%')
-  })
-
-  // `fraction * 100` is not exact in binary, and neither is a half tenth:
-  // 0.0045 * 100 is 0.44999999999999996 and 0.15 is stored a hair under 0.15,
-  // so `(x * 100).toFixed(1)` rounds 410 of every 1,000 half-tenth percents down.
-  test('a percent exactly on a half-tenth boundary rounds up', () => {
-    expect(formatPercent(0.0015)).toBe('0.2%')
-    expect(formatPercent(0.0045)).toBe('0.5%')
-    expect(formatPercent(1 - 17 / 40)).toBe('57.5%')
-  })
-
-  test('a percent a hair under the boundary is not lifted over it', () => {
-    expect(formatPercent(0.01249)).toBe('1.2%')
-  })
-
-  test('a missing or non-finite value renders as a dash, not 0%', () => {
-    expect(formatPercent(null)).toBe('—')
-    expect(formatPercent(undefined)).toBe('—')
-    expect(formatPercent(Number.NaN)).toBe('—')
-    expect(formatPercent(Number.POSITIVE_INFINITY)).toBe('—')
-  })
-
-  test('preserves values outside the usual range, including the sign on a tiny movement', () => {
-    expect(formatPercent(1.2)).toBe('120.0%')
-    expect(formatPercent(-0.025)).toBe('-2.5%')
-    expect(formatPercent(-0.0004)).toBe('-<0.1%')
-  })
+test('a missing or non-finite value renders as a dash', () => {
+  expect([null, undefined, NaN, Infinity].map(value => formatPercent(value))).toEqual(['—', '—', '—', '—'])
 })
 
 test('formatNumber changes units at thousands and millions, including negative counts', () => {
@@ -532,34 +516,6 @@ describe('formatTenthsMagnitude', () => {
     expect(formatTenthsMagnitude(-1.6)).toBe('1.6')
     expect(formatTenthsMagnitude(2)).toBe('2.0')
     expect(formatTenthsMagnitude(0.05)).toBe('0.1')
-  })
-})
-
-describe('percentage point changes', () => {
-  test('keeps signs and units on fractional and already-scaled inputs', () => {
-    expect(formatPointDelta(24 / 36 - 0.5)).toEqual({ direction: 'up', magnitude: '16.7' })
-    expect(formatPointDelta(-3.5, 'percent')).toEqual({ direction: 'down', magnitude: '3.5' })
-    expect(formatPointDelta(15, 'percent')).toEqual({ direction: 'up', magnitude: '15.0' })
-    expect(formatSignedPointDelta(0.35 - 0.2)).toBe('+15.0 pts')
-    expect(formatSignedPointDelta(-3.5, 'percent')).toBe('-3.5 pts')
-    expect(formatSignedPointDelta(1)).toBe('+100.0 pts')
-    expect(formatSignedPointDelta(-1)).toBe('-100.0 pts')
-  })
-
-  test('distinguishes a true zero from a change too small to round up', () => {
-    expect(formatPointDelta(-0)).toEqual({ direction: 'none', magnitude: '0' })
-    expect(formatSignedPointDelta(-0)).toBe('0 pts')
-    expect(formatSignedPointDelta(0, 'percent')).toBe('0 pts')
-    expect(formatPointDelta(0.04, 'percent')).toEqual({ direction: 'up', magnitude: '<0.1' })
-    expect(formatPointDelta(-0.0004)).toEqual({ direction: 'down', magnitude: '<0.1' })
-    expect(formatSignedPointDelta(-0.0004)).toBe('-<0.1 pts')
-    expect(formatSignedPointDelta(0.0001)).toBe('+<0.1 pts')
-  })
-
-  test('rounds half tenths up despite binary float error', () => {
-    expect(formatPointDelta(0.0005)).toEqual({ direction: 'up', magnitude: '0.1' })
-    expect(formatPointDelta(-0.0015)).toEqual({ direction: 'down', magnitude: '0.2' })
-    expect(formatSignedPointDelta(0.0045)).toBe('+0.5 pts')
   })
 })
 
