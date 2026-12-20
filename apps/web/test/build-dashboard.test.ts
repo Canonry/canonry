@@ -462,6 +462,8 @@ test('buildProjectCommandCenter preserves provider continuity while marking mixe
   const unlocated = { runId: 'run_1', createdAt: '2026-03-14T00:00:00Z', citationState: 'cited', transition: 'new', location: null }
   const london = { ...unlocated, location: 'London' }
   const paris = { ...unlocated, location: 'Paris' }
+  // Two Advanced executions share a provider and location, with different models.
+  const mixed = { ...unlocated, location: 'Madrid' }
   const literalUnknown = '%5B%22openrouter%22%2C%22unknown%22%5D'
   const data: ProjectData = {
     project: {
@@ -517,7 +519,7 @@ test('buildProjectCommandCenter preserves provider continuity while marking mixe
           { runId: 'run_1', createdAt: '2026-03-14T00:00:00Z', citationState: 'cited', transition: 'new' },
           { runId: 'run_2', createdAt: '2026-03-15T00:00:00Z', citationState: 'cited', transition: 'cited' },
         ],
-        openrouter: [london, paris, unlocated],
+        openrouter: [london, paris, unlocated, mixed],
         'openrouter:openai/gpt-4.1': [unlocated],
       },
       modelRuns: {
@@ -529,7 +531,8 @@ test('buildProjectCommandCenter preserves provider continuity while marking mixe
         ],
         'openrouter:unknown': [unlocated],
         [literalUnknown]: [london],
-        'openrouter:other': [paris],
+        'openrouter:other': [paris, mixed],
+        'openrouter:another': [mixed],
         'openrouter:openai/gpt-4.1:openai/gpt-4.1': [unlocated],
       },
       modelRunIdentities: {
@@ -598,6 +601,7 @@ test('buildProjectCommandCenter preserves provider continuity while marking mixe
     { location: 'London', model: 'unknown' },
     { location: 'Paris', model: 'other' },
     { location: null, model: null },
+    { location: 'Madrid', model: null },
   ])
   expect(routed.modelTransitions).toEqual([])
   expect(rows.find(row => row.provider === 'openrouter:openai/gpt-4.1')?.modelsSeen).toEqual(['openai/gpt-4.1'])

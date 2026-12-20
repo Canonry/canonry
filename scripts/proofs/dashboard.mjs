@@ -32,6 +32,12 @@ const hasMentionState = '(input.mentionState === "mentioned" || input.mentionSta
 const legacyMention = `(${noAssessment} && !${hasMentionState})`
 
 export const dashboardRules = [
+  rule('build-dashboard.ts', 'consensusModel', [
+    'prior === undefined ==> outcome === next',
+    '(outcome !== null) === (next !== null && (prior === undefined || prior === next))',
+    'outcome === null || outcome === next',
+    'prior === null ==> outcome === null',
+  ], { output: 'string | null' }),
   rule(project, 'awaitingMeasurementMode', [
     '!outcome === (hasSetup || hasPlan || (!loadingSetup && !loadingPlan))',
   ]),

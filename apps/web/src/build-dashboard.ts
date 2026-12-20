@@ -340,7 +340,7 @@ export function buildEvidenceFromTimeline(
               location: r.location,
               citationState: r.citationState,
               createdAt: r.createdAt,
-              model: byRun.get(r.runId)?.get(r.location ?? null) ?? null,
+              model: baseHistoryScope === 'model' ? model : byRun.get(r.runId)?.get(r.location ?? null) ?? null,
               answerMentioned: r.answerMentioned,
               visibilityState: r.visibilityState as RunHistoryPoint['visibilityState'] | undefined,
               visibilityTransition: r.visibilityTransition,
@@ -458,6 +458,12 @@ export function buildEvidenceFromTimeline(
   return results
 }
 
+// Undefined is an empty slot. A missing model or a disagreement leaves
+// the combined provider point unattributed, regardless of execution order.
+function consensusModel(prior: string | null | undefined, next: string | null): string | null {
+  return prior === undefined || prior === next ? next : null
+}
+
 function indexProviderModels(entry: ApiTimelineEntry, provider: string) {
   const byModel = new Map<string | null, ApiTimelineRunEntry[]>()
   const byRun = new Map<string, Map<string | null, string | null>>()
@@ -483,7 +489,8 @@ function indexProviderModels(entry: ApiTimelineEntry, provider: string) {
         locations = new Map()
         byRun.set(run.runId, locations)
       }
-      locations.set(run.location ?? null, model)
+      const location = run.location ?? null
+      locations.set(location, consensusModel(locations.get(location), model))
     }
   }
 
