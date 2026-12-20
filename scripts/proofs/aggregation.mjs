@@ -9,6 +9,19 @@ import { API } from 'typescript/sync'
 import { CitationStates } from '../../packages/contracts/src/run.ts'
 import { binary, call, declaration, method, name } from './syntax.mjs'
 
+// Inventory the same production functions the history translator reads.
+const intelligence = 'packages/intelligence/src/'
+export const visibilityRules = [
+  { file: 'packages/contracts/src/citation-measurement.ts', name: 'combineCitationStates' },
+  { file: intelligence + 'query-coverage.ts', name: 'recordCoverage' },
+  { file: intelligence + 'query-coverage.ts', name: 'recordCitation' },
+  { file: intelligence + 'visibility-score.ts', name: 'buildVisibilityScore' },
+  { file: intelligence + 'mention-coverage.ts', name: 'buildMentionCoverage' },
+  { file: intelligence + 'gap-query-score.ts', name: 'buildGapQueryScore' },
+  { file: intelligence + 'gap-query-score.ts', name: 'buildMentionGapScore' },
+  { file: intelligence + 'gap-query-score.ts', name: 'countGaps' },
+]
+
 // A return ends iteration, while an assignment only updates the accumulator.
 // Preserve that distinction for every prefix, including the empty iterable.
 function citationFold(fn) {
@@ -494,7 +507,7 @@ function checkBindings(tree, file) {
         || ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) {
         assert.ok(!globals.has(id), id)
         if (expected.has(id)) {
-          assert.ok(file === 'query-coverage' && expected.get(id) === './query-coverage.js', id)
+          assert.ok(file === intelligence + 'query-coverage.ts' && expected.get(id) === './query-coverage.js', id)
           assert.ok(ts.isFunctionDeclaration(node) && node.parent === tree, id)
         }
       }
@@ -507,11 +520,11 @@ function checkBindings(tree, file) {
 export function aggregationProof() {
   const api = new API()
   const files = new Map()
-  function lookup(file, fn, pkg = 'intelligence') {
-    const path = resolve('packages', pkg, 'src', file + '.ts')
+  function lookup(file, fn) {
+    const path = resolve(file)
     if (!files.has(path)) {
       files.set(path, api.createSourceFileFromFile(path))
-      if (pkg === 'intelligence') checkBindings(files.get(path).sourceFile, file)
+      if (file.startsWith(intelligence)) checkBindings(files.get(path).sourceFile, file)
     }
     const matches = files.get(path).sourceFile.statements.filter(node => ts.isFunctionDeclaration(node) && node.name?.text === fn)
     assert.equal(matches.length, 1, fn)
@@ -519,15 +532,16 @@ export function aggregationProof() {
     return matches[0]
   }
   try {
-    const fold = citationFold(lookup('citation-measurement', 'combineCitationStates', 'contracts'))
-    const streak = streakUpdate(lookup('persistent-gaps', 'detectPersistentGaps'))
-    const updates = recordUpdate(lookup('query-coverage', 'recordCoverage'))
-    const citations = lookup('visibility-score', 'buildVisibilityScore')
-    const mentions = lookup('mention-coverage', 'buildMentionCoverage')
-    const gaps = lookup('gap-query-score', 'buildGapQueryScore')
-    const mentionGap = lookup('gap-query-score', 'buildMentionGapScore')
-    const rival = gapFilter(lookup('gap-query-score', 'countGaps'))
-    const cited = coverageInput(citations, lookup('query-coverage', 'recordCitation'))
+    const sources = Object.fromEntries(visibilityRules.map(({ file, name }) => [name, lookup(file, name)]))
+    const fold = citationFold(sources.combineCitationStates)
+    const streak = streakUpdate(lookup(intelligence + 'persistent-gaps.ts', 'detectPersistentGaps'))
+    const updates = recordUpdate(sources.recordCoverage)
+    const citations = sources.buildVisibilityScore
+    const mentions = sources.buildMentionCoverage
+    const gaps = sources.buildGapQueryScore
+    const mentionGap = sources.buildMentionGapScore
+    const rival = gapFilter(sources.countGaps)
+    const cited = coverageInput(citations, sources.recordCitation)
     const mentioned = coverageInput(mentions)
     const citationGaps = gapInput(gaps)
     const mentionGaps = gapInput(mentionGap)
