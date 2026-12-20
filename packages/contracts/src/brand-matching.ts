@@ -104,11 +104,14 @@ function normalizeForMatch(value: string): string {
  * final sigma, but inside "ΜΥΘΟΣ's" it stays a plain sigma. Without the fold
  * a name never matches itself written with a possessive, and a word
  * lowercased alone (`aliasOccurrencesAsWritten`) differs from the same word
- * lowercased with its sentence (`brandWords`). Every matcher path lowercases
- * through here.
+ * lowercased with its sentence (`brandWords`). Both of this matcher's
+ * lowercase steps go through here; the Advanced report kernel keeps its own.
+ * It runs on every word of every answer, so it folds only when a final
+ * sigma is there.
  */
 function lowerForMatch(value: string): string {
-  return value.toLocaleLowerCase('en').replaceAll('\u03c2', '\u03c3')
+  const lower = value.toLocaleLowerCase('en')
+  return lower.includes('\u03c2') ? lower.replaceAll('\u03c2', '\u03c3') : lower
 }
 
 /**
