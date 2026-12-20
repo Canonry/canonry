@@ -20,8 +20,11 @@ before starting one, read [CAMPAIGN.md](CAMPAIGN.md).
 
 Canonry tests protect business logic, exact calculations, stored data, input
 validation, permissions and observable product behavior. Name the wrong
-result a test would catch. Find the existing owner and extend that test
-before adding a case. A refactor can reuse adequate coverage.
+result a test would catch. Find the existing owner and extend that scenario,
+table or property first. A new `it` needs an input, state, permission or
+transition the existing test cannot reach. A refactor can reuse adequate coverage.
+Each expanded table row counts toward the [project budget](../../../docs/testing.md#test-budgets).
+Review any increase with the distinct failure it catches.
 
 Choose the cheapest check that can actually catch the failure.
 
@@ -51,8 +54,9 @@ requests, renders and isolated workers before and after. Count from the
 changed code and existing timing evidence. Do not start another full run
 to gather counts. In the handoff identify the regression, the existing
 test extended and why any extra work needs a separate scenario. Reject a
-second fixture that only checks another field of the same result. Keep
-separate controls for distinct permissions and state transitions.
+second fixture that only checks another field of the same result. For each
+security, scope or guard refusal, pair the exact code and an allowed control
+for the same input in one scenario. Follow transitions on one history.
 
 Product tests must not start Git, npm, pnpm, builds or linters, mirror
 workflows, or simulate infrastructure outages. Hooks and release jobs own
@@ -64,11 +68,10 @@ add it yet:
 
 1. What observable behavior, invariant, or independent contract does it protect?
 2. What credible regression makes it fail?
-3. Why does existing coverage not already catch that failure? Each contract has
-   one primary test owner at the strongest boundary; another layer needs its
-   own distinct risk, such as a transport or lifecycle failure the owner cannot
-   reach. Prefer extending a table-driven case or shared fixture over a
-   near-duplicate test; consolidate duplicated setup in the same change.
+3. What input, state, permission or transition is missing from existing coverage?
+   Keep each contract at its strongest boundary. Another layer needs a distinct
+   risk, such as a transport or lifecycle failure the owner cannot reach.
+   Consolidate repeated setup in the same change.
 4. Does it need a production seam (export, flag, wrapper, injection hook) that no
    production caller needs? If yes, move the test to the real boundary instead.
 
@@ -181,7 +184,7 @@ to increase deletion counts.
 
 Never edit source or tests while Vitest is running in the checkout. Follow
 the root and scoped `AGENTS.md` files and [Canonry's testing guide](../../../docs/testing.md).
-During local iteration, defer all test execution, including baseline and fault probes.
+During local iteration, defer all test execution, including baseline checks.
 Run focused tests only on finished changes. Reserve `pnpm verify`, full suites,
 workspace lint, workspace typechecks and full builds for the FINAL commit before
 an upstream push. One agent coordinates validation and shares the results.
@@ -197,8 +200,7 @@ an upstream push. One agent coordinates validation and shares the results.
    that a TypeScript or Vitest typechecking gate actually includes the test.
 3. At final validation for regression repairs, run the finalized test against
    pre-fix code and the repaired code. Prove the intended failure and the passing repair.
-   During read-only audits, prefer
-   temporary in-memory transforms over editing tracked source for fault probes.
+   Keep audits read-only. Never run mutation testing locally. Reserve it for scheduled cloud CI.
    A green baseline alone does not demonstrate regression detection.
 4. For removed source greps or plan assertions, run the executable script or
    dry-run that owns the real contract.
@@ -207,7 +209,7 @@ an upstream push. One agent coordinates validation and shares the results.
    change. Follow `CONTRIBUTING.md`: outside code contributions require full
    workspace results before opening a PR; owner changes use affected checks.
 6. Inspect `git diff --numstat`; report production/tooling separately from
-   tests and test support. Report local tests, fault probes, and CI separately.
+   tests and test support. Report local tests, pre-fix controls and CI separately.
 7. After audit edits to tests or production, obtain an independent preservation
    review comparing removed coverage with the remaining owner-boundary proof.
    Do not land a cleanup that lost its only contract test.

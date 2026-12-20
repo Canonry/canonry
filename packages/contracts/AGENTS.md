@@ -103,7 +103,7 @@ a business outcome. Query bounds/selectors are identity; pagination is tuning.
 1. Pick the right home: `formatting.ts` for formatters, `url-normalize.ts` for URL helpers. Create a new topic file (e.g. `parsing.ts`, `time.ts`) when no existing file fits.
 2. Keep it pure — no side effects, no I/O, no logging, no DB. Take values, return values.
 3. Re-export from `src/index.ts`.
-4. Add a test file in `test/<topic>.test.ts` with happy path + edge cases (empty input, invalid input, boundary values).
+4. Extend `test/<topic>.test.ts` with one table or property for normal, empty, invalid and boundary inputs. Create a file only if no existing topic fits.
 5. Migrate any inline duplicates you discover in the same change — don't leave duplication for "later."
 
 #### Where utilities live
@@ -224,7 +224,7 @@ function kindLabel(kind: string): string {
 3. **Rate limiting is not always HTTP 429.** A service may report a throttle on a 4xx, or a 200, with the condition in the body — Bing answers `400` with `{"ErrorCode":5,"Message":"ERROR!!! ThrottleHost"}`. `isRateLimitError` therefore tests semantically: `Retry-After`, then 429, then documented throttle markers in the message. If a service signals throttling through a private numeric code, surface that code's meaning in the error message or set `retryAfter` on the error, or the shared predicate cannot see it (see `BingApiError`).
 4. **Honour `Retry-After`.** Pass `computeDelayMs: (_a, err, defaultMs) => retryAfterDelayMs(err) ?? defaultMs`. Backing off 1s against a limiter asking for 60 just burns the remaining attempts.
 5. **Tune the base delay to the service.** The 1s default is for one-off blips. A service that throttles a burst needs a base above the window it throttles over — Bing uses 2s doubling to a 30s ceiling.
-6. **Test both directions.** A retry test that only proves "transient failure eventually succeeds" is half a test. Also assert that auth and validation failures are *not* retried — retrying a permanent failure multiplies load for nothing.
+6. **Test both directions in one retry table.** Verify that a transient failure retries and succeeds. Check that auth and validation failures each stop after a single attempt.
 
 `packages/contracts/test/integration-retry-coverage.test.ts` enforces this: a new HTTP-calling integration without `withRetry` fails CI. A call through an injected fetch (`fetchImpl(`, `(options.fetchImpl ?? fetch)(`) counts as an HTTP call. Packages that predate the rule are listed there explicitly, and the list may only shrink. The one exception is a detector change that finds packages which already predated the rule (as matching `fetchImpl(` did): list them in the same commit and say so there.
 

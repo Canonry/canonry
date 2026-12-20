@@ -912,7 +912,8 @@ Keep queued/running signals, baseline results, and failure details visible.
 Settings keeps schedule reads but hides create/edit/pause/resume/delete controls.
 Aero blocks typed `/run-sweep` at submission and uses `read-only` scope in
 managed mode, regardless of a saved write preference; hide its scope toggle.
-Test Simple and Advanced behavior through `ProjectPage`: it does not supply
+Use the existing `ProjectPage` scenarios for Simple and Advanced. Check
+the controls together in each mode. `ProjectPage` does not supply
 `AdvancedMeasurementOverview.onRunMeasurement`.
 
 ### Read-only embed mode (#716)
@@ -1201,9 +1202,10 @@ also retired; replacement reads are documented in `docs/report-retirement.md`.
 
 Use semantic selectors and exported UI copy constants for text assertions.
 Keep fixture dates and behavior checks independent of display wording.
-Render once per distinct input, permission or transition. Check displayed data
-and interactions. Avoid snapshots of wording, utility classes and source text
-or repeating a shared component check on every tab.
+Reuse one render for displayed data, interactions and the resulting states.
+A new `it` needs an input, state, permission or transition the existing
+scenario cannot reach. Avoid snapshots of wording, utility classes and source
+text or repeating a shared component check on every tab.
 
 ## Common Mistakes
 

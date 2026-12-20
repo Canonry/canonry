@@ -141,7 +141,7 @@ The longer-term direction is to migrate the remaining JSON columns to `mode: 'js
 3. Update every read site that called `parseJsonColumn<T>(row.X, ...)` to direct access `row.X`.
 4. Update every write site that wrapped values in `JSON.stringify(...)` to pass the raw typed value.
 5. Update every boolean read site (`row.X === 1`) and write site (`x ? 1 : 0`) to use the boolean directly.
-6. Add tests that round-trip a write → read to confirm the type flows end-to-end. (`packages/api-routes/test/db-dto-coverage.test.ts` catches schema drift; round-trip tests catch coercion bugs.)
+6. Extend one write → read scenario to check all migrated fields together for coercion bugs. Keep schema drift checks in `packages/api-routes/test/db-dto-coverage.test.ts`.
 7. `JSON.parse` is still fine for HTTP request bodies, config files, and other non-DB sources.
 
 ### Traffic event receipts

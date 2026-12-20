@@ -18,23 +18,23 @@ For audits, keep discovery read-only and record the skill's candidate evidence
 before editing. Keep independent API, permission, storage and migration checks. A source grep or slow test is not automatically low value.
 At final validation, run finalized regression tests against pre-fix and repaired code.
 Require the intended failure on pre-fix code and a passing result on repaired code.
+Reserve mutation testing for scheduled cloud CI. Never run it locally.
 A green baseline alone does not prove a test catches the claimed regression. Verify
 type assertions run through a compiler gate that includes their test files.
 
 Never edit source or tests while Vitest is running in the checkout. After
 coverage cleanup, request an independent preservation review of the remaining
-owner-boundary tests. Report baseline results, fault probes, and CI separately.
+owner-boundary tests. Report baseline results, pre-fix controls and CI separately.
 Read [the campaign guide](../.agents/skills/test-audit/CAMPAIGN.md) only for a
 whole-subsystem pruning campaign. Upstream attribution and local adaptations
 are recorded in [UPSTREAM.md](../.agents/skills/test-audit/UPSTREAM.md).
 
 ## Product test scope
 
-Each case should catch a specific wrong result, rejected valid input, accepted
-invalid input, permission error or broken state transition. Find the existing
-test for that behavior first. Assert related fields on one result. Reuse an
-expensive setup when its state can be reset. Make another request when it
-exercises a distinct input, transport, permission or state.
+Name the wrong result, input validation bug, permission error or broken
+transition the check catches. Extend the existing scenario, table or property
+first. A new `it` needs an input, state, permission or transition the current
+test cannot reach. Reuse expensive setup when its state can be reset.
 
 `pnpm test`, `pnpm verify` and CI shards run the app and package suites.
 Keep Git, package managers, linters, builds and CI failure simulations out
@@ -46,9 +46,11 @@ in `test/`. To check one tool, pass its test path to that command.
 
 Before adding a case, find the closest test of the production operation.
 If the input, state and permission are unchanged, add the assertion to that
-result. For example, check a report's totals, per-event labels and exclusions
-on one response. Keep a second request to prove a retry is idempotent or
-a different credential cannot read the report.
+result. For example, seed overlapping and duplicate rows together and check
+a report's totals, per-event labels and exclusions on one response. For a
+permission check, pair the exact refusal code with a successful read of the
+same report under the allowed credential. Keep both requests in that scenario.
+For retries, follow the same operation through replay and verify idempotence.
 
 `pnpm check`, staged lint and workspace lint flag duplicate sibling test
 callbacks, repeated literal table inputs, direct launches of developer tools
@@ -58,12 +60,34 @@ In review name the failure, the existing check you extended, and why each
 extra expensive operation is necessary. Use existing timings or the planned
 final run. Never repeat verification just to collect timing data.
 
+### Test budgets
+
+`pnpm verify` checks the completed run against [test-setup/test-budget.json](../test-setup/test-budget.json).
+CI combines all six shards for each Node version before checking it. A single
+shard never enforces the budget. Missing or duplicate shards fail the aggregate.
+
+Each Vitest project has limits on files, collected cases (including expanded
+table rows) and isolated files (isolated forks and all `vmForks` contexts).
+New projects start at zero. Exceeding a count fails with `TEST_BUDGET_EXCEEDED`.
+Lower limits when the check reports savings. If new coverage needs more work,
+edit the JSON and explain the old limit, new limit and risk in the PR.
+
+CPU seconds only warn. The reporter sums worker CPU from file setup through
+teardown, excluding the parent process. The saved run at `48e03a128` lacked
+per-file CPU and case counts. The initial CPU limits use summed file elapsed
+times as estimates. The initial case limits reflect the current test inventory.
+
+File time includes setup and collection. A new file over 2 seconds or a
+listed file growing by more than 50% triggers a warning. Only a file over
+20 seconds fails with `TEST_FILE_TOO_SLOW`. The ceiling allows 50% growth
+above the slowest saved file (13.143 seconds), rounded up.
+
 ## Invariants and proofs
 
 For a small decision table, enumerate the input states once and compare the
 results with independent business rules. For stored data, batch histories in
-one fixture and check exact totals through the route. Keep a separate case
-when ordering, identity, validation or isolation can fail independently.
+one fixture and check exact totals through the route. Include distinct
+inputs or transitions for ordering, identity, validation and isolation risks.
 Bounded checks cover only the inputs they enumerate.
 
 For larger input spaces, contracts and API routes use `fast-check` with a fixed
@@ -297,7 +321,7 @@ Separate jobs in `ci.yml` cover the checks in `pnpm verify`:
 - `pnpm run typecheck`
 - `pnpm run typecheck:source`
 - `pnpm run lint`
-- `pnpm run test`
+- `pnpm run test` in shards, followed by the combined [test budget check](#test-budgets)
 
 CI also runs build and release guards. `pnpm verify` does not replace those additional checks.
 
@@ -412,15 +436,13 @@ canonry serve
 
 ## Provider Tests
 
-The unit tests in `packages/provider-*/test/` cover provider-specific contracts. The [provider guide](providers/README.md) lists current adapters. Coverage includes these behaviors.
-
-- Config validation (accepts valid keys, rejects empty)
-- Custom model passthrough
-- Answer text extraction from provider-specific response structures
-- Domain extraction from grounding source URIs (www. stripping, deduplication)
-- Graceful handling of empty responses and invalid URIs
-
-Use fixtures and stub HTTP responses for provider tests. Parser tests exercise source and answer extraction. Adapter tests can exercise request and response handling through the SDK.
+Extend the provider's existing fixtures in `packages/provider-*/test/`.
+Use one validation table for accepting a valid key and rejecting an empty
+one. In one stubbed SDK exchange verify custom model passthrough, extracted
+answer text and grounding domains. Include duplicate, `www.` and invalid
+URIs in that response to check prefix removal, deduplication and invalid URI
+handling. Include an empty response as a separate input. Keep shared parsing
+rules in the parser suite. See the [provider guide](providers/README.md).
 
 ### Provider-specific response formats
 
@@ -487,7 +509,7 @@ Offline replay denies external DNS and socket access. The controlled check compa
 ## Conventions
 
 - Test the public API of each module, not internal implementation details.
-- Cover both the happy path and meaningful edge cases (invalid input, env var overrides, error handling).
+- Group the happy path and meaningful edge cases (invalid input, env var overrides, errors) in one scenario, table or property for the rule.
 - When testing CLI commands, capture stdout/stderr and assert on output rather than only checking side effects.
 - Use temp directories (`os.tmpdir()`) for file-system tests; clean up in `afterEach`.
-- **Test default-value propagation end-to-end.** When a feature stores a default that another feature consumes, write a test that exercises the full path with no explicit override.
+- **Test default-value propagation end-to-end.** Extend one scenario from storing the default through its use by the consuming feature with no explicit override.

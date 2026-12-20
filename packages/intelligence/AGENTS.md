@@ -68,9 +68,9 @@ cited rate (`citationNotMeasured`) while still counting it for mention.
 `detectRegressions` and `detectPersistentGaps` are correct by construction —
 the first iterates the current run's rows and requires a prior CITED
 observation, the second breaks a streak on any run missing the query.
-`packages/intelligence/test/observation-coverage.test.ts` covers every detector
-in both directions: the hole is suppressed AND the real transition still fires.
-Add a new detector to that suite.
+Extend the histories in `packages/intelligence/test/observation-coverage.test.ts`
+for every new detector. Use one scenario or property to prove a missing
+observation is suppressed and the real transition still fires.
 
 ## See Also
 

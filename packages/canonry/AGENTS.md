@@ -1063,9 +1063,10 @@ provenance and pagination evidence. They never refresh provider data.
 
 - Cloudflare direct bearer/HMAC and Queue API tokens stay only in local config; generated source/TOML, stdout, API descriptions, and transcripts must never contain them.
 - Entries are keyed by source ID so a paused staged mode can coexist with the active source.
-- Credential selection tests use multiple valid projects with distinct secrets and
-  a populated unknown lookup. Initial upserts assert the complete stored record;
-  keep legacy-mode, Queue validation, staged-source, and deletion contracts here.
+- Check credential selection in one populated fixture with multiple valid
+  projects, distinct secrets and an unknown lookup. Check the complete stored
+  record on the initial upsert. Keep legacy-mode, Queue validation,
+  staged-source and deletion contracts here.
 
 ### AI visitor journeys
 
@@ -1248,7 +1249,7 @@ No additional endpoint, replay service, browser SDK, or raw URL collection is us
 1. Pick a stable `event` name and add it to the catalog above.
 2. Call `trackEvent(event, properties, options)` from the originating code path. Pass `options.source` if the default global source is wrong; pass `options.errorCode` for failure events.
 3. If the event represents a run/job result, compose the payload through a helper in `src/run-telemetry.ts` (or a sibling) so the shape stays in one place — never inline a new property bag in three call sites.
-4. Add tests that assert the new field/event in `packages/canonry/test/telemetry.test.ts` (or a dedicated file like `run-telemetry.test.ts`).
+4. Extend the matching event scenario in `packages/canonry/test/telemetry.test.ts` or `run-telemetry.test.ts`. Assert new fields on the same captured payload. Trigger another event only for a distinct input, state, permission or transition.
 5. Bump the version in both `package.json` files.
 
 ## See Also
