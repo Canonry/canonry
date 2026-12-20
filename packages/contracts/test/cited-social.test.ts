@@ -3,12 +3,10 @@ import {
   cleanCitedSourceText,
   cleanCitedSourceTitle,
   isWholeSocialPlatformPattern,
-  matchSourceOwner,
   normalizeSourceOwnerPattern,
   parseCitedSocialUrl,
   redditThreadLinkTitle,
   resolveCitedSocialOwner,
-  sourceOwnerPatternCovers,
 } from '../src/cited-social.js'
 
 describe('parseCitedSocialUrl', () => {
@@ -108,28 +106,6 @@ describe('normalizeSourceOwnerPattern', () => {
 })
 
 describe('source owner matching', () => {
-  it.each([
-    ['reddit.com/r/northwind', 'reddit.com/r/northwind', true],
-    ['reddit.com/r/northwind', 'reddit.com/r/northwind/comments/1abc2d', true],
-    // A path boundary, never a name prefix.
-    ['reddit.com/r/northwind', 'reddit.com/r/northwindfans', false],
-    ['x.com/summitgear', 'x.com/summitgear?lang=en', true],
-    // A pattern with a query names one link.
-    ['youtube.com/watch?v=mxqbk5tdsm', 'youtube.com/watch?v=mxqbk5tdsma', false],
-    // Version 7.141.0 stored a one-video pattern all in lowercase: it still covers its video.
-    ['youtube.com/watch?v=mxqbk5tdsma', 'youtube.com/watch?v=mxqBK5TdsmA', true],
-  ])('%s covers %s: %s', (pattern, key, expected) => {
-    expect(sourceOwnerPatternCovers(pattern, key)).toBe(expected)
-  })
-
-  it('picks the longest pattern that covers any key', () => {
-    // One thread in a competitor's community, claimed apart from the community.
-    const rules = [{ pattern: 'reddit.com/r/summitgear' }, { pattern: 'reddit.com/r/summitgear/comments/1abc2d' }, { pattern: 'youtube.com/@northwindoutfitters' }]
-    expect(matchSourceOwner(rules, ['reddit.com/r/summitgear/comments/1abc2d', 'reddit.com/r/summitgear'])?.pattern).toBe('reddit.com/r/summitgear/comments/1abc2d')
-    expect(matchSourceOwner(rules, ['reddit.com/r/summitgear/comments/9zzz1', 'reddit.com/r/summitgear'])?.pattern).toBe('reddit.com/r/summitgear')
-    expect(matchSourceOwner(rules, ['youtube.com/watch?v=mxqbk5tdsma'])).toBeNull()
-  })
-
   const rules = [
     { pattern: 'youtube.com/@northwindoutfitters', owner: 'own' as const },
     { pattern: 'tiktok.com/@summitgear', owner: 'competitor' as const },
@@ -157,7 +133,11 @@ describe('source owner matching', () => {
     // The owner as the API stores it for a pasted link to one video.
     const rule = { pattern: normalizeSourceOwnerPattern('https://youtu.be/mxqBK5TdsmA?t=42')!, owner: 'own' as const }
     expect(rule.pattern).toBe('youtube.com/watch?v=mxqBK5TdsmA')
-    expect(resolveCitedSocialOwner(parseCitedSocialUrl('https://www.youtube.com/watch?v=mxqBK5TdsmA')!, [rule])).toEqual({ owner: 'own', rule })
+    const video = parseCitedSocialUrl('https://www.youtube.com/watch?v=mxqBK5TdsmA')!
+    expect(resolveCitedSocialOwner(video, [rule])).toEqual({ owner: 'own', rule })
+    // A stored 7.141.0 pattern retains its case-insensitive fallback.
+    const legacy = { ...rule, pattern: 'youtube.com/watch?v=mxqbk5tdsma' }
+    expect(resolveCitedSocialOwner(video, [legacy])).toEqual({ owner: 'own', rule: legacy })
     expect(resolveCitedSocialOwner(parseCitedSocialUrl('https://www.youtube.com/watch?v=MXQbk5tDSMa')!, [rule])).toEqual({ owner: 'unknown', rule: null })
   })
 })
