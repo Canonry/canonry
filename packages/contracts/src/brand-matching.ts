@@ -338,7 +338,11 @@ function keyCounts(
 ): boolean {
   if (!matcher.keys.has(candidate)) return false
   if (candidate.length >= SHORT_KEY_LENGTH) return true
-  return !loose && (!hyphenTails.has(start) || inCapitals(start, end))
+  if (loose) return false
+  // The match ends a hyphenated word: a hyphen joins it to the run before,
+  // and none joins the run after it.
+  const endsHyphenatedWord = hyphenTails.has(start) && !hyphenTails.has(end + 1)
+  return !endsHyphenatedWord || inCapitals(start, end)
 }
 
 /**
