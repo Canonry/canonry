@@ -64,7 +64,9 @@ export function computeHealth(run: RunData): HealthScore {
     citedPairs,
     citationNotMeasuredPairs,
     mentionedPairs,
-    providerBreakdown,
+    // Drizzle inspects the prototype of JSON columns. Spread defines own
+    // properties even for provider names like "__proto__".
+    providerBreakdown: { ...providerBreakdown },
   }
 }
 

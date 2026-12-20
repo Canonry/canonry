@@ -164,7 +164,13 @@ opaque ghost function HealthBuckets(xs: seq<HealthRow>): map<string, HealthCount
 function view(node, locals, breakdown) {
   const keys = breakdown ? overallFields : ['citedRate', 'mentionRate', ...counters]
   const [cited, mentioned, ...counts] = record(node, keys)
-  if (breakdown) assert.equal(id(counts.pop()), breakdown)
+  if (breakdown) {
+    const copy = counts.pop()
+    assert.ok(ts.isObjectLiteralExpression(copy) && copy.properties.length === 1)
+    const [spread] = copy.properties
+    assert.ok(ts.isSpreadAssignment(spread))
+    assert.equal(id(spread.expression), breakdown)
+  }
   const operands = counts.map(n => read(locals, ref(n))).join(', ')
   return `HealthView(HealthCounts(${operands}), ${expression(cited, locals, true)}, ${expression(mentioned, locals, true)})`
 }

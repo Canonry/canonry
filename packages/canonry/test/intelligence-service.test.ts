@@ -94,14 +94,14 @@ describe('IntelligenceService', () => {
       const q3 = seedQuery(db, projectId, 'roof coating')
       const q4 = seedQuery(db, projectId, 'flat roofing')
       const runId = seedRun(db, projectId, 'completed')
-      // Gemini: cited 3/4, mentioned 2/4. OpenAI: cited 0/2, mentioned 2/2.
+      // Provider keys that shadow object members must survive Drizzle's JSON column.
       // The unequal numerators make borrowing either signal observable.
-      seedSnapshot(db, runId, q1, 'gemini', 'cited', { citedDomains: ['example.com'], answerMentioned: true })
-      seedSnapshot(db, runId, q2, 'gemini', 'cited', { citedDomains: ['example.com'], answerMentioned: false })
-      seedSnapshot(db, runId, q3, 'gemini', 'not-cited', { answerMentioned: true })
-      seedSnapshot(db, runId, q4, 'gemini', 'cited', { citedDomains: ['example.com'], answerMentioned: false })
-      seedSnapshot(db, runId, q1, 'openai', 'not-cited', { answerMentioned: true })
-      seedSnapshot(db, runId, q2, 'openai', 'not-cited', { answerMentioned: true })
+      seedSnapshot(db, runId, q1, '__proto__', 'cited', { citedDomains: ['example.com'], answerMentioned: true })
+      seedSnapshot(db, runId, q2, '__proto__', 'cited', { citedDomains: ['example.com'], answerMentioned: false })
+      seedSnapshot(db, runId, q3, '__proto__', 'not-cited', { answerMentioned: true })
+      seedSnapshot(db, runId, q4, '__proto__', 'cited', { citedDomains: ['example.com'], answerMentioned: false })
+      seedSnapshot(db, runId, q1, 'constructor', 'not-cited', { answerMentioned: true })
+      seedSnapshot(db, runId, q2, 'constructor', 'not-cited', { answerMentioned: true })
 
       const result = new IntelligenceService(db).analyzeAndPersist(runId, projectId)
       expect(result).not.toBeNull()
@@ -109,8 +109,8 @@ describe('IntelligenceService', () => {
         overallCitedRate: 0.5, overallMentionRate: 2 / 3,
         totalPairs: 6, citedPairs: 3, citationNotMeasuredPairs: 0, mentionedPairs: 4,
         providerBreakdown: {
-          gemini: { citedRate: 0.75, mentionRate: 0.5, cited: 3, mentioned: 2, total: 4, citationNotMeasured: 0 },
-          openai: { citedRate: 0, mentionRate: 1, cited: 0, mentioned: 2, total: 2, citationNotMeasured: 0 },
+          ['__proto__']: { citedRate: 0.75, mentionRate: 0.5, cited: 3, mentioned: 2, total: 4, citationNotMeasured: 0 },
+          constructor: { citedRate: 0, mentionRate: 1, cited: 0, mentioned: 2, total: 2, citationNotMeasured: 0 },
         },
       })
       expect(db.select({
@@ -123,8 +123,8 @@ describe('IntelligenceService', () => {
         projectId, runId, totalPairs: 6, citedPairs: 3, mentionedPairs: 4,
         citedRate: '0.5', mentionRate: '0.6666666666666666',
         providerBreakdown: {
-          gemini: { citedRate: 0.75, mentionRate: 0.5, cited: 3, mentioned: 2, total: 4, citationNotMeasured: 0 },
-          openai: { citedRate: 0, mentionRate: 1, cited: 0, mentioned: 2, total: 2, citationNotMeasured: 0 },
+          ['__proto__']: { citedRate: 0.75, mentionRate: 0.5, cited: 3, mentioned: 2, total: 4, citationNotMeasured: 0 },
+          constructor: { citedRate: 0, mentionRate: 1, cited: 0, mentioned: 2, total: 2, citationNotMeasured: 0 },
         },
       }])
     })
