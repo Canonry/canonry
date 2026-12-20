@@ -15,7 +15,7 @@ describe('canonry citations urls', () => {
       const runId = crypto.randomUUID()
       db.insert(runs).values({ id: runId, projectId: project.id, kind: 'answer-visibility', status: 'completed', trigger: 'manual', createdAt, finishedAt: createdAt }).run()
       db.insert(querySnapshots).values({
-        id: crypto.randomUUID(), runId, queryId, provider: 'gemini', citationState: 'not-cited', retrievalStatus: 'retrieved',
+        id: crypto.randomUUID(), runId, queryId, provider: 'gemini', citationState: 'not-cited', retrievalStatus: 'used',
         citedDomains: [], citedUrls, captureStatus: 'complete', answerMentioned: true, answerText: 'Acme Tank is opaque.', createdAt,
       }).run()
     }

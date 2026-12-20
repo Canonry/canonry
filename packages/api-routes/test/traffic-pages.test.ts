@@ -100,7 +100,7 @@ describe('GET /projects/:name/traffic/pages', () => {
     db.insert(querySnapshots).values({
       id: crypto.randomUUID(), runId, queryId: query === null ? null : queryIds[query]!, provider,
       measurementExecutionId: opts.measurementExecutionId,
-      citationState: opts.citationState ?? citationState, retrievalStatus: 'retrieved',
+      citationState: opts.citationState ?? citationState, retrievalStatus: 'used',
       citedDomains, citedUrls, captureStatus: opts.captureStatus === undefined ? 'complete' : opts.captureStatus,
       answerMentioned: false, answerText: 'Several CRMs fit a small team.', createdAt: WRITTEN,
     }).run()
@@ -238,9 +238,9 @@ describe('GET /projects/:name/traffic/pages', () => {
     // The split is a partition of what the events read counts for the same window.
     const events = (await app.inject({ method: 'GET', url: `/api/v1/projects/acme/traffic/events?${WINDOW}` })).json()
     const { traffic } = body
-    expect(traffic.aiCrawlerHits + traffic.searchEngineCrawlerHits + traffic.redirectHops.aiCrawler + traffic.redirectHops.searchEngineCrawler)
+    expect(traffic.aiCrawlerHits! + traffic.searchEngineCrawlerHits! + traffic.redirectHops.aiCrawler! + traffic.redirectHops.searchEngineCrawler!)
       .toBe(events.totals.crawlerHits)
-    expect(traffic.aiUserFetchHits + traffic.redirectHops.aiUserFetch).toBe(events.totals.aiUserFetchHits)
+    expect(traffic.aiUserFetchHits! + traffic.redirectHops.aiUserFetch!).toBe(events.totals.aiUserFetchHits)
     expect(traffic.aiReferralArrivals).toBe(events.totals.aiReferralLandedHits)
     expect(traffic.redirectHops.aiReferral).toBe(events.totals.aiReferralRedirectedHits)
   })

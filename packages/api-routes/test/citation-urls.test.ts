@@ -60,7 +60,7 @@ describe('GET /projects/:name/citations/urls', () => {
     const named = opts.named === undefined ? true : opts.named
     db.insert(querySnapshots).values({
       id: crypto.randomUUID(), runId, queryId: queryIds[query]!, provider,
-      citationState: opts.citationState ?? 'not-cited', retrievalStatus: 'retrieved',
+      citationState: opts.citationState ?? 'not-cited', retrievalStatus: 'used',
       citedDomains: [], citedUrls,
       captureStatus: opts.captureStatus === undefined ? 'complete' : opts.captureStatus,
       answerMentioned: named,
