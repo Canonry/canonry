@@ -173,7 +173,7 @@ function path(node) {
 
 // A source local to a map or transaction must not silently become a capture.
 // For example, the GA daily fold shadows a different, window-wide sources.
-function populationPath(node) {
+export function populationPath(node) {
   const input = path(node)
   const [root] = input.split('.')
   function binds(id) {
@@ -204,7 +204,7 @@ function populationPath(node) {
 
 // Keep the callback boundaries, including the route. GSC performance and
 // top pages both compute totalClicks in the same enclosing declaration.
-function ownerOf(call) {
+export function ownerOf(call) {
   const parts = []
   for (let p = call.parent; p; p = p.parent) {
     if (ts.isClassDeclaration(p) || ts.isMethodDeclaration(p) || ts.isFunctionDeclaration(p)) {
@@ -225,7 +225,7 @@ function ownerOf(call) {
   return parts.join('.')
 }
 
-function destination(node) {
+export function destination(node) {
   const p = node.parent
   if (ts.isParenthesizedExpression(p)) return destination(p)
   if (ts.isReturnStatement(p) || (ts.isArrowFunction(p) && p.body === node)) return 'return'
@@ -265,7 +265,7 @@ function destination(node) {
   }
 }
 
-function parameters(fn, count) {
+export function parameters(fn, count) {
   assert.ok(ts.isArrowFunction(fn) && !fn.modifiers?.length && !fn.typeParameters)
   assert.equal(fn.parameters.length, count)
   return fn.parameters.map(p => {
