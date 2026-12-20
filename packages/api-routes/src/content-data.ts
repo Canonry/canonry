@@ -9,7 +9,7 @@
  * `add-schema` action is supported in types but never fires until that lands.
  */
 
-import { and, eq, desc, gte, inArray, isNull, lte } from 'drizzle-orm'
+import { and, eq, desc, exists, gte, inArray, isNotNull, isNull, lt, lte } from 'drizzle-orm'
 import {
   mergeGscQueryTotalsWithFallback,
   readGscQueryDailyRows,
@@ -18,6 +18,7 @@ import {
 } from './gsc-totals.js'
 import {
   filterTrackedSnapshots,
+  groupRunsByCreatedAt,
   queries,
   competitors as competitorsTable,
   querySnapshots,
@@ -57,6 +58,7 @@ import {
   type DiscoveryCompetitorType,
 } from '@canonry/canonry-contracts'
 import { notProbeRun, notScopedRun } from './helpers.js'
+import { incompleteMeasurementRuns } from './measurement-run-completeness.js'
 import { competitorIdentityColumns } from './competitor-writes.js'
 import { readStoredGroundingSources } from './snapshot-competitor-refresh.js'
 
@@ -252,8 +254,8 @@ function listCompetitors(db: DatabaseClient, projectId: string): CompetitorIdent
     .all()
 }
 
-// One sweep can have many locations. Limit timestamps before loading the
-// arms and use the highest run id only as the stable public representative.
+// Page by timestamp so a fan-out stays together. Only measured sweeps count
+// toward the window, even when a full page of plans is missing answers.
 function recentSweeps(db: DatabaseClient, projectId: string, location: LocationScope) {
   const eligible = and(
     eq(runs.projectId, projectId),
@@ -262,13 +264,31 @@ function recentSweeps(db: DatabaseClient, projectId: string, location: LocationS
     notProbeRun(),
     notScopedRun(),
     location === undefined ? undefined : location === null ? isNull(runs.location) : eq(runs.location, location),
+    exists(db.select({ id: querySnapshots.id }).from(querySnapshots).where(eq(querySnapshots.runId, runs.id))),
   )
-  const times = db.selectDistinct({ createdAt: runs.createdAt }).from(runs)
-    .where(eligible).orderBy(desc(runs.createdAt)).limit(RECENT_RUNS_WINDOW)
-  return db.select({ id: runs.id, createdAt: runs.createdAt }).from(runs)
-    .where(and(eligible, inArray(runs.createdAt, times)))
-    .orderBy(desc(runs.createdAt), desc(runs.id))
-    .all()
+  const selected: Array<{ id: string; createdAt: string }> = []
+  let remaining = RECENT_RUNS_WINDOW
+  let before: string | undefined
+  while (remaining > 0) {
+    const times = db.selectDistinct({ createdAt: runs.createdAt }).from(runs)
+      .where(and(eligible, before === undefined ? undefined : lt(runs.createdAt, before)))
+      .orderBy(desc(runs.createdAt)).limit(RECENT_RUNS_WINDOW)
+    const page = db.select({ id: runs.id, createdAt: runs.createdAt, planned: isNotNull(runs.measurementManifest) })
+      .from(runs).where(and(eligible, inArray(runs.createdAt, times)))
+      .orderBy(desc(runs.createdAt), desc(runs.id))
+      .all()
+    const incomplete = incompleteMeasurementRuns(db, page.filter(run => run.planned).map(run => run.id))
+    const groups = groupRunsByCreatedAt(page)
+    for (const group of groups) {
+      const measured = group.filter(run => !incomplete.has(run.id))
+      if (!measured.length) continue
+      selected.push(...measured)
+      if (--remaining === 0) break
+    }
+    if (groups.length < RECENT_RUNS_WINDOW) break
+    before = page.at(-1)!.createdAt
+  }
+  return selected
 }
 
 function listGscPagesForProject(db: DatabaseClient, projectId: string): string[] {
