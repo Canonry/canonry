@@ -401,10 +401,10 @@ describe('listWordpressTrafficEvents', () => {
   })
 
   it.each([
-    ['an event before since', '2026-05-11T10:59:59.999Z'],
-    ['an event at until', '2026-05-11T13:00:00.000Z'],
-    ['an event with an invalid timestamp', 'not-a-timestamp'],
-  ])('rejects %s when bounded sync data violates the requested window', async (_description, observedAt) => {
+    ['an event before since', '2026-05-11T10:59:59.999Z', '2026-05-11T10:59:59.9990000000001Z'],
+    ['an event at until', '2026-05-11T13:00:00.000Z', '2026-05-11T11:00Z'],
+    ['an event with an invalid timestamp', 'not-a-timestamp', '2026-05-11T11:00Z'],
+  ])('rejects %s when bounded sync data violates the requested window', async (_description, observedAt, since) => {
     fetchSpy.mockImplementation(async () => (
       new Response(JSON.stringify({
         events: [
@@ -419,7 +419,7 @@ describe('listWordpressTrafficEvents', () => {
       baseUrl: 'https://example.com',
       username: 'u',
       applicationPassword: 'p',
-      since: '2026-05-11T11:00Z',
+      since,
       until: '2026-05-11 13:00:00',
     })).rejects.toMatchObject({
       name: 'WordpressTrafficApiError',
