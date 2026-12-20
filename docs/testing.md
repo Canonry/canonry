@@ -193,6 +193,13 @@ per run for the trend. For a selected history, absence gives a zero point
 and unmeasured answers alone give a null point. Native sorting, truncation
 and percentage rounding are covered in JavaScript.
 
+The [measurement proofs](../scripts/proofs/slots.dfy) check slot identity
+after normalization. For any valid manifest and any sequence of snapshot
+keys, recorded and missing slots partition the manifest. Duplicate answers
+cannot mask a missing slot. An unbound row disqualifies a planned run.
+These checks trust standard string normalization, JSON tuples and Map/Set
+semantics. SQLite reads, damaged manifests and fill jobs keep runtime tests.
+
 The [model key checks](../scripts/proofs/model-key.mjs) follow the provider
 and nullable model into scores, trends and timeline groups. They check the
 legacy label owner and collision fallback, assuming standard JSON tuple

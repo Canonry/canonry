@@ -17,6 +17,7 @@ import { orderRules } from './order.mjs'
 import { providerTotalsRules } from './provider-totals.mjs'
 import { rivalRules } from './rivals.mjs'
 import { rules } from './rules.mjs'
+import { slotRules } from './slots.mjs'
 import { transitionRules } from './transitions.mjs'
 import { translate } from './translate.mjs'
 
@@ -37,6 +38,7 @@ register(mentionRules, 'history')
 register(movementRules, 'history')
 register(providerTotalsRules, 'history')
 register(rivalRules, 'history')
+register(slotRules, 'slots')
 register(transitionRules, 'history')
 register(numberRules, 'binary64')
 register(orderRules, 'order')

@@ -30,6 +30,11 @@ const sitemapErrors = '(row.errors !== null && row.errors > 0)'
 const sitemapWarnings = '(row.warnings !== null && row.warnings > 0)'
 
 export const httpRules = [
+  route('measurement-run-completeness.ts', 'isCompleteMeasurement', [
+    '!planned ==> outcome',
+    'planned && (!readable || hasUnboundSnapshot || missingSlots !== 0) ==> !outcome',
+    'planned && readable && !hasUnboundSnapshot && missingSlots === 0 ==> outcome',
+  ]),
   route('same-origin.ts', 'isWriteMethod', [
     'outcome === (method in ["DELETE", "PATCH", "POST", "PUT"])',
   ]),
