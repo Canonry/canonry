@@ -15,6 +15,7 @@ import {
   normalizeCompetitorDomain,
   notFound,
   shellQuote,
+  storedAutoAliasRecords,
   validationError,
   type CompetitorAutoAlias,
   type CompetitorDto,
@@ -97,7 +98,7 @@ function serializeCompetitor(row: typeof competitors.$inferSelect): CompetitorDt
     id: row.id,
     domain: row.domain,
     aliases: row.aliases,
-    autoAliases: row.autoAliases,
+    autoAliases: storedAutoAliasRecords(row.autoAliases),
     blockedAliases: row.blockedAliases,
     createdAt: row.createdAt,
   }
@@ -654,7 +655,8 @@ function storedMarketNamesTarget(tx: Pick<DatabaseClient, 'select'>, projectId: 
   const stored = tx.select().from(marketCompetitorNames)
     .where(and(eq(marketCompetitorNames.projectId, projectId), eq(marketCompetitorNames.domain, domain)))
     .get()
-  return stored ? { domain: stored.domain, names: [], marketKeys: [], stored } : null
+  if (!stored) return null
+  return { domain: stored.domain, names: [], marketKeys: [], stored: { ...stored, autoAliases: storedAutoAliasRecords(stored.autoAliases) } }
 }
 
 /** Trimmed, deduplicated by brand key; each must be a name (at least one letter or digit, at most the alias length). */

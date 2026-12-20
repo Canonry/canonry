@@ -1,6 +1,6 @@
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { beforeAll, beforeEach, describe, expect, it, onTestFinished } from 'vitest'
 import { useSharedRouteFixture } from './route-fixture.js'
 import { createTestDatabase } from '../../db/test/fixture.js'
@@ -359,8 +359,16 @@ describe('curated identity wins over auto names', () => {
     return projectId
   }
 
+  // Bad array elements in an older row must not hide its valid sibling or
+  // prevent a curated write, block or delete. Inject them as stored JSON.
+  function mixMalformedRecords(projectId: string) {
+    db.update(competitors).set({ autoAliases: sql`json_insert(${competitors.autoAliases}, '$[#]', null, '$[#]', json('{"name":42}'))` })
+      .where(and(eq(competitors.projectId, projectId), eq(competitors.domain, 'spoketuneworks.example'))).run()
+  }
+
   it('drops the auto name when the same competitor curates it, and audits the drop', async () => {
     const projectId = await withAutoTuneSpoke()
+    mixMalformedRecords(projectId)
     const res = await app.inject({ method: 'PUT', url: '/api/v1/projects/rotorwise/competitors/spoketuneworks.example/aliases', payload: { aliases: ['Tune Spoke'] } })
     expect(res.statusCode, res.body).toBe(200)
     expect(res.json()).toMatchObject({ aliases: ['Tune Spoke'], autoAliases: [] })
@@ -393,6 +401,7 @@ describe('curated identity wins over auto names', () => {
   it('records discarded auto and blocked names when a competitor is deleted', async () => {
     const projectId = await withAutoTuneSpoke()
     await block('spoketuneworks.example', ['Spoke Crew'])
+    mixMalformedRecords(projectId)
     const res = await app.inject({ method: 'DELETE', url: '/api/v1/projects/rotorwise/competitors', payload: { competitors: ['spoketuneworks.example'] } })
     expect(res.statusCode).toBe(200)
     expect(JSON.parse(audits(projectId, 'competitors.deleted')[0]!.diff!)).toMatchObject({
@@ -534,6 +543,8 @@ describe('a competitor an Advanced market pins without tracking it project-wide'
     const projectId = await createProject()
     seedMarketSweeps(projectId, seedMarkets(projectId))
     await detect('POST')
+    db.update(marketCompetitorNames).set({ autoAliases: sql`json_insert(${marketCompetitorNames.autoAliases}, '$[#]', null)` })
+      .where(eq(marketCompetitorNames.projectId, projectId)).run()
     namesChanged = []
 
     const blocked = await block('spoketuneworks.example', ['TuneSpoke'])

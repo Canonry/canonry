@@ -20,6 +20,7 @@ import {
   planCompetitorAliases,
   planCompetitorAutoAliases,
   requireCompetitorAliasPlan,
+  storedAutoAliasRecords,
   validationError,
   type AppError,
   type CompetitorAliasMarketPin,
@@ -259,6 +260,7 @@ export function readStoredCompetitors(db: Pick<DatabaseClient, 'select'>, projec
     .where(eq(competitors.projectId, projectId))
     .orderBy(competitors.domain)
     .all()
+    .map(row => ({ ...row, autoAliases: storedAutoAliasRecords(row.autoAliases) }))
 }
 
 /** Every stored row that is the competitor `domain` names, in any spelling. */
@@ -428,17 +430,19 @@ function pruneAutoAliases(
   project: CompetitorAliasProjectIdentity,
   marketPins: readonly CompetitorAliasMarketPin[] | undefined,
 ): { autoAliases: CompetitorAutoAlias[][] } & Pick<CompetitorSetPlan, 'autoAliasChanges' | 'droppedAutoAliases'> {
-  const autoPlan = planCompetitorAutoAliases(entries.map(entry => ({
+  const records = entries.map(entry => storedAutoAliasRecords(entry.row?.autoAliases))
+  const names = records.map(group => group.map(record => record.name))
+  const autoPlan = planCompetitorAutoAliases(entries.map((entry, index) => ({
     domain: entry.domain,
     aliases: entry.aliases,
-    autoAliases: (entry.row?.autoAliases ?? []).map(record => record.name),
+    autoAliases: names[index]!,
     blockedAliases: entry.row?.blockedAliases ?? [],
   })), project, marketPins)
   const autoAliasChanges: CompetitorAliasChange[] = []
   const autoAliases = entries.map((entry, index) => {
-    const before = (entry.row?.autoAliases ?? []).map(record => record.name)
+    const before = names[index]!
     const keptKeys = new Set(autoPlan.competitors[index]!.autoAliases.map(brandKeyFromText))
-    const kept = (entry.row?.autoAliases ?? []).filter(record => keptKeys.has(brandKeyFromText(record.name)))
+    const kept = records[index]!.filter(record => keptKeys.has(brandKeyFromText(record.name)))
     if (kept.length !== before.length) {
       autoAliasChanges.push({ domain: entry.domain, before, after: kept.map(record => record.name) })
     }
@@ -683,11 +687,14 @@ export function competitorAliasAuditFields(
  */
 export function deletedAliasesDiff(rows: readonly { domain: string; aliases: string[]; autoAliases: { name: string }[]; blockedAliases: string[] }[]): Record<string, unknown> {
   const withAliases = rows.filter(row => row.aliases.length > 0)
-  const withAuto = rows.filter(row => row.autoAliases.length > 0)
+  const withAuto = rows.flatMap(row => {
+    const names = storedAutoAliasRecords(row.autoAliases).map(record => record.name)
+    return names.length ? [[row.domain, names] as const] : []
+  })
   const withBlocked = rows.filter(row => row.blockedAliases.length > 0)
   return {
     ...(withAliases.length ? { deletedAliases: Object.fromEntries(withAliases.map(row => [row.domain, row.aliases])) } : {}),
-    ...(withAuto.length ? { deletedAutoAliases: Object.fromEntries(withAuto.map(row => [row.domain, row.autoAliases.map(record => record.name)])) } : {}),
+    ...(withAuto.length ? { deletedAutoAliases: Object.fromEntries(withAuto) } : {}),
     ...(withBlocked.length ? { deletedBlockedAliases: Object.fromEntries(withBlocked.map(row => [row.domain, row.blockedAliases])) } : {}),
   }
 }
