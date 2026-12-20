@@ -1,4 +1,6 @@
 // The expected bands are the product contract. Never infer them from the implementation.
+import { dashboardRules } from './dashboard.mjs'
+import { httpRules } from './http.mjs'
 import { MIN_PCT_BASE } from '../../packages/contracts/src/formatting.ts'
 import { GaMoverChangeBases } from '../../packages/contracts/src/ga.ts'
 import { ProviderErrorCodes } from '../../packages/contracts/src/provider-errors.ts'
@@ -32,6 +34,8 @@ const page = web + 'components/project/PageAuditEvidence.tsx'
 const factorBands = bands('score', 70, 40, ['pass', 'partial', 'fail'])
 
 export const rules = [
+  ...dashboardRules,
+  ...httpRules,
   rule(intelligence + 'content-confidence.ts', 'calculateActionConfidence', [
     '(outcome === "high") === (input.hasGsc && input.gscImpressions >= 100 && input.runsOfHistory >= 3)',
     '(outcome === "low") === (!input.hasGsc && !input.hasInventoryMatch)',

@@ -1267,12 +1267,13 @@ function computeProviderMetric(snapshots: SnapshotLike[]): ProviderMetric {
   const cited = snapshots.filter(s => s.citationState === CitationStates.cited).length
   const citationNotMeasured = snapshots.filter(s => !isCitationStateMeasured(s.citationState)).length
   const mentionedCount = snapshots.filter(s => s.resolvedMentioned).length
+  const citedTotal = rateBase('citationRate', total, citationNotMeasured)
   return {
-    citationRate: citationRateOf(cited, total, citationNotMeasured),
+    citationRate: citationRateOf(cited, total, citedTotal),
     cited,
     total,
     citationNotMeasured,
-    citedTotal: total - citationNotMeasured,
+    citedTotal,
     mentionRate: total > 0 ? Math.round((mentionedCount / total) * 10000) / 10000 : 0,
     mentionedCount,
   }
@@ -1283,15 +1284,14 @@ function computeProviderMetric(snapshots: SnapshotLike[]): ProviderMetric {
  * returns no sources are outside the base: with only those the rate is null
  * (not measured), never 0. With no answers at all it stays 0, as before.
  */
-function citationRateOf(cited: number, total: number, citationNotMeasured: number): number | null {
-  const base = total - citationNotMeasured
+function citationRateOf(cited: number, total: number, base: number): number | null {
   if (base > 0) return Math.round((cited / base) * 10000) / 10000
   return total === 0 ? 0 : null
 }
 
-/** A bucket's citation base: its answers whose sources were checked. */
-function citationBase(bucket: Pick<TimeBucket, 'total' | 'citationNotMeasured'>): number {
-  return bucket.total - bucket.citationNotMeasured
+/** Mentions count every answer. Only citations exclude answers without checked sources. */
+function rateBase(rateKey: 'citationRate' | 'mentionRate', total: number, citationNotMeasured: number): number {
+  return rateKey === 'citationRate' ? total - citationNotMeasured : total
 }
 
 function computeBuckets(
@@ -1491,7 +1491,7 @@ export function pooledRate(buckets: TimeBucket[], rateKey: 'citationRate' | 'men
   let denominator = 0
   for (const bucket of buckets) {
     numerator += rateKey === 'citationRate' ? bucket.cited : bucket.mentionedCount
-    denominator += rateKey === 'citationRate' ? citationBase(bucket) : bucket.total
+    denominator += rateBase(rateKey, bucket.total, bucket.citationNotMeasured)
   }
   return denominator > 0 ? numerator / denominator : 0
 }
@@ -1525,7 +1525,7 @@ export function computeWindowChange(buckets: readonly TimeBucket[]): WindowChang
 export function computeTrend(buckets: TimeBucket[], rateKey: 'citationRate' | 'mentionRate'): TrendDirection {
   // Only buckets that measured this signal: a bucket whose answers all lack
   // sources says nothing about the citation trend.
-  const nonEmpty = buckets.filter(b => (rateKey === 'citationRate' ? citationBase(b) : b.total) > 0)
+  const nonEmpty = buckets.filter(b => rateBase(rateKey, b.total, b.citationNotMeasured) > 0)
   if (nonEmpty.length < 2) return 'stable'
 
   const mid = Math.floor(nonEmpty.length / 2)

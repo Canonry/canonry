@@ -518,7 +518,7 @@ export async function runRoutes(app: FastifyInstance, opts: RunRoutesOptions) {
   app.get<{
     Querystring: { limit?: string; since?: string; includeProbe?: string; kind?: string; excludeKind?: string; excludeKinds?: string | string[]; status?: string }
   }>('/runs', async (request, reply) => {
-    const limit = parseListLimit(request.query.limit, 500, 5000)
+    const limit = parseListLimit(request.query.limit)
     const since = parseListTimestamp(request.query.since, 'since', new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString())
     const includeProbe = request.query.includeProbe === '1' || request.query.includeProbe === 'true'
     const { kind, excludeKind, excludeKinds, status } = parseListFilters(request.query)
@@ -919,13 +919,18 @@ function parseRunTriggerRequest(value: unknown) {
  * tuned for the home-page use case (dashboard wants ~latest 100 per project
  * × 5 projects worst case = ~500 rows).
  */
-function parseListLimit(raw: string | undefined, defaultValue: number, max: number): number {
-  if (raw === undefined) return defaultValue
-  const parsed = Number(raw)
-  if (!Number.isFinite(parsed) || parsed < 1 || !Number.isInteger(parsed)) {
-    throw validationError('"limit" must be a positive integer')
-  }
-  return Math.min(parsed, max)
+function parseListLimit(raw: string | undefined): number {
+  const parsed = raw === undefined ? undefined : Number(raw)
+  const limit = runListLimit(parsed !== undefined && !Number.isInteger(parsed) ? null : parsed)
+  if (limit === null) throw validationError('"limit" must be a positive integer')
+  return limit
+}
+
+/** An absent limit takes the default. An invalid value must never fall back to it. */
+function runListLimit(parsed: number | null | undefined): number | null {
+  if (parsed === undefined) return 500
+  if (parsed === null || parsed < 1) return null
+  return parsed > 5000 ? 5000 : parsed
 }
 
 /**

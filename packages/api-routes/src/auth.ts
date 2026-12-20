@@ -30,7 +30,7 @@ import {
   type AppError,
   type UserRole,
 } from '@canonry/canonry-contracts'
-import { assertSameOriginWrite } from './same-origin.js'
+import { assertSameOriginWrite, isWriteMethod } from './same-origin.js'
 import {
   anyUsersExist,
   cookieIsSecure,
@@ -40,19 +40,6 @@ import {
   USER_SESSION_COOKIE_NAME,
   type UserSessionCookieOptions,
 } from './user-session.js'
-
-/**
- * HTTP methods that mutate state. A read-only key is rejected on these; the
- * safe methods (GET / HEAD / OPTIONS) always pass so reads — and any future
- * CORS preflight — are never blocked.
- */
-const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
-
-const ADS_MUTATION_SCOPES: ReadonlySet<string> = new Set([
-  ADS_WRITE_SCOPE,
-  ADS_APPROVE_SCOPE,
-  ADS_ACTIVATE_SCOPE,
-])
 
 function isAdsWriteRoute(url: string): boolean {
   const rest = projectRouteRest(url)
@@ -360,6 +347,21 @@ function otherProjectRefused(): AppError {
   return forbidden('This API key is scoped to a different project.')
 }
 
+function instanceAccess(
+  role: UserRole | undefined,
+  projectBound: boolean,
+  scopes: readonly string[],
+): 'admin' | 'viewer' | 'narrow' {
+  if (role !== undefined && role !== UserRoles.admin) return 'viewer'
+  if (projectBound || !scopes.includes(WILDCARD_SCOPE)) return 'narrow'
+  return 'admin'
+}
+
+function principalInstanceAccess(principal: AuthPrincipal) {
+  const role = principal.kind === 'user' ? principal.role : principal.delegatedUser?.role
+  return instanceAccess(role || undefined, Boolean(principal.projectId), principal.scopes)
+}
+
 /**
  * Whether the caller is an administrator OF THE INSTALL, rather than merely a
  * credential authorized to read part of it.
@@ -382,9 +384,7 @@ function otherProjectRefused(): AppError {
 export function isInstanceAdministrator(request: FastifyRequest): boolean {
   const principal = request.principal
   if (!principal) return !request.authEnforced
-  const role = principal.kind === 'user' ? principal.role : principal.delegatedUser?.role
-  if (role && role !== UserRoles.admin) return false
-  return !principal.projectId && principal.scopes.includes(WILDCARD_SCOPE)
+  return principalInstanceAccess(principal) === 'admin'
 }
 
 /**
@@ -399,17 +399,21 @@ export function requireInstanceAdministrator(request: FastifyRequest): void {
   if (!assertPrincipalWhenAuthEnforced(request)) return
   const principal = request.principal
   if (!principal) throw authRequired()
-  const role = principal.kind === 'user' ? principal.role : principal.delegatedUser?.role
-  if (role && role !== UserRoles.admin) throw forbidden(ADMIN_ONLY_MESSAGE)
-  if (isInstanceAdministrator(request)) return
-  throw narrowKeyRefused()
+  const access = principalInstanceAccess(principal)
+  if (access === 'viewer') throw forbidden(ADMIN_ONLY_MESSAGE)
+  if (access !== 'admin') throw narrowKeyRefused()
+}
+
+function operatorKeyAllowed(approved: boolean, viaCookie: boolean, projectBound: boolean, delegated: boolean): boolean {
+  return approved && !viaCookie && !projectBound && !delegated
 }
 
 /** Operator authority is separate from customer admin roles and all API scopes. */
 export function requireOperator(request: FastifyRequest): void {
   const principal = request.principal
-  if (request.operatorAccess === true && principal?.kind === 'api-key'
-    && !principal.viaCookie && !principal.projectId && !principal.delegatedUser) return
+  if (principal?.kind === 'api-key' && operatorKeyAllowed(
+    request.operatorAccess === true, principal.viaCookie, Boolean(principal.projectId), Boolean(principal.delegatedUser),
+  )) return
   throw operatorAccessRequired()
 }
 
@@ -424,6 +428,10 @@ function operatorAccessRequired() {
     `This operation needs a host-approved operator API key, which customer accounts and scopes cannot grant. ${remediation}`,
     { reason: 'operator-access-required', remediation },
   )
+}
+
+function grantsPaidRead(scopes: readonly string[], allowedScopes: readonly string[]): boolean {
+  return scopes.some(scope => scope === WILDCARD_SCOPE || allowedScopes.includes(scope))
 }
 
 /**
@@ -450,12 +458,21 @@ export function requirePaidReadScope(request: FastifyRequest, allowedScopes: rea
   if (!assertPrincipalWhenAuthEnforced(request)) return
   const principal = request.principal
   if (!principal || principal.kind !== 'api-key') return
-  const grantsAdsAccess = principal.scopes.some(scope =>
-    scope === WILDCARD_SCOPE
-    || allowedScopes.includes(scope))
-  if (!grantsAdsAccess) {
-    throw forbidden(denialMessage)
-  }
+  if (!grantsPaidRead(principal.scopes, allowedScopes)) throw forbidden(denialMessage)
+}
+
+function researchAccess(
+  viewerSession: boolean,
+  allowViewers: boolean,
+  scopes: readonly string[],
+): 'viewer-disabled' | 'missing-grant' | 'allowed' {
+  if (viewerSession && !allowViewers) return 'viewer-disabled'
+  if (scopes.includes(WILDCARD_SCOPE) || scopes.includes(RESEARCH_RUN_SCOPE)) return 'allowed'
+  return 'missing-grant'
+}
+
+function principalResearchAccess(principal: AuthPrincipal, allowViewers: boolean) {
+  return researchAccess(principal.kind === 'user' && principal.role === UserRoles.viewer, allowViewers, principal.scopes)
 }
 
 /**
@@ -470,8 +487,7 @@ export function requirePaidReadScope(request: FastifyRequest, allowedScopes: rea
 export function canRunResearch(request: FastifyRequest, allowViewers: boolean): boolean {
   const principal = request.principal
   if (!principal) return !request.authEnforced
-  if (principal.kind === 'user' && principal.role === UserRoles.viewer && !allowViewers) return false
-  return principal.scopes.includes(WILDCARD_SCOPE) || principal.scopes.includes(RESEARCH_RUN_SCOPE)
+  return principalResearchAccess(principal, allowViewers) === 'allowed'
 }
 
 export function requireResearchGrant(
@@ -482,11 +498,16 @@ export function requireResearchGrant(
   const principal = request.principal
   if (!principal) throw authRequired()
 
-  if (canRunResearch(request, allowViewers)) return
-  if (principal.kind === 'user' && principal.role === UserRoles.viewer && !allowViewers) {
+  const access = principalResearchAccess(principal, allowViewers)
+  if (access === 'allowed') return
+  if (access === 'viewer-disabled') {
     throw forbidden('Research queries are not enabled for viewer accounts on this deployment.')
   }
   throw forbidden('This credential was not granted the "research.run" capability.')
+}
+
+function grantsAccountAccess(scopes: readonly string[]): boolean {
+  return scopes.some(scope => scope === WILDCARD_SCOPE || scope === USERS_READ_SCOPE || scope === USERS_WRITE_SCOPE)
 }
 
 /**
@@ -509,9 +530,7 @@ export function requireBroadInstanceKey(request: FastifyRequest): void {
   if (principal.projectId) {
     throw forbidden('This API key is limited to one project, and this is an instance-wide surface.')
   }
-  const grantsAccountAccess = principal.scopes.some(scope =>
-    scope === WILDCARD_SCOPE || scope === USERS_READ_SCOPE || scope === USERS_WRITE_SCOPE)
-  if (!grantsAccountAccess) {
+  if (!grantsAccountAccess(principal.scopes)) {
     throw forbidden('This API key was not granted access to accounts on this install.')
   }
 }
@@ -722,8 +741,7 @@ function isProjectShellRead(request: FastifyRequest, url: string): boolean {
   return rest === '' || isAnswerVisibilityRunsList(request, rest)
 }
 
-function isOverviewRead(url: string): boolean {
-  const rest = projectRouteRest(url)
+function isOverviewRead(rest: string | null): boolean {
   if (rest === null) return false
   return new Set([
     'queries',
@@ -819,19 +837,19 @@ function enforceEmbedProjectTabs(request: FastifyRequest, configuredTabs: readon
   // key and no header, so no client could be created on any embed instance that
   // had tabs configured. The header is what identifies the render proxy; nothing
   // else sets it.
-  if (policy.fromEmbedSurface && WRITE_METHODS.has(request.method) && !isEmbedQueryWrite(request)) {
+  if (policy.fromEmbedSurface && isWriteMethod(request.method) && !isEmbedQueryWrite(request)) {
     throw forbidden('This endpoint is not available in embed mode.')
   }
 
   // Read scoping still applies to BOTH sources: a dashboard with no per-dashboard
   // allowlist relies on the install default to narrow what its iframe can read,
   // and losing that would widen the surface rather than fix anything.
-  if (WRITE_METHODS.has(request.method)) return
+  if (isWriteMethod(request.method)) return
 
   const url = request.url.split('?')[0]!
   if (isProjectShellRead(request, url)) return
   if (isEmbedQueryRead(request, url)) return
-  if (tabs.includes('overview') && isOverviewRead(url)) return
+  if (tabs.includes('overview') && isOverviewRead(projectRouteRest(url))) return
   if (tabs.includes('agent-readiness') && isAgentReadinessRead(request, url)) return
 
   throw forbidden('This endpoint is not available for the configured embed tabs.')
@@ -906,7 +924,7 @@ function applyRoleGates(request: FastifyRequest): void {
   // person who set it up.
   if (
     isReadOnlyKey(principal.scopes)
-    && WRITE_METHODS.has(request.method)
+    && isWriteMethod(request.method)
     && !request.readSemanticGrant
     && !isReadOnlyPreview(request)
     && !isPaidReadRoute(request)
@@ -916,9 +934,22 @@ function applyRoleGates(request: FastifyRequest): void {
   }
 }
 
+/** An ads grant without a matching declaration still needs the ads route check. */
+function restrictedWriteDecision(
+  scopes: readonly string[],
+  declared: string | undefined,
+  operatorOnly: boolean,
+  operatorAccess: boolean,
+): 'operator-required' | 'declared' | 'check-ads-route' | 'denied' {
+  if (operatorOnly && !operatorAccess) return 'operator-required'
+  if (declared !== undefined && declared !== '' && scopes.includes(declared)) return 'declared'
+  const ads = scopes.some(scope => scope === ADS_WRITE_SCOPE || scope === ADS_APPROVE_SCOPE || scope === ADS_ACTIVATE_SCOPE)
+  return ads ? 'check-ads-route' : 'denied'
+}
+
 /** Named capabilities never become general write access, on either carrier. */
 function applyScopedWriteGates(request: FastifyRequest): void {
-  if (!WRITE_METHODS.has(request.method) || isTransportEnvelopeRoute(request) || request.readSemanticGrant || isReadOnlyPreview(request)) return
+  if (!isWriteMethod(request.method) || isTransportEnvelopeRoute(request) || request.readSemanticGrant || isReadOnlyPreview(request)) return
   // A signed-in person on a paid-read route meets that route's own gate
   // instead. Their role scopes are not a credential's narrowed grant: a viewer
   // on an install with viewer research holds `research.run`, and listing it
@@ -929,10 +960,11 @@ function applyScopedWriteGates(request: FastifyRequest): void {
   const restricted = restrictedWriteScopes(scopes)
   if (!restricted) return
   const operatorOnly = request.routeOptions.config.operatorOnly === true
-  if (operatorOnly && request.operatorAccess !== true) throw operatorAccessRequired()
   const declared = request.routeOptions.config.writeScope
-  if (declared && restricted.includes(declared)) return
-  if (restricted.some(scope => ADS_MUTATION_SCOPES.has(scope)) && isAdsWriteRoute(request.url.split('?')[0]!)) return
+  const decision = restrictedWriteDecision(restricted, declared || undefined, operatorOnly, request.operatorAccess === true)
+  if (decision === 'operator-required') throw operatorAccessRequired()
+  if (decision === 'declared') return
+  if (decision === 'check-ads-route' && isAdsWriteRoute(request.url.split('?')[0]!)) return
   throw narrowCredentialRefused(restricted, declared, operatorOnly)
 }
 
@@ -1129,8 +1161,9 @@ export async function authPlugin(app: FastifyInstance, opts: AuthPluginOptions =
       viaCookie: keyArrivedInCookie,
       ...(delegatedUser ? { delegatedUser: { id: delegatedUser.id, name: delegatedUser.name, role: delegatedUser.role } } : {}),
     }
-    request.operatorAccess = !keyArrivedInCookie && !key.projectId && !key.delegatedUserId
-      && opts.operatorApiKeyIds?.includes(key.id) === true
+    request.operatorAccess = operatorKeyAllowed(
+      opts.operatorApiKeyIds?.includes(key.id) === true, keyArrivedInCookie, Boolean(key.projectId), Boolean(key.delegatedUserId),
+    )
 
     assertSameOriginWrite(request)
 
@@ -1148,7 +1181,7 @@ export async function authPlugin(app: FastifyInstance, opts: AuthPluginOptions =
     // the `last_used_at` write above (infrastructural usage tracking).
     if (
       isReadOnlyKey(scopes) &&
-      WRITE_METHODS.has(request.method) &&
+      isWriteMethod(request.method) &&
       !request.readSemanticGrant &&
       !isReadOnlyPreview(request) &&
       !isTransportEnvelopeRoute(request)

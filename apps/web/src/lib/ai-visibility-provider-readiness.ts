@@ -4,6 +4,13 @@ export function normalizeProviderName(name: string): string {
   return name.trim().toLowerCase()
 }
 
+/** A runnable engine settles readiness even while another selected engine is loading. */
+function selectedProviderReadiness(api: boolean | undefined, cdp: boolean | undefined): boolean | undefined {
+  if (api === true || cdp === true) return true
+  if (api === undefined || cdp === undefined) return undefined
+  return false
+}
+
 /**
  * Mirror the answer-visibility server preflight: an explicit project provider
  * list is an allowlist; an empty list falls back to every runnable provider.
@@ -24,16 +31,8 @@ export function resolveAiVisibilityProviderReadiness({
     || selected.some(provider => provider !== CDP_PROVIDER_NAME)
   const canUseCdp = selected.length === 0 || selectedSet.has(CDP_PROVIDER_NAME)
 
-  if (canUseApiProvider && configuredApiProviders !== undefined) {
-    const apiReady = configuredApiProviders
-      .map(normalizeProviderName)
-      .some(provider => selected.length === 0 || selectedSet.has(provider))
-    if (apiReady) return true
-  }
-  if (canUseCdp && cdpConfigured === true) return true
-
-  const apiPending = canUseApiProvider && configuredApiProviders === undefined
-  const cdpPending = canUseCdp && cdpConfigured === undefined
-  if (apiPending || cdpPending) return undefined
-  return false
+  const apiReady = canUseApiProvider && configuredApiProviders
+    ?.map(normalizeProviderName)
+    .some(provider => selected.length === 0 || selectedSet.has(provider))
+  return selectedProviderReadiness(apiReady, canUseCdp && cdpConfigured)
 }

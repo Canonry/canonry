@@ -127,6 +127,10 @@ import type { ProjectCommandCenterVm, RunHistoryPoint } from '../view-models.js'
 
 export type ProjectPageTab = 'overview' | 'portfolio' | 'search-console' | 'seo-data' | 'journeys' | 'conversions' | 'local' | 'queries' | 'client-queries' | 'discovery' | 'activity' | 'traffic' | 'backlinks' | 'agent-readiness' | 'history' | 'settings'
 
+function sweepPreviewAllowsStart(canStart: boolean | undefined, pending: boolean, failed: boolean): boolean {
+  return !pending && !failed && canStart === true
+}
+
 export function ProjectSweepConfirmation({ open, projectLabel, onOpenChange, onConfirm, onClosed, disabled, leftOut = [], preview, previewPending = false, previewFailed = false, onRetryPreview = () => {} }: {
   open: boolean
   projectLabel: string
@@ -158,7 +162,7 @@ export function ProjectSweepConfirmation({ open, projectLabel, onOpenChange, onC
       <p className="mt-4 text-copy-13 text-secondary">Runs once. Your schedule stays unchanged.</p>
       <div className="mt-6 flex flex-wrap gap-3">
         <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
-        <WriteButton disabled={disabled || previewPending || previewFailed || preview?.canStart !== true} onClick={onConfirm}>Run project-wide check</WriteButton>
+        <WriteButton disabled={disabled || !sweepPreviewAllowsStart(preview?.canStart, previewPending, previewFailed)} onClick={onConfirm}>Run project-wide check</WriteButton>
       </div>
     </Dialog.Content>
   </Dialog.Portal></Dialog.Root>
@@ -515,7 +519,7 @@ function SearchConsoleSection({
  * The queries Citation gaps counts out of: those with an answer whose sources
  * were checked. The API's gap score uses the same population.
  */
-function citationGapBase(queryCounts: ProjectCommandCenterVm['queryCounts']): number {
+function citationGapBase(queryCounts: { total: number; citationNotMeasured: number }): number {
   return queryCounts.total - queryCounts.citationNotMeasured
 }
 
@@ -1110,6 +1114,41 @@ const MAP_SITE_SCAN_HISTORY_LIMIT = 20
 /** The newest saved sweeps the sentiment backfill offers. */
 const SENTIMENT_BACKFILL_SWEEP_OPTIONS = 5
 
+function awaitingMeasurementMode(hasSetup: boolean, hasPlan: boolean, loadingSetup: boolean, loadingPlan: boolean): boolean {
+  return !hasSetup && !hasPlan && (loadingPlan || loadingSetup)
+}
+
+/** Failed reads offer retry. Pending reads must not send a writer to setup. */
+function sweepReadiness(input: {
+  canWrite: boolean
+  hasInputs: boolean
+  loadingInputs: boolean
+  refreshing: boolean
+  readError: boolean
+  providerReady: boolean | undefined
+  draftRequiresPublication: boolean
+}): 'failed' | 'pending' | 'ready' | 'setup' {
+  if (input.canWrite && input.readError && !input.refreshing) return 'failed'
+  if (input.canWrite && (input.refreshing || input.providerReady === undefined || (!input.hasInputs && input.loadingInputs))) return 'pending'
+  if (input.hasInputs && !input.draftRequiresPublication && input.providerReady === true) return 'ready'
+  return 'setup'
+}
+
+function canConfirmProjectSweep(input: {
+  confirmationProject: string | null
+  projectName: string
+  canWrite: boolean
+  showVisibilityChecks: boolean
+  managed: boolean
+  pending: boolean
+  active: boolean
+  onHold: boolean
+  ready: boolean
+}): boolean {
+  if (input.confirmationProject !== input.projectName || !input.canWrite || !input.showVisibilityChecks || input.managed) return false
+  return input.ready && !input.pending && !input.active && !input.onHold
+}
+
 function ProjectPageContent({
   tab: requestedTab,
   model,
@@ -1441,10 +1480,12 @@ function ProjectPageContent({
    * cold load and never again. Once both have settled — data or error — `null`
    * means what it says, and the legacy overview is the right answer.
    */
-  const isMeasurementModeUnresolved =
-    measurementSetupQuery.data === undefined
-    && activeMeasurementPlanQuery.data === undefined
-    && (activeMeasurementPlanQuery.isLoading || measurementSetupQuery.isLoading)
+  const isMeasurementModeUnresolved = awaitingMeasurementMode(
+    measurementSetupQuery.data !== undefined,
+    hasCachedMeasurementPlan,
+    measurementSetupQuery.isLoading,
+    activeMeasurementPlanQuery.isLoading,
+  )
   useEffect(() => {
     if (tab === 'overview' && isSimpleOverview && !isMeasurementModeUnresolved) onRequestOverview()
   }, [isMeasurementModeUnresolved, isSimpleOverview, onRequestOverview, tab])
@@ -1728,22 +1769,29 @@ function ProjectPageContent({
   const draftRequiresPublication = measurementSetupQuery.data?.requiresPublication === true
   const hasMeasurementPlanQueries = activeMeasurementPlan !== null
   const hasVisibilityInputs = hasTrackedQueries || hasMeasurementPlanQueries
-  const visibilityInputsPending = canWrite
-    && !hasVisibilityInputs
-    && ((activeMeasurementPlanQuery.data === undefined && activeMeasurementPlanQuery.isPending)
-      || (needsSimpleEvidence && evidenceDashboard.evidenceLoading))
-  const providerReadinessFailed = canWrite && measurementSetupQuery.isError && !measurementSetupQuery.isFetching
-  const sweepReadinessPending = canWrite
-    && !providerReadinessFailed
-    && (visibilityInputsPending
-      || providerReady === undefined
-      || measurementSetupQuery.isFetching)
-  const sweepPrerequisitesReady = !sweepReadinessPending
-    && !providerReadinessFailed
-    && hasVisibilityInputs
-    && !draftRequiresPublication
-    && providerReady === true
-  const sweepSetupRequired = canWrite && !sweepReadinessPending && !sweepPrerequisitesReady
+  const readiness = sweepReadiness({
+    canWrite,
+    hasInputs: hasVisibilityInputs,
+    loadingInputs: isActiveMeasurementPlanLoading || (needsSimpleEvidence && evidenceDashboard.evidenceLoading),
+    refreshing: measurementSetupQuery.isFetching,
+    readError: measurementSetupQuery.isError,
+    providerReady,
+    draftRequiresPublication,
+  })
+  const providerReadinessFailed = readiness === 'failed'
+  const sweepReadinessPending = readiness === 'pending'
+  const sweepSetupRequired = canWrite && (readiness === 'setup' || providerReadinessFailed)
+  const confirmationAllowed = canConfirmProjectSweep({
+    confirmationProject: sweepConfirmationProject,
+    projectName,
+    canWrite,
+    showVisibilityChecks,
+    managed: managedSweeps,
+    pending: triggerRunMutation.isPending,
+    active: hasActiveVisibilitySweep,
+    onHold: sweepsOnHold,
+    ready: readiness === 'ready',
+  })
   // "Check Agent Readiness" invites the operator to do something not done yet,
   // so it needs the one fact the sweep-readiness flags never carry: whether
   // this project already has an Agent Readiness audit scan.
@@ -1868,7 +1916,7 @@ function ProjectPageContent({
   // resolved but neither matched the URL's identifier).
 
   async function handleTriggerRun() {
-    if (runPreview.isError || runPreview.isFetching || runPreview.data?.canStart !== true || sweepConfirmationProject !== projectName || !canWrite || !showVisibilityChecks || managedSweeps || triggerRunMutation.isPending || hasActiveVisibilitySweep || sweepsOnHold || !sweepPrerequisitesReady) return
+    if (!confirmationAllowed || !sweepPreviewAllowsStart(runPreview.data?.canStart, runPreview.isFetching, runPreview.isError)) return
     try {
       await triggerRunMutation.mutateAsync({
         projectName,
@@ -2392,7 +2440,7 @@ function ProjectPageContent({
                   onOpenChange={open => setSweepConfirmationProject(open ? projectName : null)}
                   onConfirm={asyncHandler(handleTriggerRun)}
                   onClosed={() => sweepOpener.current?.focus()}
-                  disabled={triggerRunMutation.isPending || hasActiveVisibilitySweep || sweepsOnHold || !sweepPrerequisitesReady}
+                  disabled={!confirmationAllowed}
                   leftOut={sweepLeavesOut}
                   preview={runPreview.data}
                   previewPending={runPreview.isFetching}

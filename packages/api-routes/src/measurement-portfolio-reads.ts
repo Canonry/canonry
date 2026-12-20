@@ -76,6 +76,7 @@ import {
 import {
   createMeasurementOverviewEvaluator,
   normalizeMeasurementLocation,
+  type MeasurementMetricReason,
   type MeasurementOverview,
   type MeasurementOverviewEvaluator,
   type MeasurementRate,
@@ -166,7 +167,7 @@ function runIdentity(run: Pick<RunRow, 'measurementExecutionIdentity'>): string 
   return run.measurementExecutionIdentity?.checksum ?? null
 }
 
-function metricReason(reason: MeasurementRate['reason']): MeasurementMetricUnavailableReason {
+function metricReason(reason: MeasurementMetricReason): MeasurementMetricUnavailableReason {
   switch (reason) {
     case 'identity-ambiguous': return 'identity_ambiguous'
     case 'no-population': return 'no_population'

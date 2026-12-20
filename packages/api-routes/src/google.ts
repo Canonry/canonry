@@ -2992,6 +2992,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     const project = resolveProject(app.db, request.params.name)
     const { locationName } = request.query
     const negativeOnly = parseReviewNegativeFlag(request.query.negative)
+    if (negativeOnly === null) throw validationError('"negative" must be "true" or "false"')
     const limit = parseReviewLimit(request.query.limit)
     const negativeMaxStars = resolveNegativeReviewMaxStars(readNegativeReviewMaxStars(app.db, project.id))
 
@@ -3135,10 +3136,10 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
 const REVIEW_LIST_DEFAULT_LIMIT = 50
 const REVIEW_LIST_MAX_LIMIT = 500
 
-function parseReviewNegativeFlag(value: string | undefined): boolean {
+function parseReviewNegativeFlag(value: string | undefined): boolean | null {
   if (value === undefined || value === '' || value === 'false' || value === '0') return false
   if (value === 'true' || value === '1') return true
-  throw validationError('"negative" must be "true" or "false"')
+  return null
 }
 
 /**
