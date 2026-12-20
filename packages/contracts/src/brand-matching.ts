@@ -130,6 +130,8 @@ function lowerForMatch(value: string): string {
 interface WordRuns {
   readonly words: readonly string[]
   readonly tight: readonly boolean[]
+  /** Where each run starts in the normalized text; it ends `words[i].length` later. */
+  readonly starts: readonly number[]
   /**
    * The runs that end a hyphenated word: tight to the run before, with a
    * hyphen between them (`ups` in `follow-ups`). A short key starting at one
@@ -188,6 +190,7 @@ function gapHoldsHyphen(text: string, from: number, to: number): boolean {
 function wordRunsOfNormalized(normalized: string): WordRuns {
   const words: string[] = []
   const tight: boolean[] = []
+  const starts: number[] = []
   const hyphenTails = new Set<number>()
   let previous: string | undefined
   let previousEnd = 0
@@ -197,17 +200,25 @@ function wordRunsOfNormalized(normalized: string): WordRuns {
     const runs = text.match(WORD_RUNS)
     if (!runs) continue
     const spaced = previous !== undefined && gapHoldsWhitespace(normalized, previousEnd, segment.index)
+    // Where the run starts in the segment. Nothing between two runs is a
+    // letter or digit, so a run's first occurrence after the one before is
+    // the run itself. `matchAll` gives the same offsets, but its match
+    // objects made every answer's walk about a quarter slower.
+    let at = 0
     for (let index = 0; index < runs.length; index++) {
       const word = runs[index]!
       const joined = joinsTightly(previous, word, index === 0 && spaced)
       if (joined && index === 0 && gapHoldsHyphen(normalized, previousEnd, segment.index)) hyphenTails.add(words.length)
+      if (word.length !== text.length) at = text.indexOf(word, at)
       tight.push(joined)
+      starts.push(segment.index + at)
       words.push(word)
       previous = word
+      at += word.length
     }
     previousEnd = segment.index + text.length
   }
-  return { words, tight, hyphenTails }
+  return { words, tight, starts, hyphenTails }
 }
 
 /** The word tokens of an already-normalized string. */
@@ -253,12 +264,14 @@ export interface BrandAliasMatcher {
 export interface PreparedBrandMatchText {
   readonly normalized: string
   readonly stripped: string
-  /** `normalized` before lowercasing, for the one rule that reads case. */
+  /**
+   * `normalized` before lowercasing, for the one rule that reads case. Read in
+   * place, at the offsets of the runs in `normalized` (`capitalsInPlace`).
+   */
   readonly written: string
 }
 
 const wordsByPreparedText = new WeakMap<PreparedBrandMatchText, WordRuns>()
-const writtenRunsByPreparedText = new WeakMap<PreparedBrandMatchText, readonly string[]>()
 
 /** Normalize an answer once before checking it against several matchers. */
 export function prepareBrandMatchText(text: string | null | undefined): PreparedBrandMatchText | null {
@@ -277,47 +290,55 @@ function wordsOfPreparedText(prepared: PreparedBrandMatchText): WordRuns {
 }
 
 /**
- * The prepared text's word runs as written, read only when a short key ends a
- * hyphenated word. They line up one for one with `wordsOfPreparedText`'s
- * words: after NFKC and the accent fold, lowercasing changes no character's
- * length, letter or digit class, or word boundary (checked over every code
- * point), and `lowerForMatch` reads no context.
+ * Whether runs `start` to `end` of a walk are written with no lowercase
+ * letter: `UPS`, never `ups` or `Ups`. Each walk passes its own reading of
+ * the text's case to `keyCounts`.
  */
-function writtenRunsOfPreparedText(prepared: PreparedBrandMatchText): readonly string[] {
-  const cached = writtenRunsByPreparedText.get(prepared)
-  if (cached) return cached
-  const runs = wordsOfNormalized(prepared.written)
-  writtenRunsByPreparedText.set(prepared, runs)
-  return runs
+type InCapitals = (start: number, end: number) => boolean
+
+/**
+ * `InCapitals` for a prepared text, read in place: `written` from where run
+ * `start` begins to where run `end` stops in `normalized`, with no second
+ * segmentation. The offsets carry over: after NFKC and the accent fold,
+ * lowercasing changes no code point's UTF-16 length (checked over every code
+ * point, alone and beside a final sigma), and what sits between two runs is
+ * never a letter.
+ */
+function capitalsInPlace(prepared: PreparedBrandMatchText, runs: WordRuns): InCapitals {
+  return (start, end) => !LOWERCASE_LETTER.test(
+    prepared.written.slice(runs.starts[start]!, runs.starts[end]! + runs.words[end]!.length),
+  )
 }
 
-/** No lowercase letter in runs `start` to `end`: `UPS`, never `ups` or `Ups`. */
-function writtenInCapitals(written: readonly string[], start: number, end: number): boolean {
-  for (let at = start; at <= end; at++) {
-    if (LOWERCASE_LETTER.test(written[at]!)) return false
+/** `InCapitals` for runs kept as written (`aliasOccurrencesAsWritten`). */
+function capitalsOfRuns(written: readonly string[]): InCapitals {
+  return (start, end) => {
+    for (let at = start; at <= end; at++) {
+      if (LOWERCASE_LETTER.test(written[at]!)) return false
+    }
+    return true
   }
-  return true
 }
 
 /**
  * Whether `candidate`, the words `start` to `end` of one walk step joined,
  * counts as a match: it is a compiled key, and a key shorter than
  * `SHORT_KEY_LENGTH` spans only tight joins (`loose` is false) and, where it
- * ends a hyphenated word, is written in capitals (`written` gives the runs
- * with their case). Every walk below asks this, so they agree.
+ * ends a hyphenated word, is written in capitals (`inCapitals` reads the
+ * runs' case). Every walk below asks this, so they agree.
  */
 function keyCounts(
   matcher: BrandAliasMatcher,
   candidate: string,
   loose: boolean,
-  runs: WordRuns,
+  hyphenTails: ReadonlySet<number>,
   start: number,
   end: number,
-  written: () => readonly string[],
+  inCapitals: InCapitals,
 ): boolean {
   if (!matcher.keys.has(candidate)) return false
   if (candidate.length >= SHORT_KEY_LENGTH) return true
-  return !loose && (!runs.hyphenTails.has(start) || writtenInCapitals(written(), start, end))
+  return !loose && (!hyphenTails.has(start) || inCapitals(start, end))
 }
 
 /**
@@ -401,15 +422,15 @@ export function matcherMatchesText(
   if (!possible) return false
 
   const runs = wordsOfPreparedText(prepared)
-  const { words, tight } = runs
-  const written = (): readonly string[] => writtenRunsOfPreparedText(prepared)
+  const { words, tight, hyphenTails } = runs
+  const inCapitals = capitalsInPlace(prepared, runs)
   for (let start = 0; start < words.length; start++) {
     let candidate = ''
     let loose = false
     for (let end = start; end < words.length; end++) {
       if (end > start && !tight[end]) loose = true
       candidate += words[end]
-      if (keyCounts(matcher, candidate, loose, runs, start, end, written)) return true
+      if (keyCounts(matcher, candidate, loose, hyphenTails, start, end, inCapitals)) return true
       if (candidate.length >= matcher.longest) break
     }
   }
@@ -435,15 +456,15 @@ export function matchedAliasKeys(
   if (reachable.length === 0) return found
 
   const runs = wordsOfPreparedText(prepared)
-  const { words, tight } = runs
-  const written = (): readonly string[] => writtenRunsOfPreparedText(prepared)
+  const { words, tight, hyphenTails } = runs
+  const inCapitals = capitalsInPlace(prepared, runs)
   for (let start = 0; start < words.length; start++) {
     let candidate = ''
     let loose = false
     for (let end = start; end < words.length; end++) {
       if (end > start && !tight[end]) loose = true
       candidate += words[end]
-      if (keyCounts(matcher, candidate, loose, runs, start, end, written)) found.add(candidate)
+      if (keyCounts(matcher, candidate, loose, hyphenTails, start, end, inCapitals)) found.add(candidate)
       if (candidate.length >= matcher.longest) break
     }
     if (found.size === matcher.keys.size) break
@@ -471,15 +492,15 @@ export function aliasMatchSpans(
   const prepared = typeof text === 'string' ? prepareBrandMatchText(text) : text
   if (!prepared) return spans
   const runs = wordsOfPreparedText(prepared)
-  const { words, tight } = runs
-  const written = (): readonly string[] => writtenRunsOfPreparedText(prepared)
+  const { words, tight, hyphenTails } = runs
+  const inCapitals = capitalsInPlace(prepared, runs)
   for (let start = 0; start < words.length; start++) {
     let candidate = ''
     let loose = false
     for (let end = start; end < words.length; end++) {
       if (end > start && !tight[end]) loose = true
       candidate += words[end]
-      if (keyCounts(matcher, candidate, loose, runs, start, end, written)) {
+      if (keyCounts(matcher, candidate, loose, hyphenTails, start, end, inCapitals)) {
         const found = spans.get(candidate)
         if (found) found.push([start, end])
         else spans.set(candidate, [[start, end]])
@@ -553,8 +574,7 @@ export function aliasOccurrencesAsWritten(
   if (!text || matcher.keys.size === 0) return found
   const { runs, joiners, tight, hyphenTails } = wordRunsWithJoiners(foldAccents(text.normalize('NFKC')))
   const lower = runs.map(lowerForMatch)
-  const walk: WordRuns = { words: lower, tight, hyphenTails }
-  const written = (): readonly string[] => runs
+  const inCapitals = capitalsOfRuns(runs)
   const writtenWords = (start: number, end: number): string[] => {
     const words: string[] = []
     for (let at = start; at <= end; at++) {
@@ -570,7 +590,7 @@ export function aliasOccurrencesAsWritten(
     for (let end = start; end < lower.length; end++) {
       if (end > start && !tight[end]) loose = true
       candidate += lower[end]
-      if (keyCounts(matcher, candidate, loose, walk, start, end, written)) {
+      if (keyCounts(matcher, candidate, loose, hyphenTails, start, end, inCapitals)) {
         const occurrences = found.get(candidate) ?? []
         occurrences.push(writtenWords(start, end))
         found.set(candidate, occurrences)
