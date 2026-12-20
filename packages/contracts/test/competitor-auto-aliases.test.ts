@@ -615,6 +615,31 @@ describe('resolveCompetitorAutoAliases', () => {
     expect(result['rimdoctor.example']!).toMatchObject({ autoAliases: [stored('Rim Docs')], namesChanged: false, recordsChanged: false })
   })
 
+  it('compares lift before rounding it for the report, for both a new and a stored name', () => {
+    const fresh = 'spoketuneworks.example'
+    const prior = 'rimdoctor.example'
+    const competitors = [{ domain: fresh }, { domain: prior }]
+    const accumulator = createAutoAliasAccumulator({ competitors, project: PROJECT })
+    for (let i = 0; i < 23; i++) {
+      const text = i < 2
+        ? 'Try [TuneSpoke](https://spoketuneworks.example/) and [Rim Truing Doctor](https://rimdoctor.example/).'
+        : 'Try TuneSpoke and Rim Truing Doctor.'
+      accumulator.add(answer(`run-${i}`, text, i < 10 ? [fresh, prior] : i < 20 ? [fresh] : []))
+    }
+    for (const item of [...background(8, [fresh, prior]), ...background(21)]) accumulator.add(item)
+    const scored = accumulator.finish({ storedNames: [{ domain: prior, name: 'Rim Truing Doctor' }] })
+    const current = state({ [prior]: { autoAliases: [stored('Rim Truing Doctor')] } }, competitors)
+    const [candidate, previous] = resolveCompetitorAutoAliases(scored, current, PROJECT, NOW)
+    // Both contrast rates are 9/31. 620/207 < 3 and 310/207 < 1.5.
+    expect(candidate).toMatchObject({
+      added: [], candidates: [{ name: 'TuneSpoke', citingAnswers: 20, namingAnswers: 23, lift: 3, status: 'rejected', reason: 'low-lift' }],
+    })
+    expect(previous).toMatchObject({
+      removed: [{ name: 'Rim Truing Doctor', reason: 'low-lift' }],
+      candidates: [{ citingAnswers: 10, namingAnswers: 23, lift: 1.5, status: 'removed', reason: 'low-lift' }],
+    })
+  })
+
   it('keeps a stored name between the remove and apply bounds, where a new name is not applied', () => {
     // Named in 30 answers, 2 pairing and citing it: precision 1/15, under
     // the 0.1 apply floor and over the 0.05 remove bound.

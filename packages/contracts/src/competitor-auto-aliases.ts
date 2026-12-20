@@ -624,6 +624,9 @@ export interface AutoAliasEvidence {
    * answer.
    */
   lift: number | null
+  /** Contrast population for exact decisions, before smoothing and wire rounding. */
+  backgroundAnswers: number
+  backgroundCitations: number
   /** The most direct pairs any other tracked competitor has for this name, in the answers that measure this one. */
   otherCompetitorPairs: number
   via: AnchoredSpanSource[]
@@ -906,7 +909,9 @@ export function createAutoAliasAccumulator(input: {
         // to contrast with) cannot claim a lift. Over the answers that
         // measure this competitor only.
         const measuredAnswers = sumInScope(answersPerScope, index)
-        const baseRate = (citingTotals[index]! - citingAnswers + 1) / (measuredAnswers - namingAnswers + 2)
+        const backgroundAnswers = measuredAnswers - namingAnswers
+        const backgroundCitations = citingTotals[index]! - citingAnswers
+        const baseRate = (backgroundCitations + 1) / (backgroundAnswers + 2)
         const lift = namingAnswers > 0 ? roundLift((citingAnswers / namingAnswers) / baseRate) : null
         // Another competitor's pairs count only in the answers that measure
         // this one: two market competitors in separate markets that share a
@@ -933,6 +938,8 @@ export function createAutoAliasAccumulator(input: {
           nameCasedAnswers: sumInScope(nameCased.get(key), index) - sumInScope(maskedNameCased.get(key)?.get(index), index),
           precision,
           lift,
+          backgroundAnswers,
+          backgroundCitations,
           otherCompetitorPairs,
           via: [...stats.via].sort(),
           firstSeen: stats.firstSeen,
@@ -1033,13 +1040,20 @@ function preferredSpelling(spellings: ReadonlyMap<string, number>): string {
   return best
 }
 
+// Compare the exact smoothed rates. Both thresholds are multiples of 0.5,
+// and these products fit exactly in binary64 at the 6,000-snapshot scan cap.
+function belowLift(evidence: AutoAliasEvidence, threshold: number): boolean {
+  return evidence.citingAnswers * (evidence.backgroundAnswers + 2)
+    < threshold * evidence.namingAnswers * (evidence.backgroundCitations + 1)
+}
+
 function candidateRejection(evidence: AutoAliasEvidence): AutoAliasCandidateRejection | null {
   if (!isAutoAliasNameShaped(evidence.name)) return 'name-shape'
   if (evidence.directPairs < AUTO_ALIAS_MIN_DIRECT_ANSWERS) return 'too-few-pairs'
   if (evidence.runs < AUTO_ALIAS_MIN_RUNS) return 'too-few-runs'
   if (evidence.namingAnswers < AUTO_ALIAS_MIN_NAMING_ANSWERS) return 'too-few-naming-answers'
   if (evidence.precision === null || evidence.precision < AUTO_ALIAS_MIN_PRECISION) return 'low-precision'
-  if (evidence.lift === null || evidence.lift < AUTO_ALIAS_MIN_LIFT) return 'low-lift'
+  if (belowLift(evidence, AUTO_ALIAS_MIN_LIFT)) return 'low-lift'
   if (evidence.nameCasedAnswers < AUTO_ALIAS_MIN_NAME_CASED_SHARE * evidence.namingAnswers) return 'lowercase-usage'
   if (evidence.directPairs < AUTO_ALIAS_DOMINANCE_RATIO * evidence.otherCompetitorPairs) return 'other-competitor-dominates'
   return null
@@ -1245,7 +1259,7 @@ function contradiction(seen: AutoAliasEvidence | undefined): StoredNameContradic
   if (!seen) return null
   if (seen.namingAnswers >= AUTO_ALIAS_MIN_NAMING_ANSWERS) {
     if ((seen.precision ?? 0) < AUTO_ALIAS_REMOVE_BELOW_PRECISION) return 'low-precision'
-    if ((seen.lift ?? 0) < AUTO_ALIAS_REMOVE_BELOW_LIFT) return 'low-lift'
+    if (belowLift(seen, AUTO_ALIAS_REMOVE_BELOW_LIFT)) return 'low-lift'
     if (seen.nameCasedAnswers < AUTO_ALIAS_REMOVE_BELOW_NAME_CASED_SHARE * seen.namingAnswers) return 'lowercase-usage'
   }
   if (seen.otherCompetitorPairs >= AUTO_ALIAS_MIN_DIRECT_ANSWERS
