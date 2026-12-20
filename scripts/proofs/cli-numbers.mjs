@@ -121,7 +121,13 @@ function rejects(stmt) {
 
 function integerCondition(tree) {
   assert.equal(parseDecimalInteger, decimalImplementation)
-  const body = fn(tree, 'parseDecimalInteger', ['raw']).body.statements
+  const [guard, ...body] = fn(tree, 'parseDecimalInteger', ['raw']).body.statements
+  assert.ok(ts.isIfStatement(guard) && !guard.elseStatement && ts.isReturnStatement(guard.thenStatement))
+  assert.equal(guard.thenStatement.expression.kind, ts.SyntaxKind.NullKeyword)
+  const test = guard.expression
+  assert.ok(ts.isBinaryExpression(test) && test.operatorToken.getText() === '!==')
+  assert.ok(ts.isTypeOfExpression(test.left) && name(test.left.expression) === 'raw')
+  assert.ok(ts.isStringLiteral(test.right) && test.right.text === 'string')
   assert.equal(body.length, 3)
   method(variable(body[0], 'decimal'), 'raw', 'trim', 0)
   converted(variable(body[1], 'parsed'), 'decimal')
