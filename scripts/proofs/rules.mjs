@@ -1,3 +1,4 @@
+import { timelineRules } from './timeline.mjs'
 import { citationPolicyRules } from './citation-policy.mjs'
 import { integrationsRules } from './integrations.mjs'
 import { marketingRules } from './marketing.mjs'
@@ -44,6 +45,7 @@ const page = web + 'components/project/PageAuditEvidence.tsx'
 const factorBands = bands('score', 70, 40, ['pass', 'partial', 'fail'])
 
 export const rules = [
+  ...timelineRules,
   ...citationPolicyRules,
   ...integrationsRules,
   ...marketingRules,

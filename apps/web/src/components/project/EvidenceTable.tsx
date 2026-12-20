@@ -1,6 +1,6 @@
 import { Fragment, useId, useMemo, useState, type ReactNode } from 'react'
 import { ChevronRight } from 'lucide-react'
-import { CitationStates, hostOf, MentionStates, normalizeQueryText, openRouterRouteModel, type QueryClass } from '@canonry/canonry-contracts'
+import { CitationStates, ComputedTransitions, hostOf, MentionStates, normalizeQueryText, openRouterRouteModel, type QueryClass } from '@canonry/canonry-contracts'
 
 import { Button } from '../ui/button.js'
 import { CitationBadge } from '../shared/CitationBadge.js'
@@ -120,28 +120,35 @@ function historyForMode(history: RunHistoryPoint[], mode: CoverageMode): RunHist
   }))
 }
 
+/** Use the same measured answers for the count and for comparing checks. */
+function measuredSignal(point: { citationState: string }): boolean {
+  return point.citationState === CitationStates.cited || point.citationState === CitationStates['not-cited']
+    || point.citationState === ComputedTransitions.emerging || point.citationState === ComputedTransitions.lost
+}
+
 function summarizeProjectedSignalHistory(projected: RunHistoryPoint[], mode: CoverageMode): EvidenceSignalSummary {
   const subject = mode === 'mentions' ? 'mention' : 'citation'
   const subjectCap = mode === 'mentions' ? 'Mention' : 'Citation'
-  if (projected.length === 0) {
-    return { key: mode, label: `${subjectCap} pending`, tone: 'pending' }
-  }
+  const current = projected.at(-1)
   // A run whose answers carry no sources observed no citation: the latest one
   // says so, and an earlier one is skipped, so it is never lost, new or first.
-  if (projected.at(-1)!.citationState === 'not-measured') {
+  if (current?.citationState === CitationStates['not-measured']) {
     return { key: mode, label: CITATION_NOT_MEASURED.signal, tone: 'neutral' }
   }
-  const measured = projected.filter(point => point.citationState !== 'not-measured')
+  if (!current || !measuredSignal(current)) {
+    return { key: mode, label: `${subjectCap} pending`, tone: 'pending' }
+  }
+  const measured = projected.filter(measuredSignal)
 
-  const latest = measured[measured.length - 1]!.citationState
+  const latest = current.citationState
   const previous = measured.length >= 2 ? measured[measured.length - 2]!.citationState : null
-  const isPresent = latest === 'cited' || latest === 'emerging'
-  const wasPresent = previous === 'cited' || previous === 'emerging'
+  const isPresent = latest === CitationStates.cited || latest === ComputedTransitions.emerging
+  const wasPresent = previous === CitationStates.cited || previous === ComputedTransitions.emerging
 
-  if (latest === 'lost' || (previous !== null && wasPresent && !isPresent)) {
+  if (latest === ComputedTransitions.lost || (previous !== null && wasPresent && !isPresent)) {
     return { key: mode, label: `Lost ${subject}`, tone: 'negative' }
   }
-  if (latest === 'emerging' || (previous !== null && !wasPresent && isPresent)) {
+  if (latest === ComputedTransitions.emerging || (previous !== null && !wasPresent && isPresent)) {
     return { key: mode, label: `New ${subject}`, tone: 'positive' }
   }
   if (previous === null && isPresent) {
@@ -425,11 +432,9 @@ export function EvidenceTable({
                   const queryIds = [...new Set(rawItems.map(item => item.queryId).filter((id): id is string => Boolean(id)))]
                   const sourceSnapshotIds = rawItems.map(item => item.sourceSnapshotId).filter((id): id is string => Boolean(id))
                   const mergedHistory = mergeProviderHistories(items)
-                  const presentCount = items.filter(i => i.citationState === CitationStates.cited || i.citationState === 'emerging').length
-                  // Cited is out of the engines whose sources were checked; an
-                  // engine without sources is named apart, never counted as a miss.
-                  const notMeasuredCount = mode === 'citations' ? items.filter(i => i.citationState === 'not-measured').length : 0
-                  const ratioBase = aggState === 'pending' ? 0 : items.length - notMeasuredCount
+                  const presentCount = items.filter(i => i.citationState === CitationStates.cited || i.citationState === ComputedTransitions.emerging).length
+                  const notMeasuredCount = mode === 'citations' ? items.filter(i => i.citationState === CitationStates['not-measured']).length : 0
+                  const ratioBase = items.filter(measuredSignal).length
                   // One engine can supply multiple answers for the same query.
                   const ratioText = `${presentCount} of ${ratioBase} ${embedded ? 'answers' : 'engines'} ${countNoun}${notMeasuredCount > 0 ? `, ${notMeasuredCount} not measured` : ''}`
 

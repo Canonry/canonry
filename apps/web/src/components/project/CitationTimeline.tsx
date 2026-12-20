@@ -1,5 +1,5 @@
-import { formatModelName } from '@canonry/canonry-contracts'
-import type { CitationInsightVm, RunHistoryPoint } from '../../view-models.js'
+import { CitationStates, ComputedTransitions, formatModelName } from '@canonry/canonry-contracts'
+import type { CitationInsightVm, CitationState, RunHistoryPoint } from '../../view-models.js'
 import { CITATION_NOT_MEASURED } from '../../lib/citation-not-measured-copy.js'
 
 export function CitationTimeline({ history, maxDots = 12, signal = 'citations' }: {
@@ -78,7 +78,17 @@ export function CitationTimeline({ history, maxDots = 12, signal = 'citations' }
   )
 }
 
-/** Aggregate citation timeline from multiple provider histories into a single merged timeline. */
+/** Pending engines contribute no observation. A provider's loss is a miss
+ * for that run, while the change for the query depends on its own history. */
+function mergedTimelineState(states: readonly string[]): CitationState {
+  if (states.includes(CitationStates.cited)) return CitationStates.cited
+  if (states.includes(ComputedTransitions.emerging)) return ComputedTransitions.emerging
+  if (states.includes(CitationStates['not-cited']) || states.includes(ComputedTransitions.lost)) return CitationStates['not-cited']
+  if (states.includes(CitationStates['not-measured'])) return CitationStates['not-measured']
+  return 'pending'
+}
+
+/** Aggregate the selected signal from all providers into one timeline. */
 export function mergeProviderHistories(items: CitationInsightVm[]): RunHistoryPoint[] {
   // Collect all states + runId per run timestamp across providers.
   const byRun = new Map<string, { states: string[]; runId: string }>()
@@ -89,16 +99,10 @@ export function mergeProviderHistories(items: CitationInsightVm[]): RunHistoryPo
       else byRun.set(h.createdAt, { states: [h.citationState], runId: h.runId })
     }
   }
-  // For each run, pick the best state: cited > emerging > not-cited. A run is
-  // not measured only when no engine's answer carried sources; otherwise the
-  // engines without sources say nothing about it.
   const sorted = [...byRun.entries()].sort(([a], [b]) => a.localeCompare(b))
   return sorted.map(([createdAt, { states, runId }]) => ({
     runId,
     createdAt,
-    citationState: states.includes('cited') ? 'cited'
-      : states.includes('emerging') ? 'emerging'
-      : states.every(state => state === 'not-measured') ? 'not-measured'
-      : 'not-cited',
+    citationState: mergedTimelineState(states),
   }))
 }

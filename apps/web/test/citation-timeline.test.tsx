@@ -133,11 +133,11 @@ function engineRow(provider: string, states: Array<RunHistoryPoint['citationStat
   }
 }
 
-test('a merged run is not measured only when no engine answered with sources', () => {
+test('a pending engine never changes an observed run or turns an unanswered run into a miss', () => {
   const merged = mergeProviderHistories([
     engineRow('local', ['not-measured', 'not-measured', 'not-measured']),
     engineRow('gemini', ['not-cited', 'cited']),
+    engineRow('claude', ['pending', 'pending', 'pending', 'pending']),
   ])
-  // Run 1: Gemini checked and missed; run 2: Gemini cited; run 3: only Local answered.
-  expect(merged.map(point => point.citationState)).toEqual(['not-cited', 'cited', 'not-measured'])
+  expect(merged.map(point => point.citationState)).toEqual(['not-cited', 'cited', 'not-measured', 'pending'])
 })
