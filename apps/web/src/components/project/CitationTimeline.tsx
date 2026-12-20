@@ -32,7 +32,7 @@ export function CitationTimeline({ history, maxDots = 12, signal = 'citations' }
     emerging: 'rounded-full',
   }
 
-  const changes = changedModels(dots)
+  const changes = changedModels(history).slice(-maxDots)
   const lastIndex = dots.length - 1
   const firstDate = new Date(dots[0].createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
   const lastDate = new Date(dots[lastIndex].createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })

@@ -88,8 +88,10 @@ test('a mid-history model change never reads as the current run', () => {
 test('a run that is both newest and a model change shows both markers', () => {
   const { container } = render(
     <CitationTimeline
+      maxDots={2}
       history={[
         { runId: 'run-1', citationState: 'cited', createdAt: '2026-07-20T12:00:00.000Z', model: 'old-model' },
+        { runId: 'run-1', location: 'Paris', citationState: 'cited', createdAt: '2026-07-20T12:00:00.000Z', model: 'new-model' },
         { runId: 'run-2', citationState: 'cited', createdAt: '2026-07-29T17:23:00.000Z', model: 'new-model' },
       ]}
     />,
