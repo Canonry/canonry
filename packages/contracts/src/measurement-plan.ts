@@ -521,12 +521,25 @@ export function canonicalMeasurementExecutionIdentityJson(input: MeasurementExec
   }))
 }
 
+// Zod's record parser omits "__proto__". Validate arbitrary stored keys
+// as entries, then create own data properties without invoking setters.
+// Keep the wire schema and its OpenAPI representation unchanged.
+const modelRecord = measurementExecutionIdentitySchema.shape.models
+const storedExecutionIdentity = measurementExecutionIdentitySchema.extend({
+  models: z.preprocess(
+    value => value && typeof value === 'object' && !Array.isArray(value)
+      && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null)
+      ? Object.entries(value) : null,
+    z.array(z.tuple([modelRecord.keyType, modelRecord.valueType])).transform(entries => Object.fromEntries(entries)),
+  ),
+})
+
 export function buildMeasurementExecutionIdentity(
   input: MeasurementExecutionIdentityInput,
   checksum: string,
 ): MeasurementExecutionIdentity {
   const normalized = normalizeExecutionIdentity(input)
-  return measurementExecutionIdentitySchema.parse({
+  return storedExecutionIdentity.parse({
     schemaVersion: 1,
     providers: normalized.providers,
     models: normalized.models,
@@ -542,7 +555,7 @@ export function parseStoredMeasurementExecutionIdentity(value: unknown): Measure
       throw new Error('Stored measurement execution identity JSON is invalid')
     }
   }
-  const parsed = measurementExecutionIdentitySchema.safeParse(value)
+  const parsed = storedExecutionIdentity.safeParse(value)
   if (!parsed.success) throw new Error('Stored measurement execution identity is invalid')
   return parsed.data
 }
