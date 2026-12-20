@@ -45,19 +45,19 @@ it('preserves the distinct citation and mention denominators across uneven engin
 
 it('counts Local for mention only and excludes missing legacy flags from the mention numerator', () => {
   const health = computeHealth(run([
-    { query: 'k1', provider: 'gemini', cited: true, answerMentioned: false },
-    { query: 'k2', provider: 'gemini', cited: false, answerMentioned: true },
-    { query: 'k3', provider: 'gemini', cited: false, answerMentioned: null },
+    { query: 'k1', provider: '__proto__', cited: true, answerMentioned: false },
+    { query: 'k2', provider: '__proto__', cited: false, answerMentioned: true },
+    { query: 'k3', provider: '__proto__', cited: false, answerMentioned: null },
     { query: 'k1', provider: 'local', cited: null, answerMentioned: true },
     { query: 'k2', provider: 'local', cited: null, answerMentioned: true },
     { query: 'k3', provider: 'local', cited: null },
   ]))
-  expect(health).toEqual({
+  expect(JSON.parse(JSON.stringify(health))).toEqual({
     citedPairs: 1, citationNotMeasuredPairs: 3, totalPairs: 6, mentionedPairs: 3,
     overallCitedRate: 1 / 3, overallMentionRate: 0.5,
     providerBreakdown: {
       local: { citedRate: null, mentionRate: 2 / 3, cited: 0, mentioned: 2, total: 3, citationNotMeasured: 3 },
-      gemini: { citedRate: 1 / 3, mentionRate: 1 / 3, cited: 1, mentioned: 1, total: 3, citationNotMeasured: 0 },
+      ['__proto__']: { citedRate: 1 / 3, mentionRate: 1 / 3, cited: 1, mentioned: 1, total: 3, citationNotMeasured: 0 },
     },
   })
   expect([formatPercent(health.overallCitedRate), formatPercent(health.overallMentionRate)]).toEqual(['33.3%', '50.0%'])
