@@ -354,7 +354,7 @@ describe('listWordpressTrafficEvents', () => {
       }
       return new Response(JSON.stringify({
         events: [
-          { id: 2, observed_at: '2026-05-11T12:30:00.000Z', method: 'GET', host: 'x', path: '/b', query_string: null, status: 200, user_agent: 'a', remote_ip: null, referer: null },
+          { id: 2, observed_at: '2026-05-11T12:30:00.001Z', method: 'GET', host: 'x', path: '/b', query_string: null, status: 200, user_agent: 'a', remote_ip: null, referer: null },
         ],
         next_cursor: null,
         has_more: false,
@@ -366,7 +366,7 @@ describe('listWordpressTrafficEvents', () => {
       username: 'u',
       applicationPassword: 'p',
       since: '2026-05-11T14:00:00+02:00',
-      until: '2026-05-11T12:30:00.00000001Z',
+      until: '2026-05-11T12:30:00.00123456789Z',
       maxPages: 5,
       pageSize: 100,
     })
@@ -375,12 +375,12 @@ describe('listWordpressTrafficEvents', () => {
     // Both pages carry the same window bounds; cursor advances on page 2.
     const u1 = new URL(urls[0]!)
     expect(u1.searchParams.get('since')).toBe('2026-05-11T12:00:00.000Z')
-    expect(u1.searchParams.get('until')).toBe('2026-05-11T12:30:00.001Z')
+    expect(u1.searchParams.get('until')).toBe('2026-05-11T12:30:00.002Z')
     expect(u1.searchParams.get('cursor')).toBeNull()
 
     const u2 = new URL(urls[1]!)
     expect(u2.searchParams.get('since')).toBe('2026-05-11T12:00:00.000Z')
-    expect(u2.searchParams.get('until')).toBe('2026-05-11T12:30:00.001Z')
+    expect(u2.searchParams.get('until')).toBe('2026-05-11T12:30:00.002Z')
     expect(u2.searchParams.get('cursor')).toBe('NEXT')
   })
 

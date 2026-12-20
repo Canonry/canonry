@@ -92,7 +92,9 @@ function parseRequestedBoundary(
   // The feed stores whole UTC milliseconds. An event at the truncated
   // millisecond precedes a fractional bound for both >= since and < until.
   const tail = /\.\d{3}0*[1-9]/.test(value)
-  const timestampMs = Date.parse(value) + (tail ? 1 : 0)
+  // V8 can discard leading zeros when it parses long fractional parts.
+  const whole = value.replace(/(\.\d{3})\d+/, '$1')
+  const timestampMs = Date.parse(whole) + (tail ? 1 : 0)
   if (!isIsoInstant(value) || !Number.isFinite(timestampMs)) {
     throw new WordpressTrafficApiError(`${name} must be a valid ISO 8601 timestamp`, 400)
   }
