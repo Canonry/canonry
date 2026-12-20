@@ -1,4 +1,4 @@
-import { buildModelChangeNotice, formatPercent, formatSignedPointDelta, queryClassFilterSchema, type ModelPointerChangeDisclosure, type ProviderMetric, type QueryClassFilter, type WindowRateChange } from '@canonry/canonry-contracts'
+import { buildModelChangeNotice, formatPercent, formatSignedPointDelta, ownValue, queryClassFilterSchema, type ModelPointerChangeDisclosure, type ProviderMetric, type QueryClassFilter, type WindowRateChange } from '@canonry/canonry-contracts'
 import { createApiClient, type BrandMetricsDto, type GapAnalysisDto, type SourceBreakdownDto } from '../client.js'
 import { CliError, isMachineFormat, usageError } from '../cli-error.js'
 import { printJson } from '../cli-output.js'
@@ -156,7 +156,7 @@ function printMetrics(data: BrandMetricsDto): void {
     for (const provider of providersInBuckets) {
       console.log(`    ${provider}:`)
       for (const bucket of data.buckets) {
-        const metric = bucket.byProvider?.[provider]
+        const metric = ownValue(bucket.byProvider, provider)
         if (!metric) continue // provider absent from this bucket
         console.log(`      ${bucketDates(bucket).padEnd(BUCKET_DATE_WIDTH)}  ${citedBar(metric)}`)
       }
@@ -212,7 +212,7 @@ function printMetrics(data: BrandMetricsDto): void {
       const rawIds = served.latestServedModelIds.length > 0
         ? served.latestServedModelIds.join(', ')
         : formatModelEvidence(served.latestObservation.state)
-      const substituted = mismatch[provider]
+      const substituted = ownValue(mismatch, provider)
       const note = substituted ? ` (not the ${formatModelEvidence(substituted.configured)} you selected)` : ''
       console.log(`    ${provider}: ${rawIds} at ${served.latestObservation.observedAt}${note}`)
       for (const event of served.events) {
