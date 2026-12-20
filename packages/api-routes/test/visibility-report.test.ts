@@ -1,3 +1,5 @@
+/// <reference lib="es2024.promise" />
+
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'

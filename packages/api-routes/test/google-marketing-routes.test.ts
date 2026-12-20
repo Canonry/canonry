@@ -1,4 +1,4 @@
-import Fastify from 'fastify'
+import Fastify, { type FastifyInstance, type LightMyRequestResponse } from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
@@ -32,7 +32,7 @@ const NOW = '2026-08-14T12:00:00.000Z'
 const SHA = 'a'.repeat(64)
 
 interface TestContext {
-  app: ReturnType<typeof Fastify>
+  app: FastifyInstance
   db: ReturnType<typeof createClient>
   credentials: Map<string, GoogleMarketingStoredCredential>
   credentialWrites: GoogleMarketingStoredCredential[]
@@ -57,7 +57,7 @@ function credentialKey(projectId: string, provider: string): string {
   return `${projectId}:${provider}`
 }
 
-function oauthBindingCookie(response: { headers: Record<string, string | string[] | undefined> }): string {
+function oauthBindingCookie(response: LightMyRequestResponse): string {
   const raw = response.headers['set-cookie']
   const cookies = Array.isArray(raw) ? raw : raw ? [raw] : []
   const binding = cookies.find(cookie => cookie.startsWith('canonry_google_marketing_oauth_'))
