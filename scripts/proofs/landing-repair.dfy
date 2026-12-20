@@ -95,7 +95,7 @@ ghost function RepairAfter(t: RepairTable, a: RepairAttempt): RepairRow {
 }
 
 lemma RepairCompareSwap(t: RepairTable, a: RepairAttempt)
-  ensures RepairCandidate(a) <==> a.goal != RepairNone && a.goal != a.seen.key
+  ensures RepairCandidate(a) <==> a.goal != a.seen.key
   ensures RepairWrite(t,a) <==>
     a.present && RepairCandidate(a) && RepairEligible(t,a.live) &&
     (a.started == RepairNone || a.started.value <= a.version) &&
@@ -127,7 +127,7 @@ lemma RepairReplay(t: RepairTable, r: RepairRow, goal: RepairOpt, version: int)
   ensures var first := RepairAttempt(r,goal,true,r,RepairSome(version),RepairNone,version);
     var after := RepairAfter(t,first);
     RepairEligible(t,r) ==>
-      after.key == (if goal == RepairNone then r.key else goal) &&
+      after.key == goal &&
       !RepairCandidate(RepairAttempt(after,goal,true,after,RepairSome(version),RepairNone,version))
 {
   RepairCompareSwap(t,RepairAttempt(r,goal,true,r,RepairSome(version),RepairNone,version));

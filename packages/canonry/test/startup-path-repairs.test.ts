@@ -238,16 +238,20 @@ describe('durable startup path repairs', () => {
     if (withRows) {
       seed('traffic', 'traffic-null', '(not set)')
       seed('referral', 'referral-null', '(not set)')
+      // An old normalizer stripped ')' from the authority and assigned '/'.
+      seed('traffic', 'stale-root', 'https://example.org:443)')
+      db.update(gaTrafficSnapshots).set({ landingPageNormalized: '/' }).where(eq(gaTrafficSnapshots.id, 'stale-root')).run()
     }
     const totals = { examined: withRows ? 1 : 0, updated: 0, unchanged: withRows ? 1 : 0 }
 
-    expect(await repairNormalizedPathsOnStartup(db)).toEqual(totals)
+    expect(await repairNormalizedPathsOnStartup(db)).toEqual(withRows ? { examined: 2, updated: 1, unchanged: 1 } : totals)
     expect(marker(TRAFFIC_REPAIR)?.version).toBe(contracts.URL_PATH_NORMALIZATION_VERSION)
     expect(marker(REFERRAL_REPAIR)).toBeUndefined()
     expect(await repairAiReferralPathsOnStartup(db)).toEqual(totals)
     expect(marker(REFERRAL_REPAIR)?.version).toBe(contracts.URL_PATH_NORMALIZATION_VERSION)
     if (withRows) {
       expect(normalized('traffic', 'traffic-null')).toBeNull()
+      expect(normalized('traffic', 'stale-root')).toBeNull()
       expect(normalized('referral', 'referral-null')).toBeNull()
     }
   })

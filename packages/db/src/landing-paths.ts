@@ -86,7 +86,7 @@ export async function repairStoredPaths(
 
     const changes = rows.flatMap(row => {
       const next = normalizeUrlPath(row.landingPage)
-      return next === null || row.landingPageNormalized === next ? [] : [{ row, next }]
+      return row.landingPageNormalized === next ? [] : [{ row, next }]
     })
     if (changes.length > 0) {
       const written = db.transaction((tx) => {
