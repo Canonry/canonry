@@ -1,6 +1,6 @@
-import { eq, desc, and, inArray, like } from 'drizzle-orm'
+import { eq, desc, and, inArray, like, isNull, or, type SQL } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
-import { groupRunsByCreatedAt, insights, healthSnapshots, runs } from '@canonry/canonry-db'
+import { groupRunsByCreatedAt, insights, healthSnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { notFound, validationError, RunKinds, RunStatuses, InsightActionGroups, insightActionGroupByType, type InsightDto, type HealthSnapshotDto } from '@canonry/canonry-contracts'
 import { notProbeRun, notScopedRun, resolveProject } from './helpers.js'
 
@@ -51,7 +51,7 @@ function emptyHealthSnapshot(projectId: string): HealthSnapshotDto {
   }
 }
 
-function mapInsightRow(r: typeof insights.$inferSelect): InsightDto {
+export function mapInsightRow(r: typeof insights.$inferSelect): InsightDto {
   return {
     id: r.id,
     projectId: r.projectId,
@@ -103,7 +103,7 @@ function citationNotMeasuredPairsOf(breakdown: HealthSnapshotDto['providerBreakd
  * a snapshot none of whose pairs carried sources stored 0; it reads as null
  * (not measured), because its breakdown counts every pair as not measured.
  */
-export function mapHealthSnapshotRow(r: typeof healthSnapshots.$inferSelect): HealthSnapshotDto {
+function mapHealthSnapshotRow(r: typeof healthSnapshots.$inferSelect): HealthSnapshotDto {
   const providerBreakdown = coalesceProviderBreakdown(r.providerBreakdown)
   const citationNotMeasuredPairs = citationNotMeasuredPairsOf(providerBreakdown)
   return {
@@ -195,6 +195,38 @@ function aggregateHealthSnapshots(
   }
 }
 
+// Legacy snapshots without a run remain readable. A diagnostic probe or
+// a spot check must never become the project headline or a history point.
+export function readHealthHistory(db: DatabaseClient, projectId: string, limit: number): HealthSnapshotDto[] {
+  return db.select({ health: healthSnapshots })
+    .from(healthSnapshots)
+    .leftJoin(runs, eq(runs.id, healthSnapshots.runId))
+    .where(and(
+      eq(healthSnapshots.projectId, projectId),
+      notScopedRun(),
+      or(isNull(healthSnapshots.runId), notProbeRun()),
+    ))
+    .orderBy(desc(healthSnapshots.createdAt))
+    .limit(limit)
+    .all()
+    .map(row => mapHealthSnapshotRow(row.health))
+}
+
+// Only an explicit run read may include a probe.
+export function readInsightRows(db: DatabaseClient, projectId: string, runId?: string, filters: SQL[] = []) {
+  return db.select({ insight: insights })
+    .from(insights)
+    .leftJoin(runs, eq(runs.id, insights.runId))
+    .where(and(
+      eq(insights.projectId, projectId),
+      runId ? eq(insights.runId, runId) : or(isNull(insights.runId), notProbeRun()),
+      ...filters,
+    ))
+    .orderBy(desc(insights.createdAt))
+    .all()
+    .map(row => row.insight)
+}
+
 export async function intelligenceRoutes(app: FastifyInstance) {
   // GET /projects/:name/insights — list insights for a project.
   // Filters (all optional, AND-combined): `type` matches an exact insight type
@@ -207,10 +239,7 @@ export async function intelligenceRoutes(app: FastifyInstance) {
   }>('/projects/:name/insights', async (request, reply) => {
     const project = resolveProject(app.db, request.params.name)
 
-    const conditions = [eq(insights.projectId, project.id)]
-    if (request.query.runId) {
-      conditions.push(eq(insights.runId, request.query.runId))
-    }
+    const conditions: SQL[] = []
     const typeFilter = request.query.type?.trim()
     if (typeFilter) {
       // Insight types are a server-controlled enum of safe identifiers (no LIKE
@@ -235,13 +264,7 @@ export async function intelligenceRoutes(app: FastifyInstance) {
       limit = parsed
     }
 
-    const rows = app.db
-      .select()
-      .from(insights)
-      .where(conditions.length === 1 ? conditions[0]! : and(...conditions))
-      .orderBy(desc(insights.createdAt))
-      .all()
-
+    const rows = readInsightRows(app.db, project.id, request.query.runId, conditions)
     const showDismissed = request.query.dismissed === 'true'
 
     let result: InsightDto[] = rows
@@ -346,20 +369,7 @@ export async function intelligenceRoutes(app: FastifyInstance) {
       }
     }
 
-    // A spot check's health row describes its slice, never the project. A
-    // legacy row with no run joins nulls and passes.
-    const fallback = app.db
-      .select({ health: healthSnapshots })
-      .from(healthSnapshots)
-      .leftJoin(runs, eq(runs.id, healthSnapshots.runId))
-      .where(and(eq(healthSnapshots.projectId, project.id), notScopedRun()))
-      .orderBy(desc(healthSnapshots.createdAt))
-      .limit(1)
-      .get()?.health
-    if (!fallback) {
-      return reply.send(emptyHealthSnapshot(project.id))
-    }
-    return reply.send(mapHealthSnapshotRow(fallback))
+    return reply.send(readHealthHistory(app.db, project.id, 1)[0] ?? emptyHealthSnapshot(project.id))
   })
 
   // GET /projects/:name/health/history — health snapshot history
@@ -371,17 +381,6 @@ export async function intelligenceRoutes(app: FastifyInstance) {
     const parsed = request.query.limit ? parseInt(request.query.limit, 10) : NaN
     const limit = Number.isNaN(parsed) ? 30 : Math.min(Math.max(parsed, 1), 100)
 
-    // A series of the project's health: a spot check's row would plot its
-    // slice as a whole-project point.
-    const rows = app.db
-      .select({ health: healthSnapshots })
-      .from(healthSnapshots)
-      .leftJoin(runs, eq(runs.id, healthSnapshots.runId))
-      .where(and(eq(healthSnapshots.projectId, project.id), notScopedRun()))
-      .orderBy(desc(healthSnapshots.createdAt))
-      .limit(limit)
-      .all()
-
-    return reply.send(rows.map(row => mapHealthSnapshotRow(row.health)))
+    return reply.send(readHealthHistory(app.db, project.id, limit))
   })
 }

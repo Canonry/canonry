@@ -10,7 +10,6 @@ import {
   gscUrlInspections,
   hydrateProjectSearchSnippets,
   insights,
-  healthSnapshots,
   parseJsonColumn,
   pickGroupRepresentative,
   queries,
@@ -59,7 +58,6 @@ import {
   type CitationState,
   type MentionIdentity,
   type RunKind,
-  type HealthSnapshotDto,
   type InsightDto,
   type LatestProjectRunDto,
   type MetricTone,
@@ -107,8 +105,8 @@ import {
   providerKey,
   type SuggestedQueryGscRow,
 } from '@canonry/canonry-intelligence'
-import { isScopedRun, notProbeRun, notScopedRun, resolveProject } from './helpers.js'
-import { compareInsightsForTriage, mapHealthSnapshotRow } from './intelligence.js'
+import { isScopedRun, notProbeRun, resolveProject } from './helpers.js'
+import { compareInsightsForTriage, mapInsightRow, readHealthHistory, readInsightRows } from './intelligence.js'
 import { buildOverviewWhatChanged } from './overview-what-changed.js'
 import { runAdmissionState } from './run-queue.js'
 import { readOverviewVisibility } from './visibility-report.js'
@@ -328,24 +326,8 @@ export async function compositeRoutes(app: FastifyInstance, options: {
       ? { totalRuns, run: summarizeRun(latestRunRow), admission, manualAdmission }
       : { totalRuns: 0, run: null, admission, manualAdmission }
 
-    // A spot check writes a health row for its slice; the headline stays on
-    // the latest sweep's. A legacy row with no run joins nulls and passes.
-    const healthRow = app.db
-      .select({ health: healthSnapshots })
-      .from(healthSnapshots)
-      .leftJoin(runs, eq(runs.id, healthSnapshots.runId))
-      .where(and(eq(healthSnapshots.projectId, project.id), notScopedRun()))
-      .orderBy(desc(healthSnapshots.createdAt))
-      .limit(1)
-      .get()?.health
-    const health: HealthSnapshotDto | null = healthRow ? mapHealthSnapshotRow(healthRow) : null
-
-    const insightRows = app.db
-      .select()
-      .from(insights)
-      .where(eq(insights.projectId, project.id))
-      .orderBy(desc(insights.createdAt))
-      .all()
+    const health = readHealthHistory(app.db, project.id, 1)[0] ?? null
+    const insightRows = readInsightRows(app.db, project.id)
     const topInsights: InsightDto[] = insightRows
       .filter(row => !row.dismissed)
       .map(mapInsightRow)
@@ -1643,23 +1625,6 @@ function buildAttentionItems(
   }
 
   return items
-}
-
-function mapInsightRow(r: typeof insights.$inferSelect): InsightDto {
-  return {
-    id: r.id,
-    projectId: r.projectId,
-    runId: r.runId ?? null,
-    type: r.type as InsightDto['type'],
-    severity: r.severity as InsightDto['severity'],
-    title: r.title,
-    query: r.query,
-    provider: r.provider,
-    recommendation: r.recommendation ?? undefined,
-    cause: r.cause ?? undefined,
-    dismissed: r.dismissed,
-    createdAt: r.createdAt,
-  }
 }
 
 function formatProject(row: typeof projects.$inferSelect, negativeReviewMaxStars: number | null): ProjectDto {
