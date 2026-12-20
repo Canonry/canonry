@@ -42,7 +42,9 @@ describe('stored GA acquisition', () => {
       { date: '2026-09-11', channelGroup: 'Organic Search', source: 'google', medium: 'organic', hostName: 'EXAMPLE.com', landingPage: '/pricing', sessions: 3 },
       { date: '2026-09-10', channelGroup: 'Organic Search', source: 'google', medium: 'organic', hostName: 'EXAMPLE.com', landingPage: '/pricing', sessions: 18 },
     ])
-    const second = (await app.inject({ method: 'GET', url: `${url}&limit=2&offset=2` })).json()
+    const dimensions = ['date', 'channelGroup', 'source', 'medium', 'hostName', 'landingPage']
+    const second = (await app.inject(`${url}&limit=2&offset=2&groupBy=${dimensions.join(',')}`)).json()
+    expect(second).toMatchObject({ groupBy: dimensions, totalRows: 4 })
     expect(second.rows[0].landingPage).toBe('/pricing?plan=team')
     expect(second.rows.map((value: { sessions: number }) => value.sessions)).toEqual([5, 2])
     expect([...body.rows, ...second.rows].reduce((sum, value) => sum + value.sessions, 0)).toBe(body.totalSessions)
