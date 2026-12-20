@@ -283,6 +283,13 @@ export interface FetchSearchAnalyticsOptions {
   beforeRequest?: () => void
 }
 
+// A full last page cannot tell us whether a sync is complete. Probe one
+// more row at the boundary before letting the sync replace stored rows.
+function searchAnalyticsPage(offset: number, received: number): 'done' | 'more' | 'overflow' {
+  if (offset + received > GSC_MAX_ROWS_PER_REQUEST * GSC_MAX_PAGES) return 'overflow'
+  return received < GSC_MAX_ROWS_PER_REQUEST ? 'done' : 'more'
+}
+
 export async function fetchSearchAnalytics(
   accessToken: string,
   siteUrl: string,
@@ -297,16 +304,13 @@ export async function fetchSearchAnalytics(
   const dimensions = opts.dimensions ?? ['query', 'page', 'country', 'device', 'date']
 
   for (;;) {
-    if (startRow >= GSC_MAX_ROWS_PER_REQUEST * GSC_MAX_PAGES) {
-      gscClientLog('error', 'pagination.safety-limit', { siteUrl, startRow, maxRows: GSC_MAX_ROWS_PER_REQUEST * GSC_MAX_PAGES })
-      break
-    }
+    const atLimit = startRow >= GSC_MAX_ROWS_PER_REQUEST * GSC_MAX_PAGES
     opts.beforeRequest?.()
     const requestBody: GscSearchAnalyticsRequest = {
       startDate: opts.startDate,
       endDate: opts.endDate,
       dimensions,
-      rowLimit: GSC_MAX_ROWS_PER_REQUEST,
+      rowLimit: atLimit ? 1 : GSC_MAX_ROWS_PER_REQUEST,
       startRow,
     }
 
@@ -327,11 +331,14 @@ export async function fetchSearchAnalytics(
     )
 
     const rows = data.rows ?? []
-    allRows.push(...rows)
-
-    if (rows.length < GSC_MAX_ROWS_PER_REQUEST) {
-      break
+    const action = searchAnalyticsPage(startRow, rows.length)
+    if (action === 'overflow') {
+      const maxRows = GSC_MAX_ROWS_PER_REQUEST * GSC_MAX_PAGES
+      gscClientLog('error', 'pagination.safety-limit', { siteUrl, startRow, maxRows })
+      throw new GoogleApiError(`Search Console returned more than ${maxRows} rows. Sync a shorter date range.`, 502)
     }
+    allRows.push(...rows)
+    if (action === 'done') break
     startRow += rows.length
   }
 
