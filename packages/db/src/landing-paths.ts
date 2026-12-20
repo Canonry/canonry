@@ -146,9 +146,12 @@ export async function repairLandingPathsOnStartup(
 
   // Pages commit separately. A crash or failed completion write leaves this
   // version pending, so the next startup can safely repeat the idempotent pass.
-  let conflicted = false
-  const result = await repairStoredPaths(db, name, { pageSize: STARTUP_REPAIR_PAGE_SIZE, onConflict: () => { conflicted = true } })
-  if (!conflicted) {
+  const pass = { conflicted: false }
+  const result = await repairStoredPaths(db, name, {
+    pageSize: STARTUP_REPAIR_PAGE_SIZE,
+    onConflict: () => { pass.conflicted = true },
+  })
+  if (!pass.conflicted) {
     const completion = { version: URL_PATH_NORMALIZATION_VERSION, completedAt: new Date().toISOString() }
     db.insert(dataRepairCompletions).values({ name, ...completion }).onConflictDoUpdate({
       target: dataRepairCompletions.name,
