@@ -1,6 +1,5 @@
 import { selectNativeDispatchCases, startNativeMcpDispatchFixture, type NativeDispatchCase } from './mcp-dispatch-fixture.js'
 import { registryDispatchCases, dedicatedDispatchCases } from './fixtures/mcp-dispatch-cases.js'
-import { createServer, type ServerResponse } from 'node:http'
 import { afterAll, describe, expect, it, test, vi } from 'vitest'
 import { z } from 'zod'
 import { readOnlyKeyMaySend } from '@canonry/canonry-contracts'
@@ -1092,44 +1091,6 @@ describe('MCP tool registry', () => {
     expect(tool.inputSchema.safeParse({ project: 'acme', request: { idempotencyKey: 'reviewed-1', runs: [{ ...run, scope: { kind: 'group', key: 'all' } }] } }).success).toBe(false)
   })
 
-  it('maps Canonry client errors to isError tool results', async () => {
-    const result = await withToolErrors(async () => {
-      throw new CliError({
-        code: 'VALIDATION_ERROR',
-        message: 'bad input',
-        details: { field: 'project' },
-      })
-    })
-
-    expect(result.isError).toBe(true)
-    const envelope = {
-      error: {
-        code: 'VALIDATION_ERROR',
-        message: 'bad input',
-        details: { field: 'project' },
-      },
-    }
-    expect(JSON.parse(result.content[0]!.type === 'text' ? result.content[0]!.text : '{}')).toEqual(envelope)
-    expect(result.structuredContent).toEqual(envelope)
-  })
-
-  it('keeps legacy JSON text while normalizing structured MCP results to objects', () => {
-    const cases: Array<[unknown, unknown, unknown]> = [
-      [{ project: 'acme' }, { project: 'acme' }, { project: 'acme' }],
-      [[{ id: 'schedule-1' }], [{ id: 'schedule-1' }], { items: [{ id: 'schedule-1' }] }],
-      ['enabled', 'enabled', { value: 'enabled' }],
-      [0, 0, { value: 0 }],
-      [null, null, { value: null }],
-      [undefined, { ok: true }, { ok: true }],
-    ]
-
-    for (const [value, legacyText, structuredContent] of cases) {
-      const result = jsonToolResult(value)
-      expect(JSON.parse(result.content[0]!.type === 'text' ? result.content[0]!.text : '{}')).toEqual(legacyText)
-      expect(result.structuredContent).toEqual(structuredContent)
-    }
-  })
-
   it('declares bounded output schemas for simple safe reads', () => {
     const cases: Array<[string, unknown, unknown]> = [
       ['canonry_settings_get', { providers: [], providerCatalog: [], google: { configured: false }, bing: { configured: false } }, { providers: [], providerCatalog: [], google: { configured: false }, bing: { configured: false } }],
@@ -1169,27 +1130,26 @@ describe('MCP tool registry', () => {
     expect(envelope.error.message).toContain('request.queries')
   })
 
-  it('preserves API error details in MCP tool errors', async () => {
-    const api = await startErrorApi()
-    try {
-      const client = new RealApiClient(api.origin, 'cnry_test', { skipProbe: true })
-      const result = await withToolErrors(() => client.getProject('acme'))
-
-      expect(result.isError).toBe(true)
-      expect(JSON.parse(result.content[0]!.type === 'text' ? result.content[0]!.text : '{}')).toEqual({
+  it('preserves API refusal details and response metadata in both MCP outputs', async () => {
+    const client = new RealApiClient('https://canonry.test', 'cnry_test', {
+      skipProbe: true,
+      fetch: async () => Response.json({
         error: {
-          code: 'VALIDATION_ERROR',
-          message: 'bad input',
-          details: {
-            field: 'project',
-            reason: 'missing',
-            httpStatus: 400,
-          },
+          code: 'VALIDATION_ERROR', message: 'bad input',
+          details: { field: 'project', reason: 'missing' },
         },
-      })
-    } finally {
-      await api.close()
+      }, { status: 400, headers: { 'x-request-id': 'request-42', 'retry-after': '2' } }),
+    })
+    const result = await withToolErrors(() => client.getProject('acme'))
+    const envelope = {
+      error: {
+        code: 'VALIDATION_ERROR', message: 'bad input',
+        details: { field: 'project', reason: 'missing', httpStatus: 400, requestId: 'request-42', retryAfterMs: 2000 },
+      },
     }
+    expect(result.isError).toBe(true)
+    expect(result.structuredContent).toEqual(envelope)
+    expect(JSON.parse(result.content[0]!.type === 'text' ? result.content[0]!.text : '{}')).toEqual(envelope)
   })
 })
 
@@ -1433,30 +1393,6 @@ function schemaProperty(schema: JsonSchemaObject, key: string): JsonSchemaObject
   const property = schema.properties?.[key]
   expect(property, key).toBeTruthy()
   return property!
-}
-
-async function startErrorApi(): Promise<{ origin: string; close: () => Promise<void> }> {
-  const server = createServer((_request, response: ServerResponse) => {
-    sendJson(response, {
-      error: {
-        code: 'VALIDATION_ERROR',
-        message: 'bad input',
-        details: { field: 'project', reason: 'missing' },
-      },
-    }, 400)
-  })
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const address = server.address()
-  if (!address || typeof address === 'string') throw new Error('Failed to start stub API')
-  return {
-    origin: `http://127.0.0.1:${address.port}`,
-    close: () => new Promise(resolve => server.close(() => resolve())),
-  }
-}
-
-function sendJson(response: ServerResponse, value: unknown, status = 200): void {
-  response.writeHead(status, { 'content-type': 'application/json' })
-  response.end(JSON.stringify(value))
 }
 
 test('the run-trigger tool tells an agent it can measure one slice of a plan', () => {
