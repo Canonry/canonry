@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { MIN_BRAND_ALIAS_KEY_LENGTH, MIN_DOMAIN_BRAND_KEY_LENGTH, usableBrandAliases } from './answer-visibility.js'
-import { brandKeyFromText, textContainsAnyBrandAlias, textContainsBrandAlias } from './brand-matching.js'
+import { brandKeyFromText, brandWords, textContainsAnyBrandAlias } from './brand-matching.js'
 import { validationError } from './errors.js'
 import { brandLabelFromDomain, hostMatchesDomain, hostOf, normalizeCompetitorDomain, registrableDomain } from './url-normalize.js'
 
@@ -178,21 +178,47 @@ function domainIdentityNames(domain: string): IdentityName[] {
   })
 }
 
+/** A lowercase-to-capital step (`AceHardware`). */
+const CAMEL_BREAK = /(\p{Ll})(\p{Lu})/gu
+/** An acronym's last capital before a capitalized word (`COSPartners`). */
+const ACRONYM_BREAK = /(\p{Lu})(\p{Lu}\p{Ll})/gu
+
+/**
+ * Whether consecutive whole words of `name`, as written, spell `key` however
+ * an answer joins them. Words break at spaces and punctuation, and at a case
+ * change too, so "AceHardware" is the words Ace and Hardware. "AT & T Fiber"
+ * spells `att`, because an answer may write it "AT&T Fiber", where both
+ * names match; "Costa Coffee" never spells `cos`.
+ */
+function writtenWordsSpell(name: string, key: string): boolean {
+  const words = brandWords(name.replace(CAMEL_BREAK, '$1 $2').replace(ACRONYM_BREAK, '$1 $2'))
+  for (let start = 0; start < words.length; start++) {
+    let joined = ''
+    for (let end = start; end < words.length && joined.length < key.length; end++) {
+      joined += words[end]
+      if (joined === key) return true
+    }
+  }
+  return false
+}
+
 /**
  * `inner` is found in some spelling of `outer`: its key sits inside `outer`'s
  * key (equal keys included). A key shorter than the alias floor (a project
  * named "AI") would sit inside nearly every name, so such a name only counts
- * when `outer` writes it as complete words, and so does a `wordsOnly` name
- * (a short domain label): "COS Partners" names `cos`, "Costa Coffee" does not.
+ * when `outer`'s written words spell it (`writtenWordsSpell`), and so does a
+ * `wordsOnly` name (a short domain label): "COS Partners", "COSPartners" and
+ * "AT & T Fiber" name `cos` and `att`; "Costa Coffee" does not name `cos`.
  */
 function foundIn(inner: IdentityName, outer: IdentityName): boolean {
   if (!inner.key) return false
-  if (inner.key.length < MIN_BRAND_ALIAS_KEY_LENGTH || inner.wordsOnly) return textContainsBrandAlias(outer.name, inner.name)
+  if (inner.key.length < MIN_BRAND_ALIAS_KEY_LENGTH || inner.wordsOnly) return writtenWordsSpell(outer.name, inner.key)
   return outer.key.includes(inner.key)
 }
 
 /**
- * Two names overlap when either brand key contains the other.
+ * Two names overlap when either is found in some spelling of the other
+ * (`foundIn`).
  *
  * The readers match a key against complete adjacent words however an answer
  * splits them (`TuneSpoke`, `Tune Spoke` and `Tune-Spoke` are one name), so a
@@ -202,7 +228,11 @@ function foundIn(inner: IdentityName, outer: IdentityName): boolean {
  * because an answer is free to break the words elsewhere. Containment is the
  * only rule that holds for every spelling, so it deliberately also rejects
  * joined-word lookalikes no answer would split ("Tune" and "Tuner",
- * "Acme" and `acmeology`); the operator picks a longer alias instead.
+ * "Acme" and `acmeology`); the operator picks a longer alias instead. A short
+ * name is the exception: containment would claim nearly every name, so it
+ * conflicts only where the other name's written words spell it. A known
+ * limit: a single word with no case change ("Acehardware") gives no word
+ * breaks, so it never spells `ace`.
  */
 function namesOverlap(a: IdentityName, b: IdentityName): boolean {
   return foundIn(a, b) || foundIn(b, a)
