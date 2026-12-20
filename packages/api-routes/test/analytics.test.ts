@@ -2343,7 +2343,10 @@ describe('analytics metrics — model changes we cannot see in the response', ()
       { at: BEFORE_CHANGE, provider: 'openai', model: 'chat-latest', servedModel: 'chat-latest' },
       { at: AFTER_CHANGE, provider: 'openai', model: 'chat-latest', servedModel: 'chat-latest' },
     ])
-    const changes = await pointerChangesFor('pointer-spans-one')
+    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/pointer-spans-one/analytics/metrics?window=all' })
+    expect(res.statusCode).toBe(200)
+    const body = JSON.parse(res.payload)
+    const changes = body.modelPointerChanges
     expect(Object.keys(changes)).toEqual(['openai'])
     expect(changes.openai!.changeCount).toBe(1)
     expect(changes.openai!.modelIds).toEqual(['chat-latest'])
@@ -2352,14 +2355,8 @@ describe('analytics metrics — model changes we cannot see in the response', ()
     // The wire carries no prose. The sentence a reader sees is built from these
     // fields by `buildModelChangeNotice`, and is pinned in the contracts suite.
     expect(changes.openai!).not.toHaveProperty('summary')
-  })
-
-  it('the served id is identical on both sides, which is why the date has to come from elsewhere', async () => {
-    // Guards the premise: #818 capture cannot detect this. If served capture
-    // ever DID differ across a re-point, this test tells the next maintainer
-    // the disclosure lane may be redundant.
-    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/pointer-spans-one/analytics/metrics?window=all' })
-    const body = JSON.parse(res.payload)
+    // The provider re-pointed the same ID. The registry is the only source
+    // of a change here, as the sweep evidence in this response attests.
     expect(body.servedModelAttribution.openai.events).toEqual([])
     expect(body.servedModelAttribution.openai.latestObservation.state).toEqual({ status: 'known', model: 'chat-latest' })
     expect(body.modelServiceMismatch).toEqual({})
