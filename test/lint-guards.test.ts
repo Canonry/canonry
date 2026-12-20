@@ -165,10 +165,12 @@ export const probes = [
   readline, LineChart, Highcharts,
   'answerRate',
   'Assign each question to a Property',
+  'Questions',
   'Site Health scan queued',
   'openai.com',
   'sessionSource',
   'flex bg-zinc-900 text-zinc-50',
+  'border-l-rose-400',
   \`\${(share * 100).toFixed(1)}%\`,
   fetch('https://example.com'),
 ]
@@ -272,6 +274,14 @@ describe('workspace lint guards', () => {
     for (const { file, rule } of GUARD_EXEMPTIONS) {
       expect((findings.get(file) ?? []).some(finding => finding.rule === rule), `${rule} must not apply to ${file}`).toBe(false)
     }
+  })
+
+  it('flags plural question copy and directional border colors, not only the plain forms', () => {
+    const lines = PROBE.split('\n')
+    const flagged = (rule: string) => errorsAt('apps/web/src/pages/ProjectPage.tsx')
+      .filter(finding => finding.rule === rule).map(finding => lines[finding.line - 1]!.trim())
+    expect(flagged('canonry-vocabulary/no-question-ui-copy')).toEqual(["'Assign each question to a Property',", "'Questions',"])
+    expect(flagged('design-tokens/no-literal-palette')).toEqual(["'flex bg-zinc-900 text-zinc-50',", "'border-l-rose-400',"])
   })
 
   it('flags tool launches while allowing fake runners, CLI arguments and regex matches', () => {
