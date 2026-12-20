@@ -7,7 +7,7 @@ import { and, asc, count, desc, eq, inArray, isNotNull, isNull, lt, ne, sql } fr
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { recordSentimentCompletion, parseJsonColumn, providerBatches, providerBatchRequests, runFills, runs, queries, competitors, projects, querySnapshots, siteCrawlAttempts, usageCounters } from '@canonry/canonry-db'
 import type { PricingTier, ProviderAccountStreak, ProviderBatchRequestOutcome, ProviderBatchResultLine, ProviderBatchStatus, ProviderBatchSubmitResult, ProviderDispatchMode, ProviderErrorCode, ProviderName, LocationContext, MeasurementRunManifestV1, RawQueryResult, RunCompletionOrigin, RunFillStatus, RunProviderErrorDto, RunStatus, TrackedQueryRequest } from '@canonry/canonry-contracts'
-import { AppError, PricingTiers, ProviderBatchRequestOutcomes, ProviderBatchStatuses, ProviderBatchSubmitError, ProviderDispatchModes, RunFillStatuses, RUN_FILL_PROVIDER_BREAKER, buildSnapshotUsage, formatRunErrorOneLine, noProvider, parseRunError, resolveProviderModel } from '@canonry/canonry-contracts'
+import { AppError, PricingTiers, ProviderBatchRequestOutcomes, ProviderBatchStatuses, ProviderBatchSubmitError, ProviderDispatchModes, RunFillStatuses, RUN_FILL_PROVIDER_BREAKER, buildSnapshotUsage, formatRunErrorOneLine, noProvider, ownValue, parseRunError, resolveProviderModel } from '@canonry/canonry-contracts'
 import { CITED_URL_CAPTURE_VERSION, ONBOARDING_FLOW_VERSION, RunKinds, RunStatuses, RunTriggers, competitorIdentityAliases, competitorLabelFromDomain, computeCompetitorOverlap, extractRecommendedCompetitors, type CompetitorIdentityInput, bucketOnboardingCount, buildSimpleMeasurementDefinition, classifyProviderErrorMessage, mostActionableProviderErrorCode, withSkippedProviders, buildProviderRunError, buildRunErrorFromMessages, determineAnswerMentioned, isSearchLocationIgnored, isBrowserProvider, normalizeMeasurementExecutionQueryText, parseMeasurementRunManifestV1, providerSupportsLocationContext, serializeRunError, describeError } from '@canonry/canonry-contracts'
 import { answerIdentityChanged, answerIdentityFrom, backfillProjectAnswerMentions, captureSimpleMeasurementDefinition, createRunCompetitorResolver, measurementRunSlotState, measurementSlotKey, newerFullSweep, readAnswerIdentity, readMarketCompetitorNames, type AnswerIdentityFingerprint, type RunCompetitors } from '@canonry/canonry-api-routes'
 import type { ProviderRegistry, RegisteredProvider } from './provider-registry.js'
@@ -40,7 +40,7 @@ export async function runWithConcurrency<T>(
   const cap = Math.max(1, Math.min(limit, items.length))
   let cursor = 0
   const next = async (): Promise<void> => {
-    while (true) {
+    for (;;) {
       const idx = cursor++
       if (idx >= items.length) return
       await worker(items[idx]!)
@@ -411,7 +411,7 @@ type SkippedProviders = Readonly<Record<string, ProviderAccountStreak>>
  * count) is not a failure of its own; its skip says why instead.
  */
 function calledProviderErrors(providerErrors: ReadonlyMap<ProviderName, string>, skipped: SkippedProviders): Map<ProviderName, string> {
-  return new Map([...providerErrors].filter(([provider]) => !(provider in skipped)))
+  return new Map([...providerErrors].filter(([provider]) => !Object.hasOwn(skipped, provider)))
 }
 
 function sweepFinalStatus(inserted: number, failed: number, shortfall: number, skipped: number): FinalRunStatus {
@@ -920,7 +920,7 @@ export class JobRunner {
       if (!existingRun) {
         throw new Error(`Run ${runId} not found`)
       }
-      runTrigger = existingRun.trigger ?? undefined
+      runTrigger = existingRun.trigger
       // A running run that already reached a provider batch is past (or in)
       // its sweep. Running it again would resubmit batches already paid for.
       if (
@@ -1023,7 +1023,7 @@ export class JobRunner {
       } else {
         const projectProviders = providerOverride ?? (project.providers as ProviderName[])
         activeProviders = this.registry.getForProject(projectProviders).map((entry) => {
-          const override = project.providerModels[entry.adapter.name]
+          const override = ownValue(project.providerModels, entry.adapter.name)
           // An override stored before its model was retired resolves to the id
           // that answers now, matching what the registry holds for config.yaml.
           const model = override === undefined ? undefined : resolveProviderModel(entry.adapter.name, override)
@@ -1044,7 +1044,7 @@ export class JobRunner {
       // telemetry), but nothing is dispatched to them and each is recorded as
       // skipped. A probe or a forced run skips none.
       const skipped: SkippedProviders = existingRun.skippedProviders ?? {}
-      const calledProviders = activeProviders.filter(provider => !(provider.adapter.name in skipped))
+      const calledProviders = activeProviders.filter(provider => !Object.hasOwn(skipped, provider.adapter.name))
 
       log.info('run.dispatch', {
         runId,
@@ -1153,9 +1153,8 @@ export class JobRunner {
       const batchProviders = new Set<ProviderName>()
       if (planExecution) {
         // Queued dispatch modes stay frozen; an unsupported adapter falls back to sync.
-        const frozenModes = existingRun.providerDispatchModes ?? {}
         for (const provider of apiProviders) {
-          if (frozenModes[providerKey(provider)] !== ProviderDispatchModes.batch) continue
+          if (ownValue(existingRun.providerDispatchModes, providerKey(provider)) !== ProviderDispatchModes.batch) continue
           if (adapterSupportsBatch(provider.adapter)) batchProviders.add(provider.adapter.name)
           else log.warn('run.batch-unsupported', { runId, provider: provider.adapter.name })
         }
@@ -1496,7 +1495,7 @@ export class JobRunner {
           const providerName = provider as ProviderName
           const dispatched = providerDispatchCounts.get(providerName) ?? 0
           // A skipped provider's slots stay missing on purpose; its skip says why.
-          if (dispatched >= units.length || providerErrors.has(providerName) || providerName in skipped) continue
+          if (dispatched >= units.length || providerErrors.has(providerName) || Object.hasOwn(skipped, providerName)) continue
           providerErrors.set(
             providerName,
             planIneligibleProviders.has(providerName)
@@ -1923,7 +1922,7 @@ export class JobRunner {
             .where(and(eq(providerBatchRequests.batchId, batch.id), inArray(providerBatchRequests.outcome, [...UNRECORDED_OUTCOMES])))
             .orderBy(asc(providerBatchRequests.executionId))
             .all()
-          const first = unrecorded[0]
+          const first = unrecorded.at(0)
           if (first) {
             add(batch.provider, `Batch answers not recorded: ${unrecorded.length} of ${batch.requestCount}. First: ${first.error ?? first.outcome}`)
           }
@@ -2811,14 +2810,14 @@ export class JobRunner {
         // The run's error names only providers that still have gaps. A
         // provider this fill tried carries its new reason; any other keeps
         // its original entry untouched, raw detail included.
-        const previous = parseRunError(parent?.error)?.providers ?? {}
-        const fresh = buildProviderRunError(input.providerErrors).providers ?? {}
+        const previous = parseRunError(parent?.error)?.providers
+        const fresh = buildProviderRunError(input.providerErrors).providers
         const remaining = new Map<string, number>()
         for (const slot of state.missing) remaining.set(slot.provider, (remaining.get(slot.provider) ?? 0) + 1)
-        const providers: Record<string, RunProviderErrorDto> = {}
-        for (const [provider, count] of remaining) {
-          providers[provider] = fresh[provider] ?? previous[provider] ?? { message: `Expected measurements not run yet: ${count}.` }
-        }
+        const providers = Object.fromEntries<RunProviderErrorDto>([...remaining].map(([provider, count]) => [
+          provider,
+          ownValue(fresh, provider) ?? ownValue(previous, provider) ?? { message: `Expected measurements not run yet: ${count}.` },
+        ]))
         txDb.update(runs)
           .set({ error: serializeRunError({ providers }) })
           .where(and(eq(runs.id, input.runId), eq(runs.status, 'partial')))
