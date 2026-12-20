@@ -1,9 +1,7 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { competitors, createClient, projects, queries as queriesTable, runs, querySnapshots } from '@canonry/canonry-db'
 import type { VisibilityStatsDto } from '@canonry/canonry-contracts'
@@ -32,55 +30,29 @@ function snap(over: Partial<VisibilityStatsSnapshotInput>): VisibilityStatsSnaps
 }
 
 describe('computeVisibilityStats (pure)', () => {
-  it('counts mentioned only when answerMentioned === true; null is excluded from checked, false is checked-not-mentioned', () => {
+  it('keeps citation and mention independent across checked and unchecked queries', () => {
+    const otherQuery = { queryId: 'q2', queryText: 'how to optimize for AI search' }
     const snapshots = [
-      snap({ answerMentioned: true }),
-      snap({ answerMentioned: false }),
-      snap({ answerMentioned: null }),
+      snap({ citationState: 'cited', answerMentioned: false }),
+      snap({ citationState: 'not-cited', answerMentioned: true }),
+      snap({ citationState: 'cited', answerMentioned: true }),
+      snap({ citationState: 'not-cited', answerMentioned: false }),
+      snap({ citationState: 'cited', answerMentioned: false }),
+      snap({ ...otherQuery, citationState: 'cited', answerMentioned: null }),
+      snap({ ...otherQuery, citationState: 'not-cited', answerMentioned: null }),
+      snap({ ...otherQuery, citationState: 'not-cited', answerMentioned: true }),
+      snap({ ...otherQuery, citationState: 'not-cited', answerMentioned: false }),
     ]
     const { totals, queries } = computeVisibilityStats({ queries: Q, snapshots, groupBy: null })
-    // total counts every snapshot; checked excludes the null; mentioned counts only true.
-    expect(totals.total).toBe(3)
-    expect(totals.checked).toBe(2) // true + false, NOT the null
-    expect(totals.mentioned).toBe(1) // only the true
-    // mentionRate is over checked (2), NOT total (3): 1/2 = 0.5
-    expect(totals.mentionRate).toBe(0.5)
-    expect(queries).toHaveLength(1)
-    expect(queries[0]!.checked).toBe(2)
-    expect(queries[0]!.mentioned).toBe(1)
-    expect(queries[0]!.mentionRate).toBe(0.5)
-  })
-
-  it('keeps mention (answer text) and cited (source list) independent', () => {
-    const snapshots = [
-      snap({ citationState: 'cited', answerMentioned: false }), // cited, not mentioned
-      snap({ citationState: 'not-cited', answerMentioned: true }), // mentioned, not cited
-      snap({ citationState: 'cited', answerMentioned: true }), // both
-      snap({ citationState: 'not-cited', answerMentioned: false }), // neither
-    ]
-    const { totals } = computeVisibilityStats({ queries: Q, snapshots, groupBy: null })
-    expect(totals.total).toBe(4)
-    expect(totals.checked).toBe(4)
-    expect(totals.cited).toBe(2) // independent of mention
-    expect(totals.mentioned).toBe(2) // independent of citation
-    expect(totals.citedRate).toBe(0.5) // cited / total
-    expect(totals.mentionRate).toBe(0.5) // mentioned / checked
-  })
-
-  it('citedRate uses total as the denominator (citation is always checked)', () => {
-    // 1 cited of 4 total, but only 2 checked for mention.
-    const snapshots = [
-      snap({ citationState: 'cited', answerMentioned: null }),
-      snap({ citationState: 'not-cited', answerMentioned: null }),
-      snap({ citationState: 'not-cited', answerMentioned: true }),
-      snap({ citationState: 'not-cited', answerMentioned: false }),
-    ]
-    const { totals } = computeVisibilityStats({ queries: Q, snapshots, groupBy: null })
-    expect(totals.cited).toBe(1)
-    expect(totals.total).toBe(4)
-    expect(totals.citedRate).toBe(0.25) // 1/4 — denominator is total, not checked
-    expect(totals.checked).toBe(2)
-    expect(totals.mentionRate).toBe(0.5) // 1/2
+    expect(queries).toMatchObject([
+      { queryId: 'q1', total: 5, checked: 5, mentioned: 2, cited: 3, mentionRate: 0.4, citedRate: 0.6 },
+      { queryId: 'q2', total: 4, checked: 2, mentioned: 1, cited: 1, mentionRate: 0.5, citedRate: 0.25 },
+    ])
+    // Three of seven checked answers mention the brand. All nine could cite it.
+    expect(totals).toEqual({
+      total: 9, citationNotMeasured: 0, checked: 7, mentioned: 3, cited: 4,
+      mentionRate: 0.42857143, citedRate: 0.44444444,
+    })
   })
 
   it('leaves answers from an engine without sources out of the cited denominator, never the mention one', () => {
@@ -264,7 +236,6 @@ describe('computeVisibilityStats (pure)', () => {
 interface Ctx {
   app: ReturnType<typeof Fastify>
   db: ReturnType<typeof createClient>
-  tmpDir: string
   projectId: string
   q1: string
   q2: string
@@ -329,8 +300,7 @@ function seedRun(opts: {
 }
 
 function buildCtx(): Ctx {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-vis-stats-'))
-  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  const db = createTestDatabase()
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
 
@@ -355,7 +325,7 @@ function buildCtx(): Ctx {
   db.insert(queriesTable).values({ id: q1, projectId, query: 'best AEO platform', createdAt: iso(30) }).run()
   db.insert(queriesTable).values({ id: q2, projectId, query: 'AI search optimization', createdAt: iso(30) }).run()
 
-  return { app, db, tmpDir, projectId, q1, q2 }
+  return { app, db, projectId, q1, q2 }
 }
 
 async function getStats(qs = ''): Promise<{ status: number; body: VisibilityStatsDto & { error?: unknown } }> {
@@ -364,39 +334,55 @@ async function getStats(qs = ''): Promise<{ status: number; body: VisibilityStat
 }
 
 describe('GET /projects/:name/visibility-stats', () => {
-  beforeEach(() => {
+  beforeAll(() => {
     ctx = buildCtx()
   })
-  afterEach(async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-  })
+  useSharedRouteFixture(() => ctx)
 
-  it('aggregates across multiple runs into a per-query sample', async () => {
-    seedRun({
-      createdAt: iso(5),
-      snapshots: [
-        { queryId: ctx.q1, queryText: 'best AEO platform', provider: 'openai', cited: true, mentioned: true },
-      ],
+  it('filters eligible runs before taking the latest N or an inclusive UTC day', async () => {
+    const answer = (cited: boolean, mentioned: boolean) => ({
+      queryId: ctx.q1, queryText: 'best AEO platform', provider: 'openai', cited, mentioned,
+      answerText: mentioned ? 'Vis Stats' : 'Other',
     })
-    seedRun({
-      createdAt: iso(3),
-      snapshots: [
-        { queryId: ctx.q1, queryText: 'best AEO platform', provider: 'openai', cited: false, mentioned: false },
-      ],
-    })
+    seedRun({ createdAt: iso(4), snapshots: [answer(true, true)] })
+    seedRun({ createdAt: '2026-06-08T15:30:00.000Z', status: 'partial', snapshots: [answer(true, false)] })
+    seedRun({ createdAt: '2026-06-08T23:59:59.999Z', snapshots: [answer(false, true)] })
+    seedRun({ createdAt: '2026-06-09T00:00:00.000Z', snapshots: [answer(false, false)] })
+    // A filter applied after slicing would let these newer runs crowd out the good ones.
+    seedRun({ createdAt: iso(0), kind: 'gsc-sync', snapshots: [] })
+    seedRun({ createdAt: iso(0), status: 'failed', snapshots: [answer(true, true)] })
+    seedRun({ createdAt: iso(0), status: 'queued', snapshots: [] })
+    seedRun({ createdAt: iso(0), trigger: 'probe', snapshots: [answer(true, true)] })
+
     const { status, body } = await getStats()
     expect(status).toBe(200)
     expect(body.project).toBe('vis-stats')
-    expect(body.window.runCount).toBe(2)
-    expect(body.groupBy).toBeUndefined() // omitted (not null) when no breakdown requested
-    const q = body.queries.find((x) => x.query === 'best AEO platform')!
-    expect(q.total).toBe(2)
-    expect(q.checked).toBe(2)
-    expect(q.cited).toBe(1)
-    expect(q.mentioned).toBe(1)
-    expect(q.citedRate).toBe(0.5)
-    expect(q.mentionRate).toBe(0.5)
+    expect(body.window.runCount).toBe(4)
+    expect(body.groupBy).toBeUndefined()
+    expect(body.shareOfVoice).toBeUndefined()
+    expect(body.queries).toMatchObject([{
+      query: 'best AEO platform', total: 4, checked: 4, mentioned: 2, cited: 2, mentionRate: 0.5, citedRate: 0.5,
+    }])
+
+    const all = (await getStats('?lastRuns=10')).body
+    expect(all.window).toMatchObject({ lastRuns: 10, runCount: 4 })
+    expect(all.queries).toEqual(body.queries)
+
+    const latest = (await getStats('?lastRuns=2')).body
+    expect(latest.window).toMatchObject({ lastRuns: 2, runCount: 2 })
+    expect(latest.queries).toMatchObject([{
+      total: 2, mentioned: 1, cited: 0, firstObserved: '2026-06-08T23:59:59.999Z', lastObserved: '2026-06-09T00:00:00.000Z',
+    }])
+
+    const since = '2026-06-08T23:59:59.999Z'
+    const recent = (await getStats(`?since=${encodeURIComponent(since)}`)).body
+    expect(recent.window).toMatchObject({ since, runCount: 2 })
+    expect(recent.queries).toEqual(latest.queries)
+
+    const june8 = (await getStats('?since=2026-06-08&until=2026-06-08')).body
+    expect(june8.window.runCount).toBe(2)
+    expect(june8.totals).toMatchObject({ total: 2, cited: 1, mentioned: 1 })
+    expect(june8.queries).toMatchObject([{ firstObserved: '2026-06-08T15:30:00.000Z', lastObserved: since }])
   })
 
   it('splits the totals by query class from the project\'s brand names, whatever queryClass asks', async () => {
@@ -433,72 +419,6 @@ describe('GET /projects/:name/visibility-stats', () => {
     expect(body.totals).toMatchObject({ total: 0, citationNotMeasured: 0, checked: 0, mentioned: 0, cited: 0, mentionRate: null, citedRate: null })
   })
 
-  it('filters by since/until on run createdAt', async () => {
-    seedRun({ createdAt: iso(10), snapshots: [{ queryId: ctx.q1, queryText: 'best AEO platform', provider: 'openai', cited: true, mentioned: true }] })
-    seedRun({ createdAt: iso(2), snapshots: [{ queryId: ctx.q1, queryText: 'best AEO platform', provider: 'openai', cited: false, mentioned: false }] })
-    // window that includes only the recent (iso(2)) run
-    const { body } = await getStats(`?since=${encodeURIComponent(iso(4))}`)
-    expect(body.window.runCount).toBe(1)
-    expect(body.window.since).toBe(iso(4))
-    const q = body.queries[0]!
-    expect(q.total).toBe(1)
-    expect(q.cited).toBe(0) // only the not-cited recent run
-  })
-
-  it('includes runs from the whole UTC day when until is a date-only value', async () => {
-    // Mid-afternoon run: a bare-midnight `until` bound would wrongly drop it.
-    seedRun({
-      createdAt: '2026-06-08T15:30:00.000Z',
-      snapshots: [{ queryId: ctx.q1, queryText: 'best AEO platform', provider: 'openai', cited: true, mentioned: true }],
-    })
-    // A date-only `until` on the SAME day must include the afternoon run.
-    const included = await getStats('?until=2026-06-08')
-    expect(included.body.window.runCount).toBe(1)
-    expect(included.body.totals.cited).toBe(1)
-    // The prior day still excludes it.
-    const excluded = await getStats('?until=2026-06-07')
-    expect(excluded.body.window.runCount).toBe(0)
-  })
-
-  it('treats the date-only until bound as the exact end of the UTC day', async () => {
-    // Last representable instant of the day — must be included.
-    seedRun({
-      createdAt: '2026-06-08T23:59:59.999Z',
-      snapshots: [{ queryId: ctx.q1, queryText: 'best AEO platform', provider: 'openai', cited: true, mentioned: true }],
-    })
-    // First instant of the next day — must be excluded.
-    seedRun({
-      createdAt: '2026-06-09T00:00:00.000Z',
-      snapshots: [{ queryId: ctx.q1, queryText: 'best AEO platform', provider: 'openai', cited: false, mentioned: false }],
-    })
-    const { body } = await getStats('?until=2026-06-08')
-    expect(body.window.runCount).toBe(1)
-    expect(body.totals.total).toBe(1)
-    expect(body.totals.cited).toBe(1)
-  })
-
-  it('lastRuns selects the most recent N answer-visibility runs', async () => {
-    seedRun({ createdAt: iso(9), snapshots: [{ queryId: ctx.q1, queryText: 'best AEO platform', provider: 'openai', cited: true, mentioned: true }] })
-    seedRun({ createdAt: iso(6), snapshots: [{ queryId: ctx.q1, queryText: 'best AEO platform', provider: 'openai', cited: true, mentioned: true }] })
-    seedRun({ createdAt: iso(1), snapshots: [{ queryId: ctx.q1, queryText: 'best AEO platform', provider: 'openai', cited: false, mentioned: false }] })
-    const { body } = await getStats('?lastRuns=2')
-    expect(body.window.lastRuns).toBe(2)
-    expect(body.window.runCount).toBe(2)
-    const q = body.queries[0]!
-    // last 2 runs = iso(6) cited + iso(1) not-cited → 1 of 2 cited
-    expect(q.total).toBe(2)
-    expect(q.cited).toBe(1)
-  })
-
-  it('lastRuns larger than the available run count returns every run', async () => {
-    seedRun({ createdAt: iso(4), snapshots: [{ queryId: ctx.q1, queryText: 'best AEO platform', provider: 'openai', cited: true, mentioned: true }] })
-    seedRun({ createdAt: iso(2), snapshots: [{ queryId: ctx.q1, queryText: 'best AEO platform', provider: 'openai', cited: false, mentioned: false }] })
-    const { body } = await getStats('?lastRuns=10')
-    expect(body.window.lastRuns).toBe(10)
-    expect(body.window.runCount).toBe(2) // only 2 exist — no overflow
-    expect(body.queries[0]!.total).toBe(2)
-  })
-
   it('groupBy=provider returns per-provider counts that sum to pooled (route level)', async () => {
     seedRun({
       createdAt: iso(2),
@@ -520,18 +440,6 @@ describe('GET /projects/:name/visibility-stats', () => {
     expect(body.groupBy).toBe('provider')
     expect(body.byProvider).toEqual([]) // present-but-empty, not omitted
     expect(body.queries).toEqual([])
-  })
-
-  it('excludes non-answer-visibility runs (e.g. gsc-sync) from the run set', async () => {
-    seedRun({ createdAt: iso(2), kind: 'gsc-sync', snapshots: [] })
-    const { body } = await getStats()
-    expect(body.window.runCount).toBe(0)
-  })
-
-  it('excludes queued/failed runs (only completed/partial count)', async () => {
-    seedRun({ createdAt: iso(2), status: 'failed', snapshots: [{ queryId: ctx.q1, queryText: 'best AEO platform', provider: 'openai', cited: true, mentioned: true }] })
-    const { body } = await getStats()
-    expect(body.window.runCount).toBe(0)
   })
 
   it('rejects combining lastRuns with since/until, with a descriptive message', async () => {
@@ -717,15 +625,6 @@ describe('GET /projects/:name/visibility-stats', () => {
       competitorMentions: 0,
       snapshotsWithAnswerText: 1,
     })
-  })
-
-  it('shareOfVoice is omitted from the response unless requested', async () => {
-    seedRun({
-      createdAt: iso(5),
-      snapshots: [{ queryId: ctx.q1, queryText: 'best AEO platform', provider: 'openai', cited: false, mentioned: true, answerText: 'brand' }],
-    })
-    const { body } = await getStats('')
-    expect(body.shareOfVoice).toBeUndefined()
   })
 
   it('reads stored answers without sources as not measured and leaves a probe run out', async () => {

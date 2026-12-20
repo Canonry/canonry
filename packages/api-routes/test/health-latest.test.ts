@@ -1,20 +1,17 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
-import { beforeEach, expect, test } from 'vitest'
+import { beforeAll, expect, test } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { createClient, projects, healthSnapshots } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 import type { HealthSnapshotDto } from '@canonry/canonry-contracts'
 
 function buildApp() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-health-latest-'))
-  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  const db = createTestDatabase()
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
-  return { app, db, tmpDir }
+  return { app, db }
 }
 
 function insertProject(db: ReturnType<typeof createClient>, name: string) {
@@ -35,17 +32,15 @@ function insertProject(db: ReturnType<typeof createClient>, name: string) {
 
 let ctx: ReturnType<typeof buildApp>
 
-beforeEach(() => {
+beforeAll(async () => {
   ctx = buildApp()
-  return async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-  }
+  await ctx.app.ready()
 })
+
+useSharedRouteFixture(() => ctx)
 
 test('returns 200 with no-data sentinel when no health snapshot exists', async () => {
   const projectId = insertProject(ctx.db, 'fresh')
-  await ctx.app.ready()
 
   const res = await ctx.app.inject({ method: 'GET', url: '/api/v1/projects/fresh/health/latest' })
   expect(res.statusCode).toBe(200)
@@ -81,7 +76,6 @@ test('returns 200 with status:"ready" when a snapshot exists', async () => {
     providerBreakdown: { gemini: { citedRate: 0.5, mentionRate: 0.3, cited: 5, mentioned: 3, total: 10 } },
     createdAt: '2026-04-27T00:00:00Z',
   }).run()
-  await ctx.app.ready()
 
   const res = await ctx.app.inject({ method: 'GET', url: '/api/v1/projects/has-data/health/latest' })
   expect(res.statusCode).toBe(200)
@@ -113,7 +107,6 @@ test('reads a snapshot none of whose pairs carried sources as not measured, neve
     providerBreakdown: { local: { citedRate: null, mentionRate: 0.4, cited: 0, mentioned: 2, total: 5, citationNotMeasured: 5 } },
     createdAt: '2026-11-01T00:00:00Z',
   }).run()
-  await ctx.app.ready()
 
   const res = await ctx.app.inject({ method: 'GET', url: '/api/v1/projects/local-only/health/latest' })
   const body = JSON.parse(res.body) as HealthSnapshotDto
@@ -143,7 +136,6 @@ test('coalesces a legacy row with NULL mention columns to 0 instead of crashing'
     providerBreakdown: { gemini: { citedRate: 0.6, cited: 6, total: 10 } } as never,
     createdAt: '2026-04-20T00:00:00Z',
   }).run()
-  await ctx.app.ready()
 
   const res = await ctx.app.inject({ method: 'GET', url: '/api/v1/projects/legacy-row/health/latest' })
   expect(res.statusCode).toBe(200)
@@ -161,7 +153,6 @@ test('coalesces a legacy row with NULL mention columns to 0 instead of crashing'
 })
 
 test('still returns 404 when the project itself does not exist', async () => {
-  await ctx.app.ready()
   const res = await ctx.app.inject({ method: 'GET', url: '/api/v1/projects/missing/health/latest' })
   expect(res.statusCode).toBe(404)
   expect(JSON.parse(res.body).error.code).toBe('NOT_FOUND')
@@ -209,7 +200,6 @@ test('aggregates healthSnapshots across the latest fan-out group when a multi-lo
     },
   ]).run()
 
-  await ctx.app.ready()
   const res = await ctx.app.inject({ method: 'GET', url: '/api/v1/projects/multi-loc-health/health/latest' })
   expect(res.statusCode).toBe(200)
   const body = JSON.parse(res.body) as HealthSnapshotDto
@@ -263,7 +253,6 @@ test('aggregates a fan-out group over the pairs whose sources were checked (mixe
       createdAt,
     },
   ]).run()
-  await ctx.app.ready()
 
   const body = JSON.parse((await ctx.app.inject({ method: 'GET', url: '/api/v1/projects/multi-loc-local/health/latest' })).body) as HealthSnapshotDto
   // Cited: 3 of the 8 checked pairs; the 8 Local pairs are out.

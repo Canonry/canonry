@@ -1,7 +1,4 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import crypto from 'node:crypto'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { projects, gbpLocations, type DatabaseClient } from '@canonry/canonry-db'
@@ -12,7 +9,6 @@ import type { GoogleConnectionStore } from '../src/google.js'
 const check = PLACES_CHECK_BY_ID['gbp.places.api-key']!
 const project: ProjectInfo = { id: 'p1', name: 'hotels', canonicalDomain: 'hotels.example.com', displayName: 'Hotels' }
 
-let tmpDir: string
 let db: DatabaseClient
 
 function seedLocation(opts: { locationName: string; selected: boolean; placeId: string | null }) {
@@ -55,8 +51,7 @@ function ctx(overrides: Partial<DoctorContext>): DoctorContext {
 }
 
 beforeEach(() => {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'doctor-places-'))
-  db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  db = createTestDatabase()
   const now = new Date().toISOString()
   db.insert(projects).values({
     id: project.id, name: project.name, displayName: project.displayName, canonicalDomain: project.canonicalDomain,
@@ -64,7 +59,7 @@ beforeEach(() => {
     defaultLocation: null, autoExtractBacklinks: 0, configSource: 'cli', configRevision: 1, createdAt: now, updatedAt: now,
   }).run()
 })
-afterEach(() => { fs.rmSync(tmpDir, { recursive: true, force: true }) })
+afterEach(() => { db.$client.close() })
 
 describe('gbp.places.api-key', () => {
   it('skipped when no project context', async () => {

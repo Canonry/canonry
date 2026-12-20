@@ -1,9 +1,7 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify, { type FastifyInstance } from 'fastify'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import { z } from 'zod'
 import {
   canonicalMeasurementPlanV2Json,
@@ -32,7 +30,6 @@ const PROJECT_ID = 'project-northstar'
 // A read-only key: the workspace read carries no write gate.
 const READ_KEY = 'cnry_tracking_scope_reader'
 
-let directory: string
 let db: DatabaseClient
 let app: FastifyInstance
 
@@ -120,9 +117,8 @@ async function read(pathName: string): Promise<Record<string, unknown>> {
   return response.json() as Record<string, unknown>
 }
 
-beforeEach(async () => {
-  directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-tracking-scope-options-'))
-  db = createTestDatabase(path.join(directory, 'test.db'))
+beforeAll(async () => {
+  db = createTestDatabase()
   db.insert(projects).values({
     id: PROJECT_ID, name: 'northstar', displayName: 'Northstar', canonicalDomain: 'northstar.example',
     ownedDomains: [], aliases: [], country: 'US', language: 'en', providers: [], providerModels: {},
@@ -137,10 +133,7 @@ beforeEach(async () => {
   await app.ready()
 })
 
-afterEach(async () => {
-  await app.close()
-  fs.rmSync(directory, { recursive: true, force: true })
-})
+useSharedRouteFixture(() => ({ app, db }))
 
 describe('query tracking workspace scope options', () => {
   it('builds Advanced options from the active plan with exact distinct counts and no market links', async () => {

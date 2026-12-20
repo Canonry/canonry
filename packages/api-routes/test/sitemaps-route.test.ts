@@ -1,7 +1,4 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { createTestDatabase } from '../../db/test/fixture.js'
@@ -15,7 +12,6 @@ import type { GoogleConnectionRecord, GoogleConnectionStore } from '../src/googl
 const SITE = 'https://sm.example'
 let app: ReturnType<typeof Fastify>
 let db: ReturnType<typeof createClient>
-let tmp: string
 let projectId: string
 
 function googleStore(propertyId: string): GoogleConnectionStore {
@@ -43,8 +39,7 @@ function scan(createdAt: string, sources: string[][], options: { status?: string
 }
 
 beforeEach(() => {
-  tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-sitemaps-route-'))
-  db = createTestDatabase(path.join(tmp, 'test.db'))
+  db = createTestDatabase()
   projectId = crypto.randomUUID()
   db.insert(projects).values({ id: projectId, name: 'sm', displayName: 'sm', canonicalDomain: 'sm.example', country: 'US', language: 'en', providers: [], locations: [], createdAt: '2026-10-01T00:00:00.000Z', updatedAt: '2026-10-01T00:00:00.000Z' }).run()
   app = Fastify()
@@ -58,7 +53,7 @@ beforeEach(() => {
     },
   })
 })
-afterEach(async () => { await app.close(); db.$client.close(); fs.rmSync(tmp, { recursive: true, force: true }) })
+afterEach(async () => { await app.close(); db.$client.close() })
 
 const read = async () => {
   const res = await app.inject('/api/v1/projects/sm/sitemaps')

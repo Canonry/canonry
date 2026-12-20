@@ -1,9 +1,7 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   aiReferralEventsHourly,
@@ -33,11 +31,10 @@ const GA_ANCHOR = '2026-07-22'
 const GSC_ANCHOR = '2026-07-20'
 
 function buildApp() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-organic-native-'))
-  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  const db = createTestDatabase()
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
-  return { app, db, tmpDir }
+  return { app, db }
 }
 
 type Context = ReturnType<typeof buildApp> & {
@@ -451,17 +448,14 @@ function captureStatements(sqlite: import('better-sqlite3').Database): {
 describe('organic evidence native measurement reconciliation', () => {
   let ctx: Context
 
-  beforeEach(async () => {
+  beforeAll(async () => {
     const base = buildApp()
     const ids = seedProject(base)
     ctx = { ...base, ...ids }
     await ctx.app.ready()
   })
 
-  afterEach(async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-  })
+  useSharedRouteFixture(() => ctx)
 
   it('makes native measurement authoritative without synthesizing an Other channel', async () => {
     seedNativeMeasurement(ctx)

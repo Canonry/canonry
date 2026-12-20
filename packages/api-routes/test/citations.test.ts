@@ -1,9 +1,7 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
-import { beforeEach, expect, test } from 'vitest'
+import { beforeAll, expect, test } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   createClient,
@@ -17,11 +15,10 @@ import { apiRoutes } from '../src/index.js'
 import type { CitationVisibilityResponse } from '@canonry/canonry-contracts'
 
 function buildApp() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-citations-'))
-  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  const db = createTestDatabase()
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
-  return { app, db, tmpDir }
+  return { app, db }
 }
 
 function insertProject(db: ReturnType<typeof createClient>, name: string, providers: string[] = []) {
@@ -100,23 +97,20 @@ function insertSnapshot(
 
 let ctx: ReturnType<typeof buildApp>
 
-beforeEach(() => {
+beforeAll(async () => {
   ctx = buildApp()
-  return async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-  }
+  await ctx.app.ready()
 })
 
+useSharedRouteFixture(() => ctx)
+
 test('404 when project does not exist', async () => {
-  await ctx.app.ready()
   const res = await ctx.app.inject({ method: 'GET', url: '/api/v1/projects/missing/citations/visibility' })
   expect(res.statusCode).toBe(404)
 })
 
 test('no-data sentinel with reason "no-queries" when project has no queries', async () => {
   insertProject(ctx.db, 'empty', ['gemini'])
-  await ctx.app.ready()
   const res = await ctx.app.inject({ method: 'GET', url: '/api/v1/projects/empty/citations/visibility' })
   expect(res.statusCode).toBe(200)
   const body = JSON.parse(res.body) as CitationVisibilityResponse
@@ -128,7 +122,6 @@ test('no-data sentinel with reason "no-queries" when project has no queries', as
 test('no-data sentinel with reason "no-runs-yet" when project has queries but no runs', async () => {
   const projectId = insertProject(ctx.db, 'fresh', ['gemini'])
   insertQuery(ctx.db, projectId, 'best CRM')
-  await ctx.app.ready()
   const res = await ctx.app.inject({ method: 'GET', url: '/api/v1/projects/fresh/citations/visibility' })
   expect(res.statusCode).toBe(200)
   const body = JSON.parse(res.body) as CitationVisibilityResponse
@@ -156,7 +149,6 @@ test('ready response computes coverage from latest snapshot per (query × provid
   insertSnapshot(ctx.db, { runId: newRun, queryId: qB, provider: 'gemini', citationState: 'not-cited', answerMentioned: false, createdAt: '2026-04-28T00:00:01Z' })
   insertSnapshot(ctx.db, { runId: newRun, queryId: qB, provider: 'claude', citationState: 'not-cited', answerMentioned: false, createdAt: '2026-04-28T00:00:01Z' })
 
-  await ctx.app.ready()
   const res = await ctx.app.inject({ method: 'GET', url: '/api/v1/projects/live/citations/visibility' })
   expect(res.statusCode).toBe(200)
   const body = JSON.parse(res.body) as CitationVisibilityResponse
@@ -197,7 +189,6 @@ test('uses observed providers when project.providers is empty', async () => {
   const run = insertRun(ctx.db, projectId, '2026-04-28T00:00:00Z')
   insertSnapshot(ctx.db, { runId: run, queryId: q, provider: 'perplexity', citationState: 'cited', answerMentioned: false, createdAt: '2026-04-28T00:00:01Z' })
 
-  await ctx.app.ready()
   const res = await ctx.app.inject({ method: 'GET', url: '/api/v1/projects/no-config/citations/visibility' })
   const body = JSON.parse(res.body) as CitationVisibilityResponse
   expect(body.summary.providersConfigured).toBe(1)
@@ -235,7 +226,6 @@ test('competitor gaps lists not-cited queries where a configured competitor appe
     createdAt: '2026-04-28T00:00:01Z',
   })
 
-  await ctx.app.ready()
   const res = await ctx.app.inject({ method: 'GET', url: '/api/v1/projects/gaps/citations/visibility' })
   const body = JSON.parse(res.body) as CitationVisibilityResponse
 
@@ -266,7 +256,6 @@ test('a competitor present only in competitorOverlap does NOT create a citation 
     createdAt: '2026-04-28T00:00:01Z',
   })
 
-  await ctx.app.ready()
   const res = await ctx.app.inject({ method: 'GET', url: '/api/v1/projects/overlap-only/citations/visibility' })
   const body = JSON.parse(res.body) as CitationVisibilityResponse
   expect(body.competitorGaps).toHaveLength(0)
@@ -288,7 +277,6 @@ test('the same competitor DOES create a citation gap once it appears in citedDom
     createdAt: '2026-04-28T00:00:01Z',
   })
 
-  await ctx.app.ready()
   const res = await ctx.app.inject({ method: 'GET', url: '/api/v1/projects/cited-rival/citations/visibility' })
   const body = JSON.parse(res.body) as CitationVisibilityResponse
   expect(body.competitorGaps).toHaveLength(1)
@@ -308,7 +296,6 @@ test('does not surface a gap when project has no configured competitors', async 
     createdAt: '2026-04-28T00:00:01Z',
   })
 
-  await ctx.app.ready()
   const res = await ctx.app.inject({ method: 'GET', url: '/api/v1/projects/no-comp/citations/visibility' })
   const body = JSON.parse(res.body) as CitationVisibilityResponse
   expect(body.competitorGaps).toHaveLength(0)
@@ -331,7 +318,6 @@ test('cross-tab buckets are mutually exclusive over queries with snapshots', asy
   insertSnapshot(ctx.db, { runId: run, queryId: qMentionedOnly, provider: 'gemini', citationState: 'not-cited', answerMentioned: true, createdAt: '2026-04-28T00:00:01Z' })
   insertSnapshot(ctx.db, { runId: run, queryId: qInvisible, provider: 'gemini', citationState: 'not-cited', answerMentioned: false, createdAt: '2026-04-28T00:00:01Z' })
 
-  await ctx.app.ready()
   const res = await ctx.app.inject({ method: 'GET', url: '/api/v1/projects/crosstab/citations/visibility' })
   const body = JSON.parse(res.body) as CitationVisibilityResponse
 
@@ -359,7 +345,6 @@ test('cited-and-mentioned bucket counts a query when different engines provide e
   insertSnapshot(ctx.db, { runId: run, queryId: q, provider: 'gemini', citationState: 'cited', answerMentioned: false, createdAt: '2026-04-28T00:00:01Z' })
   insertSnapshot(ctx.db, { runId: run, queryId: q, provider: 'openai', citationState: 'not-cited', answerMentioned: true, createdAt: '2026-04-28T00:00:01Z' })
 
-  await ctx.app.ready()
   const res = await ctx.app.inject({ method: 'GET', url: '/api/v1/projects/split-signals/citations/visibility' })
   const body = JSON.parse(res.body) as CitationVisibilityResponse
 
@@ -387,7 +372,6 @@ test('an engine that returns no sources is not measured for citation, never coun
   const probe = insertRun(ctx.db, projectId, '2026-04-29T00:00:00Z', 'probe')
   insertSnapshot(ctx.db, { runId: probe, queryId: qLocalOnly, provider: 'gemini', citationState: 'cited', retrievalStatus: 'used', answerMentioned: true, createdAt: '2026-04-29T00:00:01Z' })
 
-  await ctx.app.ready()
   const res = await ctx.app.inject({ method: 'GET', url: '/api/v1/projects/with-local/citations/visibility' })
   const body = JSON.parse(res.body) as CitationVisibilityResponse
 
@@ -418,7 +402,6 @@ test('legacy snapshots with null answer_mentioned count as not mentioned', async
   const run = insertRun(ctx.db, projectId, '2026-04-28T00:00:00Z')
   insertSnapshot(ctx.db, { runId: run, queryId: q, provider: 'gemini', citationState: 'cited', answerMentioned: null, createdAt: '2026-04-28T00:00:01Z' })
 
-  await ctx.app.ready()
   const res = await ctx.app.inject({ method: 'GET', url: '/api/v1/projects/legacy/citations/visibility' })
   const body = JSON.parse(res.body) as CitationVisibilityResponse
 
@@ -446,7 +429,6 @@ test('competitor matching normalizes www. and protocol on both sides', async () 
     createdAt: '2026-04-28T00:00:01Z',
   })
 
-  await ctx.app.ready()
   const res = await ctx.app.inject({ method: 'GET', url: '/api/v1/projects/normalize/citations/visibility' })
   const body = JSON.parse(res.body) as CitationVisibilityResponse
   expect(body.competitorGaps).toHaveLength(1)
@@ -470,7 +452,6 @@ test('selects only the latest non-probe snapshot per (query, provider) across hi
     competitorOverlap: [], recommendedCompetitors: [], createdAt: '2026-04-28T00:00:02Z',
   }).run()
 
-  await ctx.app.ready()
   const res = await ctx.app.inject({ method: 'GET', url: '/api/v1/projects/latest-pair/citations/visibility' })
   const body = JSON.parse(res.body) as CitationVisibilityResponse
 

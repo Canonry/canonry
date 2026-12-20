@@ -1,8 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { createClient, projects, runs, gaDailyTotals, gscDailyTotals, gscDataWatermarks } from '@canonry/canonry-db'
 import {
@@ -57,7 +54,6 @@ function store(connected: Array<'ga4' | 'gsc'>): GoogleConnectionStore {
 }
 
 describe('data freshness checks', () => {
-  let tmp: string
   let db: ReturnType<typeof createClient>
   let project: ProjectInfo
 
@@ -94,12 +90,11 @@ describe('data freshness checks', () => {
   const gscCtx = () => ctx({ googleConnectionStore: store(['gsc']) })
 
   beforeEach(() => {
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'doctor-freshness-'))
-    db = createTestDatabase(path.join(tmp, 'test.db'))
+    db = createTestDatabase()
     const id = insertProject('client', 'client.example')
     project = { id, name: 'client', canonicalDomain: 'client.example', displayName: 'client' }
   })
-  afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }))
+  afterEach(() => { db.$client.close() })
 
   describe('ga.data.recent-data', () => {
     it('skips a deployment with no GA4 credential store, and a project that never connected', async () => {

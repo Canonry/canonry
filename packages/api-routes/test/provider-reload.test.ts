@@ -1,6 +1,3 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createTestDatabase } from '../../db/test/fixture.js'
@@ -15,8 +12,7 @@ afterEach(async () => {
 })
 
 async function harness(supported = true, liveRegistry = false) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-provider-reload-'))
-  const db = createTestDatabase(path.join(directory, 'test.db'))
+  const db = createTestDatabase()
   const now = new Date().toISOString()
   db.insert(projects).values({
     id: 'example', name: 'example', displayName: 'Example', canonicalDomain: 'example.com',
@@ -60,7 +56,6 @@ async function harness(supported = true, liveRegistry = false) {
   cleanups.push(async () => {
     await app.close()
     db.$client.close()
-    fs.rmSync(directory, { recursive: true, force: true })
   })
   return { app, reload, providers, providerSummary, outcomes }
 }

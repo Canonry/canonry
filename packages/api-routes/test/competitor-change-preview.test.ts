@@ -1,23 +1,19 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { auditLog, competitors, measurementPlans, measurementPlanVersions, projects, queries, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { canonicalMeasurementPlanV2Json, competitorChangePreviewResponseSchema, measurementPlanV2Schema } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 
 const NOW = '2026-08-20T12:00:00.000Z'
-let tmpDir: string
 let db: DatabaseClient
 let app: ReturnType<typeof Fastify>
 let callbackCounts: { aliases: number; rescan: number }
 
-beforeEach(async () => {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-competitor-change-preview-'))
-  db = createTestDatabase(path.join(tmpDir, 'test.db'))
+beforeAll(async () => {
+  db = createTestDatabase()
   db.insert(projects).values({
     id: 'project_preview', name: 'preview', displayName: 'Northwind', canonicalDomain: 'northwind.example',
     ownedDomains: [], country: 'US', language: 'en', providers: ['openai'], locations: [], createdAt: NOW, updatedAt: NOW,
@@ -35,7 +31,6 @@ beforeEach(async () => {
     answerMentioned: false, answerText: 'Newrival is another useful choice.', citedDomains: ['newrival.example'], citedUrls: null,
     captureStatus: 'complete', competitorOverlap: [], location: null, createdAt: NOW,
   }).run()
-  callbackCounts = { aliases: 0, rescan: 0 }
   app = Fastify()
   app.register(apiRoutes, {
     db,
@@ -46,9 +41,10 @@ beforeEach(async () => {
   await app.ready()
 })
 
-afterEach(async () => {
-  await app.close()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
+useSharedRouteFixture(() => ({ app, db }))
+
+beforeEach(() => {
+  callbackCounts = { aliases: 0, rescan: 0 }
 })
 
 describe('POST /api/v1/projects/:name/competitor-changes/preview', () => {

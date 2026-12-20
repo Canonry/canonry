@@ -1,6 +1,3 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { canonicalMeasurementPlanJson, compileMeasurementPlan, RunStatuses } from '@canonry/canonry-contracts'
 import { createTestDatabase } from '../../db/test/fixture.js'
@@ -21,12 +18,10 @@ const PROJECT_ID = 'proj_northstar'
 const HARBOR_URL = 'https://northstar.example/locations/harbor/details'
 const BAYSIDE_URL = 'https://northstar.example/locations/bayside/details'
 
-let directory: string
 let db: DatabaseClient
 
 beforeEach(() => {
-  directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-advanced-changes-'))
-  db = createTestDatabase(path.join(directory, 'test.db'))
+  db = createTestDatabase()
   db.insert(projects).values({
     id: PROJECT_ID, name: 'northstar', displayName: 'Northstar', canonicalDomain: 'northstar.example',
     country: 'US', language: 'en', createdAt: FIRST, updatedAt: FIRST,
@@ -35,7 +30,6 @@ beforeEach(() => {
 
 afterEach(() => {
   db.$client.close()
-  fs.rmSync(directory, { recursive: true, force: true })
 })
 
 type NearbyAnswers = Record<'openai' | 'gemini', PlanV2Answer>

@@ -1,7 +1,4 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { and, eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -54,9 +51,8 @@ afterEach(async () => {
 })
 
 function openDb(): DatabaseClient {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-case-identity-'))
-  const db = createTestDatabase(path.join(dir, 'test.db'))
-  cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const db = createTestDatabase()
+  cleanups.push(() => { db.$client.close() })
   const now = '2026-11-01T00:00:00.000Z'
   db.insert(projects).values({ id: PROJECT_ID, name: 'case', displayName: 'Case', canonicalDomain: 'case.example', country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
   db.insert(apiKeys).values({ id: crypto.randomUUID(), name: 'root', keyHash: hashApiKey(ROOT_KEY), keyPrefix: ROOT_KEY.slice(0, 9), scopes: ['*'], createdAt: now }).run()

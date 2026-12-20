@@ -10,12 +10,10 @@
  */
 
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { and, eq } from 'drizzle-orm'
 import Fastify, { type FastifyInstance } from 'fastify'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import {
   buildMeasurementExecutionIdentity,
   canonicalMeasurementPlanV2Json,
@@ -43,7 +41,6 @@ const IDENTITY = buildMeasurementExecutionIdentity({
   models: { openai: 'gpt-measurement', gemini: 'gemini-measurement' },
 }, 'a'.repeat(64))
 
-let directory: string
 let db: DatabaseClient
 let app: FastifyInstance
 let projectId: string
@@ -177,9 +174,8 @@ async function changes(query = ''): Promise<{ status: number; body: MeasurementC
   return { status: response.statusCode, body: response.json() as MeasurementChangesResponse }
 }
 
-beforeEach(async () => {
-  directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-measurement-cosmetic-continuity-'))
-  db = createTestDatabase(path.join(directory, 'test.db'))
+beforeAll(async () => {
+  db = createTestDatabase()
   projectId = crypto.randomUUID()
   db.insert(projects).values({
     id: projectId,
@@ -194,16 +190,16 @@ beforeEach(async () => {
     createdAt: NOW,
     updatedAt: NOW,
   }).run()
-  plan = measurementPlanV2Fixture()
 
   app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
   await app.ready()
 })
 
-afterEach(async () => {
-  await app.close()
-  fs.rmSync(directory, { recursive: true, force: true })
+useSharedRouteFixture(() => ({ app, db }))
+
+beforeEach(() => {
+  plan = measurementPlanV2Fixture()
 })
 
 describe('cosmetic-publish continuity', () => {

@@ -1,10 +1,8 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import {
   parseMeasurementRunManifestV1,
   triggerAllRunsResponseSchema,
@@ -26,7 +24,6 @@ import { hashApiKey } from '../src/auth.js'
 
 const ROOT_KEY = 'cnry_runner_root'
 
-let tmpDir: string
 let db: DatabaseClient
 let app: ReturnType<typeof Fastify>
 let tracked: Array<{ id: string; query: string }>
@@ -120,9 +117,8 @@ function publish(overrides: Partial<TestPlan> = {}, expectedActiveRevision: numb
   })
 }
 
-beforeEach(async () => {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-runner-stamp-'))
-  db = createTestDatabase(path.join(tmpDir, 'test.db'))
+beforeAll(async () => {
+  db = createTestDatabase()
   seedKey('root', ROOT_KEY, ['*'])
   app = Fastify()
   // A real server tells the routes which providers it can actually run; an
@@ -143,11 +139,7 @@ beforeEach(async () => {
   tracked = db.select({ id: queries.id, query: queries.query }).from(queries).all()
 })
 
-afterEach(async () => {
-  await app.close()
-  db.$client.close()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
-})
+useSharedRouteFixture(() => ({ app, db }))
 
 describe('measurement plan stamping at queue time', () => {
   it('stamps the active plan revision and its compiled manifest on a queued run', async () => {

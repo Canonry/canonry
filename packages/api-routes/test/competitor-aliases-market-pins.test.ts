@@ -1,6 +1,3 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { and, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -35,7 +32,6 @@ import { readMarketCompetitorPins, type MarketPinGroup } from '../src/plan-compe
 
 const NOW = '2026-10-01T12:00:00.000Z'
 
-let tmpDir: string
 let db: DatabaseClient
 let app: ReturnType<typeof Fastify>
 let competitorAliasHooks: string[]
@@ -50,8 +46,7 @@ const PROJECT = {
 }
 
 beforeEach(async () => {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'api-routes-competitor-alias-pins-'))
-  db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  db = createTestDatabase()
   competitorAliasHooks = []
   app = Fastify()
   app.register(apiRoutes, {
@@ -71,7 +66,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await app.close()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
+  db.$client.close()
 })
 
 /** A v2 plan whose one market (`regional`) pins `pins`. */

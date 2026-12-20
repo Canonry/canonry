@@ -1,7 +1,4 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -18,7 +15,6 @@ import type { ProjectRoutesOptions } from '../src/projects.js'
 
 const NOW = '2026-09-24T00:00:00.000Z'
 
-let tmpDir: string
 let db: DatabaseClient
 let app: ReturnType<typeof Fastify>
 
@@ -55,13 +51,12 @@ function seedBatch(projectId: string, runId: string, status: ProviderBatchStatus
 }
 
 beforeEach(() => {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-project-delete-batches-'))
-  db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  db = createTestDatabase()
 })
 
 afterEach(async () => {
   await app.close()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
+  db.$client.close()
 })
 
 describe('DELETE /projects/:name with provider batches', () => {

@@ -1,7 +1,4 @@
 import { describe, it, beforeAll, afterAll, expect } from 'vitest'
-import fs from 'node:fs'
-import path from 'node:path'
-import os from 'node:os'
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
 import { createTestDatabase } from '../../db/test/fixture.js'
@@ -28,7 +25,6 @@ const NOT_MENTIONED = 'HubSpot is a strong pick for agencies.'
 describe('analytics leave answers without sources out of cited figures', () => {
   let app: ReturnType<typeof Fastify>
   let db: ReturnType<typeof createClient>
-  let tmpDir: string
 
   function seedProject(name: string, providers: string[]): { projectId: string; queryIds: string[] } {
     const projectId = crypto.randomUUID()
@@ -81,8 +77,7 @@ describe('analytics leave answers without sources out of cited figures', () => {
   }
 
   beforeAll(async () => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'analytics-not-measured-'))
-    db = createTestDatabase(path.join(tmpDir, 'test.db'))
+    db = createTestDatabase()
     app = Fastify()
     app.register(apiRoutes, { db, skipAuth: true })
     await app.ready()
@@ -140,7 +135,7 @@ describe('analytics leave answers without sources out of cited figures', () => {
 
   afterAll(async () => {
     await app.close()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
+    db.$client.close()
   })
 
   async function get(url: string): Promise<unknown> {

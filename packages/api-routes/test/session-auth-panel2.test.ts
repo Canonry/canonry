@@ -5,9 +5,6 @@
  * pointed at the victim instead of the attacker.
  */
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { createTestDatabase } from '../../db/test/fixture.js'
@@ -44,7 +41,6 @@ const ADMIN_PASSWORD = 'a-long-enough-admin-password'
 const ORIGIN = 'http://localhost:4100'
 const HOST = 'localhost:4100'
 
-let tmpDir: string
 let db: DatabaseClient
 let app: ReturnType<typeof Fastify>
 
@@ -94,8 +90,7 @@ function attempt(opts: {
 }
 
 beforeEach(async () => {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-panel2-'))
-  db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  db = createTestDatabase()
 
   const now = new Date().toISOString()
   db.insert(projects).values({
@@ -122,7 +117,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await app.close()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
+  db.$client.close()
 })
 
 // ─── 1. the budget an attacker could opt out of ────────────────────────────

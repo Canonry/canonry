@@ -2,7 +2,6 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
-import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import Fastify from 'fastify'
@@ -67,7 +66,6 @@ let strayFetches: string[]
 
 let app: ReturnType<typeof Fastify>
 let db: ReturnType<typeof createClient>
-let tmp: string
 let keys: Map<string, IndexNowKeyRecord>
 const projectIds: Record<string, string> = {}
 
@@ -137,8 +135,7 @@ beforeEach(async () => {
     return (indexNowAnswers.shift() ?? (() => new Response(null, { status: 200 })))()
   }))
 
-  tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-indexnow-'))
-  db = createTestDatabase(path.join(tmp, 'test.db'))
+  db = createTestDatabase()
   const now = '2026-12-01T00:00:00.000Z'
   // `site` is a real site's shape (www and apex); `local` is the loopback server.
   for (const [name, canonicalDomain] of [['site', 'www.site.test'], ['local', '127.0.0.1']] as const) {
@@ -154,7 +151,7 @@ afterEach(async () => {
   vi.unstubAllGlobals()
   vi.mocked(checkIndexNowKeyFile).mockReset().mockImplementation(actualClient.checkIndexNowKeyFile)
   vi.mocked(submitIndexNow).mockReset().mockImplementation(actualClient.submitIndexNow)
-  fs.rmSync(tmp, { recursive: true, force: true })
+  db.$client.close()
   expect(strayFetches).toEqual([])
   // Every answer a test queued was asked for.
   expect(indexNowAnswers).toHaveLength(0)

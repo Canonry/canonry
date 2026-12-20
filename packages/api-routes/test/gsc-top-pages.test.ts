@@ -1,9 +1,7 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { projects, runs, gscSearchData, gscDailyTotals } from '@canonry/canonry-db'
 import { AppError } from '@canonry/canonry-contracts'
@@ -24,8 +22,7 @@ const DIMENSIONED_SUM = { clicks: 792, impressions: 45_266 }
 const PROPERTY_ACTUAL = { clicks: 1_142, impressions: 34_916 }
 
 function buildApp() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsc-top-pages-test-'))
-  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  const db = createTestDatabase()
 
   const app = Fastify()
   app.decorate('db', db)
@@ -47,7 +44,7 @@ function buildApp() {
     googleStateSecret: 'test-secret-32-bytes-long-enough!',
   })
 
-  return { app, db, tmpDir }
+  return { app, db }
 }
 
 // Every page spans two (date, query) rows.
@@ -82,7 +79,7 @@ describe('Google Search Console page rankings and property totals', () => {
   let context: ReturnType<typeof buildApp>
   let projectId: string
 
-  beforeEach(async () => {
+  beforeAll(async () => {
     context = buildApp()
     await context.app.ready()
     projectId = crypto.randomUUID()
@@ -125,10 +122,7 @@ describe('Google Search Console page rankings and property totals', () => {
     }
   })
 
-  afterEach(async () => {
-    await context.app.close()
-    fs.rmSync(context.tmpDir, { recursive: true, force: true })
-  })
+  useSharedRouteFixture(() => context)
 
   function seedPropertyDaily() {
     const now = '2026-07-01T00:00:00.000Z'

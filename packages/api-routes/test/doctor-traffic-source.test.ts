@@ -411,16 +411,22 @@ describe('traffic.source.queue-backlog', () => {
       status: 'ok', code: 'traffic.queue-backlog.empty',
       details: { sources: [{ queueBacklogCount: 0, queueBacklogObservedAt: observed }] },
     })
-    update(id, { queueBacklogCount: 1000 })
+    // Only active pulls contribute, including when one observation is
+    // unknown and two active siblings together reach the exact threshold.
+    update(id, { queueBacklogCount: 625 })
+    source({ sourceType: 'cloudflare', configJson: queueConfig, queueBacklogCount: 375, queueBacklogObservedAt: observed })
+    source({ sourceType: 'cloudflare', configJson: queueConfig })
+    source({ sourceType: 'cloudflare', configJson: queueConfig, status: 'archived', queueBacklogCount: 4000 })
+    source({ sourceType: 'cloudflare', configJson: { deliveryMode: 'direct-push' }, queueBacklogCount: 4000 })
     const sibling = source({ sourceType: 'cloudflare', configJson: queueConfig, status: 'paused', queueBacklogCount: 1 })
     const normal = await queueBacklog()
     expect(normal).toMatchObject({ status: 'ok', code: 'traffic.queue-backlog.within-drain-budget' })
-    expect(normal.summary).toContain('1,000')
+    expect(normal.summary).toMatch(/^1,000 message/)
     expect(normal.remediation).toContain('next scheduled sync drains')
     update(sibling, { status: 'connected', queueBacklogObservedAt: observed })
     const residual = await queueBacklog()
     expect(residual).toMatchObject({ status: 'warn', code: 'traffic.queue-backlog.remaining' })
-    expect(residual.summary).toContain('1,001')
+    expect(residual.summary).toMatch(/^1,001 message.*across 3 Cloudflare/)
   })
 
   /** A finished Queue sync run that recorded why it stopped. */

@@ -1,6 +1,3 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createTestDatabase } from '../../db/test/fixture.js'
@@ -10,8 +7,7 @@ import { apiRoutes } from '../src/index.js'
 const cleanup: Array<() => Promise<void>> = []
 afterEach(async () => { for (const fn of cleanup.splice(0)) await fn() })
 function harness() {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'results-clear-'))
-  const db = createTestDatabase(path.join(directory, 'test.db'))
+  const db = createTestDatabase()
   const now = new Date().toISOString()
   for (const name of ['alpha', 'beta']) db.insert(projects).values({ id: name, name, displayName: name, canonicalDomain: `${name}.example`, country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
   db.insert(queries).values({ id: 'query', projectId: 'alpha', query: 'best example', createdAt: now }).run()
@@ -23,7 +19,7 @@ function harness() {
   db.insert(researchRunQueries).values({ id: 'research-answer', researchRunId: 'research', position: 0, queryText: 'test query', resolvedModel: 'gpt-test', status: 'completed', createdAt: now }).run()
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
-  cleanup.push(async () => { await app.close(); db.$client.close(); fs.rmSync(directory, { recursive: true, force: true }) })
+  cleanup.push(async () => { await app.close(); db.$client.close() })
   const clear = (payload: unknown) => app.inject({ method: 'POST', url: '/api/v1/projects/alpha/results/clear', payload })
   return { db, clear }
 }

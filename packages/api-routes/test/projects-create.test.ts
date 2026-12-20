@@ -1,11 +1,9 @@
 import crypto from 'node:crypto'
 import dns from 'node:dns/promises'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { and, eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { apiKeys, auditLog, projects, type DatabaseClient } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
@@ -22,7 +20,6 @@ const GENERAL_WRITER_KEY = 'cnry_create_general'
 const ORIGIN = 'http://localhost:4100'
 const HOST = 'localhost:4100'
 
-let tmpDir: string
 let db: DatabaseClient
 let app: ReturnType<typeof Fastify>
 let callbackCalls: Array<{ id: string; name: string }>
@@ -89,9 +86,8 @@ async function signIn(name: string, password: string): Promise<string> {
   return decodeURIComponent(raw.split(';')[0]!.split('=')[1]!)
 }
 
-beforeEach(async () => {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-project-create-'))
-  db = createTestDatabase(path.join(tmpDir, 'test.db'))
+beforeAll(async () => {
+  db = createTestDatabase()
 
   const now = new Date().toISOString()
   existingProjectId = crypto.randomUUID()
@@ -113,9 +109,6 @@ beforeEach(async () => {
   seedKey('scoped-project-writer', SCOPED_WRITER_KEY, ['*'], existingProjectId)
   seedKey('general-writer', GENERAL_WRITER_KEY, ['write'])
 
-  callbackCalls = []
-  createdCallbackCalls = []
-  createdCallbackError = undefined
   app = Fastify()
   app.register(apiRoutes, {
     db,
@@ -128,9 +121,12 @@ beforeEach(async () => {
   await app.ready()
 })
 
-afterEach(async () => {
-  await app.close()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
+useSharedRouteFixture(() => ({ app, db }))
+
+beforeEach(() => {
+  callbackCalls = []
+  createdCallbackCalls = []
+  createdCallbackError = undefined
 })
 
 describe('POST /projects', () => {

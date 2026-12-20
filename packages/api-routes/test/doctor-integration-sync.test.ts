@@ -1,8 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { createClient, gbpLocations, projects, runs } from '@canonry/canonry-db'
 import { CheckCategories, GBP_NO_SELECTED_LOCATIONS_ERROR, serializeRunError } from '@canonry/canonry-contracts'
@@ -52,7 +49,6 @@ function store(connected: Partial<Record<'gsc' | 'gbp' | 'ga4', StoredConnection
 }
 
 describe('integration sync failure checks', () => {
-  let tmp: string
   let db: ReturnType<typeof createClient>
   let project: ProjectInfo
 
@@ -89,8 +85,7 @@ describe('integration sync failure checks', () => {
   beforeEach(() => {
     refreshAccessTokenMock.mockReset()
     refreshAccessTokenMock.mockRejectedValue(new Error('unexpected token refresh'))
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'doctor-integration-sync-'))
-    db = createTestDatabase(path.join(tmp, 'test.db'))
+    db = createTestDatabase()
     const id = crypto.randomUUID()
     const now = new Date().toISOString()
     db.insert(projects).values({
@@ -100,7 +95,7 @@ describe('integration sync failure checks', () => {
     project = { id, name: 'client', canonicalDomain: 'client.example', displayName: 'client' }
     marketing = { googleAds: null, gtm: null }
   })
-  afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }))
+  afterEach(() => { db.$client.close() })
 
   it('fails after three straight failures, naming the latest error, the streak, and the last success', async () => {
     connectGoogleAds()

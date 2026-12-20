@@ -1,10 +1,8 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import {
   canonicalMeasurementPlanV2Json,
   TrafficSourceStatuses,
@@ -36,7 +34,6 @@ const NOW = '2026-10-05T12:00:00.000Z'
 const DAY_MS = 86_400_000
 const READ_KEY = 'cnry_traffic_analytics_reader'
 
-let tmpDir: string
 let db: DatabaseClient
 let app: ReturnType<typeof Fastify>
 
@@ -114,20 +111,22 @@ async function readAnalytics(name: string, period?: number): Promise<TrafficAnal
   return body
 }
 
-beforeEach(async () => {
-  vi.useFakeTimers({ toFake: ['Date'] })
-  vi.setSystemTime(new Date(NOW))
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-traffic-analytics-'))
-  db = createTestDatabase(path.join(tmpDir, 'test.db'))
+beforeAll(async () => {
+  db = createTestDatabase()
   seedKey(READ_KEY)
   app = Fastify()
   app.register(apiRoutes, { db })
   await app.ready()
 })
 
-afterEach(async () => {
-  await app.close()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
+useSharedRouteFixture(() => ({ app, db }))
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date(NOW))
+})
+
+afterEach(() => {
   vi.useRealTimers()
 })
 

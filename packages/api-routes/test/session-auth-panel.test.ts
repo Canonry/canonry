@@ -8,9 +8,6 @@
  * "is this free".
  */
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
@@ -58,7 +55,6 @@ const VIEWER_PASSWORD = 'a-long-enough-viewer-password'
 const ORIGIN = 'http://localhost:4100'
 const HOST = 'localhost:4100'
 
-let tmpDir: string
 let db: DatabaseClient
 let app: ReturnType<typeof Fastify>
 let projectId: string
@@ -120,8 +116,7 @@ async function signIn(name: string, password: string): Promise<string> {
 }
 
 beforeEach(async () => {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-panel-'))
-  db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  db = createTestDatabase()
 
   projectId = crypto.randomUUID()
   const now = new Date().toISOString()
@@ -197,7 +192,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await app.close()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
+  db.$client.close()
 })
 
 // ─── P1.1 the CSRF rule keyed on the wrong attribute ───────────────────────

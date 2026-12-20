@@ -1,9 +1,6 @@
 import Fastify from 'fastify'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { describe, expect, it } from 'vitest'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { buildOpenApiDocument } from '../src/openapi.js'
 import { LIVE_READ_OPERATIONS, READ_SEMANTIC_OPERATIONS, STORED_READ_OPERATIONS, WRITE_OPERATIONS } from '@canonry/canonry-contracts'
 import { apiRoutes, canonicalRouteTemplate } from '../src/index.js'
@@ -95,8 +92,7 @@ describe('OpenAPI operation access metadata', () => {
   })
 
   it('checks semantic and paid-read tables against actual registered route config', async () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-access-routes-'))
-    const db = createTestDatabase(path.join(tmp, 'test.db'))
+    const db = createTestDatabase()
     const app = Fastify()
     const semantic: string[] = []
     const paidReads: string[] = []
@@ -120,7 +116,7 @@ describe('OpenAPI operation access metadata', () => {
       expect(paidReads.every(operation => LIVE_READ_OPERATIONS.has(operation))).toBe(true)
     } finally {
       await app.close()
-      fs.rmSync(tmp, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 

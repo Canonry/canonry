@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import Fastify from 'fastify'
 import {
   TrafficEventConfidences,
@@ -56,7 +57,7 @@ describe('unrecognized bots and agents', () => {
     })
   }
 
-  beforeEach(async () => {
+  beforeAll(async () => {
     db = createTestDatabase()
     for (const [id, name, sourceId] of [['project', 'example', 'source'], ['other', 'other', 'foreign']]) {
       db.insert(projects).values({ id: id!, name: name!, displayName: name!, canonicalDomain: `${name}.example`, country: 'US', language: 'en', createdAt: date, updatedAt: date }).run()
@@ -67,7 +68,7 @@ describe('unrecognized bots and agents', () => {
     await app.register(apiRoutes, { db, skipAuth: true })
     await app.ready()
   })
-  afterEach(async () => { await app.close(); db.$client.close() })
+  useSharedRouteFixture(() => ({ app, db }))
 
   it('stores agents no rule recognizes by hour and name, summing later batches', () => {
     ingest([

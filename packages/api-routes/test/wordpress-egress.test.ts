@@ -1,8 +1,5 @@
 import crypto from 'node:crypto'
 import dns from 'node:dns/promises'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import type http from 'node:http'
 import Fastify from 'fastify'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -49,8 +46,7 @@ function servedPaths(): string[] {
 }
 
 async function buildApp() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wordpress-egress-test-'))
-  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  const db = createTestDatabase()
   const now = new Date().toISOString()
   db.insert(projects).values({
     id: crypto.randomUUID(),
@@ -99,7 +95,7 @@ async function buildApp() {
   await app.ready()
   cleanup.push(async () => {
     await app.close()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
+    db.$client.close()
   })
   return { app, siteUrl }
 }

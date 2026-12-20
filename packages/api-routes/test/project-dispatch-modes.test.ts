@@ -1,9 +1,7 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { projects, type DatabaseClient } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
@@ -28,7 +26,6 @@ const ADAPTERS: ProviderAdapterInfo[] = ['claude', 'openai', 'gemini'].map(name 
 
 const BODY = { displayName: 'Acme', canonicalDomain: 'acme.com', country: 'US', language: 'en', providers: ['claude', 'openai'] }
 
-let tmpDir: string
 let db: DatabaseClient
 let app: ReturnType<typeof Fastify>
 
@@ -36,18 +33,14 @@ function stored(name = 'acme') {
   return db.select({ modes: projects.providerDispatchModes }).from(projects).where(eq(projects.name, name)).get()?.modes
 }
 
-beforeEach(async () => {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-project-dispatch-'))
-  db = createTestDatabase(path.join(tmpDir, 'test.db'))
+beforeAll(async () => {
+  db = createTestDatabase()
   app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true, providerAdapters: ADAPTERS })
   await app.ready()
 })
 
-afterEach(async () => {
-  await app.close()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
-})
+useSharedRouteFixture(() => ({ app, db }))
 
 describe('project providerDispatchModes', () => {
   it('is stored and returned on create', async () => {

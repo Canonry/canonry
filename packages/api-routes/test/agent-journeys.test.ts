@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { createTestDatabase } from '../../db/test/fixture.js'
@@ -30,8 +31,7 @@ describe('observed agent journeys', () => {
     expect(response.body).not.toMatch(/private-correlation-key|sourceEventId|correlationKey|remoteIp|secret/)
     return agentJourneysResponseSchema.parse(response.json())
   }
-  beforeEach(async () => {
-    vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date(NOW))
+  beforeAll(async () => {
     db = createTestDatabase();
     for (const [id, name, source] of [['project', 'example', 'source'], ['other', 'other', 'foreign']] as const) {
       db.insert(projects).values({ id, name, displayName: name, canonicalDomain: 'https://Northstar.EXAMPLE', country: 'US', language: 'en', createdAt: NOW, updatedAt: NOW }).run()
@@ -40,7 +40,15 @@ describe('observed agent journeys', () => {
     db.insert(trafficSources).values({ id: 'second', projectId: 'project', sourceType: 'vercel', displayName: 'Second source', status: 'connected', createdAt: NOW, updatedAt: NOW }).run()
     app = Fastify(); await app.register(apiRoutes, { db, skipAuth: true, journeyKeySecret: 'fixture-secret' }); await app.ready()
   })
-  afterEach(async () => { await app.close(); db.$client.close(); vi.useRealTimers() })
+  useSharedRouteFixture(() => ({ app, db }))
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date(NOW))
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
 
   it('orders requests, splits at the idle boundary, and counts HTTP errors without inventing outcomes', async () => {
     event('c', '10:02:00', { method: 'POST', path: '/booking', status: 409 })

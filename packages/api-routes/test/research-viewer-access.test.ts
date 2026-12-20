@@ -1,9 +1,6 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   apiKeys,
@@ -28,6 +25,13 @@ const VIEWER_PASSWORD = 'a-long-enough-viewer-password'
 const ROOT_KEY = 'cnry_research_root'
 const READ_KEY = 'cnry_research_read'
 const UNRELATED_KEY = 'cnry_research_unrelated'
+
+let adminPasswordHash: string
+let viewerPasswordHash: string
+beforeAll(async () => {
+  adminPasswordHash = await hashUserPassword(ADMIN_PASSWORD)
+  viewerPasswordHash = await hashUserPassword(VIEWER_PASSWORD)
+})
 
 const cleanups: Array<() => Promise<void>> = []
 
@@ -78,8 +82,7 @@ async function signIn(app: ReturnType<typeof Fastify>, name: string, password: s
 }
 
 async function harness(allowViewers: boolean, viewerDailyRunLimit = 20) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-research-viewer-'))
-  const db = createTestDatabase(path.join(dir, 'test.db'))
+  const db = createTestDatabase()
   const now = new Date().toISOString()
   for (const name of ['alpha', 'beta']) {
     db.insert(projects).values({
@@ -102,7 +105,7 @@ async function harness(allowViewers: boolean, viewerDailyRunLimit = 20) {
       id: 'admin-user',
       name: 'admin',
       nameKey: 'admin',
-      passwordHash: await hashUserPassword(ADMIN_PASSWORD),
+      passwordHash: adminPasswordHash,
       role: 'admin',
       createdAt: now,
     },
@@ -110,7 +113,7 @@ async function harness(allowViewers: boolean, viewerDailyRunLimit = 20) {
       id: 'viewer-user',
       name: 'viewer',
       nameKey: 'viewer',
-      passwordHash: await hashUserPassword(VIEWER_PASSWORD),
+      passwordHash: viewerPasswordHash,
       role: 'viewer',
       createdAt: now,
     },
@@ -147,7 +150,6 @@ async function harness(allowViewers: boolean, viewerDailyRunLimit = 20) {
   cleanups.push(async () => {
     await app.close()
     db.$client.close()
-    fs.rmSync(dir, { recursive: true, force: true })
   })
 
   return { app, db, requested, admin, viewer }

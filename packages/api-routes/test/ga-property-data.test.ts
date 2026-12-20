@@ -1,8 +1,6 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import { and, eq } from 'drizzle-orm'
 import {
   ga4StatusDtoSchema,
@@ -43,8 +41,7 @@ function daysAgo(days: number): string {
 }
 
 function buildApp() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-ga-property-data-'))
-  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  const db = createTestDatabase()
   const credentials = new Map<string, Ga4CredentialRecord>()
   const ga4CredentialStore: Ga4CredentialStore = {
     getConnection: projectName => credentials.get(projectName),
@@ -84,7 +81,7 @@ function buildApp() {
     // The Google routes register only with a state secret.
     googleStateSecret: 'test-state-secret',
   })
-  return { app, db, credentials, googleConnections, tmpDir, outcomes }
+  return { app, db, credentials, googleConnections, outcomes }
 }
 
 type Context = ReturnType<typeof buildApp> & { projectId: string; bystanderId: string }
@@ -119,7 +116,8 @@ function connectOAuth(ctx: Context, propertyId: string): void {
     connectionType: 'ga4',
     propertyId,
     accessToken: 'fake-access-token',
-    refreshToken: 'fake-refresh-token',
+    // Each setup represents a new connection, outside any earlier verification cache.
+    refreshToken: crypto.randomUUID(),
     tokenExpiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
     createdAt: now,
     updatedAt: now,
@@ -332,21 +330,27 @@ async function googleOAuthCallback(ctx: Context, payload: { type: string; proper
 describe('GA4 data belongs to one property', () => {
   let ctx: Context
 
-  beforeEach(async () => {
+  beforeAll(async () => {
     const base = buildApp()
     await base.app.ready()
     const projectId = await createProject(base.app, PROJECT)
     // On another domain, with its own service account: no write below concerns it.
     const bystanderId = await createProject(base.app, BYSTANDER, 'example.org')
     ctx = { ...base, projectId, bystanderId }
+  })
+
+  useSharedRouteFixture(() => ctx)
+
+  beforeEach(async () => {
+    ctx.credentials.clear()
+    ctx.googleConnections.clear()
+    ctx.outcomes.length = 0
     connectServiceAccount(ctx, BYSTANDER, OLD_PROPERTY)
     await mockGa4()
   })
 
-  afterEach(async () => {
+  afterEach(() => {
     vi.restoreAllMocks()
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
   })
 
   it.each([

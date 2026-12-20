@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import Fastify from 'fastify'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { createClient, projects, gaAcquisitionDaily, gaMeasurementSyncStates, apiKeys, measurementPlans, measurementPlanVersions } from '@canonry/canonry-db'
@@ -16,14 +17,14 @@ describe('stored GA acquisition', () => {
   function row(id: string, sessions: number, overrides: Partial<typeof gaAcquisitionDaily.$inferInsert> = {}) {
     db.insert(gaAcquisitionDaily).values({ id, projectId: 'project', date: '2026-09-10', channelGroup: 'Organic Search', source: 'google', medium: 'organic', hostName: 'EXAMPLE.com', landingPage: `/pricing?utm_source=${id}`, landingPageNormalized: '/pricing', sessions, syncedAt: date, createdAt: date, ...overrides }).run()
   }
-  beforeEach(async () => {
+  beforeAll(async () => {
     db = createTestDatabase()
     for (const name of ['example', 'other']) db.insert(projects).values({ id: name === 'example' ? 'project' : 'other', name, displayName: name, canonicalDomain: `${name}.com`, country: 'US', language: 'en', createdAt: date, updatedAt: date }).run()
     app = Fastify()
     await app.register(apiRoutes, { db, skipAuth: true })
     await app.ready()
   })
-  afterEach(async () => { await app.close(); db.$client.close() })
+  useSharedRouteFixture(() => ({ app, db }))
 
   it('preserves normalized page identity while merging tracking variants and conserving totals across every grouping and page', async () => {
     row('a', 7)

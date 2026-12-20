@@ -1,7 +1,4 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { and, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -21,7 +18,6 @@ import { apiRoutes, createRunCompetitorResolver, readMarketCompetitorNames } fro
 // answers only (fictional ones here), writes through the shared competitor
 // identity rules, and curated identity always wins.
 
-let tmpDir: string
 let db: DatabaseClient
 let app: ReturnType<typeof Fastify>
 let namesChanged: string[]
@@ -40,15 +36,14 @@ async function startApp(anchors?: (provider: string, rawResponse: string | null)
 }
 
 beforeEach(async () => {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'api-routes-competitor-auto-aliases-'))
-  db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  db = createTestDatabase()
   namesChanged = []
   rescans = []
 })
 
 afterEach(async () => {
   await app.close()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
+  db.$client.close()
 })
 
 async function createProject(): Promise<string> {

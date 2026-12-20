@@ -1,7 +1,4 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createTestDatabase } from '../../db/test/fixture.js'
@@ -19,8 +16,7 @@ const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup() })
 
 function buildApp(probe: (host: string) => Promise<{ kind: 'reachable' | 'null-routed' | 'private-address' | 'no-address' | 'resolver-unavailable' | 'connect-failed' | 'tls-failed'; host: string; addresses: string[]; durationMs: number }>, connected = true, integration: 'gsc' | 'gbp' = 'gsc') {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-api-hosts-'))
-  const db = createTestDatabase(path.join(dir, 'doctor.db'))
+  const db = createTestDatabase()
   const projectId = crypto.randomUUID()
   const now = new Date().toISOString()
   db.insert(projects).values({ id: projectId, name: 'demo', displayName: 'Demo', canonicalDomain: 'example.com', country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
@@ -37,7 +33,7 @@ function buildApp(probe: (host: string) => Promise<{ kind: 'reachable' | 'null-r
   }
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true, googleConnectionStore: store, googleStateSecret: 'api-host-test-secret-long-enough', probeApiHost: probe })
-  cleanups.push(async () => { await app.close(); db.$client.close(); fs.rmSync(dir, { recursive: true, force: true }) })
+  cleanups.push(async () => { await app.close(); db.$client.close() })
   return app
 }
 

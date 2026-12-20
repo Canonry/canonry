@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import Fastify from 'fastify'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
@@ -56,7 +57,7 @@ describe('server-side social referrals ingest and /traffic/events read', () => {
   const projectId = 'proj-social-1'
   const sourceId = 'src-social-1'
 
-  beforeEach(async () => {
+  beforeAll(async () => {
     db = createTestDatabase()
     const now = '2026-12-01T00:00:00.000Z'
     db.insert(projects).values({
@@ -85,10 +86,7 @@ describe('server-side social referrals ingest and /traffic/events read', () => {
     await app.ready()
   })
 
-  afterEach(async () => {
-    if (app) await app.close()
-    db.$client.close()
-  })
+  useSharedRouteFixture(() => ({ app, db }))
 
   it('matches a shared Meta click to the original platform before attributing same-site requests', async () => {
     const push = (...events: NormalizedTrafficRequest[]) => writeTrafficEventBatch({

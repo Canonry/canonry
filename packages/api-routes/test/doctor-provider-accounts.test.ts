@@ -1,7 +1,4 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -29,14 +26,13 @@ afterEach(async () => {
 })
 
 async function harness(runnable: string[] = ['claude', 'openai'], providers: string[] = ['claude', 'openai']) {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-doctor-accounts-'))
-  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  const db = createTestDatabase()
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true, getRunnableProviderNames: () => runnable })
   await app.ready()
   closers.push(async () => {
     await app.close()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
+    db.$client.close()
   })
   const created = await app.inject({
     method: 'PUT',

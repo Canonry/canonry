@@ -1,7 +1,4 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { describe, expect, it, onTestFinished } from 'vitest'
@@ -25,8 +22,7 @@ const WRITE = 'cnry_sweep_preview_write'
 const EMPTY_DRAFT = JSON.stringify({ defaultContext: { providers: ['openai'], locations: [] }, targets: [], assignments: [], groups: [] })
 
 async function harness() {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-run-preview-'))
-  const db = createTestDatabase(path.join(directory, 'test.db'))
+  const db = createTestDatabase()
   const dispatched: string[] = []
   const requestErrors: string[] = []
   let available = ['openai', 'gemini']
@@ -38,7 +34,7 @@ async function harness() {
     onRunCreated: (id: string) => { dispatched.push(id) },
   })
   await app.ready()
-  onTestFinished(async () => { await app.close(); fs.rmSync(directory, { recursive: true, force: true }) })
+  onTestFinished(async () => { await app.close(); db.$client.close() })
   for (const name of ['northstar', 'other']) db.insert(projects).values({
     id: name, name, displayName: 'Northstar', canonicalDomain: 'northstar.example',
     country: 'US', language: 'en', providers: ['openai', 'gemini'],

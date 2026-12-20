@@ -1,6 +1,3 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { and, eq } from 'drizzle-orm'
@@ -13,11 +10,9 @@ const HOOK_URL = 'https://8.8.8.8/hook'
 describe('PATCH /projects/:name/notifications/:id', () => {
   let app: FastifyInstance
   let db: ReturnType<typeof createClient>
-  let tmpDir: string
 
   beforeEach(async () => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-notification-update-'))
-    db = createTestDatabase(path.join(tmpDir, 'test.db'))
+    db = createTestDatabase()
     app = Fastify()
     app.register(apiRoutes, { db, skipAuth: true })
     await app.ready()
@@ -33,7 +28,7 @@ describe('PATCH /projects/:name/notifications/:id', () => {
 
   afterEach(async () => {
     await app.close()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
+    db.$client.close()
   })
 
   /** A webhook made the way the older Discord ones were: citation events only. */

@@ -1,6 +1,3 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createTestDatabase } from '../../db/test/fixture.js'
@@ -26,8 +23,7 @@ afterEach(async () => {
 })
 
 async function generateWith(error: Error) {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'query-generation-errors-'))
-  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  const db = createTestDatabase()
 
   const app = Fastify()
   await app.register(apiRoutes, {
@@ -38,7 +34,7 @@ async function generateWith(error: Error) {
   await app.ready()
   cleanups.push(async () => {
     await app.close()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
+    db.$client.close()
   })
 
   const created = await app.inject({

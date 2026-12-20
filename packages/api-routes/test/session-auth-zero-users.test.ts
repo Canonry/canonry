@@ -9,9 +9,6 @@
  * changed — it never quietly re-records.
  */
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import { createTestDatabase } from '../../db/test/fixture.js'
@@ -22,7 +19,6 @@ import { hashApiKey } from '../src/auth.js'
 const ROOT_KEY = 'cnry_zero_users_root'
 const READ_KEY = 'cnry_zero_users_read'
 
-let tmpDir: string
 let db: DatabaseClient
 let app: ReturnType<typeof Fastify>
 
@@ -38,8 +34,7 @@ function seedKey(name: string, token: string, scopes: string[]) {
 }
 
 beforeEach(async () => {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-zero-users-'))
-  db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  db = createTestDatabase()
   seedKey('root', ROOT_KEY, ['*'])
   seedKey('reader', READ_KEY, ['read'])
   db.insert(projects).values({
@@ -60,7 +55,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await app.close()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
+  db.$client.close()
 })
 
 /** Recorded outcomes. `key: null` means no Authorization header at all. */

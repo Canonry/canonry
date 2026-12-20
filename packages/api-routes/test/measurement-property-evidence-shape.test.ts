@@ -15,7 +15,6 @@
 
 import crypto from 'node:crypto'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -67,7 +66,6 @@ const BASELINE = JSON.parse(fs.readFileSync(
   'utf8',
 )) as Baseline
 
-let directory: string
 let db: DatabaseClient
 let app: FastifyInstance
 let projectId: string
@@ -153,8 +151,7 @@ function unpagedAnswers(): MeasurementAnswerEvidence[] {
 
 // Every request reads the same frozen run.
 beforeAll(async () => {
-  directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-measurement-evidence-shape-'))
-  db = createTestDatabase(path.join(directory, 'test.db'))
+  db = createTestDatabase()
   projectId = crypto.randomUUID()
   db.insert(projects).values({
     id: projectId,
@@ -204,7 +201,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await app.close()
   db.$client.close()
-  fs.rmSync(directory, { recursive: true, force: true })
 })
 
 describe('the source shape is byte-for-byte what the route returned before shapes existed', () => {

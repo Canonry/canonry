@@ -1370,7 +1370,7 @@ describe('POST /traffic/connect/wordpress', () => {
     expect(res.statusCode).toBe(400)
   })
 
-  it('probes the plugin endpoint, persists credentials, and creates the source row', async () => {
+  it('updates WordPress credentials without replacing the source or losing its progress', async () => {
     const res = await h.app.inject({
       method: 'POST',
       url: '/api/v1/projects/test-project/traffic/connect/wordpress',
@@ -1399,34 +1399,8 @@ describe('POST /traffic/connect/wordpress', () => {
     const sourceRows = h.db.select().from(trafficSources).all()
     expect(sourceRows.length).toBe(1)
     expect(sourceRows[0].sourceType).toBe(TrafficSourceTypes.wordpress)
-  })
 
-  it('returns 502 and persists nothing when the probe fails with bad credentials', async () => {
-    await h.close()
-    h = await buildHarness([], {
-      failWpProbeWith: { status: 401, message: 'Unauthorized', body: 'bad password' },
-    })
-
-    const res = await h.app.inject({
-      method: 'POST',
-      url: '/api/v1/projects/test-project/traffic/connect/wordpress',
-      payload: validBody,
-    })
-    expect(res.statusCode).toBe(502)
-    expect(JSON.parse(res.payload).error.message).toMatch(/HTTP 401/)
-    // Probe ran but neither credential nor source row was written.
-    expect(h.wpCredentials.get('test-project')).toBeUndefined()
-    expect(h.db.select().from(trafficSources).all().length).toBe(0)
-  })
-
-  it('reuses the existing source row on reconnect rather than creating a duplicate', async () => {
-    const first = await h.app.inject({
-      method: 'POST',
-      url: '/api/v1/projects/test-project/traffic/connect/wordpress',
-      payload: validBody,
-    })
-    expect(first.statusCode).toBe(200)
-    const sourceId = JSON.parse(first.payload).id as string
+    const sourceId = dto.id as string
     h.db.update(trafficSources).set({
       lastSyncedAt: '2026-05-01T00:00:00.000Z',
       lastCursor: 'PRESERVE_CURSOR',
@@ -1452,6 +1426,24 @@ describe('POST /traffic/connect/wordpress', () => {
       lastEventIds: ['wordpress:preserve:1'],
       skippedThroughAt: '2026-04-30T00:00:00.000Z',
     })
+  })
+
+  it('returns 502 and persists nothing when the probe fails with bad credentials', async () => {
+    await h.close()
+    h = await buildHarness([], {
+      failWpProbeWith: { status: 401, message: 'Unauthorized', body: 'bad password' },
+    })
+
+    const res = await h.app.inject({
+      method: 'POST',
+      url: '/api/v1/projects/test-project/traffic/connect/wordpress',
+      payload: validBody,
+    })
+    expect(res.statusCode).toBe(502)
+    expect(JSON.parse(res.payload).error.message).toMatch(/HTTP 401/)
+    // Probe ran but neither credential nor source row was written.
+    expect(h.wpCredentials.get('test-project')).toBeUndefined()
+    expect(h.db.select().from(trafficSources).all().length).toBe(0)
   })
 })
 
@@ -1575,36 +1567,39 @@ describe('POST /traffic/connect/vercel', () => {
     expect(sourceRows[0].sourceType).toBe(TrafficSourceTypes.vercel)
   })
 
-  it('seeds lastSyncedAt to NOW so the first sync uses a tight window', async () => {
-    // Regression: before this fix, lastSyncedAt was null on connect. The first
-    // sync then read DEFAULT_SYNC_WINDOW_MINUTES (30 days) — which exceeds
-    // Vercel's request-logs retention (~14d) and made the very first sync
-    // throw a retention error, leaving the source permanently stuck.
+  it('binds one schedule to the initial Vercel watermark and retains it across reconnects', async () => {
+    // Falling back to 30 days on the first pull exceeds Vercel log retention.
     const before = Date.now()
-    const res = await h.app.inject({
-      method: 'POST',
-      url: '/api/v1/projects/test-project/traffic/connect/vercel',
-      payload: validBody,
-    })
-    expect(res.statusCode).toBe(200)
+    const url = '/api/v1/projects/test-project/traffic/connect/vercel'
+    const first = await h.app.inject({ method: 'POST', url, payload: validBody })
     const after = Date.now()
+    expect(first.statusCode, first.body).toBe(200)
+    const { id, config } = first.json() as { id: string; config: { environment: string } }
+    expect(config.environment).toBe('production')
+    expect(h.vercelCredentials.get('test-project')?.environment).toBe('production')
 
-    const row = h.db.select().from(trafficSources).all()[0]!
-    expect(row.lastSyncedAt).not.toBeNull()
-    const seededMs = new Date(row.lastSyncedAt!).getTime()
+    const [source] = h.db.select().from(trafficSources).all()
+    expect(source!.id).toBe(id)
+    expect(source!.lastSyncedAt).not.toBeNull()
+    const seededMs = Date.parse(source!.lastSyncedAt!)
     expect(seededMs).toBeGreaterThanOrEqual(before)
     expect(seededMs).toBeLessThanOrEqual(after)
-  })
 
-  it('defaults environment to production when omitted', async () => {
-    const res = await h.app.inject({
-      method: 'POST',
-      url: '/api/v1/projects/test-project/traffic/connect/vercel',
-      payload: validBody,
-    })
-    expect(res.statusCode).toBe(200)
-    expect(JSON.parse(res.payload).config.environment).toBe('production')
-    expect(h.vercelCredentials.get('test-project')?.environment).toBe('production')
+    const schedule = () => h.db.select().from(schedules).where(eq(schedules.kind, 'traffic-sync')).all()
+    const bound = schedule()
+    expect(bound).toMatchObject([{ sourceId: id, cronExpr: '*/30 * * * *', enabled: true, timezone: 'UTC' }])
+    const registered = [{ action: 'upsert', projectId: source!.projectId, kind: 'traffic-sync' }]
+    expect(h.getScheduleUpdates()).toEqual(registered)
+
+    // A distinct cursor catches a reconnect that silently re-seeds to now.
+    const cursor = backdateLastSyncedAt(h.db, id, 60_000)
+    const next = { projectId: 'prj_new', teamId: 'team_new' }
+    const reconnect = await h.app.inject({ method: 'POST', url, payload: { ...validBody, ...next } })
+    expect(reconnect.statusCode, reconnect.body).toBe(200)
+    expect(h.db.select().from(trafficSources).all()).toMatchObject([{ id, configJson: next, lastSyncedAt: cursor }])
+    expect(h.vercelCredentials.get('test-project')).toMatchObject(next)
+    expect(schedule()).toEqual(bound)
+    expect(h.getScheduleUpdates()).toEqual(registered)
   })
 
   it('returns 502 and persists nothing when the probe fails with a bad token', async () => {
@@ -1625,47 +1620,6 @@ describe('POST /traffic/connect/vercel', () => {
     expect(h.db.select().from(trafficSources).all().length).toBe(0)
   })
 
-  it('reuses the existing source row on reconnect rather than creating a duplicate', async () => {
-    await h.app.inject({
-      method: 'POST',
-      url: '/api/v1/projects/test-project/traffic/connect/vercel',
-      payload: validBody,
-    })
-    const second = await h.app.inject({
-      method: 'POST',
-      url: '/api/v1/projects/test-project/traffic/connect/vercel',
-      payload: { ...validBody, projectId: 'prj_new', teamId: 'team_new' },
-    })
-    expect(second.statusCode).toBe(200)
-    const sources = h.db.select().from(trafficSources).all()
-    expect(sources.length).toBe(1)
-    const config = sources[0].configJson
-    expect(config.projectId).toBe('prj_new')
-    expect(config.teamId).toBe('team_new')
-    // Credential record updated in place too.
-    expect(h.vercelCredentials.get('test-project')?.projectId).toBe('prj_new')
-  })
-
-  it('auto-creates a traffic-sync schedule bound to the new source', async () => {
-    const res = await h.app.inject({
-      method: 'POST',
-      url: '/api/v1/projects/test-project/traffic/connect/vercel',
-      payload: validBody,
-    })
-    expect(res.statusCode).toBe(200)
-    const sourceId = JSON.parse(res.payload).id as string
-
-    // Without this schedule the watermark never advances and the next sync
-    // pulls an unbounded window — the trap this closes.
-    const schedRows = h.db.select().from(schedules).where(eq(schedules.kind, 'traffic-sync')).all()
-    expect(schedRows).toHaveLength(1)
-    const sched = schedRows[0]!
-    expect(sched.cronExpr).toBe('*/30 * * * *')
-    expect(sched.sourceId).toBe(sourceId)
-    expect(sched.enabled).toBe(true)
-    expect(sched.timezone).toBe('UTC')
-  })
-
   it('registers the new schedule with the live scheduler via onScheduleUpdated', async () => {
     await h.close()
     const observed: Array<{ event: { action: string; projectId: string; kind: string }; schedule: typeof schedules.$inferSelect | undefined }> = []
@@ -1683,22 +1637,6 @@ describe('POST /traffic/connect/vercel', () => {
       expect(observed[0]!.event).toEqual({ action: 'upsert', projectId: source.projectId, kind: 'traffic-sync' })
       expect(observed[0]!.schedule).toMatchObject({ projectId: source.projectId, sourceId, kind: 'traffic-sync', cronExpr: '*/30 * * * *', enabled: true, timezone: 'UTC' })
     } finally { reader.$client.close() }
-  })
-
-  it('does not create or re-register a second schedule on reconnect (idempotent)', async () => {
-    await h.app.inject({
-      method: 'POST',
-      url: '/api/v1/projects/test-project/traffic/connect/vercel',
-      payload: validBody,
-    })
-    await h.app.inject({
-      method: 'POST',
-      url: '/api/v1/projects/test-project/traffic/connect/vercel',
-      payload: { ...validBody, projectId: 'prj_reconnect' },
-    })
-    expect(h.db.select().from(schedules).where(eq(schedules.kind, 'traffic-sync')).all()).toHaveLength(1)
-    // onScheduleUpdated fires only on the first (creating) connect.
-    expect(h.getScheduleUpdates().filter((u) => u.kind === 'traffic-sync')).toHaveLength(1)
   })
 })
 

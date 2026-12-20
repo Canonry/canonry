@@ -1,10 +1,8 @@
 import crypto from 'node:crypto'
 import { eq } from 'drizzle-orm'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import { canonicalMeasurementPlanJson, compileMeasurementPlan, canonicalMeasurementPlanV2Json, effectiveBrandNames, visibilityCompareDtoSchema, type MeasurementPlanV2, type RetrievalStatus } from '@canonry/canonry-contracts'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { competitors, createClient, queries, measurementPlans, measurementPlanVersions, projects, querySnapshots, runs } from '@canonry/canonry-db'
@@ -14,7 +12,6 @@ import { buildMeasurementPlanV2Manifest } from '../src/measurement-report-adapte
 import { plansAreLabelOnlyVariants } from '../src/measurement-draft-compile.js'
 import { measurementPlanV2Fixture } from './measurement-plan-v2-fixture.js'
 
-let directory: string
 let db: ReturnType<typeof createClient>
 let app: ReturnType<typeof Fastify>
 const projectId = 'advanced-monthly'
@@ -49,16 +46,15 @@ async function compare(selection = '') {
   expect(response.statusCode, response.body).toBe(200)
   return visibilityCompareDtoSchema.parse(response.json())
 }
-beforeEach(async () => {
-  directory = fs.mkdtempSync(path.join(os.tmpdir(), 'compare-advanced-'))
-  db = createTestDatabase(path.join(directory, 'test.db'))
+beforeAll(async () => {
+  db = createTestDatabase()
   db.insert(projects).values({ id: projectId, name: 'monthly', displayName: 'Unrelated live brand', canonicalDomain: 'northstar.example', country: 'US', language: 'en', providers: ['openai', 'gemini'], locations: [], createdAt: before, updatedAt: before }).run()
   for (const query of measurementPlanV2Fixture().querySnapshots) db.insert(queries).values({ id: query.queryId, projectId, query: query.queryText, createdAt: before }).run()
   app = Fastify()
   await app.register(apiRoutes, { db, skipAuth: true })
   await app.ready()
 })
-afterEach(async () => { await app.close(); db.$client.close(); fs.rmSync(directory, { recursive: true, force: true }) })
+useSharedRouteFixture(() => ({ app, db }))
 
 describe('Advanced monthly comparison', () => {
   it('keeps schema-v1 history readable and makes the new class metrics explicitly unavailable', async () => {

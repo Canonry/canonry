@@ -8,9 +8,6 @@
  * derivation. These tests hold both halves.
  */
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { createTestDatabase } from '../../db/test/fixture.js'
@@ -43,7 +40,6 @@ vi.setConfig({ testTimeout: 30_000 })
 const ROOT_KEY = 'cnry_login_cost_root'
 const ADMIN_PASSWORD = 'a-long-enough-admin-password'
 
-let tmpDir: string
 let db: DatabaseClient
 let app: ReturnType<typeof Fastify>
 
@@ -57,8 +53,7 @@ function login(name: string, remoteAddress = '203.0.113.7') {
 }
 
 beforeEach(async () => {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-login-cost-'))
-  db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  db = createTestDatabase()
   db.insert(apiKeys).values({
     id: crypto.randomUUID(),
     name: 'root',
@@ -82,7 +77,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await app.close()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
+  db.$client.close()
 })
 
 test('verifying a password does not hold the event loop', async () => {

@@ -8,9 +8,6 @@
  * start set.
  */
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
@@ -118,7 +115,6 @@ function fakeOpenAi() {
   return { state, fetch }
 }
 
-let tmpDir: string
 let db: DatabaseClient
 let app: ReturnType<typeof Fastify>
 let openai: ReturnType<typeof fakeOpenAi>
@@ -260,8 +256,7 @@ beforeEach(async () => {
   // finds when it is built, and the seeded rows are stamped with the time.
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(START)
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'chatgpt-sign-in-'))
-  db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  db = createTestDatabase()
   seedRootKey()
   openai = fakeOpenAi()
   settings = {
@@ -281,7 +276,7 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.useRealTimers()
   await app.close()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
+  db.$client.close()
 })
 
 describe('start', () => {

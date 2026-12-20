@@ -1,6 +1,3 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
@@ -43,14 +40,12 @@ const SHA = 'a'.repeat(64)
 interface TestContext {
   app: ReturnType<typeof Fastify>
   db: ReturnType<typeof createClient>
-  tmpDir: string
   /** Every provider call the route made. Must stay empty: this is a stored read. */
   liveCalls: string[]
 }
 
 function buildApp(): TestContext {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'google-ads-performance-'))
-  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  const db = createTestDatabase()
   db.insert(projects).values({
     id: 'project_acme', name: 'acme', displayName: 'Acme',
     canonicalDomain: 'https://acme.example', country: 'US', language: 'en',
@@ -91,7 +86,7 @@ function buildApp(): TestContext {
     },
   })
 
-  return { app, db, tmpDir, liveCalls }
+  return { app, db, liveCalls }
 }
 
 function metricRow(
@@ -228,7 +223,7 @@ const contexts: TestContext[] = []
 afterEach(async () => {
   for (const context of contexts.splice(0)) {
     await context.app.close()
-    fs.rmSync(context.tmpDir, { recursive: true, force: true })
+    context.db.$client.close()
   }
 })
 

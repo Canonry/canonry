@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import crypto from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import Fastify from 'fastify'
@@ -72,7 +73,7 @@ describe('GET /projects/:name/citations/urls', () => {
     return response
   }
 
-  beforeEach(async () => {
+  beforeAll(async () => {
     db = createTestDatabase()
     projectId = crypto.randomUUID()
     db.insert(projects).values({ id: projectId, name: 'acme', displayName: 'Acme Tank', canonicalDomain: 'acme.example', country: 'US', language: 'en', providers: ['gemini', 'openai'], createdAt: at(30), updatedAt: at(30) }).run()
@@ -86,7 +87,7 @@ describe('GET /projects/:name/citations/urls', () => {
     await app.register(apiRoutes, { db, skipAuth: true })
     await app.ready()
   })
-  afterEach(async () => { await app.close(); db.$client.close() })
+  useSharedRouteFixture(() => ({ app, db }))
 
   it('does not group a different authority into an owned page', async () => {
     db.update(projects).set({ ownedUrlPrefixes: ['github.com/Acme/catalog'] }).where(eq(projects.id, projectId)).run()

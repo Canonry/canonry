@@ -1,6 +1,3 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { eq } from 'drizzle-orm'
@@ -12,13 +9,11 @@ import { buildOpenApiDocument } from '../src/openapi.js'
 
 describe('native provider surface', () => {
   let app: ReturnType<typeof Fastify>
-  let directory: string
   let db: DatabaseClient
   const onProviderUpdate = vi.fn((name: string) => ({ name, configured: true }))
 
   beforeEach(async () => {
-    directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-native-provider-surface-'))
-    db = createTestDatabase(path.join(directory, 'test.db'))
+    db = createTestDatabase()
     onProviderUpdate.mockClear()
     app = Fastify()
     app.register(apiRoutes, {
@@ -48,7 +43,6 @@ describe('native provider surface', () => {
   afterEach(async () => {
     await app.close()
     db.$client.close()
-    fs.rmSync(directory, { recursive: true, force: true })
   })
 
   it('does not register or document generic connection and route APIs', async () => {

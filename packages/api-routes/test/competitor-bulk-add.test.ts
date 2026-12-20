@@ -1,23 +1,19 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, onTestFinished } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { apiKeys, auditLog, competitors, projects, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { COMPETITOR_BULK_ADD_THRESHOLD } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 
 const NOW = '2026-10-11T12:00:00.000Z'
-let tmpDir: string
 let db: DatabaseClient
 let app: ReturnType<typeof Fastify>
 
-beforeEach(async () => {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-competitor-bulk-add-'))
-  db = createTestDatabase(path.join(tmpDir, 'test.db'))
+beforeAll(async () => {
+  db = createTestDatabase()
   db.insert(projects).values({
     id: 'bulk-project', name: 'bulk', displayName: 'Synthetic', canonicalDomain: 'synthetic.example',
     ownedDomains: [], country: 'US', language: 'en', providers: ['openai'], locations: [], createdAt: NOW, updatedAt: NOW,
@@ -31,10 +27,7 @@ beforeEach(async () => {
   await app.ready()
 })
 
-afterEach(async () => {
-  await app.close()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
-})
+useSharedRouteFixture(() => ({ app, db }))
 
 describe('competitor bulk add guard', () => {
   it('refuses measured growth over the shared threshold without writing or auditing', async () => {
@@ -156,13 +149,25 @@ describe('competitor bulk add guard', () => {
       id: 'bulk-read-key', name: 'Bulk read key', keyHash: crypto.createHash('sha256').update(key).digest('hex'),
       keyPrefix: key.slice(0, 8), scopes: ['read'], projectId: 'bulk-project', createdAt: NOW,
     }).run()
-    await app.close()
-    app = Fastify()
-    app.register(apiRoutes, { db })
-    await app.ready()
+    const secured = Fastify()
+    onTestFinished(async () => { await secured.close() })
+    secured.register(apiRoutes, { db })
+    await secured.ready()
     const headers = { authorization: `Bearer ${key}` }
-    expect((await app.inject({ method: 'GET', headers, url: '/api/v1/projects/bulk/competitors' })).statusCode).toBe(200)
-    expect((await app.inject({ method: 'GET', headers, url: '/api/v1/projects/foreign-project/competitors' })).statusCode).toBe(403)
-    expect((await app.inject({ method: 'POST', headers, url: '/api/v1/projects/bulk/competitors', payload: { competitors: ['read-write.example'] } })).statusCode).toBe(403)
+    expect((await secured.inject({ method: 'GET', headers, url: '/api/v1/projects/bulk/competitors' })).statusCode).toBe(200)
+    const foreign = await secured.inject({ method: 'GET', headers, url: '/api/v1/projects/foreign-project/competitors' })
+    expect(foreign.statusCode).toBe(403)
+    expect(foreign.json().error.code).toBe('FORBIDDEN')
+
+    const write = { method: 'POST' as const, url: '/api/v1/projects/bulk/competitors', payload: { competitors: ['read-write.example'] } }
+    const denied = await secured.inject({ ...write, headers })
+    expect(denied.statusCode).toBe(403)
+    expect(denied.json().error.code).toBe('FORBIDDEN')
+    expect(db.select().from(competitors).where(eq(competitors.domain, 'read-write.example')).all()).toEqual([])
+    db.update(apiKeys).set({ scopes: ['read', 'write'] }).where(eq(apiKeys.id, 'bulk-read-key')).run()
+    const allowed = await secured.inject({ ...write, headers })
+    expect(allowed.statusCode, allowed.body).toBe(200)
+    expect(db.select().from(competitors).where(eq(competitors.domain, 'read-write.example')).all())
+      .toMatchObject([{ projectId: 'bulk-project' }])
   })
 })

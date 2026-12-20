@@ -12,6 +12,7 @@
  */
 
 import crypto from 'node:crypto'
+import { eq } from 'drizzle-orm'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
@@ -117,8 +118,10 @@ function largePortfolio(): PortfolioFixture {
       mentionNotApplicable: false,
       discoveryIdentity: null,
     })
-    // Roughly a third of Properties carry 8 queries, the rest 4.
-    const queries = index % 3 === 0 ? 8 : 4
+    // Keep 4- and 8-query samples in every metro for two-digit coverage
+    // denominators. One query fills all evidence lists for the other rows.
+    const slot = (index + Math.floor(index / 10)) % 10
+    const queries = slot === 1 ? 8 : slot === 8 ? 4 : 1
     queryCount.set(stableKey, queries)
     for (let q = 0; q < queries; q++) {
       const queryId = `q-${stableKey}-${q}`
@@ -205,12 +208,14 @@ function seedLargeRun(): void {
   const labels = new Map(fixture.plan.targets.map(target => [target.stableKey, target.label]))
   // The first 70 Properties in label order are never named or cited.
   const tied = new Set([...fixture.plan.targets].sort((a, b) => a.label.localeCompare(b.label)).slice(0, TIED_AT_ZERO).map(target => target.stableKey))
+  const nodes = new Map(fixture.plan.executionNodes.map(node => [node.stableKey, node]))
   const rows: Array<typeof querySnapshots.$inferInsert> = []
   for (const assignment of fixture.plan.assignments) {
-    const node = fixture.plan.executionNodes.find(candidate => candidate.stableKey === assignment.executionNodeKey)!
+    const node = nodes.get(assignment.executionNodeKey)!
     for (const provider of PROVIDERS) {
       const zero = tied.has(assignment.targetKey)
-      const mentioned = !zero && next() < 0.45
+      const single = fixture.queryCount.get(assignment.targetKey) === 1
+      const mentioned = !zero && (single ? provider === 'openai' : next() < 0.45)
       const cited = mentioned && next() < 0.5
       const domains = pick(SOURCE_DOMAINS, 6 + Math.floor(next() * 5), next)
       rows.push({
@@ -304,7 +309,10 @@ describe('portfolio summary size at portfolio scale', () => {
     const sources = new Set(stored.flatMap(row => [...row.citedDomains, ...(row.citedUrls ?? [])]))
     const lists = ['weakest-properties', 'strongest-mentions', 'weakest-mentions', 'excluded-mentions', 'markets', 'observed-names', 'cited-domains'] as const
     const seen = lists.map(() => new Set<string>())
-    let namesTotal = 0
+    // The union of all filtered pages must reproduce the independently
+    // stored evidence, even if the API also under-reports the total.
+    const names = new Set(db.select({ names: querySnapshots.recommendedCompetitors }).from(querySnapshots)
+      .where(eq(querySnapshots.answerMentioned, false)).all().flatMap(row => row.names ?? []))
     for (const [selected, list] of lists.entries()) {
       const cursors = new Set<string>()
       let cursor: string | null | undefined
@@ -336,7 +344,7 @@ describe('portfolio summary size at portfolio scale', () => {
             seen[index]!.add(key)
           }
         }
-        namesTotal = body.answerEvidence!.observedNamesTotal
+        expect(body.answerEvidence!.observedNamesTotal).toBe(names.size)
         expect(body.answerEvidence!.citedDomainsTotal).toBe(SOURCE_DOMAINS.length)
         // Both source lists are rebuilt before paging. Resolving sources
         // per answer took over 70,000 host parses on a single request.
@@ -355,7 +363,7 @@ describe('portfolio summary size at portfolio scale', () => {
     expect([...seen[2]!].sort()).toEqual(targetKeys)
     expect(seen[3]!.size).toBe(0)
     expect([...seen[4]!].sort()).toEqual(fixture.plan.groups.map(group => group.stableKey).sort())
-    expect(seen[5]!.size).toBe(namesTotal)
+    expect([...seen[5]!].sort()).toEqual([...names].sort())
     expect([...seen[6]!].sort()).toEqual([...SOURCE_DOMAINS].sort())
   }, 120_000)
 
@@ -384,6 +392,7 @@ describe('portfolio summary size at portfolio scale', () => {
 
     // The size holds with every list the agent needs actually filled.
     expect(body.weakestProperties).toHaveLength(MEASUREMENT_PORTFOLIO_DEFAULT_LIMIT)
+    expect(new Set(body.weakestProperties.map(row => row.queries)).size).toBeGreaterThan(1)
     for (const row of body.weakestProperties) {
       expect(row.metro?.label).toMatch(/ Metro Area$/)
       expect(row.submarkets.length).toBeGreaterThan(0)

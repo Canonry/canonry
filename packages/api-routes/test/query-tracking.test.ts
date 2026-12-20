@@ -1,7 +1,4 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { and, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -44,7 +41,6 @@ const ROOT_KEY = 'cnry_query_tracking_root'
 const NOW = '2026-09-04T00:00:00.000Z'
 const PROJECT = 'northwind'
 
-let tmpDir: string
 let db: DatabaseClient
 let app: ReturnType<typeof Fastify>
 let providerSummary: Array<{ name: string; configured: boolean; model?: string }>
@@ -309,8 +305,7 @@ function seedOtherProject() {
 }
 
 beforeEach(async () => {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-query-tracking-'))
-  db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  db = createTestDatabase()
   db.insert(apiKeys).values({
     id: crypto.randomUUID(), name: 'root', keyHash: hashApiKey(ROOT_KEY), keyPrefix: ROOT_KEY.slice(0, 9),
     scopes: ['*'], projectId: null, createdAt: NOW,
@@ -342,7 +337,7 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.useRealTimers()
   await app.close()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
+  db.$client.close()
 })
 
 describe('query tracking workspace: simple projects', () => {

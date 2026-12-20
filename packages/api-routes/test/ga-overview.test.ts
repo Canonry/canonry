@@ -1,9 +1,7 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import { eq } from 'drizzle-orm'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { measurementPlans, measurementPlanVersions, gaDailyTotals, gaSyncCoverage, gaTrafficSnapshots, runs, gaTrafficWindowSummaries, gaWindowMetrics } from '@canonry/canonry-db'
@@ -173,8 +171,7 @@ describe('buildGaOverview', () => {
 // ---------------------------------------------------------------------------
 
 function buildApp() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-ga-overview-'))
-  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  const db = createTestDatabase()
   const credentials = new Map<string, Ga4CredentialRecord>()
   const ga4CredentialStore: Ga4CredentialStore = {
     getConnection: projectName => credentials.get(projectName),
@@ -186,7 +183,7 @@ function buildApp() {
   }
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true, ga4CredentialStore })
-  return { app, db, credentials, tmpDir }
+  return { app, db, credentials }
 }
 
 type Context = ReturnType<typeof buildApp> & { projectId: string }
@@ -222,17 +219,25 @@ function insertDay(ctx: Context, row: GaOverviewDailyRow) {
 describe('GET /projects/:name/ga/overview', () => {
   let ctx: Context
 
-  beforeEach(async () => {
+  let initialCredential: Ga4CredentialRecord
+
+  beforeAll(async () => {
     const base = buildApp()
     await base.app.ready()
     ctx = { ...base, projectId: await seedProject(base) }
+    initialCredential = ctx.credentials.get('overview')!
   })
 
-  afterEach(async () => {
+  useSharedRouteFixture(() => ctx)
+
+  beforeEach(() => {
+    ctx.credentials.clear()
+    ctx.credentials.set('overview', { ...initialCredential })
+  })
+
+  afterEach(() => {
     vi.restoreAllMocks()
     vi.useRealTimers()
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
   })
 
   it('returns all 180 days with the preceding 180-day comparison', async () => {
@@ -326,17 +331,25 @@ describe('GET /projects/:name/ga/overview', () => {
 describe('GA4 sync stores the overview', () => {
   let ctx: Context
 
-  beforeEach(async () => {
+  let initialCredential: Ga4CredentialRecord
+
+  beforeAll(async () => {
     const base = buildApp()
     await base.app.ready()
     ctx = { ...base, projectId: await seedProject(base) }
+    initialCredential = ctx.credentials.get('overview')!
   })
 
-  afterEach(async () => {
+  useSharedRouteFixture(() => ctx)
+
+  beforeEach(() => {
+    ctx.credentials.clear()
+    ctx.credentials.set('overview', { ...initialCredential })
+  })
+
+  afterEach(() => {
     vi.restoreAllMocks()
     vi.useRealTimers()
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
   })
 
   function stubSync(windowSessions: Record<GaOverviewWindow, number>) {

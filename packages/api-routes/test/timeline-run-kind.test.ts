@@ -1,9 +1,7 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   createClient,
@@ -36,7 +34,6 @@ import { apiRoutes } from '../src/index.js'
 interface Ctx {
   app: ReturnType<typeof Fastify>
   db: ReturnType<typeof createClient>
-  tmpDir: string
   sweepRunId: string
 }
 
@@ -46,8 +43,7 @@ const PROJECT = 'timeline-run-kind'
 const TRAFFIC_SYNC_COUNT = 25
 
 function buildCtx(): Ctx {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-timeline-kind-'))
-  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  const db = createTestDatabase()
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
 
@@ -118,16 +114,13 @@ function buildCtx(): Ctx {
     }).run()
   }
 
-  return { app, db, tmpDir, sweepRunId }
+  return { app, db, sweepRunId }
 }
 
 let ctx: Ctx
 
-beforeEach(() => { ctx = buildCtx() })
-afterEach(async () => {
-  await ctx.app.close()
-  fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-})
+beforeAll(() => { ctx = buildCtx() })
+useSharedRouteFixture(() => ctx)
 
 type TimelineBody = Array<{
   query: string

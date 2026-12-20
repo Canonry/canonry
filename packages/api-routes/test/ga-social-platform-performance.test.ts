@@ -1,7 +1,5 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import Fastify from 'fastify'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
@@ -182,7 +180,6 @@ describe('buildSocialPlatformPerformance', () => {
 })
 
 describe('GET /ga/traffic socialPlatformPerformance', () => {
-  let tmpDir: string
   let db: ReturnType<typeof createClient>
   let app: ReturnType<typeof Fastify>
 
@@ -204,9 +201,8 @@ describe('GET /ga/traffic socialPlatformPerformance', () => {
     db.insert(gaMeasurementSyncStates).values({ projectId: 'p', acquisitionStatus: 'ready', acquisitionSyncedAt: stamp, leadStatus: 'ready', leadSyncedAt: stamp, leadAttributionScope: 'landing-page', leadEventNames: ['generate_lead'], updatedAt: stamp, ...overrides }).run()
   }
 
-  beforeEach(async () => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ga-social-platforms-'))
-    db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  beforeAll(async () => {
+    db = createTestDatabase()
     db.insert(projects).values({ id: 'p', name: 'shop', displayName: 'Shop', canonicalDomain: 'shop.example', country: 'US', language: 'en', createdAt: stamp, updatedAt: stamp }).run()
     const connection: Ga4CredentialRecord = { projectName: 'shop', propertyId: '123', clientEmail: 'ga@example.com', privateKey: 'unused', createdAt: stamp, updatedAt: stamp }
     const ga4CredentialStore: Ga4CredentialStore = {
@@ -233,11 +229,7 @@ describe('GET /ga/traffic socialPlatformPerformance', () => {
     db.insert(gaDailyTotals).values({ id: 'd1', projectId: 'p', date: '2026-09-10', sessions: 10_000, users: 8_000, syncedAt: stamp, createdAt: stamp }).run()
     db.insert(gaDailyTotals).values({ id: 'd2', projectId: 'p', date: '2026-09-11', sessions: 9_000, users: 7_000, syncedAt: stamp, createdAt: stamp }).run()
   })
-  afterEach(async () => {
-    await app.close()
-    db.$client.close()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
-  })
+  useSharedRouteFixture(() => ({ app, db }))
 
   it('counts ads and creator links GA4 files outside Social, over the response window', async () => {
     syncState()

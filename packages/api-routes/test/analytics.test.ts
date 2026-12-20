@@ -1376,9 +1376,9 @@ describe('GET /projects/:name/analytics/sources — ranked + byProvider + classi
   const iso = new Date().toISOString()
 
   beforeAll(async () => {
-    const ctx = buildApp()
-    app = ctx.app
-    db = ctx.db
+    db = createTestDatabase()
+    app = Fastify()
+    app.register(apiRoutes, { db, skipAuth: true })
     await app.ready()
 
     const projectId = crypto.randomUUID()
@@ -1482,6 +1482,7 @@ describe('GET /projects/:name/analytics/sources — ranked + byProvider + classi
 
   afterAll(async () => {
     await app.close()
+    db.$client.close()
   })
 
   // Expected overall (gemini 13 + openai 4 = 17 answer credits, 14 distinct domains,
@@ -1492,149 +1493,88 @@ describe('GET /projects/:name/analytics/sources — ranked + byProvider + classi
   //   editorial-media:   forbes 1,                          domainCount 1
   //   other:             reddit + g1..g6 + oa1 = count 8,   domainCount 8
 
-  it('returns the full ranked list (no per-category top-5 cap) sorted desc with ties broken by domain', async () => {
-    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/rank-site/analytics/sources' })
-    expect(res.statusCode).toBe(200)
-    const body = JSON.parse(res.payload)
-
-    expect(body.limit).toBeNull()
-    expect(body.ranked.totalCitedSlots).toBe(17)
-    expect(body.ranked.domainTotal).toBe(14)
-    expect(body.ranked.entries).toHaveLength(14)
-    expect(body.ranked.truncatedDomainCount).toBe(0)
-    expect(body.ranked.truncatedCitedSlots).toBe(0)
-
-    // sum of entry counts reconciles to the total cited slots
-    const sum = body.ranked.entries.reduce((s: number, e: { count: number }) => s + e.count, 0)
-    expect(sum).toBe(17)
-
-    // top two by count, then count-1 ties alphabetically (acme.io is first)
-    expect(body.ranked.entries[0]).toMatchObject({ domain: 'acme.com', count: 3, surfaceClass: 'own' })
-    expect(body.ranked.entries[1]).toMatchObject({ domain: 'rival.com', count: 2, surfaceClass: 'direct-competitor' })
-    expect(body.ranked.entries[2]).toMatchObject({ domain: 'acme.io', count: 1, surfaceClass: 'own' })
-
-    // all 6 long-tail 'other' domains surface (old cap was 5/category)
-    const domains = body.ranked.entries.map((e: { domain: string }) => e.domain)
-    for (const d of ['g1.io', 'g2.io', 'g3.io', 'g4.io', 'g5.io', 'g6.io']) expect(domains).toContain(d)
-  })
-
-  it('tags every ranked domain with category + surface class', async () => {
-    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/rank-site/analytics/sources' })
-    const body = JSON.parse(res.payload)
-    const byDomain: Record<string, { surfaceClass: string; category: string }> = {}
-    for (const e of body.ranked.entries) byDomain[e.domain] = e
-    expect(byDomain['acme.io']!.surfaceClass).toBe('own')
-    expect(byDomain['rival.com']!.surfaceClass).toBe('direct-competitor')
-    expect(byDomain['booking.com']).toMatchObject({ surfaceClass: 'ota-aggregator', category: 'directory' })
-    expect(byDomain['expedia.com']!.surfaceClass).toBe('ota-aggregator')
-    expect(byDomain['forbes.com']).toMatchObject({ surfaceClass: 'editorial-media', category: 'news' })
-    expect(byDomain['reddit.com']).toMatchObject({ surfaceClass: 'other', category: 'forum' })
-  })
-
-  it('computes each ranked entry percentage as count / totalCitedSlots (wire precision)', async () => {
-    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/rank-site/analytics/sources' })
-    const body = JSON.parse(res.payload)
-    const byDomain: Record<string, { count: number; percentage: number }> = {}
-    for (const e of body.ranked.entries) byDomain[e.domain] = e
-    // denominator is totalCitedSlots (17), NOT domainTotal — pins numerator,
-    // denominator, and the wire rounding in one assertion.
-    expect(byDomain['acme.com']!.percentage).toBe(0.17647059) // 3/17 at eight decimals
-    expect(byDomain['rival.com']!.percentage).toBe(0.11764706) // 2/17
-    expect(byDomain['forbes.com']!.percentage).toBe(0.05882353) // 1/17
-  })
-
-  it('rolls up cited slots by surface class over the FULL scope, summing to the total', async () => {
-    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/rank-site/analytics/sources' })
-    const body = JSON.parse(res.payload)
-    const roll: Record<string, { count: number; domainCount: number; percentage: number }> = {}
-    for (const r of body.ranked.bySurfaceClass) roll[r.surfaceClass] = r
-
-    expect(roll['own']).toMatchObject({ count: 4, domainCount: 2 })
-    expect(roll['direct-competitor']).toMatchObject({ count: 2, domainCount: 1 })
-    expect(roll['ota-aggregator']).toMatchObject({ count: 2, domainCount: 2 })
-    expect(roll['editorial-media']).toMatchObject({ count: 1, domainCount: 1 })
-    expect(roll['other']).toMatchObject({ count: 8, domainCount: 8 })
-
-    // exact rollup percentages = class count / totalCitedSlots (17), at wire precision
-    expect(roll['own']!.percentage).toBe(0.23529412) // 4/17
-    expect(roll['other']!.percentage).toBe(0.47058824) // 8/17
-
-    const countSum = body.ranked.bySurfaceClass.reduce((s: number, r: { count: number }) => s + r.count, 0)
-    const domainSum = body.ranked.bySurfaceClass.reduce((s: number, r: { domainCount: number }) => s + r.domainCount, 0)
-    const pctSum = body.ranked.bySurfaceClass.reduce((s: number, r: { percentage: number }) => s + r.percentage, 0)
-    expect(countSum).toBe(17)
-    expect(domainSum).toBe(14)
-    // Per-class rounding can leave the sum a hair off 1 (at most half a unit of the last place per class).
-    expect(pctSum).toBeCloseTo(1, 6)
-  })
-
-  it('excludes AI provider infrastructure domains from the ranked list', async () => {
-    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/rank-site/analytics/sources' })
-    const body = JSON.parse(res.payload)
-    const domains = body.ranked.entries.map((e: { domain: string }) => e.domain)
-    expect(domains).not.toContain('vertexaisearch.cloud.google.com')
-    expect(domains).not.toContain('openai.com')
-  })
-
-  it('honors ?limit=N with an explicit long-tail rollup that preserves totals', async () => {
-    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/rank-site/analytics/sources?limit=3' })
-    const body = JSON.parse(res.payload)
-
-    expect(body.limit).toBe(3)
-    expect(body.ranked.entries).toHaveLength(3)
-    expect(body.ranked.domainTotal).toBe(14)
-    expect(body.ranked.truncatedDomainCount).toBe(11) // 14 - 3
-    // entries: acme.com(3) + rival.com(2) + acme.io(1) = 6; tail = 17 - 6
-    const shown = body.ranked.entries.reduce((s: number, e: { count: number }) => s + e.count, 0)
-    expect(shown).toBe(6)
-    expect(body.ranked.truncatedCitedSlots).toBe(11)
-    expect(shown + body.ranked.truncatedCitedSlots).toBe(body.ranked.totalCitedSlots)
-
-    // the surface-class rollup still spans the full scope, not just the 3 shown
-    const countSum = body.ranked.bySurfaceClass.reduce((s: number, r: { count: number }) => s + r.count, 0)
-    expect(countSum).toBe(17)
-  })
-
-  it('breaks the ranking down by provider; per-provider counts reconcile to overall', async () => {
-    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/rank-site/analytics/sources' })
-    const body = JSON.parse(res.payload)
-
-    expect(Object.keys(body.byProvider).sort()).toEqual(['gemini', 'openai'])
-    expect(body.byProvider.gemini.totalCitedSlots).toBe(13)
-    expect(body.byProvider.gemini.domainTotal).toBe(11)
-    expect(body.byProvider.openai.totalCitedSlots).toBe(4)
-    expect(body.byProvider.openai.domainTotal).toBe(4)
-
-    const find = (entries: Array<{ domain: string; count: number }>, d: string) =>
-      entries.find(e => e.domain === d)?.count ?? 0
-
-    // acme.com cited 3x by gemini; openai cites the acme.io alias instead.
-    expect(find(body.byProvider.gemini.entries, 'acme.com')).toBe(3)
-    expect(find(body.byProvider.openai.entries, 'acme.io')).toBe(1)
-    // rival.com cited once by each provider, twice overall
-    expect(find(body.byProvider.gemini.entries, 'rival.com')).toBe(1)
-    expect(find(body.byProvider.openai.entries, 'rival.com')).toBe(1)
-    expect(find(body.ranked.entries, 'rival.com')).toBe(2)
-
-    // disjointness: a gemini-only domain never leaks into the openai cut
-    expect(find(body.byProvider.openai.entries, 'g1.io')).toBe(0)
-    expect(find(body.byProvider.gemini.entries, 'expedia.com')).toBe(0)
-
-    // each provider's slots reconcile to the sum of its entry counts
-    for (const p of ['gemini', 'openai'] as const) {
-      const sum = body.byProvider[p].entries.reduce((s: number, e: { count: number }) => s + e.count, 0)
-      expect(sum).toBe(body.byProvider[p].totalCitedSlots)
+  it('conserves domain credits, answer shares and ranks across providers and limits', async () => {
+    const read = async (query = '') => {
+      const res = await app.inject({ method: 'GET', url: `/api/v1/projects/rank-site/analytics/sources${query}` })
+      expect(res.statusCode, res.body).toBe(200)
+      return sourceBreakdownDtoSchema.parse(res.json())
     }
-    // the two providers' slots sum to the overall total
-    expect(body.byProvider.gemini.totalCitedSlots + body.byProvider.openai.totalCitedSlots).toBe(body.ranked.totalCitedSlots)
-  })
+    const { ranked, byProvider, ...report } = await read()
+    const gemini = byProvider.gemini!
+    const openai = byProvider.openai!
+    expect(report.limit).toBeNull()
+    expect(report.answerTotal).toBe(5)
+    expect(report.providersWithoutSources).toEqual(['claude'])
+    expect(Object.keys(byProvider).sort()).toEqual(['gemini', 'openai'])
+    expect(ranked).toMatchObject({ totalCitedSlots: 17, domainTotal: 14, answerTotal: 5, answersWithSources: 4 })
+    // All Gemini raw links redirect. Its 13 credits come from the stored source list.
+    expect(gemini).toMatchObject({ totalCitedSlots: 13, domainTotal: 11, answerTotal: 3, answersWithSources: 3 })
+    expect(openai).toMatchObject({ totalCitedSlots: 4, domainTotal: 4, answerTotal: 1, answersWithSources: 1 })
+    expect(gemini.totalCitedSlots + openai.totalCitedSlots).toBe(ranked.totalCitedSlots)
 
-  it('applies the limit to each provider cut too', async () => {
-    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/rank-site/analytics/sources?limit=2' })
-    const body = JSON.parse(res.payload)
-    expect(body.byProvider.gemini.entries).toHaveLength(2)
-    expect(body.byProvider.gemini.truncatedDomainCount).toBe(9) // 11 - 2
-    expect(body.byProvider.openai.entries).toHaveLength(2) // openai has exactly 4 distinct
+    // Multiple URLs and the same domain in an answer earn one credit.
+    const domains = new Map(ranked.entries.map(entry => [entry.domain, entry]))
+    expect(ranked.entries.slice(0, 3)).toMatchObject([
+      { domain: 'acme.com', count: 3, surfaceClass: 'own', percentage: 0.17647059, answerShare: 0.6 },
+      { domain: 'rival.com', count: 2, surfaceClass: 'direct-competitor', percentage: 0.11764706 },
+      { domain: 'acme.io', count: 1, surfaceClass: 'own' },
+    ])
+    expect(domains.get('booking.com')).toMatchObject({ count: 1, answerShare: 0.2, surfaceClass: 'ota-aggregator', category: 'directory' })
+    expect(domains.get('expedia.com')?.surfaceClass).toBe('ota-aggregator')
+    expect(domains.get('forbes.com')).toMatchObject({ surfaceClass: 'editorial-media', category: 'news', percentage: 0.05882353 })
+    expect(domains.get('reddit.com')).toMatchObject({ surfaceClass: 'other', category: 'forum' })
+    for (const domain of ['g1.io', 'g2.io', 'g3.io', 'g4.io', 'g5.io', 'g6.io']) expect(domains.has(domain)).toBe(true)
+    expect(domains.has('vertexaisearch.cloud.google.com')).toBe(false)
+    expect(domains.has('openai.com')).toBe(false)
+
+    const classes = new Map(ranked.bySurfaceClass.map(row => [row.surfaceClass, row]))
+    expect(classes.get('own')).toMatchObject({ count: 4, domainCount: 2, percentage: 0.23529412 })
+    expect(classes.get('direct-competitor')).toMatchObject({ count: 2, domainCount: 1 })
+    expect(classes.get('ota-aggregator')).toMatchObject({ count: 2, domainCount: 2 })
+    expect(classes.get('editorial-media')).toMatchObject({ count: 1, domainCount: 1 })
+    expect(classes.get('other')).toMatchObject({ count: 8, domainCount: 8, percentage: 0.47058824 })
+    expect(ranked.bySurfaceClass.reduce((s, row) => s + row.percentage, 0)).toBeCloseTo(1, 6)
+
+    expect(gemini.entries[0]).toMatchObject({ domain: 'acme.com', count: 3, answerShare: 1 })
+    const credits = (list: RankedSourceList, domain: string) => list.entries.find(entry => entry.domain === domain)?.count ?? 0
+    expect(credits(openai, 'acme.io')).toBe(1)
+    expect(credits(gemini, 'booking.com')).toBe(1)
+    expect(credits(openai, 'rival.com')).toBe(1)
+    expect(credits(gemini, 'rival.com')).toBe(1)
+    expect(credits(openai, 'g1.io')).toBe(0)
+    expect(credits(gemini, 'expedia.com')).toBe(0)
+    for (const entry of ranked.entries) {
+      expect(credits(gemini, entry.domain) + credits(openai, entry.domain), entry.domain).toBe(entry.count)
+    }
+
+    const complete = [ranked, gemini, openai]
+    for (const list of complete) {
+      expect(new Set(list.entries.map(entry => entry.domain)).size).toBe(list.domainTotal)
+      expect(list.entries).toHaveLength(list.domainTotal)
+      expect(list.truncatedDomainCount).toBe(0)
+      expect(list.truncatedCitedSlots).toBe(0)
+      expect(list.entries.reduce((sum, entry) => sum + entry.count, 0)).toBe(list.totalCitedSlots)
+      expect(list.bySurfaceClass.reduce((sum, row) => sum + row.count, 0)).toBe(list.totalCitedSlots)
+      expect(list.bySurfaceClass.reduce((sum, row) => sum + row.domainCount, 0)).toBe(list.domainTotal)
+      for (const entry of list.entries) {
+        expect(entry.rank, entry.domain).toBe(1 + list.entries.filter(other => other.count > entry.count).length)
+      }
+    }
+
+    for (const limit of [2, 3, 14, 99]) {
+      const page = await read(`?limit=${limit}`)
+      expect(page.limit).toBe(limit)
+      const lists = [page.ranked, page.byProvider.gemini!, page.byProvider.openai!]
+      for (const [index, full] of complete.entries()) {
+        const cut = lists[index]!
+        expect(cut.entries).toEqual(full.entries.slice(0, limit))
+        expect(cut.bySurfaceClass).toEqual(full.bySurfaceClass)
+        expect(cut.domainTotal).toBe(full.domainTotal)
+        expect(cut.totalCitedSlots).toBe(full.totalCitedSlots)
+        expect(cut.entries.length + cut.truncatedDomainCount).toBe(full.domainTotal)
+        expect(cut.entries.reduce((sum, entry) => sum + entry.count, cut.truncatedCitedSlots)).toBe(full.totalCitedSlots)
+      }
+    }
   })
 
   it('finishes the overall ranking even after every provider page has ended', async () => {
@@ -1657,27 +1597,6 @@ describe('GET /projects/:name/analytics/sources — ranked + byProvider + classi
     const res = await app.inject({ method: 'GET', url: `/api/v1/projects/rank-site/analytics/sources?${query}` })
     expect(res.statusCode).toBe(400)
     expect(res.json().error.code).toBe('VALIDATION_ERROR')
-  })
-
-  it('omits a provider that produced a snapshot but no grounding sources from byProvider', async () => {
-    // claude answered (a snapshot exists) but grounded on nothing — it must not
-    // appear in byProvider at all (no empty bucket), so the keys stay the two
-    // providers that actually cited sources.
-    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/rank-site/analytics/sources' })
-    const body = JSON.parse(res.payload)
-    expect(Object.keys(body.byProvider).sort()).toEqual(['gemini', 'openai'])
-    expect(body.byProvider.claude).toBeUndefined()
-  })
-
-  it('returns the full list (no truncation, echoed limit) when limit >= domainTotal', async () => {
-    for (const n of [14, 99]) {
-      const res = await app.inject({ method: 'GET', url: `/api/v1/projects/rank-site/analytics/sources?limit=${n}` })
-      const body = JSON.parse(res.payload)
-      expect(body.limit).toBe(n) // echoed, not nulled
-      expect(body.ranked.entries).toHaveLength(14) // all domains, none dropped
-      expect(body.ranked.truncatedDomainCount).toBe(0)
-      expect(body.ranked.truncatedCitedSlots).toBe(0)
-    }
   })
 
   it('returns the real runId and an empty ranked list when a run produced only infra grounding', async () => {
@@ -1784,44 +1703,6 @@ describe('GET /projects/:name/analytics/sources — ranked + byProvider + classi
     expect(body.ranked).toMatchObject({ totalCitedSlots: 0, domainTotal: 0, entries: [], truncatedDomainCount: 0, truncatedCitedSlots: 0, bySurfaceClass: [] })
     expect(body.byProvider).toEqual({})
     expect(body.limit).toBeNull()
-  })
-
-  it('counts Gemini answers from the stored source list even though every raw grounding link is a redirect', async () => {
-    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/rank-site/analytics/sources' })
-    const body = JSON.parse(res.payload)
-    // Every gemini rawResponse link is a vertexaisearch redirect. Reading the raw
-    // links dropped gemini entirely; the stored list keeps all 13 credits.
-    expect(body.byProvider.gemini).toMatchObject({ totalCitedSlots: 13, domainTotal: 11, answerTotal: 3, answersWithSources: 3 })
-    expect(body.byProvider.gemini.entries[0]).toMatchObject({ domain: 'acme.com', count: 3, answerShare: 1 })
-    expect(body.byProvider.gemini.entries.map((e: { domain: string }) => e.domain)).toContain('booking.com')
-  })
-
-  it('ranks every entry by count over the whole scope, with equal counts sharing a rank', async () => {
-    const body = JSON.parse((await app.inject({ method: 'GET', url: '/api/v1/projects/rank-site/analytics/sources' })).payload)
-    type Entry = { domain: string; count: number; rank: number }
-    for (const list of [body.ranked, ...Object.values(body.byProvider)] as Array<{ entries: Entry[] }>) {
-      // Competition rank: one more than the domains cited strictly more often.
-      for (const entry of list.entries) expect(entry.rank).toBe(1 + list.entries.filter(other => other.count > entry.count).length)
-    }
-    const tied = (body.byProvider.gemini.entries as Entry[]).filter(entry => entry.count === 1)
-    expect(tied.length).toBeGreaterThan(1)
-    expect(new Set(tied.map(entry => entry.rank)).size).toBe(1)
-    // A limit trims the list, never the ranks.
-    const limited = JSON.parse((await app.inject({ method: 'GET', url: '/api/v1/projects/rank-site/analytics/sources?limit=2' })).payload)
-    expect((limited.ranked.entries as Entry[]).map(entry => entry.rank)).toEqual((body.ranked.entries as Entry[]).slice(0, 2).map(entry => entry.rank))
-  })
-
-  it('credits a domain once per answer and reports answer shares over every answer in scope', async () => {
-    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/rank-site/analytics/sources' })
-    const body = JSON.parse(res.payload)
-    // 5 answers: 3 gemini, 1 openai, 1 claude (no sources).
-    expect(body.answerTotal).toBe(5)
-    expect(body.ranked).toMatchObject({ answerTotal: 5, answersWithSources: 4 })
-    // acme.com: 2 URLs + the domain in answer 1, one each in answers 2 and 3.
-    expect(body.ranked.entries[0]).toMatchObject({ domain: 'acme.com', count: 3, answerShare: 0.6 })
-    expect(body.ranked.entries.find((e: { domain: string }) => e.domain === 'booking.com')).toMatchObject({ count: 1, answerShare: 0.2 })
-    expect(body.providersWithoutSources).toEqual(['claude'])
-    expect(body.byProvider.openai).toMatchObject({ answerTotal: 1, answersWithSources: 1 })
   })
 })
 

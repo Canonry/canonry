@@ -1,7 +1,4 @@
 import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { auditLog, bingCoverageSnapshots, bingKeywordStats, bingUrlInspections, projects } from '@canonry/canonry-db'
 import { BING_AUTH_CHECKS } from '../src/doctor/checks/bing-auth.js'
@@ -60,9 +57,8 @@ function ctx(overrides: Partial<DoctorContext>): DoctorContext {
  * on the same domain as `p1`, removed when the test ends.
  */
 function projectDb() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'doctor-bing-'))
-  onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  const db = createTestDatabase()
+  onTestFinished(() => { db.$client.close() })
   const now = '2026-04-01T00:00:00.000Z'
   db.insert(projects).values({ id: 'p1', name: 'demo', displayName: 'Demo', canonicalDomain: 'example.com', country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
   db.insert(projects).values({ id: 'p2', name: 'sibling', displayName: 'Sibling', canonicalDomain: 'sibling.example.com', country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()

@@ -1,10 +1,8 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import {
   canonicalMeasurementPlanV2Json,
   measurementPlanV2ChecksumJson,
@@ -39,7 +37,6 @@ const GLOBAL_TEXT = 'Northbridge apartment communities'
 const MARKET_TEXT = 'Northbridge apartments near parks'
 const DESTINATION_TEXT = 'Northbridge luxury apartments'
 
-let tmpDir: string
 let db: DatabaseClient
 let app: ReturnType<typeof Fastify>
 
@@ -233,9 +230,8 @@ function addActiveDestinationAndStaleDuplicate() {
   ]).run()
 }
 
-beforeEach(async () => {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-query-tracking-edits-'))
-  db = createTestDatabase(path.join(tmpDir, 'test.db'))
+beforeAll(async () => {
+  db = createTestDatabase()
   db.insert(apiKeys).values({
     id: crypto.randomUUID(), name: 'root', keyHash: hashApiKey(ROOT_KEY), keyPrefix: ROOT_KEY.slice(0, 9),
     scopes: ['*'], projectId: null, createdAt: NOW,
@@ -259,10 +255,7 @@ beforeEach(async () => {
   await app.ready()
 })
 
-afterEach(async () => {
-  await app.close()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
-})
+useSharedRouteFixture(() => ({ app, db }))
 
 describe('query-tracking edits', () => {
   it.each([

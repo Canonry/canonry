@@ -1,7 +1,4 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -19,7 +16,6 @@ import { hashApiKey } from '../src/auth.js'
  * a sibling. A NULL `project_id` key keeps full-instance access (the historical
  * default) byte-for-byte.
  */
-let tmpDir: string
 let db: DatabaseClient
 let app: ReturnType<typeof Fastify>
 
@@ -92,8 +88,7 @@ function seedAudit(projectId: string, action: string): void {
 }
 
 beforeEach(async () => {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'key-scope-test-'))
-  db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  db = createTestDatabase()
   projectAId = seedProject('project-a')
   projectBId = seedProject('project-b')
   runAId = seedRun(projectAId)
@@ -114,7 +109,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await app.close()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
+  db.$client.close()
 })
 
 function authed(method: 'GET' | 'POST', url: string, token: string, body?: unknown) {

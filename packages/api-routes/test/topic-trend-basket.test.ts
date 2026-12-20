@@ -1,10 +1,8 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { sql } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { createClient, projects, queries as queriesTable } from '@canonry/canonry-db'
 import type { BrandMetricsDto } from '@canonry/canonry-contracts'
@@ -39,15 +37,13 @@ type QueryKey = keyof typeof Q
 interface Ctx {
   app: ReturnType<typeof Fastify>
   db: ReturnType<typeof createClient>
-  tmpDir: string
   projectId: string
   queryIds: Partial<Record<QueryKey, string>>
 }
 let ctx: Ctx
 
 function buildCtx(): Ctx {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-topic-basket-'))
-  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  const db = createTestDatabase()
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
   const projectId = crypto.randomUUID()
@@ -56,7 +52,7 @@ function buildCtx(): Ctx {
     id: projectId, name: 'topic-basket', displayName: BRAND, canonicalDomain: 'northwind-clinic.example',
     country: 'US', language: 'en', providers: ['openai'], locations: [], createdAt: now, updatedAt: now,
   }).run()
-  return { app, db, tmpDir, projectId, queryIds: {} }
+  return { app, db, projectId, queryIds: {} }
 }
 
 function track(key: QueryKey, createdAt: string): void {
@@ -94,7 +90,7 @@ async function metrics(topic?: string): Promise<BrandMetricsDto> {
 const changes = (dto: BrandMetricsDto) => dto.basketChanges.map(change => ({ revision: change.revision, added: change.added, removed: change.removed }))
 const TOPICS = ['Therapy', 'Urgent care', 'Unassigned'] as const
 
-beforeEach(async () => {
+beforeAll(async () => {
   ctx = buildCtx()
   await ctx.app.ready()
   for (const key of ['therapist', 'urgent', 'physical', 'flu'] as const) track(key, '2026-05-01T00:00:00.000Z')
@@ -110,10 +106,7 @@ beforeEach(async () => {
   expect((await call('DELETE', '/queries', { queries: [Q.massage, Q.flu] })).status).toBe(200)
 })
 
-afterEach(async () => {
-  await ctx.app.close()
-  fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-})
+useSharedRouteFixture(() => ctx)
 
 describe('a topic trend after a query leaves tracking', () => {
   it('still partitions the trend while the latest revision holds the removed queries', async () => {

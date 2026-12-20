@@ -1359,25 +1359,22 @@ describe('GET /technical-aeo crawl reads', () => {
 })
 
 describe('POST /technical-aeo/runs', () => {
-  it('creates a queued site-audit run and fires the callback', async () => {
-    const res = await ctx.app.inject({ method: 'POST', url: '/api/v1/projects/tech-aeo/technical-aeo/runs', payload: { limit: 50 } })
-    expect(res.statusCode).toBe(200)
-    const body = res.json() as { runId: string; status: string }
-    expect(body.status).toBe('queued')
-    const row = ctx.db.select().from(runs).where(eq(runs.id, body.runId)).get()
-    expect(row?.kind).toBe('site-audit')
-    expect(ctx.siteAuditRequested).toHaveLength(1)
-    expect(ctx.siteAuditRequested[0]!.opts?.limit).toBe(50)
-  })
-
-  it('is idempotent — returns the in-flight run instead of starting a second', async () => {
+  it('queues and dispatches one scan for equivalent limit and maxPages requests', async () => {
     const first = await ctx.app.inject({ method: 'POST', url: '/api/v1/projects/tech-aeo/technical-aeo/runs', payload: { limit: 50 } })
-    const firstId = (first.json() as { runId: string }).runId
+    expect(first.statusCode).toBe(200)
+    const { runId: firstId, status } = first.json() as { runId: string; status: string }
+    expect(status).toBe('queued')
+    expect(ctx.db.select().from(runs).where(eq(runs.id, firstId)).get()).toMatchObject({
+      projectId: ctx.projectId, status, kind: 'site-audit',
+    })
+    expect(ctx.siteAuditRequested).toMatchObject([{ runId: firstId, projectId: ctx.projectId, opts: { limit: 50 } }])
+
     const second = await ctx.app.inject({
       method: 'POST',
       url: '/api/v1/projects/tech-aeo/technical-aeo/runs',
       payload: { maxPages: 50, checkDeadLinks: false },
     })
+    expect(second.statusCode).toBe(200)
     const secondId = (second.json() as { runId: string }).runId
     expect(secondId).toBe(firstId)
     // Only one callback fired (the second was a no-op dedupe).
@@ -1398,7 +1395,7 @@ describe('POST /technical-aeo/runs', () => {
     })
   })
 
-  it('persists an omitted edge budget as unset and still consolidates two such requests', async () => {
+  it('reuses only identical effective options and preserves the queued scan across budget changes', async () => {
     const first = await ctx.app.inject({ method: 'POST', url: '/api/v1/projects/tech-aeo/technical-aeo/runs', payload: {} })
     const second = await ctx.app.inject({ method: 'POST', url: '/api/v1/projects/tech-aeo/technical-aeo/runs', payload: {} })
     const runId = (first.json() as { runId: string }).runId
@@ -1413,6 +1410,50 @@ describe('POST /technical-aeo/runs', () => {
     expect(ctx.siteAuditRequested).toHaveLength(1)
     expect(ctx.siteAuditRequested[0]!.opts).toMatchObject({ maxPages: 50_000 })
     expect(ctx.siteAuditRequested[0]!.opts!.maxEdges).toBeUndefined()
+
+    const variants = [
+      { sitemapUrl: 'https://example.com/custom-sitemap.xml' },
+      { limit: 50 },
+      { maxPages: 60 },
+      { maxEdges: 500 },
+      { maxEdges: 100_000 }, // A formerly implicit cap still changes an unbounded request.
+      { maxDepth: 4 },
+      { checkDeadLinks: true },
+      { includeGeo: true },
+      { includeAgentSkills: false },
+    ]
+
+    for (const payload of variants) {
+      const response = await ctx.app.inject({
+        method: 'POST',
+        url: '/api/v1/projects/tech-aeo/technical-aeo/runs',
+        payload,
+      })
+      expect(response.statusCode, JSON.stringify(payload)).toBe(409)
+      expect(response.json()).toMatchObject({
+        error: {
+          code: 'OPERATION_IN_PROGRESS',
+          details: { activeRunId: runId },
+        },
+      })
+    }
+
+    await saveBudget(2_500)
+
+    const changed = await ctx.app.inject({ method: 'POST', url: '/api/v1/projects/tech-aeo/technical-aeo/runs', payload: {} })
+    expect(changed.statusCode).toBe(409)
+    expect(changed.json()).toMatchObject({
+      error: {
+        code: 'OPERATION_IN_PROGRESS',
+        details: {
+          activeRunId: runId,
+          activeOptions: { maxPages: 50_000 },
+          requestedOptions: { maxPages: 2_500 },
+        },
+      },
+    })
+    expect(ctx.siteAuditRequested).toHaveLength(1)
+    expect(ctx.db.select().from(runs).where(eq(runs.projectId, ctx.projectId)).all().filter((run) => run.status === 'queued')).toHaveLength(1)
   })
 
   // The saved budget reaches the run through the project write the dashboard
@@ -1464,75 +1505,6 @@ describe('POST /technical-aeo/runs', () => {
       effectiveOptions: { maxPages: 40 },
     })
     expect(ctx.siteAuditRequested[0]!.opts).toMatchObject({ maxPages: 40 })
-  })
-
-  it('refuses a scan with no budget once the saved budget changed under an active run', async () => {
-    // Full site first, then the budget is saved while that scan is still queued.
-    const first = await ctx.app.inject({ method: 'POST', url: '/api/v1/projects/tech-aeo/technical-aeo/runs', payload: {} })
-    const firstId = (first.json() as { runId: string }).runId
-    await saveBudget(2_500)
-
-    const second = await ctx.app.inject({ method: 'POST', url: '/api/v1/projects/tech-aeo/technical-aeo/runs', payload: {} })
-    expect(second.statusCode).toBe(409)
-    expect(second.json()).toMatchObject({
-      error: {
-        code: 'OPERATION_IN_PROGRESS',
-        details: {
-          activeRunId: firstId,
-          activeOptions: { maxPages: 50_000 },
-          requestedOptions: { maxPages: 2_500 },
-        },
-      },
-    })
-    expect(ctx.siteAuditRequested).toHaveLength(1)
-    expect(ctx.db.select().from(runs).where(eq(runs.projectId, ctx.projectId)).all().filter((run) => run.status === 'queued')).toHaveLength(1)
-  })
-
-  it('treats an explicit 100,000 as a different request from an omitted edge budget', async () => {
-    const omitted = await ctx.app.inject({ method: 'POST', url: '/api/v1/projects/tech-aeo/technical-aeo/runs', payload: {} })
-    const omittedId = (omitted.json() as { runId: string }).runId
-
-    const explicit = await ctx.app.inject({
-      method: 'POST', url: '/api/v1/projects/tech-aeo/technical-aeo/runs', payload: { maxEdges: 100_000 },
-    })
-    expect(explicit.statusCode).toBe(409)
-    expect(explicit.json()).toMatchObject({
-      error: { code: 'OPERATION_IN_PROGRESS', details: { activeRunId: omittedId } },
-    })
-    expect(ctx.siteAuditRequested).toHaveLength(1)
-  })
-
-  it('refuses to consolidate semantically different crawl requests onto an active run', async () => {
-    const first = await ctx.app.inject({ method: 'POST', url: '/api/v1/projects/tech-aeo/technical-aeo/runs', payload: {} })
-    const firstId = (first.json() as { runId: string }).runId
-    const variants = [
-      { sitemapUrl: 'https://example.com/custom-sitemap.xml' },
-      { limit: 50 },
-      { maxPages: 60 },
-      { maxEdges: 500 },
-      { maxDepth: 4 },
-      { checkDeadLinks: true },
-      { includeGeo: true },
-      { includeAgentSkills: false },
-    ]
-
-    for (const payload of variants) {
-      const response = await ctx.app.inject({
-        method: 'POST',
-        url: '/api/v1/projects/tech-aeo/technical-aeo/runs',
-        payload,
-      })
-      expect(response.statusCode, JSON.stringify(payload)).toBe(409)
-      expect(response.json()).toMatchObject({
-        error: {
-          code: 'OPERATION_IN_PROGRESS',
-          details: { activeRunId: firstId },
-        },
-      })
-    }
-
-    expect(ctx.siteAuditRequested).toHaveLength(1)
-    expect(ctx.db.select().from(runs).where(eq(runs.projectId, ctx.projectId)).all().filter((run) => run.status === 'queued')).toHaveLength(1)
   })
 
   it('rejects an invalid limit over the cap', async () => {

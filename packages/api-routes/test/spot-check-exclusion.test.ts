@@ -1,10 +1,8 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import Fastify from 'fastify'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import {
   CitationStates,
   RunKinds,
@@ -44,7 +42,6 @@ const B = 'aeo monitoring tools'
 interface Ctx {
   app: ReturnType<typeof Fastify>
   db: ReturnType<typeof createClient>
-  tmpDir: string
   previousSweep: { id: string; createdAt: string; finishedAt: string }
   latestSweep: { id: string; createdAt: string; finishedAt: string }
   spotBetween: string
@@ -52,8 +49,7 @@ interface Ctx {
 }
 
 function buildCtx(): Ctx {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-spot-check-'))
-  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  const db = createTestDatabase()
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
 
@@ -140,16 +136,13 @@ function buildCtx(): Ctx {
   answer(spotAfter.id, queryA, spotAfter.createdAt, false)
   health(spotAfter.id, spotAfter.finishedAt, 1, 0)
 
-  return { app, db, tmpDir, previousSweep, latestSweep, spotBetween: spotBetween.id, spotAfter: spotAfter.id }
+  return { app, db, previousSweep, latestSweep, spotBetween: spotBetween.id, spotAfter: spotAfter.id }
 }
 
 let ctx: Ctx
 
-beforeEach(() => { ctx = buildCtx() })
-afterEach(async () => {
-  await ctx.app.close()
-  fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-})
+beforeAll(() => { ctx = buildCtx() })
+useSharedRouteFixture(() => ctx)
 
 async function get<T>(url: string): Promise<{ status: number; body: T }> {
   const res = await ctx.app.inject({ method: 'GET', url })

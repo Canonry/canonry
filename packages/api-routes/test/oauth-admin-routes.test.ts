@@ -1,6 +1,3 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -32,8 +29,7 @@ afterEach(async () => {
 })
 
 async function harness() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-oauth-admin-'))
-  const db = createTestDatabase(path.join(dir, 'test.db'))
+  const db = createTestDatabase()
   const now = new Date().toISOString()
   db.insert(projects).values({
     id: 'p-demo', name: 'demo', displayName: 'demo', canonicalDomain: 'demo.example', country: 'US', language: 'en', createdAt: now, updatedAt: now,
@@ -56,7 +52,7 @@ async function harness() {
   await app.ready()
   cleanups.push(async () => {
     await app.close()
-    fs.rmSync(dir, { recursive: true, force: true })
+    db.$client.close()
   })
 
   let keys = 0

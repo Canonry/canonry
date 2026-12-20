@@ -1,9 +1,7 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   gaAcquisitionDaily,
@@ -29,8 +27,7 @@ function daysBefore(date: string, days: number): string {
 }
 
 function buildApp() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-ga-measurement-analysis-'))
-  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  const db = createTestDatabase()
   const credentials = new Map<string, Ga4CredentialRecord>()
   const ga4CredentialStore: Ga4CredentialStore = {
     getConnection: projectName => credentials.get(projectName),
@@ -42,7 +39,7 @@ function buildApp() {
   }
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true, ga4CredentialStore })
-  return { app, db, credentials, tmpDir }
+  return { app, db, credentials }
 }
 
 type Context = ReturnType<typeof buildApp> & {
@@ -214,17 +211,14 @@ function insertGscPage(
 describe('GET /projects/:name/ga/measurement-analysis', () => {
   let ctx: Context
 
-  beforeEach(async () => {
+  beforeAll(async () => {
     const base = buildApp()
     await base.app.ready()
     const seeded = await seedProject(base)
     ctx = { ...base, ...seeded }
   })
 
-  afterEach(async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-  })
+  useSharedRouteFixture(() => ctx)
 
   it('returns three complete 30-day cohorts over 90d, preserves native channels, and defaults to marketing hosts', async () => {
     insertAcquisition(ctx, {

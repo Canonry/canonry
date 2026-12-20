@@ -1,7 +1,4 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { createClient, projects, adsConnections } from '@canonry/canonry-db'
 import { ADS_CHECKS } from '../src/doctor/checks/ads.js'
@@ -19,12 +16,10 @@ function check(id: string) {
 }
 
 describe('ads doctor checks', () => {
-  let tmpDir: string
   let db: ReturnType<typeof createClient>
 
   beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'doctor-ads-test-'))
-    db = createTestDatabase(path.join(tmpDir, 'test.db'))
+    db = createTestDatabase()
     db.insert(projects).values({
       id: 'p1', name: 'demo', displayName: 'Demo', canonicalDomain: 'example.com',
       country: 'US', language: 'en',
@@ -33,7 +28,7 @@ describe('ads doctor checks', () => {
   })
 
   afterEach(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true })
+    db.$client.close()
   })
 
   function ctx(overrides: Partial<DoctorContext> = {}): DoctorContext {

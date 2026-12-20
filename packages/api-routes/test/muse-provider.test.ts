@@ -1,7 +1,4 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -14,7 +11,6 @@ import { hashApiKey } from '../src/auth.js'
 const ROOT_KEY = 'cnry_muse_root'
 const READ_KEY = 'cnry_muse_read'
 
-let tmpDir: string
 let db: DatabaseClient
 let app: ReturnType<typeof Fastify>
 let dispatched: Array<{ id: string; providers: string[] | undefined }>
@@ -44,8 +40,7 @@ async function seedProject(name: string) {
 }
 
 beforeEach(async () => {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-muse-route-'))
-  db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  db = createTestDatabase()
   for (const [token, scopes] of [[ROOT_KEY, ['*']], [READ_KEY, ['read']]] as const) {
     db.insert(apiKeys).values({
       id: crypto.randomUUID(),
@@ -81,7 +76,6 @@ beforeEach(async () => {
 afterEach(async () => {
   await app.close()
   db.$client.close()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
 })
 
 describe('Muse through authenticated project and run routes', () => {

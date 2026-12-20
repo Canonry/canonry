@@ -1,6 +1,3 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -39,8 +36,7 @@ function config(name: string, configured = true): ProviderConnectionConfigDto {
 }
 
 async function harness(supported = true) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-provider-settings-'))
-  const db = createTestDatabase(path.join(directory, 'test.db'));
+  const db = createTestDatabase();
   db.insert(projects).values({ id: 'alpha', name: 'alpha', displayName: 'Alpha', canonicalDomain: 'alpha.example', country: 'US', language: 'en', providers: ['gemini', route], createdAt: now, updatedAt: now }).run()
   db.insert(users).values({ id: 'viewer', name: 'viewer', nameKey: 'viewer', passwordHash: 'unused', role: 'viewer', createdAt: now }).run()
   for (const key of [
@@ -66,7 +62,7 @@ async function harness(supported = true) {
     ...(supported ? { getProviderConnections: read, onProviderSettingsUpdate: update, onProviderDisconnect: disconnect } : {}),
   } satisfies ApiRoutesOptions)
   await app.ready()
-  cleanups.push(async () => { await app.close(); db.$client.close(); fs.rmSync(directory, { recursive: true, force: true }) })
+  cleanups.push(async () => { await app.close(); db.$client.close() })
   return { app, db, connections, read, update, disconnect, models }
 }
 

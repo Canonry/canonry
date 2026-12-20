@@ -1,8 +1,6 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import { eq } from 'drizzle-orm'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { createClient, measurementPlans, measurementPlanVersions, projects, queries, querySnapshots, runs } from '@canonry/canonry-db'
@@ -24,7 +22,6 @@ const MANIFEST = {
   ],
 }
 
-let tmpDir: string
 let db: ReturnType<typeof createClient>
 let app: ReturnType<typeof Fastify>
 
@@ -58,9 +55,8 @@ function seedSnapshot(input: Pick<typeof querySnapshots.$inferInsert, 'id' | 'ru
   db.insert(querySnapshots).values({ provider: 'gemini', createdAt: NOW, ...input }).run()
 }
 
-beforeEach(async () => {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-query-counts-'))
-  db = createTestDatabase(path.join(tmpDir, 'test.db'))
+beforeAll(async () => {
+  db = createTestDatabase()
   seedProject('counts-project')
   for (const id of ['first', 'second', 'third', 'unobserved']) seedQuery(id)
   app = Fastify()
@@ -68,10 +64,7 @@ beforeEach(async () => {
   await app.ready()
 })
 
-afterEach(async () => {
-  await app.close()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
-})
+useSharedRouteFixture(() => ({ app, db }))
 
 describe('GET /runs/:id observed query counts', () => {
   it('publishes optional nullable query counts with nonnegative integer fields', async () => {

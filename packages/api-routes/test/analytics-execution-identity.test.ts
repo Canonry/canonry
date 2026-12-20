@@ -1,7 +1,4 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createTestDatabase } from '../../db/test/fixture.js'
@@ -31,11 +28,10 @@ const IDENTITY_B = {
 }
 
 function buildApp() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'analytics-execution-identity-'))
-  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  const db = createTestDatabase()
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
-  return { app, db, tmpDir }
+  return { app, db }
 }
 
 function insertProject(db: ReturnType<typeof createClient>) {
@@ -100,7 +96,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await ctx.app.close()
-  fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
+  ctx.db.$client.close()
 })
 
 describe('GET /projects/:name/analytics/metrics executionIdentityChanges', () => {

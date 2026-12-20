@@ -1,7 +1,4 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { desc, eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -52,8 +49,7 @@ afterEach(async () => {
 })
 
 async function harness(options: { locations?: boolean; projectProviders?: string[]; runnableProviders?: string[] } = {}) {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-account-guard-'))
-  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  const db = createTestDatabase()
   const created: string[] = []
   const app = Fastify()
   app.register(apiRoutes, {
@@ -63,7 +59,7 @@ async function harness(options: { locations?: boolean; projectProviders?: string
     onRunCreated: runId => { created.push(runId) },
   })
   await app.ready()
-  harnesses.push({ close: async () => { await app.close(); fs.rmSync(tmpDir, { recursive: true, force: true }) } })
+  harnesses.push({ close: async () => { await app.close(); db.$client.close() } })
 
   const project = await app.inject({
     method: 'PUT',

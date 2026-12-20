@@ -1,9 +1,7 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import { eq } from 'drizzle-orm'
 import {
   RunStatuses,
@@ -35,8 +33,7 @@ function measurementRange(days: number) {
 }
 
 function buildApp(leadEventNames: string[] = ['generate_lead', 'book_demo']) {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-ga-measurement-ingestion-'))
-  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  const db = createTestDatabase()
   const credentials = new Map<string, Ga4CredentialRecord>()
   const ga4CredentialStore: Ga4CredentialStore = {
     getConnection: projectName => credentials.get(projectName),
@@ -48,7 +45,7 @@ function buildApp(leadEventNames: string[] = ['generate_lead', 'book_demo']) {
   }
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true, ga4CredentialStore })
-  return { app, db, credentials, tmpDir, leadEventNames }
+  return { app, db, credentials, leadEventNames }
 }
 
 type Context = ReturnType<typeof buildApp> & { projectId: string }
@@ -128,17 +125,17 @@ async function mockLegacyGa() {
 describe('GA measurement ingestion', () => {
   let ctx: Context
 
-  beforeEach(async () => {
+  beforeAll(async () => {
     const base = buildApp()
     await base.app.ready()
     const projectId = await seedProject(base)
     ctx = { ...base, projectId }
   })
 
-  afterEach(async () => {
+  useSharedRouteFixture(() => ctx)
+
+  afterEach(() => {
     vi.restoreAllMocks()
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
   })
 
   it('backfills 180 days on first sync, ingests every host, and records independent ready states', async () => {

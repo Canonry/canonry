@@ -1,9 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { randomUUID } from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { createClient, projects, queries, querySnapshots, runs, measurementPlans, measurementPlanVersions, gaDailyTotals, gaTrafficSummaries, gscDailyTotals, gscDataWatermarks } from '@canonry/canonry-db'
 import { buildSimpleMeasurementDefinition, canonicalMeasurementPlanJson, canonicalMeasurementPlanV2Json, CheckCategories, CheckScopes, CitationStates, compileMeasurementPlan, RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
@@ -17,20 +14,18 @@ import type { DoctorContext } from '../src/doctor/types.js'
 const NOW = '2026-09-25T12:00:00.000Z'
 describe('monthly report readiness (stored evidence only)', () => {
   let db: ReturnType<typeof createClient>
-  let tmp: string
   let project: NonNullable<DoctorContext['project']>
   let queryId: string
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(NOW)
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'report-doctor-'))
-    db = createTestDatabase(path.join(tmp, 'test.db'))
+    db = createTestDatabase()
     project = { id: randomUUID(), name: 'client', displayName: 'Client', canonicalDomain: 'https://Client.example/' }
     db.insert(projects).values({ ...project, country: 'US', language: 'en', providers: ['perplexity'], createdAt: '2026-08-01T00:00:00.000Z', updatedAt: NOW }).run()
     queryId = randomUUID()
     db.insert(queries).values({ id: queryId, projectId: project.id, query: 'best service', createdAt: NOW }).run()
   })
-  afterEach(() => { vi.useRealTimers(); db.$client.close(); fs.rmSync(tmp, { recursive: true, force: true }) })
+  afterEach(() => { vi.useRealTimers(); db.$client.close() })
   const report = (reportMonth?: string) => runChecks({ db, project, ...(reportMonth ? { reportMonth } : {}) }, ALL_CHECKS, { checkIds: ['report.*'] })
   function sweep(date: string, model: string | null = 'fast', opts: Partial<typeof runs.$inferInsert> = {}) {
     const id = randomUUID()

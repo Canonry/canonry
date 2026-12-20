@@ -1,10 +1,8 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   createClient,
@@ -26,7 +24,6 @@ import { apiRoutes } from '../src/index.js'
 interface Ctx {
   app: ReturnType<typeof Fastify>
   db: ReturnType<typeof createClient>
-  tmpDir: string
   projectId: string
   queryId: string
 }
@@ -54,9 +51,8 @@ function seedRun(db: Ctx['db'], projectId: string, queryId: string, opts: {
   }).run()
 }
 
-beforeEach(async () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vis-compare-route-'))
-  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
+beforeAll(async () => {
+  const db = createTestDatabase()
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
   await app.ready()
@@ -77,14 +73,10 @@ beforeEach(async () => {
   seedRun(db, projectId, queryId, { createdAt: '2026-06-10T12:00:00.000Z', trigger: 'manual', mentioned: true, cited: true })
   seedRun(db, projectId, queryId, { createdAt: '2026-06-11T12:00:00.000Z', trigger: 'probe', mentioned: false, cited: false })
 
-  ctx = { app, db, tmpDir, projectId, queryId }
+  ctx = { app, db, projectId, queryId }
 })
 
-afterEach(async () => {
-  await ctx.app.close()
-  ctx.db.$client.close()
-  fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-})
+useSharedRouteFixture(() => ctx)
 
 const get = (url: string) => ctx.app.inject({ method: 'GET', url })
 

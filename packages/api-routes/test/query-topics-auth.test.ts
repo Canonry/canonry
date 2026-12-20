@@ -1,7 +1,4 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createTestDatabase } from '../../db/test/fixture.js'
@@ -40,8 +37,7 @@ const NARROW_MESSAGE = `This credential holds only "ads.write", which does not c
 const OTHER_PROJECT_MESSAGE = 'This API key is scoped to a different project.'
 
 function setup() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-topic-auth-'))
-  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  const db = createTestDatabase()
   const projectNames = new Map<string, string>()
   for (const name of ['clinic-a', 'clinic-b']) {
     const projectId = crypto.randomUUID()
@@ -77,7 +73,6 @@ function setup() {
   cleanups.push(async () => {
     await app.close()
     db.$client.close()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
   })
   const as = {
     key: (id: string): Record<string, string> => ({ authorization: `Bearer ${tokens.get(id)}` }),

@@ -1,7 +1,4 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { describe, expect, it, onTestFinished } from 'vitest'
@@ -126,9 +123,8 @@ function publishV2(db: DatabaseClient, projectId: string, plan: MeasurementPlanV
 }
 
 function seed(options: { queryIds?: string[]; projectProviders?: string[] } = {}) {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-run-queue-v2-'))
-  onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  const db = createTestDatabase()
+  onTestFinished(() => { db.$client.close() })
 
   const projectId = crypto.randomUUID()
   db.insert(projects).values({

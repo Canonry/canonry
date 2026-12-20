@@ -1,7 +1,4 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createTestDatabase } from '../../db/test/fixture.js'
@@ -31,7 +28,6 @@ const BRANDED = 'harbor homes reviews'
 describe('GET /projects/:name/analytics/metrics?queryClass=', () => {
   let app: ReturnType<typeof Fastify>
   let db: ReturnType<typeof createClient>
-  let tmpDir: string
 
   async function metrics(query: string, project = 'harbor-homes'): Promise<{ status: number; body: BrandMetricsDto | { error: { message: string } } }> {
     const res = await app.inject({ method: 'GET', url: `/api/v1/projects/${project}/analytics/metrics${query}` })
@@ -56,8 +52,7 @@ describe('GET /projects/:name/analytics/metrics?queryClass=', () => {
   }
 
   beforeAll(async () => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'analytics-metrics-class-'))
-    db = createTestDatabase(path.join(tmpDir, 'test.db'))
+    db = createTestDatabase()
     app = Fastify()
     app.register(apiRoutes, { db, skipAuth: true })
     await app.ready()
@@ -110,54 +105,50 @@ describe('GET /projects/:name/analytics/metrics?queryClass=', () => {
 
   afterAll(async () => {
     await app.close()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
+    db.$client.close()
   })
 
-  it('pools both classes without queryClass, as before, and says so', async () => {
-    const body = await ok('')
-    expect(body.queryClass).toBe('all')
-    expect(body.buckets.map(b => [b.mentionedCount, b.total, b.mentionRate, b.queryCount])).toEqual([
+  it('conserves pooled counts per date while keeping class rates and basket changes separate', async () => {
+    const [pooled, nonBrand, branded] = await Promise.all([ok(''), ok('?queryClass=non-brand'), ok('?queryClass=branded')])
+    expect(pooled.queryClass).toBe('all')
+    expect(pooled.buckets.map(b => [b.mentionedCount, b.total, b.mentionRate, b.queryCount])).toEqual([
       [1, 2, 0.5, 2],
       [1, 3, 0.3333, 3],
     ])
-    expect(body.overall).toMatchObject({ mentionedCount: 2, total: 5, cited: 2 })
-    expect(body.basketChanges.map(c => [c.added, c.removed])).toEqual([[[BRANDED], []]])
-    expect(body.queryChanges.map(c => c.delta)).toEqual([1])
-    expect(await ok('?queryClass=all')).toEqual(body)
-  })
+    expect(pooled.overall).toMatchObject({ mentionedCount: 2, total: 5, cited: 2 })
+    expect(pooled.basketChanges.map(c => [c.added, c.removed])).toEqual([[[BRANDED], []]])
+    expect(pooled.queryChanges.map(c => c.delta)).toEqual([1])
+    expect(await ok('?queryClass=all')).toEqual(pooled)
 
-  it('reads non-brand answers only: the branded add moves neither the line nor the query set', async () => {
-    const body = await ok('?queryClass=non-brand')
-    expect(body.queryClass).toBe('non-brand')
-    expect(body.buckets.map(b => [b.mentionedCount, b.total, b.mentionRate, b.cited, b.citationRate, b.queryCount])).toEqual([
+    expect(nonBrand.queryClass).toBe('non-brand')
+    expect(nonBrand.buckets.map(b => [b.mentionedCount, b.total, b.mentionRate, b.cited, b.citationRate, b.queryCount])).toEqual([
       [1, 2, 0.5, 1, 0.5, 2],
       [0, 2, 0, 0, 0, 2],
     ])
-    expect(body.overall).toEqual({ citationRate: 0.25, cited: 1, total: 4, citationNotMeasured: 0, citedTotal: 4, mentionRate: 0.25, mentionedCount: 1 })
-    expect(body.windowChange.mentionRate).toEqual({ first: 0.5, latest: 0, delta: -0.5 })
-    expect(body.basketChanges).toEqual([])
-    expect(body.queryChanges).toEqual([])
-  })
+    expect(nonBrand.overall).toEqual({ citationRate: 0.25, cited: 1, total: 4, citationNotMeasured: 0, citedTotal: 4, mentionRate: 0.25, mentionedCount: 1 })
+    expect(nonBrand.windowChange.mentionRate).toEqual({ first: 0.5, latest: 0, delta: -0.5 })
+    expect(nonBrand.basketChanges).toEqual([])
+    expect(nonBrand.queryChanges).toEqual([])
 
-  it('reads branded answers only, on the same bucket dates as the pooled trend', async () => {
-    const [pooled, body] = await Promise.all([ok(''), ok('?queryClass=branded')])
-    expect(body.queryClass).toBe('branded')
-    expect(body.buckets.map(b => [b.startDate, b.mentionedCount, b.total, b.mentionRate, b.queryCount])).toEqual([
+    expect(branded.queryClass).toBe('branded')
+    expect(branded.buckets.map(b => [b.startDate, b.mentionedCount, b.total, b.mentionRate, b.queryCount])).toEqual([
       [pooled.buckets[1]!.startDate, 1, 1, 1, 1],
     ])
-    expect(body.overall).toEqual({ citationRate: 1, cited: 1, total: 1, citationNotMeasured: 0, citedTotal: 1, mentionRate: 1, mentionedCount: 1 })
+    expect(branded.overall).toEqual({ citationRate: 1, cited: 1, total: 1, citationNotMeasured: 0, citedTotal: 1, mentionRate: 1, mentionedCount: 1 })
     // One point has no first-to-latest change.
-    expect(body.windowChange.mentionRate).toBeNull()
-    expect(body.basketChanges.map(c => [c.added, c.removed])).toEqual([[[BRANDED], []]])
+    expect(branded.windowChange.mentionRate).toBeNull()
+    expect(branded.basketChanges.map(c => [c.added, c.removed])).toEqual([[[BRANDED], []]])
     // The branded query's creation day is its class's baseline, not a change.
-    expect(body.queryChanges).toEqual([])
-  })
+    expect(branded.queryChanges).toEqual([])
 
-  it('splits the pooled counts exactly, with nothing dropped or counted twice', async () => {
-    const [pooled, nonBrand, branded] = await Promise.all([ok(''), ok('?queryClass=non-brand'), ok('?queryClass=branded')])
-    expect(nonBrand.overall.total + branded.overall.total).toBe(pooled.overall.total)
-    expect(nonBrand.overall.mentionedCount + branded.overall.mentionedCount).toBe(pooled.overall.mentionedCount)
-    expect(nonBrand.overall.cited + branded.overall.cited).toBe(pooled.overall.cited)
+    for (const key of ['total', 'mentionedCount', 'cited'] as const) {
+      expect(nonBrand.overall[key] + branded.overall[key], key).toBe(pooled.overall[key])
+      for (const bucket of pooled.buckets) {
+        const nonBrandCount = nonBrand.buckets.find(row => row.startDate === bucket.startDate)?.[key] ?? 0
+        const brandedCount = branded.buckets.find(row => row.startDate === bucket.startDate)?.[key] ?? 0
+        expect(nonBrandCount + brandedCount, `${bucket.startDate} ${key}`).toBe(bucket[key])
+      }
+    }
   })
 
   it('rejects an unknown class', async () => {

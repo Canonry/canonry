@@ -1,6 +1,3 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -40,8 +37,7 @@ const closers: Array<() => Promise<void>> = []
 afterEach(async () => { await Promise.all(closers.splice(0).map(close => close())) })
 
 async function harness(options: { logger?: ReturnType<typeof logCapture>['logger'] } = {}) {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'traffic-backfill-outcomes-'))
-  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  const db = createTestDatabase()
   const credentials = new Map<string, CloudRunCredentialRecord>()
   const pull: { events: NormalizedTrafficRequest[]; error?: Error; gate?: Promise<void> } = { events: [] }
   const outcomes: OutcomeTelemetryEvent[] = []
@@ -63,7 +59,7 @@ async function harness(options: { logger?: ReturnType<typeof logCapture>['logger
     onOutcome: event => { outcomes.push(event) },
   })
   await app.ready()
-  closers.push(async () => { await app.close(); fs.rmSync(tmpDir, { recursive: true, force: true }) })
+  closers.push(async () => { await app.close(); db.$client.close() })
   await app.inject({
     method: 'PUT', url: '/api/v1/projects/test-project',
     payload: { displayName: 'Test Project', canonicalDomain: 'example.com', country: 'US', language: 'en' },

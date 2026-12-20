@@ -1,10 +1,8 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   createClient,
@@ -35,7 +33,6 @@ import { apiRoutes } from '../src/index.js'
 interface Ctx {
   app: ReturnType<typeof Fastify>
   db: ReturnType<typeof createClient>
-  tmpDir: string
   projectId: string
   requested: Array<{ runId: string; opts?: { sites?: string[]; maxPages?: number } }>
 }
@@ -59,8 +56,7 @@ function namesAnotherEntity(question: string) {
 }
 
 function buildCtx(): Ctx {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-owned-sites-api-'))
-  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  const db = createTestDatabase()
   const app = Fastify()
   const requested: Ctx['requested'] = []
   app.register(apiRoutes, {
@@ -75,7 +71,7 @@ function buildCtx(): Ctx {
     ownedDomains: ['apartments.example.com', 'https://www.example.org/'],
     country: 'US', language: 'en', providers: [], locations: [], createdAt: now, updatedAt: now,
   }).run()
-  return { app, db, tmpDir, projectId, requested }
+  return { app, db, projectId, requested }
 }
 
 /** One published scan. `sites` null is a scan made before scans recorded their sites. */
@@ -120,10 +116,11 @@ function seedScan(ctx: Ctx, options: { sites: SiteCrawlSiteDto[] | null; created
 }
 
 let ctx: Ctx
-beforeEach(() => { ctx = buildCtx() })
-afterEach(async () => {
-  await ctx.app.close()
-  fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
+beforeAll(() => { ctx = buildCtx() })
+useSharedRouteFixture(() => ctx)
+
+beforeEach(() => {
+  ctx.requested.length = 0
 })
 
 async function get<T>(url: string): Promise<{ status: number; body: T }> {

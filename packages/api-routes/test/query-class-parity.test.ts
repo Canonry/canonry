@@ -1,7 +1,4 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createTestDatabase } from '../../db/test/fixture.js'
@@ -55,13 +52,12 @@ afterEach(async () => {
 })
 
 async function classesFromQueryList(): Promise<unknown[]> {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'query-class-parity-'))
-  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  const db = createTestDatabase()
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
   cleanups.push(async () => {
     await app.close()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
+    db.$client.close()
   })
   const now = '2026-09-01T12:00:00.000Z'
   const projectId = crypto.randomUUID()
