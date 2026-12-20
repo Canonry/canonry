@@ -21,6 +21,7 @@ export const visibilityRules = [
   { file: intelligence + 'gap-query-score.ts', name: 'buildMentionGapScore' },
   { file: intelligence + 'gap-query-score.ts', name: 'countGaps' },
 ]
+export const visibilityLemmas = ['ConfiguredProviderCount', 'CoverageWarnings']
 
 // A return ends iteration, while an assignment only updates the accumulator.
 // Preserve that distinction for every prefix, including the empty iterable.
@@ -393,11 +394,15 @@ function mode(fn, owner, binding) {
     assert.ok(!branch.elseStatement && ts.isBlock(branch.thenStatement) && branch.thenStatement.statements.length === 1)
     const [exit] = branch.thenStatement.statements
     assert.ok(ts.isReturnStatement(exit) && ts.isObjectLiteralExpression(exit.expression))
-    const values = exit.expression.properties.filter(p => {
+    const properties = exit.expression.properties
+    const values = properties.filter(p => {
       assert.ok(ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p))
-      assert.ok(name(p.name) !== 'progress')
+      assert.ok(!['progress', 'providerCoverage'].includes(name(p.name)))
       return name(p.name) === 'value'
     })
+    const tones = properties.filter(p => name(p.name) === 'tone')
+    assert.ok(tones.length === 1 && ts.isPropertyAssignment(tones[0])
+      && ts.isStringLiteral(tones[0].initializer) && tones[0].initializer.text === 'neutral')
     assert.ok(values.length === 1 && ts.isPropertyAssignment(values[0]) && ts.isStringLiteral(values[0].initializer))
     const status = new Map([['No data', 'NoData'], ['Not measured', 'Unmeasured']]).get(values[0].initializer.text)
     assert.ok(status)
@@ -417,9 +422,60 @@ function mode(fn, owner, binding) {
   return [...cases, 'Scored'].join(' else ')
 }
 
+// The first two substitutions in a scored delta or engine warning are the
+// part and the whole. The trailing query inflection stays a runtime check.
+function countPair(node, operand) {
+  assert.ok(ts.isTemplateExpression(node) && node.head.text === '')
+  const [part, whole] = node.templateSpans
+  assert.ok(part.literal.text === ' of ' && whole?.literal.text.startsWith(' '))
+  return '(' + operand(part.expression) + ', ' + operand(whole.expression) + ')'
+}
+
+// count-sites proves the provider projection and the membership filter.
+// Carry its count into both published fields. Model the native score tone
+// as an arbitrary string, bound to the very same wire score as progress.
+function coverageNotice(label, binding, property) {
+  function providerOperand(node) {
+    if (ts.isIdentifier(node)) {
+      assert.equal(name(node), 'runApiProviderCount')
+      return 'present'
+    }
+    assert.ok(ts.isPropertyAccessExpression(node) && !node.questionDotToken)
+    assert.equal(field(node.expression, 'options'), 'configuredApiProviders')
+    assert.equal(name(node.name), 'length')
+    return '|configured|'
+  }
+  function choose(node, render) {
+    assert.ok(ts.isConditionalExpression(node) && name(node.condition) === 'isPartialProviderRun')
+    return '(if partial then ' + render(node.whenTrue) + ' else ' + render(node.whenFalse) + ')'
+  }
+  const args = call(binding('isPartialProviderRun'), 'partialProviderRun', 2).map(providerOperand)
+  const tone = choose(property('tone'), node => {
+    if (ts.isStringLiteral(node)) {
+      assert.match(node.text, /^[a-z]+$/)
+      return JSON.stringify(node.text)
+    }
+    const [score] = call(node, 'scoreTone', 1)
+    assert.equal(name(score), name(property('progress')))
+    return 'calculated'
+  })
+  const warning = choose(property('providerCoverage'), node =>
+    ts.isIdentifier(node) && name(node) === 'undefined' ? 'None' : 'Some(' + countPair(node, providerOperand) + ')')
+  return `
+ghost function ${label}Notice(configured: seq<string>, observed: set<string>, calculated: string): CoverageNotice {
+  var present := CountKeys(configured, observed);
+  var partial := partialProviderRun(${args.join(', ')});
+  CoverageNotice(${tone}, ${warning})
+}`
+}
+
 // Follow the operands into percentOf, the displayed ratio or count and the
 // residual. Rounding and formatting themselves are outside the integer model.
 function gauge(fn, label, owner, count, gapPredicate) {
+  assert.deepEqual(fn.parameters.map(p => {
+    assert.ok(!p.dotDotDotToken && !p.initializer)
+    return name(p.name)
+  }), gapPredicate ? ['snapshots'] : ['snapshots', 'options'])
   const statements = fn.body.statements
   function binding(id) {
     const vars = statements.filter(s => ts.isVariableStatement(s)
@@ -439,6 +495,21 @@ function gauge(fn, label, owner, count, gapPredicate) {
     return properties[0].initializer
   }
   assert.equal(field(binding('totalCount'), owner), 'size')
+  // The lowered collectors and count-sites read these inputs directly.
+  // Reject an alias or side effect that could change either population.
+  const allowed = new Set([statements.find(ts.isForOfStatement), ...statements.filter(ts.isIfStatement)])
+  if (!gapPredicate) {
+    for (const local of ['runProviders', 'runApiProviderCount', 'isPartialProviderRun']) allowed.add(binding(local))
+    allowed.add(property('providerCoverage'))
+  }
+  function checkInput(node) {
+    if (allowed.has(node)) return
+    if (ts.isIdentifier(node) && ['snapshots', 'options', 'runProviders'].includes(node.text)) {
+      assert.ok(ts.isVariableDeclaration(node.parent) && node.parent.name === node)
+    }
+    node.forEachChild(checkInput)
+  }
+  checkInput(fn.body)
   closedFold(fn, owner, binding(count))
   if (owner === 'queryCited') closedFold(fn, 'answeredQueries')
   const map = gapPredicate ? 'gaps' : 'coverage'
@@ -457,8 +528,10 @@ function gauge(fn, label, owner, count, gapPredicate) {
   assert.ok(ts.isNumericLiteral(score.right) && Number(score.right.text) === 0)
   const [numerator, denominator] = call(score.left, 'percentOf', 2).map(operand)
   const display = property('value')
+  const delta = countPair(property('delta'), operand)
   let shown
   if (gapPredicate) {
+    assert.deepEqual(call(property('tone'), 'gapTone', 2).map(operand), ['n', 'total'])
     assert.ok(ts.isTemplateExpression(display) && display.head.text === '' && display.templateSpans.length === 1)
     assert.equal(display.templateSpans[0].literal.text, '')
     shown = operand(display.templateSpans[0].expression)
@@ -481,8 +554,8 @@ function gauge(fn, label, owner, count, gapPredicate) {
   var ${map} := Query${gapPredicate ? 'Gaps' : 'Coverage'}(xs);
   var n := CountKeys(order, set k | k in ${map} && ${predicate});
   var total := |${map}|;
-  GaugeOperands(${numerator}, ${denominator}, ${shown}, ${residual}, ${mode(fn, owner, binding)})
-}`
+  GaugeOperands(${numerator}, ${denominator}, ${shown}, ${delta}, ${residual}, ${mode(fn, owner, binding)})
+}` + (gapPredicate ? '' : coverageNotice(label, binding, property))
 }
 
 // Built-ins in the supported expressions must be the actual built-ins.
@@ -492,6 +565,7 @@ function checkBindings(tree, file) {
     ['percentOf', '@canonry/canonry-contracts'], ['formatPercent', '@canonry/canonry-contracts'],
     ['CitationStates', '@canonry/canonry-contracts'], ['isCitationStateMeasured', '@canonry/canonry-contracts'],
     ['recordCoverage', './query-coverage.js'], ['recordCitation', './query-coverage.js'],
+    ['partialProviderRun', './query-coverage.js'], ['scoreTone', './score-tones.js'], ['gapTone', './score-tones.js'],
   ])
   const globals = new Set(['Map', 'Set', 'Boolean', 'undefined'])
   function visit(node) {

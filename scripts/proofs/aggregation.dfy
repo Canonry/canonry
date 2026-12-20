@@ -351,8 +351,44 @@ ghost function Eligible(xs: seq<QueryEvidence>): set<string> {
 }
 
 datatype GaugeMode = NoData | Unmeasured | Scored
-datatype GaugeOperands = GaugeOperands(numerator: nat, denominator: nat, displayedCount: nat,
+datatype GaugeOperands = GaugeOperands(numerator: nat, denominator: nat, displayedCount: nat, delta: (nat, nat),
   notMeasured: int, mode: GaugeMode)
+
+// Standard filter visits every configured slot, including repeats. A
+// provider answering many queries still contributes only once per slot.
+datatype CoverageNotice = CoverageNotice(tone: string, warning: Option<(nat, nat)>)
+
+lemma ConfiguredProviderCount(configured: seq<string>, observed: set<string>)
+  ensures CountKeys(configured, observed) <= |configured|
+  ensures CountKeys(configured, observed) == |configured| <==> Visited(configured) <= observed
+  ensures NoRepeats(configured) ==> CountKeys(configured, observed) == |observed * Visited(configured)|
+  decreases |configured|
+{
+  if |configured| != 0 {
+    var before := configured[..|configured|-1];
+    var provider := configured[|configured|-1];
+    ConfiguredProviderCount(before, observed);
+    assert configured == before + [provider];
+    assert Visited(configured) == Visited(before) + {provider};
+  }
+  MapReduction(configured, observed);
+}
+
+// Missing an engine overrides even a perfect score. Extra engines can
+// never fill a missing slot. A single configured engine has no warning.
+lemma CoverageWarnings(configured: seq<string>, observed: set<string>, calculated: string)
+  ensures CitationScoreInputsNotice(configured, observed, calculated) == MentionScoreInputsNotice(configured, observed, calculated)
+  ensures CitationScoreInputsNotice(configured, observed, calculated) ==
+    (if |configured| >= 2 && !(Visited(configured) <= observed)
+     then CoverageNotice("caution", Some((CountKeys(configured, observed), |configured|)))
+     else CoverageNotice(calculated, None))
+{
+  ConfiguredProviderCount(configured, observed);
+}
+
+ghost function ExpectedGauge(selected: set<string>, eligible: set<string>, missing: nat, mode: GaugeMode): GaugeOperands {
+  GaugeOperands(|selected|, |eligible|, |selected|, (|selected|, |eligible|), missing, mode)
+}
 
 ghost function CitationMode(xs: seq<QueryEvidence>): GaugeMode {
   if |xs| == 0 then NoData else if |Eligible(xs)| == 0 then Unmeasured else Scored
@@ -372,13 +408,13 @@ lemma GaugeInputs(xs: seq<QueryEvidence>, order: seq<string>)
     Answered(xs) == Eligible(xs) && (MentionMode(xs) == Scored <==> |Eligible(xs)| > 0)
   ensures NoRepeats(order) && Visited(order) == Eligible(xs) ==>
     CitationScoreInputs(xs, order) ==
-      GaugeOperands(|CoveredKeys(xs)|, |Eligible(xs)|, |CoveredKeys(xs)|, |Answered(xs) - Eligible(xs)|, CitationMode(xs))
+      ExpectedGauge(CoveredKeys(xs), Eligible(xs), |Answered(xs) - Eligible(xs)|, CitationMode(xs))
   ensures NoRepeats(order) && Visited(order) == Eligible(xs) ==>
-    MentionScoreInputs(xs, order) == GaugeOperands(|CoveredKeys(xs)|, |Eligible(xs)|, |CoveredKeys(xs)|, 0, MentionMode(xs))
+    MentionScoreInputs(xs, order) == ExpectedGauge(CoveredKeys(xs), Eligible(xs), 0, MentionMode(xs))
   ensures NoRepeats(order) && Visited(order) == Eligible(xs) ==>
-    CitationGapInputs(xs, order) == GaugeOperands(|GapKeys(xs)|, |Eligible(xs)|, |GapKeys(xs)|, 0, CitationMode(xs))
+    CitationGapInputs(xs, order) == ExpectedGauge(GapKeys(xs), Eligible(xs), 0, CitationMode(xs))
   ensures NoRepeats(order) && Visited(order) == Eligible(xs) ==>
-    MentionGapInputs(xs, order) == GaugeOperands(|GapKeys(xs)|, |Eligible(xs)|, |GapKeys(xs)|, 0, MentionMode(xs))
+    MentionGapInputs(xs, order) == ExpectedGauge(GapKeys(xs), Eligible(xs), 0, MentionMode(xs))
 {
   QueryTotals(xs);
   forall k: string
