@@ -54,7 +54,7 @@ import { gte, lte } from 'drizzle-orm'
 import { activeRevisionProviders, assertMeasurementRunStampable, assertPublishedMeasurementPlanForSweep, hasActiveMeasurementPlan, providerAccountAdmission, providersARunWouldCall, providersFailingError, queueRunIfProjectIdle, resolveRunLocation, resolveRunnableProviderSelection, runAdmissionState, previewManualRun } from './run-queue.js'
 import { queueRunFill, readRunCompleteness } from './run-fill.js'
 import { readRunProviderBatches } from './provider-batches.js'
-import { summarizeRunQueryCounts } from './run-query-counts.js'
+import { createRemovedQueryResolver, summarizeRunQueryCounts } from './run-query-counts.js'
 import { cancelSeoRefresh } from './seo.js'
 import { competitorIdentityColumns } from './competitor-writes.js'
 import { assertProviderRouteScope, invalidProviderSelections, providerRouteFamilies } from './provider-models.js'
@@ -1081,6 +1081,7 @@ function loadRunDetail(app: FastifyInstance, run: typeof runs.$inferSelect) {
       runId: querySnapshots.runId,
       queryId: querySnapshots.queryId,
       query: queries.query,
+      queryText: querySnapshots.queryText,
       provider: querySnapshots.provider,
       model: querySnapshots.model,
       servedModel: querySnapshots.servedModel,
@@ -1117,8 +1118,13 @@ function loadRunDetail(app: FastifyInstance, run: typeof runs.$inferSelect) {
     .where(eq(querySnapshots.runId, run.id))
     .all()
 
+  // A query removed and added back keeps this run's answers, as in every
+  // history read. The setup read counts them the same way.
+  const currentQueryFor = createRemovedQueryResolver(app.db, run.projectId)
+
   const mentionResolver = project ? compileSnapshotMentionResolver(project) : null
   const mappedSnapshots = snapshots.map(s => {
+    const current = currentQueryFor(s)
     const rawParsed = parseSnapshotRawResponse(s.rawResponse)
     const signalGroundingSources = rawParsed.groundingSources.filter(
       (source): source is { uri: string } =>
@@ -1136,8 +1142,8 @@ function loadRunDetail(app: FastifyInstance, run: typeof runs.$inferSelect) {
     return {
       id: s.id,
       runId: s.runId,
-      queryId: s.queryId,
-      query: s.query,
+      queryId: s.queryId ?? current?.id ?? null,
+      query: s.query ?? current?.query ?? null,
       provider: s.provider,
       citationState: readCitationState(s),
       answerMentioned,
