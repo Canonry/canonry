@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import {
   TrafficEventConfidences,
   TrafficEvidenceKinds,
@@ -592,73 +593,46 @@ describe('traffic analysis', () => {
     expect(normalizeTrafficPathPattern('/orders/018f6ff2-34ab-7c12-a5c0-9c8a8f2d1111')).toBe('/orders/:id')
   })
 
-  it.each([
-    // A cited link and the stored path of the same page get one key.
-    ['https://acme.example/blog/2024/launch/?utm_source=chatgpt.com', '/blog/:id/launch'],
-    ['/blog/:id/launch/', '/blog/:id/launch'],
-    ['https://www.acme.example/pricing#plans', '/pricing'],
-    ['/pricing?ref=nav', '/pricing'],
-    ['/pricing//', '/pricing'],
-    ['https://acme.example/orders/018f6ff2-34ab-7c12-a5c0-9c8a8f2d1111/', '/orders/:id'],
-    ['https://acme.example', '/'],
-    ['/', '/'],
-    // Case counts, as it does in stored paths. A path and a URL are escaped one
-    // way however they were written: escapes in upper case, text in Unicode NFC.
-    ['https://acme.example/Pricing', '/Pricing'],
-    ['https://acme.example/café', '/caf%C3%A9'],
-    ['/café/caf%C3%A9/caf%c3%a9/', '/caf%C3%A9/caf%C3%A9/caf%C3%A9'],
-    ['https://acme.example/caf%c3%a9', '/caf%C3%A9'],
-    ['/café', '/caf%C3%A9'],
-    ['/cafe%CC%81', '/caf%C3%A9'],
-    // Bytes that are not UTF-8 text keep their escapes, and the text beside
-    // them is still decoded. A byte order mark is text like any other.
-    ['/caf%e9', '/caf%E9'],
-    ['/e%CC%81%FF', '/%C3%A9%FF'],
-    ['/%c3%a9%ff', '/%C3%A9%FF'],
-    ['/%E0%80%80%C3%A9', '/%E0%80%80%C3%A9'],
-    // A lead byte whose next byte does not continue it is one stray byte: the
-    // text from that next byte on is still read (`ü` and a combining acute are `ǘ`).
-    ['/%E2%C3%BC%CC%81', '/%E2%C7%98'],
-    // No overlong form, surrogate or code point past U+10FFFF is text (RFC
-    // 3629): each keeps its escapes, and a character after a cut-short one is
-    // still read, so `%C3%A9` stays `é`, written escaped.
-    ['/%C0%80/%ED%A0%80/%F0%80%80%80/%F4%90%80%80/%F5%80%80%80', '/%C0%80/%ED%A0%80/%F0%80%80%80/%F4%90%80%80/%F5%80%80%80'],
-    ['/%E2%82%C3%A9', '/%E2%82%C3%A9'],
-    // A character past U+FFFF is read whole, so it composes as any other:
-    // Kaithi letter ba and the nukta are one letter in NFC.
-    ['/%F0%91%82%99%F0%91%82%BA', '/%F0%91%82%9A'],
-    ['/a%EF%BB%BFb', '/a%EF%BB%BFb'],
-    ['/%EF%BB%BF', '/%EF%BB%BF'],
-    // White space at either end goes as String.trim reads it, as every caller
-    // trims a cited link, a stored path or a filter: raw, a byte order mark or
-    // a no-break space there is dropped; escaped, it is text and stays.
-    ['\u00A0/a\uFEFF', '/a'],
-    ['https://acme.example/a\u3000', '/a'],
-    [' \t/pricing \n', '/pricing'],
-    ['/a%C2%A0', '/a%C2%A0'],
-    // An escaped character that a link may also carry raw is that character.
-    ["/~team/what's-new/%7eteam/what%27s-new", "/~team/what's-new/~team/what's-new"],
-    ['https://acme.example/%7Eteam', '/~team'],
-    ['https://acme.example/wiki/Harbor_%28Maine%29', '/wiki/Harbor_(Maine)'],
-    ['/team/%61lex/v1%2E2', '/team/alex/v1.2'],
-    ['/orders/%31%32%33', '/orders/:id'],
-    // An escape that would end the path, split a segment or start another
-    // escape stays one, and a lone % is the escaped %.
-    ['/a%2fb%3Fc%23d%25e', '/a%2Fb%3Fc%23d%25e'],
-    ['/a b', '/a%20b'],
-    ['https://acme.example/a b', '/a%20b'],
-    ['/100%25/100%', '/100%25/100%25'],
-    // A path that starts with two slashes is still a path, never a host.
-    ['//double/slash', '//double/slash'],
-    // A path is read as a link is (WHATWG URL parsing): dot segments resolve,
-    // escaped ones too, a backslash is a slash, and tabs and newlines are
-    // dropped. So a probe for /.. counts on /, the page a server answers it with.
-    ['/a/.././pri\tcing\\b', '/pricing/b'],
-    ['https://acme.example/a/../b\\c', '/b/c'],
-    ['/..', '/'],
-    ['/%2e%2e/pricing', '/pricing'],
-  ])('writes %s as the page key %s', (input, expected) => {
-    expect(trafficPagePath(input)).toBe(expected)
+  it('joins cited URLs and stored paths on the same NFC page key, preserving case and escaping delimiters', () => {
+    const word = fc.array(fc.constantFrom('é', 'e\u0301', 'A', '本', '𐐀', ' ', 'ñ', 'ü\u0301', '~', '(', ')', "'"), { maxLength: 10 })
+    fc.assert(fc.property(word, fc.nat(), (letters, id) => {
+      // A fixed slug prefix keeps the text out of the numeric and hex ID classes.
+      const slug = 'Page-' + letters.join('')
+      const escaped = encodeURIComponent(slug.normalize('NFC'))
+      const expected = `/blog/:id/${escaped}`
+      const encoded = encodeURIComponent(slug.normalize('NFD')).replace(/%[0-9A-F]{2}/g, part => part.toLowerCase())
+      expect(trafficPagePath(`https://www.acme.example/blog/${id}/${slug}/?utm_source=chatgpt.com#plans`)).toBe(expected)
+      expect(trafficPagePath(`/blog/:id/${encoded}//`)).toBe(expected)
+    }), { seed: 1713, numRuns: 24, examples: [[['é', ' ', 'A', 'e\u0301'], 2024], [['𐐀', '~', '(', ')', "'"], 0]] })
+  })
+
+  it('retains invalid UTF-8 bytes without swallowing valid or composing characters beside them', () => {
+    // Include overlong forms, a surrogate, truncated sequences and code points past U+10FFFF.
+    const invalid = '%C0%80/%ED%A0%80/%F0%80%80%80/%F4%90%80%80/%F5%80%80%80'
+    const raw = `/caf%e9/e%CC%81%FF/%c3%a9%ff/%E0%80%80%C3%A9/%E2%C3%BC%CC%81/${invalid}/%E2%82%C3%A9`
+    expect(trafficPagePath(raw)).toBe(`/caf%E9/%C3%A9%FF/%C3%A9%FF/%E0%80%80%C3%A9/%E2%C7%98/${invalid}/%E2%82%C3%A9`)
+    // Kaithi letter ba and nukta compose across two four-byte sequences.
+    expect(trafficPagePath('/%F0%91%82%99%F0%91%82%BA/a%EF%BB%BFb/%EF%BB%BF')).toBe('/%F0%91%82%9A/a%EF%BB%BFb/%EF%BB%BF')
+  })
+
+  it('decodes safe characters and IDs while keeping path delimiters, escaped whitespace and lone percent signs', () => {
+    expect(trafficPagePath("/~team/what's-new/%7eteam/what%27s-new")).toBe("/~team/what's-new/~team/what's-new")
+    expect(trafficPagePath('https://acme.example/%7Eteam/wiki/Harbor_%28Maine%29/%61lex/v1%2E2')).toBe('/~team/wiki/Harbor_(Maine)/alex/v1.2')
+    expect(trafficPagePath('/orders/%31%32%33/018f6ff2-34ab-7c12-a5c0-9c8a8f2d1111/')).toBe('/orders/:id/:id')
+    expect(trafficPagePath('/a%2fb%3Fc%23d%25e/100%25/100%')).toBe('/a%2Fb%3Fc%23d%25e/100%25/100%25')
+    expect(trafficPagePath('\u00A0/a b/a%C2%A0\uFEFF')).toBe('/a%20b/a%C2%A0')
+    expect(trafficPagePath('https://acme.example/a b\u3000')).toBe('/a%20b')
+    expect(trafficPagePath(' \t/café/caf%C3%A9/caf%c3%a9/cafe\u0301/cafe%CC%81/ \n')).toBe('/caf%C3%A9'.repeat(5))
+  })
+
+  it('resolves dot segments and backslashes without treating a double slash as a host', () => {
+    expect(trafficPagePath('//double/slash')).toBe('//double/slash')
+    expect(trafficPagePath('/a/.././pri\tcing\\b?ref=nav')).toBe('/pricing/b')
+    expect(trafficPagePath('https://acme.example/a/../b\\c#plans')).toBe('/b/c')
+    expect(trafficPagePath('/%2e%2e/pricing')).toBe('/pricing')
+    expect(trafficPagePath('/..')).toBe('/')
+    expect(trafficPagePath('https://acme.example')).toBe('/')
+    expect(trafficPagePath('/')).toBe('/')
   })
 
   it('keys a long run of stray bytes without trying to decode each one', () => {
@@ -674,8 +648,17 @@ describe('traffic analysis', () => {
     }
   })
 
-  it.each(['', '   ', 'pricing', 'acme.example/pricing', 'ftp://acme.example/a', 'mailto:team@acme.example'])('gives no page key for %j', (input) => {
-    expect(trafficPagePath(input)).toBeNull()
+  it('rejects non-HTTP links and relative references', () => {
+    fc.assert(fc.property(fc.integer({ min: 1, max: 999 }), id => {
+      const relative = `acme.example/pricing/${id}`
+      expect(trafficPagePath(relative)).toBeNull()
+      expect(trafficPagePath('ftp://' + relative)).toBeNull()
+      expect(trafficPagePath('https://' + relative)).toBe('/pricing/:id')
+    }), { seed: 1714, numRuns: 8 })
+    expect(trafficPagePath('')).toBeNull()
+    expect(trafficPagePath('   ')).toBeNull()
+    expect(trafficPagePath('pricing')).toBeNull()
+    expect(trafficPagePath('mailto:team@acme.example')).toBeNull()
   })
 
   it('rolls normalized events into crawler and AI-referral buckets', () => {

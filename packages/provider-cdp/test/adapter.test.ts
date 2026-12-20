@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { describe, it, expect } from 'vitest'
 import { cdpChatgptAdapter } from '../src/adapter.js'
 import type { ProviderConfig } from '@canonry/canonry-contracts'
@@ -8,49 +9,30 @@ const baseConfig = (overrides: Partial<ProviderConfig> = {}): ProviderConfig => 
   ...overrides,
 })
 
-describe('cdpChatgptAdapter.name', () => {
-  it('is cdp:chatgpt', () => {
-    expect(cdpChatgptAdapter.name).toBe('cdp:chatgpt')
-  })
-})
-
-describe('cdpChatgptAdapter.validateConfig', () => {
-  it('returns ok: false when cdpEndpoint is not set', () => {
-    const result = cdpChatgptAdapter.validateConfig(baseConfig())
-    expect(result.ok).toBe(false)
-    expect(result.provider).toBe('cdp:chatgpt')
-    expect(result.message).toMatch(/not configured/i)
-  })
-
-  it('returns ok: false when cdpEndpoint is empty string', () => {
-    const result = cdpChatgptAdapter.validateConfig(baseConfig({ cdpEndpoint: '' }))
-    expect(result.ok).toBe(false)
-  })
-
-  it('returns ok: true with a full ws:// endpoint', () => {
-    const result = cdpChatgptAdapter.validateConfig(baseConfig({ cdpEndpoint: 'ws://localhost:9222' }))
-    expect(result.ok).toBe(true)
-    expect(result.provider).toBe('cdp:chatgpt')
-    expect(result.message).toContain('ws://localhost:9222')
-  })
-
-  it('returns ok: true with a plain host:port endpoint', () => {
-    const result = cdpChatgptAdapter.validateConfig(baseConfig({ cdpEndpoint: 'localhost:9222' }))
-    expect(result.ok).toBe(true)
-  })
-
-  it('returns ok: true with a remote host', () => {
-    const result = cdpChatgptAdapter.validateConfig(baseConfig({ cdpEndpoint: 'ws://my-host.tailnet:9333' }))
-    expect(result.ok).toBe(true)
-    expect(result.message).toContain('my-host.tailnet')
+it('requires a CDP endpoint and reports the exact configured host and port', () => {
+  expect(cdpChatgptAdapter.name).toBe('cdp:chatgpt')
+  for (const config of [baseConfig(), baseConfig({ cdpEndpoint: '' })]) {
+    expect(cdpChatgptAdapter.validateConfig(config)).toMatchObject({
+      ok: false, provider: 'cdp:chatgpt', message: expect.stringMatching(/not configured/i),
+    })
+  }
+  const endpoint = fc.tuple(fc.constantFrom('', 'ws://', 'wss://'), fc.constantFrom('localhost', 'my-host.tailnet'), fc.integer({ min: 1, max: 65535 }))
+  fc.assert(fc.property(endpoint, ([scheme, host, port]) => {
+    const cdpEndpoint = `${scheme}${host}:${port}`
+    expect(cdpChatgptAdapter.validateConfig(baseConfig({ cdpEndpoint }))).toEqual({
+      ok: true, provider: 'cdp:chatgpt', message: `CDP endpoint: ${cdpEndpoint}`,
+    })
+  }), {
+    seed: 9333, numRuns: 10,
+    examples: [[['ws://', 'localhost', 9222]], [['', 'localhost', 9222]], [['ws://', 'my-host.tailnet', 9333]]],
   })
 })
 
 describe('cdpChatgptAdapter.generateText', () => {
   it('throws — browser providers do not support generateText', async () => {
     await expect(
-      cdpChatgptAdapter.generateText('test prompt', baseConfig({ cdpEndpoint: 'ws://localhost:9222' })),
-    ).rejects.toThrow()
+      cdpChatgptAdapter.generateText!('test prompt', baseConfig({ cdpEndpoint: 'ws://localhost:9222' })),
+    ).rejects.toThrow('generateText is not supported for browser-based CDP providers')
   })
 })
 

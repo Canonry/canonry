@@ -109,12 +109,18 @@ test('sync and batch agree on the wire request, stored result and billed usage',
     searchCount: 2,
   })
   expect(viaParse.stopReason).toBe('end_turn')
+  expect(claudeAdapter.normalizeResult(viaSync)).toMatchObject({
+    retrievalStatus: 'used', citedDomains: ['roofing.example'],
+  })
 })
 
 test('a location reaches the wire through the built body', async () => {
-  const sent = stubMessagesApi(SEARCHED_MESSAGE)
+  const { model: _model, ...undisclosed } = SEARCHED_MESSAGE
+  const sent = stubMessagesApi(undisclosed)
   const input = { ...QUERY, location: LOCATION }
-  await claudeAdapter.executeTrackedQuery(input, CONFIG)
+  const raw = await claudeAdapter.executeTrackedQuery(input, CONFIG)
+  expect(raw.model).toBe('claude-sonnet-5')
+  expect(raw.servedModel).toBeUndefined()
 
   const built = claudeAdapter.buildTrackedQueryRequest!(input, CONFIG)
   expect(sent[0]!.body).toEqual(built.body)
@@ -141,6 +147,9 @@ test('a model that rejects forced tool_choice is built, sent and parsed under na
   const viaParse = claudeAdapter.parseTrackedQueryResponse!(structuredClone(SEARCHED_MESSAGE), model)
   expect(viaSync).toEqual(viaParse)
   expect(viaParse.retrievalContract).toBe('native-auto-v1')
+  expect(claudeAdapter.normalizeResult(viaSync)).toMatchObject({
+    retrievalStatus: 'used', citedDomains: ['roofing.example'],
+  })
 })
 
 test('the built body carries the resolved model, not an invalid configured one', () => {

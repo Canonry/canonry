@@ -100,22 +100,22 @@ test('sync and batch agree on the wire request, stored result and billed usage',
 })
 
 test('a location reaches the wire through the built body', async () => {
-  const { baseUrl, sent } = await startRuntime(COMPLETION)
+  const { model: _model, ...undisclosed } = COMPLETION
+  const { baseUrl, sent } = await startRuntime(undisclosed)
   const config = configFor(baseUrl)
   const input = { ...QUERY, location: LOCATION }
-  await localAdapter.executeTrackedQuery(input, config)
+  const raw = await localAdapter.executeTrackedQuery(input, config)
+  expect(raw.model).toBe('llama3')
+  expect(raw.servedModel).toBeUndefined()
+  expect(raw.rawResponse).toStrictEqual(undisclosed)
 
   const built = localAdapter.buildTrackedQueryRequest!(input, config)
   expect(sent[0]!.body).toEqual(built.body)
   expect(JSON.stringify(built.body)).toContain('The user is searching from San Francisco, CA, US.')
 })
 
-test.each([
-  { label: 'missing', model: undefined },
-  { label: 'blank', model: '  ' },
-])('the SDK leaves a $label model disclosure undefined', async ({ model }) => {
-  const { model: _model, ...withoutModel } = COMPLETION
-  const response = model === undefined ? withoutModel : { ...withoutModel, model }
+test('the SDK leaves a blank model disclosure undefined', async () => {
+  const response = { ...COMPLETION, model: '  ' }
   const { baseUrl } = await startRuntime(response)
   const result = await localAdapter.executeTrackedQuery(QUERY, configFor(baseUrl))
 

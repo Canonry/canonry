@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import {
   TrafficEventConfidences,
@@ -57,18 +58,8 @@ function request(overrides: Partial<NormalizedTrafficRequest>): NormalizedTraffi
 
 const MANIFEST: TrafficVerificationManifest = { id: 'm', source: 'https://example.test/list.json', version: '2026-09-04T00:00:00Z' }
 const documentedRule = { documentedUserAgents: [/^Exact-Agent\/1\.0$/] }
-const undocumentedRule = {}
-const assess = (input: Partial<Parameters<typeof assessAgentTrust>[0]>) => assessAgentTrust({
-  rule: documentedRule,
-  userAgent: 'Exact-Agent/1.0',
-  path: '/pricing',
-  verification: { verified: false, manifest: null },
-  listPublished: true,
-  ...input,
-})
-
 describe('isScannerPath', () => {
-  it.each([
+  const probes = [
     '/.env', '/.env.config', '/config/env/aws_credentials.env',
     '/.git/config', '/.bash_history',
     '/api/uploads/%2e%2e%2f%2e%2e%2freport.csv', '/api/orders/..%2fadmin/config.json', '/images../logo.png',
@@ -84,11 +75,13 @@ describe('isScannerPath', () => {
     '/.netlify/state.json', '/api/proc/self/environ',
     '/var/run/secrets/kubernetes.io/serviceaccount/token', '/@fs/etc/passwd', '/_profiler/open', '/elmah.axd',
     '/userfiles', '/userfiles/x',
-  ])('flags %s', path => {
-    expect(isScannerPath(path)).toBe(true)
-  })
-
-  it.each([
+    '/config/appsettings.json', '/config/env.json', '/secrets/env.js',
+    '/.auth/.env', '/.auth/me/../../.git/config', '/.netlify/identity/../state.json',
+    '/.auth/id_rsa', '/.auth/credentials.json', '/.auth/web.config', '/.auth/admin',
+    '/.auth/login', '/.auth/login/aad/token.json', '/.auth/login/id_rsa', '/.auth/purge/backup.sql',
+    '/.netlify/git/github/contents/credentials.json',
+  ]
+  const publicPaths = [
     '/', '/products/actuator', '/.well-known/ai-plugin.json',
     '/blog/environment-tips', '/env', '/robots.txt', '/assets/app.envelope.js',
     '/docs/v1.2/guide', '/search?q=..%2f', '/cgi-bin/booking.cgi',
@@ -96,64 +89,51 @@ describe('isScannerPath', () => {
     '/products.json', '/products/service-tank-black.json',
     '/products/top-secret.json', '/products/key.json', '/credentials', '/trade-secrets',
     '/config', '/.netlify/functions/contact', '/.netlify/images', '/userfiles/files/menu.pdf',
-  ])('keeps %s', path => {
-    expect(isScannerPath(path)).toBe(false)
-  })
-
-  // Files and calls a web app's pages make by themselves: Blazor settings, SPA
-  // runtime settings, Azure sign-in, Netlify Identity and Git Gateway.
-  it.each([
+  ]
+  // Browser pages fetch settings, Azure sign-in, Netlify Identity and Git Gateway.
+  const browserOnly = [
     '/appsettings.json', '/appsettings.Production.json', '/env.js', '/env.json',
     '/.auth/me', '/.auth/refresh', '/.auth/login/github', '/.auth/login/aad/callback', '/.auth/logout',
     '/.auth/logout/complete', '/.auth/purge/aad', '/.netlify/identity/user', '/.netlify/git/github/contents/content/posts',
-  ])('spares %s for a browser agent only', path => {
-    expect(isScannerPath(path, { browser: true })).toBe(false)
-    expect(isScannerPath(path)).toBe(true)
+  ]
+
+  it('exempts only browser app paths when the agent is a browser', () => {
+    const paths = [...probes, ...publicPaths, ...browserOnly]
+    expect(paths.filter(path => isScannerPath(path))).toEqual([...probes, ...browserOnly])
+    expect(paths.filter(path => isScannerPath(path, { browser: true }))).toEqual(probes)
   })
 
-  it.each([
-    '/wp-login.php', '/.env', '/.git/config', '/config/appsettings.json', '/config/env.json',
-    '/.auth/.env', '/.auth/me/../../.git/config', '/.netlify/identity/../state.json', '/.netlify/state.json',
-    '/secrets/env.js', '/id_rsa', '/backup.sql',
-    // Azure's sign-in folder holds endpoints, not files, and a key or
-    // credential file is a probe inside a spared endpoint too.
-    '/.auth/id_rsa', '/.auth/credentials.json', '/.auth/web.config', '/.auth/admin',
-    '/.auth/login', '/.auth/login/aad/token.json', '/.auth/login/id_rsa', '/.auth/purge/backup.sql',
-    '/.netlify/git/github/contents/credentials.json',
-  ])('still flags %s for a browser agent', path => {
-    expect(isScannerPath(path, { browser: true })).toBe(true)
+  it('ignores case and scanner-like query values in both modes', () => {
+    fc.assert(fc.property(fc.constantFrom(...probes, ...publicPaths, ...browserOnly), fc.boolean(), (path, browser) => {
+      const decorated = path.split('?')[0]!.toUpperCase() + '?next=/.env'
+      expect(isScannerPath(decorated, { browser })).toBe(probes.includes(path) || (!browser && browserOnly.includes(path)))
+    }), { seed: 1517, numRuns: 24 })
   })
 })
 
 describe('assessAgentTrust', () => {
-  it('trusts a published-list IP over every other signal', () => {
-    expect(assess({ verification: { verified: true, manifest: MANIFEST }, path: '/.env', userAgent: 'Other/1.0' })).toEqual({
-      trust: 'verified',
-      trustReasons: ['scanner-path', 'unusual-user-agent', 'ip-in-published-list'],
-    })
-  })
-
-  it('calls an unchecked request with the published user agent likely real', () => {
-    expect(assess({})).toEqual({ trust: 'likely_real', trustReasons: ['no-ip', 'documented-user-agent'] })
-    expect(assess({ listPublished: false })).toEqual({ trust: 'likely_real', trustReasons: ['no-published-list', 'documented-user-agent'] })
-  })
-
-  it('leaves an unchecked request unknown when the operator publishes no exact user agent', () => {
-    expect(assess({ rule: undocumentedRule, userAgent: 'Anything/1.0' })).toEqual({ trust: 'unknown', trustReasons: ['no-ip'] })
-    expect(assess({ rule: { documentedUserAgents: [] }, userAgent: 'Anything/1.0' })).toEqual({ trust: 'unknown', trustReasons: ['no-ip'] })
-  })
-
-  it('marks scanner paths and unusual user agents likely fake with every reason in display order', () => {
-    expect(assess({ path: '/.git/HEAD' })).toEqual({ trust: 'likely_fake', trustReasons: ['scanner-path', 'no-ip', 'documented-user-agent'] })
-    expect(assess({ userAgent: ' Exact-Agent/1.0 (copy)' })).toEqual({ trust: 'likely_fake', trustReasons: ['unusual-user-agent', 'no-ip'] })
-  })
-
-  it('never treats an IP missing from the published list as fake on its own', () => {
-    // Lists lag real addresses and some operators publish rotating snapshots.
-    const miss = { verification: { verified: false, manifest: MANIFEST } }
-    expect(assess(miss)).toEqual({ trust: 'unknown', trustReasons: ['ip-outside-published-list', 'documented-user-agent'] })
-    expect(assess({ ...miss, rule: undocumentedRule, userAgent: 'Anything/1.0' })).toEqual({ trust: 'unknown', trustReasons: ['ip-outside-published-list'] })
-    expect(assess({ ...miss, path: '/.env' })).toEqual({ trust: 'likely_fake', trustReasons: ['scanner-path', 'ip-outside-published-list', 'documented-user-agent'] })
+  it('gives verified IPs precedence and distinguishes unchecked from rejected addresses', () => {
+    // Columns are a documented user agent, an unusual one and two undocumented forms.
+    const agents = [
+      { rule: documentedRule, userAgent: 'Exact-Agent/1.0', before: [], after: ['documented-user-agent'] },
+      { rule: documentedRule, userAgent: ' Exact-Agent/1.0 (copy)', before: ['unusual-user-agent'], after: [] },
+      { rule: {}, userAgent: 'Anything/1.0', before: [], after: [] },
+      { rule: { documentedUserAgents: [] }, userAgent: 'Anything/1.0', before: [], after: [] },
+    ]
+    const unchecked = ['likely_real', 'likely_fake', 'unknown', 'unknown']
+    for (const [reason, verified, manifest, listPublished, ordinary, probe] of [
+      ['ip-in-published-list', true, MANIFEST, true, ['verified', 'verified', 'verified', 'verified'], 'verified'],
+      ['ip-outside-published-list', false, MANIFEST, true, ['unknown', 'likely_fake', 'unknown', 'unknown'], 'likely_fake'],
+      ['no-ip', false, null, true, unchecked, 'likely_fake'],
+      ['no-published-list', false, null, false, unchecked, 'likely_fake'],
+    ] as const) {
+      for (const [index, { rule, userAgent, before, after }] of agents.entries()) {
+        const input = { rule, userAgent, verification: { verified, manifest }, listPublished }
+        const reasons = [...before, reason, ...after]
+        expect(assessAgentTrust({ ...input, path: '/pricing' })).toEqual({ trust: ordinary[index], trustReasons: reasons })
+        expect(assessAgentTrust({ ...input, path: '/.git/HEAD' })).toEqual({ trust: probe, trustReasons: ['scanner-path', ...reasons] })
+      }
+    }
   })
 })
 

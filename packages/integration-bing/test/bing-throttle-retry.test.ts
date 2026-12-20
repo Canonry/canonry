@@ -33,61 +33,27 @@ async function withTimersRun<T>(p: Promise<T>): Promise<T> {
   return outcome.value
 }
 
-describe('Bing throttle classification', () => {
-  it('does not mark other Bing error codes as throttles', () => {
-    // 14 is NotAuthorized — a real failure that must not be retried.
-    expect(new BingApiError('x', 400, 14).isThrottle).toBe(false)
-    expect(new BingApiError('x', 400, null).isThrottle).toBe(false)
-  })
+it('distinguishes throttles, server faults and refusals across Bing HTTP 400 error codes', () => {
+  // Numeric identities come from Microsoft's ApiErrorCode, independently of our sets.
+  expect(BingErrorCodes).toMatchObject({ InternalError: 1, UnknownError: 2, ThrottleUser: 4, ThrottleHost: 5 })
+  expect(BING_THROTTLE_ERROR_CODES).toEqual(new Set([4, 5]))
+  expect(BING_SERVER_FAULT_ERROR_CODES).toEqual(new Set([1, 2]))
 
-  it('is retryable through the shared predicate despite the 400', () => {
-    const err = new BingApiError(`Bing API error (400): ${THROTTLE_HOST_BODY}`, 400, 5)
-    expect(err.isThrottle).toBe(true)
-    expect(isRetryableHttpError(err)).toBe(true)
-  })
-
-  it('leaves a genuine 400 non-retryable', () => {
-    const err = new BingApiError('Bing API error (400): {"ErrorCode":7,"Message":"ERROR!!! InvalidUrl"}', 400, 7)
-    expect(isRetryableHttpError(err)).toBe(false)
-  })
-
-  it('keys the throttle codes to the names Microsoft publishes for them', () => {
-    expect(BingErrorCodes.ThrottleUser).toBe(4)
-    expect(BingErrorCodes.ThrottleHost).toBe(5)
-    expect(BING_THROTTLE_ERROR_CODES).toEqual(new Set([BingErrorCodes.ThrottleUser, BingErrorCodes.ThrottleHost]))
-  })
-})
-
-describe('Bing server-fault classification', () => {
-  it('marks InternalError and UnknownError as a failure on Bing\'s side, though Bing answers them with 400', () => {
-    expect(BingErrorCodes.InternalError).toBe(1)
-    expect(BingErrorCodes.UnknownError).toBe(2)
-    expect([...BING_SERVER_FAULT_ERROR_CODES].sort()).toEqual([1, 2])
-    expect(new BingApiError('x', 400, BingErrorCodes.InternalError).isServerFault).toBe(true)
-    expect(new BingApiError('x', 400, BingErrorCodes.UnknownError).isServerFault).toBe(true)
-    expect(new BingApiError('x', 503).isServerFault).toBe(true)
-  })
-
-  it('does not mark a refused request or a throttle as a failure on Bing\'s side', () => {
-    const refused = [
-      BingErrorCodes.InvalidApiKey,
-      BingErrorCodes.ThrottleUser,
-      BingErrorCodes.ThrottleHost,
-      BingErrorCodes.InvalidUrl,
-      BingErrorCodes.InvalidParameter,
-      BingErrorCodes.NotFound,
-      BingErrorCodes.NotAuthorized,
-    ]
-    expect(refused.filter((code) => new BingApiError('x', 400, code).isServerFault)).toEqual([])
-    expect(new BingApiError('x', 400, null).isServerFault).toBe(false)
-    expect(new BingApiError('x', 429).isServerFault).toBe(false)
-  })
-
-  it('does not make the client retry a server fault: retries are unchanged', () => {
-    const err = new BingApiError('Bing API error (400): {"ErrorCode":1,"Message":"ERROR!!! InternalError"}', 400, 1)
-    expect(err.isThrottle).toBe(false)
-    expect(isRetryableHttpError(err)).toBe(false)
-  })
+  const bodies = new Map([
+    [1, '{"ErrorCode":1,"Message":"ERROR!!! InternalError"}'],
+    [4, THROTTLE_USER_BODY], [5, THROTTLE_HOST_BODY],
+    [7, '{"ErrorCode":7,"Message":"ERROR!!! InvalidUrl"}'],
+  ])
+  const published = Array.from({ length: 17 }, (_, index) => index)
+  for (const code of [null, ...published, 999]) {
+    const error = new BingApiError(`Bing API error (400): ${code == null ? '' : bodies.get(code) ?? code}`, 400, code)
+    const throttle = code === 4 || code === 5
+    expect(error, String(code)).toMatchObject({ isThrottle: throttle, isServerFault: code === 1 || code === 2 })
+    // Body-level server faults stay non-retryable. A throttle carries a retry marker.
+    expect(isRetryableHttpError(error), String(code)).toBe(throttle)
+  }
+  expect(new BingApiError('x', 429)).toMatchObject({ isThrottle: true, isServerFault: false })
+  expect(new BingApiError('x', 503)).toMatchObject({ isThrottle: false, isServerFault: true })
 })
 
 describe('bingFetch retry behaviour', () => {

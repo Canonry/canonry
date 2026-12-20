@@ -1,11 +1,11 @@
 import fs from 'node:fs'
-import { describe, expect, it, vi, beforeAll, beforeEach, afterEach } from 'vitest'
+import { describe, expect, it, type MockInstance, vi, beforeAll, beforeEach, afterEach } from 'vitest'
 import { fetchAiReferrals, fetchTrafficByLandingPage, getAccessToken, verifyConnectionWithToken, listProperties, fetchKeyEventNames, fetchAggregateSummary, fetchWindowSummary, _resetGa4ConcurrencyStateForTests } from '../src/ga4-client.js'
 import { GA4_MAX_CONCURRENT_REQUESTS, GA4_MAX_RETRIES, GA4_MAX_TIMEOUT_RETRIES, GA4_REPORT_TIMEOUT_MS, GA4_REQUEST_TIMEOUT_MS } from '../src/constants.js'
 import crypto from 'node:crypto'
 
 describe('fetchTrafficByLandingPage', () => {
-  let fetchSpy: ReturnType<typeof vi.spyOn>
+  let fetchSpy: MockInstance<typeof fetch>
 
   beforeEach(() => {
     fetchSpy = vi.spyOn(globalThis, 'fetch')
@@ -69,28 +69,27 @@ describe('fetchTrafficByLandingPage', () => {
     expect(rows[0]!.date).toBe('2026-03-20')
   })
 
-  it('stops after one page when all rows fit', async () => {
+  it('reads one short page and keeps zero sessions for both empty channels', async () => {
     const response = {
       rows: [
-        { dimensionValues: [{ value: '20260320' }, { value: '/only-page' }], metricValues: [{ value: '100' }, { value: '50' }, { value: '80' }] },
+        { dimensionValues: [{ value: '20260320' }, { value: '/only-page' }], metricValues: [{ value: '100' }, { value: '50' }] },
       ],
       rowCount: 1,
     }
 
-    let mainCallCount = 0
+    const passes: string[] = []
     fetchSpy.mockImplementation(async (_input: string | URL | Request, init?: RequestInit) => {
-      const body = JSON.parse(init?.body as string ?? '{}')
-      // Organic-pass requests have a dimensionFilter — return empty, don't count as main
-      if (body.dimensionFilter) return mockFetchResponse({ rows: [], rowCount: 0 })
-      mainCallCount++
-      return mockFetchResponse(response)
+      const body = JSON.parse(String(init?.body)) as { dimensionFilter?: { filter: { stringFilter: { value: string } } } }
+      const channel = body.dimensionFilter?.filter.stringFilter.value
+      passes.push(channel ?? 'all')
+      return mockFetchResponse(channel ? { rows: [], rowCount: 0 } : response)
     })
 
     const rows = await fetchTrafficByLandingPage('fake-token', '123456', 1)
-
-    expect(rows).toHaveLength(1)
-    expect(rows[0]!.sessions).toBe(100)
-    expect(mainCallCount).toBe(1)
+    expect(rows).toEqual([{
+      landingPage: '/only-page', date: '2026-03-20', sessions: 100, users: 50, organicSessions: 0, directSessions: 0,
+    }])
+    expect(passes.sort()).toEqual(['Direct', 'Organic Search', 'all'])
   })
 
   it('populates directSessions per page from a Direct-channel pass', async () => {
@@ -135,27 +134,10 @@ describe('fetchTrafficByLandingPage', () => {
     expect(byPage.get('/about')?.organicSessions).toBe(0)
     expect(byPage.get('/about')?.directSessions).toBe(5)
   })
-
-  it('directSessions is 0 when the Direct pass has no rows for that page', async () => {
-    const mainResponse = {
-      rows: [
-        { dimensionValues: [{ value: '20260320' }, { value: '/lonely' }], metricValues: [{ value: '5' }, { value: '4' }] },
-      ],
-      rowCount: 1,
-    }
-    fetchSpy.mockImplementation(async (_input: string | URL | Request, init?: RequestInit) => {
-      const body = JSON.parse(init?.body as string ?? '{}')
-      if (body?.dimensionFilter) return mockFetchResponse({ rows: [], rowCount: 0 })
-      return mockFetchResponse(mainResponse)
-    })
-
-    const rows = await fetchTrafficByLandingPage('fake-token', '123456', 1)
-    expect(rows[0]!.directSessions).toBe(0)
-  })
 })
 
 describe('fetchAiReferrals', () => {
-  let fetchSpy: ReturnType<typeof vi.spyOn>
+  let fetchSpy: MockInstance<typeof fetch>
 
   beforeEach(() => {
     fetchSpy = vi.spyOn(globalThis, 'fetch')
@@ -262,7 +244,7 @@ describe('fetchAiReferrals', () => {
 })
 
 describe('getAccessToken', () => {
-  let fetchSpy: ReturnType<typeof vi.spyOn>
+  let fetchSpy: MockInstance<typeof fetch>
 
   let privateKey: string
   let publicKey: string
@@ -323,7 +305,7 @@ describe('getAccessToken', () => {
 })
 
 describe('verifyConnectionWithToken', () => {
-  let fetchSpy: ReturnType<typeof vi.spyOn>
+  let fetchSpy: MockInstance<typeof fetch>
 
   beforeEach(() => {
     fetchSpy = vi.spyOn(globalThis, 'fetch')
@@ -370,7 +352,7 @@ describe('verifyConnectionWithToken', () => {
 })
 
 describe('fetchAggregateSummary', () => {
-  let fetchSpy: ReturnType<typeof vi.spyOn>
+  let fetchSpy: MockInstance<typeof fetch>
 
   beforeEach(() => {
     fetchSpy = vi.spyOn(globalThis, 'fetch')
@@ -428,7 +410,7 @@ describe('fetchAggregateSummary', () => {
 })
 
 describe('fetchWindowSummary', () => {
-  let fetchSpy: ReturnType<typeof vi.spyOn>
+  let fetchSpy: MockInstance<typeof fetch>
 
   beforeEach(() => {
     fetchSpy = vi.spyOn(globalThis, 'fetch')
@@ -477,7 +459,7 @@ describe('fetchWindowSummary', () => {
 
 describe('GA4 retry on transient errors', () => {
   // Uses fake timers so exponential-backoff sleeps (1s, 2s, 4s) don't slow tests.
-  let fetchSpy: ReturnType<typeof vi.spyOn>
+  let fetchSpy: MockInstance<typeof fetch>
 
   beforeEach(() => {
     _resetGa4ConcurrencyStateForTests()
@@ -549,25 +531,14 @@ describe('GA4 retry on transient errors', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(GA4_MAX_RETRIES + 1)
   })
 
-  it('does NOT retry a 4xx non-429 response', async () => {
-    fetchSpy.mockImplementation(async () => new Response('bad request', { status: 400 }))
-
-    const promise = verifyConnectionWithToken('fake-token', '123456')
-    const settled = promise.catch((e: unknown) => e)
-    await vi.runAllTimersAsync()
-    const err = (await settled) as Error
-    expect(err.message).toMatch(/GA4 API error \(400\)/)
-    expect(fetchSpy).toHaveBeenCalledTimes(1)
-  })
-
-  it('sanitizes the access token from the error details on report failure', async () => {
+  it('redacts the access token and makes no retry on a rejected report', async () => {
     fetchSpy.mockImplementation(async () => new Response('Bad request containing fake-token', { status: 400 }))
-
-    const promise = verifyConnectionWithToken('fake-token', '123456')
-    const settled = promise.catch((e: unknown) => e)
+    const settled = verifyConnectionWithToken('fake-token', '123456').catch((error: unknown) => error)
     await vi.runAllTimersAsync()
-    const err = (await settled) as Error
-    expect(err.message).toMatch(/GA4 API error \(400\): Bad request containing \*\*\*/)
+    expect(await settled).toMatchObject({
+      name: 'GA4ApiError', status: 400, message: 'GA4 API error (400): Bad request containing ***',
+    })
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
   })
 
   it('sanitizes the access token from the error details on batch report failure', async () => {
@@ -658,7 +629,7 @@ describe('GA4 retry on transient errors', () => {
 })
 
 describe('GA4 request timeouts', () => {
-  let fetchSpy: ReturnType<typeof vi.spyOn>
+  let fetchSpy: MockInstance<typeof fetch>
   let timeoutSpy: ReturnType<typeof vi.spyOn>
 
   beforeEach(() => {
@@ -700,7 +671,7 @@ describe('GA4 request timeouts', () => {
 })
 
 describe('GA4 concurrency limiter', () => {
-  let fetchSpy: ReturnType<typeof vi.spyOn>
+  let fetchSpy: MockInstance<typeof fetch>
 
   beforeEach(() => {
     _resetGa4ConcurrencyStateForTests()
@@ -743,7 +714,7 @@ describe('GA4 concurrency limiter', () => {
 })
 
 describe('listProperties', () => {
-  let fetchSpy: ReturnType<typeof vi.spyOn>
+  let fetchSpy: MockInstance<typeof fetch>
 
   beforeEach(() => {
     _resetGa4ConcurrencyStateForTests()
@@ -833,7 +804,7 @@ describe('listProperties', () => {
 })
 
 describe('fetchKeyEventNames', () => {
-  let fetchSpy: ReturnType<typeof vi.spyOn>
+  let fetchSpy: MockInstance<typeof fetch>
   const keyEventsFixture = JSON.parse(
     fs.readFileSync(new URL('./fixtures/ga4-admin-key-events.json', import.meta.url), 'utf8'),
   ) as { response: unknown }
