@@ -372,15 +372,17 @@ function OverviewProjectCard({ project, index, showDate, competitorsSet, pending
             </span>
           })}
           <div className="pressure-summary">
-            {pending ? <div className="skeleton-text-sm w-16" /> : !checkedAt && project.hasMeasurement === false ? <span className="text-secondary">—</span> : <>
+            {pending ? <div className="skeleton-text-sm w-16" /> : !checkedAt && project.hasMeasurement === false
+              ? <><span className="sr-only">Competitors cited · </span><span aria-hidden className="text-secondary">—</span><span className="sr-only">Not checked yet</span></> : <>
               <span className="sr-only">Competitors cited · all queries · </span>
               <Pressure label={pressure} />
             </>}
           </div>
           {!showDate ? null : pending ? <div className="check-date skeleton-text-sm" /> : (
             <span className="check-date">
+              <span className="sr-only">Latest check · </span>
               {checkedAt ? <time dateTime={checkedAt} title={formatSweepInstant(checkedAt)}>{formatSweepDay(checkedAt)}</time>
-                : project.whatChanged ? 'Awaiting' : 'Unavailable'}
+                : project.whatChanged ? 'Not checked yet' : 'Unavailable'}
             </span>
           )}
         </>}
@@ -559,7 +561,7 @@ export function OverviewPage() {
                 {/* An embed shows no rates or query classes, only Last run and Competitors cited. */}
                 <h2>Projects{!isEmbed() && <> <span className="text-label-13 text-secondary">· Non-brand queries</span></>}</h2>
                 <InfoTooltip text={isEmbed()
-                  ? "Latest check for each project. Last run shows the status of the newest run, which can be newer than the latest check. If that status is not available, it says when the latest check ran. Competitors cited is how often answers cite a tracked competitor's site, across all queries. A dash means not checked yet. Expand a row for its query changes."
+                  ? "Latest check for each project. Last run shows the status of the newest run, which can be newer than the latest check. With no run in the last 30 days, it shows the latest check's date, or Not checked yet. Competitors cited is how often answers cite a tracked competitor's site, across all queries. A dash means not checked yet. Expand a row for its query changes."
                   : "Latest check for each project. Mentioned and cited rates use non-brand queries. Competitors cited is how often answers cite a tracked competitor's site, across all queries. A dash means unmeasured. Expand a row for other query classes and changes."} />
                 <Button className="ml-auto text-label-13" type="button" size="sm" variant="outline" ref={filterTrigger} aria-expanded={filtersOpen}
                   title="Search, filter and sort projects" onClick={() => setFiltersOpen(!filtersOpen)}>
