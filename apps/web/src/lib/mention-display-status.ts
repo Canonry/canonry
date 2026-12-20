@@ -1,0 +1,20 @@
+import { MentionStates, VisibilityStates } from '@canonry/canonry-contracts'
+import type { MentionState } from '../view-models.js'
+
+export type MentionDisplayStatus = MentionState | 'unmeasured'
+
+/** The recorded assessment wins over any older state carried with the answer. */
+export function mentionDisplayStatus(input: {
+  answerMentioned?: boolean | null
+  mentionState?: MentionState | null
+  visibilityState?: string | null
+}): MentionDisplayStatus {
+  if (input.answerMentioned === true) return MentionStates.mentioned
+  if (input.answerMentioned === false) return MentionStates['not-mentioned']
+  if (input.mentionState === MentionStates.mentioned) return MentionStates.mentioned
+  if (input.mentionState === MentionStates['not-mentioned']) return MentionStates['not-mentioned']
+  if (input.mentionState === 'pending') return 'pending'
+  if (input.visibilityState === VisibilityStates.visible) return MentionStates.mentioned
+  if (input.visibilityState === VisibilityStates['not-visible']) return MentionStates['not-mentioned']
+  return input.visibilityState === 'pending' ? 'pending' : 'unmeasured'
+}

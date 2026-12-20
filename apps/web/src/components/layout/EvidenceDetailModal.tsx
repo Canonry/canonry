@@ -5,6 +5,7 @@ import { Search, X } from 'lucide-react'
 import { brandKeyFromText, CitationStates, effectiveDomains, MentionStates, MentionTransitions, normalizeProjectDomain, VisibilityStates, type MentionIdentity, type MentionState } from '@canonry/canonry-contracts'
 
 import { findEvidenceForModal } from '../../lib/project-evidence.js'
+import { mentionDisplayStatus, type MentionDisplayStatus } from '../../lib/mention-display-status.js'
 import { useProjectDashboard } from '../../queries/use-project-dashboard.js'
 import { Button } from '../ui/button.js'
 import { Drawer } from './Drawer.js'
@@ -68,17 +69,6 @@ export function evidenceCompetitorSignals(
     mentionedCompetitorDomains: [...(mentionSource?.mentionedCompetitorDomains ?? [])],
     ...(terms !== undefined ? { mentionedCompetitorTerms: [...terms] } : {}),
   }
-}
-
-type MentionDisplayStatus = MentionState | 'pending' | 'unmeasured'
-
-/** Presentation of the recorded mention signal; source-link evidence is independent. */
-function mentionDisplayStatus(value: Pick<EvidenceDisplayData, 'answerMentioned' | 'mentionState' | 'visibilityState'>): MentionDisplayStatus {
-  if (value.answerMentioned != null) return value.answerMentioned ? MentionStates.mentioned : MentionStates['not-mentioned']
-  if (value.mentionState) return value.mentionState
-  if (value.visibilityState === VisibilityStates.visible) return MentionStates.mentioned
-  if (value.visibilityState === VisibilityStates['not-visible']) return MentionStates['not-mentioned']
-  return value.visibilityState === 'pending' ? 'pending' : 'unmeasured'
 }
 
 function mentionStatusLabel(status: MentionDisplayStatus): string {

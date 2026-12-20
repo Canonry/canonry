@@ -325,7 +325,7 @@ test('an engine that returns no sources reads Not measured and stays out of the 
   const run = { runId: 'run-1', createdAt: '2026-09-01T12:00:00Z' }
   render(<EvidenceTable evidence={[
     evidence('Best widgets', 'local', {
-      citationState: 'not-measured', answerMentioned: true, visibilityState: 'visible',
+      citationState: 'not-measured', answerMentioned: undefined, visibilityState: 'visible',
       runHistory: [{ ...run, citationState: 'not-measured', answerMentioned: true }],
     }),
     evidence('Best widgets', 'gemini', {
@@ -333,24 +333,27 @@ test('an engine that returns no sources reads Not measured and stays out of the 
       runHistory: [{ ...run, citationState: 'cited', answerMentioned: false }],
     }),
     evidence('Local only', 'local', {
-      citationState: 'not-measured', answerMentioned: false, visibilityState: 'not-visible',
+      citationState: 'not-measured', answerMentioned: undefined, visibilityState: 'not-visible',
       runHistory: [{ ...run, citationState: 'not-measured', answerMentioned: false }],
     }),
+    // Current answers and history must agree with the detail view even with stale legacy states.
     evidence('Neither signal', 'gemini', {
-      citationState: 'not-cited', answerMentioned: false, visibilityState: 'not-visible',
-      runHistory: [{ ...run, citationState: 'not-cited', answerMentioned: false }],
+      citationState: 'not-cited', answerMentioned: false, visibilityState: 'visible',
+      runHistory: [{ ...run, citationState: 'not-cited', answerMentioned: false, mentionState: 'mentioned' }],
     }),
     evidence('Both signals', 'gemini', {
-      citationState: 'cited', answerMentioned: true, visibilityState: 'visible',
-      runHistory: [{ ...run, citationState: 'cited', answerMentioned: true }],
+      citationState: 'cited', answerMentioned: true, visibilityState: 'pending',
+      runHistory: [{ ...run, citationState: 'cited', mentionState: 'mentioned' }],
     }),
   ]} />)
   const both = within(screen.getByText('Both signals').closest('tr')!)
+  expect(both.getByTitle('1 of 1 engines mentioned').textContent).toBe('1/1')
   expect(both.getByText('First mention')).toBeTruthy()
   expect(both.getByText('First citation')).toBeTruthy()
   expect(both.queryByText('new query')).toBeNull()
   const neither = within(screen.getByText('Neither signal').closest('tr')!)
   expect(neither.getByText('Not mentioned')).toBeTruthy()
+  expect(neither.getByText('No mention')).toBeTruthy()
   const mixed = screen.getByText('Best widgets').closest('tr')!
   const localOnly = screen.getByText('Local only').closest('tr')!
   // Mentions keep every engine in their base.

@@ -1,6 +1,6 @@
 import { Fragment, useId, useMemo, useState, type ReactNode } from 'react'
 import { ChevronRight } from 'lucide-react'
-import { CitationStates, hostOf, normalizeQueryText, openRouterRouteModel, type QueryClass } from '@canonry/canonry-contracts'
+import { CitationStates, hostOf, MentionStates, normalizeQueryText, openRouterRouteModel, type QueryClass } from '@canonry/canonry-contracts'
 
 import { Button } from '../ui/button.js'
 import { CitationBadge } from '../shared/CitationBadge.js'
@@ -20,6 +20,7 @@ import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
 import { competitorHighlightTerms, type HighlightTermGroup } from '../../lib/highlight.js'
 import { CITATION_NOT_MEASURED } from '../../lib/citation-not-measured-copy.js'
 import { queryCitationState } from '../../lib/query-citation-state.js'
+import { mentionDisplayStatus, type MentionDisplayStatus } from '../../lib/mention-display-status.js'
 import type { CitationInsightVm, CitationState, RunHistoryPoint } from '../../view-models.js'
 
 export type CoverageMode = 'citations' | 'mentions'
@@ -68,20 +69,12 @@ function evidenceGroupSearchText(group: EvidenceGroup): string {
   return group.phrase
 }
 
-/** Map a snapshot to the state value driving the column for the active mode.
- *  In citations mode we read `citationState` directly. In mentions mode we
- *  collapse to `cited`/`not-cited`/`pending` based on `answerMentioned` (with
- *  `visibilityState` as a fallback) so the visualization can reuse the same
- *  dot palette and badge component. */
-function deriveStateForMode(
-  input: { citationState: string; answerMentioned?: boolean; visibilityState?: string },
-  mode: CoverageMode,
-): CitationState {
-  if (mode === 'citations') return input.citationState as CitationState
-  if (input.visibilityState === 'pending') return 'pending'
-  if (input.answerMentioned == null && input.visibilityState == null) return 'pending'
-  const mentioned = input.visibilityState === 'visible' || input.answerMentioned === true
-  return mentioned ? 'cited' : 'not-cited'
+/** Only measured mentions get a positive or negative dot in the shared timeline. */
+function deriveStateForMode(citationState: string, mention: MentionDisplayStatus, mode: CoverageMode): CitationState {
+  if (mode === 'citations') return citationState as CitationState
+  if (mention === MentionStates.mentioned) return CitationStates.cited
+  if (mention === MentionStates['not-mentioned']) return CitationStates['not-cited']
+  return 'pending'
 }
 
 function statusLabelForMode(state: CitationState, mode: CoverageMode): string {
@@ -114,8 +107,8 @@ function projectItemForMode(item: CitationInsightVm, mode: CoverageMode): Citati
   if (mode === 'citations') return item
   return {
     ...item,
-    citationState: deriveStateForMode(item, mode),
-    runHistory: item.runHistory.map(h => ({ ...h, citationState: deriveStateForMode(h, mode) })),
+    citationState: deriveStateForMode(item.citationState, mentionDisplayStatus(item), mode),
+    runHistory: historyForMode(item.runHistory, mode),
   }
 }
 
@@ -123,7 +116,7 @@ function historyForMode(history: RunHistoryPoint[], mode: CoverageMode): RunHist
   if (mode === 'citations') return history
   return history.map(point => ({
     ...point,
-    citationState: deriveStateForMode(point, mode),
+    citationState: deriveStateForMode(point.citationState, mentionDisplayStatus(point), mode),
   }))
 }
 

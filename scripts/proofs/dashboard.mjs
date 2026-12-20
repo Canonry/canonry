@@ -1,4 +1,5 @@
 import { SetupTrackStates } from '../../packages/contracts/src/project-setup.ts'
+import { CitationStates, MentionStates, VisibilityStates } from '../../packages/contracts/src/run.ts'
 
 function rule(file, name, ensures, options = {}) {
   return { file: 'apps/web/src/' + file, name, ensures, ...options }
@@ -26,6 +27,9 @@ const classification = { strings: ["ReportEvidence['classification']"] }
 const membership = { strings: ['AdvancedMeasurementGroupMembershipStatus'] }
 const legacy = '(status.activePlanSchemaVersion !== null && status.activePlanSchemaVersion < 2)'
 const advanced = '(status.activePlanSchemaVersion !== null && status.activePlanSchemaVersion >= 2)'
+const noAssessment = '(input.answerMentioned === undefined || input.answerMentioned === null)'
+const hasMentionState = '(input.mentionState === "mentioned" || input.mentionState === "not-mentioned" || input.mentionState === "pending")'
+const legacyMention = `(${noAssessment} && !${hasMentionState})`
 
 export const dashboardRules = [
   rule(project, 'awaitingMeasurementMode', [
@@ -158,12 +162,21 @@ export const dashboardRules = [
     'outcome >= 0',
     'outcome <= 2',
   ], { strings: ['QueryClass'] }),
+  rule('lib/mention-display-status.ts', 'mentionDisplayStatus', [
+    'input.answerMentioned === true ==> outcome === "mentioned"',
+    'input.answerMentioned === false ==> outcome === "not-mentioned"',
+    `${noAssessment} && ${hasMentionState} ==> outcome === input.mentionState`,
+    `${legacyMention} && input.visibilityState === "visible" ==> outcome === "mentioned"`,
+    `${legacyMention} && input.visibilityState === "not-visible" ==> outcome === "not-mentioned"`,
+    `${legacyMention} && input.visibilityState === "pending" ==> outcome === "pending"`,
+    `(outcome === "unmeasured") === (${legacyMention} && input.visibilityState !== "visible" && input.visibilityState !== "not-visible" && input.visibilityState !== "pending")`,
+  ], { strings: ['MentionState'], bindings: { MentionStates, VisibilityStates } }),
   rule(evidence, 'deriveStateForMode', [
-    'mode === "citations" ? outcome === input.citationState : true',
-    'mode === "mentions" ? (outcome === "pending") === (input.visibilityState === "pending" || (input.visibilityState === undefined && input.answerMentioned === undefined)) : true',
-    'mode === "mentions" ? (outcome === "cited") === (input.visibilityState !== "pending" && (input.visibilityState === "visible" || input.answerMentioned === true)) : true',
-    'mode === "mentions" ? (outcome === "pending" || outcome === "cited" || outcome === "not-cited") : true',
-  ], { strings: ['CoverageMode'] }),
+    'mode === "citations" ==> outcome === citationState',
+    'mode === "mentions" ==> (outcome === "cited") === (mention === "mentioned")',
+    'mode === "mentions" ==> (outcome === "not-cited") === (mention === "not-mentioned")',
+    'mode === "mentions" ==> (outcome === "pending" || outcome === "cited" || outcome === "not-cited")',
+  ], { strings: ['CoverageMode', 'MentionDisplayStatus'], bindings: { CitationStates, MentionStates } }),
 
   // A declared conversion can still lack both a valid static check and a runtime observation.
   rule(integrity, 'evidenceStepTone', [
