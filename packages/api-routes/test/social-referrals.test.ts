@@ -169,7 +169,7 @@ describe('server-side social referrals ingest and /traffic/events read', () => {
           observedAt: '2026-12-01T14:12:00.000Z',
           remoteIp: '198.51.100.14',
           referer: 'https://l.instagram.com/',
-          path: '/services/coatings',
+          path: '/anext/static/guide',
           status: 304,
         }),
         makeEvent({

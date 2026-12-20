@@ -538,11 +538,14 @@ describe('GET /projects/:name/traffic/analytics', () => {
       { status: 299, sessionsOrHits: 1 },
       { status: 400, sessionsOrHits: 2 },
     ]
-    arrivals.forEach((row, index) => seedReferral(projectId, sourceId, { ...row, landingPathNormalized: `/landing-${index}` }))
+    // Keep the page that differs from the framework directory by one character.
+    arrivals.forEach((row, index) => seedReferral(projectId, sourceId, {
+      ...row, landingPathNormalized: index === 0 ? '/anext/static/guide' : `/landing-${index}`,
+    }))
     for (const status of [301, 302, 303, 307, 308]) {
       seedReferral(projectId, sourceId, { status, sessionsOrHits: 7, paidSessionsOrHits: 7, landingPathNormalized: `/hop-${status}` })
     }
-    seedReferral(projectId, sourceId, { landingPathNormalized: '/_next/static/app.js', sessionsOrHits: 100, organicSessionsOrHits: 100 })
+    seedReferral(projectId, sourceId, { landingPathNormalized: '/_next/static/guide', sessionsOrHits: 100, organicSessionsOrHits: 100 })
     seedReferral(projectId, sourceId, { landingPathNormalized: '/favicon.svg', status: 301, sessionsOrHits: 100, paidSessionsOrHits: 100 })
     const { activity } = await readAnalytics('referral-signals')
     expect(activity!.referralArrivals).toEqual({ current: 23, prior: 0, deltaPct: null })

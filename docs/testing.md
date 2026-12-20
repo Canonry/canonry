@@ -114,6 +114,16 @@ the official Dafny 4.11.0 archive (including Z3) with curl, checks its SHA-256,
 and extracts it into `node_modules/.cache` using unzip or Windows tar. This
 supports macOS arm64/x64, Linux x64 and Windows x64. For offline use or
 another platform, set `DAFNY_PATH` to an installed Dafny 4.11.0 executable.
+If its sibling `z3/bin` directory lacks the bundled solver, set `Z3_PATH` to
+the Z3 4.14.1 executable.
+
+The SQL gate checks the predicates emitted by Drizzle. It asks Z3 for any
+row on which the query and the contract disagree. AI and social arrivals
+exclude redirect hops and asset paths. The underscore in `/_next/static/`
+is literal. The proof covers arbitrary integer statuses and ASCII-folded
+paths without embedded NUL, assuming non-null schema columns and SQLite's
+default `LIKE` semantics. Unsupported SQL or an inconclusive solver fails
+the gate. The route tests still check persistence and aggregation in SQLite.
 
 Add an independent contract for the production function to
 [the proof registry](../scripts/proofs/rules.mjs). Write postconditions using the
