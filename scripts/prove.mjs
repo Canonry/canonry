@@ -35,7 +35,7 @@ try {
     cwd, stdio: 'inherit', env: { ...process.env, LSC_RUN_LOG: 'false' },
   })
   const histories = aggregationProof()
-  const inductive = ['IndependentSignals', 'QueryHistories', 'ConsecutiveRuns', 'RunReduction', 'DuplicateAnswers', 'QueryTotals', 'MapReduction', 'GaugeInputs']
+  const inductive = ['CitationHistories', 'IndependentSignals', 'QueryHistories', 'ConsecutiveRuns', 'RunReduction', 'DuplicateAnswers', 'QueryTotals', 'MapReduction', 'GaugeInputs']
   for (const name of inductive) {
     const declaration = histories.split('\nlemma ' + name + '(')
     assert.equal(declaration.length, 2, name)

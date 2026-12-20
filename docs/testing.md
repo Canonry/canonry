@@ -120,8 +120,10 @@ the Z3 4.14.1 executable.
 The [history lemmas](../scripts/proofs/aggregation.dfy) use induction over
 arbitrary sequences of normalized answers and runs, including empty sequences,
 duplicates, missing measurements and unrelated queries. They connect production
-map updates and decisions to coverage, competitor-only gaps and consecutive
-misses. They assume typed observations, standard maps, correct grouping and
+loops to citation rollups, coverage, competitor-only gaps and consecutive
+misses. The citation fold distinguishes an empty input from an unmeasured
+one and proves that any hit wins, followed by a measured miss, for every
+finite ordering. The lemmas assume typed observations, standard maps, correct grouping and
 one visit per row. The reductions check distinct key counts, empty and
 unmeasured states, and the operands supplied to percentage and display
 functions. Rounding, formatting, source unions and ordering before grouping

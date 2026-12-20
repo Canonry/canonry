@@ -1,4 +1,4 @@
-// Translate the map writes in the two coverage and two gap loops. The
+// Translate the citation fold and the coverage and gap map writes. The
 // induction then quantifies over histories of normalized observations. It
 // assumes standard Map semantics, typed snapshots and one visit per row.
 import assert from 'node:assert/strict'
@@ -36,6 +36,81 @@ function declaration(node) {
   return [name(decl.name), decl.initializer]
 }
 
+function binary(node, expression) {
+  assert.ok(ts.isBinaryExpression(node))
+  const op = { '!==': '!=', '===': '==', '&&': '&&', '||': '||' }[node.operatorToken.getText()]
+  assert.ok(op)
+  return '(' + expression(node.left) + ' ' + op + ' ' + expression(node.right) + ')'
+}
+
+// A return ends iteration, while an assignment only updates the accumulator.
+// Preserve that distinction for every prefix, including the empty iterable.
+function citationFold(fn) {
+  const imports = fn.parent.statements.filter(ts.isImportDeclaration)
+    .filter(s => s.moduleSpecifier.text === './run.js' && !s.importClause?.isTypeOnly)
+    .flatMap(s => [...(s.importClause?.namedBindings?.elements ?? [])])
+  for (const id of ['CitationState', 'CitationStates']) {
+    assert.ok(imports.some(i => !i.propertyName && name(i.name) === id && (id === 'CitationState' || !i.isTypeOnly)))
+  }
+  const constructors = new Map([['cited', 'SourceHit'], ['not-cited', 'SourceMiss'], ['not-measured', 'NoSource']])
+  assert.deepEqual(Object.values(CitationStates).sort(), [...constructors.keys()].sort())
+  assert.ok(fn.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword))
+  assert.equal(fn.parameters.length, 1)
+  const [input] = fn.parameters
+  assert.ok(!input.dotDotDotToken && !input.initializer && !input.questionToken && !fn.typeParameters)
+  assert.ok(ts.isTypeReferenceNode(input.type) && name(input.type.typeName) === 'Iterable')
+  assert.equal(input.type.typeArguments.length, 1)
+  const [element] = input.type.typeArguments
+  assert.ok(ts.isTypeReferenceNode(element) && name(element.typeName) === 'CitationState' && !element.typeArguments)
+  assert.equal(fn.body.statements.length, 3)
+  const [init, each, result] = fn.body.statements
+  assert.ok(ts.isVariableStatement(init) && (init.declarationList.flags & ts.NodeFlags.Let))
+  assert.equal(init.declarationList.declarations.length, 1)
+  const [accumulator] = init.declarationList.declarations
+  assert.ok(accumulator.initializer.kind === ts.SyntaxKind.NullKeyword)
+  assert.ok(ts.isReturnStatement(result) && name(result.expression) === name(accumulator.name))
+  assert.ok(ts.isForOfStatement(each) && !each.awaitModifier && ts.isBlock(each.statement))
+  assert.equal(name(each.expression), name(input.name))
+  assert.ok(ts.isVariableDeclarationList(each.initializer) && (each.initializer.flags & ts.NodeFlags.Const))
+  assert.equal(each.initializer.declarations.length, 1)
+  const [item] = each.initializer.declarations
+  assert.ok(!item.initializer)
+  assert.equal(new Set([name(item.name), name(input.name), name(accumulator.name), 'CitationStates']).size, 4)
+  function expression(node) {
+    if (ts.isIdentifier(node) && node.text === name(item.name)) return 'Some(current)'
+    if (ts.isIdentifier(node) && node.text === name(accumulator.name)) return 'prior.combined'
+    if (node.kind === ts.SyntaxKind.NullKeyword) return 'None'
+    if (ts.isBinaryExpression(node)) return binary(node, expression)
+    let key
+    if (ts.isPropertyAccessExpression(node)) key = field(node, 'CitationStates')
+    else {
+      assert.ok(ts.isElementAccessExpression(node) && !node.questionDotToken && ts.isStringLiteral(node.argumentExpression))
+      assert.equal(name(node.expression), 'CitationStates')
+      key = node.argumentExpression.text
+    }
+    const constructor = constructors.get(CitationStates[key])
+    assert.ok(constructor)
+    return 'Some(' + constructor + ')'
+  }
+  assert.equal(each.statement.statements.length, 2)
+  const [stop, write] = each.statement.statements
+  assert.ok(ts.isIfStatement(stop) && !stop.elseStatement && ts.isReturnStatement(stop.thenStatement))
+  assert.ok(ts.isIfStatement(write) && !write.elseStatement && ts.isExpressionStatement(write.thenStatement))
+  const assignment = write.thenStatement.expression
+  assert.ok(ts.isBinaryExpression(assignment) && assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken)
+  assert.equal(name(assignment.left), name(accumulator.name))
+  return `function CombineCitationStates(xs: seq<CitationObservation>): CitationProgress
+  decreases |xs|
+{
+  if |xs| == 0 then CitationProgress(false, None) else
+  var prior := CombineCitationStates(xs[..|xs|-1]);
+  var current := xs[|xs|-1];
+  if prior.done then prior
+  else if ${expression(stop.expression)} then CitationProgress(true, ${expression(stop.thenStatement.expression)})
+  else CitationProgress(false, if ${expression(write.expression)} then ${expression(assignment.right)} else prior.combined)
+}`
+}
+
 // Map absence and the unavailable observation each have two states in
 // their own type (None or Some). They never share a TypeScript variable.
 function recordUpdate(fn) {
@@ -50,10 +125,7 @@ function recordUpdate(fn) {
   const names = new Map([[previous, 'before'], [next, 'after'], [observed, 'observation'], ['undefined', 'None']])
   function expression(node) {
     if (ts.isIdentifier(node) && names.has(node.text)) return names.get(node.text)
-    assert.ok(ts.isBinaryExpression(node))
-    const op = { '!==': '!=', '===': '==', '&&': '&&', '||': '||' }[node.operatorToken.getText()]
-    assert.ok(op)
-    return '(' + expression(node.left) + ' ' + op + ' ' + expression(node.right) + ')'
+    return binary(node, expression)
   }
   assert.equal(name(prior), previous)
   assert.equal(name(current), observed)
@@ -454,17 +526,19 @@ function checkBindings(tree, file) {
 export function aggregationProof() {
   const api = new API()
   const files = new Map()
-  function lookup(file, fn) {
-    if (!files.has(file)) {
-      files.set(file, api.createSourceFileFromFile(resolve('packages/intelligence/src/' + file + '.ts')))
-      checkBindings(files.get(file).sourceFile, file)
+  function lookup(file, fn, pkg = 'intelligence') {
+    const path = resolve('packages', pkg, 'src', file + '.ts')
+    if (!files.has(path)) {
+      files.set(path, api.createSourceFileFromFile(path))
+      if (pkg === 'intelligence') checkBindings(files.get(path).sourceFile, file)
     }
-    const matches = files.get(file).sourceFile.statements.filter(node => ts.isFunctionDeclaration(node) && node.name?.text === fn)
+    const matches = files.get(path).sourceFile.statements.filter(node => ts.isFunctionDeclaration(node) && node.name?.text === fn)
     assert.equal(matches.length, 1, fn)
     assert.ok(matches[0].body && !matches[0].asteriskToken && !matches[0].modifiers?.some(m => m.kind === ts.SyntaxKind.AsyncKeyword))
     return matches[0]
   }
   try {
+    const fold = citationFold(lookup('citation-measurement', 'combineCitationStates', 'contracts'))
     const streak = streakUpdate(lookup('persistent-gaps', 'detectPersistentGaps'))
     const updates = recordUpdate(lookup('query-coverage', 'recordCoverage'))
     const citations = lookup('visibility-score', 'buildVisibilityScore')
@@ -478,6 +552,7 @@ export function aggregationProof() {
     const mentionGaps = gapInput(mentionGap)
     const induction = readFileSync(new URL('./aggregation.dfy', import.meta.url), 'utf8')
     return `
+${fold}
 ${updates}
 ${streak}
 ${gauge(citations, 'CitationScoreInputs', 'queryCited', 'citedCount')}

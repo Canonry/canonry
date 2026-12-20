@@ -1,4 +1,26 @@
 
+// A citation rollup depends only on which observations occur. No answers
+// and answers with no source measurement give different results.
+datatype CitationObservation = SourceHit | SourceMiss | NoSource
+datatype CitationProgress = CitationProgress(done: bool, combined: Option<CitationObservation>)
+
+lemma CitationHistories(xs: seq<CitationObservation>)
+  ensures CombineCitationStates(xs).done <==> SourceHit in xs
+  ensures CombineCitationStates(xs).combined == None <==> |xs| == 0
+  ensures CombineCitationStates(xs).combined == Some(SourceHit) <==> SourceHit in xs
+  ensures CombineCitationStates(xs).combined == Some(SourceMiss) <==> SourceMiss in xs && SourceHit !in xs
+  ensures CombineCitationStates(xs).combined == Some(NoSource) <==> |xs| > 0 && SourceHit !in xs && SourceMiss !in xs
+  decreases |xs|
+{
+  if |xs| != 0 {
+    var prior := xs[..|xs|-1];
+    CitationHistories(prior);
+    var last := xs[|xs|-1];
+    assert last == SourceHit || last == SourceMiss || last == NoSource;
+    assert xs == prior + [last];
+  }
+}
+
 // For either signal independently, project is None outside its denominator.
 // The same query may reappear under any number of providers in any order.
 // A missing map key is distinct from a measured false answer.
