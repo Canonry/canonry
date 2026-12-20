@@ -49,7 +49,7 @@ export interface RunFillInput {
   /** Route families, so a route is available through its connection and shares its quota. */
   routeFamilies?: readonly ProviderRouteFamily[] | null
   /** Provider → requests allowed per UTC day. Omitted skips the quota check. */
-  dailyLimits?: Readonly<Record<string, number>> | null
+  dailyLimits?: Readonly<Partial<Record<string, number>>> | null
 }
 
 export type RunFillEvaluation =

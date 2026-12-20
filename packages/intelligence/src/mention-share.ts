@@ -432,7 +432,7 @@ function describe(parts: {
   if (competitorMentionSnapshots === 0) {
     return `${projectMentionSnapshots} brand mentions of you and zero competitor mentions ${where} — you own the conversation.${brandedNote}`
   }
-  const top = perCompetitor[0]
+  const top = perCompetitor.at(0)
   const total = projectMentionSnapshots + competitorMentionSnapshots
   // The unrounded share, so the sentence and the gauge's `value` read alike.
   const share = formatPercent(projectMentionSnapshots / total)

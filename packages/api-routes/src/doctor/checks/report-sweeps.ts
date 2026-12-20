@@ -125,7 +125,7 @@ function monthCoverage(evidence: ReadonlyArray<{ detail: Record<string, unknown>
     .map(group => ({ ...group, covered: group.expected.size > 0 && [...group.expected].every(key => group.answered.has(key)) }))
     .sort((left, right) => Number(right.covered) - Number(left.covered)
       || right.answered.size / Math.max(1, right.expected.size) - left.answered.size / Math.max(1, left.expected.size))
-  const best = ranked[0]
+  const best = ranked.at(0)
   return {
     eligibleRunIds: ranked.filter(group => group.covered).flatMap(group => group.runIds),
     coverage: best ? { expected: best.expected.size, answered: best.answered.size, sweeps: best.runIds.length } : null,

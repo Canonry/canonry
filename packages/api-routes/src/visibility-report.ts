@@ -995,9 +995,9 @@ function simpleRunInput(
  * the change since the previous sweep still line up.
  */
 function mergeSimpleSweep(members: ReadonlyArray<{ run: typeof runs.$inferSelect; input: VisibilityReportRunInput }>): VisibilityReportRunInput {
-  const [first, ...rest] = members
+  const first = members.at(0)
   if (first === undefined) throw new Error('A Simple sweep has at least one run.')
-  if (rest.length === 0) return first.input
+  if (members.length === 1) return first.input
   const scoped = (id: string, run: typeof runs.$inferSelect) => `${id}@${run.location ?? ''}`
   const definitionIds = members.map(member => member.input.definitionId)
   const fingerprints = members.map(member => member.input.modelFingerprint)
@@ -1113,7 +1113,7 @@ function simpleReaderInput(
       const location: VisibilityReportQuery['location'] = !pinned ? query.location
         : selectedRun.location === null ? { kind: 'none' } : { kind: 'exact', value: selectedRun.location }
       const predecessor = previousSimpleSweep(db, project.id, selectedSweep?.at(-1) ?? selectedRun, location)
-      const representative = predecessor[0]
+      const representative = predecessor.at(0)
       if (representative === undefined) return null
       const loaded = candidates.find(candidate => candidate.id === representative.id)
       if (loaded !== undefined) return { run: loaded }

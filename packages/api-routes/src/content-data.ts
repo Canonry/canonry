@@ -342,7 +342,7 @@ function buildGaTrafficByPage(
   for (const row of rows) {
     const path = extractPath(row.landingPage)
     if (!path) continue
-    map.set(path, (map.get(path) ?? 0) + (row.organicSessions ?? 0))
+    map.set(path, (map.get(path) ?? 0) + row.organicSessions)
   }
   return map
 }
@@ -405,7 +405,7 @@ function sumAiReferralSessions(
       ),
     )
     .all()
-  return rows.reduce((acc, r) => acc + (r.sessions ?? 0), 0)
+  return rows.reduce((acc, r) => acc + r.sessions, 0)
 }
 
 // ─── Candidate-query aggregation ────────────────────────────────────────────

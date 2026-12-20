@@ -353,7 +353,7 @@ export async function compositeRoutes(app: FastifyInstance, options: {
     // this from the SQL ordering — if anyone later removes the `desc(runs.id)`
     // tiebreak, the rep is still stable.
     const previousVisibilityRun = pickGroupRepresentative(previousVisRunGroup)
-    const latestRunRow = allRuns[0] ?? null
+    const latestRunRow = allRuns.at(0)
 
     // Project-wide, never narrowed by the location or window filters: it says
     // whether the next sweep would be admitted, which no past run can.
