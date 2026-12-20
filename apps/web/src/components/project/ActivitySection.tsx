@@ -773,9 +773,8 @@ function useGaActivity(projectName: string, trafficWindow: GaOverviewWindow | 'a
       // so one page never shows two different "last 30 days" and the AI
       // figure matches the AI chart under it. An explicit range sums daily
       // rows, so its users total is null; the page shows the overview's users
-      // instead. The window goes with the dates: dates alone read as all
-      // history, which /ga/traffic answers over the whole sync period on the
-      // day a property is first synced.
+      // instead. The window goes with the dates, and the dates set the days
+      // each read covers (explicit dates win over a window).
       // The GA4 overview has no 'all' window; the page never offers one.
       // A server too old for the read leaves the plain figures in its place.
       const overviewRead = queryClient.fetchQuery({
