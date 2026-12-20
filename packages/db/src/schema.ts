@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm'
-import { blob, check, foreignKey, index, integer, primaryKey, real, sqliteTable, sqliteView, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
-import { isIndependentRefreshKind } from '@canonry/canonry-contracts'
+import { blob, check, customType, foreignKey, index, integer, primaryKey, real, sqliteTable, sqliteView, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import { asRecord, isIndependentRefreshKind } from '@canonry/canonry-contracts'
+import { parseJsonColumn } from './json.js'
 import type { AgentProviderBackgroundPause, AiReferralEngine, WebAnalyticsSignal, IndexNowSubmissionOutcome, IndexNowSubmissionSource } from '@canonry/canonry-contracts'
 import type { AgentJourneyCorrelationBasis, AgentTrustReason, StoredAgentTrust, CompetitorAutoAlias as StoredCompetitorAutoAlias, CompetitorAutoAliasMode, ConfigSource, ProviderAccountStreak, ProviderBatchRequestOutcome, ProviderBatchStatus, ProviderDispatchMode, ProviderDispatchModesMap, RunProviderFailure, RunSyncSummary, SiteCrawlIssueEvidence, SiteCrawlSiteDto, SnapshotUsage, SocialMonitorPlatform, SocialPlatform, VerificationStatus } from '@canonry/canonry-contracts'
 import type { RefreshKind, SchedulableRunKind, CalendarRecurrence, AdsActivationEntityType, AdsActivationGrantState, AdsActivationManifest, AdsOperationStepState, AdsReconcileFields, BacklinkSource, ContentBriefDto, ConversionTrackingContract, DiscoveryCompetitorMapEntry, DiscoveryCompetitorType, AiReferralTrafficClass, LocationContext, ProviderModels, ProviderName, SiteAuditCrossCuttingIssueDto, SiteAuditEffectiveRequest, SiteAuditFactorSummaryDto, SiteAuditPageFactorDto, SiteAuditScheduleChecks, MeasurementConfig, GaLeadAttributionScope, GaMeasurementComponentStatus, GaSearchLandingStatus, GaSearchLandingWindow, GoogleAdsCustomerStatus, GoogleAdsSnapshotKind, GoogleAdsSnapshotPayload, GtmSnapshotKind, GtmSnapshotPayload, GbpReviewAlertState, GbpReviewOrigin, GbpReviewsAccess, SimpleMeasurementDefinition, TrafficVerificationManifest } from '@canonry/canonry-contracts'
@@ -378,6 +379,14 @@ export const measurementPlans = sqliteTable('measurement_plans', {
 
 type CitationOwnership = { domains: string[]; ownedUrlPrefixes: string[] }
 
+// Drizzle passes SQL NULL through for planless runs. A damaged manifest must
+// fail slot validation without aborting reads of other runs in the same batch.
+const measurementManifest = customType<{ data: Record<string, unknown>; driverData: string }>({
+  dataType: () => 'text',
+  toDriver: value => JSON.stringify(value),
+  fromDriver: value => asRecord(parseJsonColumn<unknown>(value, null)) ?? { unreadable: true },
+})
+
 export const runs = sqliteTable('runs', {
   id: text('id').primaryKey(),
   projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
@@ -399,7 +408,7 @@ export const runs = sqliteTable('runs', {
   // A plan-aware answer-visibility run pins the immutable plan revision used
   // to materialize its execution graph. Planless runs keep both fields null.
   measurementPlanVersionId: text('measurement_plan_version_id'),
-  measurementManifest: text('measurement_manifest', { mode: 'json' }).$type<Record<string, unknown>>(),
+  measurementManifest: measurementManifest('measurement_manifest'),
   // Set only on a spot check: which groups/targets the operator named and the
   // targets they resolved to. Null means the run measured the whole plan, so
   // `IS NOT NULL` is the test for "this run measured a slice".

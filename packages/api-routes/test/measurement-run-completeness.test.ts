@@ -1,11 +1,12 @@
 import { describe, it, expect } from 'vitest'
+import { sql } from 'drizzle-orm'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import crypto from 'node:crypto'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { projects, runs, querySnapshots } from '@canonry/canonry-db'
-import { measurementRunCompleteness } from '../src/measurement-run-completeness.js'
+import { incompleteMeasurementRuns, measurementRunCompleteness } from '../src/measurement-run-completeness.js'
 
 function harness() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-completeness-test-'))
@@ -138,13 +139,22 @@ describe('measurementRunCompleteness', () => {
     })
   })
 
-  it('reports planned:false for a run with no manifest', () => {
+  it('distinguishes an absent manifest from unreadable JSON in the same batch', () => {
     const { db, projectId, now } = harness()
     const runId = 'r-planless'
-    db.insert(runs).values({ id: runId, projectId, status: 'completed', createdAt: now }).run()
+    const sweep = { projectId, status: 'completed', createdAt: now }
+    db.insert(runs).values([
+      { ...sweep, id: runId },
+      { ...sweep, id: 'json-null', measurementManifest: sql`'null'` },
+      { ...sweep, id: 'truncated', measurementManifest: sql`'{"schemaVersion":'` },
+    ]).run()
 
     expect(measurementRunCompleteness(db, runId)).toEqual({
       planned: false, executed: 0, expected: 0, complete: true,
     })
+    expect.soft(measurementRunCompleteness(db, 'json-null')).toEqual({
+      planned: true, executed: 0, expected: 0, complete: false,
+    })
+    expect(incompleteMeasurementRuns(db, [runId, 'json-null', 'truncated'])).toEqual(new Set(['json-null', 'truncated']))
   })
 })
