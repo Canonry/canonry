@@ -107,6 +107,25 @@ function dropTrailingSlash(path: string): string {
   return path
 }
 
+// Slugs can legitimately end in a parenthetical qualifier. Remove only
+// surplus closing punctuation from a copied link, preserving matched pairs.
+function cleanLandingSlug(path: string): string {
+  const slug = dropTrailingSlash(path)
+  if (!slug || slug === '/)') return '/'
+  const suffix = /[a-z0-9][).]+$/i.exec(slug)
+  if (!suffix) return slug
+  let open = 0
+  let end = suffix.index + 1
+  for (let i = 0; i < slug.length; i++) {
+    if (slug[i] === '(') open++
+    if (slug[i] === ')' && open > 0) {
+      open--
+      if (i >= end) end = i + 1
+    }
+  }
+  return slug.slice(0, end)
+}
+
 /** Strip URL credentials, query and fragment before displaying or auditing an endpoint. */
 export function redactUrlPrivateFields(value: string | null | undefined): { url: string; redacted: boolean } | null {
   if (!value) return null
@@ -300,7 +319,7 @@ export function textContainsDomain(
 }
 
 /** Bump when path normalization changes require repairing previously stored GA paths. */
-export const URL_PATH_NORMALIZATION_VERSION = 2
+export const URL_PATH_NORMALIZATION_VERSION = 3
 
 export function normalizeUrlPath(input: string | null | undefined): string | null {
   if (input == null) return null
@@ -317,7 +336,7 @@ export function normalizeUrlPath(input: string | null | undefined): string | nul
   if (trimmed === '(not set)') return null
 
   // Special case for artifacts like "/) open" -> "/"
-  if (trimmed.startsWith('/)') || trimmed.startsWith('/ ')) {
+  if (trimmed.startsWith('/) ') || trimmed.startsWith('/ ')) {
     trimmed = '/'
   }
   if (trimmed.includes(' ')) {
@@ -351,10 +370,8 @@ export function normalizeUrlPath(input: string | null | undefined): string | nul
     }
   }
 
-  // Only a slug can carry copy/paste punctuation. An opaque query value
-  // ending in ')' or '.' must survive re-normalization in report filters.
-  const slug = dropTrailingSlash(pathPart).replace(/([a-z0-9])[).]+$/i, '$1')
-  pathPart = collapseRootIndex(slug || '/')
+  // Opaque query values never participate in slug cleanup.
+  pathPart = collapseRootIndex(cleanLandingSlug(pathPart))
 
   const pairs = parseQuery(queryPart).filter(pair => keepQueryPair(pair, true))
   pairs.sort((a, b) => compareText(a.key, b.key))

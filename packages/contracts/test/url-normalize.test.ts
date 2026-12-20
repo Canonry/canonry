@@ -219,17 +219,25 @@ describe('URL_PATH_NORMALIZATION_VERSION', () => {
     ['  /contact  ', '/contact'],
     ['http://[bad', null],
   ] as const
+  const queryIdentity = [
+    ...original,
+    ['///', '/'],
+    ['/docs/?preview_id=123&v=3&V=2&fbclid', '/docs?V=2'],
+    ['/index.html/', '/'],
+    ['/p?tag=b&&tag=a&flag&flag=&a=one=two', '/p?a=one=two&flag&flag=&tag=b&tag=a'],
+    ['/contact/?plan=team.&utm_source=qa', '/contact?plan=team.'],
+    ['https://site.com/a?name=Research(UK)', '/a?name=Research(UK)'],
+    ['/news?%75TM_medium=ref&keep=A%2BB', '/news?keep=A%2BB'],
+  ] as const
   const NORMALIZED_PATHS_BY_VERSION: Record<number, ReadonlyArray<readonly [string, string | null]>> = {
     1: original,
-    2: [
-      ...original,
-      ['///', '/'],
-      ['/docs/?preview_id=123&v=3&V=2&fbclid', '/docs?V=2'],
-      ['/index.html/', '/'],
-      ['/p?tag=b&&tag=a&flag&flag=&a=one=two', '/p?a=one=two&flag&flag=&tag=b&tag=a'],
-      ['/contact/?plan=team.&utm_source=qa', '/contact?plan=team.'],
-      ['https://site.com/a?name=Research(UK)', '/a?name=Research(UK)'],
-      ['/news?%75TM_medium=ref&keep=A%2BB', '/news?keep=A%2BB'],
+    2: queryIdentity,
+    3: [
+      ...queryIdentity,
+      ['/wiki/Paris_(Texas)?ref=abc', '/wiki/Paris_(Texas)?ref=abc'],
+      ['/wiki/Paris_(Texas))/', '/wiki/Paris_(Texas)'],
+      ['/a(b(c)).', '/a(b(c))'],
+      ['https://example.org/)foo?x=3', '/)foo?x=3'],
     ],
   }
 

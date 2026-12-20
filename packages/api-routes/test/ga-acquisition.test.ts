@@ -70,7 +70,13 @@ describe('stored GA acquisition', () => {
     row('root', 7, { landingPage: '/?gtm_latency=1', landingPageNormalized: '/' })
     row('query', 5, { landingPage: '/contact/?plan=team.&utm_source=qa', landingPageNormalized: '/contact?plan=team.' })
     row('distinct', 13, { landingPage: '/contact?plan=team', landingPageNormalized: '/contact?plan=team' })
-    for (const [page, normalized, sessions] of [['/contact/', '/contact', 22], ['/?gtm_latency=1', '/', 7], ['/contact?plan=team.', '/contact?plan=team.', 5]] as const) {
+    row('city', 11, { landingPage: '/wiki/Paris_(Texas)/', landingPageNormalized: '/wiki/Paris_(Texas)' })
+    row('other-city', 17, { landingPage: '/wiki/Paris_(Texas', landingPageNormalized: '/wiki/Paris_(Texas' })
+    for (const [page, normalized, sessions] of [
+      ['/contact/', '/contact', 22], ['/?gtm_latency=1', '/', 7],
+      ['/contact?plan=team.', '/contact?plan=team.', 5],
+      ['/wiki/Paris_(Texas)?utm_source=link', '/wiki/Paris_(Texas)', 11],
+    ] as const) {
       const response = await app.inject(`${url}&landingPage=${encodeURIComponent(page)}`)
       expect(response.statusCode).toBe(200)
       expect(response.json()).toMatchObject({ totalSessions: sessions, filters: { landingPage: normalized } })
