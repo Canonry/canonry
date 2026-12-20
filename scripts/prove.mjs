@@ -62,6 +62,7 @@ import { cliRegistration } from '../packages/canonry/test/helpers/cli-registrati
 import { landscapeLemmas, landscapeProof } from './proofs/landscape.mjs'
 import { planIdentityLemmas, planIdentityProof } from './proofs/plan-identity.mjs'
 import { trafficRollupClaims } from './proofs/traffic-rollup.mjs'
+import { integerParamClaims } from './proofs/integer-params.mjs'
 import { cliNumberClaims } from './proofs/cli-numbers.mjs'
 import { schemaLanguages } from './proofs/language.mjs'
 import { cliMatchLemmas, cliMatchProof } from './proofs/cli-match.mjs'
@@ -100,7 +101,7 @@ const { program, claims, exits } = await withProofParser(async () => {
   const refinements = scalarClaims(program, rules)
   console.log(`[prove] ${refinements.length} JS numeric refinements`)
   const claims = [
-    ...apiWindowClaims(), ...cliNumberClaims(), ...responseClaims(), ...webErrorClaims(), ...extraContractClaims(), ...webExtraClaims(),
+    ...apiWindowClaims(), ...cliNumberClaims(), ...integerParamClaims(), ...responseClaims(), ...webErrorClaims(), ...extraContractClaims(), ...webExtraClaims(),
     ...contentClaims(), ...dashboardModeClaims(), ...dictionaryClaims(), ...dispatchClaims(), ...domClaims(), ...domainClaims(), ...exactSumClaims(), ...mismatchClaims(), ...modelKeyClaims(), ...numberClaims(), ...orderClaims(), ...refinements,
     ...autoAliasClaims(), ...socialClaims(), ...queryModel().claims, ...readClaims(), ...referralClaims(), ...sweepOrderClaims(), ...trafficRollupClaims(), ...trafficPathClaims(), ...trafficCursorClaims(), ...wordpressClaims(),
   ]

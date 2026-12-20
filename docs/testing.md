@@ -165,7 +165,9 @@ check covers signed integers, unsigned paging flags and decimal discovery
 thresholds. Z3 checks the resulting limit, offset, positive integer and
 threshold decisions, including out-of-range binary64 values. It takes the
 option reader, whitespace trimming, numeric conversion, safe integer
-predicate and Zod execution as given. Keep dispatch and I/O checks.
+predicate and Zod execution as given. The [integer parameter model](../scripts/proofs/integer-params.mjs)
+checks the actual preprocessing step, defaults and numeric bounds of shared
+paging, reporting and revision fields. Keep dispatch and I/O checks.
 
 The [CLI resolver](../scripts/proofs/cli-match.dfy) selects the longest
 registered prefix, taking the first entry on a tie. The [registration

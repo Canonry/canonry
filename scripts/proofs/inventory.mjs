@@ -1,6 +1,7 @@
 // Count every executable JS/TS body in product sources, including callbacks,
 // generated code and methods. A registered decision is not a proof of its
 // callers. Database and transport fragments are deliberately counted separately.
+import { integerParamRules } from './integer-params.mjs'
 import { cliNumberRules } from './cli-numbers.mjs'
 import { landscapeRules } from './landscape.mjs'
 import { planIdentitySites } from './plan-identity.mjs'
@@ -83,6 +84,7 @@ register(wordpressWindowRules, 'wordpress-window')
 register(healthRules, 'history')
 register(landscapeRules, 'landscape')
 register(cliNumberRules, 'cli-numbers')
+register(integerParamRules, 'integer-params')
 register(visibilityRules, 'history')
 register(mentionRules, 'history')
 register(movementRules, 'history')
