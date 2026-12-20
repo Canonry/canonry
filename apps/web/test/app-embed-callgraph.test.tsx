@@ -5,11 +5,11 @@ import { RouterProvider } from '@tanstack/react-router'
 import { CitationStates, RunKinds, RunStatuses, RunTriggers, visibilityReportResponseSchema } from '@canonry/canonry-contracts'
 
 import { createAppRouter } from '../src/router/router.js'
-import { preloadAllLazyRoutes } from '../src/router/routes.js'
+import { preloadShellDetails } from '../src/App.js'
 import { ainycComparison, ainycMentionShare, ainycMovement } from './ainyc-visibility-fixture.js'
 
 beforeAll(async () => {
-  await preloadAllLazyRoutes()
+  await preloadShellDetails()
 })
 
 afterEach(() => {

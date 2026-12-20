@@ -14,12 +14,12 @@ import { heyClient } from '../src/api.js'
 import { DashboardProvider } from '../src/contexts/dashboard-context.js'
 import { createDashboardFixture } from '../src/mock-data.js'
 import { createAppRouter } from '../src/router/router.js'
-import { preloadAllLazyRoutes } from '../src/router/routes.js'
+import { preloadShellDetails } from '../src/App.js'
 
 type Dashboard = ReturnType<typeof createDashboardFixture>['dashboard']
 
 beforeAll(async () => {
-  await preloadAllLazyRoutes()
+  await preloadShellDetails()
 }, 60_000)
 
 afterEach(() => {

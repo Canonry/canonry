@@ -1,5 +1,5 @@
 import { aggregateSentiment, RunKinds, RunStatuses } from '@canonry/canonry-contracts'
-import { beforeAll, expect, onTestFinished, test } from 'vitest'
+import { expect, onTestFinished, test } from 'vitest'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'
@@ -9,11 +9,6 @@ import { AccountProvider } from '../src/contexts/account-context.js'
 import { DashboardProvider } from '../src/contexts/dashboard-context.js'
 import { createDashboardFixture } from '../src/mock-data.js'
 import { createAppRouter } from '../src/router/router.js'
-import { preloadAllLazyRoutes } from '../src/router/routes.js'
-
-beforeAll(async () => {
-  await preloadAllLazyRoutes()
-})
 
 async function renderOverview(
   mutate?: (fixture: ReturnType<typeof createDashboardFixture>) => void,

@@ -12,12 +12,12 @@ import { AccountProvider, type ApiKeyAccess } from '../src/contexts/account-cont
 import { createDashboardFixture } from '../src/mock-data.js'
 import { createAppRouter } from '../src/router/router.js'
 import { DashboardProvider } from '../src/contexts/dashboard-context.js'
-import { preloadAllLazyRoutes } from '../src/router/routes.js'
+import { preloadShellDetails } from '../src/App.js'
 import { fetchHealth } from '../src/queries/use-health.js'
 import type { HealthSnapshot } from '../src/view-models.js'
 
 beforeAll(async () => {
-  await preloadAllLazyRoutes()
+  await preloadShellDetails()
 })
 
 afterEach(() => {

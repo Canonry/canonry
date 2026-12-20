@@ -6,12 +6,10 @@ import { RouterProvider } from '@tanstack/react-router'
 import { DashboardProvider } from '../src/contexts/dashboard-context.js'
 import { createDashboardFixture } from '../src/mock-data.js'
 import { createAppRouter } from '../src/router/router.js'
-import { preloadAllLazyRoutes } from '../src/router/routes.js'
+import { preloadSetupShell } from './preload-setup-shell.js'
 import { mockFetch } from './mock-fetch.js'
 
-beforeAll(async () => {
-  await preloadAllLazyRoutes()
-})
+beforeAll(preloadSetupShell)
 
 const originalLocalStorageDescriptor = Object.getOwnPropertyDescriptor(window, 'localStorage')
 const storedValues = new Map<string, string>()
