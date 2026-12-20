@@ -11,6 +11,7 @@ import { contentRules } from './content.mjs'
 import { dashboardModeRules } from './dashboard-mode.mjs'
 import { scalarClaims } from './ecmascript.mjs'
 import { healthRules } from './health.mjs'
+import { lexicalSites } from './lexical.mjs'
 import { verifyMcp } from './mcp.mjs'
 import { mentionRules } from './mention.mjs'
 import { movementRules } from './movement.mjs'
@@ -60,6 +61,7 @@ register([
 // Bind the extracted methods and anonymous handlers to the exact nodes in
 // this checkout. An unrelated callback on the same line must stay unmarked.
 const { clients, operations } = verifyClient()
+const comparisons = new Map(lexicalSites().map(({ file, start, keys }) => [file + '#' + start, keys]))
 const handlers = new Map(Array.from(verifyMcp(clients), ([tool, { file, start }]) => [file + '#' + start, tool]))
 function describe(tree, file) {
   const bodies = []
@@ -72,6 +74,11 @@ function describe(tree, file) {
       if (models.length) registered.delete(key)
       const handlerKey = file + '#' + node.getStart(tree)
       const tool = handlers.get(handlerKey)
+      const ordering = comparisons.get(handlerKey)
+      if (ordering) {
+        comparisons.delete(handlerKey)
+        models.push('lexical-order')
+      }
       const name = tool ?? node.name?.getText(tree) ?? (ts.isVariableDeclaration(node.parent) ? node.parent.name.getText(tree) : null)
       if (tool) {
         assert.ok(ts.isArrowFunction(node))
@@ -85,7 +92,7 @@ function describe(tree, file) {
         && ts.isVariableDeclaration(node.parent) && node.parent.initializer === node && operations.delete(name)) {
         models.push('sdk-request')
       }
-      bodies.push({ line, name, kind: ts.SyntaxKind[node.kind], models })
+      bodies.push({ line, name, kind: ts.SyntaxKind[node.kind], models, ...(ordering ? { ordering } : {}) })
     }
     node.forEachChild(visit)
   }
@@ -115,6 +122,7 @@ try {
 }
 assert.deepEqual([...registered.keys()], [], 'Missing registered function bodies')
 assert.equal(clients.size + handlers.size + operations.size, 0, 'Missing registered dispatch bodies')
+assert.equal(comparisons.size, 0, 'Missing registered sort callbacks')
 const bodies = files.flatMap(file => file.bodies ?? [])
 const summary = {
   files: files.length,

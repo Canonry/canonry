@@ -12,6 +12,7 @@ import { dashboardModeClaims } from './proofs/dashboard-mode.mjs'
 import { domClaims } from './proofs/dom.mjs'
 import { scalarClaims } from './proofs/ecmascript.mjs'
 import { healthProof } from './proofs/health.mjs'
+import { lexicalProof } from './proofs/lexical-order.mjs'
 import { locationHistoryProof } from './proofs/location-history.mjs'
 import { mentionLemmas, mentionProof } from './proofs/mention.mjs'
 import { metricsProof } from './proofs/metrics.mjs'
@@ -65,15 +66,16 @@ function run(command, args, cwd) {
 async function proveHistories(cwd) {
   writeFileSync(join(cwd, 'rules.ts'), program)
   await run(process.execPath, [compiler, 'gen', '--backend=dafny', 'rules.ts'], cwd)
+  const lexical = lexicalProof()
   const histories = [
-    aggregationProof(), healthProof(), locationHistoryProof(), metricsProof(), modelHistoryProof(),
+    aggregationProof(), healthProof(), lexical.program, locationHistoryProof(), metricsProof(), modelHistoryProof(),
     mentionProof(), movementProof(), providerTotalsProof(), slotProof(), streakProof(), transitionProof(), rivalProof(),
   ].join('\n')
   const inductive = [
     'CitationHistories', 'IndependentSignals', 'QueryHistories', 'ConsecutiveRuns', 'RunReduction', 'AppendGapRow', 'GapRows', 'GapPublication', 'DuplicateAnswers', 'QueryTotals', 'MapReduction', 'GaugeInputs',
     'HealthPairCounts', 'HealthPartition', 'HealthProviderTotals', 'HealthRates', 'HealthTrends',
     'SlotIdentity', 'SlotEvidence', 'SlotPartition',
-    ...mentionLemmas, ...movementLemmas, ...providerTotalsLemmas, ...rivalLemmas,
+    ...lexical.lemmas, ...mentionLemmas, ...movementLemmas, ...providerTotalsLemmas, ...rivalLemmas,
     'AnswerKeys', 'TransitionBaseline', 'CurrentCitations', 'CitationEvents', 'MarketIdentity',
     'TimelineBaselines', 'TimelinePoints', 'TimelineScopes', 'ModelBaselines', 'ModelChanges',
     'StreakPrefixes', 'CitationStreak', 'MentionStreak',
@@ -86,7 +88,7 @@ async function proveHistories(cwd) {
   }
   const proof = readFileSync(join(cwd, 'rules.dfy'), 'utf8') + histories
   writeFileSync(join(cwd, 'rules.dfy'), proof)
-  console.log(`[prove] ${inductive.length} history and signal lemmas`)
+  console.log(`[prove] ${inductive.length} history, ordering and signal lemmas`)
   // LemmaScript proves expression functions with a companion lemma. Switch
   // statements compile to a method with the contract on the method itself.
   const blocks = proof.split(/\n(?=(?:lemma|method|function|datatype) )/)

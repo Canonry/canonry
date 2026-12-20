@@ -209,6 +209,14 @@ compare SEO sort callbacks to independent ordered field lists. They use
 finite numbers, UTF-16 ordering and separate order ranks for lowercased
 text. Market observations must have a rank exactly for ranked outcomes.
 
+The [sort laws](../scripts/proofs/lexical.dfy) also cover mirrored field
+comparisons across packages. The checker extracts the keys from each
+callback and proves its sign agrees with lexicographic order. Equal keys
+compare equal, swapping operands reverses the sign and ties are transitive.
+This assumes finite numeric keys, stable projections and a fixed ordering
+for the active locale. Check the choice of keys and their directions against
+the business rule separately. The JSON inventory shows each extracted order.
+
 The [dashboard proofs](../scripts/proofs/dom.mjs) follow the rendered JSX
 disabled conditions through account and API-key permissions, the shared
 write button and the native button. [Configuration checks](../scripts/proofs/dashboard-mode.mjs)
