@@ -21,6 +21,11 @@ function register(list, model) {
 register(rules, 'dafny')
 register(numberRules, 'binary64')
 register(orderRules, 'order')
+register([
+  { file: 'packages/contracts/src/query-counts.ts', name: 'summarizeObservedQueryCounts' },
+  { file: 'packages/contracts/src/query-counts.ts', name: 'summarizeObservedQueryCountsByClass' },
+  { file: 'packages/intelligence/src/run-history.ts', name: 'buildRunHistory' },
+], 'history')
 
 function describe(tree, file) {
   const bodies = []

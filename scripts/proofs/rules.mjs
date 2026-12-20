@@ -1,3 +1,4 @@
+import { metricsRules } from './metrics.mjs'
 import { locationHistoryRules } from './location-history.mjs'
 import { timelineRules } from './timeline.mjs'
 import { citationPolicyRules } from './citation-policy.mjs'
@@ -55,6 +56,7 @@ export const rules = [
   ...cliRules,
   ...contractsRules,
   ...locationHistoryRules,
+  ...metricsRules,
   ...intelligenceRules,
   ...databaseRules,
   ...databaseSqlRules,
