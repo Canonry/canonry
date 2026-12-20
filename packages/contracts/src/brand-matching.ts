@@ -21,10 +21,12 @@
  * UPS. Written `follow-UPS`, it is the brand. Only the END needs capitals: a
  * short key standing alone, opening a hyphenated word (`UPS-branded`,
  * `ups-and-downs`) or inside one (`Hyundai-Kia-Genesis`, `pre-ups-era`)
- * matches in any case, as longer keys do anywhere. A hyphen is ONE character
- * between two words, `-` or `‐`. Two or more (`--`, `---`, `->`) are a dash
- * or an arrow, so the word after them stands alone: `pick--Kia--has` and
- * `Hyundai->Kia` name Kia in any case.
+ * matches in any case, as longer keys do anywhere. A hyphen is ONE `-` or `‐`
+ * between two words; markdown, an escape or an invisible character beside it
+ * changes nothing (`Pick-**ups**` and `pick\-ups` are `pick-ups`). Two or more
+ * (`--`, `---`) are a dash and one beside `<` or `>` is an arrow (`->`), so
+ * the word after them stands alone: `pick--Kia--has` and `Hyundai->Kia` name
+ * Kia in any case.
  *
  * THE CAPITALS RULE IS FOR ANSWER PROSE. Names compared with names ignore it
  * (`textContainsAnyBrandAliasInAnyCase`): a competitor's `Kia` covers the name
@@ -145,9 +147,9 @@ interface WordRuns {
   readonly starts: readonly number[]
   /**
    * The runs a hyphen joins to the run before: tight to it, with one `-` or
-   * `‐` and nothing else between them (`ups` in `follow-ups`; `kia` and
-   * `genesis` in `hyundai-kia-genesis`). A dash or an arrow (`--`, `->`) joins
-   * nothing. A short key that starts at one of these runs and ends the
+   * `‐` between them, markdown or an escape beside it or not (`ups` in
+   * `follow-ups` and `Pick-**ups**`; `kia` and `genesis` in
+   * `hyundai-kia-genesis`). A dash or an arrow (`--`, `->`) joins nothing. A short key that starts at one of these runs and ends the
    * hyphenated word, with no hyphen joining the run after it, needs capitals
    * (`keyCounts`).
    */
@@ -183,16 +185,24 @@ function gapHoldsWhitespace(text: string, from: number, to: number): boolean {
 }
 
 /**
- * Whether the gap in `text` between `from` and `to` is one hyphen and nothing
- * else: `-` or `‐`, which NFKC also writes for `‑`, `﹣` and `－`. Two or more
- * characters (`--`, `---`, `->`) are a dash or an arrow, not a hyphen, so the
- * word after them stands alone. A hyphen always ends a word segment, so it
+ * Whether the gap in `text` between `from` and `to` is a hyphen: it holds
+ * exactly one `-` or `‐` (which NFKC also writes for `‑`, `﹣` and `－`) and
+ * no `<` or `>`. Two or more (`--`, `---`) are a dash and one beside `<` or
+ * `>` is an arrow (`->`, `<-`), so the word after them stands alone. Anything
+ * else in the gap is how the text is written, not what it says: markdown
+ * around a word (`Pick-**ups**`, `follow-*ups*`), an escape (`pick\-ups`) or
+ * an invisible character (a soft hyphen, a zero-width space) still leaves one
+ * hyphen joining the two words. A hyphen always ends a word segment, so it
  * only ever sits between two of them.
  */
-function gapIsOneHyphen(text: string, from: number, to: number): boolean {
-  if (to - from !== 1) return false
-  const code = text.charCodeAt(from)
-  return code === 45 || code === 0x2010
+function gapIsHyphen(text: string, from: number, to: number): boolean {
+  let hyphens = 0
+  for (let at = from; at < to; at++) {
+    const code = text.charCodeAt(at)
+    if (code === 45 || code === 0x2010) hyphens++
+    else if (code === 60 || code === 62) return false
+  }
+  return hyphens === 1
 }
 
 /**
@@ -222,7 +232,7 @@ function wordRunsOfNormalized(normalized: string): WordRuns {
     for (let index = 0; index < runs.length; index++) {
       const word = runs[index]!
       const joined = joinsTightly(previous, word, index === 0 && spaced)
-      if (joined && index === 0 && gapIsOneHyphen(normalized, previousEnd, segment.index)) hyphenTails.add(words.length)
+      if (joined && index === 0 && gapIsHyphen(normalized, previousEnd, segment.index)) hyphenTails.add(words.length)
       if (word.length !== text.length) at = text.indexOf(word, at)
       tight.push(joined)
       starts.push(segment.index + at)
@@ -601,7 +611,7 @@ function wordRunsWithJoiners(normalized: string): {
     for (const match of segment.segment.matchAll(WORD_RUNS)) {
       const between = previousEnd === -1 ? '' : segment.segment.slice(previousEnd, match.index)
       const joined = joinsTightly(runs.at(-1), match[0], previousEnd === -1 && spaced)
-      if (joined && previousEnd === -1 && gapIsOneHyphen(normalized, segmentEnd, segment.index)) hyphenTails.add(runs.length)
+      if (joined && previousEnd === -1 && gapIsHyphen(normalized, segmentEnd, segment.index)) hyphenTails.add(runs.length)
       tight.push(joined)
       runs.push(match[0])
       joiners.push(previousEnd !== -1 && INNER_APOSTROPHE.test(between) ? between : null)
