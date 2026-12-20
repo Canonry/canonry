@@ -25,6 +25,13 @@ it('keeps commands off hosted dashboards and restricts write-only notes to autho
   const viewer = versions('7.200.0', { ...operator, canWrite: false })
   const local = availableReleaseNotes('7.200.0', operator)
   expect(hosted.flatMap(note => note.highlights).filter(item => item.command)).toEqual([])
+  // Hosted readers have no CLI, so the prose cannot send them to one either.
+  const prose = (notes: typeof hosted) => notes.flatMap(note => note.highlights).flatMap(item => [item.text, ...(item.bullets ?? [])])
+  const namesCli = (text: string) => /\bCLI\b|\bterminal\b|\b(?:canonry|cnry) [a-z]+ /.test(text)
+  expect(prose(hosted).filter(namesCli)).toEqual([])
+  expect(prose(local).some(namesCli)).toBe(true)
+  // Scan diagnostics and the Overview changes are on every dashboard, read-only ones included.
+  expect(viewer).toEqual(expect.arrayContaining(['7.126.0', '7.123.0']))
   expect(local.find(note => note.version === '7.128.0')?.highlights[0]?.command).toBe('canonry serve')
   for (const version of ['7.128.0', '7.163.0', '7.167.0']) {
     expect(local.some(note => note.version === version), version).toBe(true)
