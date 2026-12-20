@@ -57,7 +57,7 @@ function scan(tree, mention) {
   assert.ok(!fn.asteriskToken && !fn.modifiers?.length && ts.isBlock(fn.body))
   assert.equal(fn.parameters.length, mention ? 2 : 1)
   const params = fn.parameters.map(p => {
-    assert.ok(!p.initializer && !p.postfixToken && !ts.isRestParameter(p))
+    assert.ok(!p.initializer && !p.questionToken && !ts.isRestParameter(p))
     return id(p.name)
   })
   const [rows] = params

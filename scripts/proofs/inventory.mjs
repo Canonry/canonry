@@ -7,9 +7,11 @@ import { resolve, sep } from 'node:path'
 import * as ts from 'typescript/ast'
 import { API } from 'typescript/sync'
 import { dashboardModeRules } from './dashboard-mode.mjs'
+import { scalarClaims } from './ecmascript.mjs'
 import { numberRules } from './numbers.mjs'
 import { orderRules } from './order.mjs'
 import { rules } from './rules.mjs'
+import { translate } from './translate.mjs'
 
 const registered = new Map()
 function register(list, model) {
@@ -20,6 +22,8 @@ function register(list, model) {
   }
 }
 register(rules, 'dafny')
+const numeric = scalarClaims(await translate(rules), rules)
+for (const { rule, model } of numeric) register([rule], model)
 register(numberRules, 'binary64')
 register(orderRules, 'order')
 register(dashboardModeRules, 'dashboard')
@@ -81,6 +85,7 @@ const summary = {
   registered: bodies.filter(body => body.models.length).length,
   unregistered: bodies.filter(body => !body.models.length).length,
   derivedRules: rules.filter(rule => rule.derive).length,
+  numericDomains: Object.fromEntries([...Map.groupBy(numeric, c => c.model)].map(([model, rows]) => [model, rows.length])),
 }
 if (process.argv.includes('--json')) {
   console.log(JSON.stringify({ summary, files }))

@@ -54,6 +54,7 @@ const floating = new Map([
 function lower(tree, fn, interfaces, specs) {
   const name = fn.name.text
   const integers = integral.has(name)
+  const limit = integerLimits.get(name) ?? 2 ** 49
   const variables = {}
   const domain = []
   const obligations = []
@@ -92,7 +93,6 @@ function lower(tree, fn, interfaces, specs) {
       if (integers) {
         // Accommodate epoch milliseconds and large sums. Reserve space
         // for the largest multipliers in cost and calendar calculations.
-        const limit = integerLimits.get(name) ?? 2 ** 49
         domain.push(`(<= (- ${limit}) ${x} ${limit})`)
       } else domain.push(`(not (or (fp.isInfinite ${x}) (fp.isNaN ${x})))`)
       return scalar(type, x, tag)
@@ -264,7 +264,10 @@ function lower(tree, fn, interfaces, specs) {
     obligations.push(truth(result))
   }
   assert.ok(domain.length)
-  return { name: 'js.' + name, variables, actual: or(not(and(...domain)), and(...obligations)), expected: 'true' }
+  return {
+    name: 'js.' + name, variables, actual: or(not(and(...domain)), and(...obligations)), expected: 'true',
+    model: integers ? 'integer ±2^' + Math.log2(limit) : 'finite binary64',
+  }
 }
 
 function formula(spec) {
@@ -303,7 +306,7 @@ export function scalarClaims(program, rules) {
       if (!numeric) continue
       assert.equal(rows[i].elements.length, rule.ensures.length)
       try {
-        claims.push(lower(tree, fn, interfaces, rows[i].elements))
+        claims.push({ rule, ...lower(tree, fn, interfaces, rows[i].elements) })
       } catch (cause) {
         throw new Error('Cannot refine ' + name, { cause })
       }

@@ -129,9 +129,30 @@ unmeasured states, and the operands supplied to percentage and display
 functions. Rounding, formatting, source unions and ordering before grouping
 remain outside this proof.
 
+The [query and run proofs](../scripts/proofs/metrics.dfy) count distinct
+queries, keep branded, non-brand and unclassified populations separate, and
+check both denominators. A query's classification must stay fixed for a read.
+The [timeline](../scripts/proofs/location-history.dfy) and
+[model history](../scripts/proofs/model-history.dfy) proofs compare each
+point with a backwards scan of the same location. Unknown models interrupt
+comparison. The literal model name `unknown` is an ordinary name.
+[Streaks](../scripts/proofs/streak.dfy) count the maximal matching suffix
+of the selected series. Keep route and dashboard coverage for selection,
+merging and the displayed precision.
+
+The [model key checks](../scripts/proofs/model-key.mjs) follow the provider
+and nullable model into scores, trends and timeline groups. They check the
+legacy label owner and collision fallback, assuming standard JSON tuple
+serialization, URI encoding and nonempty groups. The [ordering checks](../scripts/proofs/order.mjs)
+compare SEO sort callbacks to independent ordered field lists. They use
+finite numbers, UTF-16 ordering and separate order ranks for lowercased
+text. Market observations must have a rank exactly for ranked outcomes.
+
 The [dashboard proofs](../scripts/proofs/dom.mjs) follow the rendered JSX
-disabled conditions through the shared write button and native button. Each
-Boolean input is an independent observation at render time. Native browser
+disabled conditions through account and API-key permissions, the shared
+write button and the native button. [Configuration checks](../scripts/proofs/dashboard-mode.mjs)
+cover optional browser settings, viewer capabilities, managed runs and embed
+mode. Unexpanded inputs are independent observations at render time. Native browser
 behavior, click handlers, re-render timing and server authorization remain
 separate concerns.
 
@@ -173,7 +194,18 @@ registry covers scoring, movement, query reporting, attribution, eligibility,
 retry policy, crawl sizing, setup and dashboard thresholds.
 
 Dafny checks mathematical integers, strings, booleans, records, collections and
-optional values. The [numeric registry](../scripts/proofs/numbers.mjs) checks
+optional values. The same extracted bodies with numeric scalar or flat record
+inputs also pass through the [JavaScript checker](../scripts/proofs/ecmascript.mjs).
+It rechecks postconditions over all finite binary64 inputs by default, including
+fractions and both zeros. For explicitly listed integral decisions, inputs are
+integers of magnitude at most 2^49 (2^39 for SERP and 2^46 for Labs cost inputs).
+It proves each reached arithmetic intermediate fits the JS safe-integer range.
+These limits are assumptions on callers. The checker distinguishes omitted
+values from null, respects short-circuit control flow and rejects an unguarded
+numeric operation on a missing value. An integer decision needs an integral
+business domain. Never use that setting to bypass a fractional counterexample.
+
+The [numeric registry](../scripts/proofs/numbers.mjs) checks
 selected production decisions separately with Z3 over every binary64 input,
 including infinities, signed zero and NaN. Division, `Math.round`, conversion
 through `toFixed(6)` and the call to percent-unit wire rounding are arbitrary
@@ -186,7 +218,7 @@ data. Replace equivalent examples once the invariant covers them. No separate
 fault run is required.
 
 Use `pnpm proof:inventory` to find gaps by package. Run
-`pnpm --silent proof:inventory --json` for file, line, name and model. This
+`pnpm --silent proof:inventory --json` for file, line, name, model and numeric bounds. This
 counts registered JS/TS function bodies once each, including private decisions,
 and lists unregistered bodies including methods, callbacks and generated code
 under app and package `src`, `bin` and `plugin` directories. PHP is listed

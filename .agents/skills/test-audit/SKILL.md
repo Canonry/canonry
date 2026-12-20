@@ -30,9 +30,10 @@ Choose the cheapest check that can actually catch the failure.
 
 - State the rule independently of its implementation. Check
   `pnpm proof:inventory` and the [proof models](../../../docs/testing.md#formal-verification).
-  Extend `scripts/proofs/rules.mjs` for typed decisions or `numbers.mjs` for
-  binary64 arithmetic. An integer proof alone cannot replace a fractional
-  boundary. For histories, SQL and JSX, connect the assertion to the actual
+  Extend `scripts/proofs/rules.mjs` for typed decisions. Numeric inputs
+  automatically get a finite binary64 check. Use `numbers.mjs` when NaN,
+  infinities or rounding are relevant. Verify the caller's domain before
+  choosing a bounded integer proof or retiring a fractional boundary. For histories, SQL and JSX, connect the assertion to the actual
   loop, emitted query or rendered control. A copied function proves nothing
   about the production implementation.
 - Retire an example when its failure is covered by the invariant, including
