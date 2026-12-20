@@ -150,8 +150,9 @@ export type GoogleMarketingDisconnectResponse = z.infer<typeof googleMarketingDi
 export const GOOGLE_MARKETING_STORED_SNAPSHOT_PAGE_MAX = 100
 
 export const googleMarketingSnapshotPageQuerySchema = z.object({
-  limit: integerParameter(z.number().int().min(1).max(GOOGLE_MARKETING_STORED_SNAPSHOT_PAGE_MAX)).optional(),
-  cursor: z.string().min(1).optional(),
+  limit: integerParameter(z.number().int().min(1).max(GOOGLE_MARKETING_STORED_SNAPSHOT_PAGE_MAX)).optional()
+    .describe('Maximum number of records to return.'),
+  cursor: z.string().min(1).optional().describe('Opaque cursor returned by the preceding Google Marketing snapshot page.'),
 }).strict()
 
 export const googleAdsStoredSnapshotPageSchema = z.object({

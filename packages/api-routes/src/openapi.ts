@@ -13,6 +13,7 @@ import {
   PROVIDER_ACCOUNT_FAILURE_STREAK,
   PROVIDER_ACCOUNT_RETRY_HOURS,
   SOURCE_BREAKDOWN_MAX_LAST_SWEEPS,
+  googleMarketingSnapshotPageQuerySchema,
   gscReportParamsSchema,
   gaSearchLandingWindowSchema,
   gaSyncOnlySchema,
@@ -404,12 +405,7 @@ const googleMarketingContainerIdParameter: OpenApiParameter = {
   schema: stringSchema,
 }
 
-const googleMarketingSnapshotCursorParameter: OpenApiParameter = {
-  name: 'cursor',
-  in: 'query',
-  description: 'Opaque cursor returned by the preceding Google Marketing snapshot page.',
-  schema: stringSchema,
-}
+const googleMarketingSnapshotParameters = schemaQueryParameters(googleMarketingSnapshotPageQuerySchema, 'Google Marketing')
 
 const googleAdsMetricsWindowParameter: OpenApiParameter = {
   name: 'window',
@@ -4596,7 +4592,7 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/google-ads/snapshots',
     summary: 'List sanitized Google Ads snapshots',
     tags: ['google-ads'],
-    parameters: [nameParameter, limitQueryParameter, googleMarketingSnapshotCursorParameter],
+    parameters: [nameParameter, ...googleMarketingSnapshotParameters],
     responses: {
       200: jsonResponse('Google Ads snapshot page returned.', 'GoogleAdsStoredSnapshotPage'),
       400: errorResponse('Invalid snapshot cursor or limit.'),
@@ -4741,7 +4737,7 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/gtm/snapshots',
     summary: 'List sanitized GTM snapshots',
     tags: ['gtm'],
-    parameters: [nameParameter, limitQueryParameter, googleMarketingSnapshotCursorParameter],
+    parameters: [nameParameter, ...googleMarketingSnapshotParameters],
     responses: {
       200: jsonResponse('GTM snapshot page returned.', 'GtmStoredSnapshotPage'),
       400: errorResponse('Invalid snapshot cursor or limit.'),
