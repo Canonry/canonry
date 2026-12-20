@@ -37,10 +37,16 @@ export function CitationTimeline({ history, maxDots = 12, signal = 'citations' }
   const firstDate = new Date(dots[0].createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
   const lastDate = new Date(dots[lastIndex].createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
   const runCountLabel = `${dots.length} ${dots.length === 1 ? 'run' : 'runs'}`
+  const modelName = (id: string) => id.includes('/') ? formatModelName(id) : id
+  const modelLabels = dots.map(({ model }, i) => {
+    if (!model) return null
+    const prior = changes[i]
+    return prior ? `model changed from ${modelName(prior)} to ${modelName(model)}` : `model ${modelName(model)}`
+  })
   const timelineLabel = dots.map((dot, i) => {
     const date = new Date(dot.createdAt).toLocaleDateString()
     const prefix = i === lastIndex ? 'Latest run, ' : ''
-    return `${prefix}${date}: ${stateLabels[dot.citationState] ?? dot.citationState}${dot.model ? `, model ${dot.model.includes('/') ? formatModelName(dot.model) : dot.model}` : ''}`
+    return `${prefix}${date}: ${stateLabels[dot.citationState] ?? dot.citationState}${modelLabels[i] ? ', ' + modelLabels[i] : ''}`
   }).join('; ')
 
   return (
@@ -64,8 +70,7 @@ export function CitationTimeline({ history, maxDots = 12, signal = 'citations' }
               title={[
                 stateLabels[d.citationState] ?? d.citationState,
                 new Date(d.createdAt).toLocaleDateString(),
-                d.model ? `model ${d.model.includes('/') ? formatModelName(d.model) : d.model}` : null,
-                modelChanged ? 'model changed' : null,
+                modelLabels[i],
                 isLatest ? 'latest run' : null,
               ].filter(Boolean).join(' · ')}
             />

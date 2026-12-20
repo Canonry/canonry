@@ -99,6 +99,7 @@ test('a run that is both newest and a model change shows both markers', () => {
 
   const dots = [...container.querySelectorAll('[title]')].filter(el => el.getAttribute('title')?.includes('·'))
   const newest = dots[dots.length - 1]!
+  expect(screen.getByRole('img').getAttribute('aria-label')).toContain('model changed from old-model to new-model')
   expect(newest.getAttribute('title')).toContain('model changed')
   expect(newest.getAttribute('title')).toContain('latest run')
   // Distinct CSS properties, so neither marker suppresses the other.
