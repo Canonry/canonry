@@ -86,13 +86,14 @@ function entries(node) {
   return props
 }
 
-function loop(node, source) {
+function loop(node, source, keyed = true) {
   assert.ok(ts.isForOfStatement(node) && !node.awaitModifier && ts.isBlock(node.statement))
   assert.equal(ref(node.expression), source + '.snapshots')
   const binding = node.initializer
   assert.ok(ts.isVariableDeclarationList(binding) && (binding.flags & ts.NodeFlags.Const))
   assert.equal(binding.declarations.length, 1)
   assert.equal(name(binding.declarations[0].name), 'snap')
+  if (!keyed) return [...node.statement.statements]
   const [first, ...rest] = node.statement.statements
   assert.equal(expr(init(first, 'key')), 'snapshotKey(snap)')
   return rest
@@ -114,9 +115,14 @@ function expr(node) {
       assert.equal(name(row), 'snap')
       return fn + '(snap)'
     }
-    if (fn === 'seen.has') return '(' + expr(method(node, 'seen', 'has', 1)[0]) + ' in seen)'
+    if (fn.endsWith('.has')) {
+      const set = name(node.expression.expression)
+      assert.ok(['seen', 'changed', 'citedQueries', 'citedPairs', 'stillCited'].includes(set))
+      const owner = set.startsWith('cited') ? 'base.' + set : set
+      return '(' + expr(method(node, set, 'has', 1)[0]) + ' in ' + owner + ')'
+    }
     if (fn === 'sameRunLocation' || fn === 'citationDecision') {
-      return fn + '(' + call(node, fn, fn === 'sameRunLocation' ? 2 : 3).map(expr).join(', ') + ')'
+      return fn + '(' + call(node, fn, fn === 'sameRunLocation' ? 2 : 6).map(expr).join(', ') + ')'
     }
     const map = name(node.expression.expression)
     assert.ok(['queries', 'pairs', 'urls'].includes(map))
@@ -124,7 +130,7 @@ function expr(node) {
     return (map === 'urls' ? 'PreviousUrl' : 'EvidenceAt') + '(base.' + map + ', ' + expr(key) + ')'
   }
   const v = ref(node)
-  assert.ok(['key', 'snap.query', 'snap.provider', 'snap.cited', 'snap.citationUrl', 'snap.snippet',
+  assert.ok(['key', 'pair', 'snap.query', 'snap.provider', 'snap.cited', 'snap.citationUrl', 'snap.snippet',
     'currentRun.runId', 'previousRun.runId', 'currentRun.location', 'previousRun.location',
     'change.first', 'change.pickup', 'change.gain', 'change.loss'].includes(v), v)
   return v
@@ -155,19 +161,33 @@ function baseline(node) {
     return `RecordCoverage(base.${name(target)}, ${expr(key)}, ${expr(observation)})`
   })
   const when = guard(steps[2])
-  const [key, url] = method(action(steps[2]), 'urls', 'set', 2)
+  const writes = steps[2].thenStatement.statements
+  assert.equal(writes.length, 3)
+  assert.ok(writes.every(ts.isExpressionStatement))
+  const [key, url] = method(writes[0].expression, 'urls', 'set', 2)
+  const [q] = method(writes[1].expression, 'citedQueries', 'add', 1)
+  const [pair] = method(writes[2].expression, 'citedPairs', 'add', 1)
   return `
 function AddBaseline(base: Baseline, snap: AnswerRow): Baseline {
   var key := snapshotKey(snap);
   Baseline(${coverage.join(',\n    ')},
-    if ${when} then base.urls[${expr(key)} := ${expr(url)}] else base.urls)
+    if ${when} then base.urls[${expr(key)} := ${expr(url)}] else base.urls,
+    if ${when} then base.citedQueries + {${expr(q)}} else base.citedQueries,
+    if ${when} then base.citedPairs + {${expr(pair)}} else base.citedPairs)
 }
 `
 }
 
 function emit(statement, output, citation) {
   const when = guard(statement)
-  const push = action(statement)
+  let push
+  if (citation) push = action(statement)
+  else {
+    const block = statement.thenStatement
+    assert.ok(ts.isBlock(block) && block.statements.length === 2 && block.statements.every(ts.isExpressionStatement))
+    assert.equal(name(method(block.statements[0].expression, 'changed', 'add', 1)[0]), 'pair')
+    push = block.statements[1].expression
+  }
   assert.ok(ts.isCallExpression(push) && !push.questionDotToken && push.arguments.length === 1)
   assert.equal(ref(push.expression), 'result.' + output + '.push')
   const [record] = push.arguments
@@ -179,10 +199,15 @@ function emit(statement, output, citation) {
   return `if ${citation ? 'started && ' : ''}${when} then Some(${constructor}(${args.join(', ')})) else None`
 }
 
-function scanner(node, early) {
+function scanner(node, early, collect) {
+  const current = loop(collect, 'currentRun', false)
+  assert.equal(current.length, 1)
+  const filter = guard(current[0])
+  const [project] = method(action(current[0]), 'stillCited', 'add', 1)
   const steps = loop(node, 'currentRun')
-  assert.equal(steps.length, 8)
-  const [decision, loss, gain, skip, add, binding, first, pickup] = steps
+  assert.equal(steps.length, 9)
+  const [pair, decision, loss, gain, skip, add, binding, first, pickup] = steps
+  const identity = expr(init(pair, 'pair'))
   const change = expr(init(decision, 'change'))
   const skipWhen = guard(skip)
   assert.ok(ts.isContinueStatement(skip.thenStatement) && !skip.thenStatement.label)
@@ -190,15 +215,22 @@ function scanner(node, early) {
   const [key] = method(add.expression, 'seen', 'add', 1)
   const citation = init(binding, 'citation')
   return `
-function Decide(base: Baseline, currentRun: SweepId, previousRun: SweepId,
-                seen: set<AnswerKey>, snap: AnswerRow): Events {
-  if ${early} then Events(seen, None, None, None, None) else
+ghost function CurrentPairs(rows: seq<AnswerRow>): set<AnswerKey> {
+  set snap | snap in rows && ${filter} :: ${expr(project)}
+}
+ghost function Decide(base: Baseline, currentRun: SweepId, previousRun: SweepId,
+    rows: seq<AnswerRow>, seen: set<AnswerKey>, changed: set<AnswerKey>, snap: AnswerRow): Events {
+  if ${early} then Events(seen, changed, None, None, None, None) else
   var key := snapshotKey(snap);
+  var pair := ${identity};
+  var stillCited := CurrentPairs(rows);
   var change := ${change};
+  var loss := ${emit(loss, 'regressions')};
+  var changed := if loss.Some? then changed + {pair} else changed;
+  var gain := ${emit(gain, 'gains')};
   var started := !${skipWhen};
   Events(if started then seen + {${expr(key)}} else seen,
-    ${emit(loss, 'regressions')},
-    ${emit(gain, 'gains')},
+    if gain.Some? then changed + {pair} else changed, loss, gain,
     ${emit(first, 'firstCitations', citation)},
     ${emit(pickup, 'providerPickups', citation)})
 }
@@ -213,7 +245,7 @@ function returnsResult(s) {
 function detectors(tree) {
   const deps = new Map([
     ['recordCoverage', './query-coverage.js'], ['queryLocationKey', './snapshot-key.js'],
-    ['snapshotKey', './snapshot-key.js'], ['sameRunLocation', './snapshot-key.js'],
+    ['snapshotKey', './snapshot-key.js'], ['queryProviderKey', './snapshot-key.js'], ['sameRunLocation', './snapshot-key.js'],
   ])
   for (const imp of tree.statements.filter(ts.isImportDeclaration)) {
     const clause = imp.importClause
@@ -234,8 +266,8 @@ function detectors(tree) {
     assert.deepEqual(call(value.expression, 'detectCitationChanges', 2).map(name), runs)
   }
   const statements = body(tree, 'detectCitationChanges', runs)
-  assert.equal(statements.length, 9)
-  const [start, check, queries, pairs, urls, prior, seen, scan, end] = statements
+  assert.equal(statements.length, 14)
+  const [start, check, queries, pairs, urls, hitQueries, hitPairs, prior, hits, collect, changed, seen, scan, end] = statements
   const initial = entries(init(start, 'result'))
   assert.deepEqual(new Set(initial.keys()), new Set(Object.values(outputs)))
   for (const array of initial.values()) assert.ok(ts.isArrayLiteralExpression(array) && !array.elements.length)
@@ -244,9 +276,13 @@ function detectors(tree) {
   init(queries, 'queries', 'Map')
   init(pairs, 'pairs', 'Map')
   init(urls, 'urls', 'Map')
+  init(hitQueries, 'citedQueries', 'Set')
+  init(hitPairs, 'citedPairs', 'Set')
+  init(hits, 'stillCited', 'Set')
+  init(changed, 'changed', 'Set')
   init(seen, 'seen', 'Set')
   returnsResult(end)
-  return baseline(prior) + scanner(scan, early)
+  return baseline(prior) + scanner(scan, early, collect)
 }
 
 export function transitionProof() {

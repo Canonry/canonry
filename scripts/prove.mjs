@@ -70,7 +70,7 @@ async function proveHistories(cwd) {
     'CitationHistories', 'IndependentSignals', 'QueryHistories', 'ConsecutiveRuns', 'RunReduction', 'DuplicateAnswers', 'QueryTotals', 'MapReduction', 'GaugeInputs',
     'HealthPairCounts', 'HealthPartition', 'HealthProviderTotals', 'HealthRates', 'HealthTrends',
     ...movementLemmas, ...rivalLemmas,
-    'AnswerKeys', 'TransitionBaseline', 'CitationEvents',
+    'AnswerKeys', 'TransitionBaseline', 'CurrentCitations', 'CitationEvents', 'MarketIdentity',
     'TimelineBaselines', 'TimelinePoints', 'TimelineScopes', 'ModelBaselines', 'ModelChanges',
     'StreakPrefixes', 'CitationStreak', 'MentionStreak',
     'ObservedQueryTotals', 'ObservedClassTotals', 'HistoryCoverage', 'HistoryCounts', 'HistoryRates',

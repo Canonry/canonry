@@ -58,6 +58,28 @@ describe('citation transitions require measured evidence', () => {
     expect(detectCompetitorGains(hit, miss, tracked)).toEqual([{ query: pair.query, competitorDomain: 'rival.com' }])
   })
 
+  it('publishes each cross-market change once and never turns a market switch into a gain and a loss', () => {
+    const competitorDomain = 'rival.com'
+    const tracked = { trackedCompetitors: [competitorDomain] }
+    const pair = { query: 'roof coating', provider: 'gemini' }
+    const market = (location: string, cited: boolean) => ({ ...pair, location, cited, citedCompetitorDomains: cited ? [competitorDomain] : [] })
+    const previous = run('r1', [market('Mesa', false), market('Tempe', false)])
+    const current = run('r2', [market('Mesa', true), market('Tempe', true)])
+    const earned = [{ ...pair, runId: 'r2' }]
+    expect.soft(detectCompetitorGains(current, previous, tracked)).toEqual([{ query: pair.query, competitorDomain }])
+    expect.soft(detectGains(current, previous)).toEqual(earned)
+    expect.soft(detectFirstCitations(current, previous)).toEqual(earned)
+    previous.snapshots.push({ ...market('Mesa', true), provider: 'openai' })
+    expect.soft(detectFirstCitations(current, previous)).toEqual([])
+    expect.soft(detectProviderPickups(current, previous)).toEqual(earned)
+    previous.snapshots = [market('Mesa', true), market('Tempe', false)]
+    current.snapshots = [market('Mesa', false), market('Tempe', true)]
+    expect.soft(detectGains(current, previous)).toEqual([])
+    expect.soft(detectRegressions(current, previous)).toEqual([])
+    expect.soft(detectCompetitorGains(current, previous, tracked)).toEqual([])
+    expect.soft(detectCompetitorLosses(current, previous, tracked)).toEqual([])
+  })
+
   it('tracks multiple rival sources on the same answer and excludes stable and untracked domains', () => {
     const pair = { query: 'roofers', provider: 'gemini', cited: false }
     const previous = run('r1', [{ ...pair, citedCompetitorDomains: ['prior.com', 'lost.com'] }])

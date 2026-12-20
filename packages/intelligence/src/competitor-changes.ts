@@ -40,11 +40,15 @@ export function detectCompetitorGains(
 
   const result: CompetitorChange[] = []
   for (const competitorDomain of tracked) {
-    const currentQs = currentMap.get(competitorDomain) ?? new Map<string, string>()
-    const previousQs = previousMap.get(competitorDomain) ?? new Map<string, string>()
+    const currentQs = currentMap.get(competitorDomain)
+    if (!currentQs) continue
+    // Match a measured market first. The public insight covers all markets,
+    // so a switch between them or a second match cannot create a new gain.
+    const known = new Set(previousMap.get(competitorDomain)?.values())
     for (const [key, query] of currentQs) {
       if (!previousObservedQueries.has(key)) continue
-      if (previousQs.has(key)) continue
+      if (known.has(query)) continue
+      known.add(query)
       result.push({ query, competitorDomain })
     }
   }

@@ -4,6 +4,8 @@
 datatype RivalRow = RivalRow(answer: AnswerRow, domains: Option<set<string>>)
 datatype RivalSweep = RivalSweep(location: Nullish<string>, snapshots: set<RivalRow>)
 datatype RivalChange = RivalChange(query: string, domain: string)
+datatype RivalPlan = RivalPlan(known: set<string>, ready: map<AnswerKey, string>)
+datatype RivalLog = RivalLog(known: set<string>, events: multiset<RivalChange>)
 
 function RivalKey(row: RivalRow): AnswerKey { queryLocationKey(row.answer) }
 
@@ -46,51 +48,120 @@ lemma RivalMembership(run: RivalSweep, r: AnswerRow, tracked: set<string>, domai
   }
 }
 
-// Arbitrary keys include tuples that do not correspond to any snapshot.
-ghost predicate RivalOrigin(run: RivalSweep, domain: string, key: AnswerKey) {
-  exists row :: row in run.snapshots && RivalKey(row) == key &&
-    row.answer.cited.Some? && row.domains.Some? && domain in row.domains.value
+// A public change has no market dimension. A prior citation anywhere vetoes
+// it, but absence counts only in a market with an actual measurement.
+ghost predicate RivalAnywhere(run: RivalSweep, query: string, domain: string) {
+  exists row :: row in run.snapshots && row.answer.query == query && row.answer.cited.Some? &&
+    row.domains.Some? && domain in row.domains.value
 }
 
-lemma RivalOrigins(now: RivalSweep, prior: RivalSweep, tracked: set<string>, domain: string, k: AnswerKey)
-  ensures RivalGain(now, prior, tracked, domain, k).Some? ==> RivalOrigin(now, domain, k)
-  ensures RivalLoss(now, prior, tracked, domain, k).Some? ==> RivalOrigin(prior, domain, k)
-{
+ghost predicate RivalMatched(now: RivalSweep, prior: RivalSweep, query: string, domain: string) {
+  exists row :: row in now.snapshots && row.answer.query == query && row.answer.cited.Some? &&
+    row.domains.Some? && domain in row.domains.value && RivalMeasured(prior, row.answer)
 }
 
-lemma RivalMovements(now: RivalSweep, prior: RivalSweep, r: AnswerRow, tracked: set<string>, domain: string)
-  ensures var key := queryLocationKey(r);
-    var scope := ObservedLocation(now.location) == ObservedLocation(prior.location) && domain in tracked && r.query != "";
-    var gained := RivalGain(now, prior, tracked, domain, key);
-    var lost := RivalLoss(now, prior, tracked, domain, key);
-    var event := Some(RivalChange(r.query, domain));
-    gained == (if scope && RivalMeasured(prior, r) && !RivalCited(prior, r, domain) && RivalCited(now, r, domain)
-               then event else None) &&
-    lost == (if scope && RivalMeasured(now, r) && !RivalCited(now, r, domain) && RivalCited(prior, r, domain)
-             then event else None) &&
-    (lost.None? || gained.None?)
+lemma RivalOrigins(run: RivalSweep, tracked: set<string>, domain: string, query: string)
+  ensures (query in RivalIndex(run, tracked, domain).Values) ==
+    (domain in tracked && query != "" && RivalAnywhere(run, query, domain))
+  ensures forall k | k in RivalIndex(run, tracked, domain) ::
+    exists row :: row in run.snapshots && RivalKey(row) == k &&
+      row.answer.cited.Some? && row.domains.Some? && domain in row.domains.value
 {
-  RivalCoverage(now, r);
-  RivalCoverage(prior, r);
-  RivalMembership(now, r, tracked, domain);
-  RivalMembership(prior, r, tracked, domain);
-}
-
-// RunData has one location per sweep. Within that scope, even colliding
-// provider answers cannot emit the same query and domain under two keys.
-lemma RivalUnique(now: RivalSweep, prior: RivalSweep, tracked: set<string>, domain: string, a: AnswerKey, b: AnswerKey)
-  ensures var event := RivalGain(now, prior, tracked, domain, a);
-    event.Some? && event == RivalGain(now, prior, tracked, domain, b) &&
-    (forall row :: row in now.snapshots ==> ObservedLocation(row.answer.location) == ObservedLocation(now.location))
-    ==> a == b
-{
-  RivalOrigins(now, prior, tracked, domain, a);
-  RivalOrigins(now, prior, tracked, domain, b);
-  if RivalOrigin(now, domain, a) && RivalOrigin(now, domain, b) {
-    var first :| first in now.snapshots && RivalKey(first) == a;
-    var other :| other in now.snapshots && RivalKey(other) == b;
-    RivalMovements(now, prior, first.answer, tracked, domain);
-    RivalMovements(now, prior, other.answer, tracked, domain);
-    AnswerKeys(first.answer, other.answer);
+  var index := RivalIndex(run, tracked, domain);
+  if query in index.Values {
+    var k :| k in index && index[k] == query;
+    var row :| row in run.snapshots && RivalKey(row) == k &&
+      row.answer.cited.Some? && row.domains.Some? && domain in row.domains.value;
+    RivalMembership(run, row.answer, tracked, domain);
+    assert RivalAnywhere(run, query, domain);
   }
+  if domain in tracked && query != "" && RivalAnywhere(run, query, domain) {
+    var row :| row in run.snapshots && row.answer.query == query && row.answer.cited.Some? &&
+      row.domains.Some? && domain in row.domains.value;
+    RivalMembership(run, row.answer, tracked, domain);
+    assert RivalCited(run, row.answer, domain);
+    assert RivalKey(row) in index && index[RivalKey(row)] == query;
+  }
+}
+
+ghost predicate RivalExpected(now: RivalSweep, prior: RivalSweep, tracked: set<string>, domain: string, query: string) {
+  ObservedLocation(now.location) == ObservedLocation(prior.location) && domain in tracked && query != "" &&
+    RivalMatched(now, prior, query, domain) && !RivalAnywhere(prior, query, domain)
+}
+
+lemma RivalEligibility(now: RivalSweep, prior: RivalSweep, tracked: set<string>, domain: string, query: string)
+  ensures var plan := RivalGain(now, prior, tracked, domain);
+    (query in plan.ready.Values && query !in plan.known) == RivalExpected(now, prior, tracked, domain, query)
+{
+  var plan := RivalGain(now, prior, tracked, domain);
+  var current := RivalIndex(now, tracked, domain);
+  RivalOrigins(prior, tracked, domain, query);
+  RivalOrigins(now, tracked, domain, query);
+  if query in plan.ready.Values {
+    var k :| k in plan.ready && plan.ready[k] == query;
+    assert k in current;
+    var row :| row in now.snapshots && RivalKey(row) == k &&
+      row.answer.cited.Some? && row.domains.Some? && domain in row.domains.value;
+    RivalMembership(now, row.answer, tracked, domain);
+    RivalCoverage(prior, row.answer);
+    assert RivalMatched(now, prior, query, domain);
+  }
+  if RivalExpected(now, prior, tracked, domain, query) {
+    var row :| row in now.snapshots && row.answer.query == query && row.answer.cited.Some? &&
+      row.domains.Some? && domain in row.domains.value && RivalMeasured(prior, row.answer);
+    RivalMembership(now, row.answer, tracked, domain);
+    RivalCoverage(prior, row.answer);
+    assert RivalCited(now, row.answer, domain);
+    assert RivalKey(row) in plan.ready;
+  }
+}
+
+// Process eligible markets in arbitrary order. The order may even repeat
+// keys, since the first eligible emission is the only one that can count.
+ghost function RivalCollect(plan: RivalPlan, domain: string, order: seq<AnswerKey>): RivalLog
+  decreases |order|
+{
+  if |order| == 0 then RivalLog(plan.known, multiset{}) else
+  var before := RivalCollect(plan, domain, order[..|order|-1]);
+  var k := order[|order|-1];
+  if k !in plan.ready then before else RivalStep(before, plan.ready[k], domain)
+}
+
+ghost predicate RivalVisited(plan: RivalPlan, order: seq<AnswerKey>, query: string) {
+  exists key :: key in order && key in plan.ready && plan.ready[key] == query
+}
+
+lemma RivalUnique(plan: RivalPlan, domain: string, order: seq<AnswerKey>, query: string)
+  ensures var log := RivalCollect(plan, domain, order);
+    var hit := RivalVisited(plan, order, query);
+    (query in log.known) == (query in plan.known || hit) &&
+    log.events[RivalChange(query, domain)] == (if hit && query !in plan.known then 1 else 0)
+  decreases |order|
+{
+  if |order| > 0 {
+    var prefix := order[..|order|-1];
+    var last := order[|order|-1];
+    RivalUnique(plan, domain, prefix, query);
+    assert order == prefix + [last];
+    assert RivalVisited(plan, order, query) == (RivalVisited(plan, prefix, query) ||
+      (last in plan.ready && plan.ready[last] == query));
+  }
+}
+
+lemma RivalMovements(now: RivalSweep, prior: RivalSweep, tracked: set<string>, domain: string,
+                     query: string, gains: seq<AnswerKey>, losses: seq<AnswerKey>)
+  ensures var g := RivalGain(now, prior, tracked, domain);
+    var l := RivalLoss(now, prior, tracked, domain);
+    var event := RivalChange(query, domain);
+    var earned := RivalCollect(g, domain, gains).events[event];
+    var dropped := RivalCollect(l, domain, losses).events[event];
+    (forall k :: k in g.ready ==> k in gains) && (forall k :: k in l.ready ==> k in losses) ==>
+      earned == (if RivalExpected(now, prior, tracked, domain, query) then 1 else 0) &&
+      dropped == (if RivalExpected(prior, now, tracked, domain, query) then 1 else 0) &&
+      earned + dropped <= 1
+{
+  RivalEligibility(now, prior, tracked, domain, query);
+  RivalEligibility(prior, now, tracked, domain, query);
+  RivalUnique(RivalGain(now, prior, tracked, domain), domain, gains, query);
+  RivalUnique(RivalLoss(now, prior, tracked, domain), domain, losses, query);
 }

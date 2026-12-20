@@ -136,13 +136,15 @@ remain outside this proof.
 The [transition proofs](../scripts/proofs/transitions.dfy) fold every prior
 answer at both query and provider granularity. They check each current row's
 gain, loss, first citation, pickup, last URL and deduplication update. Location
-must match at both run and snapshot level. Keys assume standard JSON tuple
-encoding. The regression fixture exercises real strings containing colons.
+must match at both run and snapshot level. A citation moving between
+markets stays present, and the API reports one change per query and provider.
+Keys assume standard JSON tuple encoding. The regression fixture exercises real strings containing colons.
 
 The [competitor proofs](../scripts/proofs/rivals.dfy) require a tracked rival,
 an observed query at the same location on both sides, and source evidence
-on only one side. They check gains and losses symmetrically. A single-location
-sweep cannot repeat a query for a rival. JS insertion order stays a runtime check.
+on only one side. A prior rival citation in any market vetoes a gain.
+Each query and rival appear once across all matching markets, in either
+direction. JS insertion order stays a runtime check.
 
 The [movement proofs](../scripts/proofs/movement.dfy) compare the gained
 and lost query sets with the measured intersection, including changed baskets

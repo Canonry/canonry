@@ -17,7 +17,7 @@ const parameters = {
 export const rivalRules = Object.keys(parameters).map(name => ({
   file: base + (name === 'observedKeys' ? 'observation-coverage.ts' : 'competitor-changes.ts'), name,
 }))
-export const rivalLemmas = ['RivalProjections', 'RivalCoverage', 'RivalMembership', 'RivalOrigins', 'RivalMovements', 'RivalUnique']
+export const rivalLemmas = ['RivalProjections', 'RivalCoverage', 'RivalMembership', 'RivalOrigins', 'RivalEligibility', 'RivalUnique', 'RivalMovements']
 
 function ref(node) {
   if (ts.isIdentifier(node)) return name(node)
@@ -82,12 +82,13 @@ function condition(node) {
       return 'sameRunLocation(' + locations.join(', ') + ')'
     }
     const owner = name(node.expression.expression)
-    assert.ok(['tracked', 'previousObservedQueries', 'previousQs', 'currentQs'].includes(owner))
+    assert.ok(['tracked', 'previousObservedQueries', 'known'].includes(owner))
     const [item] = method(node, owner, 'has', 1)
-    assert.equal(name(item), owner === 'tracked' ? 'domain' : 'key')
+    assert.equal(name(item), { tracked: 'domain', previousObservedQueries: 'key', known: 'query' }[owner])
     return '(' + name(item) + ' in ' + owner + ')'
   }
   const field = ref(node)
+  if (field === 'currentQs') return '(currentQs != map[])'
   assert.ok(['snap.query', 'snap.citedCompetitorDomains'].includes(field))
   return field === 'snap.query' ? '(snap.answer.query != "")' : 'snap.domains.Some?'
 }
@@ -171,13 +172,22 @@ function gains([track, early, current, previous, observed, init, scan, end]) {
   const [measured, project] = call(local(observed, 'previousObservedQueries'), 'observedKeys', 2)
   assert.equal(name(project), 'queryLocationKey')
   empty(local(init, 'result'))
-  const [now, earlier, pairs] = loop(scan, 'tracked', 'competitorDomain', 3)
-  const read = (stmt, id) => {
-    const run = sources.get(readMap(stmt, id, 'competitorDomain'))
+  const [now, emptyCurrent, seed, pairs] = loop(scan, 'tracked', 'competitorDomain', 4)
+  const read = get => {
+    const map = name(get.expression.expression)
+    assert.equal(name(method(get, map, 'get', 1)[0]), 'competitorDomain')
+    const run = sources.get(map)
     assert.ok(run)
     return `RivalIndex(${run}, tracked, competitorDomain)`
   }
-  const [a, b, write] = loop(pairs, 'currentQs', ['key', 'query'], 3)
+  const prior = local(seed, 'known')
+  assert.ok(ts.isNewExpression(prior) && name(prior.expression) === 'Set' && prior.arguments?.length === 1)
+  const [values] = prior.arguments
+  assert.ok(ts.isCallExpression(values) && !values.questionDotToken && !values.arguments.length)
+  const access = values.expression
+  assert.ok(ts.isPropertyAccessExpression(access) && access.questionDotToken && name(access.name) === 'values')
+  const [a, b, remember, write] = loop(pairs, 'currentQs', ['key', 'query'], 4)
+  assert.equal(name(invoke(remember, 'known', 'add', 1)[0]), 'query')
   const [output] = invoke(write, 'result', 'push', 1)
   assert.ok(ts.isObjectLiteralExpression(output))
   assert.deepEqual(output.properties.map(p => {
@@ -187,13 +197,19 @@ function gains([track, early, current, previous, observed, init, scan, end]) {
   assert.ok(ts.isReturnStatement(end) && name(end.expression) === 'result')
   return `
 ghost function RivalGain(currentRun: RivalSweep, previousRun: RivalSweep, tracked: set<string>,
-                         competitorDomain: string, key: AnswerKey): Option<RivalChange> {
-  if ${stop} || competitorDomain !in tracked then None else
+                         competitorDomain: string): RivalPlan {
+  if ${stop} || competitorDomain !in tracked then RivalPlan({}, map[]) else
   var previousObservedQueries := RivalObserved(${source(measured)}, RivalKey);
-  var currentQs := ${read(now, 'currentQs')};
-  var previousQs := ${read(earlier, 'previousQs')};
-  if key !in currentQs || ${skip(a)} || ${skip(b)} then None
-  else Some(RivalChange(currentQs[key], competitorDomain))
+  var currentQs := ${read(local(now, 'currentQs'))};
+  if ${skip(emptyCurrent)} then RivalPlan({}, map[]) else
+  RivalPlan(${read(access.expression)}.Values,
+    map key | key in currentQs && !${skip(a)} :: key := currentQs[key])
+}
+
+ghost function RivalStep(log: RivalLog, query: string, competitorDomain: string): RivalLog {
+  var known := log.known;
+  if ${skip(b)} then log else
+  RivalLog(known + {query}, log.events + multiset{RivalChange(query, competitorDomain)})
 }
 `
 }
@@ -204,8 +220,8 @@ function losses([end]) {
   assert.equal(name(opts), 'opts')
   return `
 ghost function RivalLoss(currentRun: RivalSweep, previousRun: RivalSweep, tracked: set<string>,
-                         competitorDomain: string, key: AnswerKey): Option<RivalChange> {
-  RivalGain(${source(a)}, ${source(b)}, tracked, competitorDomain, key)
+                         competitorDomain: string): RivalPlan {
+  RivalGain(${source(a)}, ${source(b)}, tracked, competitorDomain)
 }
 `
 }
