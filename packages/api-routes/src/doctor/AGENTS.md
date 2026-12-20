@@ -143,9 +143,10 @@ Sweep readiness excludes probes and spot checks: a plan run with a
 `measurementScope`, and a Simple run with a `queries` subset (the same rule as
 `newerFullSweep`). Plan runs (schema v1 or v2)
 validate their manifest against the frozen revision and match usable answers by
-execution slot (`measurementSlotKey`); an answer with no execution id makes the
-run unusable. Simple runs use the frozen input definition when present; legacy
-runs explicitly report current-basket coverage as their basis (an empty project
+execution slot (`measurementSlotKey`). Each snapshot must match a distinct
+expected slot before the run can contribute to a month. Simple runs use the
+frozen input definition when present. Legacy runs explicitly report
+current-basket coverage as their basis (an empty project
 provider list means every configured provider, which only the runner knows, so
 such a run is held to the providers it answered on). A month is ready when its
 sweeps with the same expected slots together answer every slot, as the monthly

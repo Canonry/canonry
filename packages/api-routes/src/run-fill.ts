@@ -137,7 +137,7 @@ export function evaluateRunFill(db: DatabaseClient, run: RunRow, input: RunFillI
   }
   if (!slots.readable || slots.hasUnboundSnapshot) {
     return refuse(RunFillRefusalCodes.manifest_unreadable,
-      'This run cannot be reconciled to its manifest (an unreadable manifest, or an answer with no execution id), so no fill could ever complete it.')
+      'A fill cannot complete this run because its manifest is unreadable or its stored answers do not map to distinct planned slots.')
   }
   if (run.status === 'completed') return { kind: 'already-complete', slots }
   if (run.status !== 'partial') {

@@ -1,13 +1,8 @@
 /**
  * Did a run actually produce the measurements it promised?
  *
- * A run pinned to a plan carries a manifest of expected provider slots. Rows
- * missing from that manifest are not a smaller measurement, they are an
- * unfinished one: a rate taken over what did land would be a rate over a
- * partial denominator, and an insight derived from it states a conclusion
- * about questions nobody answered. Nor may a plan-pinned run carry an extra
- * unbound snapshot: a row with no execution id cannot be reconciled to the
- * frozen denominator, even if every expected slot happened to arrive.
+ * Each frozen provider slot needs exactly one snapshot. A missing, duplicate
+ * or unexpected row would change the denominator used by sweep readers.
  *
  * A run with no manifest is reported complete. Planless runs measure the live
  * query set and have no promise to fall short of, so nothing about their
@@ -30,7 +25,7 @@ export interface MeasurementRunCompleteness {
 /** One expected manifest slot: an execution node answered by one provider. */
 export interface MeasurementRunSlot {
   executionId: string
-  /** Lowercased, the key the manifest and the snapshot index both use. */
+  /** Lowercased for matching. SQLite indexes the provider as stored. */
   provider: string
   /** The model the manifest froze for this slot, or null when it froze none. */
   requestedModel: string | null
@@ -44,6 +39,7 @@ export interface MeasurementRunSlotState {
   /** Expected slots with no snapshot row. The set a fill executes. */
   missing: MeasurementRunSlot[]
   executed: number
+  /** At least one row cannot be assigned to its own expected slot. */
   hasUnboundSnapshot: boolean
 }
 
@@ -67,8 +63,9 @@ export function measurementRunSlotState(db: DatabaseClient, runId: string): Meas
 }
 
 const slotColumns = { executionId: querySnapshots.measurementExecutionId, provider: querySnapshots.provider }
+type SlotRow = { executionId: string | null; provider: string }
 
-function slotState(manifest: unknown, rows: readonly { executionId: string | null; provider: string }[]): MeasurementRunSlotState {
+function slotState(manifest: unknown, rows: readonly SlotRow[]): MeasurementRunSlotState {
   const expected = new Map<string, MeasurementRunSlot>()
   try {
     for (const slot of parseMeasurementRunManifestV1(manifest).expectedSlots) {
@@ -84,32 +81,28 @@ function slotState(manifest: unknown, rows: readonly { executionId: string | nul
     return { planned: true, readable: false, expected: [], missing: [], executed: 0, hasUnboundSnapshot: false }
   }
 
-  // A raw row count is a cardinality check, not a slot check: two rows
-  // answering the same expected slot and zero rows answering another would
-  // still clear a `>= expected` bar. Compare against the manifest's own slot
-  // identity instead, so a slot only counts once it is actually filled. Rows
-  // with no execution id predate plan execution and cannot be attributed to
-  // any slot.
-  const recorded = new Set<string>()
-  let hasUnboundSnapshot = false
-  for (const row of rows) {
-    const executionId = row.executionId?.trim()
-    if (!executionId) {
-      hasUnboundSnapshot = true
-      continue
-    }
-    const key = measurementSlotKey(executionId, row.provider)
-    if (expected.has(key)) recorded.add(key)
-  }
-
+  const recorded = recordedMeasurementSlots(expected, rows)
   return {
     planned: true,
     readable: true,
     expected: [...expected.values()],
     missing: [...expected].filter(([key]) => !recorded.has(key)).map(([, slot]) => slot),
     executed: recorded.size,
-    hasUnboundSnapshot,
+    hasUnboundSnapshot: rows.length !== recorded.size,
   }
+}
+
+/** Each row must add a distinct expected key. A missing execution id, an
+ * unexpected key or a duplicate after normalization leaves an extra row. */
+export function recordedMeasurementSlots(expected: Pick<ReadonlySet<string>, 'has'>, rows: readonly SlotRow[]): Set<string> {
+  const recorded = new Set<string>()
+  for (const row of rows) {
+    const executionId = row.executionId?.trim()
+    if (!executionId) continue
+    const key = measurementSlotKey(executionId, row.provider)
+    if (expected.has(key)) recorded.add(key)
+  }
+  return recorded
 }
 
 export function measurementRunCompleteness(db: DatabaseClient, runId: string): MeasurementRunCompleteness {

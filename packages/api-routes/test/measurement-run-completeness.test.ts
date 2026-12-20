@@ -135,13 +135,32 @@ describe('measurementRunCompleteness', () => {
     })
   })
 
-  it('distinguishes an absent manifest from unreadable JSON in the same batch', () => {
+  it('skips unreadable manifests and extra answers while keeping planless and normalized matches in the batch', () => {
     const runId = 'r-planless'
     const sweep = { projectId, status: 'completed', createdAt: now }
+    const planned = { ...sweep, measurementManifest: {
+      schemaVersion: 1,
+      expectedSlots: [{ executionId: 'e1', queryText: 'widget pricing', provider: 'gemini', context: null }],
+    } }
     db.insert(runs).values([
       { ...sweep, id: runId },
       { ...sweep, id: 'json-null', measurementManifest: sql`'null'` },
       { ...sweep, id: 'truncated', measurementManifest: sql`'{"schemaVersion":'` },
+      { ...planned, id: 'normalized' },
+      { ...planned, id: 'duplicate' },
+      { ...planned, id: 'unexpected' },
+    ]).run()
+    // SQLite's slot index is case-sensitive. One mixed-case answer is valid.
+    const answer = {
+      measurementExecutionId: 'e1', provider: 'GEMINI', citationState: 'not-cited' as const,
+      citedDomains: [], competitorOverlap: [], createdAt: now,
+    }
+    db.insert(querySnapshots).values([
+      { ...answer, id: 'a', runId: 'normalized' },
+      { ...answer, id: 'b', runId: 'duplicate' },
+      { ...answer, id: 'c', runId: 'duplicate', provider: 'gemini', citationState: 'cited' },
+      { ...answer, id: 'd', runId: 'unexpected' },
+      { ...answer, id: 'e', runId: 'unexpected', provider: 'openai', citationState: 'cited' },
     ]).run()
 
     expect(measurementRunCompleteness(db, runId)).toEqual({
@@ -150,6 +169,10 @@ describe('measurementRunCompleteness', () => {
     expect.soft(measurementRunCompleteness(db, 'json-null')).toEqual({
       planned: true, executed: 0, expected: 0, complete: false,
     })
-    expect(incompleteMeasurementRuns(db, [runId, 'json-null', 'truncated'])).toEqual(new Set(['json-null', 'truncated']))
+    expect.soft(measurementRunCompleteness(db, 'duplicate')).toEqual({
+      planned: true, executed: 1, expected: 1, complete: false,
+    })
+    expect(incompleteMeasurementRuns(db, [runId, 'json-null', 'truncated', 'normalized', 'duplicate', 'unexpected']))
+      .toEqual(new Set(['json-null', 'truncated', 'duplicate', 'unexpected']))
   })
 })
