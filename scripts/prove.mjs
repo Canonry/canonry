@@ -15,6 +15,7 @@ import { locationHistoryProof } from './proofs/location-history.mjs'
 import { metricsProof } from './proofs/metrics.mjs'
 import { modelHistoryProof } from './proofs/model-history.mjs'
 import { modelKeyClaims } from './proofs/model-key.mjs'
+import { movementLemmas, movementProof } from './proofs/movement.mjs'
 import { numberClaims } from './proofs/numbers.mjs'
 import { orderClaims } from './proofs/order.mjs'
 import { readClaims } from './proofs/reads.mjs'
@@ -49,10 +50,11 @@ try {
   execFileSync(process.execPath, [compiler, 'gen', '--backend=dafny', 'rules.ts'], {
     cwd, stdio: 'inherit', env: { ...process.env, LSC_RUN_LOG: 'false' },
   })
-  const histories = [aggregationProof(), healthProof(), locationHistoryProof(), metricsProof(), modelHistoryProof(), streakProof(), transitionProof()].join('\n')
+  const histories = [aggregationProof(), healthProof(), locationHistoryProof(), metricsProof(), modelHistoryProof(), movementProof(), streakProof(), transitionProof()].join('\n')
   const inductive = [
     'CitationHistories', 'IndependentSignals', 'QueryHistories', 'ConsecutiveRuns', 'RunReduction', 'DuplicateAnswers', 'QueryTotals', 'MapReduction', 'GaugeInputs',
     'HealthPairCounts', 'HealthPartition', 'HealthProviderTotals', 'HealthRates', 'HealthTrends',
+    ...movementLemmas,
     'AnswerKeys', 'TransitionBaseline', 'CitationEvents',
     'TimelineBaselines', 'TimelinePoints', 'TimelineScopes', 'ModelBaselines', 'ModelChanges',
     'StreakPrefixes', 'CitationStreak', 'MentionStreak',

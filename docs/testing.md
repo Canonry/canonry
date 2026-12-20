@@ -135,6 +135,11 @@ gain, loss, first citation, pickup, last URL and deduplication update. Location
 must match at both run and snapshot level. Keys assume standard JSON tuple
 encoding. The regression fixture exercises real strings containing colons.
 
+The [movement proofs](../scripts/proofs/movement.dfy) compare the gained
+and lost query sets with the measured intersection, including changed baskets
+and missing labels. A first sweep has no losses. Mention movement can include
+sourceless answers. Native sorting and route selection stay in runtime checks.
+
 The [health proofs](../scripts/proofs/health.dfy) partition answers by provider,
 compare the measured and total populations, and check the final two rates
 used for each trend. They check division and subtraction operands and order.
