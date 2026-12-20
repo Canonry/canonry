@@ -1,9 +1,10 @@
-import { describe, it, beforeAll, afterAll, expect, vi } from 'vitest'
+import { describe, it, beforeAll, beforeEach, afterAll, expect, vi } from 'vitest'
 import crypto from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import { type DatabaseClient, runs } from '@canonry/canonry-db'
 import { startServer } from './helpers/cli-server.js'
 import type { ApiClient } from '../src/client.js'
+import { JobRunner } from '../src/job-runner.js'
 import { invokeCli } from './cli-test-utils.js'
 
 beforeAll(() => { vi.stubEnv('CI', '1') })
@@ -173,11 +174,18 @@ describe('run submissions', () => {
   let client: ApiClient
   let db: DatabaseClient
 
+  // The route persists the submission before dispatch. Provider retries would
+  // outlive the request and hit the next suite's fetch handler.
+  beforeEach(() => {
+    const dispatch = vi.spyOn(JobRunner.prototype, 'executeRun').mockResolvedValue(undefined)
+    return () => { dispatch.mockRestore() }
+  })
+
   startServer(async context => {
     client = context.client
     db = context.db
     await seedProject(client)
-  }, { providers: { gemini: { apiKey: 'test-key' } }, isolated: true })
+  }, { providers: { gemini: { apiKey: 'test-key' } } })
 
   it('forwards repeatable --query flags as a queries[] body field', async () => {
     await client.appendQueries('test-proj', ['alpha', 'beta', 'gamma'])

@@ -12,6 +12,7 @@ vi.mock('recharts', () => {
     ResponsiveContainer: passthrough,
     ComposedChart: passthrough,
     Line: () => null,
+    ReferenceLine: () => null,
     XAxis: () => null,
     YAxis: () => null,
     Tooltip: () => null,

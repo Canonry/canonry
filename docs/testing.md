@@ -73,14 +73,13 @@ Lower limits when the check reports savings. If new coverage needs more work,
 edit the JSON and explain the old limit, new limit and risk in the PR.
 
 CPU seconds only warn. The reporter sums worker CPU from file setup through
-teardown, excluding the parent process. The saved run at `48e03a128` lacked
-per-file CPU and case counts. The initial CPU limits use summed file elapsed
-times as estimates. The initial case limits reflect the current test inventory.
+teardown, excluding the parent process. The initial limits use the first
+instrumented run, rounded up to hundredths of a second per project.
 
 File time includes setup and collection. A new file over 2 seconds or a
 listed file growing by more than 50% triggers a warning. Only a file over
 20 seconds fails with `TEST_FILE_TOO_SLOW`. The ceiling allows 50% growth
-above the slowest saved file (13.143 seconds), rounded up.
+above the slowest saved file from `48e03a128` (13.143 seconds), rounded up.
 
 ## Invariants and proofs
 
