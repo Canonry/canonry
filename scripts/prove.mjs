@@ -12,6 +12,7 @@ import { domClaims } from './proofs/dom.mjs'
 import { scalarClaims } from './proofs/ecmascript.mjs'
 import { locationHistoryProof } from './proofs/location-history.mjs'
 import { metricsProof } from './proofs/metrics.mjs'
+import { modelKeyClaims } from './proofs/model-key.mjs'
 import { numberClaims } from './proofs/numbers.mjs'
 import { orderClaims } from './proofs/order.mjs'
 import { readClaims } from './proofs/reads.mjs'
@@ -33,7 +34,7 @@ const verifier = dafny()
 const refinements = scalarClaims(program, rules)
 console.log(`[prove] ${refinements.length} JS numeric refinements`)
 proveEquivalences(verifier, [
-  ...dashboardModeClaims(), ...domClaims(), ...numberClaims(), ...orderClaims(), ...refinements,
+  ...dashboardModeClaims(), ...domClaims(), ...modelKeyClaims(), ...numberClaims(), ...orderClaims(), ...refinements,
   ...readClaims(), ...referralClaims(), ...trafficPathClaims(), ...trafficCursorClaims(),
 ])
 const compiler = fileURLToPath(new URL('../node_modules/lemmascript/tools/dist/lsc.js', import.meta.url))
