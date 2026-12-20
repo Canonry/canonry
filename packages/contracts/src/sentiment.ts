@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { parseDecimalInteger } from './decimal-integer.js'
 import { wilsonInterval } from './statistics.js'
 import { formatPercent } from './formatting.js'
 import { fraction, RatioUnits, roundRatio } from './ratio-unit.js'
@@ -13,6 +14,10 @@ export const SENTIMENT_INTERVAL_LIMITATION = 'Wilson 95% intervals assume indepe
 const id = z.string().trim().min(1).max(256)
 const count = z.number().int().nonnegative()
 const runIds = z.preprocess(value => typeof value === 'string' ? [value] : value, z.array(id).min(1).max(100))
+const revision = z.preprocess(
+  value => typeof value === 'string' ? parseDecimalInteger(value) : value,
+  z.number({ error: 'Expected a positive integer revision' }).int().positive(),
+)
 const rate = fraction(z.number().min(0).max(1)).nullable()
 export const sentimentOutcomeSchema = z.enum([
   'favorable', 'mixed', 'unfavorable', 'factual', 'subject-not-mentioned', 'wrong-subject', 'ambiguous-subject',
@@ -128,7 +133,7 @@ export const storedSentimentClassifierOutputSchema = z.preprocess(value => typeo
 export type SentimentClassifierOutput = z.infer<typeof sentimentClassifierOutputSchema>
 export interface SentimentClassifier { classify(input: SentimentClassifierInput, options?: { signal?: AbortSignal }): Promise<SentimentClassifierOutput> }
 const sentimentSelectionBaseSchema = z.object({
-  runId: id.optional(), runIds: runIds.optional(), revision: z.coerce.number().int().positive().optional(), mode: z.enum(['auto', 'simple', 'advanced']).default('auto'),
+  runId: id.optional(), runIds: runIds.optional(), revision: revision.optional(), mode: z.enum(['auto', 'simple', 'advanced']).default('auto'),
   queryClass: z.enum(['branded', 'non-brand']).default('branded'), scope: z.enum(['project', 'property', 'group', 'market']).default('project'),
   queryId: id.optional(), scopeKey: id.optional(), marketKey: id.optional(), provider: id.optional(), model: id.optional(), location: z.string().min(1).optional(), evaluationDefinitionId: id.optional(),
   /** Exact frozen Advanced execution node of the selected query. Identity: it narrows the assessed population. */
