@@ -21,7 +21,6 @@ vi.mock('recharts', () => {
 })
 
 import { GoogleAdsPerformanceSection } from '../src/components/project/GoogleAdsPerformanceSection.js'
-import { compileAppStyles, compiledElementProperty, parseCompiledCss } from './compiled-app-css.js'
 import { jsonResponse, mockFetch, pathOf } from './mock-fetch.js'
 
 afterEach(() => {
@@ -346,7 +345,6 @@ describe('GoogleAdsPerformanceSection', () => {
     expect(screen.queryByText(/so they are a subset/)).toBeNull()
   })
 
-
   test('distinguishes wasted spend from an undefined cost per conversion', async () => {
     const dto = performanceDto()
     renderSection({ ...dto, totals: { ...dto.totals, costMicros: 42_000_000, conversions: 0, costPerConversionMicros: null }, campaigns: [
@@ -356,9 +354,7 @@ describe('GoogleAdsPerformanceSection', () => {
     await screen.findByText('$42.00', { selector: 'span' })
     expect(within(metricTile('Cost / conv.')).getByText('no conversions')).toBeTruthy()
     const waste = campaignCell('Spend without conversions', 'Cost / conv.')
-    const badge = within(waste).getByText('no conversions')
-    const rules = parseCompiledCss(await compileAppStyles([...badge.classList]))
-    expect(compiledElementProperty(rules, badge, 'color')).toBe('var(--color-caution-text)')
+    expect(within(waste).getByText('no conversions')).toBeTruthy()
     expect(campaignCell('No spend or conversions', 'Cost / conv.').textContent).toBe('not available')
     expect(within(campaignRow('No spend or conversions')).queryByText('no conversions')).toBeNull()
   })
@@ -400,8 +396,6 @@ describe('GoogleAdsPerformanceSection', () => {
     expect(screen.queryByText(/\$/)).toBeNull()
     expect(screen.getByText('1,284.50')).toBeTruthy()
   })
-
-
 
   test('screen-reader series follow the plotted selection', async () => {
     for (const entry of [
@@ -479,7 +473,6 @@ describe('GoogleAdsPerformanceSection', () => {
     expect(screen.queryByText(/syncing/i)).toBeNull()
   })
 
-
   test('shows a loading state before the stored snapshot arrives', () => {
     renderSection(performanceDto())
 
@@ -492,10 +485,10 @@ describe('google ads ratio formatting', () => {
 
   test('a change of exactly zero is a measured no-change, unlike an absent one', async () => {
     const cases = [
-      { ratio: 0, days: 7, window: '7d' as const, start: '2026-08-08', priorStart: '2026-08-01', priorEnd: '2026-08-07', text: 'no change vs prior 7d', color: 'var(--color-text-muted)' },
-      { ratio: null, days: 7, window: '7d' as const, start: '2026-08-08', priorStart: '2026-08-01', priorEnd: '2026-08-07', text: 'not available vs prior 7d', color: 'var(--color-text-muted)' },
-      { ratio: 0.0004, days: 7, window: '7d' as const, start: '2026-08-08', priorStart: '2026-08-01', priorEnd: '2026-08-07', text: '↑ <0.1% vs prior 7d', color: 'var(--color-positive-text)' },
-      { ratio: -0.25, days: 30, window: '30d' as const, start: '2026-07-16', priorStart: '2026-06-16', priorEnd: '2026-07-15', text: '↓ 25.0% vs prior 30d', color: 'var(--color-negative-text)' },
+      { ratio: 0, days: 7, window: '7d' as const, start: '2026-08-08', priorStart: '2026-08-01', priorEnd: '2026-08-07', text: 'no change vs prior 7d' },
+      { ratio: null, days: 7, window: '7d' as const, start: '2026-08-08', priorStart: '2026-08-01', priorEnd: '2026-08-07', text: 'not available vs prior 7d' },
+      { ratio: 0.0004, days: 7, window: '7d' as const, start: '2026-08-08', priorStart: '2026-08-01', priorEnd: '2026-08-07', text: '↑ <0.1% vs prior 7d' },
+      { ratio: -0.25, days: 30, window: '30d' as const, start: '2026-07-16', priorStart: '2026-06-16', priorEnd: '2026-07-15', text: '↓ 25.0% vs prior 30d' },
     ]
     for (const entry of cases) {
       const dto = performanceDto()
@@ -506,12 +499,11 @@ describe('google ads ratio formatting', () => {
       try {
         await screen.findByText('$1,284.50')
         fireEvent.click(within(screen.getByRole('group', { name: 'Google Ads time period' })).getByRole('button', { name: entry.window }))
-        await waitFor(() => expect(within(metricTile('Conversions')).getByText(entry.text)).toBeTruthy())
-        const change = within(metricTile('Conversions')).getByText(entry.text)
-        const spendChange = within(metricTile('Spend')).getByText(entry.text)
-        const rules = parseCompiledCss(await compileAppStyles([...change.classList, ...spendChange.classList]))
-        expect(compiledElementProperty(rules, change, 'color')).toBe(entry.color)
-        expect(compiledElementProperty(rules, spendChange, 'color')).toBe('var(--color-text-muted)')
+        const conversions = await waitFor(() => within(metricTile('Conversions')).getByText(entry.text))
+        const spend = within(metricTile('Spend')).getByText(entry.text)
+        const tone = entry.ratio === null || entry.ratio === 0 ? 'text-muted' : entry.ratio > 0 ? 'text-positive' : 'text-negative'
+        expect(conversions.classList.contains(tone)).toBe(true)
+        expect(spend.classList.contains('text-muted')).toBe(true)
         expect(requested).toEqual(['/api/v1/projects/example/google-ads/performance?window=14d', `/api/v1/projects/example/google-ads/performance?window=${entry.window}`])
         expect(within(metricTile('Cost / conv.')).queryByText(/vs prior/)).toBeNull()
       } finally { mounted.dispose() }

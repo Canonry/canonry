@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { parseSourceFile } from '../../../test-setup/typescript.js'
 import { REGISTERED_CLI_COMMANDS } from '../src/cli-commands.js'
 import { commandUsage } from '../src/cli-dispatch.js'
-import { usageForms, usageShape } from './helpers/cli-usage-shape.js'
+import { usageForms } from './helpers/cli-usage-shape.js'
 
 /**
  * A USAGE LINE SHOWS EVERY OPTION AND POSITIONAL THE COMMAND CANNOT RUN WITHOUT AS REQUIRED.
@@ -662,54 +662,6 @@ describe('CLI usage lines show what each command requires', () => {
     expect(requirementsOf('agent.conversations.list')).not.toContain('--id')
     expect(requirementsOf('query.workspace')).not.toContain('positional 2')
     expect(requirementsOf('traffic.connect.cloudflare')).not.toContain('--zone-id')
-  })
-
-  it('reads a usage line with several forms one form at a time', () => {
-    const spec = {
-      path: ['demo', 'thing'],
-      usage: 'canonry demo thing <project> --id <id>\n       canonry demo thing --all',
-      options: { id: { type: 'string' }, all: { type: 'boolean' } },
-      run: () => undefined,
-    } satisfies CliCommandSpec
-    // Read as one line, the second line's words counted as positionals and its
-    // options as required, which hid each of these from the check.
-    expect(() => usageShape(spec)).toThrow(/usageForms/)
-    expect(declares(spec, { options: ['id'] })).toBe(false)
-    expect(declares(spec, { positional: 0 })).toBe(false)
-    expect(declares(spec, { positional: 1 })).toBe(false)
-    expect(declares({ ...spec, usage: 'canonry demo thing <project> --id <id>\n       canonry demo thing <project> --all --id <id>' }, { options: ['id'] })).toBe(true)
-  })
-
-  it('splits a usage line into forms only outside groups', () => {
-    const spec = (usage: string) => ({
-      path: ['demo', 'thing'],
-      usage,
-      options: { all: { type: 'boolean' }, 'node-key': { type: 'string' }, url: { type: 'string' } },
-      run: () => undefined,
-    } satisfies CliCommandSpec)
-    // Inside a group, `<key>|--url` separates two options of one choice.
-    expect(usageForms(spec('canonry demo thing <project> (--node-key <key>|--url <url>)'))).toEqual([
-      { required: 1, optional: 0, variadic: false, requiredOptions: [], oneOf: [['node-key', 'url']] },
-    ])
-    // Outside one, `--all` stands in for the positional.
-    expect(usageForms(spec('canonry demo thing <project|--all>')).map(form => [form.required, form.requiredOptions])).toEqual([[1, []], [0, ['all']]])
-  })
-
-  it('reads a group of alternatives as one choice the command must accept in full', () => {
-    const spec = (usage: string) => ({
-      path: ['demo', 'thing'],
-      usage,
-      options: { a: { type: 'string' }, b: { type: 'boolean' }, c: { type: 'string' } },
-      run: () => undefined,
-    } satisfies CliCommandSpec)
-    const either = { options: ['a', 'b'] }
-    expect(declares(spec('canonry demo thing (--a <x> | --b)'), either)).toBe(true)
-    expect(declares(spec('canonry demo thing (--a <x> | --b)...'), either)).toBe(true)
-    expect(declares(spec('canonry demo thing --a <x> [--b]'), either)).toBe(true)
-    // `--c` alone is refused, so a group that offers it promises too much.
-    expect(declares(spec('canonry demo thing (--a <x> | --b | --c <y>)'), either)).toBe(false)
-    expect(declares(spec('canonry demo thing (--a <x> | --c <y>)'), either)).toBe(false)
-    expect(declares(spec('canonry demo thing [--a <x>] [--b]'), either)).toBe(false)
   })
 
   it('shows every requirement as required in the usage line', () => {

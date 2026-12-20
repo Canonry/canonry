@@ -352,84 +352,34 @@ describe('Backlinks routes', () => {
     })
   })
 
-  describe('GET /backlinks/syncs/latest', () => {
+  describe('GET /backlinks/syncs and /backlinks/syncs/latest', () => {
     it('returns null when no sync exists', async () => {
       const res = await app.inject({ method: 'GET', url: '/backlinks/syncs/latest' })
       expect(res.statusCode).toBe(200)
       expect(res.json()).toBeNull()
     })
 
-    it('returns the most recent sync row', async () => {
-      const now = new Date().toISOString()
-      db.insert(ccReleaseSyncs).values({
-        id: 'old', release: 'cc-main-2025-oct-nov-dec', status: 'ready',
-        createdAt: '2025-12-01T00:00:00.000Z', updatedAt: '2025-12-01T00:00:00.000Z',
-      }).run()
-      db.insert(ccReleaseSyncs).values({
-        id: 'new', release: 'cc-main-2026-jan-feb-mar', status: 'ready',
-        createdAt: now, updatedAt: now,
-      }).run()
-      const res = await app.inject({ method: 'GET', url: '/backlinks/syncs/latest' })
-      expect(res.statusCode).toBe(200)
-      const body = res.json() as { id: string; release: string }
-      expect(body.id).toBe('new')
-      expect(body.release).toBe('cc-main-2026-jan-feb-mar')
-    })
-
-    it('orders by updatedAt so a re-queued older release wins over an untouched newer one', async () => {
-      db.insert(ccReleaseSyncs).values({
-        id: 'requeued',
-        release: 'cc-main-2025-oct-nov-dec',
-        status: 'downloading',
-        createdAt: '2025-12-01T00:00:00.000Z',
-        updatedAt: '2026-04-01T00:00:00.000Z',
-      }).run()
-      db.insert(ccReleaseSyncs).values({
-        id: 'stale',
-        release: 'cc-main-2026-jan-feb-mar',
-        status: 'ready',
-        createdAt: '2026-03-01T00:00:00.000Z',
-        updatedAt: '2026-03-01T00:00:00.000Z',
-      }).run()
-      const res = await app.inject({ method: 'GET', url: '/backlinks/syncs/latest' })
-      const body = res.json() as { id: string }
-      expect(body.id).toBe('requeued')
-    })
-  })
-
-  describe('GET /backlinks/syncs', () => {
-    it('returns syncs ordered newest first', async () => {
-      db.insert(ccReleaseSyncs).values({
-        id: 'a', release: 'cc-main-2025-oct-nov-dec', status: 'ready',
-        createdAt: '2025-12-01T00:00:00.000Z', updatedAt: '2025-12-01T00:00:00.000Z',
-      }).run()
-      db.insert(ccReleaseSyncs).values({
-        id: 'b', release: 'cc-main-2026-jan-feb-mar', status: 'ready',
-        createdAt: '2026-03-01T00:00:00.000Z', updatedAt: '2026-03-01T00:00:00.000Z',
-      }).run()
-      const res = await app.inject({ method: 'GET', url: '/backlinks/syncs' })
-      const body = res.json() as Array<{ id: string }>
-      expect(body.map((r) => r.id)).toEqual(['b', 'a'])
-    })
-
-    it('orders by updatedAt DESC so requeued syncs surface ahead of untouched newer rows', async () => {
-      db.insert(ccReleaseSyncs).values({
-        id: 'requeued',
-        release: 'cc-main-2025-oct-nov-dec',
-        status: 'downloading',
-        createdAt: '2025-12-01T00:00:00.000Z',
-        updatedAt: '2026-04-01T00:00:00.000Z',
-      }).run()
-      db.insert(ccReleaseSyncs).values({
-        id: 'untouched',
-        release: 'cc-main-2026-jan-feb-mar',
-        status: 'ready',
-        createdAt: '2026-03-01T00:00:00.000Z',
-        updatedAt: '2026-03-01T00:00:00.000Z',
-      }).run()
-      const res = await app.inject({ method: 'GET', url: '/backlinks/syncs' })
-      const body = res.json() as Array<{ id: string }>
-      expect(body.map((r) => r.id)).toEqual(['requeued', 'untouched'])
+    it('orders the list and latest read by update time, including requeued releases', async () => {
+      db.insert(ccReleaseSyncs).values([
+        {
+          id: 'old', release: 'cc-main-2025-jul-aug-sep', status: 'ready',
+          createdAt: '2025-09-01T00:00:00.000Z', updatedAt: '2025-09-01T00:00:00.000Z',
+        },
+        {
+          id: 'requeued', release: 'cc-main-2025-oct-nov-dec', status: 'downloading',
+          createdAt: '2025-12-01T00:00:00.000Z', updatedAt: '2026-04-01T00:00:00.000Z',
+        },
+        {
+          id: 'untouched', release: 'cc-main-2026-jan-feb-mar', status: 'ready',
+          createdAt: '2026-03-01T00:00:00.000Z', updatedAt: '2026-03-01T00:00:00.000Z',
+        },
+      ]).run()
+      const latest = await app.inject({ method: 'GET', url: '/backlinks/syncs/latest' })
+      expect(latest.statusCode).toBe(200)
+      expect(latest.json()).toMatchObject({ id: 'requeued', release: 'cc-main-2025-oct-nov-dec' })
+      const list = await app.inject({ method: 'GET', url: '/backlinks/syncs' })
+      expect(list.statusCode).toBe(200)
+      expect(list.json().map((row: { id: string }) => row.id)).toEqual(['requeued', 'untouched', 'old'])
     })
   })
 
@@ -693,12 +643,18 @@ describe('Backlinks routes', () => {
         id: crypto.randomUUID(), projectId: 'p1',
         releaseSyncId: 'sync-1', release: 'cc-main-2026-jan-feb-mar',
         targetDomain: 'roots.io',
-        totalLinkingDomains: 5, totalHosts: 41_360, top10HostsShare: '0.999900',
+        totalLinkingDomains: 11, totalHosts: 41_600, top10HostsShare: '0.999900',
         queriedAt: now, createdAt: now,
       }).run()
       const rows: Array<[string, number]> = [
         ['google.com', 41_000],
         ['scholar.google.com', 200],
+        ['Translate.Google.com', 60],
+        ['a.b.c.google.com', 40],
+        ['webcache.googleusercontent.com', 30],
+        ['bing.com', 20],
+        ['archive.org', 10],
+        ['archive-org.net', 10],
         ['notgoogle.com', 80],
         ['news-publication.example', 100],
         ['industry-blog.example', 50],
@@ -726,16 +682,17 @@ describe('Backlinks routes', () => {
         }
         rows: Array<{ linkingDomain: string; numHosts: number }>
       }
-      expect(body.total).toBe(3)
+      expect(body.total).toBe(4)
       expect(body.rows.map((r) => r.linkingDomain)).toEqual([
         'news-publication.example',
         'notgoogle.com',
         'industry-blog.example',
+        'archive-org.net',
       ])
-      expect(body.summary.totalLinkingDomains).toBe(3)
-      expect(body.summary.totalHosts).toBe(230)
-      expect(body.summary.excludedLinkingDomains).toBe(2)
-      expect(body.summary.excludedHosts).toBe(41_200)
+      expect(body.summary.totalLinkingDomains).toBe(4)
+      expect(body.summary.totalHosts).toBe(240)
+      expect(body.summary.excludedLinkingDomains).toBe(7)
+      expect(body.summary.excludedHosts).toBe(41_360)
     })
   })
 

@@ -50,11 +50,7 @@ function buildApp() {
   return { app, db, tmpDir }
 }
 
-/**
- * Eight dimensioned rows over four distinct pages and four dates. Every page is
- * split across two (date, query) rows so a JS-side aggregation and a SQL-side
- * `GROUP BY page` are distinguishable: correct output is 4 rows, not 8.
- */
+// Every page spans two (date, query) rows.
 const DIMENSIONED_ROWS = [
   { page: '/a', date: '2026-06-01', query: 'q1', clicks: 250, impressions: 12_000 },
   { page: '/a', date: '2026-06-15', query: 'q2', clicks: 150, impressions: 8_000 },
@@ -82,7 +78,7 @@ interface TopPagesBody {
   totalsSource: 'property-daily'
 }
 
-describe('googleRoutes: GET /projects/:name/google/gsc/top-pages', () => {
+describe('Google Search Console page rankings and property totals', () => {
   let context: ReturnType<typeof buildApp>
   let projectId: string
 
@@ -149,17 +145,7 @@ describe('googleRoutes: GET /projects/:name/google/gsc/top-pages', () => {
     }
   }
 
-  it('confirms the fixture reproduces the real dimensioned-vs-property disagreement', () => {
-    const summedClicks = DIMENSIONED_ROWS.reduce((n, r) => n + r.clicks, 0)
-    const summedImpressions = DIMENSIONED_ROWS.reduce((n, r) => n + r.impressions, 0)
-    expect({ clicks: summedClicks, impressions: summedImpressions }).toEqual(DIMENSIONED_SUM)
-
-    const propertyClicks = PROPERTY_DAILY_ROWS.reduce((n, r) => n + r.clicks, 0)
-    const propertyImpressions = PROPERTY_DAILY_ROWS.reduce((n, r) => n + r.impressions, 0)
-    expect({ clicks: propertyClicks, impressions: propertyImpressions }).toEqual(PROPERTY_ACTUAL)
-  })
-
-  it('ranks pages by summed clicks descending', async () => {
+  it('ranks distinct pages by clicks without inventing property totals from page sums', async () => {
     const res = await context.app.inject({ method: 'GET', url: '/projects/pages/google/gsc/top-pages' })
     expect(res.statusCode).toBe(200)
     const body = res.json() as TopPagesBody
@@ -167,16 +153,7 @@ describe('googleRoutes: GET /projects/:name/google/gsc/top-pages', () => {
     expect(body.rows.map((r) => r.clicks)).toEqual([400, 250, 100, 42])
     expect(body.rows.map((r) => r.impressions)).toEqual([20_000, 15_000, 8_000, 2_266])
     expect(body.rows[0]!.ctr).toBe(400 / 20_000)
-  })
-
-  it('aggregates in SQL: never returns more rows than there are distinct pages', async () => {
-    const res = await context.app.inject({ method: 'GET', url: '/projects/pages/google/gsc/top-pages' })
-    const body = res.json() as TopPagesBody
-    const distinctPages = new Set(DIMENSIONED_ROWS.map((r) => r.page)).size
-    expect(distinctPages).toBe(4)
-    expect(DIMENSIONED_ROWS.length).toBe(8)
-    expect(body.rows.length).toBe(distinctPages)
-    expect(new Set(body.rows.map((r) => r.page)).size).toBe(body.rows.length)
+    expect(body.totals).toBeNull()
   })
 
   it('respects startDate and endDate', async () => {
@@ -214,25 +191,10 @@ describe('googleRoutes: GET /projects/:name/google/gsc/top-pages', () => {
       complete: true,
     })
 
-    // The regression guard: the dimensioned sum is 31% under on clicks and 30%
-    // over on impressions. Neither figure may appear as a total.
-    expect(body.totals!.clicks).not.toBe(DIMENSIONED_SUM.clicks)
-    expect(body.totals!.impressions).not.toBe(DIMENSIONED_SUM.impressions)
     const rankedClicks = body.rows.reduce((n, r) => n + r.clicks, 0)
     const rankedImpressions = body.rows.reduce((n, r) => n + r.impressions, 0)
     expect(rankedClicks).toBe(DIMENSIONED_SUM.clicks)
     expect(rankedImpressions).toBe(DIMENSIONED_SUM.impressions)
-    expect(body.totals!.clicks).not.toBe(rankedClicks)
-    expect(body.totals!.impressions).not.toBe(rankedImpressions)
-  })
-
-  it('returns null totals rather than falling back to the dimensioned sum', async () => {
-    // No gsc_daily_totals rows at all. The honest answer is "no property-level
-    // total available", not the plausible-but-wrong dimensioned sum.
-    const res = await context.app.inject({ method: 'GET', url: '/projects/pages/google/gsc/top-pages' })
-    const body = res.json() as TopPagesBody
-    expect(body.rows.length).toBe(4)
-    expect(body.totals).toBeNull()
   })
 
   it('scopes totals to the requested window', async () => {
@@ -281,85 +243,13 @@ describe('googleRoutes: GET /projects/:name/google/gsc/top-pages', () => {
     const res = await context.app.inject({ method: 'GET', url: '/projects/nope/google/gsc/top-pages' })
     expect(res.statusCode).toBe(404)
   })
-})
-
-describe('GSC read paths never report a dimensioned sum as a total', () => {
-  let context: ReturnType<typeof buildApp>
-  let projectId: string
-
-  beforeEach(async () => {
-    context = buildApp()
-    await context.app.ready()
-    projectId = crypto.randomUUID()
-    const now = '2026-07-01T00:00:00.000Z'
-    context.db.insert(projects).values({
-      id: projectId,
-      name: 'pages',
-      displayName: 'Pages',
-      canonicalDomain: 'pages.example.com',
-      country: 'US',
-      language: 'en',
-      createdAt: now,
-      updatedAt: now,
-    }).run()
-    const syncRunId = crypto.randomUUID()
-    context.db.insert(runs).values({
-      id: syncRunId,
-      projectId,
-      kind: 'gsc-sync',
-      status: 'completed',
-      trigger: 'manual',
-      createdAt: now,
-    }).run()
-    for (const row of DIMENSIONED_ROWS) {
-      context.db.insert(gscSearchData).values({
-        id: crypto.randomUUID(),
-        projectId,
-        syncRunId,
-        date: row.date,
-        query: row.query,
-        page: row.page,
-        country: 'usa',
-        device: 'DESKTOP',
-        clicks: row.clicks,
-        impressions: row.impressions,
-        ctr: '0.1',
-        position: '3',
-        createdAt: now,
-      }).run()
-    }
-    for (const row of PROPERTY_DAILY_ROWS) {
-      context.db.insert(gscDailyTotals).values({
-        id: crypto.randomUUID(),
-        projectId,
-        date: row.date,
-        clicks: row.clicks,
-        impressions: row.impressions,
-        position: '5',
-        createdAt: now,
-      }).run()
-    }
-  })
-
-  afterEach(async () => {
-    await context.app.close()
-    fs.rmSync(context.tmpDir, { recursive: true, force: true })
-  })
 
   it('performance/daily reports the property-level total', async () => {
+    seedPropertyDaily()
     const res = await context.app.inject({ method: 'GET', url: '/projects/pages/google/gsc/performance/daily' })
     const body = res.json() as { totals: { clicks: number; impressions: number } }
     expect(body.totals.clicks).toBe(PROPERTY_ACTUAL.clicks)
     expect(body.totals.impressions).toBe(PROPERTY_ACTUAL.impressions)
-    expect(body.totals.clicks).not.toBe(DIMENSIONED_SUM.clicks)
-    expect(body.totals.impressions).not.toBe(DIMENSIONED_SUM.impressions)
-  })
-
-  it('top-pages reports the property-level total', async () => {
-    const res = await context.app.inject({ method: 'GET', url: '/projects/pages/google/gsc/top-pages' })
-    const body = res.json() as TopPagesBody
-    expect(body.totals!.clicks).toBe(PROPERTY_ACTUAL.clicks)
-    expect(body.totals!.impressions).toBe(PROPERTY_ACTUAL.impressions)
   })
 
   it('performance reports a row count but never a clicks or impressions total', async () => {
@@ -368,10 +258,11 @@ describe('GSC read paths never report a dimensioned sum as a total', () => {
     // it computed would be wrong twice over (under on clicks, over on
     // impressions). `totalMatching` is a ROW COUNT, not a metric, and is the
     // whole point of the envelope, so it is expected here.
+    seedPropertyDaily()
     const res = await context.app.inject({ method: 'GET', url: '/projects/pages/google/gsc/performance' })
     const body = res.json() as Record<string, unknown>
     expect(Array.isArray(body.rows)).toBe(true)
-    expect(typeof body.totalMatching).toBe('number')
+    expect(body.totalMatching).toBe(8)
     expect(body).not.toHaveProperty('totals')
     // Belt and braces: nothing in the envelope may equal the dimensioned sum.
     const values = Object.values(body).filter((v) => typeof v === 'number')

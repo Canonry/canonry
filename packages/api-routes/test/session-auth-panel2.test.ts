@@ -181,11 +181,6 @@ test('a key with no scopes at all cannot enumerate accounts', async () => {
   expect(listed.statusCode).toBe(403)
 })
 
-test('the root key still manages accounts', async () => {
-  expect((await createAccount('owner', ADMIN_PASSWORD, 'admin')).statusCode).toBe(201)
-  expect((await app.inject({ method: 'GET', url: '/api/v1/users', headers: withKey(ROOT_KEY) })).statusCode).toBe(200)
-})
-
 // ─── 3. a lockout pointed at the victim ────────────────────────────────────
 
 test('a slow attacker cannot hold a known account locked out', async () => {

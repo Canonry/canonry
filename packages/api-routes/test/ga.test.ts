@@ -1515,14 +1515,15 @@ describe('GA4 routes', () => {
       expect(wideBody.aiSharePct).toBe(10)
       expect(wideBody.directSharePct).toBe(percentOf(wideBody.totalDirectSessions, wideBody.totalSessions))
 
-      // The two windows disagree on every figure. That is what makes this
-      // fixture able to catch a mix: pairing either window's numerator with the
-      // other's denominator lands on none of the numbers asserted above.
-      expect(wideBody.totalSessions).not.toBe(body.totalSessions)
-      expect(wideBody.totalDirectSessions).not.toBe(body.totalDirectSessions)
-      expect(wideBody.directSharePct).not.toBe(body.directSharePct)
-      // The specific mix that shipped: 90d direct over the 30d total.
-      expect(Math.round((wideBody.totalDirectSessions / body.totalSessions) * 100)).toBe(70)
+      // An empty calendar range must never inherit the last sync's dates or users.
+      const empty = await app.inject({
+        method: 'GET',
+        url: '/api/v1/projects/window-share/ga/traffic?startDate=2027-01-01&endDate=2027-01-31',
+      })
+      expect(empty.statusCode).toBe(200)
+      expect(empty.json()).toMatchObject({
+        periodStart: '2027-01-01', periodEnd: '2027-01-31', totalSessions: 0, totalUsers: null,
+      })
 
       // ---- All/omitted: full retained history, never the latest sync window ----
       const all = await app.inject({
@@ -1660,70 +1661,11 @@ describe('GA4 routes', () => {
       // snapshot SUM (5625). If this assertion ever flips back to 5625, the
       // overcount bug is back.
       expect(body.totalUsers).toBe(4905)
-      expect(body.totalUsers).not.toBe(5625)
       expect(body.totalSessions).toBe(5625)
     } finally {
       db.delete(gaTrafficSnapshots).where(inArray(gaTrafficSnapshots.id, snapshotIds)).run()
       db.delete(gaTrafficWindowSummaries).where(eq(gaTrafficWindowSummaries.projectId, winProjectId)).run()
       credentials.delete('window-users')
-    }
-  })
-
-  it('GET /ga/traffic falls back to snapshot SUM when no windowed summary exists yet', async () => {
-    // Backwards-compatibility path: projects that haven't synced since the
-    // windowed-summary table was introduced still get a totals number — just
-    // the legacy (overcounted) one. New syncs replace it with the deduplicated
-    // value above.
-    const now = new Date().toISOString()
-    const today = now.slice(0, 10)
-    const projRes = await app.inject({
-      method: 'PUT',
-      url: '/api/v1/projects/window-fallback',
-      payload: {
-        displayName: 'Window Fallback',
-        canonicalDomain: 'window-fallback.example',
-        country: 'US',
-        language: 'en',
-      },
-    })
-    const fbProjectId = JSON.parse(projRes.payload).id
-
-    credentials.set('window-fallback', {
-      projectName: 'window-fallback',
-      propertyId: '222333',
-      clientEmail: 'sa@test.iam.gserviceaccount.com',
-      privateKey: 'fake-key',
-      createdAt: now,
-      updatedAt: now,
-    })
-
-    const snapshotId = crypto.randomUUID()
-    db.insert(gaTrafficSnapshots).values({
-      id: snapshotId,
-      projectId: fbProjectId,
-      date: today,
-      landingPage: '/legacy',
-      sessions: 80,
-      organicSessions: 30,
-      directSessions: 10,
-      users: 60,
-      syncedAt: now,
-    }).run()
-
-    try {
-      const res = await app.inject({
-        method: 'GET',
-        url: '/api/v1/projects/window-fallback/ga/traffic?window=30d',
-      })
-      expect(res.statusCode).toBe(200)
-      const body = JSON.parse(res.payload)
-      // No windowed summary row → fall back to SUM (single page here so no
-      // overcount risk).
-      expect(body.totalUsers).toBe(60)
-      expect(body.totalSessions).toBe(80)
-    } finally {
-      db.delete(gaTrafficSnapshots).where(eq(gaTrafficSnapshots.id, snapshotId)).run()
-      credentials.delete('window-fallback')
     }
   })
 

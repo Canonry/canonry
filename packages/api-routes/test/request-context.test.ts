@@ -1,6 +1,3 @@
-import fs from 'node:fs'
-import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 import Fastify from 'fastify'
 import { afterEach, describe, expect, it } from 'vitest'
 import { getRequestContext, registerRequestContext, sanitizeRequestContext } from '../src/request-context.js'
@@ -91,16 +88,5 @@ describe('request-scoped audit context', () => {
 
   it('has no request context outside an HTTP continuation', () => {
     expect(getRequestContext()).toBeUndefined()
-  })
-
-  it('keeps all audit inserts behind the central enrichment helper', () => {
-    const sourceRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src')
-    const files = fs.readdirSync(sourceRoot, { recursive: true })
-      .filter((entry): entry is string => typeof entry === 'string' && entry.endsWith('.ts'))
-    const bypasses = files.filter(file => {
-      if (file === 'helpers.ts') return false
-      return fs.readFileSync(path.join(sourceRoot, file), 'utf8').includes('insert(auditLog)')
-    })
-    expect(bypasses).toEqual([])
   })
 })

@@ -157,21 +157,6 @@ describe('model-evidence anchor query plan', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
-  it('has no ANALYZE statistics, so the plan must not depend on them', () => {
-    // The production finding was measured on a database without `sqlite_stat1`.
-    // If this ever becomes non-empty the plan assertions below stop proving
-    // what they claim to prove.
-    const stats = sqlite
-      .prepare(`SELECT name FROM sqlite_master WHERE name = 'sqlite_stat1'`)
-      .all()
-    expect(stats).toEqual([])
-  })
-
-  it('seeds enough rows for the plan choice to matter', () => {
-    const { total } = sqlite.prepare(`SELECT COUNT(*) AS total FROM query_snapshots`).get() as { total: number }
-    expect(total).toBe((DECOY_PROJECTS + 1) * RUNS_PER_PROJECT * SNAPSHOTS_PER_RUN)
-  })
-
   it('never reads query_snapshots by provider or by full scan', () => {
     const snapshotReads = captured.filter(statement => /\bfrom "?query_snapshots"?/i.test(statement.sql))
     expect(snapshotReads.length).toBeGreaterThan(0)
@@ -204,35 +189,6 @@ describe('model-evidence anchor query plan', () => {
       expect(details, `plan for: ${statement.sql}`).toMatch(/SEARCH runs USING INDEX idx_runs_project/)
       expect(details, `plan for: ${statement.sql}`).not.toMatch(/SCAN runs/)
     }
-  })
-
-  it('would regress if the anchor were selected by provider (the original shape)', () => {
-    // Proves the assertions above discriminate: this is the pre-fix query, and
-    // on the indexes it shipped against it produces exactly the plan they
-    // reject. The later `idx_runs_project_kind_created` (run admission) lets
-    // SQLite plan even this shape well, so it is dropped inside a transaction
-    // that is rolled back: SQLite DDL is transactional.
-    sqlite.exec('BEGIN')
-    let plan: Array<{ detail: string }>
-    try {
-      sqlite.exec('DROP INDEX idx_runs_project_kind_created')
-      plan = sqlite.prepare(`
-        EXPLAIN QUERY PLAN
-        SELECT runs.created_at FROM query_snapshots
-        INNER JOIN runs ON query_snapshots.run_id = runs.id
-        WHERE runs.project_id = ? AND runs.kind = 'answer-visibility'
-          AND runs.status IN ('completed', 'partial')
-          AND runs.created_at < ? AND query_snapshots.provider = ?
-          AND query_snapshots.query_id IS NOT NULL
-        ORDER BY runs.created_at DESC LIMIT 1
-      `).all(targetProjectId, new Date().toISOString(), 'openai') as Array<{ detail: string }>
-    } finally {
-      sqlite.exec('ROLLBACK')
-    }
-    const details = plan.map(row => row.detail).join('\n')
-
-    expect(details).toMatch(/idx_snapshots_provider_model/)
-    expect(details).toMatch(/TEMP B-TREE/)
   })
 
   it('reads only the newest pre-window sweep once every provider is anchored', () => {

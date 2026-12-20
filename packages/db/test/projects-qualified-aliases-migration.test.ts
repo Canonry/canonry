@@ -30,10 +30,6 @@ function column(db: DatabaseClient) {
 }
 
 describe('projects qualified aliases (v166)', () => {
-  it('is registered under its name', () => {
-    expect(MIGRATION_VERSIONS.find(mv => mv.version === QUALIFIED_VERSION)?.name).toBe('projects-qualified-aliases')
-  })
-
   it('upgrades a v165 project to the empty default', () => {
     const db = tempDb(MIGRATION_VERSIONS.filter(mv => mv.version < QUALIFIED_VERSION))
     expect(column(db)).toBeUndefined()

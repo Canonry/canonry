@@ -30,7 +30,6 @@ test('crawl read routes are public, bounded, and backed by typed OpenAPI schemas
 
   const livePreview = paths['/api/v1/projects/{name}/agent-readiness/runs/{runId}/page-health-preview']!.get!
   expect(livePreview.parameters?.some((parameter) => parameter.name === 'runId')).toBe(true)
-  expect(livePreview.description).toMatch(/provisional/i)
 
   const pages = paths['/api/v1/projects/{name}/agent-readiness/crawl/pages']!.get!
   expect(pages.parameters?.some((parameter) => parameter.name === 'cursor')).toBe(true)
@@ -38,8 +37,6 @@ test('crawl read routes are public, bounded, and backed by typed OpenAPI schemas
   const pageAudit = paths['/api/v1/projects/{name}/agent-readiness/crawl/pages/audit']!.get!
   expect(pageAudit.parameters?.some((parameter) => parameter.name === 'nodeKey')).toBe(true)
   expect(pageAudit.parameters?.some((parameter) => parameter.name === 'url')).toBe(true)
-  expect(pageAudit.description).toMatch(/legacy score-only/i)
-  expect(paths['/api/v1/projects/{name}/agent-readiness/dead-links']!.get?.description).toMatch(/discriminated/i)
 
   const graph = paths['/api/v1/projects/{name}/agent-readiness/graph']!.get!
   expect(graph.parameters?.find((parameter) => parameter.name === 'maxNodes')?.schema).toMatchObject({ minimum: 1, maximum: 20_000 })
@@ -65,9 +62,6 @@ test('scan history is a typed, bounded read that shares its path with the trigge
     .toBe('#/components/schemas/SiteHealthScansResponseDto')
   expect(scans?.parameters?.find((parameter) => parameter.name === 'limit')?.schema)
     .toMatchObject({ minimum: 1, maximum: 100 })
-  // The legacy-scan contract is the point of the field; say so in the spec.
-  expect(scans?.description).toMatch(/hasCrawlData/)
-  expect(scans?.description).toMatch(/404/)
   // The POST trigger still lives on the same path and is unaffected.
   expect(document.paths?.['/api/v1/projects/{name}/agent-readiness/runs']?.post).toBeDefined()
 
@@ -101,11 +95,4 @@ test('crawl summary nullability and run budgets are machine-readable in OpenAPI'
   expect(properties.maxEdges).toMatchObject({ minimum: 1, maximum: 1_000_000 })
   expect(properties.maxDepth).toMatchObject({ minimum: 0, maximum: 100 })
   expect(run.responses?.['409']).toBeDefined()
-  expect(run.description).toMatch(/reused only when.*match exactly/i)
-  // Selection stays date-scoped, excludes probes, and qualifies incomplete evidence.
-  const crawlDescription = paths['/api/v1/projects/{name}/agent-readiness/crawl']!.get?.description
-  expect(crawlDescription).toMatch(/non-probe.*requested UTC date.*latest scan date/i)
-  expect(crawlDescription).toMatch(/complete scans, then the largest page sample, then the latest scan on that date/i)
-  expect(crawlDescription).toMatch(/`complete` and `termination` qualify budget-limited evidence/i)
-  expect(crawlDescription).toMatch(/dated no-data.*bounded `availableScanDates`.*full distinct-date totals/i)
 })

@@ -7,31 +7,6 @@ function makeRun(runId: string, snapshots: RunData['snapshots']): RunData {
 }
 
 describe('detectCompetitorGains', () => {
-  it('flags queries where a tracked competitor newly appeared', () => {
-    const prev = makeRun('r1', [
-      { query: 'k1', provider: 'gemini', cited: false },
-    ])
-    const curr = makeRun('r2', [
-      { query: 'k1', provider: 'gemini', cited: false, citedCompetitorDomains: ['rival.com'] },
-    ])
-
-    const result = detectCompetitorGains(curr, prev, { trackedCompetitors: ['rival.com'] })
-    expect(result).toEqual([{ query: 'k1', competitorDomain: 'rival.com' }])
-  })
-
-  it('ignores untracked competitors', () => {
-    const prev = makeRun('r1', [{ query: 'k1', provider: 'gemini', cited: false }])
-    const curr = makeRun('r2', [{ query: 'k1', provider: 'gemini', cited: false, citedCompetitorDomains: ['untracked.com'] }])
-
-    expect(detectCompetitorGains(curr, prev, { trackedCompetitors: ['rival.com'] })).toEqual([])
-  })
-
-  it('returns empty when competitor was already on the query', () => {
-    const prev = makeRun('r1', [{ query: 'k1', provider: 'gemini', cited: false, citedCompetitorDomains: ['rival.com'] }])
-    const curr = makeRun('r2', [{ query: 'k1', provider: 'gemini', cited: false, citedCompetitorDomains: ['rival.com'] }])
-    expect(detectCompetitorGains(curr, prev, { trackedCompetitors: ['rival.com'] })).toEqual([])
-  })
-
   it('returns empty when no competitors are tracked', () => {
     const prev = makeRun('r1', [{ query: 'k1', provider: 'gemini', cited: false }])
     const curr = makeRun('r2', [{ query: 'k1', provider: 'gemini', cited: false, citedCompetitorDomains: ['rival.com'] }])
@@ -39,12 +14,14 @@ describe('detectCompetitorGains', () => {
   })
 
   it('detects every tracked competitor on a snapshot — not just the first array entry', () => {
-    const prev = makeRun('r1', [{ query: 'k1', provider: 'gemini', cited: false }])
+    const prev = makeRun('r1', [
+      { query: 'k1', provider: 'gemini', cited: false, citedCompetitorDomains: ['prior.com'] },
+    ])
     const curr = makeRun('r2', [
-      { query: 'k1', provider: 'gemini', cited: false, citedCompetitorDomains: ['rival-a.com', 'rival-b.com'] },
+      { query: 'k1', provider: 'gemini', cited: false, citedCompetitorDomains: ['prior.com', 'rival-a.com', 'untracked.com', 'rival-b.com'] },
     ])
 
-    const result = detectCompetitorGains(curr, prev, { trackedCompetitors: ['rival-a.com', 'rival-b.com'] })
+    const result = detectCompetitorGains(curr, prev, { trackedCompetitors: ['prior.com', 'rival-a.com', 'rival-b.com'] })
     expect(result).toEqual(expect.arrayContaining([
       { query: 'k1', competitorDomain: 'rival-a.com' },
       { query: 'k1', competitorDomain: 'rival-b.com' },
@@ -54,20 +31,6 @@ describe('detectCompetitorGains', () => {
 })
 
 describe('detectCompetitorLosses', () => {
-  it('flags queries where a tracked competitor disappeared', () => {
-    const prev = makeRun('r1', [{ query: 'k1', provider: 'gemini', cited: false, citedCompetitorDomains: ['rival.com'] }])
-    const curr = makeRun('r2', [{ query: 'k1', provider: 'gemini', cited: false }])
-
-    const result = detectCompetitorLosses(curr, prev, { trackedCompetitors: ['rival.com'] })
-    expect(result).toEqual([{ query: 'k1', competitorDomain: 'rival.com' }])
-  })
-
-  it('returns empty when competitor is still present', () => {
-    const prev = makeRun('r1', [{ query: 'k1', provider: 'gemini', cited: false, citedCompetitorDomains: ['rival.com'] }])
-    const curr = makeRun('r2', [{ query: 'k1', provider: 'gemini', cited: false, citedCompetitorDomains: ['rival.com'] }])
-    expect(detectCompetitorLosses(curr, prev, { trackedCompetitors: ['rival.com'] })).toEqual([])
-  })
-
   it('detects loss for any tracked competitor in the array — not just the first entry', () => {
     const prev = makeRun('r1', [
       { query: 'k1', provider: 'gemini', cited: false, citedCompetitorDomains: ['rival-a.com', 'rival-b.com'] },

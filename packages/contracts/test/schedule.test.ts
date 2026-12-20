@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { calendarRecurrenceSchema, isLegacyRefreshSchedule, nextScheduleUpdatedAt, schedulableRunKindSchema, scheduleEnabledAt, scheduleUpsertRequestSchema, SchedulableRunKinds } from '../src/schedule.js'
+import { calendarRecurrenceSchema, isLegacyRefreshSchedule, nextScheduleUpdatedAt, schedulableRunKindSchema, scheduleEnabledAt, scheduleUpsertRequestSchema } from '../src/schedule.js'
 
 describe('schedulableRunKindSchema', () => {
   it('accepts all public schedulable run kinds', () => {
@@ -12,12 +12,6 @@ describe('schedulableRunKindSchema', () => {
     expect(schedulableRunKindSchema.safeParse('inspect-sitemap').success).toBe(false)
     expect(schedulableRunKindSchema.safeParse('backlink-extract').success).toBe(false)
     expect(schedulableRunKindSchema.safeParse('nonsense').success).toBe(false)
-  })
-
-  it('exposes gbp-sync, backlinks-sync, and ads-sync enum constants', () => {
-    expect(SchedulableRunKinds['gbp-sync']).toBe('gbp-sync')
-    expect(SchedulableRunKinds['backlinks-sync']).toBe('backlinks-sync')
-    expect(SchedulableRunKinds['ads-sync']).toBe('ads-sync')
   })
 })
 

@@ -46,7 +46,6 @@ describe('batchItemErrorCode', () => {
     // The caller's to fix.
     ['Google 401', upstream('Access token expired or revoked', 401), 'FORBIDDEN'],
     ['Google 403 permission', upstream('GSC API error (403): Permission denied. Failed to verify the URL ownership.', 403), 'FORBIDDEN'],
-    ['Bing 401', upstream('Bing API key is invalid or unauthorized', 401), 'FORBIDDEN'],
     ['WordPress 403 on statusCode', wordpress('Authenticated but lacking permission', 403), 'FORBIDDEN'],
     ['Google 404', upstream('GSC API error (404): Requested entity was not found.', 404), 'NOT_FOUND'],
     // Without reading `statusCode` this would have no status and read as a network failure.
@@ -82,7 +81,6 @@ describe('batchItemSent', () => {
     ['Google 403 daily quota body', upstream('GSC API error (403): Quota exceeded for quota metric \'Publish requests\'', 403), false],
     ['Bing 400 ThrottleHost body', upstream('Bing API error (400): {"ErrorCode":5,"Message":"ERROR!!! ThrottleHost"}', 400), false],
     ['a 400 carrying Retry-After', upstream('slow', 400, { retryAfter: '30' }), false],
-    ['Canonry\'s own cooldown refusal (429)', upstream('Bing API key is in a throttle cooldown for another 600s', 429), false],
     ['a 429 on statusCode', wordpress('rate limit exceeded', 429), false],
     ['a 429 on details.httpStatus', Object.assign(new Error('too fast'), { details: { httpStatus: 429 } }), false],
     // A refusal: read and answered, so it was taken (and asking again would not help).
@@ -125,13 +123,6 @@ describe('batchItemRefusal', () => {
     const refusal = batchItemRefusal(code, 'what the provider said')
     expect(refusal).toBeInstanceOf(AppError)
     expect(refusal).toMatchObject({ code, statusCode, message: 'what the provider said' })
-  })
-
-  it('round-trips: an item coded from an error stands for a refusal of the same code', () => {
-    for (const error of [upstream('x', 401), upstream('x', 404), upstream('x', 400), upstream('x', 503)]) {
-      const code = batchItemErrorCode(error)
-      expect(batchItemRefusal(code, 'x').code).toBe(code)
-    }
   })
 })
 

@@ -110,6 +110,7 @@ describe('computeHealth', () => {
     const health = computeHealth(run)
     expect(health.overallCitedRate).toBe(1.0)
     expect(health.citedPairs).toBe(3)
+    expect(Object.keys(health.providerBreakdown)).toEqual(['chatgpt'])
   })
 
   it('returns 0 when no snapshots are cited', () => {
@@ -123,19 +124,6 @@ describe('computeHealth', () => {
     const health = computeHealth(run)
     expect(health.overallCitedRate).toBe(0)
     expect(health.citedPairs).toBe(0)
-  })
-
-  it('handles a single provider correctly', () => {
-    const run = makeRun({
-      snapshots: [
-        { query: 'k1', provider: 'chatgpt', cited: true },
-        { query: 'k2', provider: 'chatgpt', cited: false },
-      ],
-    })
-
-    const health = computeHealth(run)
-    expect(Object.keys(health.providerBreakdown)).toEqual(['chatgpt'])
-    expect(health.providerBreakdown.chatgpt).toEqual({ citedRate: 0.5, mentionRate: 0, cited: 1, mentioned: 0, total: 2, citationNotMeasured: 0 })
   })
 
   // An engine that returns no sources (`cited: null`, a local model) is out of

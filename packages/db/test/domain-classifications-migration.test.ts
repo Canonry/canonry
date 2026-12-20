@@ -2,7 +2,6 @@ import { test, expect, onTestFinished } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { sql } from 'drizzle-orm'
 import {
   createClient,
   migrate,
@@ -36,30 +35,6 @@ function seedProject(db: ReturnType<typeof createTempDb>['db'], id = 'proj_1', n
   }).run()
 }
 
-test('v73 creates domain_classifications and a row round-trips with a typed competitorType', () => {
-  const { db, tmpDir } = createTempDb()
-  onTestFinished(() => cleanup(tmpDir))
-  seedProject(db)
-
-  const now = new Date().toISOString()
-  db.insert(domainClassifications).values({
-    id: 'dc_1',
-    projectId: 'proj_1',
-    domain: 'booking.com',
-    competitorType: 'ota-aggregator',
-    hits: 7,
-    sessionId: 'sess_1',
-    updatedAt: now,
-  }).run()
-
-  const [row] = db.select().from(domainClassifications).all()
-  expect(row.domain).toBe('booking.com')
-  // Stored as bare text (not JSON-quoted) and read back as the typed union.
-  expect(row.competitorType).toBe('ota-aggregator')
-  expect(row.hits).toBe(7)
-  expect(row.sessionId).toBe('sess_1')
-})
-
 test('v73 unique index on (project_id, domain) makes re-classification an upsert, not a duplicate', () => {
   const { db, tmpDir } = createTempDb()
   onTestFinished(() => cleanup(tmpDir))
@@ -86,9 +61,13 @@ test('v73 unique index on (project_id, domain) makes re-classification an upsert
 
   const rows = db.select().from(domainClassifications).all()
   expect(rows).toHaveLength(1)
+  expect(rows[0].domain).toBe('expedia.com')
   expect(rows[0].competitorType).toBe('ota-aggregator')
   expect(rows[0].hits).toBe(9)
   expect(rows[0].sessionId).toBe('sess_new')
+
+  db.delete(projects).run()
+  expect(db.select().from(domainClassifications).all()).toEqual([])
 })
 
 test('two projects may carry the same domain with different classifications', () => {
@@ -104,33 +83,4 @@ test('two projects may carry the same domain with different classifications', ()
   ]).run()
 
   expect(db.select().from(domainClassifications).all()).toHaveLength(2)
-})
-
-test('domain_classifications cascades on project delete', () => {
-  const { db, tmpDir } = createTempDb()
-  onTestFinished(() => cleanup(tmpDir))
-  seedProject(db)
-
-  const now = new Date().toISOString()
-  db.insert(domainClassifications).values({
-    id: 'dc_cascade',
-    projectId: 'proj_1',
-    domain: 'booking.com',
-    competitorType: 'ota-aggregator',
-    updatedAt: now,
-  }).run()
-
-  db.delete(projects).run()
-  expect(db.select().from(domainClassifications).all()).toHaveLength(0)
-})
-
-test('migrate() is idempotent for v73 (running twice leaves domain_classifications intact)', () => {
-  const { db, tmpDir } = createTempDb()
-  onTestFinished(() => cleanup(tmpDir))
-  migrate(db) // second pass must not throw
-
-  const rows = db.all(
-    sql.raw(`SELECT COUNT(*) as c FROM pragma_table_info('domain_classifications')`),
-  ) as Array<{ c: number }>
-  expect((rows[0]?.c ?? 0)).toBeGreaterThan(0)
 })

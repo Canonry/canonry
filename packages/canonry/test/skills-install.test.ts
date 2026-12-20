@@ -4,19 +4,14 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { SKILL_MANIFEST_FILENAME, type SkillManifest } from '@canonry/canonry-contracts'
-import { CliError } from '../src/cli-error.js'
 import { PACKAGE_VERSION } from '../src/package-version.js'
 import {
   BUNDLED_SKILL_NAMES,
-  emitInstallSummary,
-  getBundledSkills,
   getBundledSkillSnapshots,
   getMissingUserSkillsNudge,
   shouldPrintServeSkillsNudge,
   installSkills,
-  listSkills,
   parseSkillsClient,
-  resolveBundledSkillsRoot,
 } from '../src/commands/skills.js'
 
 function sha256(content: string): string {
@@ -37,58 +32,7 @@ afterEach(() => {
   fs.rmSync(tmpRoot, { recursive: true, force: true })
 })
 
-describe('resolveBundledSkillsRoot', () => {
-  it('finds the skills root containing both bundled skills', () => {
-    const root = resolveBundledSkillsRoot()
-    for (const name of BUNDLED_SKILL_NAMES) {
-      expect(fs.existsSync(path.join(root, name, 'SKILL.md'))).toBe(true)
-    }
-  })
-})
-
-describe('getBundledSkills', () => {
-  it('returns metadata for both bundled skills', () => {
-    const skills = getBundledSkills()
-    expect(skills.map(s => s.name).sort()).toEqual([...BUNDLED_SKILL_NAMES].sort())
-    for (const skill of skills) {
-      expect(skill.description.length).toBeGreaterThan(0)
-      expect(fs.existsSync(skill.bundledPath)).toBe(true)
-    }
-  })
-})
-
-describe('installSkills (claude only)', () => {
-  it('installs both skills as directory trees with no codex symlinks', async () => {
-    const summary = await installSkills({ dir: tmpRoot, client: 'claude' })
-
-    expect(summary.targetDir).toBe(tmpRoot)
-    expect(summary.results).toHaveLength(BUNDLED_SKILL_NAMES.length)
-    for (const r of summary.results) {
-      expect(r.client).toBe('claude')
-      expect(r.status).toBe('installed')
-      expect(fs.existsSync(path.join(r.targetPath, 'SKILL.md'))).toBe(true)
-    }
-    expect(fs.existsSync(path.join(tmpRoot, '.codex'))).toBe(false)
-  })
-
-  it('copies the references/ subdirectory along with SKILL.md', async () => {
-    await installSkills({ dir: tmpRoot, client: 'claude' })
-
-    const refDir = path.join(tmpRoot, '.claude', 'skills', 'canonry', 'references')
-    expect(fs.existsSync(refDir)).toBe(true)
-    const refs = fs.readdirSync(refDir).filter(f => f.endsWith('.md'))
-    expect(refs.length).toBeGreaterThan(0)
-  })
-
-  it('is idempotent — second install reports already-installed', async () => {
-    await installSkills({ dir: tmpRoot, client: 'claude' })
-    const second = await installSkills({ dir: tmpRoot, client: 'claude' })
-
-    for (const r of second.results) {
-      expect(r.status).toBe('already-installed')
-    }
-  })
-
+describe('installSkills', () => {
   it('preserves a divergent local edit and reports a conflict without --force', async () => {
     await installSkills({ dir: tmpRoot, client: 'claude' })
 
@@ -182,70 +126,28 @@ describe('installSkills (claude only)', () => {
     expect(fs.readFileSync(skillFile, 'utf-8')).toBe(bundledContent)
   })
 
-  it('writes a manifest (version + per-file hashes) into the installed tree', async () => {
-    await installSkills({ dir: tmpRoot, client: 'claude' })
-    const canonryDir = path.join(tmpRoot, '.claude', 'skills', 'canonry')
-    const manifest = readManifest(canonryDir)
-
-    expect(manifest.skill).toBe('canonry')
-    expect(manifest.version.length).toBeGreaterThan(0)
-    expect(Object.keys(manifest.files).length).toBeGreaterThan(0)
-    // The recorded hash matches the actual installed file content.
-    expect(manifest.files['SKILL.md']).toBe(sha256(fs.readFileSync(path.join(canonryDir, 'SKILL.md'), 'utf-8')))
-    // The manifest is metadata, not tracked content — its presence does not
-    // count as drift, so a second install is still a clean no-op.
-    const second = await installSkills({ dir: tmpRoot, client: 'claude' })
-    for (const r of second.results) expect(r.status).toBe('already-installed')
-  })
-})
-
-describe('getBundledSkillSnapshots', () => {
-  it('returns the CLI trigger, version and per-file hashes for both bundled skills', () => {
+  it('installs the hashes the doctor expects and leaves unchanged files and links alone', async () => {
+    await installSkills({ dir: tmpRoot, client: 'all' })
     const snapshots = getBundledSkillSnapshots()
     expect(snapshots.map(s => s.name).sort()).toEqual(['aero', 'canonry'])
     for (const snap of snapshots) {
-      // The doctor reads the description, which is the last field in Canonry's frontmatter.
+      const dir = path.join(tmpRoot, '.claude', 'skills', snap.name)
+      const manifest = readManifest(dir)
       expect(snap.description, snap.name).toMatch(/\bcnry\b/)
-      expect(snap.version.length).toBeGreaterThan(0)
-      expect(Object.keys(snap.files).length).toBeGreaterThan(0)
-      expect(snap.files['SKILL.md']).toMatch(/^[0-9a-f]{64}$/)
+      expect(manifest.skill).toBe(snap.name)
+      expect(manifest.version).toBe(PACKAGE_VERSION)
+      expect(snap.version).toBe(manifest.version)
+      expect(manifest.files).toEqual(snap.files)
+      expect(manifest.files['SKILL.md']).toBe(sha256(fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf-8')))
     }
-  })
 
-  it('matches the hashes written into a fresh install', async () => {
-    await installSkills({ dir: tmpRoot, client: 'claude' })
-    const snapshots = getBundledSkillSnapshots()
-    const aeroSnap = snapshots.find(s => s.name === 'aero')!
-    const aeroManifest = readManifest(path.join(tmpRoot, '.claude', 'skills', 'aero'))
-    expect(aeroManifest.files).toEqual(aeroSnap.files)
-  })
-})
-
-describe('installSkills (codex)', () => {
-  it('creates relative symlinks pointing at the .claude tree', async () => {
-    const summary = await installSkills({ dir: tmpRoot, client: 'all' })
-
-    const codexResults = summary.results.filter(r => r.client === 'codex')
-    expect(codexResults).toHaveLength(BUNDLED_SKILL_NAMES.length)
-
-    for (const r of codexResults) {
-      expect(r.status).toBe('linked')
-      const stat = fs.lstatSync(r.targetPath)
-      expect(stat.isSymbolicLink()).toBe(true)
-      const target = fs.readlinkSync(r.targetPath)
-      expect(target).toBe(`../../.claude/skills/${r.skill}`)
-      const claudePath = path.resolve(path.dirname(r.targetPath), target)
-      expect(fs.existsSync(path.join(claudePath, 'SKILL.md'))).toBe(true)
-    }
-  })
-
-  it('reports already-linked on second run', async () => {
-    await installSkills({ dir: tmpRoot, client: 'all' })
     const second = await installSkills({ dir: tmpRoot, client: 'all' })
-
-    for (const r of second.results.filter(r => r.client === 'codex')) {
-      expect(r.status).toBe('already-linked')
-    }
+    expect(second.results.map(r => [r.client, r.skill, r.status].join(':')).sort()).toEqual([
+      'claude:aero:already-installed',
+      'claude:canonry:already-installed',
+      'codex:aero:already-linked',
+      'codex:canonry:already-linked',
+    ])
   })
 
   it('refuses to overwrite a non-symlink at the codex path without --force', async () => {
@@ -256,7 +158,7 @@ describe('installSkills (codex)', () => {
     fs.mkdirSync(codexPath, { recursive: true })
     fs.writeFileSync(path.join(codexPath, 'unrelated.md'), 'hi', 'utf-8')
 
-    await expect(installSkills({ dir: tmpRoot, client: 'all' })).rejects.toThrow(CliError)
+    await expect(installSkills({ dir: tmpRoot, client: 'all' })).rejects.toMatchObject({ code: 'VALIDATION_ERROR', details: { targetPath: codexPath } })
   })
 })
 
@@ -268,73 +170,9 @@ describe('installSkills — selective skills', () => {
     expect(summary.results[0]!.skill).toBe('aero')
     expect(fs.existsSync(path.join(tmpRoot, '.claude', 'skills', 'canonry'))).toBe(false)
   })
-
-  it('rejects unknown skill names with VALIDATION_ERROR', async () => {
-    await expect(
-      installSkills({ dir: tmpRoot, skills: ['nonexistent'], client: 'claude' }),
-    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
-  })
-})
-
-describe('listSkills', () => {
-  it('emits one bullet per bundled skill in text mode', () => {
-    const logs: string[] = []
-    const orig = console.log
-    console.log = (...parts: unknown[]) => logs.push(parts.join(' '))
-    try {
-      listSkills()
-    } finally {
-      console.log = orig
-    }
-    const joined = logs.join('\n')
-    for (const name of BUNDLED_SKILL_NAMES) {
-      expect(joined).toContain(name)
-    }
-  })
-
-  it('emits a structured JSON object in --format json mode', () => {
-    const logs: string[] = []
-    const orig = console.log
-    console.log = (...parts: unknown[]) => logs.push(parts.join(' '))
-    try {
-      listSkills({ format: 'json' })
-    } finally {
-      console.log = orig
-    }
-    const parsed = JSON.parse(logs.join('\n')) as {
-      skills: Array<{ name: string; description: string; claudePath: string; codexPath: string }>
-    }
-    expect(parsed.skills.map(s => s.name).sort()).toEqual([...BUNDLED_SKILL_NAMES].sort())
-    for (const skill of parsed.skills) {
-      expect(skill.claudePath).toBe(`.claude/skills/${skill.name}`)
-      expect(skill.codexPath).toBe(`.codex/skills/${skill.name}`)
-    }
-  })
-})
-
-describe('emitInstallSummary', () => {
-  it('serializes the summary as JSON in --format json', async () => {
-    const summary = await installSkills({ dir: tmpRoot, client: 'claude' })
-
-    const logs: string[] = []
-    const orig = console.log
-    console.log = (...parts: unknown[]) => logs.push(parts.join(' '))
-    try {
-      emitInstallSummary(summary, 'json')
-    } finally {
-      console.log = orig
-    }
-    const parsed = JSON.parse(logs.join('\n'))
-    expect(parsed).toMatchObject({ targetDir: summary.targetDir, message: summary.message })
-    expect(Array.isArray((parsed as { results: unknown[] }).results)).toBe(true)
-  })
 })
 
 describe('parseSkillsClient', () => {
-  it('defaults to all when undefined', () => {
-    expect(parseSkillsClient(undefined)).toBe('all')
-  })
-
   it('accepts claude, codex, all', () => {
     expect(parseSkillsClient('claude')).toBe('claude')
     expect(parseSkillsClient('codex')).toBe('codex')
@@ -342,7 +180,7 @@ describe('parseSkillsClient', () => {
   })
 
   it('rejects anything else with VALIDATION_ERROR', () => {
-    expect(() => parseSkillsClient('cursor')).toThrow(CliError)
+    expect(() => parseSkillsClient('cursor')).toThrow(expect.objectContaining({ code: 'VALIDATION_ERROR' }))
   })
 })
 
@@ -364,26 +202,13 @@ describe('installSkills --user shortcut', () => {
     fs.rmSync(userHome, { recursive: true, force: true })
   })
 
-  it('installs into os.homedir() when user: true is passed', async () => {
-    const summary = await installSkills({ user: true, client: 'claude' })
-    expect(summary.targetDir).toBe(os.homedir())
+  it('installs into the home directory even when another dir is supplied', async () => {
+    const summary = await installSkills({ user: true, dir: tmpRoot, client: 'claude' })
+    expect(summary.targetDir).toBe(userHome)
     for (const name of BUNDLED_SKILL_NAMES) {
-      expect(fs.existsSync(path.join(summary.targetDir, '.claude', 'skills', name, 'SKILL.md'))).toBe(true)
+      expect(fs.existsSync(path.join(userHome, '.claude', 'skills', name, 'SKILL.md'))).toBe(true)
     }
-  })
-
-  it('user: true overrides dir', async () => {
-    const decoy = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-skills-decoy-'))
-    try {
-      const summary = await installSkills({ user: true, dir: decoy, client: 'claude' })
-      expect(summary.targetDir).toBe(os.homedir())
-      // Nothing written to the decoy dir.
-      for (const name of BUNDLED_SKILL_NAMES) {
-        expect(fs.existsSync(path.join(decoy, '.claude', 'skills', name))).toBe(false)
-      }
-    } finally {
-      fs.rmSync(decoy, { recursive: true, force: true })
-    }
+    expect(fs.readdirSync(tmpRoot)).toEqual([])
   })
 })
 

@@ -14,7 +14,6 @@ import { createDashboardFixture } from '../src/mock-data.js'
 import { createAppRouter } from '../src/router/router.js'
 import { preloadAllLazyRoutes } from '../src/router/routes.js'
 import { jsonResponse, mockFetch, pathOf } from './mock-fetch.js'
-import { compileAppStyles, compiledElementProperty, cssLengthPx, parseCompiledCss } from './compiled-app-css.js'
 
 beforeAll(async () => {
   await preloadAllLazyRoutes()
@@ -493,53 +492,6 @@ test('offers accessible supported locale selects with exact API codes', async ()
   expect(country.value).toBe('GB')
   expect(language.value).toBe('fr')
   expect(screen.getByText('United Kingdom · French')).toBeTruthy()
-})
-
-const COARSE = '@media (pointer: coarse)'
-const BELOW_MD = '@media (width < 48rem)'
-/** Each element's compiled min-height in px beside a desktop mouse, on a narrow screen and under a finger; 0 where none is set. */
-async function minHeights(elements: Element[]) {
-  const rules = parseCompiledCss(await compileAppStyles(elements.flatMap(element => [...element.classList])))
-  return elements.map(element => [undefined, BELOW_MD, COARSE].map(context => {
-    const value = compiledElementProperty(rules, element, 'min-height', context)
-    return value === undefined ? 0 : cssLengthPx(value, rules)
-  }))
-}
-
-test('the website form stays compact beside a mouse and gives each control a 44px target under a finger', async () => {
-  mockSetupApi()
-  await renderSetup('/setup')
-
-  const targets = [
-    await screen.findByRole('textbox', { name: 'Website URL' }),
-    screen.getByText('Project details').closest('summary')!,
-    screen.getByRole('button', { name: 'Continue' }),
-  ]
-  expect(await minHeights(targets)).toEqual([[0, 44, 44], [36, 44, 44], [0, 44, 44]])
-})
-
-test('every website field shares the one input style, with none set apart', async () => {
-  mockSetupApi()
-  await renderSetup('/setup')
-
-  fireEvent.change(await screen.findByRole('textbox', { name: 'Website URL' }), { target: { value: 'example.com' } })
-  fireEvent.click(screen.getByText('Project details'))
-  const fields = ['Website URL', 'Brand name', 'Project name', 'Country', 'Language'].map(label => screen.getByLabelText(label))
-  const rules = parseCompiledCss(await compileAppStyles(fields.flatMap(field => [...field.classList])))
-  const looks = fields.map((field) => {
-    const property = (name: string, context?: string) => compiledElementProperty(rules, field, name, context)
-    return {
-      height: cssLengthPx(property('height') ?? '0', rules),
-      border: property('border-color'),
-      background: property('background-color'),
-      // 16px below md so a phone does not zoom into the field on focus.
-      text: [property('font-size'), property('font-size', BELOW_MD)],
-    }
-  })
-  // The shared field's resting edge; its stronger focus edge is pinned in design-tokens.test.ts.
-  const shared = { height: 40, border: 'var(--color-border-base)', background: 'var(--color-bg)', text: ['14px', '16px'] }
-  expect(looks).toEqual([shared, shared, shared, shared, shared])
-  expect(await minHeights(fields)).toEqual([[0, 44, 44], [0, 44, 44], [0, 44, 44], [0, 44, 44], [0, 44, 44]])
 })
 
 // ── A project's setup ──

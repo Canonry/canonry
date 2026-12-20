@@ -379,12 +379,6 @@ describe('portfolio summary size at portfolio scale', () => {
     } while (cursor)
     expect([...seen].sort()).toEqual(fixture.plan.targets.map(target => target.stableKey).sort())
   }, 120_000)
-  it('builds a fixture at the scale that overflowed', () => {
-    expect(fixture.plan.targets).toHaveLength(PROPERTY_COUNT)
-    expect(fixture.plan.groups).toHaveLength(150)
-    expect(fixture.plan.groups.filter(group => group.parentGroupKey === undefined)).toHaveLength(METRO_COUNT)
-  })
-
   it('answers worst Properties, names written instead and cited sources in one default read under the cap', async () => {
     const { status, body, text } = await summary()
     expect(status).toBe(200)

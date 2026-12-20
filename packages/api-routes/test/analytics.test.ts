@@ -5,7 +5,7 @@ import os from 'node:os'
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
 import { createClient, migrate, projects, queries, runs, querySnapshots, competitors, domainClassifications } from '@canonry/canonry-db'
-import { brandMetricsDtoSchema, MODEL_POINTER_REGISTRY_CHECKED_THROUGH, RatioUnits, SOURCE_BREAKDOWN_COUNT_UNITS, roundRatio, sourceBreakdownDtoSchema, type RankedSourceList } from '@canonry/canonry-contracts'
+import { brandMetricsDtoSchema, MODEL_POINTER_REGISTRY_CHECKED_THROUGH, SOURCE_BREAKDOWN_COUNT_UNITS, sourceBreakdownDtoSchema, type RankedSourceList } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 
 function buildApp() {
@@ -187,58 +187,27 @@ describe('analytics routes', () => {
   })
 
   describe('GET /projects/:name/analytics/metrics', () => {
-    it('returns citation rate metrics', async () => {
+    it('reports exact citation and mention rates for the sweep and each provider', async () => {
       const res = await app.inject({ method: 'GET', url: '/api/v1/projects/test-site/analytics/metrics' })
       expect(res.statusCode).toBe(200)
-      const body = JSON.parse(res.payload)
-      expect(body.window).toBe('all')
-      expect(body.overall.total).toBeGreaterThan(0)
-      expect(body.overall.citationRate).toBeGreaterThanOrEqual(0)
-      expect(body.overall.citationRate).toBeLessThanOrEqual(1)
-      expect(body.trend).toMatch(/^(improving|declining|stable)$/)
-    })
-
-    it('returns answer-mention rate metrics alongside citation rate', async () => {
-      const res = await app.inject({ method: 'GET', url: '/api/v1/projects/test-site/analytics/metrics' })
-      expect(res.statusCode).toBe(200)
-      const body = JSON.parse(res.payload)
-
-      // Mention rate fields exist
-      expect(body.overall.mentionRate).toBeGreaterThanOrEqual(0)
-      expect(body.overall.mentionRate).toBeLessThanOrEqual(1)
-      expect(body.overall.mentionedCount).toBeGreaterThanOrEqual(0)
-      expect(body.mentionTrend).toMatch(/^(improving|declining|stable)$/)
-
-      // kw1/gemini has answerText 'Example.com is great...' and canonicalDomain 'example.com'
-      // so it should be resolved as mentioned
-      expect(body.overall.mentionedCount).toBeGreaterThan(0)
-
-      // Per-provider mention rate
-      expect(body.byProvider.gemini.mentionRate).toBeGreaterThan(0)
-      expect(body.byProvider.gemini.mentionedCount).toBeGreaterThan(0)
-
-      // Each bucket has mention fields
-      for (const bucket of body.buckets) {
-        expect(bucket.mentionRate).toBeGreaterThanOrEqual(0)
-        expect(typeof bucket.mentionedCount).toBe('number')
+      const body = res.json()
+      const overall = { total: 4, cited: 1, citationRate: 0.25, mentionedCount: 1, mentionRate: 0.25 }
+      const byProvider = {
+        gemini: { total: 3, cited: 1, citationRate: 0.3333, mentionedCount: 1, mentionRate: 0.3333 },
+        openai: { total: 1, cited: 0, citationRate: 0, mentionedCount: 0, mentionRate: 0 },
       }
-    })
-
-    it('returns mention-share metrics for each bucket from answer-text brand mentions', async () => {
-      const res = await app.inject({ method: 'GET', url: '/api/v1/projects/test-site/analytics/metrics' })
-      expect(res.statusCode).toBe(200)
-      const body = JSON.parse(res.payload)
-      expect(body.buckets.length).toBeGreaterThan(0)
-
-      const latest = body.buckets[body.buckets.length - 1]
-      // The fixture cites competitor.com in sources, but the answer prose only
-      // names Example.com. Mention share must follow answer-text mentions, not
-      // citation overlap.
-      expect(latest.mentionShare).toMatchObject({
-        scope: 'non-brand',
-        rate: 1,
-        projectMentionSnapshots: 1,
-        competitorMentionSnapshots: 0,
+      expect(Object.keys(body.buckets[0].byProvider).sort()).toEqual(['gemini', 'openai'])
+      expect(body).toMatchObject({
+        window: 'all', trend: 'stable', mentionTrend: 'stable', queryChanges: [], overall, byProvider,
+        buckets: [{
+          ...overall,
+          queryCount: 3,
+          byProvider,
+          // The competitor was cited twice but never named in the answer prose.
+          mentionShare: {
+            scope: 'non-brand', rate: 1, projectMentionSnapshots: 1, competitorMentionSnapshots: 0,
+          },
+        }],
       })
     })
 
@@ -317,45 +286,6 @@ describe('analytics routes', () => {
       expect(res.statusCode).toBe(200)
       const body = JSON.parse(res.payload)
       expect(body.window).toBe('7d')
-    })
-
-    it('returns per-provider breakdown', async () => {
-      const res = await app.inject({ method: 'GET', url: '/api/v1/projects/test-site/analytics/metrics' })
-      const body = JSON.parse(res.payload)
-      expect(body.byProvider).toBeDefined()
-      expect(body.byProvider.gemini).toBeDefined()
-      expect(body.byProvider.gemini.total).toBeGreaterThan(0)
-    })
-
-    it('carries a per-provider breakdown on every bucket that sums to the bucket totals', async () => {
-      const res = await app.inject({ method: 'GET', url: '/api/v1/projects/test-site/analytics/metrics' })
-      const body = JSON.parse(res.payload)
-      expect(body.buckets.length).toBeGreaterThan(0)
-      for (const bucket of body.buckets) {
-        expect(bucket.byProvider).toBeDefined()
-        expect(Object.keys(bucket.byProvider).length).toBeGreaterThan(0)
-
-        let sumTotal = 0
-        let sumCited = 0
-        let sumMentioned = 0
-        for (const metric of Object.values(bucket.byProvider) as Array<{
-          citationRate: number; mentionRate: number; cited: number; total: number; mentionedCount: number
-        }>) {
-          // Wire rounding invariant — same rounding computeProviderMetric applies to `overall`
-          expect(metric.citationRate).toBe(roundRatio(metric.citationRate, RatioUnits.fraction))
-          expect(metric.mentionRate).toBe(roundRatio(metric.mentionRate, RatioUnits.fraction))
-          // a provider can't cite/mention more than its own snapshot total
-          expect(metric.cited).toBeLessThanOrEqual(metric.total)
-          expect(metric.mentionedCount).toBeLessThanOrEqual(metric.total)
-          sumTotal += metric.total
-          sumCited += metric.cited
-          sumMentioned += metric.mentionedCount
-        }
-        // disjoint partition: provider slices sum to the bucket aggregate
-        expect(sumTotal).toBe(bucket.total)
-        expect(sumCited).toBe(bucket.cited)
-        expect(sumMentioned).toBe(bucket.mentionedCount)
-      }
     })
 
     it('attributes model evidence by logical sweep, including a pre-window anchor', async () => {
@@ -817,7 +747,7 @@ describe('analytics routes', () => {
   })
 
   describe('GET /projects/:name/analytics/gaps', () => {
-    it('classifies queries correctly with consistency', async () => {
+    it('separates citation gaps from mention gaps and counts the sweeps for each', async () => {
       const res = await app.inject({ method: 'GET', url: '/api/v1/projects/test-site/analytics/gaps' })
       expect(res.statusCode).toBe(200)
       const body = JSON.parse(res.payload)
@@ -843,42 +773,15 @@ describe('analytics routes', () => {
       expect(body.uncited[0].query).toBe('website analytics')
 
       expect(body.runId).toBe(runId)
-    })
-
-    it('classifies queries by answer-mention alongside citation', async () => {
-      const res = await app.inject({ method: 'GET', url: '/api/v1/projects/test-site/analytics/gaps' })
-      expect(res.statusCode).toBe(200)
-      const body = JSON.parse(res.payload)
-
-      // Answer-mention arrays exist
-      expect(body.mentionedQueries).toBeInstanceOf(Array)
-      expect(body.mentionGap).toBeInstanceOf(Array)
-      expect(body.notMentioned).toBeInstanceOf(Array)
-
-      // q1/gemini answerText='Example.com is great...' with canonicalDomain='example.com'
-      // → resolvedMentioned=true → mentionedQueries
-      expect(body.mentionedQueries.some((k: { query: string }) => k.query === 'best seo tools')).toBe(true)
-
-      // q2 answerText='AEO monitoring is...' — names neither example.com nor
-      // any competitor's brand. competitor.com IS cited, but a citation is not
-      // a mention: a MENTION gap requires a competitor named in the prose, so
-      // this is "not mentioned", not a mention gap.
-      expect(body.mentionGap.some((k: { query: string }) => k.query === 'aeo monitoring')).toBe(false)
-      expect(body.notMentioned.some((k: { query: string }) => k.query === 'aeo monitoring')).toBe(true)
-      // The citation lane is unaffected and still reports it as a citation gap.
-      expect(body.gap.some((k: { query: string }) => k.query === 'aeo monitoring')).toBe(true)
-
-      // The two competitor sets are reported separately and are not equal here.
-      const aeo = body.notMentioned.find((k: { query: string }) => k.query === 'aeo monitoring')
-      expect(aeo.competitorsCiting).toEqual(['competitor.com'])
-      expect(aeo.competitorsMentioned).toEqual([])
-
-      // q3 answerText='Website analytics are...' — no mention, no competitor → notMentioned
-      expect(body.notMentioned.some((k: { query: string }) => k.query === 'website analytics')).toBe(true)
-
-      // Consistency includes mentionedRuns
-      const mentioned = body.mentionedQueries.find((k: { query: string }) => k.query === 'best seo tools')
-      expect(mentioned.consistency.mentionedRuns).toBeGreaterThan(0)
+      expect(body.mentionedQueries).toMatchObject([
+        { query: 'best seo tools', consistency: { mentionedRuns: 1 } },
+      ])
+      expect(body.mentionGap).toEqual([])
+      expect(body.notMentioned).toHaveLength(2)
+      expect(body.notMentioned).toEqual(expect.arrayContaining([
+        expect.objectContaining({ query: 'aeo monitoring', competitorsCiting: ['competitor.com'], competitorsMentioned: [] }),
+        expect.objectContaining({ query: 'website analytics' }),
+      ]))
     })
 
     it('a competitor named in the prose but NOT cited is a mention gap', async () => {
@@ -963,8 +866,7 @@ describe('analytics routes', () => {
       const body = JSON.parse(res.payload)
 
       expect(body.window).toBe('all')
-      expect(body.overall).toBeInstanceOf(Array)
-      expect(body.overall.length).toBeGreaterThan(0)
+      expect(body.byQuery['best seo tools']).toEqual(expect.arrayContaining([expect.objectContaining({ category: 'forum' })]))
 
       // Check that categories include forum (reddit), social (linkedin), news (forbes), reference (wikipedia), video (youtube)
       const categories = body.overall.map((c: { category: string }) => c.category)
@@ -973,13 +875,6 @@ describe('analytics routes', () => {
       // Each category should have percentage summing to ~1
       const totalPct = body.overall.reduce((s: number, c: { percentage: number }) => s + c.percentage, 0)
       expect(totalPct).toBeCloseTo(1, 1)
-    })
-
-    it('includes per-query breakdown', async () => {
-      const res = await app.inject({ method: 'GET', url: '/api/v1/projects/test-site/analytics/sources' })
-      const body = JSON.parse(res.payload)
-      expect(body.byQuery).toBeDefined()
-      expect(Object.keys(body.byQuery).length).toBeGreaterThan(0)
     })
 
     it('supports window parameter', async () => {
@@ -1217,30 +1112,7 @@ describe('analytics routes', () => {
         status: 'known',
         model: 'gemini-2.5-flash',
       })
-    })
-
-    it('returns queryChanges annotations', async () => {
-      const res = await app.inject({ method: 'GET', url: '/api/v1/projects/norm-project/analytics/metrics' })
-      const body = JSON.parse(res.payload)
-
-      expect(body.queryChanges).toBeInstanceOf(Array)
-      expect(body.queryChanges.length).toBe(1)
-      expect(body.queryChanges[0].delta).toBe(3)
-      expect(body.queryChanges[0].label).toBe('+3 kp')
-    })
-
-    it('returns empty queryChanges when all queries created same day', async () => {
-      const res = await app.inject({ method: 'GET', url: '/api/v1/projects/test-site/analytics/metrics' })
-      const body = JSON.parse(res.payload)
-      expect(body.queryChanges).toEqual([])
-    })
-
-    it('includes queryCount on each bucket', async () => {
-      const res = await app.inject({ method: 'GET', url: '/api/v1/projects/test-site/analytics/metrics' })
-      const body = JSON.parse(res.payload)
-      for (const bucket of body.buckets) {
-        expect(bucket.queryCount).toBeGreaterThan(0)
-      }
+      expect(body.queryChanges).toMatchObject([{ delta: 3, label: '+3 kp' }])
     })
   })
 
@@ -2492,57 +2364,18 @@ describe('analytics metrics — bucket dates vs real observation dates', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
-  async function fetchBuckets() {
+  it('reports true UTC sweep dates inside sparse buckets with synthetic boundaries', async () => {
     const res = await app.inject({ method: 'GET', url: '/api/v1/projects/sparse-history/analytics/metrics?window=all' })
-    return JSON.parse(res.payload).buckets as Array<{
-      startDate: string; endDate: string
-      dataStartDate: string; dataEndDate: string; sweepCount: number
-    }>
-  }
-
-  it('the synthetic bucket boundary really does drift days away from the sweep', async () => {
-    // 66-day span → 14-day buckets anchored at UTC midnight of the EARLIEST run
-    // (2026-05-15), so the last boundary is 2026-07-10 while its only sweeps ran
-    // on 07-14 and 07-20. This asserts the drift exists, which is why the
-    // boundary must never be shown to a reader.
-    const buckets = await fetchBuckets()
-    expect(buckets).toHaveLength(2)
-    expect(buckets[0]!.startDate).toBe('2026-05-15T00:00:00.000Z')
-    expect(buckets[1]!.startDate).toBe('2026-07-10T00:00:00.000Z')
-  })
-
-  it('reports the real first and last sweep times inside each bucket', async () => {
-    const buckets = await fetchBuckets()
-    expect(buckets[0]!.dataStartDate).toBe(FIRST_SWEEP)
-    expect(buckets[0]!.dataEndDate).toBe(FIRST_SWEEP)
-    expect(buckets[0]!.sweepCount).toBe(1)
-
-    // The bucket labelled 2026-07-10 by its boundary actually covers 07-14..07-20.
-    expect(buckets[1]!.dataStartDate).toBe(POOLED_SWEEP)
-    expect(buckets[1]!.dataEndDate).toBe(LATEST_SWEEP)
-    expect(buckets[1]!.sweepCount).toBe(2)
-  })
-
-  it('no emitted bucket claims a date on which no snapshot exists', async () => {
-    const buckets = await fetchBuckets()
-    expect(buckets.length).toBeGreaterThan(0)
-    for (const bucket of buckets) {
-      // The reported dates are real observations, not derived instants.
-      expect(SWEEP_TIMES).toContain(bucket.dataStartDate)
-      expect(SWEEP_TIMES).toContain(bucket.dataEndDate)
-      // And they are genuinely inside the bucket they are reported for.
-      expect(bucket.dataStartDate >= bucket.startDate).toBe(true)
-      expect(bucket.dataEndDate < bucket.endDate).toBe(true)
-      expect(bucket.dataStartDate <= bucket.dataEndDate).toBe(true)
-    }
-  })
-
-  it('leaves every emitted timestamp in UTC — the backend never localizes', async () => {
-    const buckets = await fetchBuckets()
-    for (const bucket of buckets) {
-      expect(bucket.dataStartDate.endsWith('Z')).toBe(true)
-      expect(bucket.dataEndDate.endsWith('Z')).toBe(true)
-    }
+    expect(res.json().buckets).toMatchObject([
+      {
+        startDate: '2026-05-15T00:00:00.000Z', endDate: '2026-05-29T00:00:00.000Z',
+        dataStartDate: FIRST_SWEEP, dataEndDate: FIRST_SWEEP, sweepCount: 1,
+      },
+      {
+        startDate: '2026-07-10T00:00:00.000Z', endDate: '2026-07-24T00:00:00.000Z',
+        dataStartDate: POOLED_SWEEP, dataEndDate: LATEST_SWEEP, sweepCount: 2,
+      },
+    ])
   })
 })
 

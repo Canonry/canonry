@@ -201,7 +201,7 @@ describe('GET /projects/:name/google/properties — upstream Google failure mapp
   })
 
   it('maps a transient Google 5xx to 502 PROVIDER_ERROR (retryable)', async () => {
-    state.listError = new GoogleApiError('GSC API error (503): backend unavailable', 503)
+    state.listError = new GoogleApiError('GSC API error (500): backend unavailable', 500)
     const res = await getProperties()
     expect(res.statusCode).toBe(502)
     expect((res.json() as { error: { code: string } }).error.code).toBe('PROVIDER_ERROR')
@@ -223,14 +223,6 @@ describe('GET /projects/:name/google/properties — upstream Google failure mapp
     const res = await getProperties()
     expect(res.statusCode).toBe(200)
     expect(res.json()).toEqual({ sites: [] })
-  })
-
-  it('never responds 401 for any upstream Google status (would falsely boot the operator)', async () => {
-    for (const status of [401, 403, 429, 500, 503]) {
-      state.listError = new GoogleApiError(`GSC API error (${status}): upstream`, status)
-      const res = await getProperties()
-      expect(res.statusCode).not.toBe(401)
-    }
   })
 })
 

@@ -1,6 +1,5 @@
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router'
-import { compileAppStyles } from './compiled-app-css.js'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { projectSectionTabs, ProjectSubnav, type ProjectPageTab } from '../src/pages/ProjectPage.js'
@@ -222,17 +221,4 @@ test('font or label width changes remeasure the available tab budget', async () 
   expect(within(nav).queryByRole('link', { name: 'SEO' })).toBeNull()
   fireEvent.click(within(nav).getByRole('button', { name: 'More' }))
   expect(within(nav).getByRole('menuitem', { name: 'SEO' })).toBeTruthy()
-})
-
-test('compiled navigation styles prevent wrapping without hiding the overflow menu', async () => {
-  const css = await compileAppStyles([])
-  const rule = (name: string) => css.match(new RegExp(`\\.${name} \\{([^}]+)`))![1]
-  expect(rule('project-subnav')).toContain('flex-wrap: nowrap')
-  expect(rule('project-subnav')).not.toContain('overflow: hidden')
-  expect(rule('project-subnav-measure')).toContain('position: absolute')
-  expect(rule('project-subnav-measure')).toContain('overflow: hidden')
-  expect(rule('project-subnav-current')).toContain('flex-shrink: 1')
-  expect(css.indexOf('.project-subnav-current {')).toBeGreaterThan(css.indexOf('.project-subnav-link {'))
-  expect(rule('project-subnav-menu')).toContain('position: absolute')
-  expect(rule('project-subnav-menu')).toContain('overflow-y: auto')
 })

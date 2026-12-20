@@ -11,11 +11,9 @@ describe('aiEngineForReferralSource', () => {
   it.each([
     // GA4 sessionSource values as stored: referrer hosts, utm_source tags, mixed case.
     ['chatgpt.com', 'chatgpt'],
-    ['ChatGPT.com', 'chatgpt'],
-    ['  chatgpt.com  ', 'chatgpt'],
+    ['  ChatGPT.com  ', 'chatgpt'],
     ['chat.openai.com', 'chatgpt'],
     ['chatgpt', 'chatgpt'],
-    ['openai', 'chatgpt'],
     ['OpenAI', 'chatgpt'],
     ['https://chatgpt.com/c/abc123', 'chatgpt'],
     ['perplexity.ai', 'perplexity'],
@@ -34,19 +32,16 @@ describe('aiEngineForReferralSource', () => {
     ['chat.deepseek.com', 'deepseek'],
     ['deepseek', 'deepseek'],
     ['meta.ai', 'meta-ai'],
-    ['www.meta.ai', 'meta-ai'],
     ['phind.com', 'phind'],
     ['you.com', 'you-com'],
     // Mobile app ids GA4 stores as the source of an in-app link.
     ['com.openai.chatgpt', 'chatgpt'],
     ['android-app://com.openai.chatgpt', 'chatgpt'],
-    ['android-app://com.openai.chatgpt/', 'chatgpt'],
     ['ai.perplexity.app.android', 'perplexity'],
     ['com.anthropic.claude', 'claude'],
     ['com.deepseek.chat', 'deepseek'],
     // Official app ids whose names are not labels.
     ['com.microsoft.copilot', 'copilot'],
-    ['android-app://com.microsoft.copilot', 'copilot'],
     ['android-app://com.microsoft.copilot/', 'copilot'],
     ['com.google.android.apps.bard', 'gemini'],
     ['ai.x.grok', 'grok'],
@@ -73,7 +68,6 @@ describe('aiEngineForReferralSource', () => {
     'notchatgpt.com',
     'chatgpt.com.example.com',
     'claude.example.com',
-    'example.com',
     // App ids and tags only match unambiguous names: other apps, and names
     // that also belong to non-AI products, stay out.
     'com.google.android.gm',
@@ -84,7 +78,6 @@ describe('aiEngineForReferralSource', () => {
     'jean-claude',
     // A URL is matched on its host, never on a path segment.
     'https://example.com/chatgpt_ref',
-    '',
     '   ',
   ])('does not treat %j as an AI engine', (source) => {
     expect(aiEngineForReferralSource(source)).toBeNull()

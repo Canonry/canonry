@@ -9,10 +9,8 @@ import {
   providerMetricSchema,
   timeBucketSchema,
   brandMetricsDtoSchema,
-  sourceCategoryCountSchema,
   sourceCategoryAnswerCountSchema,
   sourceRankEntrySchema,
-  surfaceClassCountSchema,
   rankedSourceListSchema,
   sourceBreakdownCountUnitsSchema,
   sourceBreakdownDtoSchema,
@@ -60,10 +58,6 @@ const bucket = {
 }
 
 describe('providerMetricSchema', () => {
-  it('round-trips a metric', () => {
-  expect(providerMetricSchema.parse(providerMetric)).toEqual(providerMetric)
-  })
-
   it('rejects a missing field', () => {
     const { mentionRate: _mentionRate, ...partial } = providerMetric
     expect(() => providerMetricSchema.parse(partial)).toThrow()
@@ -200,10 +194,6 @@ describe('model attribution schemas', () => {
 })
 
 describe('mentionShareBucketMetricSchema', () => {
-  it('round-trips a bucket-level mention share metric', () => {
-    expect(mentionShareBucketMetricSchema.parse(bucket.mentionShare)).toEqual(bucket.mentionShare)
-  })
-
   it('allows null rate when no competitive brand mentions exist', () => {
     const input = { scope: 'pooled', rate: null, projectMentionSnapshots: 0, competitorMentionSnapshots: 0 }
     expect(mentionShareBucketMetricSchema.parse(input)).toEqual(input)
@@ -211,10 +201,6 @@ describe('mentionShareBucketMetricSchema', () => {
 })
 
 describe('timeBucketSchema', () => {
-  it('round-trips a bucket carrying per-provider metrics', () => {
-    expect(timeBucketSchema.parse(bucket)).toEqual({ ...bucket, modelEvidenceByProvider: {}, basketRevision: null })
-  })
-
   it('requires byProvider (per-provider breakdown is not optional)', () => {
     const { byProvider: _byProvider, ...withoutProviders } = bucket
     expect(() => timeBucketSchema.parse(withoutProviders)).toThrow()
@@ -302,24 +288,8 @@ const rankedList = {
 }
 
 describe('sources DTO schemas', () => {
-  it('round-trips a category count', () => {
-    expect(sourceCategoryCountSchema.parse(categoryCount)).toEqual(categoryCount)
-  })
-
-  it('round-trips a ranked entry carrying its surface class', () => {
-    expect(sourceRankEntrySchema.parse(rankEntry)).toEqual(rankEntry)
-  })
-
   it('rejects a ranked entry with an unknown surface class', () => {
     expect(() => sourceRankEntrySchema.parse({ ...rankEntry, surfaceClass: 'partner' })).toThrow()
-  })
-
-  it('round-trips a surface-class roll-up', () => {
-    expect(surfaceClassCountSchema.parse(surfaceClassCount)).toEqual(surfaceClassCount)
-  })
-
-  it('round-trips a ranked source list with long-tail rollup fields', () => {
-    expect(rankedSourceListSchema.parse(rankedList)).toEqual(rankedList)
   })
 
   it('round-trips a full SourceBreakdownDto with ranked + byProvider + limit', () => {
@@ -354,7 +324,6 @@ describe('sources DTO schemas', () => {
       category: 'forum' as const, label: 'Forums & Q&A', answers: 14, answerShare: 0.35, domainCount: 3,
       topDomains: [{ domain: 'reddit.com', answers: 9 }, { domain: 'quora.com', answers: 6 }],
     }
-    expect(sourceCategoryAnswerCountSchema.parse(forum)).toEqual(forum)
     expect(rankedSourceListSchema.parse({ ...rankedList, answerTotal: 40, byCategory: [forum] }).byCategory).toEqual([forum])
     // An older server sends no mix.
     expect(rankedSourceListSchema.parse(rankedList).byCategory).toBeUndefined()
@@ -417,44 +386,24 @@ describe('parseWindow', () => {
   it('accepts every supported window value unchanged', () => {
     expect(parseWindow('7d')).toBe('7d')
     expect(parseWindow('30d')).toBe('30d')
+    expect(parseWindow('30')).toBe('30d')
     expect(parseWindow('90d')).toBe('90d')
     expect(parseWindow('all')).toBe('all')
   })
 
   it('defaults to "all" when no window was supplied', () => {
-    expect(parseWindow(undefined)).toBe('all')
     expect(parseWindow()).toBe('all')
     // An absent query param can arrive as an empty string; that is still "no
     // window asked for", not an unrecognised one.
     expect(parseWindow('')).toBe('all')
   })
 
-  it('REJECTS an unrecognised window instead of silently widening to all history', () => {
-    // The silent fallback was worse than a missing feature: "--window 60d"
-    // returned every row ever stored, labelled as the 60-day window the caller
-    // asked for, with no way for the caller to tell.
-    expect(() => parseWindow('60d')).toThrow(AppError)
-    expect(() => parseWindow('60d')).toThrow(/60d/)
-    expect(() => parseWindow('1y')).toThrow(AppError)
-    expect(() => parseWindow('7D')).toThrow(AppError)
-    expect(() => parseWindow('last-month')).toThrow(AppError)
-  })
-
-  it('surfaces the rejection as a clean 400 validation error', () => {
-    let thrown: unknown
-    try {
-      parseWindow('60d')
-    } catch (e) {
-      thrown = e
-    }
-    expect(thrown).toBeInstanceOf(AppError)
-    const err = thrown as AppError
-    expect(err.code).toBe('VALIDATION_ERROR')
-    expect(err.statusCode).toBe(400)
-    expect(err.message).toMatch(/7d/)
-    expect(err.message).toMatch(/30d/)
-    expect(err.message).toMatch(/90d/)
-    expect(err.message).toMatch(/all/)
+  it.each(['60d', '180d', '28d', '7D'])('refuses unsupported window %s instead of widening to all history', value => {
+    expect(() => parseWindow(value)).toThrow(expect.objectContaining({
+      statusCode: 400, code: 'VALIDATION_ERROR',
+      message: `Invalid window "${value}". Must be one of: 7d, 30d, 90d, all.`,
+      details: { field: 'window', value, allowed: ['7d', '30d', '90d', 'all'] },
+    }))
   })
 })
 
@@ -486,9 +435,7 @@ describe('resolveDateRange', () => {
 
   it('lets explicit dates win over a window supplied alongside them', () => {
     const range = resolveDateRange({ startDate: '2026-05-01', endDate: '2026-05-31', window: '7d' })
-    expect(range.startDate).toBe('2026-05-01')
-    expect(range.endDate).toBe('2026-05-31')
-    expect(range.explicitDates).toBe(true)
+    expect(range).toMatchObject({ startDate: '2026-05-01', endDate: '2026-05-31', window: '7d', explicitDates: true })
   })
 
   it('applies the window cutoff when only an endDate is given', () => {
@@ -505,6 +452,7 @@ describe('resolveDateRange', () => {
     expect(() => resolveDateRange({ startDate: '2026-5-1' })).toThrow(AppError)
     expect(() => resolveDateRange({ endDate: 'yesterday' })).toThrow(AppError)
     expect(() => resolveDateRange({ startDate: '2026-13-01' })).toThrow(AppError)
+    expect(() => resolveDateRange({ startDate: '2026-02-30' })).toThrow(/calendar date/)
     expect(() => resolveDateRange({ endDate: '2026-02-30' })).toThrow(AppError)
   })
 

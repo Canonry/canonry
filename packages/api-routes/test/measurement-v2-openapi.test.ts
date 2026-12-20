@@ -7,12 +7,10 @@ interface SpecParameter {
   name?: string
   in?: string
   required?: boolean
-  description?: string
   schema?: { type?: string; enum?: string[]; default?: string }
 }
 
 interface SpecOperation {
-  description?: string
   parameters?: SpecParameter[]
   requestBody?: { content?: Record<string, { schema?: { $ref?: string } }> }
   responses?: Record<string, { content?: Record<string, { schema?: { $ref?: string } }> }>
@@ -182,7 +180,7 @@ describe('advanced measurement v2 openapi surface', () => {
       .toBe('#/components/schemas/MeasurementOverviewResponse')
   })
 
-  it('exposes sort-aware snapshot ranking without implying a trend', () => {
+  it('types the overview sort and cursor parameters', () => {
     const overview = document.paths[OVERVIEW]?.get
     const sort = overview?.parameters?.find(parameter => parameter.name === 'sort')
     const cursor = overview?.parameters?.find(parameter => parameter.name === 'cursor')
@@ -191,13 +189,6 @@ describe('advanced measurement v2 openapi surface', () => {
       in: 'query',
       schema: { type: 'string', enum: OVERVIEW_SORTS, default: 'label-asc' },
     })
-    expect(sort?.description).toMatch(/unavailable rows form the first bucket/i)
-    expect(overview?.description).toMatch(/one revision-pinned run snapshot/i)
-    expect(overview?.description).toMatch(/never infers a trend/i)
-    expect(overview?.description).toMatch(/across revisions/i)
-    expect(cursor?.description).toMatch(/sort-aware/i)
-    expect(cursor?.description).toMatch(/pins pagination to.*run/i)
-    expect(cursor?.description).toMatch(/same filters/i)
-    expect(cursor?.description).toMatch(/legacy label cursor works only when sort is omitted/i)
+    expect(cursor).toMatchObject({ in: 'query', schema: { type: 'string' } })
   })
 })

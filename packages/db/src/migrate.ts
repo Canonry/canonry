@@ -333,12 +333,12 @@ export function relinkOrphanedSnapshotQueryIds(tx: MigrationDb): void {
  * already resolved to nodes; the source table is cleared by the normalized
  * URLs the writer compares in `isSelfLink`.
  */
-export function dropSiteCrawlSelfLinks(tx: MigrationDb): void {
+function dropSiteCrawlSelfLinks(tx: MigrationDb): void {
   tx.run(sql.raw('DELETE FROM site_crawl_edges WHERE source_url = target_url'))
   tx.run(sql.raw('DELETE FROM site_crawl_graph_edges WHERE source_node_key = target_node_key'))
 }
 
-export function backfillSiteCrawlPageHealthState(tx: MigrationDb): void {
+function backfillSiteCrawlPageHealthState(tx: MigrationDb): void {
   const BATCH = 500
   for (;;) {
     const rows = tx.all(sql.raw(`
@@ -438,7 +438,7 @@ function* chunked<T>(values: readonly T[], size = 500): Generator<T[]> {
  * keeps the ubiquity answer and its snapshot keeps a NULL ruleset version,
  * which is what makes reads report `applied` rather than `applied-placement`.
  */
-export function backfillSiteCrawlTemplateLinks(tx: MigrationDb): void {
+function backfillSiteCrawlTemplateLinks(tx: MigrationDb): void {
   // Attempts, not links: the small table drives the loop, an attempt with no
   // links still needs its snapshot state, and nothing scans the link table to
   // find work.
@@ -534,7 +534,7 @@ export function backfillSiteCrawlTemplateLinks(tx: MigrationDb): void {
   }
 }
 
-export function backfillQuerySnapshotServedModel(tx: MigrationDb): void {
+function backfillQuerySnapshotServedModel(tx: MigrationDb): void {
   tx.run(sql.raw(`
     UPDATE query_snapshots
     SET served_model = json_extract(raw_response, '$.apiResponse.model')

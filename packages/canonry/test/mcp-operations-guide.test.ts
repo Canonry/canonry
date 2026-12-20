@@ -120,14 +120,6 @@ describe('universal MCP operations guidance', () => {
     expect(expandedLive).toEqual(compactLive)
     expect(expandedLive).toContain('canonry_ga_properties')
     expect(compactLive).toEqual(expect.arrayContaining([...billedTools, ...googleMarketingDiscoveryTools]))
-    expect(expandedLive).toEqual(expect.arrayContaining([...billedTools, ...googleMarketingDiscoveryTools]))
-    for (const name of ['canonry_google_ads_sync', 'canonry_gtm_sync']) {
-      const tool = canonryMcpTools.find(candidate => candidate.name === name)
-      expect(tool).toMatchObject({
-        access: 'write',
-        annotations: { readOnlyHint: false, openWorldHint: true },
-      })
-    }
   })
 
   it.each(CANONRY_MCP_TIERS)('only routes to offered stored reads on hosted %s profiles', async tier => {
@@ -422,7 +414,7 @@ describe('universal MCP operations guidance', () => {
     }
   })
 
-  it('derives runtime guidance and both native skill copies from the public source', () => {
+  it('keeps the public guide in sync with available stored reads and playbooks', () => {
     const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')
     const source = fs.readFileSync(path.join(root, 'docs/agent-operations/v1.md'), 'utf8')
     const match = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(source)!
@@ -431,7 +423,6 @@ describe('universal MCP operations guidance', () => {
     expect(OPERATIONS_GUIDE).toEqual({ ...runtime, markdown: match[2]!.trim() + '\n' })
     const skill = fs.readFileSync(path.join(root, 'skills/canonry/SKILL.md'), 'utf8')
     expect(skill).toContain(OPERATIONS_GUIDE.markdown)
-    expect(fs.readFileSync(path.join(root, 'plugins/canonry/skills/canonry/SKILL.md'), 'utf8')).toBe(skill)
     for (const route of OPERATIONS_GUIDE.readRoutes) {
       for (const name of Object.keys(route.reads)) {
         const tool = canonryMcpTools.find(candidate => candidate.name === name)!

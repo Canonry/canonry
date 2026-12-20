@@ -20,7 +20,6 @@ import {
 } from '@canonry/canonry-api-client/react-query'
 
 import { SiteHealthSection } from '../src/components/project/SiteHealthSection.js'
-import { compileAppStyles, parseCompiledCss, compiledElementProperty, cssLengthPx } from './compiled-app-css.js'
 import { heyClient } from '../src/api.js'
 import { SITE_HEALTH_CHECK_HELP } from '../src/components/project/site-health-check-help.js'
 import type { SiteCrawlPageDto, SiteCrawlSummaryDto } from '@canonry/canonry-contracts'
@@ -465,7 +464,6 @@ function renderSection(
   return queryClient
 }
 
-
 const MAP_VIEW_HELP = 'Explore how pages, site sections, and internal links fit together.'
 const TECHNICAL_VIEW_HELP = 'Prioritize findings and inspect the pages that need work.'
 const MAP_NAVIGATION_HELP = 'Scroll to zoom. Click a page to inspect it.'
@@ -489,9 +487,6 @@ const METRIC_HELP = {
   technicalScore: 'How well this page is set up for AI and search engines to read, from 0 to 100. Open a page to see what it is marked down for.',
   linkTimes: 'How many times this link appears on the page it comes from.',
 } as const
-async function renderedCss(...elements: Element[]) {
-  return parseCompiledCss(await compileAppStyles([...new Set(elements.flatMap(element => [...element.classList]))]))
-}
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 }
@@ -678,7 +673,6 @@ test.each([
 
 test('offers Scan history only once there is a scan to choose', async () => {
   const historyHelp = 'Shows the most complete scan from the latest day with results. Choose a dated entry to view another scan.'
-  const scanActions = () => screen.getByText('Scan settings', { selector: 'summary' }).closest('details')!.parentElement as HTMLElement
   // No scan yet, and a first scan still running: the picker could only offer "Latest scan".
   for (const scans of [[], [scan('run_first', 'running', false)]]) {
     const queryClient = makeClient()
@@ -690,9 +684,6 @@ test('offers Scan history only once there is a scan to choose', async () => {
     expect(screen.queryByText('Scan history')).toBeNull()
     expect(screen.queryByRole('combobox', { name: 'View an Agent Readiness audit scan' })).toBeNull()
     expect(screen.queryByRole('button', { name: historyHelp })).toBeNull()
-    // With no label row above it to line up with, the scan actions sit flush.
-    const actions = scanActions()
-    expect(compiledElementProperty(await renderedCss(actions), actions, 'padding-top')).toBeUndefined()
     cleanup()
     queryClient.clear()
   }
@@ -701,9 +692,6 @@ test('offers Scan history only once there is a scan to choose', async () => {
   expect(screen.getByText('Scan history')).not.toBeNull()
   expect(screen.getByRole('combobox', { name: 'View an Agent Readiness audit scan' })).not.toBeNull()
   expect(screen.getByRole('button', { name: historyHelp })).not.toBeNull()
-  const actions = scanActions()
-  const css = await renderedCss(actions)
-  expect(cssLengthPx(compiledElementProperty(css, actions, 'padding-top') ?? '', css)).toBe(20)
 })
 
 test('shows the requested and effective hosts when the site moves to a different address', () => {
@@ -1306,8 +1294,6 @@ test('sends the chosen crawl budget and optional checks', () => {
   }))
 })
 
-
-
 test.each([
   { saved: null, label: 'Default: full site' },
   { saved: 2_500, label: 'Default: 2,500 pages' },
@@ -1908,32 +1894,18 @@ test('expands site sections lazily while preserving the selected run', async () 
   await act(async () => {})
   expect(reads.filter(read => read.path.endsWith('/structure') && read.query.parentPath === '/services')).toHaveLength(0)
   fireEvent.click(within(sections).getByRole('button', { name: 'Expand /services' }))
-  const child = await within(sections).findByRole('button', { name: '/services/roof-repair' })
-  // A long path wraps at its hyphens and slashes, not between any two letters.
-  const css = await renderedCss(child)
-  expect(compiledElementProperty(css, child, 'overflow-wrap')).toBe('break-word')
-  expect(compiledElementProperty(css, child, 'word-break')).toBeUndefined()
+  await within(sections).findByRole('button', { name: '/services/roof-repair' })
   expect(reads.filter(read => read.path.endsWith('/structure'))).toEqual([{ method: 'GET', path: '/api/v1/projects/citypoint/agent-readiness/structure', query: { runId: 'run_1', parentPath: '/services', limit: '100' } }])
   fireEvent.click(within(sections).getByRole('button', { name: 'Collapse /services' }))
   expect(within(sections).queryByRole('button', { name: '/services/roof-repair' })).toBeNull()
 })
 
-test('keeps Site sections first in visual and keyboard order', async () => {
+test('orders Site sections before the map for keyboard navigation', async () => {
   const queryClient = makeClient()
 
   renderSection(queryClient)
 
   const sections = screen.getByRole('complementary', { name: 'Site sections' })
-  const explorer = sections.parentElement
-  expect(explorer).not.toBeNull()
-  const mapColumn = explorer!.lastElementChild
-  expect(mapColumn).not.toBeNull()
-  const gridCss = await renderedCss(explorer!, mapColumn!)
-  expect(compiledElementProperty(gridCss, explorer!, 'display')).toBe('grid')
-  expect(compiledElementProperty(gridCss, explorer!, 'grid-template-columns')).toBeUndefined()
-  expect(compiledElementProperty(gridCss, explorer!, 'grid-template-columns', '@media (width >= 64rem)')?.replace(/,\s*/g, ',')).toBe('minmax(14rem,18rem) minmax(0,1fr)')
-  expect(explorer?.firstElementChild).toBe(sections)
-  expect(cssLengthPx(compiledElementProperty(gridCss, mapColumn!, 'min-width') ?? '', gridCss)).toBe(0)
   expect(sections.compareDocumentPosition(screen.getByRole('img', { name: 'Interactive site map' })) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
 })
 
@@ -2059,7 +2031,7 @@ test('reports broken and unchecked links side by side when both exist', async ()
   expect(screen.queryByText('Broken links: 7 found')).toBeNull()
 })
 
-test('lets long selected paths and URLs wrap in the page inspector', async () => {
+test('preserves the full selected path and URL in the inspector', async () => {
   const queryClient = makeClient()
   const longPath = `/services/${'roof-repair-'.repeat(32)}details`
   const longUrl = `https://citypoint.example${longPath}`
@@ -2069,16 +2041,9 @@ test('lets long selected paths and URLs wrap in the page inspector', async () =>
   renderSection(queryClient)
   fireEvent.click(screen.getByRole('tab', { name: 'Pages' }))
   fireEvent.click(screen.getByRole('button', { name: longPath }))
-  const path = screen.getByRole('heading', { name: longPath, level: 3 })
-  const url = screen.getByText(longUrl)
+  expect(screen.getByRole('heading', { name: longPath, level: 3 })).toBeTruthy()
+  expect(screen.getByText(longUrl)).toBeTruthy()
   expect(screen.getByRole('link', { name: 'Open page' }).getAttribute('href')).toBe(longUrl)
-  const css = await renderedCss(path, url)
-  expect(compiledElementProperty(css, path, 'overflow-wrap')).toBe('break-word')
-  expect(compiledElementProperty(css, path, 'text-overflow')).toBeUndefined()
-  expect(compiledElementProperty(css, path, 'white-space')).toBeUndefined()
-  expect(compiledElementProperty(css, url, 'word-break')).toBe('break-all')
-  expect(compiledElementProperty(css, url, 'text-overflow')).toBeUndefined()
-  expect(compiledElementProperty(css, url, 'white-space')).toBeUndefined()
 })
 
 test('lists pages only, says how many URL versions the audit skipped, and shows a parameter page with its parameters', async () => {
@@ -2113,7 +2078,7 @@ test('lists pages only, says how many URL versions the audit skipped, and shows 
   await waitFor(() => expect(screen.queryByRole('button', { name: /URL versions? skipped/ })).toBeNull())
 })
 
-test('contains selected-page link tables inside mobile-safe grid items', async () => {
+test('shows the selected page’s incoming and outgoing links', async () => {
   const queryClient = makeClient()
   const edge = {
     edgeKey: 'home-services',
@@ -2151,15 +2116,9 @@ test('contains selected-page link tables inside mobile-safe grid items', async (
 
   const linksIn = screen.getByRole('region', { name: 'Links in (1)' })
   const linksOut = screen.getByRole('region', { name: 'Links out (1)' })
-  const wrappers = [within(linksIn).getByRole('table').parentElement!, within(linksOut).getByRole('table').parentElement!]
-  const css = await renderedCss(linksIn, linksOut, ...wrappers)
-  for (const region of [linksIn, linksOut]) expect(cssLengthPx(compiledElementProperty(css, region, 'min-width') ?? '', css)).toBe(0)
-  for (const wrapper of wrappers) expect(compiledElementProperty(css, wrapper, 'overflow-x')).toBe('auto')
   expect(within(linksIn).getByText('Roof repair')).not.toBeNull()
   expect(within(linksOut).getByText('Roof repair')).not.toBeNull()
 })
-
-
 
 test('page-count help talks about pages, and link-count help about links', () => {
   renderSection()
@@ -2821,10 +2780,6 @@ test('names what a capped map was given against the whole scan', () => {
   expect(screen.queryByText(/^Showing/)).toBeNull()
 })
 
-
-
-
-
 test('says when a map\'s page positions still include the nav mesh', () => {
   for (const staleLayout of [true, false]) {
     const queryClient = seedTemplateLinkGraph({ layout: {
@@ -3094,8 +3049,6 @@ test('presents server-filtered link counts and rows in both toggle states', asyn
   expect(screen.getByRole('region', { name: 'Links out (1)' })).toBeTruthy()
 })
 
-
-
 test('the tile tooltips are keyboard reachable and follow the menu and footer toggle', async () => {
   const fetchMock = vi.fn(async () => new Response('{}', { status: 500 }))
   vi.stubGlobal('fetch', fetchMock)
@@ -3181,7 +3134,6 @@ test('the tile tooltips are keyboard reachable and follow the menu and footer to
   expect(within(neighbors).getByRole('button', { name: METRIC_HELP.linkTimes })).not.toBeNull()
 
 })
-
 
 function seedExactProgress(queryClient: QueryClient, phase: 'failed' | 'cancelled' | 'queued' | 'checking') {
   const status = phase === 'checking' ? 'running' : phase

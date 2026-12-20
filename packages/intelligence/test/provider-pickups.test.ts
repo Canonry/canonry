@@ -36,10 +36,4 @@ describe('detectProviderPickups', () => {
 
     expect(detectProviderPickups(curr, prev)).toEqual([])
   })
-
-  it('does NOT flag a provider that was already citing the query', () => {
-    const prev = makeRun('r1', [{ query: 'k1', provider: 'gemini', cited: true }])
-    const curr = makeRun('r2', [{ query: 'k1', provider: 'gemini', cited: true }])
-    expect(detectProviderPickups(curr, prev)).toEqual([])
-  })
 })

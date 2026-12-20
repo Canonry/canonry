@@ -20,7 +20,7 @@ import {
   recommendationExplanations,
   recommendationBriefs,
 } from '@canonry/canonry-db'
-import { AppError } from '@canonry/canonry-contracts'
+import { AppError, contentTargetsResponseDtoSchema } from '@canonry/canonry-contracts'
 import type { SynthesizeContentBriefFn } from '../src/content.js'
 
 import { contentRoutes } from '../src/content.js'
@@ -277,15 +277,31 @@ describe('content routes', () => {
       expect(JSON.parse(res.payload).error.code).toBe('NOT_FOUND')
     })
 
-    it('returns the response envelope with targets array and contextMetrics', async () => {
-      seedProject(db)
+    it('ranks the three eligible targets and chooses actions from page and competitor evidence', async () => {
+      const { latestRunId } = seedProject(db)
       const res = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
       expect(res.statusCode).toBe(200)
-      const body = JSON.parse(res.payload)
-      expect(body.targets).toBeInstanceOf(Array)
-      expect(body.contextMetrics).toBeDefined()
-      expect(body.contextMetrics.totalAiReferralSessions).toBe(142)
-      expect(body.contextMetrics.latestRunId).toBeTruthy()
+      const { targets, contextMetrics } = contentTargetsResponseDtoSchema.parse(res.json())
+      expect(contextMetrics).toMatchObject({ totalAiReferralSessions: 142, latestRunId })
+      // The cited billing guide and transactional query are absent.
+      expect(targets).toHaveLength(3)
+      expect(targets).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          query: 'best crm for saas', action: 'create', demandSource: 'competitor-evidence',
+          ourBestPage: null, winningCompetitor: expect.any(Object), actionConfidence: 'low',
+        }),
+        expect.objectContaining({
+          query: 'best email marketing software', action: 'refresh', demandSource: 'both',
+          ourBestPage: expect.objectContaining({ url: '/blog/email-marketing-comparison' }),
+        }),
+        expect.objectContaining({ query: 'what is mrr', action: 'expand' }),
+      ]))
+      const scores = targets.map(target => target.score)
+      expect(scores).toEqual([...scores].sort((a, b) => b - a))
+      for (const target of targets) {
+        expect(target.targetRef).toBeTruthy()
+        expect(target.winnabilityClass).toBe('ownable')
+      }
     })
 
     it('counts one AI-referral visit once, not once per attribution lens', async () => {
@@ -317,86 +333,17 @@ describe('content routes', () => {
       expect(body.contextMetrics.totalAiReferralSessions).toBe(142)
     })
 
-    it('classifies Q1 as CREATE (no page) with competitor evidence demand source', async () => {
-      seedProject(db)
-      const res = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
-      const body = JSON.parse(res.payload)
-      const q1 = body.targets.find((t: { query: string }) => t.query === 'best crm for saas')
-      expect(q1).toBeDefined()
-      expect(q1.action).toBe('create')
-      expect(q1.demandSource).toBe('competitor-evidence')
-      expect(q1.ourBestPage).toBeNull()
-      expect(q1.winningCompetitor).not.toBeNull()
-    })
-
-    it('classifies Q2 as REFRESH (strong SEO, not cited)', async () => {
-      seedProject(db)
-      const res = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
-      const body = JSON.parse(res.payload)
-      const q2 = body.targets.find((t: { query: string }) => t.query === 'best email marketing software')
-      expect(q2).toBeDefined()
-      expect(q2.action).toBe('refresh')
-      expect(q2.ourBestPage.url).toBe('/blog/email-marketing-comparison')
-      expect(q2.demandSource).toBe('both')
-    })
-
-    it('classifies Q3 as EXPAND (weak SEO, not cited)', async () => {
-      seedProject(db)
-      const res = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
-      const body = JSON.parse(res.payload)
-      const q3 = body.targets.find((t: { query: string }) => t.query === 'what is mrr')
-      expect(q3).toBeDefined()
-      expect(q3.action).toBe('expand')
-    })
-
-    it('omits Q4 because it is cited and schema audit unavailable (skip)', async () => {
-      seedProject(db)
-      const res = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
-      const body = JSON.parse(res.payload)
-      const q4 = body.targets.find((t: { query: string }) => t.query === 'saas billing guide')
-      expect(q4).toBeUndefined()
-    })
-
-    it('omits Q5 (filtered out by isBlogShapedQuery)', async () => {
-      seedProject(db)
-      const res = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
-      const body = JSON.parse(res.payload)
-      const q5 = body.targets.find((t: { query: string }) => t.query === 'buy crm software')
-      expect(q5).toBeUndefined()
-    })
-
     it('respects limit query parameter', async () => {
       seedProject(db)
       const res = await app.inject({ method: 'GET', url: '/projects/example/content/targets?limit=1' })
       const body = JSON.parse(res.payload)
-      expect(body.targets.length).toBeLessThanOrEqual(1)
+      expect(body.targets).toHaveLength(1)
     })
 
     it('rejects invalid limit', async () => {
       seedProject(db)
       const res = await app.inject({ method: 'GET', url: '/projects/example/content/targets?limit=-1' })
       expect(res.statusCode).toBe(400)
-    })
-
-    it('returns rows sorted by score descending', async () => {
-      seedProject(db)
-      const res = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
-      const body = JSON.parse(res.payload)
-      for (let i = 1; i < body.targets.length; i++) {
-        expect(body.targets[i].score).toBeLessThanOrEqual(body.targets[i - 1].score)
-      }
-    })
-
-    it('every target row has scoreBreakdown + drivers + actionConfidence', async () => {
-      seedProject(db)
-      const res = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
-      const body = JSON.parse(res.payload)
-      for (const target of body.targets) {
-        expect(target.scoreBreakdown).toBeDefined()
-        expect(target.drivers).toBeInstanceOf(Array)
-        expect(target.actionConfidence).toMatch(/^(high|medium|low)$/)
-        expect(target.targetRef).toBeTruthy()
-      }
     })
   })
 
@@ -413,65 +360,24 @@ describe('content routes', () => {
       }).run()
     }
 
-    it('keeps every target ownable when no cited surface is an aggregator/editorial', async () => {
-      seedProject(db)
-      const res = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
-      const body = JSON.parse(res.payload)
-      expect(body.targets.length).toBeGreaterThan(0)
-      // Nothing is a ceded surface here: competitor citations resolve to a real
-      // ownable verdict via the shared classifier, and a query with no recognized
-      // cited surface fails open to ownable. Neither path yields `ceded`.
-      for (const t of body.targets) {
-        expect(t.winnabilityClass).toBe('ownable')
+    it('puts the aggregator-dominated target last and filters by the same classification', async () => {
+      const { projectId } = seedProject(db)
+      classify(projectId, 'crm-directory.example', 'ota-aggregator')
+      const read = async (filter = '') => {
+        const res = await app.inject({ method: 'GET', url: `/projects/example/content/targets${filter}` })
+        expect(res.statusCode).toBe(200)
+        return contentTargetsResponseDtoSchema.parse(res.json()).targets
       }
-    })
-
-    it("marks 'best crm for saas' ceded once its cited surface is classified as aggregators", async () => {
-      const { projectId } = seedProject(db)
-      // Q1's cited surface is crm-directory.example (4 slots) + two tracked
-      // competitors (1 each). Classifying the aggregator cedes 4 of 6 slots.
-      classify(projectId, 'crm-directory.example', 'ota-aggregator')
-
-      const res = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
-      const body = JSON.parse(res.payload)
-      const q1 = body.targets.find((t: { query: string }) => t.query === 'best crm for saas')
-      expect(q1.winnabilityClass).toBe('ceded')
-      expect(q1.winnability).toBeCloseTo(1 - 4 / 6, 5)
-    })
-
-    it('?winnability-class=ownable excludes ceded rows; ?winnability-class=ceded returns only ceded', async () => {
-      const { projectId } = seedProject(db)
-      classify(projectId, 'crm-directory.example', 'ota-aggregator')
-
-      const ownableRes = await app.inject({ method: 'GET', url: '/projects/example/content/targets?winnability-class=ownable' })
-      const ownable = JSON.parse(ownableRes.payload).targets
-      expect(ownable.every((t: { winnabilityClass: string }) => t.winnabilityClass === 'ownable')).toBe(true)
-      expect(ownable.find((t: { query: string }) => t.query === 'best crm for saas')).toBeUndefined()
-
-      const cededRes = await app.inject({ method: 'GET', url: '/projects/example/content/targets?winnability-class=ceded' })
-      const ceded = JSON.parse(cededRes.payload).targets
-      expect(ceded.length).toBeGreaterThan(0)
-      expect(ceded.every((t: { winnabilityClass: string }) => t.winnabilityClass === 'ceded')).toBe(true)
-    })
-
-    it('?ownable=true is a convenience alias for winnability-class=ownable', async () => {
-      const { projectId } = seedProject(db)
-      classify(projectId, 'crm-directory.example', 'ota-aggregator')
-      const res = await app.inject({ method: 'GET', url: '/projects/example/content/targets?ownable=true' })
-      const targets = JSON.parse(res.payload).targets
-      expect(targets.every((t: { winnabilityClass: string }) => t.winnabilityClass === 'ownable')).toBe(true)
-    })
-
-    it('orders ownable rows ahead of ceded rows by default', async () => {
-      const { projectId } = seedProject(db)
-      classify(projectId, 'crm-directory.example', 'ota-aggregator')
-      const res = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
-      const targets = JSON.parse(res.payload).targets as Array<{ winnabilityClass: string }>
-      const firstCeded = targets.findIndex((t) => t.winnabilityClass === 'ceded')
-      const lastOwnable = targets.map((t) => t.winnabilityClass).lastIndexOf('ownable')
-      if (firstCeded !== -1 && lastOwnable !== -1) {
-        expect(firstCeded).toBeGreaterThan(lastOwnable)
-      }
+      const targets = await read()
+      expect(targets.map(target => target.winnabilityClass)).toEqual(['ownable', 'ownable', 'ceded'])
+      expect(targets[2]!.query).toBe('best crm for saas')
+      // Four of the six source links point to the aggregator.
+      expect(targets[2]!.winnability).toBeCloseTo(1 - 4 / 6, 5)
+      const queries = (rows: typeof targets) => rows.map(row => row.query)
+      const ownable = queries(targets.slice(0, 2))
+      expect(queries(await read('?winnability-class=ownable'))).toEqual(ownable)
+      expect(queries(await read('?ownable=true'))).toEqual(ownable)
+      expect(queries(await read('?winnability-class=ceded'))).toEqual(['best crm for saas'])
     })
 
     it('rejects an invalid winnability-class value with 400', async () => {
@@ -493,15 +399,6 @@ describe('content routes', () => {
     it('returns 404 when project does not exist', async () => {
       const res = await app.inject({ method: 'GET', url: '/projects/missing/content/sources' })
       expect(res.statusCode).toBe(404)
-    })
-
-    it('returns response with sources array and latestRunId', async () => {
-      seedProject(db)
-      const res = await app.inject({ method: 'GET', url: '/projects/example/content/sources' })
-      expect(res.statusCode).toBe(200)
-      const body = JSON.parse(res.payload)
-      expect(body.sources).toBeInstanceOf(Array)
-      expect(body.latestRunId).toBeTruthy()
     })
 
     it('credits resolved owned pages once, keeping the shared host’s other pages external', async () => {
@@ -534,9 +431,11 @@ describe('content routes', () => {
     })
 
     it('marks our domain URLs distinct from competitor URLs', async () => {
-      seedProject(db)
+      const { latestRunId } = seedProject(db)
       const res = await app.inject({ method: 'GET', url: '/projects/example/content/sources' })
+      expect(res.statusCode).toBe(200)
       const body = JSON.parse(res.payload)
+      expect(body.latestRunId).toBe(latestRunId)
       const q4 = body.sources.find((s: { query: string }) => s.query === 'saas billing guide')
       expect(q4).toBeDefined()
       const ours = q4.groundingSources.filter((g: { isOurDomain: boolean }) => g.isOurDomain)
@@ -556,24 +455,11 @@ describe('content routes', () => {
       expect(q1).toBeDefined()
       expect(q1.competitorDomains.sort()).toEqual(['competitor-a.com', 'competitor-b.com'])
       expect(q1.competitorCount).toBe(2)
-      expect(q1.missRate).toBeGreaterThan(0)
-    })
-
-    it('omits queries that have no competitor citations', async () => {
-      seedProject(db)
-      const res = await app.inject({ method: 'GET', url: '/projects/example/content/gaps' })
-      const body = JSON.parse(res.payload)
-      const q4 = body.gaps.find((g: { query: string }) => g.query === 'saas billing guide')
-      expect(q4).toBeUndefined()
-    })
-
-    it('does not turn answer-text mentions or legacy mixed overlap into citation gaps', async () => {
-      seedProject(db)
-      const res = await app.inject({ method: 'GET', url: '/projects/example/content/gaps' })
-      const body = JSON.parse(res.payload)
-      const mentionOnly = body.gaps.find((g: { query: string }) => g.query === 'what is mrr')
-
-      expect(mentionOnly).toBeUndefined()
+      expect(q1.missRate).toBe(1)
+      // Mixed legacy overlap and a prose-only mention cannot create a citation gap.
+      const queries = body.gaps.map((gap: { query: string }) => gap.query)
+      expect(queries).not.toContain('what is mrr')
+      expect(queries).not.toContain('saas billing guide')
     })
 
     it('reads the miss rate over answers whose sources were checked, never an engine without sources', async () => {

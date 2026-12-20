@@ -119,39 +119,20 @@ test('a rollback lists only supported schedules and records a deleted bundle fir
 })
 
 describe('schedules table after v53/v54', () => {
-  test('after a single migrate(), only the (project_id, kind) unique index exists', () => {
-    const { tmpDir, dbPath } = buildDbPath()
-    try {
-      migrate(createClient(dbPath))
-      const indexes = listSchedulesIndexes(dbPath)
-      expect(indexes).toContain('idx_schedules_project_kind')
-      expect(indexes).not.toContain('idx_schedules_project')
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
-    }
-  })
-
-  test('after a SECOND migrate() (simulating server reboot), the legacy single-column index does not resurrect', () => {
-    const { tmpDir, dbPath } = buildDbPath()
-    try {
-      migrate(createClient(dbPath))
-      // Simulate reboot: reopen and migrate again.
-      migrate(createClient(dbPath))
-      const indexes = listSchedulesIndexes(dbPath)
-      expect(indexes).toContain('idx_schedules_project_kind')
-      expect(indexes).not.toContain('idx_schedules_project')
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
-    }
-  })
-
   test('a project can hold both an answer-visibility AND a traffic-sync schedule after reboot', () => {
     const { tmpDir, dbPath } = buildDbPath()
     try {
-      migrate(createClient(dbPath))
+      const initial = createClient(dbPath)
+      migrate(initial)
+      initial.$client.close()
+      expect(listSchedulesIndexes(dbPath)).not.toContain('idx_schedules_project')
+
       // Reboot.
       const db2 = createClient(dbPath)
       migrate(db2)
+      const indexes = listSchedulesIndexes(dbPath)
+      expect(indexes).toContain('idx_schedules_project_kind')
+      expect(indexes).not.toContain('idx_schedules_project')
 
       const projectId = seedProject(db2)
       const now = new Date().toISOString()
@@ -190,6 +171,11 @@ describe('schedules table after v53/v54', () => {
         updatedAt: now,
       }).run()
 
+      // An omitted kind defaults to the existing sweep and must still collide.
+      expect(() => db2.insert(schedules).values({
+        id: crypto.randomUUID(), projectId, cronExpr: '0 12 * * *', createdAt: now, updatedAt: now,
+      }).run()).toThrow(/UNIQUE constraint failed: schedules.project_id, schedules.kind/)
+
       const rows = db2
         .select()
         .from(schedules)
@@ -198,6 +184,7 @@ describe('schedules table after v53/v54', () => {
       expect(rows).toHaveLength(2)
       const kinds = rows.map(r => r.kind).sort()
       expect(kinds).toEqual(['answer-visibility', 'traffic-sync'])
+      db2.$client.close()
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }

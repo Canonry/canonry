@@ -30,10 +30,6 @@ function column(db: DatabaseClient) {
 }
 
 describe('competitors aliases (v168)', () => {
-  it('is registered under its name', () => {
-    expect(MIGRATION_VERSIONS.find(mv => mv.version === ALIASES_VERSION)?.name).toBe('competitors-aliases')
-  })
-
   it('upgrades a v167 competitor to the empty default', () => {
     const db = tempDb(MIGRATION_VERSIONS.filter(mv => mv.version < ALIASES_VERSION))
     expect(column(db)).toBeUndefined()

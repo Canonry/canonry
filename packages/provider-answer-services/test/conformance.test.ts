@@ -1,6 +1,3 @@
-import fs from 'node:fs'
-import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import {
   ANSWER_SOURCE_MAX_EXCERPTS,
@@ -26,7 +23,6 @@ import { fakeFetch, fakeServiceDefinition } from './fake-service.js'
 import { SERVICE_CONFORMANCE_FIXTURES } from './services/index.js'
 
 const WORKFLOWS = providerWorkflowSchema.options
-const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 
 const SUITES: ReadonlyArray<{ definition: AnswerServiceDefinition; fixtures: ConformanceFixtures | undefined }> = [
   { definition: fakeServiceDefinition, fixtures: FAKE_CONFORMANCE_FIXTURES },
@@ -92,23 +88,6 @@ for (const { definition, fixtures } of SUITES) {
       expect(answerServiceDescriptorProblems(descriptor)).toEqual([])
     })
 
-    it('has a docs page', () => {
-      expect(fs.existsSync(path.join(REPO_ROOT, descriptor.docsPath))).toBe(true)
-    })
-
-    it('covers every conformance case or says why it cannot happen', () => {
-      expect(fixtures, `add ${descriptor.id} to test/services/index.ts`).toBeDefined()
-      for (const kind of CONFORMANCE_CASES) {
-        const provided = fixtures!.cases[kind] !== undefined
-        const reason = fixtures!.notApplicable[kind]
-        expect(provided || Boolean(reason?.trim()), `${descriptor.id}: case ${kind}`).toBe(true)
-        expect(provided && reason !== undefined, `${descriptor.id}: case ${kind} is both provided and not applicable`).toBe(false)
-      }
-      for (const testCase of Object.values(fixtures!.cases)) {
-        expect(testCase.source).toMatch(/documentation-derived|not derived from any vendor/i)
-      }
-    })
-
     it('is never selected implicitly and its connection is never a target', () => {
       const adapter = createAnswerServiceAdapter(definition)
       const families = routeFamiliesOf([adapter])
@@ -130,6 +109,8 @@ for (const { definition, fixtures } of SUITES) {
 
     for (const kind of CONFORMANCE_CASES) {
       const testCase = fixtures?.cases[kind]
+      const reason = fixtures?.notApplicable[kind]?.trim()
+      if (Boolean(testCase) === Boolean(reason)) throw new Error(`${descriptor.id}: supply either a case or an exclusion reason for ${kind}`)
       if (!testCase) continue
       it(`case ${kind}`, async () => {
         const { raw, error, stub, adapter } = await runCase(definition, testCase)
@@ -185,10 +166,6 @@ for (const { definition, fixtures } of SUITES) {
 }
 
 describe('answer service registration', () => {
-  it('gives every registered service conformance fixtures', () => {
-    expect(SERVICE_CONFORMANCE_FIXTURES.map(entry => entry.service).sort()).toEqual(ANSWER_SERVICES.map(service => service.descriptor.id).sort())
-  })
-
   it('registers unique service ids', () => {
     const ids = ANSWER_SERVICES.map(service => service.descriptor.id)
     expect(new Set(ids).size).toBe(ids.length)

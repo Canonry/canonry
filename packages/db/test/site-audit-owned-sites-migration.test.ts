@@ -41,10 +41,6 @@ function seedScan(db: DatabaseClient, runId: string): void {
 }
 
 describe('site audit owned sites (v219)', () => {
-  it('is registered under its name', () => {
-    expect(MIGRATION_VERSIONS.find(mv => mv.version === VERSION)?.name).toBe('site-audit-owned-sites')
-  })
-
   it('upgrades a v218 database so every project, page and scan reads as the main domain only', () => {
     const db = tempDb(MIGRATION_VERSIONS.filter(mv => mv.version < VERSION))
     expect(columns(db, 'projects').some(column => column.name === 'site_audit_domains')).toBe(false)

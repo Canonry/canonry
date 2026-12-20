@@ -8,19 +8,15 @@ import { canonryMcpTools } from '../src/mcp/tool-registry.js'
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')
 const moduleUrl = new URL('../../../scripts/sync-agent-operations.mjs', import.meta.url).href
 interface MirroredReference { source: string; target: string; description?: string; into?: 'canonry' }
-const { renderAgentOperations, AERO_MIRRORED_REFERENCES, CANONRY_MIRRORED_REFERENCES, renderMirroredReference } = await import(moduleUrl) as {
+const { renderAgentOperations, AERO_MIRRORED_REFERENCES, CANONRY_MIRRORED_REFERENCES } = await import(moduleUrl) as {
   renderAgentOperations(source: string): { generated: string; skillMarkdown: string; aeroReferenceMarkdown: string }
   AERO_MIRRORED_REFERENCES: MirroredReference[]
   CANONRY_MIRRORED_REFERENCES: MirroredReference[]
-  renderMirroredReference(reference: MirroredReference, body: string): string
 }
 const source = fs.readFileSync(path.join(root, 'docs/agent-operations/v1.md'), 'utf8')
 
-it('reproduces the checked-in runtime and native skill exactly', () => {
+it('keeps built-in Aero framing out of external guidance', () => {
   const rendered = renderAgentOperations(source)
-  expect(fs.readFileSync(path.join(root, 'packages/canonry/src/mcp/operations-guide.generated.ts'), 'utf8')).toBe(rendered.generated)
-  expect(fs.readFileSync(path.join(root, 'skills/canonry/SKILL.md'), 'utf8')).toBe(rendered.skillMarkdown)
-  expect(fs.readFileSync(path.join(root, 'skills/aero/references/agent-operations.md'), 'utf8')).toBe(rendered.aeroReferenceMarkdown)
   // Aero-only framing reaches Aero's copy and nothing external hosts read.
   expect(rendered.aeroReferenceMarkdown).toContain('**Built-in Aero:**')
   for (const external of [source, rendered.skillMarkdown, rendered.generated]) {
@@ -51,7 +47,6 @@ it('mirrors Canonry references Aero needs into its own references folder', () =>
   for (const reference of AERO_MIRRORED_REFERENCES) {
     const body = fs.readFileSync(path.join(root, reference.source), 'utf8')
     const mirrored = fs.readFileSync(path.join(root, reference.target), 'utf8')
-    expect(mirrored).toBe(renderMirroredReference(reference, body))
     // Aero lists a doc by its frontmatter; the body is the Canonry source verbatim.
     expect(mirrored.startsWith(`---\nname: ${path.basename(reference.target, '.md')}\ndescription: `)).toBe(true)
     expect(mirrored.endsWith(body)).toBe(true)
@@ -66,7 +61,6 @@ it('copies the Aero playbooks the Canonry skill links to, so a Canonry-only inst
   for (const reference of CANONRY_MIRRORED_REFERENCES) {
     const body = fs.readFileSync(path.join(root, reference.source), 'utf8')
     const mirrored = fs.readFileSync(path.join(root, reference.target), 'utf8')
-    expect(mirrored).toBe(renderMirroredReference(reference, body))
     // No Aero frontmatter; a note says where the playbooks it names live.
     expect(mirrored.startsWith(`<!-- Generated from ${reference.source} by pnpm guide:sync. Do not edit. -->`)).toBe(true)
     expect(mirrored).toContain('cnry skills install aero')

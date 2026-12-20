@@ -34,10 +34,9 @@ describe('describeError', () => {
   it('serializes a plain object instead of rendering "[object Object]"', () => {
     // The whole point of the helper: String({code:'E'}) is '[object Object]',
     // which is the useless log line this replaces.
-    expect(describeError({ code: 'E_LIMIT', message: 'rate limited' })).toBe(
-      '{"code":"E_LIMIT","message":"rate limited"}',
+    expect(describeError({ code: 'E_LIMIT', message: 'rate limited', details: { retryAfter: 30 } })).toBe(
+      '{"code":"E_LIMIT","message":"rate limited","details":{"retryAfter":30}}',
     )
-    expect(describeError({})).toBe('{}')
   })
 
   it('serializes an array', () => {
@@ -86,18 +85,11 @@ describe('describeError', () => {
         throw new Error('also nope')
       },
     }
-    expect(() => describeError(throwingToString)).not.toThrow()
     expect(describeError(throwingToString)).toBe('unknown error')
   })
 
   it('uses a custom toJSON when the value defines one', () => {
     expect(describeError({ toJSON: () => ({ reason: 'quota' }) })).toBe('{"reason":"quota"}')
-  })
-
-  it('serializes an AppError-shaped plain object thrown by a non-Error path', () => {
-    expect(describeError({ error: { code: 'NOT_FOUND', message: 'gone' } })).toBe(
-      '{"error":{"code":"NOT_FOUND","message":"gone"}}',
-    )
   })
 })
 

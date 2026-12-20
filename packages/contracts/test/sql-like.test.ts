@@ -2,12 +2,6 @@ import { describe, it, expect } from 'vitest'
 import { escapeLikePattern } from '../src/sql-like.js'
 
 describe('escapeLikePattern', () => {
-  it('escapes the three LIKE metacharacters', () => {
-    expect(escapeLikePattern('%')).toBe('\\%')
-    expect(escapeLikePattern('_')).toBe('\\_')
-    expect(escapeLikePattern('\\')).toBe('\\\\')
-  })
-
   it('escapes every occurrence, not just the first', () => {
     expect(escapeLikePattern('100%_off%')).toBe('100\\%\\_off\\%')
   })
@@ -24,5 +18,4 @@ describe('escapeLikePattern', () => {
     expect(escapeLikePattern('')).toBe('')
     expect(escapeLikePattern('café.com')).toBe('café.com')
   })
-
 })

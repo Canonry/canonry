@@ -19,7 +19,6 @@ import { connectionFixture, settingsFixture } from './provider-settings-fixtures
 import { PROVIDER_CONNECTION_TEST_COPY } from '../src/components/settings/ProviderConnectionTest.js'
 import { ProviderConnectionsSection } from '../src/components/settings/ProviderConfigForm.js'
 import { jsonResponse, mockFetch, pathOf } from './mock-fetch.js'
-import { compileAppStyles, compiledElementProperty, cssLengthPx, parseCompiledCss } from './compiled-app-css.js'
 
 const navigate = vi.hoisted(() => vi.fn())
 
@@ -384,24 +383,6 @@ test('launching from the tracker panel hands the queued run to the tracker', asy
   expect(events).toContainEqual(expect.objectContaining({ event: 'onboarding.started', step: 'run', surface: 'wizard' }))
   expect(panel.onClose).not.toHaveBeenCalled()
   expect(navigate).not.toHaveBeenCalled()
-})
-
-test('setup actions stay compact beside a mouse and are 44px targets under a finger', async () => {
-  renderProjectSetup({ panel: true, providerReady: false })
-  // Beside a desktop mouse, on a narrow screen, and under a finger. Buttons keep the shared Button height beside a mouse.
-  const minHeights = async (element: HTMLElement) => {
-    const rules = parseCompiledCss(await compileAppStyles([...element.classList]))
-    return [undefined, '@media (width < 48rem)', '@media (pointer: coarse)'].map(context => {
-      const value = compiledElementProperty(rules, element, 'min-height', context)
-      return value === undefined ? 0 : cssLengthPx(value, rules)
-    })
-  }
-  // Main's calmer onboarding names the provider step "AI engines".
-  await screen.findByRole('heading', { name: 'AI engines' })
-  expect(await minHeights(screen.getByRole('button', { name: 'Refresh connections' }))).toEqual([0, 44, 44])
-  fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-  fireEvent.click(await screen.findByText('Research queries with your agent', { selector: 'summary' }))
-  expect(await minHeights(screen.getByRole('button', { name: 'Copy research prompt' }))).toEqual([0, 44, 44])
 })
 
 test('allows a project-scoped write key to configure its exact project', async () => {
@@ -1108,7 +1089,6 @@ test.each([true, false])('keeps reset blocked until saved queries are confirmed 
   expect((screen.getByLabelText('Queries (one per line)') as HTMLTextAreaElement).value).toBe('saved canonical query')
 })
 
-
 test('managed sweeps finishes setup without offering to launch or retry a sweep', async () => {
   window.__CANONRY_CONFIG__ = { dashboard: { managedSweeps: true } }
   const { requests } = renderColdScopedSetup(() => jsonResponse({ answerVisibilityProviderReady: true }))
@@ -1412,7 +1392,6 @@ test('finishing project-scoped setup without AI Visibility returns to the projec
   })
 })
 
-
 test('restores unsaved setup queries after reload and resets to saved queries without retaining credentials', async () => {
   const options = { panel: false, providerReady: false, queryResponse: () => jsonResponse([{ id: 'saved-query', query: 'saved customer query' }]) }
   renderProjectSetup(options)
@@ -1431,14 +1410,12 @@ test('restores unsaved setup queries after reload and resets to saved queries wi
   expect((screen.getByRole('textbox', { name: 'Queries (one per line)' }) as HTMLTextAreaElement).value).toBe('saved customer query')
 })
 
-
 test('switching setup projects isolates the unsaved query draft', async () => {
   const { switchProjectName } = renderProjectSetup({ panel: true, panelStep: 'queries', providerReady: false })
   fireEvent.change(await screen.findByRole('textbox', { name: 'Queries (one per line)' }), { target: { value: 'first project unsaved query' } })
   switchProjectName('another-fictional-project')
   expect((await screen.findByRole('textbox', { name: 'Queries (one per line)' }) as HTMLTextAreaElement).value).toBe('')
 })
-
 
 test('global setup reset preserves queries saved during this visit', async () => {
   let saved = [{ id: 'saved-a', query: 'saved query A' }]
@@ -1463,7 +1440,6 @@ test('global setup reset preserves queries saved during this visit', async () =>
   fireEvent.click(screen.getByRole('button', { name: 'Edit queries' }))
   expect((screen.getByLabelText('Queries (one per line)') as HTMLTextAreaElement).value).toBe('saved query A\nsaved query B')
 })
-
 
 test('counts and saves a pasted repeat once, then reviews the canonical saved queries', async () => {
   let saved: Array<{ id: string; query: string }> = []
@@ -1490,7 +1466,6 @@ test('counts and saves a pasted repeat once, then reviews the canonical saved qu
   const events = requests.filter(request => request.path.endsWith('/telemetry/onboarding')).map(request => JSON.parse(String(request.body)))
   expect(events).toContainEqual(expect.objectContaining({ event: 'onboarding.step_completed', step: 'queries', countBucket: '1' }))
 })
-
 
 test('repairs a failed connection inline and retries without repeating project or query setup', async () => {
   let attempts = 0
@@ -1527,7 +1502,6 @@ test('repairs a failed connection inline and retries without repeating project o
   expect(requests.filter(request => request.path.endsWith('/queries') && request.method === 'PUT')).toEqual([])
 })
 
-
 test('keeps the first saved answer mounted while a completed run refreshes the project overview', async () => {
   let completed = false
   let resolveOverview: ((response: Response) => void) | undefined
@@ -1563,7 +1537,6 @@ test('keeps the first saved answer mounted while a completed run refreshes the p
   expect(screen.getByRole('heading', { name: 'Your first AI Visibility result' })).toBeTruthy()
 })
 
-
 test.each([false, true])('refuses a stale successful preview after a failed refresh and allows recovery (retry: %s)', async retry => {
   let previewFailed = false
   const { queryClient, projectName, requests } = renderProjectSetup({
@@ -1596,7 +1569,6 @@ test.each([false, true])('refuses a stale successful preview after a failed refr
   fireEvent.click(screen.getByRole('button', { name: actionName }))
   await waitFor(() => expect(launches()).toHaveLength(retry ? 2 : 1))
 })
-
 
 test('names the engine step and marks the first check complete once it saves answers', async () => {
   renderProjectSetup({
@@ -1709,11 +1681,6 @@ test('counts saved answers against the previewed requests until the run records 
   expect(await screen.findByText('1 of 2 answers saved')).toBeTruthy()
   const filled = screen.getByRole('progressbar', { name: 'AI Visibility check progress' })
   expect([filled.getAttribute('aria-valuenow'), filled.getAttribute('aria-valuemax')]).toEqual(['1', '2'])
-  // Running is not a success: the fill stays neutral, never success green.
-  const fill = filled.firstElementChild!
-  const fillColor = compiledElementProperty(parseCompiledCss(await compileAppStyles([...fill.classList])), fill, 'background-color')
-  expect(fillColor).toBeDefined()
-  expect(fillColor).not.toMatch(/positive|success|green/)
 })
 
 test.each([

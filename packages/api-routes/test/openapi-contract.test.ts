@@ -87,11 +87,28 @@ describe('openapi contract', () => {
     await ctx.app.ready()
     const res = await ctx.app.inject({ method: 'GET', url: '/api/v1/openapi.json' })
     expect(res.statusCode).toBe(200)
+    expect(res.headers['content-type']).toMatch(/application\/json/)
     published = res.json()
+    // OpenAPI 3.0 uses nullable, so the generated SDK preserves nulls.
+    expect(published).toMatchObject({ openapi: '3.0.0' })
   })
   afterAll(async () => {
     await ctx.app.close()
     ctx.db.$client.close()
+  })
+
+  it('accepts queries, providers and provider mode in the published snapshot request', () => {
+    const body = published as { paths: Record<string, unknown>; components: { schemas: { SnapshotRequest: { properties: Record<string, unknown> } } } }
+    expect(body.paths['/api/v1/snapshot']).toMatchObject({
+      post: { requestBody: { content: { 'application/json': { schema: { $ref: '#/components/schemas/SnapshotRequest' } } } } },
+    })
+    const properties = body.components.schemas.SnapshotRequest.properties
+    expect(properties).not.toHaveProperty('phrases')
+    expect(properties).toMatchObject({
+      queries: expect.any(Object),
+      providers: { type: 'array', items: { type: 'string' }, minItems: 1 },
+      providerMode: { enum: ['all', 'api', 'browser'] },
+    })
   })
 
   it('documents Google Marketing OAuth capacity responses', () => {
@@ -126,6 +143,18 @@ describe('openapi contract', () => {
     expect(body.paths['/api/v1/openapi.json']?.get?.security).toEqual([])
     expect(body.paths['/api/v1/google/callback']?.get?.security).toEqual([])
     expect(body.paths['/api/v1/projects/{name}/google/callback']?.get?.security).toEqual([])
+  })
+
+  it.each([
+    ['/api/v1/settings/providers/{name}', 'put', 'ProviderSummaryEntryDto'],
+    ['/api/v1/settings/google', 'put', 'IntegrationSettingsSummaryDto'],
+    ['/api/v1/telemetry', 'get', 'TelemetryStatusDto'],
+    ['/api/v1/telemetry', 'put', 'TelemetryStatusDto'],
+    ['/api/v1/operations/logs', 'get', 'OperationalLogListDto'],
+  ])('%s %s has a concrete response schema', (path, method, schema) => {
+    const operation = doc.paths[path]![method] as { responses: Record<string, { content: { 'application/json': { schema: unknown } } }> }
+    expect(operation.responses['200']!.content['application/json'].schema).toEqual({ $ref: `#/components/schemas/${schema}` })
+    expect(doc.components.schemas).toHaveProperty(schema)
   })
 
   it('documents the bodies the pages, query-generation and default-location routes send', () => {

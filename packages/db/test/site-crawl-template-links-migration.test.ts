@@ -1,13 +1,11 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { sql } from 'drizzle-orm'
 import { expect, onTestFinished, test } from 'vitest'
 import { TEMPLATE_LINK_MIN_FETCHED_PAGES } from '@canonry/canonry-contracts'
 import {
   createClient,
   migrate,
+  MIGRATION_VERSIONS,
   projects,
   runs,
   siteCrawlAttempts,
@@ -18,7 +16,6 @@ import {
   siteCrawlPages,
   siteCrawlSnapshots,
 } from '../src/index.js'
-import { backfillSiteCrawlTemplateLinks } from '../src/migrate.js'
 
 // v131 classifies each stored scan's links as nav/header/footer chrome or
 // content. Everything it needs is already persisted (anchors, node keys, and
@@ -29,10 +26,9 @@ import { backfillSiteCrawlTemplateLinks } from '../src/migrate.js'
 const NAV_TARGETS = ['services', 'pricing', 'about'] as const
 
 function freshDb() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-template-links-migration-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
+  const db = createClient(':memory:')
+  onTestFinished(() => db.$client.close())
   migrate(db)
-  onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
   return db
 }
 
@@ -120,14 +116,15 @@ function seedLegacyCrawl(db: ReturnType<typeof createClient>, pageCount: number)
   return { projectId, runId, attemptId, edgeCount: edges.length, navEdgeCount: sources.length * NAV_TARGETS.length }
 }
 
-test('classifies every stored link from rows the crawl already persisted', () => {
+test('v131 classifies the stored crawl and v133 recovers mixed editorial links in both tables', () => {
   const db = freshDb()
   const seeded = seedLegacyCrawl(db, 20)
 
   const before = db.all(sql`SELECT count(*) AS n FROM site_crawl_edges WHERE is_template IS NULL`) as Array<{ n: number }>
   expect(before[0]!.n).toBe(seeded.edgeCount)
 
-  backfillSiteCrawlTemplateLinks(db)
+  db.$client.exec('DELETE FROM _migrations WHERE version >= 131')
+  migrate(db, MIGRATION_VERSIONS.filter(m => m.version <= 131))
 
   const rows = db.select().from(siteCrawlEdges).all()
   expect(rows.every((row) => row.isTemplate !== null)).toBe(true)
@@ -148,13 +145,30 @@ test('classifies every stored link from rows the crawl already persisted', () =>
   // Positions were computed with the nav mesh in, and this migration does not
   // rewrite them. Saying so is what stops the map claiming otherwise.
   expect(layout?.templateLinksExcluded).toBe(false)
+
+  // v133 must reverse a previous nav classification when a page also
+  // links to the same target from prose. The graph starts with a true flag.
+  const mixedKey = 'nav:page-00->services'
+  expect(graphEdges.find(row => row.edgeKey === mixedKey)?.isTemplate).toBe(true)
+  db.run(sql`
+    UPDATE site_crawl_edges
+    SET anchors = ${JSON.stringify(['services', 'why our roof crews book out'])}
+    WHERE edge_key = ${mixedKey}
+  `)
+  migrate(db, MIGRATION_VERSIONS.filter(m => m.version <= 133))
+  const decisions = (links: typeof rows) => links.map(row => [row.edgeKey, row.isTemplate, row.templateRatio]).sort()
+  const expected = rows.map(row => row.edgeKey === mixedKey ? { ...row, isTemplate: false, templateRatio: 0.05 } : row)
+  expect(decisions(db.select().from(siteCrawlEdges).all())).toEqual(decisions(expected))
+  expect(db.select().from(siteCrawlGraphEdges).where(sql`edge_key = ${mixedKey}`).get()?.isTemplate).toBe(false)
+  expect(db.select().from(siteCrawlGraphLayouts).get()?.totalTemplateEdges).toBe(seeded.navEdgeCount - 1)
 })
 
 test('records why a small scan could not be classified instead of marking nothing silently', () => {
   const db = freshDb()
   seedLegacyCrawl(db, TEMPLATE_LINK_MIN_FETCHED_PAGES - 1)
 
-  backfillSiteCrawlTemplateLinks(db)
+  db.$client.exec('DELETE FROM _migrations WHERE version >= 133')
+  migrate(db, MIGRATION_VERSIONS.filter(m => m.version <= 133))
 
   const rows = db.select().from(siteCrawlEdges).all()
   expect(rows.length).toBeGreaterThan(0)
@@ -162,74 +176,4 @@ test('records why a small scan could not be classified instead of marking nothin
   expect(rows.every((row) => row.templateRatio === null)).toBe(true)
   expect(db.select().from(siteCrawlSnapshots).get()?.templateDetection).toBe('unavailable-too-few-pages')
   expect(db.select().from(siteCrawlGraphLayouts).get()?.totalTemplateEdges).toBe(0)
-})
-
-test('is idempotent: a retried migration writes the same values', () => {
-  const db = freshDb()
-  seedLegacyCrawl(db, 20)
-
-  backfillSiteCrawlTemplateLinks(db)
-  const first = db.select().from(siteCrawlEdges).all()
-    .map((row) => [row.edgeKey, row.isTemplate, row.templateRatio])
-    .sort()
-  backfillSiteCrawlTemplateLinks(db)
-  const second = db.select().from(siteCrawlEdges).all()
-    .map((row) => [row.edgeKey, row.isTemplate, row.templateRatio])
-    .sort()
-
-  expect(second).toEqual(first)
-})
-
-test('runs as part of migrate, so an existing install needs no manual step', () => {
-  const db = freshDb()
-  seedLegacyCrawl(db, 20)
-
-  // v131 is already recorded on this fresh DB, so drive the backfill the way
-  // the version does and assert the outcome an upgraded install sees.
-  backfillSiteCrawlTemplateLinks(db)
-  migrate(db)
-
-  const remaining = db.all(sql`SELECT count(*) AS n FROM site_crawl_edges WHERE is_template IS NULL`) as Array<{ n: number }>
-  expect(remaining[0]!.n).toBe(0)
-  expect(db.select().from(siteCrawlSnapshots).get()?.templateDetection).toBe('applied')
-})
-
-test('keeps an in-prose link that shares a stored row with a nav link', () => {
-  // The regression, end to end through persistence. One row aggregates every
-  // anchor between the same two pages, so page-00's footer link to /services
-  // and its in-prose link to /services are ONE row with two anchors. Reading
-  // the row's most ubiquitous anchor gave it the nav ratio, so the editorial
-  // link was marked chrome: hidden from the map, and absent from every content
-  // count. A site whose footer reaches most pages has this on most of its
-  // editorial links.
-  const db = freshDb()
-  const seeded = seedLegacyCrawl(db, 20)
-  db.run(sql`
-    UPDATE site_crawl_edges
-    SET anchors = ${JSON.stringify(['services', 'why our roof crews book out'])}
-    WHERE edge_key = 'nav:page-00->services'
-  `)
-
-  backfillSiteCrawlTemplateLinks(db)
-
-  const mixed = db.select().from(siteCrawlEdges).where(sql`edge_key = 'nav:page-00->services'`).get()
-  // 1 of 20 pages says "why our roof crews book out". That is what the row is
-  // worth, and it is below the threshold, so the link is editorial.
-  expect(mixed?.isTemplate).toBe(false)
-  expect(mixed?.templateRatio).toBe(0.05)
-
-  // The nav mesh does not come back with it: every other page links /services
-  // with the nav anchor only, so those rows stay chrome. A page's link becomes
-  // editorial only when that page really does link the target in its own words.
-  const stillChrome = db.select().from(siteCrawlEdges).all()
-    .filter((row) => row.edgeKey.startsWith('nav:') && row.edgeKey !== 'nav:page-00->services')
-  expect(stillChrome).toHaveLength(seeded.navEdgeCount - 1)
-  expect(stillChrome.every((row) => row.isTemplate === true)).toBe(true)
-
-  // Every surface that reads the classification moves with it, so the map, the
-  // link filters, and the totals cannot tell three different stories.
-  const graphEdge = db.select().from(siteCrawlGraphEdges).where(sql`edge_key = 'nav:page-00->services'`).get()
-  expect(graphEdge?.isTemplate).toBe(false)
-  const layout = db.select().from(siteCrawlGraphLayouts).get()
-  expect(layout?.totalTemplateEdges).toBe(seeded.navEdgeCount - 1)
 })

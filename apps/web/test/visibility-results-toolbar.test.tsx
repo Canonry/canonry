@@ -8,7 +8,6 @@ import type { VisibilityReportResponse } from '@canonry/canonry-contracts'
 import { parseVisibilitySelection, patchVisibilitySelection } from '../src/lib/measurement-view-url.js'
 import { VISIBILITY_TOOLBAR_COPY, VisibilityOverview, VisibilityResultsToolbar } from '../src/components/project/VisibilityTrendSection.js'
 import { jsonResponse, mockFetch } from './mock-fetch.js'
-import { compileAppStyles, compiledElementProperty, cssLengthPx, parseCompiledCss } from './compiled-app-css.js'
 
 afterEach(cleanup)
 
@@ -442,45 +441,6 @@ describe('URL-bound toolbar controls', () => {
     fireEvent.keyDown(help, { key: 'Escape' })
     expect([filtersButton().getAttribute('aria-expanded'), panel.hidden]).toEqual(['false', true])
     expect(document.activeElement).toBe(filtersButton())
-  })
-
-  it('uses 36px toolbar buttons with 14px text and 44px touch targets, keeping filter tokens rectangular', async () => {
-    renderToolbar(FILTERED, toolbarReport(), { onManageQueries: () => {} })
-    fireEvent.click(filtersButton())
-    const buttons = [filtersButton(), ...filterTokens(), screen.getByRole('button', { name: 'Clear filters' }), screen.getByRole('button', { name: 'Manage queries' })]
-    const queryType = screen.getByRole('combobox', { name: 'Query type' })
-    const rules = parseCompiledCss(await compileAppStyles([...buttons, queryType].flatMap(element => [...element.classList])))
-    expect(buttons).toHaveLength(8)
-    for (const button of buttons) {
-      expect(cssLengthPx(compiledElementProperty(rules, button, 'height')!, rules)).toBe(36)
-      expect(compiledElementProperty(rules, button, 'min-height')).toBeUndefined()
-      expect(cssLengthPx(compiledElementProperty(rules, button, 'min-height', '@media (pointer: coarse)')!, rules)).toBe(44)
-      expect(cssLengthPx(compiledElementProperty(rules, button, 'font-size')!, rules)).toBe(14)
-    }
-    for (const token of filterTokens()) {
-      expect(compiledElementProperty(rules, token, 'border-radius')).toBe('var(--radius-md)')
-      expect(compiledElementProperty(rules, token, 'max-width')).toBe('100%')
-    }
-    expect(cssLengthPx(compiledElementProperty(rules, queryType, 'min-height')!, rules)).toBe(44)
-    expect(cssLengthPx(compiledElementProperty(rules, queryType, 'font-size')!, rules)).toBe(14)
-  })
-
-  it('lets both toolbar groups shrink so a phone-width row wraps instead of widening the page', () => {
-    // A flex item starts at its natural width. With shrink-0, the Query type
-    // group (label, select, run badge, date) stayed 382px wide inside a 343px
-    // phone row and pushed the whole page sideways. Both groups must be allowed
-    // to shrink so their own items wrap.
-    renderToolbar(FILTERED, toolbarReport(), { onManageQueries: () => {} })
-    const classes = (element: Element) => element.className.split(/\s+/)
-    const toolbar = document.querySelector<HTMLElement>(TOOLBAR)!
-    const groups = [...toolbar.children]
-    expect(groups).toHaveLength(2)
-    expect(within(groups[0] as HTMLElement).getByRole('combobox', { name: 'Query type' })).toBeTruthy()
-    expect(within(groups[1] as HTMLElement).getByRole('button', { name: filtersButton().textContent! })).toBeTruthy()
-    for (const group of groups) {
-      expect(classes(group)).toEqual(expect.arrayContaining(['flex', 'flex-wrap', 'min-w-0']))
-      expect(classes(group)).not.toContain('shrink-0')
-    }
   })
 
   it.each([

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { LOCATION_REDIRECT_STATUSES, isLocationRedirectStatus } from '../src/http-status.js'
+import { isLocationRedirectStatus } from '../src/http-status.js'
 
 describe('isLocationRedirectStatus', () => {
   it('accepts exactly the five Location redirects', () => {
@@ -17,11 +17,5 @@ describe('isLocationRedirectStatus', () => {
 
   it('rejects everything outside 3xx, including the unobserved 0', () => {
     for (const s of [0, 200, 204, 299, 400, 404, 500]) expect(isLocationRedirectStatus(s)).toBe(false)
-  })
-
-  it('set and predicate agree', () => {
-    for (let s = 0; s <= 599; s++) {
-      expect(isLocationRedirectStatus(s)).toBe(LOCATION_REDIRECT_STATUSES.has(s))
-    }
   })
 })

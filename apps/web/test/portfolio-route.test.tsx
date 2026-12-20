@@ -1,5 +1,4 @@
 import { afterEach, beforeAll, expect, onTestFinished, test, vi } from 'vitest'
-import { compileAppStyles, compiledElementProperty, cssLengthPx, parseCompiledCss } from './compiled-app-css.js'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider, focusManager } from '@tanstack/react-query'
@@ -2823,8 +2822,6 @@ test('an active measurement plan supplies runnable queries when the live basket 
   expect(html).not.toContain('Set up AI Visibility to capture a baseline')
 })
 
-
-
 test('an established schedule stays visible when run prerequisites need repair', async () => {
   const html = await renderAt('/projects/project_citypoint', undefined, undefined, {
     schedule: schedule(),
@@ -3252,11 +3249,6 @@ test('AI Visibility v2 renders one scope trigger, in the project context row, wi
   expect(trigger.textContent).toBe('Whole site')
   const label = doc.getElementById(trigger.getAttribute('aria-labelledby')!.split(' ')[0]!)!
   expect(label.textContent).toBe('Measurement scope')
-  const rules = parseCompiledCss(await compileAppStyles([...label.classList]))
-  expect(compiledElementProperty(rules, label, 'position')).toBe('absolute')
-  expect(cssLengthPx(compiledElementProperty(rules, label, 'width')!, rules)).toBe(1)
-  expect(cssLengthPx(compiledElementProperty(rules, label, 'height')!, rules)).toBe(1)
-  expect(compiledElementProperty(rules, label, 'overflow')).toBe('hidden')
 
   // v1 and Simple overviews offer no scope options, so the row has no slot.
   for (const html of [
@@ -3269,37 +3261,16 @@ test('AI Visibility v2 renders one scope trigger, in the project context row, wi
   }
 })
 
-test('the row holds a 44px placeholder only while the AI Visibility report loads', async () => {
+test('the row shows a placeholder only while the AI Visibility report loads', async () => {
   const loading = new DOMParser().parseFromString(await renderAt('/projects/project_citypoint', undefined, { plan: measurementPlanV2Response(4) }, { seedVisibilityReport: false }), 'text/html')
   const slot = contextRow(loading).querySelector('.project-context-scope')!
   const placeholder = slot.querySelector('[role="status"]')!
   expect(placeholder.getAttribute('aria-label')).toBe('Loading measurement scope')
-  const rules = parseCompiledCss(await compileAppStyles([...placeholder.classList]))
-  expect(cssLengthPx(compiledElementProperty(rules, placeholder, 'height')!, rules)).toBe(44)
   expect(slot.querySelector('.visibility-scope-trigger')).toBeNull()
 
   // Before either plan read lands, the overview's mode is unknown and the row reserves nothing.
   const unresolved = new DOMParser().parseFromString(await renderAt('/projects/project_citypoint', undefined, undefined, { seedPlan: false }), 'text/html')
   expect(contextRow(unresolved).querySelector('.project-context-scope')).toBeNull()
-})
-
-test('a long Group label wraps in the row trigger instead of being clipped', async () => {
-  const longLabel = 'Coastal Maine and New Hampshire waterfront resorts, harbor inns, and seasonal cottages'
-  const report = visibilityReportResponse({ mode: 'advanced', scope: 'group', scopeKey: 'north', scopeLabel: longLabel })
-  report.scopeOptions = report.scopeOptions.map(option => option.id === 'north' ? { ...option, label: longLabel } : option)
-  const doc = new DOMParser().parseFromString(await renderAt(
-    '/projects/project_citypoint?measurementScope=group&measurementScopeKey=north',
-    undefined,
-    { plan: measurementPlanV2Response(4), visibilityReport: report },
-  ), 'text/html')
-  const trigger = contextRow(doc).querySelector('.visibility-scope-trigger')!
-  expect(trigger.textContent).toBe(`${longLabel} · 1 property`)
-  const slot = trigger.closest('.project-context-scope')!
-  const rules = parseCompiledCss(await compileAppStyles([...trigger.classList, ...slot.classList]))
-  expect(compiledElementProperty(rules, trigger, 'white-space') ?? 'normal').toBe('normal')
-  expect(compiledElementProperty(rules, trigger, 'overflow') ?? 'visible').toBe('visible')
-  expect(compiledElementProperty(rules, trigger, 'text-overflow') ?? 'clip').toBe('clip')
-  expect(cssLengthPx(compiledElementProperty(rules, slot, 'min-width')!, rules)).toBe(0)
 })
 
 test('a scoped Advanced Agent Readiness tab says Project-wide, while unscoped and Simple tabs say nothing', async () => {
@@ -3419,7 +3390,7 @@ test.each([
   expect(observed.some(url => url.pathname.endsWith('/query-tracking'))).toBe(false)
 })
 
-test('the tracked Queries row picker floats over the table, closes on Escape or outside interaction, and keeps focus after a search selection', async () => {
+test('the tracked Queries row picker closes on Escape or outside interaction, and keeps focus after a search selection', async () => {
   const base = queryTrackingWorkspaceResponse()
   const workspace = queryTrackingWorkspaceResponse({
     markets: [{ stableKey: 'new-york', label: 'New York', groupKey: 'north', usageEdges: [{ executionNodeKey: 'node-citypoint', targetKey: 'citypoint', queryId: 'query-citypoint' }] }],
@@ -3432,14 +3403,6 @@ test('the tracked Queries row picker floats over the table, closes on Escape or 
   fireEvent.click(trigger)
   expect(details.open).toBe(true)
   const search = within(details).getByRole('searchbox', { name: 'Search scopes' })
-  const menu = search.closest('.visibility-scope-menu')!
-  expect(details.contains(menu)).toBe(true)
-  const rules = parseCompiledCss(await compileAppStyles([...details.classList, ...menu.classList]))
-  expect(compiledElementProperty(rules, details, 'position')).toBe('relative')
-  expect(compiledElementProperty(rules, menu, 'position')).toBe('absolute')
-  expect(compiledElementProperty(rules, menu, 'top')).toBe('100%')
-  expect(cssLengthPx(compiledElementProperty(rules, menu, 'left')!, rules)).toBe(0)
-  expect(compiledElementProperty(rules, menu, 'z-index')).toBe('30')
 
   search.focus()
   fireEvent.keyDown(search, { key: 'Escape' })

@@ -7,36 +7,24 @@ function makeRun(runId: string, snapshots: RunData['snapshots']): RunData {
 }
 
 describe('detectFirstCitations', () => {
-  it('flags a query that had no cited provider before and is now cited', () => {
+  it('reports each newly citing provider once for a previously uncited query', () => {
     const prev = makeRun('r1', [
       { query: 'k1', provider: 'gemini', cited: false },
+      { query: 'k1', provider: 'claude', cited: false },
       { query: 'k1', provider: 'openai', cited: false },
     ])
     const curr = makeRun('r2', [
       { query: 'k1', provider: 'gemini', cited: true, citationUrl: 'https://a.com' },
       { query: 'k1', provider: 'openai', cited: false },
+      { query: 'k1', provider: 'claude', cited: true },
+      { query: 'k1', provider: 'claude', cited: true },
     ])
 
     const result = detectFirstCitations(curr, prev)
-    expect(result).toHaveLength(1)
-    expect(result[0]!.query).toBe('k1')
-    expect(result[0]!.provider).toBe('gemini')
-    expect(result[0]!.citationUrl).toBe('https://a.com')
-    expect(result[0]!.runId).toBe('r2')
-  })
-
-  it('emits one entry per cited provider when multiple providers light up at once', () => {
-    const prev = makeRun('r1', [
-      { query: 'k1', provider: 'gemini', cited: false },
-      { query: 'k1', provider: 'openai', cited: false },
+    expect(result).toEqual([
+      { query: 'k1', provider: 'gemini', citationUrl: 'https://a.com', runId: 'r2' },
+      { query: 'k1', provider: 'claude', runId: 'r2' },
     ])
-    const curr = makeRun('r2', [
-      { query: 'k1', provider: 'gemini', cited: true },
-      { query: 'k1', provider: 'openai', cited: true },
-    ])
-
-    const result = detectFirstCitations(curr, prev)
-    expect(result.map(r => r.provider).sort()).toEqual(['gemini', 'openai'])
   })
 
   it('does NOT flag a query that already had a cited provider in the previous run', () => {
@@ -48,12 +36,6 @@ describe('detectFirstCitations', () => {
       { query: 'k1', provider: 'openai', cited: true },
     ])
 
-    expect(detectFirstCitations(curr, prev)).toEqual([])
-  })
-
-  it('returns empty when nothing is cited in the current run', () => {
-    const prev = makeRun('r1', [{ query: 'k1', provider: 'gemini', cited: false }])
-    const curr = makeRun('r2', [{ query: 'k1', provider: 'gemini', cited: false }])
     expect(detectFirstCitations(curr, prev)).toEqual([])
   })
 })

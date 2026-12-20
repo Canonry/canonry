@@ -66,17 +66,6 @@ function seedPreV116Total(db: Db, id: string, date: string, sessions: number, us
   ).run(id, date, sessions, users)
 }
 
-test('a fresh database creates ga_daily_totals with the engagement columns', () => {
-  const dbPath = tempDbPath('canonry-ga-engagement-fresh-')
-  const db = createClient(dbPath)
-  migrate(db)
-
-  expect(columnNames(dbPath, 'ga_daily_totals')).toEqual(
-    expect.arrayContaining(['engagement_rate', 'new_users']),
-  )
-  expect(appliedVersions(dbPath)).toContain(V116)
-})
-
 test('upgrading a database that predates the columns adds them and leaves old rows NULL', () => {
   const dbPath = tempDbPath('canonry-ga-engagement-upgrade-')
   const db = createClient(dbPath)

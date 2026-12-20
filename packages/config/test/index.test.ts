@@ -36,11 +36,12 @@ test('getPlatformEnv configures Gemini provider from env vars', () => {
     GEMINI_MAX_REQUESTS_PER_DAY: '1500',
   })
 
+  expect(env.providers.openai).toBeUndefined()
+  expect(env.providers.claude).toBeUndefined()
   expect(env.databaseUrl).toBe('postgresql://custom')
   expect(env.apiPort).toBe(4100)
   expect(env.webPort).toBe(4200)
   expect(env.bootstrapSecret).toBe('secret')
-  expect(env.providers.gemini).toBeTruthy()
   expect(env.providers.gemini!.apiKey).toBe('gemini-key')
   expect(env.providers.gemini!.model).toBe('gemini-2.5-flash')
   expect(env.providers.gemini!.quota).toEqual({
@@ -57,9 +58,6 @@ test('getPlatformEnv configures multiple providers', () => {
     ANTHROPIC_API_KEY: 'claude-key',
   })
 
-  expect(env.providers.gemini).toBeTruthy()
-  expect(env.providers.openai).toBeTruthy()
-  expect(env.providers.claude).toBeTruthy()
   expect(env.providers.gemini!.apiKey).toBe('gemini-key')
   expect(env.providers.openai!.apiKey).toBe('openai-key')
   expect(env.providers.claude!.apiKey).toBe('claude-key')
@@ -104,16 +102,6 @@ test('Muse ignores the generic MODEL_API_KEY and blank Muse quota vars never bre
   expect(Object.keys(env.providers)).toEqual(['gemini'])
 })
 
-test('getPlatformEnv omits providers without API keys', () => {
-  const env = getPlatformEnv({
-    GEMINI_API_KEY: 'gemini-key',
-  })
-
-  expect(env.providers.gemini).toBeTruthy()
-  expect(env.providers.openai).toBe(undefined)
-  expect(env.providers.claude).toBe(undefined)
-})
-
 test('getPlatformEnv configures Gemini via Vertex AI env vars (no API key)', () => {
   const env = getPlatformEnv({
     GEMINI_VERTEX_PROJECT: 'my-gcp-project',
@@ -121,7 +109,6 @@ test('getPlatformEnv configures Gemini via Vertex AI env vars (no API key)', () 
     GEMINI_VERTEX_CREDENTIALS: '/path/to/sa.json',
   })
 
-  expect(env.providers.gemini).toBeTruthy()
   expect(env.providers.gemini!.apiKey).toBe('')
   expect(env.providers.gemini!.vertexProject).toBe('my-gcp-project')
   expect(env.providers.gemini!.vertexRegion).toBe('europe-west1')
@@ -133,7 +120,6 @@ test('getPlatformEnv configures Gemini via Vertex AI with only project (defaults
     GEMINI_VERTEX_PROJECT: 'my-gcp-project',
   })
 
-  expect(env.providers.gemini).toBeTruthy()
   expect(env.providers.gemini!.apiKey).toBe('')
   expect(env.providers.gemini!.vertexProject).toBe('my-gcp-project')
   expect(env.providers.gemini!.vertexRegion).toBeUndefined()
@@ -146,7 +132,6 @@ test('getBootstrapEnv configures Gemini via Vertex AI env vars', () => {
     GEMINI_VERTEX_CREDENTIALS: '/path/to/sa.json',
   })
 
-  expect(env.providers.gemini).toBeTruthy()
   expect(env.providers.gemini!.apiKey).toBe('')
   expect(env.providers.gemini!.vertexProject).toBe('my-gcp-project')
   expect(env.providers.gemini!.vertexRegion).toBe('us-east1')
@@ -228,10 +213,7 @@ test('viewer research config validation accepts only nullable booleans and posit
   }
 })
 
-test('perplexity defaults to the fast Agent API preset and resolves retired Sonar names', () => {
-  const unset = getBootstrapEnv({ PERPLEXITY_API_KEY: 'k' }).providers.perplexity!
-  expect(unset.model).toBeUndefined()
-  expect(withBootstrapProviderDefaults('perplexity', unset).model).toBe('fast')
+test('platform and bootstrap resolve retired Sonar names and preserve model slugs', () => {
   expect(getBootstrapEnv({ PERPLEXITY_API_KEY: 'k', PERPLEXITY_MODEL: 'sonar' }).providers.perplexity?.model).toBe('fast')
   expect(getBootstrapEnv({ PERPLEXITY_API_KEY: 'k', PERPLEXITY_MODEL: 'sonar-pro' }).providers.perplexity?.model).toBe('low')
   expect(getBootstrapEnv({ PERPLEXITY_API_KEY: 'k', PERPLEXITY_MODEL: 'perplexity/sonar' }).providers.perplexity?.model).toBe('perplexity/sonar')

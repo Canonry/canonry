@@ -1,26 +1,18 @@
 import { describe, it, expect } from 'vitest'
 
 import {
-  ContentActions,
   contentActionSchema,
-  DemandSources,
   demandSourceSchema,
-  ActionConfidences,
   actionConfidenceSchema,
-  PageTypes,
   pageTypeSchema,
-  ContentActionStates,
   contentActionStateSchema,
   contentTargetRowDtoSchema,
   contentTargetsResponseDtoSchema,
-  contentSourceRowDtoSchema,
   contentSourcesResponseDtoSchema,
   contentGapRowDtoSchema,
   contentGapsResponseDtoSchema,
   WinnabilityClasses,
-  winnabilityClassSchema,
   deriveWinnabilityClass,
-  CEDED_SURFACE_THRESHOLD,
   contentBriefDtoSchema,
   recommendationBriefDtoSchema,
   domainClassificationDtoSchema,
@@ -38,18 +30,6 @@ describe('contentActionSchema', () => {
     expect(contentActionSchema.parse('refresh')).toBe('refresh')
     expect(contentActionSchema.parse('add-schema')).toBe('add-schema')
   })
-
-  it('rejects unknown action values', () => {
-    expect(() => contentActionSchema.parse('publish')).toThrow()
-    expect(() => contentActionSchema.parse('')).toThrow()
-  })
-
-  it('exposes ContentActions enum constants', () => {
-    expect(ContentActions.create).toBe('create')
-    expect(ContentActions.expand).toBe('expand')
-    expect(ContentActions.refresh).toBe('refresh')
-    expect(ContentActions['add-schema']).toBe('add-schema')
-  })
 })
 
 describe('demandSourceSchema', () => {
@@ -57,16 +37,6 @@ describe('demandSourceSchema', () => {
     expect(demandSourceSchema.parse('gsc')).toBe('gsc')
     expect(demandSourceSchema.parse('competitor-evidence')).toBe('competitor-evidence')
     expect(demandSourceSchema.parse('both')).toBe('both')
-  })
-
-  it('rejects unknown demand sources', () => {
-    expect(() => demandSourceSchema.parse('manual')).toThrow()
-  })
-
-  it('exposes DemandSources enum constants', () => {
-    expect(DemandSources.gsc).toBe('gsc')
-    expect(DemandSources['competitor-evidence']).toBe('competitor-evidence')
-    expect(DemandSources.both).toBe('both')
   })
 })
 
@@ -79,12 +49,6 @@ describe('actionConfidenceSchema', () => {
 
   it('rejects unknown confidence values', () => {
     expect(() => actionConfidenceSchema.parse('unknown')).toThrow()
-  })
-
-  it('exposes ActionConfidences enum constants', () => {
-    expect(ActionConfidences.high).toBe('high')
-    expect(ActionConfidences.medium).toBe('medium')
-    expect(ActionConfidences.low).toBe('low')
   })
 })
 
@@ -99,11 +63,6 @@ describe('pageTypeSchema', () => {
     expect(() => pageTypeSchema.parse('product')).toThrow()
     expect(() => pageTypeSchema.parse('pricing')).toThrow()
     expect(() => pageTypeSchema.parse('landing')).toThrow()
-  })
-
-  it('exposes PageTypes enum constants', () => {
-    expect(PageTypes['blog-post']).toBe('blog-post')
-    expect(PageTypes.comparison).toBe('comparison')
   })
 })
 
@@ -121,22 +80,11 @@ describe('contentActionStateSchema', () => {
       expect(contentActionStateSchema.parse(state)).toBe(state)
     }
   })
-
-  it('rejects unknown states', () => {
-    expect(() => contentActionStateSchema.parse('completed')).toThrow()
-    expect(() => contentActionStateSchema.parse('drafted')).toThrow()
-  })
-
-  it('exposes ContentActionStates enum constants', () => {
-    expect(ContentActionStates.briefed).toBe('briefed')
-    expect(ContentActionStates['draft-created']).toBe('draft-created')
-    expect(ContentActionStates.dismissed).toBe('dismissed')
-  })
 })
 
 // ─── ContentTargetRowDto ─────────────────────────────────────────────────────
 
-describe('contentTargetRowDtoSchema', () => {
+describe('content targets', () => {
   const completeRow = {
     targetRef: 'tgt_a3f9',
     query: 'best crm for saas',
@@ -163,28 +111,6 @@ describe('contentTargetRowDtoSchema', () => {
     winnability: 0.8,
   }
 
-  it('parses a complete CREATE row with no existing page', () => {
-    const parsed = contentTargetRowDtoSchema.parse(completeRow)
-    expect(parsed).toEqual(completeRow)
-  })
-
-  it('parses a REFRESH row with an existing page', () => {
-    const input = {
-      ...completeRow,
-      action: 'refresh',
-      ourBestPage: {
-        url: 'https://example.com/blog/email-marketing-comparison',
-        gscImpressions: 2400,
-        gscClicks: 95,
-        gscAvgPosition: 4,
-        organicSessions: 340,
-      },
-      demandSource: 'gsc',
-    }
-    const parsed = contentTargetRowDtoSchema.parse(input)
-    expect(parsed).toEqual(input)
-  })
-
   it('accepts null gscAvgPosition for inventory-matched pages with no GSC ranking', () => {
     const parsed = contentTargetRowDtoSchema.parse({
       ...completeRow,
@@ -201,32 +127,17 @@ describe('contentTargetRowDtoSchema', () => {
     expect(parsed.ourBestPage?.gscAvgPosition).toBeNull()
   })
 
-  it('parses a row with an existingAction annotation', () => {
-    const input = {
+  it('rejects invalid actions, evidence and lifecycle states on actual targets', () => {
+    const parsed = contentTargetRowDtoSchema.safeParse({
       ...completeRow,
-      existingAction: {
-        actionId: 'act_91f3',
-        state: 'briefed',
-        lastUpdated: '2026-04-26T12:00:00.000Z',
-      },
-    }
-    const parsed = contentTargetRowDtoSchema.parse(input)
-    expect(parsed).toEqual(input)
-  })
-
-  it('rejects unknown action values', () => {
-    expect(() => contentTargetRowDtoSchema.parse({ ...completeRow, action: 'publish' })).toThrow()
-  })
-
-  it('rejects unknown demandSource values', () => {
-    expect(() => contentTargetRowDtoSchema.parse({ ...completeRow, demandSource: 'inferred' })).toThrow()
-  })
-
-  it('rejects invalid existingAction.state values', () => {
-    expect(() => contentTargetRowDtoSchema.parse({
-      ...completeRow,
+      action: 'publish',
+      demandSource: 'inferred',
       existingAction: { actionId: 'act_1', state: 'completed', lastUpdated: '2026-04-26T00:00:00.000Z' },
-    })).toThrow()
+      winnabilityClass: 'winnable',
+    })
+    expect(parsed.error?.issues.map(issue => issue.path.join('.')).sort()).toEqual([
+      'action', 'demandSource', 'existingAction.state', 'winnabilityClass',
+    ])
   })
 
   it('requires drivers array (no default)', () => {
@@ -240,11 +151,7 @@ describe('contentTargetRowDtoSchema', () => {
     const { scoreBreakdown: _b, ...withoutBreakdown } = completeRow
     expect(() => contentTargetRowDtoSchema.parse(withoutBreakdown)).toThrow()
   })
-})
 
-// ─── ContentTargetsResponseDto ──────────────────────────────────────────────
-
-describe('contentTargetsResponseDtoSchema', () => {
   it('parses with empty targets array', () => {
     const parsed = contentTargetsResponseDtoSchema.parse({
       targets: [],
@@ -258,44 +165,19 @@ describe('contentTargetsResponseDtoSchema', () => {
     expect(parsed.contextMetrics.totalAiReferralSessions).toBe(0)
   })
 
-  it('parses with multiple targets', () => {
+  it('keeps missing pages, competitor evidence and the status of an existing refresh action', () => {
     const input = {
       targets: [
+        completeRow,
         {
-          targetRef: 'tgt_1',
-          query: 'q1',
-          action: 'create',
-          ourBestPage: null,
-          winningCompetitor: null,
-          score: 10,
-          scoreBreakdown: { demand: 0, competitor: 1, absence: 1, gapSeverity: 1 },
-          drivers: ['driver one'],
-          demandSource: 'competitor-evidence',
-          actionConfidence: 'low',
-          existingAction: null,
-          winnabilityClass: 'ceded',
-          winnability: 0.1,
-        },
-        {
-          targetRef: 'tgt_2',
-          query: 'q2',
-          action: 'refresh',
+          ...completeRow, targetRef: 'tgt_2', query: 'email marketing comparisons', action: 'refresh',
           ourBestPage: {
-            url: 'https://example.com/p',
-            gscImpressions: 100,
-            gscClicks: 5,
-            gscAvgPosition: 8,
-            organicSessions: 30,
+            url: 'https://example.com/blog/email-marketing-comparison',
+            gscImpressions: 2400, gscClicks: 95, gscAvgPosition: 4, organicSessions: 340,
           },
-          winningCompetitor: null,
-          score: 20,
-          scoreBreakdown: { demand: 1, competitor: 1, absence: 0.5, gapSeverity: 1 },
-          drivers: ['driver two'],
-          demandSource: 'gsc',
-          actionConfidence: 'high',
-          existingAction: null,
-          winnabilityClass: 'ownable',
-          winnability: null,
+          winningCompetitor: null, demandSource: 'gsc', actionConfidence: 'low',
+          existingAction: { actionId: 'act_91f3', state: 'briefed', lastUpdated: '2026-04-26T12:00:00.000Z' },
+          winnabilityClass: 'ceded', winnability: null,
         },
       ],
       contextMetrics: {
@@ -311,9 +193,9 @@ describe('contentTargetsResponseDtoSchema', () => {
 
 // ─── ContentSources ──────────────────────────────────────────────────────────
 
-describe('contentSourceRowDtoSchema', () => {
-  it('parses a row grouped by query', () => {
-    const input = {
+describe('contentSourcesResponseDtoSchema', () => {
+  it('keeps source groups and queries without citations', () => {
+    const cited = {
       query: 'best crm for saas',
       groundingSources: [
         {
@@ -336,47 +218,14 @@ describe('contentSourceRowDtoSchema', () => {
         },
       ],
     }
-    const parsed = contentSourceRowDtoSchema.parse(input)
-    expect(parsed).toEqual(input)
-  })
-
-  it('allows empty groundingSources', () => {
-    const parsed = contentSourceRowDtoSchema.parse({
-      query: 'q with no citations yet',
-      groundingSources: [],
-    })
-    expect(parsed.groundingSources).toEqual([])
-  })
-})
-
-describe('contentSourcesResponseDtoSchema', () => {
-  it('parses a response wrapping rows', () => {
-    const input = {
-      sources: [
-        { query: 'q1', groundingSources: [] },
-      ],
-      latestRunId: 'run_1',
-    }
-    const parsed = contentSourcesResponseDtoSchema.parse(input)
-    expect(parsed).toEqual(input)
+    const input = { sources: [cited, { query: 'q with no citations yet', groundingSources: [] }], latestRunId: 'run_1' }
+    expect(contentSourcesResponseDtoSchema.parse(input)).toEqual(input)
   })
 })
 
 // ─── ContentGaps ─────────────────────────────────────────────────────────────
 
 describe('contentGapRowDtoSchema', () => {
-  it('parses a gap row', () => {
-    const input = {
-      query: 'best crm for saas',
-      competitorDomains: ['competitor-a.com', 'competitor-b.com'],
-      competitorCount: 2,
-      missRate: 0.83,
-      lastSeenInRunId: 'run_99',
-    }
-    const parsed = contentGapRowDtoSchema.parse(input)
-    expect(parsed).toEqual(input)
-  })
-
   it('rejects negative missRate', () => {
     expect(() => contentGapRowDtoSchema.parse({
       query: 'q',
@@ -403,6 +252,10 @@ describe('contentGapsResponseDtoSchema', () => {
     const input = {
       gaps: [
         {
+          query: 'best crm for saas', competitorDomains: ['competitor-a.com', 'competitor-b.com'],
+          competitorCount: 2, missRate: 0.83, lastSeenInRunId: 'run_99',
+        },
+        {
           query: 'q1',
           competitorDomains: ['competitor-a.com'],
           competitorCount: 1,
@@ -428,21 +281,6 @@ describe('contentGapsResponseDtoSchema', () => {
 // ─── winnabilityClass ────────────────────────────────────────────────────────────
 
 describe('winnabilityClassSchema', () => {
-  it('accepts ownable and ceded', () => {
-    expect(winnabilityClassSchema.parse('ownable')).toBe('ownable')
-    expect(winnabilityClassSchema.parse('ceded')).toBe('ceded')
-  })
-
-  it('rejects unknown values', () => {
-    expect(() => winnabilityClassSchema.parse('winnable')).toThrow()
-    expect(() => winnabilityClassSchema.parse('')).toThrow()
-  })
-
-  it('exposes WinnabilityClasses enum constants', () => {
-    expect(WinnabilityClasses.ownable).toBe('ownable')
-    expect(WinnabilityClasses.ceded).toBe('ceded')
-  })
-
   it('contentTargetRowDtoSchema requires winnabilityClass and accepts nullable winnability', () => {
     const base = {
       targetRef: 't', query: 'q', action: 'create', ourBestPage: null, winningCompetitor: null,
@@ -461,10 +299,6 @@ describe('winnabilityClassSchema', () => {
 describe('deriveWinnabilityClass', () => {
   const classes = (entries: [string, SurfaceClass][]) =>
     new Map<string, SurfaceClass>(entries)
-
-  it('defaults the ceded threshold to 0.6', () => {
-    expect(CEDED_SURFACE_THRESHOLD).toBe(0.6)
-  })
 
   it('marks an OTA-aggregator-dominated surface ceded', () => {
     const result = deriveWinnabilityClass(
@@ -512,13 +346,13 @@ describe('deriveWinnabilityClass', () => {
 
   it('stays ownable when ceded share is below the threshold', () => {
     const result = deriveWinnabilityClass(
-      [{ domain: 'booking.com', citationCount: 5 }, { domain: 'rival.com', citationCount: 5 }],
+      [{ domain: 'booking.com', citationCount: 5999 }, { domain: 'rival.com', citationCount: 4001 }],
       classes([
         ['booking.com', SurfaceClasses['ota-aggregator']],
         ['rival.com', SurfaceClasses['direct-competitor']],
       ]),
     )
-    expect(result).toEqual({ winnabilityClass: 'ownable', winnability: 0.5 })
+    expect(result).toEqual({ winnabilityClass: 'ownable', winnability: 1 - 5999 / 10_000 })
   })
 
   it('weights by citation count, not domain count (one heavily-cited OTA dominates many lightly-cited rivals)', () => {
@@ -596,11 +430,6 @@ describe('contentBriefDtoSchema', () => {
     controllableSurfaceRationale: 'Direct competitors are cited; this surface is controllable.',
   }
 
-  it('parses a complete brief', () => {
-    const parsed = contentBriefDtoSchema.parse(validBrief)
-    expect(parsed).toEqual(validBrief)
-  })
-
   it('requires all six fields', () => {
     for (const key of ['targetQuery', 'winnabilityClass', 'angle', 'whyWinnable', 'schemaHookup', 'controllableSurfaceRationale']) {
       const { [key]: _omitted, ...without } = validBrief as Record<string, unknown>
@@ -643,7 +472,6 @@ describe('contentBriefDtoSchema', () => {
 describe('domainClassificationsResponseDtoSchema', () => {
   it('parses a classification row + response wrapper', () => {
     const row = { domain: 'booking.com', competitorType: 'ota-aggregator', hits: 7, updatedAt: '2026-06-01T00:00:00.000Z' }
-    expect(domainClassificationDtoSchema.parse(row)).toEqual(row)
     const parsed = domainClassificationsResponseDtoSchema.parse({ classifications: [row] })
     expect(parsed).toEqual({ classifications: [row] })
   })

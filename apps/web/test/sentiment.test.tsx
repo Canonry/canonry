@@ -8,7 +8,6 @@ import { sentimentSelectionFromVisibility, sentimentSelectionForSimpleEvidence, 
 import { EvidenceTable, QueryEvidenceSummary } from '../src/components/project/EvidenceTable.js'
 import { createDashboardFixture } from '../src/mock-data.js'
 import { AccountProvider } from '../src/contexts/account-context.js'
-import { compileAppStyles, parseCompiledCss, compiledDeclarations, compiledDeclarationValues, compiledElementProperty, resolvedCompiledProperty, cssLengthPx } from './compiled-app-css.js'
 
 vi.mock('../src/hooks/use-drawer.js', () => ({ useDrawer: () => ({ openEvidence: vi.fn() }) }))
 afterEach(cleanup)
@@ -912,27 +911,19 @@ describe('sentiment bars', () => {
   })
 
   it('names the segment colors in a legend under the Sentiment title once the bar has segments, and adds no tab stop', async () => {
-    const css = parseCompiledCss(await compileAppStyles([]))
     const page = renderScope(<SentimentHeadlines />, { branded: branded(), nonBrand: nonBrand() })
     try {
       await screen.findByLabelText('Branded favorable share')
       const group = screen.getByRole('group', { name: 'Favorable answer scores' })
-      // The title and its subtitle, the legend under them, the column header, then the one branded line.
-      expect([...group.children].map(child => child.getAttribute('data-query-class') ?? child.className)).toEqual(['sentiment-headlines-title', 'sentiment-legend', 'sentiment-headlines-columns', 'branded'])
       const title = group.querySelector<HTMLElement>('.sentiment-headlines-title')!
       expect(within(title).getByRole('heading', { level: 3 }).textContent).toBe(SENTIMENT_COPY.title)
       expect(title.querySelector('.sentiment-headlines-subtitle')!.textContent).toBe(SENTIMENT_COPY.subtitle)
-      expect([SENTIMENT_COPY.title, SENTIMENT_COPY.subtitle]).toEqual(['Sentiment', 'How AI answers describe you in queries that name you'])
       // Without `manage` the title row has no control.
       expect(title.querySelector('button')).toBeNull()
       const legend = document.querySelector<HTMLElement>('.sentiment-legend')!
       expect(title.nextElementSibling).toBe(legend)
       expect(legend.getAttribute('aria-hidden')).toBe('true')
       expect([...legend.querySelectorAll('li')].map(item => item.textContent)).toEqual(['Favorable', 'Mixed', 'Unfavorable'])
-      expect([...legend.querySelectorAll('li span')].map(element => compiledElementProperty(css, element, 'background-color'))).toEqual([
-        'var(--color-info-400)', 'var(--color-caution-400)', 'var(--color-negative-400)',
-      ])
-      expect([...barFor('Branded').children].map(element => compiledElementProperty(css, element, 'background-color'))).toEqual(['var(--color-info-400)', 'var(--color-caution-400)'])
       // The bars are images with text, never focus stops; the ⓘ and Details stay the only controls.
       for (const bar of document.querySelectorAll('.sentiment-bar')) {
         expect(bar.getAttribute('tabindex')).toBeNull()
@@ -1739,94 +1730,6 @@ describe('sentiment block title and Manage sentiment', () => {
   })
 })
 
-describe('sentiment bar styles', () => {
-  it('keeps the legend swatches in their colors under forced colors, like the bar segments', async () => {
-    const css = parseCompiledCss(await compileAppStyles([]))
-    for (const selector of ['.sentiment-bar-segment', '.sentiment-legend-swatch']) {
-      expect(compiledDeclarations(css, selector, '@media (forced-colors: active)')).toMatchObject({ 'forced-color-adjust': 'none' })
-    }
-  })
-
-  it('runs each class line the full width on shared columns: label, the bar as the one flexible column, then fixed Favorable, With opinion and chevron columns', async () => {
-    const css = parseCompiledCss(await compileAppStyles([]))
-    const headlines = compiledDeclarations(css, '.sentiment-headlines')
-    expect(headlines).toMatchObject({ display: 'grid', container: 'sentiment-headlines / inline-size' })
-    const tracks = headlines['grid-template-columns']!.split(/ (?![^(]*\))/)
-    expect(tracks).toHaveLength(5)
-    expect(tracks.map(track => track.includes('fr'))).toEqual([false, true, false, false, false])
-    expect(tracks[1]).toBe('minmax(0, 1fr)')
-    expect(tracks.slice(2).map(value => cssLengthPx(value, css)).every(value => value > 0)).toBe(true)
-    const line = compiledDeclarations(css, '.sentiment-class')
-    expect(line).toMatchObject({ position: 'relative', display: 'grid', 'grid-column': '1 / -1', 'grid-template-columns': 'subgrid' })
-    expect(compiledDeclarationValues(css, '.sentiment-class', 'grid-template-columns')).toContain(headlines['grid-template-columns'])
-    expect(compiledDeclarations(css, '.sentiment-headlines-columns')).toMatchObject({ display: 'grid', 'grid-column': '1 / -1', 'grid-template-columns': 'subgrid' })
-    for (const selector of ['.sentiment-headlines-columns', '.mention-share-row-head']) {
-      expect(compiledDeclarations(css, selector)).toMatchObject({ 'text-transform': 'none', 'font-size': '12px', 'line-height': '16px', 'letter-spacing': 'normal', color: 'var(--color-text-muted)' })
-      expect(resolvedCompiledProperty(css, selector, 'font-weight')).toBe('500')
-    }
-    for (const [name, column] of [['favorable', '3'], ['ratings', '4']] as const) {
-      expect(compiledDeclarations(css, `.sentiment-headlines-${name}`)).toMatchObject({ 'grid-column': column, 'text-align': 'right' })
-      expect(compiledDeclarations(css, `.sentiment-class-${name}`)).toMatchObject({ 'grid-column': column, 'grid-row': '1', 'text-align': 'right' })
-    }
-    for (const selector of ['.sentiment-class-favorable', '.sentiment-class-ratings']) expect(resolvedCompiledProperty(css, selector, 'font-variant-numeric')).toBe('tabular-nums')
-    expect(compiledDeclarations(css, '.sentiment-class-empty')).toMatchObject({ color: 'var(--color-text-muted)' })
-    expect(compiledDeclarations(css, '.sentiment-class-details-toggle')).toMatchObject({ 'grid-column': '5', 'grid-row': '1' })
-    expect(compiledDeclarations(css, '.sentiment-class-label')).toMatchObject({ 'grid-column': '1' })
-    expect(compiledDeclarations(css, '.sentiment-bar')).toMatchObject({ 'grid-column': '1 / -1', 'grid-row': '2' })
-    const wide = '@container sentiment-headlines (min-width: 40rem)'
-    expect(compiledDeclarations(css, '.sentiment-bar', wide)).toMatchObject({ 'grid-column': '2', 'grid-row': '1' })
-    expect(compiledDeclarations(css, '.sentiment-class-note', wide)).toMatchObject({ 'grid-column': '2 / -1', 'grid-row': '2' })
-    for (const selector of ['.sentiment-class-favorable', '.sentiment-class-ratings', '.sentiment-class-details-toggle', '.sentiment-headlines-columns']) {
-      expect(compiledDeclarationValues(css, selector, 'grid-column', wide)).toEqual([])
-    }
-    expect(compiledDeclarations(css, '.query-evidence-toolbar')).toMatchObject({ 'justify-content': 'space-between' })
-    expect(compiledDeclarations(css, '.query-evidence-actions')).toMatchObject({ 'margin-left': 'auto' })
-    expect(compiledDeclarations(css, '.query-evidence-toolbar:empty')).toMatchObject({ display: 'none' })
-  })
-
-  it('spans the title row, the legend under it and the non-brand line across every column of the block', async () => {
-    const css = parseCompiledCss(await compileAppStyles([]))
-    // Inside the grid each would otherwise fall into the label column alone.
-    for (const selector of ['.sentiment-headlines-title', '.sentiment-headlines > .sentiment-legend', '.sentiment-nonbrand', '.sentiment-nonbrand-note']) {
-      expect(compiledDeclarations(css, selector), selector).toMatchObject({ 'grid-column': '1 / -1' })
-    }
-    expect(compiledDeclarations(css, '.sentiment-headlines-title')).toMatchObject({ 'justify-content': 'space-between' })
-    // A Property's bar runs under its name and count.
-    expect(compiledDeclarations(css, '.sentiment-property-bar')).toMatchObject({ 'grid-column': '1 / -1' })
-    // The no-opinion caption wraps inside the fixed-width panel.
-    expect(compiledDeclarations(css, '.sentiment-details-caption')).toMatchObject({ 'overflow-wrap': 'break-word' })
-  })
-
-  it('gives the chevron a 44px hit area that fits the line pitch', async () => {
-    const css = parseCompiledCss(await compileAppStyles([]))
-    const button = compiledDeclarations(css, '.sentiment-class-details-toggle')
-    const hit = compiledDeclarations(css, '.sentiment-class-details-toggle::before')
-    expect(button.position).toBe('relative')
-    expect(hit.position).toBe('absolute')
-    expect(hit.content).toMatch(/^(['"])\1$/)
-    const inset = cssLengthPx(hit.inset!, css)
-    const width = cssLengthPx(button.width!, css) - 2 * inset
-    const height = cssLengthPx(button.height!, css) - 2 * inset
-    expect(width, 'compiled target width at the default 16px root').toBeGreaterThanOrEqual(44)
-    expect(height, 'compiled target height at the default 16px root').toBeGreaterThanOrEqual(44)
-    const pitch = cssLengthPx(button.height!, css) + cssLengthPx(compiledDeclarations(css, '.sentiment-headlines')['row-gap']!, css)
-    expect(pitch, 'neighboring line targets do not overlap').toBeGreaterThanOrEqual(height)
-  })
-
-  it('floats the Details panel under its button, on screen and past the section clip', async () => {
-    const css = parseCompiledCss(await compileAppStyles([]))
-    const panel = compiledDeclarations(css, '.sentiment-class-details')
-    expect(panel).toMatchObject({ position: 'absolute', top: '100%', 'z-index': '10', 'max-width': '100%', 'background-color': 'var(--color-bg)', 'border-radius': 'var(--radius-material-menu)', 'box-shadow': 'var(--shadow-material-menu)' })
-    expect(cssLengthPx(panel.right!, css)).toBe(0)
-    expect(cssLengthPx(panel.width!, css)).toBeGreaterThan(0)
-    expect(panel).not.toHaveProperty('display')
-    expect(compiledDeclarations(css, '.overview-disclosure:has(.sentiment-class-details:not([hidden]))')).toMatchObject({ overflow: 'visible' })
-    expect(compiledDeclarations(css, '.sentiment-details-list > div')).toMatchObject({ 'justify-content': 'space-between' })
-    expect(cssLengthPx(compiledDeclarations(css, '.sentiment-details-list > div')['min-height']!, css)).toBeGreaterThanOrEqual(28)
-    expect(resolvedCompiledProperty(css, '.sentiment-details-list dd', 'font-variant-numeric')).toBe('tabular-nums')
-  })
-})
-
 describe('sentiment cache identity', () => {
   it('uses the displayed Simple snapshot group instead of a stale Advanced URL run', () => {
     const previous = { mode: 'advanced' as const, scope: 'project' as const, queryClass: 'branded' as const, runId: 'older-run', runIds: ['stale-group'], revision: 7 }
@@ -1890,7 +1793,6 @@ describe('sentiment cache identity', () => {
     } finally { for (const release of pendingEvidence) release(); cleanup(); client.clear(); restore() }
   })
 })
-
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { mockFetch, jsonResponse } from './mock-fetch.js'

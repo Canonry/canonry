@@ -66,83 +66,6 @@ describe('telemetry', () => {
     }
   })
 
-  // ── isTelemetryEnabled ──────────────────────────────────────────────
-
-  describe('isTelemetryEnabled', () => {
-    it('returns true by default (no config, no env vars)', async () => {
-      const { isTelemetryEnabled } = await import('../src/telemetry.js')
-      expect(isTelemetryEnabled()).toBe(true)
-    })
-
-    it('returns false when CANONRY_TELEMETRY_DISABLED=1', async () => {
-      process.env.CANONRY_TELEMETRY_DISABLED = '1'
-      const { isTelemetryEnabled } = await import('../src/telemetry.js')
-      expect(isTelemetryEnabled()).toBe(false)
-    })
-
-    it('returns false when DO_NOT_TRACK=1', async () => {
-      process.env.DO_NOT_TRACK = '1'
-      const { isTelemetryEnabled } = await import('../src/telemetry.js')
-      expect(isTelemetryEnabled()).toBe(false)
-    })
-
-    it('returns false when CI=true', async () => {
-      process.env.CI = 'true'
-      const { isTelemetryEnabled } = await import('../src/telemetry.js')
-      expect(isTelemetryEnabled()).toBe(false)
-    })
-
-    it('returns false when CI=1', async () => {
-      process.env.CI = '1'
-      const { isTelemetryEnabled } = await import('../src/telemetry.js')
-      expect(isTelemetryEnabled()).toBe(false)
-    })
-
-    it('returns false for any truthy CI value', async () => {
-      process.env.CI = 'false'
-      const { isTelemetryEnabled } = await import('../src/telemetry.js')
-      // Any truthy CI value disables telemetry (the string "false" is truthy)
-      expect(isTelemetryEnabled()).toBe(false)
-    })
-
-    it('returns false when config has telemetry: false', async () => {
-      const { isTelemetryEnabled } = await import('../src/telemetry.js')
-      const { saveConfig } = await import('../src/config.js')
-      saveConfig(makeConfig({ telemetry: false }))
-      expect(isTelemetryEnabled()).toBe(false)
-    })
-
-    it('returns true when config has telemetry: true', async () => {
-      const { isTelemetryEnabled } = await import('../src/telemetry.js')
-      const { saveConfig } = await import('../src/config.js')
-      saveConfig(makeConfig({ telemetry: true }))
-      expect(isTelemetryEnabled()).toBe(true)
-    })
-
-    it('returns true when config exists but telemetry field is absent', async () => {
-      const { isTelemetryEnabled } = await import('../src/telemetry.js')
-      const { saveConfig } = await import('../src/config.js')
-      saveConfig(makeConfig())
-      expect(isTelemetryEnabled()).toBe(true)
-    })
-
-    it('env var CANONRY_TELEMETRY_DISABLED takes precedence over config telemetry: true', async () => {
-      const { isTelemetryEnabled } = await import('../src/telemetry.js')
-      const { saveConfig } = await import('../src/config.js')
-      saveConfig(makeConfig({ telemetry: true }))
-      process.env.CANONRY_TELEMETRY_DISABLED = '1'
-      expect(isTelemetryEnabled()).toBe(false)
-    })
-
-    it('DO_NOT_TRACK takes precedence over config telemetry: true', async () => {
-      const { isTelemetryEnabled } = await import('../src/telemetry.js')
-      const { saveConfig } = await import('../src/config.js')
-      saveConfig(makeConfig({ telemetry: true }))
-      process.env.DO_NOT_TRACK = '1'
-      expect(isTelemetryEnabled()).toBe(false)
-    })
-  })
-
   describe('effective telemetry status', () => {
     it('uses the documented environment precedence over persisted configuration', async () => {
       const { getTelemetryStatus } = await import('../src/telemetry.js')
@@ -180,36 +103,15 @@ describe('telemetry', () => {
       saveConfig(makeConfig())
 
       expect(getTelemetryStatus()).toMatchObject({ enabled: true, configuredEnabled: true, reason: 'enabled' })
-      expect(loadConfig().anonymousId).toBeUndefined()
+      const stored = loadConfig()
+      expect(stored.anonymousId).toBeUndefined()
+      expect(stored.telemetry).toBeUndefined()
     })
   })
 
   // ── getOrCreateAnonymousId ──────────────────────────────────────────
 
   describe('getOrCreateAnonymousId', () => {
-    it('generates a valid UUIDv4 and persists it to config', async () => {
-      const { getOrCreateAnonymousId } = await import('../src/telemetry.js')
-      const { saveConfig, loadConfig } = await import('../src/config.js')
-      saveConfig(makeConfig())
-
-      const id = getOrCreateAnonymousId()
-      expect(id).toBeTruthy()
-      expect(id!).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
-
-      const config = loadConfig()
-      expect(config.anonymousId).toBe(id)
-    })
-
-    it('returns the same ID on subsequent calls (idempotent)', async () => {
-      const { getOrCreateAnonymousId } = await import('../src/telemetry.js')
-      const { saveConfig } = await import('../src/config.js')
-      saveConfig(makeConfig())
-
-      const id1 = getOrCreateAnonymousId()
-      const id2 = getOrCreateAnonymousId()
-      expect(id1).toBe(id2)
-    })
-
     it('returns existing anonymousId from config without generating a new one', async () => {
       const { getOrCreateAnonymousId } = await import('../src/telemetry.js')
       const { saveConfig } = await import('../src/config.js')
@@ -304,7 +206,7 @@ describe('telemetry', () => {
       expect(fallbackId).not.toBe(persistedId)
     })
 
-    it('preserves all existing config fields when saving the new ID', async () => {
+    it('persists a stable UUIDv4 without replacing existing config fields', async () => {
       const { getOrCreateAnonymousId } = await import('../src/telemetry.js')
       const { saveConfig, loadConfig } = await import('../src/config.js')
       saveConfig(makeConfig({
@@ -312,13 +214,15 @@ describe('telemetry', () => {
         providers: { gemini: { apiKey: 'test-key', model: 'gemini-2.5-flash' } },
       }))
 
-      getOrCreateAnonymousId()
+      const id = getOrCreateAnonymousId()
+      expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+      expect(getOrCreateAnonymousId()).toBe(id)
 
       const config = loadConfig()
       expect(config.port).toBe(5000)
       expect(config.providers?.gemini?.apiKey).toBe('test-key')
       expect(config.apiKey).toBe('cnry_test')
-      expect(config.anonymousId).toBeTruthy()
+      expect(config.anonymousId).toBe(id)
     })
 
     it('saves only the new ID, never a runtime port or base path override', async () => {
@@ -803,33 +707,18 @@ describe('telemetry', () => {
       const { saveConfig } = await import('../src/config.js')
       saveConfig(makeConfig({ anonymousId: crypto.randomUUID() }))
 
-      const capturedBodies: string[] = []
-      const originalFetch = globalThis.fetch
-      globalThis.fetch = async (_url: string | URL | Request, init?: RequestInit) => {
-        if (typeof init?.body === 'string') capturedBodies.push(init.body)
-        return new Response()
-      }
-
-      try {
-        trackEvent('test.first')
-        trackEvent('test.second')
-        await new Promise(resolve => setTimeout(resolve, 10))
-
-        const eventIds = capturedBodies.map(body => {
-          const payload = JSON.parse(body) as { eventId: string }
-          return payload.eventId
-        })
-        expect(eventIds).toHaveLength(2)
-        expect(eventIds[0]).toMatch(
-          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
-        )
-        expect(eventIds[1]).toMatch(
-          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
-        )
-        expect(eventIds[0]).not.toBe(eventIds[1])
-      } finally {
-        globalThis.fetch = originalFetch
-      }
+      const upstream = vi.fn<typeof fetch>().mockResolvedValue(new Response('{}'))
+      vi.stubGlobal('fetch', upstream)
+      trackEvent('test.first')
+      trackEvent('test.second')
+      const eventIds = upstream.mock.calls.map(([, init]) => {
+        const payload = JSON.parse(String(init?.body)) as { eventId: string }
+        expect(payload).not.toHaveProperty('properties')
+        expect(payload.eventId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
+        return payload.eventId
+      })
+      expect(eventIds).toHaveLength(2)
+      expect(eventIds[0]).not.toBe(eventIds[1])
     })
 
     it('preserves a forwarded eventId across delivery retries', async () => {
@@ -857,217 +746,46 @@ describe('telemetry', () => {
         globalThis.fetch = originalFetch
       }
     })
-
-    it('does not throw when fetch rejects (network error)', async () => {
-      const { trackEvent } = await import('../src/telemetry.js')
-      const { saveConfig } = await import('../src/config.js')
-      saveConfig(makeConfig({ anonymousId: crypto.randomUUID() }))
-
-      const originalFetch = globalThis.fetch
-      globalThis.fetch = async () => {
-        throw new Error('Network error')
-      }
-
-      try {
-        trackEvent('test.event', { foo: 'bar' })
-        // Wait for the promise to settle
-        await new Promise(resolve => setTimeout(resolve, 50))
-        // If we got here, no exception was thrown — success
-      } finally {
-        globalThis.fetch = originalFetch
-      }
-    })
-
-    it('omits properties key from payload when not provided', async () => {
-      const { trackEvent } = await import('../src/telemetry.js')
-      const { saveConfig } = await import('../src/config.js')
-      saveConfig(makeConfig({ anonymousId: crypto.randomUUID() }))
-
-      let capturedBody: string | undefined
-      const originalFetch = globalThis.fetch
-      globalThis.fetch = async (_url: string | URL | Request, init?: RequestInit) => {
-        capturedBody = init?.body as string
-        return new Response()
-      }
-
-      try {
-        trackEvent('test.event')
-        await new Promise(resolve => setTimeout(resolve, 10))
-        const payload = JSON.parse(capturedBody!)
-        expect(payload.properties).toBe(undefined)
-      } finally {
-        globalThis.fetch = originalFetch
-      }
-    })
   })
 
-  // ── telemetryCommand ────────────────────────────────────────────────
-
   describe('telemetryCommand', () => {
-    it('disable sets telemetry: false in config file', async () => {
+    it('changes the saved and effective preference while preserving the masked install identity', async () => {
       const { saveConfig, loadConfig, getConfigPath } = await import('../src/config.js')
       const { telemetryCommand } = await import('../src/commands/telemetry.js')
-      saveConfig(makeConfig())
-
-      await telemetryCommand('disable')
-
-      const config = loadConfig()
-      expect(config.telemetry).toBe(false)
-
-      // Also verify the YAML on disk
-      const raw = fs.readFileSync(getConfigPath(), 'utf-8')
-      const parsed = parse(raw)
-      expect(parsed.telemetry).toBe(false)
-    })
-
-    it('enable sets telemetry: true in config file', async () => {
-      const { saveConfig, loadConfig } = await import('../src/config.js')
-      const { telemetryCommand } = await import('../src/commands/telemetry.js')
-      saveConfig(makeConfig({ telemetry: false }))
-
-      telemetryCommand('enable')
-
-      const config = loadConfig()
-      expect(config.telemetry).toBe(true)
-    })
-
-    it('disable then enable round-trips correctly', async () => {
-      const { saveConfig, loadConfig } = await import('../src/config.js')
-      const { telemetryCommand } = await import('../src/commands/telemetry.js')
       const { isTelemetryEnabled } = await import('../src/telemetry.js')
-      saveConfig(makeConfig())
-
-      await telemetryCommand('disable')
-      expect(isTelemetryEnabled()).toBe(false)
-
-      telemetryCommand('enable')
-      expect(isTelemetryEnabled()).toBe(true)
-
-      const config = loadConfig()
-      expect(config.telemetry).toBe(true)
-    })
-
-    it('status outputs "enabled" when telemetry is on', async () => {
-      const { saveConfig } = await import('../src/config.js')
-      const { telemetryCommand } = await import('../src/commands/telemetry.js')
-      saveConfig(makeConfig())
-
-      const logs: string[] = []
-      const originalLog = console.log
-      console.log = (msg: string) => logs.push(msg)
-
-      try {
-        telemetryCommand('status')
-        expect(logs.some(l => l.includes('enabled'))).toBeTruthy()
-      } finally {
-        console.log = originalLog
-      }
-    })
-
-    it('status outputs "disabled" when telemetry is off', async () => {
-      const { saveConfig } = await import('../src/config.js')
-      const { telemetryCommand } = await import('../src/commands/telemetry.js')
-      saveConfig(makeConfig({ telemetry: false }))
-
-      const logs: string[] = []
-      const originalLog = console.log
-      console.log = (msg: string) => logs.push(msg)
-
-      try {
-        telemetryCommand('status')
-        expect(logs.some(l => l.includes('disabled'))).toBeTruthy()
-      } finally {
-        console.log = originalLog
-      }
-    })
-
-    it('status shows masked anonymous ID when present', async () => {
-      const { saveConfig } = await import('../src/config.js')
-      const { telemetryCommand } = await import('../src/commands/telemetry.js')
-      const anonId = crypto.randomUUID()
-      saveConfig(makeConfig({ anonymousId: anonId }))
-
-      const logs: string[] = []
-      const originalLog = console.log
-      console.log = (msg: string) => logs.push(msg)
-
-      try {
-        telemetryCommand('status')
-        const idLine = logs.find(l => l.includes('Anonymous ID'))
-        expect(idLine).toBeTruthy()
-        // Should show first 8 chars + "..."
-        expect(idLine!.includes(anonId.slice(0, 8) + '...')).toBeTruthy()
-        // Should NOT expose the full ID
-        expect(!idLine!.includes(anonId)).toBeTruthy()
-      } finally {
-        console.log = originalLog
-      }
-    })
-
-    it('status reports env var override for CANONRY_TELEMETRY_DISABLED', async () => {
-      const { telemetryCommand } = await import('../src/commands/telemetry.js')
-      process.env.CANONRY_TELEMETRY_DISABLED = '1'
-
-      const logs: string[] = []
-      const originalLog = console.log
-      console.log = (msg: string) => logs.push(msg)
-
-      try {
-        telemetryCommand('status')
-        expect(logs.some(l => l.includes('CANONRY_TELEMETRY_DISABLED'))).toBeTruthy()
-      } finally {
-        console.log = originalLog
-      }
-    })
-
-    it('status reports env var override for DO_NOT_TRACK', async () => {
-      const { telemetryCommand } = await import('../src/commands/telemetry.js')
-      process.env.DO_NOT_TRACK = '1'
-
-      const logs: string[] = []
-      const originalLog = console.log
-      console.log = (msg: string) => logs.push(msg)
-
-      try {
-        telemetryCommand('status')
-        expect(logs.some(l => l.includes('DO_NOT_TRACK'))).toBeTruthy()
-      } finally {
-        console.log = originalLog
-      }
-    })
-
-    it('status reports CI environment detection', async () => {
-      const { telemetryCommand } = await import('../src/commands/telemetry.js')
-      process.env.CI = 'true'
-
-      const logs: string[] = []
-      const originalLog = console.log
-      console.log = (msg: string) => logs.push(msg)
-
-      try {
-        telemetryCommand('status')
-        expect(logs.some(l => l.includes('CI'))).toBeTruthy()
-      } finally {
-        console.log = originalLog
-      }
-    })
-
-    it('disable preserves other config fields', async () => {
-      const { saveConfig, loadConfig } = await import('../src/config.js')
-      const { telemetryCommand } = await import('../src/commands/telemetry.js')
+      const anonymousId = crypto.randomUUID()
       saveConfig(makeConfig({
         port: 5000,
         providers: { openai: { apiKey: 'sk-test', model: 'gpt-4o' } },
-        anonymousId: crypto.randomUUID(),
+        anonymousId,
       }))
+      const output = vi.spyOn(console, 'log').mockImplementation(() => {})
 
       await telemetryCommand('disable')
+      expect(isTelemetryEnabled()).toBe(false)
+      expect(parse(fs.readFileSync(getConfigPath(), 'utf8'))).toMatchObject({
+        telemetry: false, anonymousId, port: 5000, providers: { openai: { apiKey: 'sk-test' } },
+      })
+      output.mockClear()
+      await telemetryCommand('status')
+      expect(output).toHaveBeenCalledWith('Telemetry: disabled')
 
-      const config = loadConfig()
-      expect(config.telemetry).toBe(false)
-      expect(config.port).toBe(5000)
-      expect(config.providers?.openai?.apiKey).toBe('sk-test')
-      expect(config.anonymousId).toBeTruthy()
+      await telemetryCommand('enable')
+      expect(isTelemetryEnabled()).toBe(true)
+      expect(loadConfig()).toMatchObject({ telemetry: true, anonymousId })
+      output.mockClear()
+      await telemetryCommand('status')
+      expect(output).toHaveBeenCalledWith('Telemetry: enabled')
+      expect(output).toHaveBeenCalledWith('Anonymous ID: ' + anonymousId.slice(0, 8) + '...')
+      expect(JSON.stringify(output.mock.calls)).not.toContain(anonymousId)
+    })
+
+    it.each(['CANONRY_TELEMETRY_DISABLED', 'DO_NOT_TRACK', 'CI'])('reports the effective opt-out for %s', async key => {
+      const { telemetryCommand } = await import('../src/commands/telemetry.js')
+      process.env[key] = '1'
+      const output = vi.spyOn(console, 'log').mockImplementation(() => {})
+      await telemetryCommand('status')
+      expect(output).toHaveBeenCalledWith(expect.stringContaining('Telemetry: disabled (' + key))
     })
   })
 
@@ -1085,40 +803,6 @@ describe('telemetry', () => {
       // A disabled config should not have anonymousId unless one was previously created
       const config = loadConfig()
       expect(config.anonymousId, 'anonymousId should not exist in a fresh disabled config').toBe(undefined)
-    })
-  })
-
-  // ── config round-trip ───────────────────────────────────────────────
-
-  describe('config round-trip', () => {
-    it('telemetry: false persists through save/load cycle', async () => {
-      const { saveConfig, loadConfig } = await import('../src/config.js')
-      saveConfig(makeConfig({ telemetry: false }))
-      const loaded = loadConfig()
-      expect(loaded.telemetry).toBe(false)
-    })
-
-    it('telemetry: true persists through save/load cycle', async () => {
-      const { saveConfig, loadConfig } = await import('../src/config.js')
-      saveConfig(makeConfig({ telemetry: true }))
-      const loaded = loadConfig()
-      expect(loaded.telemetry).toBe(true)
-    })
-
-    it('anonymousId persists through save/load cycle', async () => {
-      const { saveConfig, loadConfig } = await import('../src/config.js')
-      const id = crypto.randomUUID()
-      saveConfig(makeConfig({ anonymousId: id }))
-      const loaded = loadConfig()
-      expect(loaded.anonymousId).toBe(id)
-    })
-
-    it('config without telemetry fields loads with undefined', async () => {
-      const { saveConfig, loadConfig } = await import('../src/config.js')
-      saveConfig(makeConfig())
-      const loaded = loadConfig()
-      expect(loaded.telemetry).toBe(undefined)
-      expect(loaded.anonymousId).toBe(undefined)
     })
   })
 

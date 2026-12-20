@@ -102,6 +102,10 @@ describe('analyzeRuns', () => {
     })
 
     const result = analyzeRuns(curr, prev)
+    expect(result.regressions).toHaveLength(3)
+    expect(result.gains).toEqual([])
+    expect(result.health.overallCitedRate).toBe(0)
+    expect(result.insights.map(i => i.type)).toEqual(['regression', 'regression', 'regression'])
     expect(result.insights.map(i => i.cause)).toMatchObject([
       { cause: 'competitor_gain', competitorDomain: 'rival.com' },
       { cause: 'third_party_displacement', details: expect.stringContaining('angi.com') },
@@ -122,11 +126,6 @@ describe('analyzeRuns', () => {
     expect(result.gains).toEqual([])
     expect(result.insights).toEqual([])
     expect(result.health.overallCitedRate).toBe(0.5)
-  })
-
-  it('returns no trend when history is not provided', () => {
-    const run = makeRun({ snapshots: [{ query: 'k1', provider: 'chatgpt', cited: true }] })
-    const result = analyzeRuns(run, run)
     expect(result.trend).toBeUndefined()
   })
 
@@ -164,22 +163,7 @@ describe('analyzeRuns', () => {
         { query: 'k5', provider: 'chatgpt', cited: false },
       ],
     })
-    const r2 = makeRun({
-      runId: 'r2',
-      snapshots: [
-        { query: 'k1', provider: 'chatgpt', cited: false },
-        { query: 'k1', provider: 'gemini', cited: false },
-        { query: 'k2', provider: 'gemini', cited: true },
-        // chatgpt is ASKED about k2 and declines, and k5 is measured with no
-        // rival on it. A pickup and a competitor-gain are both claims that
-        // something CHANGED, so each needs a measured "no" on the baseline
-        // side — an absent row would mean the call errored.
-        { query: 'k2', provider: 'chatgpt', cited: false },
-        { query: 'k3', provider: 'chatgpt', cited: false, citedCompetitorDomains: ['rival.com'] },
-        { query: 'k4', provider: 'chatgpt', cited: false },
-        { query: 'k5', provider: 'chatgpt', cited: false },
-      ],
-    })
+    const r2 = makeRun({ ...r1, runId: 'r2' })
     const r3 = makeRun({
       runId: 'r3',
       snapshots: [
@@ -203,6 +187,7 @@ describe('analyzeRuns', () => {
       history: [r1, r2, r3],
     })
 
+    expect(result.gains.map(g => `${g.query}:${g.provider}`)).toEqual(['k1:gemini', 'k2:chatgpt'])
     expect(result.firstCitations.map(f => `${f.query}:${f.provider}`)).toEqual(['k1:gemini'])
     expect(result.providerPickups.map(p => `${p.query}:${p.provider}`)).toEqual(['k2:chatgpt'])
     // k3, k4 and k5 are each uncited for 3 consecutive runs, so all three
@@ -237,32 +222,6 @@ describe('analyzeRuns', () => {
     expect(result.competitorLosses).toEqual([])
   })
 
-  it('handles complete citation loss across all providers', () => {
-    const prev = makeRun({
-      runId: 'run_001',
-      snapshots: [
-        { query: 'k1', provider: 'chatgpt', cited: true },
-        { query: 'k1', provider: 'gemini', cited: true },
-        { query: 'k2', provider: 'chatgpt', cited: true },
-      ],
-    })
-    const curr = makeRun({
-      runId: 'run_002',
-      snapshots: [
-        { query: 'k1', provider: 'chatgpt', cited: false },
-        { query: 'k1', provider: 'gemini', cited: false },
-        { query: 'k2', provider: 'chatgpt', cited: false },
-      ],
-    })
-
-    const result = analyzeRuns(curr, prev)
-    expect(result.regressions).toHaveLength(3)
-    expect(result.gains).toEqual([])
-    expect(result.health.overallCitedRate).toBe(0)
-    expect(result.insights).toHaveLength(3)
-    expect(result.insights.every(i => i.type === 'regression')).toBe(true)
-  })
-
   it('handles empty snapshot runs gracefully', () => {
     const empty = makeRun({ snapshots: [] })
     const result = analyzeRuns(empty, empty)
@@ -272,27 +231,5 @@ describe('analyzeRuns', () => {
     expect(result.health.overallCitedRate).toBe(0)
     expect(result.health.totalPairs).toBe(0)
     expect(result.insights).toEqual([])
-  })
-
-  it('handles complete citation gain (from nothing to everything)', () => {
-    const prev = makeRun({
-      runId: 'run_001',
-      snapshots: [
-        { query: 'k1', provider: 'chatgpt', cited: false },
-        { query: 'k1', provider: 'gemini', cited: false },
-      ],
-    })
-    const curr = makeRun({
-      runId: 'run_002',
-      snapshots: [
-        { query: 'k1', provider: 'chatgpt', cited: true, citationUrl: 'https://a.com' },
-        { query: 'k1', provider: 'gemini', cited: true, citationUrl: 'https://a.com' },
-      ],
-    })
-
-    const result = analyzeRuns(curr, prev)
-    expect(result.regressions).toEqual([])
-    expect(result.gains).toHaveLength(2)
-    expect(result.health.overallCitedRate).toBe(1.0)
   })
 })

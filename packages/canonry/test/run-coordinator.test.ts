@@ -23,7 +23,7 @@ function createTempDb(prefix: string) {
   return { db, tmpDir }
 }
 
-function seedFixture(db: ReturnType<typeof createClient>) {
+function seedFixture(db: ReturnType<typeof createClient>, trigger: 'manual' | 'probe' = 'manual') {
   const now = new Date().toISOString()
   const projectId = crypto.randomUUID()
 
@@ -52,6 +52,7 @@ function seedFixture(db: ReturnType<typeof createClient>) {
     id: runId,
     projectId,
     status: 'completed',
+    trigger,
     createdAt: now,
     finishedAt: now,
   }).run()
@@ -192,22 +193,23 @@ describe('incomplete plan runs', () => {
 })
 
 describe('RunCoordinator', () => {
-  it('calls both intelligence and notifier on run completion', async () => {
-    const { db } = createTempDb('coord-both-')
+  it('persists intelligence before notifying and wakes Aero for a manual sweep', async () => {
+    const { db } = createTempDb('coord-manual-')
     const { projectId, runId } = seedFixture(db)
-
+    const notified: number[] = []
     const notifier = createMockNotifier()
-    const service = new IntelligenceService(db)
-    const coordinator = new RunCoordinator(db, notifier as Notifier, service)
+    notifier.onRunCompleted = vi.fn(async () => {
+      notified.push(db.select().from(healthSnapshots).all().length)
+    })
+    const wake = vi.fn(async () => {})
+    const coordinator = new RunCoordinator(db, notifier as Notifier, new IntelligenceService(db), undefined, wake)
 
     await coordinator.onRunCompleted(runId, projectId)
 
-    // Intelligence should have persisted results
-    const healthRows = db.select().from(healthSnapshots).all()
-    expect(healthRows).toHaveLength(1)
-
-    // Notifier should have been called
+    // The coordinator catches notifier errors, so assert the observed state here.
+    expect(notified).toEqual([1])
     expect(notifier.onRunCompleted).toHaveBeenCalledWith(runId, projectId)
+    expect(wake).toHaveBeenCalledWith(expect.objectContaining({ projectId, runId }))
   })
 
   it('calls notifier even when intelligence fails', async () => {
@@ -246,181 +248,22 @@ describe('RunCoordinator', () => {
     expect(healthRows).toHaveLength(1)
   })
 
-  it('awaits intelligence before calling notifier (regression: missing await)', async () => {
-    const { db } = createTempDb('coord-await-')
-    const { projectId, runId } = seedFixture(db)
-
-    let intelligenceFinished = false
-    const notifier = {
-      onRunCompleted: vi.fn().mockImplementation(async () => {
-        // At the point notifier runs, intelligence must have already completed
-        expect(intelligenceFinished).toBe(true)
-      }),
-    }
+  it('finishes probes without analysis, notifications or an Aero wake-up', async () => {
+    const { db } = createTempDb('coord-probe-')
+    const { projectId, runId } = seedFixture(db, 'probe')
+    const notifier = createMockNotifier()
     const service = new IntelligenceService(db)
-    vi.spyOn(service, 'analyzeAndPersist').mockImplementation(() => {
-      // analyzeAndPersist is synchronous — mark completion before returning
-      intelligenceFinished = true
-      return null
-    })
+    const analyze = vi.spyOn(service, 'analyzeAndPersist')
+    const wake = vi.fn(async () => {})
+    const coordinator = new RunCoordinator(db, notifier as Notifier, service, undefined, wake)
 
-    const coordinator = new RunCoordinator(db, notifier as Notifier, service)
-    await coordinator.onRunCompleted(runId, projectId)
+    await expect(coordinator.onRunCompleted(runId, projectId)).resolves.toBeUndefined()
 
-    expect(notifier.onRunCompleted).toHaveBeenCalled()
-    expect(intelligenceFinished).toBe(true)
-  })
-
-  it('intelligence runs before notifier', async () => {
-    const { db } = createTempDb('coord-order-')
-    const { projectId, runId } = seedFixture(db)
-
-    const callOrder: string[] = []
-    const notifier = {
-      onRunCompleted: vi.fn().mockImplementation(async () => {
-        callOrder.push('notifier')
-      }),
-    }
-    const service = new IntelligenceService(db)
-    const origAnalyze = service.analyzeAndPersist.bind(service)
-    vi.spyOn(service, 'analyzeAndPersist').mockImplementation((...args) => {
-      callOrder.push('intelligence')
-      return origAnalyze(...args)
-    })
-
-    const coordinator = new RunCoordinator(db, notifier as Notifier, service)
-    await coordinator.onRunCompleted(runId, projectId)
-
-    expect(callOrder).toEqual(['intelligence', 'notifier'])
-  })
-
-  describe("trigger='probe' runs skip downstream side-effects", () => {
-    // A probe is an operator/agent test run — meant to verify wire-level
-    // behavior (e.g. "did the OpenAI provider migration still work?")
-    // without polluting the dashboard, generating insights, firing webhooks,
-    // or waking Aero. The snapshot data is still written so the operator
-    // can inspect what the provider returned. RunCoordinator is the chokepoint
-    // for those side-effects, so the skip lives here.
-
-    function seedProbeRun(db: ReturnType<typeof createTempDb>['db']) {
-      const now = new Date().toISOString()
-      const projectId = crypto.randomUUID()
-      db.insert(projects).values({
-        id: projectId,
-        name: 'probe-test',
-        displayName: 'Probe Test',
-        canonicalDomain: 'example.com',
-        country: 'US',
-        language: 'en',
-        providers: '["gemini"]',
-        createdAt: now,
-        updatedAt: now,
-      }).run()
-
-      const queryId = crypto.randomUUID()
-      db.insert(queries).values({
-        id: queryId,
-        projectId,
-        query: 'probe query',
-        createdAt: now,
-      }).run()
-
-      const runId = crypto.randomUUID()
-      db.insert(runs).values({
-        id: runId,
-        projectId,
-        kind: 'answer-visibility',
-        status: 'completed',
-        trigger: 'probe',
-        createdAt: now,
-        finishedAt: now,
-      }).run()
-
-      db.insert(querySnapshots).values({
-        id: crypto.randomUUID(),
-        runId,
-        queryId,
-        provider: 'gemini',
-        model: 'test-model',
-        citationState: 'cited',
-        citedDomains: ['example.com'],
-        competitorOverlap: [],
-        createdAt: now,
-      }).run()
-
-      return { projectId, runId }
-    }
-
-    it('does NOT run intelligence analysis (no health snapshots, no insights)', async () => {
-      const { db } = createTempDb('coord-probe-intel-')
-      const { projectId, runId } = seedProbeRun(db)
-
-      const notifier = createMockNotifier()
-      const service = new IntelligenceService(db)
-      const intelSpy = vi.spyOn(service, 'analyzeAndPersist')
-
-      const coordinator = new RunCoordinator(db, notifier as Notifier, service)
-      await coordinator.onRunCompleted(runId, projectId)
-
-      expect(intelSpy).not.toHaveBeenCalled()
-      const healthRows = db.select().from(healthSnapshots).all()
-      expect(healthRows).toHaveLength(0)
-    })
-
-    it('does NOT call the notifier (webhooks stay quiet)', async () => {
-      const { db } = createTempDb('coord-probe-notify-')
-      const { projectId, runId } = seedProbeRun(db)
-
-      const notifier = createMockNotifier()
-      const service = new IntelligenceService(db)
-      const coordinator = new RunCoordinator(db, notifier as Notifier, service)
-
-      await coordinator.onRunCompleted(runId, projectId)
-
-      expect(notifier.onRunCompleted).not.toHaveBeenCalled()
-    })
-
-    it('does NOT wake Aero', async () => {
-      const { db } = createTempDb('coord-probe-aero-')
-      const { projectId, runId } = seedProbeRun(db)
-
-      const notifier = createMockNotifier()
-      const service = new IntelligenceService(db)
-      const aeroSpy = vi.fn(async () => {})
-
-      const coordinator = new RunCoordinator(db, notifier as Notifier, service, undefined, aeroSpy)
-      await coordinator.onRunCompleted(runId, projectId)
-
-      expect(aeroSpy).not.toHaveBeenCalled()
-    })
-
-    it('still resolves cleanly (no thrown errors) — probes are silent successes', async () => {
-      const { db } = createTempDb('coord-probe-clean-')
-      const { projectId, runId } = seedProbeRun(db)
-
-      const notifier = createMockNotifier()
-      const service = new IntelligenceService(db)
-      const coordinator = new RunCoordinator(db, notifier as Notifier, service)
-
-      await expect(coordinator.onRunCompleted(runId, projectId)).resolves.toBeUndefined()
-    })
-
-    it("regression guard: non-probe runs (trigger='manual') still trigger intelligence + notifier", async () => {
-      // Make sure the probe skip doesn't accidentally widen and silence
-      // real runs. This is the symmetric "happy path" assertion.
-      const { db } = createTempDb('coord-probe-regression-')
-      const { projectId, runId } = seedFixture(db) // trigger defaults to 'manual'
-
-      const notifier = createMockNotifier()
-      const service = new IntelligenceService(db)
-      const intelSpy = vi.spyOn(service, 'analyzeAndPersist')
-
-      const coordinator = new RunCoordinator(db, notifier as Notifier, service)
-      await coordinator.onRunCompleted(runId, projectId)
-
-      expect(intelSpy).toHaveBeenCalled()
-      expect(notifier.onRunCompleted).toHaveBeenCalled()
-    })
+    expect(analyze).not.toHaveBeenCalled()
+    expect(db.select().from(healthSnapshots).all()).toEqual([])
+    expect(db.select().from(insights).all()).toEqual([])
+    expect(notifier.onRunCompleted).not.toHaveBeenCalled()
+    expect(wake).not.toHaveBeenCalled()
   })
 
   describe('spot-check runs (a list of queries)', () => {

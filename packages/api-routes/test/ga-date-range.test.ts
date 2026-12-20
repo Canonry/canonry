@@ -131,9 +131,6 @@ describe('GA4 routes: explicit date ranges', () => {
     })
     expect(res.statusCode).toBe(200)
     const body = JSON.parse(res.payload) as Array<{ date: string; sessions: number }>
-    expect(body).toHaveLength(31)
-    expect(body[0]!.date).toBe('2026-05-01')
-    expect(body[body.length - 1]!.date).toBe('2026-05-31')
     expect(body.map((r) => r.date)).toEqual(MAY_DATES)
     // The month total is the whole point: 31 days x 10 sessions, and not one
     // session from the April or June rows sitting either side of it.
@@ -158,7 +155,8 @@ describe('GA4 routes: explicit date ranges', () => {
       expect(daily.json()).toMatchObject({ totalSessions: 99 })
       const traffic = await app.inject({ method: 'GET', url: '/api/v1/projects/date-range/ga/traffic?window=180d' })
       expect(traffic.statusCode).toBe(200)
-      expect(traffic.json()).toMatchObject({ totalSessions: 330, aiSessionsDeduped: 99 })
+      // Without a stored rolling summary, the legacy fallback sums 33 days × 8.
+      expect(traffic.json()).toMatchObject({ totalSessions: 330, totalUsers: 264, aiSessionsDeduped: 99 })
     } finally {
       vi.useRealTimers()
     }
@@ -284,6 +282,7 @@ describe('GA4 routes: explicit date ranges', () => {
     expect(res.statusCode, res.payload).toBe(200)
     const body = JSON.parse(res.payload) as {
       totalSessions: number
+      totalUsers: number | null
       totalOrganicSessions: number
       totalDirectSessions: number
       aiSessionsDeduped: number
@@ -292,6 +291,8 @@ describe('GA4 routes: explicit date ranges', () => {
       periodEnd: string | null
     }
     expect(body.totalSessions).toBe(310)
+    // The daily rows cannot supply a distinct user count for a calendar range.
+    expect(body.totalUsers).toBeNull()
     expect(body.totalOrganicSessions).toBe(124)
     expect(body.totalDirectSessions).toBe(62)
     expect(body.aiSessionsDeduped).toBe(93)

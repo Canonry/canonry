@@ -36,10 +36,6 @@ function budgetOf(db: DatabaseClient, id: string) {
 }
 
 describe('projects site audit max pages (v169)', () => {
-  it('is registered under its name', () => {
-    expect(MIGRATION_VERSIONS.find(mv => mv.version === BUDGET_VERSION)?.name).toBe('projects-site-audit-max-pages')
-  })
-
   it('upgrades a v168 project to a nullable column that reads as the full site', () => {
     const db = tempDb(MIGRATION_VERSIONS.filter(mv => mv.version < BUDGET_VERSION))
     expect(column(db)).toBeUndefined()

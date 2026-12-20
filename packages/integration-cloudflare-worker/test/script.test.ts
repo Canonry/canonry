@@ -1,7 +1,4 @@
-import {
-  DEFAULT_AI_CRAWLER_USER_AGENT_SUBSTRINGS,
-  DEFAULT_AI_REFERRER_RULES,
-} from '@canonry/canonry-integration-traffic'
+import { DEFAULT_AI_REFERRER_RULES } from '@canonry/canonry-integration-traffic'
 import { describe, expect, it, vi } from 'vitest'
 import { ruleTokens } from '../../integration-traffic/test/fixtures/rule-tokens.js'
 import { canonicalizeCloudflareJson } from '../src/canonical-json.js'
@@ -59,7 +56,7 @@ const QUEUE_WRANGLER_OPTS = {
 interface GeneratedRequest {
   url: string
   headers: { get(name: string): string | null }
-  cf: null
+  cf: { botScore: number } | null
 }
 
 interface GeneratedWorker {
@@ -74,14 +71,14 @@ function executableModuleSource(script: string): string {
   return script.replace('export default', 'globalThis.generatedWorker =')
 }
 
-function generatedShouldForward(): (request: GeneratedRequest) => boolean {
+function generatedShouldForward(options: { botScoreMaxForward?: number } = {}): (request: GeneratedRequest) => boolean {
   const scope: {
     generatedWorker?: GeneratedWorker
     shouldForward?: (request: GeneratedRequest) => boolean
   } = {}
   const exposePredicate = new Function(
     'globalThis',
-    `${executableModuleSource(generateWorkerScript(BASE_OPTS))}\n` +
+    `${executableModuleSource(generateWorkerScript({ ...BASE_OPTS, ...options }))}\n` +
       'globalThis.shouldForward = shouldForward',
   )
   exposePredicate(scope)
@@ -98,6 +95,8 @@ function request(url: string, referer?: string, userAgent = 'Mozilla/5.0'): Gene
     cf: null,
   }
 }
+
+const shouldForward = generatedShouldForward()
 
 async function runGeneratedWorker(
   ingestStatuses: number[],
@@ -149,18 +148,12 @@ async function runGeneratedWorker(
     { waitUntil: task => { waitUntilTasks.push(task) } },
   )
   expect(await response.text()).toBe('origin')
+  expect(waitUntilTasks).toHaveLength(1)
   await Promise.all(waitUntilTasks)
   return { ingestCalls, ingestInit, cancelledBodies: cancelBody.mock.calls.length, warn }
 }
 
 describe('generateWorkerScript', () => {
-  it('produces an ES-module Worker', () => {
-    const script = generateWorkerScript(BASE_OPTS)
-    expect(script).toMatch(/export default\s*\{/)
-    expect(script).not.toMatch(/addEventListener\s*\(/)
-    expect(script.length).toBeGreaterThan(500)
-  })
-
   it('contains no bearer or HMAC secret values', () => {
     const script = generateWorkerScript(BASE_OPTS)
     expect(script).not.toContain(WORKER_ENV.CANONRY_BEARER_TOKEN)
@@ -169,22 +162,7 @@ describe('generateWorkerScript', () => {
     expect(script).toContain(`env.${CLOUDFLARE_WORKER_BINDINGS.hmacSecret}`)
   })
 
-  it('bakes in the bot UA keywords from the supplied bot list', () => {
-    const script = generateWorkerScript(BASE_OPTS)
-    for (const keyword of DEFAULT_BOT_LIST.uaKeywords) {
-      expect(script).toContain(keyword)
-    }
-  })
-
-  it('bakes in the canonical AI referrer domains from the supplied bot list', () => {
-    const script = generateWorkerScript(BASE_OPTS)
-    for (const domain of DEFAULT_BOT_LIST.refererDomains) {
-      expect(script).toContain(domain)
-    }
-  })
-
   it('forwards every canonical AI referrer domain and its subdomains', () => {
-    const shouldForward = generatedShouldForward()
     for (const { domain } of DEFAULT_AI_REFERRER_RULES) {
       expect(shouldForward(request('https://example.com/', `https://${domain}/answer`))).toBe(true)
       expect(shouldForward(request('https://example.com/', `https://chat.${domain}/answer`))).toBe(true)
@@ -192,7 +170,6 @@ describe('generateWorkerScript', () => {
   })
 
   it('forwards every classifier rule\'s token, static files included', () => {
-    const shouldForward = generatedShouldForward()
     // On a static file only the keyword list forwards a request; the
     // unlisted-agent net skips static files, so it cannot mask a missing token.
     for (const { ruleId, token, userAgent } of ruleTokens()) {
@@ -201,7 +178,6 @@ describe('generateWorkerScript', () => {
   })
 
   it('forwards AI utm_source evidence on the request or same-site referrer URL', () => {
-    const shouldForward = generatedShouldForward()
     for (const { domain } of DEFAULT_AI_REFERRER_RULES) {
       const token = domain.split('.')[0]!
       expect(shouldForward(request(`https://example.com/?utm_source=${token}`))).toBe(true)
@@ -213,23 +189,9 @@ describe('generateWorkerScript', () => {
   })
 
   it('does not treat unrelated host substrings or UTM sources as AI evidence', () => {
-    const shouldForward = generatedShouldForward()
     expect(shouldForward(request('https://example.com/', 'https://mail.google.com/'))).toBe(false)
     expect(shouldForward(request('https://example.com/', 'https://snapchat.com/'))).toBe(false)
     expect(shouldForward(request('https://example.com/?utm_source=newsletter'))).toBe(false)
-  })
-
-  it('records the bot list version somewhere the operator or doctor can read it', () => {
-    const script = generateWorkerScript({
-      ...BASE_OPTS,
-      botList: { ...DEFAULT_BOT_LIST, version: '2099-12-31' },
-    })
-    expect(script).toContain('2099-12-31')
-  })
-
-  it('uses ctx.waitUntil so delivery never blocks the origin response', () => {
-    const script = generateWorkerScript(BASE_OPTS)
-    expect(script).toMatch(/ctx\.waitUntil/)
   })
 
   it('returns the origin response when edge filtering throws', async () => {
@@ -335,30 +297,18 @@ describe('generateWorkerScript', () => {
     await Promise.all(waitUntilTasks)
   })
 
-  it('keeps filtering/event capture separate from the direct-push delivery adapter', () => {
-    const script = generateWorkerScript(BASE_OPTS)
-    expect(script).toContain('function buildEdgeEvent(')
-    expect(script).toContain('function buildEdgeEventBatch(')
-    expect(script).toContain('function deliverViaDirectPush(')
-    expect(script).toContain('function deliverEdgeEventBatch(')
-  })
-
-  it('forwards with the documented authentication and provenance headers', () => {
-    const script = generateWorkerScript(BASE_OPTS)
-    expect(script).toContain('Authorization')
-    expect(script).toContain('X-Canonry-Timestamp')
-    expect(script).toContain('X-Canonry-Signature')
-    expect(script).toContain('X-Canonry-Worker-Version')
-    expect(script).toContain('X-Canonry-Source-Id')
-  })
-
-  it('signs canonical JSON with HMAC-SHA256 via Web Crypto', async () => {
-    const result = await runGeneratedWorker([200])
+  it('posts signed canonical JSON with the deployed version and source identity', async () => {
+    const result = await runGeneratedWorker([200], { CANONRY_WORKER_VERSION: '1.0.7' })
     const body = String(result.ingestInit?.body)
     const payload = JSON.parse(body) as unknown
     expect(body).toBe(canonicalizeCloudflareJson(payload))
 
     const headers = new Headers(result.ingestInit?.headers)
+    expect(result.ingestInit?.method).toBe('POST')
+    expect(headers.get('Authorization')).toBe(`Bearer ${WORKER_ENV.CANONRY_BEARER_TOKEN}`)
+    expect(headers.get('X-Canonry-Worker-Version')).toBe('1.0.7')
+    expect(headers.get('X-Canonry-Source-Id')).toBe(WORKER_ENV.CANONRY_SOURCE_ID)
+    expect(headers.get('user-agent')).toBe('canonry-cloudflare-worker/1.0.7')
     const timestamp = headers.get('X-Canonry-Timestamp')!
     expect(verifyRequestSignature({
       timestamp,
@@ -368,16 +318,6 @@ describe('generateWorkerScript', () => {
       nowSeconds: Number(timestamp),
       acceptLegacyJson: false,
     })).toEqual({ ok: true })
-  })
-
-  it('names itself to the ingest endpoint with its deployed version', async () => {
-    const result = await runGeneratedWorker([200], { CANONRY_WORKER_VERSION: '1.0.7' })
-    expect(new Headers(result.ingestInit?.headers).get('user-agent')).toBe('canonry-cloudflare-worker/1.0.7')
-  })
-
-  it('uses POST as the direct-push method', () => {
-    const script = generateWorkerScript(BASE_OPTS)
-    expect(script).toMatch(/method\s*:\s*['"]POST['"]/)
   })
 
   it('retries transient ingest failures without blocking the origin response', async () => {
@@ -401,14 +341,11 @@ describe('generateWorkerScript', () => {
     expect(result.warn).toHaveBeenCalledOnce()
   })
 
-  it('parses as executable JavaScript after replacing only the module export', () => {
-    const script = executableModuleSource(generateWorkerScript(BASE_OPTS))
-    expect(() => new Function('globalThis', script)).not.toThrow()
-  })
-
   it('treats a custom botScoreMaxForward as the score threshold', () => {
-    const script = generateWorkerScript({ ...BASE_OPTS, botScoreMaxForward: 42 })
-    expect(script).toContain('42')
+    const filter = generatedShouldForward({ botScoreMaxForward: 42 })
+    const visit = request('https://example.com/')
+    expect(filter({ ...visit, cf: { botScore: 41 } })).toBe(true)
+    expect(filter({ ...visit, cf: { botScore: 42 } })).toBe(false)
   })
 
   it('sends the same edge batch to the Queue binding inside waitUntil', async () => {
@@ -473,7 +410,7 @@ describe('generateWorkerScript page views', () => {
       expect(script).not.toContain('isPageView')
       expect(script).not.toContain('page views')
     }
-    expect(generatedShouldForward()(request('https://example.com/rooms'))).toBe(false)
+    expect(shouldForward(request('https://example.com/rooms'))).toBe(false)
   })
 
   it('forwards document loads and form posts from browsers', () => {
@@ -528,7 +465,6 @@ describe('generateWorkerScript unlisted agents', () => {
   }
 
   it('forwards self-identified bots and agents the keyword list does not name', () => {
-    const shouldForward = generatedShouldForward()
     for (const userAgent of [
       'meta-externalfetcher/1.1',
       'Example-User/1.0',
@@ -540,7 +476,6 @@ describe('generateWorkerScript unlisted agents', () => {
   })
 
   it('forwards agents reading text files, sitemaps, feeds and PDFs, and HEAD requests', () => {
-    const shouldForward = generatedShouldForward()
     for (const path of ['/', '/llms.txt', '/robots.txt', '/sitemap.xml', '/guide.pdf']) {
       expect(shouldForward(agentRequest(`https://example.com${path}`, AGENT_UA)), path).toBe(true)
     }
@@ -548,7 +483,6 @@ describe('generateWorkerScript unlisted agents', () => {
   })
 
   it('does not forward browsers, generic HTTP tools, static files or writes', () => {
-    const shouldForward = generatedShouldForward()
     for (const userAgent of [
       'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36',
       'Mozilla/5.0',
@@ -571,18 +505,6 @@ describe('generateWorkerScript unlisted agents', () => {
 })
 
 describe('DEFAULT_BOT_LIST', () => {
-  it('includes the canonical AI UA tokens', () => {
-    expect(DEFAULT_BOT_LIST.uaKeywords).toEqual(
-      expect.arrayContaining(DEFAULT_AI_CRAWLER_USER_AGENT_SUBSTRINGS),
-    )
-  })
-
-  it('includes the canonical AI referer hosts', () => {
-    expect(DEFAULT_BOT_LIST.refererDomains).toEqual(
-      expect.arrayContaining(DEFAULT_AI_REFERRER_RULES.map(rule => rule.domain)),
-    )
-  })
-
   it('has a non-empty, dated version string so the staleness check can compare', () => {
     expect(DEFAULT_BOT_LIST.version).toMatch(/\d{4}-\d{2}-\d{2}/)
   })

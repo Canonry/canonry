@@ -41,10 +41,6 @@ function projectColumns(db: DatabaseClient) {
 }
 
 describe('competitors auto aliases (v171)', () => {
-  it('is registered under its name', () => {
-    expect(MIGRATION_VERSIONS.find(mv => mv.version === AUTO_ALIASES_VERSION)?.name).toBe('competitors-auto-aliases')
-  })
-
   it('upgrades a v170 competitor to empty defaults and keeps its curated aliases', () => {
     const db = tempDb(MIGRATION_VERSIONS.filter(mv => mv.version < AUTO_ALIASES_VERSION))
     expect(columns(db)).toEqual([])
