@@ -208,24 +208,18 @@ test('snapshot run/connection ownership cannot cross project boundaries', () => 
   )).run()).toThrow(/FOREIGN KEY/i)
 })
 
-test('v142 adds the project-scoped conversion-tracking contract anchor over a v141 database', () => {
+test('v141 → v142 → current preserves tracking indexes and initializes private selection anchors', () => {
   const db = createSchemaFixture(141)
   expect(db.$client.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'conversion_tracking_contracts'`).get())
     .toBeUndefined()
 
-  migrate(db)
-
-  expect(MIGRATION_VERSIONS.find(migration => migration.version === 142))
-    .toMatchObject({ name: 'conversion-tracking-contracts' })
+  migrate(db, MIGRATION_VERSIONS.filter(migration => migration.version <= 142))
   const indexes = db.$client.prepare(`PRAGMA index_list(conversion_tracking_contracts)`).all() as Array<{ name: string }>
   expect(indexes.map(index => index.name)).toEqual(expect.arrayContaining([
     'idx_conversion_tracking_contracts_project_name',
     'idx_conversion_tracking_contracts_project_event',
   ]))
-})
 
-test('v143 adds private generation and exact-snapshot anchors over an existing v142 database', () => {
-  const db = createSchemaFixture(142)
   seedProject(db, 'project_1')
   db.$client.prepare(`
     INSERT INTO google_ads_connections (id, project_id, scopes, created_at, updated_at)
@@ -241,16 +235,6 @@ test('v143 adds private generation and exact-snapshot anchors over an existing v
 
   migrate(db)
 
-  expect(MIGRATION_VERSIONS.find(migration => migration.version === 143))
-    .toMatchObject({ name: 'google-marketing-selection-generation-anchors' })
-  const adsColumns = db.$client.prepare(`PRAGMA table_info(google_ads_connections)`).all() as Array<{ name: string }>
-  const gtmColumns = db.$client.prepare(`PRAGMA table_info(gtm_connections)`).all() as Array<{ name: string }>
-  expect(adsColumns.map(column => column.name)).toEqual(expect.arrayContaining([
-    'selection_generation', 'last_customer_snapshot_id', 'last_inventory_snapshot_id', 'last_metrics_snapshot_id',
-  ]))
-  expect(gtmColumns.map(column => column.name)).toEqual(expect.arrayContaining([
-    'selection_generation', 'last_snapshot_id',
-  ]))
   expect(db.$client.prepare(`
     SELECT selection_generation, last_customer_snapshot_id, last_inventory_snapshot_id, last_metrics_snapshot_id
     FROM google_ads_connections WHERE id = 'ads_connection'

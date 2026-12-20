@@ -1,11 +1,7 @@
-import { test, expect, onTestFinished } from 'vitest'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
+import { test, expect } from 'vitest'
 import { and, eq, sql } from 'drizzle-orm'
-import { createTestDatabase } from './fixture.js'
+import { createSchemaFixture } from './fixture.js'
 import {
-  createClient,
   migrate,
   projects,
   trafficSources,
@@ -20,18 +16,7 @@ import {
 import { MIGRATION_VERSIONS } from '../src/migrate.js'
 import { insertLegacyProject, insertLegacyRow } from './legacy-rows.js'
 
-function createTempDb() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-traffic-test-'))
-  const dbPath = path.join(tmpDir, 'test.db')
-  const db = createTestDatabase(dbPath)
-  return { db, dbPath, tmpDir }
-}
-
-function cleanup(tmpDir: string) {
-  fs.rmSync(tmpDir, { recursive: true, force: true })
-}
-
-function seedProject(db: ReturnType<typeof createTempDb>['db']) {
+function seedProject(db: ReturnType<typeof createSchemaFixture>) {
   // Several tests below seed a database migrated to an older version, so the
   // project names only the columns every such version has.
   insertLegacyProject(db, {
@@ -42,9 +27,8 @@ function seedProject(db: ReturnType<typeof createTempDb>['db']) {
   })
 }
 
-test('traffic_sources round-trips a connected cloud-run source', () => {
-  const { db, tmpDir } = createTempDb()
-  onTestFinished(() => cleanup(tmpDir))
+test('archiving a connected source preserves its identity and records the transition', () => {
+  const db = createSchemaFixture()
 
   seedProject(db)
 
@@ -59,48 +43,23 @@ test('traffic_sources round-trips a connected cloud-run source', () => {
     lastCursor: null,
     lastError: null,
     archivedAt: null,
-    configJson: JSON.stringify({ gcpProjectId: 'openclaw-nyc', serviceName: 'openclaw-nyc', location: 'us-east1', authMode: 'service-account' }),
+    configJson: { gcpProjectId: 'openclaw-nyc', serviceName: 'openclaw-nyc', location: 'us-east1', authMode: 'service-account' },
     createdAt: now,
     updatedAt: now,
   }).run()
 
   const [row] = db.select().from(trafficSources).where(eq(trafficSources.id, 'src_1')).all()
 
-  expect(row).toBeDefined()
-  expect(row.sourceType).toBe('cloud-run')
-  expect(row.status).toBe('connected')
-  expect(row.archivedAt).toBeNull()
-  expect(row.lastSyncedAt).toBeNull()
-})
-
-test('traffic_sources supports archived status with archived_at', () => {
-  const { db, tmpDir } = createTempDb()
-  onTestFinished(() => cleanup(tmpDir))
-
-  seedProject(db)
-
-  const now = new Date().toISOString()
-  db.insert(trafficSources).values({
-    id: 'src_archived',
-    projectId: 'proj_1',
-    sourceType: 'cloud-run',
-    displayName: 'Old host',
-    status: 'archived',
-    archivedAt: now,
-    configJson: {},
-    createdAt: now,
-    updatedAt: now,
-  }).run()
-
-  const [row] = db.select().from(trafficSources).where(eq(trafficSources.id, 'src_archived')).all()
-
-  expect(row.status).toBe('archived')
-  expect(row.archivedAt).toBe(now)
+  expect(row).toMatchObject({
+    sourceType: 'cloud-run', status: 'connected', archivedAt: null, lastSyncedAt: null,
+    ingestTokenHash: null, lastWorkerVersion: null,
+  })
+  db.update(trafficSources).set({ status: 'archived', archivedAt: now }).where(eq(trafficSources.id, 'src_1')).run()
+  expect(db.select().from(trafficSources).all()).toEqual([{ ...row, status: 'archived', archivedAt: now }])
 })
 
 test('crawler_events_hourly composite PK rejects duplicate inserts and accumulates via upsert', () => {
-  const { db, tmpDir } = createTempDb()
-  onTestFinished(() => cleanup(tmpDir))
+  const db = createSchemaFixture()
 
   seedProject(db)
 
@@ -158,8 +117,7 @@ test('crawler_events_hourly composite PK rejects duplicate inserts and accumulat
 })
 
 test('ai_referral_events_hourly stores hourly buckets keyed by product+source+evidence', () => {
-  const { db, tmpDir } = createTempDb()
-  onTestFinished(() => cleanup(tmpDir))
+  const db = createSchemaFixture()
 
   seedProject(db)
 
@@ -208,8 +166,7 @@ test('ai_referral_events_hourly stores hourly buckets keyed by product+source+ev
 })
 
 test('raw_event_samples stores debug samples without full IPs', () => {
-  const { db, tmpDir } = createTempDb()
-  onTestFinished(() => cleanup(tmpDir))
+  const db = createSchemaFixture()
 
   seedProject(db)
 
@@ -236,22 +193,19 @@ test('raw_event_samples stores debug samples without full IPs', () => {
     pathNormalized: '/pricing',
     status: 200,
     refererHost: null,
-    classifierDetailsJson: JSON.stringify({ botId: 'gptbot' }),
+    classifierDetailsJson: { botId: 'gptbot' },
     createdAt: now,
   }).run()
 
   const [row] = db.select().from(rawEventSamples).where(eq(rawEventSamples.id, 'sample_1')).all()
   expect(row.eventType).toBe('crawler')
   expect(row.ipHash).toBe('abc123def')
+  expect(row.classifierDetailsJson).toEqual({ botId: 'gptbot' })
   expect(row.userAgent).toBe('GPTBot/1.0')
 })
 
 test('raw sample retention migration adds a global expiry index without rewriting evidence', () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-raw-sample-migration-'))
-  onTestFinished(() => cleanup(tmpDir))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-
-  migrate(db, MIGRATION_VERSIONS.filter(migration => migration.version < 144))
+  const db = createSchemaFixture(143)
   seedProject(db)
   const now = '2026-08-17T12:00:00.000Z'
   db.run(sql`
@@ -302,8 +256,7 @@ test('ai_user_fetch_events_hourly accepts inserts keyed like crawler_events_hour
   // The new table mirrors crawler_events_hourly schema-wise but holds the
   // human-in-the-loop UA matches (ChatGPT-User, Perplexity-User, etc.) so
   // dashboard / API counts can split machine crawl from user-driven fetch.
-  const { db, tmpDir } = createTempDb()
-  onTestFinished(() => cleanup(tmpDir))
+  const db = createSchemaFixture()
 
   seedProject(db)
 
@@ -351,8 +304,7 @@ test('ai_user_fetch_events_hourly accepts inserts keyed like crawler_events_hour
 })
 
 test('verification manifest sidecars preserve two manifests and cascade with their parent rollups', () => {
-  const { db, tmpDir } = createTempDb()
-  onTestFinished(() => cleanup(tmpDir))
+  const db = createSchemaFixture()
 
   seedProject(db)
   const now = '2026-08-13T12:00:00.000Z'
@@ -453,11 +405,7 @@ test('verification manifest sidecars preserve two manifests and cascade with the
 })
 
 test('migration 139 leaves legacy rollups unattributed and preserves old-writer upserts', () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-traffic-manifest-migration-'))
-  onTestFinished(() => cleanup(tmpDir))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-
-  migrate(db, MIGRATION_VERSIONS.filter(migration => migration.version < 139))
+  const db = createSchemaFixture(138)
   seedProject(db)
   const now = '2026-08-13T12:00:00.000Z'
   db.run(sql`
@@ -541,8 +489,7 @@ test('migration 64 moves legacy user-fetch rows out of crawler_events_hourly', (
   // explicitly against pre-existing rows (the migration runner records v64
   // as applied on first boot and won't re-run it, so this seeds the same
   // state that production DBs reached just before applying v64).
-  const { db, tmpDir } = createTempDb()
-  onTestFinished(() => cleanup(tmpDir))
+  const db = createSchemaFixture()
 
   seedProject(db)
 
@@ -621,8 +568,7 @@ test('migration 65 splits legacy mistral-ai rows by sampled user agent', () => {
   // under one id. v65 splits them: MistralAI-User-flavored rows move to
   // ai_user_fetch_events_hourly (bot_id='mistral-ai-user'); the rest are
   // renamed to bot_id='mistral-bot' in place.
-  const { db, tmpDir } = createTempDb()
-  onTestFinished(() => cleanup(tmpDir))
+  const db = createSchemaFixture()
 
   seedProject(db)
 
@@ -697,10 +643,7 @@ test('migration 221 moves Claude-SearchBot crawler rows, provenance and samples 
   // the runner moves each row whose sampled user agent is Claude-SearchBot to
   // `claude-searchbot`, with its manifest sidecar rows, and relabels the
   // crawler samples.
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-traffic-v221-'))
-  onTestFinished(() => cleanup(tmpDir))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db, MIGRATION_VERSIONS.filter(migration => migration.version < 221))
+  const db = createSchemaFixture(220)
   seedProject(db)
   const now = '2026-11-10T12:00:00.000Z'
   insertLegacyRow(db, 'traffic_sources', {
@@ -783,8 +726,7 @@ test('migration 221 moves Claude-SearchBot crawler rows, provenance and samples 
 })
 
 test('traffic_sources cascade deletes all dependent rows when project is removed', () => {
-  const { db, tmpDir } = createTempDb()
-  onTestFinished(() => cleanup(tmpDir))
+  const db = createSchemaFixture()
 
   seedProject(db)
 
@@ -821,14 +763,11 @@ test('traffic_sources cascade deletes all dependent rows when project is removed
   expect(db.select().from(crawlerEventsHourly).all().length).toBe(0)
 })
 
-test('traffic_sources persists ingest_token_hash and last_worker_version for cloudflare sources', () => {
-  const { db, tmpDir } = createTempDb()
-  onTestFinished(() => cleanup(tmpDir))
-
+test('only the push source retains ingest credentials and worker version', () => {
+  const db = createSchemaFixture()
   seedProject(db)
-
   const now = new Date().toISOString()
-  db.insert(trafficSources).values({
+  db.insert(trafficSources).values([{
     id: 'src_cf',
     projectId: 'proj_1',
     sourceType: 'cloudflare',
@@ -846,17 +785,26 @@ test('traffic_sources persists ingest_token_hash and last_worker_version for clo
     lastWorkerVersion: '1.0.0',
     createdAt: now,
     updatedAt: now,
-  }).run()
-
-  const [row] = db.select().from(trafficSources).where(eq(trafficSources.id, 'src_cf')).all()
-  expect(row.sourceType).toBe('cloudflare')
-  expect(row.ingestTokenHash).toBe('a'.repeat(64))
-  expect(row.lastWorkerVersion).toBe('1.0.0')
+  }, {
+    id: 'src_vercel',
+    projectId: 'proj_1',
+    sourceType: 'vercel',
+    displayName: 'Vercel · example.com',
+    status: 'connected',
+    configJson: { projectId: 'prj_1', teamId: 'team_1', environment: 'production' },
+    createdAt: now,
+    updatedAt: now,
+  }]).run()
+  expect(db.select({
+    type: trafficSources.sourceType, hash: trafficSources.ingestTokenHash, version: trafficSources.lastWorkerVersion,
+  }).from(trafficSources).orderBy(trafficSources.id).all()).toEqual([
+    { type: 'cloudflare', hash: 'a'.repeat(64), version: '1.0.0' },
+    { type: 'vercel', hash: null, version: null },
+  ])
 })
 
 test('traffic_event_receipts durably dedupes per source and cascades with it', () => {
-  const { db, tmpDir } = createTempDb()
-  onTestFinished(() => cleanup(tmpDir))
+  const db = createSchemaFixture()
 
   seedProject(db)
   const receivedAt = '2026-08-09T12:00:00.000Z'
@@ -893,36 +841,8 @@ test('traffic_event_receipts durably dedupes per source and cascades with it', (
   expect(db.select().from(trafficEventReceipts).all()).toEqual([])
 })
 
-test('traffic_sources leaves ingest_token_hash and last_worker_version NULL for pull adapters', () => {
-  const { db, tmpDir } = createTempDb()
-  onTestFinished(() => cleanup(tmpDir))
-
-  seedProject(db)
-
-  const now = new Date().toISOString()
-  db.insert(trafficSources).values({
-    id: 'src_vercel',
-    projectId: 'proj_1',
-    sourceType: 'vercel',
-    displayName: 'Vercel · example.com',
-    status: 'connected',
-    configJson: { projectId: 'prj_1', teamId: 'team_1', environment: 'production' },
-    createdAt: now,
-    updatedAt: now,
-  }).run()
-
-  const [row] = db.select().from(trafficSources).where(eq(trafficSources.id, 'src_vercel')).all()
-  expect(row.sourceType).toBe('vercel')
-  expect(row.ingestTokenHash).toBeNull()
-  expect(row.lastWorkerVersion).toBeNull()
-})
-
 test('traffic sync lease migration adds nullable per-source lease fields without changing legacy rows', () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-traffic-lease-migration-'))
-  onTestFinished(() => cleanup(tmpDir))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-
-  migrate(db, MIGRATION_VERSIONS.filter(migration => migration.version < 135))
+  const db = createSchemaFixture(134)
   seedProject(db)
   const now = '2026-08-11T12:00:00.000Z'
   // This is deliberately a pre-v135 insert. Drizzle's current table model
@@ -949,11 +869,7 @@ test('traffic sync lease migration adds nullable per-source lease fields without
 })
 
 test('traffic queue backlog migration adds nullable observations without changing legacy rows', () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-traffic-backlog-migration-'))
-  onTestFinished(() => cleanup(tmpDir))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-
-  migrate(db, MIGRATION_VERSIONS.filter(migration => migration.version < 136))
+  const db = createSchemaFixture(135)
   seedProject(db)
   const now = '2026-08-11T12:00:00.000Z'
   db.run(sql`
@@ -985,11 +901,7 @@ test('traffic queue backlog migration adds nullable observations without changin
 })
 
 test('WordPress pending-window migration leaves old cursors explicitly unmarked', () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-wp-pending-window-migration-'))
-  onTestFinished(() => cleanup(tmpDir))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-
-  migrate(db, MIGRATION_VERSIONS.filter(migration => migration.version < 145))
+  const db = createSchemaFixture(144)
   seedProject(db)
   const now = '2026-08-20T17:00:00.000Z'
   // Pre-v145 WordPress cursors have no recorded upper bound. The new code
@@ -1022,30 +934,17 @@ test('WordPress pending-window migration leaves old cursors explicitly unmarked'
   expect(bounded.wordpressPendingUntil).toBe('2026-08-20T17:30:00.000Z')
 })
 
-test('traffic ingest migration adds source auth columns and durable receipts without losing source data', () => {
-  const { db, tmpDir } = createTempDb()
-  onTestFinished(() => cleanup(tmpDir))
-
-  const ingestMigration = MIGRATION_VERSIONS.find(
-    migration => migration.name === 'traffic-ingest-foundation',
-  )
-  expect(ingestMigration).toMatchObject({ version: 129 })
-
+test('upgrading a v128 pull source preserves the cursor and leaves push credentials unset', () => {
+  const db = createSchemaFixture(128)
   seedProject(db)
-
-  const now = new Date().toISOString()
-  db.insert(trafficSources).values({
-    id: 'src_legacy',
-    projectId: 'proj_1',
-    sourceType: 'cloud-run',
-    displayName: 'Legacy row written before Cloudflare migration',
-    status: 'connected',
-    configJson: { gcpProjectId: 'p', authMode: 'service-account' },
-    createdAt: now,
-    updatedAt: now,
-  }).run()
-
-  const [row] = db.select().from(trafficSources).where(eq(trafficSources.id, 'src_legacy')).all()
-  expect(row.ingestTokenHash).toBeNull()
-  expect(row.lastWorkerVersion).toBeNull()
+  const now = '2026-08-01T00:00:00.000Z'
+  const config = { gcpProjectId: 'p', authMode: 'service-account' }
+  insertLegacyRow(db, 'traffic_sources', {
+    id: 'src_legacy', project_id: 'proj_1', source_type: 'cloud-run', display_name: 'Legacy',
+    status: 'connected', config_json: config, last_cursor: 'opaque-position', created_at: now, updated_at: now,
+  })
+  migrate(db)
+  expect(db.select().from(trafficSources).all()).toMatchObject([{
+    id: 'src_legacy', configJson: config, lastCursor: 'opaque-position', ingestTokenHash: null, lastWorkerVersion: null,
+  }])
 })

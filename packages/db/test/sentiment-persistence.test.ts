@@ -9,19 +9,23 @@ import {
   sentimentDefinitions, sentimentSettings, sentimentCompletionReceipts, sentimentJobs,
   sentimentWorkItems, sentimentJobItems, sentimentResults, sentimentAttempts, llmUsageEvents,
 } from '../src/index.js'
-import { createTestDatabase } from './fixture.js'
+import { createSchemaFixture, createTestDatabase } from './fixture.js'
 import { insertLegacyProject, insertLegacyRow } from './legacy-rows.js'
 
 const NOW = '2026-09-28T12:00:00.000Z'
 const SENTIMENT_MIGRATION = MIGRATION_VERSIONS.find(v => v.name === 'sentiment-durable-assessments')!.version
 const LATER = '2026-09-28T12:01:00.000Z'
 
-function fixture(upgrade = false) {
+// Only the lease, restart and crash scenarios need a second connection.
+function diskFixture() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-sentiment-'))
-  const file = path.join(dir, 'test.db')
-  const db = upgrade ? createClient(file) : createTestDatabase(file)
-  onTestFinished(() => { db.$client.close(); fs.rmSync(dir, { recursive: true, force: true }) })
-  if (upgrade) migrate(db, MIGRATION_VERSIONS.filter(v => v.version < SENTIMENT_MIGRATION))
+  onTestFinished(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const db = createTestDatabase(path.join(dir, 'test.db'))
+  onTestFinished(() => { db.$client.close() })
+  return { ...fixture(false, db), dir }
+}
+
+function fixture(upgrade = false, db = createSchemaFixture(upgrade ? SENTIMENT_MIGRATION - 1 : undefined)) {
   // Physical columns, not Drizzle: the upgrade path seeds a pre-sentiment schema,
   // and Drizzle names every current `projects`, `runs` and `query_snapshots`
   // column (see test/legacy-rows.ts).
@@ -34,7 +38,7 @@ function fixture(upgrade = false) {
   repo.configure({ projectId: 'p', enabled: true, evaluationDefinitionId: 'd', configuration: { preset: 'default' }, now: NOW })
   const work = { runId: 'r', snapshotId: 's', sourceTextHash: 'text-hash', subjectHash: 'subject-a', input: { text: 'A is excellent. B is poor.', subject: { name: 'A', aliases: ['A Apartments'] } }, edges: [{ market: 'new-york' }] }
   const admission = { projectId: 'p', action: 'backfill', origin: 'backfill', enablementEpoch: 1, evaluationDefinitionId: 'd', idempotencyKey: 'key', payloadHash: 'payload', actor: 'admin', selection: { runIds: ['r'] }, work: [work], now: NOW }
-  return { db, repo, work, admission, dir }
+  return { db, repo, work, admission }
 }
 
 test('fresh and upgraded storage preserves definitions through repeated migration', () => {
@@ -79,7 +83,7 @@ test('assessment identity separates subject, text and evaluator while jobs share
 })
 
 test('concurrent database connections cannot claim one assessment twice and expired leases recover', () => {
-  const { repo, admission, dir } = fixture()
+  const { repo, admission, dir } = diskFixture()
   repo.admitJob(admission)
   const secondDb = createClient(path.join(dir, 'test.db'))
   onTestFinished(() => { secondDb.$client.close() })
@@ -248,7 +252,7 @@ test('disabled but transmitted requests still consume install concurrency until 
 })
 
 test('observed install disable survives restart and resume excludes its completion interval', () => {
-  const { db, repo, admission, dir } = fixture()
+  const { db, repo, admission, dir } = diskFixture()
   repo.admitJob(admission)
   expect(repo.suspendInstall(NOW)).toBe(1)
   expect(repo.suspendInstall(NOW)).toBe(0)
@@ -285,7 +289,7 @@ test('configuration and admissions audit atomically and duplicate admission adds
 
 
 test('crash recovery preserves the started attempt budget and explicit replay renews it without losing receipts', () => {
-  const { db, repo, admission, dir } = fixture()
+  const { db, repo, admission, dir } = diskFixture()
   repo.admitJob(admission)
   const claimed = repo.claim({ owner: 'crashed', now: NOW, leaseMs: 30_000 })!
   const first = repo.startAttempt({ workItemId: claimed.id, owner: 'crashed', requestedModel: 'jev-1.13.0', now: NOW, maxAttempts: 1 })!

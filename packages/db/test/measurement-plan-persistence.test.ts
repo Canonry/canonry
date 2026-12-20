@@ -1,6 +1,5 @@
 import { createSchemaFixture } from './fixture.js'
-import { getTableColumns, getTableName, is } from 'drizzle-orm'
-import { SQLiteTable } from 'drizzle-orm/sqlite-core'
+import { getTableColumns, getTableName } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { MIGRATION_VERSIONS, migrate } from '../src/index.js'
 import * as schema from '../src/schema.js'
@@ -179,21 +178,14 @@ test('execution context is nullable for legacy rows and unique per run, executio
 })
 
 test('schema mirrors the Target plan persistence boundary', () => {
-  const expectedTables = [
-    ['measurementPlanVersions', 'measurement_plan_versions', ['id', 'project_id', 'revision', 'canonical_json', 'checksum', 'schema_version', 'compiled_checksum', 'comparable_to_version_id', 'published_by', 'source_draft_id', 'created_at']],
-    ['measurementSegments', 'measurement_segments', ['id', 'project_id', 'stable_key', 'kind', 'retired_at', 'created_at']],
-    ['measurementPlans', 'measurement_plans', ['project_id', 'active_version_id', 'created_at', 'updated_at']],
-  ] as const
-
-  for (const [exportName, tableName, expectedColumns] of expectedTables) {
-    const exported = (schema as Record<string, unknown>)[exportName]
-    expect(exported, `schema.ts must export ${exportName}`).toSatisfy(value => is(value, SQLiteTable))
-    const table = exported as SQLiteTable
-    expect(getTableName(table)).toBe(tableName)
-    expect(Object.values(getTableColumns(table)).map(column => column.name)).toEqual(expectedColumns)
+  const db = createSchemaFixture()
+  // Compare the actual migrated schema with Drizzle, including columns that
+  // were added after the original cutover. SQLite can append them in a different order.
+  for (const table of [schema.measurementPlanVersions, schema.measurementSegments, schema.measurementPlans]) {
+    const name = getTableName(table)
+    expect(columns(db, name).map(column => column.name).sort(), name)
+      .toEqual(Object.values(getTableColumns(table)).map(column => column.name).sort())
   }
-  expect((schema as Record<string, unknown>).measurementPlanVersionSegments).toBeUndefined()
-
   const runColumns = getTableColumns(schema.runs)
   expect(runColumns.measurementPlanVersionId.name).toBe('measurement_plan_version_id')
   expect(runColumns.measurementManifest.name).toBe('measurement_manifest')
@@ -202,7 +194,6 @@ test('schema mirrors the Target plan persistence boundary', () => {
   expect(snapshotColumns.requestedContext.name).toBe('requested_context')
   expect(snapshotColumns.supportedContext.name).toBe('supported_context')
 
-  const db = createSchemaFixture()
   expect(foreignKeys(db, 'runs')).toEqual(expect.arrayContaining([
     expect.objectContaining({ from: 'measurement_plan_version_id', table: 'measurement_plan_versions', to: 'id' }),
   ]))

@@ -79,12 +79,14 @@ test('fresh schema creates the immutable simple measurement definition sidecar',
   expect(trigger).toEqual({ name: 'simple_measurement_definitions_no_update' })
 })
 
-test('v150 adds no sidecars or rewrites to existing v149 runs', () => {
+test('v150 leaves legacy runs unchanged across two boots', () => {
   const db = createSchemaFixture(PRE_SIDECAR_VERSION)
   seedProject(db)
   seedRun(db)
 
   migrate(db)
+  migrate(db)
+  expect(db.$client.prepare('SELECT version FROM _migrations WHERE version = 150').all()).toHaveLength(1)
 
   expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({
     id: 'run_1', projectId: 'project_1', status: RunStatuses.queued,
@@ -92,61 +94,33 @@ test('v150 adds no sidecars or rewrites to existing v149 runs', () => {
   expect(db.select().from(simpleMeasurementDefinitions).all()).toEqual([])
 })
 
-test('typed simple definitions round-trip as native JSON', () => {
+test('a sidecar must belong to a run in its own project', () => {
   const db = createSchemaFixture()
   seedProject(db)
-  seedRun(db)
-
-  db.insert(simpleMeasurementDefinitions).values(definitionValues()).run()
-
-  expect(db.select().from(simpleMeasurementDefinitions).where(eq(simpleMeasurementDefinitions.runId, 'run_1')).get())
-    .toMatchObject(definitionValues())
-})
-
-test('definition ownership cannot cross project boundaries', () => {
-  const db = createSchemaFixture()
-  seedProject(db, 'project_1')
   seedProject(db, 'project_2')
-  seedRun(db, 'project_1', 'run_1')
-
+  seedRun(db)
   expect(() => db.insert(simpleMeasurementDefinitions).values(definitionValues('run_1', 'project_2')).run())
     .toThrow(/FOREIGN KEY/i)
-})
-
-test('a sidecar always names its run', () => {
-  const db = createSchemaFixture()
-  seedProject(db)
-  seedRun(db)
-
   expect(() => db.$client.prepare(`
     INSERT INTO simple_measurement_definitions (run_id, project_id, definition, checksum, captured_at)
     VALUES (NULL, ?, ?, ?, ?)
   `).run('project_1', JSON.stringify(DEFINITION), 'a'.repeat(64), NOW)).toThrow(/NOT NULL/i)
+  db.insert(simpleMeasurementDefinitions).values(definitionValues()).run()
+  expect(db.select().from(simpleMeasurementDefinitions).all()).toEqual([definitionValues()])
 })
 
-test('a frozen simple definition cannot be updated', () => {
+test('a frozen definition survives both a rejected edit and a valid run transition', () => {
   const db = createSchemaFixture()
   seedProject(db)
   seedRun(db)
   db.insert(simpleMeasurementDefinitions).values(definitionValues()).run()
-
   expect(() => db.update(simpleMeasurementDefinitions)
     .set({ checksum: 'b'.repeat(64) })
     .where(eq(simpleMeasurementDefinitions.runId, 'run_1'))
     .run()).toThrow(/immutable/i)
-})
-
-test('the sidecar trigger does not block normal run lifecycle updates', () => {
-  const db = createSchemaFixture()
-  seedProject(db)
-  seedRun(db)
-  db.insert(simpleMeasurementDefinitions).values(definitionValues()).run()
-
-  expect(() => db.update(runs)
-    .set({ status: RunStatuses.running })
-    .where(eq(runs.id, 'run_1'))
-    .run()).not.toThrow()
+  db.update(runs).set({ status: RunStatuses.running }).where(eq(runs.id, 'run_1')).run()
   expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()?.status).toBe(RunStatuses.running)
+  expect(db.select().from(simpleMeasurementDefinitions).all()).toEqual([definitionValues()])
 })
 
 test('run and project deletion cascade through the sidecar', () => {
@@ -165,14 +139,4 @@ test('run and project deletion cascade through the sidecar', () => {
 
   db.run(sql`DELETE FROM projects WHERE id = 'project_2'`)
   expect(db.select().from(simpleMeasurementDefinitions).all()).toEqual([])
-})
-
-test('the v150 migration is safe on a second boot', () => {
-  const db = createSchemaFixture(PRE_SIDECAR_VERSION)
-
-  migrate(db)
-  migrate(db)
-
-  const applied = db.$client.prepare(`SELECT version FROM _migrations WHERE version = 150`).all()
-  expect(applied).toHaveLength(1)
 })
