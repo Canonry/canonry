@@ -354,11 +354,11 @@ export type BrandWordSpan = readonly [start: number, end: number]
  */
 export function aliasMatchSpans(
   matcher: BrandAliasMatcher,
-  text: string | null | undefined,
+  text: string | PreparedBrandMatchText | null | undefined,
 ): Map<string, BrandWordSpan[]> {
   const spans = new Map<string, BrandWordSpan[]>()
   if (!text || matcher.keys.size === 0) return spans
-  const prepared = prepareBrandMatchText(text)
+  const prepared = typeof text === 'string' ? prepareBrandMatchText(text) : text
   if (!prepared) return spans
   const { words, tight } = wordsOfPreparedText(prepared)
   for (let start = 0; start < words.length; start++) {

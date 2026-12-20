@@ -8,6 +8,7 @@ import {
   brandKeyFromText,
   compileBrandAliases,
   matchedAliasKeys,
+  prepareBrandMatchText,
   type BrandWordSpan,
 } from './brand-matching.js'
 import {
@@ -831,7 +832,9 @@ export function createAutoAliasAccumulator(input: {
       for (let at = 0; at < answers.length; at++) {
         if (at > 0 && at % AUTO_ALIAS_SCORE_CHUNK === 0) yield
         const answer = answers[at]!
-        const found = matchedAliasKeys(matcher, answer.prose)
+        // Prepared once, so the span walk below reuses the words this walk reads.
+        const prepared = prepareBrandMatchText(answer.prose)
+        const found = matchedAliasKeys(matcher, prepared)
         if (found.size === 0) continue
         const occurrences = aliasOccurrencesAsWritten(matcher, answer.prose)
         let spans: Map<string, BrandWordSpan[]> | undefined
@@ -843,7 +846,7 @@ export function createAutoAliasAccumulator(input: {
           for (const index of pairs.get(key)!.keys()) {
             const longer = longerIdentity.get(key)?.get(index)
             if (longer) {
-              spans ??= aliasMatchSpans(spanMatcher, answer.prose)
+              spans ??= aliasMatchSpans(spanMatcher, prepared)
               const own = spans.get(key) ?? []
               const outer = longer.flatMap(identity => spans!.get(identity) ?? [])
               const standalone = own.flatMap(([start, end], position) =>
