@@ -356,7 +356,7 @@ describe('GET /projects/:name/analytics/competitors', () => {
     }
   })
 
-  it.each(['', '&groupKey=regional', '&scope=all-markets'])('does not turn generated project pin labels into curated aliases (%s)', async scope => {
+  it.each(['', '&groupKey=regional', '&scope=all-markets'])('counts a short generated project pin label as a word (%s)', async scope => {
     db.insert(competitors).values(['car.com', 'www.car.com'].map((domain, index) => ({
       id: `short-domain-pin-${index}`,
       projectId: 'project_northwind',
@@ -390,16 +390,18 @@ describe('GET /projects/:name/analytics/competitors', () => {
     expect(response.statusCode, response.body).toBe(200)
     const body = competitorLandscapeResponseSchema.parse(response.json())
     const share = (value: number) => (scope ? value : null)
-    expect(body.project).toMatchObject({ mentionCount: 1, shareOfVoice: share(100) })
+    // A tracked competitor's 3-letter label counts as a word: "rent a car".
+    expect(body.project).toMatchObject({ mentionCount: 1, shareOfVoice: share(50) })
     expect(body.pinned.find(row => row.domain === 'car.com'))
-      .toMatchObject({ mentionCount: 0, citationCount: 1, shareOfVoice: share(0) })
+      .toMatchObject({ mentionCount: 1, citationCount: 1, shareOfVoice: share(50) })
     expect(body.modelComparison!.groups[0]!.pinned.find(row => row.domain === 'car.com'))
-      .toMatchObject({ mentionCount: 0, citationCount: 1, shareOfVoice: share(0) })
+      .toMatchObject({ mentionCount: 1, citationCount: 1, shareOfVoice: share(50) })
     expect(body.evidence.answeredResults).toBe(1)
   })
 
   it.each([
-    { input: {}, label: 'car.com', aliases: [], mentions: 0 },
+    // A domain-only pin counts its 3-letter label too; the stored identities stay distinct.
+    { input: {}, label: 'car.com', aliases: [], mentions: 1 },
     { input: { label: 'CAR' }, label: 'CAR', aliases: ['CAR'], mentions: 1 },
     { input: { aliases: ['CAR'] }, label: 'car.com', aliases: ['CAR'], mentions: 1 },
   ])('keeps Advanced domain-only pins distinct from explicit brand names ($input)', async ({ input, label, aliases, mentions }) => {

@@ -3,6 +3,7 @@ import {
   brandKeyFromText,
   brandLabelFromDomain,
   compileBrandAliases,
+  competitorNameAliases,
   externalCitedDomains,
   findOwnedUrlPrefix,
   hostMatchesAnyDomain,
@@ -151,6 +152,8 @@ interface Candidate {
   aliases: readonly string[]
   surfaceClass: CompetitorLandscapeSurfaceClass
   pinned: boolean
+  /** Someone added this competitor (a pin, or a run's frozen competitor), not only seen in sources. */
+  tracked: boolean
   matcher: BrandAliasMatcher
 }
 
@@ -179,6 +182,7 @@ export function buildCompetitorLandscapeHistory(
       labelSource: identity.labelSource,
       aliases: identity.aliases,
       pinned: true,
+      tracked: true,
       surfaceClass: 'direct-competitor',
     }))
   }
@@ -198,6 +202,7 @@ export function buildCompetitorLandscapeHistory(
       label: brandLabelFromDomain(domain) || domain,
       labelSource: 'domain',
       pinned: false,
+      tracked: false,
       surfaceClass,
     }))
   }
@@ -216,6 +221,7 @@ export function buildCompetitorLandscapeHistory(
         labelSource: identity.labelSource,
         aliases: identity.aliases,
         pinned: false,
+        tracked: true,
         surfaceClass: 'direct-competitor',
       })
       putCandidate(frozen, candidate)
@@ -236,6 +242,7 @@ export function buildCompetitorLandscapeHistory(
         label: brandLabelFromDomain(domain) || domain,
         labelSource: 'domain',
         pinned: false,
+        tracked: false,
         surfaceClass,
       })
       if (surfaceClass === 'direct-competitor') {
@@ -430,15 +437,22 @@ function candidateFor(input: {
   aliases?: readonly string[]
   surfaceClass: CompetitorLandscapeSurfaceClass
   pinned: boolean
+  tracked: boolean
 }): Candidate {
   const host = hostOf(input.domain)
   const labelSource = input.labelSource ?? 'curated'
   const domainLabel = brandLabelFromDomain(input.domain)
   const identityAliases = [...new Set(input.aliases ?? [])]
+  // A competitor someone added takes share of voice's and By brand's label
+  // rule (`competitorNameAliases`: 3 letters count); a domain only seen in
+  // sources keeps the stricter domain floor, so `one.com` never counts "one".
+  const domainLabels = input.tracked
+    ? competitorNameAliases({ domain: input.domain })
+    : brandKeyFromText(domainLabel).length >= MIN_DOMAIN_BRAND_KEY_LENGTH ? [domainLabel] : []
   const matcherAliases = [
     ...(labelSource === 'curated' ? [input.label] : []),
     ...identityAliases,
-    ...(brandKeyFromText(domainLabel).length >= MIN_DOMAIN_BRAND_KEY_LENGTH ? [domainLabel] : []),
+    ...domainLabels,
     host,
   ].filter((value): value is string => (
     typeof value === 'string' && brandKeyFromText(value).length >= MIN_BRAND_ALIAS_KEY_LENGTH
@@ -463,6 +477,7 @@ function mergeCandidates(primary: Candidate, additional: Candidate): Candidate {
     ])],
     surfaceClass: preferredSurfaceClass(primary.surfaceClass, additional.surfaceClass),
     pinned: primary.pinned || additional.pinned,
+    tracked: primary.tracked || additional.tracked,
   })
 }
 
