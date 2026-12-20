@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import type { WebflowPageDetailDto, WebflowReadMetadata, WebflowSeoPageDto, WebflowChangesDto, WebflowSeoContextDto, WebflowSnapshotDto, WebflowSyncDto } from '@canonry/canonry-contracts'
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -6,10 +7,7 @@ import { type CanonryMcpScope, createCanonryMcpServer } from '../src/mcp/server.
 import { invokeCli } from './cli-test-utils.js'
 
 let api: ApiClient
-vi.mock('../src/client.js', async importOriginal => ({
-  ...await importOriginal<typeof import('../src/client.js')>(),
-  createApiClient: () => api,
-}))
+mockApiClient(() => api)
 
 const PAGE_ID = '000000000000000000000013'
 const LOCALE_ID = '000000000000000000000014'

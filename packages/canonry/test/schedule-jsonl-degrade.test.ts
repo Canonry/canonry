@@ -1,12 +1,11 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 import { captureLog } from './helpers/command-output.js'
 import type { ScheduleDto } from '@canonry/canonry-contracts'
 
 const mockGetSchedule = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({ getSchedule: mockGetSchedule }),
-}))
+mockApiClient(() => ({ getSchedule: mockGetSchedule }))
 
 const { showSchedule } = await import('../src/commands/schedule.js')
 

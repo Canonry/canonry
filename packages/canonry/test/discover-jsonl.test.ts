@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import type { DiscoveryRunStartResponse } from '../src/client.js'
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 import { captureJsonl, captureLog } from './helpers/command-output.js'
@@ -9,14 +10,12 @@ const mockTriggerDiscoveryRun = vi.fn()
 const mockPreviewDiscoveryPromote = vi.fn()
 const mockPromoteDiscovery = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    listDiscoverySessions: mockListDiscoverySessions,
-    getDiscoverySession: mockGetDiscoverySession,
-    triggerDiscoveryRun: mockTriggerDiscoveryRun,
-    previewDiscoveryPromote: mockPreviewDiscoveryPromote,
-    promoteDiscovery: mockPromoteDiscovery,
-  }),
+mockApiClient(() => ({
+  listDiscoverySessions: mockListDiscoverySessions,
+  getDiscoverySession: mockGetDiscoverySession,
+  triggerDiscoveryRun: mockTriggerDiscoveryRun,
+  previewDiscoveryPromote: mockPreviewDiscoveryPromote,
+  promoteDiscovery: mockPromoteDiscovery,
 }))
 
 const { discoverList, discoverShow, discoverProbe, discoverRun, discoverPromotePreview, discoverPromote } = await import('../src/commands/discover.js')

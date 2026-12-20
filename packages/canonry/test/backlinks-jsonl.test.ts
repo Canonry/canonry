@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 import { captureJsonl, captureLog } from './helpers/command-output.js'
 import type { BacklinkListResponse, BacklinksInstallStatusDto, CcCachedRelease } from '@canonry/canonry-contracts'
@@ -6,12 +7,10 @@ const mockBacklinksDomains = vi.fn()
 const mockBacklinksCachedReleases = vi.fn()
 const mockBacklinksStatus = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    backlinksDomains: mockBacklinksDomains,
-    backlinksCachedReleases: mockBacklinksCachedReleases,
-    backlinksStatus: mockBacklinksStatus,
-  }),
+mockApiClient(() => ({
+  backlinksDomains: mockBacklinksDomains,
+  backlinksCachedReleases: mockBacklinksCachedReleases,
+  backlinksStatus: mockBacklinksStatus,
 }))
 
 const { backlinksList, backlinksReleases, backlinksDoctor } = await import('../src/commands/backlinks.js')

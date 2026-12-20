@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 import { captureJsonl, captureLog } from './helpers/command-output.js'
 import type { CompetitorDto } from '@canonry/canonry-contracts'
@@ -6,12 +7,10 @@ const mockListCompetitors = vi.fn()
 const mockAppendCompetitors = vi.fn()
 const mockDeleteCompetitors = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    listCompetitors: mockListCompetitors,
-    appendCompetitors: mockAppendCompetitors,
-    deleteCompetitors: mockDeleteCompetitors,
-  }),
+mockApiClient(() => ({
+  listCompetitors: mockListCompetitors,
+  appendCompetitors: mockAppendCompetitors,
+  deleteCompetitors: mockDeleteCompetitors,
 }))
 
 const { listCompetitors, addCompetitors, removeCompetitors } = await import('../src/commands/competitor.js')

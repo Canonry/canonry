@@ -1,18 +1,13 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { mockApiClient } from './helpers/mock-api-client.js'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GaMeasurementAnalysisDto } from '@canonry/canonry-contracts'
 import type { ApiClient } from '../src/client.js'
 
 const gaMeasurementAnalysisMock = vi.fn()
 
-vi.mock('../src/client.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../src/client.js')>()
-  return {
-    ...actual,
-    createApiClient: () => ({
-      gaMeasurementAnalysis: gaMeasurementAnalysisMock,
-    }),
-  }
-})
+mockApiClient(() => ({
+  gaMeasurementAnalysis: gaMeasurementAnalysisMock,
+}))
 
 const ANALYSIS: GaMeasurementAnalysisDto = {
   window: '90d',
@@ -63,9 +58,9 @@ const ANALYSIS: GaMeasurementAnalysisDto = {
 }
 
 describe('GA measurement analysis operator parity', () => {
+  afterEach(() => { vi.restoreAllMocks() })
   beforeEach(() => {
     gaMeasurementAnalysisMock.mockReset()
-    vi.restoreAllMocks()
   })
 
   it('exposes a typed client method and a CLI command with every analysis filter', async () => {

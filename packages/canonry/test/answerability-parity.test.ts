@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Fastify from 'fastify'
 import { Client } from '@modelcontextprotocol/client'
@@ -13,7 +14,7 @@ import { OPERATOR_CLI_COMMANDS } from '../src/cli-commands/operator.js'
 import { dispatchRegisteredCommand } from '../src/cli-dispatch.js'
 
 let api: ApiClient
-vi.mock('../src/client.js', async importOriginal => ({ ...await importOriginal<typeof import('../src/client.js')>(), createApiClient: () => api }))
+mockApiClient(() => api)
 
 describe('answerability HTTP, CLI and MCP parity', () => {
   let db: ReturnType<typeof createClient>

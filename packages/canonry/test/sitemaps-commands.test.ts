@@ -1,9 +1,10 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { SitemapCoverageResponseDto } from '@canonry/canonry-contracts'
 
 const sitemaps = vi.fn<(project: string) => Promise<SitemapCoverageResponseDto>>()
 const bingSubmitSitemap = vi.fn()
-vi.mock('../src/client.js', () => ({ createApiClient: () => ({ sitemaps, bingSubmitSitemap }) }))
+mockApiClient(() => ({ sitemaps, bingSubmitSitemap }))
 
 const { sitemapsCommand } = await import('../src/commands/sitemaps.js')
 const { bingSubmitSitemap: bingSubmitSitemapCommand } = await import('../src/commands/bing.js')

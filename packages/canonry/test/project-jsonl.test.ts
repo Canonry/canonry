@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 import { captureJsonl, captureLog } from './helpers/command-output.js'
 import { projectDtoSchema } from '@canonry/canonry-contracts'
@@ -8,14 +9,12 @@ const mockPutProject = vi.fn()
 const mockGetProject = vi.fn()
 const mockRemoveLocation = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    listProjects: mockListProjects,
-    listLocations: mockListLocations,
-    putProject: mockPutProject,
-    getProject: mockGetProject,
-    removeLocation: mockRemoveLocation,
-  }),
+mockApiClient(() => ({
+  listProjects: mockListProjects,
+  listLocations: mockListLocations,
+  putProject: mockPutProject,
+  getProject: mockGetProject,
+  removeLocation: mockRemoveLocation,
 }))
 
 const { listProjects, listLocations, createProject, showProject, removeLocation } = await import('../src/commands/project.js')

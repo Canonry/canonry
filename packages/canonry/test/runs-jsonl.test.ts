@@ -1,14 +1,13 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 import { captureJsonl, captureLog } from './helpers/command-output.js'
 
 const mockListRuns = vi.fn()
 const mockTriggerRun = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    listRuns: mockListRuns,
-    triggerRun: mockTriggerRun,
-  }),
+mockApiClient(() => ({
+  listRuns: mockListRuns,
+  triggerRun: mockTriggerRun,
 }))
 
 const { listRuns } = await import('../src/commands/run.js')

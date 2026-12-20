@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -10,14 +11,12 @@ const mockDeleteQueries = vi.fn()
 const mockGenerateQueries = vi.fn()
 const mockPutQueries = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    listQueries: mockListQueries,
-    appendQueries: mockAppendQueries,
-    deleteQueries: mockDeleteQueries,
-    generateQueries: mockGenerateQueries,
-    putQueries: mockPutQueries,
-  }),
+mockApiClient(() => ({
+  listQueries: mockListQueries,
+  appendQueries: mockAppendQueries,
+  deleteQueries: mockDeleteQueries,
+  generateQueries: mockGenerateQueries,
+  putQueries: mockPutQueries,
 }))
 
 const { listQueries, addQueries, removeQueries, generateQueries, importQueries, replaceQueries } = await import('../src/commands/query.js')

@@ -1,13 +1,12 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 import { captureJsonl, captureLog } from './helpers/command-output.js'
 import type { TimelineDto } from '../src/client.js'
 
 const mockGetTimeline = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    getTimeline: mockGetTimeline,
-  }),
+mockApiClient(() => ({
+  getTimeline: mockGetTimeline,
 }))
 
 const { showEvidence } = await import('../src/commands/evidence.js')

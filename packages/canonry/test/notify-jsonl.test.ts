@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 import { captureJsonl, captureLog } from './helpers/command-output.js'
 
@@ -6,13 +7,11 @@ const mockCreateNotification = vi.fn()
 const mockDeleteNotification = vi.fn()
 const mockTestNotification = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    listNotifications: mockListNotifications,
-    createNotification: mockCreateNotification,
-    deleteNotification: mockDeleteNotification,
-    testNotification: mockTestNotification,
-  }),
+mockApiClient(() => ({
+  listNotifications: mockListNotifications,
+  createNotification: mockCreateNotification,
+  deleteNotification: mockDeleteNotification,
+  testNotification: mockTestNotification,
 }))
 
 const { listNotifications, addNotification, removeNotification, testNotification } = await import('../src/commands/notify.js')

@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 import { captureJsonl, captureLog } from './helpers/command-output.js'
 import type { InsightDto } from '@canonry/canonry-contracts'
@@ -5,11 +6,9 @@ import type { InsightDto } from '@canonry/canonry-contracts'
 const mockGetInsights = vi.fn()
 const mockDismissInsight = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    getInsights: mockGetInsights,
-    dismissInsight: mockDismissInsight,
-  }),
+mockApiClient(() => ({
+  getInsights: mockGetInsights,
+  dismissInsight: mockDismissInsight,
 }))
 
 const { listInsights, dismissInsight } = await import('../src/commands/insights.js')

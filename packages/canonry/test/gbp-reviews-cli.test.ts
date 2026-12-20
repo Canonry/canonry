@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { describe, it, beforeEach, expect, vi } from 'vitest'
 import type { GbpReviewListResponse } from '@canonry/canonry-contracts'
 
@@ -5,9 +6,7 @@ import type { GbpReviewListResponse } from '@canonry/canonry-contracts'
 // reviews` prints and which filters it forwards.
 const mocks = { listGbpReviews: vi.fn() }
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => mocks,
-}))
+mockApiClient(() => mocks)
 
 import { gbpReviews } from '../src/commands/gbp.js'
 

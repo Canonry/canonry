@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -9,13 +10,11 @@ const mockAppendKeywords = vi.fn()
 const mockPutKeywords = vi.fn()
 const mockGenerateKeywords = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    listKeywords: mockListKeywords,
-    appendKeywords: mockAppendKeywords,
-    putKeywords: mockPutKeywords,
-    generateKeywords: mockGenerateKeywords,
-  }),
+mockApiClient(() => ({
+  listKeywords: mockListKeywords,
+  appendKeywords: mockAppendKeywords,
+  putKeywords: mockPutKeywords,
+  generateKeywords: mockGenerateKeywords,
 }))
 
 const { listKeywords, addKeywords, replaceKeywords, generateKeywords, importKeywords } = await import('../src/commands/keyword.js')

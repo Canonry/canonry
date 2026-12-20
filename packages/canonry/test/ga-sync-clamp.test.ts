@@ -1,11 +1,10 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 import type { GaSyncResponse } from '@canonry/canonry-contracts'
 
 const mockGaSync = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({ gaSync: mockGaSync }),
-}))
+mockApiClient(() => ({ gaSync: mockGaSync }))
 
 /**
  * Capture stdout and stderr separately — the whole point of the warning is

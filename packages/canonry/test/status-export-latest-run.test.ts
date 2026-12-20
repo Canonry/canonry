@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 
 const mockGetProject = vi.fn()
@@ -7,15 +8,13 @@ const mockGetExport = vi.fn()
 const mockGetRun = vi.fn()
 const mockGetStatus = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    getProject: mockGetProject,
-    getLatestRun: mockGetLatestRun,
-    listRuns: mockListRuns,
-    getExport: mockGetExport,
-    getRun: mockGetRun,
-    getStatus: mockGetStatus,
-  }),
+mockApiClient(() => ({
+  getProject: mockGetProject,
+  getLatestRun: mockGetLatestRun,
+  listRuns: mockListRuns,
+  getExport: mockGetExport,
+  getRun: mockGetRun,
+  getStatus: mockGetStatus,
 }))
 
 const { showStatus } = await import('../src/commands/status.js')

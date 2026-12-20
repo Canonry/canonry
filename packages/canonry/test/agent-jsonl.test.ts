@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 import { captureJsonl, captureLog } from './helpers/command-output.js'
 import type { AgentMemoryListResponse, AgentProvidersResponse } from '@canonry/canonry-contracts'
@@ -8,14 +9,12 @@ const mockForgetAgentMemory = vi.fn()
 const mockListAgentProviders = vi.fn()
 const mockGetAgentTranscript = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    listAgentMemory: mockListAgentMemory,
-    setAgentMemory: mockSetAgentMemory,
-    forgetAgentMemory: mockForgetAgentMemory,
-    listAgentProviders: mockListAgentProviders,
-    getAgentTranscript: mockGetAgentTranscript,
-  }),
+mockApiClient(() => ({
+  listAgentMemory: mockListAgentMemory,
+  setAgentMemory: mockSetAgentMemory,
+  forgetAgentMemory: mockForgetAgentMemory,
+  listAgentProviders: mockListAgentProviders,
+  getAgentTranscript: mockGetAgentTranscript,
 }))
 
 const { agentMemoryList, agentMemorySet, agentMemoryForget } = await import(

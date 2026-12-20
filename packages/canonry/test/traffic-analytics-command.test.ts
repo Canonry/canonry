@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { trafficAnalytics } from '../src/commands/traffic.js'
 import { dispatchRegisteredCommand } from '../src/cli-dispatch.js'
@@ -5,7 +6,7 @@ import { TRAFFIC_CLI_COMMANDS } from '../src/cli-commands/traffic.js'
 import { TRAFFIC_ANALYTICS_FIXTURE } from './traffic-analytics-fixture.js'
 
 const { getTrafficAnalytics } = vi.hoisted(() => ({ getTrafficAnalytics: vi.fn() }))
-vi.mock('../src/client.js', () => ({ createApiClient: () => ({ getTrafficAnalytics }) }))
+mockApiClient(() => ({ getTrafficAnalytics }))
 
 beforeEach(() => {
   getTrafficAnalytics.mockReset().mockResolvedValue(TRAFFIC_ANALYTICS_FIXTURE)
