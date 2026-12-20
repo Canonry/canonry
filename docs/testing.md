@@ -42,6 +42,24 @@ of product tests. The push hooks and release workflows run their own checks.
 `pnpm test:tooling` is an optional command for work on the repository tools
 in `test/`. To check one tool, pass its test path to that command.
 
+## Invariants and proofs
+
+For a small decision table, enumerate the input states once and compare the
+results with independent business rules. For stored data, batch histories in
+one fixture and check exact totals through the route. Keep a separate case
+when ordering, identity, validation or isolation can fail independently.
+Bounded checks cover only the inputs they enumerate.
+
+At final validation, `node scripts/prove-intelligence.mjs` optionally proves
+action confidence and regression severity in one Dafny invocation. It needs
+LemmaScript 0.6.23 (`lsc`) and Dafny 4.11.0 (`dafny`) on PATH. The script
+widens imported output aliases to strings, binds the actual threshold values
+and checks seven postconditions on the translated function bodies. Counts are
+mathematical integers. The proof depends on the translation and excludes
+JavaScript coercion, non-finite numbers, callers and storage. The default
+`pnpm verify` runs the executable boundary checks in `evidence-tiers.test.ts`
+without installing either tool.
+
 ## Test Runner
 
 Canonry uses **Vitest**. `vitest.config.ts` defines the workspace projects. `vitest.package.config.ts` supports package tests: most packages' `pnpm test` runs its default export, and each package and app with tests keeps a `vitest.config.ts` that calls its `packageTestConfig()`. Vitest 5 reads a config only from the directory it starts in, so that file is what gives a run started inside a package the shared setup (throwaway home and config directories, telemetry off, network blocked). `test/package-vitest-configs.test.ts` fails when a package or app with tests could start without it.

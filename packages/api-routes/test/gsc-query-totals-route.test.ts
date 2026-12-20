@@ -1,14 +1,11 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { describe, it, expect, beforeAll, beforeEach, afterEach, afterAll, vi } from 'vitest'
 import {
   createClient, migrate, projects, runs,
   gscSearchData, gscQueryDailyTotals, gscDailyTotals,
 } from '@canonry/canonry-db'
-import { AppError, gscQueryTotalsDtoSchema, type GscQueryTotalsDto } from '@canonry/canonry-contracts'
+import { AppError, gscQueryTotalsDtoSchema, type GscQueryTotalRow, type GscQueryTotalsDto } from '@canonry/canonry-contracts'
 import { googleRoutes } from '../src/google.js'
 
 /**
@@ -18,8 +15,7 @@ import { googleRoutes } from '../src/google.js'
  */
 
 function buildApp() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsc-query-totals-route-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
+  const db = createClient(':memory:')
   migrate(db)
 
   const app = Fastify()
@@ -42,7 +38,7 @@ function buildApp() {
     googleStateSecret: 'test-secret-32-bytes-long-enough!',
   })
 
-  return { app, db, tmpDir }
+  return { app, db }
 }
 
 const NOW = '2026-08-02T00:00:00.000Z'
@@ -66,7 +62,7 @@ describe('googleRoutes: GET /projects/:name/google/gsc/query-totals', () => {
     return runId
   }
 
-  beforeEach(async () => {
+  beforeAll(async () => {
     context = buildApp()
     await context.app.ready()
     projectId = crypto.randomUUID()
@@ -75,10 +71,15 @@ describe('googleRoutes: GET /projects/:name/google/gsc/query-totals', () => {
     otherSyncRunId = insertProject(otherProjectId, 'gadgets')
   })
 
-  afterEach(async () => {
-    await context.app.close()
-    fs.rmSync(context.tmpDir, { recursive: true, force: true })
+  // The route reads stored rows only. Roll back each scenario's source history.
+  beforeEach(() => { context.db.$client.exec('SAVEPOINT fixture') })
+  afterEach(() => {
     vi.restoreAllMocks()
+    context.db.$client.exec('ROLLBACK TO fixture; RELEASE fixture')
+  })
+  afterAll(async () => {
+    await context.app.close()
+    context.db.$client.close()
   })
 
   /** A row in the accurate un-dimensioned `['date','query']` table. */
@@ -121,46 +122,112 @@ describe('googleRoutes: GET /projects/:name/google/gsc/query-totals', () => {
   async function body(query: string): Promise<GscQueryTotalsDto> {
     const res = await get(query)
     expect(res.statusCode).toBe(200)
-    const parsed = gscQueryTotalsDtoSchema.parse(res.json())
-    return parsed
+    return gscQueryTotalsDtoSchema.parse(res.json())
   }
 
   const JULY = 'startDate=2026-07-01&endDate=2026-07-31'
 
-  it('reports the first stored per-query date across both tables, ignoring the window', async () => {
-    seedAccurate('2026-07-10', 'blue widget', 1, 10, '1')
-    // The legacy table reaches back further, and the route reads it, so it sets the floor.
-    seedPage('2026-05-20', 'blue widget', 'https://widgets.example.com/a', 1, 10, '1')
-    // Property-level rows carry no query and must not move the per-query floor.
+  it('selects the best source independently for each project, query and date across all two-day histories', async () => {
+    // One query per pair. A page day fans out to two URLs. On overlapping days
+    // their inflated impressions must disappear, even under a partial backfill.
+    const sources = ['none', 'pages', 'daily', 'both'] as const
+    for (const first of sources) {
+      for (const last of sources) {
+        const query = `${first} ${last}`
+        if (first === 'daily' || first === 'both') seedAccurate('2026-07-01', query, 3, 100, '10.5')
+        if (first === 'pages' || first === 'both') {
+          seedPage('2026-07-01', query, 'https://widgets.example.com/a', 1, 50, '10.5')
+          seedPage('2026-07-01', query, 'https://widgets.example.com/b', 3, 150, '9.5')
+        }
+        if (last === 'daily' || last === 'both') seedAccurate('2026-07-31', query, 2, 300, '9.5')
+        if (last === 'pages' || last === 'both') {
+          seedPage('2026-07-31', query, 'https://widgets.example.com/a', 2, 100, '7.5')
+          seedPage('2026-07-31', query, 'https://widgets.example.com/b', 4, 300, '6.5')
+        }
+      }
+    }
+
+    // The absent pair exists only in a different project. A foreign accurate
+    // row must neither enter the sum nor suppress this project's page evidence.
+    seedAccurate('2026-07-01', 'none none', 90, 900, '1', otherProjectId)
+    seedAccurate('2026-07-01', 'daily daily', 90, 900, '1', otherProjectId)
+    seedAccurate('2026-07-01', 'pages pages', 90, 900, '1', otherProjectId)
+    seedPage('2026-07-02', 'gadget legacy', 'https://gadgets.example.com/a', 9, 90, '1', otherProjectId)
+    seedPage('2026-07-01', '', 'https://widgets.example.com/a', 50, 5000, '1')
+    seedPage('2026-07-01', 'ghost widget', 'https://widgets.example.com/a', 0, 0, '3')
+    seedAccurate('2026-07-01', 'quiet widget', 0, 0, '4')
+    seedAccurate('2026-07-02', 'quiet widget', 0, 0, '6')
+
+    // The query history extends beyond July on both sides. The earlier
+    // property-only day and foreign query must never set its lower bound.
     seedPropertyDaily('2026-01-05')
-    // Another project's rows never count.
     seedAccurate('2026-02-01', 'gadget', 1, 10, '1', otherProjectId)
+    seedPage('2026-05-20', 'blue widget', 'https://widgets.example.com/a', 1, 10, '1')
+    seedAccurate('2026-06-30', 'blue widget', 100, 1000, '1')
+    seedAccurate('2026-07-01', 'blue widget', 1, 10, '1')
+    seedAccurate('2026-07-15', 'blue widget', 2, 20, '1')
+    seedAccurate('2026-07-31', 'blue widget', 4, 40, '1')
+    seedAccurate('2026-08-01', 'blue widget', 100, 1000, '1')
+    seedPage('2026-08-01', 'green widget', 'https://widgets.example.com/a', 1, 10, '1')
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    const writes = context.db.$client.prepare('SELECT total_changes()').pluck()
+    const before = writes.get()
     const data = await body(JULY)
-    expect(data.window.earliestDataDate).toBe('2026-05-20')
-    expect(data.window.startDate).toBe('2026-07-01')
+    expect(writes.get()).toBe(before)
+    expect(fetchSpy).not.toHaveBeenCalled()
+    expect(data.window).toMatchObject({
+      startDate: '2026-07-01', endDate: '2026-07-31', earliestDataDate: '2026-05-20', latestDataDate: '2026-08-01',
+    })
+
+    // 15 nonempty histories plus the zero-impression and three-day controls.
+    // Adding page evidence to an accurate day must leave every field unchanged.
+    expect(data.totalMatching).toBe(17)
+    expect(data.rows).toHaveLength(17)
+    const rows = new Map(data.rows.map(row => [row.query, row]))
+    function expectTotals(queries: string[], totals: Omit<GscQueryTotalRow, 'query'>) {
+      for (const query of queries) expect(rows.get(query), query).toEqual({ query, ...totals })
+    }
+    expectTotals(['daily daily', 'both daily', 'daily both', 'both both'],
+      { clicks: 5, impressions: 400, ctr: 0.0125, position: 9.75, days: 2, source: 'google' })
+    expectTotals(['daily pages', 'both pages'],
+      { clicks: 9, impressions: 500, ctr: 0.018, position: 7.5, days: 2, source: 'mixed' })
+    expectTotals(['pages daily', 'pages both'],
+      { clicks: 6, impressions: 500, ctr: 0.012, position: 9.6, days: 2, source: 'mixed' })
+    expectTotals(['pages pages'],
+      { clicks: 10, impressions: 600, ctr: 1 / 60, position: 7.75, days: 2, source: 'page-summed' })
+    expectTotals(['daily none', 'both none'],
+      { clicks: 3, impressions: 100, ctr: 0.03, position: 10.5, days: 1, source: 'google' })
+    expectTotals(['none daily', 'none both'],
+      { clicks: 2, impressions: 300, ctr: 1 / 150, position: 9.5, days: 1, source: 'google' })
+    expectTotals(['pages none'],
+      { clicks: 4, impressions: 200, ctr: 0.02, position: 9.75, days: 1, source: 'page-summed' })
+    expectTotals(['none pages'],
+      { clicks: 6, impressions: 400, ctr: 0.015, position: 6.75, days: 1, source: 'page-summed' })
+    expectTotals(['quiet widget'],
+      { clicks: 0, impressions: 0, ctr: 0, position: 5, days: 2, source: 'google' })
+    expectTotals(['blue widget'],
+      { clicks: 7, impressions: 70, ctr: 0.1, position: 1, days: 3, source: 'google' })
   })
 
-  it('reads the accurate table alone when it is the only per-query source', async () => {
-    seedAccurate('2026-06-15', 'blue widget', 1, 10, '1')
-    seedAccurate('2026-07-10', 'blue widget', 1, 10, '1')
-    expect((await body(JULY)).window.earliestDataDate).toBe('2026-06-15')
+  it('keeps the legacy-only history floor outside the window and weights zero-click pages inside it', async () => {
+    seedPage('2026-06-20', 'blue widget', 'https://widgets.example.com/a', 0, 10, '10.5')
+    seedPage('2026-06-20', 'blue widget', 'https://widgets.example.com/b', 0, 30, '9.5')
+    seedPage('2026-06-20', '', 'https://widgets.example.com/a', 50, 5000, '1')
+    expect(await body(JULY)).toMatchObject({
+      rows: [], totalMatching: 0, truncated: false, window: { earliestDataDate: '2026-06-20' },
+    })
+    const june = await body('startDate=2026-06-01&endDate=2026-06-30')
+    expect(june.rows).toEqual([
+      { query: 'blue widget', clicks: 0, impressions: 40, ctr: 0, position: 9.75, days: 1, source: 'page-summed' },
+    ])
   })
 
-  it('reads the legacy table alone when it is the only per-query source', async () => {
-    seedPage('2026-06-20', 'blue widget', 'https://widgets.example.com/a', 1, 10, '1')
-    expect((await body(JULY)).window.earliestDataDate).toBe('2026-06-20')
-  })
-
-  it('takes the accurate table when it starts earlier than the legacy one', async () => {
+  it('uses an earlier accurate day over a later legacy day and ignores empty dates', async () => {
     seedAccurate('2026-04-02', 'blue widget', 1, 10, '1')
     seedPage('2026-05-20', 'blue widget', 'https://widgets.example.com/a', 1, 10, '1')
-    expect((await body(JULY)).window.earliestDataDate).toBe('2026-04-02')
-  })
-
-  it('ignores a stored row with an empty date', async () => {
     seedPage('', 'blue widget', 'https://widgets.example.com/a', 1, 10, '1')
-    seedAccurate('2026-07-03', 'blue widget', 1, 10, '1')
-    expect((await body(JULY)).window.earliestDataDate).toBe('2026-07-03')
+    expect((await body(JULY)).window.earliestDataDate).toBe('2026-04-02')
   })
 
   it('reports a null earliestDataDate when no per-query rows are stored', async () => {
@@ -170,128 +237,47 @@ describe('googleRoutes: GET /projects/:name/google/gsc/query-totals', () => {
     expect(data.window.earliestDataDate).toBeNull()
   })
 
-  /** Seven queries with distinct click counts, for the paging cases. */
-  function seedSeven() {
-    for (let i = 0; i < 7; i++) {
-      seedAccurate('2026-07-10', `widget ${i}`, 70 - i * 10, 1000, '3')
-    }
-  }
-
-  it('sums clicks and impressions per query and weights position by impressions', async () => {
-    seedAccurate('2026-07-01', 'blue widget', 3, 100, '2.0')
-    seedAccurate('2026-07-02', 'blue widget', 2, 400, '3.0')
-    const data = await body(JULY)
-    expect(data.rows).toHaveLength(1)
-    const row = data.rows[0]!
-    expect(row.query).toBe('blue widget')
-    expect(row.clicks).toBe(5)
-    expect(row.impressions).toBe(500)
-    // 5 / 500
-    expect(row.ctr).toBeCloseTo(0.01, 12)
-    // (2.0*100 + 3.0*400) / 500 = 2.8, not the plain mean 2.5.
-    expect(row.position).toBeCloseTo(2.8, 12)
-    expect(row.source).toBe('google')
-  })
-
-  it('counts the distinct days each query appeared', async () => {
-    seedAccurate('2026-07-01', 'blue widget', 1, 10, '1')
-    seedAccurate('2026-07-02', 'blue widget', 1, 10, '1')
-    seedAccurate('2026-07-03', 'blue widget', 1, 10, '1')
-    seedAccurate('2026-07-03', 'red widget', 1, 10, '1')
-    // A legacy day already covered by the accurate table is the same day, not a
-    // second one; a legacy-only day is a new one.
-    seedPage('2026-07-03', 'red widget', 'https://widgets.example.com/a', 1, 40, '1')
-    seedPage('2026-07-04', 'red widget', 'https://widgets.example.com/a', 1, 40, '1')
-    const data = await body(JULY)
-    const days = Object.fromEntries(data.rows.map(r => [r.query, r.days]))
-    expect(days).toEqual({ 'blue widget': 3, 'red widget': 2 })
-  })
-
-  it('orders by clicks desc, then impressions desc, then query asc', async () => {
+  it('partitions the click and impression ranking without moving tied queries across page boundaries', async () => {
     seedAccurate('2026-07-01', 'delta widget', 0, 50, '5')
     seedAccurate('2026-07-01', 'alpha widget', 5, 100, '5')
     seedAccurate('2026-07-01', 'Gamma widget', 5, 100, '5')
     seedAccurate('2026-07-01', 'beta widget', 5, 300, '5')
     seedAccurate('2026-07-01', 'zeta widget', 9, 10, '5')
-    const data = await body(JULY)
-    // Ties on clicks and impressions break by code point, so the capitalised
-    // query sorts first and the order never depends on the host locale.
-    expect(data.rows.map(r => r.query)).toEqual([
-      'zeta widget', 'beta widget', 'Gamma widget', 'alpha widget', 'delta widget',
-    ])
-  })
-
-  it('pages with limit and offset; concatenated pages equal the unpaged rows', async () => {
-    seedSeven()
-    // A tie on clicks and impressions, so the page boundary rests on the query tiebreak.
-    seedAccurate('2026-07-10', 'widget 3b', 40, 1000, '3')
+    seedAccurate('2026-07-01', 'orange widget', 3, 200, '5')
+    seedAccurate('2026-07-01', 'green widget', 2, 100, '5')
     const all = await body(`${JULY}&limit=5000`)
-    expect(all.rows).toHaveLength(8)
-    const pages: GscQueryTotalsDto['rows'] = []
-    for (const offset of [0, 3, 6]) {
-      pages.push(...(await body(`${JULY}&limit=3&offset=${offset}`)).rows)
-    }
-    expect(pages).toEqual(all.rows)
-  })
-
-  it('reports totalMatching and truncated from the end of the page', async () => {
-    seedSeven()
+    // The first page ends inside a tie broken by code point, independent of locale.
+    expect(all.rows.map(r => r.query)).toEqual([
+      'zeta widget', 'beta widget', 'Gamma widget', 'alpha widget', 'orange widget', 'green widget', 'delta widget',
+    ])
     const first = await body(`${JULY}&limit=3&offset=0`)
-    expect(first.rows.map(r => r.query)).toEqual(['widget 0', 'widget 1', 'widget 2'])
-    expect(first.totalMatching).toBe(7)
-    expect(first.truncated).toBe(true)
-
-    const exactEnd = await body(`${JULY}&limit=4&offset=3`)
-    expect(exactEnd.rows).toHaveLength(4)
-    expect(exactEnd.truncated).toBe(false)
-
+    const middle = await body(`${JULY}&limit=3&offset=3`)
     const last = await body(`${JULY}&limit=3&offset=6`)
-    expect(last.rows.map(r => r.query)).toEqual(['widget 6'])
-    expect(last.totalMatching).toBe(7)
-    expect(last.truncated).toBe(false)
+    expect([...first.rows, ...middle.rows, ...last.rows]).toEqual(all.rows)
+    expect([first, middle, last].map(page => [page.rows.length, page.totalMatching, page.truncated])).toEqual([
+      [3, 7, true], [3, 7, true], [1, 7, false],
+    ])
+    const exactEnd = await body(`${JULY}&limit=4&offset=3`)
+    expect(exactEnd).toMatchObject({ totalMatching: 7, truncated: false, rows: [...middle.rows, ...last.rows] })
+    const past = await body(`${JULY}&limit=3&offset=10`)
+    expect(past).toMatchObject({ totalMatching: 7, truncated: false, rows: [] })
   })
 
-  it('defaults to 500 rows and clamps a zero limit to 1', async () => {
-    seedSeven()
-    const unpaged = await body(JULY)
-    expect(unpaged.rows).toHaveLength(7)
-    const clamped = await body(`${JULY}&limit=0`)
-    expect(clamped.rows).toHaveLength(1)
-    expect(clamped.truncated).toBe(true)
-  })
-
-  it('accepts a limit or offset with more digits than a 64-bit integer', async () => {
-    seedSeven()
-    const wide = await body(`${JULY}&limit=100000000000000000000`)
-    expect(wide.rows).toHaveLength(7)
-    const far = await body(`${JULY}&offset=100000000000000000000`)
-    expect(far.rows).toEqual([])
-    expect(far.totalMatching).toBe(7)
-  })
-
-  it('reports truncated false for a page past the end', async () => {
-    seedSeven()
-    const data = await body(`${JULY}&limit=3&offset=10`)
-    expect(data.rows).toEqual([])
-    expect(data.totalMatching).toBe(7)
-    expect(data.truncated).toBe(false)
-  })
-
-  it('respects startDate and endDate inclusively and echoes the window', async () => {
-    seedAccurate('2026-06-30', 'blue widget', 100, 1000, '1')
-    seedAccurate('2026-07-01', 'blue widget', 1, 10, '1')
-    seedAccurate('2026-07-15', 'blue widget', 2, 20, '1')
-    seedAccurate('2026-07-31', 'blue widget', 4, 40, '1')
-    seedAccurate('2026-08-01', 'blue widget', 100, 1000, '1')
-    seedPage('2026-08-01', 'green widget', 'https://widgets.example.com/a', 1, 10, '1')
-    const data = await body(JULY)
-    expect(data.rows).toHaveLength(1)
-    expect(data.rows[0]!.clicks).toBe(7)
-    expect(data.rows[0]!.impressions).toBe(70)
-    expect(data.rows[0]!.days).toBe(3)
-    expect(data.window.startDate).toBe('2026-07-01')
-    expect(data.window.endDate).toBe('2026-07-31')
-    expect(data.window.latestDataDate).toBe('2026-08-01')
+  it('keeps the full accurate-only history count for default, zero and wider-than-int64 page bounds', async () => {
+    seedAccurate('2026-06-15', 'blue widget', 1, 10, '1')
+    context.db.insert(gscQueryDailyTotals).values(Array.from({ length: 501 }, (_, i) => ({
+      id: crypto.randomUUID(), projectId, date: '2026-07-10', query: `widget ${i}`, clicks: 501 - i,
+      impressions: 1000, position: '3', syncedAt: NOW, createdAt: NOW,
+    }))).run()
+    const all = await body(`${JULY}&limit=100000000000000000000`)
+    expect(all.rows).toHaveLength(501)
+    expect(all).toMatchObject({ totalMatching: 501, truncated: false })
+    const defaults = await body(JULY)
+    expect(defaults.window.earliestDataDate).toBe('2026-06-15')
+    expect(defaults).toMatchObject({ totalMatching: 501, truncated: true })
+    expect(defaults.rows).toEqual(all.rows.slice(0, 500))
+    expect(await body(`${JULY}&limit=0`)).toMatchObject({ rows: [all.rows[0]], totalMatching: 501, truncated: true })
+    expect(await body(`${JULY}&offset=100000000000000000000`)).toMatchObject({ rows: [], totalMatching: 501, truncated: false })
   })
 
   it('anchors a labelled window on the last published day', async () => {
@@ -307,215 +293,64 @@ describe('googleRoutes: GET /projects/:name/google/gsc/query-totals', () => {
     expect(data.rows[0]!.days).toBe(2)
   })
 
+  it('anchors an explicit end date even without a stored reporting date', async () => {
+    expect(await body('window=7d&endDate=2026-06-30')).toMatchObject({
+      window: { startDate: '2026-06-24', endDate: '2026-06-30', latestDataDate: null }, rows: [],
+    })
+  })
+
   describe('the reported window is the range the rows were read from', () => {
-    /**
-     * One click on every day from 2026-05-01 to 2026-07-31 (data through July
-     * 31), so a row's clicks and days both equal the number of stored days
-     * inside the range the SQL read. Each case then checks that count against
-     * the window the response reports.
-     */
-    const FIRST_DAY = '2026-05-01'
-    const LAST_DAY = '2026-07-31'
-
-    function seedEveryDay() {
-      seedPropertyDaily(LAST_DAY)
-      for (const d = new Date(`${FIRST_DAY}T00:00:00Z`); d.toISOString().slice(0, 10) <= LAST_DAY; d.setUTCDate(d.getUTCDate() + 1)) {
-        seedAccurate(d.toISOString().slice(0, 10), 'blue widget', 1, 10, '2')
+    // One click on each of 92 consecutive days. A case may add newer rows
+    // inside its own savepoint without changing this calendar for its siblings.
+    beforeAll(() => {
+      context.db.$client.exec('SAVEPOINT calendar')
+      seedPropertyDaily('2026-07-31')
+      for (let day = 1; day <= 92; day++) {
+        seedAccurate(new Date(Date.UTC(2026, 4, day)).toISOString().slice(0, 10), 'blue widget', 1, 10, '2')
       }
-    }
+    })
+    afterAll(() => { context.db.$client.exec('ROLLBACK TO calendar; RELEASE calendar') })
 
-    /** Stored days inside `[start, end]`, where `null` leaves that side open. */
-    function storedDaysIn(start: string | null, end: string | null): number {
-      const from = start === null || start < FIRST_DAY ? FIRST_DAY : start
-      const to = end === null || end > LAST_DAY ? LAST_DAY : end
-      if (from > to) return 0
-      return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000) + 1
-    }
-
-    async function expectWindow(query: string, startDate: string | null, endDate: string | null) {
-      const data = await body(query)
-      expect(data.window.startDate).toBe(startDate)
-      expect(data.window.endDate).toBe(endDate)
-      const clicks = data.rows[0]?.clicks ?? 0
-      expect(clicks).toBe(storedDaysIn(startDate, endDate))
-      expect(data.rows[0]?.days ?? 0).toBe(clicks)
-      return data
-    }
-
-    it('window only: thirty days ending on the last published day', async () => {
-      seedEveryDay()
-      await expectWindow('window=30d', '2026-07-02', '2026-07-31')
+    it.each([
+      ['window=30d', '2026-07-02', '2026-07-31', 30],
+      ['', null, '2026-07-31', 92],
+      ['startDate=2026-06-01&endDate=2026-06-30', '2026-06-01', '2026-06-30', 30],
+      // The July lower bound used to survive in SQL, silently dropping all of June.
+      ['window=30d&endDate=2026-06-30', '2026-06-01', '2026-06-30', 30],
+      ['window=7d&endDate=2026-08-03', '2026-07-28', '2026-08-03', 4],
+      ['window=all&endDate=2026-06-30', null, '2026-06-30', 61],
+      ['endDate=2026-05-10', null, '2026-05-10', 10],
+      ['window=30d&startDate=2026-06-15', '2026-06-15', '2026-07-31', 47],
+      ['window=7d&startDate=2026-05-01&endDate=2026-06-30', '2026-05-01', '2026-06-30', 61],
+    ] as const)('reads %s from %s through %s with %i stored days', async (query, startDate, endDate, days) => {
+      expect(await body(query)).toMatchObject({
+        window: { startDate, endDate, latestDataDate: '2026-07-31' },
+        rows: [{ query: 'blue widget', clicks: days, days }],
+      })
     })
 
-    it('no window and no dates: everything through the last published day', async () => {
-      seedEveryDay()
-      await expectWindow('', null, '2026-07-31')
-    })
-
-    it('dates only: exactly the explicit range', async () => {
-      seedEveryDay()
-      await expectWindow('startDate=2026-06-01&endDate=2026-06-30', '2026-06-01', '2026-06-30')
-    })
-
-    it('window plus endDate: the window is anchored on the explicit end date', async () => {
-      // The reported bug: the label's own lower bound (2026-07-02) sat after
-      // the explicit end, the response dropped it, and the SQL still applied
-      // it, so June came back empty.
-      seedEveryDay()
-      const data = await expectWindow('window=30d&endDate=2026-06-30', '2026-06-01', '2026-06-30')
-      expect(data.rows).toHaveLength(1)
-      expect(data.rows[0]!.clicks).toBe(30)
-    })
-
-    it('window plus endDate after the last published day: still anchored on the explicit end', async () => {
-      seedEveryDay()
-      await expectWindow('window=7d&endDate=2026-08-03', '2026-07-28', '2026-08-03')
-    })
-
-    it('window=all plus endDate: open start, explicit end', async () => {
-      seedEveryDay()
-      await expectWindow('window=all&endDate=2026-06-30', null, '2026-06-30')
-    })
-
-    it('endDate only: the default window (all) is open at the start', async () => {
-      seedEveryDay()
-      await expectWindow('endDate=2026-05-10', null, '2026-05-10')
-    })
-
-    it('window plus startDate: explicit start, the window keeps its last published day', async () => {
-      seedEveryDay()
-      await expectWindow('window=30d&startDate=2026-06-15', '2026-06-15', '2026-07-31')
-    })
-
-    it('window plus a startDate past the last published day: open end, and the SQL reads it open too', async () => {
-      seedEveryDay()
-      // A per-query row newer than every table the frontier reads. An open
-      // reported end must not hide it behind the frontier.
+    it('leaves the upper bound open when the explicit start follows the last published day', async () => {
       seedAccurate('2026-08-05', 'red widget', 1, 10, '2')
-      const data = await body('window=30d&startDate=2026-08-01')
-      expect(data.window.startDate).toBe('2026-08-01')
-      expect(data.window.endDate).toBeNull()
-      expect(data.rows.map(r => r.query)).toEqual(['red widget'])
-    })
-
-    it('both dates plus a window: the explicit dates win outright', async () => {
-      seedEveryDay()
-      await expectWindow('window=7d&startDate=2026-05-01&endDate=2026-06-30', '2026-05-01', '2026-06-30')
-    })
-
-    it('window plus endDate with no data at all: anchored on the explicit end', async () => {
-      const data = await body('window=7d&endDate=2026-06-30')
-      expect(data.window.startDate).toBe('2026-06-24')
-      expect(data.window.endDate).toBe('2026-06-30')
-      expect(data.rows).toEqual([])
+      expect(await body('window=30d&startDate=2026-08-01')).toMatchObject({
+        window: { startDate: '2026-08-01', endDate: null, latestDataDate: '2026-07-31' },
+        rows: [{ query: 'red widget', clicks: 1, days: 1 }],
+      })
     })
   })
 
-  it('prefers accurate rows over the page table for the same day and fills unbackfilled days (source google, page-summed, mixed)', async () => {
-    // blue: day 1 legacy only, day 2 both sources (accurate wins).
-    seedPage('2026-07-01', 'blue widget', 'https://widgets.example.com/a', 2, 200, '4')
-    seedPage('2026-07-02', 'blue widget', 'https://widgets.example.com/a', 9, 900, '4')
-    seedAccurate('2026-07-02', 'blue widget', 3, 300, '2')
-    // red: legacy only.
-    seedPage('2026-07-01', 'red widget', 'https://widgets.example.com/b', 1, 50, '6')
-    // green: accurate only.
-    seedAccurate('2026-07-02', 'green widget', 4, 80, '1')
-    const data = await body(JULY)
-    const byQuery = Object.fromEntries(data.rows.map(r => [r.query, r]))
-    expect(byQuery['blue widget']).toMatchObject({ clicks: 5, impressions: 500, days: 2, source: 'mixed' })
-    // (4*200 + 2*300) / 500 = 2.8
-    expect(byQuery['blue widget']!.position).toBeCloseTo(2.8, 12)
-    expect(byQuery['red widget']).toMatchObject({ clicks: 1, impressions: 50, position: 6, days: 1, source: 'page-summed' })
-    expect(byQuery['green widget']).toMatchObject({ clicks: 4, impressions: 80, position: 1, days: 1, source: 'google' })
-  })
-
-  it('does not count the page fan-out: two pages on one SERP report the accurate impressions', async () => {
-    seedPage('2026-07-01', 'blue widget', 'https://widgets.example.com/a', 2, 300, '3')
-    seedPage('2026-07-01', 'blue widget', 'https://widgets.example.com/b', 1, 300, '5')
-    seedAccurate('2026-07-01', 'blue widget', 3, 320, '3')
-    const data = await body(JULY)
-    expect(data.rows).toHaveLength(1)
-    expect(data.rows[0]!.impressions).toBe(320)
-    expect(data.rows[0]!.clicks).toBe(3)
-    expect(data.rows[0]!.source).toBe('google')
-  })
-
-  it('casts text positions', async () => {
-    // A string compare would put '10.5' before '9.5'; the weighting must be numeric.
-    seedAccurate('2026-07-01', 'blue widget', 0, 10, '10.5')
-    seedAccurate('2026-07-02', 'blue widget', 0, 30, '9.5')
-    seedPage('2026-07-01', 'red widget', 'https://widgets.example.com/a', 0, 10, '10.5')
-    seedPage('2026-07-01', 'red widget', 'https://widgets.example.com/b', 0, 30, '9.5')
-    const data = await body(JULY)
-    const byQuery = Object.fromEntries(data.rows.map(r => [r.query, r]))
-    // (10.5*10 + 9.5*30) / 40 = 9.75, in both sources.
-    expect(byQuery['blue widget']!.position).toBeCloseTo(9.75, 12)
-    expect(byQuery['red widget']!.position).toBeCloseTo(9.75, 12)
-    expect(typeof byQuery['red widget']!.position).toBe('number')
-  })
-
-  it('excludes empty queries from the page-table fallback', async () => {
-    seedPage('2026-07-01', '', 'https://widgets.example.com/a', 50, 5000, '1')
-    seedPage('2026-07-01', 'blue widget', 'https://widgets.example.com/a', 1, 10, '1')
-    const data = await body(JULY)
-    expect(data.rows.map(r => r.query)).toEqual(['blue widget'])
-    expect(data.totalMatching).toBe(1)
-  })
-
-  it('rejects an invalid calendar date with 400', async () => {
-    const res = await get('startDate=2026-02-30&endDate=2026-03-31')
+  it.each([
+    ['startDate=2026-02-30&endDate=2026-03-31', '2026-02-30'],
+    ['startDate=2026-07-31&endDate=2026-07-01', 'after endDate'],
+    ['window=forever', 'Invalid window'],
+  ])('rejects %s with a validation error', async (query, message) => {
+    const res = await get(query)
     expect(res.statusCode).toBe(400)
-    expect(res.json().error.message).toContain('2026-02-30')
-  })
-
-  it('rejects a range that runs backwards with 400', async () => {
-    const res = await get('startDate=2026-07-31&endDate=2026-07-01')
-    expect(res.statusCode).toBe(400)
-    expect(res.json().error.message).toContain('after endDate')
-  })
-
-  it('rejects an unknown window with 400', async () => {
-    const res = await get('window=forever')
-    expect(res.statusCode).toBe(400)
-    expect(res.json().error.message).toContain('Invalid window')
-  })
-
-  it('returns empty rows and totalMatching 0 for a window with no data', async () => {
-    seedAccurate('2026-06-01', 'blue widget', 1, 10, '1')
-    const data = await body(JULY)
-    expect(data.rows).toEqual([])
-    expect(data.totalMatching).toBe(0)
-    expect(data.truncated).toBe(false)
-  })
-
-  it('scopes rows to the project', async () => {
-    seedAccurate('2026-07-01', 'blue widget', 1, 10, '1')
-    seedAccurate('2026-07-01', 'blue widget', 90, 900, '1', otherProjectId)
-    seedAccurate('2026-07-01', 'gadget only', 90, 900, '1', otherProjectId)
-    seedPage('2026-07-02', 'gadget legacy', 'https://gadgets.example.com/a', 9, 90, '1', otherProjectId)
-    const data = await body(JULY)
-    expect(data.rows.map(r => [r.query, r.clicks])).toEqual([['blue widget', 1]])
+    expect(res.json().error).toMatchObject({ code: 'VALIDATION_ERROR', message: expect.stringContaining(message) })
   })
 
   it('returns 404 for an unknown project', async () => {
     const res = await get(JULY, 'no-such-project')
     expect(res.statusCode).toBe(404)
-  })
-
-  it('writes nothing and calls no network', async () => {
-    seedAccurate('2026-07-01', 'blue widget', 1, 10, '1')
-    seedPage('2026-07-01', 'red widget', 'https://widgets.example.com/a', 1, 10, '1')
-    const fetchSpy = vi.spyOn(globalThis, 'fetch')
-    const counts = () => ({
-      accurate: context.db.select().from(gscQueryDailyTotals).all().length,
-      legacy: context.db.select().from(gscSearchData).all().length,
-      daily: context.db.select().from(gscDailyTotals).all().length,
-      runs: context.db.select().from(runs).all().length,
-    })
-    const before = counts()
-    const data = await body(JULY)
-    expect(data.rows).toHaveLength(2)
-    expect(counts()).toEqual(before)
-    expect(fetchSpy).not.toHaveBeenCalled()
+    expect(res.json().error.code).toBe('NOT_FOUND')
   })
 })
