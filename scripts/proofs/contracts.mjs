@@ -20,6 +20,7 @@ import { LOCATION_REDIRECT_STATUSES } from '../../packages/contracts/src/http-st
 import { IndexNowSubmissionOutcomes } from '../../packages/contracts/src/indexnow.ts'
 import { measurementConfigSchema } from '../../packages/contracts/src/measurement.ts'
 import { MentionIdentities } from '../../packages/contracts/src/mention-identity.ts'
+import { OperationAccesses } from '../../packages/contracts/src/operation-access.ts'
 import { ProviderNames } from '../../packages/contracts/src/provider.ts'
 import { RetrievalStatuses } from '../../packages/contracts/src/retrieval.ts'
 import { CitationStates, RunKinds, RunStatuses, RunTriggers } from '../../packages/contracts/src/run.ts'
@@ -48,6 +49,18 @@ const invalidQuery = '(input.dimension === "query" && (input.scope === "generati
 const invalidDevice = '(input.dimension === "device" && input.type === "discover")'
 
 export const contractsRules = [
+  contract('operation-access.ts', 'classifyOperation', [
+    'listed.write ==> outcome === "write"',
+    '!listed.write && (listed.stored || (method !== "GET" && listed.preview)) ==> outcome === "stored"',
+    '!listed.write && !listed.stored && (method === "GET" || !listed.preview) && listed.live ==> outcome === "live"',
+    '!listed.write && !listed.stored && !listed.live && method === "GET" ==> outcome === fallback',
+    '!listed.stored && !listed.live && !listed.preview && method !== "GET" ==> outcome === "write"',
+  ], { bindings: { OperationAccesses }, strings: ['OperationAccess'] }),
+  contract('operation-access.ts', 'maxOperationAccess', [
+    '(outcome === "write") === ("write" in accesses)',
+    '(outcome === "stored") === (!("live" in accesses) && !("write" in accesses))',
+    '(outcome === "live") === ("live" in accesses && !("write" in accesses))',
+  ], { bindings: { OperationAccesses }, strings: ['OperationAccess'] }),
   contract('answer-evidence.ts', 'isCitationEligibleRelationship', [
     'outcome === (relationship in ["explicit-citation", "answer-support"])',
   ], { strings: ['SourceRelationship'], bindings: { CITATION_ELIGIBLE_RELATIONSHIPS } }),

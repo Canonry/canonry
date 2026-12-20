@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { verifyCatalog } from './proofs/catalog.mjs'
 import { dafny } from './proofs/dafny.mjs'
 import { numberClaims } from './proofs/numbers.mjs'
 import { readClaims } from './proofs/reads.mjs'
@@ -19,6 +20,7 @@ assert.ok(obligations.size, 'Empty proof registry')
 assert.equal(obligations.size, rules.length, 'Duplicate proof names')
 const total = rules.reduce((sum, rule) => sum + rule.ensures.length, 0)
 console.log(`[prove] ${rules.length} production decisions, ${total} postconditions`)
+verifyCatalog()
 const verifier = dafny()
 proveEquivalences(verifier, [
   ...numberClaims(), ...readClaims(), ...referralClaims(), ...trafficPathClaims(), ...trafficCursorClaims(),

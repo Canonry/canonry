@@ -117,6 +117,13 @@ another platform, set `DAFNY_PATH` to an installed Dafny 4.11.0 executable.
 If its sibling `z3/bin` directory lacks the bundled solver, set `Z3_PATH` to
 the Z3 4.14.1 executable.
 
+The [HTTP catalog check](../scripts/proofs/catalog.mjs) enumerates every
+OpenAPI operation, checks its SDK method and route template (excluding event
+streams), and verifies that overlapping templates agree on access. It assumes
+a parameter occupies exactly one nonempty segment. The check covers the finite
+catalog. URL decoding, server registration, handlers and transport still need
+their own checks.
+
 The SQL gate checks the predicates emitted by Drizzle. It asks Z3 for any
 row on which the query and the contract disagree. AI and social arrivals
 exclude redirect hops and asset paths. The underscore in `/_next/static/`
