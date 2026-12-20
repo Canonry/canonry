@@ -153,8 +153,9 @@ interface IdentityName {
   name: string
   key: string
   /**
-   * Found in another name only as complete words (`foundIn`): a tracked
-   * domain's label shorter than the domain floor (`cos` for `cos.example`).
+   * Found in another name only where that name's whole written words spell
+   * it (`foundIn`): a tracked domain's label shorter than the domain floor
+   * (`cos` for `cos.example`).
    */
   wordsOnly?: boolean
 }
@@ -178,20 +179,16 @@ function domainIdentityNames(domain: string): IdentityName[] {
   })
 }
 
-/** A lowercase-to-capital step (`AceHardware`). */
-const CAMEL_BREAK = /(\p{Ll})(\p{Lu})/gu
-/** An acronym's last capital before a capitalized word (`COSPartners`). */
-const ACRONYM_BREAK = /(\p{Lu})(\p{Lu}\p{Ll})/gu
-
 /**
- * Whether consecutive whole words of `name`, as written, spell `key` however
- * an answer joins them. Words break at spaces and punctuation, and at a case
- * change too, so "AceHardware" is the words Ace and Hardware. "AT & T Fiber"
- * spells `att`, because an answer may write it "AT&T Fiber", where both
- * names match; "Costa Coffee" never spells `cos`.
+ * Whether consecutive whole words of `name`, as written (split at spaces and
+ * punctuation, `brandWords`), spell `key` however an answer joins them.
+ * "AT & T Fiber" spells `att`, because an answer may write it "AT&T Fiber",
+ * where both names match; "Costa Coffee" never spells `cos`. A case change
+ * is not a word break: "eBay", "YouTube" and "OpenAI" are one word each, as
+ * answers write them.
  */
 function writtenWordsSpell(name: string, key: string): boolean {
-  const words = brandWords(name.replace(CAMEL_BREAK, '$1 $2').replace(ACRONYM_BREAK, '$1 $2'))
+  const words = brandWords(name)
   for (let start = 0; start < words.length; start++) {
     let joined = ''
     for (let end = start; end < words.length && joined.length < key.length; end++) {
@@ -206,8 +203,8 @@ function writtenWordsSpell(name: string, key: string): boolean {
  * `inner` is found in some spelling of `outer`: its key sits inside `outer`'s
  * key (equal keys included). A key shorter than the alias floor (a project
  * named "AI") would sit inside nearly every name, so such a name only counts
- * when `outer`'s written words spell it (`writtenWordsSpell`), and so does a
- * `wordsOnly` name (a short domain label): "COS Partners", "COSPartners" and
+ * when `outer`'s whole written words spell it (`writtenWordsSpell`), and so
+ * does a `wordsOnly` name (a short domain label): "COS Partners" and
  * "AT & T Fiber" name `cos` and `att`; "Costa Coffee" does not name `cos`.
  */
 function foundIn(inner: IdentityName, outer: IdentityName): boolean {
@@ -230,9 +227,10 @@ function foundIn(inner: IdentityName, outer: IdentityName): boolean {
  * joined-word lookalikes no answer would split ("Tune" and "Tuner",
  * "Acme" and `acmeology`); the operator picks a longer alias instead. A short
  * name is the exception: containment would claim nearly every name, so it
- * conflicts only where the other name's written words spell it. A known
- * limit: a single word with no case change ("Acehardware") gives no word
- * breaks, so it never spells `ace`.
+ * conflicts only where the other name's whole written words spell it. A known
+ * limit: a short name written inside one word of another name ("COSPartners",
+ * "AceHardware", "HBOmax") does not conflict, although an answer that writes
+ * that name with a space ("Ace Hardware") counts both.
  */
 function namesOverlap(a: IdentityName, b: IdentityName): boolean {
   return foundIn(a, b) || foundIn(b, a)
@@ -418,7 +416,9 @@ function conflictingNameField(alias: IdentityName, other: IdentityName): { confl
  * names the shorter one": "Tune" overlaps "Tune Spoke", "TuneSpoke" and the
  * domain label `tunespoke`. It deliberately also rejects joined-word
  * lookalikes ("Tune" and "Tuner"); the operator picks a longer alias. A project
- * name shorter than the alias floor is checked as complete words instead.
+ * name shorter than the alias floor, and a tracked domain label shorter than
+ * the domain floor, conflict instead where the other name's whole written
+ * words spell them, however joined (`foundIn`).
  *
  * Rules per alias (after `normalizeCompetitorAliases`): at most
  * `COMPETITOR_ALIAS_MAX_LENGTH` characters; a brand key of at least
@@ -428,8 +428,9 @@ function conflictingNameField(alias: IdentityName, other: IdentityName): { confl
  * nor `Acme Cycles Outlet` can be a competitor alias of the project
  * "AcmeCycles" at `acmecycles.example`; no overlap with any identity name of
  * another competitor: its curated aliases, its domain label when that has 3
- * or more letters or digits (a label under the domain floor as complete words
- * only, `domainIdentityNames`), and its written host; no
+ * or more letters or digits (a label under the domain floor only where the
+ * other name's whole written words spell it, `domainIdentityNames`), and its
+ * written host; no
  * overlap with any name of a competitor an Advanced market pins (`marketPins`:
  * its label, curated aliases, domain label and host), because an Advanced read
  * counts tracked competitors and market pins together ('market-competitor').
