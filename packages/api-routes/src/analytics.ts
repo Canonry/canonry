@@ -312,8 +312,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
     const servedAnchors = Object.create(null) as Record<string, ModelEvidenceState>
     const servedAnchorObservedAt = Object.create(null) as Record<string, string>
     const servedAnchorUnavailable = new Set<string>()
-    const windowProviders = new Set(allSnapshots.map(snapshot => snapshot.provider))
-    if (cutoff && windowProviders.size > 0) {
+    if (cutoff && providers.size > 0) {
       // Narrow to this project's runs FIRST (`idx_runs_project`), then read
       // snapshots by run id (`idx_snapshots_run`). Selecting snapshots by
       // provider instead makes SQLite scan the whole `idx_snapshots_provider_model`
@@ -363,8 +362,8 @@ export async function analyticsRoutes(app: FastifyInstance) {
           runsBySweep.set(run.createdAt, group)
         }
 
-        const pending = new Set(windowProviders)
-        const servedPending = new Set(windowProviders)
+        const pending = new Set(providers)
+        const servedPending = new Set(providers)
         // The served anchor rides the sweeps the configured search already
         // visits — it never extends the scan. Widening the walk until every
         // provider has a SERVED anchor would make each request read all
