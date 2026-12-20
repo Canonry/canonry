@@ -63,6 +63,10 @@ function compile(tree, { name, file, constants = [], expected }) {
     if (ts.isCallExpression(node) && !node.questionDotToken) {
       const [arg, unit] = node.arguments
       const callee = node.expression.getText(tree)
+      if (node.arguments.length === 1 && callee === 'Number.isInteger') {
+        const n = expression(arg)
+        return `(and (not (fp.isInfinite ${n})) (fp.eq ${n} (fp.roundToIntegral RTZ ${n})))`
+      }
       if (node.arguments.length === 1 && callee === 'Number.isFinite') {
         const n = expression(arg)
         return `(not (or (fp.isNaN ${n}) (fp.isInfinite ${n})))`

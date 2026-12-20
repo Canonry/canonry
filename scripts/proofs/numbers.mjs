@@ -29,6 +29,10 @@ const change = '(divide (fp.sub RNE current baseline) baseline)'
 const factor = `(ite percentUnit ${fp(1e6)} ${fp(1e8)})`
 
 export const numberRules = [
+  // Compare to the finite set of permitted codes over the entire JS number domain.
+  rule(contracts + 'answer-service.ts', 'isRetrySafeStatus',
+    '(or ' + [408, 429, ...Array.from({ length: 100 }, (_, i) => 500 + i)]
+      .map(code => '(fp.eq status ' + fp(code) + ')').join(' ') + ')'),
   rule(contracts + 'statistics.ts', 'shareOf',
     `(ite (and ${finite('part')} ${finite('total')})
       (ite (fp.leq part ${zero}) (some ${zero}) (ite (fp.gt total ${zero}) (some (divide part total)) none)) none)`),

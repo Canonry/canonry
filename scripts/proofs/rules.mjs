@@ -150,9 +150,6 @@ export const rules = [
     'status === undefined || status === null ? true : (outcome === "4xx") === (status >= 400 && status < 500)',
     'status === undefined || status === null ? true : (outcome === "5xx") === (status >= 500)',
   ]),
-  rule(contracts + 'answer-service.ts', 'isRetrySafeStatus', [
-    'outcome === (status === 408 || status === 429 || (status >= 500 && status < 600))',
-  ]),
   rule(contracts + 'technical-aeo.ts', 'factorStatusFromScore', factorBands, { bindings: { SiteAuditFactorStatuses } }),
   rule(contracts + 'technical-aeo.ts', 'factorStatusFromDistribution', [
     '(outcome === "fail") === (input.pagesFailing > 0)',
