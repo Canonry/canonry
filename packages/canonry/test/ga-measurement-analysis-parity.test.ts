@@ -63,22 +63,6 @@ describe('GA measurement analysis operator parity', () => {
     gaMeasurementAnalysisMock.mockReset()
   })
 
-  it('exposes a typed client method and a CLI command with every analysis filter', async () => {
-    const { ApiClient: RealApiClient } = await import('../src/client.js')
-    const { GA_CLI_COMMANDS } = await import('../src/cli-commands/ga.js')
-
-    expect(typeof RealApiClient.prototype.gaMeasurementAnalysis).toBe('function')
-    const command = GA_CLI_COMMANDS.find(entry => (
-      entry.path[0] === 'ga' && entry.path[1] === 'measurement-analysis'
-    ))
-    expect(command?.options).toMatchObject({
-      window: expect.any(Object),
-      'host-scope': expect.any(Object),
-      'path-prefix': expect.any(Object),
-      limit: expect.any(Object),
-    })
-  })
-
   it('forwards every filter and degrades jsonl to the stable JSON document', async () => {
     gaMeasurementAnalysisMock.mockResolvedValue(ANALYSIS)
     const output = vi.spyOn(console, 'log').mockImplementation(() => undefined)

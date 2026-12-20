@@ -728,6 +728,7 @@ export function cliRegistration() {
     let checked = 0
     for (const record of analyses) {
       const { spec, source, found } = record
+      assert.ok(spec.usage.trim(), 'Empty usage for ' + spec.path.join(' '))
       assert.equal(findCommandSpec(spec.path, REGISTERED_CLI_COMMANDS), spec, 'Unreachable ' + spec.path.join(' '))
       const count = checkReaders(record)
       checked += count
