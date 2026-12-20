@@ -138,10 +138,14 @@ const lastDayOf = (month: string) => new Date(Date.parse(`${addMonths(month, 1)}
 /**
  * The daily AI sessions folded into calendar months across the range, and a
  * line through the complete ones. A month is complete when the range holds
- * all of it, every day has a reported site total and was reached by the AI
- * sync, and none is still filling. A month GA4 reported no day of reads null,
- * not zero.
+ * all of it, every day is in `measuredDates` on or after `aiCoverageStart`,
+ * and none is still filling. A month GA4 reported no day of reads null, not
+ * zero.
  *
+ * The route passes as `measuredDates` the days an AI sync fetched that GA4
+ * reported a site total for, as for the daily helpers above. A day an AI
+ * sync never read (an outage it did not backfill) has a site total but no AI
+ * reading, so its month is not complete: its sessions are a part month.
  * `aiCoverageStart` is the first day the AI sync reached. Site totals are kept
  * for longer than the AI sync reaches back, so a day before it has a site total
  * but no AI reading: it is unmeasured, not a day with no AI visits.
@@ -2271,7 +2275,8 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
     // AI row there would read as zero AI visits. A day before the first
     // receipt falls back to the rule from before receipts were kept (or after
     // they were pruned or cleared): it counts from the first stored AI row,
-    // which both helpers below already require.
+    // which both daily helpers below already require, and from
+    // `aiCoverageStart` in the months.
     const firstAiReceipt = firstReceipts.get('ai') ?? null
     const aiReceiptDates = new Set(app.db.select({ date: gaSyncCoverage.date }).from(gaSyncCoverage)
       .where(and(eq(gaSyncCoverage.projectId, project.id), eq(gaSyncCoverage.component, 'ai'), ...dateRangeConditions(gaSyncCoverage.date, range)))
@@ -2282,7 +2287,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
       ...series,
       measuredZeroDates: aiReferralMeasuredZeroDates(series.days, aiFetchedDates, firstAiDate, now),
       trend: aiReferralDailyTrend(series.days, aiFetchedDates, firstAiDate, now),
-      ...aiReferralMonthlySeries({ days: series.days, byEngine: series.byEngine, measuredDates, range, firstAiDate, aiCoverageStart, now }),
+      ...aiReferralMonthlySeries({ days: series.days, byEngine: series.byEngine, measuredDates: aiFetchedDates, range, firstAiDate, aiCoverageStart, now }),
     }
   })
 

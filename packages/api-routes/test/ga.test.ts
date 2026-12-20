@@ -2968,7 +2968,10 @@ describe('GA4 routes', () => {
       ])
 
       // A receipt proves the AI sync fetched all of March, so March is whole.
-      // The same sync pass keeps a traffic receipt for the same days.
+      // The same sync pass keeps a traffic receipt for the same days. April
+      // has AI rows but no AI receipt, and receipts began on March 1, so no
+      // AI sync is known to have read all of April: a part month, as the
+      // daily series counts it.
       db.insert(runs).values({ id: runId, projectId, kind: RunKinds['ga-sync'], status: RunStatuses.completed, trigger: RunTriggers.manual, createdAt: now }).run()
       const receipt = (component: string, from: string, to: string) => {
         for (const date of calendarDateRange(from, to)) {
@@ -2981,7 +2984,7 @@ describe('GA4 routes', () => {
         ['2026-01', null, false],
         ['2026-02', null, false],
         ['2026-03', 5, true],
-        ['2026-04', 10, true],
+        ['2026-04', 10, false],
       ])
 
       // Before receipts were kept, one sync fetched landing-page traffic and AI
@@ -2994,7 +2997,7 @@ describe('GA4 routes', () => {
         ['2026-01', null, false],
         ['2026-02', 0, true],
         ['2026-03', 5, true],
-        ['2026-04', 10, true],
+        ['2026-04', 10, false],
       ])
 
       // Once receipts are kept, a traffic day proves nothing about AI: a sync
@@ -3004,7 +3007,7 @@ describe('GA4 routes', () => {
         ['2026-01', null, false],
         ['2026-02', null, false],
         ['2026-03', 5, true],
-        ['2026-04', 10, true],
+        ['2026-04', 10, false],
       ])
     } finally {
       clear()
