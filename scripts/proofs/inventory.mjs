@@ -32,6 +32,8 @@ import { slotRules } from './slots.mjs'
 import { rawStorage } from './stream-size.mjs'
 import { sumSites } from './sum-sites.mjs'
 import { transitionRules } from './transitions.mjs'
+import { phpBodies } from './php.mjs'
+import { wordpressClaims } from './wordpress.mjs'
 import { translate } from './translate.mjs'
 
 const registered = new Map()
@@ -137,6 +139,7 @@ function describe(tree, file) {
   return { file, bodies }
 }
 
+wordpressClaims()
 const api = new API()
 const files = []
 const paths = globSync('{apps,packages}/*/{src,plugin,bin}/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,php}').sort()
@@ -144,7 +147,8 @@ try {
   for (const path of paths) {
     const file = path.split(sep).join('/')
     if (file.endsWith('.php')) {
-      files.push({ file, unsupported: 'php' })
+      const php = phpBodies(file).map(({ line, name, kind, models }) => ({ line, name, kind, models }))
+      files.push({ file, php })
       continue
     }
     const lease = api.createSourceFileFromFile(resolve(path))
@@ -163,9 +167,15 @@ assert.equal(cache.size, 0, 'Missing generated query bindings')
 assert.equal(comparisons.size, 0, 'Missing registered sort callbacks')
 assert.equal(folds.size, 0, 'Missing registered array folds')
 const bodies = files.flatMap(file => file.bodies ?? [])
+const php = files.flatMap(file => file.php ?? [])
 const summary = {
   files: files.length,
-  unsupportedFiles: files.filter(file => file.unsupported).length,
+  php: {
+    files: files.filter(file => file.php).length,
+    bodies: php.length,
+    registered: php.filter(body => body.models.length).length,
+    unregistered: php.filter(body => !body.models.length).length,
+  },
   bodies: bodies.length,
   registered: bodies.filter(body => body.models.length).length,
   unregistered: bodies.filter(body => !body.models.length).length,
@@ -180,7 +190,11 @@ if (process.argv.includes('--json')) {
   console.table([...groups].map(([workspace, group]) => {
     const items = group.flatMap(file => file.bodies ?? [])
     const registered = items.filter(body => body.models.length).length
-    const unsupported = group.filter(file => file.unsupported).length
-    return { workspace, files: group.length, unsupported, registered, unregistered: items.length - registered }
+    const php = group.flatMap(file => file.php ?? [])
+    return {
+      workspace, files: group.length, registered, unregistered: items.length - registered,
+      phpRegistered: php.filter(body => body.models.length).length,
+      phpUnregistered: php.filter(body => !body.models.length).length,
+    }
   }))
 }

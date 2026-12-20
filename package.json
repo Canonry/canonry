@@ -43,6 +43,7 @@
     "lemmascript": "0.6.23",
     "oxlint": "1.89.0",
     "oxlint-tsgolint": "7.0.2004",
+    "php-parser": "3.7.0",
     "tsx": "^4.23.15",
     "typescript": "7.1.2",
     "vitest": "^5.0.5",

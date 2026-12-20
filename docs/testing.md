@@ -320,6 +320,16 @@ check job settlement, write guards, retry eligibility and cursor advances by
 translating the supported query fragments into predicates over typed values.
 The route tests still check persistence and aggregation in SQLite.
 
+The [WordPress checks](../scripts/proofs/wordpress.mjs) parse the plugin with
+`php-parser` and follow the inputs to its SQL, row projection and cursor.
+They verify all eight combinations of cursor and date bounds, including tied
+timestamps, and check rounding on the UTC millisecond grid, lookahead,
+the last emitted key, recording eligibility, retention and strict pruning.
+They assume successful PHP conversions, date parsing, a stable ordered
+snapshot, canonical stored timestamps, representable IDs and the documented
+WordPress database operations. The PHP job covers the runtime boundaries.
+The local proof command needs no PHP interpreter.
+
 Add an independent contract for the production function to
 [the proof registry](../scripts/proofs/rules.mjs). Write postconditions using the
 parameter names and `outcome` for the return value. Cover absence and ties.
@@ -358,7 +368,7 @@ Use `pnpm proof:inventory` to find gaps by package. Run
 counts registered JS/TS function bodies once each, including private decisions,
 and lists unregistered bodies including methods, callbacks and generated code
 under app and package `src`, `bin` and `plugin` directories. PHP is listed
-separately. A registered function has specific obligations, with no implication
+separately under `php` with method, function and closure counts. A registered function has specific obligations, with no implication
 for other behavior, its callers or I/O. SQL predicate proofs do not mark a
 whole containing function as covered. The inventory extracts the bindings
 without running the solvers.

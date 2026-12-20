@@ -44,6 +44,7 @@ import { sweepOrderClaims } from './proofs/sweep-order.mjs'
 import { trafficCursorClaims } from './proofs/traffic-cursors.mjs'
 import { transitionProof } from './proofs/transitions.mjs'
 import { trafficPathClaims } from './proofs/traffic-paths.mjs'
+import { wordpressClaims } from './proofs/wordpress.mjs'
 import { translate } from './proofs/translate.mjs'
 
 const obligations = new Map(rules.map(({ name, id = name, ensures }) => [id, ensures.length]))
@@ -58,7 +59,7 @@ const refinements = scalarClaims(program, rules)
 console.log(`[prove] ${refinements.length} JS numeric refinements`)
 const claims = [
   ...contentClaims(), ...dashboardModeClaims(), ...dictionaryClaims(), ...dispatchClaims(), ...domClaims(), ...domainClaims(), ...exactSumClaims(), ...mismatchClaims(), ...modelKeyClaims(), ...numberClaims(), ...orderClaims(), ...refinements,
-  ...readClaims(), ...referralClaims(), ...sweepOrderClaims(), ...trafficPathClaims(), ...trafficCursorClaims(),
+  ...readClaims(), ...referralClaims(), ...sweepOrderClaims(), ...trafficPathClaims(), ...trafficCursorClaims(), ...wordpressClaims(),
 ]
 const compiler = fileURLToPath(new URL('../node_modules/lemmascript/tools/dist/lsc.js', import.meta.url))
 const cores = availableParallelism()
