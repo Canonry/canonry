@@ -225,7 +225,10 @@ final class Plugin {
      * fall back to RETENTION_DEFAULT.
      */
     public static function retentionDays(): int {
-        $raw = get_option(self::RETENTION_OPTION, null);
+        return self::normalizeRetention(get_option(self::RETENTION_OPTION, null));
+    }
+
+    public static function normalizeRetention($raw): int {
         if ($raw === null || $raw === '' || !is_numeric($raw)) {
             return self::RETENTION_DEFAULT;
         }
