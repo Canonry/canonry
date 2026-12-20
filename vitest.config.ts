@@ -150,25 +150,42 @@ function nodeProjects(name: string, root: string) {
   ]
 }
 
+const budgetReport = process.env.CANONRY_TEST_BUDGET_REPORT
+let shard = { index: 1, count: 1 }
+
 export default defineConfig({
   test: {
     // Share Node bytecode across local forks. Preserve CI's shard cache and
     // Node's NODE_DISABLE_COMPILE_CACHE opt-out. Vitest disables it for coverage.
     env: { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE ?? path.resolve(import.meta.dirname, '.tmp/test-compilation/node') },
     reporters: [...configDefaults.reporters, {
+      onInit(vitest) {
+        if (vitest.config.shard) shard = vitest.config.shard
+      },
       onTestRunStart(specs) {
         assertReviewedForks(import.meta.dirname, specs)
       },
       onTestRunEnd(modules) {
-        if (modules.length < 10 && process.env.CANONRY_TEST_TIMINGS !== '1') return
+        if (!budgetReport && modules.length < 10 && process.env.CANONRY_TEST_TIMINGS !== '1') return
         const timings = modules.map(file => {
           const { duration, collectDuration, setupDuration, environmentSetupDuration, prepareDuration, workerId } = file.diagnostic()
           const total = duration + collectDuration + setupDuration + environmentSetupDuration + prepareDuration
+          const { pool, isolate } = file.project.config
+          const meta = file.meta()
           return {
-            file: path.relative(import.meta.dirname, file.moduleId), project: file.project.name, workerId,
+            file: path.relative(import.meta.dirname, file.moduleId).split(path.sep).join('/'),
+            project: file.project.name, workerId,
+            tests: Array.from(file.children.allTests()).length,
+            isolated: pool === 'vmForks' || (pool === 'forks' && isolate),
+            cpuSeconds: 'canonryCpuSeconds' in meta ? meta.canonryCpuSeconds : 0,
             total, duration, collectDuration, setupDuration, environmentSetupDuration, prepareDuration,
           }
         }).sort((a, b) => b.total - a.total)
+        // A shard reports observations only. The parent validates complete
+        // runs, grouped by Node version, after Vitest has exited successfully.
+        if (budgetReport) {
+          fs.writeFileSync(budgetReport, JSON.stringify({ node: process.versions.node, shard, files: timings }))
+        }
         if (process.env.CANONRY_TEST_TIMINGS === '1') {
           const dir = path.resolve(import.meta.dirname, '.tmp/ci-local')
           fs.mkdirSync(dir, { recursive: true })

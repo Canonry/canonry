@@ -51,6 +51,10 @@ import path from 'node:path'
 import { afterAll, inject, vi } from 'vitest'
 import { replayingMigrate } from './migrated-database.js'
 
+// Each fork executes one file at a time. Count worker CPU through teardown,
+// excluding time asleep and work done by the parent Vitest process.
+const cpuStart = process.cpuUsage()
+
 interface WorkerStart {
   env: NodeJS.ProcessEnv
   cwd: string
@@ -153,7 +157,8 @@ process.env.USERPROFILE = testHome
 // machine. After hooks run in reverse order, so the test file's own afterAll
 // hooks, which close its servers and databases, have run by then. A
 // CANONRY_CONFIG_DIR set before this file ran is never in the list.
-afterAll(() => {
+// oxlint-disable-next-line no-empty-pattern -- Vitest requires destructuring even when only the suite argument is used.
+afterAll(({}, suite) => {
   for (const dir of throwawayDirs) {
     try {
       fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 })
@@ -162,6 +167,8 @@ afterAll(() => {
       // may hold a file open. Leaving the directory is better than failing.
     }
   }
+  const { user, system } = process.cpuUsage(cpuStart)
+  Object.assign(suite.meta, { canonryCpuSeconds: (user + system) / 1e6 })
 })
 
 // Keep Corepack's download cache outside the temporary home.
