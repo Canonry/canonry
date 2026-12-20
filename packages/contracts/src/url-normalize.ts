@@ -387,7 +387,8 @@ export function isSitemapOwnedByProperty(sitemapUrl: string, propertyId: string,
   }
 
   if (/^\d+$/.test(propertyId)) {
-    return hostOf(sitemap.hostname) === hostOf(canonicalDomain)
+    const projectHost = hostOf(canonicalDomain)
+    return !!projectHost && hostOf(sitemap.hostname) === projectHost
   }
 
   try {
