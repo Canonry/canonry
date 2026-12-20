@@ -7,10 +7,12 @@ import { fileURLToPath } from 'node:url'
 import { aggregationProof } from './proofs/aggregation.mjs'
 import { verifyCatalog } from './proofs/catalog.mjs'
 import { contentClaims } from './proofs/content.mjs'
+import { countSites } from './proofs/count-sites.mjs'
 import { dafny } from './proofs/dafny.mjs'
 import { dashboardModeClaims } from './proofs/dashboard-mode.mjs'
 import { domClaims } from './proofs/dom.mjs'
 import { scalarClaims } from './proofs/ecmascript.mjs'
+import { exactSumClaims } from './proofs/exact-sums.mjs'
 import { healthProof } from './proofs/health.mjs'
 import { lexicalProof } from './proofs/lexical-order.mjs'
 import { locationHistoryProof } from './proofs/location-history.mjs'
@@ -21,6 +23,7 @@ import { modelKeyClaims } from './proofs/model-key.mjs'
 import { movementLemmas, movementProof } from './proofs/movement.mjs'
 import { numberClaims } from './proofs/numbers.mjs'
 import { orderClaims } from './proofs/order.mjs'
+import { planPresenceProof } from './proofs/plan-presence.mjs'
 import { providerTotalsLemmas, providerTotalsProof } from './proofs/provider-totals.mjs'
 import { readClaims } from './proofs/reads.mjs'
 import { referralClaims } from './proofs/referrals.mjs'
@@ -29,6 +32,8 @@ import { slotProof } from './proofs/slots.mjs'
 import { proveEquivalences } from './proofs/smt.mjs'
 import { rules } from './proofs/rules.mjs'
 import { streakProof } from './proofs/streak.mjs'
+import { streamSizeProof } from './proofs/stream-size.mjs'
+import { sumSites } from './proofs/sum-sites.mjs'
 import { sweepOrderClaims } from './proofs/sweep-order.mjs'
 import { trafficCursorClaims } from './proofs/traffic-cursors.mjs'
 import { transitionProof } from './proofs/transitions.mjs'
@@ -46,7 +51,7 @@ const verifier = dafny()
 const refinements = scalarClaims(program, rules)
 console.log(`[prove] ${refinements.length} JS numeric refinements`)
 const claims = [
-  ...contentClaims(), ...dashboardModeClaims(), ...domClaims(), ...modelKeyClaims(), ...numberClaims(), ...orderClaims(), ...refinements,
+  ...contentClaims(), ...dashboardModeClaims(), ...domClaims(), ...exactSumClaims(), ...modelKeyClaims(), ...numberClaims(), ...orderClaims(), ...refinements,
   ...readClaims(), ...referralClaims(), ...sweepOrderClaims(), ...trafficPathClaims(), ...trafficCursorClaims(),
 ]
 const compiler = fileURLToPath(new URL('../node_modules/lemmascript/tools/dist/lsc.js', import.meta.url))
@@ -67,11 +72,18 @@ async function proveHistories(cwd) {
   writeFileSync(join(cwd, 'rules.ts'), program)
   await run(process.execPath, [compiler, 'gen', '--backend=dafny', 'rules.ts'], cwd)
   const lexical = lexicalProof()
+  const sums = sumSites()
+  const counts = countSites()
+  assert.ok(sums.length && counts.length, 'Missing production folds')
+  console.log(`[prove] ${sums.length} sum projections and ${counts.length} filter counts`)
   const histories = [
+    readFileSync(new URL('./proofs/array-folds.dfy', import.meta.url), 'utf8'),
+    streamSizeProof(), planPresenceProof(),
     aggregationProof(), healthProof(), lexical.program, locationHistoryProof(), metricsProof(), modelHistoryProof(),
     mentionProof(), movementProof(), providerTotalsProof(), slotProof(), streakProof(), transitionProof(), rivalProof(),
   ].join('\n')
   const inductive = [
+    'OrderedReduction<T>', 'ProjectionAppend', 'ExactReduction', 'FilteredLength', 'StreamByteLimits', 'PlanPresence',
     'CitationHistories', 'IndependentSignals', 'QueryHistories', 'ConsecutiveRuns', 'RunReduction', 'AppendGapRow', 'GapRows', 'GapPublication', 'DuplicateAnswers', 'QueryTotals', 'MapReduction', 'GaugeInputs',
     'HealthPairCounts', 'HealthPartition', 'HealthProviderTotals', 'HealthRates', 'HealthTrends',
     'SlotIdentity', 'SlotEvidence', 'SlotPartition',
@@ -88,7 +100,7 @@ async function proveHistories(cwd) {
   }
   const proof = readFileSync(join(cwd, 'rules.dfy'), 'utf8') + histories
   writeFileSync(join(cwd, 'rules.dfy'), proof)
-  console.log(`[prove] ${inductive.length} history, ordering and signal lemmas`)
+  console.log(`[prove] ${inductive.length} aggregation, ordering and history lemmas`)
   // LemmaScript proves expression functions with a companion lemma. Switch
   // statements compile to a method with the contract on the method itself.
   const blocks = proof.split(/\n(?=(?:lemma|method|function|datatype) )/)

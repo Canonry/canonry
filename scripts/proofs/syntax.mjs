@@ -36,3 +36,25 @@ export function binary(node, expression) {
   assert.ok(op)
   return '(' + expression(node.left) + ' ' + op + ' ' + expression(node.right) + ')'
 }
+
+// The symbols supplied by the contracts package or module-level constants
+// must actually be the ones in scope, including inside anonymous callbacks.
+const bindings = new WeakMap()
+export function declarations(tree) {
+  if (bindings.has(tree)) return bindings.get(tree)
+  const names = new Map()
+  function visit(node) {
+    if (node.name && ts.isIdentifier(node.name)
+      && (ts.isBindingElement(node) || ts.isVariableDeclaration(node) || ts.isParameterDeclaration(node)
+        || ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) || ts.isClassDeclaration(node)
+        || ts.isClassExpression(node) || ts.isEnumDeclaration(node) || ts.isImportSpecifier(node)
+        || ts.isImportClause(node) || ts.isNamespaceImport(node) || ts.isImportEqualsDeclaration(node))) {
+      const key = name(node.name)
+      names.set(key, (names.get(key) ?? 0) + 1)
+    }
+    node.forEachChild(visit)
+  }
+  visit(tree)
+  bindings.set(tree, names)
+  return names
+}

@@ -8,6 +8,7 @@ import * as ts from 'typescript/ast'
 import { API } from 'typescript/sync'
 import { verifyClient } from './client.mjs'
 import { contentRules } from './content.mjs'
+import { countSites } from './count-sites.mjs'
 import { dashboardModeRules } from './dashboard-mode.mjs'
 import { scalarClaims } from './ecmascript.mjs'
 import { healthRules } from './health.mjs'
@@ -21,6 +22,8 @@ import { providerTotalsRules } from './provider-totals.mjs'
 import { rivalRules } from './rivals.mjs'
 import { rules } from './rules.mjs'
 import { slotRules } from './slots.mjs'
+import { rawStorage } from './stream-size.mjs'
+import { sumSites } from './sum-sites.mjs'
 import { transitionRules } from './transitions.mjs'
 import { translate } from './translate.mjs'
 
@@ -42,6 +45,7 @@ register(movementRules, 'history')
 register(providerTotalsRules, 'history')
 register(rivalRules, 'history')
 register(slotRules, 'slots')
+register([rawStorage], 'stream-bytes')
 register(transitionRules, 'history')
 register(numberRules, 'binary64')
 register(orderRules, 'order')
@@ -62,6 +66,14 @@ register([
 // this checkout. An unrelated callback on the same line must stay unmarked.
 const { clients, operations } = verifyClient()
 const comparisons = new Map(lexicalSites().map(({ file, start, keys }) => [file + '#' + start, keys]))
+const folds = new Map()
+for (const [model, sites] of [['sum', sumSites()], ['count', countSites()]]) {
+  for (const { file, start, ...fields } of sites) {
+    const key = file + '#' + start
+    assert.ok(!folds.has(key), 'Duplicate fold in ' + file)
+    folds.set(key, { model, ...fields })
+  }
+}
 const handlers = new Map(Array.from(verifyMcp(clients), ([tool, { file, start }]) => [file + '#' + start, tool]))
 function describe(tree, file) {
   const bodies = []
@@ -75,6 +87,11 @@ function describe(tree, file) {
       const handlerKey = file + '#' + node.getStart(tree)
       const tool = handlers.get(handlerKey)
       const ordering = comparisons.get(handlerKey)
+      const fold = folds.get(handlerKey)
+      if (fold) {
+        folds.delete(handlerKey)
+        models.push(fold.model)
+      }
       if (ordering) {
         comparisons.delete(handlerKey)
         models.push('lexical-order')
@@ -92,7 +109,7 @@ function describe(tree, file) {
         && ts.isVariableDeclaration(node.parent) && node.parent.initializer === node && operations.delete(name)) {
         models.push('sdk-request')
       }
-      bodies.push({ line, name, kind: ts.SyntaxKind[node.kind], models, ...(ordering ? { ordering } : {}) })
+      bodies.push({ line, name, kind: ts.SyntaxKind[node.kind], models, ...(ordering ? { ordering } : {}), ...(fold ? { fold } : {}) })
     }
     node.forEachChild(visit)
   }
@@ -123,6 +140,7 @@ try {
 assert.deepEqual([...registered.keys()], [], 'Missing registered function bodies')
 assert.equal(clients.size + handlers.size + operations.size, 0, 'Missing registered dispatch bodies')
 assert.equal(comparisons.size, 0, 'Missing registered sort callbacks')
+assert.equal(folds.size, 0, 'Missing registered array folds')
 const bodies = files.flatMap(file => file.bodies ?? [])
 const summary = {
   files: files.length,

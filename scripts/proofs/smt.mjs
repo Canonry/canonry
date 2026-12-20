@@ -32,7 +32,7 @@ export async function proveEquivalences(dafny, claims, cwd) {
     names.add(name)
     const declarations = Object.entries(variables).map(([symbol, type]) => {
       assert.match(symbol, /^[a-z]\w*$/i)
-      assert.ok(['String', 'Int', 'Bool', 'Float64'].includes(type))
+      assert.ok(['String', 'Int', 'Bool', 'Float64', '(_ BitVec 54)'].includes(type))
       return `(declare-const ${symbol} ${type})`
     })
     return [

@@ -198,8 +198,11 @@ after normalization. For any valid manifest and any sequence of snapshot
 keys, recorded and missing slots partition the manifest. A complete planned
 run has exactly one row per expected key. A duplicate, unexpected key or
 unbound row disqualifies it even if every expected key is present.
-These checks trust standard string normalization, JSON tuples and Map/Set
-semantics. SQLite reads, damaged manifests and fill jobs keep runtime tests.
+The [plan presence check](../scripts/proofs/plan-presence.mjs) compares the SQL
+predicate with the runner's first branches. Only a run with both fields null
+can use the live query set. One field alone fails before the manifest parser.
+These checks trust SQL null preservation, standard string normalization,
+JSON tuples and Map/Set semantics. SQLite reads, damaged manifests and fill jobs keep runtime tests.
 
 The [model key checks](../scripts/proofs/model-key.mjs) follow the provider
 and nullable model into scores, trends and timeline groups. They check the
@@ -216,6 +219,24 @@ compare equal, swapping operands reverses the sign and ties are transitive.
 This assumes finite numeric keys, stable projections and a fixed ordering
 for the active locale. Check the choice of keys and their directions against
 the business rule separately. The JSON inventory shows each extracted order.
+
+The [array proofs](../scripts/proofs/array-folds.dfy) assume dense arrays,
+stable records and ordinary JS built-ins. [Count predicates](../scripts/proofs/count-sites.mjs)
+are checked over partitions of their typed inputs. Each matching position
+contributes once, even for duplicate values. [Sum checks](../scripts/proofs/sum-sites.mjs)
+bind the named population, metric projection, fallback and operand order to
+the source. Each reduction keeps the original left-to-right order. Z3 checks
+binary64 representability for safe integer addition. Exact mathematical totals
+require safe integer inputs and **every** prefix sum to stay safe. Fractional
+totals retain JS rounding. Test the actual selection of rows, missing data
+and publication of results at their owners.
+
+The [response size check](../scripts/proofs/stream-size.mjs) counts bytes in
+chunks returned by the JSON and event stream readers, including framing and
+partial UTF-8 data on interrupted streams. The read limit is 8 MiB. Raw data
+over 1 MiB gets a marker with the byte count. These bounds apply to received
+payloads. The stored JSON can have a different encoded size. Retry, decoding,
+provider behavior and storage still need runtime coverage.
 
 The [dashboard proofs](../scripts/proofs/dom.mjs) follow the rendered JSX
 disabled conditions through account and API-key permissions, the shared
