@@ -27,7 +27,7 @@ import type {
   SettingsVm,
 } from './view-models.js'
 import { mapInsightDtosToVms } from './mappers/insight-mapper.js'
-import { addEvidenceAnswer, type EvidenceSlot } from './lib/evidence-slot.js'
+import { addEvidenceAnswer, consensusModel, type EvidenceSlot } from './lib/evidence-slot.js'
 import { mentionDisplayStatus, mentionDisplayTransition } from './lib/mention-display-status.js'
 import { formatSweepInstant } from './lib/format-helpers.js'
 
@@ -358,7 +358,7 @@ export function buildEvidenceFromTimeline(
           if (scope === 'latest' && slot && !runHistory.length) {
             const { runId, createdAt } = slot.answer
             runHistory.push({
-              runId, location, model, citationState: slot.citationState,
+              runId, location, model: slot.historyModel, citationState: slot.citationState,
               createdAt: latestRunDetails.find(run => run.id === runId)?.createdAt ?? createdAt,
               ...assessment,
             })
@@ -461,12 +461,6 @@ export function buildEvidenceFromTimeline(
   }
 
   return results
-}
-
-// Undefined is an empty slot. A missing model or a disagreement leaves
-// the combined provider point unattributed, regardless of execution order.
-function consensusModel(prior: string | null | undefined, next: string | null): string | null {
-  return prior === undefined || prior === next ? next : null
 }
 
 function indexProviderModels(entry: ApiTimelineEntry, provider: string) {

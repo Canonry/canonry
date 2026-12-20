@@ -1534,6 +1534,7 @@ test('the latest completed sweep\'s answer keeps its own state when cancelled ru
     latestRunDetails: [{ ...okRun, snapshots: [
       { ...snapshot('run_ok', 0, true, '2026-09-01T00:00:10Z'), answerMentioned: undefined, visibilityState: 'not-visible' },
       snapshot('run_ok', 1, false, '2026-09-01T00:00:10Z'),
+      { ...snapshot('run_ok', 1, false, '2026-09-01T00:00:10Z'), id: 'alternative', model: 'another' },
     ] }],
     previousRunDetails: [],
   }
@@ -1541,6 +1542,7 @@ test('the latest completed sweep\'s answer keeps its own state when cancelled ru
   const embedded = buildProjectCommandCenter(data, 'latest')
   expect(embedded.visibilityEvidence.map(row => row.runHistory.map(point => point.runId))).toEqual([['run_ok'], ['run_ok']])
 
+  expect(embedded.visibilityEvidence.map(row => row.runHistory[0]?.model)).toEqual(['gpt-5', null])
   expect(embedded.visibilityEvidence[0]).toMatchObject({
     mentionState: 'mentioned', runHistory: [{ mentionState: 'mentioned' }],
     visibilityChangeLabel: 'Mentioned in the latest check',

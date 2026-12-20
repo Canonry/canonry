@@ -5,8 +5,15 @@ import { mentionDisplayStatus, type MentionDisplayStatus } from './mention-displ
 
 export interface EvidenceSlot {
   answer: ApiSnapshot
+  historyModel: string | null
   mergedSources?: MergedAnswerSources[]
   citationState: ApiSnapshot['citationState']
+}
+
+// Undefined is an empty slot. A missing model or a disagreement leaves
+// the combined provider point unattributed, regardless of execution order.
+export function consensusModel(prior: string | null | undefined, next: string | null): string | null {
+  return prior === undefined || prior === next ? next : null
 }
 
 function preferIncomingAnswer(previous: MentionDisplayStatus, incoming: MentionDisplayStatus): boolean {
@@ -19,11 +26,12 @@ function preferIncomingAnswer(previous: MentionDisplayStatus, incoming: MentionD
 // Match the timeline's mention representative. The citation belongs to the
 // whole slot and must never be written onto the selected answer.
 export function addEvidenceAnswer(slot: EvidenceSlot | undefined, answer: ApiSnapshot): EvidenceSlot {
-  if (!slot || slot.answer.runId !== answer.runId) return { answer, citationState: answer.citationState }
+  if (!slot || slot.answer.runId !== answer.runId) return { answer, historyModel: answer.model ?? null, citationState: answer.citationState }
   const incoming = preferIncomingAnswer(mentionDisplayStatus(slot.answer), mentionDisplayStatus(answer))
   const other = incoming ? slot.answer : answer
-  const domains = other.citedDomains ?? []
-  const links = new Map<string, string | null | undefined>((other.groundingSources ?? []).map(source => [source.uri, source.title]))
+  const domains = Array.isArray(other.citedDomains) ? other.citedDomains : []
+  const sources = Array.isArray(other.groundingSources) ? other.groundingSources : []
+  const links = new Map<string, string | null | undefined>(sources.map(source => [source.uri, source.title]))
   for (const uri of other.citedUrls ?? []) {
     if (!links.has(uri)) links.set(uri, null)
   }
@@ -33,6 +41,7 @@ export function addEvidenceAnswer(slot: EvidenceSlot | undefined, answer: ApiSna
   }
   return {
     answer: incoming ? answer : slot.answer,
+    historyModel: consensusModel(slot.historyModel, answer.model ?? null),
     mergedSources,
     citationState: combineCitationStates([slot.citationState, answer.citationState])!,
   }
