@@ -6,6 +6,8 @@ import { globSync } from 'node:fs'
 import { resolve, sep } from 'node:path'
 import * as ts from 'typescript/ast'
 import { API } from 'typescript/sync'
+import { visibilityRules } from './aggregation.mjs'
+import { cacheBindings } from './sdk-cache.mjs'
 import { attributionRules } from './attribution.mjs'
 import { modelEvidenceRules } from './model-evidence.mjs'
 import { mismatchRules } from './model-mismatch.mjs'
@@ -45,6 +47,7 @@ const numeric = scalarClaims(await translate(rules), rules)
 for (const { rule, model } of numeric) register([rule], model)
 register(contentRules, 'content')
 register(healthRules, 'history')
+register(visibilityRules, 'history')
 register(mentionRules, 'history')
 register(movementRules, 'history')
 register(providerTotalsRules, 'history')
@@ -75,6 +78,12 @@ register([
 // Bind the extracted methods and anonymous handlers to the exact nodes in
 // this checkout. An unrelated callback on the same line must stay unmarked.
 const { clients, operations } = verifyClient()
+const cache = new Set()
+for (const { file, start } of cacheBindings(operations)) {
+  const key = file + '#' + start
+  assert.ok(!cache.has(key), 'Duplicate query binding ' + key)
+  cache.add(key)
+}
 const comparisons = new Map(lexicalSites().map(({ file, start, keys }) => [file + '#' + start, keys]))
 const folds = new Map()
 for (const [model, sites] of [['sum', sumSites()], ['count', countSites()]]) {
@@ -95,6 +104,7 @@ function describe(tree, file) {
       const models = declaration ? registered.get(key) ?? [] : []
       if (models.length) registered.delete(key)
       const handlerKey = file + '#' + node.getStart(tree)
+      if (cache.delete(handlerKey)) models.push('sdk-cache')
       const tool = handlers.get(handlerKey)
       const ordering = comparisons.get(handlerKey)
       const fold = folds.get(handlerKey)
@@ -149,6 +159,7 @@ try {
 }
 assert.deepEqual([...registered.keys()], [], 'Missing registered function bodies')
 assert.equal(clients.size + handlers.size + operations.size, 0, 'Missing registered dispatch bodies')
+assert.equal(cache.size, 0, 'Missing generated query bindings')
 assert.equal(comparisons.size, 0, 'Missing registered sort callbacks')
 assert.equal(folds.size, 0, 'Missing registered array folds')
 const bodies = files.flatMap(file => file.bodies ?? [])

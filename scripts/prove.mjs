@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { availableParallelism, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { aggregationProof } from './proofs/aggregation.mjs'
+import { aggregationProof, visibilityLemmas } from './proofs/aggregation.mjs'
 import { attributionLemmas, attributionProof } from './proofs/attribution.mjs'
 import { verifyCatalog } from './proofs/catalog.mjs'
 import { contentClaims } from './proofs/content.mjs'
@@ -13,6 +13,7 @@ import { dafny } from './proofs/dafny.mjs'
 import { dashboardModeClaims } from './proofs/dashboard-mode.mjs'
 import { dictionaryClaims } from './proofs/dictionary.mjs'
 import { dispatchClaims } from './proofs/dispatch.mjs'
+import { domainClaims } from './proofs/domains.mjs'
 import { domClaims } from './proofs/dom.mjs'
 import { scalarClaims } from './proofs/ecmascript.mjs'
 import { exactSumClaims } from './proofs/exact-sums.mjs'
@@ -56,7 +57,7 @@ const verifier = dafny()
 const refinements = scalarClaims(program, rules)
 console.log(`[prove] ${refinements.length} JS numeric refinements`)
 const claims = [
-  ...contentClaims(), ...dashboardModeClaims(), ...dictionaryClaims(), ...dispatchClaims(), ...domClaims(), ...exactSumClaims(), ...mismatchClaims(), ...modelKeyClaims(), ...numberClaims(), ...orderClaims(), ...refinements,
+  ...contentClaims(), ...dashboardModeClaims(), ...dictionaryClaims(), ...dispatchClaims(), ...domClaims(), ...domainClaims(), ...exactSumClaims(), ...mismatchClaims(), ...modelKeyClaims(), ...numberClaims(), ...orderClaims(), ...refinements,
   ...readClaims(), ...referralClaims(), ...sweepOrderClaims(), ...trafficPathClaims(), ...trafficCursorClaims(),
 ]
 const compiler = fileURLToPath(new URL('../node_modules/lemmascript/tools/dist/lsc.js', import.meta.url))
@@ -93,7 +94,7 @@ async function proveHistories(cwd) {
     'HealthPairCounts', 'HealthPartition', 'HealthProviderTotals', 'HealthRates', 'HealthTrends',
     'SlotIdentity', 'SlotEvidence', 'SlotPartition',
     ...attributionLemmas, ...modelEvidenceLemmas,
-    ...lexical.lemmas, ...mentionLemmas, ...movementLemmas, ...providerTotalsLemmas, ...rivalLemmas,
+    ...visibilityLemmas, ...lexical.lemmas, ...mentionLemmas, ...movementLemmas, ...providerTotalsLemmas, ...rivalLemmas,
     'AnswerKeys', 'TransitionBaseline', 'CurrentCitations', 'CitationEvents', 'MarketIdentity',
     'TimelineBaselines', 'TimelinePoints', 'TimelineScopes', 'ModelBaselines', 'ModelChanges',
     'StreakPrefixes', 'CitationStreak', 'MentionStreak',

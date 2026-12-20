@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { buildOpenApiDocument } from '../../packages/api-routes/src/openapi.ts'
 import * as sdk from '../../packages/api-client-generated/src/generated/sdk.gen.ts'
 import { verifyClient } from './client.mjs'
+import { cacheBindings } from './sdk-cache.mjs'
 import { verifyMcp } from './mcp.mjs'
 import {
   LIVE_READ_OPERATIONS, READ_SEMANTIC_OPERATIONS, STORED_READ_OPERATIONS, WRITE_OPERATIONS,
@@ -90,6 +91,8 @@ export function verifyCatalog() {
     assert.equal(readOnlyKeyMaySend(normalized), allowed, key)
   }
   console.log(`[prove] Checked ${operations.size} HTTP operations and ${methods.size} SDK bindings`)
+  const cache = cacheBindings(methods)
+  console.log(`[prove] Checked ${cache.length} generated query and mutation bindings`)
   const { clients } = verifyClient(methods)
   const handlers = verifyMcp(clients)
   console.log(`[prove] Checked path bindings for ${clients.size} client methods and ${handlers.size} MCP handlers`)

@@ -135,6 +135,10 @@ unmeasured states, and the operands supplied to percentage and display
 functions. Rounding, formatting, source unions and ordering before grouping
 remain outside this proof.
 
+For visibility scores and gaps the same model verifies provider counts,
+partial-coverage warnings, tone and delta selection. Keep the wire-format
+and singular/plural text checks at the publication boundary.
+
 The [transition proofs](../scripts/proofs/transitions.dfy) fold every prior
 answer at both query and provider granularity. They check each current row's
 gain, loss, first citation, pickup, last URL and deduplication update. Location
@@ -271,6 +275,11 @@ mode. Unexpanded inputs are independent observations at render time. Native brow
 behavior, click handlers, re-render timing and server authorization remain
 separate concerns.
 
+The [contract checks](../scripts/proofs/domains.mjs) compare selected Zod
+string vocabularies, constant maps, defaults, subsets and discriminator
+partitions. They assume Zod's literal and enum membership semantics. They
+do not establish acceptance of a whole payload.
+
 The [HTTP catalog check](../scripts/proofs/catalog.mjs) enumerates every
 OpenAPI operation, checks its SDK method and route template (excluding event
 streams), and verifies that overlapping templates agree on access. It assumes
@@ -283,6 +292,12 @@ This is a finite check of the actual dispatch sites, given ordinary typed
 inputs. It trusts the GTM normalizers and the resolved notification row.
 Keep runtime checks for indirect protocols, defaults, payloads, errors,
 fallbacks, reachability, URL encoding, server registration and transport.
+
+The [generated helper checks](../scripts/proofs/sdk-cache.mjs) follow cache
+keys and dispatch from React Query into each SDK operation. A URL filter
+named `page` must survive pagination. They assume plain options and a nonempty
+override URL when supplied. Cache hashing, session boundaries and network
+behavior still require runtime checks.
 
 The SQL gate checks the predicates emitted by Drizzle. It asks Z3 for any
 row on which the query and the contract disagree. AI and social arrivals
