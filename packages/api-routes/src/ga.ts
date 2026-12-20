@@ -1833,8 +1833,10 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
     // Only an exact rolling-window aggregate can supply an un-dimensioned
     // denominator. `all` (including an omitted window) means full retained
     // history, so the latest sync summary must not silently narrow that read.
+    // Dates alone also resolve to `all`, but they name a calendar range, so
+    // like the window summary above they never take the summary's period.
     const denominatorRow = windowSummaryRow
-      ?? (range.window === 'all' && projectSummaryCoversAll ? projectSummaryRow : null)
+      ?? (range.window === 'all' && !range.explicitDates && projectSummaryCoversAll ? projectSummaryRow : null)
     const denominatorPeriod = denominatorRow?.periodStart && denominatorRow.periodEnd
       ? { startDate: denominatorRow.periodStart, endDate: denominatorRow.periodEnd }
       : null
