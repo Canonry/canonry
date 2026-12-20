@@ -745,6 +745,17 @@ describe('GA4 routes', () => {
     expect(body.periodStart).toBe('2026-02-19')
     expect(body.periodEnd).toBe('2026-03-20')
 
+    // Even when the sync covers every retained row, explicit dates take precedence.
+    const empty = await app.inject({
+      method: 'GET',
+      url: '/api/v1/projects/test-project/ga/traffic?startDate=2027-01-01&endDate=2027-01-31',
+    })
+    expect(empty.statusCode).toBe(200)
+    expect(empty.json()).toMatchObject({
+      periodStart: '2027-01-01', periodEnd: '2027-01-31', windowDays: 31,
+      totalSessions: 0, totalUsers: null, topPages: [], aiReferrals: [],
+    })
+
     credentials.delete('test-project')
   })
 
@@ -1514,16 +1525,6 @@ describe('GA4 routes', () => {
       expect(wideBody.socialSharePctDisplay).toBe('16.7%')
       expect(wideBody.aiSharePct).toBe(10)
       expect(wideBody.directSharePct).toBe(percentOf(wideBody.totalDirectSessions, wideBody.totalSessions))
-
-      // An empty calendar range must never inherit the last sync's dates or users.
-      const empty = await app.inject({
-        method: 'GET',
-        url: '/api/v1/projects/window-share/ga/traffic?startDate=2027-01-01&endDate=2027-01-31',
-      })
-      expect(empty.statusCode).toBe(200)
-      expect(empty.json()).toMatchObject({
-        periodStart: '2027-01-01', periodEnd: '2027-01-31', totalSessions: 0, totalUsers: null,
-      })
 
       // ---- All/omitted: full retained history, never the latest sync window ----
       const all = await app.inject({
