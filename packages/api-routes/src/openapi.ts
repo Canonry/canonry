@@ -1788,7 +1788,7 @@ const routeCatalog: OpenApiOperation[] = [
     tags: ['measurement-plans'],
     parameters: [
       nameParameter,
-      { name: 'compact', in: 'query', description: 'Byte-bounded whole-row page; omits optional heavy detail with explicit metadata. Default false for compatibility.', schema: { type: 'boolean' } },
+      { name: 'compact', in: 'query', description: 'Return whole rows within 18,000 UTF-16 code units of formatted JSON. Metadata identifies omitted details. Default false for compatibility.', schema: { type: 'boolean' } },
       { name: 'scope', in: 'query', required: true, description: 'Reporting scope. group is every query of the group\'s Properties; market is only the market\'s own queries.', schema: { type: 'string', enum: ['all', 'group', 'market', 'property'] } },
       { name: 'groupKey', in: 'query', description: 'Group stable key, required when scope is "group".', schema: stringSchema },
       { name: 'marketKey', in: 'query', description: 'Market stable key (a frozen reporting scope), required when scope is "market" and refused (400) with any other scope.', schema: stringSchema },
@@ -1919,7 +1919,7 @@ const routeCatalog: OpenApiOperation[] = [
     tags: ['measurement-plans'],
     parameters: [
       nameParameter,
-      { name: 'compact', in: 'query', description: 'Byte-bounded whole-row page of pageList, default weakest-properties. Other initial lists are bounded summaries. Default false for compatibility.', schema: { type: 'boolean' } },
+      { name: 'compact', in: 'query', description: 'Return whole rows of pageList (default weakest-properties) within 18,000 UTF-16 code units of formatted JSON. Other initial lists are bounded summaries. Default false for compatibility.', schema: { type: 'boolean' } },
       { name: 'cursor', in: 'query', description: 'nextCursor from the preceding compact page; keep every selection unchanged.', schema: stringSchema },
       { name: 'list', in: 'query', description: 'Compact page selection identity; enumerate this list only and omit sibling row lists. observed-names and cited-domains require answers=not-mentioned. Keep unchanged across cursors.', schema: { type: 'string', enum: ['weakest-properties', 'strongest-mentions', 'weakest-mentions', 'excluded-mentions', 'markets', 'observed-names', 'cited-domains'] } },
       { name: 'answers', in: 'query', description: 'Competitor evidence population. not-mentioned excludes every answer naming any targeted Property.', schema: { type: 'string', enum: ['all', 'not-mentioned'] } },
@@ -1928,7 +1928,7 @@ const routeCatalog: OpenApiOperation[] = [
       { name: 'provider', in: 'query', description: 'Restrict to one answer provider.', schema: stringSchema },
       { name: 'location', in: 'query', description: 'Restrict to one execution location label.', schema: stringSchema },
       { name: 'runId', in: 'query', description: 'Read this completed or partial active-revision run, including a named spot check.', schema: stringSchema },
-      { name: 'limit', in: 'query', description: 'Compact selected-list page size: auto-sized up to 50 by default; the byte budget may return fewer whole rows. Raw reads default to 4 Property rows and never cap markets.', schema: { type: 'integer', minimum: 1, maximum: 50 } },
+      { name: 'limit', in: 'query', description: 'Compact selected-list page size: auto-sized up to 50 by default; the formatted JSON limit may reduce the number of whole rows. Raw reads default to 4 Property rows and never cap markets.', schema: { type: 'integer', minimum: 1, maximum: 50 } },
       { name: 'includeNestedMarkets', in: 'query', description: 'Return every market in scope at every level. Defaults to false: one level (every top-level market, or every direct child of the selected group).', schema: { type: 'boolean' } },
     ],
     responses: {
