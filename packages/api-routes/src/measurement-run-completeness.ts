@@ -14,9 +14,10 @@
  * existing behaviour changes.
  */
 
-import { eq } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull } from 'drizzle-orm'
 import { measurementSlotKey, parseMeasurementRunManifestV1 } from '@canonry/canonry-contracts'
 import { querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
+import { chunks } from './keyed-visitor-state.js'
 
 export interface MeasurementRunCompleteness {
   /** Whether this run measured a published plan at all. */
@@ -59,11 +60,18 @@ export { measurementSlotKey }
  */
 export function measurementRunSlotState(db: DatabaseClient, runId: string): MeasurementRunSlotState {
   const run = db.select({ manifest: runs.measurementManifest }).from(runs).where(eq(runs.id, runId)).get()
-  if (!run?.manifest) return { planned: false, readable: true, expected: [], missing: [], executed: 0, hasUnboundSnapshot: false }
+  if (run?.manifest == null) return { planned: false, readable: true, expected: [], missing: [], executed: 0, hasUnboundSnapshot: false }
 
+  const rows = db.select(slotColumns).from(querySnapshots).where(eq(querySnapshots.runId, runId)).all()
+  return slotState(run.manifest, rows)
+}
+
+const slotColumns = { executionId: querySnapshots.measurementExecutionId, provider: querySnapshots.provider }
+
+function slotState(manifest: unknown, rows: readonly { executionId: string | null; provider: string }[]): MeasurementRunSlotState {
   const expected = new Map<string, MeasurementRunSlot>()
   try {
-    for (const slot of parseMeasurementRunManifestV1(run.manifest).expectedSlots) {
+    for (const slot of parseMeasurementRunManifestV1(manifest).expectedSlots) {
       const provider = slot.provider.trim().toLocaleLowerCase('en')
       expected.set(measurementSlotKey(slot.executionId, provider), {
         executionId: slot.executionId,
@@ -82,8 +90,6 @@ export function measurementRunSlotState(db: DatabaseClient, runId: string): Meas
   // identity instead, so a slot only counts once it is actually filled. Rows
   // with no execution id predate plan execution and cannot be attributed to
   // any slot.
-  const rows = db.select({ executionId: querySnapshots.measurementExecutionId, provider: querySnapshots.provider })
-    .from(querySnapshots).where(eq(querySnapshots.runId, runId)).all()
   const recorded = new Set<string>()
   let hasUnboundSnapshot = false
   for (const row of rows) {
@@ -107,13 +113,48 @@ export function measurementRunSlotState(db: DatabaseClient, runId: string): Meas
 }
 
 export function measurementRunCompleteness(db: DatabaseClient, runId: string): MeasurementRunCompleteness {
-  const state = measurementRunSlotState(db, runId)
-  if (!state.planned) return { planned: false, executed: 0, expected: 0, complete: true }
-  if (!state.readable) return { planned: true, executed: 0, expected: 0, complete: false }
+  return completeness(measurementRunSlotState(db, runId))
+}
+
+function isCompleteMeasurement(planned: boolean, readable: boolean, missingSlots: number, hasUnboundSnapshot: boolean): boolean {
+  return !planned || (readable && missingSlots === 0 && !hasUnboundSnapshot)
+}
+
+function completeness(state: MeasurementRunSlotState): MeasurementRunCompleteness {
   return {
-    planned: true,
+    planned: state.planned,
     executed: state.executed,
     expected: state.expected.length,
-    complete: state.missing.length === 0 && !state.hasUnboundSnapshot,
+    complete: isCompleteMeasurement(state.planned, state.readable, state.missing.length, state.hasUnboundSnapshot),
   }
+}
+
+/** Read manifests and slot identities in bounded batches, never answer bodies.
+ * Planless runs have no frozen denominator and need no snapshot read. */
+export function incompleteMeasurementRuns(db: DatabaseClient, runIds: readonly string[]): Set<string> {
+  const incomplete = new Set<string>()
+  for (const batch of chunks(runIds, 32)) {
+    const planned = db.select({ id: runs.id, manifest: runs.measurementManifest })
+      .from(runs)
+      .where(and(inArray(runs.id, batch), isNotNull(runs.measurementManifest)))
+      .all()
+    if (!planned.length) continue
+
+    const rows = db.select({ runId: querySnapshots.runId, ...slotColumns })
+      .from(querySnapshots)
+      .where(inArray(querySnapshots.runId, planned.map(run => run.id)))
+      .all()
+    const byRun = new Map<string, typeof rows>()
+    for (const row of rows) {
+      const group = byRun.get(row.runId)
+      if (group) group.push(row)
+      else byRun.set(row.runId, [row])
+    }
+    for (const run of planned) {
+      if (run.manifest === null) continue
+      const state = slotState(run.manifest, byRun.get(run.id) ?? [])
+      if (!completeness(state).complete) incomplete.add(run.id)
+    }
+  }
+  return incomplete
 }
