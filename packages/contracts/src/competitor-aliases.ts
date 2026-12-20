@@ -463,29 +463,29 @@ export function planCompetitorAliases(
       } else if (name.key.length < MIN_BRAND_ALIAS_KEY_LENGTH) {
         rejection = { domain: entry.domain, alias, reason: 'too-short' }
       } else {
+        const conflicts = conflictsFor(index, name, entry.explicit)
+        // A carried-over alias that a newly added domain overlaps blocks
+        // that add before a project rename or another stored list can
+        // displace the alias. Reject every such add, regardless of order.
+        const blockedAdds = entry.explicit ? [] : conflicts.filter(conflict => conflict.viaDomain && conflict.added)
+        if (blockedAdds.length > 0) {
+          for (const conflict of blockedAdds) {
+            rejected.push({
+              domain: conflict.domain,
+              alias,
+              reason: 'claimed-by-alias',
+              conflictsWith: entry.domain,
+              ...conflictingNameField(name, conflict.name),
+            })
+          }
+          // The stored alias stays as it was; the write fails.
+          kept.push(alias)
+          continue
+        }
         const claim = projectClaim(name)
         if (claim) {
           rejection = { domain: entry.domain, alias, reason: 'project-brand', ...conflictingNameField(name, claim) }
         } else {
-          const conflicts = conflictsFor(index, name, entry.explicit)
-          // A carried-over alias that a newly added domain overlaps blocks
-          // that add, even when the alias also overlaps a stored list, so the
-          // outcome never depends on which conflict is found first.
-          const blockedAdds = entry.explicit ? [] : conflicts.filter(conflict => conflict.viaDomain && conflict.added)
-          if (blockedAdds.length > 0) {
-            for (const conflict of blockedAdds) {
-              rejected.push({
-                domain: conflict.domain,
-                alias,
-                reason: 'claimed-by-alias',
-                conflictsWith: entry.domain,
-                ...conflictingNameField(name, conflict.name),
-              })
-            }
-            // The stored alias stays as it was; the write fails.
-            kept.push(alias)
-            continue
-          }
           const conflict = conflicts.at(0)
           if (conflict) {
             rejection = {

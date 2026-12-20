@@ -398,7 +398,7 @@ describe('planCompetitorAliases', () => {
     expect(plan.dropped).toEqual([])
   })
 
-  it('blocks an add the same way in every order, even when stored lists already overlap', () => {
+  it('blocks an add even when the project and other stored aliases claim the same name', () => {
     // Stored lists that overlap each other (written by an older build) and a
     // new domain that overlaps both: the add fails whichever conflict is
     // found first, and no curated alias is stripped.
@@ -408,7 +408,7 @@ describe('planCompetitorAliases', () => {
       { domain: 'tune.example', aliases: [], explicit: false, added: true },
     ]
     for (const order of permutations(entries)) {
-      const plan = planCompetitorAliases(order, NO_PROJECT)
+      const plan = planCompetitorAliases(order, { brandNames: ['Tune Collection'], domains: [] })
       expect([...plan.rejected].sort((a, b) => a.alias.localeCompare(b.alias)), order.map(entry => entry.domain).join()).toEqual([
         { domain: 'tune.example', alias: 'Tune', reason: 'claimed-by-alias', conflictsWith: 'qvx.example' },
         { domain: 'tune.example', alias: 'Tune Spoke', reason: 'claimed-by-alias', conflictsWith: 'wheelwright.example', conflictingName: 'tune' },
