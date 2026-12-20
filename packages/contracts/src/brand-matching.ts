@@ -7,6 +7,15 @@
  * does not match `price`. Similarity is not identity, so nothing here uses
  * edit distance or substrings.
  *
+ * A RAISED MARK IS ITS OWN WORD. Compatibility normalization writes `™` as
+ * `TM` and `¹` as `1` on the line, glued to the word before them, so `UPS™`
+ * read as the one word `upstm`, `Kia¹` as `kia1`, and neither named its
+ * brand. A run of raised characters (trademark and service mark signs,
+ * superscript digits and letters) is read as a word of its own instead
+ * (`compatibilityForm`), so both name their brand. Nothing is dropped: a
+ * name written with its mark (`Steady™`, a product named with an everyday
+ * word) still needs the mark, and `Vexlo²` still matches `Vexlo2`.
+ *
  * A FIXED LOCALE, deliberately. `undefined` resolves to whatever the host is
  * set to, which makes a KPI depend on the machine that computed it: the same
  * answer could segment one way on a laptop and another inside a container.
@@ -59,6 +68,54 @@ function foldAccents(value: string): string {
 }
 
 /**
+ * The raised characters NFKC writes on the line: the trademark and service
+ * mark signs (`™`, `℠`, and the raised MC, MD and MR signs) and superscript
+ * digits, signs and Latin letters (`¹`, `²`, `⁺`, `ⁿ`, `ᴾ`). That is every
+ * superscript compatibility form in Unicode except the ordinal indicators `ª`
+ * and `º`, which belong to their number (`1º`, `Nº5`), and the raised marks
+ * other scripts spell their words with (Georgian, Tifinagh, Cyrillic, and
+ * the CJK annotation marks). Subscripts (`H₂O`, `CO₂`) are not raised marks
+ * after a name; they stay as NFKC writes them.
+ */
+const RAISED = String.raw`\u00B2\u00B3\u00B9\u02B0-\u02B8\u02E0-\u02E4\u1D2C-\u1D2E\u1D30-\u1D3A\u1D3C-\u1D4D\u1D4F-\u1D61\u1D9B-\u1DBF\u2070\u2071\u2074-\u207F\u2120\u2122\u2C7D\uA770\uA7F2-\uA7F4\uA7F8\uA7F9\uAB5C-\uAB5F\uAB69\u{10781}-\u{10785}\u{10787}-\u{107B0}\u{107B2}-\u{107BA}\u{1F16A}-\u{1F16C}`
+
+/** A whole run of raised characters, with the marks written on them (`™️`). */
+const RAISED_RUN = new RegExp(`[${RAISED}][${RAISED}\\p{M}]*`, 'gu')
+
+/** Whether the text just before `lastIndex` is a letter or digit (with its marks). */
+const AFTER_LETTER_OR_DIGIT = /(?<=[\p{L}\p{N}]\p{M}*)/uy
+
+/**
+ * A cheap first look, over UTF-16 code units: true for every text holding a
+ * raised character, and for some that hold none (an emoji shares the first
+ * half of `🅪`'s pair). It runs over every answer, and one short class reads
+ * a text several times faster than the exact pattern, which needs Unicode
+ * mode.
+ */
+const MAY_HOLD_RAISED = /[\u00B2\u00B3\u00B9\u02B0-\u02E4\u1D2C-\u1DBF\u2070-\u207F\u2120\u2122\u2C7D\uA770-\uAB69\uD801\uD83C]/
+
+/**
+ * NFKC, with a `^` before each run of raised characters that follows a
+ * letter or digit, the way plain text writes a superscript (`x^2`). NFKC
+ * alone writes the run on the line, glued to the word before it (`UPS™` is
+ * `UPSTM`, `Kia¹` is `Kia1`). Set apart, the run is a word of its own and
+ * the name before it is whole. Every letter and digit stays where it was,
+ * so a name's key keeps its letters (`brandKeyFromText` joins the words):
+ * `Steady™` is still `steadytm`, and `Vexlo²` is still `vexlo2`. After
+ * anything else (a space, `_`, punctuation) a run is already apart from the
+ * word before it, and a `^` there could only change how the segmenter reads
+ * the punctuation.
+ */
+function compatibilityForm(value: string): string {
+  if (!MAY_HOLD_RAISED.test(value)) return value.normalize('NFKC')
+  const apart = value.replace(RAISED_RUN, (run: string, at: number) => {
+    AFTER_LETTER_OR_DIGIT.lastIndex = at
+    return AFTER_LETTER_OR_DIGIT.test(value) ? `^${run}` : run
+  })
+  return apart.normalize('NFKC')
+}
+
+/**
  * Fold presentation variants without changing spelling.
  *
  * ACCENTS ARE A PRESENTATION VARIANT, in the same family as `Vexlo-IQ` vs
@@ -75,7 +132,7 @@ function foldAccents(value: string): string {
  * widens what counts as the same SPELLING, never what counts as a similar one.
  */
 function normalizeForMatch(value: string): string {
-  return foldAccents(value.normalize('NFKC')).toLocaleLowerCase('en')
+  return foldAccents(compatibilityForm(value)).toLocaleLowerCase('en')
 }
 
 /** The word tokens of an already-normalized string. */
@@ -290,7 +347,7 @@ export function aliasOccurrencesAsWritten(
 ): Map<string, string[][]> {
   const found = new Map<string, string[][]>()
   if (!text || matcher.keys.size === 0) return found
-  const { runs, joiners } = wordRunsWithJoiners(foldAccents(text.normalize('NFKC')))
+  const { runs, joiners } = wordRunsWithJoiners(foldAccents(compatibilityForm(text)))
   const lower = runs.map(word => word.toLocaleLowerCase('en'))
   const writtenWords = (start: number, end: number): string[] => {
     const words: string[] = []
