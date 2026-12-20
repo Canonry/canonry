@@ -5,7 +5,7 @@ import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import * as ts from 'typescript/ast'
-import { API } from 'typescript/sync'
+import { proofSources } from './sources.mjs'
 
 function constantValue(value) {
   if (Array.isArray(value)) return '[' + value.map(constantValue).join(', ') + ']'
@@ -206,21 +206,13 @@ async function extract(tree, { file, name, id = name, ensures, output, constants
 }
 
 export async function translate(rules) {
-  const api = new API()
-  try {
-    const program = []
-    for (const rule of rules) {
-      const lease = api.createSourceFileFromFile(resolve(rule.file))
-      try {
-        program.push(await extract(lease.sourceFile, rule))
-      } catch (cause) {
-        throw new Error(`Cannot extract ${rule.file}#${rule.name}`, { cause })
-      } finally {
-        lease.dispose()
-      }
+  const program = []
+  for (const { tree, rule } of proofSources(rules)) {
+    try {
+      program.push(await extract(tree, rule))
+    } catch (cause) {
+      throw new Error(`Cannot extract ${rule.file}#${rule.name}`, { cause })
     }
-    return program.join('\n\n')
-  } finally {
-    api.close()
   }
+  return program.join('\n\n')
 }

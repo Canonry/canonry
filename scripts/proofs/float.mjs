@@ -3,9 +3,8 @@
 // infinities, signed zeros, NaN and round-to-nearest, ties-to-even.
 // Division is parametric in the operation on its two binary64 operands.
 import assert from 'node:assert/strict'
-import { resolve } from 'node:path'
 import * as ts from 'typescript/ast'
-import { API } from 'typescript/sync'
+import { proofSources } from './sources.mjs'
 import { RATIO_WIRE_DECIMALS, RatioUnits } from '../../packages/contracts/src/ratio-unit.ts'
 
 export function fp(number) {
@@ -126,19 +125,13 @@ function compile(tree, { name, file, constants = [], expected }) {
 }
 
 export function translateFloats(rules) {
-  const api = new API()
-  try {
-    return rules.map(rule => {
-      const lease = api.createSourceFileFromFile(resolve(rule.file))
-      try {
-        return compile(lease.sourceFile, rule)
-      } catch (cause) {
-        throw new Error('Cannot translate ' + rule.file + '#' + rule.name, { cause })
-      } finally {
-        lease.dispose()
-      }
-    })
-  } finally {
-    api.close()
+  const claims = []
+  for (const { tree, rule } of proofSources(rules)) {
+    try {
+      claims.push(compile(tree, rule))
+    } catch (cause) {
+      throw new Error('Cannot translate ' + rule.file + '#' + rule.name, { cause })
+    }
   }
+  return claims
 }
