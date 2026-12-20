@@ -20,6 +20,7 @@ import {
   countsAsMention,
   effectiveBrandNames,
   frozenSimpleQueryResolver,
+  integerInput,
   isCitationStateMeasured,
   matcherMatchesText,
   measurementV2UsageEdgeKey,
@@ -86,8 +87,8 @@ function observedCompetitorNames(values: readonly string[] | null | undefined): 
 function parseQuery(raw: Record<string, unknown>): VisibilityReportQuery {
   const candidate = {
     ...raw,
-    ...(raw.revision === undefined ? {} : { revision: Number(raw.revision) }),
-    ...(raw.limit === undefined ? {} : { limit: Number(raw.limit) }),
+    ...(raw.revision === undefined ? {} : { revision: integerInput(raw.revision) }),
+    ...(raw.limit === undefined ? {} : { limit: integerInput(raw.limit) }),
   }
   const parsed = visibilityReportQuerySchema.safeParse(candidate)
   if (!parsed.success) {

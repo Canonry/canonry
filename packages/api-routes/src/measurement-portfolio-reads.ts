@@ -32,6 +32,7 @@ import {
   findOwnedUrlPrefix,
   hostMatchesAnyDomain,
   hostOf,
+  integerInput,
   measurementChangesQuerySchema,
   measurementChangesResponseSchema,
   measurementDataQualityQuerySchema,
@@ -135,7 +136,7 @@ function parseLimitQuery<T>(
   schema: { safeParse: (value: unknown) => { success: true; data: T } | { success: false; error: { issues: unknown } } },
   message: string,
 ): T {
-  const candidate = { ...raw, ...(raw.limit === undefined ? {} : { limit: Number(raw.limit) }) }
+  const candidate = { ...raw, ...(raw.limit === undefined ? {} : { limit: integerInput(raw.limit) }) }
   const parsed = schema.safeParse(candidate)
   if (!parsed.success) throw validationError(message, { issues: parsed.error.issues })
   return parsed.data

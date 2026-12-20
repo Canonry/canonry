@@ -1164,9 +1164,16 @@ describe('visibility report hierarchy scopes', () => {
     expect(body.populations[0]!.summary).toEqual((before.body as VisibilityReportResponse).populations[0]!.summary)
     expect(body.scopeOptions.find(scope => scope.id === 'submarket')?.parentGroupIds).toEqual(['metro'])
 
-    const historical = await report('revision=1&scope=group&scopeKey=submarket&queryClass=non-brand')
+    const submarket = 'scope=group&scopeKey=submarket&queryClass=non-brand'
+    const historical = await report(`revision=1&limit=1&${submarket}`)
     expect(historical.status).toBe(200)
     expect((historical.body as VisibilityReportResponse).scopeOptions.find(scope => scope.id === 'submarket')?.parentGroupIds).toBeUndefined()
+
+    const rounded = await report(`revision=1.00000000000000001&limit=1.00000000000000001&${submarket}`)
+    expect(rounded).toMatchObject({
+      status: 400,
+      body: { error: { code: 'VALIDATION_ERROR', details: { issues: [{ path: ['revision'] }, { path: ['limit'] }] } } },
+    })
   })
 
   it('returns explicit frozen group parents and every property membership without inferred hierarchy', async () => {
