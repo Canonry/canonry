@@ -64,6 +64,8 @@ async function readErrorBody(response: Response): Promise<string | undefined> {
 }
 
 interface RequestedWindowBoundary {
+  floorMs: number
+  tail: string
   value: string
   timestampMs: number
 }
@@ -84,29 +86,44 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+// Match Rest::parseWindowBound's optional time, seconds and zone. The
+// canonical timestamp still goes through the shared calendar validator.
+const WORDPRESS_WINDOW_BOUND = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2})(?::(\d{2})(?:\.(\d+))?)?(?:Z|([+-]\d{2})(?::?(\d{2}))?)?)?$/i
+
 function parseRequestedBoundary(
   name: 'since' | 'until',
   value: string | undefined,
 ): RequestedWindowBoundary | undefined {
   if (value === undefined || value === '') return undefined
-  // The feed stores whole UTC milliseconds. An event at the truncated
-  // millisecond precedes a fractional bound for both >= since and < until.
-  const tail = /\.\d{3}0*[1-9]/.test(value)
-  // V8 can discard leading zeros when it parses long fractional parts.
-  const whole = value.replace(/(\.\d{3})\d+/, '$1')
-  const timestampMs = Date.parse(whole) + (tail ? 1 : 0)
-  if (!isIsoInstant(value) || !Number.isFinite(timestampMs)) {
-    throw new WordpressTrafficApiError(`${name} must be a valid ISO 8601 timestamp`, 400)
-  }
+  const invalid = () => new WordpressTrafficApiError(`${name} must be a valid ISO 8601 timestamp`, 400)
+  const match = WORDPRESS_WINDOW_BOUND.exec(value)
+  if (!match) throw invalid()
+  const [, date, time = '00:00', seconds = '00', fraction = '', offsetHours, offsetMinutes = '00'] = match
+  const zone = offsetHours === undefined ? 'Z' : `${offsetHours}:${offsetMinutes}`
+  // Limit Date.parse to three digits. Longer fractions can lose leading zeros in V8.
+  const whole = `${date}T${time}:${seconds}.${fraction.slice(0, 3).padEnd(3, '0')}${zone}`
+  const floorMs = Date.parse(whole)
+  if (!isIsoInstant(whole) || !Number.isFinite(floorMs)) throw invalid()
+
+  // Keep all significant sub-millisecond digits for exact ordering, even
+  // when both endpoints round up to the same millisecond on the feed.
+  let end = fraction.length
+  while (end > 3 && fraction[end - 1] === '0') end -= 1
+  const tail = fraction.slice(3, end)
+  const timestampMs = tail === '' ? floorMs : floorMs + 1
   const utc = new Date(timestampMs).toISOString()
   if (utc.length !== 24) throw new WordpressTrafficApiError(`${name} is outside the supported UTC date range`, 400)
-  return { value: utc, timestampMs }
+  return { floorMs, tail, value: utc, timestampMs }
+}
+
+function wordpressWindowIsOrdered(sinceMs: number, sinceTail: string, untilMs: number, untilTail: string): boolean {
+  return sinceMs < untilMs || (sinceMs === untilMs && sinceTail < untilTail)
 }
 
 function parseRequestedWindow(options: ListWordpressTrafficEventsOptions): RequestedWindow {
   const since = parseRequestedBoundary('since', options.since)
   const until = parseRequestedBoundary('until', options.until)
-  if (since && until && since.timestampMs >= until.timestampMs) {
+  if (since && until && !wordpressWindowIsOrdered(since.floorMs, since.tail, until.floorMs, until.tail)) {
     throw new WordpressTrafficApiError('since must be earlier than until', 400)
   }
   return { since, until }
