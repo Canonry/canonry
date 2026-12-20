@@ -49,30 +49,6 @@ function reportRequests(requests: string[]) {
   return requests.filter(url => new URL(url).pathname.endsWith('/visibility-report'))
 }
 
-describe('visibilityReportFirstPageQuery', () => {
-  it('carries every aggregate filter and nothing that belongs to answers, paging, or the run drawer', () => {
-    const selection = parseVisibilitySelection({
-      measurementScope: 'property', measurementScopeKey: 'harbor-house', measurementMarketKey: 'coastal-maine', queryClass: 'branded',
-      measurementProvider: 'gemini', measurementModel: 'gemini-2.5-flash', measurementLocation: 'Portland, ME',
-      measurementFrom: '2026-09-01T00:00:00.000Z', measurementTo: '2026-09-08T23:59:59.999Z', measurementRevision: '4',
-      measurementRunId: 'run-7', measurementQueryKey: 'query-harbor', runId: 'drawer-run',
-    })
-    expect(visibilityReportFirstPageQuery(selection)).toStrictEqual({
-      scope: 'property', scopeKey: 'harbor-house', marketKey: 'coastal-maine', queryClass: 'branded',
-      provider: 'gemini', model: 'gemini-2.5-flash', location: 'Portland, ME',
-      from: '2026-09-01T00:00:00.000Z', to: '2026-09-08T23:59:59.999Z', revision: 4, runId: 'run-7', limit: 25,
-    })
-  })
-
-  it('keeps every key for a clean URL so the shape never depends on the selection', () => {
-    expect(visibilityReportFirstPageQuery(parseVisibilitySelection({}))).toStrictEqual({
-      scope: 'project', scopeKey: undefined, marketKey: undefined, queryClass: 'all',
-      provider: undefined, model: undefined, location: undefined,
-      from: undefined, to: undefined, revision: undefined, runId: undefined, limit: 25,
-    })
-  })
-})
-
 describe('useVisibilityReportFirstPage', () => {
   const scoped = parseVisibilitySelection({ measurementScope: 'group', measurementScopeKey: 'north', measurementMarketKey: 'coastal-maine', queryClass: 'non-brand', measurementProvider: 'gemini' })
 

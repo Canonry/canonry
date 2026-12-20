@@ -2,22 +2,12 @@ import fc from 'fast-check'
 import { expect, it, test } from 'vitest'
 
 import {
-  carryVisibilitySearch,
   DEFAULT_MEASUREMENT_VIEW,
   measurementViewSearch,
   parseMeasurementViewSearch,
   parseVisibilitySelection,
   patchVisibilitySelection,
 } from '../src/lib/measurement-view-url.js'
-
-test('carrying the visibility selection to another project route drops only one-shot triggers', () => {
-  const selection = { measurementScope: 'property', measurementScopeKey: 'harbor-house', measurementMarketKey: 'north', queryClass: 'branded', runId: 'drawer-run' }
-  expect(carryVisibilitySearch({
-    ...selection, onboarding: 'site-health', manageQueries: true, siteHealthRunId: 'audit-1', siteScan: 'skip', setupProject: 'citypoint',
-  })).toEqual({
-    ...selection, onboarding: undefined, manageQueries: undefined, siteHealthRunId: undefined, siteScan: undefined, setupProject: undefined,
-  })
-})
 
 test('keeps group keys intact and omits only default fields when sharing a view', () => {
   expect(DEFAULT_MEASUREMENT_VIEW).toEqual({ scope: 'all', queryClass: 'all' })

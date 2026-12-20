@@ -3243,7 +3243,7 @@ test('a retired tracking scope is named in the row while the body keeps the reco
   const { page, router } = await renderScopeRoute('/projects/project_citypoint/queries?measurementScope=group&measurementScopeKey=retired-group', trackingRoute())
   expect(await page.findByText('This saved group filter is unavailable in the current measurement.')).toBeTruthy()
   const row = contextRow(page.container)
-  await waitFor(() => expect(row.querySelector('.project-context-scope')?.textContent).toBe(PROJECT_SCOPE_COPY.savedScopeUnavailable))
+  await waitFor(() => expect(row.querySelector('.project-context-scope')?.textContent).toBe('Saved scope unavailable'))
   expect(page.container.querySelector('.visibility-scope-trigger')).toBeNull()
   expect(within(row).queryByRole('button', { name: 'Show whole site' })).toBeNull()
 
