@@ -416,9 +416,10 @@ function conflictingNameField(alias: IdentityName, other: IdentityName): { confl
  * names the shorter one": "Tune" overlaps "Tune Spoke", "TuneSpoke" and the
  * domain label `tunespoke`. It deliberately also rejects joined-word
  * lookalikes ("Tune" and "Tuner"); the operator picks a longer alias. A project
- * name shorter than the alias floor, and a tracked domain label shorter than
- * the domain floor, conflict instead where the other name's whole written
- * words spell them, however joined (`foundIn`).
+ * name shorter than the alias floor, and a tracked domain label of exactly 3
+ * letters or digits, conflict instead where the other name's whole written
+ * words spell them, however joined (`foundIn`). A shorter label never
+ * conflicts: no reader counts it, only its written host.
  *
  * Rules per alias (after `normalizeCompetitorAliases`): at most
  * `COMPETITOR_ALIAS_MAX_LENGTH` characters; a brand key of at least
