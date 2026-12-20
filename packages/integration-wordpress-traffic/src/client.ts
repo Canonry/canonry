@@ -99,7 +99,7 @@ function parseRequestedBoundary(
   const match = WORDPRESS_WINDOW_BOUND.exec(value)
   if (!match) throw invalid()
   const [, date, time = '00:00', seconds = '00', fraction = '', offsetHours, offsetMinutes = '00'] = match
-  const zone = offsetHours === undefined ? 'Z' : `${offsetHours}:${offsetMinutes}`
+  const zone = offsetHours ? `${offsetHours}:${offsetMinutes}` : 'Z'
   // Limit Date.parse to three digits. Longer fractions can lose leading zeros in V8.
   const whole = `${date}T${time}:${seconds}.${fraction.slice(0, 3).padEnd(3, '0')}${zone}`
   const floorMs = Date.parse(whole)
