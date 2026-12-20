@@ -10,6 +10,7 @@ import {
   RunTriggers,
   resolveProviderModel,
   isProviderAvailable,
+  ownValue,
   providerConnectionName,
   type ProviderRouteFamily,
   type RunCapture,
@@ -111,7 +112,7 @@ export function newerFullSweep(db: DatabaseClient, run: Pick<RunRow, 'id' | 'pro
  * frozen slots decide for it; from the switch on it is always recorded.
  */
 function measuredOnRetiredModel(run: RunRow, provider: string, missing: readonly MeasurementRunSlot[]): boolean {
-  const recorded = run.measurementExecutionIdentity?.models[provider]
+  const recorded = ownValue(run.measurementExecutionIdentity?.models, provider)
   if (recorded !== undefined) return resolveProviderModel(provider, recorded) !== recorded
   return missing.some(slot => typeof slot.requestedModel === 'string' && resolveProviderModel(provider, slot.requestedModel) !== slot.requestedModel)
 }
@@ -223,7 +224,7 @@ export function evaluateRunFill(db: DatabaseClient, run: RunRow, input: RunFillI
       neededByConnection.set(connection, (neededByConnection.get(connection) ?? 0) + (missingByProvider.get(provider)?.length ?? 0))
     }
     for (const [provider, needed] of neededByConnection) {
-      const limit = input.dailyLimits[provider]
+      const limit = ownValue(input.dailyLimits, provider)
       if (limit === undefined) continue
       const used = db.select({ count: usageCounters.count }).from(usageCounters).where(and(
         eq(usageCounters.scope, `${run.projectId}:${provider}`),
@@ -286,7 +287,7 @@ function readRunCapture(db: DatabaseClient, runId: string): RunCapture {
 export function readRunCompleteness(db: DatabaseClient, run: RunRow, input: RunFillInput = {}): RunCompletenessDto {
   const evaluation = evaluateRunFill(db, run, input)
   const { slots } = evaluation
-  const missingByProvider: Record<string, number> = {}
+  const missingByProvider = Object.create(null) as Record<string, number>
   for (const slot of slots.missing) missingByProvider[slot.provider] = (missingByProvider[slot.provider] ?? 0) + 1
   const latest = latestFillFor(db, run.id)
   const blocked = activeFillFor(db, run.projectId) !== undefined || activeSweepFor(db, run.projectId) !== undefined

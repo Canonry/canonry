@@ -244,6 +244,9 @@ describe('filling a partial run in place', () => {
     const { db, projectId } = seed(3, { ...MODELS, constructor: 'custom-a', __PROTO__: 'custom-b' },
       ['openai', 'gemini', 'constructor', '__proto__'])
     const runId = storedPartial(db, projectId)
+    expect(readRunCompleteness(db, runRow(db, runId)).missingByProvider).toEqual({
+      openai: 3, constructor: 3, ['__proto__']: 3,
+    })
     const previous = { message: 'Unavailable', raw: { status: 503 } }
     db.update(runs).set({ error: JSON.stringify({ providers: { constructor: previous } }) }).where(eq(runs.id, runId)).run()
     const admitted = queueRunFill(db, runId, { providers: ['openai'] })
