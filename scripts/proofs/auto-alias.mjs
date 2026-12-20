@@ -3,6 +3,7 @@
 // Integer and dyadic arithmetic is exact within the bounded scan window.
 import assert from 'node:assert/strict'
 import * as ts from 'typescript/ast'
+import { MAX_BUSINESS_NAME_WORDS } from '../../packages/contracts/src/business-name-candidates.ts'
 import * as policy from '../../packages/contracts/src/competitor-auto-aliases.ts'
 import { fp } from './float.mjs'
 import { proofSources } from './sources.mjs'
@@ -45,14 +46,18 @@ function compile(tree) {
   function bind(id, ...args) {
     assert.equal(bindings.get(id), 1, id)
     const fn = tree.statements.find(s => ts.isFunctionDeclaration(s) && s.name?.text === id)
-    assert.deepEqual([...fn.parameters].map(p => name(p.name)), args)
+    assert.ok(!fn.asteriskToken && !fn.modifiers?.some(m => m.kind !== ts.SyntaxKind.ExportKeyword))
+    assert.deepEqual([...fn.parameters].map(p => {
+      assert.ok(!p.initializer && !p.dotDotDotToken)
+      return name(p.name)
+    }), args)
     sites.push({ file, start: fn.getStart() })
     return [...fn.body.statements]
   }
   const bound = policy.AUTO_ALIAS_SCAN_MAX_SNAPSHOTS
   assert.ok(Number.isSafeInteger(bound) && bound > 0 && Number.isSafeInteger(6 * bound * (bound + 2)))
   imported(tree, './ratio-unit.js', 'roundRatio', 'RatioUnits')
-  assert.equal(bindings.get('isAutoAliasNameShaped'), 1)
+  imported(tree, './business-name-candidates.js', 'MAX_BUSINESS_NAME_WORDS')
   const lift = bind('belowLift', 'evidence', 'threshold')
 
   // Lower predicates from the actual decision tree, including early returns.
@@ -60,6 +65,7 @@ function compile(tree) {
   function expr(node, env) {
     const lower = part => expr(part, env)
     if (ts.isParenthesizedExpression(node)) return lower(node.expression)
+    if (node.kind === ts.SyntaxKind.FalseKeyword || node.kind === ts.SyntaxKind.TrueKeyword) return node.getText()
     if (ts.isStringLiteral(node)) return JSON.stringify(node.text)
     if (ts.isNumericLiteral(node)) return node.text
     if (node.kind === ts.SyntaxKind.NullKeyword) return none
@@ -99,12 +105,52 @@ function compile(tree) {
   }
   function flow(statements, env, fallback) {
     return statements.reduceRight((rest, s) => {
+      if (ts.isVariableStatement(s) && env.locals) {
+        const [id, init] = declaration(s)
+        assert.equal(init.getText(), env.locals[id], id)
+        return rest
+      }
       if (ts.isReturnStatement(s)) return expr(s.expression, env)
       assert.ok(ts.isIfStatement(s) && !s.elseStatement && rest)
       const then = s.thenStatement
       return `(ite ${expr(s.expression, env)} ${flow(ts.isBlock(then) ? [...then.statements] : [then], env, rest)} ${rest})`
     }, fallback)
   }
+
+  // Matchers are boundary inputs. Verify their composition, including the
+  // credential exception and the numeric opener exception, for every outcome.
+  function classify(id, parameter, values, expected, locals = {}, integers = []) {
+    const inputs = Object.fromEntries(Object.values(values).map(v => [v, integers.includes(v) ? 'Int' : 'Bool']))
+    const body = bind(id, parameter)
+    const env = { ...values, locals, MAX_BUSINESS_NAME_WORDS: String(MAX_BUSINESS_NAME_WORDS) }
+    claim(id, inputs, flow(body, env), expected)
+  }
+  classify('nameWordShaped', 'word', {
+    'isConnectorWord(word)': 'connector', first: 'existsFirst', '/\\p{N}/u.test(first)': 'numeric',
+    '/\\p{Lu}/u.test(first)': 'upper', '/\\p{L}/u.test(first)': 'letter', 'first.toLowerCase() === first.toUpperCase()': 'caseless',
+  }, '(or connector (and existsFirst (or numeric upper (and letter caseless))))',
+  { first: `[...word.replace(/^["'(‘“]+/, '')][0]` })
+  classify('isNameCasedOccurrence', 'words', {
+    'words.some(word => !isConnectorWord(word))': 'substantive', 'words.every(nameWordShaped)': 'allShaped',
+  }, '(not (or (not allShaped) (not substantive)))')
+  classify('isPlaceShaped', 'name', {
+    'comma !== -1': 'commaFound', 'US_STATE_NAMES.has(after.toLowerCase())': 'state', 'PLACE_CODES.has(after)': 'code',
+    'CREDENTIAL_PLACE_CODES.has(after)': 'credential', '/\\s/.test(name.slice(0, comma).trim())': 'multiple',
+    'words.length': 'length', 'REGION_LAST_WORDS.has(words.at(-1)!.toLowerCase())': 'region',
+    'PLACE_LEAD_WORDS.has(first)': 'lead', 'COMPASS_WORDS.has(first)': 'compass', '/^\\p{Lu}{2,3}$/u.test(words[1]!)': 'abbreviation',
+  }, `(or (and commaFound (or state (and code (not (and credential multiple)))))
+      (and (>= length 2) region) (and (= length 2) (or lead (and compass abbreviation))))`, {
+    comma: "name.lastIndexOf(',')", after: "name.slice(comma + 1).trim().replace(/\\.$/, '')",
+    words: "name.replace(/,/g, ' ').trim().split(/\\s+/)", first: 'words[0]!.toLowerCase()',
+  }, ['length'])
+  classify('isAutoAliasNameShaped', 'name', {
+    trimmed: 'nonempty', 'NON_NAME_CHARACTERS.test(trimmed)': 'punctuation', 'extractDomainsFromText(trimmed).length': 'hosts',
+    'words.some(word => HOST_SHAPED.test(word))': 'hostLike', 'words.length': 'length', '/^\\p{N}+$/u.test(first)': 'numeric',
+    next: 'hasNext', '/^\\p{Lu}/u.test(next)': 'capital', '/\\p{Ll}s$/u.test(next)': 'plural',
+    'NON_NAME_LEAD_WORDS.has(first.toLowerCase())': 'heading', 'words.every(nameWordShaped)': 'allShaped', 'isPlaceShaped(trimmed)': 'place',
+  }, `(and nonempty allShaped (<= length 6) (not (or punctuation (> hosts 0) hostLike heading place))
+      (or (not numeric) (and hasNext capital (not plural))))`,
+  { trimmed: 'name.trim()', words: 'trimmed.split(/\\s+/)', first: 'words[0]!', next: 'words[1]' }, ['length', 'hosts'])
 
   // Independent acceptance conditions, in documented refusal order.
   const check = rules => rules.reduceRight((rest, [pass, reason]) => `(ite ${pass} ${rest} "${reason}")`, none)
