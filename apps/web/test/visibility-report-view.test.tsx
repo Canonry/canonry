@@ -1,7 +1,7 @@
 import { aggregateSentiment, createSentimentEvaluationDefinition, VISIBILITY_DISPLAY_COPY } from '@canonry/canonry-contracts'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { SentimentSummary, VisibilityReportResponse } from '@canonry/canonry-contracts'
@@ -14,8 +14,13 @@ import { CITATION_NOT_MEASURED } from '../src/lib/citation-not-measured-copy.js'
 import { jsonResponse, mockFetch } from './mock-fetch.js'
 import { createQueryClient } from '../src/queries/query-client.js'
 import { SENTIMENT_COPY, SentimentScopeProvider } from '../src/components/project/SentimentSection.js'
+import { formatSweepDay } from '../src/lib/format-helpers.js'
 
 afterEach(cleanup)
+
+function queryTypes() {
+  return within(screen.getByRole('radiogroup', { name: 'Query type' }))
+}
 
 export function reportFixture(): VisibilityReportResponse {
   const rate = { numerator: 1, denominator: 3, rate: 0.43 }
@@ -101,7 +106,7 @@ describe('shared production visibility view', () => {
       <VisibilityReportView report={report} onSelectionChange={() => {}} />
     </>)
     const toolbar = container.querySelector<HTMLElement>('.visibility-results-toolbar')!
-    expect(within(toolbar).getByText(measuredDate, { selector: 'span' })).toBeTruthy()
+    expect(within(toolbar).getByText(measuredDate, { selector: 'time' })).toBeTruthy()
     expect(within(toolbar).getByText('Complete')).toBeTruthy()
     expect(toolbar.textContent).not.toMatch(/\d{1,2}:\d{2}/)
     // The results view no longer repeats the run state below the toolbar.
@@ -158,7 +163,7 @@ describe('shared production visibility view', () => {
     await screen.findByRole('region', { name: 'Non-brand queries', exact: true })
     expect(currentSearch).toMatchObject({ measurementScope: 'group', measurementScopeKey: 'metro-alpha', queryClass: 'non-brand', measurementProvider: 'gemini', tab: 'overview' })
     expect(currentSearch.measurementMarketKey).toBeUndefined()
-    expect(Object.fromEntries(requests.at(-1)!.searchParams)).toEqual({ scope: 'group', scopeKey: 'metro-alpha', queryClass: 'non-brand', provider: 'gemini', limit: '25' })
+    expect(Object.fromEntries(requests.at(-1)!.searchParams)).toEqual({ scope: 'group', scopeKey: 'metro-alpha', queryClass: 'non-brand', provider: 'gemini', limit: '12' })
   })
 
   it('offers Retry instead of a scope recovery when an error carries no retired-scope details', async () => {
@@ -202,7 +207,7 @@ describe('shared production visibility view', () => {
       return <VisibilityOverview projectName="demo" selection={parseVisibilitySelection(search)} onSelectionChange={patch => setSearch(previous => patchVisibilitySelection(previous, patch))} />
     }
     render(<QueryClientProvider client={client}><Workspace /></QueryClientProvider>)
-    await waitFor(() => expect((screen.getByRole('combobox', { name: 'Query type' }) as HTMLSelectElement).value).toBe(queryClass))
+    await waitFor(() => expect(queryTypes().getByRole('radio', { checked: true }).textContent).toBe({ 'non-brand': 'Non-brand', branded: 'Branded', unknown: 'Unclassified' }[queryClass]))
     // The caption counts the population; the class itself is named by the heading.
     await waitFor(() => expect(screen.getByText('7 measured queries · 3 answers')).toBeTruthy())
     expect(requests.map(request => request.searchParams.get('queryClass'))).toEqual(['all'])
@@ -237,12 +242,11 @@ describe('shared production visibility view', () => {
     const population = await screen.findByRole('region', { name: 'Unclassified queries', exact: true })
     expect(requests[0]!.searchParams.get('queryClass')).toBe('all')
     expect(requests.map(request => request.searchParams.get('queryClass'))).toEqual(['all'])
-    expect((screen.getByRole('combobox', { name: 'Query type' }) as HTMLSelectElement).value).toBe('unknown')
-    expect([...((screen.getByRole('combobox', { name: 'Query type' }) as HTMLSelectElement).options)].map(option => option.value)).not.toContain('all')
+    expect(queryTypes().getByRole('radio', { checked: true }).textContent).toBe('Unclassified')
+    expect(queryTypes().queryByRole('radio', { name: 'All' })).toBeNull()
     expect(within(population).getByText('1 measured query · 3 answers')).toBeTruthy()
     expect(screen.queryByRole('region', { name: 'Branded queries', exact: true })).toBeNull()
     expect(screen.queryByRole('region', { name: 'Non-brand queries', exact: true })).toBeNull()
-    fireEvent.click(within(population).getByText('Query results', { selector: 'span' }).closest('summary')!)
     fireEvent.click(within(population).getByRole('button', { name: /View answers for/ }))
     expect(await screen.findByText('A saved answer from an older check.')).toBeTruthy()
     expect(requests.at(-1)!.searchParams.get('queryClass')).toBe('unknown')
@@ -279,10 +283,10 @@ describe('shared production visibility view', () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(<QueryClientProvider client={queryClient}><Workspace /></QueryClientProvider>)
     await screen.findByRole('region', { name: 'Non-brand queries', exact: true })
-    fireEvent.change(screen.getByRole('combobox', { name: 'Query type' }), { target: { value: 'unknown' } })
+    fireEvent.click(queryTypes().getByRole('radio', { name: 'Unclassified' }))
     await waitFor(() => expect(requests.at(-1)!.searchParams.get('queryClass')).toBe('unknown'))
     // The keyed results reload under the toolbar, which already shows the new class.
-    expect((screen.getByRole('combobox', { name: 'Query type' }) as HTMLSelectElement).value).toBe('unknown')
+    expect(queryTypes().getByRole('radio', { checked: true }).textContent).toBe('Unclassified')
     expect(await screen.findByRole('region', { name: 'Unclassified queries', exact: true })).toBeTruthy()
     expect(screen.queryByRole('region', { name: 'Non-brand queries', exact: true })).toBeNull()
     expect(screen.queryByRole('img', { name: /mention and citation trend/ })).toBeNull()
@@ -322,9 +326,9 @@ describe('shared production visibility view', () => {
     expect(table.parentElement!.classList.contains('sr-only')).toBe(false)
     expect(within(table).getAllByRole('row')).toHaveLength(3)
     for (const point of population.trend) {
-      expect(within(table).getByText(new Date(point.createdAt).toLocaleDateString())).toBeTruthy()
+      expect(within(table).getByText(formatSweepDay(point.createdAt))).toBeTruthy()
     }
-    expect(within(table).getByText('model changed')).toBeTruthy()
+    expect(within(table).getByText('Engines or models changed or could not be verified.')).toBeTruthy()
     expect(within(table).getAllByText('Not measured')).toHaveLength(4)
     expect(screen.queryByRole('img', { name: /mention and citation trend/ })).toBeNull()
     expect(screen.getByText('No measured trend for this selection.')).toBeTruthy()
@@ -369,11 +373,12 @@ describe('shared production visibility view', () => {
     expect(container.querySelector('.visibility-scope-trigger')).toBeNull()
     expect(screen.queryByRole('searchbox', { name: 'Search scopes' })).toBeNull()
     const toolbar = container.querySelector<HTMLElement>('.visibility-results-toolbar')!
-    expect(within(toolbar).getAllByRole('combobox').map(control => control.getAttribute('aria-label'))).toEqual(['Query type'])
+    expect(within(toolbar).getAllByRole('radiogroup').map(control => control.getAttribute('aria-label'))).toEqual(['Query type'])
     const filters = screen.getByRole('group', { name: 'Visibility filters' })
     expect(filters.hasAttribute('data-has-scope')).toBe(false)
     expect(within(filters).getAllByRole('combobox').map(control => (control as HTMLSelectElement).labels[0]?.textContent)).toEqual(['Answer engine', 'Requested search location', 'AI model', 'Results from'])
-    expect(within(screen.getByRole('region', { name: 'AI visibility results' })).queryAllByRole('combobox')).toEqual([])
+    const results = within(screen.getByRole('region', { name: 'AI visibility results' }))
+    expect(results.queryAllByRole('combobox')).toEqual([results.getByRole('combobox', { name: 'Report period' })])
   })
 
   it('names OpenRouter models separately while preserving their exact engine filter identities', () => {
@@ -393,7 +398,6 @@ describe('shared production visibility view', () => {
       <VisibilityResultsToolbar report={report} selection={parseVisibilitySelection({ queryClass: 'non-brand' })} onSelectionChange={select} />
       <VisibilityReportView report={report} onSelectionChange={select} />
     </>)
-    fireEvent.click(screen.getByText('Query results', { selector: 'span' }).closest('summary')!)
     const results = screen.getByRole('table', { name: 'Non-brand queries engine results' })
     expect(within(results).getByText('Gemini 2.5 Pro via OpenRouter')).toBeTruthy()
     expect(within(results).getByText('Claude 3.7 Sonnet via OpenRouter')).toBeTruthy()
@@ -427,19 +431,87 @@ describe('shared production visibility view', () => {
 
   it('requests a bounded page of query results while retaining server cursor paging', async () => {
     const requests: URL[] = []
-    const report = reportFixture()
-    report.populations[0]!.queries.nextCursor = 'next-result-page'
-    report.populations[0]!.queries.total = 225
-    onTestFinished(mockFetch(url => { requests.push(new URL(url)); return jsonResponse(report) }))
+    const seed = reportFixture().populations[0]!.queries.items[0]!
+    const rows = [
+      'Detroit', 'Ann Arbor', 'Novi', 'Troy', 'Livonia', 'Warren', 'Ferndale', 'Birmingham', 'Royal Oak',
+    ].flatMap(city =>
+      // Leave one engine from Troy and Birmingham on each following page.
+      (city === 'Detroit' ? ['gemini', 'openai', 'claude', 'perplexity'] : ['gemini', 'openai', 'claude']).map(provider => ({ ...seed, provider, queryKey: city, queryId: city, query: `apartments near transit in ${city}` })))
+    onTestFinished(mockFetch(url => {
+      const request = new URL(url)
+      requests.push(request)
+      const report = reportFixture()
+      const cursor = request.searchParams.get('cursor')
+      const start = cursor === 'last-result-page' ? 24 : cursor === 'next-result-page' ? 12 : 0
+      report.populations[0]!.queries = request.searchParams.has('search')
+        ? { items: rows.slice(-3), total: 3, nextCursor: null }
+        : { items: rows.slice(start, start + 12), total: rows.length, nextCursor: start === 24 ? null : start === 12 ? 'last-result-page' : 'next-result-page' }
+      return jsonResponse(report)
+    }))
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(<QueryClientProvider client={queryClient}><VisibilityWorkspace projectName="demo" selection={{ measurementScope: 'project', queryClass: 'non-brand' }} onSelectionChange={() => {}} /></QueryClientProvider>)
     const results = await screen.findByText('Query results', { selector: 'span' })
-    fireEvent.click(results.closest('summary')!)
-    expect(requests[0]!.searchParams.get('limit')).toBe('25')
+    expect(results.closest('details')!.open).toBe(true)
+    expect(requests[0]!.searchParams.get('limit')).toBe('12')
     fireEvent.click(screen.getByRole('button', { name: 'Next queries' }))
-    await waitFor(() => expect(requests.at(-1)!.searchParams.get('cursor')).toBe('next-result-page'))
-    expect(requests.at(-1)!.searchParams.get('limit')).toBe('25')
+    await screen.findByRole('heading', { name: 'apartments near transit in Livonia' })
+    expect(screen.getByRole('button', { name: 'View answers for apartments near transit in Troy · Claude' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'View answers for apartments near transit in Troy · Gemini' })).toBeNull()
+    expect(requests.at(-1)!.searchParams.get('cursor')).toBe('next-result-page')
+    expect(requests.at(-1)!.searchParams.get('limit')).toBe('12')
+    fireEvent.click(screen.getByRole('button', { name: 'Next queries' }))
+    await screen.findByRole('heading', { name: 'apartments near transit in Royal Oak' })
+    fireEvent.click(screen.getByRole('button', { name: 'Previous queries' }))
+    await screen.findByRole('heading', { name: 'apartments near transit in Livonia' })
+    expect(screen.getByText('Page 2 of 3')).toBeTruthy()
+    expect(screen.queryByText('apartments near transit in Royal Oak')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Previous queries' }))
+    await screen.findByRole('heading', { name: 'apartments near transit in Detroit' })
+    expect(document.activeElement).toBe(results.closest('summary'))
+    expect(screen.getByText('Page 1 of 3')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Previous queries' })).toHaveProperty('disabled', true)
+    fireEvent.click(screen.getByRole('button', { name: 'Next queries' }))
+    await screen.findByText('Page 2 of 3')
+    fireEvent.click(screen.getByRole('button', { name: 'Next queries' }))
+    await screen.findByText('Page 3 of 3')
+    expect(screen.getByRole('button', { name: 'Next queries' })).toHaveProperty('disabled', true)
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search Non-brand queries' }), { target: { value: 'Royal Oak' } })
+    await screen.findByText('1 query · 3 engine results shown of 3 results')
+    expect(requests.at(-1)!.searchParams.has('cursor')).toBe(false)
+    expect(screen.queryByRole('button', { name: 'Previous queries' })).toBeNull()
   })
+
+  it('refreshes the scoped first page instead of replaying a rejected query cursor', async () => {
+    const requests: URL[] = []
+    onTestFinished(mockFetch(url => {
+      const request = new URL(url)
+      requests.push(request)
+      if (request.searchParams.has('cursor')) return jsonResponse({ error: { code: 'VALIDATION_ERROR', message: 'Visibility report cursor does not match the current selection or evidence.' } }, 400)
+      const report = reportFixture()
+      const population = report.populations[0]!
+      const row = population.queries.items[0]!
+      if (requests.length === 1) {
+        population.queries = {
+          items: Array.from({ length: 12 }, (_, i) => ({ ...row, queryId: `q${i}`, queryKey: `zip-${48201 + i}`, query: `apartments near transit in ${48201 + i}` })),
+          total: 13, nextCursor: 'old-sweep',
+        }
+      } else {
+        report.selection.run.id = 'run-3'
+        row.query = 'apartments near the Detroit riverfront'
+      }
+      return jsonResponse(report)
+    }))
+    const client = createQueryClient()
+    onTestFinished(() => client.clear())
+    render(<QueryClientProvider client={client}><VisibilityWorkspace projectName="demo" selection={{ measurementScope: 'project', provider: 'gemini', queryClass: 'non-brand' }} onSelectionChange={() => {}} /></QueryClientProvider>)
+    await screen.findByText('Query results', { selector: 'span' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Next queries' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+    await screen.findByText('apartments near the Detroit riverfront')
+    expect(requests.map(request => request.searchParams.get('cursor'))).toEqual([null, 'old-sweep', null])
+    expect(requests[2]!.searchParams.get('provider')).toBe('gemini')
+  })
+
   it('renders server rates without dividing counts and keeps unavailable values explicit', () => {
     const html = renderToStaticMarkup(<VisibilityReportView report={reportFixture()} onSelectionChange={() => {}} />)
     expect(html).toContain('43.0%')
@@ -477,7 +549,6 @@ describe('shared production visibility view', () => {
     )
 
     const { container } = render(<VisibilityReportView report={report} onSelectionChange={() => {}} />)
-    fireEvent.click(screen.getByText('Query results', { selector: 'span' }).closest('summary')!)
 
     const table = container.querySelector('table.measurement-responsive-table')!
     expect(table.querySelectorAll('[data-query-key="query-context"]')).toHaveLength(1)
@@ -528,16 +599,14 @@ describe('shared production visibility view', () => {
     const client = createQueryClient()
     try {
       render(<QueryClientProvider client={client}><SentimentScopeProvider projectName="project" selection={{ mode: 'advanced', scope: 'project', queryClass: 'non-brand', runId: 'run-2', revision: 2 }}><VisibilityReportView report={report} onSelectionChange={vi.fn()} /></SentimentScopeProvider></QueryClientProvider>)
-      fireEvent.click(screen.getByText('Query results', { selector: 'span' }).closest('summary')!)
       const table = screen.getByRole('table', { name: 'Non-brand queries engine results' })
       const harbor = table.querySelector('[data-query-key="harbor-query"]')! as HTMLElement
       const marina = table.querySelector('[data-query-key="marina-query"]')! as HTMLElement
       const name = 'View unfavorable and mixed answers for apartments near transit'
-      const counts = (group: HTMLElement) => [...within(group).getByRole('button', { name }).querySelectorAll('span')].map(count => count.textContent)
-      await waitFor(() => expect(counts(harbor)).toEqual([SENTIMENT_COPY.nonBrand.rowLabel, '1 mixed']))
-      expect(counts(marina)).toEqual([SENTIMENT_COPY.nonBrand.rowLabel, '1 unfavorable'])
-      // A non-brand row never shows a favorable share.
-      for (const group of [harbor, marina]) expect(within(group).getByRole('button', { name }).textContent).not.toContain('%')
+      // Only this location's exceptions appear in the visible label. The button
+      // name carries the query and both outcomes for assistive technologies.
+      expect((await within(harbor).findByRole('button', { name })).textContent).toBe('1 mixed')
+      expect(within(marina).getByRole('button', { name }).textContent).toBe('1 unfavorable')
       for (const [group, location] of [[harbor, 'Harbor'], [marina, 'Marina']] as const) {
         fireEvent.click(within(group).getByRole('button', { name }))
         await screen.findByText('No stored sentiment evidence for this query and scope.')
@@ -578,7 +647,6 @@ describe('shared production visibility view', () => {
     const client = createQueryClient()
     try {
       render(<QueryClientProvider client={client}><SentimentScopeProvider projectName="project" selection={{ mode: 'advanced', scope: 'project', queryClass: 'non-brand', runId: 'run-2', revision: 2 }}><VisibilityReportView report={report} onSelectionChange={vi.fn()} /></SentimentScopeProvider></QueryClientProvider>)
-      fireEvent.click(screen.getByText('Query results', { selector: 'span' }).closest('summary')!)
       const table = screen.getByRole('table', { name: 'Non-brand queries engine results' })
       const harbor = table.querySelector<HTMLElement>('[data-query-key="harbor-query"]')!
       const marina = table.querySelector<HTMLElement>('[data-query-key="marina-query"]')!
@@ -629,6 +697,52 @@ describe('shared production visibility view', () => {
       expect(screen.getByRole('region', { name: 'AI visibility results' }).contains(manage[0]!)).toBe(true)
     })
 
+    it('matches sentiment to the visible sweep when query search finds a newer check', async () => {
+      const reads: URL[] = []
+      let release!: () => void
+      const pending = new Promise<void>(resolve => { release = resolve })
+      onTestFinished(mockFetch(async url => {
+        const request = new URL(url)
+        if (request.pathname.endsWith('/sentiment/settings')) return jsonResponse(sentimentSettings)
+        if (request.pathname.endsWith('/sentiment/jobs')) return jsonResponse({ jobs: [] })
+        if (request.pathname.endsWith('/sentiment')) {
+          reads.push(request)
+          const dto = sentimentDto(request.searchParams.get('queryClass'))
+          if (request.searchParams.get('runId') === 'run-newer') {
+            await pending
+            dto.selection.runId = 'run-newer'
+            Object.assign(dto, aggregateSentiment(Array.from({ length: 10 }, (_, i) => ({ assessmentId: `b${i}`, sourceSnapshotId: `t${i}`, outcome: 'unfavorable' as const }))))
+          }
+          return jsonResponse(dto)
+        }
+        const report = reportFixture()
+        const searched = request.searchParams.has('search')
+        report.selection.run.id = searched ? 'run-newer' : 'run-older'
+        if (searched) {
+          report.selection.measurement.completedAt = '2026-09-12T10:00:00Z'
+          report.populations[0]!.queries.items[0]!.query = 'apartments near Detroit transit'
+        }
+        return jsonResponse(report)
+      }))
+      const client = createQueryClient()
+      onTestFinished(() => { release(); client.clear() })
+      render(<QueryClientProvider client={client}><SentimentScopeProvider waitForResolvedRun projectName="demo" selection={{ mode: 'advanced', scope: 'project', queryClass: 'non-brand' }}>
+        <VisibilityOverview projectName="demo" selection={{ measurementScope: 'project', queryClass: 'non-brand' }} onSelectionChange={() => {}} />
+      </SentimentScopeProvider></QueryClientProvider>)
+      expect((await screen.findByLabelText('Branded favorable share')).textContent).toBe('100%')
+      const search = screen.getByRole('searchbox', { name: 'Search Non-brand queries' })
+      search.focus()
+      fireEvent.change(search, { target: { value: 'Detroit' } })
+      await screen.findByRole('heading', { name: 'apartments near Detroit transit' })
+      expect(screen.queryByLabelText('Branded favorable share')).toBeNull()
+      release()
+      expect((await screen.findByLabelText('Branded favorable share')).textContent).toBe('0%')
+      expect(reads.filter(request => request.searchParams.get('runId') === 'run-newer').map(request => request.searchParams.get('queryClass')).sort()).toEqual(['branded', 'non-brand'])
+      expect(document.activeElement).toBe(search)
+      fireEvent.change(search, { target: { value: '' } })
+      await waitFor(() => expect(screen.getByLabelText('Branded favorable share').textContent).toBe('100%'))
+    })
+
     it('keeps Manage sentiment reachable above the workspace when the report fails', async () => {
       onTestFinished(mockFetch(url => {
         const request = new URL(url)
@@ -658,7 +772,6 @@ describe('shared production visibility view', () => {
     report.scopeOptions.push({ id: 'p1', label: 'Park House', kind: 'property', targetCount: 1 }, { id: 'p2', label: 'Lake House', kind: 'property', targetCount: 1 })
     const select = vi.fn()
     render(<VisibilityReportView report={report} onSelectionChange={select} />)
-    fireEvent.click(screen.getByText('Query results', { selector: 'span' }).closest('summary')!)
     const table = screen.getByRole('table', { name: 'Non-brand queries engine results' })
     expect(within(table).getAllByText('apartments near transit')).toHaveLength(1)
     expect(within(table).getAllByText('No location requested')).toHaveLength(1)
@@ -712,7 +825,7 @@ describe('shared production visibility view', () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(<QueryClientProvider client={queryClient}><VisibilityOverview projectName="demo" selection={parseVisibilitySelection({ queryClass: 'all', measurementQueryKey: answer.queryKey, measurementAnswer: JSON.stringify(answer) })} onSelectionChange={() => {}} /></QueryClientProvider>)
     expect(await screen.findByText('Saved branded answer.')).toBeTruthy()
-    expect(screen.getByRole('combobox', { name: 'Query type' })).toHaveProperty('value', 'branded')
+    expect(queryTypes().getByRole('radio', { checked: true }).textContent).toBe('Branded')
     expect(screen.getByRole('region', { name: 'Branded queries', exact: true })).toBeTruthy()
     expect(screen.queryByRole('region', { name: 'Non-brand queries', exact: true })).toBeNull()
     expect(requests.find(request => request.searchParams.has('queryKey'))?.searchParams.get('queryClass')).toBe('branded')
@@ -733,7 +846,6 @@ describe('shared production visibility view', () => {
   it('opens answers with measurement-only navigation keys', () => {
     const select = vi.fn()
     render(<VisibilityReportView report={reportFixture()} onSelectionChange={select} />)
-    fireEvent.click(screen.getByText('Query results', { selector: 'span' }).closest('summary')!)
     fireEvent.click(screen.getByRole('button', { name: /View answers for apartments near transit/ }))
     expect(select).toHaveBeenCalledTimes(1)
     const answerPatch = select.mock.lastCall?.[0]
@@ -812,18 +924,22 @@ describe('shared production visibility view', () => {
     render(<VisibilityReportView report={report} onSelectionChange={() => {}} />)
     const flag = '1 unchecked. 1 of 3 answers had sources that could not be checked, so this rate leaves it out.'
 
-    fireEvent.click(screen.getByText('Query results', { selector: 'span' }).closest('summary')!)
     const engine = within(screen.getByRole('table', { name: 'Non-brand queries engine results' })).getByRole('button', { name: 'View answers for apartments near transit · Gemini' }).closest('tr')!
     const [, mentioned, cited] = [...engine.querySelectorAll('td')]
     expect(mentioned!.textContent).toBe('Mentioned33.3%1 of 3')
     expect(cited!.textContent).toBe('Cited50.0%1 of 21 unchecked')
     expect(within(cited!).getByRole('button', { name: flag })).toBeTruthy()
 
-    const competitors = screen.getByRole('group', { name: 'Non-brand queries competitors' })
-    fireEvent.click(within(competitors).getByText('Competitors', { selector: 'span' }).closest('summary')!)
-    const [, competitorMentioned, competitorCited] = [...within(competitors).getByText('rival.example').closest('tr')!.querySelectorAll('td')]
+    const competitors = screen.getByRole('region', { name: 'Non-brand queries competitors' })
+    expect(within(competitors).getByText('1 measured')).toBeTruthy()
+    const rival = within(competitors).getByRole('rowheader', { name: 'rival.example' }).closest('tr')!
+    const [competitorMentioned, competitorCited] = within(rival).getAllByRole('cell')
     expect(competitorMentioned!.textContent).toBe('66.7%2 of 3')
     expect(competitorCited!.textContent).toBe('0%0 of 21 unchecked')
+    const widths = within(rival).getAllByRole('cell').map(cell =>
+      parseFloat(cell.querySelector<HTMLElement>('.report-rate-bar-fill')?.style.width ?? ''))
+    expect(widths[0]).toBeCloseTo(66.6667, 3)
+    expect(widths[1]).toBe(0)
     expect(within(competitorCited!).getByRole('button', { name: flag })).toBeTruthy()
   })
 
@@ -844,7 +960,6 @@ describe('shared production visibility view', () => {
     population.summary = { ...population.summary, notMeasuredUnchecked: 2 }
     render(<VisibilityReportView report={report} onSelectionChange={() => {}} />)
 
-    fireEvent.click(screen.getByText('Query results', { selector: 'span' }).closest('summary')!)
     const table = screen.getByRole('table', { name: 'Non-brand queries engine results' })
     const cited = (engineLabel: string) => [...within(table).getByRole('button', { name: `View answers for apartments near transit · ${engineLabel}` }).closest('tr')!.querySelectorAll('td')][2]!
     expect(cited('Gemini').textContent).toBe(`CitedNot measured${UNCHECKED_SOURCES_COPY.partlySaved(1)}Saved links cite Park House`)
@@ -867,7 +982,6 @@ describe('shared production visibility view', () => {
     const population = report.populations[0]!
     population.queries.items[0] = { ...population.queries.items[0]!, answerCount: 1, citationCoverage: { numerator: null, denominator: null, rate: null, reason: 'evidence-incomplete' } }
     render(<VisibilityReportView report={report} onSelectionChange={() => {}} />)
-    fireEvent.click(screen.getByText('Query results', { selector: 'span' }).closest('summary')!)
     const table = screen.getByRole('table', { name: 'Non-brand queries engine results' })
     expect(within(table).getByRole('button', { name: /The saved evidence is incomplete/ })).toBeTruthy()
     expect(within(table).queryByText(UNCHECKED_SOURCES_COPY.partlySaved(1))).toBeNull()
@@ -906,10 +1020,92 @@ describe('shared production visibility view', () => {
     render(<VisibilityReportView report={report} onSelectionChange={() => {}} />)
     const chart = screen.getByRole('img', { name: /mention and citation trend/ })
     const explanation = document.getElementById(chart.getAttribute('aria-describedby')!)!
-    expect(explanation.textContent).toContain(state === 'definition-changed' ? 'changes to what was measured' : state === 'model-changed' ? 'changes to answer engines or models' : 'Older runs lack')
+    expect(explanation.textContent).toContain(state === 'definition-changed' ? 'changes to what was measured' : state === 'model-changed' ? 'engines or models changed or could not be verified' : 'Older runs lack')
+    if (state === 'model-changed') {
+      expect(screen.getByText('Setup changes').closest('summary')!.textContent).toContain('Engines or models changed or could not be verified.')
+    }
     expect(explanation.textContent).toContain('Missing citation results mean the saved evidence is incomplete.')
     expect(screen.getByRole('button', { name: /Missing citation results mean the saved evidence is incomplete\./ })).toBeTruthy()
     expect(explanation.closest('details')).toBeNull()
+  })
+
+  it.each(['property', 'market'])('compares only the scoped adjacent checks for a %s and rejects mismatched market or revision', async kind => {
+    const report = reportFixture()
+    report.selection.scope = { kind: 'property', id: 'p1', label: 'North Tower', targetCount: 1 }
+    report.selection.market = { kind: 'market', id: 'ny', label: 'New York', targetCount: 1 }
+    report.scopeOptions.push(report.selection.scope, report.selection.market)
+    if (kind === 'market') report.selection.scope = report.selection.market
+    report.selection.run.id = 'run-1'
+    const population = report.populations[0]!
+    population.trend = ['first', 'model-changed', 'comparable'].map((state, i) => ({
+      runId: `run-${i}`, createdAt: `2026-09-0${i + 1}T12:00:00Z`, revision: 2,
+      provenance: report.selection.provenance, queryCount: 3, answerCount: 3,
+      mentionCoverage: population.summary.mentionCoverage, citationCoverage: population.summary.citationCoverage,
+      continuity: { state: state as 'first' | 'model-changed' | 'comparable', comparedRunId: i ? `run-${i - 1}` : null },
+    }))
+    const requests: URL[] = []
+    onTestFinished(mockFetch(url => {
+      const request = new URL(url)
+      requests.push(request)
+      const params = request.searchParams
+      const runId = params.get('runId') ?? request.pathname.split('/').at(-1)!
+      const before = runId === 'run-0'
+      const model = before ? 'gemini-2.0-flash' : 'gemini-2.5-flash'
+      const answerText = before ? 'North Tower is two blocks from the station.' : 'West Tower has the nearest station.'
+      if (request.pathname.endsWith('/' + runId)) return jsonResponse({
+        id: runId, projectId: 'portfolio-id', snapshots: [{ id: runId + '-transit', runId, provider: 'gemini', answerText }],
+      })
+      const key = params.get('queryKey')
+      const rows = ['transit', 'parks', 'cafes'].filter(id => !key || id === key).map(id => ({
+        ...population.queries.items[0]!, queryKey: id, queryId: id, query: `apartments near ${id}`, model, answerCount: 1,
+        sourceSnapshotIds: [runId + '-' + id], marketKeys: key === 'parks' && before ? ['other'] : ['ny'],
+      }))
+      const evidence = key ? rows.map(row => ({
+        answerId: row.sourceSnapshotIds[0], runId, queryKey: key, query: row.query, provider: row.provider, model, location: null,
+        targetKeys: row.targetKeys, mentioned: before, cited: !before, answerText, sources: [`https://example.org/${runId}`],
+        createdAt: population.trend[before ? 0 : 1]!.createdAt, observedCompetitors: [],
+      })) : []
+      return jsonResponse({
+        ...report, selection: { ...report.selection, run: { id: runId, explicit: true },
+          measurement: { ...report.selection.measurement, measuredRevision: key === 'cafes' && before ? 1 : 2 } },
+        populations: [{ ...population, queries: { items: rows, nextCursor: null, total: rows.length },
+          evidence: { items: evidence, nextCursor: null, total: evidence.length } }],
+      })
+    }))
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    onTestFinished(() => client.clear())
+    render(<QueryClientProvider client={client}><VisibilityReportView projectName="portfolio" projectId="portfolio-id" report={report} onSelectionChange={() => {}} /></QueryClientProvider>)
+    const trigger = await screen.findByRole('button', { name: /Gemini 2.0 Flash → Gemini 2.5 Flash.*Compare answers/ })
+    expect(requests.map(request => request.searchParams.get('runId')).sort()).toEqual(['run-0', 'run-1'])
+    expect(requests.some(request => request.searchParams.has('queryKey'))).toBe(false)
+    fireEvent.click(trigger)
+    const panel = within(await screen.findByRole('dialog', { name: 'Setup changes' }))
+    expect(await panel.findByText('North Tower is two blocks from the station.')).toBeTruthy()
+    expect(await panel.findByText('West Tower has the nearest station.')).toBeTruthy()
+    const [before, after] = panel.getAllByRole('article')
+    expect(before!.textContent).toContain('Not cited')
+    expect(after!.textContent).toContain('Not mentioned')
+    expect(before!.querySelector('a')!.href).toBe('https://example.org/run-0')
+    expect(after!.querySelector('a')!.href).toBe('https://example.org/run-1')
+    const picker = panel.getByRole('combobox', { name: 'Query and engine' })
+    for (const fixture of ['parks', 'cafes']) {
+      const option = within(picker).getByRole('option', { name: new RegExp(fixture) }) as HTMLOptionElement
+      fireEvent.change(picker, { target: { value: option.value } })
+      expect(await panel.findByText('No matching saved answers for this query and scope.')).toBeTruthy()
+      expect(panel.queryByRole('article')).toBeNull()
+    }
+    const reportReads = requests.filter(request => request.pathname.endsWith('/visibility-report'))
+    expect(reportReads).toHaveLength(8)
+    for (const request of reportReads) {
+      expect(Object.fromEntries(request.searchParams)).toMatchObject({
+        scope: kind, scopeKey: kind === 'market' ? 'ny' : 'p1', queryClass: 'non-brand', revision: '2',
+      })
+      expect(request.searchParams.get('marketKey')).toBe(kind === 'market' ? null : 'ny')
+    }
+    fireEvent.click(panel.getByRole('button', { name: /View query results/ }))
+    const summary = screen.getByText('Query results', { selector: 'span' }).closest('summary')!
+    await waitFor(() => expect(document.activeElement).toBe(summary))
+    expect(summary.closest('details')!.open).toBe(true)
   })
 
   it('uses plain labels for saved-result filters without changing the selection contract', () => {
@@ -946,10 +1142,19 @@ describe('shared production visibility view', () => {
     expect(select.mock.calls.every(([patch]) => !('runId' in patch))).toBe(true)
   })
 
-  it('moves keyboard focus to the selected answer detail', () => {
-    render(<VisibilityReportView report={reportFixture()} queryKey="query-context" onSelectionChange={() => {}} />)
-    expect(screen.getByText('Query results', { selector: 'span' }).closest('details')!.open).toBe(true)
-    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Measured answers' }))
+  it('reopens closed query results and moves keyboard focus to a linked answer', () => {
+    const report = reportWithAnswer('query-context', 'Saved Gemini answer.')
+    const view = render(<VisibilityReportView report={report} onSelectionChange={() => {}} />)
+    const results = screen.getByRole('group', { name: 'Non-brand queries query results' })
+    const summary = results.querySelector('summary')!
+    fireEvent.click(summary)
+    summary.focus()
+    expect(results).toHaveProperty('open', false)
+    view.rerender(<VisibilityReportView report={report} queryKey="query-context" onSelectionChange={() => {}} />)
+    expect(results).toHaveProperty('open', true)
+    const answers = within(results).getByRole('region', { name: 'Measured answers' })
+    expect(document.activeElement).toBe(answers)
+    expect(within(answers).getByText('Saved Gemini answer.')).toBeTruthy()
   })
 
   it('shows the hosted service on the saved answer and returns focus to its engine button', () => {
@@ -970,14 +1175,14 @@ describe('shared production visibility view', () => {
         onSelectionChange={patch => setSearch(previous => patchVisibilitySelection(previous, patch))} />
     }
     render(<Harness />)
-    fireEvent.click(document.querySelector('details[data-query-results] > summary')!)
     const trigger = screen.getByRole('button', { name: 'View answers for apartments near transit · ChatGPT via Cloro' })
     trigger.focus()
     fireEvent.click(trigger)
 
     const answers = screen.getByRole('region', { name: VISIBILITY_ANSWERS_LABEL })
     expect(document.activeElement).toBe(answers)
-    expect(within(answers).getByText('ChatGPT via Cloro')).toBeTruthy()
+    expect(answers.textContent).toContain('ChatGPT via Cloro')
+    expect(trigger.closest('tr')?.getAttribute('aria-current')).toBe('true')
     expect(within(answers).getByText('Saved ChatGPT answer.')).toBeTruthy()
     expect(within(answers).queryByText('Saved Gemini answer.')).toBeNull()
     fireEvent.click(within(answers).getByRole('button', { name: VISIBILITY_CLOSE_ANSWERS_LABEL }))
@@ -1014,25 +1219,27 @@ describe('shared production visibility view', () => {
     expect(document.activeElement).toBe(searchInput)
   })
 
-  it('starts with a compact query summary and reveals results without changing the report', () => {
+  it('starts with a query count and lets the reader open and revisit results without changing the report', () => {
     const report = reportFixture()
     report.populations[0]!.queries.total = 12
     const select = vi.fn()
     render(<VisibilityReportView report={report} onSelectionChange={select} />)
     const summary = screen.getByText('Query results', { selector: 'span' }).closest('summary')!
+    expect(summary.textContent).toContain('1 query')
     expect(summary.textContent).toContain('12 results')
     expect(summary.textContent).toContain('Whole site')
-    expect(summary.closest('details')!.open).toBe(false)
-    // jsdom does not implement native details clipping. The open attribute
-    // owns visibility and keyboard access in the browser.
+    // Native details clipping is absent in jsdom, so check the open state too.
+    const results = summary.closest('details')!
+    expect(results.open).toBe(true)
+    const trigger = within(results).getByRole('button', { name: /View answers for/ })
+    fireEvent.click(summary)
+    expect(results.open).toBe(false)
     expect(screen.getByText('1 measured query · 3 answers')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Metro Alpha' })).toBeTruthy()
     fireEvent.click(summary)
-    expect(summary.closest('details')!.open).toBe(true)
-    expect(screen.getByRole('button', { name: /View answers for/ })).toBeTruthy()
+    expect(results.open).toBe(true)
+    expect(within(results).getByRole('button', { name: /View answers for/ })).toBe(trigger)
     expect(select).not.toHaveBeenCalled()
-    fireEvent.click(summary)
-    expect(summary.closest('details')!.open).toBe(false)
   })
 
   it('shows the measured properties instead of implying each result covers the whole site', () => {
@@ -1043,7 +1250,6 @@ describe('shared production visibility view', () => {
     )
     report.populations[0]!.queries.items[0]!.targetKeys = ['p1', 'p2']
     render(<VisibilityReportView report={report} onSelectionChange={() => {}} />)
-    fireEvent.click(screen.getByText('Query results', { selector: 'span' }).closest('summary')!)
     expect(screen.getByRole('table', { name: 'Non-brand queries engine results' }).querySelector('[data-query-key="query-context"]')?.textContent).toContain('2 properties')
     const targets = screen.getByText('2 properties', { selector: 'summary' })
     expect(targets.closest('details')!.open).toBe(false)
@@ -1063,19 +1269,76 @@ describe('shared production visibility view', () => {
     expect(within(results).queryByRole('button', { name: 'Manage queries' })).toBeNull()
     fireEvent.click(within(toolbar).getByRole('button', { name: 'Manage queries' }))
     expect(manageQueries).toHaveBeenCalledOnce()
-    expect(within(results).getByText('Query results', { selector: 'span' }).closest('details')!.open).toBe(false)
+    expect(within(results).getByText('Query results', { selector: 'span' }).closest('details')!.open).toBe(true)
   })
 
-  it('keeps competitor details collapsed while exposing their availability', () => {
+  it('only pairs a saved check with its published competitor set', async () => {
+    const report = reportFixture()
+    const selection = report.selection
+    selection.measurement = { ...selection.measurement, activeRevision: 2, awaitingSweep: false, pendingAssignmentCount: 0 }
+    const population = report.populations[0]!
+    population.competitors = [{ domain: 'other.example', answerCount: 3, mentionCoverage: { numerator: 3, denominator: 3, rate: 1 }, citationCoverage: population.summary.citationCoverage }]
+    population.breakdown.providers = [{ provider: 'gemini', queryCount: 1, answerCount: 3,
+      mentionCoverage: { numerator: 1, denominator: 3, rate: 1 / 3 }, citationCoverage: population.summary.citationCoverage }]
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    let activeRevision = 2
+    let pending: string[] = []
+    let domain = 'other.example'
+    onTestFinished(mockFetch(url => {
+      const params = new URL(url, 'http://localhost').searchParams
+      if (params.get('runId') !== 'run-2' || params.get('scope') !== 'all-markets' || params.get('queryClass') !== 'non-brand') return jsonResponse({}, 400)
+      return jsonResponse({
+        availability: 'measured', basis: 'tracked', runIds: ['run-2'],
+        filters: { runId: 'run-2', scope: 'all-markets', queryClass: 'non-brand' },
+        marketState: { activeRevision, draft: { etag: 'plan', pendingCompetitorDomains: pending } },
+        project: { domain: 'metro.example', label: 'Metro', answeredResults: 3, mentionCount: 1, shareOfVoice: 25 },
+        pinned: [{ domain, label: 'Other', answeredResults: 3, mentionCount: 3, shareOfVoice: 75 }],
+        evidence: { answeredResults: 3, mentionCredits: 4 },
+      })
+    }))
+    const view = (value: VisibilityReportResponse) => <QueryClientProvider client={client}><VisibilityReportView projectName="demo" report={value} onSelectionChange={vi.fn()} /></QueryClientProvider>
+    const { rerender } = render(view(report))
+    const share = () => screen.queryByRole('heading', { name: 'Share of voice' })
+    await waitFor(() => expect(share()).toBeTruthy())
+    expect(screen.getByRole('button', { name: /Metro.*25\.0%/ })).toBeTruthy()
+    // Same run, class and pins. This rival is eligible for only one of
+    // the three answers, while the all-markets matcher counted all three.
+    const scoped = structuredClone(report)
+    const rival = scoped.populations[0]!.competitors[0]!
+    rival.answerCount = 1
+    rival.mentionCoverage = { numerator: 1, denominator: 1, rate: 1 }
+    rerender(view(scoped))
+    expect(share()).toBeNull()
+    expect(screen.getByRole('heading', { name: 'By engine' })).toBeTruthy()
+    // A whole-project match also need not name any assigned property.
+    const differentIdentity = structuredClone(report)
+    differentIdentity.populations[0]!.summary.mentionCoverage = { numerator: 0, denominator: 3, rate: 0 }
+    rerender(view(differentIdentity))
+    expect(share()).toBeNull()
+    rerender(view(report))
+    expect(share()).toBeTruthy()
+    for (const reason of ['draft', 'other revision', 'other competitor']) {
+      domain = reason === 'other competitor' ? 'new.example' : 'other.example'
+      activeRevision = reason === 'other revision' ? 3 : 2
+      pending = reason === 'draft' ? ['other.example'] : []
+      await act(async () => { await client.invalidateQueries() })
+      await waitFor(() => expect(Boolean(share()), reason).toBe(false))
+      expect(screen.getByRole('heading', { name: 'By engine' })).toBeTruthy()
+      expect(screen.getByText('No answers in this class')).toBeTruthy()
+    }
+  })
+
+  it('keeps historical competitor availability visible when query results are collapsed', () => {
     const report = reportFixture()
     report.populations[0]!.competitorAvailability = { state: 'unavailable', reason: 'frozen-competitor-identity-missing' }
     render(<VisibilityReportView report={report} onSelectionChange={() => {}} />)
-    const summary = screen.getByText('Competitors', { selector: 'span' }).closest('summary')!
-    expect(summary.closest('details')!.open).toBe(false)
-    expect(summary.textContent).toContain('Not available')
-    fireEvent.click(summary)
-    expect(summary.closest('details')!.open).toBe(true)
-    expect(screen.getByText('Competitor rates unavailable for this historical definition.')).toBeTruthy()
+    const results = screen.getByRole('group', { name: 'Non-brand queries query results' })
+    fireEvent.click(results.querySelector('summary')!)
+    expect(results).toHaveProperty('open', false)
+    const competitors = screen.getByRole('region', { name: 'Non-brand queries competitors' })
+    expect(within(competitors).getByRole('heading', { name: 'Competitors' }).closest('details')).toBeNull()
+    expect(within(competitors).getByText('Not available')).toBeTruthy()
+    expect(within(competitors).getByText('Competitor rates unavailable for this historical definition.').closest('details')).toBeNull()
   })
 
   it('never shows prior answers while only the selected query key changes', async () => {
@@ -1149,8 +1412,10 @@ describe('shared production visibility view', () => {
       { ...population, queryClass: 'unknown', queries: { items: [], total: 0, nextCursor: null } },
     ]
     const detail = reportWithAnswer('query-context', 'Stored negative evidence for this exact context.')
+    detail.selection = { ...detail.selection, scope: report.selection.scope, provider: 'gemini', model: 'shared-model', location: { kind: 'exact', value: 'Detroit' } }
     detail.populations[0]!.evidence.items[0] = {
       ...detail.populations[0]!.evidence.items[0]!, model: 'shared-model', location: 'Detroit', mentioned: false, cited: false,
+      createdAt: filtered ? '2026-09-01T10:01:00Z' : '2026-09-02T10:00:00Z',
     }
     // This narrow response must never replace the aggregate rates or query rows.
     detail.populations[0]!.summary.mentionCoverage = { numerator: 0, denominator: 1, rate: 0 }
@@ -1170,12 +1435,11 @@ describe('shared production visibility view', () => {
     const client = () => new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
     const view = render(<QueryClientProvider client={client()}><Harness startingSearch={initialSearch} /></QueryClientProvider>)
     fireEvent.click(await screen.findByRole('button', { name: /^Filters/ }))
-    fireEvent.click((await screen.findByText('Query results', { selector: 'span' })).closest('summary')!)
-    fireEvent.click(screen.getByRole('button', { name: 'View answers for apartments near transit · Gemini' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'View answers for apartments near transit · Gemini' }))
     expect((await screen.findByText('Stored negative evidence for this exact context.')).closest('article')?.textContent).toContain('Requested search location: Detroit')
     expect(screen.getByText('Not mentioned')).toBeTruthy()
     expect(screen.getByText('Not cited')).toBeTruthy()
-    expect(screen.getByRole('combobox', { name: 'Query type' })).toHaveProperty('value', 'non-brand')
+    expect(queryTypes().getByRole('radio', { checked: true }).textContent).toBe('Non-brand')
     expect(screen.getByRole('combobox', { name: 'Answer engine' })).toHaveProperty('value', '')
     expect(screen.getByRole('combobox', { name: 'Requested search location' })).toHaveProperty('value', '')
     expect(screen.queryByText('0%')).toBeNull()
@@ -1191,14 +1455,27 @@ describe('shared production visibility view', () => {
 
     const bookmarkedSearch = { ...currentSearch }
     view.unmount()
+    // A bookmark can pin an answer while the unfiltered overview advances to a newer check.
+    if (!filtered) {
+      report.selection.run.id = 'run-3'
+      report.selection.measurement.completedAt = '2026-09-12T10:00:00Z'
+    }
     render(<QueryClientProvider client={client()}><Harness startingSearch={bookmarkedSearch} /></QueryClientProvider>)
     expect(await screen.findByText('Stored negative evidence for this exact context.')).toBeTruthy()
+    const answers = screen.getByRole('region', { name: VISIBILITY_ANSWERS_LABEL })
+    const snapshotAt = detail.populations[0]!.evidence.items[0]!.createdAt
+    expect(within(answers).getByText(formatObservedInstantLabel(observedInstant(snapshotAt)), { selector: 'time' }).getAttribute('datetime')).toBe(snapshotAt)
+    const engine = screen.getByRole('button', { name: 'View answers for apartments near transit · Gemini' })
+    expect(engine.closest('tr')?.getAttribute('aria-current')).toBe(filtered ? 'true' : null)
+    const savedDate = formatObservedInstantLabel(observedInstant('2026-09-01T10:00:00Z'))
+    expect(within(answers).getByText(/^Non-brand queries · /).textContent).toBe(`Non-brand queries · ${filtered ? 'Metro Alpha · Group' : 'Whole site'} · Gemini · shared-model · Requested search location: Detroit${filtered ? '' : ` · Checked ${savedDate}`}`)
+    if (!filtered) expect(screen.getByText(formatObservedInstantLabel(observedInstant('2026-09-12T10:00:00Z')), { selector: 'time' })).toBeTruthy()
     const detailRequests = requests.filter(request => request.searchParams.has('queryKey'))
     expect(detailRequests).toHaveLength(2)
     expect(Object.fromEntries(detailRequests[1]!.searchParams)).toMatchObject(expectedDetailParams)
     fireEvent.click(screen.getByRole('button', { name: 'Close answers' }))
     expect(screen.queryByRole('region', { name: 'Measured answers' })).toBeNull()
-    expect(screen.getByRole('combobox', { name: 'Query type' })).toHaveProperty('value', 'non-brand')
+    expect(queryTypes().getByRole('radio', { checked: true }).textContent).toBe('Non-brand')
     fireEvent.click(screen.getByRole('button', { name: /^Filters/ }))
     expect(screen.getByRole('combobox', { name: 'Answer engine' })).toHaveProperty('value', '')
     expect(screen.queryByText('0%')).toBeNull()
@@ -1208,9 +1485,12 @@ describe('shared production visibility view', () => {
   it('keeps an undisclosed-model drilldown exact while paging without paging the aggregate', async () => {
     const answer = { queryKey: 'query-context', queryClass: 'non-brand', provider: 'gemini', model: null, location: null, runId: 'run-2', revision: 2 }
     const firstPage = reportWithAnswer('query-context', 'Answer from a different disclosed model.')
-    firstPage.populations[0]!.evidence.items[0]!.model = 'disclosed-model'
-    firstPage.populations[0]!.evidence.nextCursor = 'null-model-page-2'
+    const evidence = firstPage.populations[0]!.evidence
+    evidence.items = Array.from({ length: 50 }, (_, n) => ({ ...evidence.items[0]!, answerId: `disclosed-${n}`, model: 'disclosed-model' }))
+    evidence.total = 51
+    evidence.nextCursor = 'null-model-page-2'
     const secondPage = reportWithAnswer('query-context', 'Answer with no disclosed model or location.')
+    secondPage.populations[0]!.evidence.total = 51
     const requests: URL[] = []
     const restore = mockFetch(url => {
       const request = new URL(url)
@@ -1222,6 +1502,7 @@ describe('shared production visibility view', () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
     render(<QueryClientProvider client={queryClient}><VisibilityWorkspace projectName="demo" selection={parseVisibilitySelection({ measurementQueryKey: 'query-context', measurementAnswer: JSON.stringify(answer) })} onSelectionChange={() => {}} /></QueryClientProvider>)
     expect(await screen.findByText('No matching answers on this page. Continue to the next answers.')).toBeTruthy()
+    expect(within(screen.getByRole('region', { name: VISIBILITY_ANSWERS_LABEL })).getByText(/^Non-brand queries · /).textContent).toContain('Gemini · Model not recorded · No location requested')
     expect(screen.queryByText('Answer from a different disclosed model.')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Next answers' }))
     expect((await screen.findByText('Answer with no disclosed model or location.')).closest('article')?.textContent).toContain('No location requested')
@@ -1229,6 +1510,12 @@ describe('shared production visibility view', () => {
     expect(requests.filter(request => !request.searchParams.has('queryKey'))).toHaveLength(1)
     expect(Object.fromEntries(requests.at(-1)!.searchParams)).toMatchObject({ provider: 'gemini', location: 'none', runId: 'run-2', revision: '2', cursor: 'null-model-page-2' })
     expect(requests.at(-1)!.searchParams.has('model')).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Previous answers' }))
+    await screen.findByText('No matching answers on this page. Continue to the next answers.')
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: VISIBILITY_ANSWERS_LABEL }))
+    expect(screen.queryByText('Answer with no disclosed model or location.')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Previous answers' })).toHaveProperty('disabled', true)
+    expect(requests.filter(request => !request.searchParams.has('queryKey'))).toHaveLength(1)
   })
 
   it('opens the matching class after a legacy all-class deep link loads beyond the first query page', async () => {
@@ -1339,6 +1626,26 @@ describe('shared production visibility view', () => {
     expect(breakdown.queryByRole('button', { name: 'Metro Alpha' })).toBeNull()
   })
 
+  it('marks a switch to an overlapping group without attaching its full count to the intersection', () => {
+    const report = reportFixture()
+    report.selection.scope = report.scopeOptions[1]!
+    const boutique = { id: 'boutique', label: 'Boutique', kind: 'group' as const, targetCount: 2 }
+    report.scopeOptions.push(boutique)
+    const breakdown = report.populations[0]!.breakdown
+    const shared = { ...breakdown.groups[0]!, id: 'harbor', label: 'Harbor House' }
+    breakdown.properties = [shared]
+    breakdown.groups.push({ ...shared, id: boutique.id, label: boutique.label })
+    const onSelectionChange = vi.fn()
+    render(<VisibilityReportView report={report} onSelectionChange={onSelectionChange} />)
+    const table = within(screen.getByRole('region', { name: 'Scope breakdown' }))
+    fireEvent.click(table.getByRole('button', { name: 'Groups' }))
+    const link = table.getByRole('button', { name: 'Open full group Boutique' })
+    expect(link.textContent).not.toContain('2 properties')
+    expect(table.getByText('15 properties')).toBeTruthy()
+    fireEvent.click(link)
+    expect(onSelectionChange).toHaveBeenCalledWith({ measurementScope: 'group', measurementScopeKey: 'boutique', measurementMarketKey: undefined })
+  })
+
   it('shows properties when the selected scope has no group breakdown', () => {
     const report = reportFixture()
     report.populations[0]!.breakdown.properties = [{ ...report.populations[0]!.breakdown.groups[0]!, id: 'p1', label: 'Northstar Alpha 01' }]
@@ -1411,7 +1718,6 @@ describe('market-aware report selection', () => {
     ]
     const view = render(<VisibilityReportView report={report} onSelectionChange={vi.fn()} />)
     const queryDetails = view.container.querySelector('details[data-query-results]')!
-    fireEvent.click(queryDetails.querySelector('summary')!)
     expect(within(queryDetails as HTMLElement).getByRole('heading', { name: market.label })).toBeTruthy()
     expect(within(queryDetails as HTMLElement).getByRole('heading', { name: secondMarket.label })).toBeTruthy()
     expect(view.container.querySelectorAll('tbody[data-query-key]')).toHaveLength(2)
@@ -1444,19 +1750,39 @@ describe('market-aware report selection', () => {
 })
 
 
-it('keeps a saved group-only URL on its original population after linking a market', async () => {
-  const group = { id: 'saved-group', kind: 'group' as const, label: 'Saved group', targetCount: 1, marketKeys: ['saved-market'] }
-  const market = { id: 'saved-market', kind: 'market' as const, label: 'Saved market', targetCount: 1, parentGroupIds: [group.id] }
+it('keeps a saved group on its original population and reads only visible markets for that exact check', async () => {
+  const markets = ['Boston', 'Cambridge', 'Quincy', 'Newton', 'Salem', 'Waltham'].map(label => ({
+    id: label.toLowerCase(), kind: 'market' as const, label, targetCount: 1, parentGroupIds: ['saved-group'],
+  }))
+  const group = { id: 'saved-group', kind: 'group' as const, label: 'Saved group', targetCount: 1, marketKeys: markets.map(item => item.id) }
+  const time = { from: '2026-08-01T00:00:00Z', to: '2026-09-02T00:00:00Z' }
   const requests: URL[] = []
   onTestFinished(mockFetch(url => {
     const request = new URL(url); requests.push(request)
     const report = reportFixture()
-    report.selection.scope = group
-    if (request.searchParams.get('marketKey')) report.selection.market = market
-    report.scopeOptions.push(group, market)
+    report.selection = { ...report.selection, scope: group, time, provider: 'gemini', model: 'gemini-2.5-flash', location: { kind: 'none' } }
+    report.scopeOptions.push(group, { ...markets[0]!, id: 'portland', label: 'Portland', parentGroupIds: ['other-group'] }, ...markets)
+    const key = request.searchParams.get('marketKey')
+    if (key) {
+      report.selection.market = markets.find(item => item.id === key)
+      const summary = report.populations[0]!.summary
+      summary.queryCount = 8
+      summary.mentionCoverage = { numerator: 3, denominator: 8, rate: 0.375 }
+      summary.citationCoverage = { numerator: 5, denominator: 8, rate: 0.625 }
+      // Each response has otherwise usable rates. None may leak into another selection.
+      if (key === 'cambridge') report.selection.market = markets[0]
+      if (key === 'quincy') report.selection.run.id = 'run-1'
+      if (key === 'newton') report.selection.measurement.measuredRevision = 1
+      if (key === 'salem') report.selection.queryClass = 'branded'
+    }
     return jsonResponse(report)
   }))
-  let currentSearch: Record<string, unknown> = { measurementScope: 'group', measurementScopeKey: group.id, queryClass: 'non-brand' }
+  const original = {
+    measurementScope: 'group', measurementScopeKey: group.id, queryClass: 'non-brand',
+    measurementProvider: 'gemini', measurementModel: 'gemini-2.5-flash', measurementLocation: 'none',
+    measurementFrom: time.from, measurementTo: time.to, runId: 'unrelated-drawer',
+  }
+  let currentSearch: Record<string, unknown> = original
   function Workspace() {
     const [search, setSearch] = useState(currentSearch)
     return <VisibilityWorkspace projectName="demo" selection={parseVisibilitySelection(search)} onSelectionChange={patch => setSearch(previous => { currentSearch = patchVisibilitySelection(previous, patch); return currentSearch })} />
@@ -1468,6 +1794,25 @@ it('keeps a saved group-only URL on its original population after linking a mark
   expect(requests).toHaveLength(1)
   expect(requests[0]!.searchParams.has('marketKey')).toBe(false)
   expect(currentSearch.measurementMarketKey).toBeUndefined()
+  const breakdown = within(screen.getByRole('region', { name: 'Scope breakdown' }))
+  fireEvent.click(breakdown.getByRole('button', { name: 'Markets' }))
+  const cells = (name: string) => within(breakdown.getByRole('button', { name }).closest('tr')!).getAllByRole('cell').map(cell => cell.textContent)
+  await waitFor(() => expect(cells('Boston')).toEqual(['Boston', '8', '37.5% 3 of 8', '62.5% 5 of 8']))
+  await waitFor(() => expect(breakdown.getAllByText('Unavailable for this check')).toHaveLength(4))
+  expect(requests.slice(1).map(item => item.searchParams.get('marketKey')).sort()).toEqual(['boston', 'cambridge', 'newton', 'quincy', 'salem'])
+  expect(breakdown.queryByRole('button', { name: 'Waltham' })).toBeNull()
+  fireEvent.click(breakdown.getByRole('button', { name: 'Next' }))
+  await waitFor(() => expect(cells('Waltham')[1]).toBe('8'))
+  expect(requests).toHaveLength(7)
+  expect(requests[6]!.searchParams.get('marketKey')).toBe('waltham')
+  for (const request of requests.slice(1)) expect(Object.fromEntries(request.searchParams)).toMatchObject({
+    mode: 'advanced', scope: 'group', scopeKey: group.id, queryClass: 'non-brand', runId: 'run-2', revision: '2',
+    provider: 'gemini', model: 'gemini-2.5-flash', location: 'none', ...time, limit: '1',
+  })
+  expect(currentSearch).toEqual(original)
+  fireEvent.click(breakdown.getByRole('button', { name: 'Waltham' }))
+  await waitFor(() => expect(currentSearch).toMatchObject({ ...original, measurementMarketKey: 'waltham' }))
+  await waitFor(() => expect(breakdown.queryByRole('button', { name: 'Markets' })).toBeNull())
 })
 
 it('formats saved answer Markdown while keeping links safe and remote images inactive', () => {

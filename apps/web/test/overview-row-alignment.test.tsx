@@ -3,6 +3,7 @@ import { beforeAll, expect, onTestFinished, test } from 'vitest'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
 import { AccountProvider } from '../src/contexts/account-context.js'
@@ -10,9 +11,11 @@ import { DashboardProvider } from '../src/contexts/dashboard-context.js'
 import { createDashboardFixture } from '../src/mock-data.js'
 import { createAppRouter } from '../src/router/router.js'
 import { preloadAllLazyRoutes } from '../src/router/routes.js'
+import { jsonResponse, mockFetch } from './mock-fetch.js'
+import { pinClockIn2026 } from './date-display.js'
 
 // Regression coverage for the "Mentioned" / "Competitor pressure" stat-cell
-// alignment defect on the Overview rows: the two stat cells in a
+// alignment defect on the Overview rows: all stat cells in a
 // `.project-row` must expose the SAME label/value/caption structure so
 // `lg:items-center` can center them onto a shared baseline. Before the fix,
 // "Mentioned" carried an optional 4th providerCoverage line and the pressure
@@ -26,14 +29,15 @@ beforeAll(async () => {
   await preloadAllLazyRoutes()
 })
 
-async function renderOverview(
+async function renderPage(
+  path: string,
   mutate?: (fixture: ReturnType<typeof createDashboardFixture>) => void,
   viewer = false,
 ): Promise<Document> {
   const fixture = createDashboardFixture({})
   mutate?.(fixture)
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const router = createAppRouter(queryClient, { initialEntries: ['/'] })
+  const router = createAppRouter(queryClient, { initialEntries: [path] })
   await router.load()
 
   const html = renderToStaticMarkup(
@@ -47,6 +51,9 @@ async function renderOverview(
   return new DOMParser().parseFromString(html, 'text/html')
 }
 
+const renderOverview = renderPage.bind(null, '/')
+const renderAttention = renderPage.bind(null, '/runs?runView=attention')
+
 function statBlocks(row: Element): Element[] {
   return [...row.querySelectorAll('.project-row-stat .metric-inline-block')]
 }
@@ -55,11 +62,11 @@ function slotClasses(block: Element): string[] {
   return [...block.children].map((child) => child.getAttribute('class') ?? '')
 }
 
-function activityOf(doc: Document): Element {
-  return [...doc.querySelectorAll('h2')].find(node => node.textContent === 'Activity')!.closest('section')!
+function attentionOf(doc: Document): Element {
+  return [...doc.querySelectorAll('h2')].find(node => node.textContent === 'Needs attention')!.closest('section')!
 }
 
-test('every project row has exactly two stat cells, each a three-slot label/value/caption block', async () => {
+test('every project row has separate mention, citation and pressure cells, each a three-slot label/value/caption block', async () => {
   const doc = await renderOverview()
 
   const rows = [...doc.querySelectorAll('.project-row')]
@@ -67,7 +74,7 @@ test('every project row has exactly two stat cells, each a three-slot label/valu
 
   for (const row of rows) {
     const blocks = statBlocks(row)
-    expect(blocks.length).toBe(2)
+    expect(blocks.length).toBe(3)
 
     for (const block of blocks) {
       const slots = slotClasses(block)
@@ -79,18 +86,19 @@ test('every project row has exactly two stat cells, each a three-slot label/valu
   }
 })
 
-test('the competitor pressure label names its metric, the same for sight and screen readers', async () => {
+test('the competitor citation label names what it counts, the same for sight and screen readers', async () => {
   const doc = await renderOverview()
 
   const rows = [...doc.querySelectorAll('.project-row')]
   expect(rows.length).toBe(3)
 
   for (const row of rows) {
-    const [, pressureBlock] = statBlocks(row)
+    const [, , pressureBlock] = statBlocks(row)
     const label = pressureBlock!.querySelector('.metric-inline-label')!
 
-    // A bare "Pressure" left the figure undefined for sighted readers.
-    expect(label.textContent).toBe('Competitor pressure')
+    // A bare "Pressure" left the figure undefined, and "Competitor pressure"
+    // hid that it counts only cited competitor sites, never mentions.
+    expect(label.textContent).toBe('Competitors cited')
     expect(label.querySelector('[aria-hidden="true"], .sr-only')).toBeNull()
   }
 })
@@ -111,7 +119,7 @@ test('a project with no competitors reads "No competitors set", not the API\'s "
 
   const rows = [...doc.querySelectorAll('.project-row')]
   expect(rows.map(row => row.querySelector('.project-name')!.textContent)).toEqual(['Citypoint Dental NYC', 'Harbor Legal Group', 'Northstar Orthopedics'])
-  expect(rows.map(row => statBlocks(row)[1]!.querySelector('.metric-inline-value')!.textContent)).toEqual([
+  expect(rows.map(row => statBlocks(row)[2]!.querySelector('.metric-inline-value')!.textContent)).toEqual([
     'No competitors set', 'None', 'Not measured',
   ])
 })
@@ -169,21 +177,25 @@ function infrastructureRows(doc: Document): string[] {
 
 const STALE_WORKER = { label: 'Worker', state: 'error' as const, detail: 'heartbeat stale · last seen 12m ago', version: 'phase-1', databaseConfigured: true }
 
-test('lists only the services that need a person, and leaves Infrastructure out when none do', async () => {
-  const healthy = await renderOverview()
+test('Needs attention lists only unhealthy services and leaves Infrastructure out when none qualify', async () => {
+  const healthy = await renderAttention()
   expect(infrastructureRows(healthy)).toEqual([])
   expect(healthy.body.textContent).not.toContain('Infrastructure')
 
-  const degraded = await renderOverview(fixture => { fixture.health.workerStatus = STALE_WORKER })
-  expect(infrastructureRows(degraded)).toEqual(['Worker: Needs attention'])
+  const degraded = (fixture: ReturnType<typeof createDashboardFixture>) => { fixture.health.workerStatus = STALE_WORKER }
+  expect(infrastructureRows(await renderOverview(degraded))).toEqual([])
+  expect(infrastructureRows(await renderPage('/runs', degraded))).toEqual([])
+  expect(infrastructureRows(await renderAttention(degraded))).toEqual(['Worker: Needs attention'])
 })
 
-test('does not report unconfigured providers to a viewer whose settings are unavailable', async () => {
+test('only administrators see unconfigured providers in Needs attention', async () => {
   // A stale worker keeps the section on screen, so the provider row's absence means something.
-  const doc = await renderOverview(fixture => {
+  const noProviders = (fixture: ReturnType<typeof createDashboardFixture>) => {
     fixture.dashboard.settings.providerStatuses = []
     fixture.health.workerStatus = STALE_WORKER
-  }, true)
+  }
+  expect(infrastructureRows(await renderAttention(noProviders))).toEqual(['Worker: Needs attention', 'Providers: 0 of 0 configured'])
+  const doc = await renderAttention(noProviders, true)
   expect(infrastructureRows(doc)).toEqual(['Worker: Needs attention'])
   expect(doc.body.textContent).not.toContain('None configured')
   expect(doc.body.textContent).not.toContain('0 of 0 configured')
@@ -204,14 +216,19 @@ test('shows non-brand server rates, names, and counts without mixing branded or 
   expect(rows.map(row => statBlocks(row)[0]!.querySelector('.metric-inline-value')?.textContent)).toEqual([
     '66.7% · non-brand queries', '0% · non-brand queries', 'Not measured · non-brand queries',
   ])
-  expect(rows.map(row => statBlocks(row)[0]!.querySelector('.metric-inline-caption')?.textContent)).toEqual(['2 of 3 answers', '0 of 2 answers', 'Not measured'])
+  expect(rows.map(row => statBlocks(row)[0]!.querySelector('.metric-inline-caption')?.textContent)).toEqual(['2 of 3 answers', '0 of 2 answers', ''])
+  expect(rows.map(row => statBlocks(row)[1]!.querySelector('.metric-inline-value')?.textContent)).toEqual([
+    '33.3% · non-brand queries', '50.0% · non-brand queries', 'Not measured · non-brand queries',
+  ])
+  expect(rows.map(row => statBlocks(row)[1]!.querySelector('.metric-inline-caption')?.textContent)).toEqual(['1 of 3 answers', '1 of 2 answers', ''])
   expect(rows[0]!.querySelector('.project-name')!.textContent).toBe('Human project name')
   expect(rows[0]!.querySelector('a')!.getAttribute('href')).not.toContain('Human')
   const branded = rows[0]!.querySelector('details')!
   expect(branded.hasAttribute('open')).toBe(false)
-  expect(branded.querySelector('summary')!.textContent).toBe('Branded queries')
+  expect(branded.querySelector('summary')!.textContent).toContain('Check details for Human project name')
+  expect(branded.textContent).toContain('Branded queries')
   expect(branded.textContent).toContain('90.0% · branded queries · 9 of 10 answers')
-  expect(rows[2]!.querySelector('summary')!.textContent).toBe('Unclassified queries')
+  expect(rows[2]!.querySelector('details')!.textContent).toContain('Unclassified queries')
   // The API exposes no class-specific trend to place beside these figures.
   expect(doc.querySelector('.project-row .sparkline')).toBeNull()
 })
@@ -222,17 +239,17 @@ test('shows an awaiting-baseline state rather than zero performance', async () =
   const doc = await renderOverview(fixture => {
     fixture.dashboard.portfolioOverview.projects.forEach(project => { project.hasMeasurement = false; project.mentionPopulations = undefined })
   }, true)
-  expect([...doc.querySelectorAll('.metric-inline-value')].map(node => node.textContent)).toEqual(Array.from({ length: 3 }, () => ['Not measured · non-brand queries', 'Not measured']).flat())
+  expect([...doc.querySelectorAll('.metric-inline-value')].map(node => node.textContent)).toEqual(Array.from({ length: 3 }, () => ['Not measured · non-brand queries', 'Not measured · non-brand queries', 'Not measured']).flat())
 })
 
 
 test('shows MCP as its own infrastructure row for viewers only when it is unavailable', async () => {
-  const available = await renderOverview(fixture => {
+  const available = await renderAttention(fixture => {
     fixture.health.apiStatus.mcp = { status: 'available' }
   }, true)
   expect(infrastructureRows(available)).toEqual([])
 
-  const doc = await renderOverview(fixture => {
+  const doc = await renderAttention(fixture => {
     fixture.health.apiStatus.mcp = { status: 'unavailable' }
   }, true)
   expect(infrastructureRows(doc)).toEqual(['MCP: Unavailable'])
@@ -259,7 +276,7 @@ function sentimentOverview(branded: Parameters<typeof aggregateSentiment>[0]) {
   }
 }
 
-test('one branded sentiment value aligns with the other stats and keeps help outside the project link', async () => {
+test('one branded sentiment value belongs to the project identity and keeps help outside the link', async () => {
   // Ten branded ratings, the fewest that show a favorable share: 5 favorable, 5 mixed.
   const sentiment = sentimentOverview(Array.from({ length: 10 }, (_, index) => ({
     assessmentId: `a${index}`, sourceSnapshotId: `s${index}`, outcome: index % 2 === 0 ? 'favorable' as const : 'mixed' as const,
@@ -279,19 +296,18 @@ test('one branded sentiment value aligns with the other stats and keeps help out
   // The branded counts, 10 of 10 judged, never overall's 30 of 30.
   expect(help.getAttribute('aria-label')).toContain('10 of 10 judged')
   expect(help.getAttribute('aria-label')).not.toContain('30 of 30')
-  expect(row.classList.contains('project-row-with-sentiment')).toBe(true)
+  expect(row.querySelector('.project-row-primary')!.contains(metric)).toBe(true)
   expect(statBlocks(row)).toHaveLength(3)
-  expect(metric.querySelector('.metric-inline-block')!.children).toHaveLength(3)
-  expect(metric.querySelector('.metric-inline-label')!.textContent).toBe('Sentiment')
-  expect(metric.querySelector('.metric-inline-value')!.textContent).toBe('50.0% favorable judgments, branded queries')
+  expect(metric.textContent).toContain('Branded sentiment')
+  expect(metric.textContent).toContain('50.0% favorable judgments, branded queries')
   expect(metric.textContent).not.toContain('80.0%')
   expect(metric.textContent).not.toContain('95.0%')
   expect(metric.textContent).not.toContain('Unavailable')
   expect(metric.textContent).not.toContain('judged')
-  expect(metric.querySelectorAll('.metric-inline-value')).toHaveLength(1)
+  expect(row.querySelectorAll('[data-sentiment-score]')).toHaveLength(1)
 })
 
-test('when any project shows sentiment, every row keeps the same columns so Mentioned lines up', async () => {
+test('branded sentiment stays in check details alongside the two non-brand rates and pressure', async () => {
   const doc = await renderOverview(fixture => {
     fixture.dashboard.portfolioOverview.projects[0]!.sentiment = sentimentOverview(Array.from({ length: 10 }, (_, index) => ({
       assessmentId: `a${index}`, sourceSnapshotId: `s${index}`, outcome: 'favorable' as const,
@@ -300,27 +316,20 @@ test('when any project shows sentiment, every row keeps the same columns so Ment
   const rows = [...doc.querySelectorAll('.project-row')]
   expect(rows.length).toBeGreaterThan(1)
   for (const row of rows) {
-    // Same grid template and the same number of stat cells in every row.
-    expect(row.classList.contains('project-row-with-sentiment')).toBe(true)
-    expect(row.querySelectorAll(':scope > .project-row-stat')).toHaveLength(3)
-    expect(row.querySelector(':scope > .project-row-stat .metric-inline-label')!.textContent).toBe('Mentioned · non-brand')
+    expect(row.querySelectorAll('details .project-row-stat')).toHaveLength(3)
+    expect(row.querySelector('details .project-row-stat .metric-inline-label')!.textContent).toBe('Mentioned · non-brand')
   }
-  const placeholders = doc.querySelectorAll('[data-sentiment-placeholder]')
-  expect(placeholders).toHaveLength(rows.length - 1)
-  for (const cell of placeholders) {
-    expect(cell.getAttribute('aria-hidden')).toBe('true')
-    expect(cell.textContent).toBe('')
-  }
+  expect(rows[0]!.querySelector('.project-row-primary')!.textContent).toContain('100% favorable')
+  for (const row of rows.slice(1)) expect(row.textContent).not.toContain('Branded sentiment')
 })
 
-test('with no project showing sentiment, rows keep two stat cells and no reserved column', async () => {
+test('check details preserve both rates and pressure without reserving a sentiment column', async () => {
   const doc = await renderOverview()
   const rows = [...doc.querySelectorAll('.project-row')]
   for (const row of rows) {
-    expect(row.classList.contains('project-row-with-sentiment')).toBe(false)
-    expect(row.querySelectorAll(':scope > .project-row-stat')).toHaveLength(2)
+    expect(row.querySelectorAll('details .project-row-stat')).toHaveLength(3)
+    expect(row.querySelector('[data-sentiment-score]')).toBeNull()
   }
-  expect(doc.querySelectorAll('[data-sentiment-placeholder]')).toHaveLength(0)
 })
 
 test('below 10 branded ratings the value reads "too few", as the Tone card does, whatever overall counts', async () => {
@@ -334,10 +343,9 @@ test('below 10 branded ratings the value reads "too few", as the Tone card does,
     fixture.dashboard.portfolioOverview.projects[0]!.sentiment = sentiment
   })
   const metric = doc.querySelector('[data-sentiment-score]')!
-  // The slot stays, so the row keeps its grid; the counts stay in the ⓘ.
-  expect(metric.closest('.project-row')!.classList.contains('project-row-with-sentiment')).toBe(true)
+  expect(statBlocks(metric.closest('.project-row')!)).toHaveLength(3)
   expect(metric.querySelector('button')!.getAttribute('aria-label')).toContain('2 of 2 judged')
-  expect(metric.querySelector('.metric-inline-value')!.textContent).toBe('too few ratings for a favorable share, 2 of 10 needed, branded queries')
+  expect(metric.textContent).toContain('too few ratings for a favorable share, 2 of 10 needed, branded queries')
   expect(metric.textContent).not.toContain('%')
 })
 
@@ -349,32 +357,94 @@ test('an unjudged branded score leaves no sentiment metric or grid slot, even wi
   })
   const row = doc.querySelector('.project-row')!
   expect(row.querySelector('[data-sentiment-score]')).toBeNull()
-  expect(row.classList.contains('project-row-with-sentiment')).toBe(false)
-  expect(statBlocks(row)).toHaveLength(2)
-  expect(doc.querySelectorAll('[data-sentiment-placeholder]')).toHaveLength(0)
+  expect(statBlocks(row)).toHaveLength(3)
 })
 
-test('Activity\'s empty state names the window it read, and leaves out the Runs link in an embed', async () => {
-  const quiet = (fixture: ReturnType<typeof createDashboardFixture>) => {
-    fixture.dashboard.portfolioOverview.recentRuns = []
-    fixture.dashboard.portfolioOverview.activitySince = '2026-10-27T12:00:00.000Z'
-  }
+test('opening Needs attention loads jobs on demand and preserves the viewer’s run filters through a retry', async () => {
+  pinClockIn2026()
+  const projects = createDashboardFixture().dashboard.projects.map(item => item.project)
+  const reads: string[] = []
+  let queue: 'unavailable' | 'empty' | 'reopening' = 'unavailable'
+  let failedHistoryRefresh = false
+  const refresh = Promise.withResolvers<Response>()
+  onTestFinished(mockFetch(input => {
+    const path = new URL(input, 'http://localhost').pathname
+    reads.push(path)
+    if (path === '/api/v1/projects') return jsonResponse(projects)
+    if (path === '/api/v1/runs') {
+      if (queue !== 'empty' || failedHistoryRefresh) return jsonResponse([])
+      failedHistoryRefresh = true
+      return jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'Sweep history unavailable' } }, 503)
+    }
+    if (path === '/api/v1/runs/attention' && queue === 'reopening') return refresh.promise
+    if (path === '/api/v1/runs/attention') return queue === 'unavailable'
+      ? jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'Unavailable' } }, 503)
+      : jsonResponse({ since: '2026-10-27T12:00:00.000Z', items: [] })
+    if (path === '/health') return jsonResponse({ status: 'ok' })
+    return jsonResponse({}, 404)
+  }))
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+  const router = createAppRouter(client, { initialEntries: ['/runs?runStatus=failed&runWindow=90d'] })
+  await router.load()
+  const { unmount } = render(
+    <QueryClientProvider client={client}>
+      <AccountProvider account={{ name: 'viewer', role: 'viewer' }}><RouterProvider router={router} /></AccountProvider>
+    </QueryClientProvider>,
+  )
+  onTestFinished(() => { unmount(); client.clear() })
 
-  const operator = activityOf(await renderOverview(quiet))
-  expect(operator.textContent).toContain('No failed or running jobs since Oct 27, 2026.')
-  expect([...operator.querySelectorAll('a')].map(link => link.textContent)).toEqual(['All runs'])
+  await screen.findByRole('heading', { name: 'No runs match these filters' })
+  expect(reads).not.toContain('/api/v1/runs/attention')
+  fireEvent.click(screen.getByRole('button', { name: 'Needs attention' }))
+  const retry = await screen.findByRole('button', { name: 'Retry loading jobs' })
+  expect(screen.queryByRole('group', { name: 'Run filters' })).toBeNull()
+  expect(screen.queryByText(/No jobs need attention/)).toBeNull()
+  queue = 'empty'
+  fireEvent.click(retry)
+  await screen.findByText('No jobs need attention since Oct 27')
+  await waitFor(() => expect(client.isFetching()).toBe(0))
+  expect(failedHistoryRefresh).toBe(true)
+  expect(screen.getByText('No jobs need attention since Oct 27')).toBeTruthy()
+  expect(reads).not.toContain('/api/v1/settings')
+  expect(reads.filter(path => /\/overview(?:-summary)?$/.test(path))).toEqual([])
+  fireEvent.click(screen.getByRole('button', { name: 'All runs' }))
+  expect((await screen.findByLabelText('Filter runs by status') as HTMLSelectElement).value).toBe('failed')
+  expect((screen.getByLabelText('Filter runs by date range') as HTMLSelectElement).value).toBe('90d')
+  expect(screen.queryByRole('heading', { name: 'Needs attention' })).toBeNull()
+  // The last empty response cannot confirm that the queue is still clear.
+  queue = 'reopening'
+  fireEvent.click(screen.getByRole('button', { name: 'Needs attention' }))
+  await screen.findByRole('heading', { name: 'Needs attention' })
+  expect(screen.queryByText(/No jobs need attention/)).toBeNull()
+  expect(screen.getByText('Loading recent jobs…')).toBeTruthy()
+  refresh.resolve(jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'Unavailable' } }, 503))
+  await screen.findByRole('button', { name: 'Retry loading jobs' })
+  expect(screen.queryByText(/No jobs need attention/)).toBeNull()
+})
 
+test('embedded jobs keep the read window and never offer unavailable run links or drawers', async () => {
+  pinClockIn2026()
   window.__CANONRY_CONFIG__ = { embed: { enabled: true } } as typeof window.__CANONRY_CONFIG__
   onTestFinished(() => { delete window.__CANONRY_CONFIG__ })
-  const embedded = activityOf(await renderOverview(quiet))
-  expect(embedded.textContent).toContain('No failed or running jobs since Oct 27, 2026.')
+  const embedded = attentionOf(await renderAttention(fixture => {
+    fixture.dashboard.portfolioOverview.recentRuns = []
+    fixture.dashboard.portfolioOverview.activitySince = '2026-10-27T12:00:00.000Z'
+  }))
+  // Whole lines, so a date that still carries this year's number fails.
+  const lines = (section: Element) => [...section.querySelectorAll('p')].map(line => line.textContent)
+  expect(lines(embedded)).toContain('No jobs need attention since Oct 27')
   expect(embedded.querySelectorAll('a')).toHaveLength(0)
+  const active = attentionOf(await renderAttention(fixture => {
+    fixture.dashboard.portfolioOverview.recentRuns = [fixture.dashboard.portfolioOverview.recentRuns[0]!]
+    fixture.dashboard.portfolioOverview.activitySince = '2026-10-27T12:00:00.000Z'
+  }))
+  expect(active.textContent).toContain('Citypoint Dental NYC')
+  expect(lines(active)).toContain('Latest run per job since Oct 27')
+  expect(active.querySelectorAll('a, button')).toHaveLength(0)
 })
 
-// Activity keeps each location's latest sweep as its own job, so a project can
-// list two sweeps; the location tells them apart, as on the Runs page.
-test('Activity names the location of each job that has one', async () => {
-  const doc = await renderOverview(fixture => {
+test('Needs attention distinguishes jobs at different locations in their detail controls', async () => {
+  const doc = await renderAttention(fixture => {
     const [run] = fixture.dashboard.portfolioOverview.recentRuns
     fixture.dashboard.portfolioOverview.recentRuns = [
       { ...run!, id: 'run_texas', location: 'texas', status: RunStatuses.running, summary: 'AI Visibility check in progress' },
@@ -382,9 +452,9 @@ test('Activity names the location of each job that has one', async () => {
       { ...run!, id: 'run_ga', kind: RunKinds['ga-sync'], location: null, status: RunStatuses.failed, summary: 'GA sync failed' },
     ]
   })
-  expect([...activityOf(doc).querySelectorAll('.compact-run-detail')].map(node => node.textContent)).toEqual([
-    'AI Visibility check in progress · texas',
-    'AI Visibility check failed · michigan',
-    'GA sync failed',
+  expect([...attentionOf(doc).querySelectorAll('button')].map(node => node.textContent)).toEqual([
+    expect.stringContaining('AI Visibility check in progress · texas'),
+    expect.stringContaining('AI Visibility check failed · michigan'),
+    expect.stringMatching(/GA sync failed$/),
   ])
 })

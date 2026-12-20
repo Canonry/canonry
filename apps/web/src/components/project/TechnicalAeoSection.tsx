@@ -1,13 +1,16 @@
+import { displayPagePath } from './site-health-paths.js'
+import { ReportHeading, ReportPager, ReportSort, reportSelect, useReportTable, type ReportColumn } from './GscReportTable.js'
+import { safeExternalUrl } from '../../lib/safe-url.js'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { AlertTriangle, ChevronDown, ChevronRight, LoaderCircle, Play, RefreshCw, ScanSearch } from 'lucide-react'
 import type { MetricTone } from '../../view-models.js'
 import { formatPercent, RatioUnits, RunKinds, SiteAuditFactorStatuses, TrendUnits, type SiteAuditFactorSummaryDto, type SiteAuditPageDto, type TrendsResponse } from '@canonry/canonry-contracts'
 
-import { heyClient, isDashboardManagedRunKind, isEmbed } from '../../api.js'
+import { heyClient, isDashboardManagedRunKind, isEmbed, isPublicDemo } from '../../api.js'
 import {
   getApiV1ProjectsByNameAgentReadinessOptions,
-  getApiV1ProjectsByNameAgentReadinessPagesOptions,
+  getApiV1ProjectsByNameAgentReadinessPagesInfiniteOptions,
   getApiV1ProjectsByNameAgentReadinessTrendOptions,
   getApiV1ProjectsByNameRunsOptions,
   getApiV1ProjectsByNameTrendsOptions,
@@ -49,6 +52,7 @@ import { useTriggerSiteAudit } from '../../queries/mutations.js'
 import { getRunTrackerState, subscribeRunTracker } from '../../lib/run-tracker-store.js'
 import { factorShareOfScoreLabel } from './PageAuditEvidence.js'
 import { SITE_HEALTH_CHECK_HELP } from './site-health-check-help.js'
+import { formatSweepDay, formatSweepInstant } from '../../lib/format-helpers.js'
 
 /** Read beside the dash in a scorecard row whose scan recorded no share of the score. */
 export const FACTOR_SHARE_NOT_RECORDED = 'Not recorded by this scan'
@@ -59,7 +63,7 @@ const PAGES_FETCH_LIMIT = 100
 const FACTOR_DRILLDOWN_PAGE_CAP = 12
 const EMPTY_SITE_AUDIT_PAGES: SiteAuditPageDto[] = []
 
-function siteAuditPageSearchText(page: SiteAuditPageDto): string {
+function siteAuditPageSearchText(page: Pick<SiteAuditPageDto, 'url'>): string {
   return urlSearchText(page.url)
 }
 
@@ -137,21 +141,38 @@ function formatAuditedAtLabel(value: any): string {
   return formatObservedInstantLabel(observedInstant(String(value)))
 }
 
+const findingColumns: ReportColumn<SiteAuditFactorSummaryDto>[] = [
+  { key: 'check', label: 'Check', value: factor => factor.name },
+  { key: 'score', label: 'Score', right: true, first: 'asc', value: factor => factor.avgScore },
+  { key: 'worst', label: 'Worst page', value: factor => FACTOR_STATUS_RANK[factor.status] },
+  { key: 'affected', label: 'Pages affected', right: true, value: factorPagesBelowPass },
+]
+
 export function TechnicalAeoSection({
   projectName,
   projectId,
   runId,
   integrated = false,
+  scanSummary,
+  auditNodes,
+  rootHost,
+  onInspect,
 }: {
+  /** Exact addresses present in the parent scan's graph or loaded inventory. */
+  rootHost?: string | null
+  auditNodes?: ReadonlyMap<string, string>
+  onInspect?: (nodeKey: string, factorId: string, url: string, trigger: HTMLButtonElement) => void
   projectName: string
   projectId: string
   /** When supplied, keep every scorecard read pinned to the parent Agent Readiness audit scan. */
   runId?: string | null
   /** Hide duplicate history and run controls when rendered inside Agent Readiness. */
   integrated?: boolean
+  /** Omit the repeated numeric score only when this exact scan is already in the header. */
+  scanSummary?: { runId: string; showsCoverage: boolean }
 }) {
-  const { isAdmin } = useAccount()
-  const managedScanForViewer = isDashboardManagedRunKind(RunKinds['site-audit']) && !isAdmin
+  const { isAdmin, canWrite } = useAccount()
+  const managedScanForViewer = isPublicDemo() || (isDashboardManagedRunKind(RunKinds['site-audit']) && !isAdmin)
   const [errorsOnly, setErrorsOnly] = useState(false)
   const [expandedFactor, setExpandedFactor] = useState<string | null>(null)
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null)
@@ -177,17 +198,27 @@ export function TechnicalAeoSection({
     ...getApiV1ProjectsByNameTrendsOptions({ client: heyClient, path: { name: projectName }, query: { surface: 'site-health' } }),
     enabled: integrated,
   })
-  // One unfiltered fetch powers both the per-page table (filtered client-side)
-  // and the per-factor drill-down (which pages fall below pass on a factor).
-  const pagesQuery = useQuery(getApiV1ProjectsByNameAgentReadinessPagesOptions({
+  // The API pages the complete population, not a specific check. Keep the
+  // server order across batches so loading another batch cannot skip a URL.
+  const pagesInput = {
     client: heyClient,
     path: { name: projectName },
     query: {
       limit: PAGES_FETCH_LIMIT,
-      sort: 'score-asc',
+      sort: 'score-asc' as const,
       ...(effectiveRunId ? { runId: effectiveRunId } : {}),
     },
-  }))
+  }
+  const pagesQuery = useInfiniteQuery({
+    ...getApiV1ProjectsByNameAgentReadinessPagesInfiniteOptions(pagesInput),
+    initialPageParam: pagesInput,
+    getNextPageParam: (last, batches) => {
+      const offset = batches.reduce((count, batch) => count + batch.pages.length, 0)
+      return last.pages.length && offset < last.total
+        ? { path: pagesInput.path, query: { ...pagesInput.query, offset } }
+        : undefined
+    },
+  })
   const auditRunsQuery = useQuery({
     ...getApiV1ProjectsByNameRunsOptions({
       client: heyClient,
@@ -276,7 +307,7 @@ export function TechnicalAeoSection({
   }
 
   const startAudit = () => {
-    if (isDashboardManagedRunKind(RunKinds['site-audit']) && !isAdmin) return
+    if (!canWrite || isEmbed() || isPublicDemo() || (isDashboardManagedRunKind(RunKinds['site-audit']) && !isAdmin)) return
     runMutation.mutate({ projectName, projectId })
   }
   const auditStatusLabel = auditStatus === 'running'
@@ -285,8 +316,29 @@ export function TechnicalAeoSection({
       ? 'Scan queued'
       : 'Starting scan'
 
-  const score = scoreQuery.data
-  const allPages = pagesQuery.data?.pages ?? EMPTY_SITE_AUDIT_PAGES
+  const score = !effectiveRunId || scoreQuery.data?.runId === effectiveRunId ? scoreQuery.data : undefined
+  const firstBatch = pagesQuery.data?.pages[0]
+  const sameScan = integrated && effectiveRunId && score?.runId === effectiveRunId && firstBatch?.runId === effectiveRunId
+  const allPages = useMemo(() => pagesQuery.data?.pages.flatMap(batch =>
+    batch.runId === score?.runId ? batch.pages : []) ?? EMPTY_SITE_AUDIT_PAGES, [pagesQuery.data, score?.runId])
+  // The API pages by overall score. Within the loaded sample, lead with
+  // the lowest scores on the selected check, preserving scan order on ties.
+  const affected = useMemo(() => expandedFactor ? allPages.flatMap(page => {
+    const check = page.status === 'success' && page.factors.find(factor => factor.id === expandedFactor)
+    return check && check.score < 70 ? [{ url: page.url, score: check.score }] : []
+  }).sort((a, b) => a.score - b.score) : [], [expandedFactor, allPages])
+  const examples = useClientTable({
+    rows: affected,
+    getSearchText: siteAuditPageSearchText,
+    pageSize: FACTOR_DRILLDOWN_PAGE_CAP,
+  })
+  // A later scan batch can insert a worse result ahead of the current page.
+  // Reset only when this check's matching pool changes, keeping its search.
+  const setExamplesPage = examples.setPage
+  useEffect(() => { setExamplesPage(1) }, [examples.totalRows, setExamplesPage])
+  const findingsHeading = useRef<HTMLHeadingElement>(null)
+  const examplesHeading = useRef<HTMLHeadingElement>(null)
+  const findingsFilter = useRef<HTMLSelectElement>(null)
   const hasErrors = (score?.pagesErrored ?? 0) > 0
   const showErrorsOnly = errorsOnly && hasErrors
   const tableSourcePages = useMemo(
@@ -297,7 +349,16 @@ export function TechnicalAeoSection({
     rows: tableSourcePages,
     getSearchText: siteAuditPageSearchText,
   })
-  const pagesCapped = score ? score.pagesAudited > allPages.length : false
+  const pagesCapped = (firstBatch?.total ?? score?.pagesAudited ?? 0) > allPages.length
+  const [band, setBand] = useState('all')
+  const findings = useReportTable(worstFirst(score?.factors ?? []).filter(factor =>
+    band === 'all' || (band === 'attention' ? factorPagesBelowPass(factor) > 0 : factor.status === band)),
+  findingColumns, { search: factor => factor.name })
+  function filterFindings(next: string) {
+    setBand(next)
+    findings.setPage(1)
+    setExpandedFactor(null)
+  }
   useEffect(() => {
     setErrorsOnly(false)
     // Every check begins closed. Its table row already gives the
@@ -314,7 +375,7 @@ export function TechnicalAeoSection({
     )
   }
 
-  if (scoreQuery.error) {
+  if (scoreQuery.error && !score) {
     return (
       <section
         className={`flex flex-col gap-4 rounded-md border border-negative bg-negative-soft px-5 py-5 sm:flex-row sm:items-center sm:justify-between ${integrated ? '' : 'mt-6'}`}
@@ -354,7 +415,9 @@ export function TechnicalAeoSection({
           <ScanSearch className="mx-auto size-7 text-muted" aria-hidden="true" />
           <h2 className="mt-3 text-heading-16 text-heading">Score unavailable</h2>
           <p className="mx-auto mt-2 max-w-md text-copy-14 text-secondary">
-            {managedScanForViewer ? MANAGED_SCANS_COPY : 'Run a new Agent Readiness audit scan to calculate page-level findings.'}
+            {managedScanForViewer ? MANAGED_SCANS_COPY : !canWrite || isEmbed()
+              ? 'No score is available. Ask the project administrator about the next scan.'
+              : 'Run a new Agent Readiness audit scan to calculate page-level findings.'}
           </p>
         </section>
       )
@@ -404,10 +467,10 @@ export function TechnicalAeoSection({
         )
       : null
 
+  const scoreInHeader = scanSummary?.runId === score.runId
   const trendPoints = trendQuery.data?.points ?? []
   const trendRows = trendPoints.map((p) => ({ runId: p.runId, date: p.auditedAt, score: p.aggregateScore }))
   const viewingHistorical = runId === undefined && selectedRunId !== null
-  const successPages = allPages.filter((p) => p.status === 'success')
   const attentionFactorCount = score.factors.filter(
     (factor) => factorPagesBelowPass(factor) > 0,
   ).length
@@ -417,31 +480,20 @@ export function TechnicalAeoSection({
   const hasAnyRecommendations = score.crossCuttingIssues.some(
     (issue) => issue.topRecommendations.length > 0,
   )
-  // For a factor, the audited pages scoring below pass (< 70) on that factor,
-  // worst-first — the "what's failing" behind the pass/partial/fail counts.
-  function pagesBelowPass(factorId: string): Array<{ url: string; score: number }> {
-    const rows: Array<{ url: string; score: number }> = []
-    for (const page of successPages) {
-      const fx = page.factors.find((candidate) => candidate.id === factorId)
-      if (fx && fx.score < 70) rows.push({ url: page.url, score: fx.score })
-    }
-    return rows.sort((a, b) => a.score - b.score)
-  }
-
   return (
     <div className={integrated ? '' : 'mt-6'}>
       {/* Hero — aggregate score + sitemap provenance + action */}
       {integrated ? (
-        <section className="flex flex-col gap-3 border-b border-default pb-5 sm:flex-row sm:items-end sm:justify-between">
+        <section className="flex flex-wrap items-center justify-between gap-3">
           <div>
             {/* A crawl that stopped at a budget scored the pages it reached, not
                 the site. Labelling that "Agent Readiness score / Pass" is the same claim
                 the agent instructions forbid ("never present a bounded first
                 scan as a full-site result"), so the label carries the caveat
                 rather than leaving it to a separate banner. */}
-            <p className="text-copy-14-strong text-secondary">{partialScan ? 'Score so far' : 'Agent Readiness score'}</p>
-            <div className="mt-1 flex flex-wrap items-center gap-2">
-              <span
+            {!scoreInHeader && <p className="mb-1 text-copy-14-strong text-secondary">{partialScan ? 'Score so far' : 'Agent Readiness score'}</p>}
+            <div className="flex flex-wrap items-center gap-2">
+              {scoreInHeader ? <span className="text-label-13 text-secondary">Average page score</span> : <span
                 aria-label={partialScan
                   ? `Score so far ${score.aggregateScore} out of 100, from a scan that did not cover the whole site`
                   : `Agent Readiness score ${score.aggregateScore} out of 100`}
@@ -449,7 +501,7 @@ export function TechnicalAeoSection({
               >
                 <span className="text-heading-32">{score.aggregateScore}</span>
                 <span className="text-label-14 text-muted">/100</span>
-              </span>
+              </span>}
               <ToneBadge tone={scoreTone(score.aggregateScore)}>{statusLabel(score.aggregateScore)}</ToneBadge>
               {partialScan ? <ToneBadge tone="caution">Part of the site</ToneBadge> : null}
               {deltaBadge}
@@ -485,18 +537,29 @@ export function TechnicalAeoSection({
               </details>
             )}
           </div>
-          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-copy-14 tabular-nums text-secondary">
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-copy-13 tabular-nums text-secondary">
             {/* "Scored", not "checked": the scan counts strip above already
                 says "Pages checked" for every page the scan loaded, which is a
                 different number. */}
             <span>{score.pagesAudited} page{score.pagesAudited === 1 ? '' : 's'} scored</span>
+            {score.pagesSkipped > 0 && <span>· {score.pagesSkipped} skipped</span>}
             <span aria-hidden="true" className="text-faint">·</span>
             {/* This counts checks with at least one page below pass, while each
                 check's Score column is its AVERAGE. Both are true, and "7 checks
                 need attention" beside a passing average reads as a
                 contradiction unless the unit is named. */}
-            <span>{attentionFactorCount} check{attentionFactorCount === 1 ? '' : 's'} with pages below pass</span>
-            {score.pagesErrored > 0 ? (
+            {attentionFactorCount > 0 ? (
+              <button type="button" className="rounded-sm text-link underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-mono-400"
+                onClick={() => {
+                  filterFindings('attention')
+                  findings.setQuery('')
+                  findingsFilter.current?.focus()
+                }}>
+                {attentionFactorCount} check{attentionFactorCount === 1 ? '' : 's'} with pages below pass
+              </button>
+            ) : <span>0 checks with pages below pass</span>}
+            <InfoTooltip text="The site score is an average. A check needs attention if even one page scores below 70. Worst page shows the lowest result for each check." />
+            {score.pagesErrored > 0 && !(scoreInHeader && scanSummary?.showsCoverage) ? (
               <>
                 <span aria-hidden="true" className="text-faint">·</span>
                 <span className="text-negative">{score.pagesErrored} crawl error{score.pagesErrored === 1 ? '' : 's'}</span>
@@ -533,7 +596,7 @@ export function TechnicalAeoSection({
             <InfoTooltip text="Every scan re-reads this sitemap, so pages you add or remove are picked up on the next run. Discovered/audited counts and the score reflect the sitemap at the time of the latest run. Override it with `canonry agent-readiness run <project> --sitemap-url <url>`." />
           </p>
           {score.auditedAt ? (
-            <p className="mt-0.5 text-copy-13 text-faint">Scanned {new Date(score.auditedAt).toLocaleString()}</p>
+            <p className="mt-0.5 text-copy-13 text-faint">Scanned {formatSweepInstant(score.auditedAt)}</p>
           ) : null}
           {auditBusy ? (
             <p className="mt-1 text-copy-13 text-muted" role="status" aria-live="polite">
@@ -552,7 +615,7 @@ export function TechnicalAeoSection({
               <option value="">Latest Agent Readiness audit scan</option>
               {[...trendPoints].reverse().slice(1).map((point) => (
                 <option key={point.runId} value={point.runId}>
-                  {new Date(point.auditedAt).toLocaleDateString()} · {point.aggregateScore}/100
+                  {formatSweepDay(point.auditedAt)} · {point.aggregateScore}/100
                 </option>
               ))}
             </select>
@@ -575,8 +638,6 @@ export function TechnicalAeoSection({
       </section>
       )}
 
-      {integrated ? <SiteHealthTrend trend={siteTrendQuery.data} /> : null}
-
       {/* Trend */}
       {!integrated && trendRows.length >= 2 ? (
         <section className="page-section-divider">
@@ -591,7 +652,7 @@ export function TechnicalAeoSection({
             <div className="h-full" aria-hidden="true">
             <ResponsiveContainer width="100%" height="100%">
               <ComposedChart data={trendRows} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
-                <CartesianGrid stroke={CHART_GRID_STROKE} vertical={false} />
+                <CartesianGrid stroke={CHART_GRID_STROKE} strokeDasharray="3 4" vertical={false} />
                 <XAxis
                   dataKey="date"
                   tick={CHART_AXIS_TICK}
@@ -631,18 +692,44 @@ export function TechnicalAeoSection({
       ) : null}
 
       {/* Factor scorecard — expandable rows reveal which pages fail + how to fix */}
-      <section className={integrated ? 'pt-5' : 'page-section-divider'}>
+      <section className={integrated ? 'readiness-report pt-5' : 'page-section-divider'}>
         {integrated ? (
-          <div>
-            <div className="flex items-center gap-1.5">
-              <h3 className="text-heading-16 text-heading">Findings</h3>
-              <InfoTooltip text={FACTOR_STATUS_HELP} />
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-1.5">
+                <h3 tabIndex={-1} ref={findingsHeading} className="scroll-mt-20 text-heading-16 text-heading">Findings</h3>
+                <InfoTooltip text={FACTOR_STATUS_HELP} />
+                <span className="text-label-13 text-secondary tabular-nums" role="status">
+                  {findings.hasQuery || band !== 'all'
+                    ? `${findings.totalRows} of ${score.factors.length}`
+                    : `${findings.totalRows} ${findings.totalRows === 1 ? 'check' : 'checks'}`}
+                </span>
+              </div>
+              <p className="mt-1 max-w-2xl text-copy-13 text-secondary">
+                {hasAnyRecommendations
+                  ? 'Select a check to see affected pages and recommended fixes.'
+                  : 'Select a check to see affected pages and score details.'}
+              </p>
             </div>
-            <p className="mt-1 max-w-2xl text-copy-14 text-secondary">
-              {hasAnyRecommendations
-                ? 'Select a check to see affected pages and recommended fixes.'
-                : 'Select a check to see affected pages and score details.'}
-            </p>
+            <div className="flex min-w-0 flex-wrap items-center gap-2" role="group" aria-label="Filter findings">
+              <DataTableSearch className="w-full sm:w-60" value={findings.query} label="Search checks" placeholder="Search checks"
+                onChange={query => { findings.setQuery(query); setExpandedFactor(null) }} />
+              <select ref={findingsFilter} aria-label="Filter checks by worst page" className={reportSelect} value={band}
+                onChange={event => filterFindings(event.target.value)}>
+                <option value="all">All checks</option>
+                <option value="attention">Needs attention</option>
+                {Object.entries(FACTOR_STATUS_LABELS).map(([value, label]) =>
+                  <option key={value} value={value}>Worst page · {label}</option>)}
+              </select>
+              <ReportSort {...findings} className="readiness-sort" />
+              {(band !== 'all' || findings.hasQuery || findings.order) && (
+                <Button size="sm" variant="ghost" onClick={() => {
+                  filterFindings('all')
+                  findings.setQuery('')
+                  findings.sort(undefined)
+                }}>Reset</Button>
+              )}
+            </div>
           </div>
         ) : (
           <div className="section-head">
@@ -653,24 +740,28 @@ export function TechnicalAeoSection({
             </div>
           </div>
         )}
-        <div className="evidence-table-wrap mt-3">
-          <table className={`evidence-table ${integrated ? 'min-w-[42rem]' : ''}`}>
+        <div className={`evidence-table-wrap mt-3 ${integrated ? 'report-table-wrap' : ''}`}>
+          <table className={`evidence-table ${integrated ? 'site-health-table readiness-table' : ''}`}>
             <thead>
               <tr>
-                <th>{integrated ? 'Check' : 'Factor'}</th>
-                {!integrated ? <th className="text-right">Share</th> : null}
-                <th className="text-right">{integrated ? 'Score' : 'Avg'}</th>
-                {/* The API's status is the band of the check's WORST page, not
-                    of the average beside it, so the column says whose it is. */}
-                <th>{integrated ? 'Worst page' : 'Status'}</th>
-                <th>{integrated ? 'Pages affected' : 'Pass / Partial / Fail'}</th>
+                {integrated ? findingColumns.map(column => (
+                  <ReportHeading column={column} key={column.key} {...findings} />
+                )) : (
+                  <>
+                    <th>Factor</th>
+                    <th className="text-right">Share</th>
+                    <th className="text-right">Avg</th>
+                    <th>Status</th>
+                    <th>Pass / Partial / Fail</th>
+                  </>
+                )}
               </tr>
             </thead>
             <tbody>
-              {(integrated ? worstFirst(score.factors) : score.factors).map((f) => {
+              {(integrated ? findings.rows : score.factors).map((f) => {
                 const expanded = expandedFactor === f.id
                 const issue = score.crossCuttingIssues.find((c) => c.factorId === f.id)
-                const belowPass = expanded ? pagesBelowPass(f.id) : []
+                const belowPass = expanded ? examples.rows : []
                 const belowPassTotal = factorPagesBelowPass(f)
                 const auditedFactorPages = f.pagesPassing + belowPassTotal
                 const hasRecommendations = Boolean(issue?.topRecommendations.length)
@@ -682,9 +773,12 @@ export function TechnicalAeoSection({
                         <div className="flex items-center gap-1.5">
                           <button
                             type="button"
-                            className="flex min-h-11 w-full items-center gap-2 text-left text-button-14 text-strong outline-none hover:text-primary focus-visible:text-primary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mono-400"
+                            className="flex min-h-8 w-full items-center gap-2 text-left text-copy-14-strong text-strong outline-none hover:text-primary focus-visible:text-primary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mono-400 pointer-coarse:min-h-11"
                             aria-expanded={expanded}
-                            onClick={() => setExpandedFactor(expanded ? null : f.id)}
+                            onClick={() => {
+                              examples.setQuery('')
+                              setExpandedFactor(expanded ? null : f.id)
+                            }}
                           >
                             {expanded
                               ? <ChevronDown className="size-4 shrink-0 text-muted" aria-hidden="true" />
@@ -705,13 +799,13 @@ export function TechnicalAeoSection({
                           )}
                         </td>
                       ) : null}
-                      <td className="text-right font-mono tabular-nums text-strong">
-                        {f.avgScore}{integrated ? <span className="text-muted">/100</span> : null}
+                      <td data-label="Score" className="text-right tabular-nums text-primary">
+                        <span>{f.avgScore}{integrated ? <span className="text-label-13 text-secondary">/100</span> : null}</span>
                       </td>
-                      <td><ToneBadge tone={factorTone(f.status)}>{FACTOR_STATUS_LABELS[f.status]}</ToneBadge></td>
+                      <td data-label="Worst page"><ToneBadge tone={factorTone(f.status)}>{FACTOR_STATUS_LABELS[f.status]}</ToneBadge></td>
                       {integrated ? (
-                        <td className={`tabular-nums ${belowPassTotal > 0 ? 'text-strong' : 'text-muted'}`}>
-                          {belowPassTotal} of {auditedFactorPages}
+                        <td data-label="Pages affected" className={`text-right tabular-nums ${belowPassTotal > 0 ? 'text-strong' : 'text-muted'}`}>
+                          <span>{belowPassTotal}<span className="text-label-13 text-secondary"> of {auditedFactorPages}</span></span>
                         </td>
                       ) : (
                         <td className="tabular-nums text-secondary">
@@ -726,7 +820,7 @@ export function TechnicalAeoSection({
                     {expanded ? (
                       <tr className="bg-surface-subtle">
                         <td colSpan={integrated ? 4 : 5} className="px-4 pb-5 pt-0">
-                          <div className={`grid gap-5 border-t border-subtle pt-4 ${hasTwoDetailColumns ? 'lg:grid-cols-2' : ''}`}>
+                          <div className={`grid gap-5 border-t border-subtle pt-4 ${hasTwoDetailColumns ? '@min-[52rem]:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]' : ''}`}>
                             {hasRecommendations && issue ? (
                               <section aria-labelledby={`technical-finding-${f.id}-fixes`}>
                                 <h4 id={`technical-finding-${f.id}-fixes`} className="text-heading-14 text-heading">
@@ -747,15 +841,21 @@ export function TechnicalAeoSection({
 
                             {belowPassTotal > 0 ? (
                               <section aria-labelledby={`technical-finding-${f.id}-pages`}>
-                                <h4 id={`technical-finding-${f.id}-pages`} className="text-heading-14 text-heading">
-                                  Affected pages ({belowPassTotal})
-                                </h4>
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <h4 ref={examplesHeading} tabIndex={-1} id={`technical-finding-${f.id}-pages`} className="scroll-mt-20 text-heading-14 text-heading">
+                                    Affected pages ({belowPassTotal})
+                                  </h4>
+                                  {integrated && (affected.length > 1 || examples.hasQuery) && (
+                                    <DataTableSearch className="min-w-0 max-w-full sm:w-56" label="Search loaded affected pages"
+                                      placeholder="Find a loaded URL" value={examples.query} onChange={examples.setQuery} />
+                                  )}
+                                </div>
                                 {integrated && pagesQuery.isLoading ? (
                                   <div className="mt-3 flex items-center gap-2 text-label-14 text-secondary" role="status">
                                     <LoaderCircle className="size-4 motion-safe:animate-spin" aria-hidden="true" />
                                     Loading affected pages…
                                   </div>
-                                ) : integrated && pagesQuery.error ? (
+                                ) : integrated && pagesQuery.error && !pagesQuery.data ? (
                                   <div className="mt-3" role="alert">
                                     <p className="text-copy-14-strong text-negative">Affected pages could not load</p>
                                     <p className="mt-1 text-copy-14 text-secondary">Try loading the affected pages again.</p>
@@ -775,34 +875,56 @@ export function TechnicalAeoSection({
                                       {pagesQuery.isFetching ? 'Retrying affected pages…' : 'Retry affected pages'}
                                     </Button>
                                   </div>
+                                ) : examples.hasQuery && examples.totalRows === 0 ? (
+                                  <p role="status" className="mt-2 text-copy-14 text-secondary">No loaded pages match this search.</p>
                                 ) : belowPass.length > 0 ? (
                                   <ul className="mt-2 space-y-1.5">
-                                    {belowPass.slice(0, FACTOR_DRILLDOWN_PAGE_CAP).map((row) => (
-                                      <li key={row.url} className="flex min-w-0 items-center gap-2 text-label-14">
-                                        <span className={`w-8 shrink-0 text-right font-mono tabular-nums ${scoreTextClass(row.score)}`}>{row.score}</span>
-                                        <a
-                                          href={row.url}
-                                          target="_blank"
-                                          rel="noreferrer"
-                                          className="min-w-0 truncate text-link outline-none hover:text-heading focus-visible:ring-2 focus-visible:ring-mono-400"
-                                          title={row.url}
-                                        >
-                                          {row.url}
-                                        </a>
-                                      </li>
-                                    ))}
+                                    {belowPass.map(row => {
+                                      const node = sameScan ? auditNodes?.get(row.url) : undefined
+                                      const url = safeExternalUrl(row.url)
+                                      return (
+                                        <li key={row.url} className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-label-14">
+                                          <span className={`w-6 shrink-0 text-right font-mono tabular-nums ${scoreTextClass(row.score)}`}>{row.score}</span>
+                                          {url ? (
+                                            <a href={url} target="_blank" rel="noreferrer" title={row.url} aria-label={row.url}
+                                              className="min-w-0 flex-1 basis-40 text-link [overflow-wrap:anywhere] hover:underline focus-visible:ring-2 focus-visible:ring-mono-400">
+                                              {displayPagePath(row.url, rootHost)}
+                                            </a>
+                                          ) : <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{row.url}</span>}
+                                          {node && onInspect && (
+                                            <button type="button" aria-label={`Inspect ${row.url} in this scan`} onClick={event => onInspect(node, f.id, row.url, event.currentTarget)}
+                                              className="ml-auto min-h-8 rounded-sm text-button-14 text-primary underline underline-offset-4 focus-visible:ring-2 focus-visible:ring-mono-400">
+                                              Inspect
+                                            </button>
+                                          )}
+                                        </li>
+                                      )
+                                    })}
                                   </ul>
                                 ) : (
                                   <p className="mt-2 text-copy-14 text-secondary">Page details are not available in the loaded page sample.</p>
                                 )}
-                                {belowPass.length > FACTOR_DRILLDOWN_PAGE_CAP ? (
-                                  <p className="mt-2 text-copy-13 text-muted">
-                                    + {belowPass.length - FACTOR_DRILLDOWN_PAGE_CAP} more below pass
+                                {examples.totalRows > 0 && (examples.totalPages > 1 || examples.totalRows < belowPassTotal || examples.hasQuery) && (
+                                  <DataTablePagination page={examples.page} pageSize={examples.pageSize} visibleRows={examples.rows.length}
+                                    totalRows={examples.totalRows} itemLabel={examples.hasQuery ? 'matching pages' : 'loaded examples'} onPageChange={page => {
+                                      examples.setPage(page)
+                                      examplesHeading.current?.focus({ preventScroll: true })
+                                      examplesHeading.current?.scrollIntoView?.({ block: 'start' })
+                                    }} />
+                                )}
+                                {pagesCapped && firstBatch && (
+                                  <p className="mt-2 text-copy-13 text-secondary">
+                                    {allPages.length} of {firstBatch.total} scan records loaded. Lowest check scores first.
                                   </p>
-                                ) : null}
-                                {pagesCapped && (!integrated || (!pagesQuery.isLoading && !pagesQuery.error)) ? (
-                                  <p className="mt-2 text-copy-13 text-muted">Showing the worst {allPages.length} audited pages.</p>
-                                ) : null}
+                                )}
+                                {sameScan && pagesQuery.hasNextPage && affected.length < belowPassTotal && (
+                                  <div className="mt-2">
+                                    {pagesQuery.isFetchNextPageError && <p role="alert" className="mb-2 text-copy-14 text-negative">Could not load the next pages. The current examples are still available.</p>}
+                                    <Button size="sm" variant="secondary" disabled={pagesQuery.isFetchingNextPage} onClick={() => void pagesQuery.fetchNextPage()}>
+                                      {pagesQuery.isFetchingNextPage ? 'Loading more pages…' : pagesQuery.isFetchNextPageError ? 'Retry more pages' : 'Load more scan pages'}
+                                    </Button>
+                                  </div>
+                                )}
                               </section>
                             ) : null}
                           </div>
@@ -815,8 +937,18 @@ export function TechnicalAeoSection({
             </tbody>
           </table>
         </div>
+        {integrated && (findings.totalRows === 0 ? (
+          <p role="status" className="report-empty">No checks match these filters.</p>
+        ) : (
+          <ReportPager {...findings} label="checks" visibleRows={findings.rows.length} setPage={page => {
+            findings.setPage(page)
+            findingsHeading.current?.focus({ preventScroll: true })
+            findingsHeading.current?.scrollIntoView?.({ block: 'start' })
+          }} />
+        ))}
       </section>
 
+      {integrated ? <SiteHealthTrend trend={siteTrendQuery.data} /> : null}
 
       {/* Opportunities — one structured block per cross-cutting factor */}
       {!integrated && score.crossCuttingIssues.length > 0 ? (
@@ -901,7 +1033,7 @@ export function TechnicalAeoSection({
           />
         ) : null}
         {pagesTable.totalRows === 0 ? (
-          <p className="supporting-copy mt-3">
+          <p className="report-empty">
             {pagesTable.hasQuery ? 'No pages match this filter.' : 'No pages recorded.'}
           </p>
         ) : (

@@ -1,5 +1,6 @@
 import { Fragment, type ReactNode } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
+import { ReportHeading, type ReportColumn, type ReportOrder } from './GscReportTable.js'
 import { MiddleTruncatedText } from '../shared/DataTableControls.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { ToneBadge } from '../shared/ToneBadge.js'
@@ -50,7 +51,8 @@ export function SitemapRowAction({ children, onClick, disabled, title }: { child
   )
 }
 
-export function SitemapTable({ rows, expanded, loading, onToggle, actions, lastReadLabel, empty }: {
+export function SitemapTable({ rows, expanded, loading, onToggle, actions, lastReadLabel, empty, ordering }: {
+  ordering?: { columns: readonly ReportColumn<SitemapRowView>[]; order?: ReportOrder; sort: (order: ReportOrder | undefined) => void }
   rows: readonly SitemapRowView[]
   /** Index URLs whose files are open. */
   expanded: ReadonlySet<string>
@@ -96,18 +98,18 @@ export function SitemapTable({ rows, expanded, loading, onToggle, actions, lastR
             )}
           </div>
         </td>
-        <td>
-          <div className="flex items-center gap-1.5 whitespace-nowrap">
+        <td data-label="Status">
+          <div className="flex flex-wrap items-center gap-1.5">
             <ToneBadge tone={row.status.tone}>{row.status.label}</ToneBadge>
             {row.status.detail && <span className="text-label-12 text-secondary">{row.status.detail}</span>}
           </div>
         </td>
-        <td className="text-right tabular-nums text-secondary">{row.urls === null ? '—' : row.urls.toLocaleString()}</td>
-        <td className="whitespace-nowrap tabular-nums text-secondary">{row.missing ? '\u2014' : row.submittedAt ? day(row.submittedAt) : parent ? <span title="Submitted through its sitemap index.">Via index</span> : <span title="Nobody submitted it: the engine found it on its own.">Not submitted</span>}</td>
-        <td className="whitespace-nowrap tabular-nums text-secondary">{row.missing ? '\u2014' : row.lastReadAt ? day(row.lastReadAt) : 'Not yet'}</td>
+        <td data-label="URLs" className="text-right tabular-nums text-secondary">{row.urls === null ? '—' : row.urls.toLocaleString()}</td>
+        <td data-label="Submitted" className="whitespace-nowrap tabular-nums text-secondary">{row.missing ? '\u2014' : row.submittedAt ? day(row.submittedAt) : parent ? <span title="Submitted through its sitemap index.">Via index</span> : <span title="Nobody submitted it: the engine found it on its own.">Not submitted</span>}</td>
+        <td data-label="Last read" className="whitespace-nowrap tabular-nums text-secondary">{row.missing ? '\u2014' : row.lastReadAt ? day(row.lastReadAt) : 'Not yet'}</td>
         {actions && (
           <td className="text-right">
-            <div className={`flex justify-end gap-0.5 whitespace-nowrap ${row.missing ? '' : 'opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100'}`}>
+            <div className={`flex flex-wrap justify-end gap-0.5 whitespace-nowrap ${row.missing ? '' : 'sm:opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100'}`}>
               {actions(row, parent)}
             </div>
           </td>
@@ -118,14 +120,16 @@ export function SitemapTable({ rows, expanded, loading, onToggle, actions, lastR
 
   return (
     <div className="overflow-x-auto">
-      <table className="data-table w-full text-label-14">
-        <thead>
+      <table className="data-table gsc-report-table w-full text-label-14 sm:[&_td]:px-2 sm:[&_th]:px-2">
+        <thead className="max-sm:hidden">
           <tr>
+            {ordering ? ordering.columns.map(column => <ReportHeading key={column.key} column={column} {...ordering} />) : <>
             <th className="text-left">Sitemap</th>
             <th className="text-left">Status</th>
             <th className="text-right">URLs</th>
             <th className="text-left">Submitted</th>
             <th className="text-left">{lastReadLabel}</th>
+            </>}
             {actions && <th className="text-right"><span className="sr-only">Actions</span></th>}
           </tr>
         </thead>

@@ -44,7 +44,6 @@ import {
   querySnapshots,
   readerFile,
   runs,
-  simpleMeasurementDefinitions,
   type DatabaseClient,
 } from '@canonry/canonry-db'
 import { isScopedRun, notProbeRun, notScopedRun, resolveProject } from './helpers.js'
@@ -54,6 +53,7 @@ import {
   buildMeasurementPlanV2ReportInput,
   measurementRunExpectedSlots,
 } from './measurement-report-adapter.js'
+import { frozenSimpleDefinitions } from './simple-measurement-definitions.js'
 import { buildMeasurementObservationSignals } from './measurement-report.js'
 import { planScopeOptions, simpleScopeOptions } from './measurement-scope-options.js'
 import { VisibilityReportQueue } from './visibility-report-queue.js'
@@ -911,21 +911,6 @@ function advancedReaderInput(
     runs: candidates,
     previous: previousInput(),
   }
-}
-
-/** Frozen sidecars for exactly these runs; a run without one is legacy history. */
-function frozenSimpleDefinitions(
-  db: DatabaseClient,
-  projectId: string,
-  runIds: readonly string[],
-): Map<string, SimpleMeasurementDefinition> {
-  if (runIds.length === 0) return new Map()
-  return new Map(db.select().from(simpleMeasurementDefinitions)
-    .where(and(
-      eq(simpleMeasurementDefinitions.projectId, projectId),
-      inArray(simpleMeasurementDefinitions.runId, [...runIds]),
-    )).all()
-    .map(row => [row.runId, row.definition] as const))
 }
 
 function simpleRunInput(

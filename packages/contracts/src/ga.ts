@@ -445,6 +445,8 @@ export interface GaConnectResponse {
  *  - connected: same fields populated, plus optional `createdAt`/`updatedAt` from the SA or OAuth connection row
  */
 export const ga4StatusDtoSchema = z.object({
+  /** Opaque approval for the current grant and service account, including absent connections. */
+  revision: z.string().min(1).optional(),
   connected: z.boolean(),
   propertyId: z.string().nullable(),
   clientEmail: z.string().nullable(),
@@ -1113,6 +1115,16 @@ export type GA4AiReferralMonthlyTrend = z.infer<typeof ga4AiReferralMonthlyTrend
 export const ga4AiReferralDailyDtoSchema = z.object({
   /** Ascending by date. Dates with no AI referrals are absent, not zero-filled. */
   days: z.array(ga4AiReferralDailyEntrySchema),
+  /**
+   * Ascending dates absent from `days` that GA4 measured as zero AI sessions:
+   * GA4 reported the site's daily total for the date, an AI sync fetched it
+   * (it has an AI coverage receipt, or it predates the first one), it is on or
+   * after the project's first stored AI row, and it is not
+   * one of the last two UTC days (still filling). The same days `trend` counts
+   * as zero. Any other absent date was not measured. Optional so a newer
+   * client reads an older API.
+   */
+  measuredZeroDates: z.array(z.string()).optional(),
   /** Sources present in the window, ordered by total sessions descending. */
   sources: z.array(z.string()),
   totalSessions: z.number(),
@@ -1126,11 +1138,10 @@ export const ga4AiReferralDailyDtoSchema = z.object({
   byEngine: stackedDailySeriesSchema,
   /**
    * Fitted over the window's complete GA4 days, server side so every consumer
-   * draws the same line. A day counts once GA4 reported the site's daily total
-   * for it, so a date with no AI row is a measured zero; days before the
-   * project's first stored AI row, and the last two UTC days (still filling),
-   * are left out. Null with fewer than two such days. Optional so a newer
-   * client reads an older API.
+   * draws the same line. A day counts on the same rule as `measuredZeroDates`:
+   * GA4 reported the site's daily total for it and an AI sync fetched it, so a
+   * date with no AI row there is a measured zero. Null with fewer than two
+   * such days. Optional so a newer client reads an older API.
    */
   trend: ga4AiReferralDailyTrendSchema.nullable().optional(),
   /**

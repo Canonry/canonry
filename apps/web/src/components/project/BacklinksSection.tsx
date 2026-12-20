@@ -8,6 +8,7 @@ import {
   DataTablePagination,
   DEFAULT_TABLE_PAGE_SIZE,
 } from '../shared/DataTableControls.js'
+import { useAccount } from '../../contexts/account-context.js'
 import { Hint } from '../shared/Hint.js'
 import { ToneBadge } from '../shared/ToneBadge.js'
 import { TrendCard, isTrendFigureInteractive, levelTrendChange, sharedLevelBasis, trendCardPoints, trendSpanLabel, type TrendCardFigure } from '../shared/TrendCard.js'
@@ -75,6 +76,7 @@ function formatElapsed(startedAt: string | null, createdAt: string): string {
 
 export function BacklinksSection({ projectName }: { projectName: string }) {
   const publicDemo = isPublicDemo()
+  const { canWrite } = useAccount()
   const [summary, setSummary] = useState<BacklinkSummaryDto | null>(null)
   const [list, setList] = useState<BacklinkListResponse | null>(null)
   // Every release's crawler-excluded totals, from the shared trends read. Null
@@ -193,7 +195,6 @@ export function BacklinksSection({ projectName }: { projectName: string }) {
     <section className="page-section">
       <div className="section-head section-head-inline">
         <div>
-          <p className="eyebrow eyebrow-soft">Backlinks</p>
           <h2>Referring domains</h2>
         </div>
       </div>
@@ -326,7 +327,7 @@ export function BacklinksSection({ projectName }: { projectName: string }) {
                 <>
                   <h3 className="text-heading-16 text-heading">No backlinks yet for this project</h3>
                   <p className="text-copy-14 text-secondary mt-1">Release <code className="text-neutral">{latestSync.release}</code> is ready. Run an extract for this project.</p>
-                  {!isEmbed() && !publicDemo && (
+                  {canWrite && !isEmbed() && !publicDemo && (
                     <div className="mt-4 flex items-center gap-3 flex-wrap">
                       <Button type="button" size="sm" disabled={extracting || activeRun !== null} onClick={asyncHandler(handleExtract)}>
                         <Play className="h-4 w-4 mr-1.5" aria-hidden />
@@ -359,18 +360,18 @@ export function BacklinksSection({ projectName }: { projectName: string }) {
                       <Button asChild type="button" size="sm">
                         <a href={publicPath('/backlinks')}>Go to Backlinks admin</a>
                       </Button>
-                      <Button type="button" variant="outline" size="sm" disabled={extracting || activeRun !== null} onClick={asyncHandler(handleExtract)}>
+                      {canWrite && <Button type="button" variant="outline" size="sm" disabled={extracting || activeRun !== null} onClick={asyncHandler(handleExtract)}>
                         <Play className="h-4 w-4 mr-1.5" aria-hidden />
                         {activeRun ? 'Extract running…' : extracting ? 'Queuing…' : 'Re-run extract'}
-                      </Button>
-                      <Hint label="What does Re-run extract do?">
+                      </Button>}
+                      {canWrite && <Hint label="What does Re-run extract do?">
                         <span className="block">
                           Re-queries the cached release for <span className="text-strong">{summary!.targetDomain}</span>. Only useful if the cache files were incomplete last time.
                         </span>
                         <span className="mt-2 block text-secondary">
                           No re-download. ~5 min. If the release genuinely has no links for your domain, this won&rsquo;t help — sync a different release instead.
                         </span>
-                      </Hint>
+                      </Hint>}
                     </div>
                   )}
                 </>
@@ -383,7 +384,7 @@ export function BacklinksSection({ projectName }: { projectName: string }) {
 
     return renderDataView(
       <>
-        {!isEmbed() && !publicDemo && (
+        {canWrite && !isEmbed() && !publicDemo && (
           <>
             <Button type="button" variant="outline" size="sm" disabled={extracting || activeRun !== null} onClick={asyncHandler(handleExtract)}>
               <Download className="h-4 w-4 mr-1.5" aria-hidden />
@@ -417,8 +418,8 @@ export function BacklinksSection({ projectName }: { projectName: string }) {
         </p>
 
         <div className="mt-4">
-          <p className="eyebrow eyebrow-soft mb-2">Top referring domains</p>
-          <Card className="surface-card overflow-hidden">
+          <h3 className="mb-2 text-heading-16 text-heading">Top referring domains</h3>
+          <div className="material-base overflow-x-auto">
             <table className="w-full text-label-14">
               <thead>
                 <tr className="border-b border-base text-left text-label-12 normal-case text-faint">
@@ -429,7 +430,7 @@ export function BacklinksSection({ projectName }: { projectName: string }) {
               <tbody>
                 {pageRows.map((row: BacklinkDomainDto) => (
                   <tr key={row.linkingDomain} className="border-b border-mono-900 last:border-0">
-                    <td className="px-4 py-2 text-strong">{row.linkingDomain}</td>
+                    <td className="px-4 py-2 text-strong [overflow-wrap:anywhere]">{row.linkingDomain}</td>
                     <td className="px-4 py-2 text-right text-secondary tabular-nums">{formatNumber(row.numHosts)}</td>
                   </tr>
                 ))}
@@ -442,7 +443,7 @@ export function BacklinksSection({ projectName }: { projectName: string }) {
                 )}
               </tbody>
             </table>
-          </Card>
+          </div>
           <DataTablePagination
             page={page}
             pageSize={PAGE_SIZE}

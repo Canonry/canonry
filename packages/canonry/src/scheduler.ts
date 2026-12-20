@@ -1038,7 +1038,7 @@ export class Scheduler {
         const checks = siteAuditScheduleChecks(currentSchedule.siteAuditChecks)
         // The saved sites, less any domain the project no longer owns.
         const savedSites = resolveSiteAuditDomains(project, project.siteAuditDomains).domains
-        const effectiveRequest = normalizeSiteAuditRunRequest(checks, project.siteAuditMaxPages, savedSites)
+        const effectiveRequest = normalizeSiteAuditRunRequest({ ...checks, expectedMainDomain: project.canonicalDomain }, project.siteAuditMaxPages, savedSites)
         this.db.transaction((tx) => {
           tx.insert(runs).values({
             id: runId,

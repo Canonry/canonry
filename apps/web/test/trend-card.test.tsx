@@ -31,6 +31,7 @@ import {
   type TrendCardFigure,
   type TrendCardGroup,
 } from '../src/components/shared/TrendCard.js'
+import { pinClockIn2026 } from './date-display.js'
 
 const days = (values: Array<number | null>) => values.map((current, index) => ({ date: `2026-10-0${index + 1}`, current }))
 
@@ -114,9 +115,9 @@ describe('TrendCard, one figure charted at a time', () => {
   test('the open tab keeps its filled box and top bar', () => {
     render(<SingleCard groups={[{ key: 'traffic', figures: figures() }]} />)
     const cell = (name: RegExp) => screen.getByRole('tab', { name }).parentElement as HTMLElement
-    expect(cell(/^Sessions/).className).toContain('bg-surface-active')
+    expect(cell(/^Sessions/).className).toContain('bg-link/5')
     expect(cell(/^Sessions/).querySelector('span.absolute')?.className).toContain('opacity-100')
-    expect(cell(/^Avg\. position/).className).not.toContain('bg-surface-active')
+    expect(cell(/^Avg\. position/).className).not.toContain('bg-link/5')
   })
 
   test('a selection that cannot chart leaves the first chartable tab reachable by Tab', () => {
@@ -143,11 +144,12 @@ describe('TrendCard, one figure charted at a time', () => {
   })
 
   test('charts the selected figure and lists its readings for a screen reader', () => {
+    pinClockIn2026()
     render(<SingleCard groups={[{ key: 'traffic', figures: figures() }]} />)
 
     expect(JSON.parse(screen.getByTestId('trend-chart').getAttribute('data-rows')!)).toEqual(days([10, 12, 15]))
     const table = screen.getByRole('table')
-    expect(within(table).getAllByRole('rowheader').map(cell => cell.textContent)).toEqual(['Oct 1, 2026', 'Oct 2, 2026', 'Oct 3, 2026'])
+    expect(within(table).getAllByRole('rowheader').map(cell => cell.textContent)).toEqual(['Oct 1', 'Oct 2', 'Oct 3'])
     expect(screen.getByRole('img').getAttribute('aria-label')).toBe('Sessions per day, last 3 days')
     expect(screen.getByText('Oct 1 to Oct 3, 2026')).toBeTruthy()
   })
@@ -253,7 +255,7 @@ describe('TrendCard, several figures compared', () => {
     const box = (name: RegExp) => screen.getByRole('button', { name }).parentElement as HTMLElement
     const dot = (cell: HTMLElement) => cell.querySelector('span.rounded-full') as HTMLElement
     for (const cell of [box(/^Clicks/), box(/^CTR/)]) {
-      expect(cell.className).not.toContain('bg-surface-active')
+      expect(cell.className).not.toContain('bg-link/5')
       expect(cell.querySelector('span.absolute')).toBeNull()
     }
     expect(dot(box(/^Clicks/)).style.backgroundColor).toBe('rgb(1, 2, 3)')
@@ -290,8 +292,9 @@ describe('trend card helpers', () => {
   })
 
   test('a span that crosses a year names both years', () => {
-    // The same-year span ("Jul 13 to Jul 19, 2026") is pinned where the cards render it.
-    expect(trendSpanLabel({ date: '2025-12-20' }, { date: '2026-01-05' })).toBe('Dec 20, 2025 to Jan 5, 2026')
+    pinClockIn2026()
+    // The same-year span ("Jul 13 to Jul 19") is pinned where the cards render it.
+    expect(trendSpanLabel({ date: '2025-12-20' }, { date: '2026-01-05' })).toBe('Dec 20, 2025 to Jan 5')
   })
 
   test('no change and a note read as words too', () => {

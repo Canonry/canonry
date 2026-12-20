@@ -339,6 +339,7 @@ export async function runRoutes(app: FastifyInstance, opts: RunRoutesOptions) {
       routeFamilies,
       providerModels: opts.getEffectiveProviderModels?.(),
       measurementScope: body.measurementScope ?? null,
+      previewToken: body.previewToken,
       dispatchMode: body.dispatchMode ?? null,
       batchEligibleProviders: opts.getBatchEligibleProviderNames?.() ?? null,
       force: body.force ?? false,

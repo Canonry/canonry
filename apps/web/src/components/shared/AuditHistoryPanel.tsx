@@ -10,7 +10,9 @@ import {
 import { heyClient } from '../../api.js'
 import { Button } from '../ui/button.js'
 import { Card } from '../ui/card.js'
-import { ToneBadge } from './ToneBadge.js'
+import { DataTableSearch } from './DataTableControls.js'
+import { extractErrorMessage } from '../../lib/extract-error-message.js'
+import { formatTimestamp } from '../../lib/format-helpers.js'
 
 const PAGE_SIZE = 100
 
@@ -27,6 +29,8 @@ function clientLabel(entry: AuditLogEntry): string {
   if (userAgent.includes('canonry-mcp')) return 'MCP'
   if (userAgent.includes('canonry-cli')) return 'CLI'
   if (userAgent.includes('mozilla/')) return 'Dashboard'
+  if (entry.actor === 'sample-data') return 'Sample data'
+  if (entry.actor === 'api') return 'API'
   if (entry.actor === 'scheduler') return 'Scheduler'
   if (entry.actor === 'agent') return 'Agent'
   if (entry.actor === 'mcp') return 'MCP'
@@ -34,15 +38,20 @@ function clientLabel(entry: AuditLogEntry): string {
   return entry.actor
 }
 
-function actionTone(action: string): 'positive' | 'caution' | 'negative' | 'neutral' {
-  if (/delete|remove|revoke|disconnect|failed|refused/.test(action)) return 'negative'
-  if (/create|add|connect|completed/.test(action)) return 'positive'
-  if (/update|replace|sync|apply/.test(action)) return 'caution'
-  return 'neutral'
+function actionLabel(action: string): string {
+  if (action === 'demo.seeded') return 'Demo project created'
+  if (action === 'demo.site-health.snapshot') return 'Agent Readiness results saved'
+  const words = action.replace(/[._-]+/g, ' ').replace(/\b(api|ga4|gbp|gtm|seo)\b/g, word => word.toUpperCase())
+  return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
-function searchableEntry(entry: AuditLogEntry): string {
+function searchableEntry(entry: AuditLogEntry, project?: string): string {
   return [
+    actionLabel(entry.action),
+    clientLabel(entry),
+    project,
+    entry.project,
+    entry.projectId,
     entry.action,
     entry.actor,
     entry.entityType,
@@ -85,8 +94,8 @@ export function AuditHistoryPanel({ projectName }: { projectName?: string }) {
   )
   const normalizedSearch = search.trim().toLowerCase()
   const visibleEntries = useMemo(
-    () => normalizedSearch ? entries.filter((entry) => searchableEntry(entry).includes(normalizedSearch)) : entries,
-    [entries, normalizedSearch],
+    () => normalizedSearch ? entries.filter((entry) => searchableEntry(entry, projectLabels.get(entry.projectId ?? '')).includes(normalizedSearch)) : entries,
+    [entries, normalizedSearch, projectLabels],
   )
 
   const resetPage = (callback: () => void) => {
@@ -94,35 +103,21 @@ export function AuditHistoryPanel({ projectName }: { projectName?: string }) {
     callback()
   }
 
-  if (historyQuery.isLoading) {
-    return <p className="supporting-copy mt-6" role="status">Loading change history…</p>
-  }
-
   return (
-    <section className="mt-6" aria-labelledby="change-history-heading">
-      <div className="section-head section-head-inline">
-        <div>
-          <h2 id="change-history-heading" className={projectName ? undefined : 'sr-only'}>Change history</h2>
-        </div>
-        <Button type="button" variant="outline" size="sm" onClick={() => void historyQuery.refetch()} disabled={historyQuery.isFetching}>
-          {historyQuery.isFetching ? 'Refreshing…' : 'Refresh'}
-        </Button>
-      </div>
-
-      <div className="mt-4 grid gap-2 sm:grid-cols-3">
-        <input
-          type="search"
-          aria-label="Search change history"
+    <section className="mt-5" aria-label="Change history">
+      <div className="mb-4 grid grid-cols-2 gap-2 md:flex md:flex-wrap" role="group" aria-label="Change history filters">
+        <DataTableSearch
+          label="Search change history"
           value={search}
-          onChange={(event) => setSearch(event.target.value)}
-          placeholder="Search actions, entities, or details"
-          className="min-h-11 rounded-md border border-base bg-bg px-3 text-label-14 text-strong placeholder-mono-400 focus:outline-none focus-visible:ring-1 focus-visible:ring-mono-600"
+          onChange={setSearch}
+          placeholder="Search this page"
+          className="min-w-0 md:min-w-48 md:flex-1"
         />
         <select
           aria-label="Filter change history by actor"
           value={actor}
           onChange={(event) => resetPage(() => setActor(event.target.value))}
-          className="min-h-11 rounded-md border border-base bg-bg px-3 text-label-14 text-strong focus:outline-none focus-visible:ring-1 focus-visible:ring-mono-600"
+          className="run-filter-control"
         >
           <option value="">All actors</option>
           <option value="api">API and dashboard</option>
@@ -135,68 +130,69 @@ export function AuditHistoryPanel({ projectName }: { projectName?: string }) {
           aria-label="Filter change history by date range"
           value={window}
           onChange={(event) => resetPage(() => setWindow(event.target.value as HistoryWindow))}
-          className="min-h-11 rounded-md border border-base bg-bg px-3 text-label-14 text-strong focus:outline-none focus-visible:ring-1 focus-visible:ring-mono-600"
+          className="run-filter-control"
         >
           <option value="30d">Last 30 days</option>
           <option value="90d">Last 90 days</option>
           <option value="365d">Last year</option>
           <option value="all">All retained history</option>
         </select>
+        <Button type="button" variant="outline" onClick={() => void historyQuery.refetch()} disabled={historyQuery.isFetching}>
+          {historyQuery.isFetching ? 'Refreshing…' : 'Refresh'}
+        </Button>
       </div>
 
-      {historyQuery.isError ? (
-        <Card className="surface-card empty-card mt-4">
+      {historyQuery.isLoading ? <p className="supporting-copy" role="status">Loading change history…</p> : historyQuery.isError ? (
+        <Card className="surface-card empty-card" role="alert">
           <h3>Change history unavailable</h3>
-          <p>{historyQuery.error instanceof Error ? historyQuery.error.message : 'Could not load the audit trail.'}</p>
+          <p>{extractErrorMessage(historyQuery.error)}</p>
         </Card>
       ) : visibleEntries.length === 0 ? (
-        <Card className="surface-card empty-card mt-4">
-          <h3>No changes match these filters</h3>
+        <Card className="surface-card empty-card">
+          <h3>{normalizedSearch ? 'No matches on this page' : 'No changes match these filters'}</h3>
           <p>Widen the date range or clear the actor and search filters.</p>
         </Card>
       ) : (
-        <div className="evidence-table-wrap mt-4">
-          <table className="evidence-table">
-            <thead>
+        <div className="data-table-wrapper">
+          <table className="data-table table-fixed wrap-anywhere max-md:block">
+            <thead className="max-md:sr-only">
               <tr>
-                <th>When</th>
-                {!projectName ? <th>Scope</th> : null}
-                <th>Action</th>
-                <th>Entity</th>
-                <th>Origin</th>
-                <th>Details</th>
+                <th scope="col" className="w-2/5">Action</th>
+                {!projectName && <th scope="col">Scope</th>}
+                <th scope="col">Origin</th>
+                <th scope="col">When</th>
               </tr>
             </thead>
-            <tbody>
-              {visibleEntries.map((entry) => (
-                <tr key={entry.id}>
-                  <td className="whitespace-nowrap tabular-nums text-muted">{new Date(entry.createdAt).toLocaleString()}</td>
-                  {!projectName ? (
-                    <td className="text-secondary">
-                      {entry.projectId
-                        ? projectLabels.get(entry.projectId) ?? `Deleted project · ${entry.projectId}`
-                        : 'Instance settings'}
-                    </td>
-                  ) : null}
-                  <td><ToneBadge tone={actionTone(entry.action)}>{entry.action}</ToneBadge></td>
-                  <td>
-                    <span className="text-strong">{entry.entityType}</span>
-                    {entry.entityId ? <span className="mt-0.5 block max-w-48 truncate text-label-12-mono text-faint" title={entry.entityId}>{entry.entityId}</span> : null}
-                  </td>
-                  <td>
-                    <span className="text-secondary">{clientLabel(entry)}</span>
-                    {entry.actorSession ? <span className="mt-0.5 block max-w-40 truncate text-label-12-mono text-faint" title={entry.actorSession}>Session {entry.actorSession}</span> : null}
-                  </td>
-                  <td>
-                    {entry.diff == null ? <span className="text-faint">No field diff</span> : (
+            <tbody className="max-md:block">
+              {visibleEntries.map(entry => {
+                const project = entry.projectId ? projectLabels.get(entry.projectId) ?? entry.project : null
+                const deleted = !!entry.projectId && !project && projectsQuery.isSuccess
+                return (
+                  <tr key={entry.id} className="max-md:flex max-md:flex-wrap max-md:gap-x-3 max-md:gap-y-1 max-md:p-3 max-md:[&>td]:p-0">
+                    <td className="max-md:w-full">
                       <details>
-                        <summary className="min-h-11 cursor-pointer py-3 text-label-14 text-secondary hover:text-strong">View diff</summary>
-                        <pre className="max-h-72 max-w-xl overflow-auto whitespace-pre-wrap break-words rounded-md bg-bg-elevated p-3 text-copy-13 text-secondary">{JSON.stringify(entry.diff, null, 2)}</pre>
+                        <summary className="cursor-pointer text-copy-14-strong text-primary hover:underline">
+                          {actionLabel(entry.action)}
+                        </summary>
+                        <div className="mt-2 space-y-1 text-copy-13 text-secondary">
+                          <p>Action · {entry.action}</p>
+                          <p>Entity · {entry.entityType}{entry.entityId && ` · ${entry.entityId}`}</p>
+                          {entry.projectId && <p>{deleted ? 'Deleted project' : 'Project'} · {entry.projectId}</p>}
+                          {entry.actorSession && <p>Session {entry.actorSession}</p>}
+                          {entry.diff != null && <pre className="max-h-72 overflow-auto whitespace-pre-wrap rounded-md bg-bg-elevated p-3">{JSON.stringify(entry.diff, null, 2)}</pre>}
+                        </div>
                       </details>
+                    </td>
+                    {!projectName && (
+                      <td className="text-secondary max-md:text-copy-13">
+                        {entry.projectId ? project ?? (deleted ? 'Deleted project' : 'Project unavailable') : 'Instance settings'}
+                      </td>
                     )}
-                  </td>
-                </tr>
-              ))}
+                    <td className="text-secondary max-md:text-copy-13">{clientLabel(entry)}</td>
+                    <td className="tabular-nums text-secondary max-md:text-copy-13">{formatTimestamp(entry.createdAt)}</td>
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
         </div>

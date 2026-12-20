@@ -1,11 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, expect, onTestFinished, test } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { formatDate } from '@canonry/canonry-contracts'
 import type { GaSearchLandingPagesResponse } from '@canonry/canonry-contracts'
 
 import { GoogleOrganicSearchPagesPanel, SEARCH_LANDING_COPY } from '../src/components/project/ActivitySection.js'
 import { jsonResponse, mockFetch, pathOf } from './mock-fetch.js'
+import { pinClockIn2026 } from './date-display.js'
 
 afterEach(cleanup)
 
@@ -17,6 +17,9 @@ const SYNCED_AT = '2026-10-08T15:00:00.000Z'
  * (GA4 reported 87 pages, three are served here): the panel must print GA4's
  * Total, never a sum of what it shows. All values are synthetic.
  */
+/** The default 28d window's span. One year, so it shows once, at the end, and only outside the current year. */
+const SPAN_28D = 'Sep 10 to Oct 7 (America/Los_Angeles)'
+
 function readyWindow(overrides: Partial<GaSearchLandingPagesResponse> = {}): GaSearchLandingPagesResponse {
   return {
     source: 'ga4-search-console-link',
@@ -111,6 +114,7 @@ test('shows a loading line while the stored report is read', async () => {
 })
 
 test('prints GA4\'s Total first and the API rows as served, never a sum of them', async () => {
+  pinClockIn2026()
   const requests = serve(() => jsonResponse(readyWindow()))
 
   renderPanel()
@@ -118,7 +122,7 @@ test('prints GA4\'s Total first and the API rows as served, never a sum of them'
   await screen.findByRole('table', { name: SEARCH_LANDING_COPY.heading })
   // The read asks for GA4's default window and the whole stored page set.
   expect(requests).toEqual([`${ENDPOINT}?window=28d&limit=1000`])
-  expect(screen.getByText(`${formatDate('2026-09-10')} to ${formatDate('2026-10-07')} (America/Los_Angeles)`)).toBeTruthy()
+  expect(screen.getByText(SPAN_28D)).toBeTruthy()
   expect(bodyRows()).toEqual([
     // GA4's Total: 837 clicks, while the three rows add up to 669.
     [TOTAL_CELL, '837', '41,422', '2.0%', '7.3', '1,093'],
@@ -181,13 +185,17 @@ test('says the filter searched only the loaded pages when more are stored', asyn
 })
 
 test.each([
-  { window: '7d', start: '2026-10-01', days: 7 },
-  { window: '180d', start: '2026-04-11', days: 180 },
-] as const)('requests the picked $window window and shows that window\'s own Total', async ({ window, start, days }) => {
+  { window: '7d', start: '2026-10-01', end: '2026-10-07', days: 7, span: 'Oct 1 to Oct 7' },
+  { window: '180d', start: '2026-04-11', end: '2026-10-07', days: 180, span: 'Apr 11 to Oct 7' },
+  // A span across New Year names both years, each only outside the current one.
+  { window: '90d', start: '2025-11-20', end: '2026-02-17', days: 90, span: 'Nov 20, 2025 to Feb 17' },
+] as const)('requests the picked $window window and shows that window\'s own Total', async ({ window, start, end, days, span }) => {
+  pinClockIn2026()
   const requests = serve((requestedWindow) => jsonResponse(requestedWindow === window
     ? readyWindow({
         window,
         windowStart: start,
+        windowEnd: end,
         windowDays: days,
         total: { organicGoogleSearchClicks: 301, organicGoogleSearchImpressions: 9876, organicGoogleSearchClickThroughRate: 0.03047792, organicGoogleSearchAveragePosition: 5.25, activeUsers: 377 },
         totalRows: 1,
@@ -203,7 +211,7 @@ test.each([
 
   await waitFor(() => expect(bodyRows()[0]).toEqual([TOTAL_CELL, '301', '9,876', '3.0%', '5.3', '377']))
   expect(requests.at(-1)).toBe(`${ENDPOINT}?window=${window}&limit=1000`)
-  expect(screen.getByText(`${formatDate(start)} to ${formatDate('2026-10-07')} (America/Los_Angeles)`)).toBeTruthy()
+  expect(screen.getByText(`${span} (America/Los_Angeles)`)).toBeTruthy()
   expect(bodyRows()).toHaveLength(2)
   expect(within(picker).getByRole('button', { name: window }).getAttribute('aria-pressed')).toBe('true')
 })
@@ -394,6 +402,7 @@ test('shows an alert with a retry when the read fails', async () => {
 })
 
 test('keeps the previous table and date range mounted while a newly picked window is loading', async () => {
+  pinClockIn2026()
   let resolveNext!: (response: Response) => void
   serve((requestedWindow) => {
     if (requestedWindow === '7d') {
@@ -404,7 +413,7 @@ test('keeps the previous table and date range mounted while a newly picked windo
 
   renderPanel()
   await screen.findByRole('table', { name: SEARCH_LANDING_COPY.heading })
-  expect(screen.getByText(`${formatDate('2026-09-10')} to ${formatDate('2026-10-07')} (America/Los_Angeles)`)).toBeTruthy()
+  expect(screen.getByText(SPAN_28D)).toBeTruthy()
 
   // Switching windows must never collapse the table or hide the date bar while the new window loads.
   const picker = screen.getByRole('group', { name: SEARCH_LANDING_COPY.windowLabel })
@@ -412,7 +421,7 @@ test('keeps the previous table and date range mounted while a newly picked windo
 
   await waitFor(() => expect(resolveNext).toBeTypeOf('function'))
   expect(screen.getByRole('table', { name: SEARCH_LANDING_COPY.heading })).toBeTruthy()
-  expect(screen.getByText(`${formatDate('2026-09-10')} to ${formatDate('2026-10-07')} (America/Los_Angeles)`)).toBeTruthy()
+  expect(screen.getByText(SPAN_28D)).toBeTruthy()
   expect(screen.queryByText(SEARCH_LANDING_COPY.loading)).toBeNull()
 
   resolveNext(jsonResponse(readyWindow({

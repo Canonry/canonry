@@ -35,6 +35,7 @@ function renderPreview(overrides: Partial<CitationInsightVm> = {}, mode: 'mentio
     recommendedCompetitors: [],
     ...overrides,
   }]} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Evidence options' }))
   fireEvent.click(screen.getByRole('tab', { name: mode === 'citations' ? 'Citations' : 'Mentions' }))
   fireEvent.click(screen.getByRole('button', { name: 'Best widgets', exact: true }))
 }

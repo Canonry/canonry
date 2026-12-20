@@ -36,6 +36,23 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '8.0.0',
+    highlights: ({ canWrite }) => [{
+      title: 'Find a project and compare results',
+      text: 'Overview shows project trends and the latest mention and citation rates side by side for non-brand queries.',
+      bullets: [
+        'Open project reports from the sidebar or the menu on your phone.',
+        'In Activity → Traffic, switch between GA4 sessions and Amplitude page views. Each report keeps its own units.',
+        'In Activity → Social, switch between GA4 sessions and server landings when server data is connected.',
+        'In Search engines, choose a Google or Bing report and filter its results.',
+        'In AI Visibility, follow share of voice over time in Competitors. Compare the period totals with your latest results by brand and engine.',
+        'In SEO, compare searches with their ranking pages and filter search gaps. In Agent Readiness, open the score to find fixes and inspect affected pages.',
+        'Where available, open Ask Aero from a project to discuss the report. On wide screens, the report stays beside the conversation.',
+        ...(canWrite ? ['Open Queries → Tracked to edit a query and review changes before confirming.', 'In Activity, open Manage analytics to connect Google Analytics 4 and choose a sync period.'] : []),
+      ],
+    }],
+  },
+  {
     version: '7.200.0',
     highlights: ({ canWrite }) => [
       ...(canWrite ? [{

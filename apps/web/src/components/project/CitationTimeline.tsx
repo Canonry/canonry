@@ -1,6 +1,7 @@
 import { formatModelName } from '@canonry/canonry-contracts'
 import type { CitationInsightVm, RunHistoryPoint } from '../../view-models.js'
 import { CITATION_NOT_MEASURED } from '../../lib/citation-not-measured-copy.js'
+import { formatSweepDay } from '../../lib/format-helpers.js'
 
 export function CitationTimeline({ history, maxDots = 12, signal = 'citations' }: {
   history: RunHistoryPoint[]
@@ -33,11 +34,11 @@ export function CitationTimeline({ history, maxDots = 12, signal = 'citations' }
   }
 
   const lastIndex = dots.length - 1
-  const firstDate = new Date(dots[0].createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
-  const lastDate = new Date(dots[lastIndex].createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+  const firstDate = formatSweepDay(dots[0].createdAt)
+  const lastDate = formatSweepDay(dots[lastIndex].createdAt)
   const runCountLabel = `${dots.length} ${dots.length === 1 ? 'run' : 'runs'}`
   const timelineLabel = dots.map((dot, i) => {
-    const date = new Date(dot.createdAt).toLocaleDateString()
+    const date = formatSweepDay(dot.createdAt)
     const prefix = i === lastIndex ? 'Latest run, ' : ''
     return `${prefix}${date}: ${stateLabels[dot.citationState] ?? dot.citationState}${dot.model ? `, model ${dot.model.includes('/') ? formatModelName(dot.model) : dot.model}` : ''}`
   }).join('; ')
@@ -62,7 +63,7 @@ export function CitationTimeline({ history, maxDots = 12, signal = 'citations' }
               } ${isLatest ? 'outline outline-1 outline-offset-2 outline-mono-400' : ''}`}
               title={[
                 stateLabels[d.citationState] ?? d.citationState,
-                new Date(d.createdAt).toLocaleDateString(),
+                formatSweepDay(d.createdAt),
                 d.model ? `model ${d.model.includes('/') ? formatModelName(d.model) : d.model}` : null,
                 modelChanged ? 'model changed' : null,
                 isLatest ? 'latest run' : null,

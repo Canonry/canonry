@@ -1,19 +1,14 @@
-import React, { useId, useState } from 'react'
+import type { VisibilitySelectionState } from '../../lib/measurement-view-url.js'
 import { formatPercent, RatioUnits } from '@canonry/canonry-contracts'
 import type { ProjectCommandCenterVm } from '../../view-models.js'
 import { splitPercentSign } from '../../lib/format-helpers.js'
 import { METRIC_TONE_TEXT_CLASS } from '../../lib/tone-helpers.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
+import { MentionShareBar } from './MentionShareBar.js'
 
 export type MentionShareBreakdownVm = ProjectCommandCenterVm['mentionShareSummary']['breakdown']
 
-export const MENTION_CLASS_OPTIONS = [
-  { value: 'non-brand', label: 'Non-brand' },
-  { value: 'branded', label: 'Branded' },
-] as const
-
-type MentionClassKey = (typeof MENTION_CLASS_OPTIONS)[number]['value']
-type MentionScopeKey = MentionClassKey | 'pooled'
+type MentionScopeKey = 'non-brand' | 'branded' | 'pooled'
 
 /** The denominator's name, rendered as visible text in the caption. Never
  *  demoted to a tooltip: a cropped screenshot of the figure must still carry
@@ -39,9 +34,9 @@ const MENTION_COUNT_TOOLTIP = 'Mentioned = brand in the answer. Cited = domain i
  * counters. Nothing here can read the other class, so no figure can be captioned
  * with the other class's denominator.
  */
-export function mentionClassFigures(
+function mentionClassFigures(
   breakdown: MentionShareBreakdownVm,
-  opts: { hasCompetitors: boolean; noRun: boolean; unavailable: boolean; otherClassHasData: boolean },
+  opts: { hasCompetitors: boolean; noRun: boolean; unavailable: boolean; otherClassHasData: boolean; scope: MentionScopeKey },
 ): { headline: string; numeric: boolean; detail: string; showRows: boolean } {
   // Checked BEFORE `noRun`, because the two produce an identical all-zero
   // payload. `/overview` failing is swallowed by the dashboard fan-out, so
@@ -54,14 +49,10 @@ export function mentionClassFigures(
     return { headline: 'No data', numeric: false, detail: 'no check has run yet', showRows: false }
   }
   if (breakdown.snapshotsTotal === 0) {
-    // "none tracked" is only true when NOTHING is tracked. A basket that is
-    // entirely branded has real snapshots one click away, and the server says
-    // so: `buildMentionShare` returns the value 'No non-brand queries' for
-    // exactly this case. Saying "none tracked" there contradicts the control
-    // sitting beside it.
-    return opts.otherClassHasData
-      ? { headline: 'No non-brand queries', numeric: false, detail: 'every tracked query names your brand', showRows: false }
-      : { headline: 'No queries', numeric: false, detail: 'none tracked', showRows: false }
+    if (!opts.otherClassHasData) return { headline: 'No queries', numeric: false, detail: 'none tracked', showRows: false }
+    return opts.scope === 'branded'
+      ? { headline: 'No branded queries', numeric: false, detail: 'no tracked query names your brand', showRows: false }
+      : { headline: 'No non-brand queries', numeric: false, detail: 'every tracked query names your brand', showRows: false }
   }
   if (breakdown.snapshotsWithAnswerText === 0) {
     return { headline: 'No answers', numeric: false, detail: 'no answer text in this run', showRows: false }
@@ -104,8 +95,10 @@ export function mentionClassFigures(
 function MentionShareRows({
   breakdown,
   projectLabel,
+  scope,
 }: {
   breakdown: MentionShareBreakdownVm
+  scope: MentionScopeKey
   projectLabel: string
 }) {
   if (breakdown.ranking.length === 0) return null
@@ -117,12 +110,15 @@ function MentionShareRows({
     isYou: row.kind === 'project',
   }))
 
-  return <MentionShareTable rows={rows} />
+  return <MentionShareTable rows={rows} scope={scope} />
 }
 
-export function MentionShareTable({ rows, brands = false }: {
+/** The mention-share table. Embed's most-mentioned card reuses it with `brands`
+ *  for its brand-name rows. */
+export function MentionShareTable({ rows, brands = false, scope = 'non-brand' }: {
   rows: readonly { label: string; mentions: number; share: number; isYou: boolean }[]
   brands?: boolean
+  scope?: MentionScopeKey
 }) {
   // A real table, not a header div over an unlabelled list. The columns carry
   // meaning that only the visual arrangement was expressing, so a screen reader
@@ -131,7 +127,7 @@ export function MentionShareTable({ rows, brands = false }: {
   // since its width is the share the next cell already states.
   return (
     <table className={brands ? 'mention-share-table mention-share-brands' : 'mention-share-table'}>
-      <caption className="sr-only">{brands ? 'Most mentioned competitors' : 'Brand mentions by domain, most mentioned first'}</caption>
+      <caption className="sr-only">{brands ? 'Most mentioned competitors' : `${MENTION_SCOPE_WORD[scope]} brand mentions by domain, most mentioned first`}</caption>
       <thead>
         <tr className="mention-share-row mention-share-row-head">
           <th scope="col" className="mention-share-row-label">{brands ? 'Brand' : 'Domain'}</th>
@@ -150,12 +146,7 @@ export function MentionShareTable({ rows, brands = false }: {
               {row.label}
             </th>
             <td aria-hidden="true">
-              <div className="mention-share-bar">
-                <div
-                  className={`mention-share-bar-fill ${row.isYou ? 'bg-positive-500/70' : 'bg-mono-500/60'}`}
-                  style={{ width: `${row.share > 0 ? Math.max(row.share * 100, 1.5) : 0}%` }}
-                />
-              </div>
+              <MentionShareBar value={row.share} unit={RatioUnits.fraction} highlight={row.isYou && scope === 'non-brand'} />
             </td>
             <td className="mention-share-count">{row.mentions}</td>
             <td className="mention-share-share">{formatPercent(row.share)}</td>
@@ -166,6 +157,7 @@ export function MentionShareTable({ rows, brands = false }: {
   )
 }
 
+/** A figure with its caption, for Embed's most-mentioned card. */
 export function MentionShareFigure({ figures, scopeLabel, toneClass }: {
   figures: { headline: string; numeric: boolean; detail: string }
   scopeLabel: string
@@ -191,102 +183,70 @@ export function MentionShareFigure({ figures, scopeLabel, toneClass }: {
   )
 }
 
-/**
- * Mention share as a single object: one chrome line that names the metric and
- * owns the class, one figure, one list. Branded and non-brand are never on
- * screen together, so they can never be read against one denominator. The class
- * name is duplicated into the caption on purpose: a crop that contains the
- * number contains the name of its denominator.
- */
-export function MentionShare({
-  summary,
-  projectLabel,
-  competitorDomains,
-}: {
+interface MentionShareProps {
   summary: ProjectCommandCenterVm['mentionShareSummary']
   projectLabel: string
   competitorDomains: string[]
-}) {
-  const [selected, setSelected] = useState<MentionClassKey>('non-brand')
-  const labelId = useId()
+  queryClass: VisibilitySelectionState['queryClass']
+}
 
-  const pooled = summary.scope === 'pooled'
-  // `pooled` means no split ever happened, so the branded tally is structurally
-  // empty and there is nothing to switch to. The explicit guard also stops a
-  // future server change from ever putting a "Non-brand" chip on a pooled figure.
-  const hasBranded = !pooled && summary.branded.snapshotsTotal > 0
-  const activeKey: MentionClassKey = hasBranded ? selected : 'non-brand'
-  const scopeKey: MentionScopeKey = pooled ? 'pooled' : activeKey
-  const active = activeKey === 'branded' ? summary.branded : summary.breakdown
+/** The report selects the class. All keeps the two denominators separate. */
+export function MentionShare({ queryClass, ...props }: MentionShareProps) {
+  const { summary } = props
+  if (queryClass === 'unknown' || (summary.scope === 'pooled' && queryClass !== 'all')) {
+    return <p className="text-copy-14 text-secondary">Mention share is unavailable for this query type.</p>
+  }
+  if (summary.scope === 'pooled') return <ClassShare {...props} scopeKey="pooled" />
+  if (queryClass !== 'all') return <ClassShare {...props} scopeKey={queryClass} />
+  if (!props.competitorDomains.length && !summary.unavailable) return <div className="mention-share">
+    <h3 className="mention-share-label-text">Mention share</h3>
+    <p className="text-copy-14 text-secondary">Track a competitor to compare brand mentions.</p>
+  </div>
+  return <>
+    {(summary.breakdown.snapshotsTotal > 0 || summary.branded.snapshotsTotal === 0) && <ClassShare {...props} scopeKey="non-brand" />}
+    {summary.branded.snapshotsTotal > 0 && <ClassShare {...props} scopeKey="branded" />}
+  </>
+}
 
-  const other = activeKey === 'branded' ? summary.breakdown : summary.branded
+function ClassShare({ summary, projectLabel, competitorDomains, scopeKey }: Omit<MentionShareProps, 'queryClass'> & { scopeKey: MentionScopeKey }) {
+  const active = scopeKey === 'branded' ? summary.branded : summary.breakdown
+  const other = scopeKey === 'branded' ? summary.breakdown : summary.branded
   const figures = mentionClassFigures(active, {
+    scope: scopeKey,
     hasCompetitors: competitorDomains.length > 0,
     unavailable: summary.unavailable === true,
     noRun: summary.breakdown.snapshotsTotal === 0 && summary.branded.snapshotsTotal === 0,
     otherClassHasData: other.snapshotsTotal > 0,
   })
+  // The figure and its sign, so the sign can be set apart as the other heroes do.
+  const headline = splitPercentSign(figures.headline)
   // Tone bands are calibrated for competitive placement. Branded sits near 100
   // by construction and pooled is not a competitive read at all, so neither is
   // ever tone-coloured: a structural high number must not render as a green win.
   const toneClass = scopeKey === 'non-brand' ? METRIC_TONE_TEXT_CLASS[summary.tone] : 'text-secondary'
 
-  function handleKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
-    const index = MENTION_CLASS_OPTIONS.findIndex(o => o.value === activeKey)
-    let next: number | null = null
-    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (index + 1) % MENTION_CLASS_OPTIONS.length
-    else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = (index - 1 + MENTION_CLASS_OPTIONS.length) % MENTION_CLASS_OPTIONS.length
-    else if (event.key === 'Home') next = 0
-    else if (event.key === 'End') next = MENTION_CLASS_OPTIONS.length - 1
-    if (next === null) return
-    event.preventDefault()
-    setSelected(MENTION_CLASS_OPTIONS[next]!.value)
-    event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]')[next]?.focus()
-  }
-
   return (
     <div className="mention-share">
       <div className="mention-share-head">
-        {/* The tooltip is a SIBLING of the heading, matching SiteHealthSection.
-            A heading takes its accessible name from its content, and InfoTooltip
-            puts its whole text on the trigger's aria-label, so nesting it made
-            the h3 announce the entire methodology paragraph as the heading. */}
         <div className="mention-share-label">
-          <h3 id={labelId} className="mention-share-label-text">Mention share</h3>
+          <h3 className="mention-share-label-text">Mention share</h3>
           <InfoTooltip text={MENTION_SCOPE_TOOLTIP[scopeKey]} />
         </div>
-        {hasBranded ? (
-          <div
-            role="radiogroup"
-            aria-labelledby={labelId}
-            className="segmented flex-wrap"
-            onKeyDown={handleKeyDown}
-          >
-            {MENTION_CLASS_OPTIONS.map(option => {
-              const checked = option.value === activeKey
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={checked}
-                  tabIndex={checked ? 0 : -1}
-                  onClick={() => setSelected(option.value)}
-                  className={`segmented-option min-h-11 ${checked ? 'segmented-option-active' : ''}`}
-                >
-                  {option.label}
-                </button>
-              )
-            })}
-          </div>
+        {figures.numeric ? (
+          <p className={`mention-share-value ${toneClass}`}>
+            {headline.figure}
+            {headline.sign ? <span className="text-faint">{headline.sign}</span> : null}
+          </p>
         ) : (
-          <span className="mention-share-class">{MENTION_SCOPE_WORD[scopeKey]}</span>
+          <p className="mention-share-value-text">{figures.headline}</p>
         )}
       </div>
+      <p className="mention-share-caption">
+        <span className="mention-share-class">{MENTION_SCOPE_WORD[scopeKey]}</span>
+        {` · ${figures.detail}`}
+      </p>
 
-      <MentionShareFigure figures={figures} scopeLabel={MENTION_SCOPE_WORD[scopeKey]} toneClass={toneClass} />
-
-      {pooled && (
+      {scopeKey === 'pooled' && (
         <p className="mention-share-note">Set a brand name to split branded from non-brand.</p>
       )}
 
@@ -294,6 +254,7 @@ export function MentionShare({
         <MentionShareRows
           breakdown={active}
           projectLabel={projectLabel}
+          scope={scopeKey}
         />
       )}
     </div>

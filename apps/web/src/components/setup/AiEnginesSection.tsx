@@ -4,9 +4,9 @@ import { ProviderNames, isOpenRouterRoute, openRouterRouteModel } from '@canonry
 import { normalizeProviderName } from '../../lib/ai-visibility-provider-readiness.js'
 import { ProjectEngineSettingsSection } from '../project/ProjectEngineSettingsSection.js'
 import { ProviderConfigForm } from '../settings/ProviderConfigForm.js'
-import { PROVIDER_CONNECTION_TEST_COPY, ProviderConnectionTestLine } from '../settings/ProviderConnectionTest.js'
+import { PROVIDER_CONNECTION_TEST_COPY, ProviderConnectionTestLine, connectionUsesProviderAccount } from '../settings/ProviderConnectionTest.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
-import { OpenRouterModelPicker } from '../shared/OpenRouterModelPicker.js'
+import { OpenRouterSetupModels } from '../shared/OpenRouterModelPicker.js'
 import { ToneBadge } from '../shared/ToneBadge.js'
 import { Button } from '../ui/button.js'
 import type { AiEngineSetup } from './use-ai-engine-setup.js'
@@ -118,7 +118,9 @@ export function AiEnginesSection({ engines, headingLevel, separated = false }: {
         </ToneBadge>
         <InfoTooltip text={providerReadiness === true
           ? runnableApiProviders.length > 0
-            ? connectionTests.allConnected
+            ? !runnableApiProviders.some(provider => connectionUsesProviderAccount(normalizeProviderName(provider.name)))
+              ? 'Checks use your own model server. Test the connection before your first check.'
+              : connectionTests.allConnected
               ? 'A test reached each provider with the saved settings. Checks and Research use your provider account and its quota.'
               : 'Connection settings are saved, but access and quota are not verified. Test the connection before your first check. Checks and Research use your provider account.'
             : 'ChatGPT in Chrome runs AI Visibility checks. Query Research needs an API provider.'
@@ -168,14 +170,14 @@ export function AiEnginesSection({ engines, headingLevel, separated = false }: {
         </div>
       ) : null}
       {engines.inlineModelPicker ? (
-        engines.openRouterCatalog ? (
-          <OpenRouterModelPicker
-            inline
+        engines.engineProject && engines.openRouterSettings && engines.openRouterCatalog ? (
+          <OpenRouterSetupModels
+            key={engines.engineProject.name}
+            project={engines.engineProject}
+            settings={engines.openRouterSettings}
             catalog={engines.openRouterCatalog}
-            selected={engines.projectProviders}
-            // Explicit engines keep no model override for engines left out, as
-            // Save engines does, and an OpenRouter model takes none of its own.
-            onAdd={routes => engines.saveEngines({ providers: routes, providerModels: {} })}
+            retry={engines.retryOpenRouterCatalog}
+            save={engines.saveEngines}
           />
         ) : engines.openRouterCatalogPending ? (
           <p role="status" className="text-copy-14 text-secondary">Loading OpenRouter models…</p>

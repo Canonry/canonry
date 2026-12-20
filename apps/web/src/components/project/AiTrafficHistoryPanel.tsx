@@ -79,9 +79,9 @@ const AI_VISITS_HISTORY_COPY = {
 } as const
 
 const monthDate = (month: string) => new Date(`${month}-01T00:00:00.000Z`)
-const formatMonthTick = (month: string) => monthDate(month).toLocaleDateString(undefined, { month: 'short', timeZone: 'UTC' })
+const formatMonthTick = (month: string) => monthDate(month).toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' })
 const formatMonthLabel = (month: unknown) =>
-  monthDate(String(month)).toLocaleDateString(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' })
+  monthDate(String(month)).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })
 const monthIndex = (month: string) => Number(month.slice(0, 4)) * 12 + Number(month.slice(5, 7))
 
 /**
@@ -126,6 +126,14 @@ const PAGE_FETCHES_NAME = 'Page fetches'
 
 /** The totals strip and the machines chart's page fetch labels. */
 export const AI_TRAFFIC_HISTORY_COPY = {
+  /**
+   * The content-crawl total counts every known crawler, search engines
+   * included (on a busy site Googlebot is most of it), so it is never named
+   * "AI crawlers". Landing pages, All crawlers lists the paths they fetched most,
+   * robots.txt and sitemaps included, so its rows are not this total's requests.
+   */
+  crawlers: 'All crawlers',
+  crawlersTooltip: 'Requests for a real content page from every known crawler, AI and search engines alike: Googlebot and Bingbot count here. Robots.txt and sitemap re-fetches are excluded, because they are not a page an engine read. Landing pages, All crawlers, lists the paths they fetched most, robots.txt and sitemaps included.',
   pageFetches: 'AI page fetches',
   pageFetchesDetail: 'reading a page to answer',
   pageFetchesOlderDetail: 'older days counted differently',
@@ -372,7 +380,7 @@ function VisitsPanel({ source, rows, monthly, height, showXAxis, showTrend, unme
                   stroke={color} strokeWidth={1.3} strokeDasharray="5 4" connectNulls />
           )}
           {!server && (
-            <Line type="monotone" dataKey="ga4Visits" name={GA4_VISITS_NAME} connectNulls={false}
+            <Line type="monotone" dataKey="ga4Visits" name={GA4_VISITS_NAME} connectNulls
                   stroke={color} strokeWidth={2}
                   dot={isolatedPointDot(valuesOf('ga4Visits'), color)} />
           )}
@@ -394,13 +402,16 @@ function VisitsPanel({ source, rows, monthly, height, showXAxis, showTrend, unme
 export function AiTrafficHistoryPanel({
   projectName,
   sinceMinutes,
+  serverOnly = false,
 }: {
+  serverOnly?: boolean
   projectName: string
   sinceMinutes: number
 }) {
   const [showFetches, setShowFetches] = useState(true)
   const [showTrend, setShowTrend] = useState(true)
-  const [visitSource, setVisitSource] = useState<VisitSource>('both')
+  const [selectedVisits, setVisitSource] = useState<VisitSource>('both')
+  const visitSource = serverOnly ? 'server' : selectedVisits
   const [visitGrain, setVisitGrain] = useState<VisitGrain>('days')
   const monthly = visitGrain === 'months'
   // The last 12 calendar months, this one included. Fixed at mount so the
@@ -431,10 +442,10 @@ export function AiTrafficHistoryPanel({
   // through the shared cache entry.
   const gaStatus = useQuery({
     ...getApiV1ProjectsByNameGaStatusOptions({ client: heyClient, path: { name: projectName } }),
-    enabled: Boolean(projectName),
+    enabled: !serverOnly && Boolean(projectName),
     staleTime: TRAFFIC_STALE_MS,
   })
-  const gaConnected = (gaStatus.data as { connected?: boolean } | undefined)?.connected === true
+  const gaConnected = !serverOnly && (gaStatus.data as { connected?: boolean } | undefined)?.connected === true
   const gaDaily = useQuery({
     ...getApiV1ProjectsByNameGaAiReferralDailyOptions({
       client: heyClient,
@@ -460,15 +471,19 @@ export function AiTrafficHistoryPanel({
     return raw ?? []
   }, [events.data])
 
-  // GA4 days with no referrals are ABSENT, not zero, so a missing day is null
-  // rather than 0: the line breaks instead of implying a measured zero.
+  // GA4 lists only days with referrals. The API names the absent days it
+  // measured as zero, which read 0. Any other absent day was not measured: it
+  // gets no point, and the line runs on past it (a trend line never breaks).
   const gaByDate = useMemo(() => {
-    const dto = gaDaily.data as GA4AiReferralDailyDto | undefined
-    return new Map((dto?.days ?? []).map((d) => [d.date, d.sessions]))
-  }, [gaDaily.data])
+    const dto = gaConnected ? gaDaily.data as GA4AiReferralDailyDto | undefined : undefined
+    return new Map([
+      ...(dto?.measuredZeroDates ?? []).map((date) => [date, 0] as const),
+      ...(dto?.days ?? []).map((d) => [d.date, d.sessions] as const),
+    ])
+  }, [gaConnected, gaDaily.data])
   // Fitted server side over complete GA4 days. GA4 counted the same way the
   // whole time, so its line can span days the server count cannot.
-  const gaTrend = (gaDaily.data as GA4AiReferralDailyDto | undefined)?.trend ?? null
+  const gaTrend = gaConnected ? (gaDaily.data as GA4AiReferralDailyDto | undefined)?.trend ?? null : null
 
   // The stretches nothing was recording: before recording began, and after the
   // last sync once a source stops reporting. Charted as bands rather than left
@@ -712,10 +727,10 @@ export function AiTrafficHistoryPanel({
           label="AI traffic totals"
           items={[
             {
-              label: 'AI crawlers',
+              label: AI_TRAFFIC_HISTORY_COPY.crawlers,
               value: formatNumber(totals.crawlers),
               detail: 'pages crawled',
-              tooltip: 'Requests from AI crawlers for a real content page. Robots.txt and sitemap re-fetches are excluded, because they are not a page an engine read.',
+              tooltip: AI_TRAFFIC_HISTORY_COPY.crawlersTooltip,
             },
             {
               label: AI_TRAFFIC_HISTORY_COPY.pageFetches,
@@ -760,8 +775,8 @@ export function AiTrafficHistoryPanel({
             {num(points[points.length - 1]!.aiUserFetchHits).toLocaleString()}</span>page fetches</span>
           <span><span className="text-heading text-label-12-strong tabular-nums mr-1">
             {num(points[points.length - 1]!.aiReferralLandedHits).toLocaleString()}</span>visits, server</span>
-          <span><span className="text-heading text-label-12-strong tabular-nums mr-1">
-            {gaByDate.get(points[points.length - 1]!.bucket)?.toLocaleString() ?? '—'}</span>visits, GA4</span>
+          {!serverOnly && <span><span className="text-heading text-label-12-strong tabular-nums mr-1">
+            {gaByDate.get(points[points.length - 1]!.bucket)?.toLocaleString() ?? '—'}</span>visits, GA4</span>}
           <span className="text-faint">still filling</span>
         </div>
       )}
@@ -834,7 +849,7 @@ export function AiTrafficHistoryPanel({
       <div className="flex flex-wrap items-center justify-between gap-3 mt-5 mb-2">
         <div className="flex items-center gap-1.5">
           <h3 className="text-heading-14 text-heading">People arriving from AI</h3>
-          <InfoTooltip text="Two independent counts of the same thing. Server reads your own logs and misses nothing a browser blocks, but cannot see a page served from cache. GA4 needs the browser to run a tag. They rarely match, and neither is the correction of the other." />
+          <InfoTooltip text={serverOnly ? 'Visits from AI referrals recorded in your server logs.' : 'Two independent counts of the same thing. Server reads your own logs and misses nothing a browser blocks, but cannot see a page served from cache. GA4 needs the browser to run a tag. They rarely match, and neither is the correction of the other.'} />
           {monthly && <span className="ml-1 text-label-12 text-secondary tabular-nums">Last 12 months</span>}
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2">
@@ -845,13 +860,13 @@ export function AiTrafficHistoryPanel({
             label="Visits by day or month"
             formatOption={(grain) => (grain === 'months' ? 'Months' : 'Days')}
           />
-          <MetricsWindowPicker
+          {!serverOnly && <MetricsWindowPicker
             windows={VISIT_SOURCES}
             value={visitSource}
             onChange={setVisitSource}
             label="Visit measurement source"
             formatOption={(src) => (src === 'ga4' ? 'GA4' : src === 'both' ? 'Both' : 'Server')}
-          />
+          />}
         </div>
       </div>
       {showMonthlyServer && monthlyEvents.isLoading && (

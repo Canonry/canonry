@@ -42,12 +42,14 @@ import {
 import { addToast } from '../../lib/toast-store.js'
 import { invalidateProjectQueryDomain } from '../../queries/query-invalidation.js'
 import { SourceLink } from '../shared/SourceLink.js'
+import { DataTableSearch, useClientTable } from '../shared/DataTableControls.js'
 import { WriteButton } from '../shared/AccessControls.js'
 import { Card } from '../ui/card.js'
 import { ToneBadge } from '../shared/ToneBadge.js'
 import { Button } from '../ui/button.js'
 import { useAccount } from '../../contexts/account-context.js'
 import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
+import { formatSweepInstant } from '../../lib/format-helpers.js'
 
 const ACTIVE_RESEARCH_STATUSES = new Set<ResearchRunStatus>([
   ResearchRunStatuses.queued,
@@ -67,6 +69,7 @@ export const RESEARCH_COPY = {
   historyLoading: 'Loading older runs…',
   historyMoreError: 'Could not load older research. Try again.',
   resultsTitle: 'Research results',
+  filterResults: 'Search saved queries and answers',
   emptyHistory: 'No saved research.',
   resultsEmpty: 'Choose a saved run.',
   methodologySummary: 'How matching works',
@@ -351,7 +354,7 @@ export function ResearchQueriesSection({
         </Card>
       </div>
 
-      {!historyError && detailQuery.isError ? <div role="alert" className="text-label-14 text-negative"><p>Could not load saved research results.</p><Button variant="outline" onClick={() => { void detailQuery.refetch() }}>Retry results</Button></div> : !historyError && (detail || selectedRunId) ? <ResearchRunDetail detail={detail} engineLabel={detail ? providerDisplayName(detail.provider, settingsQuery.data?.providerCatalog) : undefined} isLoading={detailQuery.isFetching} onReviewForTracking={publicDemo ? undefined : onReviewForTracking} /> : null}
+      {!historyError && detailQuery.isError ? <div role="alert" className="text-label-14 text-negative"><p>Could not load saved research results.</p><Button variant="outline" onClick={() => { void detailQuery.refetch() }}>Retry results</Button></div> : !historyError && (detail || selectedRunId) ? <ResearchRunDetail key={selectedRunId} detail={detail} engineLabel={detail ? providerDisplayName(detail.provider, settingsQuery.data?.providerCatalog) : undefined} isLoading={detailQuery.isFetching} onReviewForTracking={publicDemo ? undefined : onReviewForTracking} /> : null}
     </div>
   )
 }
@@ -663,12 +666,11 @@ function ResearchRunDetail({
   onReviewForTracking?: (source: ResearchTrackingSource) => void
 }) {
   const [selectedQueryId, setSelectedQueryId] = useState<string | null>(null)
-
-  useEffect(() => {
-    setSelectedQueryId(detail?.queries[0]?.id ?? null)
-  }, [detail?.id])
-
-  const selected = detail?.queries.find(item => item.id === selectedQueryId) ?? detail?.queries[0] ?? null
+  const results = useClientTable({
+    rows: detail?.queries ?? [],
+    getSearchText: item => `${item.query} ${item.answerText ?? ''}`,
+  })
+  const selected = results.filteredRows.find(item => item.id === selectedQueryId) ?? results.filteredRows.at(0) ?? null
 
   return (
     <Card id={detail ? `research-run-${detail.id}` : undefined} className="surface-card min-w-0" role="region" aria-label={RESEARCH_COPY.resultsTitle}>
@@ -704,13 +706,18 @@ function ResearchRunDetail({
         <p className="mt-4 text-copy-14 text-muted">Select a saved run to inspect each answer and its source links.</p>
       ) : (
         <div className="mt-4 space-y-4">
+          {detail.queries.length > 1 && <div className="flex flex-wrap items-center gap-3">
+            <DataTableSearch className="min-w-0 max-w-sm flex-auto" label={RESEARCH_COPY.filterResults} placeholder={RESEARCH_COPY.filterResults} value={results.query} onChange={results.setQuery} />
+            <span role="status" className="text-copy-13 text-secondary">{results.totalRows} of {detail.queries.length} queries</span>
+          </div>}
+          {results.hasQuery && !selected ? <p className="text-copy-14 text-secondary">No matching results in this run.</p> : <>
           <div className="overflow-x-auto">
             <table className="evidence-table min-w-[760px] [overflow-wrap:anywhere]">
               <thead><tr><th>Query</th><th>Class</th><th>Status</th><th>Brand-name match</th><th>Project domain cited</th></tr></thead>
               <tbody>
-                {detail.queries.map(item => (
+                {results.filteredRows.map(item => (
                   <tr key={item.id} className={selected?.id === item.id ? 'bg-bg-elevated/40' : undefined}>
-                    <td><button type="button" className="text-left text-button-14 text-heading hover:text-link focus:outline-none focus:underline" onClick={() => setSelectedQueryId(item.id)}>{item.query}</button></td>
+                    <td><button type="button" aria-pressed={selected?.id === item.id} className="text-left text-button-14 text-heading hover:text-link focus:outline-none focus:underline" onClick={() => setSelectedQueryId(item.id)}>{item.query}</button></td>
                     <td><ToneBadge tone={item.queryClass === 'branded' ? 'positive' : item.queryClass === 'non-brand' ? 'neutral' : 'caution'}>{item.queryClass === 'branded' ? RESEARCH_COPY.brandedQuery : item.queryClass === 'non-brand' ? RESEARCH_COPY.discoveryQuery : RESEARCH_COPY.unclassifiedQuery}</ToneBadge></td>
                     <td><ToneBadge tone={toneForResearchQuery(item.status)}>{item.status}</ToneBadge></td>
                     <td><ToneBadge tone={item.answerMentioned === true ? 'positive' : item.answerMentioned === false ? 'neutral' : item.status === ResearchQueryStatuses.failed ? 'negative' : 'caution'}>{item.answerMentioned === null ? item.status === ResearchQueryStatuses.failed ? 'Unavailable' : 'Pending' : item.answerMentioned ? 'Matched' : 'No match'}</ToneBadge></td>
@@ -723,6 +730,7 @@ function ResearchRunDetail({
             </table>
           </div>
           <ResearchAnswer query={selected} scope={detail.scope ?? null} isLoading={isLoading} onReviewForTracking={onReviewForTracking} />
+          </>}
         </div>
       )}
     </Card>
@@ -843,9 +851,7 @@ function AnswerServiceEvidence({ evidence }: { evidence: AnswerEvidenceDto }) {
 }
 
 function formatResearchDate(value: string): string {
-  const date = new Date(value)
-  if (Number.isNaN(date.valueOf())) return value
-  return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(date)
+  return formatSweepInstant(value)
 }
 
 function shortId(id: string): string {

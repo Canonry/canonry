@@ -14,6 +14,7 @@ import {
 import { getApiV1ProjectsByNameQueryTrackingOptions } from '@canonry/canonry-api-client/react-query'
 import { ApiError, heyClient, invokeWeb } from '../../api.js'
 import { invalidateQueryTrackingPublication } from '../../queries/query-invalidation.js'
+import { DataTableSearch, useClientTable } from '../shared/DataTableControls.js'
 import { Button } from '../ui/button.js'
 
 export const EMBED_QUERIES_COPY = {
@@ -98,16 +99,17 @@ export function EmbedQueriesSection({ projectName, limit }: { projectName: strin
   // Embedded editing covers simple projects; the engine refuses it for an advanced portfolio.
   const editable = workspaceQuery.data?.mode === 'simple'
   const atLimit = tracked.length >= limit
+  const list = useClientTable({ rows: tracked, pageSize: Math.max(tracked.length, 1), getSearchText: row => row.queryText })
 
   useEffect(() => {
     const index = focusAfterRemoval.current
     if (index === null || busy !== null) return
     focusAfterRemoval.current = null
-    const next = tracked[Math.min(index, tracked.length - 1)]
+    const next = list.rows[Math.min(index, list.rows.length - 1)]
     const target = next ? removeButtons.current.get(next.queryId) : undefined
     if (target) target.focus()
     else inputRef.current?.focus()
-  }, [busy, tracked])
+  }, [busy, list.rows])
 
   async function saveChange(mutation: QueryTrackingMutation): Promise<SaveOutcome> {
     let version = workspaceQuery.data?.workspaceVersion
@@ -178,6 +180,7 @@ export function EmbedQueriesSection({ projectName, limit }: { projectName: strin
     if (!query || busy !== null || atLimit) return
     if (await addQuery(query, 'add')) {
       setDraft('')
+      list.setQuery('')
       writeDraft(projectName, '')
       inputRef.current?.focus()
     }
@@ -297,8 +300,15 @@ export function EmbedQueriesSection({ projectName, limit }: { projectName: strin
       {tracked.length === 0 ? (
         <p className="mt-4 text-copy-14 text-secondary">{EMBED_QUERIES_COPY.empty}</p>
       ) : (
-        <ul className="mt-4 divide-y divide-default border-y border-default" aria-label="Tracked queries">
-          {tracked.map((row, index) => {
+        <>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-heading-16 text-heading">Tracked queries</h3>
+          {(tracked.length > 8 || list.hasQuery) && <DataTableSearch className="w-full sm:max-w-xs" value={list.query}
+            onChange={list.setQuery} label="Filter tracked queries" placeholder="Find a query" />}
+        </div>
+        {list.totalRows === 0 && <p className="mt-3 text-copy-14 text-secondary" role="status">No queries match this filter.</p>}
+        <ul className="mt-3 divide-y divide-default border-y border-default" aria-label="Tracked queries">
+          {list.rows.map((row, index) => {
             const removing = typeof busy === 'object' && busy?.removing === row.queryId
             return (
               <li key={row.queryId} className="flex items-center justify-between gap-4 py-2">
@@ -325,6 +335,8 @@ export function EmbedQueriesSection({ projectName, limit }: { projectName: strin
             )
           })}
         </ul>
+        {editable && <p className="mt-3 text-copy-13 text-secondary">Removing a query stops future checks. You can undo the removal here.</p>}
+        </>
       )}
     </section>
   )

@@ -4,8 +4,8 @@ import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { SeoRepository, competitors, currentSeoTaskCondition, currentSeoTasks, projects, queries, runs, seoJobs, seoProfiles, seoTasks, type DatabaseClient, type SeoJobRow, type SeoTaskRow } from '@canonry/canonry-db'
 import {
   AppError, RunKinds, RunStatuses, RunTriggers, SEO_MARKET_RANKING_MAX_SEARCHES, SEO_PROJECT_MARKET_KEY, SEO_RUN_SCOPE, SEO_WRITE_SCOPE, SeoAdapterOutcomes, SeoAvailability, SeoCapabilities, SeoKeywordGapKinds, SeoKeywordGapModes, SeoMarketRankingSearchStatuses, SeoMarketRankingSorts, SeoRankedKeywordBands, SeoRankedKeywordSorts, SeoRunStatuses, SeoScopeKinds, SeoSearchTexts, SeoTargetKinds, UserRoles,
-  compareSeoCompetitorsBy, compareSeoKeywordGapsBy, compareSeoRankedKeywordsBy, compareMarketRankingsBy, compareText, countMarketRankings, countSeoKeywordGaps, countSeoRankedKeywordBands, domainBeyond20, effectiveDomains, groupMarketRankings, marketRankingRow, matchesMarketRankingFilter, matchesMarketRankingText, matchesMeasurementTargetUrl, matchesSeoKeywordGapText, matchesSeoRankedKeywordBand, matchesSeoRankedKeywordText, normalizeHostname, normalizeQueryText, missingDependency, notFound, queryClassSchema, registrableDomain, seoEstimateUnusable, seoNothingToFetch, seoPlanRevisionStale, seoRunCostCapExceeded, seoSearchTextForQuery, summarizeSeoRankedKeywordPages, validationError,
-  seoProfileInputSchema, seoSyncInputSchema, seoRefreshIntentInputSchema, seoEvidenceQuerySchema, seoCompetitorQuerySchema, seoKeywordGapQuerySchema, seoRankedKeywordQuerySchema, seoMarketRankingQuerySchema, seoMarketRankingSummaryQuerySchema, seoReconcileInputSchema, seoTrendsQuerySchema,
+  compareSeoCompetitorsBy, compareSeoKeywordGapsBy, compareSeoRankedKeywordsBy, compareMarketRankingsBy, compareText, conflict, countMarketRankings, countSeoKeywordGaps, countSeoRankedKeywordBands, domainBeyond20, effectiveDomains, groupMarketRankings, marketRankingRow, matchesMarketRankingFilter, matchesMarketRankingText, matchesMeasurementTargetUrl, matchesSeoKeywordGapText, matchesSeoRankedKeywordBand, matchesSeoRankedKeywordText, normalizeHostname, normalizeQueryText, missingDependency, notFound, queryClassSchema, registrableDomain, seoEstimateUnusable, seoNothingToFetch, seoPlanRevisionStale, seoRunCostCapExceeded, seoSearchTextForQuery, summarizeSeoRankedKeywordPages, validationError,
+  seoProfileWriteSchema, seoSyncInputSchema, seoRefreshIntentInputSchema, seoEvidenceQuerySchema, seoCompetitorQuerySchema, seoKeywordGapQuerySchema, seoRankedKeywordQuerySchema, seoMarketRankingQuerySchema, seoMarketRankingSummaryQuerySchema, seoReconcileInputSchema, seoTrendsQuerySchema,
   type MeasurementPlanV2, type SeoAdapter, type SeoAdapterRequest, type SeoCapability, type SeoCompetitorList, type SeoCompetitorQuery, type SeoContext, type SeoEvidenceQuery, type SeoKeywordGapList, type SeoKeywordGapQuery, type SeoMarketRanking, type SeoMarketRankingContext, type SeoMarketRankingList, type SeoMarketRankingQuery, type SeoMarketRankingSearchMarket, type SeoMarketRankingSummary, type SeoMarketRankingSummaryQuery, type SeoOverview, type SeoProfile, type SeoProfileInput, type SeoQuote, type SeoRankedKeyword, type SeoRankedKeywordList, type SeoRankedKeywordPreview, type SeoRankedKeywordQuery, type SeoResults, type SeoRun, type SeoRunDetail, type SeoRunStatus, type SeoScopeSelection, type SeoStatus, type SeoOperatorTask, type SeoReconcileResult,
 } from '@canonry/canonry-contracts'
 import { requireAdminSession, requireScope, requireOperator } from './auth.js'
@@ -562,7 +562,10 @@ export async function seoRoutes(app: FastifyInstance, opts: SeoRoutesOptions) {
       const capabilities = scopeCapabilities(option.kind, scopedPlanTargets(plan, { kind: option.kind, ...(option.kind === SeoScopeKinds.project ? {} : { key: option.id }) }).targets).filter(capability => current.capabilities.includes(capability))
       return { kind: option.kind, key: option.kind === SeoScopeKinds.project ? null : option.id, label: option.label, planRevision: active!.version.revision, capabilities, supported: capabilities.length > 0, reason: !capabilities.length ? current.reason ?? 'No configured connection supports this scope.' : option.kind === SeoScopeKinds.project ? null : scopeReason(capabilities) }
     }) : [{ kind: SeoScopeKinds.project, key: null, label: 'Project', capabilities: active ? [] : current.capabilities, supported: !active && current.capabilities.length > 0, reason: active ? 'Publish a current Advanced Measurement plan first.' : current.reason }]
-    return { available: current.available, reason: current.reason, connections: getRuntime()?.connections.map(connection => ({ id: connection.id, label: connection.label, provider: connection.adapter.provider, capabilities: [...connection.adapter.capabilities] })) ?? [], scopes, access: { canRun: can(request, SEO_RUN_SCOPE), canWrite: can(request, SEO_WRITE_SCOPE) } } satisfies SeoContext
+    return { available: current.available, reason: current.reason, connections: getRuntime()?.connections.map(({ id, label, adapter }) => ({
+      id, label, provider: adapter.provider, capabilities: [...adapter.capabilities],
+      ...(adapter.locations ? { locations: [...adapter.locations] } : {}),
+    })) ?? [], scopes, access: { canRun: can(request, SEO_RUN_SCOPE), canWrite: can(request, SEO_WRITE_SCOPE) } } satisfies SeoContext
   })
   app.get<{ Params: Params }>('/projects/:name/seo/status', async request => status(resolveProject(app.db, request.params.name).id))
   app.get<{ Params: Params }>('/projects/:name/seo/profiles', async request => ({ profiles: profiles(resolveProject(app.db, request.params.name).id) }))
@@ -571,19 +574,27 @@ export async function seoRoutes(app: FastifyInstance, opts: SeoRoutesOptions) {
     requireScope(request, SEO_WRITE_SCOPE); requireAdminSession(request)
     const project = resolveProject(app.db, request.params.name)
     if (!/^[a-z0-9][\w.-]{0,99}$/i.test(request.params.id)) throw validationError('Use a stable SEO profile id of at most 100 letters, digits, dots, hyphens or underscores.')
-    const parsed = seoProfileInputSchema.safeParse(request.body)
+    const parsed = seoProfileWriteSchema.safeParse(request.body)
     if (!parsed.success) throw validationError('Invalid SEO profile.', { issues: parsed.error.issues })
-    const input = normalizeProfile(parsed.data)
-    resolveScope(app.db, project.id, input)
-    planTasks(project.id, input)
-    const now = new Date().toISOString()
-    app.db.transaction(tx => {
+    const input = normalizeProfile('profile' in parsed.data ? parsed.data.profile : parsed.data)
+    const expectedRevision = 'expectedRevision' in parsed.data ? parsed.data.expectedRevision : undefined
+    return app.db.transaction(tx => {
       const current = tx.select().from(seoProfiles).where(and(eq(seoProfiles.projectId, project.id), eq(seoProfiles.id, request.params.id))).get()
-      if (current && JSON.stringify(current.input) === JSON.stringify(input)) return
-      tx.insert(seoProfiles).values({ projectId: project.id, id: request.params.id, revision: 1, input, createdAt: now, updatedAt: now }).onConflictDoUpdate({ target: [seoProfiles.projectId, seoProfiles.id], set: { input, revision: sql`${seoProfiles.revision} + 1`, updatedAt: now } }).run()
+      const currentRevision = current?.revision ?? 0
+      const unchanged = current && JSON.stringify(current.input) === JSON.stringify(input)
+      // Replaying a committed edit after a lost response is harmless. A stale tab
+      // changing any field must reconcile before replacing the whole profile.
+      if (expectedRevision !== undefined && expectedRevision !== currentRevision && !unchanged) {
+        throw conflict('This SEO profile changed. Review the current settings before saving again.', { expectedRevision, currentRevision })
+      }
+      resolveScope(app.db, project.id, input)
+      planTasks(project.id, input)
+      if (unchanged) return profileDto(current)
+      const now = new Date().toISOString()
+      const saved = tx.insert(seoProfiles).values({ projectId: project.id, id: request.params.id, revision: 1, input, createdAt: now, updatedAt: now }).onConflictDoUpdate({ target: [seoProfiles.projectId, seoProfiles.id], set: { input, revision: sql`${seoProfiles.revision} + 1`, updatedAt: now } }).returning().get()
       writeAuditLog(tx, { projectId: project.id, actor: 'api', action: 'seo.profile.updated', entityType: 'seo-profile', entityId: request.params.id })
-    })
-    return profile(project.id, request.params.id)
+      return profileDto(saved)
+    }, { behavior: 'immediate' })
   })
   app.post<{ Params: Params; Body: unknown }>('/projects/:name/seo/refresh-intents', { config: { readSemantic: true } }, async request => {
     const project = resolveProject(app.db, request.params.name)
@@ -595,7 +606,17 @@ export async function seoRoutes(app: FastifyInstance, opts: SeoRoutesOptions) {
     const expiresAt = new Date(Date.now() + 5 * 60_000).toISOString()
     const payload = Buffer.from(JSON.stringify({ projectId: project.id, actor: actor(request), profileId: saved.id, revision: saved.revision, scopeHash: hash(JSON.stringify(scope)), intentHash: planned.intentHash, nonce: crypto.randomUUID(), expiresAt })).toString('base64url')
     const signature = crypto.createHmac('sha256', intentSecret).update(payload).digest('base64url')
-    return { token: `${payload}.${signature}`, expiresAt, profileId: saved.id, profileRevision: saved.revision, taskCount: planned.planned.length, targets: saved.targets, capabilities: saved.capabilities, availability: SeoAvailability.ready, reason: null } satisfies SeoQuote
+    // A scope can leave configured mappings unused. Show only the searches in this signed plan.
+    const locations = new Map<number, string>()
+    for (const { request } of planned.planned) {
+      if (request.search) locations.set(request.locationCode, request.search.locationLabel)
+    }
+    return {
+      token: `${payload}.${signature}`, expiresAt, profileId: saved.id, profileRevision: saved.revision,
+      taskCount: planned.planned.length, targets: saved.targets, capabilities: saved.capabilities,
+      ...(locations.size ? { marketLocations: Array.from(locations, ([code, label]) => ({ code, label })) } : {}),
+      availability: SeoAvailability.ready, reason: null,
+    } satisfies SeoQuote
   })
   app.post<{ Params: Params; Body: unknown }>('/projects/:name/seo/sync', { config: { paidRead: true, writeScope: SEO_RUN_SCOPE } }, async (request, reply) => {
     requireScope(request, SEO_RUN_SCOPE); requireAdminSession(request)

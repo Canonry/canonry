@@ -1395,7 +1395,8 @@ describe('POST /technical-aeo/runs', () => {
     expect(ctx.db.select().from(siteCrawlRunRequests).where(eq(siteCrawlRunRequests.runId, firstId)).get()).toMatchObject({
       projectId: ctx.projectId,
       effectiveOptions: {
-        schemaVersion: 4,
+        schemaVersion: 5,
+        mainDomain: 'example.com',
         sitemapUrl: null,
         maxPages: 50,
         maxEdges: null,
@@ -1444,7 +1445,8 @@ describe('POST /technical-aeo/runs', () => {
     expect(res.statusCode).toBe(200)
     const runId = (res.json() as { runId: string }).runId
     expect(ctx.db.select().from(siteCrawlRunRequests).where(eq(siteCrawlRunRequests.runId, runId)).get()!.effectiveOptions).toEqual({
-      schemaVersion: 4,
+      schemaVersion: 5,
+      mainDomain: 'example.com',
       sitemapUrl: null,
       maxPages: 2_500,
       maxEdges: null,

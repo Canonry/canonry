@@ -378,10 +378,10 @@ describe('sentiment presentation', () => {
     const overall = { queryClass: 'all' as const, state: dto.state, reason: dto.reason, provisional: dto.provisional, coverage: { ...dto.coverage, judged: 30, selected: 40 }, score: { ...dto.score, favorableDisplay: '64.0%', favorableRate: 0.64 }, runIds: ['run'] }
     const value = { configured: true, overall, branded: { ...dto, runIds: ['run'], score: { ...dto.score, favorableDisplay: '71.2%', favorableRate: 0.712 } }, nonBrand: { ...dto, runIds: ['run'], score: { ...dto.score, favorableDisplay: '25.0%' } } }
     const { container } = render(<SentimentOverviewMetric value={value} />)
-    expect(screen.getByText('Sentiment', { exact: true })).toBeTruthy()
-    expect(container.querySelectorAll('.metric-inline-value')).toHaveLength(1)
-    expect(container.querySelector('.metric-inline-value')!.textContent).toBe('71.2% favorable judgments, branded queries')
-    expect(visibleText(container.querySelector('.metric-inline-value')!)).toBe('71.2%')
+    expect(screen.getByText('Branded sentiment')).toBeTruthy()
+    const share = screen.getByText('71.2% favorable')
+    expect(share.textContent).toBe('71.2% favorable judgments, branded queries')
+    expect(visibleText(share)).toBe('71.2% favorable')
     expect(container.textContent).not.toContain('64.0%')
     expect(container.textContent).not.toContain('25.0%')
     expect(container.textContent).not.toContain('all query classes')
@@ -404,14 +404,14 @@ describe('sentiment presentation', () => {
     const dto = summary()
     const overall = { queryClass: 'all' as const, ...dto, runIds: ['run'] }
     const { container } = render(<SentimentOverviewMetric value={{ configured: true, overall, branded: { ...dto, runIds: ['run'], score: { ...dto.score, favorableRate: 0, favorableDisplay: '0.0%' } }, nonBrand: { ...dto, runIds: ['run'] } }} />)
-    expect(container.querySelector('.metric-inline-value')!.textContent).toBe('0.0% favorable judgments, branded queries')
+    expect(container.textContent).toContain('0.0% favorable judgments, branded queries')
   })
   it('reads the branded score whether or not the server sends an overall one', () => {
     const dto = summary()
     const value = { configured: true, branded: { ...dto, runIds: ['run'] }, nonBrand: { ...dto, runIds: ['run'], score: { ...dto.score, favorableDisplay: '25.0%' } } }
     expect(showsSentimentOverview(value)).toBe(true)
     const { container } = render(<SentimentOverviewMetric value={value} />)
-    expect(container.querySelector('.metric-inline-value')!.textContent).toBe('60.1% favorable judgments, branded queries')
+    expect(container.textContent).toContain('60.1% favorable judgments, branded queries')
   })
   it.each(['unjudged', 'disabled', 'unavailable'] as const)('hides %s branded sentiment without reserving a metric slot, even beside judged overall and non-brand scores', state => {
     const dto = summary()
@@ -427,7 +427,7 @@ describe('sentiment presentation', () => {
     const dto = summary()
     const branded = { ...dto, ...aggregateSentiment([{ assessmentId: 'a', sourceSnapshotId: 'a', outcome: 'favorable' }, { assessmentId: 'b', sourceSnapshotId: 'b', outcome: 'mixed' }]), reason: null, runIds: ['run'] }
     const { container } = render(<SentimentOverviewMetric value={{ configured: true, overall: { queryClass: 'all' as const, ...dto, runIds: ['run'] }, branded, nonBrand: { ...dto, runIds: ['run'] } }} />)
-    expect(container.querySelector('.metric-inline-value')!.textContent).toBe(`${SENTIMENT_COPY.tooFew} ratings for a favorable share, 2 of ${SENTIMENT_MIN_RATED} needed, branded queries`)
+    expect(container.textContent).toContain(`${SENTIMENT_COPY.tooFew} ratings for a favorable share, 2 of ${SENTIMENT_MIN_RATED} needed, branded queries`)
     expect(container.textContent).not.toContain('%')
   })
   it('hides the overview figure inside an embed, as the project page does', () => {
@@ -445,11 +445,11 @@ describe('sentiment presentation', () => {
       expect(page.container.innerHTML).toBe('')
     } finally { window.__CANONRY_CONFIG__ = original }
   })
-  it('places favorable in the existing query table and class filtering changes its headlines', async () => {
+  it('keeps the branded sentiment headline with the filtered query evidence', async () => {
     const dto = summary(); const { state, reason, provisional, coverage, score } = dto
     dto.queries = [{ queryId: 'q', queryText: 'Is North Hall good?', queryClass: 'branded', sourceSnapshotIds: ['snapshot'], state, reason, provisional, coverage, score, assessments: [], locations: [] }]
     const seed = createDashboardFixture({}).dashboard.projects[0]!.visibilityEvidence[0]!
-    const page = renderScope(<EvidenceTable evidence={[{ ...seed, id: 'north', queryId: 'q', sourceSnapshotId: 'snapshot', query: 'Is North Hall good?', queryClass: 'branded' }]} />, { branded: dto })
+    const page = renderScope(<EvidenceTable queryClass="branded" evidence={[{ ...seed, id: 'north', queryId: 'q', sourceSnapshotId: 'snapshot', query: 'Is North Hall good?', queryClass: 'branded' }]} />, { branded: dto })
     try {
       await screen.findByRole('columnheader', { name: 'Sentiment' })
       const score = await screen.findByRole('button', { name: 'View Branded sentiment evidence for Is North Hall good?' })
@@ -458,7 +458,6 @@ describe('sentiment presentation', () => {
       const queryToggle = within(row).getByRole('button', { name: 'Is North Hall good?' })
       fireEvent.keyDown(score, { key: 'Enter' })
       expect(queryToggle.getAttribute('aria-expanded')).toBe('false')
-      fireEvent.change(screen.getByRole('combobox', { name: 'Query class' }), { target: { value: 'branded' } })
       expect(screen.getByLabelText('Branded favorable share')).toBeTruthy()
       expect(screen.queryByLabelText('Non-brand favorable share')).toBeNull()
       fireEvent.click(score)
@@ -911,14 +910,14 @@ describe('sentiment bars', () => {
     } finally { second.close() }
   })
 
-  it('names the segment colors in a legend under the Sentiment title once the bar has segments, and adds no tab stop', async () => {
+  it('names the segment colors in a legend below the branded bar once the bar has segments, and adds no tab stop', async () => {
     const css = parseCompiledCss(await compileAppStyles([]))
     const page = renderScope(<SentimentHeadlines />, { branded: branded(), nonBrand: nonBrand() })
     try {
       await screen.findByLabelText('Branded favorable share')
       const group = screen.getByRole('group', { name: 'Favorable answer scores' })
-      // The title and its subtitle, the legend under them, the column header, then the one branded line.
-      expect([...group.children].map(child => child.getAttribute('data-query-class') ?? child.className)).toEqual(['sentiment-headlines-title', 'sentiment-legend', 'sentiment-headlines-columns', 'branded'])
+      // The title and its subtitle, the column header, the branded line, then its counts.
+      expect([...group.children].map(child => child.getAttribute('data-query-class') ?? child.className)).toEqual(['sentiment-headlines-title', 'sentiment-headlines-columns', 'branded', 'sentiment-legend'])
       const title = group.querySelector<HTMLElement>('.sentiment-headlines-title')!
       expect(within(title).getByRole('heading', { level: 3 }).textContent).toBe(SENTIMENT_COPY.title)
       expect(title.querySelector('.sentiment-headlines-subtitle')!.textContent).toBe(SENTIMENT_COPY.subtitle)
@@ -926,13 +925,13 @@ describe('sentiment bars', () => {
       // Without `manage` the title row has no control.
       expect(title.querySelector('button')).toBeNull()
       const legend = document.querySelector<HTMLElement>('.sentiment-legend')!
-      expect(title.nextElementSibling).toBe(legend)
+      expect(legend.previousElementSibling).toBe(barFor('Branded').closest('.sentiment-class'))
       expect(legend.getAttribute('aria-hidden')).toBe('true')
-      expect([...legend.querySelectorAll('li')].map(item => item.textContent)).toEqual(['Favorable', 'Mixed', 'Unfavorable'])
+      expect([...legend.querySelectorAll('li')].map(item => item.textContent)).toEqual(['Favorable · 9', 'Mixed · 7', 'Unfavorable · 0'])
       expect([...legend.querySelectorAll('li span')].map(element => compiledElementProperty(css, element, 'background-color'))).toEqual([
-        'var(--color-info-400)', 'var(--color-caution-400)', 'var(--color-negative-400)',
+        'var(--ds-teal-900)', 'var(--color-caution-400)', 'var(--color-negative-400)',
       ])
-      expect([...barFor('Branded').children].map(element => compiledElementProperty(css, element, 'background-color'))).toEqual(['var(--color-info-400)', 'var(--color-caution-400)'])
+      expect([...barFor('Branded').children].map(element => compiledElementProperty(css, element, 'background-color'))).toEqual(['var(--ds-teal-900)', 'var(--color-caution-400)'])
       // The bars are images with text, never focus stops; the ⓘ and Details stay the only controls.
       for (const bar of document.querySelectorAll('.sentiment-bar')) {
         expect(bar.getAttribute('tabindex')).toBeNull()
@@ -946,59 +945,62 @@ describe('sentiment bars', () => {
     } finally { page.close() }
   })
 
-  it('puts the section actions above the Sentiment block and Manage sentiment in its title row, and opens the action panel under the bars', async () => {
+  it('keeps the query editor above evidence, with Sentiment and its controls below the table', async () => {
     const seed = createDashboardFixture({}).dashboard.projects[0]!.visibilityEvidence[0]!
     // The page passes only its own actions; the Sentiment block brings Manage sentiment.
     const actions = <button type="button">Manage queries</button>
-    const page = renderScope(<EvidenceTable evidence={[{ ...seed, id: 'north', queryId: 'q', sourceSnapshotId: 'snapshot', query: 'Is North Hall good?', queryClass: 'branded' }]} actions={actions} actionPanel={<div data-testid="query-editor" />} />, { branded: branded(), nonBrand: nonBrand(), configure: true })
+    const page = renderScope(<EvidenceTable queryClass="branded" evidence={[{ ...seed, id: 'north', queryId: 'q', sourceSnapshotId: 'snapshot', query: 'Is North Hall good?', queryClass: 'branded' }]} actions={actions} actionPanel={<div data-testid="query-editor" />} />, { branded: branded(), nonBrand: nonBrand(), configure: true })
     try {
       const scores = await screen.findByRole('group', { name: 'Favorable answer scores' })
       await screen.findByLabelText('Branded favorable share')
       const section = scores.parentElement!
       expect(section.className).toBe('query-evidence')
-      // The actions row, then the Sentiment block at the section's full width
-      // (nothing sits beside it), then the query editor.
-      expect([...section.children].slice(0, 4).map(child => child.className || child.getAttribute('data-testid'))).toEqual(['query-evidence-toolbar', 'sentiment-headlines', 'query-editor', 'query-evidence-view-row'])
-      const toolbar = section.children[0] as HTMLElement
-      // The actions row holds the section's own actions: no legend, no Manage sentiment.
-      expect([...toolbar.children].map(child => child.className)).toEqual(['query-evidence-actions'])
-      expect(within(toolbar).getAllByRole('button').map(button => button.textContent)).toEqual(['Manage queries'])
+      const toolbar = section.querySelector<HTMLElement>('.query-evidence-toolbar')!
+      expect(within(toolbar).getByRole('button', { name: 'Manage queries' })).toBeTruthy()
+      expect(within(toolbar).getByRole('searchbox', { name: 'Find a query' })).toBeTruthy()
+      expect(within(toolbar).queryByRole('button', { name: 'Manage sentiment' })).toBeNull()
+      const editor = within(section).getByTestId('query-editor')
+      const table = within(section).getByRole('table')
+      expect(toolbar.compareDocumentPosition(editor) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(editor.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(table.compareDocumentPosition(scores) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
       // Manage sentiment sits in the block's title row, beside its heading, once.
       const title = scores.querySelector<HTMLElement>('.sentiment-headlines-title')!
       expect(within(title).getByRole('heading', { level: 3 }).textContent).toBe(SENTIMENT_COPY.title)
       expect(within(title).getAllByRole('button').map(button => button.textContent)).toEqual(['Manage sentiment'])
       expect(screen.getAllByRole('button', { name: 'Manage sentiment' })).toHaveLength(1)
-      // The title row, the legend under it, the column header, then one line.
-      expect([...scores.children].map(child => child.getAttribute('data-query-class') ?? child.className)).toEqual(['sentiment-headlines-title', 'sentiment-legend', 'sentiment-headlines-columns', 'branded'])
+      // The title row, the column header, the branded line, then its counts.
+      expect([...scores.children].map(child => child.getAttribute('data-query-class') ?? child.className)).toEqual(['sentiment-headlines-title', 'sentiment-headlines-columns', 'branded', 'sentiment-legend'])
       expect(document.querySelectorAll('.sentiment-legend')).toHaveLength(1)
       fireEvent.click(within(title).getByRole('button', { name: 'Manage sentiment' }))
       expect(await screen.findByRole('dialog', { name: 'Manage sentiment' })).toBeTruthy()
     } finally { page.close() }
   })
 
-  it('renders no actions row and no Manage sentiment when the section has no actions (an embed), keeping the legend under the title', async () => {
+  it('renders no actions row and no Manage sentiment when the section has no actions (an embed), keeping the legend below the bar', async () => {
     const seed = createDashboardFixture({}).dashboard.projects[0]!.visibilityEvidence[0]!
     // An administrator's settings, so only the missing actions keep Manage sentiment out.
-    const page = renderScope(<EvidenceTable evidence={[{ ...seed, id: 'north', query: 'Is North Hall good?', queryClass: 'branded' }]} />, { branded: branded(), nonBrand: nonBrand(), configure: true })
+    const page = renderScope(<EvidenceTable queryClass="branded" evidence={[{ ...seed, id: 'north', query: 'Is North Hall good?', queryClass: 'branded' }]} />, { branded: branded(), nonBrand: nonBrand(), configure: true })
     try {
       const scores = await screen.findByRole('group', { name: 'Favorable answer scores' })
       await screen.findByLabelText('Branded favorable share')
       const section = scores.parentElement!
-      expect([...section.children].slice(0, 2).map(child => child.className)).toEqual(['sentiment-headlines', 'query-evidence-view-row'])
-      expect(section.querySelector('.query-evidence-toolbar')).toBeNull()
+      expect(within(section).getByRole('table').compareDocumentPosition(scores) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(within(section).getByRole('searchbox', { name: 'Find a query' })).toBeTruthy()
+      expect(section.querySelector('.query-evidence-actions')).toBeNull()
       expect(screen.queryByRole('button', { name: 'Manage sentiment' })).toBeNull()
       expect(scores.querySelector('.sentiment-headlines-title button')).toBeNull()
-      expect([...scores.children].map(child => child.getAttribute('data-query-class') ?? child.className)).toEqual(['sentiment-headlines-title', 'sentiment-legend', 'sentiment-headlines-columns', 'branded'])
+      expect([...scores.children].map(child => child.getAttribute('data-query-class') ?? child.className)).toEqual(['sentiment-headlines-title', 'sentiment-headlines-columns', 'branded', 'sentiment-legend'])
     } finally { page.close() }
   })
 
   it('keeps the actions row when sentiment is off', async () => {
     const seed = createDashboardFixture({}).dashboard.projects[0]!.visibilityEvidence[0]!
-    const page = renderScope(<EvidenceTable evidence={[{ ...seed, id: 'north', query: 'Is North Hall good?', queryClass: 'branded' }]} actions={<button type="button">Manage queries</button>} />, { enabled: false })
+    const page = renderScope(<EvidenceTable queryClass="branded" evidence={[{ ...seed, id: 'north', query: 'Is North Hall good?', queryClass: 'branded' }]} actions={<button type="button">Manage queries</button>} />, { enabled: false })
     try {
       const manage = await screen.findByRole('button', { name: 'Manage queries' })
-      const toolbar = manage.parentElement!.parentElement!
-      expect(within(toolbar).getAllByRole('button').map(button => button.textContent)).toEqual(['Manage queries'])
+      const actions = manage.closest<HTMLElement>('.query-evidence-actions')!
+      expect(within(actions).getAllByRole('button').map(button => button.textContent)).toEqual(['Manage queries'])
       expect(screen.getByRole('table').compareDocumentPosition(manage) & Node.DOCUMENT_POSITION_PRECEDING).not.toBe(0)
       expect(screen.queryByRole('group', { name: 'Favorable answer scores' })).toBeNull()
       expect(document.querySelector('.sentiment-legend')).toBeNull()
@@ -1276,6 +1278,11 @@ describe('most criticized properties', () => {
       await screen.findByText('No stored sentiment evidence for this query and scope.')
       // The view's own scope, never narrowed to a Property.
       expect(evidenceParams(page)).toMatchObject({ queryClass: 'branded', scope: 'group', scopeKey: 'north-group', marketKey: 'chicago', runId: 'run', outcome: ['mixed', 'unfavorable'] })
+      const filter = screen.getByRole('combobox', { name: 'Criticized property' })
+      expect(within(filter).getAllByRole('option').map(option => option.textContent)).toEqual(['All properties in this view', 'Property A', 'Property B', 'Property C'])
+      fireEvent.change(filter, { target: { value: 'prop-c' } })
+      await screen.findByText('No stored sentiment evidence for this query and scope.')
+      expect(evidenceParams(page)).toMatchObject({ queryClass: 'branded', scope: 'property', scopeKey: 'prop-c', marketKey: 'chicago', runId: 'run', outcome: ['mixed', 'unfavorable'] })
     } finally { page.close() }
   })
 })
@@ -1298,7 +1305,7 @@ describe('non-brand unfavorable and mixed answers', () => {
       const scores = screen.getByRole('group', { name: 'Favorable answer scores' })
       // Under the branded line, inside the Sentiment block.
       expect(scores.lastElementChild).toBe(group)
-      expect(group.previousElementSibling!.getAttribute('data-query-class')).toBe('branded')
+      expect(scores.querySelector('[data-query-class="branded"]')!.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
       const counts = [...group.querySelectorAll('.sentiment-nonbrand-counts > span')]
       expect(counts.map(count => [count.textContent, count.querySelector('span')!.className])).toEqual([
         ['3 unfavorable', 'sentiment-legend-swatch progress-fill-negative'],

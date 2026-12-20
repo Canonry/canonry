@@ -67,6 +67,7 @@ import { startGoogleOAuthPopup } from '../../lib/google-oauth-popup.js'
 import { addToast } from '../../lib/toast-store.js'
 import { getRunTrackerState, subscribeRunTracker, trackRun } from '../../lib/run-tracker-store.js'
 import { invalidateProjectQueryDomain } from '../../queries/query-invalidation.js'
+import { formatSweepDay } from '../../lib/format-helpers.js'
 
 const GBP_ATTENTION_TYPES = new Set<InsightType>([
   'gbp-listing-discrepancy',
@@ -546,10 +547,14 @@ export function GbpSection({ projectName, projectId }: { projectName: string; pr
           </div>
         )}
 
-        <p className="mb-4 text-copy-13 text-muted">
-          {account ? <>Account <span className="font-mono text-secondary">{account}</span> · </> : null}
-          {locationsQuery.data ? `${locationsQuery.data.totalSelected} of ${locationsQuery.data.totalDiscovered} locations tracked` : 'Loading locations…'}
-        </p>
+        <div className="mb-4 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-copy-14 text-secondary">
+          {trackedLocations.length === 1 && <strong className="break-words text-label-14-strong text-heading">{trackedLocations[0]!.displayName}</strong>}
+          <span>{locationsQuery.data ? `${locationsQuery.data.totalSelected} of ${locationsQuery.data.totalDiscovered} locations tracked` : locationsQuery.isError ? 'Location count unavailable' : 'Loading locations…'}</span>
+          {account && <details className="min-w-0 text-copy-13">
+            <summary className="cursor-pointer hover:text-heading">Account details</summary>
+            <p className="mt-1 break-all text-label-13-mono">{account}</p>
+          </details>}
+        </div>
 
         {/* Location scope selector — only when more than one location is tracked. */}
         {trackedLocations.length > 1 && (
@@ -1383,9 +1388,7 @@ function displayDomain(uri: string): string {
 }
 
 function formatDateTime(value: string): string {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-  return date.toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+  return formatSweepDay(value)
 }
 
 function populatedLodgingGroups(attributes: Record<string, unknown>): string[] {

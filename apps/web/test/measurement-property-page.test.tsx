@@ -23,6 +23,7 @@ import {
 import { visibilityReportResponseSchema } from '@canonry/canonry-contracts'
 import { jsonResponse, mockFetch, pathOf } from './mock-fetch.js'
 import { compileAppStyles, compiledElementProperty, parseCompiledCss } from './compiled-app-css.js'
+import { pinClockIn2026 } from './date-display.js'
 
 const TARGET_KEY = 'harbor-house'
 const RUN_ID = 'run-synthetic'
@@ -856,7 +857,7 @@ describe('Property page', () => {
     const contrast = await screen.findByRole('table', { name: 'Mention and citation coverage for this Property, split by query class' })
     const nonBrand = within(contrast).getByText('Non-brand queries').closest('tr')!
     const [, mentioned, cited] = [...nonBrand.querySelectorAll('td')]
-    expect(mentioned!.textContent).toBe('100% · non-brand queries1 of 19 unattributed')
+    expect(mentioned!.textContent).toBe('Mentioned100% · non-brand queries1 of 19 unattributed')
     expect(within(mentioned!).getByRole('button', { name: flag })).toBeTruthy()
     expect(cited!.textContent).not.toContain('unattributed')
     // Every answer ambiguous: the reason is named instead of a bare "Not measured".
@@ -894,14 +895,14 @@ describe('Property page', () => {
     const contrast = await screen.findByRole('table', { name: 'Mention and citation coverage for this Property, split by query class' })
     const nonBrand = within(contrast).getByText('Non-brand queries').closest('tr')!
     const [, mentioned, cited] = [...nonBrand.querySelectorAll('td')]
-    expect(cited!.textContent).toBe('25.0% · non-brand queries2 of 82 unchecked')
+    expect(cited!.textContent).toBe('Cited25.0% · non-brand queries2 of 82 unchecked')
     expect(within(cited!).getByRole('button', { name: flag })).toBeTruthy()
     expect(within(mentioned!).getByText('50.0%')).toBeTruthy()
     expect(within(mentioned!).getByText('5 of 10')).toBeTruthy()
     expect(mentioned!.textContent).not.toContain('unchecked')
     // Every branded answer unchecked: unavailable, with its reason and no count line.
     const branded = within(contrast).getByText('Branded queries').closest('tr')!
-    expect(branded.querySelectorAll('td')[2]!.textContent).toBe('Not measured · branded queriesSource evidence is incomplete')
+    expect(branded.querySelectorAll('td')[2]!.textContent).toBe('CitedNot measured · branded queriesSource evidence is incomplete')
 
     const providers = screen.getByRole('table', { name: 'Per-engine mention and citation coverage' })
     const gemini = within(providers).getByText('Gemini').closest('tr')!
@@ -1212,6 +1213,7 @@ describe('Property coverage comparison', () => {
 
 describe('Property facts and market link', () => {
   it('states each count once, in the section that owns it, not also in a card above it', async () => {
+    pinClockIn2026()
     await renderPropertyPage({
       branded: overviewResponse('branded', {
         mentionCoverage: available(4, 4),
@@ -1237,7 +1239,8 @@ describe('Property facts and market link', () => {
     expect(document.querySelectorAll('.metric-card')).toHaveLength(0)
 
     // Provenance is the one fact no section states, so it survives as a line.
-    expect(screen.getByText(/Measured Aug 2, 2026/)).toBeTruthy()
+    // Anchored on what follows the date: "Measured Aug 2" is also the start of "Measured Aug 2, 2026".
+    expect(screen.getByText(/^Measured Aug 2 · /)).toBeTruthy()
     expect(screen.queryByText(/No completed sweep yet/)).toBeNull()
   })
 

@@ -5,12 +5,15 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 
 vi.mock('recharts', () => {
   const passthrough = ({ children }: { children?: React.ReactNode }) => <div>{children}</div>
-  return { ResponsiveContainer: passthrough, ComposedChart: passthrough, Line: () => null, XAxis: () => null, YAxis: () => null, Tooltip: () => null, CartesianGrid: () => null }
+  return { ResponsiveContainer: passthrough, ComposedChart: passthrough, Line: () => null, XAxis: () => null,
+    // Each drawn scale is marked, so a test can count them.
+    YAxis: ({ yAxisId, hide }: { yAxisId?: string; hide?: boolean }) => hide ? null : <span data-y-scale={yAxisId} />, Tooltip: () => null, CartesianGrid: () => null }
 })
 
 import { BingSection, bingPositionChange } from '../src/components/project/BingSection.js'
 import { jsonResponse, mockFetch } from './mock-fetch.js'
 import { AccountProvider } from '../src/contexts/account-context.js'
+import { pinClockIn2026 } from './date-display.js'
 
 afterEach(() => {
   cleanup()
@@ -173,6 +176,21 @@ test.each(['new', 'previous'] as const)('a scoped writer selects a verified site
   expect(requests.some(request => request.path.endsWith('/bing/sites'))).toBe(false)
 })
 
+test('the search chart draws one figure at a time, on one scale', async () => {
+  mountBing()
+  const clicks = await screen.findByRole('button', { name: /^Clicks 24/ })
+  const impressions = screen.getByRole('button', { name: /^Impressions 420/ })
+  const scales = () => [...document.querySelectorAll('[data-y-scale]')].map(axis => axis.getAttribute('data-y-scale'))
+  expect(clicks.getAttribute('aria-pressed')).toBe('true')
+  expect(impressions.getAttribute('aria-pressed')).toBe('false')
+  expect(scales()).toEqual(['clicks'])
+  // Pressing another figure draws it in place of the last one.
+  fireEvent.click(impressions)
+  expect(impressions.getAttribute('aria-pressed')).toBe('true')
+  expect(clicks.getAttribute('aria-pressed')).toBe('false')
+  expect(scales()).toEqual(['impressions'])
+})
+
 test('the search figures show the API totals and its comparison, position from the weekly read', async () => {
   const { requests } = mountBing()
   expect(await screen.findByRole('button', { name: 'Clicks 24, up 50.0% vs prior 30 days, an improvement' })).not.toBeNull()
@@ -267,9 +285,11 @@ test('a sync that finished after the data was read loads the new data', async ()
 })
 
 test('site settings list one value per setting and open a setting to its rows', async () => {
+  pinClockIn2026()
   mountBing()
   expect(await screen.findByText('2 blocked URLs')).not.toBeNull()
   expect(screen.getByRole('button', { name: /Bing is keeping 2 URLs out of its results/ })).not.toBeNull()
+  fireEvent.click(await screen.findByRole('tab', { name: 'Site settings' }))
   const settings = within(await screen.findByRole('list', { name: 'Bing site settings' }))
   await waitFor(() => expect(settings.getByText('Owner key needed')).not.toBeNull())
   expect(settings.getByRole('button', { name: /only to the site owner key/ })).not.toBeNull()
@@ -284,11 +304,12 @@ test('site settings list one value per setting and open a setting to its rows', 
   blocked.open = true
   blocked.dispatchEvent(new Event('toggle'))
   await waitFor(() => expect(within(blocked).getAllByText('Full removal')).toHaveLength(2))
-  expect(within(blocked).getByText('Sep 2, 2026')).not.toBeNull()
+  expect(within(blocked).getByText('Sep 2')).not.toBeNull()
 })
 
 test('a sitemap index starts closed and opens on its sitemaps', async () => {
   mountBing({ sitemapIndex: true })
+  fireEvent.click(await screen.findByRole('tab', { name: 'Sitemaps' }))
   const toggle = await screen.findByRole('button', { name: 'Show the sitemaps in /sitemap_index.xml' })
   expect(screen.getByText('Index \u00b7 1 sitemap')).not.toBeNull()
   expect(screen.queryByTitle(`${SITE}page-sitemap.xml`)).toBeNull()
@@ -299,6 +320,7 @@ test('a sitemap index starts closed and opens on its sitemaps', async () => {
 
 test('a sitemap Bing is missing comes first, with a one-click add', async () => {
   const { requests } = mountBing()
+  fireEvent.click(await screen.findByRole('tab', { name: 'Sitemaps' }))
   const add = await screen.findByRole('button', { name: 'Add to Bing' })
   const row = add.closest('tr') as HTMLElement
   expect(within(row).getByText('Missing')).not.toBeNull()
@@ -313,6 +335,7 @@ test('a sitemap Bing is missing comes first, with a one-click add', async () => 
 
 test('a sitemap Bing refuses stays missing, so it can be added again', async () => {
   const { requests } = mountBing({ submitFails: true })
+  fireEvent.click(await screen.findByRole('tab', { name: 'Sitemaps' }))
   const add = await screen.findByRole('button', { name: 'Add to Bing' })
   const row = add.closest('tr') as HTMLElement
   fireEvent.click(add)
@@ -324,12 +347,14 @@ test('a sitemap Bing refuses stays missing, so it can be added again', async () 
 })
 
 test('crawl figures live in Crawl by day, with errors flagged on the card', async () => {
+  pinClockIn2026()
   mountBing({ crawlErrors: 3 })
+  fireEvent.click(await screen.findByRole('tab', { name: 'Index and crawl' }))
   expect(await screen.findByText('3 crawl errors')).not.toBeNull()
-  expect(screen.getByRole('button', { name: /Bingbot got errors from 3 URLs on Oct 31, 2026/ })).not.toBeNull()
+  expect(screen.getByRole('button', { name: /Bingbot got errors from 3 URLs on Oct 31\. / })).not.toBeNull()
   fireEvent.click(screen.getByRole('tab', { name: 'Crawl by day' }))
-  const day = (await screen.findByText('Oct 31, 2026', { selector: 'td' })).closest('tr') as HTMLElement
-  expect(within(day).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['Oct 31, 2026', '40', '3', '2', '35', '1', '0', '2', '0', '0', '0', '0', '0', '0', '9'])
+  const day = (await screen.findByText('Oct 31', { selector: 'td' })).closest('tr') as HTMLElement
+  expect(within(day).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['Oct 31', '40', '3', '2', '35', '1', '0', '2', '0', '0', '0', '0', '0', '0', '9'])
 })
 
 test('an embed shows the stored data with no live reads or writes', async () => {
@@ -383,7 +408,8 @@ test('each Bing tab group takes one tab stop and switches its list from the keyb
   expect([queries.tabIndex, pages.tabIndex]).toEqual([-1, 0])
   expect(await within(screen.getByRole('tabpanel', { name: 'Pages' })).findByTitle(`${SITE}pricing/`)).not.toBeNull()
 
-  const notIndexed = screen.getByRole('tab', { name: 'Not indexed (1)' })
+  fireEvent.click(await screen.findByRole('tab', { name: 'Index and crawl' }))
+  const notIndexed = await screen.findByRole('tab', { name: 'Not indexed (1)' })
   const lists = within(screen.getByRole('tablist', { name: 'Bing index and crawl lists' })).getAllByRole('tab')
   expect(lists.map(tab => [tab.textContent, tab.tabIndex])).toEqual([
     ['Not indexed (1)', 0], ['Status unknown (0)', -1], ['Indexed (0)', -1], ['Inspections (1)', -1], ['Crawl by day', -1],

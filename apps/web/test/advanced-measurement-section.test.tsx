@@ -632,7 +632,10 @@ async function clickReadyAssignment(name: RegExp): Promise<void> {
   fireEvent.click(button)
 }
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  window.sessionStorage.clear()
+})
 
 test('keeps internal setup terminology out of customer-facing errors', () => {
   expect(setupErrorMessage(new ApiError('Measurement draft Target was not found', 404), 'Could not save this Property.'))
@@ -659,6 +662,12 @@ test('keeps internal setup terminology out of customer-facing errors', () => {
     .toBe(ceiling)
   expect(assignmentPreviewErrorMessage(new ApiError('Invalid "preview-assignments" payload', 400, 'VALIDATION_ERROR')))
     .toBe('Could not calculate assignment impact.')
+  const missingEngine = { ruleId: 'execution-context-no-provider', severity: 'fail', path: ['assignments', 0, 'providers'], message: 'Choose a provider.' }
+  const preview = (severity: string) => new ApiError('Review the assignments.', 400, 'VALIDATION_ERROR', {
+    displayToOperator: true, currentChecks: [], candidateChecks: [{ ...missingEngine, severity }],
+  })
+  expect(assignmentPreviewErrorMessage(preview('fail'))).toEqual({ needsEngine: true })
+  expect(assignmentPreviewErrorMessage(preview('warn'))).toBe('Review the assignments.')
 })
 
 test('turns simple path wildcards into deterministic sitemap exclusions', () => {
@@ -925,7 +934,30 @@ describe('AdvancedMeasurementSection server draft controller', () => {
     expect(fake.getDraft()?.authoring.assignments).toHaveLength(targets.length * QUERIES.length)
   })
 
-  test('previews and applies a selected group through one server-resolved audience', async () => {
+  test('waits for a project engine and restores the same assignment selection on return', async () => {
+    const initialDraft = draftFixture({ targets: [property(1), property(2)] })
+    initialDraft.authoring.defaultContext = { providers: [], locations: [] }
+    initialDraft.authoring.groups = [{ stableKey: 'group-dallas', label: 'Dallas', targetKeys: ['property-001', 'property-002'], competitors: [] }]
+    const fake = createFakeService({ initialDraft })
+    vi.mocked(fake.service.loadSetup).mockResolvedValueOnce({ ...setupFixture(initialDraft), answerVisibilityProviderReady: false })
+    const first = renderSection(fake, { engineSettingsLink: <a href="/settings">Connect an engine</a> })
+    expect(await screen.findByRole('link', { name: 'Connect an engine' })).toHaveProperty('pathname', '/settings')
+    await advanceGroupsToQuestions()
+    fireEvent.change(screen.getByLabelText('Apply to'), { target: { value: 'group:group-dallas' } })
+    for (const query of QUERIES) fireEvent.click(screen.getByLabelText(`Select query ${query.query}`))
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 320)) })
+    expect(fake.service.previewAssignments).not.toHaveBeenCalled()
+    first.unmount()
+
+    renderSection(fake)
+    expect(await screen.findByLabelText('Apply to')).toHaveProperty('value', 'group:group-dallas')
+    for (const query of QUERIES) expect(screen.getByLabelText(`Select query ${query.query}`)).toHaveProperty('checked', true)
+    expect(await screen.findByText('Affected Properties')).toBeTruthy()
+    expect(fake.service.previewAssignments).toHaveBeenCalledWith(PROJECT, { groupKeys: ['group-dallas'], queryIds: ['q-nearby', 'q-private'] })
+    expect(fake.service.applyAssignments).not.toHaveBeenCalled()
+  })
+
+  test('previews and applies a group with frozen Gemini defaults when the project engine is unavailable', async () => {
     const targets = [property(1), property(2), property(3)]
     const initialDraft = draftFixture({ targets })
     initialDraft.authoring.groups = [{
@@ -935,7 +967,7 @@ describe('AdvancedMeasurementSection server draft controller', () => {
       competitors: [],
     }]
     const fake = createFakeService({ initialDraft })
-    renderSection(fake)
+    renderSection(fake, { executionProviders: ['openai'], engineReady: false })
 
     await advanceGroupsToQuestions()
     fireEvent.change(screen.getByLabelText('Apply to'), { target: { value: 'group:group-dallas' } })
@@ -957,6 +989,7 @@ describe('AdvancedMeasurementSection server draft controller', () => {
     const route = 'openrouter:google/gemini-2.5-pro'
     const targets = [property(1), property(2)]
     const initialDraft = draftFixture({ targets })
+    initialDraft.authoring.defaultContext = { providers: [], locations: [] }
     initialDraft.authoring.groups = [{
       stableKey: 'group-dallas',
       label: 'Dallas',
@@ -964,7 +997,7 @@ describe('AdvancedMeasurementSection server draft controller', () => {
       competitors: [],
     }]
     const fake = createFakeService({ initialDraft })
-    renderSection(fake, { executionProviders: [route] })
+    renderSection(fake, { executionProviders: [route], engineReady: false })
 
     await advanceGroupsToQuestions()
     fireEvent.change(screen.getByLabelText('Apply to'), { target: { value: 'group:group-dallas' } })
@@ -1084,6 +1117,7 @@ describe('AdvancedMeasurementSection server draft controller', () => {
     const route = 'openrouter:google/gemini-2.5-pro'
     const targets = [property(1), property(2)]
     const initialDraft = draftFixture({ targets })
+    initialDraft.authoring.defaultContext = { providers: [], locations: [] }
     initialDraft.authoring.assignments = [
       {
         targetKey: targets[0]!.stableKey,
@@ -1128,7 +1162,7 @@ describe('AdvancedMeasurementSection server draft controller', () => {
       },
     ]
     const fake = createFakeService({ initialDraft })
-    renderSection(fake)
+    renderSection(fake, { engineReady: false })
 
     await screen.findByRole('heading', { name: 'Review & publish' })
     fireEvent.click(screen.getByRole('button', { name: 'Back' }))

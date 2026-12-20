@@ -28,6 +28,10 @@ Amounts are integer microUSD: 1,000,000 equals one US dollar. These are example 
 
 The dashboard and Aero name a source by its connection `label`, never by the vendor behind it. Provider ids and vendor dataset prefixes stay in API, CLI and MCP provenance for operators; choose the label you want clients to read.
 
+In **SEO → Overview**, compare the trend with the current distribution of Google positions. Select a position band to inspect its results. Saved evidence stays available if refresh is unavailable.
+
+In **SEO → Searches you rank for**, compare each search with its **Ranking page** and position. Open a row’s evidence to inspect the saved result. “Not supplied” means the source did not return a page URL.
+
 The SEO tab and Aero call the datasets Searches you rank for (`ranked-keywords`), Search demand (`keyword-metrics`), Domain comparison (`domain-intelligence`), Market rankings (`market-rankings`), Organic competitors (`competitor-discovery`) and Search gaps (`keyword-gaps`). A term people type into Google is a search there, never a keyword, so it does not read as one of the project's tracked queries. Wire names stay as they are.
 
 ## Profile and refresh
@@ -56,6 +60,8 @@ canonry seo run show example '<run id>' --format json
 canonry seo overview example --profile-id us-organic --format json
 canonry seo ranked-keywords example --profile-id us-organic --run-id '<evidence run id>' --limit 50 --offset 0 --format json
 ```
+
+Use `--expect-revision 0` to create a new profile or pass the saved revision from `canonry seo profile list example --format json` when editing. The matching `PUT /api/v1/projects/{name}/seo/profiles/{id}` accepts `{ "profile": <profile input>, "expectedRevision": 3 }`. Sending the original profile body alone still permits an unconditional update. A replay with the same normalized values returns the saved revision. A stale edit that changes data returns HTTP 409. Read the current profile, reconcile changes and submit with its revision. The plan revision inside Advanced scope is a separate check.
 
 Reuse the same intent and key when retrying a submission. Each intent admits at most one refresh, even when retried with a different key. Changed identity conflicts. An expired intent cannot start a new job; an accepted exact replay returns its saved receipt. Deleted history cannot make an accepted intent reusable. Profile edits and evidence reads never start provider work.
 
@@ -170,12 +176,18 @@ A rank found in a partial search stands. `rivalAhead` is true when a tracked com
 
 ### Dashboard
 
+In **SEO → Manage profiles**, select **Edit profile**. Choose the scope and source, then the reports. The location picker offers [DataForSEO Labs locations](https://docs.dataforseo.com/v3/dataforseo_labs/locations_and_languages/) and accepts other supported codes. Search Settings by the provider name or the connection label. The host manages credentials and spending limits.
+
+On a conflict, review the other editor’s saved values. Choose how to resolve overlapping changes. If switching sources, scope or reports affects which inputs apply, choose the reports and inputs together. **Review combined changes** returns to the editor. **Save profile** commits the reviewed values.
+
+**Review refresh** prepares an intent. Check the source, scope, locations, language and planned requests. Market locations come from the planned searches for this scope. **Cancel** leaves the provider untouched. **Confirm refresh** submits the work.
+
 SEO opens on Overview for the selected profile. Domain intelligence starts with
 searches in Google's top 10 when that metric has enough readings. Ranked
 searches and estimated organic traffic are also selectable. Market rankings
 charts the number of tracked non-brand query and market pairs on page one.
 Profiles with saved ranked-keyword results can chart the organic position of
-one search across refreshes. Choose another saved search from the chart. Pick a
+one search across refreshes. Choose another saved search from the chart. Back, Forward and reload restore that selection. If a linked search disappears, choose a different search explicitly. Pick a
 30-, 90- or 180-day range, ending on the latest observation. A gap marks an
 unavailable reading, and one reading has no change to report. Latest rankings
 opens the saved breakdown. If ranking readings are unavailable, search demand

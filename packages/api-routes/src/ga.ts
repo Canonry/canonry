@@ -3,7 +3,7 @@ import { eq, desc, and, inArray, sql } from 'drizzle-orm'
 import type { SQL, SQLWrapper } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { gaTrafficSnapshots, gaTrafficSummaries, gaTrafficWindowSummaries, gaWindowMetrics, gaDailyTotals, gaAiReferrals, gaSocialReferrals, gaAcquisitionDaily, gaLeadEventsDaily, gaMeasurementSyncStates, gaSyncCoverage, runs } from '@canonry/canonry-db'
-import { GA_OVERVIEW_WINDOWS, GA_SEARCH_LANDING_WINDOWS, shiftIsoCalendarDate, asRecord, calendarDateRange, WINDOW_SETS, breakdownShares, classifyAiReferralTrafficClass, classifyOutcomeError, deltaPercent, formatPercent, GaOverviewPeriods, gaOverviewComparisonRanges, gaSyncOnlySchema, percentOf, shareOf, runCancelled, validationError, googleOAuthNotConfigured, internalError, integrationNotConnected, notConnectedRefusal, connectSteps, notFound, forbidden, providerError, providerRateLimited, isRateLimitError, AppError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, RunKinds, RunStatuses, resolveDateRange, normalizeUrlPath, describeError, inclusiveDayCount, countsKeyEvents, countedLeadEventNames, linearTrend, type GA4AiReferralDailyTrend, type GA4AiReferralMonth, type GA4AiReferralMonthlyTrend } from '@canonry/canonry-contracts'
+import { GA_OVERVIEW_WINDOWS, GA_SEARCH_LANDING_WINDOWS, shiftIsoCalendarDate, asRecord, calendarDateRange, WINDOW_SETS, breakdownShares, classifyAiReferralTrafficClass, classifyOutcomeError, deltaPercent, formatPercent, GaOverviewPeriods, gaOverviewComparisonRanges, gaSyncOnlySchema, percentOf, shareOf, runCancelled, validationError, conflict, googleOAuthNotConfigured, internalError, integrationNotConnected, notConnectedRefusal, connectSteps, notFound, forbidden, providerError, providerRateLimited, isRateLimitError, AppError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, RunKinds, RunStatuses, resolveDateRange, normalizeUrlPath, describeError, inclusiveDayCount, countsKeyEvents, countedLeadEventNames, linearTrend, type GA4AiReferralDailyTrend, type GA4AiReferralMonth, type GA4AiReferralMonthlyTrend } from '@canonry/canonry-contracts'
 import type { GA4ChannelBreakdownDto, GaAttributionTrendResponse, GaSearchLandingSyncResult, GaSocialReferralTrendResponse, ResolvedDateRange } from '@canonry/canonry-contracts'
 import { resolveProject, syncRunTrigger, writeAuditLog } from './helpers.js'
 import type { ScheduledSyncClaim } from './helpers.js'
@@ -15,7 +15,7 @@ import { findBiggestMover } from './ga-source-mover.js'
 import { buildAiReferralDailySeries, normalizeAiTrafficClass, pickWinningAttributionDimension, summarizeAiReferralCounts } from './ga-ai-referral-aggregation.js'
 import { groupAiEngines, groupSocialPlatforms, paidSocialSummary, socialPlatformDailySeries } from './ga-referral-groups.js'
 import { loadSocialPlatformPerformance } from './ga-social-platform-performance.js'
-import { clearGaDataOnPropertyChange, clearGaPropertyData, resolveCurrentGa4PropertyId, projectsSharingGoogleConnection, readGa4Properties } from './ga-property-data.js'
+import { type Ga4Project, clearGaDataOnPropertyChange, clearGaPropertyData, resolveCurrentGa4PropertyId, projectsSharingGoogleConnection, readGa4Properties } from './ga-property-data.js'
 import { planGaSyncCoverage, saveGaSyncCoverage, fetchGaSyncRanges, type GaSyncCoveragePlan } from './ga-sync-coverage.js'
 import { keptGaWindows, settleGaWindows } from './ga-sync-windows.js'
 import { persistSearchLandingFailure, persistSearchLandingSnapshot, searchLandingWindowsToFetch } from './ga-search-landing-pages.js'
@@ -79,8 +79,9 @@ const GA_TREND_FILLING_DAYS = 2
 
 /**
  * Least-squares fit of daily AI sessions over complete GA4 days. A day counts
- * when GA4 reported the site's daily total for it, which makes a date with no
- * AI row a measured zero. Days before the project's first stored AI row are
+ * when it is in `measuredDates`, which the route limits to days GA4 reported
+ * the site's daily total for and an AI sync fetched, so a date there with no
+ * AI row is a measured zero. Days before the project's first stored AI row are
  * left out, since that history may never have been synced for AI, and so are
  * the last two UTC days. Positions keep their calendar gaps, as in
  * `linearTrend`.
@@ -105,6 +106,27 @@ export function aiReferralDailyTrend(
   const axis = Array.from({ length }, (_, i) => new Date(firstMs + i * DAY_MS).toISOString().slice(0, 10))
   const fit = linearTrend(axis.map(date => (measured.has(date) ? sessionsByDate.get(date) ?? 0 : null)))
   return fit ? { ...fit, startDate: axis[fit.startIndex]!, endDate: axis[fit.endIndex]! } : null
+}
+
+/**
+ * The dates `aiReferralDailyTrend` counts as zero: measured by GA4 (a site
+ * daily total) on a day the AI sync fetched, on or after the first stored AI
+ * row, not still filling, and with no AI row. The route passes only the days
+ * an AI sync fetched as `measuredDates`. A chart draws these as 0; any other
+ * date missing from `days` was not measured.
+ */
+export function aiReferralMeasuredZeroDates(
+  days: readonly { date: string }[],
+  measuredDates: readonly string[],
+  firstAiDate: string | null,
+  now: Date,
+): string[] {
+  if (!firstAiDate) return []
+  const fillingFrom = gaFillingFrom(now)
+  const withSessions = new Set(days.map(day => day.date))
+  return [...new Set(measuredDates)]
+    .filter(date => date >= firstAiDate && date < fillingFrom && !withSessions.has(date))
+    .sort()
 }
 
 const addMonths = (month: string, n: number) => {
@@ -502,6 +524,7 @@ export interface GoogleAuthConfig {
 }
 
 export interface GA4RoutesOptions {
+  googleStateSecret?: string
   claimScheduledSync?: ScheduledSyncClaim
   ga4CredentialStore?: Ga4CredentialStore
   googleConnectionStore?: GoogleConnectionStore
@@ -516,7 +539,7 @@ async function refreshOAuthTokenIfNeeded(
   googleStore: GoogleConnectionStore,
   authConfig: GoogleAuthConfig,
   canonicalDomain: string,
-  oauthConn: { accessToken: string; refreshToken: string; tokenExpiresAt?: string | null },
+  oauthConn: { accessToken: string; refreshToken: string; tokenExpiresAt?: string | null; grantId?: string },
 ): Promise<string> {
   const expiresAt = oauthConn.tokenExpiresAt ? new Date(oauthConn.tokenExpiresAt).getTime() : 0
   const fiveMinutes = 5 * 60 * 1000
@@ -526,6 +549,10 @@ async function refreshOAuthTokenIfNeeded(
     }
     const tokens = await refreshAccessToken(authConfig.clientId, authConfig.clientSecret, oauthConn.refreshToken)
     const newExpiresAt = new Date(Date.now() + tokens.expires_in * 1000).toISOString()
+    const current = googleStore.getConnection(canonicalDomain, 'ga4')
+    if (current?.refreshToken !== oauthConn.refreshToken || current.grantId !== oauthConn.grantId) {
+      throw changedGa4Connection()
+    }
     googleStore.updateConnection(canonicalDomain, 'ga4', {
       accessToken: tokens.access_token,
       tokenExpiresAt: newExpiresAt,
@@ -662,6 +689,7 @@ async function resolveGa4AccessToken(
   const accessToken = await refreshOAuthTokenIfNeeded(googleStore, authConfig, canonicalDomain, {
     accessToken: oauthConn.accessToken,
     refreshToken: oauthConn.refreshToken,
+    grantId: oauthConn.grantId,
     tokenExpiresAt: oauthConn.tokenExpiresAt,
   })
   return { accessToken, propertyId: oauthConn.propertyId }
@@ -700,7 +728,32 @@ function requireGa4Connection(opts: GA4RoutesOptions, projectName: string, canon
   }
 }
 
+function changedGa4Connection() {
+  return conflict('The GA4 connection changed. Review the current property before trying again.', { reason: 'ga4-connection-changed' })
+}
+
 export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
+  // A service account can mask the shared grant, but a disconnect removes both.
+  // Bind the reviewed scope even when neither exists. Access tokens rotate on
+  // routine refresh, so use the underlying grant rather than its expiry time.
+  const revisionKey = opts.googleStateSecret || crypto.randomBytes(32)
+  function connectionRevision(project: Ga4Project) {
+    const account = opts.ga4CredentialStore?.getConnection(project.name)
+    const grant = opts.googleConnectionStore?.getConnection(project.canonicalDomain, 'ga4')
+    const sharing = grant && projectsSharingGoogleConnection(app.db, project.canonicalDomain)
+      .filter(row => !opts.ga4CredentialStore?.getConnection(row.name))
+      .map(row => row.id).sort()
+    return crypto.createHmac('sha256', revisionKey).update('ga4-review:').update(JSON.stringify([
+      project.id, project.name, project.canonicalDomain, sharing,
+      account && [account.propertyId, account.clientEmail, account.privateKey, account.createdAt, account.updatedAt],
+      grant && [grant.grantId, grant.propertyId, grant.createdAt, grant.createdByProjectId, grant.refreshToken || grant.accessToken, Boolean(grant.accessToken)],
+    ])).digest('hex')
+  }
+
+  function checkRevision(project: Ga4Project, expected: string | undefined) {
+    if (expected !== undefined && expected !== connectionRevision(project)) throw changedGa4Connection()
+  }
+
   // Connect checks against Google. For API clients, a recent pass skips the
   // check for an unchanged connect and a refusal that keeps coming back is
   // replayed with backoff. The CLI and dashboard are always checked again.
@@ -733,14 +786,15 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
   // OAuth token from `canonry google connect <project> --type ga4` and registers the property ID.
   app.post<{
     Params: { name: string }
-    Body: { propertyId: string; keyJson?: string }
+    Body: { propertyId: string; keyJson?: string; expectedRevision?: string } | null | undefined
   }>('/projects/:name/ga/connect', connectionRoute(app, (request) => {
     const body = request.body as { keyJson?: unknown } | undefined
     // A key file connects; without one this picks the property for an OAuth connection.
     return { integration: 'ga4', action: typeof body?.keyJson === 'string' && body.keyJson ? 'connect' : 'select' }
   }, async (request, _reply, attempt) => {
     const project = resolveProject(app.db, request.params.name)
-    const { propertyId, keyJson } = request.body ?? {}
+    const { propertyId, keyJson, expectedRevision } = request.body ?? {}
+    const reviewed = expectedRevision === undefined ? connectionRevision(project) : expectedRevision
 
     if (!propertyId || typeof propertyId !== 'string') {
       throw validationError('propertyId is required')
@@ -765,6 +819,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
       const clientEmail = parsed.client_email
       const privateKey = parsed.private_key
 
+      checkRevision(project, expectedRevision)
       const check = await checkGa4Access(
         verifyCacheKey('ga4-service-account', project.id, propertyId, clientEmail, privateKey),
         () => verifyConnection(clientEmail, privateKey, propertyId),
@@ -775,6 +830,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
         attempt.failed(check.cause)
         throw check.error
       }
+      checkRevision(resolveProject(app.db, project.name), reviewed)
       gaLog('info', 'connect.verified.service-account', { projectId: project.id, propertyId })
 
       const now = new Date().toISOString()
@@ -811,6 +867,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
 
     // --- OAuth path: no key provided, use existing OAuth token ---
     requireInstanceAdministrator(request)
+    checkRevision(project, expectedRevision)
     const googleStore = opts.googleConnectionStore
     const authConfig = opts.getGoogleAuthConfig?.()
     if (!googleStore || !authConfig) {
@@ -835,6 +892,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
         const accessToken = await refreshOAuthTokenIfNeeded(googleStore, authConfig, project.canonicalDomain, {
           accessToken: storedAccessToken,
           refreshToken,
+          grantId: oauthConn.grantId,
           tokenExpiresAt: oauthConn.tokenExpiresAt,
         })
         return verifyConnectionWithToken(accessToken, propertyId)
@@ -846,6 +904,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
       attempt.failed(check.cause)
       throw check.error
     }
+    checkRevision(resolveProject(app.db, project.name), reviewed)
     gaLog('info', 'connect.verified.oauth', { projectId: project.id, propertyId })
     // Selecting the property already selected changes nothing: no rewrite, no audit entry.
     if (oauthConn.propertyId === propertyId) {
@@ -876,9 +935,10 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
   }))
 
   // DELETE /projects/:name/ga/disconnect
-  app.delete<{ Params: { name: string } }>('/projects/:name/ga/disconnect', connectionRoute(app, () => ({ integration: 'ga4', action: 'disconnect' }), async (request, reply, attempt) => {
+  app.delete<{ Params: { name: string }; Querystring: { expectedRevision?: string } }>('/projects/:name/ga/disconnect', connectionRoute(app, () => ({ integration: 'ga4', action: 'disconnect' }), async (request, reply, attempt) => {
     const project = resolveProject(app.db, request.params.name)
 
+    checkRevision(project, request.query.expectedRevision)
     const saConn = opts.ga4CredentialStore?.getConnection(project.name)
     const oauthConn = opts.googleConnectionStore?.getConnection(project.canonicalDomain, 'ga4')
 
@@ -947,6 +1007,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
       const accessToken = await refreshOAuthTokenIfNeeded(googleStore, authConfig, project.canonicalDomain, {
         accessToken: oauthConn.accessToken,
         refreshToken: oauthConn.refreshToken,
+        grantId: oauthConn.grantId,
         tokenExpiresAt: oauthConn.tokenExpiresAt,
       })
 
@@ -959,12 +1020,13 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
   app.get<{ Params: { name: string } }>('/projects/:name/ga/status', async (request, _reply) => {
     const project = resolveProject(app.db, request.params.name)
 
+    const revision = connectionRevision(project)
     const saConn = opts.ga4CredentialStore?.getConnection(project.name)
     const oauthConn = opts.googleConnectionStore?.getConnection(project.canonicalDomain, 'ga4')
 
     const connected = !!(saConn || (oauthConn?.accessToken && oauthConn?.propertyId))
     if (!connected) {
-      return { connected: false, propertyId: null, clientEmail: null, authMethod: null, lastSyncedAt: null }
+      return { revision, connected: false, propertyId: null, clientEmail: null, authMethod: null, lastSyncedAt: null }
     }
 
     const latestSync = app.db
@@ -976,6 +1038,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
       .get()
 
     return {
+      revision,
       connected: true,
       propertyId: saConn?.propertyId ?? oauthConn?.propertyId ?? null,
       clientEmail: saConn?.clientEmail ?? null,
@@ -2201,10 +2264,24 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
       : null
     const aiCoverageStart = [firstReceipts.get('ai') ?? null, trafficBeforeReceipts, firstAiDate]
       .filter((date): date is string => date !== null).sort()[0] ?? null
+    // A day holds an AI reading only if an AI sync fetched it. Once the AI sync
+    // keeps receipts, a day after its first receipt with none was never read:
+    // syncs stopped (an expired token, say) and came back for fewer days than
+    // the gap. GA4 still has that day's site total, so without this a missing
+    // AI row there would read as zero AI visits. A day before the first
+    // receipt falls back to the rule from before receipts were kept (or after
+    // they were pruned or cleared): it counts from the first stored AI row,
+    // which both helpers below already require.
+    const firstAiReceipt = firstReceipts.get('ai') ?? null
+    const aiReceiptDates = new Set(app.db.select({ date: gaSyncCoverage.date }).from(gaSyncCoverage)
+      .where(and(eq(gaSyncCoverage.projectId, project.id), eq(gaSyncCoverage.component, 'ai'), ...dateRangeConditions(gaSyncCoverage.date, range)))
+      .all().map(row => row.date))
+    const aiFetchedDates = measuredDates.filter(date => aiReceiptDates.has(date) || firstAiReceipt === null || date < firstAiReceipt)
     const now = new Date()
     return {
       ...series,
-      trend: aiReferralDailyTrend(series.days, measuredDates, firstAiDate, now),
+      measuredZeroDates: aiReferralMeasuredZeroDates(series.days, aiFetchedDates, firstAiDate, now),
+      trend: aiReferralDailyTrend(series.days, aiFetchedDates, firstAiDate, now),
       ...aiReferralMonthlySeries({ days: series.days, byEngine: series.byEngine, measuredDates, range, firstAiDate, aiCoverageStart, now }),
     }
   })

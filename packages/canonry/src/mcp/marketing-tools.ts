@@ -158,10 +158,13 @@ export const marketingTools = [
   defineTool({
     name: 'canonry_ga_disconnect', title: 'Disconnect Google Analytics',
     description: 'After approval, remove the project’s saved Google Analytics connection.',
-    tier: 'ga', access: 'write', annotations: disconnect, inputSchema: approved,
+    tier: 'ga', access: 'write', annotations: disconnect,
+    inputSchema: approved.extend({
+      expectedRevision: z.string().min(1).optional().describe('Require the shared connection revision returned by canonry_ga_status.'),
+    }),
     openApiOperations: ['DELETE /api/v1/projects/{name}/ga/disconnect'],
-    handler: async (client, { project }) => {
-      await client.gaDisconnect(project)
+    handler: async (client, { project, expectedRevision }) => {
+      await client.gaDisconnect(project, expectedRevision)
       return { project, disconnected: true }
     },
   }),

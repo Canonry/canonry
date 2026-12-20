@@ -81,6 +81,10 @@ export interface RunListItemVm extends RunDto {
 }
 
 export interface PortfolioProjectVm {
+  /** The summary has no matching response. The page owns the in-flight state. */
+  missingOverview?: boolean
+  /** The server's latest completed check and per-query changes, independent of live jobs. */
+  whatChanged?: ProjectOverviewDto['whatChanged']
   sentiment?: SentimentOverview
   project: ProjectDto
   /** False when saved mention evidence is unavailable; zero is a measured result. */
@@ -133,6 +137,13 @@ export interface ModelTransitionVm {
   toModel: string | null
 }
 
+/**
+ * Why a saved query has no answer to show: no check has run yet, the query was
+ * added after the latest check finished, or the latest check has no answer for
+ * it (it may have asked and got none, or left out a query answered before).
+ */
+export type PendingReason = 'no-check-yet' | 'not-asked-yet' | 'not-in-latest-check'
+
 export interface CitationInsightVm {
   queryId?: string | null
   sourceSnapshotId?: string | null
@@ -150,6 +161,8 @@ export interface CitationInsightVm {
   visibilityState?: VisibilityState
   visibilityChangeLabel?: string
   changeLabel: string
+  /** Set only on a saved query with no answer to show. */
+  pendingReason?: PendingReason
   answerSnippet: string
   citedDomains: string[]
   evidenceUrls: string[]

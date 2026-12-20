@@ -1,6 +1,6 @@
-import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, ChevronRight, RefreshCw, Unplug, Upload, X } from 'lucide-react'
+import { CalendarDays, ChevronDown, ChevronRight, RefreshCw, Unplug, Upload, X } from 'lucide-react'
 
 import { Link } from '@tanstack/react-router'
 import { Button } from '../ui/button.js'
@@ -12,10 +12,18 @@ import {
   urlSearchText,
   useClientTable,
 } from '../shared/DataTableControls.js'
+import { ReportFrame } from '../shared/ReportFrame.js'
+import { ReportFacts, type ReportFact } from '../shared/ReportFacts.js'
+import { ServerSocial } from './ServerSocial.js'
+import { AnalyticsSources, type SourceSelection } from './AnalyticsSources.js'
 import { AiTrafficHistoryPanel } from './AiTrafficHistoryPanel.js'
 import {
+  compareBy,
+  compareNullsLast,
+  nextSort,
   DisclosureRow,
   DisclosureRows,
+  formatDateSpan,
   GroupedReferralTable,
   KpiRow,
   PlainHeader,
@@ -26,18 +34,21 @@ import {
   type ReferralGroupColumn,
   type SortDir,
 } from './ActivityParts.js'
+import { WorkspaceTabs } from '../shared/WorkspaceTabs.js'
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet.js'
 import { MetricsWindowPicker } from '../shared/MetricsWindowPicker.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
-import { likelyFakeAgentHitsNote } from '../../lib/agent-trust-copy.js'
+import { TrafficSourceTable, trafficTimeAgo } from '../server-traffic/TrafficSourceTable.js'
 import { ToneBadge } from '../shared/ToneBadge.js'
 import {
+  describeError,
+  type GA4PropertySummaryDto,
   GA_OVERVIEW_WINDOWS,
   GA_OVERVIEW_WINDOW_DAYS,
   GA_SEARCH_LANDING_DEFAULT_WINDOW,
   GA_SEARCH_LANDING_MAX_LIMIT,
   GA_SEARCH_LANDING_WINDOWS,
   formatCalendarDay,
-  formatDate,
   formatPercent,
   gaSearchLandingHasSearchData,
   gaSearchLandingPageLabel,
@@ -48,12 +59,12 @@ import {
   type GaOverviewWindow,
   isGaOverviewWindow,
 } from '@canonry/canonry-contracts'
-import {
-  toneFromTrafficSourceStatus,
-  useServerTrafficStatus,
-} from '../../queries/server-traffic.js'
+import { useServerTrafficStatus } from '../../queries/server-traffic.js'
 import {
   connectGa,
+  fetchGaProperties,
+  fetchGaStatus,
+  fetchGoogleConnections,
   triggerGaSync,
   disconnectGa,
   heyClient,
@@ -72,7 +83,10 @@ import {
 } from '@canonry/canonry-api-client/react-query'
 import type { ApiGaStatus, ApiGaTraffic, ApiGaTrafficAiLandingPage, ApiGaTrafficPage, ApiGaTrafficReferral, ApiGaSocialReferral, ApiGaSocialPlatformPerformance, ApiGaSocialPlatformRow, ApiGaSocialPlatformSource, GA4AiReferralDailyDto, GA4SessionHistoryEntry } from '../../api.js'
 import { TRAFFIC_STALE_MS } from '../../queries/query-client.js'
+import { useAccount } from '../../contexts/account-context.js'
 import { invalidateProjectQueryDomain } from '../../queries/query-invalidation.js'
+import { extractApiErrorInfo } from '../../lib/extract-error-message.js'
+import { startGoogleOAuthPopup } from '../../lib/google-oauth-popup.js'
 import { asyncHandler } from '../../lib/async-handler.js'
 import { decodeSocialSourceLabel } from '../../lib/social-source-label.js'
 
@@ -92,7 +106,7 @@ const TRAFFIC_WINDOW_MINUTES: Record<GaOverviewWindow, number> = {
 }
 
 function aiLandingPageSearchText(row: ApiGaTrafficAiLandingPage): string {
-  return urlSearchText(row.landingPage)
+  return `${urlSearchText(row.landingPage)} ${row.source}`
 }
 const AI_LANDING_PAGE_SIZE = 25
 const TOP_PAGE_SIZE = 10
@@ -108,7 +122,7 @@ const EMPTY_AI_DAILY: GA4AiReferralDailyDto = {
 
 // No 'users': GA counts users DISTINCT at the grain requested, so an AI
 // landing-page user total cannot be summed and is no longer emitted.
-type PageSortKey = 'landingPage' | 'sessions' | 'organicSessions' | 'directSessions'
+type PageSortKey = 'landingPage' | 'sessions' | 'organicSessions' | 'directSessions' | 'organicShare'
 type AiLandingPageSortKey = 'landingPage' | 'source' | 'sessions'
 type LandingPagesTab = 'all' | 'ai' | 'search' | 'crawlers'
 type LandingChannelFilter = 'organic' | 'direct' | null
@@ -128,7 +142,8 @@ export const ACTIVITY_COPY = {
   platformsTooltip: 'Platforms with sessions in this period. A source no platform matches counts as its own platform.',
   paidSocialTooltip: 'Sessions in GA4\'s Paid Social channel.',
   socialChartLabel: 'Social sessions by platform',
-  socialPlatformTooltip: 'Sessions from social and creator platforms in every GA4 channel, grouped by platform. Tagged ads and creator links count under their platform even when GA4 files them elsewhere, such as fb_ads under Paid Other, so this can be more than the Social channel above. Open a platform to see its sources.',
+  unmatchedDestinations: 'Landing pages could not be matched to this source’s sessions for this period.',
+  socialPlatformTooltip: 'Sessions from social and creator platforms in every GA4 channel, grouped by platform. Tagged ads and creator links count under their platform even when GA4 files them elsewhere, such as fb_ads under Paid Other, so this can be more than the Social channel in Traffic. Open a platform to see its sources.',
   platformPaidTooltip: 'Platform sessions with a paid signal: a GA4 paid channel group, or a paid source or medium such as fb_ads, cpc or paid.',
   bestConvertingTooltip: 'The ranked platform with the most conversions per 1,000 sessions.',
   conversionsHelp: (events: readonly string[]) => (events.length > 0
@@ -160,29 +175,18 @@ export const ACTIVITY_COPY = {
   aiHistoryTooltip: 'Daily AI crawls, page fetches and visits from connected traffic sources, with GA4 visits beside server visits.',
 } as const
 
-function relativeTime(iso: string): string {
-  const diff = Date.now() - new Date(iso).getTime()
-  const mins = Math.floor(diff / 60_000)
-  if (mins < 1) return 'just now'
-  if (mins < 60) return `${mins}m ago`
-  const hours = Math.floor(mins / 60)
-  if (hours < 24) return `${hours}h ago`
-  const days = Math.floor(hours / 24)
-  return `${days}d ago`
-}
-
 function formatCompact(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`
   return n.toLocaleString()
 }
 
-/** "Oct 7 to Oct 20, 2026" (or "Dec 20, 2025 to Jan 18, 2026" across years) in UTC calendar dates. */
+/**
+ * "Oct 7 to Oct 20" in UTC calendar dates, with a year only outside the current
+ * one ("Oct 7 to Oct 20, 2025", "Dec 20, 2025 to Jan 18").
+ */
 function formatWindow(start: string | null, end: string | null): string | null {
-  if (!start || !end) return null
-  const sameYear = start.slice(0, 4) === end.slice(0, 4)
-  const from = sameYear ? formatCalendarDay(start) : formatDate(start)
-  return `${from} to ${formatDate(end)}`
+  return start && end ? formatDateSpan(start, end) : null
 }
 
 /** Map the sticky Activity period to GA4's Search Console landing-page report windows (30d uses GA4's 28d snapshot). */
@@ -196,7 +200,8 @@ function searchWindowForOverview(window: GaOverviewWindow): GaSearchLandingWindo
 }
 
 function ServerActivityPanel({ projectName }: { projectName: string }) {
-  const { data, isLoading, isError } = useServerTrafficStatus(projectName)
+  const { data, isLoading, isError, refetch } = useServerTrafficStatus(projectName)
+  const canManage = useAccount().canWrite && !isEmbed() && !isPublicDemo()
   const sources = data?.sources ?? []
 
   return (
@@ -204,108 +209,131 @@ function ServerActivityPanel({ projectName }: { projectName: string }) {
       <SectionHeading
         id="server-activity-heading"
         title="Server activity"
-        tooltip="Crawler, AI fetch and AI referral activity from connected traffic sources over the last 24 hours."
+        tooltip="Crawler hits, AI user fetches and AI referral sessions from connected traffic sources."
         meta="Last 24 hours"
-        actions={!isEmbed() && sources.length > 0 ? <Link to="/projects/$projectName/traffic" params={{ projectName }} className="text-label-14 text-link hover:underline">Manage sources</Link> : undefined}
+        actions={!isEmbed() && sources.length > 0 ? <Link to="/projects/$projectName/traffic" params={{ projectName }} className="text-label-14 text-link hover:underline">{canManage ? 'Manage sources' : 'Server traffic'}</Link> : undefined}
       />
       {isLoading ? (
         <p className="text-copy-14 text-secondary">Loading server activity…</p>
       ) : isError ? (
-        <p role="alert" className="text-copy-14 text-negative">Could not load server activity.</p>
+        <div role="alert" className="flex flex-wrap items-center gap-3">
+          <p className="text-copy-14 text-negative">Could not load server activity.</p>
+          <Button type="button" size="sm" variant="outline" onClick={() => { void refetch() }}>Retry</Button>
+        </div>
       ) : sources.length === 0 ? (
         <p className="text-copy-14 text-secondary">
           No traffic source connected.{' '}
-          {!isEmbed() && <Link to="/projects/$projectName/traffic" params={{ projectName }} className="text-link hover:underline">Connect a source</Link>}
+          {canManage && <Link to="/projects/$projectName/traffic" params={{ projectName }} className="text-link hover:underline">Connect a source</Link>}
         </p>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[36rem] text-label-14">
-            <thead>
-              <tr className="border-b border-default">
-                <PlainHeader label="Source" align="left" />
-                <PlainHeader label="Status" align="left" />
-                <PlainHeader label="Crawler hits" align="right" />
-                <PlainHeader label="AI hits" align="right" />
-                <PlainHeader label="AI sessions" align="right" />
-                <PlainHeader label="Last sync" align="right" />
-                <th className="py-2" aria-label="Detail" />
-              </tr>
-            </thead>
-            <tbody>
-              {sources.map((s) => (
-                <tr key={s.id} className="border-t border-subtle">
-                  <td className="py-2 pr-3 text-strong">{s.displayName}</td>
-                  <td className="py-2 pr-3">
-                    <ToneBadge tone={toneFromTrafficSourceStatus(s.status)}>{s.status}</ToneBadge>
-                  </td>
-                  <td className="py-2 pl-4 text-right tabular-nums text-primary">{s.totals24h.crawlerHits.toLocaleString('en-US')}</td>
-                  <td className="py-2 pl-4 text-right tabular-nums text-primary">
-                    <span className="inline-flex items-center justify-end gap-1">
-                      {s.totals24h.aiUserFetchHits.toLocaleString('en-US')}
-                      {s.totals24h.aiUserFetchLikelyFakeHits > 0 && <InfoTooltip text={likelyFakeAgentHitsNote(s.totals24h.aiUserFetchLikelyFakeHits)} />}
-                    </span>
-                  </td>
-                  <td className="py-2 pl-4 text-right tabular-nums text-primary">{s.totals24h.aiReferralLandedHits.toLocaleString('en-US')}</td>
-                  <td className="py-2 pl-4 text-right text-secondary">{s.lastSyncedAt ? relativeTime(s.lastSyncedAt) : 'never'}</td>
-                  <td className="py-2 pl-3 text-right">
-                    {!isEmbed() && (
-                      <Link
-                        to="/traffic/$projectName/$sourceId"
-                        params={{ projectName, sourceId: s.id }}
-                        className="text-link hover:underline"
-                        aria-label={`${s.displayName} detail`}
-                      >
-                        Detail
-                      </Link>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <TrafficSourceTable projectName={projectName} sources={sources} view="activity" />
       )}
     </section>
   )
 }
 
-export function ActivitySection({ projectName }: { projectName: string }) {
-  // Owned here so every panel below reads the same range. The GA4 overview only
-  // shows the control in its heading; no GA4 state can take it away.
-  const [trafficWindow, setTrafficWindow] = useState<GaOverviewWindow>('30d')
-  return (
-    <div>
-      <ServerActivityPanel projectName={projectName} />
-      <div className="page-section-divider" />
-      <ClickThroughActivity
-        projectName={projectName}
-        window={trafficWindow}
-        periodControl={(
-          <MetricsWindowPicker
-            windows={TRAFFIC_WINDOWS}
-            value={trafficWindow}
-            onChange={setTrafficWindow}
-            label="Traffic time period"
+type ActivityReport = 'traffic' | 'social'
+type ActivitySelection = SourceSelection & {
+  activityReport?: ActivityReport
+  activityWindow?: GaOverviewWindow
+  activitySocialSource?: 'server' | 'ga4'
+}
+
+export function ActivitySection({ projectName, report, window, socialSource, onSelectionChange, managementLink, source, targetKey }: {
+  source?: unknown
+  targetKey?: unknown
+  socialSource?: unknown
+  managementLink?: ReactNode
+  projectName: string
+  report?: unknown
+  window?: unknown
+  onSelectionChange?: (selection: ActivitySelection) => void
+}) {
+  const id = useId()
+  const [selection, setSelection] = useState<ActivitySelection>({})
+  const active = (onSelectionChange ? report : selection.activityReport) === 'social' ? 'social' : 'traffic'
+  const range = onSelectionChange ? window : selection.activityWindow
+  const trafficWindow = isGaOverviewWindow(range) ? range : '30d'
+  function change(patch: ActivitySelection) {
+    if (onSelectionChange) onSelectionChange(patch)
+    else setSelection(current => ({ ...current, ...patch }))
+  }
+  const social = active === 'social'
+  const server = social && (onSelectionChange ? socialSource : selection.activitySocialSource) === 'server'
+  const serverStatus = useServerTrafficStatus(social ? projectName : null)
+  const periodControl = (
+    <MetricsWindowPicker windows={TRAFFIC_WINDOWS} value={trafficWindow}
+      onChange={activityWindow => change({ activityWindow })} label="Traffic time period" />
+  )
+  const selected = onSelectionChange ? {
+    activitySource: typeof source === 'string' ? source : undefined,
+    activityTargetKey: typeof targetKey === 'string' ? targetKey : undefined,
+  } : selection
+  const google = (
+    <ClickThroughActivity
+      key={projectName}
+      projectName={projectName}
+      window={trafficWindow}
+      social={social}
+      onOpenSocial={() => {
+        change({ activityReport: 'social', activitySocialSource: 'ga4' })
+        document.getElementById(`${id}-social`)?.focus()
+      }}
+      periodControl={periodControl}
+      between={(
+        <section aria-labelledby="ai-traffic-history-heading" className="mt-6 scroll-mt-32 sm:scroll-mt-24">
+          <SectionHeading
+            id="ai-traffic-history-heading"
+            title="AI traffic history"
+            tooltip={ACTIVITY_COPY.aiHistoryTooltip}
+            meta={`Last ${GA_OVERVIEW_WINDOW_DAYS[trafficWindow]} days`}
           />
+          <AiTrafficHistoryPanel projectName={projectName} sinceMinutes={TRAFFIC_WINDOW_MINUTES[trafficWindow]} />
+        </section>
+      )}
+    />
+  )
+  return (
+    <div className="min-w-0">
+      <div className={`flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-default ${social ? 'mb-1' : 'mb-5'}`}>
+        <WorkspaceTabs id={id} label="Activity reports" options={[['traffic', 'Traffic'], ['social', 'Social']]}
+          value={active} onChange={activityReport => change({ activityReport })}
+          className="flex gap-5"
+          tabClassName="project-subnav-link px-0" activeTabClassName="project-subnav-link-active" />
+        <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 max-sm:pb-2">
+          {social && (server || Boolean(serverStatus.data?.sources.length)) && (
+            <label className="flex min-w-0 flex-wrap items-center gap-2 text-label-13 text-secondary">
+              Social source
+              <select className="setup-input h-8 max-w-full py-1 text-label-13" value={server ? 'server' : 'ga4'}
+                onChange={event => change({ activitySocialSource: event.target.value === 'server' ? 'server' : 'ga4' })}>
+                <option value="ga4">Google Analytics 4 · Sessions</option>
+                <option value="server">Server logs · Landings</option>
+              </select>
+            </label>
+          )}
+          {managementLink}
+        </div>
+      </div>
+      <div id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-${active}`}>
+        {!social && <>
+          <ServerActivityPanel projectName={projectName} />
+          <div className="mt-3" />
+        </>}
+        {server ? <>
+          <ActivityPeriodBar social periodControl={periodControl}
+            periodLabel={`Last ${GA_OVERVIEW_WINDOW_DAYS[trafficWindow]} days`} refreshing={false} gaConnected={false} />
+          <ServerSocial projectName={projectName} sinceMinutes={TRAFFIC_WINDOW_MINUTES[trafficWindow]} />
+        </> : (
+          <AnalyticsSources projectName={projectName} selected={selected} onChange={change} social={social}
+            window={trafficWindow} periodControl={periodControl}
+            serverHistory={<section aria-label="Server AI traffic history" className="page-section-divider">
+              <SectionHeading title="Server AI traffic history" />
+              <AiTrafficHistoryPanel serverOnly projectName={projectName} sinceMinutes={TRAFFIC_WINDOW_MINUTES[trafficWindow]} />
+            </section>}>
+            {google}
+          </AnalyticsSources>
         )}
-        between={(
-          <>
-            <div className="page-section-divider" />
-            <section aria-labelledby="ai-traffic-history-heading">
-              <SectionHeading
-                id="ai-traffic-history-heading"
-                title="AI traffic history"
-                tooltip={ACTIVITY_COPY.aiHistoryTooltip}
-                meta={`Last ${GA_OVERVIEW_WINDOW_DAYS[trafficWindow]} days`}
-              />
-              <AiTrafficHistoryPanel
-                projectName={projectName}
-                sinceMinutes={TRAFFIC_WINDOW_MINUTES[trafficWindow]}
-              />
-            </section>
-          </>
-        )}
-      />
+      </div>
     </div>
   )
 }
@@ -347,7 +375,7 @@ function isUnattributedAiGroup(group: { engine: string | null }): boolean {
 function AiSourceCells({ row }: { row: ApiGaTrafficReferral }) {
   return (
     <>
-      <td className="max-w-[220px] truncate py-1.5 pr-3 text-strong" title={row.source}>{row.source}</td>
+      <td className="max-w-[220px] truncate py-1.5 pr-3 text-copy-13-strong text-strong" title={row.source}>{row.source}</td>
       <td className="max-w-[160px] truncate py-1.5 pr-3 text-secondary" title={row.medium}>{row.medium}</td>
       <td
         className="py-1.5 pr-3 text-secondary"
@@ -357,7 +385,7 @@ function AiSourceCells({ row }: { row: ApiGaTrafficReferral }) {
       >
         {row.trafficClass === 'paid' ? 'Paid' : 'Organic'}
       </td>
-      <td className="py-1.5 pr-3 text-secondary" title={DIMENSION_TOOLTIPS[row.sourceDimension] ?? ''}>
+      <td className="py-1.5 pr-3 text-label-13 text-secondary" title={DIMENSION_TOOLTIPS[row.sourceDimension] ?? ''}>
         {DIMENSION_LABELS[row.sourceDimension] ?? row.sourceDimension}
       </td>
       <td className="py-1.5 pl-4 text-right text-primary tabular-nums">{row.sessions.toLocaleString()}</td>
@@ -369,13 +397,13 @@ function AiSourceCells({ row }: { row: ApiGaTrafficReferral }) {
 function SocialSourceCells({ row }: { row: ApiGaSocialReferral }) {
   return (
     <>
-      <td className="max-w-[240px] truncate py-1.5 pr-3 text-strong" title={row.source}>{decodeSocialSourceLabel(row.source)}</td>
-      <td className="max-w-[160px] truncate py-1.5 pr-3 text-secondary" title={row.medium}>{decodeSocialSourceLabel(row.medium)}</td>
-      <td className="py-1.5 pr-3 text-secondary" title={`GA4 channel group: ${row.channelGroup}`}>
+      <td data-label="Source" className="max-w-[240px] truncate py-1.5 pr-3 text-copy-13-strong text-strong" title={row.source}>{decodeSocialSourceLabel(row.source)}</td>
+      <td data-label="Medium" className="max-w-[160px] truncate py-1.5 pr-3 text-secondary" title={row.medium}>{decodeSocialSourceLabel(row.medium)}</td>
+      <td data-label="Channel" className="py-1.5 pr-3 text-secondary" title={`GA4 channel group: ${row.channelGroup}`}>
         {row.channelGroup === 'Paid Social' ? 'Paid social' : 'Organic social'}
       </td>
-      <td className="py-1.5 pl-4 text-right text-primary tabular-nums">{row.sessions.toLocaleString()}</td>
-      <td className="py-1.5 pl-4 text-right text-secondary tabular-nums">{formatPercent(row.share)}</td>
+      <td data-label="Sessions" className="py-1.5 pl-4 text-right text-primary tabular-nums">{row.sessions.toLocaleString()}</td>
+      <td data-label="Share" className="py-1.5 pl-4 text-right text-secondary tabular-nums">{formatPercent(row.share)}</td>
     </>
   )
 }
@@ -398,24 +426,90 @@ function EmptyValue({ label }: { label: string }) {
   return <><span aria-hidden="true" className="text-muted" title={label}>{EMPTY_VALUE}</span><span className="sr-only">{label}</span></>
 }
 
-function SocialPlatformSourceCells({ row }: { row: ApiGaSocialPlatformSource }) {
+type SocialContext = { projectName: string; startDate: string | null; endDate: string | null }
+
+function SocialDestinations({ projectName, startDate, endDate, row }: SocialContext & { row: ApiGaSocialPlatformSource }) {
+  const [open, setOpen] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const [page, setPage] = useState(1)
+  const query = useQuery({
+    ...getApiV1ProjectsByNameGaAcquisitionOptions({
+      client: heyClient, path: { name: projectName },
+      query: {
+        source: row.source, medium: row.medium, channel: row.channelGroup, groupBy: 'landingPage',
+        startDate: startDate ?? undefined, endDate: endDate ?? undefined, limit: 10, offset: (page - 1) * 10,
+      },
+    }),
+    staleTime: TRAFFIC_STALE_MS,
+    enabled: open && Boolean(startDate && row.sessions),
+  })
+  if (!startDate || !row.sessions) return null
+  // A rolling report without a stored summary has an inclusive cutoff and no end bound.
+  const period = endDate ? formatWindow(startDate, endDate) : `Since ${formatCalendarDay(startDate.slice(0, 10))}`
+  const data = query.data
+  // Acquisition sums host rows. The platform report deduplicates them, so
+  // matching source filters alone cannot establish the same session count.
+  const matched = data && data.status === 'ready' && data.scope.project === projectName && data.scope.attribution === 'project-only' &&
+    data.totalSessions === row.sessions && data.groupBy.length === 1 && data.groupBy[0] === 'landingPage' &&
+    data.filters.hostName === null && data.filters.landingPage === null && data.filters.pathPrefix === null &&
+    data.filters.channel === row.channelGroup && data.filters.source === row.source && data.filters.medium === row.medium &&
+    data.coverage.latestDate && data.coverage.latestDate >= startDate &&
+    data.coverage.earliestDate && (!endDate || data.coverage.earliestDate <= endDate) &&
+    data.window.startDate === startDate && data.window.endDate === endDate
+  return (
+    <Sheet open={open} onOpenChange={setOpen}>
+      <button type="button" ref={trigger} className="min-h-7 text-label-13 text-link hover:underline pointer-coarse:min-h-11" onClick={() => setOpen(true)}>Landing pages</button>
+      <SheetContent onCloseAutoFocus={event => { event.preventDefault(); trigger.current?.focus() }}>
+        <SheetHeader>
+          <SheetTitle>Landing pages</SheetTitle>
+          <SheetDescription className="[overflow-wrap:anywhere]">{row.source} · {row.medium} · {row.channelGroup} · {period}</SheetDescription>
+        </SheetHeader>
+        <div className="mt-4 overflow-y-auto">
+          {query.isPending ? <p role="status">Loading destinations…</p> : query.isError ? (
+            <p role="alert">Could not load destinations. <Button size="sm" variant="outline" onClick={() => void query.refetch()}>Retry</Button></p>
+          ) : !matched || !data.rows.length ? (
+            <p className="text-copy-14 text-secondary">{ACTIVITY_COPY.unmatchedDestinations}</p>
+          ) : (
+            <>
+              <table className="data-table" aria-label="Attributed landing pages">
+                <thead><tr><th>Landing page</th><th className="text-right">Sessions</th></tr></thead>
+                <tbody>{data.rows.map(item => <tr key={item.landingPage}>
+                  <td className="[overflow-wrap:anywhere]">{item.landingPage || '(empty)'}</td>
+                  <td className="text-right tabular-nums">{item.sessions.toLocaleString()}</td>
+                </tr>)}</tbody>
+              </table>
+              <DataTablePagination page={page} pageSize={10} visibleRows={data.rows.length} totalRows={data.totalRows} onPageChange={setPage} />
+            </>
+          )}
+        </div>
+      </SheetContent>
+    </Sheet>
+  )
+}
+
+function SocialPlatformSourceCells({ row, context }: { row: ApiGaSocialPlatformSource; context: SocialContext }) {
   return (
     <>
-      <td className="max-w-[240px] truncate py-1.5 pr-3 text-strong" title={row.source}>{decodeSocialSourceLabel(row.source)}</td>
-      <td className="max-w-[160px] truncate py-1.5 pr-3 text-secondary" title={row.medium}>{decodeSocialSourceLabel(row.medium)}</td>
-      <td
+      <td data-label="Source" className="max-w-[240px] py-1.5 pr-3">
+        <div className="flex flex-wrap items-center gap-x-3">
+          <span className="max-w-full truncate text-copy-13-strong text-strong" title={row.source}>{decodeSocialSourceLabel(row.source)}</span>
+          {!isPublicDemo() && !isEmbed() && <SocialDestinations key={JSON.stringify([context.startDate, context.endDate])} {...context} row={row} />}
+        </div>
+      </td>
+      <td data-label="Medium" className="max-w-[160px] truncate py-1.5 pr-3 text-secondary" title={row.medium}>{decodeSocialSourceLabel(row.medium)}</td>
+      <td data-label="Class"
         className="py-1.5 pr-3 text-secondary"
         title={row.trafficClass === 'paid' ? ACTIVITY_COPY.paidClassTitle : ACTIVITY_COPY.organicClassTitle}
       >
         {row.trafficClass === 'paid' ? 'Paid' : 'Organic'}
       </td>
-      <td className="max-w-[160px] truncate py-1.5 pr-3 text-secondary" title={`GA4 channel group: ${row.channelGroup}`}>{row.channelGroup}</td>
-      <td className="py-1.5 pl-4 text-right text-primary tabular-nums">{row.sessions.toLocaleString()}</td>
-      <td className="py-1.5 pl-4 text-right text-secondary tabular-nums">{formatPercent(row.share)}</td>
-      <td className="py-1.5 pl-4 text-right text-secondary tabular-nums">
+      <td data-label="Channel" className="max-w-[160px] truncate py-1.5 pr-3 text-secondary" title={`GA4 channel group: ${row.channelGroup}`}>{row.channelGroup}</td>
+      <td data-label="Sessions" className="py-1.5 pl-4 text-right text-primary tabular-nums">{row.sessions.toLocaleString()}</td>
+      <td data-label="Share" className="py-1.5 pl-4 text-right text-secondary tabular-nums">{formatPercent(row.share)}</td>
+      <td data-label="Conversions" className="py-1.5 pl-4 text-right text-secondary tabular-nums">
         {row.conversions === null ? <EmptyValue label={ACTIVITY_COPY.notMeasured} /> : row.conversions.toLocaleString()}
       </td>
-      <td className="py-1.5 pl-4 text-right text-secondary tabular-nums">{row.conversionsPerThousandSessionsDisplay}</td>
+      <td data-label="Per 1,000" className="py-1.5 pl-4 text-right text-secondary tabular-nums">{row.conversionsPerThousandSessionsDisplay}</td>
     </>
   )
 }
@@ -425,7 +519,8 @@ function SocialPlatformSourceCells({ row }: { row: ApiGaSocialPlatformSource }) 
  * the rank and the not-ranked flag come from the API; the table only lays them
  * out and reorders rows.
  */
-function SocialPlatformTable({ performance }: { performance: ApiGaSocialPlatformPerformance }) {
+function SocialPlatformTable({ performance, context }: { performance: ApiGaSocialPlatformPerformance; context: SocialContext }) {
+  const hasRank = performance.platforms.some(row => row.rank !== null)
   const columns = useMemo((): ReadonlyArray<ReferralGroupColumn<ApiGaSocialPlatformRow>> => [
     {
       key: 'conversions',
@@ -433,7 +528,7 @@ function SocialPlatformTable({ performance }: { performance: ApiGaSocialPlatform
       help: ACTIVITY_COPY.conversionsHelp(performance.countedEventNames),
       sortValue: (group) => group.conversions,
       render: (group) => (
-        <td className="py-2 pl-4 text-right text-primary tabular-nums">
+        <td data-label="Conversions" className="py-2 pl-4 text-right text-primary tabular-nums">
           {group.conversions === null ? <EmptyValue label={ACTIVITY_COPY.notMeasured} /> : group.conversions.toLocaleString()}
         </td>
       ),
@@ -443,9 +538,9 @@ function SocialPlatformTable({ performance }: { performance: ApiGaSocialPlatform
       label: 'Per 1,000 sessions',
       help: ACTIVITY_COPY.perThousandHelp(performance.minSessions),
       // A rate from too few sessions never sorts ahead of a ranked one.
-      sortValue: (group) => (group.enoughSessions ? group.conversionsPerThousandSessions : null),
+      sortValue: hasRank ? (group) => (group.enoughSessions ? group.conversionsPerThousandSessions : null) : undefined,
       render: (group) => (
-        <td
+        <td data-label="Per 1,000"
           className={`py-2 pl-4 text-right tabular-nums ${group.enoughSessions ? 'text-primary' : 'text-muted'}`}
           title={group.enoughSessions ? undefined : ACTIVITY_COPY.tooFewSessions(performance.minSessions)}
         >
@@ -460,7 +555,7 @@ function SocialPlatformTable({ performance }: { performance: ApiGaSocialPlatform
       sortValue: (group) => group.rank,
       firstDir: 'asc',
       render: (group) => (
-        <td className="py-2 pl-4 text-right tabular-nums">
+        <td data-label="Rank" className="py-2 pl-4 text-right tabular-nums">
           {group.rank !== null
             ? <span className="text-primary">{group.rank}</span>
             : !performance.conversionRateAvailable
@@ -469,37 +564,45 @@ function SocialPlatformTable({ performance }: { performance: ApiGaSocialPlatform
         </td>
       ),
     },
-  ], [performance])
+  ], [performance, hasRank])
   const site = performance.site
   const reason = performance.conversionRateUnavailableReason
 
   return (
     <>
+      {performance.platforms.length === 0 && <p className="mb-3 text-copy-14 text-secondary">{ACTIVITY_COPY.noSocial}</p>}
       <GroupedReferralTable
+        platforms
         groups={performance.platforms}
+        chartSeries={performance.daily?.series}
+        context={<>
+          {performance.countedEventNames.length ? performance.countedEventNames.join(', ') : 'No conversion event selected'}
+          {performance.conversions != null && ` · ${countOf(performance.conversions, 'conversion')}`}
+          {` · Ranking requires ${performance.minSessions.toLocaleString()} sessions`}
+        </>}
         groupLabel="Platform"
         caption="Social and creator platforms by sessions and conversions"
         childColumns={SOCIAL_PLATFORM_SOURCE_COLUMNS}
         childRowKey={(row) => `${row.source}:${row.medium}:${row.channelGroup}`}
-        renderChildCells={(row) => <SocialPlatformSourceCells row={row} />}
-        extraColumns={columns}
-        defaultSort={performance.conversionRateAvailable ? { key: 'rank', dir: 'asc' } : undefined}
+        renderChildCells={(row) => <SocialPlatformSourceCells row={row} context={context} />}
+        extraColumns={hasRank ? columns : columns.filter(column => column.key !== 'rank')}
+        defaultSort={hasRank ? { key: 'rank', dir: 'asc' } : undefined}
         referenceRow={(
           <tr className="border-t border-subtle text-label-14-strong" data-testid="social-site-average">
             <td className="py-2 pr-3 text-primary">
-              {ACTIVITY_COPY.siteLabel} <span className="text-label-14 text-secondary">{ACTIVITY_COPY.siteScope}</span>
+              {ACTIVITY_COPY.siteLabel} <span className="text-label-13 text-secondary">{ACTIVITY_COPY.siteScope}</span>
             </td>
-            <td className="py-2 pl-4 text-right text-primary tabular-nums">
+            <td data-label="Sessions" className="py-2 pl-4 text-right text-primary tabular-nums">
               {site.sessions === null ? <EmptyValue label={ACTIVITY_COPY.notMeasured} /> : site.sessions.toLocaleString()}
             </td>
             <td />
             <td />
             <td />
-            <td className="py-2 pl-4 text-right text-primary tabular-nums">
+            <td data-label="Conversions" className="py-2 pl-4 text-right text-primary tabular-nums">
               {site.conversions === null ? <EmptyValue label={ACTIVITY_COPY.notMeasured} /> : site.conversions.toLocaleString()}
             </td>
-            <td className="py-2 pl-4 text-right text-primary tabular-nums">{site.conversionsPerThousandSessionsDisplay}</td>
-            <td />
+            <td data-label="Per 1,000" className="py-2 pl-4 text-right text-primary tabular-nums">{site.conversionsPerThousandSessionsDisplay}</td>
+            {hasRank && <td />}
           </tr>
         )}
       />
@@ -509,15 +612,15 @@ function SocialPlatformTable({ performance }: { performance: ApiGaSocialPlatform
 }
 
 /** The Social section when the API sends platforms across every GA4 channel. */
-function SocialPlatformSection({ performance }: { performance: ApiGaSocialPlatformPerformance }) {
+function SocialPlatformSection({ performance, context }: { performance: ApiGaSocialPlatformPerformance; context: SocialContext }) {
   const platforms = performance.platforms
   const topPlatform = platforms[0] ?? null
   const best = platforms.find((platform) => platform.rank === 1) ?? null
   const sourceCount = platforms.reduce((count, platform) => count + platform.sources.length, 0)
   return (
     <>
-      <KpiRow
-        label="Social sessions"
+      <SocialOverview
+        daily={performance.daily}
         items={[
           { label: 'Social sessions', value: performance.sessions.toLocaleString(), detail: `${performance.sharePctDisplay} of all sessions` },
           { label: 'Platforms', value: String(platforms.length), detail: countOf(sourceCount, 'source'), tooltip: ACTIVITY_COPY.platformsTooltip },
@@ -541,37 +644,90 @@ function SocialPlatformSection({ performance }: { performance: ApiGaSocialPlatfo
         ]}
       />
 
-      <DisclosureRows>
-        <DisclosureRow
-          label={ACTIVITY_COPY.socialChartLabel}
-          meta={platforms.length > 0 ? countOf(performance.sessions, 'session') : ACTIVITY_COPY.noneInPeriod}
-        >
-          {platforms.length > 0
-            ? <StackedSeriesChart input={performance.daily} label={ACTIVITY_COPY.socialChartLabel} />
-            : <p className="text-copy-14 text-secondary">{ACTIVITY_COPY.noSocial}</p>}
-        </DisclosureRow>
-
-        <DisclosureRow
-          label="Social platforms"
-          meta={platforms.length > 0
-            ? `${countOf(platforms.length, 'platform')} · ${countOf(sourceCount, 'source')}`
-            : ACTIVITY_COPY.noneInPeriod}
-        >
-          {platforms.length > 0
-            ? <SocialPlatformTable performance={performance} />
-            : <p className="text-copy-14 text-secondary">{ACTIVITY_COPY.noSocial}</p>}
-        </DisclosureRow>
-      </DisclosureRows>
+      <SocialPlatformTable performance={performance} context={context} />
     </>
   )
 }
 
+function SocialOverview({ daily, items }: { daily: ApiGaTraffic['socialPlatformDaily']; items: ReportFact[] }) {
+  if (!daily?.days.length) return <>
+    <KpiRow label="Social sessions" items={items} />
+    <p className="report-empty">No daily platform readings for this period.</p>
+  </>
+  return (
+    <ReportFrame className="mb-6" comparison={<ReportFacts label="Social sessions" items={items} />}>
+      <StackedSeriesChart input={daily} label={ACTIVITY_COPY.socialChartLabel} height={180} dailyBars />
+    </ReportFrame>
+  )
+}
+
+function SocialTraffic({ projectName, traffic, refreshing, error }: {
+  projectName: string
+  traffic: ApiGaTraffic
+  refreshing: boolean
+  error: string | null
+}) {
+  const performance = traffic.socialPlatformPerformance?.status === 'ready' ? traffic.socialPlatformPerformance : null
+  const platforms = (traffic.socialPlatforms ?? []).map(row => ({
+    ...row,
+    key: row.platform ?? `source:${row.label}`,
+  }))
+  const top = platforms[0]
+  const context = { projectName, startDate: traffic.windowStart, endDate: traffic.windowEnd }
+  return (
+    <section aria-labelledby="social-heading" aria-busy={refreshing}>
+      <SectionHeading id="social-heading" title="Social traffic"
+        tooltip={performance ? ACTIVITY_COPY.socialPlatformTooltip : ACTIVITY_COPY.socialTooltip2}
+        actions={<span className="text-label-13 text-secondary">GA4 · {traffic.lastSyncedAt ? `Last synced ${trafficTimeAgo(traffic.lastSyncedAt)}` : 'Never synced'}</span>} />
+      {error && <p role="alert" className="mb-3 text-copy-14 text-negative">{error}</p>}
+      {performance ? (
+        <>
+          <SocialPlatformSection performance={performance} context={context} />
+          <p className="mt-3 text-copy-13 text-secondary">Platforms include social and creator links across all GA4 channels. Traffic counts only Organic Social and Paid Social after excluding AI sessions.</p>
+        </>
+      ) : (
+        <>
+          <p className="mb-3 text-copy-13 text-secondary">Organic Social and Paid Social only. Cross-channel platform data and conversion rankings are unavailable.</p>
+          <SocialOverview daily={traffic.socialPlatformDaily} items={[
+            { label: 'Social sessions', value: traffic.socialSessions.toLocaleString(), detail: `${traffic.socialSharePctDisplay} of all sessions` },
+            { label: 'Platforms', value: String(platforms.length), detail: countOf(traffic.socialReferrals.length, 'source'), tooltip: ACTIVITY_COPY.platformsTooltip },
+            { label: 'Paid social', value: traffic.paidSocialSessions?.toLocaleString() ?? ACTIVITY_COPY.notMeasured,
+              detail: traffic.paidSocialShare == null ? undefined : `${formatPercent(traffic.paidSocialShare, 'fraction')} of social`, tooltip: ACTIVITY_COPY.paidSocialTooltip },
+            { label: 'Top platform', value: top?.label ?? 'None', detail: top ? countOf(top.sessions, 'session') : undefined },
+          ]} />
+          {platforms.length > 0 ? <>
+            <GroupedReferralTable platforms groups={platforms} chartSeries={traffic.socialPlatformDaily?.series} groupLabel="Platform" caption="Social sessions by platform"
+              childColumns={SOCIAL_SOURCE_COLUMNS} childRowKey={row => JSON.stringify([row.source, row.medium, row.channelGroup])}
+              renderChildCells={row => <SocialSourceCells row={row} />} />
+          </> : <p className="my-4 text-copy-14 text-secondary">{traffic.socialSessions > 0 ? 'Platform breakdown unavailable.' : ACTIVITY_COPY.noSocial}</p>}
+        </>
+      )}
+    </section>
+  )
+}
+
 /** GA4 reads and actions for the Activity tab, shared by its overview and its detail sections. */
-function useGaActivity(projectName: string, trafficWindow: GaOverviewWindow | 'all') {
+function useGaActivity(projectName: string, trafficWindow: GaOverviewWindow | 'all', settingsOnly = false) {
   const queryClient = useQueryClient()
+  // Never follow a delayed connect or disconnect review with a new action in a
+  // different project, window or operator session, even after switching back.
+  const { account, canWrite, isAdmin } = useAccount()
+  const actor = account?.name
+  const context = useMemo(() => ({ projectName, trafficWindow, actor, canWrite, isAdmin }),
+    [projectName, trafficWindow, actor, canWrite, isAdmin])
+  const active = useRef<typeof context | null>(null)
+  useLayoutEffect(() => {
+    active.current = context
+    return () => { active.current = null }
+  }, [context])
+  const currentAction = () => active.current === context && canWrite && !isEmbed() && !isPublicDemo()
+  const [actionError, setActionError] = useState<string | null>(null)
+  const [syncError, setSyncError] = useState<string | null>(null)
+  const days = isGaOverviewWindow(trafficWindow) ? GA_OVERVIEW_WINDOW_DAYS[trafficWindow] : 30
   const [status, setStatus] = useState<ApiGaStatus | null>(null)
   const [traffic, setTraffic] = useState<ApiGaTraffic | null>(null)
   const [loading, setLoading] = useState(true)
+  const [reload, setReload] = useState(0)
   const [syncing, setSyncing] = useState(false)
   const [disconnecting, setDisconnecting] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -580,22 +736,26 @@ function useGaActivity(projectName: string, trafficWindow: GaOverviewWindow | 'a
   const [sessionHistory, setSessionHistory] = useState<GA4SessionHistoryEntry[]>([])
   const [overview, setOverview] = useState<GaOverviewResponse | null>(null)
 
-  async function loadData(cancelled: { current: boolean }) {
+  async function loadData(cancelled: () => boolean) {
     setLoading(true)
     setError(null)
     try {
-      // SDK `Ga4StatusDto.authMethod` types as `'service-account' | 'oauth'`
-      // (Zod-to-JSON-Schema drops the `| null` on a nullable enum). Server
-      // does return `null` for disconnected projects, so cast through the
-      // hand-typed `ApiGaStatus` until that codegen edge is fixed upstream.
-      const s = (await queryClient.fetchQuery({
+      const s = await queryClient.fetchQuery({
         ...getApiV1ProjectsByNameGaStatusOptions({ client: heyClient, path: { name: projectName } }),
         staleTime: TRAFFIC_STALE_MS,
-      })) as ApiGaStatus
-      if (cancelled.current) return
+      })
+      if (cancelled()) return
+      if (status?.connected && s.propertyId !== status.propertyId) {
+        setTraffic(null)
+        setAiDaily(EMPTY_AI_DAILY)
+        setSessionHistory([])
+        setOverview(null)
+        await invalidateProjectQueryDomain(queryClient, 'ga', { projectName })
+        if (cancelled()) return
+      }
       setStatus(s)
 
-      if (!s.connected) {
+      if (!s.connected || settingsOnly) {
         setTraffic(null)
         setAiDaily(EMPTY_AI_DAILY)
         setSessionHistory([])
@@ -609,116 +769,173 @@ function useGaActivity(projectName: string, trafficWindow: GaOverviewWindow | 'a
       // the traffic response, so it shares that response's window by
       // construction.
       const windowParam = trafficWindow === 'all' ? undefined : trafficWindow
-      const [trafficData, aiDailyData, sessionHistoryData, overviewData] = await Promise.all([
-        queryClient.fetchQuery({
-          ...getApiV1ProjectsByNameGaTrafficOptions({
-            client: heyClient,
-            path: { name: projectName },
-            query: windowParam ? { window: windowParam } : undefined,
-          }),
-          staleTime: TRAFFIC_STALE_MS,
+      // The GA4 overview names the page's period: GA4's complete days, which
+      // stop before the days GA4 is still filling. Channels, landing pages,
+      // AI sessions by engine and the sessions baseline read those same days,
+      // so one page never shows two different "last 30 days" and the AI
+      // figure matches the AI chart under it. An explicit range sums daily
+      // rows, so its users total is null; the page shows the overview's users
+      // instead. The window goes with the dates: dates alone read as all
+      // history, which /ga/traffic answers over the whole sync period on the
+      // day a property is first synced.
+      // The GA4 overview has no 'all' window; the page never offers one.
+      // A server too old for the read leaves the plain figures in its place.
+      const overviewRead = queryClient.fetchQuery({
+        ...getApiV1ProjectsByNameGaOverviewOptions({
+          client: heyClient,
+          path: { name: projectName },
+          query: { window: isGaOverviewWindow(trafficWindow) ? trafficWindow : '30d' },
         }),
-        queryClient.fetchQuery({
-          ...getApiV1ProjectsByNameGaAiReferralDailyOptions({
-            client: heyClient,
-            path: { name: projectName },
-            query: windowParam ? { window: windowParam } : undefined,
-          }),
+        staleTime: TRAFFIC_STALE_MS,
+      }).catch(() => null)
+      const spanRead = overviewRead.then((overviewData) => {
+        const span = windowParam ? overviewData?.current : null
+        return span?.startDate && span.endDate
+          ? { window: windowParam, startDate: span.startDate, endDate: span.endDate }
+          : windowParam ? { window: windowParam } : undefined
+      })
+      const [trafficData, aiDailyData, sessionHistoryData, overviewData] = await Promise.all([
+        spanRead.then(query => queryClient.fetchQuery({
+          ...getApiV1ProjectsByNameGaTrafficOptions({ client: heyClient, path: { name: projectName }, query }),
           staleTime: TRAFFIC_STALE_MS,
-        }).catch(() => EMPTY_AI_DAILY),
-        queryClient.fetchQuery({
-          ...getApiV1ProjectsByNameGaSessionHistoryOptions({
-            client: heyClient,
-            path: { name: projectName },
-            query: windowParam ? { window: windowParam } : undefined,
-          }),
+        })),
+        spanRead.then(query => queryClient.fetchQuery({
+          ...getApiV1ProjectsByNameGaAiReferralDailyOptions({ client: heyClient, path: { name: projectName }, query }),
           staleTime: TRAFFIC_STALE_MS,
-        }).catch(() => [] as GA4SessionHistoryEntry[]),
-        // The GA4 overview has no 'all' window; the page never offers one.
-        // A server too old for the read leaves the plain figures in its place.
-        queryClient.fetchQuery({
-          ...getApiV1ProjectsByNameGaOverviewOptions({
-            client: heyClient,
-            path: { name: projectName },
-            query: { window: isGaOverviewWindow(trafficWindow) ? trafficWindow : '30d' },
-          }),
+        })).catch(() => EMPTY_AI_DAILY),
+        spanRead.then(query => queryClient.fetchQuery({
+          ...getApiV1ProjectsByNameGaSessionHistoryOptions({ client: heyClient, path: { name: projectName }, query }),
           staleTime: TRAFFIC_STALE_MS,
-        }).catch(() => null),
+        })).catch(() => [] as GA4SessionHistoryEntry[]),
+        overviewRead,
       ])
-      if (cancelled.current) return
+      if (cancelled()) return
       setTraffic(trafficData)
       setAiDaily(aiDailyData)
       setSessionHistory(sessionHistoryData)
       setOverview(overviewData)
       setLoading(false)
     } catch (err) {
-      if (cancelled.current) return
-      setError(err instanceof Error ? err.message : 'Failed to load GA4 data')
+      if (cancelled()) return
+      setError(describeError(err))
       setLoading(false)
     }
   }
 
   useEffect(() => {
-    const cancelled = { current: false }
-    void loadData(cancelled)
-    return () => {
-      cancelled.current = true
-    }
-  }, [projectName, trafficWindow, queryClient])
+    let cancelled = false
+    void loadData(() => cancelled)
+    return () => { cancelled = true }
+  }, [projectName, trafficWindow, queryClient, reload, settingsOnly])
+
+  function reloadReports() {
+    setReload(current => current + 1)
+  }
+
+  const refreshConnections = useCallback(async () => {
+    await Promise.all([invalidateProjectQueryDomain(queryClient, 'ga'), invalidateProjectQueryDomain(queryClient, 'google')])
+  }, [queryClient])
+
+  const reloadConnection = useCallback(async () => {
+    setStatus(null)
+    setTraffic(null)
+    setAiDaily(EMPTY_AI_DAILY)
+    setSessionHistory([])
+    setOverview(null)
+    setLoading(true)
+    await refreshConnections()
+    setReload(current => current + 1)
+  }, [refreshConnections])
+
+  const handleGaConflict = useCallback(async () => {
+    if (active.current !== context) return
+    setActionError('The GA4 connection changed. Review the current property before trying again.')
+    setNotice(null)
+    await reloadConnection()
+  }, [context, reloadConnection])
 
   async function handleSync() {
+    if (!currentAction()) return
     setSyncing(true)
-    setError(null)
+    setActionError(null)
+    setSyncError(null)
     setNotice(null)
     try {
-      const result = await triggerGaSync(projectName, isGaOverviewWindow(trafficWindow) ? GA_OVERVIEW_WINDOW_DAYS[trafficWindow] : undefined)
-      setNotice(`Synced ${result.rowCount.toLocaleString()} page rows, ${result.aiReferralCount.toLocaleString()} AI and ${result.socialReferralCount.toLocaleString()} social referral rows (${result.days} days)`)
-      await invalidateProjectQueryDomain(queryClient, 'ga')
-      await loadData({ current: false })
+      const result = await triggerGaSync(projectName, days)
+      const { measurement, keptWindows } = result
+      // Older servers return counts alone. Keep those syncs readable.
+      const incomplete = [
+        measurement?.acquisition.status === 'error' && 'acquisition',
+        measurement?.leads.status === 'error' && 'conversions',
+        measurement?.leads.keyEvents?.status === 'error' && 'key events',
+        measurement?.searchLandingPages?.status === 'error' && 'Search Console landing pages',
+        ...(keptWindows ?? []).map(item => item.window + ' overview'),
+      ].filter(Boolean)
+      if (incomplete.length) {
+        setSyncError(`GA4 synced partially. Could not refresh ${incomplete.join(', ')}. Sync again to retry.`)
+      } else {
+        setNotice(`Synced ${result.rowCount.toLocaleString()} page rows, ${result.aiReferralCount.toLocaleString()} AI and ${result.socialReferralCount.toLocaleString()} social referral rows (${result.days} days)`)
+      }
+      await invalidateProjectQueryDomain(queryClient, 'ga', { projectName })
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Sync failed')
+      setSyncError(`GA4 sync failed. ${describeError(err)}`)
     } finally {
+      reloadReports()
       setSyncing(false)
     }
   }
 
-  async function handleDisconnect() {
+  async function handleDisconnect(reviewed: ApiGaStatus) {
     setDisconnecting(true)
-    setError(null)
+    setActionError(null)
+    setSyncError(null)
     setNotice(null)
     try {
-      await disconnectGa(projectName)
-      await invalidateProjectQueryDomain(queryClient, 'ga')
-      setStatus({ connected: false, propertyId: null, clientEmail: null, lastSyncedAt: null, createdAt: null, updatedAt: null })
-      setTraffic(null)
-      setOverview(null)
+      const current = await fetchGaStatus(projectName)
+      if (!currentAction()) return
+      if (!reviewed.revision || current.revision !== reviewed.revision || !current.connected
+        || current.propertyId !== reviewed.propertyId || current.authMethod !== reviewed.authMethod
+        || current.clientEmail !== reviewed.clientEmail || current.updatedAt !== reviewed.updatedAt) {
+        await handleGaConflict()
+        return
+      }
+      await disconnectGa(projectName, reviewed.revision)
+      if (!currentAction()) return
       setNotice('GA4 disconnected')
+      await reloadConnection()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Disconnect failed')
+      if (extractApiErrorInfo(err).details?.reason === 'ga4-connection-changed') await handleGaConflict()
+      else setActionError(describeError(err))
     } finally {
       setDisconnecting(false)
     }
   }
 
-  async function handleConnected() {
-    await invalidateProjectQueryDomain(queryClient, 'ga')
-    await loadData({ current: false })
+  async function handleConnected(propertyId: string, method: ApiGaStatus['authMethod']) {
+    setNotice(null)
+    setActionError(null)
+    setSyncError(null)
+    try {
+      await refreshConnections()
+      if (!currentAction()) { reloadReports(); return }
+      const current = await fetchGaStatus(projectName)
+      if (!currentAction()) { reloadReports(); return }
+      if (!current.connected || current.propertyId !== propertyId || current.authMethod !== method) {
+        setActionError('The active GA4 connection changed. Review the property before syncing.')
+        reloadReports()
+        return
+      }
+      setStatus(current)
+      await handleSync()
+    } catch (err) {
+      setActionError(`GA4 saved. Could not check the active property. ${describeError(err)}`)
+      reloadReports()
+    }
   }
 
   return {
-    status,
-    traffic,
-    loading,
-    syncing,
-    disconnecting,
-    error,
-    notice,
-    aiDaily,
-    sessionHistory,
-    overview,
-    handleSync,
-    handleDisconnect,
-    handleConnected,
+    status, traffic, loading, syncing, disconnecting, error, notice, actionError, syncError, days,
+    aiDaily, sessionHistory, overview, handleSync, handleDisconnect, handleConnected, handleGaConflict, reloadReports,
   }
 }
 
@@ -726,7 +943,9 @@ type GaActivity = ReturnType<typeof useGaActivity>
 
 // Exported for focused testing of the GA4 panels (e.g. landing-page pagination)
 // without standing up a router for the ServerActivityPanel's links.
-export function ClickThroughActivity({ projectName, window: windowProp, periodControl, between }: {
+export function ClickThroughActivity({ projectName, window: windowProp, periodControl, between, social = false, onOpenSocial }: {
+  social?: boolean
+  onOpenSocial?: () => void
   projectName: string
   /** Owned by ActivitySection, which renders the only picker on the page. */
   window?: GaOverviewWindow | 'all'
@@ -744,10 +963,13 @@ export function ClickThroughActivity({ projectName, window: windowProp, periodCo
   // component stays independently mountable in tests.
   const activeWindow = windowProp ?? '30d'
   const ga = useGaActivity(projectName, activeWindow)
-  const overviewSpan = ga.overview
+  const canManage = useAccount().canWrite && !isPublicDemo() && !isEmbed()
+  const overviewSpan = ga.overview && !social
     ? formatWindow(ga.overview.current.startDate, ga.overview.current.endDate)
     : ga.traffic ? formatWindow(ga.traffic.windowStart, ga.traffic.windowEnd) : null
-  const periodLabel = overviewSpan ?? (isGaOverviewWindow(activeWindow) ? `Last ${GA_OVERVIEW_WINDOW_DAYS[activeWindow]} days` : 'All time')
+  const periodLabel = overviewSpan
+    ? `${social ? 'GA4 data available · ' : ''}${overviewSpan} UTC`
+    : isGaOverviewWindow(activeWindow) ? `Last ${GA_OVERVIEW_WINDOW_DAYS[activeWindow]} days` : 'All time'
   const connected = ga.status?.connected === true
 
   return (
@@ -758,17 +980,38 @@ export function ClickThroughActivity({ projectName, window: windowProp, periodCo
           periodLabel={periodLabel}
           refreshing={ga.loading && Boolean(ga.traffic || ga.overview)}
           gaConnected={connected}
+          social={social}
         />
       )}
-      <GaOverview ga={ga} projectName={projectName} />
-      {between}
-      <GaDetails ga={ga} projectName={projectName} activeWindow={activeWindow} />
+      {social && connected && ga.traffic ? (
+        <>
+          {ga.syncError && <div className="mb-3 flex flex-wrap items-center gap-2">
+            <p role="alert" className="text-copy-14 text-negative">{ga.syncError}</p>
+            {canManage && <Button size="sm" variant="outline" disabled={ga.syncing || ga.loading} onClick={asyncHandler(ga.handleSync)}>Retry sync</Button>}
+          </div>}
+          {ga.notice && <p role="status" className="mb-3 text-copy-14 text-secondary">{ga.notice}</p>}
+          <SocialTraffic projectName={projectName} traffic={ga.traffic} refreshing={ga.loading} error={ga.error ?? ga.actionError} />
+        </>
+      ) : (
+        <>
+          <GaOverview ga={ga} projectName={projectName} />
+          {!social && <>
+            {between}
+            <GaDetails ga={ga} projectName={projectName} activeWindow={activeWindow} onOpenSocial={onOpenSocial} />
+          </>}
+        </>
+      )}
     </>
   )
 }
 
 function jumpToSection(id: string) {
-  document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  const heading = document.getElementById(id)
+  if (!heading) return
+  const toolbar = heading.closest('main')?.querySelector<HTMLElement>('.report-toolbar')
+  if (toolbar) heading.style.scrollMarginTop = `calc(var(--topbar-height, 0px) + ${toolbar.offsetHeight}px + 1rem)`
+  heading.focus({ preventScroll: true })
+  heading.scrollIntoView({ block: 'start' })
 }
 
 /** Sticky period bar below Server activity: keeps the active window, UTC range, and section jumps visible while scrolling. */
@@ -777,7 +1020,9 @@ function ActivityPeriodBar({
   periodLabel,
   refreshing,
   gaConnected,
+  social,
 }: {
+  social: boolean
   periodControl: ReactNode
   periodLabel: string
   refreshing: boolean
@@ -790,22 +1035,27 @@ function ActivityPeriodBar({
       ? [
           { id: 'traffic-by-channel-heading', label: 'Channels' },
           { id: 'landing-pages-heading', label: 'Landing pages' },
-          { id: 'social-heading', label: 'Social' },
         ]
       : []),
   ]
   return (
     <div
       data-testid="activity-period-bar"
-      className="sticky top-0 z-20 -mx-1 mb-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-subtle bg-bg/95 px-1 py-2.5 backdrop-blur-sm"
+      className="report-toolbar mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-subtle bg-bg py-2"
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
         {periodControl}
-        <span className="text-label-13 tabular-nums text-secondary">
-          {periodLabel}
+        <span className="inline-flex items-center gap-2 text-label-13 tabular-nums text-secondary">
+          <CalendarDays className="size-3.5 shrink-0" aria-hidden="true" />
+          <span>{periodLabel}</span>
           {refreshing && <span className="ml-2 text-muted">Updating…</span>}
         </span>
       </div>
+      {!social && <>
+      <select aria-label="Jump to" value="" className="setup-input max-w-full sm:hidden" onChange={event => jumpToSection(event.target.value)}>
+        <option value="" disabled>Jump to</option>
+        {sections.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+      </select>
       <nav aria-label="Activity sections" className="hidden flex-wrap items-center gap-x-3 gap-y-1 sm:flex">
         {sections.map((item) => (
           <button
@@ -818,28 +1068,41 @@ function ActivityPeriodBar({
           </button>
         ))}
       </nav>
+      </>}
     </div>
   )
 }
 
 /** "Site traffic": the GA4 figures and sessions per day, or the state that stands in for them. */
-function GaOverview({ ga, projectName }: {
+function GaOverview({ ga, projectName, settingsOnly = false }: {
   ga: GaActivity
   projectName: string
+  settingsOnly?: boolean
 }) {
   const { status, traffic, syncing, disconnecting, handleSync, handleDisconnect } = ga
+  const [reviewed, setReviewed] = useState<ApiGaStatus | null>(null)
+  const disconnectButton = useRef<HTMLButtonElement>(null)
   const connected = status?.connected === true
-  const canManage = connected && !isEmbed() && !isPublicDemo()
+  const canManage = useAccount().canWrite && !isEmbed() && !isPublicDemo()
   const windowLabel = traffic ? formatWindow(traffic.windowStart, traffic.windowEnd) : null
   const syncedAt = traffic?.lastSyncedAt ?? status?.lastSyncedAt ?? null
 
   let body: ReactNode
-  if (ga.loading && !status) {
+  if (!status && ga.error) {
+    body = <Button size="sm" variant="outline" onClick={ga.reloadReports}>Retry connection check</Button>
+  } else if (ga.loading && !status) {
+    body = <p className="text-copy-14 text-secondary">Loading traffic data…</p>
+  } else if (settingsOnly && connected) {
+    body = <p className="text-copy-14 text-secondary">This property supplies site traffic, referral and conversion reports for this project.</p>
+  } else if (ga.loading && !traffic && connected) {
     body = <p className="text-copy-14 text-secondary">Loading traffic data…</p>
   } else if (!connected) {
-    body = isEmbed() || isPublicDemo()
-      ? <p className="text-copy-14 text-secondary">No Google Analytics 4 property connected.</p>
-      : <Ga4ConnectForm projectName={projectName} onConnected={() => { void ga.handleConnected() }} />
+    body = !canManage
+      ? <p className="report-empty">No Google Analytics 4 property connected.</p>
+      : status?.revision
+        ? <Ga4ConnectForm key={JSON.stringify([projectName, status.revision])} projectName={projectName} days={ga.days}
+            expectedRevision={status.revision} onConnected={ga.handleConnected} onConflict={ga.handleGaConflict} />
+        : <p className="report-empty">Update the Canonry server to connect a GA4 property safely.</p>
   } else if (traffic && ga.overview) {
     body = <SiteTrafficCard overview={ga.overview} refreshing={ga.loading} />
   } else if (traffic) {
@@ -860,47 +1123,42 @@ function GaOverview({ ga, projectName }: {
       </>
     )
   } else {
-    body = (
-      <div className="flex flex-wrap items-center gap-3 border-y border-default py-4">
-        <p className="text-copy-14 text-secondary">No traffic data yet.</p>
-        {!isEmbed() && !isPublicDemo() && (
-          <Button variant="outline" size="sm" disabled={syncing} onClick={asyncHandler(handleSync)}>
-            <RefreshCw className={`mr-1.5 size-3.5 ${syncing ? 'animate-spin' : ''}`} />
-            Sync from GA4
-          </Button>
-        )}
-      </div>
-    )
+    body = ga.error
+      ? <Button size="sm" variant="outline" onClick={ga.reloadReports}>Retry loading traffic</Button>
+      : <p className="report-empty">No traffic data yet.</p>
   }
 
   return (
-    <section aria-labelledby="site-traffic-heading" className="scroll-mt-16">
+    <section aria-labelledby="site-traffic-heading" className="scroll-mt-32 sm:scroll-mt-24">
       <SectionHeading
         id="site-traffic-heading"
-        title="Site traffic"
-        tooltip={ga.overview
+        title={settingsOnly ? 'Google Analytics 4' : 'Site traffic'}
+        tooltip={settingsOnly ? undefined : ga.overview
           ? ACTIVITY_COPY.siteTrafficTooltip
           : windowLabel ? `${ACTIVITY_COPY.siteTrafficFallbackTooltip} Data covers ${windowLabel}.` : ACTIVITY_COPY.siteTrafficFallbackTooltip}
         meta={connected ? (
           <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
             <span aria-hidden="true" className="inline-block size-2 rounded-full bg-positive-500" />
             GA4 property <span className="text-strong">{status.propertyId}</span>
-            {status.clientEmail && <span className="text-muted">· {status.clientEmail}</span>}
-            <span className="text-muted">· {syncedAt ? `Last synced ${relativeTime(syncedAt)}` : 'Never synced'}</span>
+            {settingsOnly && status.authMethod && <span>· {status.authMethod === 'oauth' ? 'Google OAuth' : 'Service account'}</span>}
+            {settingsOnly && status.clientEmail && <span className="text-secondary">· {status.clientEmail}</span>}
+            <span className="text-muted">· {syncedAt ? `Last synced ${trafficTimeAgo(syncedAt)}` : 'Never synced'}</span>
           </span>
         ) : undefined}
-        actions={canManage ? (
+        actions={connected && canManage ? (
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" size="sm" disabled={syncing} onClick={asyncHandler(handleSync)}>
+            <Button variant="outline" size="sm" disabled={syncing || disconnecting || ga.loading} onClick={asyncHandler(handleSync)}>
               <RefreshCw className={`mr-1.5 size-3.5 ${syncing ? 'animate-spin' : ''}`} />
-              {syncing ? 'Syncing…' : 'Sync'}
+              {syncing ? 'Syncing…' : ga.syncError ? 'Retry sync' : 'Sync'}
             </Button>
             <Button
               variant="ghost"
               size="sm"
-              className="text-negative-400 hover:text-negative"
-              disabled={disconnecting}
-              onClick={asyncHandler(handleDisconnect)}
+              className="text-secondary hover:text-negative"
+              disabled={disconnecting || syncing || ga.loading || !status.revision}
+              title={status.revision ? undefined : 'Update the Canonry server to disconnect this property safely.'}
+              ref={disconnectButton}
+              onClick={() => setReviewed(status)}
             >
               <Unplug className="mr-1.5 size-3.5" />
               Disconnect
@@ -908,6 +1166,29 @@ function GaOverview({ ga, projectName }: {
           </div>
         ) : undefined}
       />
+      {canManage && reviewed && (
+        <Sheet open onOpenChange={open => { if (!open && !disconnecting) setReviewed(null) }}>
+          <SheetContent onCloseAutoFocus={event => { event.preventDefault(); disconnectButton.current?.focus() }}>
+            <SheetHeader>
+              <SheetTitle>Disconnect GA4 property {reviewed.propertyId}?</SheetTitle>
+              <SheetDescription>
+                This deletes the saved GA4 reports for {projectName} and removes any project service account.
+                Any shared GA4 sign-in for this domain will also be removed. Other projects that depend on this sign-in will lose their saved GA4 reports.
+                Your data in Google Analytics stays intact.
+              </SheetDescription>
+            </SheetHeader>
+            <div className="mt-5 flex flex-wrap gap-2">
+              <Button variant="outline" disabled={disconnecting} onClick={() => setReviewed(null)}>Keep connection</Button>
+              <Button variant="destructive" disabled={disconnecting || syncing} onClick={asyncHandler(async () => {
+                await handleDisconnect(reviewed)
+                setReviewed(null)
+              })}>{disconnecting ? 'Disconnecting…' : 'Disconnect GA4'}</Button>
+            </div>
+          </SheetContent>
+        </Sheet>
+      )}
+      {ga.syncError && <p role="alert" className="mb-3 text-copy-14 text-negative">{ga.syncError}</p>}
+      {ga.actionError && <p role="alert" className="mb-3 text-copy-14 text-negative">{ga.actionError}</p>}
       {ga.error && (
         <div role="alert" className="mb-4 rounded-md border border-negative-800/60 bg-negative-900/20 px-4 py-2 text-label-14 text-negative">
           {ga.error}
@@ -924,10 +1205,11 @@ function GaOverview({ ga, projectName }: {
 }
 
 /** The GA4 sections under the overview. Each section's figures stay in view; its charts and tables open in place. */
-function GaDetails({ ga, projectName, activeWindow }: { ga: GaActivity; projectName: string; activeWindow: GaOverviewWindow | 'all' }) {
+function GaDetails({ ga, projectName, activeWindow, onOpenSocial }: { onOpenSocial?: () => void; ga: GaActivity; projectName: string; activeWindow: GaOverviewWindow | 'all' }) {
   const { traffic, aiDaily, sessionHistory } = ga
   const [pageSort, setPageSort] = useState<{ key: PageSortKey; dir: SortDir }>({ key: 'sessions', dir: 'desc' })
   const [aiLandingSort, setAiLandingSort] = useState<{ key: AiLandingPageSortKey; dir: SortDir }>({ key: 'sessions', dir: 'desc' })
+  const landingId = useId()
   const [landingTab, setLandingTab] = useState<LandingPagesTab>('all')
   const [channelFilter, setChannelFilter] = useState<LandingChannelFilter>(null)
   const [expandedPage, setExpandedPage] = useState<string | null>(null)
@@ -941,12 +1223,9 @@ function GaDetails({ ga, projectName, activeWindow }: { ga: GaActivity; projectN
 
   const sortedPages = useMemo(() => {
     const { key, dir } = pageSort
-    return [...filteredPages].sort((a, b) => {
-      const av = a[key]
-      const bv = b[key]
-      const order = typeof av === 'string' && typeof bv === 'string' ? av.localeCompare(bv) : Number(av) - Number(bv)
-      return dir === 'asc' ? order : -order
-    })
+    return [...filteredPages].sort(key === 'organicShare'
+      ? compareNullsLast<ApiGaTrafficPage>(page => page.organicShare, dir)
+      : compareBy<ApiGaTrafficPage>(key, dir))
   }, [filteredPages, pageSort])
 
   const topPagesTable = useClientTable({
@@ -958,12 +1237,7 @@ function GaDetails({ ga, projectName, activeWindow }: { ga: GaActivity; projectN
   const sortedAiLandingPages = useMemo(() => {
     if (!traffic?.aiReferralLandingPages) return []
     const { key, dir } = aiLandingSort
-    return [...traffic.aiReferralLandingPages].sort((a, b) => {
-      const av = a[key]
-      const bv = b[key]
-      const order = typeof av === 'string' && typeof bv === 'string' ? av.localeCompare(bv) : Number(av) - Number(bv)
-      return dir === 'asc' ? order : -order
-    })
+    return [...traffic.aiReferralLandingPages].sort(compareBy<ApiGaTrafficAiLandingPage>(key, dir))
   }, [traffic?.aiReferralLandingPages, aiLandingSort])
 
   const aiLandingTable = useClientTable({
@@ -981,17 +1255,24 @@ function GaDetails({ ga, projectName, activeWindow }: { ga: GaActivity; projectN
 
   function sortPages(key: PageSortKey) {
     topPagesTable.setPage(1)
-    setPageSort((current) => (current.key === key ? { key, dir: current.dir === 'desc' ? 'asc' : 'desc' } : { key, dir: 'desc' }))
+    setPageSort(current => nextSort(current, key, key === 'landingPage' ? 'asc' : 'desc'))
   }
 
   function sortAiLanding(key: AiLandingPageSortKey) {
     aiLandingTable.setPage(1)
-    setAiLandingSort((current) => (current.key === key ? { key, dir: current.dir === 'desc' ? 'asc' : 'desc' } : { key, dir: 'desc' }))
+    setAiLandingSort(current => nextSort(current, key, key === 'sessions' ? 'desc' : 'asc'))
+  }
+
+  function filterChannel(channel: LandingChannelFilter) {
+    setChannelFilter(channel)
+    const key = channel === 'organic' ? 'organicSessions' : channel === 'direct' ? 'directSessions' : 'sessions'
+    setPageSort({ key, dir: 'desc' })
+    topPagesTable.setPage(1)
   }
 
   function openChannelPages(channel: 'organic' | 'direct' | 'ai' | 'social' | 'other') {
     if (channel === 'social') {
-      jumpToSection('social-heading')
+      onOpenSocial?.()
       return
     }
     if (channel === 'ai') {
@@ -1000,25 +1281,7 @@ function GaDetails({ ga, projectName, activeWindow }: { ga: GaActivity; projectN
       jumpToSection('landing-pages-heading')
       return
     }
-    if (channel === 'organic') {
-      setChannelFilter('organic')
-      setPageSort({ key: 'organicSessions', dir: 'desc' })
-      topPagesTable.setPage(1)
-      setLandingTab('all')
-      jumpToSection('landing-pages-heading')
-      return
-    }
-    if (channel === 'direct') {
-      setChannelFilter('direct')
-      setPageSort({ key: 'directSessions', dir: 'desc' })
-      topPagesTable.setPage(1)
-      setLandingTab('all')
-      jumpToSection('landing-pages-heading')
-      return
-    }
-    setChannelFilter(null)
-    setPageSort({ key: 'sessions', dir: 'desc' })
-    topPagesTable.setPage(1)
+    filterChannel(channel === 'other' ? null : channel)
     setLandingTab('all')
     jumpToSection('landing-pages-heading')
   }
@@ -1030,14 +1293,6 @@ function GaDetails({ ga, projectName, activeWindow }: { ga: GaActivity; projectN
   const paidAiSessions = traffic?.paidAiSessionsBySession ?? 0
   // Optional only for an API older than the grouping: a degraded table, not a crash.
   const aiEngines = traffic?.aiEngines ?? []
-  const socialPlatforms = traffic?.socialPlatforms ?? []
-  const topPlatform = socialPlatforms[0] ?? null
-  // Platforms across every GA4 channel, with conversions; the GA4 Social
-  // channel figures above are the fallback for an older server or a project
-  // whose acquisition rows are not stored yet.
-  const platformPerformance = traffic?.socialPlatformPerformance?.status === 'ready'
-    ? traffic.socialPlatformPerformance
-    : null
   // A row is one landing page under one source, so the count is of rows, not pages.
   const aiLandingRowCount = aiLandingTable.totalRows > 0
     ? `${aiLandingTable.totalRows.toLocaleString()} ${
@@ -1058,7 +1313,7 @@ function GaDetails({ ga, projectName, activeWindow }: { ga: GaActivity; projectN
         value={aiLandingTable.query}
         onChange={aiLandingTable.setQuery}
         label="Filter landing page URLs or query parameters"
-        placeholder="Filter URL or query parameters"
+        placeholder="Filter by URL, query parameters or source"
         className="mb-4 max-w-md"
       />
       {aiLandingTable.totalRows > 0 ? (
@@ -1093,14 +1348,14 @@ function GaDetails({ ga, projectName, activeWindow }: { ga: GaActivity; projectN
           />
         </>
       ) : (
-        <div className="flex flex-wrap items-center gap-3 py-4">
-          <p className="text-copy-14 text-secondary">No landing pages match this filter</p>
+        <div className="report-empty gap-3">
+          <p>No landing pages match this filter</p>
           <Button variant="outline" size="sm" onClick={() => aiLandingTable.setQuery('')}>Clear filter</Button>
         </div>
       )}
     </>
   ) : (
-    <p className="text-copy-14 text-secondary">{ACTIVITY_COPY.noAiLandingPages}</p>
+    <p className="report-empty">{ACTIVITY_COPY.noAiLandingPages}</p>
   )
 
   return (
@@ -1109,7 +1364,7 @@ function GaDetails({ ga, projectName, activeWindow }: { ga: GaActivity; projectN
         <>
           <div className="page-section-divider" />
 
-          <section aria-labelledby="traffic-by-channel-heading" className="scroll-mt-16">
+          <section aria-labelledby="traffic-by-channel-heading" className="scroll-mt-32 sm:scroll-mt-24">
             <SectionHeading
               id="traffic-by-channel-heading"
               title="Traffic by channel"
@@ -1220,85 +1475,61 @@ function GaDetails({ ga, projectName, activeWindow }: { ga: GaActivity; projectN
 
           <div className="page-section-divider" />
 
-          <section aria-labelledby="landing-pages-heading" className="scroll-mt-16">
+          <section aria-labelledby="landing-pages-heading" className="scroll-mt-32 sm:scroll-mt-24">
             <SectionHeading
               id="landing-pages-heading"
               title="Landing pages"
-              tooltip="Where site sessions, AI visitors, Google organic search clicks, and AI crawlers landed in the selected period. Expand any page under All traffic to inspect which channels and sources drove it."
+              tooltip="Where site sessions, AI visitors, Google organic search clicks, and crawlers landed in the selected period. Expand any page under All traffic to inspect which channels and sources drove it."
               meta={windowLabel}
             />
 
-            <div role="tablist" aria-label="Landing page views" className="mb-4 flex min-w-0 flex-wrap gap-x-5 border-b border-subtle">
-              {(
-                [
-                  { id: 'all', label: 'All traffic', count: traffic.topPages.length },
-                  { id: 'ai', label: 'AI visitors', count: traffic.aiReferralLandingPages.length },
-                  { id: 'search', label: 'Google organic search', count: null },
-                  { id: 'crawlers', label: 'AI crawlers', count: null },
-                ] as const
-              ).map((tab) => {
-                const selected = landingTab === tab.id
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    role="tab"
-                    id={`landing-tab-${tab.id}`}
-                    aria-selected={selected}
-                    aria-controls={`landing-panel-${tab.id}`}
-                    onClick={() => setLandingTab(tab.id)}
-                    className={`min-h-11 shrink-0 cursor-pointer border-b-2 whitespace-nowrap text-button-14 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mono-400 ${
-                      selected ? 'border-strong text-primary' : 'border-transparent text-secondary hover:text-primary'
-                    }`}
-                  >
-                    {tab.label}
-                    {tab.count !== null && (
-                      <span className="ml-1.5 text-label-12 tabular-nums text-muted">{tab.count.toLocaleString()}</span>
-                    )}
-                  </button>
-                )
-              })}
-            </div>
+            <WorkspaceTabs<LandingPagesTab> id={landingId} label="Landing page views"
+              options={[
+                ['all', `All traffic · ${traffic.topPages.length.toLocaleString()}`],
+                ['ai', `AI visitors · ${traffic.aiReferralLandingPages.length.toLocaleString()}`],
+                ['search', 'Google organic search'],
+                ['crawlers', 'All crawlers'],
+              ]}
+              value={landingTab} onChange={setLandingTab}
+              className="mb-4 flex min-w-0 flex-wrap gap-x-5 border-b border-subtle"
+              tabClassName="project-subnav-link px-0" activeTabClassName="project-subnav-link-active" />
 
-            {landingTab === 'all' && (
-              <div role="tabpanel" id="landing-panel-all" aria-labelledby="landing-tab-all">
-                <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div role="tabpanel" id={`${landingId}-panel`} aria-labelledby={`${landingId}-${landingTab}`}>
+              {landingTab === 'all' && <>
+                <div className="mb-3 flex flex-wrap items-center gap-2">
                   <DataTableSearch
                     value={topPagesTable.query}
                     onChange={topPagesTable.setQuery}
                     label="Filter landing page URLs"
                     placeholder="Filter landing pages"
-                    className="min-w-48 flex-1 max-w-md"
+                    className="w-full min-w-0 sm:w-72"
                   />
-                  {channelFilter && (
-                    <div className="flex items-center gap-2 text-label-13 text-secondary">
-                      <span>Filtered to <strong className="text-primary">{channelFilter === 'organic' ? 'Organic search' : 'Direct'}</strong></span>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => {
-                          setChannelFilter(null)
-                          setPageSort({ key: 'sessions', dir: 'desc' })
-                          topPagesTable.setPage(1)
-                        }}
-                      >
-                        <X aria-hidden="true" className="mr-1 size-3.5" />
-                        Clear channel
-                      </Button>
-                    </div>
+                  <select aria-label="Filter by channel" className="setup-input h-9 max-w-full py-1 text-label-13"
+                    value={channelFilter ?? ''} onChange={event => {
+                      const channel = event.target.value
+                      filterChannel(channel === 'organic' || channel === 'direct' ? channel : null)
+                    }}>
+                    <option value="">All channels</option>
+                    <option value="organic">With organic sessions</option>
+                    <option value="direct">With direct sessions</option>
+                  </select>
+                  {channelFilter && <Button variant="ghost" size="sm" onClick={() => filterChannel(null)}>
+                    <X aria-hidden="true" className="size-3.5" /> Clear channel
+                  </Button>}
+                  {(topPagesTable.hasQuery || channelFilter) && (
+                    <span role="status" className="text-label-13 text-secondary tabular-nums sm:ml-auto">
+                      {topPagesTable.totalRows} of {countOf(traffic.topPages.length, 'loaded page')}
+                    </span>
                   )}
                 </div>
 
                 {traffic.topPages.length === 0 ? (
-                  <p className="py-4 text-copy-14 text-secondary">No landing pages recorded in this period.</p>
+                  <p className="report-empty">No landing pages recorded in this period.</p>
                 ) : topPagesTable.totalRows === 0 ? (
-                  <div className="flex flex-wrap items-center gap-3 py-4">
-                    <p className="text-copy-14 text-secondary">No landing pages match this filter</p>
+                  <div className="report-empty gap-3">
+                    <p>No landing pages match this filter</p>
                     {topPagesTable.hasQuery && (
                       <Button variant="outline" size="sm" onClick={() => topPagesTable.setQuery('')}>Clear filter</Button>
-                    )}
-                    {channelFilter && (
-                      <Button variant="outline" size="sm" onClick={() => setChannelFilter(null)}>Clear channel</Button>
                     )}
                   </div>
                 ) : (
@@ -1311,7 +1542,7 @@ function GaDetails({ ga, projectName, activeWindow }: { ga: GaActivity; projectN
                             <SortHeader label="Sessions" sortKey="sessions" current={pageSort.key} dir={pageSort.dir} onSort={sortPages} align="right" />
                             <SortHeader label="Organic" sortKey="organicSessions" current={pageSort.key} dir={pageSort.dir} onSort={sortPages} align="right" />
                             <SortHeader label="Direct" sortKey="directSessions" current={pageSort.key} dir={pageSort.dir} onSort={sortPages} align="right" />
-                            <PlainHeader label="Organic share" align="right" />
+                            <SortHeader label="Organic share" sortKey="organicShare" current={pageSort.key} dir={pageSort.dir} onSort={sortPages} align="right" />
                           </tr>
                         </thead>
                         <tbody>
@@ -1329,103 +1560,30 @@ function GaDetails({ ga, projectName, activeWindow }: { ga: GaActivity; projectN
                         </tbody>
                       </table>
                     </div>
-                    <DataTablePagination
-                      page={topPagesTable.page}
-                      pageSize={topPagesTable.pageSize}
-                      visibleRows={topPagesTable.rows.length}
-                      totalRows={topPagesTable.totalRows}
-                      onPageChange={topPagesTable.setPage}
-                      itemLabel={topPagesTable.hasQuery ? 'matches' : 'pages'}
-                    />
+                    {topPagesTable.totalPages > 1 && (
+                      <DataTablePagination
+                        page={topPagesTable.page}
+                        pageSize={topPagesTable.pageSize}
+                        visibleRows={topPagesTable.rows.length}
+                        totalRows={topPagesTable.totalRows}
+                        onPageChange={topPagesTable.setPage}
+                        itemLabel={topPagesTable.hasQuery ? 'matches' : 'pages'}
+                      />
+                    )}
                   </>
                 )}
-              </div>
-            )}
-
-            {landingTab === 'ai' && (
-              <div role="tabpanel" id="landing-panel-ai" aria-labelledby="landing-tab-ai">
-                {aiLandingTableView}
-              </div>
-            )}
-
-            {landingTab === 'search' && (
-              <div role="tabpanel" id="landing-panel-search" aria-labelledby="landing-tab-search">
+              </>}
+              {landingTab === 'ai' && aiLandingTableView}
+              {landingTab === 'search' && (
                 <GoogleOrganicSearchPagesPanel projectName={projectName} syncedWindow={overviewWindow} embedded />
-              </div>
-            )}
-
-            {landingTab === 'crawlers' && (
-              <div role="tabpanel" id="landing-panel-crawlers" aria-labelledby="landing-tab-crawlers">
+              )}
+              {landingTab === 'crawlers' && (
                 <AiCrawlerLandingPagesPanel projectName={projectName} window={overviewWindow} />
-              </div>
-            )}
+              )}
+            </div>
           </section>
 
-          <div className="page-section-divider" />
 
-          <section aria-labelledby="social-heading" className="scroll-mt-16">
-            <SectionHeading
-              id="social-heading"
-              title="Social"
-              tooltip={platformPerformance ? ACTIVITY_COPY.socialPlatformTooltip : ACTIVITY_COPY.socialTooltip2}
-              meta={windowLabel}
-            />
-            {platformPerformance ? (
-              <SocialPlatformSection performance={platformPerformance} />
-            ) : (
-              <>
-                <KpiRow
-                  label="Social sessions"
-                  items={[
-                    { label: 'Social sessions', value: traffic.socialSessions.toLocaleString(), detail: `${traffic.socialSharePctDisplay} of all sessions` },
-                    { label: 'Platforms', value: String(socialPlatforms.length), detail: `${traffic.socialReferrals.length} sources`, tooltip: ACTIVITY_COPY.platformsTooltip },
-                    {
-                      label: 'Paid social',
-                      value: (traffic.paidSocialSessions ?? 0).toLocaleString(),
-                      detail: `${formatPercent(traffic.paidSocialShare ?? 0)} of social`,
-                      tooltip: ACTIVITY_COPY.paidSocialTooltip,
-                    },
-                    {
-                      label: 'Top platform',
-                      value: topPlatform?.label ?? 'None',
-                      detail: topPlatform ? `${topPlatform.sessions.toLocaleString()} sessions` : undefined,
-                    },
-                  ]}
-                />
-
-                <DisclosureRows>
-                  <DisclosureRow
-                    label={ACTIVITY_COPY.socialChartLabel}
-                    meta={socialPlatforms.length > 0 ? countOf(traffic.socialSessions, 'session') : ACTIVITY_COPY.noneInPeriod}
-                  >
-                    {socialPlatforms.length > 0
-                      ? <StackedSeriesChart input={traffic.socialPlatformDaily} label={ACTIVITY_COPY.socialChartLabel} />
-                      : <p className="text-copy-14 text-secondary">{ACTIVITY_COPY.noSocial}</p>}
-                  </DisclosureRow>
-
-                  <DisclosureRow
-                    label="Social platforms"
-                    meta={socialPlatforms.length > 0
-                      ? `${countOf(socialPlatforms.length, 'platform')} · ${countOf(traffic.socialReferrals.length, 'source')}`
-                      : ACTIVITY_COPY.noneInPeriod}
-                  >
-                    {socialPlatforms.length > 0 ? (
-                      <GroupedReferralTable
-                        groups={socialPlatforms}
-                        groupLabel="Platform"
-                        caption="Social sessions by platform"
-                        childColumns={SOCIAL_SOURCE_COLUMNS}
-                        childRowKey={(row) => `${row.source}:${row.medium}:${row.channelGroup}`}
-                        renderChildCells={(row) => <SocialSourceCells row={row} />}
-                      />
-                    ) : (
-                      <p className="text-copy-14 text-secondary">{ACTIVITY_COPY.noSocial}</p>
-                    )}
-                  </DisclosureRow>
-                </DisclosureRows>
-              </>
-            )}
-          </section>
         </>
       )}
     </div>
@@ -1559,7 +1717,7 @@ export function GoogleOrganicSearchPagesPanel({
   const total = data?.total ?? null
   // GA4 reports no search data while Canonry's own Search Console data has impressions.
   const searchConsoleNotLinked = data?.searchConsoleLink?.state === 'not-linked'
-  const canSync = !isEmbed() && !isPublicDemo()
+  const canSync = useAccount().canWrite && !isEmbed() && !isPublicDemo()
 
   const content = (
     <section
@@ -1587,7 +1745,7 @@ export function GoogleOrganicSearchPagesPanel({
             <p className="mt-1 text-copy-13 tabular-nums text-secondary">
               {data?.windowStart && data.windowEnd ? (
                 <>
-                  {formatDate(data.windowStart)} to {formatDate(data.windowEnd)}
+                  {formatWindow(data.windowStart, data.windowEnd)}
                   {data.timeZone ? ` (${data.timeZone})` : ''}
                 </>
               ) : null}
@@ -1653,7 +1811,7 @@ export function GoogleOrganicSearchPagesPanel({
                   say so, or the old numbers read as current. */}
               {data.status !== 'ready' && total && data.syncedAt && (
                 <span className="text-label-14 text-secondary">
-                  {SEARCH_LANDING_COPY.previousSnapshot} {relativeTime(data.syncedAt)}.
+                  {SEARCH_LANDING_COPY.previousSnapshot} {trafficTimeAgo(data.syncedAt)}.
                 </span>
               )}
               {/* Same fix as the no-snapshot card and the CLI give. */}
@@ -1717,7 +1875,7 @@ export function GoogleOrganicSearchPagesPanel({
                     </tr>
                     {table.rows.map((row) => (
                       <tr key={row.landingPage} className="border-t border-subtle">
-                        <td className="max-w-[400px] truncate py-1.5 text-neutral" title={gaSearchLandingPageLabel(row.landingPage)}>{gaSearchLandingPageLabel(row.landingPage)}</td>
+                        <td className="h-11 max-w-[400px] truncate py-1.5 text-copy-14-strong text-primary" title={gaSearchLandingPageLabel(row.landingPage)}>{gaSearchLandingPageLabel(row.landingPage)}</td>
                         <td className="py-1.5 pl-4 text-right text-strong tabular-nums">{row.organicGoogleSearchClicks.toLocaleString()}</td>
                         <td className="py-1.5 pl-4 text-right text-secondary tabular-nums">{row.organicGoogleSearchImpressions.toLocaleString()}</td>
                         <td className="py-1.5 pl-4 text-right text-secondary tabular-nums">{formatSearchLandingCtr(row.organicGoogleSearchClickThroughRate)}</td>
@@ -1743,8 +1901,8 @@ export function GoogleOrganicSearchPagesPanel({
                 </div>
               )}
               {table.totalRows === 0 && table.hasQuery && (
-                <div className="mt-3 flex flex-wrap items-center gap-3">
-                  <p className="text-copy-14 text-secondary">
+                <div className="report-empty gap-3">
+                  <p>
                     {data.totalRows > data.rows.length
                       ? SEARCH_LANDING_COPY.noFilterMatchInLoaded(data.rows.length)
                       : SEARCH_LANDING_COPY.noFilterMatch}
@@ -1774,7 +1932,7 @@ export function GoogleOrganicSearchPagesPanel({
                 </p>
               )}
               {!embedded && data.syncedAt && (
-                <p className="mt-2 text-copy-13 text-muted">Synced {relativeTime(data.syncedAt)}</p>
+                <p className="mt-2 text-copy-13 text-muted">Synced {trafficTimeAgo(data.syncedAt)}</p>
               )}
             </>
           )}
@@ -1792,7 +1950,178 @@ export function GoogleOrganicSearchPagesPanel({
   )
 }
 
-function Ga4ConnectForm({ projectName, onConnected }: { projectName: string; onConnected: () => void }) {
+type Ga4ConnectProps = {
+  projectName: string
+  days: number
+  expectedRevision: string
+  onConnected: GaActivity['handleConnected']
+  onConflict: GaActivity['handleGaConflict']
+}
+
+function Ga4ConnectForm(props: Ga4ConnectProps) {
+  const { isAdmin } = useAccount()
+  const [google, setGoogle] = useState(false)
+  return (
+    <Card className="surface-card space-y-4 p-5">
+      <h3 className="text-heading-16 text-primary">Connect Google Analytics 4</h3>
+      {isAdmin && google ? (
+        <GoogleAnalyticsSetup {...props} onCancel={() => setGoogle(false)} />
+      ) : (
+        <Ga4ServiceAccountForm {...props} onGoogle={isAdmin ? () => setGoogle(true) : undefined} />
+      )}
+    </Card>
+  )
+}
+
+function GoogleAnalyticsSetup({ projectName, days, onConnected, onConflict, onCancel }: Ga4ConnectProps & { onCancel: () => void }) {
+  const [stage, setStage] = useState<'checking' | 'missing' | 'ready' | 'authorizing' | 'granted' | 'failed'>('checking')
+  const [properties, setProperties] = useState<GA4PropertySummaryDto[] | null>(null)
+  const [grantRevision, setGrantRevision] = useState<string>()
+  const [propertyId, setPropertyId] = useState('')
+  const [listing, setListing] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const queryClient = useQueryClient()
+  const revision = useRef(0)
+
+  const checkGrant = useCallback(async () => {
+    const request = ++revision.current
+    setStage('checking')
+    setError(null)
+    setProperties(null)
+    setPropertyId('')
+    setGrantRevision(undefined)
+    try {
+      // Signing in rotates the grant, so review it again before offering a property.
+      const [connections, reviewed] = await Promise.all([fetchGoogleConnections(projectName), fetchGaStatus(projectName)])
+      if (revision.current !== request) return
+      const grant = connections.find(item => item.connectionType === 'ga4')
+      if (reviewed.connected || grant?.propertyId || !reviewed.revision) {
+        await onConflict()
+        return
+      }
+      setGrantRevision(reviewed.revision)
+      setStage(grant ? 'granted' : 'ready')
+    } catch (cause) {
+      if (revision.current !== request) return
+      setError(describeError(cause))
+      setStage('failed')
+    }
+  }, [projectName, onConflict])
+
+  useEffect(() => {
+    void checkGrant()
+    return () => { revision.current += 1 }
+  }, [checkGrant])
+
+  async function authorize() {
+    setStage('authorizing')
+    setError(null)
+    const request = revision.current
+    try {
+      await startGoogleOAuthPopup(projectName, 'ga4', () => {
+        void invalidateProjectQueryDomain(queryClient, 'google')
+        if (request === revision.current) void checkGrant()
+      })
+    } catch (cause) {
+      if (extractApiErrorInfo(cause).details?.reason === 'google-oauth-not-configured') {
+        setStage('missing')
+        return
+      }
+      setError(describeError(cause))
+      setStage('failed')
+    }
+  }
+
+  async function listProperties() {
+    setListing(true)
+    setError(null)
+    setProperties(null)
+    setPropertyId('')
+    try {
+      setProperties((await fetchGaProperties(projectName)).properties)
+    } catch (cause) {
+      if (extractApiErrorInfo(cause).details?.reason === 'google-oauth-not-configured') {
+        setStage('missing')
+        return
+      }
+      setError(describeError(cause))
+    } finally {
+      setListing(false)
+    }
+  }
+
+  async function connect() {
+    const id = propertyId.trim()
+    if (!/^\d+$/.test(id) || stage !== 'granted' || !grantRevision || saving || listing) return
+    setSaving(true)
+    setError(null)
+    try {
+      await connectGa(projectName, { propertyId: id, expectedRevision: grantRevision })
+      await onConnected(id, 'oauth')
+    } catch (cause) {
+      if (extractApiErrorInfo(cause).details?.reason === 'ga4-connection-changed') {
+        await onConflict()
+        return
+      }
+      if (extractApiErrorInfo(cause).details?.reason === 'google-oauth-not-configured') {
+        setStage('missing')
+        return
+      }
+      setError(describeError(cause))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const busy = saving || listing || stage === 'authorizing'
+  return (
+    <div className="space-y-3">
+      {stage === 'checking' && <p role="status" className="text-copy-14 text-secondary">Checking Google access…</p>}
+      {stage === 'missing' && <p className="text-copy-14 text-secondary">
+        Configure the shared Google OAuth app in <Link to="/settings" hash="google" className="text-link hover:underline">Settings</Link> or ask your host to enable it.
+      </p>}
+      {stage === 'authorizing' && <p role="status" className="text-copy-14 text-secondary">Finish Google sign-in in the popup.</p>}
+      {stage === 'failed' && <Button size="sm" variant="outline" onClick={asyncHandler(checkGrant)}>Retry connection check</Button>}
+      {(stage === 'ready' || stage === 'granted') && <>
+        <p className="max-w-prose text-copy-14 text-secondary">Projects on this domain share Google access and the selected GA4 property. Changing the property clears their saved GA4 reports unless they use a service account.</p>
+        <div className="flex flex-wrap gap-2">
+          {stage === 'granted' && <Button size="sm" variant="outline" disabled={busy} onClick={asyncHandler(listProperties)}>
+            {listing ? 'Loading properties…' : 'List properties'}
+          </Button>}
+          <Button size="sm" variant="outline" disabled={busy} onClick={asyncHandler(authorize)}>
+            {stage === 'granted' ? 'Reconnect Google account' : 'Sign in with Google'}
+          </Button>
+        </div>
+        {stage === 'granted' && <>
+          {properties?.length === 0 && <p className="text-copy-14 text-secondary">No properties found. Check the Google account or enter a property ID.</p>}
+          {properties && properties.length > 0 && (
+            <label className="block text-label-14 text-heading">Google Analytics property
+              <select className="setup-input mt-1 w-full" disabled={busy}
+                value={properties.some(item => item.propertyId === propertyId) ? propertyId : ''}
+                onChange={event => setPropertyId(event.target.value)}>
+                <option value="">Choose a property</option>
+                {properties.map(item => <option key={item.propertyId} value={item.propertyId}>{item.accountName} · {item.displayName} ({item.propertyId})</option>)}
+              </select>
+            </label>
+          )}
+          <label className="block text-label-14 text-heading">GA4 Property ID
+            <input className="setup-input mt-1 w-full" inputMode="numeric" placeholder="e.g. 123456789"
+              disabled={busy} value={propertyId} onChange={event => setPropertyId(event.target.value)} />
+          </label>
+          <p className="text-copy-13 text-secondary">Use the numeric ID in GA4 property settings. Connecting verifies access and syncs {days} days.</p>
+          <Button size="sm" disabled={busy || !/^\d+$/.test(propertyId.trim())} onClick={asyncHandler(connect)}>
+            {saving ? 'Connecting & syncing…' : 'Connect GA4'}
+          </Button>
+        </>}
+      </>}
+      {error && <p className="text-copy-14 text-negative" role="alert">{error}</p>}
+      <Button size="sm" variant="ghost" disabled={busy} onClick={onCancel}>Use a service account</Button>
+    </div>
+  )
+}
+
+function Ga4ServiceAccountForm({ projectName, days, expectedRevision, onConnected, onConflict, onGoogle }: Ga4ConnectProps & { onGoogle?: () => void }) {
   const [propertyId, setPropertyId] = useState('')
   const [fileName, setFileName] = useState<string | null>(null)
   const [keyJson, setKeyJson] = useState<string | null>(null)
@@ -1804,9 +2133,11 @@ function Ga4ConnectForm({ projectName, onConnected }: { projectName: string; onC
     const file = e.target.files?.[0]
     if (!file) return
     setError(null)
+    setKeyJson(null)
     setFileName(file.name)
     const reader = new FileReader()
     reader.onload = () => {
+      if (fileInputRef.current?.files?.[0] !== file) return
       const text = reader.result as string
       try {
         const parsed = JSON.parse(text) as { client_email?: string; private_key?: string }
@@ -1822,6 +2153,7 @@ function Ga4ConnectForm({ projectName, onConnected }: { projectName: string; onC
       }
     }
     reader.onerror = () => {
+      if (fileInputRef.current?.files?.[0] !== file) return
       setError('Failed to read file.')
       setKeyJson(null)
     }
@@ -1840,30 +2172,23 @@ function Ga4ConnectForm({ projectName, onConnected }: { projectName: string; onC
     }
     setConnecting(true)
     try {
-      await connectGa(projectName, { propertyId: propertyId.trim(), keyJson })
-      // Trigger an initial sync so the user sees data immediately
-      try {
-        await triggerGaSync(projectName)
-      } catch {
-        // Sync failure is non-fatal — the connection succeeded and user can retry
-      }
-      onConnected()
+      await connectGa(projectName, { propertyId: propertyId.trim(), keyJson, expectedRevision })
+      await onConnected(propertyId.trim(), 'service-account')
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to connect GA4')
+      if (extractApiErrorInfo(err).details?.reason === 'ga4-connection-changed') await onConflict()
+      else setError(describeError(err))
     } finally {
       setConnecting(false)
     }
   }
 
   return (
-    <Card className="surface-card p-6">
-      <h3 className="text-heading-16 text-primary mb-1">Connect Google Analytics 4</h3>
-      <p className="text-copy-14 text-secondary mb-5">
-        Connect a GA4 property to see traffic data for this project. You'll need a service account key file from Google Cloud Console.
-      </p>
+    <div>
+      {onGoogle && <Button type="button" size="sm" className="mb-4" disabled={connecting} onClick={onGoogle}>Connect with Google</Button>}
+      <p className="mb-4 text-copy-14 text-secondary">Use a service account key to verify this property and sync {days} days.</p>
 
       {error && (
-        <div className="mb-4 px-4 py-2 rounded-md bg-negative-900/20 border border-negative-800/60 text-label-14 text-negative">
+        <div role="alert" className="mb-4 px-4 py-2 rounded-md bg-negative-900/20 border border-negative-800/60 text-label-14 text-negative">
           {error}
         </div>
       )}
@@ -1876,12 +2201,14 @@ function Ga4ConnectForm({ projectName, onConnected }: { projectName: string; onC
         <input
           id="ga4-property-id"
           type="text"
+          disabled={connecting}
+          inputMode="numeric"
           placeholder="e.g. 123456789"
           value={propertyId}
           onChange={(e) => setPropertyId(e.target.value)}
-          className="w-full rounded-md bg-bg-elevated/60 border border-default px-3 py-2 text-label-14 text-strong placeholder-mono-400 focus:outline-none focus:ring-1 focus:ring-mono-600"
+          className="setup-input w-full"
         />
-        <p className="mt-1 text-copy-13 text-muted">
+        <p className="mt-1 text-copy-13 text-secondary">
           Find this in GA4 → Admin → Property Settings. It's a numeric ID, not the Measurement ID (G-XXXXXX).
         </p>
       </div>
@@ -1894,12 +2221,14 @@ function Ga4ConnectForm({ projectName, onConnected }: { projectName: string; onC
         <input
           ref={fileInputRef}
           type="file"
+          disabled={connecting}
           accept=".json,application/json"
           onChange={handleFileSelect}
           className="hidden"
         />
         <button
           type="button"
+          disabled={connecting}
           onClick={() => fileInputRef.current?.click()}
           className="flex items-center gap-2 w-full rounded-md bg-bg-elevated/60 border border-default border-dashed px-4 py-3 text-button-14 text-secondary hover:border-mono-600 hover:text-neutral transition-colors cursor-pointer"
         >
@@ -1910,7 +2239,7 @@ function Ga4ConnectForm({ projectName, onConnected }: { projectName: string; onC
             <span>Upload .json key file</span>
           )}
         </button>
-        <p className="mt-1 text-copy-13 text-muted">
+        <p className="mt-1 text-copy-13 text-secondary">
           Download from Google Cloud Console → IAM & Admin → Service Accounts → Keys → Add Key → JSON.
           The service account must have <span className="text-secondary">Viewer</span> access on the GA4 property.
         </p>
@@ -1920,12 +2249,12 @@ function Ga4ConnectForm({ projectName, onConnected }: { projectName: string; onC
       <Button
         variant="default"
         size="sm"
-        disabled={connecting || !propertyId.trim() || !keyJson}
+        disabled={connecting || !/^\d+$/.test(propertyId.trim()) || !keyJson}
         onClick={asyncHandler(handleConnect)}
       >
         {connecting ? 'Connecting & syncing…' : 'Connect GA4'}
       </Button>
-    </Card>
+    </div>
   )
 }
 
@@ -1948,13 +2277,13 @@ function LandingPageRow({
   return (
     <Fragment>
       <tr className={`border-t border-subtle ${expanded ? 'bg-surface-subtle' : 'hover:bg-surface-hover/50'}`}>
-        <td className="max-w-[420px] py-1.5 pr-3 text-strong">
+        <td className="h-11 max-w-[420px] py-1.5 pr-3 text-copy-14-strong text-primary">
           <button
             type="button"
             aria-expanded={expanded}
             aria-controls={detailsId}
             onClick={onToggle}
-            className="flex w-full cursor-pointer items-center gap-1.5 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400"
+            className="flex min-h-8 w-full cursor-pointer items-center gap-1.5 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400 pointer-coarse:min-h-11"
           >
             {expanded
               ? <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 text-muted" />
@@ -2072,7 +2401,11 @@ function LandingPageSourcesPanel({
   )
 }
 
-/** Server-observed AI crawler paths and AI referral landing paths from `/traffic/analytics`. */
+/**
+ * Server-observed crawler paths and AI referral landing paths from `/traffic/analytics`.
+ * Its crawled paths count every known crawler, search engines included, so the
+ * copy never calls them AI crawlers (the same rule as the All crawlers total).
+ */
 function AiCrawlerLandingPagesPanel({
   projectName,
   window,
@@ -2092,12 +2425,12 @@ function AiCrawlerLandingPagesPanel({
   })
 
   if (query.isPending) {
-    return <p className="py-4 text-copy-14 text-secondary">Loading AI crawler pages…</p>
+    return <p className="py-4 text-copy-14 text-secondary">Loading crawled pages…</p>
   }
   if (query.isError) {
     return (
       <div role="alert" className="flex flex-wrap items-center gap-3 rounded-md border border-negative-800/60 bg-negative-900/20 px-4 py-2 text-label-14 text-negative">
-        <span>Could not load AI crawler activity.</span>
+        <span>Could not load crawler activity.</span>
         <Button variant="outline" size="sm" onClick={() => { void query.refetch() }}>Retry</Button>
       </div>
     )
@@ -2106,7 +2439,7 @@ function AiCrawlerLandingPagesPanel({
   if (!activity) {
     return (
       <p className="py-4 text-copy-14 text-secondary">
-        No server-side traffic source connected yet. Connect a traffic source to see which pages AI crawlers fetch.
+        No server-side traffic source connected yet. Connect a traffic source to see which pages crawlers fetch.
       </p>
     )
   }
@@ -2115,7 +2448,7 @@ function AiCrawlerLandingPagesPanel({
   if (crawled.length === 0 && referrals.length === 0) {
     return (
       <p className="py-4 text-copy-14 text-secondary">
-        No AI crawler hits or server-observed AI referral landings recorded in the last {period} days.
+        No crawler hits or server-observed AI referral landings recorded in the last {period} days.
       </p>
     )
   }
@@ -2125,11 +2458,11 @@ function AiCrawlerLandingPagesPanel({
       {crawled.length > 0 && (
         <div>
           <div className="mb-2 flex items-center gap-1.5">
-            <h3 className="text-heading-14 text-primary">Most crawled pages by AI bots</h3>
-            <InfoTooltip text="Top paths fetched by AI crawlers from your server traffic logs in this period. Verified hits match published operator IP ranges; unverified hits identify as an AI crawler without IP confirmation." />
+            <h3 className="text-heading-14 text-primary">Most crawled pages</h3>
+            <InfoTooltip text="Top paths fetched by every known crawler, AI and search engines alike, from your server traffic logs in this period. Verified hits match published operator IP ranges; unverified hits identify as a crawler without IP confirmation." />
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[36rem] text-label-14" aria-label="Most crawled pages by AI bots">
+            <table className="w-full min-w-[36rem] text-label-14" aria-label="Most crawled pages">
               <thead>
                 <tr className="border-b border-default">
                   <PlainHeader label="Path" align="left" />
@@ -2141,7 +2474,7 @@ function AiCrawlerLandingPagesPanel({
               <tbody>
                 {crawled.map((row) => (
                   <tr key={row.path} className="border-t border-subtle">
-                    <td className="max-w-[420px] py-1.5 pr-3 text-strong">
+                    <td className="h-11 max-w-[420px] py-1.5 pr-3 text-copy-14-strong text-primary">
                       <MiddleTruncatedText value={row.path} className="whitespace-nowrap" />
                     </td>
                     <td className="py-1.5 pl-4 text-right tabular-nums text-primary">{row.verifiedHits.toLocaleString()}</td>
@@ -2173,7 +2506,7 @@ function AiCrawlerLandingPagesPanel({
               <tbody>
                 {referrals.map((row) => (
                   <tr key={row.path} className="border-t border-subtle">
-                    <td className="max-w-[420px] py-1.5 pr-3 text-strong">
+                    <td className="h-11 max-w-[420px] py-1.5 pr-3 text-copy-14-strong text-primary">
                       <MiddleTruncatedText value={row.path} className="whitespace-nowrap" />
                     </td>
                     <td className="py-1.5 pl-4 text-right tabular-nums text-primary">{row.arrivals.toLocaleString()}</td>
@@ -2192,14 +2525,34 @@ function AiCrawlerLandingPagesPanel({
 function AiReferralLandingPageRow({ row }: { row: ApiGaTrafficAiLandingPage }) {
   return (
     <tr className="border-t border-subtle">
-      <td className="max-w-[400px] py-1.5 pr-3 text-strong">
+      <td className="h-11 max-w-[400px] py-1.5 pr-3 text-copy-14-strong text-primary">
         <MiddleTruncatedText value={row.landingPage} className="whitespace-nowrap" />
       </td>
-      <td className="max-w-[220px] truncate py-1.5 pr-3 text-secondary" title={row.source}>{row.source}</td>
-      <td className="py-1.5 pr-3 text-secondary" title={DIMENSION_TOOLTIPS[row.sourceDimension] ?? ''}>
+      <td className="max-w-[220px] truncate py-1.5 pr-3 text-label-13 text-secondary" title={row.source}>{row.source}</td>
+      <td className="py-1.5 pr-3 text-label-13 text-secondary" title={DIMENSION_TOOLTIPS[row.sourceDimension] ?? ''}>
         {DIMENSION_LABELS[row.sourceDimension] ?? row.sourceDimension}
       </td>
       <td className="py-1.5 pl-4 text-right text-primary tabular-nums">{row.sessions.toLocaleString()}</td>
     </tr>
+  )
+}
+
+export function Ga4Management({ projectName, window }: { projectName: string; window?: unknown }) {
+  return <ProjectAnalyticsSettings key={projectName} projectName={projectName} initialWindow={isGaOverviewWindow(window) ? window : '30d'} />
+}
+
+function ProjectAnalyticsSettings({ projectName, initialWindow }: { projectName: string; initialWindow: GaOverviewWindow }) {
+  const [range, setRange] = useState<GaOverviewWindow>(initialWindow)
+  const ga = useGaActivity(projectName, range, true)
+  const canManage = useAccount().canWrite && !isEmbed() && !isPublicDemo()
+  return (
+    <div className="space-y-3">
+      {canManage && <div className="flex flex-wrap items-center gap-3">
+        <span className="text-label-14 text-secondary">GA4 sync period</span>
+        <MetricsWindowPicker windows={TRAFFIC_WINDOWS} value={range} onChange={setRange}
+          disabled={ga.syncing || ga.disconnecting} label="GA4 sync period" />
+      </div>}
+      <GaOverview ga={ga} projectName={projectName} settingsOnly />
+    </div>
   )
 }

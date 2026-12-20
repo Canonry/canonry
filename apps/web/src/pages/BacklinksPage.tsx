@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Download, ExternalLink, Play, Trash2, AlertTriangle } from 'lucide-react'
 import { Button } from '../components/ui/button.js'
 import { Card } from '../components/ui/card.js'
+import { useAccount } from '../contexts/account-context.js'
 import { Hint } from '../components/shared/Hint.js'
 import { ToneBadge } from '../components/shared/ToneBadge.js'
 import { asyncHandler } from '../lib/async-handler.js'
@@ -13,6 +14,7 @@ import {
   fetchReleaseSyncs,
   installBacklinks,
   isEmbed,
+  isPublicDemo,
   pruneCachedRelease,
   triggerReleaseSync,
   ApiError,
@@ -59,6 +61,8 @@ function syncStatusTone(status: CcReleaseSyncDto['status']): 'positive' | 'cauti
 }
 
 export function BacklinksPage() {
+  const { canWrite, isAdmin } = useAccount()
+  const canManage = canWrite && isAdmin && !isEmbed() && !isPublicDemo()
   const [status, setStatus] = useState<BacklinksInstallStatusDto | null>(null)
   const [latest, setLatest] = useState<CcReleaseSyncDto | null>(null)
   const [history, setHistory] = useState<CcReleaseSyncDto[]>([])
@@ -181,27 +185,29 @@ export function BacklinksPage() {
           <div>
             <h2>Backlink source</h2>
           </div>
-          {status?.duckdbInstalled ? (
+          {loading ? null : !status ? <ToneBadge tone="neutral">Unavailable</ToneBadge> : status.duckdbInstalled ? (
             <ToneBadge tone="positive">Installed</ToneBadge>
           ) : (
             <ToneBadge tone="caution">Not installed</ToneBadge>
           )}
         </div>
-        <Card className="surface-card p-4">
+        <div className="py-2">
           {loading ? (
             <p className="text-copy-14 text-muted">Checking…</p>
-          ) : status?.duckdbInstalled ? (
+          ) : !status ? (
+            <Button type="button" variant="outline" size="sm" onClick={asyncHandler(reload)}>Retry</Button>
+          ) : status.duckdbInstalled ? (
             <p className="text-copy-14 text-secondary">Ready to sync a Common Crawl release.</p>
           ) : (
-            <div className="flex items-center justify-between gap-4">
-              <p className="text-copy-14 text-secondary">Install the local query engine to enable release syncs.</p>
-              {!isEmbed() && <Button type="button" size="sm" disabled={installing} onClick={asyncHandler(handleInstall)}><Download className="h-4 w-4 mr-1.5" aria-hidden />{installing ? 'Installing…' : 'Install DuckDB'}</Button>}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-copy-14 text-secondary">{canManage ? 'Install the local query engine to enable release syncs.' : 'An administrator needs to install the local query engine.'}</p>
+              {canManage && <Button type="button" size="sm" disabled={installing} onClick={asyncHandler(handleInstall)}><Download className="h-4 w-4 mr-1.5" aria-hidden />{installing ? 'Installing…' : 'Install DuckDB'}</Button>}
             </div>
           )}
-        </Card>
+        </div>
       </section>
 
-      <section className="page-section">
+      <section className="page-section-divider">
         <div className="section-head section-head-inline">
           <div>
             <h2 className="flex items-center gap-2">
@@ -266,7 +272,7 @@ export function BacklinksPage() {
             </div>
           )}
           <div className="space-y-3">
-            <div className="flex items-start justify-between gap-3 mb-3">
+            <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
               <div>
                 <p className="text-label-12 normal-case text-muted">
                   Auto-detected release
@@ -280,7 +286,7 @@ export function BacklinksPage() {
                   </p>
                 ) : (
                   <p className="text-copy-14 text-muted mt-0.5">
-                    {loading ? 'Checking Common Crawl…' : 'Could not find a release. Choose one below.'}
+                    {loading ? 'Checking Common Crawl…' : 'Could not detect a release.'}
                   </p>
                 )}
                 <a
@@ -293,12 +299,12 @@ export function BacklinksPage() {
                   <ExternalLink className="h-3 w-3" aria-hidden />
                 </a>
               </div>
-              {!isEmbed() && (
+              {canManage && (loading || status?.duckdbInstalled) && (
                 <div className="flex items-center gap-2 shrink-0">
                   <Button
                     type="button"
                     size="sm"
-                    disabled={syncing || !status?.duckdbInstalled || (!latestAvailable && !releaseInput.trim())}
+                    disabled={loading || syncing || !status?.duckdbInstalled || (!latestAvailable && !releaseInput.trim())}
                     onClick={asyncHandler(handleSync)}
                   >
                     <Play className="h-4 w-4 mr-1.5" aria-hidden />
@@ -316,7 +322,7 @@ export function BacklinksPage() {
                 </div>
               )}
             </div>
-            {isEmbed() ? null : !showOverride ? (
+            {!canManage || !status?.duckdbInstalled ? null : !showOverride ? (
               <button
                 type="button"
                 className="text-button-14 text-secondary hover:text-neutral focus:text-neutral focus:outline-none focus-visible:ring-1 focus-visible:ring-mono-500 rounded"
@@ -347,9 +353,6 @@ export function BacklinksPage() {
               </div>
             )}
           </div>
-          {!status?.duckdbInstalled && (
-            <p className="text-copy-14 text-secondary mt-2">Install DuckDB first to enable sync.</p>
-          )}
         </div>
       </section>
 
@@ -365,7 +368,7 @@ export function BacklinksPage() {
                 <th className="px-4 py-2 text-label-12-strong">Sync status</th>
                 <th className="px-4 py-2 text-right text-label-12-strong">Size</th>
                 <th className="px-4 py-2 text-label-12-strong">Last used</th>
-                {!isEmbed() && <th className="px-4 py-2 text-label-12-strong sr-only">Actions</th>}
+                {canManage && <th className="px-4 py-2 text-label-12-strong sr-only">Actions</th>}
               </tr>
             </thead>
             <tbody>
@@ -381,7 +384,7 @@ export function BacklinksPage() {
                   </td>
                   <td className="px-4 py-2 text-right text-secondary tabular-nums">{formatBytes(row.bytes)}</td>
                   <td className="px-4 py-2 text-secondary">{relativeTime(row.lastUsedAt)}</td>
-                  {!isEmbed() && (
+                  {canManage && (
                     <td className="px-4 py-2 text-right">
                       <div className="inline-flex items-center gap-1">
                         <Button type="button" variant="outline" size="sm" onClick={() => { void handlePrune(row.release) }}>
@@ -397,7 +400,7 @@ export function BacklinksPage() {
                 </tr>
               ))}
               {cached.length === 0 && (
-                <tr><td className="px-4 py-4 text-label-14 text-muted" colSpan={isEmbed() ? 4 : 5}>
+                <tr><td className="px-4 py-4 text-label-14 text-muted" colSpan={canManage ? 5 : 4}>
                   No cached releases on this machine. If you ran a sync from a different machine (or deleted the cache), the backlink data is still in the database — but you&rsquo;ll need to re-sync a release to run new extracts.
                 </td></tr>
               )}
@@ -415,7 +418,7 @@ export function BacklinksPage() {
                 <h2>Past release syncs</h2>
             </div>
           </div>
-          <Card className="surface-card overflow-hidden">
+          <div className="material-base overflow-x-auto">
             <table className="w-full text-label-14">
               <thead>
                 <tr className="border-b border-base text-left text-label-12 normal-case text-faint">
@@ -438,7 +441,7 @@ export function BacklinksPage() {
                 ))}
               </tbody>
             </table>
-          </Card>
+          </div>
         </section>
       )}
     </div>

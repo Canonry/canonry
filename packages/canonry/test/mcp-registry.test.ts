@@ -1379,6 +1379,12 @@ describe('MCP tool registry', () => {
       request: { queries: ['alpha'] },
     })
     expect(() => queriesTool!.inputSchema.parse({ project: 'acme', request: { queries: ['  '] } })).toThrow()
+    const replace = canonryMcpTools.find(candidate => candidate.name === 'canonry_queries_replace')!
+    const legacy = { project: 'acme', request: { queries: ['alpha'] } }
+    expect(replace.inputSchema.parse(legacy)).toEqual(legacy)
+    // A misspelled or misplaced precondition must never become an unconditional write.
+    expect(() => replace.inputSchema.parse({ ...legacy, expectedQueries: [] })).toThrow()
+    expect(() => replace.inputSchema.parse({ project: 'acme', request: { queries: ['alpha'], expectedQueries: [] } })).toThrow()
     expect(keywordsTool!.inputSchema.parse({ project: 'acme', request: { keywords: [' alpha '] } })).toEqual({
       project: 'acme',
       request: { keywords: ['alpha'] },

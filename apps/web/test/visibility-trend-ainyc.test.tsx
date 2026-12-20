@@ -63,7 +63,7 @@ function renderAinyc(window: 'all' | '7d' = 'all', props: { sweepTimes?: readonl
   })
   onTestFinished(restore)
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
+  const page = render(
     <QueryClientProvider client={queryClient}>
       <VisibilityTrendSection
         projectName="ainyc"
@@ -74,6 +74,8 @@ function renderAinyc(window: 'all' | '7d' = 'all', props: { sweepTimes?: readonl
       />
     </QueryClientProvider>,
   )
+  fireEvent.change(screen.getByRole('combobox', { name: 'Metric' }), { target: { value: 'mentioned' } })
+  return page
 }
 
 function trendCard(): HTMLElement {
@@ -110,7 +112,7 @@ test('reads 25.0% of 100 answers on Sep 29, with its change qualified in view an
   const legend = await screen.findByRole('list', { name: 'Engines' })
   const card = trendCard()
   expect(within(card).getByText('AI answers over time')).toBeTruthy()
-  expect(card.querySelector('.av-card-meta')?.textContent).toBe('Sep 29 · 2 checks')
+  expect(card.querySelector('.av-card-meta')?.textContent).toBe('Latest point · Sep 29 · 2 checks')
   expect(within(card).getByRole('button', {
     name: 'Mentioned = share of answers that name you. Cited = share that link to your site. Mention share = your share of tracked-brand mentions in non-brand answers.',
   })).toBeTruthy()
@@ -142,19 +144,19 @@ test('reads 25.0% of 100 answers on Sep 29, with its change qualified in view an
   expect(screen.queryByText(/Query set changed/)).toBeNull()
 
   // The window picker reads in words, as the other cards' window controls do.
-  expect(within(screen.getByRole('radiogroup', { name: 'Time window' })).getAllByRole('radio').map(radio => radio.textContent))
-    .toEqual(['7 days', '30 days', '90 days', 'All'])
+  expect(within(screen.getByRole('combobox', { name: 'Time window' })).getAllByRole('option').map(option => option.textContent))
+    .toEqual(['Last 7 days', 'Last 30 days', 'Last 90 days', 'All time'])
 })
 
 test('qualifies the Cited change too, and keeps mention share\'s plain because only branded queries were added', async () => {
   renderAinyc()
   await screen.findByRole('list', { name: 'Engines' })
 
-  act(() => { fireEvent.click(screen.getByRole('radio', { name: 'Cited' })) })
+  act(() => { fireEvent.change(screen.getByRole('combobox', { name: 'Metric' }), { target: { value: 'cited' } }) })
   expect(readout()).toEqual({ value: '27.0%', change: 'up 7.0 points', caveat: THREE_ADDED })
   expect(bullets(trendCard().querySelector(':scope > details.av-details'))[0]).toBe('Latest point: 27 of 100 answers')
 
-  act(() => { fireEvent.click(screen.getByRole('radio', { name: 'Mention share' })) })
+  act(() => { fireEvent.change(screen.getByRole('combobox', { name: 'Metric' }), { target: { value: 'mentionShare' } }) })
   expect(document.querySelector('.visibility-trend-current-label')?.textContent).toBe('Mention share in non-brand answers')
   expect(readout()).toEqual({ value: '31.7%', change: 'down 2.9 points', caveat: null })
   expect(bullets(trendCard().querySelector(':scope > details.av-details'))).toEqual(['Latest point: 13 of 41 tracked-brand mentions', 'Base: Mar 13 to Apr 8 point'])
@@ -196,7 +198,7 @@ test('collapses What changed to one line and opens a table by engine, newest fir
   // fast is a Perplexity preset: its served model is the preset working, so no
   // amber row, and the preset's own answer model is named on its row.
   expect(within(changes).getByRole('button', { name: 'Preset picks its own model. Answered with GPT-6 Luna (was sonar).' })).toBeTruthy()
-  expect(screen.queryByRole('list', { name: 'Model substitutions' })).toBeNull()
+  expect(screen.queryByText(/Model substitutions/, { selector: 'summary' })).toBeNull()
 
   // Stored keys are lowercase; Details names the queries as they were written,
   // then what every engine last answered with, as the old model list did.
@@ -214,7 +216,7 @@ test('dates every model change "on or before" Sep 29 on 7 days, bounded by the J
   renderAinyc('7d', {})
   await screen.findByRole('list', { name: 'Engines' })
 
-  expect(trendCard().querySelector('.av-card-meta')?.textContent).toBe('Sep 29 · 2 checks')
+  expect(trendCard().querySelector('.av-card-meta')?.textContent).toBe('Latest point · Sep 29 · 2 checks')
   // One point: no change figure to withhold, but the point still mixes two query sets.
   expect(bullets(trendCard().querySelector(':scope > details.av-details'))).toEqual([
     'Latest point: 25 of 100 answers',
@@ -243,7 +245,7 @@ test('dates every model change "on or before" Sep 29 on 7 days, bounded by the J
 
   // Mention share reads non-brand answers only, which the branded additions
   // left alone: Details holds its base and no mix.
-  act(() => { fireEvent.click(screen.getByRole('radio', { name: 'Mention share' })) })
+  act(() => { fireEvent.change(screen.getByRole('combobox', { name: 'Metric' }), { target: { value: 'mentionShare' } }) })
   expect(bullets(trendCard().querySelector(':scope > details.av-details'))).toEqual(['Latest point: 13 of 41 tracked-brand mentions'])
 })
 
@@ -286,7 +288,7 @@ test('mention share names its class in the headline and tooltip, and the tooltip
   tooltip.current = { active: true, label: metrics.buckets.at(-1)!.startDate, payload: [] }
   renderAinyc()
   await screen.findByRole('list', { name: 'Engines' })
-  act(() => { fireEvent.click(screen.getByRole('radio', { name: 'Mention share' })) })
+  act(() => { fireEvent.change(screen.getByRole('combobox', { name: 'Metric' }), { target: { value: 'mentionShare' } }) })
 
   expect(document.querySelector('.visibility-trend-current-label')?.textContent).toBe('Mention share in non-brand answers')
   const bucket = metrics.buckets.at(-1)!.mentionShare

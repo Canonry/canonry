@@ -5,7 +5,8 @@
  * Do not use custom SVG charts, Chart.js, Highcharts, D3, or any other
  * charting library. See apps/web/AGENTS.md "Charting and graph rendering".
  */
-import type { CSSProperties } from 'react'
+import { formatPercent, RatioUnits, type RatioUnit } from '@canonry/canonry-contracts'
+import { useId, type CSSProperties } from 'react'
 import {
   Area,
   Bar,
@@ -13,9 +14,13 @@ import {
   CartesianGrid,
   Cell,
   ComposedChart,
+  Dot,
+  type DotItemDotProps,
   LabelList,
   Legend,
   Line,
+  Pie,
+  PieChart,
   ReferenceArea,
   ReferenceLine,
   ResponsiveContainer,
@@ -23,7 +28,18 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import type { ObservedInstant } from '../../lib/format-helpers.js'
+import { formatSweepDay, formatSweepInstant, type ObservedInstant } from '../../lib/format-helpers.js'
+
+/** Why a check can't be compared with the one before, in the words the hover box uses. */
+const CONTINUITY_REASONS: Record<string, string> = {
+  'model-changed': 'New AI models',
+  'definition-changed': 'Queries changed',
+  'legacy-unknown': 'Older check without its setup',
+}
+
+function continuityReason(continuity: string): string {
+  return CONTINUITY_REASONS[continuity] ?? 'Setup changed'
+}
 
 // Re-export Recharts components that pages may need directly
 export {
@@ -36,6 +52,8 @@ export {
   LabelList,
   Legend,
   Line,
+  Pie,
+  PieChart,
   ReferenceArea,
   ReferenceLine,
   RechartsTooltip,
@@ -51,7 +69,7 @@ export const CHART_TOOLTIP_STYLE: {
   itemStyle: CSSProperties
 } = {
   contentStyle: {
-    backgroundColor: 'var(--chart-tooltip-bg, #0a0a0a)',
+    backgroundColor: 'var(--chart-tooltip-bg, #0b0e12)',
     border: 'none',
     borderRadius: 'var(--radius-material-tooltip)',
     boxShadow: 'var(--shadow-material-tooltip)',
@@ -170,27 +188,33 @@ function calendarParts(value: string): { year: number; month: number; day: numbe
 }
 
 /**
- * Format a CALENDAR DATE for chart tooltips (e.g. "Mar 15, 2026"). No timezone
- * is applied, so the day rendered is always the day written in the string.
+ * Format a CALENDAR DATE for chart tooltips and range ends: "Mar 15", with the
+ * year only outside the viewer's current one ("Mar 15, 2025"). No timezone is
+ * applied, so the day rendered is always the day written in the string. One
+ * argument only: it is passed straight to Recharts as a label formatter.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function formatChartDateLabel(value: any): string {
   const raw = String(value)
   const parts = calendarParts(raw)
   if (!parts) return raw
-  return new Date(Date.UTC(parts.year, parts.month - 1, parts.day)).toLocaleDateString(undefined, {
+  return new Date(Date.UTC(parts.year, parts.month - 1, parts.day)).toLocaleDateString('en-US', {
     timeZone: 'UTC',
     month: 'short',
     day: 'numeric',
-    year: 'numeric',
+    ...(parts.year === new Date().getFullYear() ? {} : { year: 'numeric' }),
   })
 }
 
-/** Format a CALENDAR DATE as a compact axis tick (e.g. "3/15"). No timezone applied. */
+/** Format a CALENDAR DATE as a compact axis tick ("Mar 15"). No timezone applied. */
 export function formatChartDateTick(value: string): string {
   const parts = calendarParts(String(value))
   if (!parts) return String(value)
-  return `${parts.month}/${parts.day}`
+  return new Date(Date.UTC(parts.year, parts.month - 1, parts.day)).toLocaleDateString('en-US', {
+    timeZone: 'UTC',
+    month: 'short',
+    day: 'numeric',
+  })
 }
 
 /**
@@ -200,21 +224,24 @@ export function formatChartDateTick(value: string): string {
 export function formatChartDateMonthDay(value: string): string {
   const parts = calendarParts(String(value))
   if (!parts) return String(value)
-  return new Date(Date.UTC(parts.year, parts.month - 1, parts.day)).toLocaleDateString(undefined, {
+  return new Date(Date.UTC(parts.year, parts.month - 1, parts.day)).toLocaleDateString('en-US', {
     timeZone: 'UTC',
     month: 'short',
     day: 'numeric',
   })
 }
 
-/** Format a real instant in the VIEWER's timezone (07-20T01:52Z reads "Jul 19, 2026" in New York). */
+/**
+ * Format a real instant in the VIEWER's timezone (07-20T01:52Z reads "Jul 19"
+ * in New York), with the year only outside the current one ("Jul 19, 2025").
+ */
 export function formatObservedInstantLabel(instant: ObservedInstant): string {
-  return new Date(instant).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+  return formatSweepDay(instant)
 }
 
 /** Format a real instant without its year (e.g. "Jul 19") in the viewer's timezone. */
 export function formatObservedInstantMonthDay(instant: ObservedInstant): string {
-  return new Date(instant).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+  return new Date(instant).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 }
 
 /** The viewer's calendar year for a real instant, for deciding whether a date still needs one. */
@@ -222,10 +249,9 @@ export function observedInstantYear(instant: ObservedInstant): number {
   return new Date(instant).getFullYear()
 }
 
-/** Format a real instant as a compact axis tick in the viewer's timezone (e.g. "7/19"). */
+/** Format a real instant as a compact axis tick in the viewer's timezone ("Jul 19"). */
 export function formatObservedInstantTick(instant: ObservedInstant): string {
-  const d = new Date(instant)
-  return `${d.getMonth() + 1}/${d.getDate()}`
+  return new Date(instant).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 }
 
 /**
@@ -239,7 +265,7 @@ export function formatObservedInstantTick(instant: ObservedInstant): string {
  * genuinely comparable.
  */
 export interface TrendChartSeries {
-  /** Field on each row holding this metric's value. `null` renders a gap. */
+  /** Field on each row holding this metric's value. `null` gets no point; the line joins across it unless `connectNulls` is false. */
   dataKey: string
   label: string
   /** A `CHART_SERIES_COLORS` / `CHART_TONE` entry. Never a raw hex. */
@@ -260,7 +286,7 @@ export interface TrendChartSeries {
   inverted?: boolean
   formatValue?: (value: number) => string
   formatTick?: (value: number) => string
-  /** A standing level (indexed pages) persists across a missed reading, so its line bridges the gap. */
+  /** A trend line never breaks: it joins across a missed reading unless this is `false`. */
   connectNulls?: boolean
   /** Preserve isolated readings when missing neighbors leave no line segment. */
   showPoints?: boolean
@@ -429,11 +455,191 @@ export function MultiAxisTrendChart({
             strokeWidth={2}
             dot={s.showPoints ? { r: 2, strokeWidth: 0, fill: s.color } : false}
             activeDot={{ r: 3 }}
-            connectNulls={s.connectNulls ?? false}
+            connectNulls={s.connectNulls ?? true}
             isAnimationActive={false}
           />
         ))}
       </ComposedChart>
     </ResponsiveContainer>
+  )
+}
+
+export const VISIBILITY_MARGIN = { top: 10, right: 21, bottom: 0, left: 0 }
+
+/** Use actual observations for ticks, including the two endpoints. Bucket
+ * identifiers are only coordinates. Their caller provides the observed date. */
+export function VisibilityAxes({ axis, unit, rateTicks }: {
+  rateTicks?: number[]
+  unit?: RatioUnit
+  axis: { key: 'time' | 'createdAt'; values: number[] } | { key: 'date'; values: string[]; label: (key: string) => string }
+}) {
+  const instants = axis.key !== 'date'
+  const fraction = unit ? unit === RatioUnits.fraction : instants
+  const levels = rateTicks ?? (fraction ? [0, 0.25, 0.5, 0.75, 1] : [0, 25, 50, 75, 100])
+  const count = Math.min(8, axis.values.length)
+  const ticks = Array.from({ length: count }, (_, i) => axis.values[Math.round(i * (axis.values.length - 1) / Math.max(1, count - 1))]!)
+  return <>
+    <CartesianGrid stroke={CHART_GRID_STROKE} strokeDasharray="3 4" vertical={false} />
+    <XAxis dataKey={axis.key} {...(instants ? { type: 'number', scale: 'time', domain: ['dataMin', 'dataMax'] } as const : {})}
+      ticks={ticks} tick={CHART_AXIS_TICK} tickSize={0} tickMargin={17} tickLine={false} axisLine={{ stroke: CHART_AXIS_STROKE }}
+      interval="preserveStartEnd" minTickGap={36} tickFormatter={value => axis.key === 'date' ? axis.label(String(value))
+        : new Date(Number(value)).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} />
+    <YAxis domain={[0, levels.at(-1)!]} ticks={levels}
+      tick={{ ...CHART_AXIS_TICK, textAnchor: 'start' }} tickSize={0} tickMargin={38} tickLine={false} axisLine={false} width={38}
+      tickFormatter={value => formatPercent(Number(value), fraction ? RatioUnits.fraction : RatioUnits.percent).replace(/\.0%$/, '%')} />
+  </>
+}
+
+/** Fill only the leading visible signal, with the same missing points as its line. */
+export function VisibilityArea({ dataKey, color }: { dataKey: string; color: string }) {
+  const id = useId()
+  // The fill follows its line, which never breaks, so it connects across missing checks too.
+  return <>
+    <defs>
+      <linearGradient id={id} x1="0" x2="0" y1="0" y2="1">
+        <stop offset="0" stopColor={color} stopOpacity={0.18} />
+        <stop offset="1" stopColor={color} stopOpacity={0.008} />
+      </linearGradient>
+    </defs>
+    <Area type="linear" dataKey={dataKey} stroke="none" baseValue={0} fill={`url(#${id})`}
+      dot={false} activeDot={false} tooltipType="none" legendType="none"
+      connectNulls isAnimationActive={false} />
+  </>
+}
+
+/** Retain the last point, both sides of a break and isolated observations.
+ * A multi-project chart supplies its own markers before merging timelines. */
+export function visibilityDot(color: string | undefined, hollow = false, markers?: Map<number, 'last' | 'gap'>) {
+  return ({ index, points, cx, cy, payload }: Pick<DotItemDotProps, 'index' | 'points' | 'cx' | 'cy'> & { payload: { time?: number } }) => {
+    if (cx == null || cy == null) return null
+    const marker = markers ? markers.get(payload.time!)
+      : index === points.length - 1 ? 'last'
+        : points[index + 1]?.y == null || (index > 0 && points[index - 1]?.y == null) ? 'gap' : undefined
+    if (!marker) return null
+    const surface = 'var(--chart-tooltip-bg)'
+    return <Dot cx={cx} cy={cy} r={marker === 'last' ? 4 : 3.5} strokeDasharray="none" fill={hollow ? surface : color}
+      stroke={hollow || marker === 'gap' ? color : surface} strokeWidth={marker === 'last' ? 1.7 : 2} />
+  }
+}
+
+/** Each project runs at different instants. Each series is one line through
+ * its own measured checks, across other projects' timestamps and setup changes. */
+export function ProjectTrendPlot({ label, series, unit = RatioUnits.fraction, columns = false }: {
+  columns?: boolean
+  unit?: RatioUnit
+  label: string
+  series: {
+    label: string
+    slot: number
+    color: string | undefined
+    points: { time: number; rate: number | null; continuity: string }[]
+  }[]
+}) {
+  const tooltipStyle: CSSProperties = {
+    ...CHART_TOOLTIP_STYLE.contentStyle, whiteSpace: 'normal', overflowWrap: 'anywhere', maxWidth: 'min(20rem, 80vw)',
+  }
+  // Use a tighter zero-based axis only when every plotted rate fits.
+  const scales = unit === RatioUnits.percent
+    ? [[0, 10, 20, 30, 40, 50]]
+    : [[0, 0.05, 0.1, 0.15, 0.2, 0.25], [0, 0.1, 0.2, 0.3, 0.4, 0.5]]
+  const rateTicks = scales.find(ticks => series.every(line => line.points.every(point => point.rate === null || point.rate <= ticks.at(-1)!)))
+  if (columns) {
+    // A column is one saved check. Keep repeated checks on the same local
+    // day in separate slots instead of averaging them or dropping one.
+    // `day` only groups readings by the viewer's calendar day; `label` is how a hover names it.
+    const groups: { date: string; day: string; label: string; values: Record<number, number>; times: Record<number, number> }[] = []
+    const readings = series.flatMap(({ slot, points }) =>
+      points.flatMap(({ time, rate }) => rate == null ? [] : [{ time, rate, slot }]))
+      .sort((a, b) => a.time - b.time)
+    for (const { time, rate, slot } of readings) {
+      const day = new Date(time).toDateString()
+      let group = groups.at(-1)
+      if (!group || group.day !== day || Object.hasOwn(group.values, slot)) {
+        group = { day, label: formatSweepDay(new Date(time).toISOString()), date: String(groups.length), values: {}, times: {} }
+        groups.push(group)
+      }
+      group.values[slot] = rate
+      group.times[slot] = time
+    }
+    const days = groups.filter((row, i) => row.day !== groups[i - 1]?.day)
+    const ticks = days.length > 1 ? days : groups
+    const dateLabel = (key: string) => {
+      const row = groups.at(Number(key))
+      if (!row) return ''
+      const first = new Date(Math.min(...Object.values(row.times)))
+      return days.length === 1 && groups.length > 1
+        ? first.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+        : first.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+    }
+    return (
+      <div role="img" aria-label={label} className="visibility-plot h-[216px] w-full overflow-x-auto" data-columns>
+        <ResponsiveContainer width="100%" height="100%" minWidth={48 + groups.length * series.length * 14}>
+          <BarChart accessibilityLayer data={groups} margin={VISIBILITY_MARGIN} barGap={4} barCategoryGap="18%">
+            <VisibilityAxes unit={unit} axis={{ key: 'date', values: ticks.map(row => row.date), label: dateLabel }} />
+            <RechartsTooltip {...CHART_TOOLTIP_STYLE} contentStyle={tooltipStyle} labelFormatter={key => groups[Number(key)]?.label}
+              formatter={(value, name, item) => {
+                const slot = Number(String(item.dataKey).split('.')[1])
+                const row: unknown = item.payload
+                const time = row && typeof row === 'object' && 'date' in row ? groups.at(Number(row.date))?.times[slot] : undefined
+                const stamp = time != null ? new Date(time).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : ''
+                return [typeof value === 'number' ? formatPercent(value, unit) : 'Not measured', `${name} · ${stamp}`]
+              }} />
+            {series.map(({ slot, label: name, color }) =>
+              <Bar key={slot} name={name} dataKey={`values.${slot}`} fill={color} fillOpacity={0.9} maxBarSize={28} minPointSize={2}
+                radius={[3, 3, 0, 0]} isAnimationActive={false} />)}
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+    )
+  }
+  const instants = new Map<number, Record<string, number>>()
+  // One unbroken line per series through every measured check: a trend line
+  // never breaks. A missing check gets no point, and a check that can't be
+  // compared with the one before stays on the line and says why on hover.
+  const unlike = new Map<number, string[]>()
+  const lines = series.map(({ label: name, slot, points, color }) => {
+    const markers = new Map<number, 'last' | 'gap'>()
+    const key = `line-${slot}`
+    const measured = points.filter(point => point.rate !== null)
+    // A setup change on a check that measured nothing still sits between the
+    // two checks the line joins, so its reason waits for the next measured
+    // check. Before the first measured check no line runs in, so nothing is named.
+    let pending: string[] = []
+    let lineStarted = false
+    for (const [index, point] of points.entries()) {
+      if (index > 0 && point.continuity !== 'comparable') pending.push(continuityReason(point.continuity))
+      if (point.rate === null) continue
+      if (point === measured.at(-1)) markers.set(point.time, 'last')
+      else if (unit === RatioUnits.percent && measured.length <= 10) markers.set(point.time, 'gap')
+      if (lineStarted && pending.length > 0) unlike.set(point.time, [...(unlike.get(point.time) ?? []), ...pending])
+      pending = []
+      lineStarted = true
+      const instant = instants.get(point.time) ?? { time: point.time }
+      instant[key] = point.rate
+      instants.set(point.time, instant)
+    }
+    return (
+      <Line key={key} type="linear" name={name} dataKey={key} stroke={color} strokeWidth={2.25} strokeLinecap="round" strokeLinejoin="round"
+        strokeDasharray={[undefined, '6 4', '2 4'][slot]} connectNulls dot={visibilityDot(color, unit === RatioUnits.percent && slot !== 0, markers)} isAnimationActive={false} />
+    )
+  })
+  const data = [...instants.values()].sort((a, b) => a.time! - b.time!)
+  const hoverLabel = (value: unknown) => {
+    const time = Number(value)
+    const when = formatSweepInstant(new Date(time).toISOString())
+    const reasons = [...new Set(unlike.get(time) ?? [])]
+    return reasons.length > 0 ? `${when} · ${reasons.join(', ')}, so not compared with the check before` : when
+  }
+  return (
+    <div role="img" aria-label={label} className="visibility-plot h-[216px] w-full">
+      <ResponsiveContainer width="100%" height="100%">
+        <ComposedChart accessibilityLayer data={data} margin={VISIBILITY_MARGIN}>
+          <VisibilityAxes unit={unit} rateTicks={rateTicks} axis={{ key: 'time', values: data.map(point => point.time!) }} />
+          <RechartsTooltip {...CHART_TOOLTIP_STYLE} contentStyle={tooltipStyle} labelFormatter={hoverLabel}
+            formatter={value => typeof value === 'number' ? formatPercent(value, unit) : 'Not measured'} />
+          {lines}
+        </ComposedChart>
+      </ResponsiveContainer>
+    </div>
   )
 }

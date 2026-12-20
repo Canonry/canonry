@@ -82,7 +82,7 @@ export function invalidateQueriesForRunKind(
       // The dashboard has no social reads yet; the runs refresh above covers it.
       return
     case RunKinds['web-analytics-sync']:
-      // The dashboard has no web analytics reads yet; the runs refresh above covers it.
+      void invalidateProjectQueryDomain(queryClient, 'webAnalytics', { projectName })
       return
     case RunKinds['seo-sync']:
       void invalidateProjectQueryDomain(queryClient, 'seo', { projectName })

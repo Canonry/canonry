@@ -11,13 +11,15 @@ import { fetchGoogleProperties, fetchGscReport, isPublicDemo } from '../../api.j
 import { extractErrorMessage } from '../../lib/extract-error-message.js'
 import { safeExternalUrl } from '../../lib/safe-url.js'
 import { MultiAxisTrendChart, formatChartDateLabel, formatChartDateTick } from '../shared/ChartPrimitives.js'
-import { DataTablePagination, DEFAULT_TABLE_PAGE_SIZE, MiddleTruncatedText, useClientTable } from '../shared/DataTableControls.js'
+import { DataTableSearch, DEFAULT_TABLE_PAGE_SIZE, MiddleTruncatedText, urlSearchText } from '../shared/DataTableControls.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { MetricsWindowPicker } from '../shared/MetricsWindowPicker.js'
 import { TrendCard, trendSpanLabel, type TrendCardGroup } from '../shared/TrendCard.js'
 import { WorkspaceTabs } from '../shared/WorkspaceTabs.js'
 import { Button } from '../ui/button.js'
-import { Card } from '../ui/card.js'
+import { ReportFrame } from '../shared/ReportFrame.js'
+import { ReportFacts } from '../shared/ReportFacts.js'
+import { ReportRows, ReportPager, ReportSort, TrendToggle, useReportTable, type ReportColumn } from './GscReportTable.js'
 import { GSC_CHART_METRICS } from './gsc-chart-metrics.js'
 
 const TYPE_LABELS: Record<GscReportType, string> = {
@@ -40,7 +42,8 @@ type Dashboard = NonNullable<GscReportDto['dashboard']>
 type BreakdownDimension = GscReportDimension | 'properties'
 type DashboardRequest = Selection & { dimension: GscReportDimension }
 const liveRead = { networkMode: 'always', retry: false, gcTime: 1_000, meta: { skipGlobalErrorToast: true } } as const
-const DEFAULT_METRICS = ['clicks', 'impressions']
+// One figure at a time, so the chart keeps one scale.
+const DEFAULT_METRICS = ['clicks']
 const compactCount = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 })
 const tabs = {
   className: 'flex flex-wrap gap-x-1 border-b border-default',
@@ -65,11 +68,19 @@ async function readReport(project: string, params: GscReportParams, website?: st
   return result
 }
 
+type GoogleReport = 'performance' | 'coverage' | 'sitemaps' | 'inspections' | 'ai'
+
 export function GscLiveReport({ projectName, website, enabled, children }: {
-  projectName: string; website?: string | null; enabled: boolean; children: ReactNode
+  projectName: string; website?: string | null; enabled: boolean; children: (tab: GoogleReport) => ReactNode
 }) {
   const id = useId()
-  const [tab, setTab] = useState<'overview' | 'ai'>('overview')
+  const [tab, setTab] = useState<GoogleReport>('performance')
+  const [showTrend, setShowTrend] = useState(true)
+  const reports: [GoogleReport, string][] = [['performance', 'Performance']]
+  if (enabled) reports.push(['ai', 'AI performance'])
+  reports.push(['coverage', 'Index coverage'])
+  if (!isPublicDemo()) reports.push(['sitemaps', 'Sitemaps'])
+  reports.push(['inspections', 'Inspections'])
   const [period, setPeriod] = useState<Period>('28d')
   const [filters, setFilters] = useState<Selection>(() => ({
     ...dates('28d'), scope: GscReportScopes.generativeAi, type: GscReportTypes.web, siteUrl: '',
@@ -91,7 +102,6 @@ export function GscLiveReport({ projectName, website, enabled, children }: {
       ...requestFor(selection), dimension, view: 'dashboard',
     }, website),
   })
-  if (!enabled) return children
 
   const properties = [
     ...(website ? [{ id: '', label: website.replace(/^sc-domain:/, '') }] : []),
@@ -117,18 +127,31 @@ export function GscLiveReport({ projectName, website, enabled, children }: {
     })
   }
 
+  function selectReport(next: GoogleReport) {
+    setTab(next)
+    if (next === 'ai' && enabled) {
+      if (platforms.isIdle) platforms.mutate()
+      if (report.isIdle && website) load()
+    }
+  }
+
   return (
     <>
-      <WorkspaceTabs {...tabs} id={id} label="Google reports" options={[['overview', 'Overview'], ['ai', 'AI performance']]}
-        value={tab} onChange={next => {
-          setTab(next)
-          if (next === 'ai' && platforms.isIdle) platforms.mutate()
-          if (next === 'ai' && report.isIdle && website) load()
-        }} />
+      <WorkspaceTabs {...tabs} className="hidden gap-x-2 border-b border-default md:flex md:flex-wrap"
+        id={id} label="Google reports" options={reports} value={tab} onChange={selectReport} />
+      <label className="flex items-center gap-3 text-label-13 text-secondary md:hidden">
+        Report
+        <select className={`${select} grow`} value={tab} onChange={event => {
+          const choice = reports.find(([key]) => key === event.target.value)
+          if (choice) selectReport(choice[0])
+        }}>
+          {reports.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </select>
+      </label>
       <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${tab}`}>
-        {tab === 'overview' && children}
-        <div hidden={tab !== 'ai'}>
-          <Card className="surface-card min-w-0" data-gsc-report>
+        {children(tab)}
+        {enabled && !platforms.isIdle && <div hidden={tab !== 'ai'}>
+          <div className="min-w-0 pt-3" data-gsc-report>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="grid w-full min-w-0 items-center gap-2 min-[400px]:grid-cols-2 sm:flex sm:w-auto sm:flex-wrap">
                 <select aria-label="Report property" className={`${select} min-[400px]:col-span-2 sm:max-w-xs`} value={filters.siteUrl}
@@ -161,12 +184,13 @@ export function GscLiveReport({ projectName, website, enabled, children }: {
                 </Button>
               </div>
             </div>
-            {custom && <CustomPeriod filters={filters} apply={range => { setPeriod('custom'); load(range) }} />}
+            {custom && <GscCustomPeriod range={filters} min={filters.scope === GscReportScopes.generativeAi ? GSC_AI_START_DATE : undefined} apply={range => { setPeriod('custom'); load(range) }} />}
             <div className="mt-2 flex flex-wrap items-center gap-1 text-label-13 text-secondary">
-              {trendSpanLabel({ date: filters.startDate }, { date: filters.endDate })}
+              {isPublicDemo() ? 'Sample' : 'Live'} · Property-wide · {trendSpanLabel({ date: filters.startDate }, { date: filters.endDate })}
               <InfoTooltip text={isPublicDemo()
                 ? 'Fictional sample data. Presets end three days ago. AI Overviews and AI Mode are combined in Web. AI reports omit queries and position.'
                 : 'Finalized Google data in Pacific time. Presets end three days ago. AI Overviews and AI Mode are combined in Web. Google omits queries and position for AI. Platform history starts at verification.'} />
+              {result?.dashboard && <TrendToggle expanded={showTrend} onChange={setShowTrend} />}
             </div>
             {platforms.isError && <p role="alert" className="mt-3 text-copy-14 text-secondary">
               Could not load platform properties. <button className="text-link hover:underline" onClick={() => platforms.mutate()}>Retry platforms</button>
@@ -178,29 +202,35 @@ export function GscLiveReport({ projectName, website, enabled, children }: {
             {report.isError && <p role="alert" className="mt-4 text-copy-14 text-negative">{extractErrorMessage(report.error)} <button className="text-link hover:underline" onClick={() => load()}>Retry</button></p>}
             {result && <>
               {result.dashboard
-                ? <PerformanceChart dashboard={result.dashboard} report={result} selection={metrics} onSelectionChange={setMetrics} />
+                ? showTrend && <PerformanceChart dashboard={result.dashboard} report={result} selection={metrics} onSelectionChange={setMetrics} />
                 : <p role="status" className="my-4 text-copy-14 text-secondary">The dashboard summary is unavailable. Breakdown results are shown below.</p>}
               <Breakdown project={projectName} website={website} properties={properties} filters={filters}
                 initial={result} dimension={dimension} setDimension={setDimension} />
             </>}
-          </Card>
-        </div>
+          </div>
+        </div>}
       </div>
     </>
   )
 }
 
-function CustomPeriod({ filters, apply }: { filters: Selection; apply: (range: Pick<Selection, 'startDate' | 'endDate'>) => void }) {
-  const [startDate, start] = useState(filters.startDate)
-  const [endDate, end] = useState(filters.endDate)
-  const min = filters.scope === GscReportScopes.generativeAi ? GSC_AI_START_DATE : undefined
+type DateRange = Pick<Selection, 'startDate' | 'endDate'>
+
+export function GscCustomPeriod({ range, min, allowOpenRange = false, apply }: {
+  range: DateRange
+  min?: string
+  allowOpenRange?: boolean
+  apply: (range: DateRange) => void
+}) {
+  const [startDate, start] = useState(range.startDate)
+  const [endDate, end] = useState(range.endDate)
   return (
     <form className="mt-3 flex flex-wrap items-end justify-end gap-2" onSubmit={event => { event.preventDefault(); apply({ startDate, endDate }) }}>
       <label className="grid gap-1 text-label-13 text-secondary">From
-        <input type="date" className={select} required value={startDate} min={min} max={endDate} onChange={event => start(event.target.value)} />
+        <input type="date" className={select} required={!allowOpenRange} value={startDate} min={min} max={endDate} onChange={event => start(event.target.value)} />
       </label>
       <label className="grid gap-1 text-label-13 text-secondary">Through
-        <input type="date" className={select} required value={endDate} min={startDate || min} onChange={event => end(event.target.value)} />
+        <input type="date" className={select} required={!allowOpenRange} value={endDate} min={startDate || min} onChange={event => end(event.target.value)} />
       </label>
       <Button type="submit">Apply dates</Button>
     </form>
@@ -214,12 +244,12 @@ function PerformanceChart({ dashboard, report, selection, onSelectionChange }: {
   onSelectionChange: (metrics: string[]) => void
 }) {
   const { totals, daily, overall, clickShare, impressionShare } = dashboard
-  if (!totals && !daily.length) return <p role="status" className="my-6 text-copy-14 text-secondary">Google returned no performance data. Try a longer period or another search type.</p>
+  if (!totals && !daily.length) return <p role="status" className="report-empty">Google returned no performance data. Try a longer period or another search type.</p>
   const ai = report.scope === GscReportScopes.generativeAi
   const hasPosition = !ai && (totals?.position != null || daily.some(day => day.position !== null))
   const metrics = GSC_CHART_METRICS.filter(m => m.key !== 'position' || hasPosition)
   const available = metrics.filter(metric => daily.some(day => day[metric.key] !== null))
-  const visibleSelection = selection.filter(key => available.some(metric => metric.key === key))
+  const visibleSelection = selection.filter(key => available.some(metric => metric.key === key)).slice(0, 1)
   const selected = visibleSelection.length || !available.length ? visibleSelection : [available[0]!.key]
   const groups: TrendCardGroup[] = [{
     key: 'traffic', label: ai ? 'Generative AI' : 'Overall traffic',
@@ -234,32 +264,43 @@ function PerformanceChart({ dashboard, report, selection, onSelectionChange }: {
       }
     }),
   }]
-  if (ai) {
-    groups.push({
-      key: 'share', label: `AI share of ${TYPE_LABELS[report.type]} traffic`,
-      help: 'AI clicks and impressions divided by the corresponding overall totals for this property, search type and period. Overall already includes AI. A dash means there is no comparable total.',
-      figures: [
-        { key: 'clickShare', label: 'Click share', value: clickShare == null ? '—' : formatPercent(clickShare, 'fraction'), detail: clickShare != null && overall ? `of ${overall.clicks.toLocaleString()}` : undefined },
-        { key: 'impressionShare', label: 'Impression share', value: impressionShare == null ? '—' : formatPercent(impressionShare, 'fraction'), detail: impressionShare != null && overall ? `of ${overall.impressions.toLocaleString()}` : undefined },
-      ],
-    })
-  }
+  const shareLabel = `AI share of ${TYPE_LABELS[report.type]} traffic`
+  const comparison = ai ? (
+    <div className="space-y-5">
+      <div className="flex items-center gap-1.5">
+        <h3 className="text-heading-16 text-primary">{shareLabel}</h3>
+        <InfoTooltip text="Overall traffic includes AI. Each share compares AI with all traffic for this property, search type and period." />
+      </div>
+      <ReportFacts label={shareLabel} items={[
+        {
+          label: 'Click share', fraction: clickShare,
+          value: clickShare == null ? 'Unavailable' : formatPercent(clickShare, 'fraction'),
+          detail: clickShare != null && overall ? `of ${overall.clicks.toLocaleString()} clicks` : 'No comparable total',
+        },
+        {
+          label: 'Impression share', fraction: impressionShare,
+          value: impressionShare == null ? 'Unavailable' : formatPercent(impressionShare, 'fraction'),
+          detail: impressionShare != null && overall ? `of ${overall.impressions.toLocaleString()} impressions` : 'No comparable total',
+        },
+      ]} />
+    </div>
+  ) : undefined
   const byDate = new Map(daily.map(day => [day.date, day]))
   const chartRows = calendarDateRange(report.startDate, report.endDate, GSC_DASHBOARD_MAX_DAYS).map(date => byDate.get(date) ?? { date })
   return (
-    <TrendCard compact frame="none" name="Google performance" mode="compare" selected={selected} groups={groups}
-      onSelect={key => onSelectionChange(selected.includes(key)
-        ? selected.length === 1 ? selected : selected.filter(k => k !== key)
-        : [...selected, key])}
-      chart={daily.length < 2
-        ? <p className="text-copy-14 text-secondary">{daily.length ? `Only ${formatChartDateLabel(daily[0]!.date)} has data. Choose a longer period to see a trend.` : 'Daily readings are unavailable for this period.'}</p>
-        : <MultiAxisTrendChart data={chartRows} xKey="date" xTickFormatter={formatChartDateTick} labelFormatter={formatChartDateLabel}
-            ariaLabel="Daily Google performance" series={metrics.filter(m => selected.includes(m.key)).map(m => ({
-              dataKey: m.key, label: m.label, color: m.color, axisId: m.key, inverted: m.inverted, formatValue: m.format,
-              formatTick: m.key === 'clicks' || m.key === 'impressions' ? value => value >= 1_000 ? compactCount.format(value) : m.format(value) : undefined,
-              showPoints: daily.length < chartRows.length || daily.some(day => day[m.key] === null),
-            }))} />}
-    />
+    <ReportFrame className="mt-3 mb-5" comparison={comparison}>
+      <TrendCard compact frame="none" name="Google performance" mode="compare" selected={selected} groups={groups}
+        onSelect={key => onSelectionChange([key])}
+        chart={daily.length < 2
+          ? <p className="text-copy-14 text-secondary">{daily.length ? `Only ${formatChartDateLabel(daily[0]!.date)} has data. Choose a longer period to see a trend.` : 'Daily readings are unavailable for this period.'}</p>
+          : <MultiAxisTrendChart height={200} data={chartRows} xKey="date" xTickFormatter={formatChartDateTick} labelFormatter={formatChartDateLabel}
+              ariaLabel="Daily Google performance" series={metrics.filter(m => selected.includes(m.key)).map(m => ({
+                dataKey: m.key, label: m.label, color: m.color, axisId: m.key, inverted: m.inverted, formatValue: m.format,
+                formatTick: m.key === 'clicks' || m.key === 'impressions' ? value => value >= 1_000 ? compactCount.format(value) : m.format(value) : undefined,
+                showPoints: daily.length < chartRows.length || daily.some(day => day[m.key] === null),
+              }))} />}
+      />
+    </ReportFrame>
   )
 }
 
@@ -281,26 +322,20 @@ function Breakdown({ project, website, filters, properties, initial, dimension, 
 
   // The date and total tabs are exact views of the chart response. Reuse
   // them so an intervening Google update cannot make the two disagree.
-  const daily = useClientTable({ rows: initial.dashboard?.daily ?? [] })
-  function show(next: typeof dimension, offset = 0) {
+  const { dashboard } = initial
+  function show(next: typeof dimension) {
     setDimension(next)
-    if (initial.dashboard && (next === GscReportDimensions.date || next === GscReportDimensions.total)) {
-      daily.setPage(1 + offset / DEFAULT_TABLE_PAGE_SIZE)
-      rows.reset()
-    } else if (next === 'properties' || (next === initial.dimension && offset === 0)) {
+    if (next === 'properties' || next === initial.dimension || (dashboard && (next === GscReportDimensions.date || next === GscReportDimensions.total))) {
       rows.reset()
     } else {
-      rows.mutate({ ...requestFor(filters), dimension: next, offset })
+      rows.mutate({ ...requestFor(filters), dimension: next })
     }
   }
-  const { dashboard } = initial
   const result = dimension === GscReportDimensions.date && dashboard
-    ? { rows: daily.rows.map(day => ({ ...day, key: day.date })), limit: daily.pageSize,
-        offset: (daily.page - 1) * daily.pageSize, nextOffset: daily.page < daily.totalPages ? daily.page * daily.pageSize : null }
+    ? { rows: dashboard.daily.map(day => ({ ...day, key: day.date })), nextOffset: null }
     : dimension === GscReportDimensions.total && dashboard
-      ? { rows: dashboard.totals ? [{ ...dashboard.totals, key: null }] : [], limit: 1, offset: 0, nextOffset: null }
+      ? { rows: dashboard.totals ? [{ ...dashboard.totals, key: null }] : [], nextOffset: null }
       : rows.isIdle ? initial : rows.data
-  const position = result?.rows.some(row => row.position !== null)
   return (
     <div className="mt-3">
       <WorkspaceTabs {...tabs} id={id} label="Performance breakdown" options={options} value={dimension}
@@ -321,43 +356,71 @@ function Breakdown({ project, website, filters, properties, initial, dimension, 
           </div>
         )}
         {dimension === 'properties' ? null : rows.isPending ? <p role="status" className="py-3 text-copy-14 text-secondary">Loading results…</p>
-          : rows.isError ? <p role="alert" className="py-3 text-copy-14 text-negative">{extractErrorMessage(rows.error)} <button className="text-link hover:underline" onClick={() => show(dimension, rows.variables.offset)}>Retry</button></p>
-          : result && (result.rows.length === 0 ? (
-            <p role="status" className="py-3 text-copy-14 text-secondary">No results for this breakdown.
-              {result.offset > 0 && <button className="ml-2 text-link hover:underline" onClick={() => show(dimension)}>First page</button>}
-            </p>
-          ) : (
-            <>
-              <div className="overflow-x-auto">
-                <table role="table" aria-label={isPublicDemo() ? 'Sample Search Console report' : 'Live Search Console report'} className="data-table gsc-report-table tabular-nums">
-                  <thead role="rowgroup"><tr role="row">
-                    <th role="columnheader" scope="col">{HEADINGS[dimension]}</th>
-                    <th role="columnheader" scope="col" className="text-right">Clicks</th>
-                    <th role="columnheader" scope="col" className="text-right">Impressions</th>
-                    <th role="columnheader" scope="col" className="text-right">CTR</th>
-                    {position && <th role="columnheader" scope="col" className="text-right">Avg position</th>}
-                  </tr></thead>
-                  <tbody role="rowgroup">{result.rows.map(row => {
-                    const href = dimension === GscReportDimensions.page && safeExternalUrl(row.key)
-                    return (
-                      <tr key={row.key ?? 'total'} role="row">
-                        <td role="cell" className="max-w-sm break-words">{href
-                          ? <a className="text-link hover:underline" href={href} target="_blank" rel="noopener noreferrer"><MiddleTruncatedText value={href} /></a>
-                          : <MiddleTruncatedText value={row.key ?? 'Total'} />}</td>
-                        <MetricCells values={row} />
-                        {position && <td role="cell" data-label="Avg position" className="text-right">{row.position?.toFixed(1) ?? 'Unavailable'}</td>}
-                      </tr>
-                    )
-                  })}</tbody>
-                </table>
-              </div>
-              {(result.offset > 0 || result.nextOffset !== null) && <DataTablePagination
-                page={1 + result.offset / result.limit} pageSize={result.limit} visibleRows={result.rows.length}
-                hasNextPage={result.nextOffset !== null} onPageChange={page => show(dimension, (page - 1) * result.limit)} />}
-            </>
-          ))}
+          : rows.isError ? <p role="alert" className="py-3 text-copy-14 text-negative">{extractErrorMessage(rows.error)} <button className="text-link hover:underline" onClick={() => show(dimension)}>Retry</button></p>
+          : result && <LiveRows key={dimension} project={project} website={website} filters={filters} initial={result} dimension={dimension} />}
       </div>
     </div>
+  )
+}
+
+// Google returns a cursor without a result count. Load additional rows only on
+// request, then sort and paginate the entire loaded set without another read.
+function LiveRows({ project, website, filters, initial, dimension }: BreakdownProps & {
+  initial: Pick<GscReportDto, 'rows' | 'nextOffset'>
+  dimension: GscReportDimension
+}) {
+  const [loaded, setLoaded] = useState(initial)
+  const more = useMutation({
+    ...liveRead,
+    mutationFn: (offset: number) => readReport(project, { ...requestFor(filters), dimension, offset }, website),
+    onSuccess: result => setLoaded(current => ({ rows: [...current.rows, ...result.rows], nextOffset: result.nextOffset })),
+  })
+  type Row = GscReportDto['rows'][number]
+  const columns: ReportColumn<Row>[] = [
+    {
+      key: 'key', label: HEADINGS[dimension], value: row => row.key,
+      render: row => {
+        const href = dimension === GscReportDimensions.page && safeExternalUrl(row.key)
+        return href
+          ? <a className="text-link hover:underline" href={href} target="_blank" rel="noopener noreferrer"><MiddleTruncatedText value={href} /></a>
+          : <MiddleTruncatedText value={row.key ?? 'Total'} />
+      },
+    },
+    ...GSC_CHART_METRICS.filter(metric => metric.key !== 'position' || loaded.rows.some(row => row.position != null)).map((metric): ReportColumn<Row> => ({
+      key: metric.key, label: metric.label, right: true, value: row => row[metric.key],
+      render: row => {
+        const value = row[metric.key]
+        return value == null ? 'Unavailable' : metric.format(value)
+      },
+    })),
+  ]
+  const table = useReportTable(loaded.rows, columns, { search: row => urlSearchText(row.key ?? ''), size: DEFAULT_TABLE_PAGE_SIZE })
+  if (!loaded.rows.length) return <p role="status" className="report-empty">No results for this breakdown.</p>
+  return (
+    <>
+      {dimension !== GscReportDimensions.total && (
+        <div className="flex flex-wrap items-center gap-2">
+          <DataTableSearch className="min-w-0 max-w-full" label="Search loaded results" placeholder="Search loaded results" value={table.query} onChange={table.setQuery} />
+          <ReportSort {...table} />
+          {table.hasQuery && <Button size="sm" variant="ghost" onClick={() => table.setQuery('')}>Clear filters</Button>}
+          <span className="ml-auto text-label-13 text-secondary tabular-nums">
+            {table.totalRows.toLocaleString()} {table.totalRows === 1 ? 'result' : 'results'}
+            {loaded.nextOffset != null && ` · Search and sort cover ${loaded.rows.length.toLocaleString()} loaded rows`}
+          </span>
+          {loaded.nextOffset != null && (
+            <Button type="button" variant="outline" size="sm" disabled={more.isPending}
+              onClick={() => { if (loaded.nextOffset != null) more.mutate(loaded.nextOffset) }}>
+              {more.isPending ? 'Loading…' : more.isError ? 'Retry' : 'Load more'}
+            </Button>
+          )}
+        </div>
+      )}
+      {more.isError && <p role="alert" className="text-copy-14 text-negative">{extractErrorMessage(more.error)}</p>}
+      {table.totalRows ? <ReportRows table={table} label={isPublicDemo() ? 'Sample Search Console report' : 'Live Search Console report'}
+        rowKey={(row, index) => JSON.stringify([row.key, index])} />
+        : <p role="status" className="report-empty">No matching results.</p>}
+      {dimension !== GscReportDimensions.total && <ReportPager {...table} visibleRows={table.rows.length} label="rows" />}
+    </>
   )
 }
 

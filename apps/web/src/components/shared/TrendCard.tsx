@@ -191,7 +191,9 @@ export function trendCardPoints(figure: TrendFigure): TrendCardPoint[] {
 export function trendSpanLabel(first: ReadingDate, last: ReadingDate): string {
   if (first.label && last.label) return first.label === last.label ? first.label : `${first.label} to ${last.label}`
   const day = (point: ReadingDate, withYear: boolean) => withYear ? `${readingMonthDay(point)}, ${readingYear(point)}` : readingMonthDay(point)
-  return `${day(first, readingYear(first) !== readingYear(last))} to ${day(last, true)}`
+  // A date names its year only outside the current one, and a span that crosses
+  // a year also names the year it starts in.
+  return `${day(first, readingYear(first) !== readingYear(last))} to ${day(last, readingYear(last) !== new Date().getFullYear())}`
 }
 
 function ChangeLine({ change, hideBasis }: { change?: TrendCardChange; hideBasis: boolean }) {
@@ -427,12 +429,12 @@ export function TrendCard({
     return (
       <div
         key={figure.slot ?? figure.key}
-        className={`relative flex min-w-0 flex-col ${compact ? 'px-2 pb-2 pt-2 sm:px-4 sm:pb-4 sm:pt-3' : 'px-4 pb-4 pt-3'} transition-colors duration-150 ${active && mode === 'single' ? 'bg-surface-active' : interactive ? 'hover:bg-surface-hover' : ''}`}
+        className={`relative flex min-w-0 flex-col ${compact ? 'px-2 pb-2 pt-2 sm:px-4 sm:pb-4 sm:pt-3' : 'px-4 pb-4 pt-3'} transition-colors duration-150 ${active && mode === 'single' ? 'bg-link/5' : interactive ? 'hover:bg-surface-hover' : ''}`}
       >
         {mode === 'single' && (
           <span
             aria-hidden="true"
-            className={`absolute inset-x-0 top-0 h-[3px] bg-link transition-opacity duration-200 ${active ? 'opacity-100' : 'opacity-0'}`}
+            className={`absolute inset-x-0 top-0 h-0.5 bg-link transition-opacity duration-200 ${active ? 'opacity-100' : 'opacity-0'}`}
           />
         )}
         {label}
@@ -465,7 +467,9 @@ export function TrendCard({
     <div className={`${frame === 'card' ? 'overflow-hidden material-base' : '-mx-4'} transition-opacity duration-200 ${refreshing ? 'opacity-60' : ''}`}>
       <div className="flex flex-col lg:flex-row">
         {groups.map((group, index) => {
-          const interactive = (!compact || group.figures.length > 1) && group.figures.some(isTrendFigureInteractive)
+          // A lone indexed-pages figure can still be compared with the other group's series.
+          const interactive = (!compact || group.figures.length > 1 || (mode === 'compare' && interactiveKeys.length > 1))
+            && group.figures.some(isTrendFigureInteractive)
           const labelId = `${id}-group-${group.key}`
           const mobileGrid = compact ? ({ 1: 'grid-cols-1', 3: 'grid-cols-3' }[group.figures.length] ?? 'grid-cols-2') : 'grid-cols-2'
           const grid = `grid ${mobileGrid} ${SM_COLUMNS[Math.min(group.figures.length, 3)]} ${LG_COLUMNS[Math.min(group.figures.length, 6)]}`
@@ -505,12 +509,12 @@ export function TrendCard({
       >
         {notice && <div className={`${compact ? 'mb-1.5 text-copy-13' : 'mb-3 text-copy-14'} text-secondary`}>{notice}</div>}
         {mode === 'compare' ? chart : !lead || !drawable || !enoughReadings ? (
-          <p className={`${compact ? 'flex min-h-20 items-center justify-center px-6 text-center text-copy-14' : 'px-4 py-4 text-copy-13'} text-secondary`}>{emptyChartMessage}</p>
+          <p className="flex min-h-20 items-center justify-center px-6 text-center text-copy-14 text-secondary">{emptyChartMessage}</p>
         ) : (
             <div role="img" aria-label={summary} style={{ height: chartHeight }}>
               <ResponsiveContainer width="100%" height="100%">
                 <ComposedChart data={[...chartRows]} margin={{ top: 8, right: 0, bottom: 0, left: 4 }}>
-                  <CartesianGrid stroke={CHART_GRID_STROKE} vertical={false} />
+                  <CartesianGrid stroke={CHART_GRID_STROKE} strokeDasharray="3 4" vertical={false} />
                   {instants ? (
                     <XAxis dataKey="at" type="number" scale="time" domain={['dataMin', 'dataMax']} tick={CHART_AXIS_TICK} tickLine={false} axisLine={{ stroke: CHART_AXIS_STROKE }} tickFormatter={timeTick} minTickGap={32} padding={{ left: 12, right: 12 }} />
                   ) : (
@@ -543,14 +547,14 @@ export function TrendCard({
                   />
                   {showPrevious && (
                     <Line type={lineType} dataKey={SERIES.previous} stroke={LINE} strokeOpacity={0.65} strokeWidth={1.5} strokeDasharray="4 4"
-                          dot={false} activeDot={{ r: 3, strokeWidth: 0, fill: LINE }} connectNulls={false}
+                          dot={false} activeDot={{ r: 3, strokeWidth: 0, fill: LINE }} connectNulls
                           isAnimationActive={animate} animationDuration={320} animationEasing="ease-out" />
                   )}
                   {showCurrent && (
                     <Line type={lineType} dataKey={SERIES.current} stroke={LINE} strokeWidth={2.25}
                           dot={lineType === 'linear' ? { r: 3, strokeWidth: 0, fill: LINE } : false}
                           activeDot={{ r: 5, strokeWidth: 2, stroke: LINE, fill: 'var(--color-bg)' }}
-                          connectNulls={false} isAnimationActive={animate} animationDuration={320} animationEasing="ease-out" />
+                          connectNulls isAnimationActive={animate} animationDuration={320} animationEasing="ease-out" />
                   )}
                 </ComposedChart>
               </ResponsiveContainer>

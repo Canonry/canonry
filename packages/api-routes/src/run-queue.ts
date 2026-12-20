@@ -5,6 +5,7 @@ import {
   buildMeasurementExecutionIdentity,
   buildMeasurementRunManifestV1,
   canonicalMeasurementExecutionIdentityJson,
+  conflict,
   isProviderAccountFailure,
   isProviderAvailable,
   isSweepProvider,
@@ -63,6 +64,8 @@ import { readQueryClasses } from './query-class-read.js'
 
 export interface QueueRunParams {
   projectId: string
+  /** Admission precondition only. Does not alter the execution identity or grant authority. */
+  previewToken?: string
   kind?: string
   trigger?: string
   createdAt?: string
@@ -1135,8 +1138,42 @@ export function runAdmissionState(
   }
 }
 
+export function readTrackedRunQueries(db: DatabaseClient, projectId: string) {
+  return db.select({ id: queries.id, query: queries.query }).from(queries).where(eq(queries.projectId, projectId)).all()
+}
+
+/** Compare the same frozen plan or Simple basket and the engines actually admitted.
+ * A provider recovering from a hold can expand spending even without a settings change. */
+function manualWorkloadToken(
+  db: DatabaseClient,
+  params: QueueRunParams,
+  stamp: MeasurementStamp | null,
+  skipped: Record<string, ProviderAccountStreak>,
+  tracked?: ReturnType<typeof readTrackedRunQueries>,
+) {
+  const project = db.select().from(projects).where(eq(projects.id, params.projectId)).get()
+  if (!project) throw new Error(`Missing project ${params.projectId}`)
+  const providers = stamp?.identity.providers ?? providerRoster(db, params)
+  const available = providersARunWouldCall(providers, params.runnableProviders, params.routeFamilies)
+  const scope = stamp
+    ? { revision: stamp.versionId, engines: stamp.identity }
+    : {
+        queries: tracked ?? readTrackedRunQueries(db, project.id),
+        location: resolveRunLocation(project, {}),
+        providers, models: effectiveModels(db, params, providers),
+      }
+  return crypto.createHash('sha256').update(JSON.stringify({
+    project: project.id, domain: project.canonicalDomain, language: project.language, country: project.country,
+    scope, available, skipped: Object.keys(skipped).sort(compareText),
+  })).digest('hex')
+}
+
 /** No writes or provider calls: project the same stamp, roster and admission a manual launch uses. */
-export function previewManualRun(db: DatabaseClient, params: Pick<QueueRunParams, 'projectId' | 'runnableProviders' | 'routeFamilies' | 'providerModels'>): RunPreviewDto {
+export function previewManualRun(
+  db: DatabaseClient,
+  params: Pick<QueueRunParams, 'projectId' | 'runnableProviders' | 'routeFamilies' | 'providerModels'>,
+  tracked = readTrackedRunQueries(db, params.projectId),
+): RunPreviewDto {
   const project = db.select().from(projects).where(eq(projects.id, params.projectId)).get()
   if (!project) throw new Error(`Missing project ${params.projectId}`)
   const now = new Date().toISOString()
@@ -1148,6 +1185,7 @@ export function previewManualRun(db: DatabaseClient, params: Pick<QueueRunParams
   if (requiresMeasurementPublication(db, params.projectId)) {
     return {
       mode: 'advanced', revision: null, queryCount: 0, assignmentCount: null,
+      plannedQueries: [], unassignedQueries: [],
       queryClasses: [], requestCount: 0, expectedRequestCount: 0, engines: [], locations: [],
       admission, activeRunId, canStart: false, blockedReason: 'unpublished-plan',
     }
@@ -1160,7 +1198,8 @@ export function previewManualRun(db: DatabaseClient, params: Pick<QueueRunParams
 
   let slots: Array<Pick<MeasurementExpectedSlotV1, 'provider' | 'queryText' | 'context' | 'requestedModel'>>
   let revision: number | null = null
-  let queryCount: number
+  let plannedQueries = tracked
+  let unassignedQueries: typeof tracked = []
   let assignmentCount: number | null = null
   let queryClasses: RunPreviewDto['queryClasses']
   if (stamp) {
@@ -1170,22 +1209,27 @@ export function previewManualRun(db: DatabaseClient, params: Pick<QueueRunParams
     )).get()!
     const plan = parseStoredMeasurementPlanAnyVersion(version.canonicalJson)
     revision = version.revision
+    // A published query keeps its text even when the library changes. Use
+    // assignment identities, not deduplicated request slots or live labels.
+    const included = new Set((plan.schemaVersion === MEASUREMENT_PLAN_V2_SCHEMA_VERSION
+      ? plan.assignments : plan.usageEdges).map(edge => edge.queryId))
+    plannedQueries = plan.querySnapshots
+      .filter(snapshot => included.has(snapshot.queryId))
+      .map(snapshot => ({ id: snapshot.queryId, query: snapshot.queryText }))
+    unassignedQueries = tracked.filter(query => !included.has(query.id))
     if (plan.schemaVersion === MEASUREMENT_PLAN_V2_SCHEMA_VERSION) {
       // This previews the full revision. Equivalent nodes can share one
       // request without removing either Property's query assignment.
       const assignments = plan.assignments
-      queryCount = new Set(assignments.map(assignment => assignment.queryId)).size
       assignmentCount = assignments.length
       queryClasses = (['non-brand', 'branded', 'unknown'] as const).map(queryClass => {
         const own = assignments.filter(assignment => (assignment.queryClass ?? 'unknown') === queryClass)
         return { queryClass, queryCount: new Set(own.map(assignment => assignment.queryId)).size, assignmentCount: own.length }
       })
     } else {
-      queryCount = new Set(slots.map(slot => normalizeMeasurementExecutionQueryText(slot.queryText))).size
-      queryClasses = [{ queryClass: 'unknown', queryCount, assignmentCount: null }]
+      queryClasses = [{ queryClass: 'unknown', queryCount: plannedQueries.length, assignmentCount: null }]
     }
   } else {
-    const tracked = db.select({ id: queries.id, query: queries.query }).from(queries).where(eq(queries.projectId, params.projectId)).all()
     const providers = providerRoster(db, queueParams)
     const models = effectiveModels(db, queueParams, providers)
     const location = resolveRunLocation(project, {}) ?? null
@@ -1194,13 +1238,13 @@ export function previewManualRun(db: DatabaseClient, params: Pick<QueueRunParams
       ...(models[provider] ? { requestedModel: models[provider] } : {}),
     })))
     const classes = readQueryClasses(db, project, tracked)
-    queryCount = tracked.length
     queryClasses = (['non-brand', 'branded', 'unknown'] as const).map(queryClass => ({
       queryClass,
       queryCount: tracked.filter(query => (classes.get(query.id) ?? 'unknown') === queryClass).length,
       assignmentCount: null,
     }))
   }
+  const queryCount = plannedQueries.length
   const available = new Set(providersARunWouldCall(slots.map(slot => slot.provider), params.runnableProviders, params.routeFamilies))
   const called = slots.filter(slot => available.has(slot.provider) && admission.providers[slot.provider] === undefined)
   const engines = sortedUnique(slots.map(slot => slot.provider)).map(provider => ({
@@ -1218,7 +1262,11 @@ export function previewManualRun(db: DatabaseClient, params: Pick<QueueRunParams
       : admission.refused ? 'providers-failing'
         : called.length === 0 ? 'no-provider' : null
   return {
+    ...(blockedReason === null && accountAdmission.skipped && {
+      previewToken: manualWorkloadToken(db, queueParams, stamp, accountAdmission.skipped, tracked),
+    }),
     mode: stamp ? 'advanced' : 'simple', revision, queryCount, assignmentCount, queryClasses,
+    plannedQueries, unassignedQueries,
     requestCount: called.length, expectedRequestCount: slots.length, engines, locations,
     admission, activeRunId, canStart: blockedReason === null, blockedReason,
   }
@@ -1358,6 +1406,9 @@ export function queueRunIfProjectIdle(db: DatabaseClient, params: QueueRunParams
       return { conflict: false, refused: admission.refused, refusalRecorded } as const
     }
     const skippedProviders = admission.skipped
+    if (params.previewToken && params.previewToken !== manualWorkloadToken(tx as unknown as DatabaseClient, params, stamp, skippedProviders)) {
+      throw conflict('The check changed. Review the updated details before starting it.', { reason: 'run-preview-changed' })
+    }
     // A provider the run skips is not dispatched in any mode.
     const admittedDispatch = dispatchAfterProviderAdmission(params, dispatch, admission)
     const dispatchModes = admittedDispatch.modes

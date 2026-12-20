@@ -145,8 +145,7 @@ type MenuPosition = { bottom: number; left: number; maxHeight: number }
 
 /**
  * Model choice and disconnect, as a menu above the plan line. It renders into
- * document.body with fixed positioning because the Aero panel clips its own
- * overflow (the provider picker does the same).
+ * the current dialog when modal so keyboard focus can enter the menu.
  */
 function PlanMenu({ plan, disabled }: { plan: ChatGptPlanState; disabled?: boolean }) {
   const queryClient = useQueryClient()
@@ -282,7 +281,7 @@ function PlanMenu({ plan, disabled }: { plan: ChatGptPlanState; disabled?: boole
             Disconnect ChatGPT
           </button>
         </div>,
-        document.body,
+        triggerRef.current?.closest('[role="dialog"]') ?? document.body,
       )}
     </div>
   )

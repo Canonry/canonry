@@ -72,10 +72,14 @@ vi.mock('recharts', () => {
   }
 })
 
-import type { TrendFigure, TrendsResponse } from '@canonry/canonry-contracts'
+import type { TrendFigure, TrendsResponse, WebAnalyticsAiReferralsResponse } from '@canonry/canonry-contracts'
 import { TechnicalAeoSection } from '../src/components/project/TechnicalAeoSection.js'
-import { formatChartDateLabel, formatChartDateMonthDay, formatChartDateTick } from '../src/components/shared/ChartPrimitives.js'
+import { AnalyticsReport } from '../src/components/project/AnalyticsReport.js'
+import { ServerSocial } from '../src/components/project/ServerSocial.js'
+import { formatChartDateLabel, formatChartDateMonthDay, formatChartDateTick, formatObservedInstantLabel, formatObservedInstantTick, observedInstant } from '../src/components/shared/ChartPrimitives.js'
+import { formatTimestamp } from '../src/lib/format-helpers.js'
 import { mockFetch, jsonResponse, pathOf } from './mock-fetch.js'
+import { pinClockIn2026 } from './date-display.js'
 
 afterEach(() => {
   cleanup()
@@ -186,6 +190,7 @@ function installTechnicalAeoApi() {
 }
 
 test('the site-score trend dates an audit by when it ran, in the viewer timezone', async () => {
+  pinClockIn2026()
   installTechnicalAeoApi()
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
@@ -196,20 +201,21 @@ test('the site-score trend dates an audit by when it ran, in the viewer timezone
   await waitFor(() => expect(captured.data.length).toBe(2))
 
   const dates = renderedDates()
-  expect(dates[1]).toEqual({ tick: '7/19', label: 'Jul 19, 2026' })
-  expect(dates[0]).toEqual({ tick: '7/14', label: 'Jul 14, 2026' })
+  expect(dates[1]).toEqual({ tick: 'Jul 19', label: 'Jul 19' })
+  expect(dates[0]).toEqual({ tick: 'Jul 14', label: 'Jul 14' })
 
-  expect(dates[1]!.tick).not.toBe('7/20')
-  expect(dates[1]!.label).not.toBe('Jul 20, 2026')
+  expect(dates[1]!.tick).not.toBe('Jul 20')
+  expect(dates[1]!.label).not.toBe('Jul 20')
 })
 
 test('the Agent Readiness trend card dates a scan by when it ran, in the viewer timezone', async () => {
+  pinClockIn2026()
   const restore = mockFetch((url) => {
     const path = pathOf(url).split('?')[0]!
     if (path === '/api/v1/projects/test-project/trends') {
       return jsonResponse(instantTrend('site-health', 'site-health', [
         { key: 'score', label: 'Agent Readiness score', unit: 'score', better: 'higher', values: [68, 72] },
-        { key: 'pages-checked', label: 'Pages checked', unit: 'count', better: 'neither', values: [10, 10] },
+        { key: 'pages-checked', label: 'Pages scored', unit: 'count', better: 'neither', values: [10, 10] },
       ]))
     }
     if (path === '/api/v1/projects/test-project/agent-readiness') {
@@ -232,10 +238,11 @@ test('the Agent Readiness trend card dates a scan by when it ran, in the viewer 
     </QueryClientProvider>,
   )
 
-  expect(await trendCardDates(/^Jul 13 to Jul 19, 2026$/)).toEqual({
-    ticks: ['7/13', '7/19'],
-    rows: ['Jul 13, 2026', 'Jul 19, 2026'],
-    span: 'Jul 13 to Jul 19, 2026',
+  const span = 'Jul 13 to Jul 19'
+  expect(await trendCardDates(new RegExp(`^${span}$`))).toEqual({
+    ticks: ['Jul 13', 'Jul 19'],
+    rows: ['Jul 13', 'Jul 19'],
+    span,
   })
   expect(screen.getByText('since Jul 13')).not.toBeNull()
 })
@@ -243,15 +250,36 @@ test('the Agent Readiness trend card dates a scan by when it ran, in the viewer 
 // ------------------------------------------------------- the date-only sites
 
 test('a date-only value still renders unshifted through the calendar formatters', () => {
+  pinClockIn2026()
   // GbpSection (`timeseries[].date`, `freshness.dataThroughDate`) and
   // ActivitySection (GA4 `date`, normalized to YYYY-MM-DD in ga4-client) are
   // day stamps with no clock reading. They correctly stay on the calendar
   // formatters, and must NOT localize — pinned here so a later sweep of these
   // call sites can't quietly convert them.
+  expect(formatChartDateLabel('2026-07-20')).toBe('Jul 20')
+  expect(formatChartDateTick('2026-07-20')).toBe('Jul 20')
+  expect(formatChartDateLabel('2026-01-01')).toBe('Jan 1')
+  expect(formatChartDateTick('2026-01-01')).toBe('Jan 1')
+})
+
+test('a date names its month and shows its year only outside the current one', () => {
+  // The dashboard's one date style: "Jul 20" this year, "Jul 20, 2026" in any
+  // other, never "7/20" or "7/20/2026", and a time without seconds.
+  vi.useFakeTimers({ toFake: ['Date'] })
+  onTestFinished(() => { vi.useRealTimers() })
+  const time = (value: string) => value.replace(/\u202f/g, ' ')
+  vi.setSystemTime(new Date('2026-12-19T12:00:00.000Z'))
+  expect(formatChartDateLabel('2026-07-20')).toBe('Jul 20')
+  expect(formatChartDateLabel('2025-12-28')).toBe('Dec 28, 2025')
+  expect(formatObservedInstantLabel(observedInstant(INSTANT))).toBe('Jul 19')
+  expect(time(formatTimestamp(INSTANT))).toBe('Jul 19, 9:52 PM')
+  vi.setSystemTime(new Date('2027-01-02T12:00:00.000Z'))
   expect(formatChartDateLabel('2026-07-20')).toBe('Jul 20, 2026')
-  expect(formatChartDateTick('2026-07-20')).toBe('7/20')
-  expect(formatChartDateLabel('2026-01-01')).toBe('Jan 1, 2026')
-  expect(formatChartDateTick('2026-01-01')).toBe('1/1')
+  expect(formatObservedInstantLabel(observedInstant(INSTANT))).toBe('Jul 19, 2026')
+  expect(time(formatTimestamp(INSTANT))).toBe('Jul 19, 2026, 9:52 PM')
+  // Ticks are always short and never numbers alone.
+  expect(formatChartDateTick('2026-07-20')).toBe('Jul 20')
+  expect(formatObservedInstantTick(observedInstant(INSTANT))).toBe('Jul 19')
 })
 
 test('a same-year range start drops only the year and stays unshifted', () => {
@@ -263,6 +291,7 @@ test('a same-year range start drops only the year and stays unshifted', () => {
 })
 
 test('the converted charts are the only remaining consumers of the raw axis value', async () => {
+  pinClockIn2026()
   // Belt-and-braces on the wiring: the tooltip label formatter must be the same
   // localizing one the tick formatter is, or the axis and the tooltip disagree
   // about which day a point is.
@@ -276,6 +305,58 @@ test('the converted charts are the only remaining consumers of the raw axis valu
   await screen.findByText('Agent Readiness score over time')
   const tick = captured.tickFormatters[0]!
   const label = captured.labelFormatters[0]!
-  expect(tick(INSTANT)).toBe('7/19')
-  expect(label(INSTANT)).toBe('Jul 19, 2026')
+  expect(tick(INSTANT)).toBe('Jul 19')
+  expect(label(INSTANT)).toBe('Jul 19')
+})
+
+test('a day-only chart hover names its calendar day in the one date style', async () => {
+  pinClockIn2026()
+  // Analytics report days and server social days are calendar days with no
+  // clock reading. A hover reads like the dates around it: "Mar 31" in the
+  // current year, never "Mar 31, 2026" inside 2026, and never the day before
+  // for this viewer west of UTC.
+  const report: WebAnalyticsAiReferralsResponse = {
+    provider: 'amplitude', displayName: 'Amplitude', countUnit: 'page_views', targetKey: null,
+    attribution: 'connection', unattributedAiReferrals: null,
+    range: { window: '30d', startDate: '2026-03-30', endDate: '2026-03-31' },
+    lastSyncedAt: '2026-04-01T01:30:00Z', measuredDays: 2, incompleteDays: 0,
+    totals: { aiReferrals: 9, siteTotal: 200, aiShare: 0.045 },
+    engines: [{ engine: 'chatgpt', label: 'ChatGPT', count: 9, share: 1 }],
+    sources: [{ signal: 'referrer', source: 'chatgpt.com', engine: 'chatgpt', count: 9 }],
+    landingPages: [{ host: 'example.com', landingPage: '/rooms', count: 9 }], landingPagesTotal: 1,
+    days: [
+      { date: '2026-03-30', measured: true, complete: true, aiReferrals: 4, siteTotal: 100, byEngine: { chatgpt: 4 } },
+      { date: '2026-03-31', measured: true, complete: true, aiReferrals: 5, siteTotal: 100, byEngine: { chatgpt: 5 } },
+    ],
+  }
+  const { unmount } = render(<AnalyticsReport report={report} />)
+  // The sync ran at 9:30 PM on Mar 31 in New York.
+  expect(screen.getByText('Mar 30 to Mar 31 · Last sync Mar 31')).toBeTruthy()
+  expect([...new Set(captured.labelFormatters.map(label => label('2026-03-31')))]).toEqual(['Mar 31'])
+  unmount()
+  captured.labelFormatters = []
+
+  onTestFinished(mockFetch((url) => {
+    if (!pathOf(url).startsWith('/api/v1/projects/test-project/traffic/events')) throw new Error(`Unexpected fetch: ${url}`)
+    return jsonResponse({
+      windowStart: '2026-03-30T00:00:00Z', windowEnd: '2026-04-01T00:00:00Z', events: [],
+      totals: { socialReferralLandedHits: 11, socialReferralHits: 18, socialReferralPaidHits: 2, socialReferralOrganicHits: 8, socialReferralUnknownHits: 1 },
+      series: {
+        granularity: 'day', socialReferralCoverageStart: '2026-03-29T01:00:00Z', recordedThrough: '2026-03-31T18:00:00Z', partialBuckets: ['2026-03-31'],
+        points: [
+          { bucket: '2026-03-30', measured: true, socialReferralLandedHits: 4, socialReferralHits: 6 },
+          { bucket: '2026-03-31', measured: true, socialReferralLandedHits: 7, socialReferralHits: 12 },
+        ],
+      },
+    })
+  }))
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <ServerSocial projectName="test-project" sinceMinutes={2880} />
+  </QueryClientProvider>)
+  await screen.findByText('Daily social arrivals')
+  // Server days are UTC days, so these two times keep saying UTC.
+  expect(screen.getByText(/^Social tracking started /).textContent).toBe('Social tracking started Mar 29, 1:00 AM UTC. Latest server data through Mar 31, 6:00 PM UTC.')
+  const hover = captured.labelFormatters.at(-1)!
+  expect(hover('2026-03-30')).toBe('Mar 30')
+  expect(hover('2026-03-31')).toBe('Mar 31 · Partial')
 })

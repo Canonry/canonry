@@ -17,7 +17,7 @@ const viteConfigPath = resolve(import.meta.dirname, '../vite.config.ts')
 // handles comma-grouped selectors (`.a, .b { … }`) and never matches a prefix
 // of a longer class (`.answer-highlight` inside `.answer-highlight-brand`).
 function ruleFor(css: string, selector: string) {
-  const anchor = new RegExp(`${escapeRegExp(selector)}(?=[\\s,{:>~+])`)
+  const anchor = new RegExp(`(?<![\\w-])${escapeRegExp(selector)}(?=[\\s,{:>~+])`)
   const match = anchor.exec(css)
   if (!match) {
     throw new Error(`Could not find compiled rule for ${selector}`)
@@ -50,22 +50,14 @@ test('scope picker panels compile outside document flow with an opaque surface',
   expect(panel).toContain('background-color: var(--color-bg)')
 })
 
-// The headline strip's frame lives in the stylesheet, not in a className, so a
-// component test cannot see it: `.report-headline` reads the same whether the
-// rule draws one bordered box with dividers or nothing at all. The tiles carry
-// their own surface, and a partial revert that put the shared frame back would
-// otherwise pass every suite.
-test('the headline strip separates its tiles instead of sharing one frame', async () => {
+// A second surface on each metric would put a row of cards inside the chart.
+test('report headline values share one surface with the trend', async () => {
   const css = await compileAppStyles([])
   const strip = ruleFor(css, '.report-headline')
   expect(strip).toContain('display: grid')
   expect(strip).toMatch(/gap:/)
-  expect(strip).not.toMatch(/border|divide/)
-  // `divide-*` compiles to a child rule, which never appears in the block above.
-  expect(css).not.toMatch(/\.report-headline\s*>/)
   const tile = ruleFor(css, '.report-headline-tile')
-  expect(tile).toContain('box-shadow: var(--shadow-material-base)')
-  expect(tile).toContain('background-color: var(--color-bg)')
+  expect(tile).not.toMatch(/box-shadow|background-color/)
 })
 
 // Five collapsed rows end the AI Visibility tab, and they come from two
@@ -168,7 +160,7 @@ test('shared stylesheet primitives consume semantic tokens', async () => {
   expect(ruleFor(css, 'body')).toContain('background-color: var(--color-bg)')
   expect(ruleFor(css, 'body')).toContain('color: var(--color-text-primary)')
   expect(ruleFor(css, '.sidebar')).toContain('border-color: var(--color-border)')
-  expect(ruleFor(css, '.sidebar')).toContain('background-color: var(--color-bg)')
+  expect(ruleFor(css, '.sidebar')).toContain('background-color: color-mix(in srgb, var(--color-bg), var(--color-surface-inset))')
   expect(ruleFor(css, '.topbar')).toContain('border-color: var(--color-border)')
   // bg-bg/95 — assert the alpha step so the match can't pass on --color-bg-elevated
   expect(ruleFor(css, '.topbar')).toContain('var(--color-bg) 95%')
@@ -458,7 +450,7 @@ test('nested themes resolve their own surfaces, readable tone text, materials an
   }, parent)
   const light = scope('light', root), dark = scope('dark', light)
 
-  expect(root['--color-bg']).toBe('hsl(0 0% 4%)')
+  expect(root['--color-bg']).toBe('#0b0e12')
   expect(light['--color-bg']).toBe('hsl(0 0% 100%)')
   expect(dark['--color-bg']).toBe(root['--color-bg'])
   for (const provider of ['gemini', 'openai', 'claude', 'perplexity', 'muse', 'local']) {

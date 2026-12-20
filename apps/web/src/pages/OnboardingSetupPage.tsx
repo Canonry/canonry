@@ -1,7 +1,7 @@
 import { Suspense, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bot, ChevronDown, LoaderCircle } from 'lucide-react'
+import { ArrowRight, Bot, ChevronDown, Globe, LoaderCircle } from 'lucide-react'
 import {
   getApiV1ProjectsByNameSetupOptions,
   getApiV1ProjectsOptions,
@@ -30,7 +30,6 @@ import { asyncHandler } from '../lib/async-handler.js'
 import { onboardingErrorReason } from '../lib/onboarding-telemetry.js'
 import { useOnboardingTelemetry } from '../hooks/use-onboarding-telemetry.js'
 import { AdminOnly } from '../components/shared/AccessControls.js'
-import { ToneBadge } from '../components/shared/ToneBadge.js'
 import { SetupTrackBadge, SetupTrackerList, SetupTrackerRow } from '../components/setup/SetupTracker.js'
 import { Button } from '../components/ui/button.js'
 import { ProjectSetupTracker, SetupPage } from '../router/sections.js'
@@ -42,6 +41,7 @@ const TOUCH_TARGET = 'pointer-coarse:min-h-11 max-md:min-h-11'
  * Every website field, inputs and selects alike: the shared input style at
  * 40px, with 16px text on narrow screens so a phone does not zoom on focus.
  */
+const LAUNCHPAD_FRAME = 'page-container max-w-[922px] md:pt-[clamp(1.5rem,calc(50dvh-25rem),3.5rem)]'
 const LAUNCHPAD_FIELD = `setup-input h-10 w-full max-md:text-label-16 ${TOUCH_TARGET}`
 
 export interface LaunchpadIdentity {
@@ -147,7 +147,7 @@ function onboardingError(error: unknown, fallback: string): string {
 
 function SetupLoading() {
   return (
-    <div className="page-container max-w-3xl" aria-busy="true" aria-live="polite">
+    <div className={LAUNCHPAD_FRAME} aria-busy="true" aria-live="polite">
       <div className="page-header">
         <div className="page-header-left">
           <h1 className="page-title">Preparing setup</h1>
@@ -164,7 +164,7 @@ function SetupLoading() {
 
 function SetupRetry({ onRetry }: { onRetry: () => void }) {
   return (
-    <div className="page-container max-w-3xl">
+    <div className={LAUNCHPAD_FRAME}>
       <div className="page-header">
         <div className="page-header-left">
           <h1 className="page-title">Can’t load projects</h1>
@@ -452,7 +452,7 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
   }
 
   return (
-    <div className="page-container max-w-3xl">
+    <div className={LAUNCHPAD_FRAME}>
       <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
         <div className="min-w-0">
           <h1 className="text-heading-24 text-heading">{firstRun ? 'Set up Canonry' : 'Add a project'}</h1>
@@ -476,32 +476,39 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
         <SetupTrackerRow
           id="setup-website"
           title="Website"
-          mark="idle"
-          trailing={<ToneBadge tone="neutral" className="shrink-0">Required</ToneBadge>}
+          mark="active"
+          trailing={<span className="shrink-0 text-copy-13 text-secondary">Required</span>}
         >
-          <form aria-label="Website" className="space-y-5" onSubmit={asyncHandler(submit)} noValidate>
+          <form aria-label="Website" className="space-y-5 md:space-y-6" onSubmit={asyncHandler(submit)} noValidate>
+            <div>
+              <h3 className="text-heading-20 text-heading">Add your website</h3>
+              <p className="mt-1 text-copy-14 text-secondary">Saving creates the project. You choose when to run each check.</p>
+            </div>
             <div className="grid gap-2">
               <label className="text-label-14-strong text-heading" htmlFor="launchpad-domain">Website URL</label>
-              <input
-                id="launchpad-domain"
-                className={LAUNCHPAD_FIELD}
-                type="text"
-                inputMode="url"
-                autoComplete="url"
-                autoCapitalize="none"
-                spellCheck={false}
-                required
-                aria-invalid={domainInvalid}
-                aria-describedby={domainInvalid ? 'launchpad-domain-error' : undefined}
-                placeholder="https://example.com"
-                value={domain}
-                onBlur={() => setDomainChecked(true)}
-                onChange={(event) => {
-                  setDomain(event.target.value)
-                  setCreateError(null)
-                  setConflictName(null)
-                }}
-              />
+              <div className="relative">
+                <Globe aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-secondary" />
+                <input
+                  id="launchpad-domain"
+                  className={`${LAUNCHPAD_FIELD} pl-10`}
+                  type="text"
+                  inputMode="url"
+                  autoComplete="url"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  required
+                  aria-invalid={domainInvalid}
+                  aria-describedby={domainInvalid ? 'launchpad-domain-error' : undefined}
+                  placeholder="https://example.com"
+                  value={domain}
+                  onBlur={() => setDomainChecked(true)}
+                  onChange={(event) => {
+                    setDomain(event.target.value)
+                    setCreateError(null)
+                    setConflictName(null)
+                  }}
+                />
+              </div>
               {domainInvalid ? <p id="launchpad-domain-error" className="text-copy-14 text-negative" role="alert">Enter a public domain, such as example.com.</p> : null}
             </div>
 
@@ -520,17 +527,17 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
               <p id="launchpad-display-name-hint" className="text-copy-13 text-secondary">Answers that name this brand count as mentions.</p>
             </div>
 
-            <details ref={projectDetailsRef} className="group border-t border-default">
-              <summary className={`flex min-h-9 cursor-pointer list-none items-center justify-between gap-4 py-2 text-label-14 [&::-webkit-details-marker]:hidden ${TOUCH_TARGET}`}>
+            <details ref={projectDetailsRef} className="group border-y border-default">
+              <summary className={`flex min-h-9 cursor-pointer list-none flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2 text-label-14 [&::-webkit-details-marker]:hidden ${TOUCH_TARGET}`}>
                 <span className="text-label-14-strong text-heading">Project details</span>
-                <span className="flex items-center gap-2 text-secondary">
+                <span className="flex items-center gap-2 text-label-13 text-secondary">
                   {localeLabel}
                   <ChevronDown className="size-4 transition-transform group-open:rotate-180 motion-reduce:transition-none" aria-hidden="true" />
                 </span>
               </summary>
-              <div className="space-y-5 pb-4 pt-2">
+              <div className="space-y-4 pb-4 pt-2">
                 {identity ? (
-                  <div className="grid gap-2 sm:max-w-[50%]">
+                  <div className="grid gap-2">
                     <label className="text-label-14 text-secondary" htmlFor="launchpad-project-name">Project name</label>
                     <input
                       ref={projectNameRef}
@@ -603,8 +610,8 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
                   <Link to="/projects" onClick={() => clearOnboardingDraft('platform')}>Cancel</Link>
                 </Button>
               )}
-              <Button className={TOUCH_TARGET} type="submit" disabled={!identity || !localeValid || creating}>
-                {creating ? <><LoaderCircle className="size-4 motion-safe:animate-spin" aria-hidden="true" /> Creating project…</> : 'Continue'}
+              <Button size="lg" className={TOUCH_TARGET} type="submit" disabled={!identity || !localeValid || creating}>
+                {creating ? <><LoaderCircle className="size-4 motion-safe:animate-spin" aria-hidden="true" /> Creating project…</> : <>Continue <ArrowRight aria-hidden="true" className="size-4" /></>}
               </Button>
             </div>
           </form>
@@ -614,14 +621,14 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
           title="Agent Readiness"
           mark="idle"
           summary="How well AI agents can read your site"
-          trailing={<SetupTrackBadge state={SetupTrackStates.not_started} />}
+          trailing={<SetupTrackBadge state={SetupTrackStates.not_started} plain />}
         />
         <SetupTrackerRow
           id="setup-ai-visibility"
           title="AI Visibility"
           mark="idle"
           summary="Whether AI answers mention your brand and cite your site"
-          trailing={<SetupTrackBadge state={SetupTrackStates.not_started} />}
+          trailing={<SetupTrackBadge state={SetupTrackStates.not_started} plain />}
         />
       </SetupTrackerList>
 

@@ -3013,6 +3013,90 @@ describe('GA4 routes', () => {
     }
   })
 
+  it('GET /ga/ai-referral-daily counts a zero AI day only where an AI sync fetched it, across an outage and its recovery', async () => {
+    const now = new Date().toISOString()
+    credentials.set('test-project', {
+      projectName: 'test-project',
+      propertyId: '999888',
+      clientEmail: 'sa@test.iam.gserviceaccount.com',
+      privateKey: 'fake-key',
+      createdAt: now,
+      updatedAt: now,
+    })
+    const clear = () => {
+      db.delete(gaSyncCoverage).where(eq(gaSyncCoverage.projectId, projectId)).run()
+      db.delete(gaAiReferrals).where(eq(gaAiReferrals.projectId, projectId)).run()
+      db.delete(gaDailyTotals).where(eq(gaDailyTotals.projectId, projectId)).run()
+      db.delete(gaTrafficSnapshots).where(eq(gaTrafficSnapshots.projectId, projectId)).run()
+    }
+    clear()
+    const runId = crypto.randomUUID()
+    try {
+      // GA4 site totals for March and April, as the daily-totals sync keeps
+      // them: it reaches back much further than the AI sync's own days.
+      for (const date of calendarDateRange('2026-03-01', '2026-04-30')) {
+        db.insert(gaDailyTotals).values({ id: crypto.randomUUID(), projectId, date, sessions: 100, users: 90, syncedAt: now, createdAt: now }).run()
+      }
+      const aiDays = { '2026-03-05': 5, '2026-03-20': 3, '2026-04-20': 4 }
+      for (const [date, sessions] of Object.entries(aiDays)) {
+        db.insert(gaAiReferrals).values({
+          id: crypto.randomUUID(), projectId, date, source: 'chatgpt.com', medium: 'referral', sourceDimension: 'session',
+          channelGroup: 'Referral', trafficClass: 'organic', landingPage: '/', landingPageNormalized: '/', sessions, users: sessions, syncedAt: now,
+        }).run()
+      }
+      const read = async () => {
+        const res = await app.inject({ method: 'GET', url: '/api/v1/projects/test-project/ga/ai-referral-daily?startDate=2026-03-01&endDate=2026-04-30' })
+        expect(res.statusCode, res.payload).toBe(200)
+        const body = JSON.parse(res.payload) as { measuredZeroDates: string[]; trend: { n: number; startDate: string; endDate: string } | null }
+        return { zeros: body.measuredZeroDates, n: body.trend?.n ?? null }
+      }
+      // Every day from the first AI row on, less the days with AI sessions.
+      const zerosBetween = (from: string, to: string) => calendarDateRange(from, to).filter(date => !(date in aiDays))
+      const outage = calendarDateRange('2026-04-01', '2026-04-14')
+
+      // 1. Before receipts were kept, the first stored AI row is as far back
+      // as the AI sync is known to have reached, and every day since counts.
+      expect(await read()).toEqual({ zeros: zerosBetween('2026-03-06', '2026-04-30'), n: 57 })
+
+      // 2. Receipts start on Mar 15, when the AI sync began keeping them, and
+      // syncs stop after Mar 31. A day before the first receipt is from before
+      // receipts were kept, so it still counts back to the first AI row. A day
+      // after it with no receipt was never read.
+      db.insert(runs).values({ id: runId, projectId, kind: RunKinds['ga-sync'], status: RunStatuses.completed, trigger: RunTriggers.manual, createdAt: now }).run()
+      const receipt = (component: string, from: string, to: string) => {
+        for (const date of calendarDateRange(from, to)) {
+          db.insert(gaSyncCoverage).values({ projectId, component, syncRunId: runId, date, propertyId: '999888', definition: 'v1', settled: true, syncedAt: now }).run()
+        }
+      }
+      receipt('ai', '2026-03-15', '2026-03-31')
+      // 27 March days from the first AI row on the 5th.
+      expect(await read()).toEqual({ zeros: zerosBetween('2026-03-06', '2026-03-31'), n: 27 })
+
+      // 3. Syncs stopped for two weeks (an expired token) and came back for the
+      // second half of April. A traffic-only sync during the outage kept its
+      // own receipts, which say nothing about AI. GA4 still has the site's
+      // totals for the outage, but no AI sync read those days: they hold no AI
+      // reading, not zero AI visits.
+      receipt('traffic', '2026-04-01', '2026-04-14')
+      receipt('daily', '2026-04-01', '2026-04-14')
+      receipt('ai', '2026-04-15', '2026-04-30')
+      const gapped = await read()
+      expect(gapped.zeros).toEqual([...zerosBetween('2026-03-06', '2026-03-31'), ...zerosBetween('2026-04-15', '2026-04-30')])
+      for (const date of outage) expect(gapped.zeros).not.toContain(date)
+      // The fitted line counts the same days: 27 in March from the 5th, 16 in April.
+      expect(gapped.n).toBe(43)
+
+      // 4. A later sync backfills the outage and finds no AI visits there:
+      // now those days are measured zeros.
+      receipt('ai', '2026-04-01', '2026-04-14')
+      expect(await read()).toEqual({ zeros: zerosBetween('2026-03-06', '2026-04-30'), n: 57 })
+    } finally {
+      clear()
+      db.delete(runs).where(eq(runs.id, runId)).run()
+      credentials.delete('test-project')
+    }
+  })
+
   it('GET /ga/social-referral-history returns error when no connection', async () => {
     const res = await app.inject({
       method: 'GET',

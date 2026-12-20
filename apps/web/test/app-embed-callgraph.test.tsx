@@ -216,7 +216,7 @@ async function renderEmbedOverview(overview: typeof baselineOverview | null, pro
       if (path === '/api/v1/projects/citypoint/bing/coverage') return jsonResponse(null)
       if (path === '/api/v1/projects/citypoint/insights') return jsonResponse([])
       if (path === '/api/v1/projects/citypoint/overview') return jsonResponse(overview)
-      if (path === '/api/v1/projects/citypoint/analytics/metrics') return jsonResponse(emptyMetrics)
+      if (path === '/api/v1/projects/citypoint/analytics/metrics' || (overview && path === '/api/v1/projects/citypoint/analytics/metrics?queryClass=non-brand')) return jsonResponse(emptyMetrics)
       if (path === '/api/v1/projects/citypoint/analytics/competitors?window=30d&queryClass=all') return jsonResponse(landscape)
       if (path === '/api/v1/projects/citypoint/competitor-suggestions?window=30d&queryClass=all&minAnswers=1&limit=10' && runs.length) {
         suggestionRead++
@@ -327,6 +327,22 @@ test('embed project overview only issues reads covered by the overview server al
   expect(Array.from(observed).some(path => path.startsWith('/api/v1/settings'))).toBe(false)
 })
 
+test('the AI Visibility page reads competitor history once when the overview names competitors', async () => {
+  const rival = { id: 'competitor_rival', domain: 'rival.example', aliases: [], autoAliasNames: [], citationCount: 1, totalQueries: 1, pressureLabel: 'Low' as const, citedQueries: ['dentist near me'] }
+  const { observed, observedMethods, disallowed } = await renderEmbedOverview({ ...baselineOverview, competitors: [rival] })
+
+  await screen.findByRole('region', { name: 'Mention share' })
+  await waitFor(() => expect(observed.has('/api/v1/projects/citypoint/overview')).toBe(true))
+  // The page learns the competitor list from the overview. Learning it is not
+  // a change on the server, so the history read already made stands.
+  await screen.findByRole('table', { name: 'By engine' })
+  await new Promise(resolve => setTimeout(resolve, 50))
+  expect(disallowed).toEqual([])
+  expect(observedMethods.filter(request => request.path.includes('/analytics/competitors'))).toEqual([
+    { path: '/api/v1/projects/citypoint/analytics/competitors?window=30d&queryClass=all', method: 'GET' },
+  ])
+})
+
 test('a completed embed shows the read-only comparison and reads engine counts from the canonical report', async () => {
   const { observed, observedMethods, disallowed, queryClient } = await renderEmbedOverview(baselineOverview)
 
@@ -359,6 +375,8 @@ test('a completed embed shows the read-only comparison and reads engine counts f
   const engines = await screen.findByRole('table', { name: 'By engine' })
   expect(within(engines).getByText('Gemini')).toBeTruthy()
   expect(within(engines).getAllByText('1 of 2 answers')).toHaveLength(2)
+  // An embed reports every query together: no single-class trend read.
+  expect([...observed].some(path => path.includes('/analytics/metrics?queryClass='))).toBe(false)
   const reports = observedMethods.filter(request => request.path.includes('/visibility-report'))
   expect(reports).toHaveLength(1)
   expect(reports[0]!.method).toBe('GET')
@@ -379,6 +397,11 @@ test('setup answers use only the selected run when there is no whole-project bas
   // The pending non-brand query must not hide the only measured class.
   // A second configured provider returned no answer during this partial run.
   await screen.findByText('dental implants near me')
+  // This saved query was added as the only check finished, so opening it says
+  // it has not been checked yet, not that a check left it without an answer.
+  fireEvent.click(screen.getByRole('button', { name: 'dental implants near me' }))
+  expect(screen.getByText('Not checked yet. Answers will appear after the next check.')).toBeTruthy()
+  expect(screen.queryByText('No answer in the latest check.')).toBeNull()
   const engines = await screen.findByRole('table', { name: 'By engine' })
   expect(within(engines).getAllByText('1 of 1 answers')).toHaveLength(2)
   expect(within(engines).queryByText(/OpenAI|ChatGPT/)).toBeNull()

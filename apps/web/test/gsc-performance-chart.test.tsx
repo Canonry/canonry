@@ -10,10 +10,21 @@ vi.mock('recharts', () => {
   const passthrough = ({ children }: { children?: React.ReactNode }) => <div>{children}</div>
   return {
     ResponsiveContainer: passthrough,
-    ComposedChart: passthrough,
+    ComposedChart: ({ children, data, onClick }: {
+      children?: React.ReactNode
+      data: { date: string }[]
+      onClick?: (state: { activeLabel: string }) => void
+    }) => <div>
+      {children}
+      {onClick && data.map(({ date }) => (
+        <button key={date} type="button" onClick={() => onClick({ activeLabel: date })}>Chart day {date}</button>
+      ))}
+    </div>,
     Line: () => null,
+    ReferenceLine: () => null,
     XAxis: () => null,
-    YAxis: () => null,
+    // Each drawn scale is marked, so a test can count them: two figures on two scales is the bug.
+    YAxis: ({ yAxisId, hide }: { yAxisId?: string; hide?: boolean }) => hide ? null : <span data-y-scale={yAxisId} />,
     Tooltip: () => null,
     CartesianGrid: () => null,
   }
@@ -111,7 +122,7 @@ const COVERAGE_TREND = {
 
 function renderSection(
   daily: Record<string, unknown> = performanceDaily(),
-  opts: { trends?: (query: URLSearchParams) => Response | Promise<Response> } = {},
+  opts: { trends?: (query: URLSearchParams) => Response | Promise<Response>; onRows?: (query: URLSearchParams) => void } = {},
 ) {
   const restoreFetch = mockFetch((url) => {
     const path = pathOf(url)
@@ -141,6 +152,7 @@ function renderSection(
     }
     if (path.includes('/google/gsc/performance/daily')) return jsonResponse(daily)
     if (path.includes('/google/gsc/performance')) {
+      opts.onRows?.(new URLSearchParams(path.split('?')[1] ?? ''))
       return jsonResponse({ rows: [], totalMatching: 0, truncated: false, latestAvailableDate: '2026-07-04' })
     }
     if (path.includes('/google/gsc/sitemaps')) {
@@ -169,12 +181,12 @@ function tile(label: string): HTMLButtonElement {
   return screen.getByRole('button', { name: new RegExp(`^${label}`) }) as HTMLButtonElement
 }
 
-test('renders all four Search Console metrics as tiles, with clicks and impressions selected', async () => {
+test('renders all four Search Console metrics as tiles, with clicks charted alone', async () => {
   renderSection()
 
   await waitFor(() => expect(tile('Clicks')).not.toBeNull())
   expect(tile('Clicks').getAttribute('aria-pressed')).toBe('true')
-  expect(tile('Impressions').getAttribute('aria-pressed')).toBe('true')
+  expect(tile('Impressions').getAttribute('aria-pressed')).toBe('false')
   expect(tile('CTR').getAttribute('aria-pressed')).toBe('false')
   expect(tile('Avg position').getAttribute('aria-pressed')).toBe('false')
 
@@ -290,7 +302,7 @@ test('preserves tiny movement and marks a rising average position as worse', asy
   expect(within(tile('Avg position')).getByText('25.0%').className).toContain('text-negative')
 })
 
-test('adds indexed pages from the stored coverage trend as figures that chart on their own axis', async () => {
+test('adds indexed pages from the stored coverage trend as figures that chart in place of the others', async () => {
   renderSection()
   const google = await waitFor(() => screen.getByRole('button', { name: /^Google 44/ }) as HTMLButtonElement)
 
@@ -300,6 +312,7 @@ test('adds indexed pages from the stored coverage trend as figures that chart on
   expect(google.getAttribute('aria-pressed')).toBe('false')
   fireEvent.click(google)
   expect(google.getAttribute('aria-pressed')).toBe('true')
+  expect(tile('Clicks').getAttribute('aria-pressed')).toBe('false')
 })
 
 test('a position change under a tenth of a place reads <0.1, never 0.0', async () => {
@@ -317,10 +330,22 @@ test('indexed pages follow the chart\u2019s custom date range, not the window', 
   await waitFor(() => screen.getByRole('button', { name: /^Google 44/ }))
   expect(requests.at(-1)).toEqual({ surface: 'index-coverage', window: '30d' })
 
-  fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2026-07-02' } })
-  fireEvent.change(screen.getByLabelText('End date'), { target: { value: '2026-07-03' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Apply filters' }))
+  const period = within(screen.getByRole('group', { name: 'Search Console time period' }))
+  fireEvent.click(period.getByRole('button', { name: 'Custom' }))
+  fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-07-02' } })
+  fireEvent.change(screen.getByLabelText('Through'), { target: { value: '2026-07-03' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Apply dates' }))
   await waitFor(() => expect(requests.at(-1)).toEqual({ surface: 'index-coverage', startDate: '2026-07-02', endDate: '2026-07-03' }))
+
+  // Clearing a search for individual rows must leave the shared chart period intact.
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Filter search queries' }), { target: { value: 'coatings' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Apply filters' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
+  const custom = period.getByRole('button', { name: 'Custom' })
+  expect(custom.getAttribute('aria-pressed')).toBe('true')
+  fireEvent.click(custom)
+  expect((screen.getByLabelText('From') as HTMLInputElement).value).toBe('2026-07-02')
+  expect((screen.getByLabelText('Through') as HTMLInputElement).value).toBe('2026-07-03')
 })
 
 test('a window change keeps the indexed pages on screen until the new figures arrive', async () => {
@@ -339,20 +364,22 @@ test('a window change keeps the indexed pages on screen until the new figures ar
   release!(jsonResponse({ ...COVERAGE_TREND, window: '90d' }))
 })
 
-test('toggles a metric on and off but refuses to leave the chart empty', async () => {
-  renderSection()
+test('charts one figure at a time, so the chart keeps one scale', async () => {
+  const { container } = renderSection()
   await waitFor(() => expect(tile('CTR')).not.toBeNull())
+  const scales = () => [...container.querySelectorAll('[data-y-scale]')].map(axis => axis.getAttribute('data-y-scale'))
+  expect(scales()).toEqual(['clicks'])
 
-  fireEvent.click(tile('CTR'))
-  expect(tile('CTR').getAttribute('aria-pressed')).toBe('true')
-  fireEvent.click(tile('CTR'))
-  expect(tile('CTR').getAttribute('aria-pressed')).toBe('false')
-
-  // Turn off everything that can be turned off; the last one must survive.
+  // Pressing a figure draws it in place of the last one, never beside it on a second scale.
   fireEvent.click(tile('Impressions'))
-  expect(tile('Impressions').getAttribute('aria-pressed')).toBe('false')
-  fireEvent.click(tile('Clicks'))
-  expect(tile('Clicks').getAttribute('aria-pressed')).toBe('true')
+  expect(tile('Impressions').getAttribute('aria-pressed')).toBe('true')
+  expect(tile('Clicks').getAttribute('aria-pressed')).toBe('false')
+  expect(scales()).toEqual(['impressions'])
+
+  // Pressing the charted figure again keeps it: an empty chart is a dead end.
+  fireEvent.click(tile('Impressions'))
+  expect(tile('Impressions').getAttribute('aria-pressed')).toBe('true')
+  expect(scales()).toEqual(['impressions'])
 })
 
 test('disables the position tile and explains the gap when no property sync has run', async () => {
@@ -388,17 +415,18 @@ test('drops the fitted lines when the trend toggle is cleared', async () => {
 })
 
 test('clicking a day drills the table into that date, and clicking it again clears', async () => {
-  // Recharts is stubbed, so drive the handler the chart would call. What is
-  // under test is the wiring: does a day selection reach the table's filters,
-  // and is it reversible.
-  const { container } = renderSection()
-  await waitFor(() => expect(tile('Clicks')).not.toBeNull())
-
-  // No drill state until a day is chosen.
-  expect(screen.queryByText(/Table showing/)).toBeNull()
-
-  const dateInputs = container.querySelectorAll('input[type="date"]')
-  expect(dateInputs.length).toBeGreaterThanOrEqual(2)
+  const reads: URLSearchParams[] = []
+  renderSection(performanceDaily(), { onRows: query => reads.push(query) })
+  const day = await screen.findByRole('button', { name: 'Chart day 2026-07-03' })
+  const filter = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Filter the table to a single day' })
+  expect(filter.value).toBe('')
+  fireEvent.click(day)
+  await waitFor(() => expect(reads.at(-1)?.get('startDate')).toBe('2026-07-03'))
+  expect(reads.at(-1)?.get('endDate')).toBe('2026-07-03')
+  expect(filter.value).toBe('2026-07-03')
+  fireEvent.click(day)
+  expect(filter.value).toBe('')
+  expect(tile('Clicks').textContent).toContain('50')
 })
 
 test('the filter explanation is a tooltip, not a paragraph on the page', async () => {
@@ -448,14 +476,13 @@ test('says so when the position figure covers only part of the window', async ()
 })
 
 test('exposes a keyboard-reachable control for every day the chart can drill into', async () => {
-  // Recharts owns the SVG and gives no focusable day, so the accessible path is
-  // a real button per day inside a labelled group.
   renderSection()
-  await waitFor(() => expect(tile('Clicks')).not.toBeNull())
-  const group = screen.getByRole('group', { name: /Filter the table to a single day/ })
-  const dayButtons = within(group).getAllByRole('button')
-  expect(dayButtons).toHaveLength(DAILY.length)
-  expect(dayButtons[0]!.getAttribute('aria-pressed')).toBe('false')
+  const picker = await screen.findByRole('combobox', { name: 'Filter the table to a single day' }) as HTMLSelectElement
+  expect([...picker.options].map(option => option.value)).toEqual(['', ...DAILY.map(day => day.date)])
+  fireEvent.change(picker, { target: { value: '2026-07-03' } })
+  expect(picker.value).toBe('2026-07-03')
+  fireEvent.click(within(screen.getByRole('group', { name: 'Search Console time period' })).getByRole('button', { name: '7d' }))
+  expect(picker.value).toBe('')
 })
 
 test('plots one row per calendar day, so a quiet gap is not compressed', async () => {
@@ -500,8 +527,8 @@ test('plots one row per calendar day, so a quiet gap is not compressed', async (
   expect(screen.getByText('vs prior 5 days')).not.toBeNull()
   // The drill controls stay on the MEASURED days — an empty day is nothing to
   // drill into — which is how we can tell the two series apart.
-  const group = screen.getByRole('group', { name: /Filter the table to a single day/ })
-  expect(within(group).getAllByRole('button')).toHaveLength(4)
+  const picker = screen.getByRole('combobox', { name: 'Filter the table to a single day' }) as HTMLSelectElement
+  expect([...picker.options].map(option => option.value)).toEqual(['', '2026-04-01', '2026-04-02', '2026-04-03', '2026-04-10'])
 })
 
 // Where the rest of the section's explanatory copy lives is asserted in

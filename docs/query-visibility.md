@@ -3,10 +3,14 @@
 Queries controls future measurement. AI Visibility explains stored results.
 Both surfaces use the same API contracts as the CLI and MCP.
 
+In **Queries → Tracked**, select a query to see past answers and sources.
+In Advanced projects, expand the market to see the properties and groups assigned to a query.
+When the table has no Market column, expand the property instead.
+
 ## Assign queries
 
 1. Open the project's **Queries** tab.
-2. Select **Add query** or open an existing query's assignments.
+2. Select **Add query** or choose **Edit** beside an existing query.
 3. Enter a query, select a template, or select a saved research result.
 4. Select the properties, groups, or markets for the query.
 5. For new group or property assignments, select a search location and engines. A market uses its frozen context.
@@ -37,6 +41,12 @@ An unchanged edit publishes no revision. Editing a resolved template question do
 The editor preserves existing classifications by default. **Automatic** asks the server to classify the selected assignments again.
 An exact assignment can belong to several markets. The API refuses a classification change that also changes an unselected market.
 New assignments use **Add query**, not **Edit**.
+
+## Keep changes from another editor
+
+Setup keeps your draft if someone changes the saved queries in another tab or device. Review both lists before saving again. Combining the lists keeps new queries from both editors. Check for queries you meant to remove.
+
+For a full replacement through the CLI, run `canonry query replace <project> <query...> --dry-run --format json`. Review the differences. Pass the preview’s `current` array to `--expected-queries` as JSON when applying. For a checked save with `PUT /api/v1/projects/:name/queries`, send the proposed texts in `replacement` and the previous texts in `expectedQueries`. Servers before v8 reject this shape. Text and capitalization must match the saved queries. Order does not matter. A mismatch returns HTTP 409 with `CONFLICT` and leaves the saved list untouched. This check also works for an empty list. The existing `{ "queries": [...] }` body replaces the list unconditionally. The usual protections for assigned queries still apply.
 
 ## Scope definitions
 
@@ -76,12 +86,20 @@ For one project's dashboard figures and **What changed**, run `cnry overview <pr
 4. Open a group or property to narrow the results.
 5. Select **View answers** beside a query.
 
-The summary, trends, query rows, answers, and competitors use the same selection.
-Query search changes the list, not the summary denominator.
+Use the query type above the chart to change the report. Query search narrows only the list.
+Query results start open. **View competitors** moves to the comparison below the evidence.
+
+**Share of voice** compares each tracked brand's mentions with all tracked brand mentions in the selected check. One answer can mention several brands. A chart with up to five brands can switch between a donut and bars. Larger lists use bars. In Advanced portfolios, when a group or the whole portfolio has a matching competitor set, the chart shows its share. A property or a narrower selection shows engine results when available.
+
+In the competitor report, the [share of voice trend](competitor-landscape.md#share-of-voice-over-time) compares whole sweeps. The table covers the selected period, including spot checks. Observed rivals qualify across that period, so changing the dates can change a point’s share or leave a gap. The saved answers stay the same.
+
+- In **Simple projects**, competitor history uses non-brand queries and gap counts cover all queries. Set up optional topics in **Queries** to see a breakdown by topic.
+- In **Advanced Measurement v2**, choose the whole portfolio or a group and select **Non-brand** or **Branded** to compare shares. Competitor history stays hidden for an individual property or market.
+
 The API returns counts, rates, and unavailable states. The browser does not derive rates.
 
 Branded and non-brand queries remain separate populations.
-**All classes** shows separate sections in the operator dashboard.
+In Simple, **All** includes both classes in the answer trend. The latest comparison beside it identifies its own population. The detailed breakdowns keep the populations separate.
 For a Simple project with a measured run, `queryClass=all` also returns `allQueryProviders` with per-engine coverage across every query, including unclassified answers. Pagination leaves these totals unchanged.
 Historical simple results without a frozen classification appear under **Unclassified**.
 Unknown or incomplete evidence is not a measured zero.

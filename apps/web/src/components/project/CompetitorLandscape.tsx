@@ -11,6 +11,11 @@ import { siteCitationLabel } from '../../lib/project-evidence.js'
 import { mentionShareTone, METRIC_TONE_TEXT_CLASS } from '../../lib/tone-helpers.js'
 import { Disclosure } from '../shared/Disclosure.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
+import { DataTablePagination, useClientTable } from '../shared/DataTableControls.js'
+import { CHART_NEUTRAL, formatObservedInstantMonthDay, observedInstant } from '../shared/ChartPrimitives.js'
+import { brandColors, brandLabels } from './brand-colors.js'
+import { CompetitorTrend } from './CompetitorTrend.js'
+import { MentionShareBar } from './MentionShareBar.js'
 import { SegmentedRadioGroup } from '../shared/SegmentedRadioGroup.js'
 import { Button } from '../ui/button.js'
 
@@ -66,7 +71,7 @@ const MENTION_SHARE_REASON: Record<NonNullable<ShareOfVoiceContext['reason']>, s
   unavailable: 'competitor data unavailable',
 }
 
-const LANDSCAPE_DEFINITIONS = 'Mention share: your share of the brand mentions in these answers, each brand counted at most once per answer. Named: answers that name the brand. Cited: answers whose sources link to its site. Company names in answers are observations. Only competitor sites count toward mention share.'
+const LANDSCAPE_DEFINITIONS = 'Mention share: your share of the brand mentions in these answers, each brand counted at most once per answer. Mentioned: answers that name the brand. Cited: answers whose sources link to its site. Company names in answers are observations. Only competitor sites count toward mention share.'
 
 /** The server's cap on ranked observed and source rows (COMPETITOR_LANDSCAPE_RANKED_ROW_LIMIT); pins are never cut. */
 const RANKED_ROW_LIMIT = 100
@@ -134,7 +139,7 @@ function BrandName({ row, aliases = [], autoAliases = [] }: {
       )
     : null
   return name
-    ? <>{name} <span className="av-of">{row.domain}</span>{aliasNote}</>
+    ? <>{name} <span className="av-of av-brand-domain">{row.domain}</span>{aliasNote}</>
     : <>{row.domain}{aliasNote}</>
 }
 
@@ -180,7 +185,7 @@ function MutationButton({
         {action === 'pin' ? 'Pin' : 'Unpin'}{' '}
         <span className="sr-only">{domain}</span>
       </Button>
-      {error ? <span role="alert" className="sr-only">{error}</span> : null}
+      {error ? <span role="alert" className="text-copy-13 text-negative">{error}</span> : null}
     </>
   )
 }
@@ -199,25 +204,34 @@ function SourceUrls({ urls }: { urls: readonly string[] }) {
   )
 }
 
-function Count({ count, of, state, toneClass }: { count: number; of: number; state: MetricAvailability; toneClass: string }) {
+function Count({ count, of, state, sharedBase = false }: { count: number; of: number; state: MetricAvailability; sharedBase?: boolean }) {
   if (state !== 'measured' || of === 0) return <span className="text-label-13 text-secondary">{unavailableMetricLabel(state)}</span>
   // One unit even in a grid's last column, which may otherwise wrap on a phone.
   return (
     <span className="whitespace-nowrap">
-      <span className={`av-n-sm ${toneClass}`}>{count}</span>{' '}
-      <span className="av-of">of {of}</span>
+      <span className="tabular-nums text-primary">{count}</span>{' '}
+      <span className={sharedBase ? 'sr-only' : 'av-of'}>of {of}</span>
     </span>
   )
 }
 
-function Share({ percent, state, toneClass }: { percent: number | null; state: MetricAvailability; toneClass: string }) {
+function Share({ percent, state, toneClass, color, highlight = false }: {
+  color?: string
+  percent: number | null
+  state: MetricAvailability
+  toneClass: string
+  highlight?: boolean
+}) {
   if (state !== 'measured' || percent === null) {
     return <span className="text-label-13 text-secondary">{state === 'measured' ? 'Not measured' : unavailableMetricLabel(state)}</span>
   }
   const { figure, sign } = splitPercentSign(formatPercent(percent, RatioUnits.percent))
   return (
-    <span className={`av-n-sm ${toneClass}`}>
-      {figure}{sign ? <span className="text-faint">{sign}</span> : null}
+    <span className="av-share">
+      <MentionShareBar value={percent} unit={RatioUnits.percent} highlight={highlight} color={color} />
+      <span className={`av-n-sm ${toneClass}`}>
+        {figure}{sign ? <span className="text-faint">{sign}</span> : null}
+      </span>
     </span>
   )
 }
@@ -337,7 +351,7 @@ function OtherCompetitors({
           <tr>
             <th scope="col">Competitor</th>
             <th scope="col">Type</th>
-            <th scope="col">Named</th>
+            <th scope="col">Mentioned</th>
             <th scope="col">Cited</th>
             <th scope="col"><span className="sr-only">Actions</span></th>
           </tr>
@@ -347,8 +361,8 @@ function OtherCompetitors({
             <tr key={row.domain}>
               <th scope="row" className="av-row-label"><BrandName row={row} /></th>
               <td className="text-label-13 text-secondary">{sourceClassLabel(row.surfaceClass)}</td>
-              <td><Count count={row.mentionCount} of={named} state={state} toneClass="text-primary" /></td>
-              <td><Count count={row.citationCount} of={cited} state={state} toneClass="text-primary" /></td>
+              <td><Count count={row.mentionCount} of={named} state={state} /></td>
+              <td><Count count={row.citationCount} of={cited} state={state} /></td>
               <td>
                 <div className="flex min-w-max items-start gap-2">
                   {state === 'measured' && row.sampleUrls.length > 0 ? <SourceUrls urls={row.sampleUrls} /> : null}
@@ -363,7 +377,7 @@ function OtherCompetitors({
   )
 }
 
-function ManageCompetitors({ onAddCompetitor }: { onAddCompetitor: CompetitorMutation }) {
+function AddCompetitor({ onAddCompetitor }: { onAddCompetitor: CompetitorMutation }) {
   const inputId = useId()
   const [domain, setDomain] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -388,39 +402,36 @@ function ManageCompetitors({ onAddCompetitor }: { onAddCompetitor: CompetitorMut
   }
 
   return (
-    <details className="inline-disclosure">
-      <summary>Manage competitors</summary>
-      <form
-        className="mt-3 flex flex-wrap items-end gap-2"
-        onSubmit={(event) => {
-          event.preventDefault()
-          void submit()
-        }}
-        aria-busy={isSubmitting}
-      >
-        <label htmlFor={inputId} className="min-w-56 flex-1 text-label-14-strong text-heading">
-          Competitor domain
-          <input
-            id={inputId}
-            type="text"
-            value={domain}
-            onChange={event => setDomain(event.target.value)}
-            placeholder="competitor.com"
-            className="mt-1 h-10 w-full rounded-md border border-default bg-surface px-3 text-label-14 text-primary placeholder-mono-400 focus:outline-none focus:ring-2 focus:ring-mono-400"
-          />
-        </label>
-        <Button type="submit" size="sm" className="min-h-10" disabled={isSubmitting || !domain.trim()}>
-          {isSubmitting ? 'Adding…' : 'Add competitor'}
-        </Button>
-        {submitError ? <p role="alert" className="w-full text-copy-14 text-negative">{submitError}</p> : null}
-      </form>
-    </details>
+    <form
+      className="mt-3 flex flex-wrap items-end gap-2"
+      onSubmit={(event) => {
+        event.preventDefault()
+        void submit()
+      }}
+      aria-busy={isSubmitting}
+    >
+      <label htmlFor={inputId} className="min-w-56 flex-1 text-label-14-strong text-heading">
+        Competitor domain
+        <input
+          id={inputId}
+          type="text"
+          value={domain}
+          onChange={event => setDomain(event.target.value)}
+          placeholder="competitor.com"
+          className="mt-1 h-10 w-full rounded-md border border-default bg-surface px-3 text-label-14 text-primary placeholder-mono-400 focus:outline-none focus:ring-2 focus:ring-mono-400"
+        />
+      </label>
+      <Button type="submit" size="sm" className="min-h-10" disabled={isSubmitting || !domain.trim()}>
+        {isSubmitting ? 'Adding…' : 'Add competitor'}
+      </Button>
+      {submitError ? <p role="alert" className="w-full text-copy-14 text-negative">{submitError}</p> : null}
+    </form>
   )
 }
 
 /**
  * "Competitors over time": you and the competitors behind mention share, with
- * their type, Mention share, Named and Cited over the selected window. Under
+ * Mention share, Mentioned and Cited over the selected window. Under
  * the grid, lines that qualify the figures: why share is missing, incomplete
  * data, pending competitors and how many others were seen. Everything else (the
  * base, the brand counts, data-quality counts and the longer lists) is in
@@ -504,27 +515,76 @@ export function CompetitorLandscape({
   // source list without text, the same results the server credits citations on.
   const named = evidence?.answeredResults ?? 0
   const cited = !evidence ? 0 : autoCompare ? evidence.sourceResults : evidence.answeredResults + evidence.missingAnswerTextResults
+  // A window can have measured counts even when there is no share to compare.
+  // Older servers may omit the explicit availability field.
+  const shareState = metricState !== 'measured' ? metricState
+    : queryClass === 'all' ? 'not-measured'
+    : landscape?.availability ?? metricState
   // Only a non-brand share is a competitive read, so only it is tone-coloured.
-  const youTone = queryClass === 'non-brand' && landscape?.project.shareOfVoice != null
+  const youTone = shareState === 'measured' && queryClass === 'non-brand' && landscape?.project.shareOfVoice != null
     ? METRIC_TONE_TEXT_CLASS[mentionShareTone(landscape.project.shareOfVoice)]
     : 'text-primary'
-  const rowAction = (row: CompetitorLandscapeRow): React.ReactNode => {
-    if (!canManage) return null
-    if (row.pinned) return onUnpin ? <MutationButton action="unpin" domain={row.domain} mutation={onUnpin} /> : null
-    return onPin ? <MutationButton action="pin" domain={row.domain} mutation={onPin} /> : null
-  }
-  const showActions = frameRows.some(row => rowAction(row) !== null)
+  const editableRows = canManage ? frameRows.flatMap(row => {
+    const mutation = row.pinned ? onUnpin : onPin
+    return mutation ? [{ row, mutation }] : []
+  }) : []
 
+  // Keep distinct answer bases next to their counts when text is missing.
+  const sharedBase = named > 0 && named === cited
+  const [selectedDomain, selectDomain] = useState<string>()
+  const history = shareState === 'measured' && landscape?.window === window ? landscape.trend : undefined
+  const trend = history?.points.some((point, index) => index > 0 && point.comparableToPrevious
+    && point.mentionCredits > 0 && history.points[index - 1]!.mentionCredits > 0) ? history : undefined
+  const page = useClientTable({ rows: frameRows, pageSize: 10 })
+  const labelFor = brandLabels(frameRows.map(row => ({ domain: row.domain, label: displayName(row) ?? undefined })), landscape?.project.label ?? '')
+  const palette = brandColors(frameRows.map(row => row.domain))
+  const available = new Set(trend?.points[0]?.brands.map(brand => brand.domain))
+  const eligible = frameRows.filter(row => available.has(row.domain))
+  // You are always on the chart, in blue. A competitor is gray, and drawn only
+  // once someone picks it from the table, one at a time.
+  const allBrands = landscape && trend ? [landscape.project, ...eligible].map((row, index) => ({
+    domain: row.domain,
+    label: index ? labelFor(row.domain) : row.label.trim() || 'You',
+    color: index ? CHART_NEUTRAL.text : palette(null),
+  })) : []
+  const selected = allBrands.find((brand, index) => index > 0 && brand.domain === selectedDomain)
+  const plotted = selected ? [allBrands[0]!, selected] : allBrands.slice(0, 1)
+  const chartColor = (domain: string) => plotted.find(brand => brand.domain === domain)?.color
+  function brandCell(row: CompetitorLandscapeRow, project = false) {
+    const brand = allBrands.find(item => item.domain === row.domain)
+    if (!brand) return project ? (row.label.trim() ? <>{row.label.trim()} <span className="av-of">(you)</span></> : 'You') : <BrandName row={row} />
+    const swatch = <span aria-hidden="true" style={{ backgroundColor: chartColor(row.domain) }} />
+    const name = <span>{brand.label}{project && brand.label !== 'You' ? <span className="av-of"> (you)</span> : null}</span>
+    // Your line is always drawn, so your row only names it.
+    if (project) return <span className="competitor-brand competitor-brand-static">{swatch}{name}</span>
+    return (
+      <button
+        type="button"
+        className="competitor-brand"
+        title={`Compare ${row.domain} with you in the chart`}
+        onKeyDown={event => { if (event.key === 'Escape') selectDomain(undefined) }}
+        aria-pressed={selected?.domain === row.domain}
+        onClick={() => selectDomain(selected?.domain === row.domain ? undefined : row.domain)}
+      >
+        {swatch}{name}
+      </button>
+    )
+  }
+  const answerBase = sharedBase ? `${named} ${plural(named, 'answer', 'answers')}` : null
   const meta = [
     scopeLabel,
     queryClass ? CLASS_WORD[queryClass] : null,
-    WINDOW_PHRASE[window],
     // Which competitors the rows are, in view: the grid has no group headings.
-    landscape?.basis ? (observedBasis ? 'observed competitors only' : 'tracked competitors only') : null,
+    landscape?.basis ? (observedBasis ? 'Observed competitors' : 'Tracked competitors') : null,
+    history?.points.length === 1 ? formatObservedInstantMonthDay(observedInstant(history.points[0]!.createdAt)) : null,
+    trend ? null : answerBase,
   ].filter(Boolean).join(' · ')
 
   // Lines that qualify the grid's figures, shown without opening Details.
   const notes: { key: string; text: string; className?: string }[] = []
+  if (history && !trend && history.points.length > 1) {
+    notes.push({ key: 'continuity', text: 'Period totals only. No comparable checks in this window.' })
+  }
   if (!autoCompare && landscape && !observedBasis && frameRows.length === 0) notes.push({ key: 'no-pins', text: 'No pinned competitors.' })
   if (!autoCompare && showComparison && landscape?.reason) notes.push({ key: 'reason', text: `Mention share: ${MENTION_SHARE_REASON[landscape.reason]}` })
   if (!autoCompare && landscape && otherCompetitors.length > 0) {
@@ -549,11 +609,12 @@ export function CompetitorLandscape({
   if (incomplete.length > 0) notes.push({ key: 'incomplete', text: incomplete.join(' · '), className: METRIC_TONE_TEXT_CLASS.caution })
 
   const details: React.ReactNode[] = []
+  if (trend) details.push(<>The chart covers full checks. Period totals also include any spot checks. Each brand counts once per answer.</>)
   if (landscape && evidence) {
     details.push(landscape.runCount !== undefined
       ? <>Base: <strong>{landscape.runCount}</strong> {plural(landscape.runCount, 'check', 'checks')}, <strong>{evidence.answeredResults}</strong> {plural(evidence.answeredResults, 'answer', 'answers')}</>
       : <>Base: <strong>{evidence.answeredResults}</strong> {plural(evidence.answeredResults, 'answer', 'answers')}</>)
-    if (!autoCompare && !landscape.reason && metricState === 'measured' && landscape.project.shareOfVoice !== null) {
+    if (!autoCompare && !landscape.reason && shareState === 'measured' && landscape.project.shareOfVoice !== null) {
       details.push(
         <>
           Mention share: you <strong>{landscape.project.mentionCount}</strong>
@@ -579,6 +640,22 @@ export function CompetitorLandscape({
     if (excluded > 0) {
       details.push(<>Left out: <strong>{excluded}</strong> {plural(excluded, 'answer', 'answers')} from spot checks or unfinished checks</>)
     }
+  }
+  if (frameRows.length > 0) {
+    details.push(
+      <details className="av-subdetails">
+        <summary>Brand types and aliases</summary>
+        <ul className="av-subdetails-body">
+          {frameRows.map(row => (
+            <li key={row.domain} className="wrap-anywhere">
+              {sourceClassLabel(row.surfaceClass)} · <BrandName row={row}
+                aliases={row.pinned ? competitorAliases[row.domain] : undefined}
+                autoAliases={row.pinned ? competitorAutoAliases[row.domain] : undefined} />
+            </li>
+          ))}
+        </ul>
+      </details>,
+    )
   }
   const pages = [...(landscape ? [{ name: 'You', row: landscape.project }] : []), ...frameRows.map(row => ({ name: row.domain, row }))]
     .filter(entry => entry.row.sampleUrls.length > 0)
@@ -645,72 +722,89 @@ export function CompetitorLandscape({
     )
   }
 
-  const comparison = showComparison ? (
-    <table className="av-grid av-grid-brands" aria-label="Competitors over time">
+  // One brand table: the v8 frame shows it under the trend, and Embed's
+  // mention-share card keeps it in Details as the pinned comparison.
+  const comparisonTable = showComparison ? (
+    <table
+      className="av-grid av-grid-brands"
+      aria-label="Competitors over time"
+      aria-description={[meta, WINDOW_PHRASE[landscape?.window ?? window]].filter(Boolean).join(' · ')}
+    >
       <thead>
         <tr>
-          <th scope="col"><span className="sr-only">Brand</span></th>
-          {!isEmbed && <th scope="col" className="av-brand-type">Type</th>}
-          {!showRanking && <th scope="col">Mention share</th>}
-          <th scope="col">Named</th>
+          <th scope="col">Brand</th>
+          {!showRanking && <th scope="col" className="av-share-column">{trend ? <><span className="sr-only">Mention </span>Share</> : 'Mention share'}</th>}
+          <th scope="col">Mentioned</th>
           <th scope="col">Cited</th>
-          {showActions ? <th scope="col" className="av-brand-actions"><span className="sr-only">Actions</span></th> : null}
         </tr>
       </thead>
       <tbody>
         {landscape ? (
           <tr>
-            {/* Named as before the cleanup: "Canonry (you)", or "You" with no name to show. */}
             <th scope="row" className="av-row-label">
-              {landscape.project.label.trim() ? <>{landscape.project.label.trim()} <span className="av-of">(you)</span></> : 'You'}
+              {brandCell(landscape.project, true)}
             </th>
-            {!isEmbed && <td className="av-brand-type text-label-13 text-secondary">Your brand</td>}
-            {!showRanking && <td><Share percent={landscape.project.shareOfVoice} state={metricState} toneClass={youTone} /></td>}
-            <td><Count count={landscape.project.mentionCount} of={named} state={metricState} toneClass={youTone} /></td>
+            {!showRanking && <td><Share percent={landscape.project.shareOfVoice} state={shareState} toneClass={trend ? 'text-primary' : youTone} color={trend ? palette(null) : undefined} highlight={queryClass === 'non-brand'} /></td>}
+            <td><Count count={landscape.project.mentionCount} of={named} state={metricState} sharedBase={sharedBase} /></td>
             <td>
-              <Count count={landscape.project.citationCount} of={cited} state={metricState} toneClass={youTone} />
+              <Count count={landscape.project.citationCount} of={cited} state={metricState} sharedBase={sharedBase} />
               {advancedPortfolio && metricState === 'measured'
-                ? <span className="block text-label-13 text-secondary">{siteCitationLabel(landscape.project.domain, 'cited')}</span>
+                ? <span className="block whitespace-normal text-balance wrap-anywhere text-label-13 text-secondary">{trend ? <span title={siteCitationLabel(landscape.project.domain, 'cited')} className="whitespace-nowrap">Any page</span> : siteCitationLabel(landscape.project.domain, 'cited')}</span>
                 : null}
             </td>
-            {showActions ? <td className="av-brand-actions" /> : null}
           </tr>
         ) : null}
-        {frameRows.map(row => (
+        {page.rows.map(row => (
           <tr key={row.domain}>
-            <th scope="row" className="av-row-label"><BrandName row={row} aliases={row.pinned ? competitorAliases[row.domain] : undefined} autoAliases={row.pinned ? competitorAutoAliases[row.domain] : undefined} /></th>
-            {!isEmbed && <td className="av-brand-type text-label-13 text-secondary">{sourceClassLabel(row.surfaceClass)}</td>}
-            {!showRanking && <td><Share percent={row.shareOfVoice} state={metricState} toneClass="text-primary" /></td>}
-            <td><Count count={row.mentionCount} of={named} state={metricState} toneClass="text-primary" /></td>
-            <td><Count count={row.citationCount} of={cited} state={metricState} toneClass="text-primary" /></td>
-            {showActions ? <td className="av-brand-actions">{rowAction(row)}</td> : null}
+            <th scope="row" className="av-row-label">{brandCell(row)}</th>
+            {!showRanking && <td><Share percent={row.shareOfVoice} state={shareState} toneClass="text-primary" color={chartColor(row.domain)} /></td>}
+            <td><Count count={row.mentionCount} of={named} state={metricState} sharedBase={sharedBase} /></td>
+            <td><Count count={row.citationCount} of={cited} state={metricState} sharedBase={sharedBase} /></td>
           </tr>
         ))}
       </tbody>
     </table>
   ) : null
-  if (autoCompare && comparison) {
+  const pagination = page.totalPages > 1 ? <DataTablePagination page={page.page} pageSize={page.pageSize} visibleRows={page.rows.length}
+    totalRows={page.totalRows} onPageChange={page.setPage} itemLabel="competitors" /> : null
+  const comparison = comparisonTable ? (
+    <div className={trend ? 'competitor-frame' : undefined}>
+      {trend && <CompetitorTrend trend={trend} brands={plotted} scope={meta} />}
+      <div className={trend ? 'competitor-period' : undefined}>
+        {trend && evidence && (
+          <div className="mb-4">
+            <h3 className="text-heading-16 text-heading">{window === 'all' ? 'All-time' : `${window.slice(0, -1)}-day`} comparison</h3>
+            <p className="av-card-meta mt-1">{answerBase && `${answerBase} · `}{evidence.mentionCredits} brand mentions</p>
+          </div>
+        )}
+        {comparisonTable}
+        {pagination}
+        {allBrands.length > 1 && <p className="av-card-meta mt-3">Select a brand to compare its line with yours.</p>}
+      </div>
+    </div>
+  ) : null
+  if (autoCompare && comparisonTable) {
     details.push(<div className="overflow-x-auto">
       {observedBasis ? 'Comparison with observed competitors' : 'Comparison with tracked competitors'}
-      {comparison}
+      {comparisonTable}
+      {pagination}
     </div>)
   }
 
   return (
     <section aria-labelledby={titleId} aria-busy={isLoading} className="overview-brief">
       <div className="av-card-head">
-        {/* A sibling of the heading, so the heading's name stays the title. */}
-        <div className="inline-flex items-center">
-          <h2 id={titleId} className="av-card-title">{showRanking ? 'Mention share' : 'Competitors over time'}</h2>
-          <InfoTooltip text={showRanking ? 'Your share is the percentage of brand mentions that were yours across all answers in this period. Each brand counts once per answer. Source links alone do not count.' : queryClass && !isEmbed ? `${CLASS_NOTE[queryClass]} ${LANDSCAPE_DEFINITIONS}` : LANDSCAPE_DEFINITIONS} />
+        <div>
+          <div className="flex items-center">
+            <h2 id={titleId} className="text-heading-24 text-heading">{showRanking ? 'Mention share' : 'Competitors'}</h2>
+            <InfoTooltip text={showRanking ? 'Your share is the percentage of brand mentions that were yours across all answers in this period. Each brand counts once per answer. Source links alone do not count.' : queryClass && !isEmbed ? `${CLASS_NOTE[queryClass]} ${LANDSCAPE_DEFINITIONS}` : LANDSCAPE_DEFINITIONS} />
+          </div>
+          {meta && !isEmbed && <p className="av-card-meta mt-1">{meta}</p>}
         </div>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          {!isEmbed && <p className="av-card-meta">{meta}</p>}
-          <SegmentedRadioGroup label="Competitors over time window" className="flex-wrap" options={WINDOW_OPTIONS} value={window} onChange={onWindowChange} />
-        </div>
+        <SegmentedRadioGroup label="Competitors over time window" className="flex-wrap" options={WINDOW_OPTIONS} value={window} onChange={onWindowChange} />
       </div>
 
-      <div className="av-card-body space-y-3 empty:hidden">
+      <div className="av-card-body @container space-y-3 empty:hidden">
         {error ? (
           <div role="alert" className="flex flex-wrap items-center gap-3 border-y border-negative-800/40 bg-negative-950/20 py-3 text-label-14 text-negative">
             <span>{error}</span>
@@ -736,14 +830,25 @@ export function CompetitorLandscape({
         ) : null}
       </div>
 
-      {autoCompare && named > 0
-        ? <MostMentionedCompetitors projectName={embedProjectName} landscape={landscape} onRetry={onRetry} details={details} />
-        : <Disclosure items={details} />}
-      {canManage && onAddCompetitor ? (
-        <div className="border-t border-subtle px-5 py-3">
-          <ManageCompetitors onAddCompetitor={onAddCompetitor} />
-        </div>
-      ) : null}
+      <div className="av-competitor-footer">
+        {autoCompare && named > 0
+          ? <MostMentionedCompetitors projectName={embedProjectName} landscape={landscape} onRetry={onRetry} details={details} />
+          : <Disclosure items={details} />}
+        {canManage && (onAddCompetitor || editableRows.length > 0) ? (
+          <details className="av-details">
+            <summary>Manage competitors</summary>
+            {editableRows.length > 0 && <ul className="divide-y divide-subtle">
+              {editableRows.map(({ row, mutation }) => (
+                <li key={row.domain} className="flex items-center justify-between gap-3 py-2 text-label-14">
+                  <span className="wrap-anywhere"><BrandName row={row} /></span>
+                  <MutationButton action={row.pinned ? 'unpin' : 'pin'} domain={row.domain} mutation={mutation} />
+                </li>
+              ))}
+            </ul>}
+            {onAddCompetitor && <AddCompetitor onAddCompetitor={onAddCompetitor} />}
+          </details>
+        ) : null}
+      </div>
     </section>
   )
 }

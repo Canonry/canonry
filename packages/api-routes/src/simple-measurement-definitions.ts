@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
 import {
   canonicalSimpleMeasurementDefinitionJson,
   compileQueryClassifier,
@@ -15,6 +15,21 @@ import {
   type SimpleMeasurementDefinition,
 } from '@canonry/canonry-contracts'
 import { competitors, queries, querySnapshots, runs, simpleMeasurementDefinitions, type DatabaseClient } from '@canonry/canonry-db'
+
+/** Load frozen definitions for the selected runs. Older runs may have no saved definition. */
+export function frozenSimpleDefinitions(
+  db: DatabaseClient,
+  projectId: string,
+  runIds: readonly string[],
+): Map<string, SimpleMeasurementDefinition> {
+  if (runIds.length === 0) return new Map()
+  return new Map(db.select().from(simpleMeasurementDefinitions)
+    .where(and(
+      eq(simpleMeasurementDefinitions.projectId, projectId),
+      inArray(simpleMeasurementDefinitions.runId, [...runIds]),
+    )).all()
+    .map(row => [row.runId, row.definition] as const))
+}
 
 /**
  * Record actual dispatch inputs, not the configuration at queue time.

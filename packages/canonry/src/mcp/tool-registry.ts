@@ -206,7 +206,7 @@ import { defineTool, readAnnotations, writeAnnotations, type CanonryMcpTool } fr
 export type { CanonryMcpTool, McpToolAccess } from './tool-definition.js'
 import { seoOperatorTaskSchema, seoReconcileInputSchema, seoReconcileResultSchema } from '@canonry/canonry-contracts'
 import { seoTrendsQuerySchema, seoTrendsSchema } from '@canonry/canonry-contracts'
-import { seoContextSchema, seoStatusSchema, seoProfileListSchema, seoProfileSchema, seoQuoteSchema, seoRunSchema, seoRunListSchema, seoRunDetailSchema, seoOverviewSchema, seoKeywordMetricsListSchema, seoDomainIntelligenceListSchema, seoRankedKeywordListSchema, seoRankedKeywordQuerySchema, seoCompetitorListSchema, seoCompetitorQuerySchema, seoKeywordGapListSchema, seoKeywordGapQuerySchema, seoMarketRankingListSchema, seoMarketRankingQuerySchema, seoMarketRankingSummaryQuerySchema, seoMarketRankingSummarySchema, seoEvidenceQuerySchema, seoProfileInputSchema, seoRefreshIntentInputSchema, seoSyncInputSchema, SEO_RUN_SCOPE, SEO_WRITE_SCOPE } from '@canonry/canonry-contracts'
+import { seoContextSchema, seoStatusSchema, seoProfileListSchema, seoProfileSchema, seoQuoteSchema, seoRunSchema, seoRunListSchema, seoRunDetailSchema, seoOverviewSchema, seoKeywordMetricsListSchema, seoDomainIntelligenceListSchema, seoRankedKeywordListSchema, seoRankedKeywordQuerySchema, seoCompetitorListSchema, seoCompetitorQuerySchema, seoKeywordGapListSchema, seoKeywordGapQuerySchema, seoMarketRankingListSchema, seoMarketRankingQuerySchema, seoMarketRankingSummaryQuerySchema, seoMarketRankingSummarySchema, seoEvidenceQuerySchema, seoProfileWriteSchema, seoRefreshIntentInputSchema, seoSyncInputSchema, SEO_RUN_SCOPE, SEO_WRITE_SCOPE } from '@canonry/canonry-contracts'
 
 import {
   WEBFLOW_WRITE_SCOPE,
@@ -1537,6 +1537,7 @@ const technicalAeoDeadLinksInputSchema = z.object({
 })
 
 const technicalAeoRunInputSchema = z.object({
+  expectedMainDomain: siteAuditRunRequestSchema.shape.expectedMainDomain.describe('Require the exact canonicalDomain from the project reviewed before this scan.'),
   project: projectNameSchema,
   sitemapUrl: z.string().url().optional().describe('Override the sitemap URL. Defaults to https://<canonicalDomain>/sitemap.xml.'),
   limit: z.number().int().positive().max(2000).optional().describe('Deprecated compatibility alias for maxPages.'),
@@ -1650,9 +1651,9 @@ const rawCanonryMcpTools = [
   }),
   defineTool({
     name: 'canonry_seo_profile_set', title: 'SEO profile set',
-    description: "Create or replace a complete project-scoped SEO profile. Requires seo.write. Pins exact scope and Advanced plan revision, source, targets, locale, capabilities, keyword basket and row limit. Never starts provider work. Credentials and financial controls remain host configuration.",
+    description: "Create or replace a complete project-scoped SEO profile. Pass profile as {profile, expectedRevision} for a checked edit (0 for creation). A bare profile replaces unconditionally. Requires seo.write. Pins exact scope and Advanced plan revision, source, targets, locale, capabilities, keyword basket and row limit. Never starts provider work. Credentials and financial controls remain host configuration.",
     access: 'write', tier: 'seo', requiredScope: SEO_WRITE_SCOPE,
-    inputSchema: projectInputSchema.extend({ id: z.string().min(1), profile: seoProfileInputSchema }), outputSchema: seoProfileSchema,
+    inputSchema: projectInputSchema.extend({ id: z.string().min(1), profile: seoProfileWriteSchema }).strict(), outputSchema: seoProfileSchema,
     annotations: writeAnnotations({ idempotentHint: true }),
     openApiOperations: ['PUT /api/v1/projects/{name}/seo/profiles/{id}'],
     handler: (client, input) => client.putSeoProfile(input.project, input.id, input.profile),
@@ -2298,7 +2299,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_run_preview',
     title: 'Preview the next manual sweep',
-    description: 'Preview the default full manual sweep without spending or writing. Returns frozen Advanced revision or Simple saved defaults, separate query-class and assignment counts, engines/models, locations, planned answers, runnable requests, and provider holds. requestCount excludes unavailable and held engines; expectedRequestCount includes their planned slots. Does not preview scoped, forced, or all-location launch overrides and does not reserve work. Use before canonry_run_trigger with the default request.',
+    description: 'Preview the default full manual sweep without spending or writing. Returns frozen Advanced revision or Simple saved defaults, separate query-class and assignment counts, engines/models, locations, planned answers, runnable requests, and provider holds. requestCount excludes unavailable and held engines; expectedRequestCount includes their planned slots. Does not preview scoped, forced, or all-location launch overrides and does not reserve work. Pass previewToken as request.previewToken to canonry_run_trigger to require the reviewed workload.',
     access: 'read',
     tier: 'monitoring',
     inputSchema: projectInputSchema,
@@ -3868,7 +3869,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_web_analytics_providers',
     title: 'List web analytics providers',
-    description: 'List available web analytics providers, count units, credential fields and default settings without calling a provider. Connect through the CLI or API to keep credentials out of MCP. For options, run `canonry web-analytics connect --help`.',
+    description: 'List available web analytics providers, count units, credential fields and default settings without calling a provider. Ask the operator to connect in Project settings → Analytics or use the CLI or API. Keep credentials out of chat and MCP. For options, run `canonry web-analytics connect --help`.',
     access: 'read',
     tier: 'web-analytics',
     inputSchema: emptyInputSchema,
@@ -3883,11 +3884,13 @@ const rawCanonryMcpTools = [
     description: 'Read a project\'s web analytics connections: one per provider, or per Property (targetKey) in an Advanced portfolio, each with its settings (event and property names, region), last sync run, and the first and last day its stored counts cover. Secrets are never returned. Stored data only.',
     access: 'read',
     tier: 'web-analytics',
-    inputSchema: projectInputSchema,
+    inputSchema: projectInputSchema.extend({
+      includeConflicts: z.boolean().optional().describe('Include changed sources marked reconnectRequired for recovery.'),
+    }),
     outputSchema: webAnalyticsStatusResponseSchema,
     annotations: readAnnotations(),
     openApiOperations: ['GET /api/v1/projects/{name}/web-analytics/status'],
-    handler: (client, input) => client.webAnalyticsStatus(input.project),
+    handler: (client, input) => client.webAnalyticsStatus(input.project, input.includeConflicts),
   }),
   defineTool({
     name: 'canonry_web_analytics_sync',
@@ -3970,10 +3973,13 @@ const rawCanonryMcpTools = [
     description: 'Verify live access to the selected GA4 property using the saved OAuth grant and save its ID. Requires an instance administrator. Changing properties clears stored GA4 data for projects using the previous property on this shared connection. Check canonry_ga_status for the effective property.',
     access: 'write',
     tier: 'ga',
-    inputSchema: projectInputSchema.extend({ propertyId: z.string().regex(/^\d+$/).describe('Numeric GA4 property ID from canonry_ga_properties.') }).strict(),
+    inputSchema: projectInputSchema.extend({
+      propertyId: z.string().regex(/^\d+$/).describe('Numeric GA4 property ID from canonry_ga_properties.'),
+      expectedRevision: z.string().min(1).optional().describe('Require the shared connection revision returned by canonry_ga_status.'),
+    }).strict(),
     annotations: writeAnnotations({ idempotentHint: true, destructiveHint: true }),
     openApiOperations: ['POST /api/v1/projects/{name}/ga/connect'],
-    handler: (client, input) => client.gaConnect(input.project, { propertyId: input.propertyId }),
+    handler: (client, input) => client.gaConnect(input.project, { propertyId: input.propertyId, ...(input.expectedRevision !== undefined ? { expectedRevision: input.expectedRevision } : {}) }),
   }),
   defineTool({
     name: 'canonry_ga_acquisition',
@@ -4688,14 +4694,25 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_queries_replace',
     title: 'Replace queries',
-    description: 'Replace the tracked query set for a Canonry project.',
+    description: 'Replace tracked queries. Send request.replacement with request.expectedQueries from your preview to refuse a stale replacement. Sending request.queries alone replaces unconditionally.',
     access: 'write',
     tier: 'setup',
-    inputSchema: queriesInputSchema,
+    inputSchema: queriesInputSchema.extend({
+      // An older adapter must reject guarded input for lack of "queries".
+      request: z.union([
+        queryBatchRequestSchema.strict(),
+        z.object({ replacement: queryBatchRequestSchema.shape.queries, expectedQueries: z.array(z.string()) }).strict(),
+      ]),
+    }).strict(),
     annotations: writeAnnotations({ idempotentHint: true, destructiveHint: true }),
     openApiOperations: ['PUT /api/v1/projects/{name}/queries'],
     handler: async (client, input) => {
-      await client.putQueries(input.project, uniqueStrings(input.request.queries))
+      const { request } = input
+      if ('replacement' in request) {
+        await client.putQueries(input.project, uniqueStrings(request.replacement), request.expectedQueries)
+      } else {
+        await client.putQueries(input.project, uniqueStrings(request.queries))
+      }
     },
   }),
   defineTool({
@@ -5895,6 +5912,7 @@ const rawCanonryMcpTools = [
       checkDeadLinks: input.checkDeadLinks,
       includeGeo: input.includeGeo,
       includeAgentSkills: input.includeAgentSkills,
+      ...(input.expectedMainDomain !== undefined ? { expectedMainDomain: input.expectedMainDomain } : {}),
       ...(input.sites !== undefined ? { sites: input.sites } : {}),
     }),
   }),

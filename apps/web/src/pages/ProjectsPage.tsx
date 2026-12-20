@@ -1,4 +1,6 @@
 import { formatPercent } from '@canonry/canonry-contracts'
+import { useState } from 'react'
+import { DataTablePagination, DataTableSearch, useClientTable } from '../components/shared/DataTableControls.js'
 import { Plus } from 'lucide-react'
 import { Link, useNavigate } from '@tanstack/react-router'
 
@@ -19,6 +21,19 @@ export function ProjectsPage() {
   // OverviewPage: React counts them by call order, so a return placed between
   // two of them changes the count between renders and throws.
   const navigate = useNavigate()
+  const [order, setOrder] = useState('default')
+  const projects = dashboard?.projects ?? []
+  const sorted = order === 'default' ? projects : [...projects].sort(({ project: a }, { project: b }) => {
+    const byName = (a.displayName || a.name).localeCompare(b.displayName || b.name)
+    if (order === 'domain') return a.canonicalDomain.localeCompare(b.canonicalDomain) || byName
+    if (order === 'country') return a.country.localeCompare(b.country) || byName
+    return byName
+  })
+  const table = useClientTable({
+    rows: sorted,
+    pageSize: 10,
+    getSearchText: ({ project }) => [project.name, project.displayName, project.canonicalDomain, project.country].join(' '),
+  })
 
   if (!dashboard || isLoading) {
     return (
@@ -50,7 +65,6 @@ export function ProjectsPage() {
     )
   }
 
-  const projects = dashboard.projects
 
   return (
     <div className="page-container">
@@ -75,8 +89,24 @@ export function ProjectsPage() {
         </div> : null}
       </div>
 
+      {canWrite && <details className="mb-5 border-y border-default py-3" open={!isAdmin && projects.length === 0}>
+        <summary className="w-fit cursor-pointer text-label-14-strong text-secondary hover:text-heading">Import configuration</summary>
+        <div className="mt-4"><YamlApplyPanel onApplied={() => { void refetch() }} /></div>
+      </details>}
+
       {projects.length > 0 ? (
-        <div className="data-table-wrapper">
+        <>
+        <div className="mb-3 flex flex-wrap gap-2">
+          <DataTableSearch label="Filter project list" placeholder="Find a project, domain or country" value={table.query} onChange={table.setQuery} className="min-w-0 grow max-sm:basis-full sm:max-w-sm" />
+          <select aria-label="Sort projects" className="h-9 rounded-md border border-default bg-bg px-2 text-label-14 text-primary pointer-coarse:min-h-11"
+            value={order} onChange={e => { setOrder(e.currentTarget.value); table.setPage(1) }}>
+            <option value="default">Sort by</option>
+            <option value="name">Project name</option>
+            <option value="domain">Domain</option>
+            <option value="country">Country</option>
+          </select>
+        </div>
+        <div className="data-table-wrapper relative">
           <table className="data-table">
             <thead>
               <tr>
@@ -88,7 +118,8 @@ export function ProjectsPage() {
               </tr>
             </thead>
             <tbody>
-              {projects.map((p) => {
+              {table.totalRows === 0 && <tr><td colSpan={5}><p role="status">No projects match your search.</p></td></tr>}
+              {table.rows.map((p) => {
                 const latestRun = p.recentRuns[0]
                 const population = p.mentionCoverage?.populations.find(item => item.queryClass === 'non-brand')
                 const branded = p.mentionCoverage?.populations.find(item => item.queryClass === 'branded')
@@ -134,6 +165,9 @@ export function ProjectsPage() {
             </tbody>
           </table>
         </div>
+        {table.totalPages > 1 && <DataTablePagination page={table.page} pageSize={table.pageSize} visibleRows={table.rows.length}
+          totalRows={table.totalRows} onPageChange={table.setPage} itemLabel="projects" />}
+        </>
       ) : (
         <Card className="surface-card empty-card">
           <h3>No projects yet</h3>
@@ -155,11 +189,6 @@ export function ProjectsPage() {
         </Card>
       )}
 
-      {/* Not gated on having projects: a FRESH install is exactly where pasting
-          an existing canonry.yaml matters, and it is also where the inline
-          create form is gone and "Add a project" is admin-only, so gating this
-          left a non-admin writer with no way to create a project at all. */}
-      {canWrite ? <details className="border-t border-default pt-4" open={!isAdmin && projects.length === 0}><summary className="cursor-pointer text-label-14 text-secondary">Import configuration</summary><div className="mt-4"><YamlApplyPanel onApplied={() => { void refetch() }} /></div></details> : null}
     </div>
   )
 }

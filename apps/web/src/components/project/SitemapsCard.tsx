@@ -3,13 +3,20 @@ import type { EngineSitemapDto, EngineSitemapsDto, SitemapSource } from '@canonr
 import { Button } from '../ui/button.js'
 import { Card } from '../ui/card.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
-import { DataTablePagination, DataTableSearch, useClientTable } from '../shared/DataTableControls.js'
+import { DataTableSearch } from '../shared/DataTableControls.js'
+import { ReportPager, ReportSort, reportSelect, useReportTable, type ReportColumn } from './GscReportTable.js'
 import { formatTimestamp } from '../../lib/format-helpers.js'
 import { SitemapRowAction, SitemapTable, type SitemapRowView } from './SitemapTable.js'
 
 type Engine = 'Google' | 'Bing'
 
-const PAGE_SIZE = 10
+const sitemapColumns: ReportColumn<SitemapRowView>[] = [
+  { key: 'label', label: 'Sitemap', value: row => row.label },
+  { key: 'status', label: 'Status', value: row => row.status.label },
+  { key: 'urls', label: 'URLs', right: true, value: row => row.urls },
+  { key: 'submittedAt', label: 'Submitted', first: 'desc', value: row => row.submittedAt ? Date.parse(row.submittedAt) : null },
+  { key: 'lastReadAt', label: 'Last read', first: 'desc', value: row => row.lastReadAt ? Date.parse(row.lastReadAt) : null },
+]
 
 const TONE: Record<EngineSitemapDto['state'], SitemapRowView['status']['tone']> = {
   ok: 'positive',
@@ -76,7 +83,7 @@ export function SitemapsCard(props: SitemapsCardProps) {
   const [url, setUrl] = useState('')
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
   const [sent, setSent] = useState<ReadonlySet<string>>(new Set())
-  const [search, setSearch] = useState('')
+  const [status, setStatus] = useState('')
 
   const listed = data?.sitemaps ?? []
   const toView = (row: EngineSitemapDto): SitemapRowView => ({
@@ -105,10 +112,9 @@ export function SitemapsCard(props: SitemapsCardProps) {
   const listedRows: SitemapRowView[] = listed
     .filter((row) => row.parentUrl === null)
     .map((row) => ({ ...toView(row), files: row.isIndex ? listed.filter((file) => file.parentUrl === row.url).map(toView) : undefined }))
-  const table = useClientTable({
-    rows: [...missingRows, ...listedRows],
-    getSearchText: (row) => `${row.url} ${row.files?.map((file) => file.url).join(' ') ?? ''}`,
-    pageSize: PAGE_SIZE,
+  const rows = [...missingRows, ...listedRows]
+  const table = useReportTable(rows.filter(row => !status || row.status.label === status), sitemapColumns, {
+    search: row => `${row.url} ${row.files?.map(file => file.url).join(' ') ?? ''}`,
   })
 
   async function submit(urls: string[]): Promise<readonly string[]> {
@@ -189,10 +195,16 @@ export function SitemapsCard(props: SitemapsCardProps) {
         <>
           {(listedRows.length > 0 || missingRows.length > 0) && (
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <DataTableSearch className="w-full sm:w-64" value={search} onChange={(value) => { setSearch(value); table.setQuery(value) }} label="Filter sitemaps" placeholder="Filter sitemaps…" />
+              <DataTableSearch className="w-full sm:w-64" value={table.query} onChange={table.setQuery} label="Filter sitemaps" placeholder="Filter sitemaps…" />
+              <select aria-label="Sitemap status" className={reportSelect} value={status} onChange={event => { setStatus(event.target.value); table.setPage(1) }}>
+                <option value="">All statuses</option>
+                {[...new Set([...rows.map(row => row.status.label), ...(status ? [status] : [])])].map(label => <option key={label} value={label}>{label}</option>)}
+              </select>
+              <ReportSort {...table} />
+              {(status || table.hasQuery) && <Button variant="ghost" size="sm" onClick={() => { setStatus(''); table.setQuery('') }}>Clear filters</Button>}
               <div className="flex flex-wrap items-center gap-3">
                 <span className="text-label-13 text-secondary">
-                  {listedRows.length} in {engine}{indexes > 0 ? `, ${indexes} ${indexes === 1 ? 'index' : 'indexes'}` : ''}
+                  {table.totalRows} results · {listedRows.length} in {engine}{indexes > 0 ? `, ${indexes} ${indexes === 1 ? 'index' : 'indexes'}` : ''}
                 </span>
                 {props.bulk}
               </div>
@@ -200,6 +212,7 @@ export function SitemapsCard(props: SitemapsCardProps) {
           )}
           <SitemapTable
             rows={table.rows}
+            ordering={table}
             expanded={expanded}
             onToggle={(next) => setExpanded((current) => {
               const copy = new Set(current)
@@ -208,7 +221,7 @@ export function SitemapsCard(props: SitemapsCardProps) {
               return copy
             })}
             lastReadLabel="Last read"
-            empty={`${engine} lists no sitemaps for this site, and Canonry found none to add.`}
+            empty={status || table.hasQuery ? 'No matching sitemaps.' : `${engine} lists no sitemaps for this site, and Canonry found none to add.`}
             actions={props.readOnly ? undefined : (row) => row.missing ? (
               <SitemapRowAction disabled={!props.canSubmit || props.submitting || sent.has(row.url)} onClick={() => void submit([row.url])}>
                 {sent.has(row.url) ? 'Sent' : `Add to ${engine}`}
@@ -229,9 +242,7 @@ export function SitemapsCard(props: SitemapsCardProps) {
               </>
             )}
           />
-          {table.totalRows > PAGE_SIZE && (
-            <DataTablePagination page={table.page} pageSize={PAGE_SIZE} visibleRows={table.rows.length} totalRows={table.totalRows} onPageChange={table.setPage} itemLabel="sitemaps" />
-          )}
+          <ReportPager {...table} visibleRows={table.rows.length} label="sitemaps" />
         </>
       )}
     </Card>

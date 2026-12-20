@@ -161,10 +161,11 @@ function historicalDisplay(run: RunHistoryPoint, provider: string, snap: ApiSnap
 }
 
 /** Subscribe to project history only while the shell is showing an answer. */
-export function EvidenceDrawer({ projectName, dashboard, evidenceId, loading, onClose, onClosed }: {
+export function EvidenceDrawer({ projectName, dashboard, evidenceId, initialTab, loading, onClose, onClosed }: {
   projectName: string | null
   dashboard: DashboardVm | null
   evidenceId: string
+  initialTab?: 'mentions' | 'sources'
   loading: ReactNode
   onClose: () => void
   onClosed: () => void
@@ -178,7 +179,7 @@ export function EvidenceDrawer({ projectName, dashboard, evidenceId, loading, on
     const lastCheck = evidence.runHistory.at(-1)
     const key = JSON.stringify([project.project.id, evidence.queryId, evidence.query, evidence.provider,
       evidence.location, evidence.sourceSnapshotId ?? evidence.sourceRunId ?? (lastCheck && checkKey(lastCheck))])
-    return <EvidenceDetailModal key={key} {...selected} onClose={onClose} onClosed={onClosed} />
+    return <EvidenceDetailModal key={key} initialTab={initialTab} {...selected} onClose={onClose} onClosed={onClosed} />
   }
   if (evidenceLoading) return loading
   return (
@@ -191,17 +192,19 @@ export function EvidenceDrawer({ projectName, dashboard, evidenceId, loading, on
 
 export function EvidenceDetailModal({
   evidence,
+  initialTab = 'mentions',
   project,
   onClose,
   onClosed,
 }: {
   evidence: CitationInsightVm
+  initialTab?: 'mentions' | 'sources'
   project: ProjectCommandCenterVm
   onClose: () => void
   onClosed?: () => void
 }) {
   const [showFullAnswer, setShowFullAnswer] = useState(false)
-  const [sidebarTab, setSidebarTab] = useState<'mentions' | 'sources'>('mentions')
+  const [sidebarTab, setSidebarTab] = useState<'mentions' | 'sources'>(initialTab)
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
   const [runCache, setRunCache] = useState<Partial<Record<string, ApiSnapshot | null>>>({})
   const [failedKey, setFailedKey] = useState<string | null>(null)
@@ -425,7 +428,7 @@ export function EvidenceDetailModal({
           {/* ── Header ── */}
           <div className="evidence-modal-header">
             <div className="min-w-0 flex-1">
-              <Dialog.Title className="text-heading-20 text-primary truncate">{evidence.query}</Dialog.Title>
+              <Dialog.Title title={evidence.query} className="max-h-[20dvh] overflow-y-auto text-heading-20 text-primary [overflow-wrap:anywhere]">{evidence.query}</Dialog.Title>
             </div>
             <Dialog.Close className="inline-flex size-8 items-center justify-center rounded-md text-muted transition hover:bg-mono-800 hover:text-heading focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400 shrink-0">
               <X className="size-4" />
@@ -482,7 +485,7 @@ export function EvidenceDetailModal({
                       key={`${transition.runId}:${transition.toModel ?? 'unknown'}`}
                       className="inline-flex items-center rounded-full border border-caution-400/30 bg-caution-400/10 px-2 py-1 text-label-12 text-caution-100"
                     >
-                      {`${transition.fromModel ?? 'unknown'} -> ${transition.toModel ?? 'unknown'} on ${new Date(transition.createdAt).toLocaleDateString()}`}
+                      {`${transition.fromModel ?? 'unknown'} -> ${transition.toModel ?? 'unknown'} on ${formatSweepDay(transition.createdAt)}`}
                     </span>
                   ))}
                 </div>
@@ -594,12 +597,13 @@ export function EvidenceDetailModal({
                 </div>
 
                 {/* Right: leaderboard + sources */}
-                <div className="evidence-modal-sidebar">
+                <div className={`evidence-modal-sidebar min-w-0 ${initialTab === 'sources' ? 'max-md:order-first' : ''}`}>
                   {/* Tabbed sidebar navigation */}
                   {(hasMentionData || hasSourceData) && (
                     <div className="sidebar-tabs">
                       <button
                         className={`sidebar-tab ${sidebarTab === 'mentions' ? 'sidebar-tab--active' : ''}`}
+                        aria-pressed={sidebarTab === 'mentions'}
                         onClick={() => setSidebarTab('mentions')}
                         type="button"
                         title="Whether the answer text names your brand or domain, and any company names found in it."
@@ -608,6 +612,7 @@ export function EvidenceDetailModal({
                       </button>
                       <button
                         className={`sidebar-tab ${sidebarTab === 'sources' ? 'sidebar-tab--active' : ''}`}
+                        aria-pressed={sidebarTab === 'sources'}
                         onClick={() => setSidebarTab('sources')}
                         type="button"
                         title="Links the model used to build the answer. Your domain in these links is what counts as cited."
@@ -689,6 +694,12 @@ export function EvidenceDetailModal({
 
                   {sidebarTab === 'sources' && (
                     <>
+                      {(display.citationState === CitationStates.cited || display.citationState === 'emerging') && (
+                        <p className="text-label-14-strong text-positive">Your domain was cited in the source links.</p>
+                      )}
+                      {(display.citationState === CitationStates['not-cited'] || display.citationState === 'lost') && (
+                        <p className="text-label-14-strong text-heading">Your domain was not cited in the source links.</p>
+                      )}
                       {display.citedDomains.length > 0 && (
                         <div>
                           <div className="drawer-section-label flex items-center">

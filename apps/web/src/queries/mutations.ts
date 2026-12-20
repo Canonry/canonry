@@ -1,4 +1,4 @@
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { RunKinds, RunStatuses } from '@canonry/canonry-contracts'
 import {
   ApiError,
@@ -16,6 +16,7 @@ import { useAccount } from '../contexts/account-context.js'
 import { assertCanWrite } from '../lib/write-guard.js'
 import { createTrackedBatch, trackRun, type TrackedRunSourceAction } from '../lib/run-tracker-store.js'
 import { addToast } from '../lib/toast-store.js'
+import { invalidateProjectQueryDomain } from './query-invalidation.js'
 
 /**
  * Refuse a view-only account before the request goes out.
@@ -171,6 +172,7 @@ function handleTrackedRunError(error: unknown, options?: {
 }
 
 export function useTriggerRun() {
+  const queryClient = useQueryClient()
   const guardWrite = useWriteGuard()
   return useMutation({
     onMutate: guardWrite,
@@ -191,6 +193,9 @@ export function useTriggerRun() {
       })
     },
     onError: (error, variables) => {
+      if (variables.opts?.previewToken) {
+        void invalidateProjectQueryDomain(queryClient, 'runPreview', { projectName: variables.projectName })
+      }
       if (variables.sourceAction === 'setup-launch') return
       handleTrackedRunError(error, {
         projectKey: variables.projectName,
@@ -220,6 +225,7 @@ export function useTriggerAllRuns() {
 }
 
 export function useTriggerSiteAudit() {
+  const queryClient = useQueryClient()
   const guardWrite = useWriteGuard()
   return useMutation({
     onMutate: guardWrite,
@@ -252,6 +258,10 @@ export function useTriggerSiteAudit() {
       })
     },
     onError: (error, variables) => {
+      if (error instanceof ApiError && error.details?.reason === 'site-audit-domain-changed') {
+        void invalidateProjectQueryDomain(queryClient, 'project', { projectName: variables.projectName })
+        void invalidateProjectQueryDomain(queryClient, 'setup', { projectName: variables.projectName })
+      }
       if (variables.suppressErrorToast) return
       handleTrackedRunError(error, {
         projectKey: variables.projectName,

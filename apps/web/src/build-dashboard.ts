@@ -18,6 +18,7 @@ import type {
   ModelTransitionVm,
   CompetitorVm,
   DashboardVm,
+  PendingReason,
   PortfolioProjectVm,
   ProjectCommandCenterVm,
   RunHistoryPoint,
@@ -65,10 +66,12 @@ function unit(count: number, word: string): string {
 }
 
 /** A run's length in words ("2 minutes 28 seconds"), whole seconds rounded down. */
-export function formatDuration(startedAt: string | null, finishedAt: string | null): string {
-  if (!startedAt) return 'Waiting'
-  if (!finishedAt) return 'Running'
+function formatDuration({ status, startedAt, finishedAt }: ApiRun): string {
+  if (status === RunStatuses.queued) return 'Waiting'
+  if (status === RunStatuses.running) return 'Running'
+  if (!startedAt || !finishedAt) return 'Unavailable'
   const ms = new Date(finishedAt).getTime() - new Date(startedAt).getTime()
+  if (!Number.isFinite(ms) || ms < 0) return 'Unavailable'
   if (ms < 1000) return 'under 1 second'
   const seconds = Math.floor(ms / 1000)
   const hours = Math.floor(seconds / 3600)
@@ -131,8 +134,8 @@ export function toRunListItem(run: ApiRun, projectName: string): RunListItemVm {
     trigger: (run.trigger ?? 'manual') as RunListItemVm['trigger'],
     location: run.location ?? null,
     createdAt: run.createdAt,
-    startedAt: formatSweepInstant(run.startedAt || run.createdAt),
-    duration: formatDuration(run.startedAt ?? null, run.finishedAt ?? null),
+    startedAt: run.startedAt ? formatSweepInstant(run.startedAt) : `Created ${formatSweepInstant(run.createdAt)}`,
+    duration: formatDuration(run),
     statusDetail: run.error ? formatRunError(run.error) : statusDetailFromRun(run),
     summary: summaryFromRun(run),
     triggerLabel: triggerLabel(run.trigger),
@@ -413,10 +416,20 @@ export function buildEvidenceFromTimeline(
     }
   }
 
-  // Show saved queries with no answer in the selected scope.
+  // Show saved queries with no answer in the selected scope, saying why. The
+  // latest check may have asked any query that existed before it finished and
+  // got no answer (failed engine calls store none), so only a query added once
+  // it had finished has provably not been checked. Any other query says it had
+  // no answer in the latest check, which is always true.
+  const latestCheckFinishedAt = latestRunDetails.length > 0 && latestRunDetails.every(run => run.finishedAt)
+    ? Math.max(...latestRunDetails.map(run => Date.parse(run.finishedAt!)))
+    : Number.NaN
   for (const q of savedQueries) {
     if (seenQueries.has(q.query)) continue
-    const awaiting = scope === 'latest' ? 'No answer in the latest check' : 'Awaiting first check'
+    const pendingReason: PendingReason = latestRunDetails.length === 0 ? 'no-check-yet'
+      : Date.parse(q.createdAt) >= latestCheckFinishedAt ? 'not-asked-yet' : 'not-in-latest-check'
+    const skipped = pendingReason === 'not-in-latest-check'
+    const awaiting = skipped ? 'No answer in the latest check' : 'Awaiting first check'
     results.push({
       id: `evidence_${projectName}_${idx++}`,
       query: q.query,
@@ -431,6 +444,7 @@ export function buildEvidenceFromTimeline(
       visibilityState: 'pending',
       visibilityChangeLabel: awaiting,
       changeLabel: awaiting,
+      pendingReason,
       answerSnippet: '',
       citedDomains: [],
       evidenceUrls: [],
@@ -443,7 +457,7 @@ export function buildEvidenceFromTimeline(
       relatedTechnicalSignals: [],
       groundingSources: [],
       searchQueries: [],
-      summary: scope === 'latest' ? `No answer for "${q.query}" in the latest check.` : `"${q.query}" has been added but not checked yet.`,
+      summary: skipped ? `No answer for "${q.query}" in the latest check.` : `"${q.query}" has been added but not checked yet.`,
       runHistory: [],
       historyScope: 'query',
       modelsSeen: [],
@@ -468,6 +482,24 @@ function buildRunModelMap(entry: ApiTimelineEntry, provider: string): Map<string
   }
 
   return modelsByRunId
+}
+
+// A provider missing from the latest run has one history-only row across
+// locations. Keep that row for All, but split it for filters and comparisons.
+export function evidenceByLocation(items: CitationInsightVm[]): CitationInsightVm[] {
+  return items.flatMap(item => {
+    if (!item.provider || item.sourceRunId !== null || !item.runHistory.length) return [item]
+    const histories = new Map<string | null, RunHistoryPoint[]>()
+    for (const point of item.runHistory) {
+      const location = point.location ?? null
+      const history = histories.get(location) ?? []
+      history.push(point)
+      histories.set(location, history)
+    }
+    return [...histories].map(([location, runHistory]) => ({
+      ...item, location, runHistory, modelsSeen: collectModels(runHistory), modelTransitions: computeModelTransitions(runHistory),
+    }))
+  })
 }
 
 function collectModels(history: RunHistoryPoint[]): string[] {
@@ -809,6 +841,7 @@ function buildPortfolioProject(data: PortfolioData, dto: ProjectDto, runs: RunLi
   if (!overview) {
     return {
       project: dto,
+      missingOverview: true,
       hasMeasurement: false,
       lastRun: runItem,
       competitorPressureLabel: 'None',
@@ -819,6 +852,7 @@ function buildPortfolioProject(data: PortfolioData, dto: ProjectDto, runs: RunLi
     project: dto,
     hasMeasurement: overview.mentionCoverage?.populations.some(population => population.answerCount > 0),
     mentionPopulations: overview.mentionCoverage?.populations,
+    whatChanged: overview.whatChanged,
     providerCoverage: data.overviewSummary?.providerCoverage ?? data.overview?.scores.mention.providerCoverage,
     lastRun: runItem,
     competitorPressureLabel: (data.overviewSummary?.competitorPressure ?? data.overview!.scores.competitorPressure).value,

@@ -10,7 +10,9 @@ import { asyncHandler } from '../../lib/async-handler.js'
 export function ProjectSettingsSection({
   project,
   onUpdateProject,
+  hasPageTitle = false,
 }: {
+  hasPageTitle?: boolean
   project: { name: string; configRevision: number; displayName: string; canonicalDomain: string; ownedDomains: string[]; ownedUrlPrefixes?: string[]; aliases: string[]; country: string; language: string; tags?: string[]; locations: Array<{ label: string; city: string; region: string; country: string; timezone?: string }>; defaultLocation: string | null }
   onUpdateProject: (projectName: string, updates: ProjectSettingsPatch) => Promise<void>
 }) {
@@ -245,16 +247,18 @@ export function ProjectSettingsSection({
   // An embed and the public demo are view only: stored settings stay readable,
   // but nothing that would change them is offered.
   const canChange = !isEmbed() && !isPublicDemo()
-  const inputClass = 'w-full rounded border border-strong bg-transparent px-2 py-1.5 text-label-14 text-strong placeholder-mono-400 focus:border-mono-500 focus:outline-none'
+  const inputClass = 'setup-input min-w-0 w-full h-9 pointer-coarse:min-h-11'
+  const rowHeading = 'px-4 pt-2 text-left text-label-14 text-secondary @[520px]/details:w-48 @[520px]/details:py-2'
+  const rowValue = 'px-4 pb-2 text-heading @[520px]/details:py-2'
   const labelClass = 'mb-1 block text-label-14-strong text-secondary'
   const newLocValid = newLocLabel.trim() && newLocCity.trim() && newLocRegion.trim() && newLocCountry.trim()
 
   return (
     <>
-      <section className="page-section">
-      <div className="section-head section-head-inline">
+      <section id="project-details" tabIndex={-1} className="@container/details scroll-mt-24 focus-visible:outline-offset-4">
+      <div className="section-head section-head-inline items-center">
         <div>
-          <h2>Project settings</h2>
+          <h2 className="text-heading-16 text-heading">{hasPageTitle ? 'Project details' : 'Project settings'}</h2>
         </div>
         {canChange && !editing && (
           <Button ref={editButton} type="button" variant="outline" size="sm" onClick={() => setEditBase(project)}>
@@ -264,8 +268,8 @@ export function ProjectSettingsSection({
       </div>
 
       {canChange && editing ? (
-        <div className="material-base p-4 space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className="material-base space-y-4 p-4 [overflow-wrap:anywhere]">
+          <div className="grid grid-cols-1 gap-4 @[520px]/details:grid-cols-2">
             <div>
               <label htmlFor={`${fieldId}-display-name`} className={labelClass}>Display name</label>
               <input id={`${fieldId}-display-name`} className={inputClass} type="text" value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="My Project" />
@@ -288,13 +292,13 @@ export function ProjectSettingsSection({
             <label htmlFor={`${fieldId}-owned-domain`} className={labelClass}>Owned domains</label>
             <div className="flex flex-wrap gap-1.5 mb-2">
               {ownedDomains.map((d) => (
-                <span key={d} className="inline-flex items-center gap-1 rounded-md border border-mono-700/60 bg-mono-800/40 px-2 py-1 text-label-12 text-neutral">
+                <span key={d} className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-md border border-default bg-surface-inset px-2 py-1 text-label-13 text-neutral">
                   {d}
                   <button type="button" className="ml-0.5 text-muted hover:text-strong transition-colors" onClick={() => handleRemoveDomain(d)} aria-label={`Remove ${d}`}>×</button>
                 </span>
               ))}
             </div>
-            <div className="flex gap-2">
+            <div className="flex items-center gap-2">
               <input
                 id={`${fieldId}-owned-domain`}
                 className={`${inputClass} flex-1`}
@@ -343,13 +347,13 @@ export function ProjectSettingsSection({
             </p>
             <div className="flex flex-wrap gap-1.5 mb-2">
               {aliases.map((a) => (
-                <span key={a} className="inline-flex items-center gap-1 rounded-md border border-mono-700/60 bg-mono-800/40 px-2 py-1 text-label-12 text-neutral">
+                <span key={a} className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-md border border-default bg-surface-inset px-2 py-1 text-label-13 text-neutral">
                   {a}
                   <button type="button" className="ml-0.5 text-muted hover:text-strong transition-colors" onClick={() => handleRemoveAlias(a)} aria-label={`Remove ${a}`}>×</button>
                 </span>
               ))}
             </div>
-            <div className="flex gap-2">
+            <div className="flex items-center gap-2">
               <input
                 id={`${fieldId}-alias`}
                 className={`${inputClass} flex-1`}
@@ -377,23 +381,23 @@ export function ProjectSettingsSection({
         </div>
       ) : (
         <div className="material-base overflow-hidden">
-          <table className="w-full text-label-14">
-            <tbody>
+          <table className="w-full table-fixed text-label-14 [overflow-wrap:anywhere]">
+            <tbody className="@max-[520px]/details:[&>tr]:grid">
               <tr className="border-b border-subtle">
-                <td className="px-4 py-2.5 text-muted text-label-14-strong w-40">Display name</td>
-                <td className="px-4 py-2.5 text-strong">{project.displayName || '\u2014'}</td>
+                <th scope="row" className={rowHeading}>Display name</th>
+                <td className={rowValue}>{project.displayName || '\u2014'}</td>
               </tr>
               <tr className="border-b border-subtle">
-                <td className="px-4 py-2.5 text-muted text-label-14-strong">Main domain</td>
-                <td className="px-4 py-2.5 text-strong">{project.canonicalDomain}</td>
+                <th scope="row" className={rowHeading}>Main domain</th>
+                <td className={rowValue}>{project.canonicalDomain}</td>
               </tr>
               <tr className="border-b border-subtle">
-                <td className="px-4 py-2.5 text-muted text-label-14-strong">Owned domains</td>
-                <td className="px-4 py-2.5">
+                <th scope="row" className={rowHeading}>Owned domains</th>
+                <td className={rowValue}>
                   {(project.ownedDomains ?? []).length > 0 ? (
                     <div className="flex flex-wrap gap-1.5">
                       {project.ownedDomains.map((d) => (
-                        <span key={d} className="rounded-md border border-mono-700/60 bg-mono-800/40 px-2 py-1 text-label-12 text-neutral">{d}</span>
+                        <span key={d} className="min-w-0 rounded-md border border-default bg-surface-inset px-2 py-0.5 text-label-13 text-neutral">{d}</span>
                       ))}
                     </div>
                   ) : (
@@ -402,20 +406,20 @@ export function ProjectSettingsSection({
                 </td>
               </tr>
               <tr className="border-b border-subtle">
-                <td className="px-4 py-2.5 text-muted text-label-14-strong">Owned URL prefixes</td>
-                <td className="px-4 py-2.5 text-strong [overflow-wrap:anywhere]">
+                <th scope="row" className={rowHeading}>Owned URL prefixes</th>
+                <td className={rowValue}>
                   {project.ownedUrlPrefixes?.length
                     ? project.ownedUrlPrefixes.map(prefix => <div key={prefix}>{prefix}</div>)
                     : <span className="text-muted">{'\u2014'}</span>}
                 </td>
               </tr>
               <tr className="border-b border-subtle">
-                <td className="px-4 py-2.5 text-muted text-label-14-strong">Aliases</td>
-                <td className="px-4 py-2.5">
+                <th scope="row" className={rowHeading}>Aliases</th>
+                <td className={rowValue}>
                   {(project.aliases ?? []).length > 0 ? (
                     <div className="flex flex-wrap gap-1.5">
                       {project.aliases.map((a) => (
-                        <span key={a} className="rounded-md border border-mono-700/60 bg-mono-800/40 px-2 py-1 text-label-12 text-neutral">{a}</span>
+                        <span key={a} className="min-w-0 rounded-md border border-default bg-surface-inset px-2 py-0.5 text-label-13 text-neutral">{a}</span>
                       ))}
                     </div>
                   ) : (
@@ -425,126 +429,106 @@ export function ProjectSettingsSection({
               </tr>
               <tr className="border-b border-subtle">
                 {/* Setup's name for the project's country and language. */}
-                <td className="px-4 py-2.5 text-muted text-label-14-strong">Market</td>
-                <td className="px-4 py-2.5 text-strong">{formatLocaleLabel(project.country, project.language)}</td>
+                <th scope="row" className={rowHeading}>Market</th>
+                <td className={rowValue}>{formatLocaleLabel(project.country, project.language)}</td>
               </tr>
               {project.tags?.length ? (
                 <tr className="border-b border-subtle">
-                  <td className="px-4 py-2.5 text-muted text-label-14-strong">Tags</td>
-                  <td className="px-4 py-2.5">
+                  <th scope="row" className={rowHeading}>Tags</th>
+                  <td className={rowValue}>
                     <div className="flex flex-wrap gap-1.5">
                       {project.tags.map((tag) => (
-                        <span key={tag} className="rounded-md border border-mono-700/60 bg-mono-800/40 px-2 py-1 text-label-12 text-neutral">{tag}</span>
+                        <span key={tag} className="min-w-0 rounded-md border border-default bg-surface-inset px-2 py-0.5 text-label-13 text-neutral">{tag}</span>
                       ))}
                     </div>
                   </td>
                 </tr>
               ) : null}
               {!isEmbed() && <tr>
-                <td className="px-4 py-2.5 text-muted text-label-14-strong align-top pt-3">Search locations</td>
-                <td className="px-4 py-2.5">
+                <th scope="row" className={`${rowHeading} align-top @[520px]/details:pt-3.5`}>Search locations</th>
+                <td className={rowValue}>
                   {locationError && (
-                    <div className="mb-2 rounded border border-negative-800/40 bg-negative-950/20 px-2 py-1 text-label-12 text-negative">
+                    <div role="alert" className="mb-2 flex items-center justify-between gap-2 text-copy-13 text-negative">
                       {locationError}
-                      <button type="button" className="ml-1 text-negative-400 hover:text-negative-200" onClick={() => setLocationError(null)}>×</button>
+                      <Button type="button" size="sm" variant="ghost" aria-label="Dismiss location error" onClick={() => setLocationError(null)}>×</Button>
                     </div>
                   )}
-                  {(project.locations ?? []).length > 0 ? (
-                    <table className="w-full text-label-12 mb-2">
-                      <thead>
-                        <tr className="text-faint">
-                          <th className="text-left pb-1 text-label-12-strong pr-3">Label</th>
-                          <th className="text-left pb-1 text-label-12-strong pr-3">City</th>
-                          <th className="text-left pb-1 text-label-12-strong pr-3">Region</th>
-                          <th className="text-left pb-1 text-label-12-strong pr-3">Country</th>
-                          <th className="text-left pb-1 text-label-12-strong pr-3">Timezone</th>
-                          <th className="pb-1"></th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {project.locations.map((loc) => (
-                          <tr key={loc.label} className="border-t border-mono-800/30">
-                            <td className="py-1.5 pr-3">
-                              <span className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-label-12-strong ${loc.label === project.defaultLocation ? 'border-positive-700/60 bg-positive-950/30 text-positive' : 'border-mono-700/60 bg-mono-800/40 text-neutral'}`}>
-                                {loc.label}{loc.label === project.defaultLocation ? ' \u2605' : ''}
-                              </span>
+                  {project.locations?.length > 0 && (
+                    <table aria-label="Search locations" className="mb-2 w-full text-left text-copy-13">
+                      <tbody className="divide-y divide-default @max-[680px]/details:[&>tr]:grid">
+                        {project.locations.map(loc => (
+                          <tr key={loc.label}>
+                            <th scope="row" className="pr-3 pt-2 text-copy-13-strong text-heading @[680px]/details:w-1/4 @[680px]/details:py-2">
+                              {loc.label}
+                              {loc.label === project.defaultLocation && <span className="block text-copy-13 text-positive">Default</span>}
+                            </th>
+                            <td className="py-2 pr-3 text-primary">
+                              <span>{loc.city}</span>, {loc.region}, {loc.country}
+                              <span className="block text-secondary">{loc.timezone ?? 'No timezone set'}</span>
                             </td>
-                            <td className="py-1.5 pr-3 text-neutral">{loc.city}</td>
-                            <td className="py-1.5 pr-3 text-neutral">{loc.region}</td>
-                            <td className="py-1.5 pr-3 text-neutral">{loc.country}</td>
-                            <td className="py-1.5 pr-3 text-muted">{loc.timezone ?? '\u2014'}</td>
-                            <td className="py-1.5">
-                              <div className="flex items-center gap-1.5">
-                                {canChange && loc.label !== project.defaultLocation && (
-                                  <button
-                                    type="button"
-                                    disabled={locationWorking}
+                            {canChange && <td className="pb-2 @[680px]/details:py-2">
+                              <div className="flex flex-wrap items-center gap-2 @[680px]/details:justify-end">
+                                {loc.label !== project.defaultLocation && (
+                                  <Button type="button" size="sm" variant="ghost" disabled={locationWorking}
                                     onClick={() => { void handleSetDefaultLocation(loc.label) }}
-                                    className="text-button-14 text-secondary hover:text-positive-400 transition-colors disabled:opacity-40"
-                                    aria-label={`Set ${loc.label} as default search location`}
-                                  >
+                                    aria-label={`Set ${loc.label} as default search location`}>
                                     Set default
-                                  </button>
+                                  </Button>
                                 )}
-                                {canChange && (
-                                  <button
-                                    type="button"
-                                    disabled={locationWorking}
-                                    onClick={() => { void handleRemoveLocation(loc.label) }}
-                                    className="text-button-14 text-secondary hover:text-negative-400 transition-colors disabled:opacity-40"
-                                    aria-label={`Remove search location ${loc.label}`}
-                                  >
-                                    Remove
-                                  </button>
-                                )}
+                                <Button type="button" size="sm" variant="ghost" disabled={locationWorking}
+                                  onClick={() => { void handleRemoveLocation(loc.label) }}
+                                  aria-label={`Remove search location ${loc.label}`}>
+                                  Remove
+                                </Button>
                               </div>
-                            </td>
+                            </td>}
                           </tr>
                         ))}
                       </tbody>
                     </table>
-                  ) : (
-                    <p className="text-muted text-copy-13 mb-2">No search locations configured</p>
                   )}
-                  {!canChange ? null : showAddLocation ? (
-                    <div className="mt-3 space-y-2">
-                      <p className="text-copy-14-strong text-secondary">Add search location</p>
-                      <div className="grid grid-cols-2 gap-2">
-                        <div>
-                          <label className="mb-1 block text-label-14 text-secondary">Label *</label>
-                          <input className={inputClass} type="text" value={newLocLabel} onChange={(e) => setNewLocLabel(e.target.value)} placeholder="nyc" />
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    {!project.locations?.length && !showAddLocation && <p className="text-copy-13 text-secondary">No search locations configured</p>}
+                    {!canChange ? null : showAddLocation ? (
+                      <div className="w-full space-y-2">
+                        <p className="text-copy-14-strong text-secondary">Add search location</p>
+                        <div className="grid gap-3 @[520px]/details:grid-cols-2 @[840px]/details:grid-cols-4">
+                          <div>
+                            <label htmlFor={`${fieldId}-location-label`} className="mb-1 block text-label-14 text-secondary">Label *</label>
+                            <input id={`${fieldId}-location-label`} className={inputClass} type="text" value={newLocLabel} onChange={(e) => setNewLocLabel(e.target.value)} placeholder="nyc" />
+                          </div>
+                          <div>
+                            <label htmlFor={`${fieldId}-location-city`} className="mb-1 block text-label-14 text-secondary">City *</label>
+                            <input id={`${fieldId}-location-city`} className={inputClass} type="text" value={newLocCity} onChange={(e) => setNewLocCity(e.target.value)} placeholder="New York" />
+                          </div>
+                          <div>
+                            <label htmlFor={`${fieldId}-location-region`} className="mb-1 block text-label-14 text-secondary">Region *</label>
+                            <input id={`${fieldId}-location-region`} className={inputClass} type="text" value={newLocRegion} onChange={(e) => setNewLocRegion(e.target.value)} placeholder="NY" />
+                          </div>
+                          <div>
+                            <label htmlFor={`${fieldId}-location-country`} className="mb-1 block text-label-14 text-secondary">Country *</label>
+                            <input id={`${fieldId}-location-country`} className={inputClass} type="text" value={newLocCountry} onChange={(e) => setNewLocCountry(e.target.value)} placeholder="US" maxLength={2} />
+                          </div>
+                          <div className="col-span-full">
+                            <label htmlFor={`${fieldId}-location-timezone`} className="mb-1 block text-label-14 text-secondary">Timezone (optional)</label>
+                            <input id={`${fieldId}-location-timezone`} className={inputClass} type="text" value={newLocTimezone} onChange={(e) => setNewLocTimezone(e.target.value)} placeholder="America/New_York" />
+                          </div>
                         </div>
-                        <div>
-                          <label className="mb-1 block text-label-14 text-secondary">City *</label>
-                          <input className={inputClass} type="text" value={newLocCity} onChange={(e) => setNewLocCity(e.target.value)} placeholder="New York" />
-                        </div>
-                        <div>
-                          <label className="mb-1 block text-label-14 text-secondary">Region *</label>
-                          <input className={inputClass} type="text" value={newLocRegion} onChange={(e) => setNewLocRegion(e.target.value)} placeholder="NY" />
-                        </div>
-                        <div>
-                          <label className="mb-1 block text-label-14 text-secondary">Country *</label>
-                          <input className={inputClass} type="text" value={newLocCountry} onChange={(e) => setNewLocCountry(e.target.value)} placeholder="US" maxLength={2} />
-                        </div>
-                        <div className="col-span-2">
-                          <label className="mb-1 block text-label-14 text-secondary">Timezone (optional)</label>
-                          <input className={inputClass} type="text" value={newLocTimezone} onChange={(e) => setNewLocTimezone(e.target.value)} placeholder="America/New_York" />
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          <Button type="button" size="sm" disabled={locationWorking || !newLocValid} onClick={asyncHandler(handleAddLocation)}>
+                            {locationWorking ? 'Adding...' : 'Add search location'}
+                          </Button>
+                          <Button type="button" size="sm" variant="outline" disabled={locationWorking} onClick={() => { setShowAddLocation(false); setLocationError(null) }}>
+                            Cancel
+                          </Button>
                         </div>
                       </div>
-                      <div className="flex items-center gap-2 pt-1">
-                        <Button type="button" size="sm" disabled={locationWorking || !newLocValid} onClick={asyncHandler(handleAddLocation)}>
-                          {locationWorking ? 'Adding...' : 'Add search location'}
-                        </Button>
-                        <Button type="button" size="sm" variant="outline" disabled={locationWorking} onClick={() => { setShowAddLocation(false); setLocationError(null) }}>
-                          Cancel
-                        </Button>
-                      </div>
-                    </div>
-                  ) : (
-                    <Button type="button" size="sm" variant="outline" onClick={() => setShowAddLocation(true)}>
-                      + Add search location
-                    </Button>
-                  )}
+                    ) : (
+                      <Button type="button" size="sm" variant="outline" onClick={() => setShowAddLocation(true)}>
+                        + Add search location
+                      </Button>
+                    )}
+                  </div>
                 </td>
               </tr>}
             </tbody>
@@ -553,43 +537,22 @@ export function ProjectSettingsSection({
       )}
       </section>
 
-      <section className="page-section">
-        <div className="section-head">
-          <div className="inline-flex items-center">
-            <h2>Tracking results</h2>
+      <section id="tracking-results" tabIndex={-1} className="page-section scroll-mt-24 focus-visible:outline-offset-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="inline-flex items-center gap-1">
+            <h2 className="text-heading-16 text-heading">Tracking results</h2>
             <InfoTooltip text="Each exported row is one query and engine result, including the saved answer and source URLs. Includes completed, partial, and failed checks with saved results. Test runs, provider credentials, and raw provider payloads are excluded." />
           </div>
-        </div>
-
-        <div>
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex shrink-0 flex-wrap gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={exportingFormat !== null}
-                onClick={asyncHandler(() => handleResultsExport('csv'))}
-              >
-                {exportingFormat === 'csv' ? 'Preparing CSV...' : 'Download CSV'}
+          <div className="flex flex-wrap gap-2">
+            {(['csv', 'json'] as const).map(format => (
+              <Button key={format} type="button" variant="outline" size="sm" disabled={exportingFormat !== null}
+                onClick={asyncHandler(() => handleResultsExport(format))}>
+                {exportingFormat === format ? `Preparing ${format.toUpperCase()}...` : `Download ${format.toUpperCase()}`}
               </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={exportingFormat !== null}
-                onClick={asyncHandler(() => handleResultsExport('json'))}
-              >
-                {exportingFormat === 'json' ? 'Preparing JSON...' : 'Download JSON'}
-              </Button>
-            </div>
+            ))}
           </div>
-          {resultsExportError && (
-            <p className="mt-3 rounded border border-negative-800/40 bg-negative-950/20 px-3 py-2 text-copy-14 text-negative">
-              {resultsExportError}
-            </p>
-          )}
         </div>
+        {resultsExportError && <p role="alert" className="mt-3 text-copy-14 text-negative">{resultsExportError}</p>}
       </section>
     </>
   )

@@ -1,6 +1,7 @@
 import type { CliCommandSpec } from '../cli-dispatch.js'
 import {
   getBoolean,
+  getString,
   parseIntegerOption,
   requirePositional,
   requireProject,
@@ -9,6 +10,8 @@ import {
   unknownSubcommand,
 } from '../cli-command-helpers.js'
 import { usageError } from '../cli-error.js'
+
+const replaceUsage = 'canonry query replace <project> <query...> [--dry-run | --expected-queries <json>] [--format json]'
 
 export const QUERY_CLI_COMMANDS: readonly CliCommandSpec[] = [
   ...(['workspace', 'preview', 'commit'] as const).map(action => ({
@@ -58,22 +61,36 @@ export const QUERY_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['query', 'replace'],
-    usage: 'canonry query replace <project> <query...> [--dry-run] [--format json]',
+    usage: replaceUsage,
+    help: 'Preview with --dry-run. To avoid overwriting newer edits, pass the preview’s current array as JSON to --expected-queries.',
     supportsDryRun: true,
+    options: { 'expected-queries': stringOption() },
     run: async (input) => {
       const { replaceQueries } = await import('../commands/query.js')
-      const project = requireProject(input, 'query.replace', 'canonry query replace <project> <query...> [--dry-run] [--format json]')
+      const project = requireProject(input, 'query.replace', replaceUsage)
       const queries = input.positionals.slice(1)
       if (queries.length === 0) {
-        throw usageError('Error: project name and at least one query required\nUsage: canonry query replace <project> <query...> [--dry-run] [--format json]', {
+        throw usageError(`Error: project name and at least one query required\nUsage: ${replaceUsage}`, {
           message: 'project name and at least one query required',
-          details: {
-            command: 'query.replace',
-            usage: 'canonry query replace <project> <query...> [--dry-run] [--format json]',
-          },
+          details: { command: 'query.replace', usage: replaceUsage },
         })
       }
-      await replaceQueries(project, queries, { dryRun: input.dryRun, format: input.format })
+      const raw = getString(input.values, 'expected-queries')
+      let expectedQueries: string[] | undefined
+      if (raw !== undefined) {
+        if (input.dryRun) throw usageError('Use --expected-queries when applying the replacement, after --dry-run.')
+        let saved: unknown
+        try {
+          saved = JSON.parse(raw)
+        } catch {
+          throw usageError('--expected-queries requires a JSON array of saved query texts.')
+        }
+        if (!Array.isArray(saved) || !saved.every((value): value is string => typeof value === 'string')) {
+          throw usageError('--expected-queries requires a JSON array of saved query texts.')
+        }
+        expectedQueries = saved
+      }
+      await replaceQueries(project, queries, { dryRun: input.dryRun, format: input.format, expectedQueries })
     },
   },
   {

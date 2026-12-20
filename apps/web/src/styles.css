@@ -1,5 +1,8 @@
 @import "tailwindcss";
 @import "./geist.css";
+@import "./report-polish.css";
+@import "./check-breakdown.css";
+@import "./competitors.css";
 
 @theme inline {
   --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -47,7 +50,7 @@
   --chart-neutral-surface: #2e2e2e;
   --chart-neutral-track-subtle: rgb(255 255 255 / 0.04);
   --chart-neutral-grid-line: rgb(255 255 255 / 0.06);
-  --chart-tooltip-bg: #0a0a0a;
+  --chart-tooltip-bg: #0b0e12;
   --chart-tooltip-border: #2e2e2e;
   --chart-tooltip-label: #ededed;
   --chart-tooltip-item: #a1a1a1;
@@ -197,6 +200,12 @@
 
 @utility text-primary {
   color: var(--color-text-primary);
+}
+
+/* Dashboard titles need a little more space than standalone display headings. */
+@utility text-heading-page {
+  @apply text-heading-24;
+  letter-spacing: -0.025em;
 }
 
 @utility text-heading {
@@ -376,19 +385,16 @@
   }
 
   .sidebar {
-    @apply fixed inset-y-0 left-0 z-30 hidden w-56 flex-col border-r border-default bg-bg lg:flex;
+    @apply fixed inset-y-0 left-0 z-30 hidden w-56 flex-col border-r border-default lg:flex;
+    background-color: color-mix(in srgb, var(--color-bg), var(--color-surface-inset));
   }
 
   .sidebar-brand {
-    @apply px-5 pt-5 pb-4;
+    @apply mb-4 flex h-[62px] shrink-0 items-center justify-between pl-5 pr-4;
   }
 
   .brand-lockup {
-    @apply inline-flex items-center gap-3;
-  }
-
-  .brand-lockup-compact {
-    @apply gap-2.5;
+    @apply inline-flex min-w-0 items-center gap-2.5;
   }
 
   .brand-copy {
@@ -396,12 +402,8 @@
   }
 
   .brand-icon {
-    @apply size-10 shrink-0;
-    filter: drop-shadow(0 10px 18px var(--color-shadow-drop));
-  }
-
-  .brand-lockup-compact .brand-icon {
-    @apply size-7;
+    @apply size-7 shrink-0;
+    filter: drop-shadow(0 3px 6px var(--color-shadow-drop));
   }
 
   /* The plugin icon's white tile (dashboard.brandMark: icon): the SVG's own
@@ -413,7 +415,7 @@
   }
 
   .brand-mark {
-    @apply text-heading no-underline text-heading-16;
+    @apply text-heading no-underline text-heading-20;
   }
 
   .brand-lockup-compact .brand-mark {
@@ -421,7 +423,7 @@
   }
 
   .brand-version {
-    @apply mt-0.5 text-muted text-label-12-mono;
+    @apply truncate text-secondary text-label-12-mono;
   }
 
   /* The update offer shares the topbar slot with installed release notes. */
@@ -498,45 +500,48 @@
   /* Only the results normally scroll. A short viewport can scroll the whole
      navigation when the destinations and minimum list height no longer fit. */
   .sidebar-nav {
-    @apply flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-3 pb-3;
+    @apply flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain px-[13px] pb-4;
+    scrollbar-width: thin;
   }
 
   .sidebar-destinations {
-    @apply flex shrink-0 flex-col gap-2.5;
+    @apply shrink-0;
   }
 
   .sidebar-group {
-    @apply flex flex-col gap-0.5;
-  }
-
-  .sidebar-group + .sidebar-group {
-    @apply border-t border-subtle pt-2.5;
+    @apply flex shrink-0 flex-col gap-[3px];
   }
 
   .sidebar-link,
   .sidebar-project {
-    @apply flex min-w-0 items-center gap-2.5 rounded-md px-2.5 py-1.5 text-secondary text-label-13 transition-colors hover:bg-surface-inset-hover hover:text-primary;
+    @apply flex min-h-9 min-w-0 items-center gap-[11px] rounded-md px-2.5 py-1.5 text-secondary text-label-14 transition-colors hover:bg-surface-inset-hover hover:text-primary;
     @apply focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-current pointer-coarse:min-h-11;
   }
 
   .sidebar-link-active {
-    @apply bg-surface-active text-strong text-label-13-strong;
+    @apply bg-surface-active text-strong text-label-14-strong;
   }
 
   .sidebar-icon {
-    @apply size-4 shrink-0;
+    @apply size-[17px] shrink-0;
+    stroke-width: 1.5;
   }
 
   .tracked-projects {
-    @apply flex min-h-fit flex-col border-t border-subtle pt-2;
+    @apply flex min-h-fit flex-col;
+  }
+
+  .tracked-projects::before {
+    @apply mx-1.5 mb-[19px] mt-[9px] shrink-0 border-t border-default;
+    content: "";
   }
 
   .tracked-projects:has(.tracked-panel:not([hidden])) {
-    @apply min-h-44 flex-1;
+    @apply min-h-60 flex-1 lg:min-h-72;
   }
 
   .tracked-panel:not([hidden]) {
-    @apply flex min-h-0 flex-1 flex-col gap-1.5 pt-1;
+    @apply grid min-h-0 flex-1 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] gap-1.5 pt-1;
   }
 
   .tracked-search {
@@ -553,11 +558,48 @@
   }
 
   .tracked-results {
-    @apply relative min-h-0 overflow-y-auto;
+    @apply relative max-h-full min-h-0 self-start overflow-y-auto overscroll-contain;
+  }
+
+  /* Desktop project rows are single-line, min-h-9. Keep the last one whole. */
+  @media (width >= 64rem) and (pointer: fine) {
+    .tracked-results {
+      max-height: round(down, 100%, 2.25rem);
+    }
+  }
+
+  /* Explicit native scrollbar geometry keeps the thumb visible on macOS.
+     Non-auto scrollbar-width/color would override it in Chromium. */
+  .tracked-results::-webkit-scrollbar {
+    width: 10px;
+  }
+
+  .tracked-results::-webkit-scrollbar-track,
+  .tracked-results::-webkit-scrollbar-thumb {
+    border: 3px solid transparent;
+    border-radius: 6px;
+    background-clip: padding-box;
+    background-color: var(--color-border);
+  }
+
+  .tracked-results::-webkit-scrollbar-thumb {
+    min-height: 28px;
+    background-color: var(--color-mono-500);
+  }
+
+  .tracked-results::-webkit-scrollbar-thumb:hover {
+    background-color: var(--color-text-secondary);
+  }
+
+  @supports not selector(::-webkit-scrollbar) {
+    .tracked-results {
+      scrollbar-width: thin;
+      scrollbar-color: var(--color-mono-500) var(--color-border);
+    }
   }
 
   .sidebar-project[aria-current] {
-    @apply bg-surface-active text-strong text-label-13-strong;
+    @apply bg-surface-active text-strong text-label-14-strong;
   }
 
   .sidebar-dot {
@@ -579,19 +621,19 @@
   /* Who is signed in, and the way out. Only rendered on an install that has
      named accounts — an install without them has nobody to name. */
   .sidebar-account {
-    @apply flex shrink-0 items-center justify-between gap-2 border-t border-default px-4 py-2.5;
+    @apply mx-4 flex shrink-0 items-center gap-2 border-t border-default py-4;
   }
 
   .sidebar-account-identity {
-    @apply flex min-w-0 flex-col;
+    @apply flex min-w-0 flex-1 flex-col gap-0.5;
   }
 
   .sidebar-account-name {
-    @apply truncate text-strong text-label-14;
+    @apply truncate text-strong text-label-13-strong;
   }
 
   .sidebar-account-role {
-    @apply text-muted text-label-12;
+    @apply text-secondary text-label-12;
   }
 
   .main-area {
@@ -605,35 +647,32 @@
   }
 
   .topbar {
-    @apply sticky top-0 z-20 flex flex-wrap items-center justify-between gap-4 border-b border-default bg-bg/95 px-4 py-2.5 backdrop-blur-sm md:flex-nowrap md:px-6;
+    @apply sticky top-0 z-20 flex min-h-[55px] flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-default bg-bg/95 px-3.5 py-0.5 backdrop-blur-sm md:min-h-[60px] md:flex-nowrap md:gap-4 md:px-7 md:py-2.5 xl:px-12;
+  }
+
+  .report-toolbar {
+    @apply sticky z-10;
+    top: var(--topbar-height, 0px);
   }
 
   .topbar-left {
     @apply flex min-w-0 items-center gap-3;
   }
 
-  .sidebar-privacy-toggle {
-    @apply hidden lg:inline-flex;
-  }
-
-  .topbar-brand-mobile {
-    @apply flex items-center gap-2 lg:hidden;
-  }
-
   .breadcrumb {
-    @apply hidden min-w-0 items-center gap-1.5 text-muted md:flex text-label-14;
+    @apply hidden min-w-0 items-center gap-3 text-secondary lg:flex text-label-13;
   }
 
   .breadcrumb-sep {
-    @apply text-mono-700;
+    @apply shrink-0 text-secondary;
   }
 
   .breadcrumb-current {
-    @apply truncate text-strong;
+    @apply truncate text-strong text-label-13-strong;
   }
 
   .topbar-actions {
-    @apply ml-auto flex shrink-0 items-center gap-2;
+    @apply ml-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2;
   }
 
   @media (width < 40rem) {
@@ -643,10 +682,6 @@
 
     .topbar:has([data-dashboard-release-control]) .topbar-actions {
       @apply min-w-0 max-w-full flex-wrap justify-end gap-1;
-    }
-
-    .topbar:has([data-dashboard-release-control]) .topbar-brand-mobile .brand-copy {
-      @apply sr-only;
     }
 
     .brand-update-bubble {
@@ -733,14 +768,12 @@
     @apply hidden md:inline-flex;
   }
 
-  .nav-toggle {
-    @apply lg:hidden;
-  }
-
   /* mobile nav */
   .mobile-nav {
     @apply fixed inset-0 z-40 flex flex-col bg-bg pt-2;
   }
+
+  .mobile-nav .sidebar-nav { @apply mx-auto w-full max-w-lg; }
 
   .mobile-nav-close {
     @apply mr-3 mb-1 shrink-0 self-end;
@@ -768,26 +801,65 @@
   /* ── Page content ── */
 
   .page-shell {
-    @apply min-w-0 flex-1 px-4 py-5 md:px-6;
+    @apply min-w-0 flex-1 px-4 py-5 md:px-7 md:py-7 xl:px-12 xl:py-8;
   }
 
-  /* The floating Aero bar is fixed over the bottom of the viewport. While the
-     layout shows it, the shell keeps a lane below its last control, and the
-     page scroller keeps the same lane clear when focus or scrollIntoView
-     brings a control into view, so the bar never sits on a button the
-     operator is about to press (it once hid Save engines and took the click).
-     RootLayout sets the class on .main-area; pages never pad for the bar.
-     Product links and the version live in navigation, outside this lane. */
-  .main-area-agent-bar {
-    padding-bottom: calc(7rem + env(safe-area-inset-bottom));
+  /* The open Aero dock is a sibling in the shell flex row. Keep a full
+     report column beside it, including when the sidebar is toggled. */
+  .app-shell:has(> .aero-dock) :is(.page-shell, .topbar) {
+    padding-inline: 24px;
   }
 
-  html:has(.main-area-agent-bar) {
-    scroll-padding-bottom: calc(7rem + env(safe-area-inset-bottom));
+  .aero-dock {
+    @apply sticky top-0 flex h-dvh shrink-0 self-start border-l border-default bg-bg;
+  }
+
+  .aero-panel {
+    @apply mx-auto flex h-full w-full min-w-0 max-w-3xl flex-col;
+    overflow-wrap: anywhere;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .aero-panel textarea {
+    max-height: min(30dvh, 100%);
+  }
+
+  .aero-panel summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .aero-panel details[open] > summary > span {
+    @apply line-clamp-none;
+  }
+
+  .aero-panel details[open] > summary > svg {
+    transform: rotate(180deg);
+  }
+
+  @media (width < 40rem) {
+    .topbar:has([data-aero-trigger]) {
+      @apply gap-1 px-2;
+    }
+
+    .topbar [data-aero-trigger] {
+      @apply size-11 shrink-0;
+    }
+
+    .topbar [data-aero-trigger] > span {
+      @apply sr-only;
+    }
+
+    .topbar:has([data-aero-trigger]) .topbar-actions {
+      @apply gap-1;
+    }
+
+    .aero-panel textarea {
+      @apply text-copy-16;
+    }
   }
 
   .page-container {
-    @apply mx-auto w-full min-w-0 max-w-6xl;
+    @apply mx-auto w-full min-w-0 max-w-[1250px];
   }
 
   /* ── Page header ── */
@@ -801,7 +873,7 @@
   }
 
   .page-title {
-    @apply text-heading text-heading-20;
+    @apply text-heading text-heading-page;
   }
 
   .page-subtitle {
@@ -833,7 +905,7 @@
   }
 
   .project-context-domain {
-    @apply text-secondary text-label-13;
+    @apply min-w-0 text-secondary text-label-13 [overflow-wrap:anywhere];
   }
 
   .project-context-actions {
@@ -893,9 +965,8 @@
     container-type: inline-size;
   }
 
-  /* The results toolbar sits above the keyed results, so it stays mounted while
-     a filter change reloads them. Its two groups share one row at a container
-     width of 50rem and up, and wrap below that. */
+  /* Wrap a whole control group before breaking up its fields. Property names
+     and localized dates can be much wider than the default site selection. */
   .visibility-results-toolbar {
     @apply flex flex-wrap items-center justify-between gap-x-4 gap-y-3 border-b border-default py-3;
   }
@@ -913,7 +984,6 @@
   }
 
   @container (min-width: 50rem) {
-    .visibility-results-toolbar { flex-wrap: nowrap; }
     .visibility-report-filters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   }
 
@@ -935,19 +1005,76 @@
     @apply material-menu absolute left-0 top-full z-30 mt-2 p-3;
   }
 
-  /* "AI answers over time" as an AI Visibility card (the shared av-card-head
-     and Details), with "What changed" and any substitution rows under it. */
+  /* In the page header, the trigger sits against the right edge. */
+  .project-context-row:has(.page-title) .project-context-scope {
+    @apply md:ml-auto;
+  }
+
+  .project-context-row:has(.page-title) .visibility-scope-menu {
+    @apply md:left-auto md:right-0;
+  }
+
+  /* Simple AI Visibility keeps report filters outside the chart. */
   .visibility-trend-stack {
-    @apply space-y-3;
+    @apply min-w-0;
+  }
+
+  .report-frame {
+    @apply rounded-xl;
+    container-type: inline-size;
   }
 
   .visibility-trend {
-    @apply material-base;
+    @apply flex min-w-0 flex-wrap;
   }
 
-  /* No overflow clipping here: the chart's hover tooltip must not be cut off. */
+  .visibility-trend > .report-frame {
+    @apply basis-full;
+  }
+
   .visibility-trend-body {
-    @apply px-5 pb-4 pt-2;
+    @apply min-w-0;
+  }
+
+  .visibility-trend > .av-details {
+    @apply min-w-0 border-t-0;
+  }
+
+  .visibility-trend > .av-details + .av-details {
+    @apply ml-auto;
+  }
+
+  :is(.visibility-trend, .av-competitor-footer) > .av-details > summary {
+    @apply gap-2 text-label-13;
+  }
+
+  :is(.visibility-trend, .av-competitor-footer) > .av-details > summary::after {
+    @apply mr-1 size-1.5 -translate-y-px rotate-45 border-r border-b border-current motion-safe:transition-transform;
+    content: '';
+  }
+
+  :is(.visibility-trend, .av-competitor-footer) > .av-details[open] > summary::after {
+    @apply translate-y-px rotate-225;
+  }
+
+  .visibility-trend > .av-details[open] {
+    @apply basis-full;
+  }
+
+  .visibility-trend-headlines {
+    @apply mb-3 grid grid-cols-2 gap-y-4;
+  }
+
+  .visibility-trend-headlines > :not(:first-child) {
+    @apply border-l border-default pl-3 sm:pl-6 lg:pl-8;
+  }
+
+  .visibility-trend-headlines > :not(:last-child) {
+    @apply sm:pr-4;
+  }
+
+  .visibility-trend-headlines > :nth-child(3) {
+    @apply max-sm:border-l-0 max-sm:pl-0;
   }
 
   /* Headline readout: the latest point of the selected metric and its change.
@@ -983,23 +1110,108 @@
   }
 
   .visibility-trend-controls {
-    @apply mb-3 flex flex-wrap items-center gap-2;
+    @apply mb-4 flex flex-wrap items-center gap-2 sm:mb-5;
   }
 
-  .visibility-trend-metric-control {
-    @apply w-full sm:w-auto;
+  .visibility-trend-select {
+    @apply min-h-9 max-w-full cursor-pointer rounded-md border border-default bg-surface px-3 text-strong transition-colors hover:border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400 pointer-coarse:min-h-11 text-label-14;
+    field-sizing: content;
   }
 
-  .visibility-trend-metric-control .segmented-option {
-    @apply flex-1 sm:flex-none;
+  .visibility-select {
+    @apply relative inline-flex min-w-0 max-w-full items-center;
+  }
+
+  .visibility-select > svg:last-child {
+    @apply pointer-events-none absolute right-2.5 text-secondary;
+  }
+
+  .visibility-select > select {
+    @apply appearance-none pr-8;
   }
 
   .visibility-trend-chart {
-    @apply h-64 w-full sm:h-72;
+    @apply h-48 w-full;
   }
 
-  /* Headline strip: one quiet tile per rate, separated by a gap. The strip
-     itself carries no shared frame and no dividers. */
+  .visibility-panel-heading {
+    @apply -mx-4 -mt-4 mb-4 flex min-h-16 flex-wrap items-center justify-between gap-2 border-b border-default px-4 py-2.5 sm:-mx-5 sm:-mt-5 sm:px-5;
+  }
+
+  .visibility-panel-heading select {
+    @apply min-h-8 text-label-13 pointer-coarse:min-h-11;
+  }
+
+  .visibility-frame .segmented-option {
+    @apply motion-safe:transition-colors motion-safe:duration-150;
+  }
+
+  .visibility-comparison {
+    @apply flex h-full min-w-0 flex-col;
+  }
+
+  .visibility-brand {
+    @apply -mx-1.5 flex w-[calc(100%+0.75rem)] items-start gap-2 rounded-md px-1.5 py-2.5 text-left hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-mono-400 motion-safe:transition-colors;
+  }
+
+  .visibility-comparison .recharts-sector {
+    @apply motion-safe:transition-[fill-opacity] motion-safe:duration-150;
+  }
+
+  .visibility-legend, .visibility-comparison-footer {
+    @apply -mx-4 -mb-4 mt-3 flex min-h-11 min-w-0 flex-wrap items-center gap-y-1 border-t border-subtle px-4 py-1.5 text-secondary text-label-13 sm:-mx-5 sm:-mb-5 sm:px-5;
+  }
+
+  .visibility-legend { @apply gap-x-5; }
+  .visibility-legend:not(:last-child) { @apply mb-0; }
+  .visibility-comparison-footer { @apply justify-between gap-2; }
+
+  .visibility-series {
+    @apply flex min-h-7 items-center gap-2 hover:text-heading has-enabled:cursor-pointer pointer-coarse:min-h-11 motion-safe:transition-colors;
+  }
+
+  .visibility-series input {
+    cursor: inherit;
+    @apply appearance-none rounded-sm border border-strong checked:border-current checked:bg-current focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-mono-400 motion-safe:transition-colors forced-colors:appearance-auto;
+    color: inherit;
+  }
+
+  .visibility-plot, .visibility-legend, .report-rate-bar {
+    --chart-series-2: var(--ds-blue-900);
+    --chart-tone-positive: var(--ds-teal-900);
+  }
+
+  .visibility-plot:not([data-columns]) .recharts-xAxis-tick-labels > :first-child:not(:only-child) text {
+    text-anchor: start;
+  }
+
+  .visibility-plot:not([data-columns]) .recharts-xAxis-tick-labels > :last-child:not(:only-child) text {
+    text-anchor: end;
+  }
+
+  @container (min-width: 35rem) {
+    .report-toolbar-filters { @apply ml-auto; }
+  }
+
+  .report-scope-control {
+    width: fit-content;
+    min-width: min(8.75rem, 100%);
+    max-width: min(21rem, 100%);
+  }
+
+  .report-toolbar-class .segmented-option {
+    @apply min-w-0 px-2 py-1 text-button-14;
+  }
+
+  .report-market-control {
+    width: fit-content;
+    max-width: min(15rem, 100%);
+  }
+
+  .report-market-control select, .report-period-row select {
+    field-sizing: content;
+  }
+
   .report-headline {
     @apply grid grid-cols-1 gap-3 sm:grid-cols-3;
   }
@@ -1013,12 +1225,54 @@
   }
 
   .report-headline-tile {
-    @apply material-base flex min-w-0 flex-col gap-1 px-4 py-4;
+    @apply flex min-w-0 flex-col gap-1;
+  }
+
+  .report-headline-tile + .report-headline-tile {
+    @apply sm:border-l sm:border-default sm:pl-4;
   }
 
   /* The rate and its change read as one line, wrapping together when narrow. */
   .report-headline-value {
-    @apply flex flex-wrap items-baseline gap-x-2;
+    @apply flex flex-wrap items-center gap-x-2;
+  }
+
+  @container (max-width: 35rem) {
+    .report-toolbar-scopes, .report-toolbar-filters, .report-toolbar-class { @apply w-full; }
+    .report-toolbar-scopes .report-scope-control { @apply min-w-0 max-w-full flex-1; }
+    .report-scope-control .visibility-scope-trigger { @apply justify-center gap-2; }
+    .report-toolbar-scopes .report-market-control { max-width: 48%; }
+    .report-toolbar-class .segmented { @apply flex-1; }
+    .report-toolbar-class .segmented-option { @apply flex-1; }
+    .report-toolbar-filters > :first-child { @apply mr-auto; }
+  }
+
+  @container (max-width: 20rem) {
+    .report-toolbar-scopes .report-scope-control,
+    .report-toolbar-scopes .report-market-control { @apply w-full max-w-full flex-auto; }
+    .report-toolbar-scopes .report-market-control select { field-sizing: fixed; }
+  }
+
+  /* The label and its base stay together on a phone. The rate and movement
+     align along the right edge so the three signals can be scanned vertically. */
+  @media (width < 40rem) {
+    .report-headline .report-headline-tile {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      @apply gap-x-2 gap-y-1 px-4 py-3;
+    }
+
+    .report-headline-tile > dt { grid-column: 1; }
+    .report-headline-tile > dd:first-of-type {
+      grid-column: 2;
+      grid-row: 1 / span 2;
+      @apply max-w-28 text-right;
+    }
+    .report-headline-tile > dd:not(:first-of-type) { @apply col-start-1 text-label-13; }
+    .report-headline-tile .report-headline-value { @apply flex-col items-end gap-1; }
+    .project-context-row .visibility-checks { @apply ml-0 w-full gap-x-2; }
+    .project-context-row .visibility-checks > span:first-child:not(:empty) { @apply mr-auto; }
   }
 
   /* Population size and the compared sweep, beside the class heading. */
@@ -1035,7 +1289,18 @@
   }
 
   .visibility-disclosure-summary {
-    @apply min-h-11 cursor-pointer py-4 text-heading focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400;
+    @apply flex min-h-11 list-none items-center gap-3 scroll-mt-24 cursor-pointer py-4 text-heading focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400;
+  }
+
+  .visibility-disclosure-summary::-webkit-details-marker { display: none; }
+
+  .visibility-disclosure-summary::before {
+    content: '';
+    @apply ml-1 mr-1 size-2 shrink-0 -rotate-45 border-b-2 border-r-2 border-current text-secondary;
+  }
+
+  .visibility-disclosure[open] > .visibility-disclosure-summary::before {
+    @apply rotate-45;
   }
 
   .visibility-disclosure-label {
@@ -1043,7 +1308,7 @@
   }
 
   .visibility-disclosure-meta {
-    @apply ml-3 text-secondary text-copy-14;
+    @apply ml-auto text-right text-secondary text-copy-14;
   }
 
   /* An opened panel pays its own bottom space and nothing else: the row above
@@ -1053,36 +1318,42 @@
     @apply pb-5;
   }
 
-  /* Bounded bar under a breakdown rate. The fill width is the server rate. */
+  .report-breakdown { @apply mt-6 pb-1; }
+
+  .report-breakdown-link {
+    @apply flex min-h-11 w-full items-center gap-2 text-left text-label-14-strong text-primary after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-mono-400;
+  }
+
+  .report-rate { @apply flex flex-wrap items-center gap-2; }
+  .report-rate-base { @apply sr-only text-label-13 tabular-nums text-secondary; }
+
+  /* Swap the bar for its exact base without moving the row's drill-in target. */
+  .report-breakdown tr:is(:hover, :focus-within) .report-rate-base { @apply not-sr-only; }
+  .report-breakdown tr:is(:hover, :focus-within) .report-rate-bar { display: none; }
+
+  @media (pointer: coarse) {
+    .report-rate-bar { display: none; }
+    .report-rate-base { @apply not-sr-only; }
+  }
+
+  .report-rate > :first-child { @apply min-w-11; }
+  .report-rate button { @apply relative; }
+
   .report-rate-bar {
-    @apply mt-1.5 block h-1 w-full max-w-32 overflow-hidden rounded-full bg-mono-800;
+    @apply block h-1 w-full max-w-[5.5rem] overflow-hidden rounded-full bg-mono-800;
+  }
+
+  @container (max-width: 44rem) {
+    .report-rate-bar { display: none; }
+    .report-rate { @apply flex-col items-start gap-0.5; }
+    .report-rate-base { @apply not-sr-only; }
+    .report-rate > :first-child { min-width: 0; }
   }
 
   .report-rate-bar-fill {
     @apply block h-full rounded-full;
   }
 
-  /* Per-engine legend with live values, above the chart. Line-shaped swatches
-     (not dots) so each entry reads as the series it labels. */
-  .trend-legend {
-    @apply mb-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5;
-  }
-
-  .trend-legend-item {
-    @apply inline-flex min-w-0 items-center gap-1.5;
-  }
-
-  .trend-legend-swatch {
-    @apply h-[3px] w-3.5 shrink-0 rounded-full;
-  }
-
-  .trend-legend-name {
-    @apply shrink-0 text-neutral text-label-12-strong;
-  }
-
-  .trend-legend-value {
-    @apply tabular-nums text-primary text-label-12-strong;
-  }
 
   .trend-tooltip {
     @apply material-tooltip min-w-56 max-w-72 px-3 py-2 text-secondary text-label-12;
@@ -1138,52 +1409,56 @@
      controls change future sweeps, so their inherited/override state needs a
      calm, scannable row layout rather than a modal. */
   .project-engine-settings {
-    @apply mt-8 border-t border-subtle pt-6;
+    @apply mt-6 border-t border-subtle pt-5;
+    container: engine-settings / inline-size;
+  }
+
+  .project-engine-settings h2 {
+    @apply text-heading-16 text-heading;
   }
 
   .project-engine-fieldset {
-    @apply mt-4 space-y-2 border-0 p-0 text-secondary text-label-14;
-  }
-
-  .project-engine-fieldset legend {
-    @apply mb-2 text-heading text-label-14-strong;
-  }
-
-  .project-engine-fieldset > label {
-    @apply flex items-center gap-2 text-neutral text-label-14;
-  }
-
-  .project-engine-help {
-    @apply text-secondary text-copy-14;
+    @apply mt-3 min-w-0 space-y-3 border-0 p-0 text-secondary text-label-14;
   }
 
   .project-engine-list {
-    @apply mt-3 divide-y divide-mono-800/40;
+    @apply divide-y divide-default border-y border-default;
   }
 
   .project-engine-row {
-    @apply grid gap-3 px-3 py-3 sm:grid-cols-[minmax(11rem,0.8fr)_minmax(14rem,1.2fr)];
+    @apply grid min-w-0 items-center gap-2 py-2.5;
   }
 
+  .project-engine-columns { @apply mb-2 text-label-13 text-secondary; }
+  .project-engine-columns > div { @apply hidden; }
+
   .project-engine-provider {
-    @apply flex flex-wrap items-center gap-2 text-neutral text-label-14-strong;
+    @apply flex min-w-0 flex-wrap items-center gap-2 text-neutral text-label-14-strong;
+    overflow-wrap: anywhere;
   }
 
   .project-engine-model {
-    @apply grid gap-1;
+    @apply grid min-w-0 items-center gap-2;
   }
 
-  .project-engine-model > label {
-    @apply text-secondary text-label-12-strong;
+  @container engine-settings (min-width: 35rem) {
+    .project-engine-row:has(.project-engine-model), .project-engine-columns {
+      @apply grid gap-x-5;
+      grid-template-columns: minmax(10rem, 28%) minmax(0, 1fr);
+    }
+
+    .project-engine-columns > div, .project-engine-model {
+      @apply grid gap-x-4;
+      grid-template-columns: minmax(0, 1fr) 9rem;
+    }
+
+    .project-engine-model > label { @apply sr-only; }
   }
 
-  .project-engine-model select,
-  .project-engine-model input {
-    @apply min-w-0 rounded-md border border-base bg-surface px-2 py-1.5 text-primary text-label-14;
-  }
-
-  .project-engine-warning {
-    @apply mt-3 max-w-3xl text-caution-400/90 text-copy-13;
+  @container engine-settings (min-width: 45rem) {
+    .project-engine-model > div:has(input) {
+      grid-template-columns: 10.5rem minmax(0, 1fr);
+    }
   }
 
   /* Segmented control: an inset track with a raised selected chip. Used for the
@@ -1199,15 +1474,15 @@
   }
 
   .segmented-option-active {
-    @apply bg-mono-700/90 text-primary shadow-sm;
+    @apply bg-bg text-heading shadow-sm inset-ring inset-ring-mono-700/60;
   }
 
   .theme-toggle {
-    @apply shrink-0 gap-0 border-default bg-surface-inset;
+    @apply shrink-0 gap-px border-default bg-surface-inset;
   }
 
   .theme-toggle .segmented-option {
-    @apply flex size-7 items-center justify-center rounded-sm p-0 text-muted hover:text-primary;
+    @apply flex h-[26px] w-7 items-center justify-center rounded-sm p-0 text-muted hover:text-primary;
     @apply pointer-coarse:size-11;
   }
 
@@ -1280,10 +1555,6 @@
     @apply inline-flex items-center text-heading text-heading-16;
   }
 
-  .visibility-trend .av-card-head {
-    @apply px-5 pb-1 pt-5;
-  }
-
   .av-card-meta {
     @apply tabular-nums text-secondary text-copy-13;
   }
@@ -1342,27 +1613,32 @@
     @apply flex items-baseline justify-end gap-2.5 tabular-nums;
   }
 
+  /* Keep each base below its rate when two numbers no longer fit side by side. */
+  @media (width < 40rem) {
+    .engine-comparison:not(.topic-comparison) :is(th, td) {
+      @apply w-[31%] pl-1 [overflow-wrap:anywhere];
+    }
+
+    .engine-comparison:not(.topic-comparison) th:first-child {
+      @apply w-[38%] pl-0;
+    }
+
+    .engine-comparison:not(.topic-comparison) .engine-comparison-metric {
+      @apply flex-col items-end gap-0.5;
+    }
+  }
+
   /* "By topic": one tbody per topic, with its engines under it once opened.
      A closed topic shows its two rates. Opening it puts each figure's answers
      to the left of its rate, so the rates keep one column; answers too long to
      fit beside their rate drop under it whole instead of breaking mid-phrase. */
   .topic-table-controls {
-    @apply flex flex-wrap items-center gap-2;
+    @apply flex flex-wrap items-center gap-2 sm:justify-end;
   }
 
   .topic-comparison th,
   .topic-comparison td {
     @apply align-top;
-  }
-
-  /* A fixed table takes its widths from the header row: an open topic's
-     figures get the room their answers need. */
-  .topic-comparison thead th {
-    @apply w-[29%];
-  }
-
-  .topic-comparison thead th:first-child {
-    @apply w-[42%];
   }
 
   .topic-comparison tbody + tbody {
@@ -1584,10 +1860,52 @@
     }
   }
 
-  /* Competitors over time on a phone: each brand's name, with its Pin or
-     Unpin, takes its own line, its type the next, and its three figures sit in
-     equal columns under the headers, so a long domain never pushes the grid
-     past the card. */
+  /* Align the report tables while keeping the Property page's compact engine list. */
+  @media (width >= 40rem) {
+    .av-card-body :is(.engine-comparison, .av-grid-brands) {
+      @apply w-full max-w-none;
+    }
+
+    .av-card-body :is(.engine-comparison, .av-grid-brands) thead {
+      @apply border-b border-default;
+    }
+
+    .av-card-body :is(.engine-comparison, .av-grid-brands) tr:not(.topic-engine-row) > :is(th, td) {
+      @apply px-3 py-2.5;
+    }
+
+    /* The first row sets the widths on both fixed tables, including open topics. */
+    .av-card-body .engine-comparison thead th { @apply w-[29%]; }
+    .av-card-body .engine-comparison thead th:first-child { @apply w-[42%]; }
+    .topic-comparison .topic-engine-row th,
+    .topic-comparison .topic-engine-row td.topic-engine-note { @apply pl-8; }
+    .topic-comparison .topic-engine-row td { @apply pr-3; }
+
+    .av-grid-brands thead th { @apply text-label-13 text-secondary; }
+    .av-grid-brands tbody tr + tr { @apply border-t border-default; }
+    .av-grid-brands tbody :is(th, td) { @apply align-middle; }
+    .av-grid-brands tbody th { @apply w-1/3 whitespace-normal wrap-anywhere; }
+    .av-grid-brands :is(th, td):not(:first-child) { @apply text-right; }
+    .av-grid-brands .av-n-sm { @apply text-label-14-strong; }
+  }
+
+  .av-competitor-footer {
+    @apply flex flex-wrap items-start justify-between gap-x-6 border-t border-subtle;
+  }
+
+  .av-competitor-footer > .av-details {
+    @apply min-w-0 border-0;
+  }
+
+  .av-competitor-footer > .av-details + .av-details > summary {
+    @apply ml-auto;
+  }
+
+  .av-competitor-footer > .av-details[open] {
+    @apply w-full pb-3;
+  }
+
+  /* On a phone, put the brand above its three figures. */
   @media (max-width: 639px) {
     .av-grid-brands,
     .av-grid-brands > thead,
@@ -1603,30 +1921,16 @@
       @apply self-end whitespace-normal pr-0;
     }
 
-    .av-grid-brands thead th:first-child,
-    .av-grid-brands thead .av-brand-type,
-    .av-grid-brands thead .av-brand-actions {
+    .av-grid-brands thead th:first-child {
       @apply sr-only;
     }
 
     .av-grid-brands tbody th {
-      @apply col-span-full row-start-1 whitespace-normal pb-0 pr-0 wrap-anywhere;
-    }
-
-    .av-grid-brands tbody tr:has(> .av-brand-actions) > th {
-      @apply col-span-2;
+      @apply col-span-full whitespace-normal pb-0 pr-0 wrap-anywhere;
     }
 
     .av-grid-brands tbody td {
-      @apply row-start-3 pr-0 pt-0;
-    }
-
-    .av-grid-brands tbody td.av-brand-type {
-      @apply col-span-full row-start-2 py-0;
-    }
-
-    .av-grid-brands tbody td.av-brand-actions {
-      @apply col-start-3 row-start-1 self-center justify-self-end pb-0;
+      @apply pr-0 pt-0;
     }
   }
 
@@ -1664,10 +1968,6 @@
   /* "Details ▸" under a card. Starts closed; bullets, bold key numbers. */
   .av-details {
     @apply border-t border-subtle;
-  }
-
-  .visibility-trend > .av-details {
-    @apply px-5;
   }
 
   .av-history > summary {
@@ -1809,10 +2109,7 @@
     @apply pt-4;
   }
 
-  /* Mention share: one chrome line (metric + class control), one figure, one
-     ranked list. The class control owns the denominator for everything above
-     `.competitive-gaps`, so branded and non-brand figures are never on screen
-     together. */
+  /* Each ranking keeps its own labeled denominator, including in All. */
   .mention-share {
     @apply space-y-2;
   }
@@ -1871,12 +2168,12 @@
     @apply block;
   }
 
-  /* A `th` defaults to bold and centred; the row header must look exactly like
-     the span it replaced, so weight comes from the row's own classes. */
+  /* Align the domain and the numeric headers with the values beneath them. */
   .mention-share-table th {
-    @apply text-left;
+    @apply text-right;
     font-weight: inherit;
   }
+  .mention-share-table th:first-child { @apply text-left; }
 
   .mention-share-rows {
     @apply space-y-1.5;
@@ -1929,11 +2226,26 @@
   }
 
   .mention-share-bar {
-    @apply h-1.5 w-full rounded-full bg-surface-inset overflow-hidden;
+    @apply block h-1.5 w-full rounded-full bg-surface-inset overflow-hidden;
   }
 
   .mention-share-bar-fill {
-    @apply h-full rounded-full;
+    @apply block h-full rounded-full;
+  }
+
+  /* History keeps its existing data columns. Reserve the same space for
+     every percentage so all bars in a comparison share a common scale. */
+  .av-share .mention-share-bar { @apply hidden; }
+
+  .av-grid-brands .av-brand-domain { @apply block; }
+
+  @container (width > 44rem) {
+    .av-grid-brands { @apply table-fixed; }
+    .av-grid-brands thead th:first-child { width: 28%; }
+    .av-grid-brands .av-share-column { width: 36%; }
+    .av-grid-brands thead th:last-child { width: 20%; }
+    .av-share { @apply grid grid-cols-[minmax(0,1fr)_4rem] items-center gap-2; }
+    .av-share .mention-share-bar { @apply block; }
   }
 
   .mention-share-count {
@@ -1951,7 +2263,7 @@
   }
 
   .competitive-gaps-scope {
-    @apply mb-3 text-secondary text-label-13-strong;
+    @apply text-secondary text-label-13-strong;
   }
 
   .competitive-gaps .aeo-hero-row {
@@ -2012,10 +2324,7 @@
   }
 
   .metric-card-bar-fill {
-    /* Tone color comes from the paired `progress-fill-{tone}` class. Transition
-       is scoped to `width` (not `all`, which also crossfaded tone swaps) and
-       gated behind `motion-safe` so reduced-motion users get no animation. */
-    @apply h-full rounded-full motion-safe:transition-[width] motion-safe:duration-300;
+    @apply h-full rounded-full;
   }
 
   .metric-card-movement {
@@ -2144,6 +2453,8 @@
     @apply relative mt-2 mb-4 flex min-w-0 flex-nowrap items-stretch gap-x-1 border-b border-default;
   }
 
+  .project-context-row .visibility-checks { @apply mb-0 ml-auto; }
+
   .visibility-checks {
     @apply mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 sm:justify-end;
   }
@@ -2199,7 +2510,7 @@
 
   /* Overflow menu surface — floating, so a real shadow is allowed here. */
   .project-subnav-menu {
-    /* Above sticky report controls and the Aero launcher, below dialogs. */
+    /* Above sticky report controls, below dialogs. */
     @apply material-menu absolute right-0 top-full z-45 mt-1 flex w-max min-w-[9rem] max-w-[calc(100vw-2rem)] flex-col gap-0.5 overflow-y-auto p-1;
     max-height: clamp(6rem, 100dvh - var(--project-menu-top, 30dvh) - 1rem - env(safe-area-inset-bottom), 28rem);
   }
@@ -2221,14 +2532,21 @@
     @apply rounded px-3 py-2 text-secondary transition-colors hover:bg-surface-inset hover:text-heading focus-visible:bg-surface-inset focus-visible:text-heading text-label-14-strong;
   }
 
-  /* ── Overview secondary grid (attention + activity) ── */
+  /* ── Overview job status and project changes ── */
 
-  .overview-secondary-grid {
-    @apply mt-6 grid gap-6 lg:grid-cols-2;
+  [data-overview] > .page-header {
+    @apply items-center max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto] max-sm:gap-x-2 max-sm:gap-y-0 sm:pb-7;
   }
 
-  .overview-secondary-section {
-    @apply min-w-0;
+  [data-overview] .page-header-left { @apply max-sm:contents; }
+  [data-overview] .page-subtitle { @apply max-sm:col-span-full max-sm:row-start-2; }
+
+  .project-trend-signal .segmented-option {
+    @apply min-h-6.5 rounded-sm py-1 text-label-13-strong max-sm:px-2;
+  }
+
+  .project-list-filter {
+    @apply h-9 max-w-full rounded-md border border-default bg-bg px-2 text-label-14 text-primary pointer-coarse:min-h-11;
   }
 
   /* ── Hero area (overview + simple pages) ── */
@@ -2275,9 +2593,7 @@
     padding-bottom: 0.5rem;
   }
 
-  /* Side by side on wide screens, each column scrolls on its own. Stacked on
-     a phone, they grow with their rows: a nested scroll there cut the last
-     row off. */
+  /* On phones expand lists in full. Nested scrolling cuts off the last row. */
   @media (min-width: 64rem) {
     .attention-list-scrollable,
     .compact-stack-scrollable {
@@ -2317,27 +2633,27 @@
   /* ── Attention items ── */
 
   .attention-list {
-    @apply grid gap-2;
+    @apply grid;
   }
 
   .attention-item {
-    @apply material-base flex items-start justify-between gap-4 px-3.5 py-2.5;
+    @apply flex items-start justify-between gap-4 border-b border-subtle py-3 last:border-0 [overflow-wrap:anywhere];
   }
 
   a.attention-item {
     @apply transition hover:bg-surface-hover;
   }
 
-  .attention-item-negative {
-    @apply bg-negative-soft;
+  .attention-item-negative .attention-title {
+    @apply text-negative;
   }
 
-  .attention-item-caution {
-    @apply bg-caution-soft;
+  .attention-item-caution .attention-title {
+    @apply text-caution;
   }
 
-  .attention-item-positive {
-    @apply bg-positive-soft;
+  .attention-item-positive .attention-title {
+    @apply text-positive;
   }
 
   /* Non-actionable status rows keep their tone when hovered. */
@@ -2363,7 +2679,7 @@
   }
 
   .attention-action {
-    @apply pt-1 normal-case text-secondary text-button-14;
+    @apply shrink-0 pt-1 normal-case text-secondary text-button-14;
   }
 
   /* ── Compact run ── */
@@ -2475,6 +2791,43 @@
   }
 
   /* ── Setup wizard ── */
+
+  /* Outside the setup form, each step keeps the same place before and
+     after the project exists. The saved jobs can be active simultaneously. */
+  .setup-stage-heading {
+    @apply flex min-w-0 items-center gap-2 rounded-md px-3 py-3;
+  }
+  .setup-stage-heading h2 { @apply mr-auto text-label-14-strong; }
+  .setup-stage-body { @apply min-w-0 px-3 py-4; }
+  .setup-saved, .setup-create { @apply m-0 min-w-0 list-none p-3; }
+  .setup-saved > .setup-stage { @apply min-w-0 scroll-mt-24 border-t border-default first:border-t-0; }
+  .setup-saved .setup-stage-body { @apply pt-0; }
+  .setup-create { @apply grid grid-cols-1 gap-1; }
+  .setup-create > li:first-child { display: contents; }
+  .setup-create .setup-stage-heading { @apply border border-transparent; }
+  .setup-create > li:first-child > .setup-stage-heading { @apply border-subtle bg-surface-inset; }
+  .setup-create > li:not(:first-child) .setup-stage-body { @apply sr-only; }
+  .setup-create > li:first-child > .setup-stage-body {
+    @apply row-start-4 mt-3 border-t border-default px-1 py-5;
+  }
+  @media (min-width: 48rem) {
+    .setup-create, .setup-saved > .setup-stage {
+      @apply grid grid-cols-[minmax(240px,31%)_minmax(0,1fr)] gap-0 p-0;
+    }
+    .setup-saved { @apply p-0; }
+    .setup-saved .setup-stage-heading { @apply rounded-none border-r border-default bg-surface-inset px-7 py-7; }
+    .setup-saved .setup-stage-body { @apply px-8 py-7; }
+    .setup-create { @apply grid-rows-[auto_auto_auto_1fr]; }
+    .setup-create .setup-stage-heading { @apply items-center gap-y-1.5 px-4 py-4; }
+    .setup-create .setup-stage-heading > :first-child { @apply row-span-2 mt-0; }
+    .setup-create > li:not(:first-child) { @apply col-start-1 mx-3 mt-1; }
+    .setup-stage-heading { @apply grid grid-cols-[20px_1fr] content-start items-start gap-x-3 gap-y-2; }
+    .setup-stage-heading > :nth-child(3) { @apply col-start-2 justify-self-start; }
+    .setup-create > li:first-child > .setup-stage-heading { @apply col-start-1 mx-3 mt-5; }
+    .setup-create > li:first-child > .setup-stage-body {
+      @apply col-start-2 row-start-1 row-end-5 mt-0 min-h-[460px] border-l border-t-0 px-8 py-10 xl:p-12;
+    }
+  }
 
   .setup-wizard {
     /* Was max-w-xl (576px). On a 1400px+ viewport the card looked stranded
@@ -2661,16 +3014,35 @@
     @apply w-full text-label-14;
   }
 
-  .evidence-table thead {
-    @apply border-b border-default bg-surface-inset;
+  @media (width < 40rem) {
+    [data-property-engines] :is(th, td) { @apply w-[31%] pl-1; }
+    [data-property-engines] :is(th, td):first-child { @apply w-[38%] pl-0 wrap-anywhere; }
+
+    [data-property-coverage] thead { @apply sr-only; }
+    [data-property-coverage] tbody { @apply block; }
+    [data-property-coverage] tbody tr { @apply grid grid-cols-2; }
+    [data-property-coverage] tbody td { @apply min-w-0 px-3 pt-2; }
+    [data-property-coverage] tbody td:first-child { @apply col-span-2 pb-0; }
+    [data-property-coverage] tbody td[colspan] { @apply col-span-2; }
+  }
+
+  /* Keep the headings distinct from both the canvas and a selected row.
+     Resolve the mix inside the current theme, including nested embeds. */
+  :is(.evidence-table, .data-table, .seo-table) {
+    --table-heading-bg: color-mix(in srgb, var(--color-surface-inset) 55%, var(--color-bg));
+  }
+
+  :is(.evidence-table, .data-table, .seo-table) thead {
+    @apply border-b border-subtle;
+    background-color: var(--table-heading-bg);
   }
 
   .evidence-table th {
-    @apply px-4 py-2.5 text-left normal-case text-muted text-label-12-strong;
+    @apply px-3 py-2.5 text-left normal-case text-secondary text-label-13;
   }
 
   .evidence-table tbody tr {
-    @apply border-b border-mono-800/30 transition hover:bg-surface;
+    @apply border-b border-subtle transition-colors hover:bg-surface;
   }
 
   .evidence-table tbody tr:last-child {
@@ -2678,24 +3050,74 @@
   }
 
   .evidence-table td {
-    @apply px-4 py-3 text-neutral;
+    @apply px-3 py-2.5 text-neutral tabular-nums;
   }
 
-  /* The top of Query evidence: one compact row with the bar legend on the
-     left and the section's actions on the right, then the sentiment bars
-     under it at full width. A row with nothing in it (sentiment off in an
-     embed) takes no space. */
+  .report-breakdown .evidence-table th {
+    @apply px-3 text-secondary text-label-13;
+  }
+
+  .report-breakdown .evidence-table td { @apply px-3 py-2; }
+  .report-breakdown .evidence-table tbody tr { @apply border-b border-default; }
+
+  .report-competitors thead th { @apply px-3 text-label-13 text-secondary; }
+  .report-competitors tbody th { @apply px-3 text-label-14-strong text-heading wrap-anywhere; }
+  .report-competitors tbody td { @apply px-3 py-2.5; }
+  .report-competitors tbody tr { @apply border-b border-default; }
+
+  @container (width > 44rem) {
+    .report-competitors { @apply table-fixed; }
+    .report-competitors thead th:first-child { width: 34%; }
+    .report-competitor-rate {
+      @apply grid grid-cols-[6rem_minmax(0,1fr)] items-center gap-3;
+    }
+    .report-competitor-rate .report-rate-bar { @apply h-1.5 max-w-none bg-surface-inset; }
+  }
+
+  /* Simple Query evidence follows the chart directly. Keep the disclosure
+     toggle separate from the search, filters and editor controls. */
+  #evidence-section {
+    container: query-evidence / inline-size;
+    @apply relative mt-0 border-0 pt-0;
+  }
+
+  #evidence-section > .overview-disclosure-summary {
+    @apply min-h-9 w-fit justify-start gap-1;
+  }
+
+  #evidence-section > .overview-disclosure-summary .overview-disclosure-meta {
+    @apply text-label-14 tabular-nums;
+  }
+
+  #evidence-section > .overview-disclosure-body { @apply mt-1; }
+
   .query-evidence-toolbar {
-    @apply mb-3 flex flex-wrap items-center justify-between gap-x-6 gap-y-2;
+    @apply mb-2 flex min-h-9 flex-wrap items-center justify-between gap-2;
   }
 
-  .query-evidence-toolbar:empty {
-    display: none;
-  }
+  .query-evidence-toolbar:empty { display: none; }
 
-  /* On the right even when there is no legend to push them there. */
   .query-evidence-actions {
     @apply ml-auto flex flex-wrap items-center justify-end gap-2;
+  }
+
+  .query-evidence-filters > button,
+  .query-evidence-actions > button {
+    @apply min-h-9 pointer-coarse:min-h-11;
+  }
+
+  .query-evidence > .sentiment-headlines { @apply mt-6; }
+
+  @container query-evidence (min-width: 53rem) {
+    #evidence-section[open]:has(.query-evidence-toolbar) > .overview-disclosure-summary {
+      @apply absolute top-0 left-0 max-w-56;
+    }
+    #evidence-section > .overview-disclosure-body { @apply mt-0; }
+    .query-evidence-toolbar { @apply pl-60; }
+  }
+
+  @container query-evidence (21rem <= width < 53rem) {
+    .query-evidence-actions:has(> :only-child) { @apply absolute right-0 top-0; }
   }
 
   /* Sentiment by query class: one full-width line each, under a small header
@@ -2714,8 +3136,11 @@
     @apply mb-4 min-w-0 gap-x-3 gap-y-4;
   }
 
+  .sentiment-fill-favorable { background-color: var(--ds-teal-900); }
+
   .sentiment-headlines > .sentiment-legend {
     grid-column: 1 / -1;
+    @apply -mt-1;
   }
 
   .sentiment-headlines-title {
@@ -2724,7 +3149,7 @@
   }
 
   .sentiment-headlines-heading {
-    @apply text-primary text-heading-14;
+    @apply text-heading text-heading-16;
   }
 
   .sentiment-headlines-subtitle {
@@ -2779,7 +3204,7 @@
   .sentiment-class-label {
     grid-column: 1;
     grid-row: 1;
-    @apply flex min-w-0 items-center gap-1 whitespace-nowrap;
+    @apply flex min-w-0 items-center gap-1 whitespace-nowrap text-primary;
   }
 
   .sentiment-class-favorable {
@@ -2928,11 +3353,11 @@
   }
 
   .sentiment-nonbrand-line {
-    @apply flex flex-wrap items-center gap-x-4 gap-y-2;
+    @apply flex flex-wrap items-center gap-x-3 gap-y-2;
   }
 
   .sentiment-nonbrand-label {
-    @apply inline-flex items-center gap-1 whitespace-nowrap;
+    @apply inline-flex items-center gap-1 whitespace-nowrap text-primary;
   }
 
   .sentiment-nonbrand-counts {
@@ -2981,6 +3406,13 @@
   /* Wide: label, bar, Favorable, Ratings, then the chevron on one line, the
      bar filling the space between; any note runs under the bar. */
   @container sentiment-headlines (min-width: 40rem) {
+    .sentiment-class-label,
+    .sentiment-nonbrand-label {
+      min-width: 10.5rem;
+    }
+
+    .sentiment-headlines > .sentiment-legend { grid-column: 2 / -1; }
+
     .sentiment-bar {
       grid-column: 2;
       grid-row: 1;
@@ -2998,16 +3430,16 @@
     }
   }
 
-  .query-evidence-view-row {
-    @apply mb-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b border-default;
+  .query-evidence-view-row:not([hidden]) {
+    @apply mb-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-y border-subtle py-1;
   }
 
   .query-evidence-tabs {
-    @apply flex gap-6;
+    @apply flex gap-3;
   }
 
   .query-evidence-tabs > button {
-    @apply min-h-11 border-b-2 border-transparent py-3 text-secondary transition-colors hover:text-heading focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400 text-button-14;
+    @apply min-h-9 border-b-2 border-transparent py-2 text-secondary transition-colors hover:text-heading focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400 text-button-14 pointer-coarse:min-h-11;
   }
 
   .query-evidence-tabs > button[aria-selected='true'] {
@@ -3027,23 +3459,34 @@
   }
 
   .query-evidence-filters {
-    @apply mb-4 flex flex-wrap items-center gap-2;
+    @apply flex min-w-0 flex-1 basis-full flex-wrap items-center gap-2;
   }
 
   .query-evidence-search {
-    @apply min-w-0 flex-1 basis-full sm:basis-64 sm:max-w-sm;
+    @apply min-w-0 flex-1 basis-full;
   }
 
   .query-evidence-search input {
-    @apply min-h-11 bg-surface text-label-14;
+    @apply min-h-9 bg-surface text-label-14;
   }
 
   .query-evidence-filter {
-    @apply min-w-0 flex-1 sm:flex-none;
+    @apply min-w-0 flex-1;
+  }
+
+  @container query-evidence (min-width: 34rem) {
+    .query-evidence-filters { @apply basis-96; }
+    .query-evidence-search { @apply max-w-52 basis-36; }
+    .query-evidence-filter { @apply max-w-36 flex-initial; }
+  }
+
+  @container query-evidence (min-width: 53rem) {
+    .query-evidence-filters { @apply justify-end; }
+    .query-evidence-filter { @apply min-w-28; }
   }
 
   .query-evidence-filter > select {
-    @apply min-h-11 w-full rounded-md border border-default bg-surface px-3 text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400 text-label-14;
+    @apply min-h-9 w-full cursor-pointer rounded-md border border-default bg-surface pl-3 text-strong transition-colors hover:border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400 text-label-13;
   }
 
   .query-evidence-table-wrap {
@@ -3055,29 +3498,45 @@
     min-width: 760px;
   }
 
-  .query-evidence-table thead {
-    @apply bg-transparent;
-  }
-
   .query-evidence-table th {
-    @apply py-3 normal-case text-secondary text-label-13-strong;
+    @apply px-3 py-2.5 normal-case text-secondary text-label-13;
   }
 
   .query-evidence-table td {
-    @apply py-3 align-top;
+    @apply px-3 py-1.5 align-middle;
   }
 
   .query-evidence-table .evidence-query-cell {
-    min-width: 280px;
-    width: 42%;
+    @apply min-w-0;
+    width: 44%;
   }
 
-  .query-evidence-row {
-    @apply cursor-pointer;
+  .query-evidence-history td {
+    @apply py-2 sm:pl-10;
+  }
+
+  .query-engine-history [role='img'],
+  .query-evidence-history [role='img'] {
+    @apply max-w-full flex-wrap whitespace-normal;
+  }
+
+  .query-evidence-table tbody .query-evidence-row {
+    @apply cursor-pointer border-mono-800/60 hover:bg-surface-hover focus-within:bg-surface-hover;
+  }
+
+  @container query-evidence (min-width: 48rem) {
+    /* Keep both counts aligned across pages and when an engine row opens.
+       Leave room for the optional sentiment column. */
+    .query-evidence-table thead th:nth-child(2),
+    .query-evidence-table thead th:nth-child(3) { width: 17%; }
+    .query-evidence-table thead:has(th:nth-child(6)) th:nth-child(2),
+    .query-evidence-table thead:has(th:nth-child(6)) th:nth-child(3) { width: 12%; }
+    .query-evidence-table thead:has(th:nth-child(6)) th:nth-child(4) { width: 15%; }
+    .query-evidence-table thead th:nth-last-child(2) { width: 16%; }
   }
 
   .query-evidence-query {
-    @apply flex min-h-11 w-full items-start gap-2 rounded-sm text-left text-heading focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400 text-label-14-strong;
+    @apply flex min-h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-sm text-left text-heading focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400 text-copy-14 pointer-coarse:min-h-11;
   }
 
   .query-evidence-query > svg {
@@ -3098,11 +3557,7 @@
   }
 
   .query-evidence-signals {
-    @apply grid gap-y-1 text-label-13;
-  }
-
-  .query-evidence-signals > span {
-    @apply whitespace-nowrap;
+    @apply grid text-label-13;
   }
 
   .query-evidence-engine-row > td:first-child {
@@ -3110,8 +3565,12 @@
   }
 
   /* One labelled row group per query class: Non-brand, then Branded. */
+  .query-evidence-table tbody + tbody .query-evidence-group {
+    @apply border-t border-default;
+  }
+
   .query-evidence-group > th {
-    @apply bg-surface-subtle py-2.5 text-left text-strong text-label-13-strong;
+    @apply py-2 text-left text-strong text-label-13-strong;
   }
 
   .query-evidence-new {
@@ -3127,7 +3586,8 @@
   }
 
   /* An iframe can be phone-width on a desktop. Keep each saved answer
-     aligned with its query and let only a long history scroll horizontally. */
+     aligned with its query. Cells after the query keep their order: Mentioned
+     beside Cited, then the latest change, so none is pinned to a position. */
   @container (max-width: 47.5rem) {
     .app-shell-embed .query-evidence-table,
     .app-shell-embed .query-evidence-table tbody,
@@ -3140,9 +3600,8 @@
     }
     .app-shell-embed .query-evidence-table :is(td, th) { @apply block min-w-0 px-2 py-1; }
     .app-shell-embed .query-evidence-table .evidence-query-cell { @apply col-span-full w-full wrap-anywhere; }
-    .app-shell-embed .query-evidence-table .evidence-change-cell { @apply col-start-2 row-start-2; }
-    .app-shell-embed .query-evidence-table td:has(> [role="img"]) { @apply col-span-full overflow-x-auto; }
     .app-shell-embed .query-evidence-table td:last-child:empty { @apply hidden; }
+    .app-shell-embed .query-evidence-table .evidence-change-cell:empty { @apply hidden; }
     .app-shell-embed .query-evidence-preview { @apply max-w-full; }
   }
 
@@ -3167,22 +3626,52 @@
     background-color: var(--color-bg);
   }
 
-  /* The header cell keeps the header's band. */
-  .evidence-table thead .measurement-table-actions {
-    background-color: var(--color-surface-inset);
-  }
-
   .measurement-results-table { table-layout: fixed; }
-  .measurement-results-table th:first-child { width: 46%; }
-  .measurement-results-table th:last-child { width: 11rem; }
-  .measurement-results-table thead th {
-    @apply normal-case text-secondary text-label-14-strong;
-  }
+  .measurement-results-table thead th:first-child { width: 44%; }
+  .measurement-results-table thead th:last-child { width: 7rem; }
+  .measurement-results-table thead:has(th:nth-child(5)) th:first-child { width: 32%; }
+  .measurement-results-table thead:has(th:nth-child(5)) th:nth-child(4) { width: 27%; }
   .measurement-results-table .measurement-result-heading th {
-    @apply border-y border-default bg-surface-subtle py-3 text-left normal-case;
+    @apply border-t border-subtle py-2.5 text-left normal-case;
+    background-color: color-mix(in srgb, var(--color-surface-inset) 30%, var(--color-bg));
   }
+  .measurement-results-table .measurement-engine-result > td { @apply py-1.5 align-middle; }
   .measurement-result-engine { overflow-wrap: anywhere; }
+  .measurement-result-model { @apply ml-2 wrap-anywhere text-copy-13 text-secondary; }
+  .measurement-result-sentiment { @apply wrap-anywhere; }
+  .measurement-result-sentiment [role='group'] button { @apply justify-start px-0 py-0.5 text-left; }
+  .measurement-result-sentiment [role='group'] button > span:first-child:not(:only-child) {
+    @apply text-copy-13 text-secondary;
+  }
   .measurement-result-action { text-align: right; }
+  .measurement-engine-result[aria-current] { @apply bg-surface-hover; }
+  .measurement-engine-result[aria-current] .measurement-result-engine { @apply border-l-2 border-strong; }
+
+  .measurement-answer-pane {
+    @apply mt-4 min-w-0 scroll-mt-24 border-t border-default py-3 wrap-anywhere focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400;
+  }
+  .measurement-answer-title { @apply flex items-start justify-between gap-3; }
+
+  /* Keep the selected engine and its evidence within one desktop viewport. */
+  @container (width >= 56rem) {
+    .measurement-reader:has(.measurement-answer-pane) {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 37%;
+      @apply items-start gap-5;
+    }
+    .measurement-answer-pane {
+      @apply sticky top-20 mt-0 rounded-lg border border-default bg-bg px-5 pt-0;
+    }
+    .measurement-answer-title { @apply pt-4 pb-2; }
+    .measurement-reader:has(.measurement-answer-pane) .measurement-results-table {
+      thead th:last-child { width: 3rem; }
+      :is(th, td) { @apply px-1.5 wrap-anywhere; }
+      .measurement-result-model { @apply ml-0 block; }
+      .measurement-result-action button { @apply size-8 px-0; }
+      .measurement-result-action button > span { @apply sr-only; }
+      .measurement-result-action button > svg { @apply size-4 shrink-0; }
+    }
+  }
   .measurement-result-mobile-label { display: none; }
 
   @container (max-width: 52rem) {
@@ -3198,6 +3687,8 @@
     }
     .measurement-results-table.measurement-responsive-table tbody .measurement-engine-result > td { @apply border-b-0 py-2; }
     .measurement-result-engine { grid-column: 1; grid-row: 1; }
+    .measurement-result-model { @apply ml-0 block; }
+    .measurement-result-sentiment { grid-column: 1 / -1; }
     .measurement-result-action { grid-column: 2; grid-row: 1; align-self: center; }
     .measurement-results-table .measurement-engine-result .measurement-result-action { padding-inline: 0; }
     .measurement-result-mobile-label { @apply mb-2 block text-secondary text-label-14; }
@@ -3223,7 +3714,7 @@
   .query-tracking-workspace { container-type: inline-size; }
   /* Tracked queries under their topics: a heading row opens each group. */
   .tracking-topic-heading > th {
-    @apply border-y border-default bg-surface-subtle py-2 text-left normal-case;
+    @apply border-y border-default bg-transparent py-1.5 text-left normal-case;
   }
   .tracking-topic-heading-row { @apply flex flex-wrap items-center gap-x-3 gap-y-1; }
   /* A group heading spans the whole table, which can be wider than a phone:
@@ -3231,9 +3722,7 @@
   .tracking-topic-sticky { position: sticky; left: 0.75rem; max-width: calc(100cqi - 1.5rem); }
   .tracking-topic-form { @apply mt-3 flex flex-wrap items-end gap-2; }
   /* The query count, and the measurement every query in view shares. */
-  .tracking-count-line { @apply mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-copy-13 text-secondary; }
-  /* Under topics, a row's Edit, Move and Remove are icons. */
-  .tracking-row-icons { @apply flex items-center justify-end gap-0.5; }
+  .tracking-count-line { @apply mt-4 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-copy-13 text-secondary; }
   .tracking-topic-actions { @apply flex gap-0.5; }
   /* Move is a native select laid over its icon: the platform's own menu
      lists the topics, and nothing clips it inside the scrolling table. */
@@ -3243,16 +3732,26 @@
   }
   .tracking-move:has(.tracking-move-select:focus-visible) { @apply text-primary ring-2 ring-mono-400 ring-offset-2 ring-offset-bg; }
   .tracking-move-select { @apply absolute inset-0 size-full cursor-pointer appearance-none opacity-0; }
-  .tracking-table-grouped tbody tr:hover > td { background-color: var(--color-bg-elevated); }
+  .tracking-table thead th { @apply border-b border-subtle; }
+  .tracking-table thead .measurement-table-actions { background-color: var(--table-heading-bg); }
+  .tracking-table tbody tr:is(:hover, :focus-within) > td { background-color: var(--color-bg-elevated); }
+  .tracking-table tbody tr.tracking-relationships > td {
+    @apply bg-surface-inset px-5 py-3 wrap-anywhere;
+  }
+  .tracking-assignment {
+    @apply inline-flex min-h-8 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-left text-secondary;
+    @apply hover:text-primary focus-visible:outline-2 focus-visible:outline-mono-400 pointer-coarse:min-h-11;
+  }
+  .tracking-assignment > svg { @apply shrink-0; }
+  .tracking-assignment[aria-expanded='true'] > svg { @apply rotate-90; }
   /* The icons are taller than a line of text: trim their cell so rows stay compact. */
-  .tracking-table-grouped td.measurement-table-actions { @apply py-1; }
-  /* With a fine pointer, the icons wait until their row or heading is pointed
-     at or holds focus; touch screens always show them. */
+  .tracking-table tbody td { @apply py-1.5; }
+  .tracking-table-grouped tbody td.tracking-query-cell { @apply pl-10; }
+  /* History and Edit stay visible. Secondary controls also stay visible on touch. */
   @media (hover: hover) and (pointer: fine) {
-    .tracking-row-icons,
+    .tracking-secondary-action,
     .tracking-topic-actions { @apply opacity-0 transition-opacity motion-reduce:transition-none; }
-    .tracking-table-grouped tbody tr:hover .tracking-row-icons,
-    .tracking-row-icons:focus-within,
+    .tracking-table tr:is(:hover, :focus-within) .tracking-secondary-action,
     .tracking-topic-heading:hover .tracking-topic-actions,
     .tracking-topic-actions:focus-within { @apply opacity-100; }
   }
@@ -3262,37 +3761,110 @@
     @apply hover:border-strong focus:border-mono-500 focus:outline-none focus:ring-1 focus:ring-mono-500;
     @apply pointer-coarse:min-h-11;
   }
-  .tracking-query-cell { min-width: 18rem; }
+  .tracking-query-cell { @apply wrap-anywhere; min-width: 18rem; }
   /* Short labels and badges take only their own width, leaving the rest to the query. */
   .tracking-fit-cell { width: 1px; white-space: nowrap; }
-  .tracking-scope-cell { min-width: 12rem; max-width: 16rem; }
+  .tracking-property-column { width: 22%; }
+  .tracking-market-column { width: 18%; }
+  .tracking-scope-cell { @apply wrap-anywhere text-secondary; min-width: 8rem; }
+  @container (width > 54rem) {
+    .tracking-table tbody tr:not(.tracking-topic-heading) { height: 2.875rem; }
+    .tracking-table .tracking-scope-cell { color: color-mix(in srgb, var(--color-text-primary) 38%, var(--color-text-secondary)); }
+    .tracking-assignment { color: inherit; }
+    .tracking-assignment:is(:hover, :focus-visible) { @apply text-primary; }
+  }
 
   @container (max-width: 60rem) {
     .visibility-report .measurement-responsive-table th,
-    .visibility-report .measurement-responsive-table td,
+    .visibility-report .measurement-responsive-table td { padding-inline: 0.75rem; }
     .query-tracking-workspace .measurement-responsive-table th,
-    .query-tracking-workspace .measurement-responsive-table td { padding-inline: 0.75rem; }
+    .query-tracking-workspace .measurement-responsive-table td { padding-inline: 0.5rem; }
     .tracking-query-cell { min-width: 14rem; }
-    .tracking-scope-cell { min-width: 10rem; }
-    /* Advanced rows also carry Scope and Class, so their actions stack first. */
-    .tracking-table-advanced .tracking-row-actions { flex-direction: column; align-items: flex-start; gap: 0; }
+    .tracking-property-column { width: 23%; }
   }
 
-  @container (max-width: 40rem) {
-    .tracking-row-actions { flex-direction: column; align-items: flex-start; gap: 0; }
-    /* Grouped rows with no Measurement column fit a phone: the query wraps beside its icons. */
-    .tracking-table-grouped .tracking-query-cell { min-width: 0; }
+  @container (54rem < width <= 60rem) {
+    /* Keep room for all three optional columns before the table reflows. */
+    .tracking-table-advanced:has(th.tracking-fit-cell + th.tracking-fit-cell + th.tracking-fit-cell) .tracking-row-actions {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 0;
+    }
   }
 
-  /* Agent Readiness tables read as prose, not as a spec sheet: sentence-case
-     headers at body size instead of the all-caps letterspaced default. Scoped
-     to this one surface so the shared .evidence-table stays as it is. */
-  .site-health-table th {
-    @apply normal-case text-secondary text-label-14-strong;
+  /* Sticky actions would cover the query and its assignments on a narrow
+     report. Reflow each row in reading order with the same focus targets. */
+  @container (max-width: 54rem) {
+    .tracking-table, .tracking-table tbody { @apply block w-full min-w-0; }
+    .tracking-table thead { @apply sr-only; }
+    .tracking-table tbody tr {
+      @apply flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-default py-3;
+    }
+    .tracking-table tbody tr.tracking-topic-heading { @apply border-t-0 py-0; }
+    .tracking-table tbody tr.tracking-topic-heading > th { @apply w-full; }
+    .query-tracking-workspace .tracking-table tbody tr > td {
+      @apply min-w-0 max-w-full border-b-0 p-0 whitespace-normal [overflow-wrap:anywhere];
+    }
+    .tracking-table .tracking-query-cell,
+    .tracking-table .tracking-scope-cell { @apply w-full; }
+    .tracking-table .tracking-assignment { @apply inline-flex align-middle; }
+    .tracking-table .tracking-relationships > td { @apply w-full; }
+    .tracking-table [data-label]::before { content: attr(data-label) ' · '; }
+    .tracking-table .measurement-table-actions { @apply static w-full bg-transparent; }
+    .tracking-table .tracking-row-actions { @apply flex-row flex-wrap items-center justify-start gap-1; }
   }
 
   .site-health-table td {
     @apply text-label-14;
+  }
+
+  /* The inventory and score share keyboard controls, even in a narrow report
+     beside Aero. Keep one set of links and disclosures in the document. */
+  .readiness-workspace,
+  .readiness-report { container-type: inline-size; }
+  .readiness-report .readiness-sort, .readiness-report .readiness-metrics { display: none; }
+  .readiness-workspace select { max-width: 100%; }
+  .readiness-table th, .readiness-table td { @apply px-3 py-2; }
+  .readiness-table th > button { @apply align-middle; }
+  .readiness-table th > button + * { @apply ml-1 align-middle; }
+  .readiness-table td[colspan] { @apply pb-4; }
+  .readiness-table td[colspan] section { min-width: 0; overflow-wrap: anywhere; }
+  .readiness-table td:first-child:not([colspan]) { min-width: 12rem; }
+  .readiness-table td[data-label] { white-space: nowrap; }
+
+  @container (min-width: 46rem) and (max-width: 62rem) {
+    .readiness-table th, .readiness-table td { @apply px-2; }
+    .readiness-table th { @apply text-label-13; }
+    .readiness-table th > button { @apply text-left; }
+    .readiness-report .readiness-metrics { display: block; }
+    .readiness-metrics + .evidence-table-wrap .readiness-table th > button + * { display: none; }
+    .readiness-table td:first-child:not([colspan]) { min-width: 10rem; }
+  }
+
+  @container (width < 46rem) {
+    .readiness-report .readiness-sort, .readiness-report .readiness-metrics { display: block; }
+    .readiness-report .readiness-table,
+    .readiness-table tbody { @apply block w-full min-w-0; }
+    .readiness-table thead { display: none; }
+    .readiness-table tbody > tr {
+      @apply flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 px-3 py-3;
+    }
+    .readiness-table tbody > tr > td {
+      @apply max-w-full min-w-0 p-0 whitespace-normal;
+    }
+    .readiness-table td:first-child:not([colspan]) {
+      @apply w-full min-w-0;
+    }
+    .readiness-table td[colspan] { @apply w-full; }
+    .readiness-table td[colspan] > div { grid-template-columns: minmax(0, 1fr); }
+    .readiness-table td[data-label] { @apply flex flex-col items-start gap-0.5; }
+    .readiness-table td[data-label]::before { content: attr(data-label); @apply text-label-12 text-muted; }
+  }
+
+  @container (max-width: 48rem) {
+    #site-health-map-explorer > aside > div:last-child { max-height: 10rem; }
+    .readiness-report [role="group"] { @apply w-full; }
+    .readiness-report [role="group"] select { @apply min-w-0 max-w-full grow; }
   }
 
   .evidence-query-cell {
@@ -3365,45 +3937,128 @@
 
   /* ── Project row (overview) ── */
 
+  .overview-panel {
+    @apply mb-7 min-w-0 rounded-lg border border-default px-4 pt-4 pb-3 sm:px-6 sm:pt-6 sm:pb-5;
+  }
+
+  .overview-chart-header { @apply mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2; }
+  .overview-chart-header h2, .overview-project-heading h2 { @apply text-heading-16 text-heading; }
+  .overview-chart-header h2 { @apply mb-1; }
+  .overview-chart-tools { @apply flex flex-wrap items-center gap-2; }
+  .overview-legend { @apply flex min-w-0 flex-wrap items-start gap-x-6 gap-y-1 text-label-13; }
+  /* The hidden tooltip keeps its last transform across viewport changes. */
+  .overview-plot { @apply min-w-0 overflow-x-clip; }
+  .overview-plot .recharts-line-curve { stroke-width: 2; }
+  .overview-plot .recharts-line-dots .recharts-dot { r: 3px; stroke-width: 1px; }
+
+  .overview-project-heading { @apply mb-2 flex flex-wrap items-center gap-1; }
+  .overview-panel-footer { @apply flex min-h-13 items-center py-1.5 text-label-13 text-secondary; }
+  .project-columns {
+    @apply grid min-h-17 min-w-0 grid-cols-[minmax(0,1fr)_4.5rem_3.5rem] items-center gap-x-2 py-2 pr-10 text-label-13 text-primary;
+  }
+
+  .check-date { @apply hidden text-label-13 text-secondary; }
+  .pressure-summary { @apply hidden; }
+  .pressure-summary .metric-inline-value { @apply flex items-center gap-2 text-label-13; }
+  .overview-rate { @apply text-label-14-strong text-heading; }
+  .overview-rate.text-caution { @apply text-caution; }
+  .overview-rate > .block { @apply mt-1; }
+
+  @container (width < 32rem) {
+    .overview-rate, .project-labels > :nth-child(2), .project-labels > :nth-child(3) { @apply text-right; }
+  }
+
+  @container (width >= 32rem) {
+    .project-columns { @apply gap-x-4 pr-12 pl-3; }
+    [data-dates=true] .project-columns { grid-template-columns: minmax(0,1fr) 5rem 4.5rem 6rem; }
+    .check-date { @apply block; }
+  }
+
+  @container (width >= 46rem) {
+    .project-columns { grid-template-columns: minmax(0,2fr) 1fr 1fr 1.3fr; }
+    [data-dates=true] .project-columns { grid-template-columns: minmax(0,2fr) 1fr 1fr 1.3fr 1.2fr; }
+    .pressure-summary { @apply block; }
+  }
+
   .project-row {
-    @apply grid gap-3 border-b border-subtle px-4 py-3.5 transition last:border-b-0 hover:bg-surface-hover lg:grid-cols-[minmax(0,1.5fr)_9rem_9rem_auto] lg:items-center no-underline text-inherit;
+    @apply relative border-b border-subtle text-inherit transition-colors hover:bg-surface-hover;
   }
 
-  .project-row-with-sentiment {
-    @apply lg:grid-cols-[minmax(0,1.5fr)_9rem_9rem_9rem_auto];
+  .project-labels {
+    @apply min-h-10 border-b border-default text-label-12 text-secondary;
+  }
+  .project-labels .check-date { @apply text-label-12; }
+
+  .project-details-trigger {
+    @apply absolute top-0 right-0 flex h-17 w-11 cursor-pointer list-none items-center justify-center rounded-sm text-secondary hover:text-heading focus-visible:ring-2 focus-visible:ring-mono-400;
   }
 
-  .project-row-primary {
-    @apply min-w-0;
+  .project-details-trigger::-webkit-details-marker { display: none; }
+
+  .project-details {
+    @apply grid min-w-0 gap-4 border-t border-subtle bg-surface-inset p-4 text-copy-13 text-secondary;
   }
 
-  .project-row-stat {
-    @apply min-w-0;
+  .project-row-primary,
+  .project-row-stat { @apply min-w-0 [overflow-wrap:anywhere]; }
+
+  .project-details-stats {
+    @apply grid items-start gap-4;
+    grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
   }
 
-  .project-row-link {
-    @apply justify-self-end;
+  .project-details .metric-inline-caption { @apply whitespace-normal text-clip overflow-visible; }
+  .project-details .metric-inline-block { grid-template-rows: auto auto auto; }
+
+  .project-row .project-name { @apply mb-1 text-label-14-strong text-heading; }
+
+  @container (width < 22rem) {
+    .project-row .project-monogram { @apply hidden; }
+    .project-row .project-name { @apply text-label-13-strong; }
   }
 
-  /* Fixed 3-row template (label / value / caption) — every stat cell that
-     uses this class renders all three rows, always, even when the caption
-     is empty (see `.metric-inline-caption`). Explicit (non-`auto`) row
-     sizes keep the block's total height identical regardless of content —
-     a longer caption on one cell can't push its row's height past the
-     fixed track, so sibling stat cells stay the same total height and
-     `.project-row`'s `lg:items-center` centers their values onto one
-     shared baseline instead of drifting per cell. */
+  .project-monogram {
+    @apply grid size-[35px] shrink-0 place-items-center rounded-lg border text-label-14-strong uppercase;
+    color: color-mix(in srgb, var(--project-color) 85%, var(--color-text-primary));
+    border-color: color-mix(in srgb, var(--project-color) 18%, transparent);
+    background: color-mix(in srgb, var(--project-color) 12%, var(--color-bg));
+  }
+
+  [data-theme='light'] .project-monogram {
+    color: color-mix(in srgb, var(--project-color) 50%, var(--color-text-primary));
+  }
+
+  .project-monogram-compact {
+    @apply size-[23px] rounded-md text-label-12-strong;
+  }
+
+  .project-change-line {
+    @apply flex flex-wrap items-center gap-x-2 tabular-nums;
+  }
+  .project-change-line > :first-child { @apply w-16 text-primary; }
+  .project-change-line > :not(:first-child) { @apply min-w-6 text-right; }
+  .project-row .project-pressure-stat .metric-inline-value { @apply flex items-center gap-2 text-label-13; }
+
+  .project-pressure { @apply inline-flex shrink-0 items-end gap-0.5 text-secondary; }
+  .project-pressure span { @apply h-1.5 w-0.75 rounded-xs bg-current; }
+  .project-pressure span:nth-child(2) { @apply h-2.5; }
+  .project-pressure span:nth-child(3) { @apply h-3.5; }
+  .project-pressure[data-level="None"] span,
+  .project-pressure[data-level="Low"] span:not(:first-child),
+  .project-pressure[data-level="Moderate"] span:last-child { @apply bg-surface-active; }
+  .project-pressure[data-level="High"] { @apply text-caution; }
+
   .metric-inline-block {
     @apply grid items-center gap-y-0.5;
     grid-template-rows: 1rem 1.5rem 1.125rem;
   }
 
   .metric-inline-label {
-    @apply normal-case text-faint text-label-12-strong;
+    @apply normal-case text-secondary text-label-12;
   }
 
   .metric-inline-value {
-    @apply text-heading text-heading-16;
+    @apply text-heading text-heading-16 tabular-nums;
   }
 
   .metric-inline-caption {
@@ -3616,31 +4271,27 @@
   /* ── Data table (generic) ── */
 
   .data-table-wrapper {
-    @apply material-base overflow-x-auto;
+    @apply overflow-x-auto;
   }
 
   .data-table {
     @apply w-full text-label-14;
   }
 
-  .data-table thead {
-    @apply border-b border-default bg-surface-inset;
-  }
-
   .data-table th {
-    @apply px-4 py-2.5 text-left normal-case text-muted text-label-12-strong;
+    @apply px-3 py-2.5 text-left normal-case text-secondary text-label-13;
   }
 
   .data-table tbody tr {
-    @apply border-b border-mono-800/30 transition hover:bg-surface;
+    @apply border-b border-subtle transition-colors hover:bg-surface;
   }
 
   .data-table tbody tr:last-child {
-    @apply border-b-0;
+    @apply border-default;
   }
 
   .data-table td {
-    @apply px-4 py-3 text-neutral;
+    @apply px-3 py-2.5 text-neutral tabular-nums;
   }
 
   /* On phones keep each page and its Google readings in the same viewport. */
@@ -4150,4 +4801,62 @@
   .demo-banner-panel { top: 100%; left: 0; right: 0; border-width: 1px 0; border-radius: 0; padding: 12px 16px 16px; }
   .demo-banner-panel-agent { display: block; margin-bottom: 12px; color: var(--color-text-strong); }
   .demo-banner-features { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; }
+}
+
+/* Override the headline type utilities when three rates sit beside a comparison
+   at laptop width. Keep each rate and its change on the same line. */
+@container (58rem <= width <= 65rem) {
+  .report-headline[data-columns='3'] .report-headline-value > .text-heading-32 { @apply text-heading-24; }
+  .report-headline[data-columns='3'] .report-headline-value > .text-label-14 { @apply text-label-13; }
+}
+@media (width < 40rem) {
+  .report-headline-value > .text-heading-32 { @apply text-heading-24; }
+  .report-headline-value > .text-label-14 { @apply text-label-13; }
+}
+
+/* SEO reports share a frame, including embedded and collapsed-sidebar layouts. */
+.seo-workspace { container: seo / inline-size; }
+.seo-nav > label, .seo-sort { display: none; }
+.seo-workspace :is(select, input, textarea) { max-width: 100%; }
+.seo-table :is(th, td) { padding-inline: 0.75rem; overflow-wrap: anywhere; }
+.seo-table tbody tr:hover { @apply bg-surface; }
+.seo-table[data-pending=true] tbody { visibility: hidden; }
+.seo-bands {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+  gap: 0.75rem 1rem;
+}
+@container seo (width < 61rem) {
+  .seo-nav > [role=tablist] { display: none; }
+  .seo-nav > label { display: flex; align-items: center; }
+  .seo-nav > label > select { min-width: 0; }
+}
+@container seo (width < 56rem) {
+  .seo-sort { display: block; }
+  .seo-table table, .seo-table tbody { display: block; }
+  .seo-table thead, .seo-table .seo-open { display: none; }
+  .seo-table tbody tr:not([hidden]) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(8.5rem, 100%), 1fr));
+    gap: 0.75rem;
+    padding: 0.875rem;
+  }
+  .seo-table tbody :is(th, td) {
+    min-width: 0;
+    padding: 0;
+    white-space: normal;
+    text-align: left;
+  }
+  .seo-table tbody th, .seo-table td:not([data-label]) { grid-column: 1 / -1; }
+  .seo-table td[data-label]::before {
+    content: attr(data-label);
+    @apply mb-1 block text-label-13 text-secondary;
+  }
+}
+@container seo (width < 30rem) {
+  .seo-workspace .seo-nav { column-gap: 0.5rem; }
+  .seo-nav > label { flex: 1 1 10rem; }
+  .seo-workspace .segmented-option { padding-inline: 0.375rem; }
+  .seo-workspace .segmented { max-width: 100%; }
+  .seo-table tbody tr:not([hidden]) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

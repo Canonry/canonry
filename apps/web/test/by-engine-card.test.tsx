@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, onTestFinished, test } from 'vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { getApiV1ProjectsByNameVisibilityReportQueryKey } from '@canonry/canonry-api-client/react-query'
 import { RunKinds, type VisibilityReportResponse } from '@canonry/canonry-contracts'
@@ -47,7 +47,11 @@ function renderCard(data: VisibilityReportResponse | { failed: unknown }) {
     queryClient.getQueryCache().build(queryClient, { queryKey: key }).setState({ status: 'error', error: data.failed as Error, fetchStatus: 'idle' })
   } else queryClient.setQueryData(key, data)
   onTestFinished(() => queryClient.clear())
-  return render(<QueryClientProvider client={queryClient}><CitationVisibilitySection projectName="demo" /></QueryClientProvider>)
+  const card = (queryClass: VisibilityReportResponse['selection']['queryClass']) => <QueryClientProvider client={queryClient}>
+    <CitationVisibilitySection projectName="demo" queryClass={queryClass} />
+  </QueryClientProvider>
+  const { rerender } = render(card('non-brand'))
+  return (queryClass: VisibilityReportResponse['selection']['queryClass']) => rerender(card(queryClass))
 }
 
 describe('By engine report', () => {
@@ -56,7 +60,7 @@ describe('By engine report', () => {
     report.populations[1]!.breakdown.providers![0]!.provider = 'openrouter:google/gemini-2.5-flash'
     // Deliberately not numerator / denominator: the UI presents the wire rate.
     report.populations[1]!.breakdown.providers![0]!.citationCoverage = { numerator: 1, denominator: 2, rate: 0.43 }
-    renderCard(report)
+    const select = renderCard(report)
     const nonBrand = screen.getByRole('table', { name: 'By engine, non-brand queries' })
     const model = within(nonBrand).getByRole('rowheader', { name: 'Gemini 2.5 Flash via OpenRouter' })
     expect(within(model).getByText('Gemini 2.5 Flash')).toBeTruthy()
@@ -64,7 +68,8 @@ describe('By engine report', () => {
     expect(within(nonBrand).getByText('43.0%')).toBeTruthy()
     expect(within(nonBrand).getByText('0 of 2 answers')).toBeTruthy()
     expect(within(nonBrand).getByText('1 of 2 answers')).toBeTruthy()
-    fireEvent.click(screen.getByRole('radio', { name: 'Branded' }))
+    select('branded')
+    expect(screen.queryByRole('table', { name: 'By engine, non-brand queries' })).toBeNull()
     const branded = screen.getByRole('table', { name: 'By engine, branded queries' })
     expect(within(branded).getAllByText('1 of 1 answers')).toHaveLength(2)
     expect(within(branded).queryByText('0 of 2 answers')).toBeNull()
@@ -90,9 +95,9 @@ describe('By engine report', () => {
     const legacy = report.populations[1]!
     report.populations[2] = { ...legacy, queryClass: 'unknown' }
     report.populations[1] = { ...legacy, summary: { ...legacy.summary, queryCount: 0, answerCount: 0 }, breakdown: { properties: [], groups: [], providers: [] } }
-    renderCard(report)
+    const select = renderCard(report)
     expect(screen.getByText('No non-brand queries in this check.')).toBeTruthy()
-    fireEvent.click(screen.getByRole('radio', { name: 'Unclassified' }))
+    select('unknown')
     expect(screen.getByRole('table', { name: 'By engine, unclassified queries' })).toBeTruthy()
   })
 
@@ -111,10 +116,10 @@ describe('By engine report', () => {
     onTestFinished(mockFetch(() => jsonResponse(saved)))
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     onTestFinished(() => client.clear())
-    const view = render(<QueryClientProvider client={client}><CitationVisibilitySection projectName="demo" revision="before" /></QueryClientProvider>)
+    const view = render(<QueryClientProvider client={client}><CitationVisibilitySection projectName="demo" queryClass="non-brand" revision="before" /></QueryClientProvider>)
     await screen.findByText('Engine results appear after your first check.')
     saved = reportFixture()
-    if (refresh === 'run-revision') view.rerender(<QueryClientProvider client={client}><CitationVisibilitySection projectName="demo" revision="after" /></QueryClientProvider>)
+    if (refresh === 'run-revision') view.rerender(<QueryClientProvider client={client}><CitationVisibilitySection projectName="demo" queryClass="non-brand" revision="after" /></QueryClientProvider>)
     else invalidateQueriesForRunKind(client, RunKinds['answer-visibility'], 'demo')
     const table = await screen.findByRole('table', { name: 'By engine, non-brand queries' })
     expect(within(table).getByText('0 of 2 answers')).toBeTruthy()

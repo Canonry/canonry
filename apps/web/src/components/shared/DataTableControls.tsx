@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState, type ReactNode } from 'react'
 import { ChevronLeft, ChevronRight, Search, X } from 'lucide-react'
 import { trackUiSearchInput } from '../../lib/ui-telemetry.js'
 
@@ -174,6 +174,7 @@ export function DataTablePagination({
   itemLabel = 'rows',
   className,
   disabled = false,
+  pageControl,
 }: {
   page: number
   pageSize?: number
@@ -184,6 +185,7 @@ export function DataTablePagination({
   itemLabel?: string
   className?: string
   disabled?: boolean
+  pageControl?: ReactNode
 }) {
   if (visibleRows === 0) return null
 
@@ -205,23 +207,25 @@ export function DataTablePagination({
         <div className="flex items-center gap-2">
           <button
             type="button"
+            title={pageControl ? 'Previous' : undefined}
             onClick={() => onPageChange(page - 1)}
             disabled={disabled || page <= 1}
             className="inline-flex items-center gap-1 rounded-md border border-base bg-bg px-2.5 py-1.5 text-strong transition hover:border-strong hover:text-primary disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-base disabled:hover:text-strong"
           >
             <ChevronLeft aria-hidden="true" className="size-3.5" />
-            Previous
+            {pageControl ? <span className="sr-only">Previous</span> : 'Previous'}
           </button>
-          <span className="tabular-nums">
+          {pageControl ?? <span className="tabular-nums">
             {totalPages === undefined ? `Page ${page}` : `Page ${page} of ${totalPages}`}
-          </span>
+          </span>}
           <button
             type="button"
+            title={pageControl ? 'Next' : undefined}
             onClick={() => onPageChange(page + 1)}
             disabled={disabled || !canGoNext}
             className="inline-flex items-center gap-1 rounded-md border border-base bg-bg px-2.5 py-1.5 text-strong transition hover:border-strong hover:text-primary disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-base disabled:hover:text-strong"
           >
-            Next
+            {pageControl ? <span className="sr-only">Next</span> : 'Next'}
             <ChevronRight aria-hidden="true" className="size-3.5" />
           </button>
         </div>
