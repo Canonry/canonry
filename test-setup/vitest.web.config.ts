@@ -29,7 +29,6 @@ const nodeCandidates = [
   'test/onboarding-launchpad.test.ts',
   'test/project-detail-invalidation.test.ts',
   'test/project-route.test.ts',
-  'test/project-scope.test.ts',
   'test/query-citation-state.test.ts',
   'test/query-invalidation.test.ts',
   'test/release-notes.test.ts',

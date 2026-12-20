@@ -280,6 +280,13 @@ string vocabularies, constant maps, defaults, subsets and discriminator
 partitions. They assume Zod's literal and enum membership semantics. They
 do not establish acceptance of a whole payload.
 
+The [checked-answer proofs](../scripts/proofs/contracts-extra.mjs) cover
+integer validation, the exclusion fold, zero denominators and which counts
+are divided. Arithmetic assumes array-sized populations. Native division and
+serialization have separate runtime checks. The [dashboard scope proofs](../scripts/proofs/web-extra.mjs)
+check tab access, tracking scope, filter updates and which fields reach
+visibility and sentiment queries for ordinary data records and dense arrays.
+
 The [HTTP catalog check](../scripts/proofs/catalog.mjs) enumerates every
 OpenAPI operation, checks its SDK method and route template (excluding event
 streams), and verifies that overlapping templates agree on access. It assumes

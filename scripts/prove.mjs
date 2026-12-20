@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url'
 import { aggregationProof, visibilityLemmas } from './proofs/aggregation.mjs'
 import { attributionLemmas, attributionProof } from './proofs/attribution.mjs'
 import { verifyCatalog } from './proofs/catalog.mjs'
+import { extraContractClaims } from './proofs/contracts-extra.mjs'
+import { webExtraClaims } from './proofs/web-extra.mjs'
 import { contentClaims } from './proofs/content.mjs'
 import { countSites } from './proofs/count-sites.mjs'
 import { dafny } from './proofs/dafny.mjs'
@@ -58,6 +60,7 @@ const verifier = dafny()
 const refinements = scalarClaims(program, rules)
 console.log(`[prove] ${refinements.length} JS numeric refinements`)
 const claims = [
+  ...extraContractClaims(), ...webExtraClaims(),
   ...contentClaims(), ...dashboardModeClaims(), ...dictionaryClaims(), ...dispatchClaims(), ...domClaims(), ...domainClaims(), ...exactSumClaims(), ...mismatchClaims(), ...modelKeyClaims(), ...numberClaims(), ...orderClaims(), ...refinements,
   ...readClaims(), ...referralClaims(), ...sweepOrderClaims(), ...trafficPathClaims(), ...trafficCursorClaims(), ...wordpressClaims(),
 ]
