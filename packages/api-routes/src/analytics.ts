@@ -5,7 +5,7 @@ import { filterTrackedSnapshots, groupRunsByCreatedAt, pickGroupRepresentative, 
 import {
   AI_PROVIDER_INFRA_DOMAINS, categorizeSource, categoryLabel, CitationStates, CitedUrlCaptureStatuses, combineCitationStates, findOwnedUrlPrefix,
   isCitationStateMeasured, readCitationState,
-  classifySurfaceFromCategory, ownedUrlEvidenceByHost, SurfaceClasses, surfaceClassFromCompetitorType, surfaceClassLabel,
+  classifySurfaceFromCategory, ownedUrlEvidenceByHost, ownValue, SurfaceClasses, surfaceClassFromCompetitorType, surfaceClassLabel,
   effectiveDomains, emptyGapAnalysis, evaluateModelPointerExposure, normalizeProjectDomain, parseWindow, RunKinds, RunStatuses,
   RunTriggers, windowCutoff, validationError, notFound, compileBrandAliases, hostMatchesAnyDomain, hostMatchesDomain,
   hostOf, matcherMatchesText, normalizeQueryText, queryClassFilterSchema, sourceBreakdownQuerySchema, answerProseForMentions,
@@ -472,7 +472,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
     // since a later configuration may have changed in the meantime.
     const modelServiceMismatch = Object.create(null) as Record<string, ModelServiceMismatch>
     for (const [provider, served] of Object.entries(servedModelAttribution)) {
-      const configured = modelAttribution[provider]?.latestObservation
+      const configured = ownValue(modelAttribution, provider)?.latestObservation
       if (!configured || configured.observedAt !== served.latestObservation.observedAt) continue
       if (!modelEvidenceMismatched(configured.state, served.latestObservation.state)) continue
       modelServiceMismatch[provider] = {
@@ -1489,7 +1489,7 @@ export function pooledRate(buckets: TimeBucket[], rateKey: 'citationRate' | 'men
 }
 
 function windowRateChange(rates: readonly number[]): WindowRateChange | null {
-  const first = rates[0]
+  const first = rates.at(0)
   const latest = rates.at(-1)
   if (rates.length < 2 || first === undefined || latest === undefined) return null
   return { first, latest, delta: roundRatio(latest - first, RatioUnits.fraction) }

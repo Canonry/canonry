@@ -150,7 +150,7 @@ function printMetrics(data: BrandMetricsDto): void {
 
   // Per-provider timeline — parity with the dashboard's per-provider trend.
   // `?? {}` guards legacy/partial rows that predate the per-bucket breakdown.
-  const providersInBuckets = [...new Set(data.buckets.flatMap(b => Object.keys(b.byProvider ?? {})))].sort()
+  const providersInBuckets = [...new Set(data.buckets.flatMap((b: Partial<BrandMetricsDto['buckets'][number]>) => Object.keys(b.byProvider ?? {})))].sort()
   if (data.buckets.length > 0 && providersInBuckets.length > 0) {
     console.log(`\n  By Provider Timeline (dates in UTC):`)
     for (const provider of providersInBuckets) {

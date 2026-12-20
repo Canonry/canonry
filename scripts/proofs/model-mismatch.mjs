@@ -113,6 +113,7 @@ function mismatch(tree, equal) {
 }
 
 function publish(tree, decision) {
+  imported(tree, 'ownValue', '@canonry/canonry-contracts')
   imported(tree, 'modelEvidenceMismatched', './model-evidence.js')
   assert.ok(!declarations(tree).has('Object'))
   const metrics = body(body(tree, 'analyticsRoutes'), 'metrics')
@@ -126,7 +127,7 @@ function publish(tree, decision) {
   assert.equal(loop.expression.getText(), 'Object.entries(servedModelAttribution)')
   const [configured, missing, agreed, report] = loop.statement.statements
   assert.equal(loop.statement.statements.length, 4)
-  assert.equal(configured.getText(), 'const configured = modelAttribution[provider]?.latestObservation')
+  assert.equal(configured.getText(), 'const configured = ownValue(modelAttribution, provider)?.latestObservation')
   const fields = {
     configured: 'present', 'configured.observedAt': 'requestedAt', 'served.latestObservation.observedAt': 'servedAt',
     'modelEvidenceMismatched(configured.state, served.latestObservation.state)': decision,
