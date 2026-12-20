@@ -33549,7 +33549,7 @@ export type PostApiV1ProjectsByNameCompetitorsByDomainAliasesBlockData = {
 
 export type PostApiV1ProjectsByNameCompetitorsByDomainAliasesBlockErrors = {
     /**
-     * Invalid names, more than 50 blocked names, or a name is a curated alias or a name of the plan's own pin of this competitor.
+     * Invalid names, more than 50 blocked names, or a name is a curated alias, the competitor's own domain name, or a name of the plan's own pin of this competitor.
      */
     400: ErrorEnvelope;
     /**
