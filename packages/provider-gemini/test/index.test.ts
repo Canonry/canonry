@@ -80,7 +80,8 @@ test('normalizeResult drops Gemini hosts and keeps domains ChatGPT would exclude
     model: 'gemini-2.5-flash',
     rawResponse: {},
     groundingSources: [
-      { uri: 'https://gemini.google.com/app', title: '' },
+      { uri: 'https://gemini.google.com/app', title: 'gemini.google.com' },
+      { uri: 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/https%3A%2F%2Fbard.google.com%2Fchat', title: 'Chat' },
       { uri: 'https://bard.google.com/chat', title: '' },
       { uri: 'https://chatgpt.com/share/1', title: '' },
       { uri: 'https://openai.com/blog', title: '' },
