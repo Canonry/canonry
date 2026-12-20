@@ -1,6 +1,5 @@
 import { captureCommandDatabases } from './helpers/command-databases.js'
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { createRequire } from 'node:module'
 import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -22,9 +21,6 @@ import { createServer } from '../src/server.js'
 import { isLoopbackBindHost } from '../src/serve-endpoint.js'
 import { ApiClient } from '../src/client.js'
 
-const _require = createRequire(import.meta.url)
-const { version: PKG_VERSION } = _require('../package.json') as { version: string }
-
 describe('canonry', () => {
   afterEach(() => {
     vi.unstubAllEnvs()
@@ -44,17 +40,13 @@ describe('canonry', () => {
     }
   })
 
-  it('getConfigDir honors CANONRY_CONFIG_DIR', () => {
-    vi.stubEnv('CANONRY_CONFIG_DIR', '/tmp/canonry-custom')
-    expect(getConfigDir()).toBe('/tmp/canonry-custom')
-  })
-
   it('overrides the configured port only while CANONRY_PORT is present', () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-port-'))
     vi.stubEnv('CANONRY_CONFIG_DIR', tmpDir)
     vi.stubEnv('CANONRY_BASE_PATH', undefined)
     try {
       fs.writeFileSync(path.join(tmpDir, 'config.yaml'), 'apiUrl: http://localhost:4100\ndatabase: test.db\napiKey: cnry_test')
+      expect(getConfigDir()).toBe(tmpDir)
       vi.stubEnv('CANONRY_PORT', '5000')
       expect(loadConfig().apiUrl).toBe('http://localhost:5000')
       vi.stubEnv('CANONRY_PORT', undefined)
@@ -110,24 +102,6 @@ describe('canonry', () => {
       const config = loadConfig()
       expect(config.apiUrl).toBe('http://localhost:4100/canonry')
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
-    }
-  })
-
-  it('initCommand embeds CANONRY_PORT into saved apiUrl', async () => {
-    const tmpDir = path.join(os.tmpdir(), `canonry-init-port-${crypto.randomUUID()}`)
-    vi.stubEnv('CANONRY_CONFIG_DIR', tmpDir)
-    vi.stubEnv('CANONRY_PORT', '5555')
-
-    const closeDatabases = captureCommandDatabases()
-    try {
-      await initCommand({ force: true, geminiKey: 'test-gemini-key', skipSkills: true, skipMcp: true })
-
-      vi.stubEnv('CANONRY_PORT', undefined as unknown as string)
-      const config = loadConfig()
-      expect(config.apiUrl).toBe('http://127.0.0.1:5555')
-    } finally {
-      closeDatabases()
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }
   })
@@ -780,9 +754,16 @@ describe('canonry', () => {
     }
   })
 
-  it('initCommand non-interactive mode creates config from flags', async () => {
-    const tmpDir = path.join(os.tmpdir(), `canonry-init-${crypto.randomUUID()}`)
+  it('init persists provider flags and port and prints the next steps', async () => {
+    const tmpDir = path.join(os.tmpdir(), `canonry-init-nextsteps-${crypto.randomUUID()}`)
     vi.stubEnv('CANONRY_CONFIG_DIR', tmpDir)
+    vi.stubEnv('CANONRY_TELEMETRY_DISABLED', '1') // suppress telemetry POST in tests
+    vi.stubEnv('CANONRY_PORT', '5555')
+    vi.stubEnv('ANTHROPIC_API_KEY', undefined)
+
+    const logs: string[] = []
+    const originalLog = console.log
+    console.log = (msg: string) => logs.push(msg)
 
     const closeDatabases = captureCommandDatabases()
     try {
@@ -794,7 +775,9 @@ describe('canonry', () => {
         skipMcp: true,
       })
 
+      vi.stubEnv('CANONRY_PORT', undefined)
       const config = loadConfig()
+      expect(config.apiUrl).toBe('http://127.0.0.1:5555')
       expect(config.database).toBe(path.join(tmpDir, 'data.db'))
       expect(config.providers?.gemini?.apiKey).toBe('test-gemini-key')
       expect(config.providers?.gemini?.model).toBe('gemini-flash-latest')
@@ -803,47 +786,6 @@ describe('canonry', () => {
       expect(config.providers?.openai?.quota).toEqual({ maxConcurrency: 2, maxRequestsPerMinute: 10, maxRequestsPerDay: 500 })
       expect(config.providers?.claude).toBeUndefined()
       expect(config.apiKey).toMatch(/^cnry_/)
-    } finally {
-      closeDatabases()
-      fs.rmSync(tmpDir, { recursive: true, force: true })
-    }
-  })
-
-  it('initCommand non-interactive mode reads env vars as fallback', async () => {
-    const tmpDir = path.join(os.tmpdir(), `canonry-init-env-${crypto.randomUUID()}`)
-    vi.stubEnv('CANONRY_CONFIG_DIR', tmpDir)
-    vi.stubEnv('ANTHROPIC_API_KEY', 'test-anthropic-env')
-
-    const closeDatabases = captureCommandDatabases()
-    try {
-      await initCommand({ force: true, skipSkills: true, skipMcp: true })
-
-      const config = loadConfig()
-      expect(config.providers?.claude?.apiKey).toBe('test-anthropic-env')
-      expect(config.providers?.claude?.model).toBe('claude-sonnet-4-6')
-    } finally {
-      closeDatabases()
-      fs.rmSync(tmpDir, { recursive: true, force: true })
-    }
-  })
-
-  it('initCommand prints concrete next-steps so users do not bounce after install', async () => {
-    const tmpDir = path.join(os.tmpdir(), `canonry-init-nextsteps-${crypto.randomUUID()}`)
-    vi.stubEnv('CANONRY_CONFIG_DIR', tmpDir)
-    vi.stubEnv('CANONRY_TELEMETRY_DISABLED', '1') // suppress telemetry POST in tests
-
-    const logs: string[] = []
-    const originalLog = console.log
-    console.log = (msg: string) => logs.push(msg)
-
-    const closeDatabases = captureCommandDatabases()
-    try {
-      await initCommand({
-        force: true,
-        geminiKey: 'test-gemini-key',
-        skipSkills: true,
-        skipMcp: true,
-      })
 
       const output = logs.join('\n')
       // Init is optional provider provisioning; its handoff must still lead
@@ -863,7 +805,7 @@ describe('canonry', () => {
     }
   })
 
-  it('initCommand --format json includes nextSteps array for agents', async () => {
+  it('init accepts provider keys from the environment and returns nextSteps in JSON', async () => {
     const tmpDir = path.join(os.tmpdir(), `canonry-init-json-nextsteps-${crypto.randomUUID()}`)
     vi.stubEnv('CANONRY_CONFIG_DIR', tmpDir)
     vi.stubEnv('CANONRY_TELEMETRY_DISABLED', '1')
@@ -874,13 +816,12 @@ describe('canonry', () => {
 
     const closeDatabases = captureCommandDatabases()
     try {
-      await initCommand({
-        force: true,
-        geminiKey: 'test-gemini-key',
-        skipSkills: true,
-        skipMcp: true,
-        format: 'json',
-      })
+      vi.stubEnv('ANTHROPIC_API_KEY', 'test-anthropic-env')
+      await initCommand({ force: true, skipSkills: true, skipMcp: true, format: 'json' })
+
+      const config = loadConfig()
+      expect(config.providers?.claude?.apiKey).toBe('test-anthropic-env')
+      expect(config.providers?.claude?.model).toBe('claude-sonnet-4-6')
 
       // Last logged line is the JSON payload.
       const jsonLine = logs.find(l => l.trim().startsWith('{'))
@@ -1005,111 +946,8 @@ describe('canonry', () => {
     }
   })
 
-  it('settings/providers persists provider model changes to config and audit history', async () => {
+  it('persists and audits a model change and a separate endpoint-only change', async () => {
     const tmpDir = path.join(os.tmpdir(), `canonry-provider-settings-${crypto.randomUUID()}`)
-    fs.mkdirSync(tmpDir, { recursive: true })
-
-    vi.stubEnv('CANONRY_CONFIG_DIR', tmpDir)
-
-    const dbPath = path.join(tmpDir, 'test.db')
-    const db = createTestDatabase(dbPath)
-
-    const rawKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
-    const keyHash = crypto.createHash('sha256').update(rawKey).digest('hex')
-    db.insert(apiKeys).values({
-      id: crypto.randomUUID(),
-      name: 'test',
-      keyHash,
-      keyPrefix: rawKey.slice(0, 9),
-      scopes: ['*'],
-      createdAt: new Date().toISOString(),
-    }).run()
-
-    const app = await createServer({
-      config: {
-        apiUrl: 'http://localhost:4100',
-        database: dbPath,
-        apiKey: rawKey,
-        providers: {
-          openai: {
-            apiKey: 'sk-old',
-            model: 'gpt-4o',
-            quota: { maxConcurrency: 2, maxRequestsPerMinute: 10, maxRequestsPerDay: 1000 },
-          },
-        },
-      },
-      configPath: path.join(tmpDir, 'config.yaml'),
-      db,
-      logger: false,
-    })
-
-    try {
-      const createProjectRes = await app.inject({
-        method: 'PUT',
-        url: '/api/v1/projects/test-project',
-        headers: { authorization: `Bearer ${rawKey}` },
-        payload: {
-          displayName: 'Test Project',
-          canonicalDomain: 'example.com',
-          country: 'US',
-          language: 'en',
-          providers: ['openai'],
-        },
-      })
-      expect(createProjectRes.statusCode).toBe(201)
-
-      const res = await app.inject({
-        method: 'PUT',
-        url: '/api/v1/settings/providers/openai',
-        headers: { authorization: `Bearer ${rawKey}` },
-        payload: {
-          apiKey: 'sk-new',
-          model: 'gpt-4.1',
-        },
-      })
-
-      expect(res.statusCode).toBe(200)
-
-      const config = loadConfig()
-      expect(config.providers?.openai?.model).toBe('gpt-4.1')
-
-      const historyRes = await app.inject({
-        method: 'GET',
-        url: '/api/v1/projects/test-project/history',
-        headers: { authorization: `Bearer ${rawKey}` },
-      })
-      expect(historyRes.statusCode).toBe(200)
-      const historyEntries = JSON.parse(historyRes.body) as Array<{
-        action: string
-        entityType: string
-        entityId: string | null
-        diff: { before: { model: string | null } | null; after: { model: string | null } }
-      }>
-      const providerHistory = historyEntries.find(entry => entry.action === 'provider.updated' && entry.entityType === 'provider')
-      expect(providerHistory).toBeDefined()
-      expect(providerHistory!.entityId).toBe('openai')
-      expect(providerHistory!.diff.before?.model).toBe('gpt-4o')
-      expect(providerHistory!.diff.after.model).toBe('gpt-4.1')
-
-      const entries = db.select().from(auditLog).all().filter(entry => entry.entityType === 'provider' && entry.projectId !== null)
-      expect(entries).toHaveLength(1)
-      expect(entries[0]!.action).toBe('provider.updated')
-
-      const diff = JSON.parse(entries[0]!.diff ?? 'null') as {
-        before: { model: string | null }
-        after: { model: string | null }
-      }
-      expect(diff.before.model).toBe('gpt-4o')
-      expect(diff.after.model).toBe('gpt-4.1')
-    } finally {
-      await app.close()
-      db.$client.close()
-      fs.rmSync(tmpDir, { recursive: true, force: true })
-    }
-  })
-
-  it('settings/providers audits a baseUrl (endpoint) change for an API provider', async () => {
-    const tmpDir = path.join(os.tmpdir(), `canonry-provider-baseurl-${crypto.randomUUID()}`)
     fs.mkdirSync(tmpDir, { recursive: true })
 
     vi.stubEnv('CANONRY_CONFIG_DIR', tmpDir)
@@ -1139,6 +977,11 @@ describe('canonry', () => {
             model: 'gemini-2.5-flash',
             quota: { maxConcurrency: 2, maxRequestsPerMinute: 10, maxRequestsPerDay: 1000 },
           },
+          openai: {
+            apiKey: 'sk-old',
+            model: 'gpt-4o',
+            quota: { maxConcurrency: 2, maxRequestsPerMinute: 10, maxRequestsPerDay: 1000 },
+          },
         },
       },
       configPath: path.join(tmpDir, 'config.yaml'),
@@ -1156,15 +999,29 @@ describe('canonry', () => {
           canonicalDomain: 'example.com',
           country: 'US',
           language: 'en',
-          providers: ['gemini'],
+          providers: ['openai', 'gemini'],
         },
       })
       expect(createProjectRes.statusCode).toBe(201)
 
+      const res = await app.inject({
+        method: 'PUT',
+        url: '/api/v1/settings/providers/openai',
+        headers: { authorization: `Bearer ${rawKey}` },
+        payload: {
+          apiKey: 'sk-new',
+          model: 'gpt-4.1',
+        },
+      })
+
+      expect(res.statusCode).toBe(200)
+
+      expect(loadConfig().providers?.openai?.model).toBe('gpt-4.1')
+
       // Repoint ONLY the endpoint (same key, same model). Before the fix this
       // produced no diff — gemini's baseUrl was dropped from the summary — so a
       // silent endpoint redirect left no audit trail.
-      const res = await app.inject({
+      const repointed = await app.inject({
         method: 'PUT',
         url: '/api/v1/settings/providers/gemini',
         headers: { authorization: `Bearer ${rawKey}` },
@@ -1173,9 +1030,10 @@ describe('canonry', () => {
           baseUrl: 'https://proxy.example.com',
         },
       })
-      expect(res.statusCode).toBe(200)
+      expect(repointed.statusCode).toBe(200)
 
       const config = loadConfig()
+      expect(config.providers?.openai?.model).toBe('gpt-4.1')
       expect(config.providers?.gemini?.baseUrl).toBe('https://proxy.example.com')
 
       const historyRes = await app.inject({
@@ -1184,20 +1042,23 @@ describe('canonry', () => {
         headers: { authorization: `Bearer ${rawKey}` },
       })
       expect(historyRes.statusCode).toBe(200)
-      const historyEntries = JSON.parse(historyRes.body) as Array<{
-        action: string
-        entityType: string
-        entityId: string | null
-        diff: { before: { baseUrl: string | null } | null; after: { baseUrl: string | null } }
-      }>
-      const providerHistory = historyEntries.find(
-        entry => entry.action === 'provider.updated' && entry.entityType === 'provider',
-      )
-      // The endpoint repoint MUST be audited.
-      expect(providerHistory).toBeDefined()
-      expect(providerHistory!.entityId).toBe('gemini')
-      expect(providerHistory!.diff.before?.baseUrl ?? null).toBeNull()
-      expect(providerHistory!.diff.after.baseUrl).toBe('https://proxy.example.com')
+      const history = historyRes.json<Array<{ action: string; entityType: string; entityId: string; diff: unknown }>>()
+        .filter(entry => entry.action === 'provider.updated' && entry.entityType === 'provider')
+      expect(history).toHaveLength(2)
+      expect(history.find(entry => entry.entityId === 'openai')?.diff).toMatchObject({
+        before: { model: 'gpt-4o' }, after: { model: 'gpt-4.1' },
+      })
+      const gemini = history.find(entry => entry.entityId === 'gemini')?.diff as {
+        before: { baseUrl?: string | null } | null; after: { baseUrl: string }
+      }
+      expect(gemini.before?.baseUrl ?? null).toBeNull()
+      expect(gemini.after.baseUrl).toBe('https://proxy.example.com')
+      const entries = db.select().from(auditLog).all().filter(entry => entry.entityType === 'provider' && entry.projectId !== null)
+      expect(entries).toHaveLength(2)
+      for (const entry of entries) {
+        expect(entry.action).toBe('provider.updated')
+        expect(JSON.parse(entry.diff ?? 'null')).toEqual(history.find(row => row.entityId === entry.entityId)?.diff)
+      }
     } finally {
       await app.close()
       db.$client.close()
@@ -1435,56 +1296,5 @@ describe('canonry', () => {
         httpStatus: 200,
       },
     })
-  })
-
-  it('openapi endpoint is public and reports the Canonry version', async () => {
-    const tmpDir = path.join(os.tmpdir(), `canonry-test-${crypto.randomUUID()}`)
-    fs.mkdirSync(tmpDir, { recursive: true })
-    const dbPath = path.join(tmpDir, 'test.db')
-
-    const db = createTestDatabase(dbPath)
-
-    const rawKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
-    const keyHash = crypto.createHash('sha256').update(rawKey).digest('hex')
-    db.insert(apiKeys).values({
-      id: crypto.randomUUID(),
-      name: 'test',
-      keyHash,
-      keyPrefix: rawKey.slice(0, 9),
-      scopes: ['*'],
-      createdAt: new Date().toISOString(),
-    }).run()
-
-    const app = await createServer({
-      config: {
-        apiUrl: 'http://localhost:4100',
-        database: dbPath,
-        apiKey: rawKey,
-        geminiApiKey: 'test-key',
-      },
-      db,
-      logger: false,
-    })
-
-    try {
-      const res = await app.inject({
-        method: 'GET',
-        url: '/api/v1/openapi.json',
-      })
-
-      expect(res.statusCode).toBe(200)
-      const body = JSON.parse(res.body) as {
-        info: { version: string }
-        paths: Record<string, Record<string, { security?: unknown[] }>>
-      }
-
-      expect(body.info.version).toBe(PKG_VERSION)
-      expect(body.paths['/api/v1/projects/{name}']).toBeDefined()
-      expect(body.paths['/api/v1/openapi.json']?.get?.security).toEqual([])
-    } finally {
-      await app.close()
-      db.$client.close()
-      fs.rmSync(tmpDir, { recursive: true, force: true })
-    }
   })
 })

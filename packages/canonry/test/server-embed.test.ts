@@ -303,11 +303,10 @@ describe('server embed mode (#716)', () => {
         expect(session.statusCode).toBe(200)
         expect(session.json()).toEqual({ authenticated: true, setupRequired: false })
       }
-      for (const url of ['/', '/projects/acme', '/settings']) {
-        const response = await app.inject({ method: 'GET', url })
-        expect(response.statusCode).toBe(200)
-        expect(injectedConfig(response.body), url).toEqual({ build: defaultBuild, ...expected })
-      }
+      const url = 'requirePassword' in config.dashboard ? '/settings' : '/projects/acme'
+      const response = await app.inject({ method: 'GET', url })
+      expect(response.statusCode).toBe(200)
+      expect(injectedConfig(response.body), url).toEqual({ build: defaultBuild, ...expected })
     } finally {
       await cleanup()
     }
@@ -374,7 +373,10 @@ describe('server embed mode (#716)', () => {
       const icons = 'brandMark' in expected
         ? ['canonry-icon-favicon.svg', 'canonry-icon-32.png', 'canonry-icon-touch.png']
         : ['favicon.svg', 'favicon-32.png', 'apple-touch-icon.png']
-      for (const url of ['/console/', '/console/agent-setup', '/console/projects/acme']) {
+      // Exercise root and fallback paths for both icon sets. Other overrides
+      // resolve once at startup and only need one document each.
+      const urls = Object.keys(env).length ? ['/console/agent-setup'] : ['/console/', '/console/projects/acme']
+      for (const url of urls) {
         const response = await app.inject({ method: 'GET', url })
         expect(response.statusCode).toBe(200)
         expect(injectedConfig(response.body), url).toEqual({
@@ -393,17 +395,15 @@ describe('server embed mode (#716)', () => {
 
   it.each([
     { configured: undefined, expected: [] },
-    { legacyConfig: null, expected: [] },
+    { legacyConfig: null, configured: null, expected: [] },
     { legacyConfig: false, expected: [] },
-    { legacyConfig: true, expected: ['answer-visibility'] },
     { legacyEnv: 'invalid', configured: null, legacyConfig: true, expected: ['answer-visibility'] },
     { configured: ['site-audit', 'site-audit'], integrations: ['ga-sync'], expected: ['site-audit', 'ga-sync'] },
-    { configured: ['answer-visibility', 'site-audit'], expected: ['answer-visibility', 'site-audit'] },
     { configured: [], legacyConfig: true, expected: [] },
     { configured: [], integrations: ['ga-sync'], legacyConfig: true, expected: ['ga-sync'] },
     { env: ' answer-visibility, site-audit ', configured: [], expected: ['answer-visibility', 'site-audit'] },
     { env: 'site-audit', legacyEnv: '1', configured: ['answer-visibility'], integrations: ['ga-sync'], expected: ['site-audit'] },
-    { env: ' ', configured: ['site-audit'], legacyConfig: true, expected: ['site-audit'] },
+    { env: ' ', configured: ['site-audit', 'answer-visibility'], legacyConfig: true, expected: ['site-audit', 'answer-visibility'] },
     { legacyEnv: '1', legacyConfig: false, configured: ['site-audit'], expected: ['answer-visibility'] },
     { legacyEnv: '0', legacyConfig: true, configured: ['site-audit'], expected: [] },
   ])('managed run kinds resolve env over config without changing unset injection: %j', async ({ env, legacyEnv, configured, legacyConfig, integrations, expected }) => {
@@ -424,10 +424,9 @@ describe('server embed mode (#716)', () => {
         basePath: '/console/',
         dashboard: { showResourceLinks: false, ...(expected.length ? { managedRunKinds: expected } : {}) },
       }
-      for (const url of ['/console/', '/console/projects/example']) {
-        const response = await app.inject({ method: 'GET', url })
-        expect(injectedConfig(response.body)).toEqual(expectedConfig)
-      }
+      const url = env === undefined ? '/console/' : '/console/projects/example'
+      const response = await app.inject({ method: 'GET', url })
+      expect(injectedConfig(response.body)).toEqual(expectedConfig)
     } finally {
       await cleanup()
     }

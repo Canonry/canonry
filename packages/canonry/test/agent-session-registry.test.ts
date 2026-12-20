@@ -124,20 +124,13 @@ describe('SessionRegistry', () => {
     const agent = registry.getOrCreate('demo')
     expect(agent).toBeDefined()
     expect(registry.isLive('demo')).toBe(true)
+    expect(registry.getOrCreate('demo')).toBe(agent)
 
     const row = db.select().from(agentSessions).where(eq(agentSessions.projectId, projectId)).get()
     expect(row).toBeDefined()
     expect(row!.modelProvider).toBe('claude')
     expect(parseJsonColumn<unknown[]>(row!.messages, [])).toEqual([])
     expect(parseJsonColumn<unknown[]>(row!.followUpQueue, [])).toEqual([])
-  })
-
-  it('returns the same live Agent on subsequent calls', () => {
-    insertProject(db, 'demo')
-    const registry = new SessionRegistry({ db, client: stubClient(), config: stubConfig() })
-    const a = registry.getOrCreate('demo')
-    const b = registry.getOrCreate('demo')
-    expect(a).toBe(b)
   })
 
   it('rejects with a clear error when the project does not exist', () => {
@@ -409,24 +402,6 @@ describe('SessionRegistry', () => {
     expect(registry.peekPending('demo')).toHaveLength(0)
   })
 
-  it('queueFollowUp on an idle (evicted) session writes to the DB queue', () => {
-    const projectId = insertProject(db, 'demo')
-    const registry = new SessionRegistry({ db, client: stubClient(), config: stubConfig() })
-    registry.getOrCreate('demo') // create the row
-    registry.evict('demo')
-
-    registry.queueFollowUp('demo', {
-      role: 'user',
-      content: 'queued while idle',
-      timestamp: Date.now(),
-    } as unknown as AgentMessage)
-
-    const row = db.select().from(agentSessions).where(eq(agentSessions.projectId, projectId)).get()
-    const queue = parseJsonColumn<AgentMessage[]>(row!.followUpQueue, [])
-    expect(queue).toHaveLength(1)
-    expect((queue[0] as { content: string }).content).toBe('queued while idle')
-  })
-
   it('queueFollowUp creates a session row on the fly when none exists', () => {
     const projectId = insertProject(db, 'demo')
     const registry = new SessionRegistry({ db, client: stubClient(), config: stubConfig() })
@@ -464,12 +439,8 @@ describe('SessionRegistry', () => {
     // Transcript now includes the user event + an assistant reply
     expect(agent.state.messages.length).toBeGreaterThanOrEqual(2)
     expect(agent.state.messages[agent.state.messages.length - 1].role).toBe('assistant')
-  })
 
-  it('drainNow is a no-op when there are no pending messages', async () => {
-    insertProject(db, 'demo')
-    const registry = new SessionRegistry({ db, client: stubClient(), config: stubConfig() })
-    const agent = registry.getOrCreate('demo')
+    // A second drain has no work and must not replay the same follow-up.
     const before = agent.state.messages.length
 
     await registry.drainNow('demo')
@@ -504,7 +475,9 @@ describe('SessionRegistry', () => {
     expect(registry.isLive('demo')).toBe(false)
     expect(registry.peekPending('demo')).toHaveLength(0)
     const beforeRow = db.select().from(agentSessions).where(eq(agentSessions.projectId, projectId)).get()
-    expect(parseJsonColumn<AgentMessage[]>(beforeRow!.followUpQueue, [])).toHaveLength(1)
+    expect(parseJsonColumn<AgentMessage[]>(beforeRow!.followUpQueue, [])).toMatchObject([
+      { role: 'user', content: '[system] run.completed while cold' },
+    ])
 
     await registry.drainNow('demo')
 

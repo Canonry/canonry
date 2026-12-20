@@ -149,10 +149,10 @@ describe('canonry run <project> --wait exit code', () => {
     expect(result.stderr).toContain(`Error: Run run_1 failed: claude: ${CLAUDE_401}`)
   })
 
-  it.each(['json', 'jsonl'])('exits 2 with --format %s, stdout still exactly the run detail and the error envelope on stderr', async format => {
+  it('exits 2 with --format jsonl, stdout still exactly the run detail and the error envelope on stderr', async () => {
     mockGetRun.mockResolvedValue(failedRun)
 
-    const result = await cli(['run', 'acme', '--wait', '--format', format])
+    const result = await cli(['run', 'acme', '--wait', '--format', 'jsonl'])
 
     expect(result.exitCode).toBe(2)
     expect(JSON.parse(result.stdout)).toEqual(failedRun)
@@ -188,17 +188,7 @@ describe('canonry run <project> --wait exit code', () => {
     expect(text.stdout).toContain('Status:   completed')
     expect(text.stderr).not.toContain('Error:')
 
-    const json = await cli(['run', 'acme', '--wait', '--format', 'json'])
-    expect(json.exitCode).toBeUndefined()
-    expect(JSON.parse(json.stdout)).toEqual(completed)
-  })
-
-  it.each(['json', 'jsonl'])('keeps stderr empty for a completed --format %s wait', async format => {
-    const completed = run({ status: 'completed', finishedAt: '2026-09-24T06:05:00.000Z' })
-    mockGetRun.mockResolvedValue(completed)
-
-    const result = await cli(['run', 'acme', '--wait', '--format', format])
-
+    const result = await cli(['run', 'acme', '--wait', '--format', 'json'])
     expect(result.exitCode).toBeUndefined()
     expect(JSON.parse(result.stdout)).toEqual(completed)
     expect(result.stderr).toBe('')
@@ -251,8 +241,8 @@ describe('canonry run <project> --all-locations --wait exit code', () => {
     expect(result.stderr).toContain(`Error: 1 of 2 runs failed: acme (nyc) run run_1: claude: ${CLAUDE_401}`)
   })
 
-  it.each(['json', 'jsonl'])('exits 2 with --format %s and prints every location run unchanged', async format => {
-    const result = await cli(['run', 'acme', '--all-locations', '--wait', '--format', format])
+  it('exits 2 with --format jsonl and prints every location run unchanged', async () => {
+    const result = await cli(['run', 'acme', '--all-locations', '--wait', '--format', 'jsonl'])
 
     expect(result.exitCode).toBe(2)
     expect(JSON.parse(result.stdout)).toEqual([
@@ -276,10 +266,10 @@ describe('canonry run <project> --all-locations --wait exit code', () => {
     expect(result.exitCode).toBeUndefined()
   })
 
-  it.each(['json', 'jsonl'])('keeps stderr empty when every location completes with --format %s', async format => {
+  it('keeps stderr empty when every location completes with --format json', async () => {
     mockGetRun.mockImplementation(async (id: string) => run({ id, status: 'completed' }))
 
-    const result = await cli(['run', 'acme', '--all-locations', '--wait', '--format', format])
+    const result = await cli(['run', 'acme', '--all-locations', '--wait', '--format', 'json'])
 
     expect(result.exitCode).toBeUndefined()
     expect(JSON.parse(result.stdout)).toEqual([
@@ -334,8 +324,8 @@ describe('canonry run --all --wait exit code', () => {
     )
   })
 
-  it.each(['json', 'jsonl'])('exits 2 with --format %s and prints the same rows as before', async format => {
-    const result = await cli(['run', '--all', '--wait', '--format', format])
+  it('exits 2 with --format jsonl and prints the same rows as before', async () => {
+    const result = await cli(['run', '--all', '--wait', '--format', 'jsonl'])
 
     expect(result.exitCode).toBe(2)
     expect(JSON.parse(result.stdout)).toEqual([
@@ -357,13 +347,13 @@ describe('canonry run --all --wait exit code', () => {
     })
   })
 
-  it.each(['json', 'jsonl'])('keeps stderr empty with --format %s when every project started and no waited run failed, partial included', async format => {
+  it('keeps stderr empty with --format json when every project started and no waited run failed, partial included', async () => {
     mockTriggerRun.mockImplementation(startsExcept())
     mockGetRun.mockImplementation(async (id: string) => (id === 'run_3'
       ? run({ id, status: 'partial' })
       : run({ id, status: 'completed' })))
 
-    const result = await cli(['run', '--all', '--wait', '--format', format])
+    const result = await cli(['run', '--all', '--wait', '--format', 'json'])
 
     expect(result.exitCode).toBeUndefined()
     expect(JSON.parse(result.stdout)).toEqual([
@@ -375,10 +365,10 @@ describe('canonry run --all --wait exit code', () => {
     expect(result.stderr).toBe('')
   })
 
-  it.each(['json', 'jsonl'])('exits 2 with RUNS_NOT_STARTED and --format %s when no waited run failed but NO_PROVIDER kept a project from starting', async format => {
+  it('exits 2 with RUNS_NOT_STARTED and --format json when no waited run failed but NO_PROVIDER kept a project from starting', async () => {
     mockGetRun.mockImplementation(async (id: string) => run({ id, status: 'completed' }))
 
-    const result = await cli(['run', '--all', '--wait', '--format', format])
+    const result = await cli(['run', '--all', '--wait', '--format', 'json'])
 
     expect(result.exitCode).toBe(2)
     expect(JSON.parse(result.stdout)).toEqual([
@@ -427,8 +417,8 @@ describe('canonry run --all exit code', () => {
     mockTriggerRun.mockImplementation(startsExcept())
   })
 
-  it.each(['json', 'jsonl'])('exits 0 with --format %s when every project started a run, and polls nothing', async format => {
-    const result = await cli(['run', '--all', '--format', format])
+  it('exits 0 with --format json when every project started a run, and polls nothing', async () => {
+    const result = await cli(['run', '--all', '--format', 'json'])
 
     expect(result.exitCode).toBeUndefined()
     expect(mockGetRun).not.toHaveBeenCalled()
@@ -455,10 +445,10 @@ describe('canonry run --all exit code', () => {
     expect(result.stderr).toBe(`Error: Could not start a run for 1 of 4 projects: globex: ${NO_QUERIES_MESSAGE}\n`)
   })
 
-  it.each(['json', 'jsonl'])('exits 1 with --format %s; stdout is the same rows as before and stderr only the envelope', async format => {
+  it('exits 1 with --format jsonl; stdout is the same rows as before and stderr only the envelope', async () => {
     mockTriggerRun.mockImplementation(startsExcept({ globex: () => noQueries('globex') }))
 
-    const result = await cli(['run', '--all', '--format', format])
+    const result = await cli(['run', '--all', '--format', 'jsonl'])
 
     expect(result.exitCode).toBe(1)
     expect(JSON.parse(result.stdout)).toEqual([

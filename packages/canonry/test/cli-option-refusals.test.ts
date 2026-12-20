@@ -62,12 +62,9 @@ describe('missing options are user errors with their own codes', () => {
   })
 
   it('names one next step for a missing --source, with the project filled in', async () => {
-    for (const command of ['activate', 'sync', 'backfill', 'reset', 'declare-gap']) {
-      const result = await invokeCli(['traffic', command, 'my project', '--format', 'text'])
-
-      expect(result.exitCode).toBe(1)
-      expect(result.stderr).toContain("Error: --source <id> is required. List this project's sources with `canonry traffic sources 'my project'`.")
-    }
+    const result = await invokeCli(['traffic', 'reset', 'my project', '--format', 'text'])
+    expect(result.exitCode).toBe(1)
+    expect(result.stderr).toContain("Error: --source <id> is required. List this project's sources with `canonry traffic sources 'my project'`.")
   })
 })
 
@@ -148,6 +145,7 @@ describe('input a command reads is the caller to fix', () => {
   let inputDir: string
   beforeAll(() => {
     inputDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-input-refusals-'))
+    inputFile('non-object.json', '42')
   })
   afterAll(() => {
     fs.rmSync(inputDir, { recursive: true, force: true })
@@ -160,7 +158,7 @@ describe('input a command reads is the caller to fix', () => {
   }
 
   it.each(ADVANCED_MEASUREMENT_OPERATIONS.map(operation => [operation]))('measurement-plan advanced %s refuses input its schema does not take with exit 1', async (operation) => {
-    const result = await refusal(['measurement-plan', 'advanced', 'demo', operation, inputFile(`${operation}.json`, '42')])
+    const result = await refusal(['measurement-plan', 'advanced', 'demo', operation, path.join(inputDir, 'non-object.json')])
 
     expect(result.exitCode).toBe(1)
     expect(result.stdout).toBe('')

@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import type { FastifyListenOptions } from 'fastify'
@@ -86,11 +87,7 @@ interface SettingsRow {
 const SETTINGS: SettingsRow[] = [
   { id: 'default-json', port: 4100 },
   {
-    id: 'inherited-port-jsonl', args: ['--format', 'jsonl'],
-    env: { CANONRY_PORT: '4101' }, port: 4101, expectedEnv: { CANONRY_PORT: '4101' },
-  },
-  {
-    id: 'inherited-host-port-path',
+    id: 'inherited-host-port-path-jsonl', args: ['--format', 'jsonl'],
     env: { CANONRY_PORT: '4101', CANONRY_HOST: '0.0.0.0', CANONRY_BASE_PATH: '/canonry' },
     config: { port: 5000, basePath: '/configured' },
     port: 4101, host: '0.0.0.0', url: 'http://127.0.0.1:4101', prefix: '/canonry',
@@ -155,7 +152,7 @@ const BANNERS: BannerRow[] = [
     projects: [{ id: 'p1', name: 'example-com', createdAt: JAN1 }],
     open: 'Open http://192.168.1.10:4100/setup?project=example-com&onboarding=first-run to run its first Agent Readiness audit scan.',
   },
-  { id: 'loopback-ipv4-empty', host: '127.0.0.1' },
+  { id: 'loopback-ipv4-empty', host: '127.0.0.1', config: { publicUrl: 'http://localhost:4100' } },
   {
     id: 'loopback-ipv6-completed', host: '::1', url: 'http://[::1]:4100',
     projects: [ALPHA], runs: [{ projectId: 'p1', status: RunStatuses.completed }], open: 'Open http://[::1]:4100',
@@ -187,7 +184,6 @@ const BANNERS: BannerRow[] = [
   { id: 'external-public-url', config: { publicUrl: 'https://canonry.example.com' }, notice: CONFIG_WARN },
   { id: 'external-api-url', config: { apiUrl: 'https://canonry.example.com' }, notice: CONFIG_WARN },
   { id: 'trusted-proxy', env: { CANONRY_TRUST_PROXY: 'loopback' }, notice: CONFIG_WARN },
-  { id: 'loopback-public-url', config: { publicUrl: 'http://localhost:4100' } },
   { id: 'wildcard-bind-precedes-public-url', host: '0.0.0.0', config: { publicUrl: 'https://canonry.example.com' }, notice: WARN },
 ]
 
@@ -305,10 +301,21 @@ it.each(SETTINGS)('CLI serve resolves settings: $id', async row => {
   if (row.prefix) expect(healthBody).toHaveProperty('basePath', row.prefix)
   else expect(healthBody).not.toHaveProperty('basePath')
   // Serve the full document once per mount. The HTML below checks each embed policy.
-  if (row.prefix || row.id === 'repeated-embed-flags') {
+  if (row.prefix || row.id === 'default-json' || row.id === 'repeated-embed-flags') {
     const api = await fetch(`${endpoint}${prefix}/api/v1/openapi.json`)
     expect(api.status).toBe(200)
-    await api.text()
+    if (row.id === 'default-json') {
+      const pkg = createRequire(import.meta.url)('../package.json') as { version: string }
+      const body = await api.json() as {
+        info: { version: string }
+        paths: Record<string, Record<string, { security?: unknown[] }>>
+      }
+      expect(body.info.version).toBe(pkg.version)
+      expect(body.paths['/api/v1/projects/{name}']).toBeDefined()
+      expect(body.paths['/api/v1/openapi.json']?.get?.security).toEqual([])
+    } else {
+      await api.text()
+    }
   }
   if (row.prefix) {
     const unprefixed = await fetch(`${endpoint}/api/v1/openapi.json`)
