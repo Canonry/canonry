@@ -1,7 +1,9 @@
 // Extract actual function bodies, including private decisions in large .tsx files.
 // A change to an unsupported input, constant or implementation must fail generation.
 import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import * as ts from 'typescript/ast'
 import { API } from 'typescript/sync'
 
@@ -12,12 +14,43 @@ function constantValue(value) {
   return JSON.stringify(value)
 }
 
+// A rule may supply the value of an exported constant or schema. Require
+// identity with the binding in the production module. Do not silently keep
+// proving a stale value when an import is renamed, replaced or shadowed.
+async function confirmBinding(tree, file, key, expected) {
+  const source = pathToFileURL(resolve(file))
+  const imports = tree.statements.filter(ts.isImportDeclaration)
+    .flatMap(statement => [...(statement.importClause?.namedBindings?.elements ?? [])]
+      .filter(item => item.name.text === key)
+      .map(item => ({ statement, item })))
+  const locals = tree.statements.filter(ts.isVariableStatement)
+    .flatMap(statement => [...statement.declarationList.declarations])
+    .filter(item => item.name.text === key)
+  assert.equal(imports.length + locals.length, 1, file + '#' + key)
+  let url = source
+  let original = key
+  if (imports.length) {
+    const [{ statement, item }] = imports
+    assert.ok(!statement.importClause.isTypeOnly && !item.isTypeOnly, key)
+    const specifier = statement.moduleSpecifier.text
+    assert.ok(specifier.startsWith('.') || specifier === '@canonry/canonry-contracts', specifier)
+    url = specifier.startsWith('.') ? new URL(specifier, source) : pathToFileURL(createRequire(source).resolve(specifier))
+    original = item.propertyName?.text ?? key
+  } else {
+    assert.ok(locals[0].parent.flags & ts.NodeFlags.Const, key)
+  }
+  const exports = await import(url.href)
+  assert.ok(Object.hasOwn(exports, original) && Object.is(exports[original], expected), 'Stale binding ' + file + '#' + key)
+}
+
 // Bind only whole AST nodes. Never change a partial identifier, string or comment.
-function bind(body, tree, bindings) {
+function bind(body, tree, bindings, used) {
   const edits = []
   const values = new Map(Object.entries(bindings))
   function visit(node) {
     if (ts.isIdentifier(node) && values.has(node.text)) {
+      assert.ok(node.parent.name !== node, 'Shadowed binding ' + node.text)
+      used.add(node.text)
       const value = values.get(node.text)
       const parent = node.parent
       if (Array.isArray(value) || value instanceof Set) {
@@ -72,7 +105,7 @@ function fieldType(field) {
   return field.type
 }
 
-function extract(tree, { name, id = name, ensures, output, constants = [], bindings = {}, strings = [], schemas = {}, defaults = {}, derive }) {
+async function extract(tree, { file, name, id = name, ensures, output, constants = [], bindings = {}, strings = [], schemas = {}, defaults = {}, derive }) {
   assert.ok(ensures.length > 0 && new Set(ensures).size === ensures.length, name)
   const specs = ensures.map(rule => '  //@ ensures ' + rule.replace(/\boutcome\b/g, '\\result'))
   if (derive) {
@@ -85,12 +118,15 @@ function extract(tree, { name, id = name, ensures, output, constants = [], bindi
   assert.equal(matches.length, 1, name)
   const [fn] = matches
   assert.ok(fn.body && fn.type && !fn.asteriskToken && !fn.typeParameters, name)
+  assert.ok(!fn.modifiers?.some(m => m.kind === ts.SyntaxKind.AsyncKeyword), 'Async decision ' + id)
   const declarations = []
   const values = { ...bindings }
   for (const key of constants) {
-    const decl = tree.statements.filter(node => ts.isVariableStatement(node) && (node.declarationList.flags & ts.NodeFlags.Const))
+    const matches = tree.statements.filter(node => ts.isVariableStatement(node) && (node.declarationList.flags & ts.NodeFlags.Const))
       .flatMap(statement => [...statement.declarationList.declarations])
-      .find(variable => variable.name.getText(tree) === key)
+      .filter(variable => variable.name.getText(tree) === key)
+    assert.equal(matches.length, 1, key)
+    const [decl] = matches
     function literal(node) {
       if (node && ts.isArrayLiteralExpression(node)) return node.elements.map(literal)
       assert.ok(node && (ts.isNumericLiteral(node) || ts.isStringLiteral(node)), key)
@@ -103,6 +139,7 @@ function extract(tree, { name, id = name, ensures, output, constants = [], bindi
     assert.ok(ts.isIdentifier(param.name) && param.type && !param.dotDotDotToken, name)
     const field = param.name.text
     assert.notEqual(field, 'outcome', name)
+    assert.ok(!Object.hasOwn(values, field), 'Shadowed parameter ' + field)
     // Prove the resolved argument for every value. Check the initializer's
     // identity here and exercise omitted JS arguments at the public caller.
     assert.equal(param.initializer?.getText(tree), defaults[field], name)
@@ -158,24 +195,31 @@ function extract(tree, { name, id = name, ensures, output, constants = [], bindi
     assert.equal(type, output, id)
     declarations.push(outputInterface(tree, output, strings))
   }
-  const body = bind(fn.body, tree, values)
+  const used = new Set()
+  const body = bind(fn.body, tree, values, used)
+  for (const key of used) {
+    if (Object.hasOwn(bindings, key)) await confirmBinding(tree, file, key, bindings[key])
+  }
+  for (const [key, schema] of Object.entries(schemas)) await confirmBinding(tree, file, key, schema)
   assert.ok(!body.includes('//@') && !declarations.join('').includes('//@'), id)
   return [...new Set(declarations), `function ${id}(${parameters.join(', ')}): ${result} {`, '  //@ verify', ...specs, body.slice(1)].join('\n')
 }
 
-export function translate(rules) {
+export async function translate(rules) {
   const api = new API()
   try {
-    return rules.map(rule => {
+    const program = []
+    for (const rule of rules) {
       const lease = api.createSourceFileFromFile(resolve(rule.file))
       try {
-        return extract(lease.sourceFile, rule)
+        program.push(await extract(lease.sourceFile, rule))
       } catch (cause) {
         throw new Error(`Cannot extract ${rule.file}#${rule.name}`, { cause })
       } finally {
         lease.dispose()
       }
-    }).join('\n\n')
+    }
+    return program.join('\n\n')
   } finally {
     api.close()
   }

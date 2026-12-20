@@ -30,7 +30,7 @@ proveEquivalences(verifier, [
 const compiler = fileURLToPath(new URL('../node_modules/lemmascript/tools/dist/lsc.js', import.meta.url))
 const cwd = mkdtempSync(join(tmpdir(), 'canonry-proof-'))
 try {
-  writeFileSync(join(cwd, 'rules.ts'), translate(rules))
+  writeFileSync(join(cwd, 'rules.ts'), await translate(rules))
   execFileSync(process.execPath, [compiler, 'gen', '--backend=dafny', 'rules.ts'], {
     cwd, stdio: 'inherit', env: { ...process.env, LSC_RUN_LOG: 'false' },
   })
