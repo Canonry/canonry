@@ -75,7 +75,10 @@ describe('countMarketRankings', () => {
 describe('market-ranking filters, text and order', () => {
   const rows = [
     row('page one', 4), row('close', 12, { competitors: [{ domain: 'rival.com', rankOrganic: 5 }] }), row('deeper', 33),
-    row('missing', null), row('missing behind a rival', null, { competitors: [{ domain: 'rival.com', rankOrganic: 2 }] }),
+    // The largest valid position must still beat a result without a rival.
+    row('missing', null), row('missing behind a rival', null, {
+      depth: Number.MAX_SAFE_INTEGER, competitors: [{ domain: 'rival.com', rankOrganic: Number.MAX_SAFE_INTEGER }],
+    }),
     row('missing past page 3', null, partial(30)), failedRow('lost'), failedRow('skipped', 'cancelled'),
   ]
   const kept = (filter: SeoMarketRankingFilter) => rows.filter(item => matchesMarketRankingFilter(item, filter)).map(item => item.queryText)
@@ -98,9 +101,9 @@ describe('market-ranking filters, text and order', () => {
 
   it.each([
     // Best rank first, then a partly checked row (it may rank just past the part checked), then rows not in the
-    // top 50 with the strongest rival first, then no result.
+    // checked results with the strongest rival first, then no result.
     ['rank', ['page one', 'close', 'deeper', 'missing past page 3', 'missing behind a rival', 'missing', 'lost', 'skipped']],
-    // Rows not in the top 50 first, then partly checked, then the worst rank; searches with no result stay last.
+    // Unranked rows first, then partly checked, then the worst rank. Searches with no result stay last.
     ['-rank', ['missing behind a rival', 'missing', 'missing past page 3', 'deeper', 'close', 'page one', 'lost', 'skipped']],
     ['query', ['close', 'deeper', 'lost', 'missing', 'missing behind a rival', 'missing past page 3', 'page one', 'skipped']],
     ['-query', ['skipped', 'page one', 'missing past page 3', 'missing behind a rival', 'missing', 'lost', 'deeper', 'close']],

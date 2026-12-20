@@ -1,3 +1,4 @@
+import { compareNullableAsc } from './seo-research-sort.js'
 import { compareText } from './text-order.js'
 import {
   SeoMarketRankingFilters, SeoMarketRankingGroupKinds, SeoMarketRankingOutcomes, SeoMarketRankingSearchStatuses, SeoMarketRankingSorts,
@@ -112,7 +113,7 @@ function worst(row: SeoMarketRankingRow): number {
 /** Rows without a rank in the results checked: their rank is unknown, so they keep rival order. */
 const unranked = (row: SeoMarketRankingRow) => tier(row) === 1 || tier(row) === 2
 /** Within rows not in the results, the strongest tracked rival first and rows with no rival last. */
-const rivalOrder = (a: SeoMarketRankingRow, b: SeoMarketRankingRow) => (bestCompetitorRank(a.competitors) ?? Number.MAX_SAFE_INTEGER) - (bestCompetitorRank(b.competitors) ?? Number.MAX_SAFE_INTEGER)
+const rivalOrder = (a: SeoMarketRankingRow, b: SeoMarketRankingRow) => compareNullableAsc(bestCompetitorRank(a.competitors), bestCompetitorRank(b.competitors))
 
 /** A comparator for one sort order. Every order ends in a full tie-break, so pages never shuffle. */
 export function compareMarketRankingsBy(sort: SeoMarketRankingSort): (a: SeoMarketRankingRow, b: SeoMarketRankingRow) => number {
