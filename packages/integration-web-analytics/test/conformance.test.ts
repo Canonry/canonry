@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { webAnalyticsProviderDescriptorSchema } from '@canonry/canonry-contracts'
 import { fetchWebAnalyticsAiReferrals, verifyWebAnalyticsConnection, WEB_ANALYTICS_PROVIDERS } from '../src/index.js'
@@ -16,6 +17,7 @@ describe.each(WEB_ANALYTICS_PROVIDERS.map(provider => [provider.descriptor.id, p
     expect(webAnalyticsProviderDescriptorSchema.parse(descriptor)).toEqual(descriptor)
     expect(descriptor.id).toMatch(/^[a-z][a-z0-9-]*$/)
     expect(descriptor.vendorDocsUrl.startsWith('https://')).toBe(true)
+    expect(existsSync(new URL(`../../../${descriptor.docsPath}`, import.meta.url)), descriptor.docsPath).toBe(true)
     const keys = [...descriptor.credentials, ...descriptor.settings].map(field => field.key)
     expect(new Set(keys).size).toBe(keys.length)
     // Secrets are credentials and only credentials, so a setting is always safe to return.

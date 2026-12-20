@@ -160,6 +160,8 @@ describe('generateWorkerScript', () => {
     expect(script).not.toContain(WORKER_ENV.CANONRY_HMAC_SECRET)
     expect(script).toContain(`env.${CLOUDFLARE_WORKER_BINDINGS.bearerToken}`)
     expect(script).toContain(`env.${CLOUDFLARE_WORKER_BINDINGS.hmacSecret}`)
+    // An operator reads this line to see which bot list a deployed script carries.
+    expect(script).toContain(`// bot-list version: ${DEFAULT_BOT_LIST.version}`)
   })
 
   it('forwards every canonical AI referrer domain and its subdomains', () => {
