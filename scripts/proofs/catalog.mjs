@@ -90,7 +90,7 @@ export function verifyCatalog() {
     assert.equal(readOnlyKeyMaySend(normalized), allowed, key)
   }
   console.log(`[prove] Checked ${operations.size} HTTP operations and ${methods.size} SDK bindings`)
-  const clients = verifyClient(methods)
+  const { clients } = verifyClient(methods)
   const handlers = verifyMcp(clients)
   console.log(`[prove] Checked path bindings for ${clients.size} client methods and ${handlers.size} MCP handlers`)
 }

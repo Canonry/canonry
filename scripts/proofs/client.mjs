@@ -308,5 +308,5 @@ export function verifyClient(catalog) {
     }
   }
   assert.ok(result.size, 'Empty ApiClient')
-  return result
+  return { clients: result, operations }
 }

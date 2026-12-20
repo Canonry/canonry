@@ -59,7 +59,7 @@ register([
 
 // Bind the extracted methods and anonymous handlers to the exact nodes in
 // this checkout. An unrelated callback on the same line must stay unmarked.
-const clients = verifyClient()
+const { clients, operations } = verifyClient()
 const handlers = new Map(Array.from(verifyMcp(clients), ([tool, { file, start }]) => [file + '#' + start, tool]))
 function describe(tree, file) {
   const bodies = []
@@ -81,6 +81,9 @@ function describe(tree, file) {
         && node.parent.name?.text === 'ApiClient' && clients.get(name)?.line === line) {
         clients.delete(name)
         models.push('client-path')
+      } else if (file === 'packages/api-client-generated/src/generated/sdk.gen.ts' && ts.isArrowFunction(node)
+        && ts.isVariableDeclaration(node.parent) && node.parent.initializer === node && operations.delete(name)) {
+        models.push('sdk-request')
       }
       bodies.push({ line, name, kind: ts.SyntaxKind[node.kind], models })
     }
@@ -111,7 +114,7 @@ try {
   api.close()
 }
 assert.deepEqual([...registered.keys()], [], 'Missing registered function bodies')
-assert.equal(clients.size + handlers.size, 0, 'Missing registered dispatch bodies')
+assert.equal(clients.size + handlers.size + operations.size, 0, 'Missing registered dispatch bodies')
 const bodies = files.flatMap(file => file.bodies ?? [])
 const summary = {
   files: files.length,
