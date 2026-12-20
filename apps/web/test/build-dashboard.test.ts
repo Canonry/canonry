@@ -460,8 +460,9 @@ test('buildProjectCommandCenter preserves provider continuity while marking mixe
   // One historical sweep used both a direct connection and a routed model.
   // The unlocated answer has no model, while London used one named "unknown".
   const unlocated = { runId: 'run_1', createdAt: '2026-03-14T00:00:00Z', citationState: 'cited', transition: 'new', location: null }
-  const london = { ...unlocated, location: 'London' }
-  const paris = { ...unlocated, location: 'Paris' }
+  const london = { ...unlocated, location: 'London', answerMentioned: true }
+  const paris = { ...unlocated, location: 'Paris', answerMentioned: true }
+  const recentParis = { ...paris, runId: 'run_2', createdAt: '2026-03-15T00:00:00Z', transition: 'cited', mentionTransition: 'mentioned' as const }
   // Two Advanced executions share a provider and location, with different models.
   const mixed = { ...unlocated, location: 'Madrid' }
   const literalUnknown = '%5B%22openrouter%22%2C%22unknown%22%5D'
@@ -519,7 +520,7 @@ test('buildProjectCommandCenter preserves provider continuity while marking mixe
           { runId: 'run_1', createdAt: '2026-03-14T00:00:00Z', citationState: 'cited', transition: 'new' },
           { runId: 'run_2', createdAt: '2026-03-15T00:00:00Z', citationState: 'cited', transition: 'cited' },
         ],
-        openrouter: [london, paris, unlocated, mixed],
+        openrouter: [london, paris, unlocated, mixed, recentParis],
         'openrouter:openai/gpt-4.1': [unlocated],
       },
       modelRuns: {
@@ -531,7 +532,7 @@ test('buildProjectCommandCenter preserves provider continuity while marking mixe
         ],
         'openrouter:unknown': [unlocated],
         [literalUnknown]: [london],
-        'openrouter:other': [paris, mixed],
+        'openrouter:other': [paris, mixed, recentParis],
         'openrouter:another': [mixed],
         'openrouter:openai/gpt-4.1:openai/gpt-4.1': [unlocated],
       },
@@ -602,7 +603,10 @@ test('buildProjectCommandCenter preserves provider continuity while marking mixe
     { location: 'Paris', model: 'other' },
     { location: null, model: null },
     { location: 'Madrid', model: null },
+    { location: 'Paris', model: 'other' },
   ])
+  expect(routed.changeLabel).toBe('Cited in the last 2 checks')
+  expect(routed.visibilityChangeLabel).toBe('Mentioned in the last 2 checks')
   expect(routed.modelTransitions).toEqual([])
   expect(rows.find(row => row.provider === 'openrouter:openai/gpt-4.1')?.modelsSeen).toEqual(['openai/gpt-4.1'])
   expect(evidence.changeLabel).toBe('Cited in the last 2 checks')

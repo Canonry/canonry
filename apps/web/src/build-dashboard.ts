@@ -326,10 +326,15 @@ export function buildEvidenceFromTimeline(
               : effectiveTransition === 'emerging' ? 'emerging'
               : steadyCitationState(slot.citationState)
             : steadyCitationState(latestProviderState)
-          const streak = stateHistory
-            ? computeStreak(stateHistory)
+          // A historical-only badge keeps all locations for the detail view.
+          // Its transition and streak both refer to the last point's location.
+          const streakHistory = !snap && point
+            ? stateHistory?.filter(row => (row.location ?? null) === (point.location ?? null))
+            : stateHistory
+          const streak = streakHistory
+            ? computeStreak(streakHistory)
             : ownStateOnly ? 1 : computeStreak(entry.runs)
-          const visibilityStreak = stateHistory ? computeVisibilityStreak(stateHistory, status) : 1
+          const visibilityStreak = streakHistory ? computeVisibilityStreak(streakHistory, status) : 1
 
           // Query-wide runs can belong to another provider or location when
           // the displayed snapshot has fallen outside the timeline window.
