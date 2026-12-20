@@ -7,6 +7,7 @@ import {
   normalizeServedModel,
   registrableDomain,
   describeError,
+  uncachedInputTokens,
   usageCount,
 } from '@canonry/canonry-contracts'
 import type { ProviderUsage, TrackedQueryRequest } from '@canonry/canonry-contracts'
@@ -353,7 +354,7 @@ function extractUsageFromRaw(rawResponse: Record<string, unknown>): ProviderUsag
   const cachedInputTokens = usageCount(usage.cachedContentTokenCount)
   const searchQueries = extractSearchQueriesFromRaw(rawResponse)
   return {
-    inputTokens: Math.max(0, promptTokens - cachedInputTokens),
+    inputTokens: uncachedInputTokens(promptTokens, cachedInputTokens),
     cachedInputTokens,
     cacheWriteTokens: 0,
     outputTokens: usageCount(usage.candidatesTokenCount) + usageCount(usage.thoughtsTokenCount),
