@@ -1208,7 +1208,7 @@ export const scheduledRefreshes = sqliteTable('scheduled_refreshes', {
 export const insightNotifyState = sqliteTable('insight_notify_state', {
   /** `${projectId}:${type}:${subject}:${window}` - stable across runs. */
   key: text('key').primaryKey(),
-  projectId: text('project_id').notNull(),
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
   /** Insight type, e.g. `gbp-keyword-drop`. */
   type: text('type').notNull(),
   /** What the finding is about: the keyword, query, or url. */
@@ -1226,7 +1226,7 @@ export const insightNotifyState = sqliteTable('insight_notify_state', {
 })
 
 export const doctorHealthState = sqliteTable('doctor_health_state', {
-  projectId: text('project_id').primaryKey(),
+  projectId: text('project_id').primaryKey().references(() => projects.id, { onDelete: 'cascade' }),
   /** Worst check status observed on the last pass: ok | warn | fail. */
   status: text('status').notNull(),
   /** Stable code of the worst check, so a changed cause re-notifies. */
@@ -1308,7 +1308,7 @@ export const siteHealthNotifyState = sqliteTable('site_health_notify_state', {
  * outage the slow pass recorded, and send a false health.recovered.
  */
 export const siteLivenessState = sqliteTable('site_liveness_state', {
-  projectId: text('project_id').primaryKey(),
+  projectId: text('project_id').primaryKey().references(() => projects.id, { onDelete: 'cascade' }),
   /** Last graded probe: ok | fail. Skipped probes are not recorded. */
   status: text('status').notNull(),
   code: text('code').notNull(),
