@@ -1,35 +1,33 @@
-import { describe, it, expect } from 'vitest'
+import { beforeAll, beforeEach, describe, it, expect } from 'vitest'
 import { sql } from 'drizzle-orm'
-import fs from 'node:fs'
-import path from 'node:path'
-import os from 'node:os'
 import crypto from 'node:crypto'
 import { createTestDatabase } from '../../db/test/fixture.js'
-import { projects, runs, querySnapshots } from '@canonry/canonry-db'
+import { projects, runs, querySnapshots, type DatabaseClient } from '@canonry/canonry-db'
 import { incompleteMeasurementRuns, measurementRunCompleteness } from '../src/measurement-run-completeness.js'
 
-function harness() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-completeness-test-'))
-  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
-  const projectId = crypto.randomUUID()
-  const now = new Date().toISOString()
-  db.insert(projects).values({
-    id: projectId, name: 'completeness-site', displayName: 'Completeness', canonicalDomain: 'example.com',
-    ownedDomains: '[]', country: 'US', language: 'en', tags: '[]', labels: '{}',
-    providers: '["gemini","openai"]', locations: '[]', defaultLocation: null,
-    configSource: 'api', configRevision: 1, createdAt: now, updatedAt: now,
-  } as never).run()
-  return { db, projectId, now }
-}
-
 describe('measurementRunCompleteness', () => {
+  let db: DatabaseClient
+  const projectId = 'completeness-site'
+  const now = '2026-01-01T00:00:00Z'
+  beforeAll(() => {
+    db = createTestDatabase()
+    db.insert(projects).values({
+      id: projectId, name: projectId, displayName: 'Completeness', canonicalDomain: 'example.com',
+      country: 'US', language: 'en', providers: ['gemini', 'openai'], createdAt: now, updatedAt: now,
+    }).run()
+    return () => { db.$client.close() }
+  })
+  beforeEach(() => {
+    db.$client.exec('SAVEPOINT completeness')
+    return () => { db.$client.exec('ROLLBACK TO completeness; RELEASE completeness') }
+  })
+
   it('does not let a stray row inflate the count past a slot nobody answered', () => {
     // Two rows exist and two slots are expected, but only one row is
     // attributable to an expected slot (e1/openai). The second carries no
     // execution id — it is not evidence that e2/gemini ran. A raw row count
     // of 2 against an expected count of 2 would say "complete"; the manifest
     // was not.
-    const { db, projectId, now } = harness()
     const runId = 'r-stray-row'
     db.insert(runs).values({
       id: runId,
@@ -64,7 +62,6 @@ describe('measurementRunCompleteness', () => {
   })
 
   it('reports complete once every expected slot has exactly one matching row', () => {
-    const { db, projectId, now } = harness()
     // Separating execution and provider with a space used to merge these slots.
     const runId = 'r-filled'
     db.insert(runs).values({
@@ -100,7 +97,6 @@ describe('measurementRunCompleteness', () => {
   })
 
   it.each([null, '', '   '])('fails closed when an otherwise complete run has an unbound snapshot (%j)', (executionId) => {
-    const { db, projectId, now } = harness()
     const runId = `r-unbound-${executionId === null ? 'null' : executionId.length}`
     db.insert(runs).values({
       id: runId,
@@ -140,7 +136,6 @@ describe('measurementRunCompleteness', () => {
   })
 
   it('distinguishes an absent manifest from unreadable JSON in the same batch', () => {
-    const { db, projectId, now } = harness()
     const runId = 'r-planless'
     const sweep = { projectId, status: 'completed', createdAt: now }
     db.insert(runs).values([
