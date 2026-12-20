@@ -511,26 +511,28 @@ describe('content routes', () => {
   })
 
   describe('regression: filters runs by kind = answer-visibility', () => {
-    it('latestRunId points to an AV run even when a newer non-AV run exists', async () => {
-      const { latestRunId: avRunId, projectId } = seedProject(db)
-
-      // Insert a newer gsc-sync run; without a kind filter this would shadow
-      // the AV run as the "latest" and make snapshot evidence empty.
-      const newerSyncRunId = crypto.randomUUID()
-      const newer = new Date(Date.now() + 60_000).toISOString()
-      db.insert(runs).values({
-        id: newerSyncRunId,
-        projectId,
-        kind: 'gsc-sync',
-        status: 'completed',
-        trigger: 'manual',
-        createdAt: newer,
+    it('uses all locations in the latest sweep and ignores newer queued runs and spot checks', async () => {
+      const { latestRunId, projectId } = seedProject(db)
+      const { createdAt } = db.select({ createdAt: runs.createdAt }).from(runs).where(eq(runs.id, latestRunId)).get()!
+      const sibling = 'z-' + latestRunId
+      const common = { projectId, kind: 'answer-visibility', trigger: 'manual' } as const
+      db.insert(runs).values([
+        { ...common, id: sibling, status: 'completed', createdAt, location: 'Tempe' },
+        { ...common, id: crypto.randomUUID(), status: 'completed', queries: ['what is mrr'], createdAt: new Date(Date.now() + 60_000).toISOString() },
+        { ...common, id: crypto.randomUUID(), status: 'queued', createdAt: new Date(Date.now() + 120_000).toISOString() },
+      ]).run()
+      // Keep a citation in each arm. Selecting either sibling alone would
+      // recommend a refresh for a query the project is already winning.
+      const { id } = db.select({ id: queries.id }).from(queries)
+        .where(and(eq(queries.projectId, projectId), eq(queries.query, 'best email marketing software'))).get()!
+      db.insert(querySnapshots).values({
+        id: crypto.randomUUID(), runId: sibling, queryId: id, provider: 'gemini',
+        citationState: 'cited', citedDomains: ['example.com'], competitorOverlap: [], createdAt,
       }).run()
-
       const res = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
-      const body = JSON.parse(res.payload)
-      expect(body.contextMetrics.latestRunId).toBe(avRunId)
-      expect(body.targets.length).toBeGreaterThan(0)
+      const body = contentTargetsResponseDtoSchema.parse(res.json())
+      expect(body.contextMetrics.latestRunId).toBe(sibling)
+      expect(body.targets.map(row => row.query).sort()).toEqual(['best crm for saas', 'what is mrr'])
     })
   })
 
