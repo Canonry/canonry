@@ -13,25 +13,8 @@ import { apiRoutes } from '../src/index.js'
 import { hashApiKey } from '../src/auth.js'
 import { USER_SESSION_COOKIE_NAME } from '../src/user-session.js'
 
-/**
- * Every sign-in in this file pays a REAL scrypt derivation (N=32768,
- * `user-password.ts`), and the tests that exercise the per-caller budget
- * deliberately pay thirty of them in sequence, because thirty is where the
- * budget trips. Measured on an idle 12-core box: 111ms per derivation, and
- * 4.0-5.1s for the worst tests here — one of them already over vitest's 5000ms
- * default. On slower CI hardware they would fail outright, and the failure
- * would look like a hang rather than the arithmetic it is.
- *
- * The cost is the point: these tests assert that an expensive, unauthenticated
- * derivation is admitted under a budget and kept off the event loop, and a
- * cheaper hash would not exercise either property. The cost factor is also not
- * recorded in the stored digest (`scrypt$1$<salt>$<digest>`), so it is a global
- * invariant every stored password depends on — not something to make
- * environment-dependent for a faster suite.
- *
- * So: raise the ceiling for this file only. 30s still surfaces a real hang,
- * and every other suite keeps the 5s default.
- */
+// Keep real password checks through the full admission window, including
+// the unknown-account digest. Only the expensive histories need extra time.
 vi.setConfig({ testTimeout: 30_000 })
 
 const ROOT_KEY = 'cnry_panel2_root'
@@ -70,13 +53,12 @@ async function createAccount(name: string, password: string, role: 'admin' | 'vi
 
 /** One sign-in attempt, from a stated address, optionally claiming a forwarded one. */
 function attempt(opts: {
-  server?: ReturnType<typeof Fastify>
   name: string
   password: string
   from: string
   forwardedFor?: string
 }) {
-  return (opts.server ?? app).inject({
+  return app.inject({
     method: 'POST',
     url: '/api/v1/auth/login',
     remoteAddress: opts.from,
@@ -113,6 +95,7 @@ beforeEach(async () => {
   app = Fastify()
   app.register(apiRoutes, { db })
   await app.ready()
+  expect((await createAccount('owner', ADMIN_PASSWORD, 'admin')).statusCode).toBe(201)
 })
 
 afterEach(async () => {
@@ -120,164 +103,90 @@ afterEach(async () => {
   db.$client.close()
 })
 
-// ─── 1. the budget an attacker could opt out of ────────────────────────────
-
-test('a direct caller cannot switch off its own budget with a header', async () => {
-  await createAccount('owner', ADMIN_PASSWORD, 'admin')
-
-  // No proxy anywhere. The attacker simply asserts one, and on the default
-  // configuration that was enough to be classified "unidentifiable" and have
-  // every per-caller budget skipped.
-  const statuses: number[] = []
-  for (let i = 0; i < 40; i++) {
-    statuses.push((await attempt({
-      name: `nobody-${i}`,
-      password: 'a-wrong-guess',
-      from: '203.0.113.7',
-      forwardedFor: 'totally-made-up',
-    })).statusCode)
+test('one direct caller spends one budget across missing, malformed and changing forwarded headers', async () => {
+  // Every name differs so only the per-caller limit can be reached.
+  const from = '203.0.113.7'
+  for (let i = 0; i < 30; i++) {
+    const res = await attempt({
+      name: `nobody-${i}`, password: 'a-wrong-guess', from,
+      ...(i % 2 === 0 ? { forwardedFor: i % 4 === 0 ? 'totally-made-up' : `10.0.0.${i}` } : {}),
+    })
+    expect([res.statusCode, res.json().error.code], `attempt ${i + 1}`).toEqual([401, 'AUTH_REQUIRED'])
   }
-
-  expect(statuses).toContain(429)
-})
-
-test('the same caller is budgeted whether or not it invents a forwarded header', async () => {
-  await createAccount('owner', ADMIN_PASSWORD, 'admin')
-
-  // Alternating the header must not buy a fresh allowance either.
-  const statuses: number[] = []
-  for (let i = 0; i < 40; i++) {
-    statuses.push((await attempt({
-      name: `nobody-${i}`,
-      password: 'a-wrong-guess',
-      from: '203.0.113.7',
-      ...(i % 2 === 0 ? { forwardedFor: `10.0.0.${i}` } : {}),
-    })).statusCode)
+  const valid = { name: 'owner', password: ADMIN_PASSWORD }
+  for (const headers of [{}, { forwardedFor: 'totally-made-up' }, { forwardedFor: '10.0.0.240' }]) {
+    const limited = await attempt({ ...valid, from, ...headers })
+    expect([limited.statusCode, limited.json().error.code]).toEqual([429, 'QUOTA_EXCEEDED'])
   }
-
-  expect(statuses).toContain(429)
+  const other = await attempt({ ...valid, from: '198.51.100.4' })
+  expect(other.statusCode).toBe(200)
+  expect(other.json().user).toEqual({ name: 'owner', role: 'admin' })
 })
 
-// ─── 2. the account list behind a gate that asked the wrong question ───────
-
-test('a key with unrelated write scopes cannot enumerate accounts', async () => {
-  await createAccount('owner', ADMIN_PASSWORD, 'admin')
-
-  // Not read-only, not project-scoped — so the old gate waved it through, and
-  // the account list is exactly the input the lockout attack below needs.
-  const listed = await app.inject({ method: 'GET', url: '/api/v1/users', headers: withKey(ADS_KEY) })
-  expect(listed.statusCode).toBe(403)
+test('listing accounts requires account access even for unscoped or unrelated write keys', async () => {
+  const list = (token: string) => app.inject({ method: 'GET', url: '/api/v1/users', headers: withKey(token) })
+  for (const token of [ADS_KEY, EMPTY_SCOPE_KEY]) {
+    const denied = await list(token)
+    expect([denied.statusCode, denied.json().error.code]).toEqual([403, 'FORBIDDEN'])
+  }
+  const allowed = await list(ROOT_KEY)
+  expect(allowed.statusCode).toBe(200)
+  expect(allowed.json().users).toMatchObject([{ name: 'owner' }])
 })
 
-test('a key with no scopes at all cannot enumerate accounts', async () => {
-  await createAccount('owner', ADMIN_PASSWORD, 'admin')
-
-  const listed = await app.inject({ method: 'GET', url: '/api/v1/users', headers: withKey(EMPTY_SCOPE_KEY) })
-  expect(listed.statusCode).toBe(403)
-})
-
-// ─── 3. a lockout pointed at the victim ────────────────────────────────────
-
-test('a slow attacker cannot hold a known account locked out', async () => {
-  await createAccount('owner', ADMIN_PASSWORD, 'admin')
-
-  // The attack is cheap and endless: a handful of wrong guesses at a name the
-  // attacker read off the account list, forever. The real administrator is
-  // somewhere else entirely and has done nothing wrong.
-  for (let round = 0; round < 3; round++) {
-    for (let i = 0; i < 15; i++) {
-      await attempt({ name: 'owner', password: 'a-wrong-guess', from: '203.0.113.7' })
+test('each source exhausts its own account allowance without locking out the owner', async () => {
+  const name = 'owner'
+  for (const from of ['203.0.113.1', '203.0.113.2', '203.0.113.3']) {
+    for (let i = 0; i < 10; i++) {
+      const res = await attempt({ name, password: 'a-wrong-guess', from })
+      expect([res.statusCode, res.json().error.code], `${from} attempt ${i + 1}`).toEqual([401, 'AUTH_REQUIRED'])
     }
-
-    const realAdmin = await attempt({ name: 'owner', password: ADMIN_PASSWORD, from: '198.51.100.4' })
-    expect(realAdmin.statusCode, `round ${round}`).toBe(200)
-  }
-})
-
-test('the attacker itself is still stopped', async () => {
-  await createAccount('owner', ADMIN_PASSWORD, 'admin')
-
-  const statuses: number[] = []
-  for (let i = 0; i < 15; i++) {
-    statuses.push((await attempt({ name: 'owner', password: 'a-wrong-guess', from: '203.0.113.7' })).statusCode)
-  }
-  expect(statuses).toContain(429)
-
-  // And even holding the right password does not release the attacker early.
-  const attackerWithPassword = await attempt({
-    name: 'owner', password: ADMIN_PASSWORD, from: '203.0.113.7',
-  })
-  expect(attackerWithPassword.statusCode).toBe(429)
-})
-
-test('guessing from many sources is still slowed at every one of them', async () => {
-  await createAccount('owner', ADMIN_PASSWORD, 'admin')
-
-  // Distributed guessing must not become free just because the budget moved to
-  // being per-source: each source still spends its own allowance.
-  const perSource: number[] = []
-  for (const source of ['203.0.113.1', '203.0.113.2', '203.0.113.3']) {
-    let refused = 0
-    for (let i = 0; i < 15; i++) {
-      const res = await attempt({ name: 'owner', password: 'a-wrong-guess', from: source })
-      if (res.statusCode === 429) refused++
+    // A correct password cannot release the source early. It must work
+    // elsewhere, even when the same account is targeted from many sources.
+    for (const password of ['a-wrong-guess', ADMIN_PASSWORD]) {
+      const blocked = await attempt({ name, password, from })
+      expect([blocked.statusCode, blocked.json().error.code], from).toEqual([429, 'QUOTA_EXCEEDED'])
     }
-    perSource.push(refused)
+    const realAdmin = await attempt({ name, password: ADMIN_PASSWORD, from: '198.51.100.4' })
+    expect(realAdmin.statusCode, from).toBe(200)
+    expect(realAdmin.json().user).toEqual({ name, role: 'admin' })
   }
-  expect(perSource.every(refused => refused > 0)).toBe(true)
+  // Successful sign-ins elsewhere did not clear the first source's block.
+  const stillBlocked = await attempt({ name, password: ADMIN_PASSWORD, from: '203.0.113.1' })
+  expect([stillBlocked.statusCode, stillBlocked.json().error.code]).toEqual([429, 'QUOTA_EXCEEDED'])
 })
 
-// ─── the two the panel called optional ─────────────────────────────────────
+async function signInCookie(name: string, password: string) {
+  const signedIn = await attempt({ name, password, from: '198.51.100.4' })
+  expect(signedIn.statusCode).toBe(200)
+  const session = signedIn.cookies.find(({ name }: { name: string }) => name === USER_SESSION_COOKIE_NAME)
+  expect(session?.value).toBeTruthy()
+  return `${USER_SESSION_COOKIE_NAME}=${session!.value}`
+}
 
 test('another origin cannot sign somebody out', async () => {
-  await createAccount('owner', ADMIN_PASSWORD, 'admin')
-  const signedIn = await attempt({ name: 'owner', password: ADMIN_PASSWORD, from: '198.51.100.4' })
-  const raw = Array.isArray(signedIn.headers['set-cookie'])
-    ? signedIn.headers['set-cookie'][0]!
-    : String(signedIn.headers['set-cookie'])
-  const token = decodeURIComponent(raw.split(';')[0]!.split('=')[1]!)
-
-  const forced = await app.inject({
-    method: 'POST',
-    url: '/api/v1/auth/logout',
-    headers: {
-      cookie: `${USER_SESSION_COOKIE_NAME}=${token}`,
-      origin: 'http://evil.localhost:4100',
-      host: HOST,
-    },
+  const cookie = await signInCookie('owner', ADMIN_PASSWORD)
+  const logout = (origin: string) => app.inject({
+    method: 'POST', url: '/api/v1/auth/logout', headers: { cookie, origin, host: HOST },
   })
-  expect(forced.statusCode).toBe(403)
-
-  const stillSignedIn = await app.inject({
-    method: 'GET',
-    url: '/api/v1/projects',
-    headers: { cookie: `${USER_SESSION_COOKIE_NAME}=${token}` },
-  })
+  const forced = await logout('http://evil.localhost:4100')
+  expect([forced.statusCode, forced.json().error.code]).toEqual([403, 'FORBIDDEN'])
+  const stillSignedIn = await app.inject({ method: 'GET', url: '/api/v1/projects', headers: { cookie } })
   expect(stillSignedIn.statusCode).toBe(200)
+  expect((await logout(ORIGIN)).statusCode).toBe(204)
 })
 
-test('being readable by a viewer does not make a route safe to drive from elsewhere', async () => {
-  await createAccount('owner', ADMIN_PASSWORD, 'admin')
-  await createAccount('watcher', 'a-long-enough-viewer-password', 'viewer')
-  // A VIEWER specifically: the exemption was keyed on the same flag that grants
-  // viewers access to these routes, so it only ever fired for them.
-  const signedIn = await attempt({ name: 'watcher', password: 'a-long-enough-viewer-password', from: '198.51.100.4' })
-  const raw = Array.isArray(signedIn.headers['set-cookie'])
-    ? signedIn.headers['set-cookie'][0]!
-    : String(signedIn.headers['set-cookie'])
-  const token = decodeURIComponent(raw.split(';')[0]!.split('=')[1]!)
-
-  // "A viewer may call it" and "another site may cause it to be called" are
-  // different questions. Discovery reaches out to a URL from the request body.
-  const fromElsewhere = await app.inject({
+test('a viewer can ask for a plan preview only from the dashboard origin', async () => {
+  const password = 'a-long-enough-viewer-password'
+  expect((await createAccount('watcher', password, 'viewer')).statusCode).toBe(201)
+  const cookie = await signInCookie('watcher', password)
+  const preview = (origin: string) => app.inject({
     method: 'POST',
     url: '/api/v1/projects/sample/measurement-plan/compile-preview',
-    headers: {
-      cookie: `${USER_SESSION_COOKIE_NAME}=${token}`,
-      origin: 'http://evil.localhost:4100',
-      host: HOST,
-    },
+    headers: { cookie, origin, host: HOST },
     payload: { schemaVersion: 1, targets: [], groups: [], targetQuerySelections: [] },
   })
-  expect(fromElsewhere.statusCode).toBe(403)
+  const denied = await preview('http://evil.localhost:4100')
+  expect([denied.statusCode, denied.json().error.code]).toEqual([403, 'FORBIDDEN'])
+  expect((await preview(ORIGIN)).statusCode).toBe(200)
 })

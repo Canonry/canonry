@@ -4,8 +4,9 @@ import path from 'node:path'
 import type { FastifyListenOptions } from 'fastify'
 import { stringify } from 'yaml'
 import { expect, it, onTestFinished, vi } from 'vitest'
-import { createClient, migrate, projects, runs, type DatabaseClient } from '@canonry/canonry-db'
+import { projects, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { RunKinds, RunStatuses, RunTriggers, type RunStatus, type RunTrigger } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import type { CanonryConfig } from '../src/config.js'
 
 const native = vi.hoisted(() => {
@@ -77,23 +78,50 @@ interface SettingsRow {
   csp?: string
   expectedEnv?: Record<string, string>
 }
+// Exercise independent options on the same server. Each precedence level still
+// has distinct inputs, an observed listen address and the actual browser config.
 const SETTINGS: SettingsRow[] = [
   { id: 'default-json', port: 4100 },
-  { id: 'hide-feedback-overrides-env', args: ['--hide-feedback'], env: { CANONRY_DASHBOARD_SHOW_FEEDBACK: '1' }, port: 4100, hideFeedback: true },
-  { id: 'default-jsonl', args: ['--format', 'jsonl'], port: 4100 },
-  { id: 'inherited-port', env: { CANONRY_PORT: '4101' }, port: 4101, expectedEnv: { CANONRY_PORT: '4101' } },
-  { id: 'env-before-config-port', env: { CANONRY_PORT: '4101' }, config: { port: 5000 }, port: 4101, expectedEnv: { CANONRY_PORT: '4101' } },
-  { id: 'flag-before-env-port', args: ['--port', '4200'], env: { CANONRY_PORT: '4101' }, config: { port: 5000 }, port: 4200, expectedEnv: { CANONRY_PORT: '4200' } },
-  { id: 'config-port', config: { port: 5000 }, port: 5000 },
-  { id: 'empty-env-config-port', env: { CANONRY_PORT: '' }, config: { port: 5000 }, port: 5000, expectedEnv: { CANONRY_PORT: '' } },
-  { id: 'blank-env-config-port', env: { CANONRY_PORT: '   ' }, config: { port: 5000 }, port: 5000, expectedEnv: { CANONRY_PORT: '   ' } },
-  { id: 'empty-env-default-port', env: { CANONRY_PORT: '' }, port: 4100, expectedEnv: { CANONRY_PORT: '' } },
-  { id: 'inherited-host-path', env: { CANONRY_HOST: '0.0.0.0', CANONRY_BASE_PATH: '/canonry' }, config: { basePath: '/configured' }, port: 4100, host: '0.0.0.0', url: 'http://127.0.0.1:4100', prefix: '/canonry', expectedEnv: { CANONRY_HOST: '0.0.0.0', CANONRY_BASE_PATH: '/canonry' } },
-  { id: 'flag-before-env-host-path', args: ['--host', '127.0.0.1', '--base-path', '/x'], env: { CANONRY_HOST: '0.0.0.0', CANONRY_BASE_PATH: '/canonry' }, config: { basePath: '/configured' }, port: 4100, prefix: '/x', expectedEnv: { CANONRY_HOST: '127.0.0.1', CANONRY_BASE_PATH: '/x' } },
-  { id: 'embed-flag-no-origins', args: ['--embed'], config: { embed: OFF }, port: 4100, embed: ON, csp: "frame-ancestors 'none'", expectedEnv: { CANONRY_EMBED: '1' } },
-  { id: 'inherited-embed', env: { CANONRY_EMBED: '1', CANONRY_EMBED_ORIGINS: 'https://a.com,https://b.com', CANONRY_EMBED_VIEWS: 'overview,project' }, config: { embed: OFF }, port: 4100, embed: LIMITED, csp: 'frame-ancestors https://a.com https://b.com', expectedEnv: { CANONRY_EMBED: '1', CANONRY_EMBED_ORIGINS: 'https://a.com,https://b.com', CANONRY_EMBED_VIEWS: 'overview,project' } },
+  {
+    id: 'inherited-port-jsonl', args: ['--format', 'jsonl'],
+    env: { CANONRY_PORT: '4101' }, port: 4101, expectedEnv: { CANONRY_PORT: '4101' },
+  },
+  {
+    id: 'inherited-host-port-path',
+    env: { CANONRY_PORT: '4101', CANONRY_HOST: '0.0.0.0', CANONRY_BASE_PATH: '/canonry' },
+    config: { port: 5000, basePath: '/configured' },
+    port: 4101, host: '0.0.0.0', url: 'http://127.0.0.1:4101', prefix: '/canonry',
+    expectedEnv: { CANONRY_PORT: '4101', CANONRY_HOST: '0.0.0.0', CANONRY_BASE_PATH: '/canonry' },
+  },
+  {
+    id: 'flags-before-env-host-port-path',
+    args: ['--host', '127.0.0.1', '--port', '4200', '--base-path', '/x'],
+    env: { CANONRY_PORT: '4101', CANONRY_HOST: '0.0.0.0', CANONRY_BASE_PATH: '/canonry' },
+    config: { port: 5000, basePath: '/configured' }, port: 4200, prefix: '/x',
+    expectedEnv: { CANONRY_PORT: '4200', CANONRY_HOST: '127.0.0.1', CANONRY_BASE_PATH: '/x' },
+  },
+  {
+    id: 'empty-env-default-port-hide-feedback', args: ['--hide-feedback'],
+    env: { CANONRY_PORT: '', CANONRY_DASHBOARD_SHOW_FEEDBACK: '1' },
+    port: 4100, hideFeedback: true, expectedEnv: { CANONRY_PORT: '' },
+  },
+  {
+    id: 'embed-flag-no-origins-empty-env-config-port', args: ['--embed'],
+    env: { CANONRY_PORT: '' }, config: { port: 5000, embed: OFF }, port: 5000,
+    embed: ON, csp: "frame-ancestors 'none'", expectedEnv: { CANONRY_PORT: '', CANONRY_EMBED: '1' },
+  },
+  {
+    id: 'inherited-embed-blank-env-config-port',
+    env: { CANONRY_PORT: '   ', CANONRY_EMBED: '1', CANONRY_EMBED_ORIGINS: 'https://a.com,https://b.com', CANONRY_EMBED_VIEWS: 'overview,project' },
+    config: { port: 5000, embed: OFF }, port: 5000, embed: LIMITED, csp: 'frame-ancestors https://a.com https://b.com',
+    expectedEnv: { CANONRY_PORT: '   ', CANONRY_EMBED: '1', CANONRY_EMBED_ORIGINS: 'https://a.com,https://b.com', CANONRY_EMBED_VIEWS: 'overview,project' },
+  },
   { id: 'repeated-embed-flags', args: ['--embed', '--embed-allow-origin', 'https://a.com', '--embed-allow-origin', 'https://b.com', '--embed-view', 'overview', '--embed-view', 'project', '--embed-project-tab', 'overview', '--embed-project-tab', 'technical-aeo'], env: { CANONRY_EMBED: '0', CANONRY_EMBED_ORIGINS: 'https://inherited.example', CANONRY_EMBED_VIEWS: 'settings', CANONRY_EMBED_PROJECT_TABS: 'local' }, config: { embed: { enabled: false, allowOrigins: ['https://configured.example'], views: ['settings'], projectTabs: ['local'] } }, port: 4100, embed: TABBED, csp: 'frame-ancestors https://a.com https://b.com', expectedEnv: { CANONRY_EMBED: '1', CANONRY_EMBED_ORIGINS: 'https://a.com,https://b.com', CANONRY_EMBED_VIEWS: 'overview,project', CANONRY_EMBED_PROJECT_TABS: 'overview,technical-aeo' } },
-  { id: 'absent-flags-preserve-config-embed', config: { embed: { enabled: true, allowOrigins: ['https://a.com', 'https://b.com'], views: ['overview', 'project'] } }, port: 4100, embed: LIMITED, csp: 'frame-ancestors https://a.com https://b.com' },
+  {
+    id: 'absent-flags-preserve-config-port-embed',
+    config: { port: 5000, embed: { enabled: true, allowOrigins: ['https://a.com', 'https://b.com'], views: ['overview', 'project'] } },
+    port: 5000, embed: LIMITED, csp: 'frame-ancestors https://a.com https://b.com',
+  },
 ]
 
 interface ProjectSeed { id: string; name: string; createdAt: string }
@@ -166,6 +194,7 @@ async function startNative(input: {
   env?: Record<string, string>
   config?: Partial<CanonryConfig>
   seed?: BannerRow
+  freshInstall?: boolean
 }) {
   native.apps.length = 0
   native.databases.length = 0
@@ -203,15 +232,16 @@ async function startNative(input: {
     ...input.config,
   }
   fs.writeFileSync(path.join(dir, 'config.yaml'), stringify(config))
-  if (input.seed) {
-    const db = createClient(database)
+  // Keep one clean install. The remaining cases reopen private current-schema
+  // files through the real CLI, which still runs its startup migrations.
+  if (!input.freshInstall) {
+    const db = createTestDatabase(database)
     try {
-      migrate(db)
-      for (const project of input.seed.projects) db.insert(projects).values({
+      for (const project of input.seed?.projects ?? []) db.insert(projects).values({
         ...project, displayName: project.name, canonicalDomain: `${project.name}.example`,
         country: 'US', language: 'en', updatedAt: project.createdAt,
       }).run()
-      for (const [index, run] of (input.seed.runs ?? []).entries()) db.insert(runs).values({
+      for (const [index, run] of (input.seed?.runs ?? []).entries()) db.insert(runs).values({
         id: `r${index}`, projectId: run.projectId, kind: RunKinds['site-audit'],
         status: run.status, trigger: run.trigger ?? RunTriggers.manual, createdAt: JAN1,
       }).run()
@@ -231,14 +261,14 @@ async function startNative(input: {
 
 it.each(SETTINGS)('CLI serve resolves settings: $id', async row => {
   const args = row.args?.includes('--format') ? row.args : [...(row.args ?? []), '--format', 'json']
-  const { lines, endpoint } = await startNative({ args, env: row.env, config: row.config })
+  const { lines, endpoint } = await startNative({ args, env: row.env, config: row.config, freshInstall: row.id === 'default-json' })
   const host = row.host ?? '127.0.0.1'
   const url = row.url ?? `http://127.0.0.1:${row.port}`
   expect(native.binds).toEqual([{ host, port: row.port }])
   expect(lines).toHaveLength(1)
   const receipt: unknown = JSON.parse(lines[0] ?? '')
   expect(receipt).toEqual({ started: true, host, port: row.port, url })
-  for (const key of ENV_KEYS.slice(0, 7)) expect(process.env[key]).toBe(row.expectedEnv?.[key])
+  for (const key of ENV_KEYS.slice(0, 8)) expect(process.env[key]).toBe(row.expectedEnv?.[key])
 
   const prefix = row.prefix ?? ''
   const health = await fetch(`${endpoint}${prefix}/health`)
@@ -247,9 +277,8 @@ it.each(SETTINGS)('CLI serve resolves settings: $id', async row => {
   expect(healthBody).toMatchObject({ status: 'ok', service: 'canonry' })
   if (row.prefix) expect(healthBody).toHaveProperty('basePath', row.prefix)
   else expect(healthBody).not.toHaveProperty('basePath')
-  // Exercise each API mount and embed policy. Varying only the port or
-  // display settings does not need another full OpenAPI document.
-  if (row.prefix || row.embed || row.id === 'default-json') {
+  // Serve the full document once per mount. The HTML below checks each embed policy.
+  if (row.prefix || row.id === 'repeated-embed-flags') {
     const api = await fetch(`${endpoint}${prefix}/api/v1/openapi.json`)
     expect(api.status).toBe(200)
     await api.text()
@@ -277,15 +306,12 @@ it.each(SETTINGS)('CLI serve resolves settings: $id', async row => {
 }, 20_000)
 
 it.each(BANNERS)('CLI serve reads persisted onboarding state: $id', async row => {
-  const { lines, endpoint } = await startNative({ seed: row })
+  const { lines } = await startNative({ seed: row })
   expect(native.binds).toEqual([{ host: '127.0.0.1', port: 4100 }])
   expect(lines).toHaveLength(3)
   expect(lines[0]).toBe('\nCanonry server running at http://127.0.0.1:4100')
   expectOpenLine(lines[1], row.open)
   expect(lines[2]).toBe('Press Ctrl+C to stop.\n')
-  const health = await fetch(`${endpoint}/health`)
-  expect(health.status).toBe(200)
-  await health.text()
 }, 20_000)
 
 it.each(WARNS)('CLI serve reports bind setup guidance: $id', async row => {

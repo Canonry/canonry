@@ -237,43 +237,6 @@ describe('server embed mode (#716)', () => {
     }
   })
 
-  it('injects viewer research only when config opts in', async () => {
-    const { app, cleanup } = await buildServer(undefined, true, {
-      research: { allowViewers: true, viewerDailyRunLimit: 7 },
-    })
-    try {
-      const res = await app.inject({ method: 'GET', url: '/' })
-      expect(injectedConfig(res.body)).toEqual({ build: defaultBuild, research: { allowViewers: true, viewerDailyRunLimit: 7 } })
-    } finally {
-      await cleanup()
-    }
-  })
-
-  it('environment overrides viewer research config in both directions', async () => {
-    process.env.CANONRY_RESEARCH_ALLOW_VIEWERS = 'true'
-    process.env.CANONRY_RESEARCH_VIEWER_DAILY_RUN_LIMIT = '9'
-    const enabled = await buildServer(undefined, true, {
-      research: { allowViewers: false, viewerDailyRunLimit: 3 },
-    })
-    try {
-      const res = await enabled.app.inject({ method: 'GET', url: '/' })
-      expect(injectedConfig(res.body)).toEqual({ build: defaultBuild, research: { allowViewers: true, viewerDailyRunLimit: 9 } })
-    } finally {
-      await enabled.cleanup()
-    }
-
-    process.env.CANONRY_RESEARCH_ALLOW_VIEWERS = 'false'
-    const disabled = await buildServer(undefined, true, {
-      research: { allowViewers: true, viewerDailyRunLimit: 3 },
-    })
-    try {
-      const res = await disabled.app.inject({ method: 'GET', url: '/' })
-      expect(injectedConfig(res.body)).toEqual({ build: defaultBuild })
-    } finally {
-      await disabled.cleanup()
-    }
-  })
-
   it('dashboard.requirePassword defaults to true, preserving the first-run password gate', async () => {
     const { app, cleanup } = await buildServer()
     try {
@@ -311,149 +274,90 @@ describe('server embed mode (#716)', () => {
     }
   })
 
-  it('dashboard.showResourceLinks=false injects the resource-link opt-out', async () => {
-    const { app, cleanup } = await buildServer(undefined, true, {
-      dashboard: { showResourceLinks: false },
-    })
-    try {
-      for (const url of ['/', '/projects/acme']) {
-        const res = await app.inject({ method: 'GET', url })
-        expect(injectedConfig(res.body)).toEqual({ build: defaultBuild, dashboard: { showResourceLinks: false } })
-      }
-    } finally {
-      await cleanup()
-    }
-  })
-
-  it('identifies managed instances to the dashboard even when resource links are enabled', async () => {
-    process.env.CANONRY_RUNTIME_MODE = 'cloud'
-    const { app, cleanup } = await buildServer(undefined, true, { dashboard: { showResourceLinks: true } })
-    try {
-      const res = await app.inject({ method: 'GET', url: '/' })
-      expect(injectedConfig(res.body)).toEqual({ build: defaultBuild, dashboard: { managedInstance: true, whatsNewOnly: true } })
-    } finally {
-      await cleanup()
-    }
-  })
-
-  it('CANONRY_DASHBOARD_SHOW_RESOURCE_LINKS overrides config for container deploys', async () => {
-    process.env.CANONRY_DASHBOARD_SHOW_RESOURCE_LINKS = '0'
-    const { app, cleanup } = await buildServer(undefined, true, {
-      dashboard: { showResourceLinks: true },
-    })
-    try {
-      const res = await app.inject({ method: 'GET', url: '/' })
-      expect(injectedConfig(res.body)).toEqual({ build: defaultBuild, dashboard: { showResourceLinks: false } })
-    } finally {
-      await cleanup()
-    }
-  })
-
+  // Stage different opt-outs together so a setting wired to its neighbour,
+  // or one setting replacing the whole dashboard block, changes the response.
   it.each([
-    { configured: false, env: undefined, expected: { showFeedback: false } },
-    { configured: true, env: '0', expected: { showFeedback: false } },
-    { configured: false, env: '1', expected: undefined },
-  ])('serves the feedback form setting on direct Settings visits with config=$configured env=$env', async ({ configured, env, expected }) => {
-    if (env !== undefined) process.env.CANONRY_DASHBOARD_SHOW_FEEDBACK = env
-    const { app, cleanup } = await buildServer(undefined, true, { dashboard: { showFeedback: configured } })
+    {
+      name: 'resource opt-out with viewer research enabled in config',
+      env: {},
+      config: { dashboard: { showResourceLinks: false }, research: { allowViewers: true, viewerDailyRunLimit: 7 } },
+      expected: { dashboard: { showResourceLinks: false }, research: { allowViewers: true, viewerDailyRunLimit: 7 } },
+    },
+    {
+      name: 'viewer research and feedback enabled by environment, update opt-out preserved',
+      env: {
+        CANONRY_DASHBOARD_SHOW_RESOURCE_LINKS: '0', CANONRY_DASHBOARD_SHOW_FEEDBACK: '1',
+        CANONRY_RESEARCH_ALLOW_VIEWERS: 'true', CANONRY_RESEARCH_VIEWER_DAILY_RUN_LIMIT: '9',
+      },
+      config: {
+        dashboard: { showResourceLinks: true, showFeedback: false, showUpdateNotification: false },
+        research: { allowViewers: false, viewerDailyRunLimit: 3 },
+      },
+      expected: { dashboard: { showResourceLinks: false, showUpdateNotification: false }, research: { allowViewers: true, viewerDailyRunLimit: 9 } },
+    },
+    {
+      name: 'viewer research and updates disabled by environment, feedback opt-out preserved',
+      env: { CANONRY_RESEARCH_ALLOW_VIEWERS: 'false', CANONRY_RESEARCH_VIEWER_DAILY_RUN_LIMIT: '9', CANONRY_DASHBOARD_SHOW_UPDATE_NOTIFICATION: '0' },
+      config: { dashboard: { showFeedback: false, showUpdateNotification: true }, research: { allowViewers: true, viewerDailyRunLimit: 3 } },
+      expected: { dashboard: { showFeedback: false, showUpdateNotification: false } },
+    },
+    {
+      name: 'feedback disabled by environment',
+      env: { CANONRY_DASHBOARD_SHOW_FEEDBACK: '0' },
+      config: { dashboard: { showFeedback: true } },
+      expected: { dashboard: { showFeedback: false } },
+    },
+  ])('bootstraps dashboard and deep links with $name', async ({ env, config, expected }) => {
+    Object.assign(process.env, env)
+    const { app, cleanup } = await buildServer(undefined, true, config)
     try {
-      const res = await app.inject({ method: 'GET', url: '/settings' })
-      expect(injectedConfig(res.body).dashboard).toEqual(expected)
-    } finally {
-      await cleanup()
-    }
-  })
-
-  it.each([
-    [undefined, undefined, true],
-    [undefined, true, true],
-    [undefined, false, false],
-    ['0', true, false],
-    ['1', false, true],
-    ['invalid', false, false],
-    ['invalid', undefined, true],
-    [' ', false, false],
-  ] as const)('local agent setup env=%s config=%s injects only the opt-out', async (env, configured, expected) => {
-    if (env !== undefined) process.env.CANONRY_DASHBOARD_SHOW_LOCAL_AGENT_SETUP = env
-    const { app, cleanup } = await buildServer(undefined, true, {
-      basePath: '/console',
-      dashboard: { ...(configured === undefined ? {} : { showLocalAgentSetup: configured }) },
-    })
-    try {
-      const expectedConfig = {
-        build: defaultBuild,
-        basePath: '/console/',
-        ...(!expected ? { dashboard: { showLocalAgentSetup: false } } : {}),
-      }
-      for (const url of ['/console/', '/console/agent-setup']) {
+      for (const url of ['/', '/projects/acme', '/settings']) {
         const response = await app.inject({ method: 'GET', url })
         expect(response.statusCode).toBe(200)
-        expect(injectedConfig(response.body)).toEqual(expectedConfig)
+        expect(injectedConfig(response.body), url).toEqual({ build: defaultBuild, ...expected })
       }
     } finally {
       await cleanup()
     }
   })
 
+  // Each installation exercises an independent mix of the brand and local
+  // agent settings, including invalid/blank environment fallbacks.
   it.each([
-    [undefined, undefined, false],
-    [undefined, 'icon', true],
-    [undefined, 'mascot', false],
-    ['icon', undefined, true],
-    [' ICON ', 'mascot', true],
-    ['mascot', 'icon', false],
-    ['invalid', 'icon', true],
-    ['', undefined, false],
-  ] as const)('brand mark env=%s config=%s shows the plugin icon only when chosen', async (env, configured, icon) => {
-    // The tab icons as the Vite build writes them (relative to <base href>).
+    { localEnv: undefined, local: undefined, brandEnv: undefined, brand: undefined, expected: {} },
+    { localEnv: undefined, local: true, brandEnv: undefined, brand: 'icon', expected: { brandMark: 'icon' } },
+    { localEnv: undefined, local: false, brandEnv: undefined, brand: 'mascot', expected: { showLocalAgentSetup: false } },
+    { localEnv: '0', local: true, brandEnv: 'icon', brand: undefined, expected: { showLocalAgentSetup: false, brandMark: 'icon' } },
+    { localEnv: '1', local: false, brandEnv: ' ICON ', brand: 'mascot', expected: { brandMark: 'icon' } },
+    { localEnv: 'invalid', local: false, brandEnv: 'mascot', brand: 'icon', expected: { showLocalAgentSetup: false } },
+    { localEnv: 'invalid', local: undefined, brandEnv: 'invalid', brand: 'icon', expected: { brandMark: 'icon' } },
+    { localEnv: ' ', local: false, brandEnv: '', brand: undefined, expected: { showLocalAgentSetup: false } },
+  ] as const)('resolves local setup ($localEnv/$local) and brand mark ($brandEnv/$brand)', async ({ localEnv, local, brandEnv, brand, expected }) => {
     const tabIcons = '<link rel="icon" type="image/svg+xml" href="./favicon.svg" />'
       + '<link rel="icon" type="image/png" sizes="32x32" href="./favicon-32.png" />'
       + '<link rel="apple-touch-icon" href="./apple-touch-icon.png" />'
-    if (env !== undefined) process.env.CANONRY_DASHBOARD_BRAND_MARK = env
+    if (localEnv !== undefined) process.env.CANONRY_DASHBOARD_SHOW_LOCAL_AGENT_SETUP = localEnv
+    if (brandEnv !== undefined) process.env.CANONRY_DASHBOARD_BRAND_MARK = brandEnv
     const { app, cleanup } = await buildServer(undefined, true, {
-      dashboard: { ...(configured === undefined ? {} : { brandMark: configured }) },
+      basePath: '/console',
+      dashboard: { showLocalAgentSetup: local, brandMark: brand },
     }, `<!doctype html><html><head>${tabIcons}<title>canonry</title></head><body><div id="root"></div></body></html>`)
     try {
-      for (const url of ['/', '/projects/acme']) {
+      const icons = 'brandMark' in expected
+        ? ['canonry-icon-favicon.svg', 'canonry-icon-32.png', 'canonry-icon-touch.png']
+        : ['favicon.svg', 'favicon-32.png', 'apple-touch-icon.png']
+      for (const url of ['/console/', '/console/agent-setup', '/console/projects/acme']) {
         const response = await app.inject({ method: 'GET', url })
         expect(response.statusCode).toBe(200)
-        expect(injectedConfig(response.body)).toEqual({ build: defaultBuild, ...(icon ? { dashboard: { brandMark: 'icon' } } : {}) })
+        expect(injectedConfig(response.body), url).toEqual({
+          build: defaultBuild, basePath: '/console/', ...(Object.keys(expected).length ? { dashboard: expected } : {}),
+        })
         const hrefs = [...response.body.matchAll(/<link rel="(?:icon|apple-touch-icon)"[^>]*href="\.\/([^"]+)"/g)].map(match => match[1])
-        expect(hrefs).toEqual(icon
-          ? ['canonry-icon-favicon.svg', 'canonry-icon-32.png', 'canonry-icon-touch.png']
-          : ['favicon.svg', 'favicon-32.png', 'apple-touch-icon.png'])
-        // The dashboard build ships whatever the document points at.
-        for (const href of hrefs) {
-          expect(fs.existsSync(new URL(`../../../apps/web/public/${href}`, import.meta.url)), href).toBe(true)
-        }
+        expect(hrefs, url).toEqual(icons)
       }
-    } finally {
-      await cleanup()
-    }
-  })
-
-  it('dashboard.showUpdateNotification=false injects the update-notification opt-out', async () => {
-    const { app, cleanup } = await buildServer(undefined, true, {
-      dashboard: { showUpdateNotification: false },
-    })
-    try {
-      for (const url of ['/', '/projects/acme']) {
-        const res = await app.inject({ method: 'GET', url })
-        expect(injectedConfig(res.body)).toEqual({ build: defaultBuild, dashboard: { showUpdateNotification: false } })
+      for (const href of icons) {
+        expect(fs.existsSync(new URL(`../../../apps/web/public/${href}`, import.meta.url)), href).toBe(true)
       }
-    } finally {
-      await cleanup()
-    }
-  })
-
-  it('CANONRY_DASHBOARD_SHOW_UPDATE_NOTIFICATION overrides config for container deploys', async () => {
-    process.env.CANONRY_DASHBOARD_SHOW_UPDATE_NOTIFICATION = '0'
-    const { app, cleanup } = await buildServer(undefined, true, {
-      dashboard: { showUpdateNotification: true },
-    })
-    try {
-      const res = await app.inject({ method: 'GET', url: '/' })
-      expect(injectedConfig(res.body)).toEqual({ build: defaultBuild, dashboard: { showUpdateNotification: false } })
     } finally {
       await cleanup()
     }
@@ -469,7 +373,10 @@ describe('server embed mode (#716)', () => {
   ])('resolves the installed-only update mode for $mode with env=$env and config=$configured', async ({ mode, env, configured, expected }) => {
     process.env.CANONRY_RUNTIME_MODE = mode
     if (env !== undefined) process.env.CANONRY_DASHBOARD_WHATS_NEW_ONLY = env
-    const { app, cleanup } = await buildServer(undefined, true, { dashboard: { whatsNewOnly: configured } })
+    // An explicit resource link opt-in must not suppress managed identity.
+    const { app, cleanup } = await buildServer(undefined, true, {
+      dashboard: { whatsNewOnly: configured, ...(mode === 'cloud' ? { showResourceLinks: true } : {}) },
+    })
     try {
       const response = await app.inject({ method: 'GET', url: '/' })
       expect(injectedConfig(response.body)).toEqual({ build: defaultBuild, ...(Object.keys(expected).length ? { dashboard: expected } : {}) })
