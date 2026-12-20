@@ -22,6 +22,7 @@ const project: ProjectDto = {
   displayName: 'Measurement Project',
   canonicalDomain: 'measurement.example',
   ownedDomains: ['www.measurement.example'],
+  ownedUrlPrefixes: [],
   aliases: ['Measurement Project'],
   qualifiedAliases: [],
   country: 'US',
@@ -41,6 +42,7 @@ const project: ProjectDto = {
   autoExtractBacklinks: false,
   negativeReviewMaxStars: 3,
   siteAuditMaxPages: null,
+  siteAuditDomains: [],
   competitorAutoAliases: 'preview',
   configSource: 'api',
   configRevision: 4,
@@ -66,7 +68,7 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks())
 
 function run(...args: string[]) {
-  return dispatchRegisteredCommand(args, 'human', PROJECT_CLI_COMMANDS)
+  return dispatchRegisteredCommand(args, 'text', PROJECT_CLI_COMMANDS)
 }
 
 function body(): Record<string, unknown> {
