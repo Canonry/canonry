@@ -28,11 +28,17 @@ Review any increase with the distinct failure it catches.
 
 Choose the cheapest check that can actually catch the failure.
 
-- State the rule independently of the implementation. For a pure integer
-  decision, extend `scripts/proofs/rules.mjs`. Both `pnpm verify` and CI run
-  `pnpm prove` once. Retire examples covered by the invariant without a
-  separate fault run. Keep a runtime check at the caller for invalid
-  values and model boundaries.
+- State the rule independently of its implementation. Check
+  `pnpm proof:inventory` and the [proof models](../../../docs/testing.md#formal-verification).
+  Extend `scripts/proofs/rules.mjs` for typed decisions or `numbers.mjs` for
+  binary64 arithmetic. An integer proof alone cannot replace a fractional
+  boundary. For histories, SQL and JSX, connect the assertion to the actual
+  loop, emitted query or rendered control. A copied function proves nothing
+  about the production implementation.
+- Retire an example when its failure is covered by the invariant, including
+  the relevant input domain. Keep one check for each distinct caller or
+  runtime risk outside the model. No separate fault run is needed.
+  `pnpm verify` and CI each run `pnpm prove` once.
 - For a finite domain enumerate its meaningful states. For larger domains
   prefer a seeded `fast-check` property with a small budget, realistic
   inputs, and explicit regressions. A sample is not a proof.

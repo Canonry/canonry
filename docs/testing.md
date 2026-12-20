@@ -173,15 +173,15 @@ retry policy, crawl sizing, setup and dashboard thresholds.
 Dafny checks mathematical integers, strings, booleans, records, collections and
 optional values. The [numeric registry](../scripts/proofs/numbers.mjs) checks
 selected production decisions separately with Z3 over every binary64 input,
-including infinities, signed zero and NaN. Division, Math.round, conversion
-through toFixed(6) and the call to percent-unit wire rounding are arbitrary
+including infinities, signed zero and NaN. Division, `Math.round`, conversion
+through `toFixed(6)` and the call to percent-unit wire rounding are arbitrary
 fixed functions of their operands. This checks the guards, operands, scale
 and order of operations. It assumes the same primitive on both sides.
 The wire rounding implementation has its own scale and operation-order check.
 Translation is trusted. Keep executable checks for JS arithmetic outside
 that model, coercion, unsupported types, callers and persisted or transported
-data. Replace equivalent examples once
-the invariant covers them. No separate fault run is required.
+data. Replace equivalent examples once the invariant covers them. No separate
+fault run is required.
 
 Use `pnpm proof:inventory` to find gaps by package. Run
 `pnpm --silent proof:inventory --json` for file, line, name and model. This
