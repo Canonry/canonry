@@ -1,6 +1,7 @@
 import { isRefreshKind, SchedulableRunKinds, schedulePreviewRequestSchema, formatZonedTimestamp, type SchedulePreviewRequest } from '@canonry/canonry-contracts'
 import type { ScheduleDto, SiteAuditScheduleChecks } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
+import { positiveIntegerFlag } from '../cli-command-helpers.js'
 import { CliError, isMachineFormat, usageError } from '../cli-error.js'
 import { emitJsonl, printJson } from '../cli-output.js'
 
@@ -40,6 +41,9 @@ export async function setSchedule(project: string, opts: {
   providers?: string[]
   format?: string
 }): Promise<void> {
+  const everyDays = opts.everyDays === undefined
+    ? undefined
+    : positiveIntegerFlag(opts.everyDays, 'Error: --every-days must be a positive integer')
   const client = getClient()
   // PUT /schedule REPLACES the row: the request schema defaults `timezone` to
   // 'UTC' and `providers` to [] when they are absent. So a flag-only body
@@ -67,7 +71,7 @@ export async function setSchedule(project: string, opts: {
 
   // Timing is exclusive: an explicitly supplied one replaces whatever is set.
   if (opts.everyDays || opts.startDate || opts.at) {
-    body.recurrence = { everyDays: Number(opts.everyDays), startDate: opts.startDate, time: opts.at }
+    body.recurrence = { everyDays, startDate: opts.startDate, time: opts.at }
   } else if (opts.preset) body.preset = opts.preset
   else if (opts.cron) body.cron = opts.cron
   else if (current?.recurrence) body.recurrence = current.recurrence
