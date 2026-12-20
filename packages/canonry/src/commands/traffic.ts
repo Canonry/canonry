@@ -1,5 +1,6 @@
 import { credentialTextProblem, formatValidationIssues, trafficSamplesQuerySchema, type TrafficSamplesQuery, trafficUnrecognizedAgentsQuerySchema, type TrafficUnrecognizedAgentsQuery, referralAssessmentQuerySchema, type ReferralAssessmentQuery } from '@canonry/canonry-contracts'
 import type {
+  AgentTrust,
   BrowserAgentRequestKind,
   CloudflareQueueDrainStopReason,
   CloudflareQueueDrainSummary,
@@ -12,7 +13,6 @@ import type {
   TrafficPagesResponse,
   TrafficSeriesGranularity,
   TrafficSourceDto,
-  TrafficSampleClassifier,
   TrafficSourceListResponse,
   TrafficStatusResponse,
   TrafficSyncResponse,
@@ -1147,7 +1147,7 @@ export async function trafficSamples(project: string, opts: Omit<TrafficSamplesQ
   console.log(`Stored traffic samples for "${project}": ${result.samples.length} of ${result.totalRows} matching sample rows. Sampled tail, not visits; use traffic events for totals.`)
   console.log('Retention: 30 days. Caps: 100 per sync, 500 per backfill, 100 per source per push hour.')
   console.log('traffic status shows the last-24h sample count per source, including unknown samples. This selection excludes unknown unless requested.')
-  if (result.samples.some(sample => uncountedBrowserAgentRequestKind(sample.classifier.aiUserFetch) !== null)) {
+  if (result.samples.some(({ classifier: { aiUserFetch } }) => uncountedBrowserAgentRequestKind(aiUserFetch?.requestKind || undefined, aiUserFetch?.trust) !== null)) {
     console.log('Browser agents count only page loads. "not counted" marks a resource (a file, data call, prefetch or beacon its page fetched) or an action (a form post).')
   }
   for (const sample of result.samples) {
@@ -1155,7 +1155,7 @@ export async function trafficSamples(project: string, opts: Omit<TrafficSamplesQ
     // Agent samples carry their trust verdict, so likely fakes stay recognizable
     // here, and a browser agent's uncounted requests say so.
     const userFetch = sample.classifier.aiUserFetch
-    const uncounted = uncountedBrowserAgentRequestKind(userFetch)
+    const uncounted = uncountedBrowserAgentRequestKind(userFetch?.requestKind || undefined, userFetch?.trust)
     const qualifiers = [...(userFetch?.trust ? [userFetch.trust] : []), ...(uncounted ? [`${uncounted}, not counted`] : [])]
     const label = classifier?.product ? (qualifiers.length > 0 ? `${classifier.product} (${qualifiers.join('; ')})` : classifier.product) : '-'
     console.log([sample.ts, sample.kind, sample.status ?? '-', sample.pathNormalized, sample.refererHost ?? '-', label, sample.userAgent ?? '-'].join('  '))
@@ -1166,9 +1166,12 @@ export async function trafficSamples(project: string, opts: Omit<TrafficSamplesQ
  * The kind of a browser agent's request that was not counted as an AI user
  * fetch, or null: only page loads count, and a likely fake is counted on its own.
  */
-function uncountedBrowserAgentRequestKind(userFetch: TrafficSampleClassifier['aiUserFetch']): BrowserAgentRequestKind | null {
-  if (!userFetch?.requestKind || userFetch.requestKind === BrowserAgentRequestKinds.page || userFetch.trust === AgentTrustLevels.likely_fake) return null
-  return userFetch.requestKind
+function uncountedBrowserAgentRequestKind(
+  kind: BrowserAgentRequestKind | undefined,
+  trust: AgentTrust | null | undefined,
+): BrowserAgentRequestKind | null {
+  if (kind === undefined || kind === BrowserAgentRequestKinds.page || trust === AgentTrustLevels.likely_fake) return null
+  return kind
 }
 
 export async function trafficUnrecognized(project: string, opts: TrafficUnrecognizedAgentsQuery & { format?: string }): Promise<void> {

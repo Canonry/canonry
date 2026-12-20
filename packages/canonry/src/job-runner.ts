@@ -7,7 +7,7 @@ import { and, asc, count, desc, eq, inArray, isNotNull, isNull, lt, ne, sql } fr
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { recordSentimentCompletion, parseJsonColumn, providerBatches, providerBatchRequests, runFills, runs, queries, competitors, projects, querySnapshots, siteCrawlAttempts, usageCounters } from '@canonry/canonry-db'
 import type { PricingTier, ProviderAccountStreak, ProviderBatchRequestOutcome, ProviderBatchResultLine, ProviderBatchStatus, ProviderBatchSubmitResult, ProviderDispatchMode, ProviderErrorCode, ProviderName, LocationContext, MeasurementRunManifestV1, RawQueryResult, RunCompletionOrigin, RunFillStatus, RunProviderErrorDto, RunStatus, TrackedQueryRequest } from '@canonry/canonry-contracts'
-import { AppError, PricingTiers, ProviderBatchRequestOutcomes, ProviderBatchStatuses, ProviderBatchSubmitError, ProviderDispatchModes, RUN_FILL_PROVIDER_BREAKER, buildSnapshotUsage, formatRunErrorOneLine, noProvider, parseRunError, resolveProviderModel } from '@canonry/canonry-contracts'
+import { AppError, PricingTiers, ProviderBatchRequestOutcomes, ProviderBatchStatuses, ProviderBatchSubmitError, ProviderDispatchModes, RunFillStatuses, RUN_FILL_PROVIDER_BREAKER, buildSnapshotUsage, formatRunErrorOneLine, noProvider, parseRunError, resolveProviderModel } from '@canonry/canonry-contracts'
 import { CITED_URL_CAPTURE_VERSION, ONBOARDING_FLOW_VERSION, RunKinds, RunStatuses, RunTriggers, competitorIdentityAliases, competitorLabelFromDomain, computeCompetitorOverlap, extractRecommendedCompetitors, type CompetitorIdentityInput, bucketOnboardingCount, buildSimpleMeasurementDefinition, classifyProviderErrorMessage, mostActionableProviderErrorCode, withSkippedProviders, buildProviderRunError, buildRunErrorFromMessages, determineAnswerMentioned, isSearchLocationIgnored, isBrowserProvider, normalizeMeasurementExecutionQueryText, parseMeasurementRunManifestV1, providerSupportsLocationContext, serializeRunError, describeError } from '@canonry/canonry-contracts'
 import { answerIdentityChanged, answerIdentityFrom, backfillProjectAnswerMentions, captureSimpleMeasurementDefinition, createRunCompetitorResolver, measurementRunSlotState, measurementSlotKey, newerFullSweep, readAnswerIdentity, readMarketCompetitorNames, type AnswerIdentityFingerprint, type RunCompetitors } from '@canonry/canonry-api-routes'
 import type { ProviderRegistry, RegisteredProvider } from './provider-registry.js'
@@ -306,6 +306,10 @@ function tallyBatchLedger(db: DatabaseClient, batchId: string): BatchLedgerTally
   }
 }
 
+function releasableBatchQuota(unbilled: number, reserved: number, released: number): number {
+  return Math.max(0, Math.min(unbilled, reserved) - released)
+}
+
 /**
  * Give back the reservation of a batch's unbilled lines: never more than the
  * row reserved, and never what was already given back. Returns the count
@@ -317,7 +321,7 @@ function releaseUnbilledBatchQuota(
   batch: Pick<typeof providerBatches.$inferSelect, 'quotaScope' | 'quotaPeriod' | 'quotaReserved' | 'quotaReleased'>,
   unbilled: number,
 ): number {
-  const released = Math.max(0, Math.min(unbilled, batch.quotaReserved) - batch.quotaReleased)
+  const released = releasableBatchQuota(unbilled, batch.quotaReserved, batch.quotaReleased)
   releaseDailyQueryQuota(db, { scope: batch.quotaScope, period: batch.quotaPeriod, count: released })
   return released
 }
@@ -343,6 +347,13 @@ const LEDGER_INSERT_ROWS = 1_000
 /** `{"requests":[` and `]}`: what one submission adds around its lines. */
 const BATCH_ENVELOPE_BYTES = 15
 
+/** A fresh submission drops the comma that an appended line would need. */
+function batchPlacement(count: number, bytes: number, lineBytes: number, maxRequests: number, maxBytes: number): 'sync' | 'split' | 'append' {
+  if (BATCH_ENVELOPE_BYTES + lineBytes > maxBytes) return 'sync'
+  if (count > 0 && (count >= maxRequests || bytes + lineBytes + 1 > maxBytes)) return 'split'
+  return 'append'
+}
+
 /**
  * Split one model's lines into submissions no larger than the request and
  * byte limits. A line too large for any submission cannot be batched at all;
@@ -354,13 +365,12 @@ function chunkBatchLines(lines: readonly BatchLine[], maxRequests: number, maxBy
   let current: BatchLine[] = []
   let currentBytes = BATCH_ENVELOPE_BYTES
   for (const line of lines) {
-    if (BATCH_ENVELOPE_BYTES + line.bytes > maxBytes) {
+    const placement = batchPlacement(current.length, currentBytes, line.bytes, maxRequests, maxBytes)
+    if (placement === 'sync') {
       oversized.push(line)
       continue
     }
-    // Lines after the first are joined by a comma.
-    const added = line.bytes + (current.length > 0 ? 1 : 0)
-    if (current.length > 0 && (current.length >= maxRequests || currentBytes + added > maxBytes)) {
+    if (placement === 'split') {
       chunks.push(current)
       current = []
       currentBytes = BATCH_ENVELOPE_BYTES
@@ -404,6 +414,17 @@ function calledProviderErrors(providerErrors: ReadonlyMap<ProviderName, string>,
   return new Map([...providerErrors].filter(([provider]) => !(provider in skipped)))
 }
 
+function sweepFinalStatus(inserted: number, failed: number, shortfall: number, skipped: number): FinalRunStatus {
+  if (failed > 0 || shortfall > 0 || skipped > 0) return inserted === 0 ? RunStatuses.failed : RunStatuses.partial
+  return RunStatuses.completed
+}
+
+/** A fill can finish its parent only with a readable plan, no missing slots and no unbound snapshots. */
+function fillFinalStatus(planned: boolean, readable: boolean, missing: number, unbound: boolean, filled: number): RunFillStatus {
+  if (planned && readable && missing === 0 && !unbound) return RunFillStatuses.completed
+  return filled > 0 ? RunFillStatuses.partial : RunFillStatuses.failed
+}
+
 /**
  * A run's terminal status and stored error from what it recorded and what
  * went wrong. Shared by both finalizers, so a batch run and a sync run that
@@ -417,11 +438,10 @@ function runOutcome(
   skipped: SkippedProviders,
 ): { status: FinalRunStatus; error: string | null } {
   const errors = calledProviderErrors(providerErrors, skipped)
-  const someFailed = errors.size > 0 || planShortfall > 0 || Object.keys(skipped).length > 0
-  const allFailed = inserted === 0 && someFailed
+  const status = sweepFinalStatus(inserted, errors.size, planShortfall, Object.keys(skipped).length)
   return {
-    status: allFailed ? RunStatuses.failed : someFailed ? RunStatuses.partial : RunStatuses.completed,
-    error: someFailed ? serializeRunError(withSkippedProviders(buildProviderRunError(errors), skipped)) : null,
+    status,
+    error: status === RunStatuses.completed ? null : serializeRunError(withSkippedProviders(buildProviderRunError(errors), skipped)),
   }
 }
 
@@ -2774,7 +2794,8 @@ export class JobRunner {
       const superseded = input.superseded
         || (parent !== undefined && newerFullSweep(txDb, { id: input.runId, projectId: parent.projectId, createdAt: parent.createdAt }) !== undefined)
       const state = measurementRunSlotState(txDb, input.runId)
-      const complete = state.planned && state.readable && state.missing.length === 0 && !state.hasUnboundSnapshot
+      const status = fillFinalStatus(state.planned, state.readable, state.missing.length, state.hasUnboundSnapshot, input.filled)
+      const complete = status === RunFillStatuses.completed
       let justCompleted = false
       if (complete) {
         justCompleted = txDb.update(runs)
@@ -2800,7 +2821,6 @@ export class JobRunner {
           .run()
       }
 
-      const status: RunFillStatus = complete ? 'completed' : input.filled > 0 ? 'partial' : 'failed'
       const reason = input.fatal
         ?? (superseded ? 'Stopped because a newer sweep started; no answers were added behind it.' : null)
         ?? (input.providerErrors.size > 0 ? formatRunErrorOneLine(buildRunErrorFromMessages(input.providerErrors)) : null)

@@ -22,6 +22,29 @@ const RATE_LIMIT_CEILING_MS = 15 * 60_000
 /** A refused credential is retried with one request per interval until the key changes. */
 const AUTHORIZATION_PROBE_INTERVAL_MS = 60 * 60_000
 
+/** Bound this claim pass before any work leases are acquired. */
+function sentimentClaimLimit(
+  probe: boolean,
+  limits: { maxConcurrency: number; maxRequestsPerMinute: number; maxInputTokensPerMinute: number },
+  requests: number,
+  tokens: number,
+): number {
+  if (tokens >= limits.maxInputTokensPerMinute) return 0
+  return Math.max(0, Math.min(probe ? 1 : limits.maxConcurrency, limits.maxRequestsPerMinute - requests))
+}
+
+function sentimentBudgetRefusal(
+  estimate: number,
+  maxTokens: number,
+  attempts: number,
+  start: number,
+  maxAttempts: number,
+): 'INPUT_EXCEEDS_INSTALL_TOKEN_BUDGET' | 'ATTEMPT_BUDGET_EXHAUSTED' | null {
+  if (estimate > maxTokens) return 'INPUT_EXCEEDS_INSTALL_TOKEN_BUDGET'
+  if (attempts - start >= maxAttempts) return 'ATTEMPT_BUDGET_EXHAUSTED'
+  return null
+}
+
 /** Rate limit and authorization refusals are install conditions, not faults of one assessment. */
 function providerRefusal(code: string): SentimentDispatchBlock | null {
   return code === 'provider-rate-limit' || code === 'provider-authorization' ? code : null
@@ -143,8 +166,8 @@ export class SentimentWorker {
     // Claim only what this minute's budget still allows. startAttempt enforces the same window,
     // but work claimed past it is deferred a minute instead of waiting for the next free slot.
     const used = this.repository.recentDispatch(this.now())
-    if (used.tokens >= config.maxInputTokensPerMinute) return 0
-    const allowed = Math.min(gate === 'probe' ? 1 : config.maxConcurrency, config.maxRequestsPerMinute - used.requests)
+    const allowed = sentimentClaimLimit(gate === 'probe', config, used.requests, used.tokens)
+    if (allowed === 0) return 0
     const claims = []
     for (let index = 0; index < allowed; index++) {
       const claim = this.repository.claim({ owner: randomUUID(), now: this.now(), leaseMs: 120_000, maxConcurrent: config.maxConcurrency })
@@ -213,14 +236,13 @@ export class SentimentWorker {
       return
     }
     const estimate = prepared?.ok ? prepared.estimatedInputTokens : Math.ceil(canonicalSentimentJson(input).length / 3)
-    if (estimate > config.maxInputTokensPerMinute) {
-      this.repository.failWork({ workItemId: work.id, owner, now: this.now(), errorCode: 'INPUT_EXCEEDS_INSTALL_TOKEN_BUDGET' })
-      report({ status: OutcomeStatuses.failed, reasonCode: OutcomeReasonCodes.QUOTA_EXCEEDED })
-      return
-    }
-    if (work.attemptCount - work.attemptBudgetStart >= config.maxAttempts) {
-      this.repository.failWork({ workItemId: work.id, owner, now: this.now(), errorCode: 'ATTEMPT_BUDGET_EXHAUSTED' })
-      report({ status: OutcomeStatuses.failed, reasonCode: CLASSIFIER_FAILURE_REASONS[work.errorCode ?? ''] ?? OutcomeReasonCodes.UNKNOWN })
+    const budgetRefusal = sentimentBudgetRefusal(estimate, config.maxInputTokensPerMinute, work.attemptCount, work.attemptBudgetStart, config.maxAttempts)
+    if (budgetRefusal !== null) {
+      this.repository.failWork({ workItemId: work.id, owner, now: this.now(), errorCode: budgetRefusal })
+      const reasonCode = budgetRefusal === 'INPUT_EXCEEDS_INSTALL_TOKEN_BUDGET'
+        ? OutcomeReasonCodes.QUOTA_EXCEEDED
+        : CLASSIFIER_FAILURE_REASONS[work.errorCode ?? ''] ?? OutcomeReasonCodes.UNKNOWN
+      report({ status: OutcomeStatuses.failed, reasonCode })
       return
     }
     const attempt = this.repository.startAttempt({ workItemId: work.id, owner, requestedModel: input.definition.requestedModel, now: this.now(), estimatedInputTokens: estimate, maxRequestsPerMinute: config.maxRequestsPerMinute, maxAttempts: config.maxAttempts, maxInputTokensPerMinute: config.maxInputTokensPerMinute })

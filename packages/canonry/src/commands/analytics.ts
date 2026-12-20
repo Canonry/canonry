@@ -223,7 +223,11 @@ function printMetrics(data: BrandMetricsDto): void {
   }
 }
 
-/** The citation figure inputs; an older server omits `citationNotMeasured` and sends a numeric rate. */
+/** A legacy server omits the checked base. An explicit zero must survive. */
+function citationDenominator(total: number, measured: number | undefined): number {
+  return measured ?? total
+}
+
 /**
  * A cited rate with its base, both as the server sent them: the base is the
  * answers whose sources were checked (`citedTotal`). An engine that returns no
@@ -235,7 +239,7 @@ function citedFigure(metric: ProviderMetric, rateWidth = 0): string {
     return `not measured (${metric.total} ${metric.total === 1 ? 'answer' : 'answers'} without sources)`
   }
   const excluded = metric.citationNotMeasured > 0 ? `, ${metric.citationNotMeasured} not measured` : ''
-  return `${formatPercent(metric.citationRate).padStart(rateWidth)} (${metric.cited}/${metric.citedTotal ?? metric.total}${excluded})`
+  return `${formatPercent(metric.citationRate).padStart(rateWidth)} (${metric.cited}/${citationDenominator(metric.total, metric.citedTotal)}${excluded})`
 }
 
 /** One timeline row's rate and bar; a point with no checked answer has neither. */
@@ -315,15 +319,6 @@ function formatModelEvidence(state: BrandMetricsDto['modelAttribution'][string][
   }
 }
 
-/**
- * The runs a query's citation consistency is out of, as the server sent it:
- * those where an answer's sources were checked. An older server sends no
- * `citedTotalRuns`; its base was every run.
- */
-function citedRunBase(consistency: GapAnalysisDto['cited'][number]['consistency']): number {
-  return consistency.citedTotalRuns ?? consistency.totalRuns
-}
-
 function printGaps(data: GapAnalysisDto): void {
   // An older server omits the lane; none of its queries was set apart.
   const notMeasured = data.citationNotMeasured ?? []
@@ -335,8 +330,9 @@ function printGaps(data: GapAnalysisDto): void {
     console.log(`\n  Opportunity Gaps (competitors cited, you're not):`)
     for (const q of data.gap) {
       const competitors = q.competitorsCiting.join(', ')
-      const cons = citedRunBase(q.consistency) > 0
-        ? ` [cited ${q.consistency.citedRuns}/${citedRunBase(q.consistency)} runs]`
+      const base = citationDenominator(q.consistency.totalRuns, q.consistency.citedTotalRuns)
+      const cons = base > 0
+        ? ` [cited ${q.consistency.citedRuns}/${base} runs]`
         : ''
       console.log(`    • ${q.query}${cons}`)
       console.log(`      Competitors: ${competitors}`)
@@ -346,8 +342,9 @@ function printGaps(data: GapAnalysisDto): void {
   if (data.cited.length > 0) {
     console.log(`\n  Cited Queries:`)
     for (const q of data.cited) {
-      const cons = citedRunBase(q.consistency) > 0
-        ? ` [${q.consistency.citedRuns}/${citedRunBase(q.consistency)} runs]`
+      const base = citationDenominator(q.consistency.totalRuns, q.consistency.citedTotalRuns)
+      const cons = base > 0
+        ? ` [${q.consistency.citedRuns}/${base} runs]`
         : ''
       console.log(`    ✓ ${q.query} (${q.providers.join(', ')})${cons}`)
     }

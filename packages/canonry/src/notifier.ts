@@ -86,6 +86,10 @@ function insightMagnitude(insight: Insight): number | null {
   return match?.[1] === undefined ? null : Math.round(Number(match[1]))
 }
 
+function insightMagnitudeChanged(current: number | null, previous: number | null | undefined): boolean {
+  return current !== null && previous !== null && previous !== undefined && Math.abs(current - previous) > MATERIAL_MAGNITUDE_DELTA
+}
+
 /** Stable across runs: same project, type, subject and wording is the same news. */
 function insightNotifyKey(projectId: string, insight: Insight): string {
   return `${projectId}:${insight.type}:${insight.query}:${insightFingerprint(insight)}`
@@ -150,7 +154,28 @@ const breachCodes = (breaches: Iterable<Breach>): string[] => [...new Set([...br
 type GeneralHealthEvent = 'health.degraded' | 'health.recovered'
 type UrgentHealthEvent = 'health.urgent' | 'health.urgent-resolved'
 
-const URGENT_HEALTH_EVENTS: ReadonlySet<string> = new Set<UrgentHealthEvent>(['health.urgent', 'health.urgent-resolved'])
+const URGENT_HEALTH_EVENTS: readonly string[] = ['health.urgent', 'health.urgent-resolved']
+
+function doctorHealthEvent(
+  status: string,
+  previous: string | undefined,
+  worsened: boolean,
+  headlineChanged: boolean,
+  added: number | null,
+): GeneralHealthEvent | null {
+  // The first healthy pass is quiet. Only an existing problem can recover.
+  if (status === 'ok') return previous !== undefined && previous !== 'ok' ? 'health.recovered' : null
+  if (previous === undefined || previous === 'ok' || worsened) return 'health.degraded'
+  // A legacy row has only its headline. With a signature, alert on a new
+  // breach even under a standing problem, never on a mere change of leader.
+  const news = added === null ? headlineChanged : added > 0
+  return news ? 'health.degraded' : null
+}
+
+function urgentDoctorEvent(added: number, cleared: number, open: number): UrgentHealthEvent | null {
+  if (added > 0) return 'health.urgent'
+  return cleared > 0 && open === 0 ? 'health.urgent-resolved' : null
+}
 
 type HealthNotification = typeof notifications.$inferSelect
 type UrgentReceipts = NonNullable<typeof doctorHealthState.$inferSelect.urgentReceipts>
@@ -211,13 +236,13 @@ const HEALTH_URGENT_RESOLVED_CODE = 'health.urgent.resolved'
  * channel it posts to would stop meaning "act now". An urgent event goes only
  * to the webhooks that list it.
  */
-export function receivesHealthEvent(
+function receivesHealthEvent(
   listed: readonly string[] | undefined,
   event: GeneralHealthEvent | UrgentHealthEvent,
 ): boolean {
   const events = listed ?? []
-  if (URGENT_HEALTH_EVENTS.has(event)) return events.includes(event)
-  return events.includes(event) || !events.some(e => URGENT_HEALTH_EVENTS.has(e))
+  if (URGENT_HEALTH_EVENTS.includes(event)) return events.includes(event)
+  return events.includes(event) || !events.some(e => URGENT_HEALTH_EVENTS.includes(e))
 }
 
 /** Failed liveness passes in a row before a site-down page. */
@@ -227,12 +252,30 @@ export const SITE_LIVENESS_FAILURES_TO_PAGE = 2
  * A boot catch-up pass and the cron tick seconds later are one observation of
  * one moment, not two passes spread over an interval.
  */
-export const SITE_LIVENESS_MIN_PASS_GAP_MS = 4 * 60_000
+export const SITE_LIVENESS_MIN_PASS_GAP_MS = 240_000
 /**
  * A failure older than this starts the count again. A failure stored before a
  * week-long shutdown plus one failed pass at boot is not a confirmed outage.
  */
-export const SITE_LIVENESS_MAX_PASS_GAP_MS = 45 * 60_000
+export const SITE_LIVENESS_MAX_PASS_GAP_MS = 2_700_000
+
+interface LivenessObservation {
+  failures: number
+  confirmed: boolean
+}
+
+function livenessObservation(failed: boolean, previous: number, gapMs: number | null): LivenessObservation {
+  const repeat = gapMs !== null && gapMs >= SITE_LIVENESS_MIN_PASS_GAP_MS && gapMs <= SITE_LIVENESS_MAX_PASS_GAP_MS
+  const failures = failed ? (repeat ? previous + 1 : 1) : 0
+  return { failures, confirmed: failed && failures >= SITE_LIVENESS_FAILURES_TO_PAGE }
+}
+
+/** Each audience is owed recovery only if it received the outage alert. */
+function livenessEvent(status: string, confirmed: boolean, paged: boolean): GeneralHealthEvent | null {
+  if (confirmed && !paged) return 'health.degraded'
+  if (status === 'ok' && paged) return 'health.recovered'
+  return null
+}
 
 /** One answer whose citation or mention changed since the previous sweep. */
 type SignalTransition = WebhookPayload['transitions'][number] & { location: string | null }
@@ -550,32 +593,13 @@ export class Notifier {
       ? []
       : breachCodes([...current].filter(([key, now]) => now.rank < (before.get(key)?.rank ?? 0)).map(([, now]) => now))
 
-    // Transition rules: a first observation only speaks up if it is already
-    // bad, so installing this does not announce healthy projects.
-    let event: 'health.degraded' | 'health.recovered' | null = null
-    if (previous === undefined) {
-      if (status !== 'ok') event = 'health.degraded'
-    } else if (status === 'ok') {
-      if (previousStatus !== 'ok') event = 'health.recovered'
-    } else if (previousStatus === 'ok' || rank(status) > rank(previous.status)) {
-      event = 'health.degraded'
-    } else if (added === null) {
-      // A row predating the signature column knows only its headline, so it
-      // keeps the rule that column replaced for one pass: a new headline
-      // notifies, anything beneath it does not. Treating unknown as changed
-      // would page every already-degraded project on the first pass after
-      // deploy.
-      if (previous.code !== code) event = 'health.degraded'
-    } else if (added.length > 0) {
-      // A second breach opening under an existing one leaves the headline code
-      // untouched, so the trigger reads the whole set: the ranking decides
-      // which breach leads, never whether anyone is told. It reads only what
-      // the set GAINED. A set that merely lost entries, a check that eased
-      // from fail to warn, and a headline that changed because the old one
-      // cleared are all the same standing problems, and re-sending them is
-      // noise.
-      event = 'health.degraded'
-    }
+    const event = doctorHealthEvent(
+      status,
+      previous?.status,
+      previous !== undefined && rank(status) > rank(previous.status),
+      previous?.code !== code,
+      added?.length ?? null,
+    )
 
     // What an alert reports as cleared: everything the operator was last told
     // is failing, or that was failing on the pass before, and is not failing
@@ -613,7 +637,7 @@ export class Notifier {
       : []
     const listedEvents = (notif: (typeof enabled)[number]) => (notif.config as { events?: string[] }).events
     const hasUrl = (notif: (typeof enabled)[number]) => Boolean((notif.config as { url?: string }).url)
-    const urgentSubscribers = enabled.filter(n => hasUrl(n) && (listedEvents(n) ?? []).some(e => URGENT_HEALTH_EVENTS.has(e)))
+    const urgentSubscribers = enabled.filter(n => hasUrl(n) && (listedEvents(n) ?? []).some(e => URGENT_HEALTH_EVENTS.includes(e)))
 
     const conclusive = new Set(graded.filter(c => !c.code.endsWith(CHECK_RUNTIME_ERROR_SUFFIX)).map(c => c.id))
     // Keep histories by recipient. An unrecorded id or changed URL has heard
@@ -633,9 +657,7 @@ export class Notifier {
       const urgentOpen = urgentTold.filter(b => urgentById.has(b.id) || hidden.has(b.id))
       const toldIds = new Set(urgentTold.map(b => b.id))
       const urgentNew = urgentItems.filter(item => !toldIds.has(item.id))
-      const urgentEvent: UrgentHealthEvent | null = urgentNew.length > 0
-        ? 'health.urgent'
-        : urgentCleared.length > 0 && urgentOpen.length === 0 ? 'health.urgent-resolved' : null
+      const urgentEvent = urgentDoctorEvent(urgentNew.length, urgentCleared.length, urgentOpen.length)
       const urgentNotifs = urgentEvent ? group.subscribers.filter(n => receivesHealthEvent(listedEvents(n), urgentEvent)) : []
       const urgentSettled: Breach[] = urgentEvent === 'health.urgent-resolved' ? [] : [...urgentUnknown, ...urgentItems]
       // Persist debt before delivery; refusal retains the same decision. An
@@ -834,17 +856,13 @@ export class Notifier {
     const sincePrevious = previous ? Date.parse(checkedAt) - Date.parse(previous.checkedAt) : Number.NaN
     // A repeat too close to the previous pass, or after a long gap, restarts the
     // count rather than confirming an outage.
-    const countsAsRepeat = Number.isFinite(sincePrevious)
-      && sincePrevious >= SITE_LIVENESS_MIN_PASS_GAP_MS
-      && sincePrevious <= SITE_LIVENESS_MAX_PASS_GAP_MS
-    const failures = check.status === 'fail'
-      ? (countsAsRepeat ? (previous?.consecutiveFailures ?? 0) + 1 : 1)
-      : 0
+    const { failures, confirmed } = livenessObservation(
+      check.status === 'fail',
+      previous?.consecutiveFailures ?? 0,
+      Number.isFinite(sincePrevious) ? sincePrevious : null,
+    )
     const outagePaged = previous?.status === 'fail' && Boolean(previous.notifiedAt)
-
-    let event: GeneralHealthEvent | null = null
-    if (check.status === 'fail' && failures >= SITE_LIVENESS_FAILURES_TO_PAGE && !outagePaged) event = 'health.degraded'
-    if (check.status === 'ok' && outagePaged) event = 'health.recovered'
+    const event = livenessEvent(check.status, confirmed, outagePaged)
 
     // Webhooks scoped to urgent events keep their own record of the outage
     // (`urgent_notified_at`). They are a different audience from the other
@@ -852,7 +870,6 @@ export class Notifier {
     // an urgent webhook that refused the page was never retried once any other
     // webhook accepted it. The record survives the ok pass, so a refused
     // "back up" is owed as well, and it exists only while such a webhook does.
-    const confirmed = check.status === 'fail' && failures >= SITE_LIVENESS_FAILURES_TO_PAGE
     const urgentRecord = previous?.urgentNotifiedAt ?? null
     // Webhooks are read only when there is something to decide, so a quiet
     // pass stays one row write.
@@ -862,18 +879,18 @@ export class Notifier {
       : []
     const listedEvents = (notif: (typeof enabled)[number]) => (notif.config as { events?: string[] }).events
     const hasUrl = (notif: (typeof enabled)[number]) => Boolean((notif.config as { url?: string }).url)
-    const scoped = enabled.filter(n => hasUrl(n) && (listedEvents(n) ?? []).some(e => URGENT_HEALTH_EVENTS.has(e)))
+    const scoped = enabled.filter(n => hasUrl(n) && (listedEvents(n) ?? []).some(e => URGENT_HEALTH_EVENTS.includes(e)))
     const urgentReceipts: UrgentReceipts = {}
     const recordedReceipts = previous?.urgentReceipts
     const validReceipts = recordedReceipts && siteUrgentSummary(recordedReceipts) === urgentRecord ? recordedReceipts : null
     const urgentGroups = urgentReceiptGroups(scoped, validReceipts).map(group => {
-      const urgentEvent: UrgentHealthEvent | null = confirmed && group.notified === null
+      const generalName = livenessEvent(check.status, confirmed, group.notified !== null)
+      const urgentEvent: UrgentHealthEvent | null = generalName === 'health.degraded'
         ? 'health.urgent'
-        : check.status === 'ok' && group.notified !== null ? 'health.urgent-resolved' : null
+        : generalName === 'health.recovered' ? 'health.urgent-resolved' : null
       const recipients = urgentEvent ? group.subscribers.filter(n => receivesHealthEvent(listedEvents(n), urgentEvent)) : []
-      const generalName: GeneralHealthEvent = urgentEvent === 'health.urgent-resolved' ? 'health.recovered' : 'health.degraded'
       // Deduplicate only against a general event this pass actually sends.
-      const generalRecipients = recipients.filter(n => event === generalName && receivesHealthEvent(listedEvents(n), generalName))
+      const generalRecipients = recipients.filter(n => generalName !== null && event === generalName && receivesHealthEvent(listedEvents(n), generalName))
       const generalIds = new Set(generalRecipients.map(n => n.id))
       const urgentNotifs = recipients.filter(n => !generalIds.has(n.id))
       const settled = urgentEvent === 'health.urgent' ? checkedAt : null
@@ -992,11 +1009,7 @@ export class Notifier {
       .where(eq(insightNotifyState.key, key)).get()
     if (!previous) return true
     if (severityRank(insight.severity) > severityRank(previous.severity)) return true
-    const magnitude = insightMagnitude(insight)
-    if (magnitude !== null && previous.magnitude !== null && previous.magnitude !== undefined) {
-      if (Math.abs(magnitude - previous.magnitude) > MATERIAL_MAGNITUDE_DELTA) return true
-    }
-    return false
+    return insightMagnitudeChanged(insightMagnitude(insight), previous.magnitude)
   }
 
   /** Record a delivered insight so it stops being news. */
