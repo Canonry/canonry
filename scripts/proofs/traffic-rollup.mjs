@@ -315,10 +315,50 @@ function socialBase(fn) {
 // Detect mutations or aliases outside the translated operations.
 function restrictUses(roots, names, allowed = new Set()) {
   function visit(n) {
-    if (ts.isIdentifier(n) && names.has(n.text)) assert.ok(allowed.has(n.getStart()), n.getText())
+    if (ts.isIdentifier(n) && names.has(n.text)) assert.ok(allowed.has(n.getStart()), n.parent.getText())
     n.forEachChild(visit)
   }
   for (const root of roots) visit(root)
+}
+
+// The classifier supplies the evidence and class. Between its call and the
+// copy into a session, every use must be a truth check or a direct read.
+// Scan the whole loop so a closure cannot hide a write or leak an alias.
+function classifierInput(events, prefix, event, channel, row, keyCall) {
+  const social = prefix === 'socialReferral'
+  const source = events.statement.statements.find(s => ts.isVariableStatement(s)
+    && s.declarationList.declarations[0].name.text === prefix)
+  const [, result] = declaration(source)
+  assert.ok(source.getStart() < channel.getStart())
+  const classifier = social ? 'classifySocialReferral' : 'classifyAiReferral'
+  if (social) assert.ok(ts.isConditionalExpression(result) && result.whenFalse.kind === ts.SyntaxKind.NullKeyword)
+  assert.equal(name(call(social ? result.whenTrue : result, classifier, 1)[0]), event)
+
+  function allowed(n) {
+    if (n === source.declarationList.declarations[0].name || n === channel.expression || n === keyCall.arguments[1]) return true
+    const p = n.parent
+    if (ts.isPrefixUnaryExpression(p) && p.operator === ts.SyntaxKind.ExclamationToken) return true
+    if (ts.isSpreadAssignment(p)) return social && p.parent === row
+    if (ts.isShorthandPropertyAssignment(p)) {
+      const push = p.parent.parent
+      return !social && !p.objectAssignmentInitializer && ts.isCallExpression(push)
+        && ts.isExpressionStatement(push.parent) && push.parent.parent === events.statement
+        && push.getStart() > channel.getStart() && method(push, 'samples', 'push', 1)[0] === p.parent
+    }
+    if (!ts.isPropertyAccessExpression(p) || p.expression !== n || p.questionDotToken) return false
+    const use = p.parent
+    if (ts.isCallExpression(use)) {
+      return name(p.name) === 'evidenceType' && call(use, 'resolveAiReferralLandingPath', 2)[1] === p
+    }
+    if (ts.isPropertyAssignment(use)) return use.parent === row && use.initializer === p
+    return social && name(p.name) === 'platform' && ts.isBinaryExpression(use) && use.operatorToken.getText() === '??'
+      && use.right === p && ts.isPropertyAssignment(use.parent) && use.parent.parent === row
+  }
+  function visit(n) {
+    if (ts.isIdentifier(n) && n.text === prefix) assert.ok(allowed(n), n.parent.getText())
+    n.forEachChild(visit)
+  }
+  visit(events)
 }
 
 // Tie both map updates to the proven merge. Admission, windowing and
@@ -326,7 +366,7 @@ function restrictUses(roots, names, allowed = new Set()) {
 function sessionWrites(events, prefix, otherExpressions) {
   const social = prefix === 'socialReferral'
   const event = name(events.initializer.declarations[0].name)
-  const channel = events.statement.statements.find(s => ts.isIfStatement(s) && s.expression.text === prefix)
+  const channel = events.statement.statements.find(s => ts.isIfStatement(s) && ts.isIdentifier(s.expression) && name(s.expression) === prefix)
   const outer = channel.thenStatement.statements
   const gate = outer.at(-1)
   assert.ok(ts.isIfStatement(gate) && !gate.elseStatement)
@@ -358,6 +398,7 @@ function sessionWrites(events, prefix, otherExpressions) {
   const [index, lookup, update] = inner.slice(-3)
   const [key, make] = declaration(index)
   assert.deepEqual(call(make, prefix + 'SessionKey', 4).map(name).slice(0, 2), [event, prefix])
+  classifierInput(events, prefix, event, channel, row, make)
   const map = prefix + 'Sessions'
   const [prior, get] = declaration(lookup)
   assert.equal(name(method(get, map, 'get', 1)[0]), key)
@@ -376,6 +417,7 @@ function sessionWrites(events, prefix, otherExpressions) {
 function model() {
   for (const { tree } of proofSources([{ file }])) {
     imported(tree, '@canonry/canonry-contracts', 'AiReferralTrafficClasses', 'isLocationRedirectStatus')
+    imported(tree, './classifier.js', 'classifyAiReferral', 'classifySocialReferral')
     assert.deepEqual(AiReferralTrafficClasses, { paid: 'paid', organic: 'organic' })
     const sites = []
     const bindings = declarations(tree)
