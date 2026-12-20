@@ -99,7 +99,8 @@ export function readMarketCompetitors(
 }
 
 /**
- * Learned names every reader layers onto a market-only pin, by registrable
+ * Learned names the live readers layer onto a market-only pin (the frozen
+ * measurement reports keep each revision's own names), by registrable
  * domain: its stored names minus blocked ones, after the shared identity
  * rules run again against the CURRENT curated identity
  * (`planCompetitorAutoAliases`: a project name, a project competitor's

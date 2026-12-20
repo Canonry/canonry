@@ -63,7 +63,7 @@ export type MentionShareCompetitorInput = CompetitorIdentityInput
  * → `quotebird`), the full written host, and the competitor's operator-curated
  * aliases, all at the alias floor, so `qvx.example` counts as `QVX` with or
  * without an alias. `competitorBrandAliases` is the one builder, shared with
- * By brand and the other competitor matchers.
+ * By brand and the other read-time competitor matchers.
  */
 export function mentionShareCompetitors(competitors: readonly MentionShareCompetitorInput[]): MentionShareCompetitor[] {
   return competitors.map(competitor => ({

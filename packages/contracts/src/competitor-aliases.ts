@@ -15,9 +15,11 @@ import { brandLabelFromDomain, hostMatchesDomain, hostOf, normalizeCompetitorDom
  * competitor's own domain label takes too.
  *
  * Every write surface (REST, CLI, MCP, config-as-code apply) runs the same
- * rules through `planCompetitorAliases`, and every read-time matcher builds its
- * identity through `competitorNameAliases` / `competitorBrandAliases`, so the
- * same answer counts the same way on every surface.
+ * rules through `planCompetitorAliases`, and the read-time matchers build their
+ * identity through `competitorNameAliases` / `competitorBrandAliases`, so an
+ * answer counts by the same names on those surfaces. Known exceptions: the
+ * Advanced report kernel matches those names with its own word-sequence
+ * matcher, and content opportunities read curated aliases only.
  */
 
 /** Most curated aliases one competitor may carry. */

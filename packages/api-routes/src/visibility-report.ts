@@ -179,7 +179,9 @@ function adapterSnapshots(snapshots: readonly VisibilitySnapshot[]): readonly (t
 /**
  * By brand's matcher per competitor domain: the identity the run froze (its
  * label and aliases) through share of voice's builder, `competitorBrandAliases`,
- * so both tables count the same names at the same floor, written host included.
+ * so both tables apply the same rule (the label at the alias floor, the written
+ * host). By brand keeps each run's frozen names, so after a names change an
+ * older run can still differ from share of voice.
  */
 function frozenCompetitorMatchers(
   competitors: readonly { domain: string; label: string; aliases: readonly string[] }[],

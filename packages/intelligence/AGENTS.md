@@ -80,7 +80,9 @@ Add a new detector to that suite.
 ### Suggestion evidence and scheduling
 
 Compile one canonical matcher per frozen identity scope and preserve every
-candidate owner of a shared alias. Count bare-add mentions unchanged; untracked,
+candidate owner of a shared alias. Count mentions as a bare add would, except
+that an untracked candidate keeps the 4-letter domain-label floor (adding a
+3-letter domain counts its label, so the add preview can count more); untracked,
 unclassified candidates without same-answer pairing stay excluded as
 `unpaired-name`, regardless of capitalization. Tracked identities and stored
 direct-competitor classifications retain their meaning. Scheduling must yield

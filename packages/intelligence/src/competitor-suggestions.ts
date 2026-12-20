@@ -300,8 +300,10 @@ export async function buildCompetitorSuggestions(options: BuildCompetitorSuggest
   }
 
   // Count canonical identity matches across every selected answer after the
-  // candidate universe is known. This preserves the bare-add invariant when a
-  // source is first cited in a later answer, including the domain-label floor.
+  // candidate universe is known, so a source first cited in a later answer
+  // still counts its earlier mentions. An untracked candidate keeps the
+  // 4-letter domain-label floor; adding the domain counts a 3-letter label,
+  // so for a 3-letter domain the add preview can count more naming answers.
   for (const answer of options.answers) {
     await yieldToEventLoop()
     const prose = answerProseForMentions(answer.answerText)
