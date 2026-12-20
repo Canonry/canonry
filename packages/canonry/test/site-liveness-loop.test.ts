@@ -1,9 +1,6 @@
 import { beforeEach, test, expect, onTestFinished, vi } from 'vitest'
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
-import { createTestDatabase } from '../../db/test/fixture.js'
+import { createSchemaFixture } from '../../db/test/fixture.js'
 import { projects } from '@canonry/canonry-db'
 import { runSiteLivenessPass, startSiteLivenessLoop, SITE_LIVENESS_INTERVAL_MS, type SiteLivenessCheckResult } from '../src/site-liveness-loop.js'
 
@@ -16,9 +13,7 @@ beforeEach(() => trackEvent.mockReset())
 // a rollback. These pin the behaviour that replaces it.
 
 function harness(names: string[]) {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cnry-liveness-loop-'))
-  onTestFinished(() => fs.rmSync(tmp, { recursive: true, force: true }))
-  const db = createTestDatabase(path.join(tmp, 'test.db'))
+  const db = createSchemaFixture()
   const now = new Date().toISOString()
   for (const name of names) {
     db.insert(projects).values({

@@ -1,8 +1,5 @@
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { describe, it, expect, vi, onTestFinished } from 'vitest'
-import { createTestDatabase } from '../../db/test/fixture.js'
+import { createSchemaFixture } from '../../db/test/fixture.js'
 import {
   createClient,
   projects,
@@ -39,9 +36,7 @@ vi.mock('@canonry/canonry-api-routes', async importOriginal => ({
 
 const NOW = Date.parse('2026-10-23T18:00:00.000Z')
 function fixture(url = 'https://receiver.example/events') {
-  const root = mkdtempSync(join(tmpdir(), 'cnry-review-webhook-'))
-  onTestFinished(() => rmSync(root, { recursive: true, force: true }))
-  const db = createTestDatabase(join(root, 'test.db'))
+  const db = createSchemaFixture()
   db.insert(projects)
     .values({
       id: 'p1',

@@ -1,7 +1,4 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -21,7 +18,7 @@ import {
   type TrackedQueryInput,
 } from '@canonry/canonry-contracts'
 import { apiRoutes, evaluateRunFill, queueRunFill, queueRunIfProjectIdle, readRunCompleteness } from '@canonry/canonry-api-routes'
-import { createTestDatabase } from '../../db/test/fixture.js'
+import { createSchemaFixture } from '../../db/test/fixture.js'
 import {
   measurementPlans,
   measurementPlanVersions,
@@ -73,9 +70,7 @@ function plan(count: number, models: Record<string, string> = MODELS, providers:
 }
 
 function testDb(): DatabaseClient {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-run-fill-'))
-  onTestFinished(() => fs.rmSync(dir, { recursive: true, force: true }))
-  const db = createTestDatabase(path.join(dir, 'test.db'))
+  const db = createSchemaFixture()
   return db
 }
 

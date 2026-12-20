@@ -1,6 +1,3 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import crypto from 'node:crypto'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createTestDatabase } from '../../db/test/fixture.js'
@@ -100,13 +97,11 @@ function numberedTranscript(start: number, count: number): AgentMessage[] {
 }
 
 describe('SessionRegistry', () => {
-  let tmpDir: string
   let db: DatabaseClient
   let faux: AeroFaux
 
   beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-session-registry-'))
-    db = createTestDatabase(path.join(tmpDir, 'test.db'))
+    db = createTestDatabase()
     faux = registerAeroFaux({
       api: 'faux-api',
       provider: 'faux',
@@ -117,7 +112,7 @@ describe('SessionRegistry', () => {
   afterEach(() => {
     vi.unstubAllEnvs()
     faux.unregister()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
+    db.$client.close()
   })
 
   it('creates a new DB row + live Agent on first getOrCreate', () => {

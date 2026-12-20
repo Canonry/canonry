@@ -1,10 +1,7 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
-import { beforeEach, describe, it, expect, vi, onTestFinished } from 'vitest'
+import { beforeEach, describe, it, expect, vi } from 'vitest'
 import { eq } from 'drizzle-orm'
-import { createTestDatabase } from '../../db/test/fixture.js'
+import { createSchemaFixture } from '../../db/test/fixture.js'
 import { createClient, discoverySessions, measurementPlanVersions, projects, runs, queries, querySnapshots, healthSnapshots, insights, gbpLocations, gbpLodgingSnapshots } from '@canonry/canonry-db'
 import type { AnalysisResult } from '@canonry/canonry-intelligence'
 import { Notifier } from '../src/notifier.js'
@@ -14,14 +11,6 @@ import { RunCoordinator, type AeroEventContext } from '../src/run-coordinator.js
 const trackEvent = vi.hoisted(() => vi.fn())
 vi.mock('../src/telemetry.js', () => ({ trackEvent }))
 beforeEach(() => trackEvent.mockReset())
-
-function createTempDb(prefix: string) {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
-  onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  const dbPath = path.join(tmpDir, 'test.db')
-  const db = createTestDatabase(dbPath)
-  return { db, tmpDir }
-}
 
 function seedFixture(db: ReturnType<typeof createClient>, trigger: 'manual' | 'probe' = 'manual') {
   const now = new Date().toISOString()
@@ -148,7 +137,7 @@ function seedPlanRun(db: ReturnType<typeof createClient>, options: { executed: n
 
 describe('incomplete plan runs', () => {
   it('derives no intelligence and wakes nobody when slots went unmeasured', async () => {
-    const { db } = createTempDb('coord-partial-plan-')
+    const db = createSchemaFixture()
     const { projectId, runId } = seedPlanRun(db, { executed: 1, expected: 4 })
 
     const notifier = createMockNotifier()
@@ -175,7 +164,7 @@ describe('incomplete plan runs', () => {
   })
 
   it('still derives intelligence when the plan run filled every slot', async () => {
-    const { db } = createTempDb('coord-complete-plan-')
+    const db = createSchemaFixture()
     const { projectId, runId } = seedPlanRun(db, { executed: 2, expected: 2 })
 
     const notifier = createMockNotifier()
@@ -194,7 +183,7 @@ describe('incomplete plan runs', () => {
 
 describe('RunCoordinator', () => {
   it('persists intelligence before notifying and wakes Aero for a manual sweep', async () => {
-    const { db } = createTempDb('coord-manual-')
+    const db = createSchemaFixture()
     const { projectId, runId } = seedFixture(db)
     const notified: number[] = []
     const notifier = createMockNotifier()
@@ -213,7 +202,7 @@ describe('RunCoordinator', () => {
   })
 
   it('calls notifier even when intelligence fails', async () => {
-    const { db } = createTempDb('coord-intel-fail-')
+    const db = createSchemaFixture()
     const { projectId, runId } = seedFixture(db)
 
     const notifier = createMockNotifier()
@@ -231,7 +220,7 @@ describe('RunCoordinator', () => {
   })
 
   it('does not throw when notifier fails', async () => {
-    const { db } = createTempDb('coord-notify-fail-')
+    const db = createSchemaFixture()
     const { projectId, runId } = seedFixture(db)
 
     const notifier = createMockNotifier()
@@ -249,7 +238,7 @@ describe('RunCoordinator', () => {
   })
 
   it('finishes probes without analysis, notifications or an Aero wake-up', async () => {
-    const { db } = createTempDb('coord-probe-')
+    const db = createSchemaFixture()
     const { projectId, runId } = seedFixture(db, 'probe')
     const notifier = createMockNotifier()
     const service = new IntelligenceService(db)
@@ -268,7 +257,7 @@ describe('RunCoordinator', () => {
 
   describe('spot-check runs (a list of queries)', () => {
     it('records the answers and sends run.completed, but derives nothing from them', async () => {
-      const { db } = createTempDb('coord-spot-check-')
+      const db = createSchemaFixture()
       const { projectId, runId } = seedFixture(db)
       db.update(runs).set({ kind: 'answer-visibility', trigger: 'manual', queries: ['test query'] }).where(eq(runs.id, runId)).run()
 
@@ -298,7 +287,7 @@ describe('RunCoordinator', () => {
   })
 
   it('runs GBP intelligence for a gbp-sync run and wakes Aero with the insight count', async () => {
-    const { db } = createTempDb('coord-gbp-')
+    const db = createSchemaFixture()
     const now = new Date().toISOString()
     const projectId = crypto.randomUUID()
     db.insert(projects).values({
@@ -360,7 +349,7 @@ describe('RunCoordinator', () => {
     // disambiguated by runId. Picking the most recent non-queued session
     // would surface the WRONG session's bucket counts to Aero when the
     // older run completes.
-    const { db } = createTempDb('coord-discovery-')
+    const db = createSchemaFixture()
     const now = new Date().toISOString()
     const projectId = crypto.randomUUID()
     db.insert(projects).values({
@@ -439,7 +428,7 @@ describe('insights generate outcome telemetry', () => {
   const insightEvents = () => trackEvent.mock.calls.filter(([, properties]) => (properties as { feature?: string }).feature === 'insights')
 
   it('reports the insights a sweep persisted, a run analysis does not read, and a failed analysis by class', async () => {
-    const { db } = createTempDb('coord-insight-outcomes-')
+    const db = createSchemaFixture()
     const { projectId, runId } = seedFixture(db)
     // An earlier sweep that was not cited, so this one gains a citation.
     const earlier = crypto.randomUUID()
@@ -470,7 +459,7 @@ describe('insights generate outcome telemetry', () => {
   })
 
   it('reports GBP insights from a scheduled sync, and nothing for a probe run', async () => {
-    const { db } = createTempDb('coord-gbp-outcomes-')
+    const db = createSchemaFixture()
     const now = new Date().toISOString()
     const projectId = crypto.randomUUID()
     db.insert(projects).values({ id: projectId, name: 'gbp-outcomes', displayName: 'GBP', canonicalDomain: 'example.com', country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
@@ -493,7 +482,7 @@ describe('insights generate outcome telemetry', () => {
 
 describe('answer evidence hook', () => {
   it('fires for completed and partial answer-visibility runs only, never for probes, failures or other kinds', async () => {
-    const { db } = createTempDb('coord-answers-')
+    const db = createSchemaFixture()
     const { projectId, runId } = seedFixture(db)
     const seen: string[] = []
     const coordinator = new RunCoordinator(db, createMockNotifier() as Notifier, new IntelligenceService(db))
@@ -515,7 +504,7 @@ describe('answer evidence hook', () => {
   })
 
   it('keeps intelligence and notifications running when the hook throws', async () => {
-    const { db } = createTempDb('coord-answers-throw-')
+    const db = createSchemaFixture()
     const { projectId, runId } = seedFixture(db)
     const notifier = createMockNotifier()
     const coordinator = new RunCoordinator(db, notifier as Notifier, new IntelligenceService(db))
@@ -538,7 +527,7 @@ describe('site audits', () => {
   }
 
   it('asks the notifier for Site Health alerts after a site audit, and only then', async () => {
-    const { db } = createTempDb('coord-site-health-')
+    const db = createSchemaFixture()
     const { projectId, answerRunId, auditRunId } = seedAudit(db)
     const notifier = { ...createMockNotifier(), onSiteAuditCompleted: vi.fn().mockResolvedValue(null) }
     const coordinator = new RunCoordinator(db, notifier as unknown as Notifier, new IntelligenceService(db))
@@ -550,7 +539,7 @@ describe('site audits', () => {
   })
 
   it('finishes the run even when the Site Health alert fails', async () => {
-    const { db } = createTempDb('coord-site-health-fail-')
+    const db = createSchemaFixture()
     const { projectId, auditRunId } = seedAudit(db)
     const notifier = { ...createMockNotifier(), onSiteAuditCompleted: vi.fn().mockRejectedValue(new Error('webhook down')) }
     const coordinator = new RunCoordinator(db, notifier as unknown as Notifier, new IntelligenceService(db))

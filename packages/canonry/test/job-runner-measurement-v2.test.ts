@@ -1,9 +1,6 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { eq } from 'drizzle-orm'
-import { describe, expect, it, onTestFinished } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import {
   canonicalMeasurementPlanV2Json,
   measurementPlanV2ChecksumJson,
@@ -17,7 +14,7 @@ import {
   type TrackedQueryInput,
 } from '@canonry/canonry-contracts'
 import { queueRunIfProjectIdle } from '@canonry/canonry-api-routes'
-import { createTestDatabase } from '../../db/test/fixture.js'
+import { createSchemaFixture } from '../../db/test/fixture.js'
 import {
   measurementPlans,
   measurementPlanVersions,
@@ -84,9 +81,7 @@ function sharedNodePlan(targets: readonly string[], node: NodeSpec): Measurement
 }
 
 function seedDb() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-job-runner-v2-'))
-  onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  const db = createSchemaFixture()
   return db
 }
 

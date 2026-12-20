@@ -1,93 +1,37 @@
 import { describe, it, beforeEach, afterEach, expect, vi } from 'vitest'
-import os from 'node:os'
-import fs from 'node:fs'
-import path from 'node:path'
 import crypto from 'node:crypto'
-import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  apiKeys,
   competitors,
-  createClient,
+  type DatabaseClient,
   discoveryProbes,
   discoverySessions,
-  projects,
   queries,
 } from '@canonry/canonry-db'
 import type { DiscoveryCompetitorType, DiscoveryHarvestDto, DiscoveryPromoteResult, DiscoverySessionDetailDto } from '@canonry/canonry-contracts'
-import { createServer } from '../src/server.js'
-import { ApiClient } from '../src/client.js'
+import { startServer } from './helpers/cli-server.js'
+import type { ApiClient } from '../src/client.js'
 import type { DiscoveryRunStartResponse } from '../src/client.js'
 import { invokeCli, parseJsonOutput } from './cli-test-utils.js'
 import { prepareCliReadFixture } from './cli-read-fixture.js'
 
+function createProject(client: ApiClient) {
+  return client.putProject('acme-iq', {
+    displayName: 'Acme IQ', canonicalDomain: 'acme-iq.example.com', country: 'US', language: 'en',
+    locations: [
+      { label: 'michigan', city: 'Detroit', region: 'Michigan', country: 'US' },
+      { label: 'florida', city: 'Miami', region: 'Florida', country: 'US' },
+    ],
+  })
+}
+
 describe('discover CLI commands', () => {
-  let tmpDir: string
-  let origConfigDir: string | undefined
   let projectId: string
-  let db: ReturnType<typeof createClient>
-  let close: () => Promise<void>
+  let db: DatabaseClient
 
-  beforeEach(async () => {
-    tmpDir = path.join(os.tmpdir(), `canonry-cli-discover-${crypto.randomUUID()}`)
-    fs.mkdirSync(tmpDir, { recursive: true })
-    origConfigDir = process.env.CANONRY_CONFIG_DIR
-    process.env.CANONRY_CONFIG_DIR = tmpDir
-
-    const dbPath = path.join(tmpDir, 'data.db')
-    const configPath = path.join(tmpDir, 'config.yaml')
-
-    db = createTestDatabase(dbPath)
-
-    const apiKeyPlain = `cnry_${crypto.randomBytes(16).toString('hex')}`
-    const hashed = crypto.createHash('sha256').update(apiKeyPlain).digest('hex')
-    db.insert(apiKeys).values({
-      id: crypto.randomUUID(),
-      name: 'test',
-      keyHash: hashed,
-      keyPrefix: apiKeyPlain.slice(0, 8),
-      createdAt: new Date().toISOString(),
-    }).run()
-
-    const config = {
-      apiUrl: 'http://localhost:0',
-      database: dbPath,
-      apiKey: apiKeyPlain,
-      providers: {},
-    }
-    fs.writeFileSync(configPath, JSON.stringify(config), 'utf-8')
-
-    const app = await createServer({
-      config: config as Parameters<typeof createServer>[0]['config'],
-      db,
-      logger: false,
-    })
-    await app.listen({ host: '127.0.0.1', port: 0 })
-    const addr = app.server.address()
-    const port = typeof addr === 'object' && addr ? addr.port : 0
-    config.apiUrl = `http://127.0.0.1:${port}`
-    fs.writeFileSync(configPath, JSON.stringify(config), 'utf-8')
-    close = () => app.close()
-
-    const client = new ApiClient(config.apiUrl, apiKeyPlain)
-    await client.putProject('acme-iq', {
-      displayName: 'Acme IQ',
-      canonicalDomain: 'acme-iq.example.com',
-      country: 'US',
-      language: 'en',
-      locations: [
-        { label: 'michigan', city: 'Detroit', region: 'Michigan', country: 'US' },
-        { label: 'florida', city: 'Miami', region: 'Florida', country: 'US' },
-      ],
-    })
-    projectId = db.select().from(projects).get()!.id
-  })
-
-  afterEach(async () => {
-    await close()
-    if (origConfigDir === undefined) delete process.env.CANONRY_CONFIG_DIR
-    else process.env.CANONRY_CONFIG_DIR = origConfigDir
-    fs.rmSync(tmpDir, { recursive: true, force: true })
-  })
+  startServer(async context => {
+    db = context.db
+    projectId = (await createProject(context.client)).id
+  }, { providers: {}, isolated: true })
 
   function seedSession(opts: {
     status?: string
@@ -124,35 +68,6 @@ describe('discover CLI commands', () => {
       }).run()
     }
     return sessionId
-  }
-
-  function assertOnlyUnconfiguredHostDiagnostics(stderr: string, sessions: Array<{ id: string; runId: string | null }>): void {
-    // The in-process Host has no provider: these background callbacks are separate from CLI admission.
-    const allowedDiagnostics = [
-      {
-        level: 'error', module: 'DiscoveryRun', action: 'discovery.failed',
-        msg: 'Gemini provider is not configured. Add a Gemini API key (or Vertex project) before running discovery.',
-        error: 'Gemini provider is not configured. Add a Gemini API key (or Vertex project) before running discovery.',
-      },
-      {
-        level: 'error', module: 'RunCoordinator', action: 'aero.failed',
-        msg: 'No agent LLM provider configured. Add an API key for one of: claude, openai, gemini, zai, openrouter in ~/.canonry/config.yaml, or export ANTHROPIC_API_KEY / OPENAI_API_KEY / GEMINI_API_KEY / ZAI_API_KEY / OPENROUTER_API_KEY.',
-        error: 'No agent LLM provider configured. Add an API key for one of: claude, openai, gemini, zai, openrouter in ~/.canonry/config.yaml, or export ANTHROPIC_API_KEY / OPENAI_API_KEY / GEMINI_API_KEY / ZAI_API_KEY / OPENROUTER_API_KEY.',
-      },
-    ]
-    for (const line of stderr.split('\n').filter(Boolean)) {
-      const diagnostic = JSON.parse(line)
-      expect(allowedDiagnostics).toContainEqual({
-        level: diagnostic.level, module: diagnostic.module, action: diagnostic.action,
-        msg: diagnostic.msg, error: diagnostic.error,
-      })
-      expect(sessions.map(session => session.runId)).toContain(diagnostic.runId)
-      if (diagnostic.module === 'DiscoveryRun') {
-        expect(sessions.map(session => ({ runId: session.runId, sessionId: session.id }))).toContainEqual({
-          runId: diagnostic.runId, sessionId: diagnostic.sessionId,
-        })
-      }
-    }
   }
 
   it('discover show renders both signals as a [citation][mention] cell with a legend', async () => {
@@ -330,48 +245,30 @@ describe('discover CLI commands', () => {
     ])
   })
 
-  it('rejects an invalid --competitor-types value before touching the API', async () => {
-    const sessionId = seedSession({ probes: [{ query: 'q', bucket: 'cited' }] })
-
-    const result = await invokeCli([
-      'discover', 'promote', 'acme-iq', sessionId, '--competitor-types', 'frenemy',
-    ])
-    expect(result.exitCode).toBe(1)
-    expect(result.stderr).toMatch(/invalid --competitor-types value/i)
-    // The bad flag short-circuits — nothing is promoted.
-    expect(db.select().from(competitors).all()).toHaveLength(0)
-    expect(db.select().from(queries).all()).toHaveLength(0)
-  })
-
-  it('--format json emits the DiscoveryPromoteResult contract', async () => {
+  it('preserves the session through invalid flags before promoting the exact query', async () => {
     const sessionId = seedSession({ probes: [{ query: 'q1', bucket: 'cited' }] })
+    const command = ['discover', 'promote', 'acme-iq', sessionId]
+    for (const [flag, value, message] of [
+      ['--competitor-types', 'frenemy', /invalid --competitor-types value/i],
+      ['--bucket', 'bogus', /invalid --bucket value/i],
+      ['--bucket', ',', /--bucket must include at least one value/i],
+    ] as const) {
+      const refused = await invokeCli([...command, flag, value, '--format', 'json'])
+      expect(refused.exitCode).toBe(1)
+      expect(JSON.parse(refused.stderr)).toMatchObject({
+        error: { code: 'CLI_USAGE_ERROR', message: expect.stringMatching(message), details: { command: 'discover.promote', option: flag.slice(2) } },
+      })
+      expect(db.select().from(competitors).all()).toEqual([])
+      expect(db.select().from(queries).all()).toEqual([])
+    }
 
-    const result = await invokeCli(['discover', 'promote', 'acme-iq', sessionId, '--format', 'json'])
+    const result = await invokeCli([...command, '--format', 'json'])
     expect(result.exitCode).toBeUndefined()
-    const json = parseJsonOutput(result.stdout) as DiscoveryPromoteResult
-    expect(json.sessionId).toBe(sessionId)
-    expect(json.promoted.queries).toEqual(['q1'])
-    expect(json.promoted.competitors).toEqual([])
-    expect(json.skipped).toEqual({ queries: [], competitors: [] })
-  })
-
-  it('rejects an invalid --bucket value before touching the API', async () => {
-    const sessionId = seedSession({ probes: [{ query: 'q', bucket: 'cited' }] })
-
-    const result = await invokeCli(['discover', 'promote', 'acme-iq', sessionId, '--bucket', 'bogus'])
-    expect(result.exitCode).toBe(1)
-    expect(result.stderr).toMatch(/invalid --bucket value/i)
-    // The bad flag short-circuits — nothing is promoted.
-    expect(db.select().from(queries).all()).toHaveLength(0)
-  })
-
-  it('rejects an empty --bucket value before touching the API', async () => {
-    const sessionId = seedSession({ probes: [{ query: 'q', bucket: 'cited' }] })
-
-    const result = await invokeCli(['discover', 'promote', 'acme-iq', sessionId, '--bucket', ','])
-    expect(result.exitCode).toBe(1)
-    expect(result.stderr).toMatch(/--bucket must include at least one value/i)
-    expect(db.select().from(queries).all()).toHaveLength(0)
+    expect(parseJsonOutput(result.stdout) as DiscoveryPromoteResult).toMatchObject({
+      sessionId,
+      promoted: { queries: ['q1'], competitors: [] },
+      skipped: { queries: [], competitors: [] },
+    })
   })
 
   it('exits non-zero when the session is not completed', async () => {
@@ -384,6 +281,45 @@ describe('discover CLI commands', () => {
     expect(result.exitCode).toBe(1)
     expect(db.select().from(queries).all()).toHaveLength(0)
   })
+})
+
+describe('discovery jobs', () => {
+  let projectId: string
+  let db: DatabaseClient
+
+  startServer(async context => {
+    db = context.db
+    projectId = (await createProject(context.client)).id
+  }, { providers: {}, isolated: true })
+
+  function assertOnlyUnconfiguredHostDiagnostics(stderr: string, sessions: Array<{ id: string; runId: string | null }>): void {
+    // The in-process Host has no provider: these background callbacks are separate from CLI admission.
+    const allowedDiagnostics = [
+      {
+        level: 'error', module: 'DiscoveryRun', action: 'discovery.failed',
+        msg: 'Gemini provider is not configured. Add a Gemini API key (or Vertex project) before running discovery.',
+        error: 'Gemini provider is not configured. Add a Gemini API key (or Vertex project) before running discovery.',
+      },
+      {
+        level: 'error', module: 'RunCoordinator', action: 'aero.failed',
+        msg: 'No agent LLM provider configured. Add an API key for one of: claude, openai, gemini, zai, openrouter in ~/.canonry/config.yaml, or export ANTHROPIC_API_KEY / OPENAI_API_KEY / GEMINI_API_KEY / ZAI_API_KEY / OPENROUTER_API_KEY.',
+        error: 'No agent LLM provider configured. Add an API key for one of: claude, openai, gemini, zai, openrouter in ~/.canonry/config.yaml, or export ANTHROPIC_API_KEY / OPENAI_API_KEY / GEMINI_API_KEY / ZAI_API_KEY / OPENROUTER_API_KEY.',
+      },
+    ]
+    for (const line of stderr.split('\n').filter(Boolean)) {
+      const diagnostic = JSON.parse(line)
+      expect(allowedDiagnostics).toContainEqual({
+        level: diagnostic.level, module: diagnostic.module, action: diagnostic.action,
+        msg: diagnostic.msg, error: diagnostic.error,
+      })
+      expect(sessions.map(session => session.runId)).toContain(diagnostic.runId)
+      if (diagnostic.module === 'DiscoveryRun') {
+        expect(sessions.map(session => ({ runId: session.runId, sessionId: session.id }))).toContainEqual({
+          runId: diagnostic.runId, sessionId: diagnostic.sessionId,
+        })
+      }
+    }
+  }
 
   it('discover run --icp-angle starts one session per angle and emits a JSON array', async () => {
     const result = await invokeCli([
@@ -493,8 +429,6 @@ describe('discover CLI commands', () => {
     ])
     expect(db.select().from(discoverySessions).all()).toHaveLength(1)
   })
-
-
 })
 
 type NativeDiscoveryRequest = {

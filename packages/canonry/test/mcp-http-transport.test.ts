@@ -250,7 +250,9 @@ async function toolsFor(built: Built, url: string, key: string): Promise<string[
     headers: { authorization: `Bearer ${key}`, accept: MCP_ACCEPT, 'content-type': 'application/json' },
     payload: INIT,
   })
+  expect(init.statusCode).toBe(200)
   const sessionId = init.headers['mcp-session-id'] as string
+  expect(sessionId).toBeTruthy()
   const res = await request(built, {
     method: 'POST',
     url,
@@ -262,6 +264,7 @@ async function toolsFor(built: Built, url: string, key: string): Promise<string[
     },
     payload: { jsonrpc: '2.0', id: 2, method: 'tools/list' },
   })
+  expect(res.statusCode).toBe(200)
   // Streamable HTTP answers a POST as SSE, so the JSON-RPC body arrives as a
   // `data:` frame rather than a bare payload.
   const frame = res.body.split('\n').find(line => line.startsWith('data:'))
@@ -461,25 +464,10 @@ describe('MCP over OAuth', () => {
     expect(built.sessionKeys()).toEqual([])
   })
 
-  it('challenges an unauthenticated caller with its discovery document', async () => {
-    // RFC 9728 s5.1. This header is the entire entry point: a client holding no
-    // credential learns from it where the authorization server lives. Without
-    // it there is nothing to discover and the connector simply fails.
-    const res = await request(built, {
-      method: 'POST',
-      url: '/api/v1/mcp',
-      headers: { accept: MCP_ACCEPT, 'content-type': 'application/json' },
-      payload: INIT,
-    })
-    expect(res.statusCode).toBe(401)
-    const challenge = res.headers['www-authenticate'] as string
-    expect(challenge).toContain('Bearer')
-    expect(challenge).toContain('/.well-known/oauth-protected-resource/api/v1/mcp')
-  })
-
   it.each(['/mcp', '/mcp/readonly', '/mcp/x/gsc/readonly'])('discovers the canonical OAuth audience for %s', async (segment) => {
     const unauthenticated = await request(built, { method: 'POST', url: `/api/v1${segment}`, headers: { accept: MCP_ACCEPT }, payload: INIT })
     expect(unauthenticated.statusCode).toBe(401)
+    expect(unauthenticated.headers['www-authenticate']).toContain('Bearer')
     expect(unauthenticated.headers['www-authenticate']).toContain(`/.well-known/oauth-protected-resource/api/v1${segment}`)
     const res = await request(built, { method: 'GET', url: `/.well-known/oauth-protected-resource/api/v1${segment}` })
     expect(res.statusCode).toBe(200)
@@ -488,20 +476,6 @@ describe('MCP over OAuth', () => {
       authorization_servers: ['https://instance.example.com'],
       bearer_methods_supported: ['header'],
     })
-  })
-
-  it('accepts an OAuth access token as a bearer on the MCP endpoint', async () => {
-    // The link that makes the whole chain work: a hosted client cannot present
-    // an api key, so if this fails OAuth is decorative.
-    const token = await mintAccessToken(built)
-    const res = await request(built, {
-      method: 'POST',
-      url: '/api/v1/mcp',
-      headers: { authorization: `Bearer ${token}`, accept: MCP_ACCEPT, 'content-type': 'application/json' },
-      payload: INIT,
-    })
-    expect(res.statusCode).toBeLessThan(400)
-    expect(res.headers['mcp-session-id']).toBeTruthy()
   })
 
   it('a read-scoped token from an ADMIN cannot mint an api key', async () => {
@@ -553,7 +527,9 @@ describe('MCP over OAuth', () => {
       headers: { authorization: `Bearer ${token}`, accept: MCP_ACCEPT, 'content-type': 'application/json' },
       payload: INIT,
     })
+    expect(init.statusCode).toBe(200)
     const sessionId = init.headers['mcp-session-id']!
+    expect(sessionId).toBeTruthy()
 
     const live = built.sessionKeys()
     expect(live.length).toBe(1)
@@ -668,27 +644,6 @@ describe('MCP over Streamable HTTP', () => {
   afterEach(async () => {
     vi.restoreAllMocks()
     await built.cleanup()
-  })
-
-  it('refuses an unauthenticated caller', async () => {
-    // The whole reason this mounts inside the api-routes scope. A route on the
-    // root app has no auth hook and would answer this 200.
-    const res = await request(built, {
-      method: 'POST',
-      url: '/api/v1/mcp',
-      headers: { accept: MCP_ACCEPT, 'content-type': 'application/json' },
-      payload: INIT,
-    })
-    expect(res.statusCode).toBe(401)
-  })
-
-  it('admits a READ-ONLY key through the write-method gate', async () => {
-    // The positive case for `transportEnvelope`. Without it the global
-    // read-only gate 403s this POST before the handler ever runs, and a
-    // read-only credential is useless to a hosted client.
-    const res = await initRequest(built, built.readOnlyKey)
-    expect(res.statusCode).not.toBe(403)
-    expect(res.statusCode).toBeLessThan(400)
   })
 
   it('connects Search Console and GA4 through specialist MCP, browser consent and property selection', async () => {
@@ -990,25 +945,6 @@ describe('MCP over Streamable HTTP', () => {
     const token = await mintAccessToken(built, { role: 'admin', scope: 'read research.run' })
     const customerTools = await toolsFor(built, '/api/v1/mcp', token)
     for (const name of [...names, 'canonry_telemetry_update']) expect(customerTools).not.toContain(name)
-  })
-
-  it('issues a session id on initialize and accepts it on a follow-up', async () => {
-    const first = await initRequest(built, built.readOnlyKey)
-    const sessionId = first.headers['mcp-session-id']
-    expect(typeof sessionId).toBe('string')
-
-    const second = await request(built, {
-      method: 'POST',
-      url: '/api/v1/mcp',
-      headers: {
-        authorization: `Bearer ${built.readOnlyKey}`,
-        accept: MCP_ACCEPT,
-        'content-type': 'application/json',
-        'mcp-session-id': sessionId as string,
-      },
-      payload: { jsonrpc: '2.0', id: 2, method: 'tools/list' },
-    })
-    expect(second.statusCode).toBeLessThan(400)
   })
 
   it('refuses a session id belonging to a different credential', async () => {

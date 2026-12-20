@@ -1,10 +1,7 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { asc, eq } from 'drizzle-orm'
-import { describe, expect, it, onTestFinished } from 'vitest'
-import { createTestDatabase } from '../../db/test/fixture.js'
+import { describe, expect, it } from 'vitest'
+import { createSchemaFixture } from '../../db/test/fixture.js'
 import {
   createClient,
   projects,
@@ -20,9 +17,7 @@ import { classifySiteCrawlTemplateLinks } from '../src/site-crawl-template-links
 const NAV_TARGETS = ['services', 'pricing', 'about', 'contact'] as const
 
 function freshDb() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-template-links-'))
-  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
-  onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
+  const db = createSchemaFixture()
   return db
 }
 

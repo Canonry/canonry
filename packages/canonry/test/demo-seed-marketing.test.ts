@@ -1,7 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { projects, type DatabaseClient } from '@canonry/canonry-db'
@@ -11,19 +8,17 @@ import { seedDemoSignals } from '../src/demo/seed-signals.js'
 import { seedDemoMarketing } from '../src/demo/seed-marketing.js'
 import { demoReadOptions } from '../src/demo/stores.js'
 
-let tmpDir: string
 let db: DatabaseClient
 const context = createDemoSeedContext(new Date('2026-09-09T12:00:00.000Z'))
 
 beforeEach(() => {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-demo-marketing-'))
-  db = createTestDatabase(path.join(tmpDir, 'demo.db'))
+  db = createTestDatabase()
   for (const project of [context.simple, context.portfolio]) {
     db.insert(projects).values({ id: project.id, name: project.name, displayName: project.displayName, canonicalDomain: project.domain, country: 'US', language: 'en', createdAt: context.now.toISOString(), updatedAt: context.now.toISOString() }).run()
   }
 })
 
-afterEach(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
+afterEach(() => db.$client.close())
 
 describe('seedDemoMarketing', () => {
   it('makes stored Google Ads, GTM integrity, and GBP summary reads nonempty without live providers', async () => {

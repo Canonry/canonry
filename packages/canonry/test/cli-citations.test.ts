@@ -1,13 +1,8 @@
-import { describe, it, beforeEach, afterEach, expect, vi } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import type { CitationVisibilityResponse } from '@canonry/canonry-contracts'
-import os from 'node:os'
-import fs from 'node:fs'
-import path from 'node:path'
 import crypto from 'node:crypto'
-import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
-  apiKeys,
+  type DatabaseClient,
   projects,
   queries,
   competitors,
@@ -15,11 +10,11 @@ import {
   querySnapshots,
 } from '@canonry/canonry-db'
 
-import { createServer } from '../src/server.js'
+import { startServer } from './helpers/cli-server.js'
 import { ApiClient } from '../src/client.js'
 import { showCitationVisibility } from '../src/commands/citations.js'
 
-function seedProject(db: ReturnType<typeof createClient>): { projectId: string; runId: string } {
+function seedProject(db: DatabaseClient): { projectId: string; runId: string } {
   const projectId = crypto.randomUUID()
   const now = new Date().toISOString()
   db.insert(projects).values({
@@ -77,70 +72,14 @@ function seedProject(db: ReturnType<typeof createClient>): { projectId: string; 
 }
 
 describe('citation visibility CLI + parity', () => {
-  let tmpDir: string
-  let origConfigDir: string | undefined
-  let close: () => Promise<void>
   let client: ApiClient
-  let db: ReturnType<typeof createClient>
+  let db: DatabaseClient
 
-  beforeEach(async () => {
-    tmpDir = path.join(os.tmpdir(), `canonry-citations-test-${crypto.randomUUID()}`)
-    fs.mkdirSync(tmpDir, { recursive: true })
-    origConfigDir = process.env.CANONRY_CONFIG_DIR
-    process.env.CANONRY_CONFIG_DIR = tmpDir
-
-    const dbPath = path.join(tmpDir, 'data.db')
-    const configPath = path.join(tmpDir, 'config.yaml')
-    db = createTestDatabase(dbPath)
-
-    const apiKeyPlain = `cnry_${crypto.randomBytes(16).toString('hex')}`
-    const hashed = crypto.createHash('sha256').update(apiKeyPlain).digest('hex')
-    db.insert(apiKeys).values({
-      id: crypto.randomUUID(),
-      name: 'test',
-      keyHash: hashed,
-      keyPrefix: apiKeyPlain.slice(0, 8),
-      createdAt: new Date().toISOString(),
-    }).run()
-
-    const config = {
-      apiUrl: 'http://localhost:0',
-      database: dbPath,
-      apiKey: apiKeyPlain,
-      providers: { gemini: { apiKey: 'test-key' } },
-    }
-    fs.writeFileSync(configPath, JSON.stringify(config), 'utf-8')
-
-    const app = await createServer({
-      config: config as Parameters<typeof createServer>[0]['config'],
-      db,
-      logger: false,
-    })
-    await app.listen({ host: '127.0.0.1', port: 0 })
-
-    const addr = app.server.address()
-    const port = typeof addr === 'object' && addr ? addr.port : 0
-    const serverUrl = `http://127.0.0.1:${port}`
-
-    config.apiUrl = serverUrl
-    fs.writeFileSync(configPath, JSON.stringify(config), 'utf-8')
-
-    close = () => app.close()
-    client = new ApiClient(serverUrl, apiKeyPlain)
-
+  startServer(context => {
+    client = context.client
+    db = context.db
     seedProject(db)
-  })
-
-  afterEach(async () => {
-    await close()
-    db.$client.close()
-    if (origConfigDir === undefined) {
-      delete process.env.CANONRY_CONFIG_DIR
-    } else {
-      process.env.CANONRY_CONFIG_DIR = origConfigDir
-    }
-    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true })
-  })
+  }, { providers: { gemini: { apiKey: 'test-key' } } })
 
   function captureStdout(fn: () => Promise<void>): Promise<string> {
     const logs: string[] = []
@@ -150,15 +89,6 @@ describe('citation visibility CLI + parity', () => {
       console.log = orig
     }).then(() => logs.join('\n'))
   }
-
-  it('--format json outputs the response as parseable JSON', async () => {
-    const out = await captureStdout(() => showCitationVisibility('example', { format: 'json' }))
-    const parsed = JSON.parse(out)
-    expect(parsed.status).toBe('ready')
-    expect(parsed.summary.providersConfigured).toBe(2)
-    expect(parsed.byQuery).toHaveLength(2)
-    expect(parsed.competitorGaps).toHaveLength(1)
-  })
 
   it('human output includes both headlines, cross-tab buckets, and the per-query table', async () => {
     const out = await captureStdout(() => showCitationVisibility('example', {}))
@@ -223,24 +153,20 @@ describe('citation visibility CLI + parity', () => {
     }
   })
 
-  describe.each(['json', 'jsonl'])('--format %s', format => {
-    it('matches the complete API response', async () => {
-      const apiResponse = await client.getCitationVisibility('example')
-      const cliOut = await captureStdout(() => showCitationVisibility('example', { format }))
-      expect(JSON.parse(cliOut)).toEqual(apiResponse)
-    })
-
-    it.each(['no-queries', 'no-runs-yet'])('preserves the %s response', async reason => {
-      if (reason === 'no-queries') {
-        db.delete(queries).run()
-      } else {
-        db.delete(querySnapshots).run()
-      }
-      const apiResponse = await client.getCitationVisibility('example')
-      expect(apiResponse.status).toBe('no-data')
-      expect(apiResponse.reason).toBe(reason)
-      const cliOut = await captureStdout(() => showCitationVisibility('example', { format }))
-      expect(JSON.parse(cliOut)).toEqual(apiResponse)
-    })
+  it.each(['ready', 'no-queries', 'no-runs-yet'])('preserves the %s API response in JSON and JSONL', async state => {
+    if (state === 'no-queries') db.delete(queries).run()
+    if (state === 'no-runs-yet') db.delete(querySnapshots).run()
+    const response = await client.getCitationVisibility('example')
+    if (state === 'ready') {
+      expect(response).toMatchObject({ status: 'ready', summary: { providersConfigured: 2 } })
+      expect(response.byQuery).toHaveLength(2)
+      expect(response.competitorGaps).toHaveLength(1)
+    } else {
+      expect(response).toMatchObject({ status: 'no-data', reason: state })
+    }
+    for (const format of ['json', 'jsonl']) {
+      const output = await captureStdout(() => showCitationVisibility('example', { format }))
+      expect(JSON.parse(output), format).toEqual(response)
+    }
   })
 })

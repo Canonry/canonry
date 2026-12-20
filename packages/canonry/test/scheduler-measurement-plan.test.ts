@@ -1,8 +1,5 @@
-import { expect, onTestFinished, test } from 'vitest'
+import { expect, test } from 'vitest'
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import {
   canonicalMeasurementPlanJson,
@@ -10,7 +7,7 @@ import {
   parseMeasurementRunManifestV1,
   type LocationContext,
 } from '@canonry/canonry-contracts'
-import { createTestDatabase } from '../../db/test/fixture.js'
+import { createSchemaFixture } from '../../db/test/fixture.js'
 import {
   createClient,
   measurementPlans,
@@ -30,9 +27,7 @@ const NORTH: LocationContext = { label: 'north-city', city: 'North City', region
  * "empty project list means every configured provider" rule.
  */
 function harness(projectProviders: string[], runnable: string[]) {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-sched-plan-'))
-  onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  const db = createSchemaFixture()
 
   const now = '2026-08-02T00:00:00.000Z'
   const projectId = crypto.randomUUID()

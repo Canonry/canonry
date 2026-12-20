@@ -1,7 +1,4 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import fs from 'node:fs'
-import path from 'node:path'
-import os from 'node:os'
 import crypto from 'node:crypto'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { createClient, gscSearchData, gscUrlInspections, gscCoverageSnapshots, projects, runs, siteAuditPages, siteAuditSnapshots, siteCrawlAttempts, siteCrawlPages, siteCrawlSnapshots } from '@canonry/canonry-db'
@@ -21,13 +18,11 @@ import { writeCoverageSnapshot } from '../src/gsc-coverage-snapshot.js'
  * appears when they run in sequence, which is exactly how they run.
  */
 describe('coverage snapshot has a single writer', () => {
-  let tmpDir: string
   let db: ReturnType<typeof createClient>
   const projectId = 'proj-cov'
 
   beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsc-cov-'))
-    db = createTestDatabase(path.join(tmpDir, 'test.db'))
+    db = createTestDatabase()
 
     const now = new Date().toISOString()
     db.insert(projects).values({
@@ -57,7 +52,7 @@ describe('coverage snapshot has a single writer', () => {
   })
 
   afterEach(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true })
+    db.$client.close()
   })
 
   function snapshot() {

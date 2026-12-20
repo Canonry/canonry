@@ -1,14 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import os from 'node:os'
+import { describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { eq } from 'drizzle-orm'
-import { createTestDatabase } from '../../db/test/fixture.js'
-import { apiKeys, projects, queries, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
+import { projects, queries, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
 import type { QueryTopicListDto, VisibilityStatsDto } from '@canonry/canonry-contracts'
-import { createServer } from '../src/server.js'
-import { ApiClient } from '../src/client.js'
+import { startServer } from './helpers/cli-server.js'
+import type { ApiClient } from '../src/client.js'
 import { invokeCli } from './cli-test-utils.js'
 
 // `canonry topics` and `canonry visibility-stats --by topic` against a real
@@ -18,53 +16,15 @@ const QUERIES = ['teeth whitening cost', 'emergency dentist', 'Harbor Dental rev
 
 describe('topics CLI', () => {
   let tmpDir: string
-  let origConfigDir: string | undefined
-  let origTelemetryDisabled: string | undefined
   let client: ApiClient
   let db: DatabaseClient
-  let close: () => Promise<void>
 
-  beforeEach(async () => {
-    tmpDir = path.join(os.tmpdir(), `canonry-topics-cli-${crypto.randomUUID()}`)
-    fs.mkdirSync(tmpDir, { recursive: true })
-    origConfigDir = process.env.CANONRY_CONFIG_DIR
-    origTelemetryDisabled = process.env.CANONRY_TELEMETRY_DISABLED
-    process.env.CANONRY_CONFIG_DIR = tmpDir
-    process.env.CANONRY_TELEMETRY_DISABLED = '1'
-
-    const dbPath = path.join(tmpDir, 'data.db')
-    const configPath = path.join(tmpDir, 'config.yaml')
-    db = createTestDatabase(dbPath)
-    const apiKeyPlain = `cnry_${crypto.randomBytes(16).toString('hex')}`
-    db.insert(apiKeys).values({
-      id: crypto.randomUUID(),
-      name: 'test',
-      keyHash: crypto.createHash('sha256').update(apiKeyPlain).digest('hex'),
-      keyPrefix: apiKeyPlain.slice(0, 8),
-      createdAt: new Date().toISOString(),
-    }).run()
-    const config = { apiUrl: 'http://localhost:0', database: dbPath, apiKey: apiKeyPlain, providers: {} }
-    fs.writeFileSync(configPath, JSON.stringify(config), 'utf-8')
-
-    const app = await createServer({ config: config as Parameters<typeof createServer>[0]['config'], db, logger: false })
-    await app.listen({ host: '127.0.0.1', port: 0 })
-    const addr = app.server.address()
-    const port = typeof addr === 'object' && addr ? addr.port : 0
-    config.apiUrl = `http://127.0.0.1:${port}`
-    fs.writeFileSync(configPath, JSON.stringify(config), 'utf-8')
-    close = () => app.close()
-    client = new ApiClient(config.apiUrl, apiKeyPlain)
+  startServer(async context => {
+    client = context.client
+    db = context.db
+    tmpDir = context.dir
     await client.putProject('harbor', { displayName: 'Harbor Dental', canonicalDomain: 'harbor-dental.example', country: 'US', language: 'en' })
     await client.appendQueries('harbor', QUERIES)
-  })
-
-  afterEach(async () => {
-    await close()
-    if (origConfigDir === undefined) delete process.env.CANONRY_CONFIG_DIR
-    else process.env.CANONRY_CONFIG_DIR = origConfigDir
-    if (origTelemetryDisabled === undefined) delete process.env.CANONRY_TELEMETRY_DISABLED
-    else process.env.CANONRY_TELEMETRY_DISABLED = origTelemetryDisabled
-    fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
   function seedRun(answers: Array<{ query: string; provider: string; cited: boolean; mentioned: boolean | null }>): void {

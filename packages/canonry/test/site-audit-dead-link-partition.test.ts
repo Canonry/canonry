@@ -1,7 +1,4 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTestDatabase } from '../../db/test/fixture.js'
@@ -148,13 +145,11 @@ async function emitGraph(
 }
 
 describe('site audit persists broken links and unfetchable links as different things', () => {
-  let tmpDir: string
   let db: ReturnType<typeof createClient>
   let projectId: string
 
   beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-dead-link-partition-'))
-    db = createTestDatabase(path.join(tmpDir, 'test.db'))
+    db = createTestDatabase()
     projectId = crypto.randomUUID()
     db.insert(projects).values({
       id: projectId, name: 'p', displayName: 'P', canonicalDomain: 'example.com', country: 'US', language: 'en',
@@ -163,7 +158,7 @@ describe('site audit persists broken links and unfetchable links as different th
     vi.mocked(runSiteCrawl).mockReset()
   })
 
-  afterEach(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
+  afterEach(() => db.$client.close())
 
   function seedRun(): string {
     const id = crypto.randomUUID()

@@ -191,7 +191,7 @@ describe('content CLI commands + CLI/API parity', () => {
     client = context.client
     db = context.db
     seeded = seedProject(db)
-  }, { gemini: { apiKey: 'test-key' } })
+  }, { providers: { gemini: { apiKey: 'test-key' } } })
 
   it('reads a saved explanation and never generates a brief on a cache miss in stored-only mode', async () => {
     const saved = {

@@ -1,9 +1,6 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
-import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { createTestDatabase } from '../../db/test/fixture.js'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createSchemaFixture } from '../../db/test/fixture.js'
 import {
   competitors,
   createClient,
@@ -22,10 +19,7 @@ vi.mock('../src/telemetry.js', () => ({ trackEvent }))
 beforeEach(() => trackEvent.mockReset())
 
 function setup(): { db: ReturnType<typeof createClient>; projectId: string; sessionId: string; runId: string } {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-disc-run-'))
-  onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  const dbPath = path.join(tmpDir, 'test.db')
-  const db = createTestDatabase(dbPath)
+  const db = createSchemaFixture()
 
   const projectId = crypto.randomUUID()
   const now = new Date().toISOString()

@@ -1,10 +1,7 @@
-import { test, expect, onTestFinished, vi } from 'vitest'
+import { test, expect, vi } from 'vitest'
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { eq } from 'drizzle-orm'
-import { createTestDatabase } from '../../db/test/fixture.js'
+import { createSchemaFixture } from '../../db/test/fixture.js'
 import { notifications, projects, runs, siteCrawlAttempts, siteCrawlPages, siteCrawlSnapshots, siteHealthNotifyState } from '@canonry/canonry-db'
 import type { SiteHealthIssueWebhookPayload } from '@canonry/canonry-contracts'
 import { Notifier } from '../src/notifier.js'
@@ -17,9 +14,7 @@ const NO_DESCRIPTION: Defect = { id: 'missing-meta-description', severity: 'warn
 const site = 'https://harborline.example.com'
 
 function harness(events: string[] = ['site-health.issue.new']) {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cnry-site-health-alerts-'))
-  onTestFinished(() => fs.rmSync(tmp, { recursive: true, force: true }))
-  const db = createTestDatabase(path.join(tmp, 'test.db'))
+  const db = createSchemaFixture()
   const now = new Date().toISOString()
   const projectId = crypto.randomUUID()
   db.insert(projects).values({

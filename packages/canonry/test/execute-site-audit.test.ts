@@ -201,13 +201,11 @@ describe('clampSiteAuditLimit', () => {
 })
 
 describe('executeSiteAudit', () => {
-  let tmpDir: string
   let db: ReturnType<typeof createClient>
   let projectId: string
 
   beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-exec-site-audit-'))
-    db = createTestDatabase(path.join(tmpDir, 'test.db'))
+    db = createTestDatabase()
     projectId = crypto.randomUUID()
     db.insert(projects).values({
       id: projectId, name: 'p', displayName: 'P', canonicalDomain: 'example.com', country: 'US', language: 'en', providers: [], locations: [],
@@ -223,7 +221,7 @@ describe('executeSiteAudit', () => {
 
   afterEach(() => {
     vi.useRealTimers()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
+    db.$client.close()
   })
 
   function seedRun(): string {

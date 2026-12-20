@@ -1,9 +1,6 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { and, eq } from 'drizzle-orm'
-import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   noProvider,
   parseRunError,
@@ -14,7 +11,7 @@ import {
   type RawQueryResult,
   type TrackedQueryInput,
 } from '@canonry/canonry-contracts'
-import { createTestDatabase } from '../../db/test/fixture.js'
+import { createSchemaFixture } from '../../db/test/fixture.js'
 import { projects, queries, querySnapshots, runs, sentimentCompletionReceipts, usageCounters, type DatabaseClient } from '@canonry/canonry-db'
 import { JobRunner, type RunFinalization } from '../src/job-runner.js'
 import { ProviderRegistry } from '../src/provider-registry.js'
@@ -35,9 +32,7 @@ beforeEach(() => {
 const events = (name: string) => telemetry.trackEvent.mock.calls.filter(([event]) => event === name)
 
 function seed(status: 'queued' | 'running' | 'cancelled', queryCount = 1) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-finalize-'))
-  onTestFinished(() => fs.rmSync(dir, { recursive: true, force: true }))
-  const db = createTestDatabase(path.join(dir, 'test.db'))
+  const db = createSchemaFixture()
   const now = new Date().toISOString()
   const projectId = crypto.randomUUID()
   const runId = crypto.randomUUID()

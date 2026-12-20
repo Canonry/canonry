@@ -1,7 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { eq } from 'drizzle-orm'
 import Fastify from 'fastify'
 import { RunKinds, runKindSchema } from '@canonry/canonry-contracts'
@@ -33,13 +30,11 @@ import { seedDemoSignals } from '../src/demo/seed-signals.js'
 import { demoReadOptions } from '../src/demo/stores.js'
 import { createDemoSeedContext } from '../src/demo/types.js'
 
-let tmpDir: string
 let db: DatabaseClient
 const context = createDemoSeedContext(new Date('2026-09-09T12:00:00.000Z'))
 
-beforeEach(() => {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-demo-signals-'))
-  db = createTestDatabase(path.join(tmpDir, 'demo.db'))
+beforeAll(async () => {
+  db = createTestDatabase()
   const now = context.now.toISOString()
   for (const project of [context.simple, context.portfolio]) {
     db.insert(projects).values({
@@ -53,13 +48,13 @@ beforeEach(() => {
       updatedAt: now,
     }).run()
   }
+  await seedDemoSignals(db, context)
 })
 
-afterEach(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
+afterAll(() => { db.$client.close() })
 
 describe('seedDemoSignals', () => {
-  it('stores valid jobs and attributes each integration snapshot to its own refresh job', async () => {
-    await seedDemoSignals(db, context)
+  it('stores valid jobs and attributes each integration snapshot to its own refresh job', () => {
     const jobs = db.select().from(runs).all()
     for (const job of jobs) expect(() => runKindSchema.parse(job.kind), job.id).not.toThrow()
     const jobsById = new Map(jobs.map(job => [job.id, job]))
@@ -80,7 +75,6 @@ describe('seedDemoSignals', () => {
   })
 
   it('stores broad synthetic signals and serves them through representative read routes', async () => {
-    await seedDemoSignals(db, context)
 
     for (const project of [context.simple, context.portfolio]) {
       const where = eq(gscDailyTotals.projectId, project.id)
@@ -94,7 +88,13 @@ describe('seedDemoSignals', () => {
       expect(db.select().from(siteCrawlSnapshots).where(eq(siteCrawlSnapshots.projectId, project.id)).get()?.complete).toBe(true)
       expect(db.select().from(siteCrawlGraphNodes).where(eq(siteCrawlGraphNodes.projectId, project.id)).all().length).toBeGreaterThan(2)
       expect(db.select().from(siteCrawlFindings).where(eq(siteCrawlFindings.projectId, project.id)).all().length).toBeGreaterThan(1)
-      expect(db.select().from(gbpLocations).where(eq(gbpLocations.projectId, project.id)).all()).toHaveLength(1)
+      const categories = db.select().from(gbpLocations).where(eq(gbpLocations.projectId, project.id)).all()
+      const campaign = db.select().from(adsCampaigns).where(eq(adsCampaigns.projectId, project.id)).get()?.name
+      expect(categories.map(row => row.primaryCategoryDisplayName)).toEqual([
+        project === context.simple ? 'Roofing contractor' : 'Resort hotel',
+      ])
+      expect(campaign).toMatch(project === context.simple ? /roof/i : /resort/i)
+      if (project === context.simple) expect(campaign).not.toMatch(/travel|resort/i)
       expect(db.select().from(backlinkSummaries).where(eq(backlinkSummaries.projectId, project.id)).all()).toHaveLength(1)
       expect(db.select().from(adsInsightsDaily).where(eq(adsInsightsDaily.projectId, project.id)).all().length).toBeGreaterThan(2)
       expect(db.select().from(conversionTrackingContracts).where(eq(conversionTrackingContracts.projectId, project.id)).all()).toHaveLength(1)
@@ -165,16 +165,5 @@ describe('seedDemoSignals', () => {
     } finally {
       await app.close()
     }
-  })
-
-  it('names each project listing category and campaign for its own line of business', async () => {
-    await seedDemoSignals(db, context)
-    const category = (projectId: string) => db.select().from(gbpLocations).where(eq(gbpLocations.projectId, projectId)).get()?.primaryCategoryDisplayName
-    const campaign = (projectId: string) => db.select().from(adsCampaigns).where(eq(adsCampaigns.projectId, projectId)).get()?.name
-    expect(category(context.simple.id)).toBe('Roofing contractor')
-    expect(campaign(context.simple.id)).toMatch(/roof/i)
-    expect(campaign(context.simple.id)).not.toMatch(/travel|resort/i)
-    expect(category(context.portfolio.id)).toBe('Resort hotel')
-    expect(campaign(context.portfolio.id)).toMatch(/resort/i)
   })
 })

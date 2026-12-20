@@ -1,20 +1,9 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
-import { describe, it, expect, onTestFinished } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import { eq } from 'drizzle-orm'
-import { createTestDatabase } from '../../db/test/fixture.js'
+import { createSchemaFixture } from '../../db/test/fixture.js'
 import { createClient, projects, runs, queries, competitors, querySnapshots, insights, healthSnapshots } from '@canonry/canonry-db'
 import { IntelligenceService } from '../src/intelligence-service.js'
-
-function createTempDb(prefix: string) {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
-  onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  const dbPath = path.join(tmpDir, 'test.db')
-  const db = createTestDatabase(dbPath)
-  return { db, tmpDir }
-}
 
 function seedProject(db: ReturnType<typeof createClient>) {
   const now = new Date().toISOString()
@@ -98,7 +87,7 @@ function seedSnapshot(
 describe('IntelligenceService', () => {
   describe('analyzeAndPersist', () => {
     it('threads answerMentioned from query_snapshots → computeHealth → persisted mention columns', () => {
-      const { db } = createTempDb('intel-mention-')
+      const db = createSchemaFixture()
       const projectId = seedProject(db)
       const q1 = seedQuery(db, projectId, 'roof repair')
       const q2 = seedQuery(db, projectId, 'metal roofing')
@@ -144,7 +133,7 @@ describe('IntelligenceService', () => {
     // about citation, so they raise no citation insight and leave health's
     // cited rate, while a measured engine beside them still counts.
     it('raises no citation insight from answers without sources and persists their health as not measured', () => {
-      const { db } = createTempDb('intel-not-measured-')
+      const db = createSchemaFixture()
       const projectId = seedProject(db)
       const k1 = seedQuery(db, projectId, 'k1') // Local only, then Gemini cites it
       const k2 = seedQuery(db, projectId, 'k2') // Local only, every run
@@ -192,7 +181,7 @@ describe('IntelligenceService', () => {
     })
 
     it('never counts a null answerMentioned (legacy snapshot) as mentioned', () => {
-      const { db } = createTempDb('intel-mention-null-')
+      const db = createSchemaFixture()
       const projectId = seedProject(db)
       const q1 = seedQuery(db, projectId, 'q1')
       const q2 = seedQuery(db, projectId, 'q2')
@@ -214,7 +203,7 @@ describe('IntelligenceService', () => {
     })
 
     it('returns null when run has no snapshots', () => {
-      const { db } = createTempDb('intel-empty-')
+      const db = createSchemaFixture()
       const projectId = seedProject(db)
       const runId = seedRun(db, projectId, 'completed')
 
@@ -230,7 +219,7 @@ describe('IntelligenceService', () => {
       // "not in the recent completed list", which coupled eligibility to
       // whether the run happened to be one of the 5 newest rows — the
       // coupling that refused whole arms of a 6+ location fan-out.)
-      const { db } = createTempDb('intel-ineligible-')
+      const db = createSchemaFixture()
       const projectId = seedProject(db)
       const queryId = seedQuery(db, projectId, 'roof repair')
       const service = new IntelligenceService(db)
@@ -269,7 +258,7 @@ describe('IntelligenceService', () => {
     })
 
     it('is idempotent — reprocessing preserves dismissed and active states', () => {
-      const { db } = createTempDb('intel-idempotent-')
+      const db = createSchemaFixture()
       const projectId = seedProject(db)
       const queryId = seedQuery(db, projectId, 'best roofing')
       const activeQueryId = seedQuery(db, projectId, 'roof repair')
@@ -308,7 +297,7 @@ describe('IntelligenceService', () => {
     })
 
     it('does not produce false gain insights on first run', () => {
-      const { db } = createTempDb('intel-first-run-')
+      const db = createSchemaFixture()
       const projectId = seedProject(db)
       const queryId = seedQuery(db, projectId, 'roof repair')
       const runId = seedRun(db, projectId, 'completed')
@@ -341,7 +330,7 @@ describe('IntelligenceService', () => {
     // mentioned if either answer was, so no loss is reported for a query the
     // run cited, and the pair counts once.
     it('reads a run that answered two merged spellings as one answer per query and engine', () => {
-      const { db } = createTempDb('intel-merged-spellings-')
+      const db = createSchemaFixture()
       const projectId = seedProject(db)
       const kept = seedQuery(db, projectId, 'roof coating')
       const run1 = seedRun(db, projectId, 'completed', '2024-01-01T00:00:00Z')
@@ -358,7 +347,7 @@ describe('IntelligenceService', () => {
     })
 
     it('counts a shared host as a competitor only on the query citing another repository too', () => {
-      const { db } = createTempDb('intel-shared-host-')
+      const db = createSchemaFixture()
       const projectId = seedProject(db)
       const repo = 'github.com/Canonry/canonry'
       db.update(projects).set({ ownedUrlPrefixes: [repo] }).run()
@@ -379,7 +368,7 @@ describe('IntelligenceService', () => {
     })
 
     it.each(['current', 'removed'])('labels a lost GitHub citation with the %s prefix from resolved pages', state => {
-      const { db } = createTempDb('intel-prefix-label-')
+      const db = createSchemaFixture()
       const projectId = seedProject(db)
       const ownedUrlPrefixes = ['github.com/Canonry/canonry']
       db.update(projects).set({ ownedUrlPrefixes: state === 'current' ? ownedUrlPrefixes : ['github.com/other/tool'] }).run()
@@ -396,7 +385,7 @@ describe('IntelligenceService', () => {
     })
 
     it('labels a regression with the project domain, not a co-cited competitor', () => {
-      const { db } = createTempDb('intel-regression-label-')
+      const db = createSchemaFixture()
       const projectId = seedProject(db) // canonicalDomain: example.com
 
       const queryId = seedQuery(db, projectId, 'roof repair phoenix')
@@ -437,7 +426,7 @@ describe('IntelligenceService', () => {
     })
 
     it('labels a gain with the project domain, not a co-cited competitor', () => {
-      const { db } = createTempDb('intel-gain-label-')
+      const db = createSchemaFixture()
       const projectId = seedProject(db)
       const queryId = seedQuery(db, projectId, 'roof repair phoenix')
 
@@ -461,7 +450,7 @@ describe('IntelligenceService', () => {
     })
 
     it('leaves citationUrl undefined when the project was cited via grounding only', () => {
-      const { db } = createTempDb('intel-grounding-label-')
+      const db = createSchemaFixture()
       const projectId = seedProject(db)
       const queryId = seedQuery(db, projectId, 'roof repair phoenix')
 
@@ -482,7 +471,7 @@ describe('IntelligenceService', () => {
     })
 
     it('persists first-citation, provider-pickup, persistent-gap, and competitor signals', () => {
-      const { db } = createTempDb('intel-signals-')
+      const db = createSchemaFixture()
       const projectId = seedProject(db)
       // Seed competitor so competitor signals are detected
       db.insert(competitors).values({
@@ -584,7 +573,7 @@ describe('IntelligenceService', () => {
     })
 
     it('does not turn a competitor mention in legacy overlap into a citation cause or alert', () => {
-      const { db } = createTempDb('intel-mention-only-competitor-')
+      const db = createSchemaFixture()
       const projectId = seedProject(db)
       db.insert(competitors).values({
         id: crypto.randomUUID(),
@@ -610,7 +599,7 @@ describe('IntelligenceService', () => {
     })
 
     it('treats a tracked competitor in grounding evidence as a real citation alert', () => {
-      const { db } = createTempDb('intel-grounded-competitor-')
+      const db = createSchemaFixture()
       const projectId = seedProject(db)
       db.insert(competitors).values({
         id: crypto.randomUUID(),
@@ -641,7 +630,7 @@ describe('IntelligenceService', () => {
 
   describe('backfill', () => {
     it('processes runs in chronological order', () => {
-      const { db } = createTempDb('intel-backfill-')
+      const db = createSchemaFixture()
       const projectId = seedProject(db)
       const queryId = seedQuery(db, projectId, 'test query')
 
@@ -671,7 +660,7 @@ describe('IntelligenceService', () => {
     })
 
     it('--dry-run does not write insights or health snapshots, returns delta', () => {
-      const { db } = createTempDb('intel-backfill-dryrun-')
+      const db = createSchemaFixture()
       const projectId = seedProject(db)
       const queryId = seedQuery(db, projectId, 'test query')
       const run1 = seedRun(db, projectId, 'completed', '2024-01-01T00:00:00Z')
@@ -710,7 +699,7 @@ describe('IntelligenceService', () => {
     })
 
     it('non-dry-run result omits the dryRun + delta fields (backwards compat)', () => {
-      const { db } = createTempDb('intel-backfill-normal-')
+      const db = createSchemaFixture()
       const projectId = seedProject(db)
       const queryId = seedQuery(db, projectId, 'test query')
       const run1 = seedRun(db, projectId, 'completed', '2024-01-01T00:00:00Z')
@@ -723,7 +712,7 @@ describe('IntelligenceService', () => {
     })
 
     it('respects --from-run and --to-run range', () => {
-      const { db } = createTempDb('intel-backfill-range-')
+      const db = createSchemaFixture()
       const projectId = seedProject(db)
       const queryId = seedQuery(db, projectId, 'test query')
 
@@ -751,7 +740,7 @@ describe('IntelligenceService', () => {
       // want to re-process recent runs only — not walk the entire ~900-run
       // history of a long-lived project. The predecessor lookup still pulls
       // from the full history so transitions remain correct at the boundary.
-      const { db } = createTempDb('intel-backfill-since-')
+      const db = createSchemaFixture()
       const projectId = seedProject(db)
       const queryId = seedQuery(db, projectId, 'test query')
 
@@ -781,7 +770,7 @@ describe('IntelligenceService', () => {
     })
 
     it('--since accepts a YYYY-MM-DD date and treats it as midnight UTC', () => {
-      const { db } = createTempDb('intel-backfill-since-date-')
+      const db = createSchemaFixture()
       const projectId = seedProject(db)
       const queryId = seedQuery(db, projectId, 'test query')
       const before = seedRun(db, projectId, 'completed', '2024-01-31T23:59:59.999Z')
@@ -805,14 +794,14 @@ describe('IntelligenceService', () => {
     })
 
     it('throws a clear error when --since is not parseable as a date', () => {
-      const { db } = createTempDb('intel-backfill-bad-since-')
+      const db = createSchemaFixture()
       seedProject(db)
       const service = new IntelligenceService(db)
       expect(() => service.backfill('test-project', { since: 'not-a-date' })).toThrow(/since.*date/i)
     })
 
     it('--since combines with --to-run to bound the upper edge', () => {
-      const { db } = createTempDb('intel-backfill-since-toRun-')
+      const db = createSchemaFixture()
       const projectId = seedProject(db)
       const queryId = seedQuery(db, projectId, 'test query')
 
@@ -834,14 +823,14 @@ describe('IntelligenceService', () => {
     })
 
     it('throws for unknown project', () => {
-      const { db } = createTempDb('intel-backfill-404-')
+      const db = createSchemaFixture()
       const service = new IntelligenceService(db)
 
       expect(() => service.backfill('nonexistent')).toThrow('Project "nonexistent" not found')
     })
 
     it('throws for unknown run ID in range', () => {
-      const { db } = createTempDb('intel-backfill-bad-run-')
+      const db = createSchemaFixture()
       seedProject(db)
       const service = new IntelligenceService(db)
 
@@ -849,7 +838,7 @@ describe('IntelligenceService', () => {
     })
 
     it('skips runs with no snapshots', () => {
-      const { db } = createTempDb('intel-backfill-skip-')
+      const db = createSchemaFixture()
       const projectId = seedProject(db)
       seedRun(db, projectId, 'completed', '2024-01-01T00:00:00Z')
 
@@ -889,7 +878,7 @@ describe('IntelligenceService', () => {
     }
 
     it('does not manufacture first-citations when a sync run sits between two sweeps', () => {
-      const { db } = createTempDb('intel-kind-baseline-')
+      const db = createSchemaFixture()
       const projectId = seedProject(db)
       const q1 = seedQuery(db, projectId, 'roof repair')
       const q2 = seedQuery(db, projectId, 'metal roofing')
@@ -930,7 +919,7 @@ describe('IntelligenceService', () => {
     })
 
     it('never takes a spot check between two sweeps as the baseline or a history run', () => {
-      const { db } = createTempDb('intel-spot-check-baseline-')
+      const db = createSchemaFixture()
       const projectId = seedProject(db)
       const q1 = seedQuery(db, projectId, 'roof repair')
       const q2 = seedQuery(db, projectId, 'metal roofing')
@@ -968,7 +957,7 @@ describe('IntelligenceService', () => {
       // so `detectRegressions` finds nothing and a real loss is silently
       // dropped. The kind filter has to restore the true negative AND the
       // true positive.
-      const { db } = createTempDb('intel-kind-regression-')
+      const db = createSchemaFixture()
       const projectId = seedProject(db)
       const q1 = seedQuery(db, projectId, 'roof repair')
 
@@ -1003,7 +992,7 @@ describe('IntelligenceService', () => {
       // answer-visibility run with zero snapshots, and would anchor the same
       // false first-citations. The snapshot guard skips it to the last run
       // that actually measured.
-      const { db } = createTempDb('intel-empty-baseline-')
+      const db = createSchemaFixture()
       const projectId = seedProject(db)
       const q1 = seedQuery(db, projectId, 'roof repair')
 
@@ -1033,7 +1022,7 @@ describe('IntelligenceService', () => {
       // out of the row budget and the regression against it silently vanishes.
       // Six empties (> HISTORY_WINDOW_RUNS) sit between the baseline and the
       // current run and would consume the entire window.
-      const { db } = createTempDb('intel-empty-overflow-')
+      const db = createSchemaFixture()
       const projectId = seedProject(db)
       const q1 = seedQuery(db, projectId, 'roof repair')
 
@@ -1063,7 +1052,7 @@ describe('IntelligenceService', () => {
       // uncited streak, since detectPersistentGaps breaks on any run missing
       // the query. Three uncited sweeps interleaved with syncs is a real
       // 3-run gap and must be reported as one.
-      const { db } = createTempDb('intel-gap-window-')
+      const db = createSchemaFixture()
       const projectId = seedProject(db)
       const q1 = seedQuery(db, projectId, 'roof repair')
 
@@ -1095,7 +1084,7 @@ describe('IntelligenceService', () => {
     it('backfill draws baselines from sweeps only, so a reanalyze clears the false rows', () => {
       // The reanalyze path had the same defect, so re-running it would have
       // rewritten the same false insights it exists to clear.
-      const { db } = createTempDb('intel-backfill-kind-')
+      const db = createSchemaFixture()
       const projectId = seedProject(db)
       const q1 = seedQuery(db, projectId, 'roof repair')
 
@@ -1198,7 +1187,7 @@ describe('IntelligenceService', () => {
     // out of their own window entirely.
     for (const locationCount of [2, 3, 5, 8]) {
       it(`detects a real regression at ${locationCount} locations`, () => {
-        const { db } = createTempDb(`intel-fanout-reg-${locationCount}-`)
+        const db = createSchemaFixture()
         const { projectId, queryId } = seedFanOutProject(db, locationCount)
 
         const before = seedSweep(db, projectId, queryId, locationCount, 1, 'cited')
@@ -1227,7 +1216,7 @@ describe('IntelligenceService', () => {
       // was found only for a single-location project; at 2+ the window could
       // not hold the 3 same-location sweeps the threshold needs.
       for (const locationCount of [2, 3, 5, 8]) {
-        const { db } = createTempDb(`intel-fanout-gap-${locationCount}-`)
+        const db = createSchemaFixture()
         const { projectId, queryId } = seedFanOutProject(db, locationCount)
 
         let lastFirstArm = ''
@@ -1245,7 +1234,7 @@ describe('IntelligenceService', () => {
     it('never compares an arm against a sibling location', () => {
       // The invariant the window must not break: florida cited, michigan not,
       // in the SAME sweep. Neither is a transition of the other.
-      const { db } = createTempDb('intel-fanout-sibling-')
+      const db = createSchemaFixture()
       const { projectId, queryId } = seedFanOutProject(db, 3)
 
       const before = seedSweep(db, projectId, queryId, 3, 1, 'cited')
@@ -1299,7 +1288,7 @@ describe('IntelligenceService', () => {
       // The window is anchored at the run being analyzed, so re-running
       // analysis over an old run is correct rather than refused. Pre-fix the
       // run had to be among the 5 most recent rows to be analyzed at all.
-      const { db } = createTempDb('intel-anchor-')
+      const db = createSchemaFixture()
       const projectId = seedProject(db)
       const queryId = seedQuery(db, projectId, 'roof repair')
 
@@ -1338,7 +1327,7 @@ describe('IntelligenceService', () => {
   // nothing had changed: 6 false insights.
   describe('a partial baseline does not invent transitions', () => {
     it('reports nothing when the only difference is a provider that errored last sweep', () => {
-      const { db } = createTempDb('intel-partial-')
+      const db = createSchemaFixture()
       const projectId = seedProject(db)
       const qs = ['q1', 'q2', 'q3'].map(q => seedQuery(db, projectId, q))
 
@@ -1372,7 +1361,7 @@ describe('IntelligenceService', () => {
       // Symmetry check: suppressing holes must not suppress evidence. Same
       // shape as above, except gemini genuinely lost q1 and genuinely gained
       // q3 — both measured on both sides, so both must survive.
-      const { db } = createTempDb('intel-partial-real-')
+      const db = createSchemaFixture()
       const projectId = seedProject(db)
       const [q1, q2, q3] = ['q1', 'q2', 'q3'].map(q => seedQuery(db, projectId, q))
 
@@ -1434,7 +1423,7 @@ describe('IntelligenceService', () => {
     }
 
     it('does not generate regression insights for orphan snapshots', () => {
-      const { db } = createTempDb('intel-orphan-regression-')
+      const db = createSchemaFixture()
       const projectId = seedProject(db)
       const queryId = seedQuery(db, projectId, 'real query')
 
@@ -1465,7 +1454,7 @@ describe('IntelligenceService', () => {
     })
 
     it('does not generate gain insights for orphan snapshots', () => {
-      const { db } = createTempDb('intel-orphan-gain-')
+      const db = createSchemaFixture()
       const projectId = seedProject(db)
       const queryId = seedQuery(db, projectId, 'real query')
 
@@ -1494,7 +1483,7 @@ describe('IntelligenceService', () => {
       // queries.query goes null but query_text survives. The analyzer should
       // recover the query identity from query_text rather than treating the
       // snapshot as an orphan.
-      const { db } = createTempDb('intel-querytext-fallback-')
+      const db = createSchemaFixture()
       const projectId = seedProject(db)
 
       const run1 = seedRun(db, projectId, 'completed', '2026-04-01T00:00:00Z')
@@ -1540,7 +1529,7 @@ describe('IntelligenceService', () => {
       }) as typeof process.stdout.write)
 
       try {
-        const { db } = createTempDb('intel-orphan-log-')
+        const db = createSchemaFixture()
         const projectId = seedProject(db)
         const queryId = seedQuery(db, projectId, 'real query')
         const run1 = seedRun(db, projectId, 'completed', '2026-04-01T00:00:00Z')
@@ -1584,7 +1573,7 @@ describe('IntelligenceService', () => {
       }) as typeof process.stdout.write)
 
       try {
-        const { db } = createTempDb('intel-orphan-quiet-')
+        const db = createSchemaFixture()
         const projectId = seedProject(db)
         const queryId = seedQuery(db, projectId, 'real query')
         const run1 = seedRun(db, projectId, 'completed', '2026-04-01T00:00:00Z')

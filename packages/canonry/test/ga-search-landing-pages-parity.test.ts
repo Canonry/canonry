@@ -1,16 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
-import { createTestDatabase } from '../../db/test/fixture.js'
-import { apiKeys, gaMeasurementSyncStates, gaSearchLandingPages, gaSearchLandingWindows, gscDailyTotals, projects } from '@canonry/canonry-db'
+import { gaMeasurementSyncStates, gaSearchLandingPages, gaSearchLandingWindows, gscDailyTotals } from '@canonry/canonry-db'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { gaSearchLandingPagesResponseSchema } from '@canonry/canonry-contracts'
 import type { GaSearchLandingPagesResponse } from '@canonry/canonry-contracts'
-import { eq } from 'drizzle-orm'
-import { createServer } from '../src/server.js'
-import { ApiClient } from '../src/client.js'
+import { startServer } from './helpers/cli-server.js'
+import type { ApiClient } from '../src/client.js'
 import { CliError } from '../src/cli-error.js'
 
 // CLI, API and MCP read the same stored GA4 Search Console landing-page
@@ -21,67 +16,28 @@ const PROJECT = 'search-landing'
 const SYNCED_AT = '2026-10-08T15:00:00.000Z'
 
 describe('ga search-landing-pages parity', () => {
-  let tmpDir: string
-  let origConfigDir: string | undefined
   let client: ApiClient
   let db: DatabaseClient
   let projectId: string
-  let close: () => Promise<void>
 
-  beforeEach(async () => {
-    tmpDir = path.join(os.tmpdir(), `canonry-ga-search-landing-${crypto.randomUUID()}`)
-    fs.mkdirSync(tmpDir, { recursive: true })
-    origConfigDir = process.env.CANONRY_CONFIG_DIR
-    process.env.CANONRY_CONFIG_DIR = tmpDir
-    const dbPath = path.join(tmpDir, 'data.db')
-    const configPath = path.join(tmpDir, 'config.yaml')
-    db = createTestDatabase(dbPath)
-    const apiKeyPlain = `cnry_${crypto.randomBytes(16).toString('hex')}`
-    db.insert(apiKeys).values({
-      id: crypto.randomUUID(),
-      name: 'test',
-      keyHash: crypto.createHash('sha256').update(apiKeyPlain).digest('hex'),
-      keyPrefix: apiKeyPlain.slice(0, 8),
-      createdAt: SYNCED_AT,
-    }).run()
-    // The project's GA4 connection names the property the seeded snapshot was
-    // read from: the read only presents the current property's snapshot.
-    const config = {
-      apiUrl: 'http://localhost:0',
-      database: dbPath,
-      apiKey: apiKeyPlain,
-      providers: {},
-      ga4: {
-        connections: [{
-          projectName: PROJECT,
-          propertyId: '123456',
-          clientEmail: 'ga@test.iam.gserviceaccount.com',
-          privateKey: 'fake-key',
-          createdAt: SYNCED_AT,
-          updatedAt: SYNCED_AT,
-        }],
-      },
-    }
-    fs.writeFileSync(configPath, JSON.stringify(config), 'utf-8')
-    const app = await createServer({ config: config as Parameters<typeof createServer>[0]['config'], db, logger: false })
-    await app.listen({ host: '127.0.0.1', port: 0 })
-    const addr = app.server.address()
-    const serverUrl = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`
-    config.apiUrl = serverUrl
-    fs.writeFileSync(configPath, JSON.stringify(config), 'utf-8')
-    close = () => app.close()
-    client = new ApiClient(serverUrl, apiKeyPlain)
-    await client.putProject(PROJECT, { displayName: 'Search Landing', canonicalDomain: 'example.com', country: 'US', language: 'en' })
-    projectId = db.select().from(projects).where(eq(projects.name, PROJECT)).get()!.id
+  startServer(async context => {
+    client = context.client
+    db = context.db
+    const project = await client.putProject(PROJECT, { displayName: 'Search Landing', canonicalDomain: 'example.com', country: 'US', language: 'en' })
+    projectId = project.id
+  }, {
+    ga4: {
+      connections: [{
+        projectName: PROJECT,
+        propertyId: '123456',
+        clientEmail: 'ga@test.iam.gserviceaccount.com',
+        privateKey: 'fake-key',
+        createdAt: SYNCED_AT,
+        updatedAt: SYNCED_AT,
+      }],
+    },
   })
-
-  afterEach(async () => {
-    vi.restoreAllMocks()
-    await close()
-    if (origConfigDir === undefined) delete process.env.CANONRY_CONFIG_DIR
-    else process.env.CANONRY_CONFIG_DIR = origConfigDir
-    fs.rmSync(tmpDir, { recursive: true, force: true })
-  })
+  afterEach(() => { vi.restoreAllMocks() })
 
   function seedSnapshot(status: 'ready' | 'error' = 'ready', window: '28d' | '180d' = '28d') {
     db.insert(gaSearchLandingWindows).values({
@@ -140,23 +96,37 @@ describe('ga search-landing-pages parity', () => {
 
   it.each(['28d', '180d'] as const)('prints the %s API response verbatim for --format json and through the registered command', async window => {
     seedSnapshot('ready', window)
-    const api = await client.gaSearchLandingPages(PROJECT, { window, limit: '2' })
+    const next = window === '180d'
+    const api = await client.gaSearchLandingPages(PROJECT, { window, limit: '2', ...(next ? { offset: '1' } : {}) })
     expect(gaSearchLandingPagesResponseSchema.parse(api)).toEqual(api)
-    expect(api).toMatchObject({ window, windowDays: window === '180d' ? 180 : 28, totalRows: 3, limit: 2, offset: 0 })
+    expect(api.windowDays).toBe(window === '180d' ? 180 : 28)
 
-    const lines = await captureCli({ window, limit: '2', format: 'json' })
-    expect(JSON.parse(lines.join('\n'))).toEqual(api)
-
-    // The registered spec forwards --window / --limit / --offset to the same read.
-    vi.restoreAllMocks()
     const { GA_CLI_COMMANDS } = await import('../src/cli-commands/ga.js')
     const { dispatchRegisteredCommand } = await import('../src/cli-dispatch.js')
     const output: string[] = []
     vi.spyOn(console, 'log').mockImplementation((...parts: unknown[]) => { output.push(parts.join(' ')) })
-    await dispatchRegisteredCommand(['ga', 'search-landing-pages', PROJECT, '--window', window, '--limit', '1', '--offset', '1'], 'json', GA_CLI_COMMANDS)
+    await dispatchRegisteredCommand(['ga', 'search-landing-pages', PROJECT, '--window', window, '--limit', '2', ...(next ? ['--offset', '1'] : [])], 'json', GA_CLI_COMMANDS)
     const dispatched = JSON.parse(output.join('\n')) as GaSearchLandingPagesResponse
-    expect(dispatched).toMatchObject({ window, limit: 1, offset: 1, totalRows: 3 })
-    expect(dispatched.rows.map(row => row.landingPage)).toEqual(['/pricing'])
+    expect(dispatched).toEqual(api)
+    expect(dispatched).toMatchObject({ window, limit: 2, offset: next ? 1 : 0, totalRows: 3 })
+    expect(dispatched.rows.map(row => row.landingPage)).toEqual(next ? ['/pricing', '/members?ref=newsletter'] : ['/', '/pricing'])
+
+    if (window === '180d') {
+      const { canonryMcpTools } = await import('../src/mcp/tool-registry.js')
+      const tool = canonryMcpTools.find(entry => entry.name === 'canonry_ga_search_landing_pages')
+
+      expect(tool).toMatchObject({
+        tier: 'ga',
+        access: 'read',
+        openApiOperations: ['GET /api/v1/projects/{name}/ga/search-landing-pages'],
+      })
+      expect(tool!.inputSchema.safeParse({ project: PROJECT, window: '30d' }).success).toBe(false)
+      expect(tool!.inputSchema.safeParse({ project: PROJECT, limit: 1001 }).success).toBe(false)
+
+      const viaMcp = await tool!.handler(client, { project: PROJECT, window: '180d', limit: 2, offset: 1 })
+      expect(viaMcp).toEqual(api)
+      expect(api.total?.organicGoogleSearchClicks).toBe(837)
+    }
   })
 
   it('streams one stamped line per landing page for --format jsonl', async () => {
@@ -335,25 +305,5 @@ describe('ga search-landing-pages parity', () => {
     expect(error).toBeInstanceOf(CliError)
     expect((error as CliError).exitCode).toBe(1)
     expect((error as CliError).message).toContain('Invalid window "30d". Must be one of: 7d, 28d, 90d, 180d.')
-  })
-
-  it('serves the MCP tool from the same read with the same parameters', async () => {
-    seedSnapshot('ready', '180d')
-    const { canonryMcpTools } = await import('../src/mcp/tool-registry.js')
-    const tool = canonryMcpTools.find(entry => entry.name === 'canonry_ga_search_landing_pages')
-
-    expect(tool).toMatchObject({
-      tier: 'ga',
-      access: 'read',
-      openApiOperations: ['GET /api/v1/projects/{name}/ga/search-landing-pages'],
-    })
-    expect(tool!.inputSchema.safeParse({ project: PROJECT, window: '30d' }).success).toBe(false)
-    expect(tool!.inputSchema.safeParse({ project: PROJECT, limit: 1001 }).success).toBe(false)
-
-    const viaMcp = await tool!.handler(client, { project: PROJECT, window: '180d', limit: 1, offset: 1 })
-    const viaApi = await client.gaSearchLandingPages(PROJECT, { window: '180d', limit: '1', offset: '1' })
-    expect(viaMcp).toEqual(viaApi)
-    expect(viaApi).toMatchObject({ window: '180d', windowDays: 180, limit: 1, offset: 1, rows: [{ landingPage: '/pricing' }] })
-    expect((viaMcp as GaSearchLandingPagesResponse).total?.organicGoogleSearchClicks).toBe(837)
   })
 })

@@ -1,6 +1,3 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { and, eq } from 'drizzle-orm'
 import { deliverWebhook } from '@canonry/canonry-api-routes'
@@ -33,13 +30,11 @@ const PROJECT_ID = 'proj_northstar'
 const HARBOR_URL = 'https://northstar.example/locations/harbor/details'
 const NOTHING_NAMED: PlanV2Answer = { answerText: 'No property names are supplied.' }
 
-let directory: string
 let db: DatabaseClient
 
 beforeEach(() => {
   vi.mocked(deliverWebhook).mockReset().mockResolvedValue({ status: 204, error: null })
-  directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-notifier-advanced-'))
-  db = createTestDatabase(path.join(directory, 'test.db'))
+  db = createTestDatabase()
   db.insert(projects).values({
     id: PROJECT_ID, name: 'northstar', displayName: 'Northstar', canonicalDomain: 'northstar.example',
     country: 'US', language: 'en', createdAt: FIRST, updatedAt: FIRST,
@@ -57,7 +52,6 @@ beforeEach(() => {
 
 afterEach(() => {
   db.$client.close()
-  fs.rmSync(directory, { recursive: true, force: true })
 })
 
 /**

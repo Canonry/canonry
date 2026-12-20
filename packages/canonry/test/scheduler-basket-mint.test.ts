@@ -1,10 +1,7 @@
 import { test, expect, onTestFinished } from 'vitest'
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { eq } from 'drizzle-orm'
-import { createTestDatabase } from '../../db/test/fixture.js'
+import { createSchemaFixture } from '../../db/test/fixture.js'
 import { createClient, projects, queries, queryBasketVersions } from '@canonry/canonry-db'
 import { Scheduler } from '../src/scheduler.js'
 
@@ -19,9 +16,7 @@ import { Scheduler } from '../src/scheduler.js'
 // restart and without touching projects that have nothing to record.
 
 function harness() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-basket-mint-'))
-  onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  const db = createSchemaFixture()
   return db
 }
 

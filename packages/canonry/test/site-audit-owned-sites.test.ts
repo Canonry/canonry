@@ -1,7 +1,4 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTestDatabase } from '../../db/test/fixture.js'
@@ -92,13 +89,11 @@ async function emitTwoSites(rootUrl: string, options: { onEvent?: (event: unknow
 }
 
 describe('Agent Readiness scans of more than one owned site', () => {
-  let tmpDir: string
   let db: ReturnType<typeof createClient>
   let projectId: string
 
   beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-owned-sites-'))
-    db = createTestDatabase(path.join(tmpDir, 'test.db'))
+    db = createTestDatabase()
     projectId = crypto.randomUUID()
     db.insert(projects).values({
       id: projectId, name: 'p', displayName: 'P', canonicalDomain: 'example.com', ownedDomains: ['apartments.example.com'],
@@ -115,7 +110,7 @@ describe('Agent Readiness scans of more than one owned site', () => {
   })
 
   afterEach(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true })
+    db.$client.close()
   })
 
   function seedRun(): string {

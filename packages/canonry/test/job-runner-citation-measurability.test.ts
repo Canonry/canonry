@@ -1,10 +1,7 @@
-import { test, expect, onTestFinished } from 'vitest'
+import { test, expect } from 'vitest'
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { eq } from 'drizzle-orm'
-import { createTestDatabase } from '../../db/test/fixture.js'
+import { createSchemaFixture } from '../../db/test/fixture.js'
 import { queries, projects, querySnapshots, runs } from '@canonry/canonry-db'
 import { localAdapter } from '@canonry/canonry-provider-local'
 import { JobRunner } from '../src/job-runner.js'
@@ -18,9 +15,7 @@ import { startLocalRuntime } from './local-runtime-fixture.js'
 const quotaPolicy = { maxConcurrency: 1, maxRequestsPerMinute: 60, maxRequestsPerDay: 1000 }
 
 async function sweepWithLocal(answer: string) {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-citation-measurability-'))
-  onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  const db = createSchemaFixture()
 
   const registry = new ProviderRegistry()
   registry.register(localAdapter, { provider: 'local', baseUrl: await startLocalRuntime(answer), model: 'llama3', quotaPolicy })

@@ -1,9 +1,6 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { eq } from 'drizzle-orm'
-import { beforeEach, expect, onTestFinished, test, vi } from 'vitest'
-import { createTestDatabase } from '../../db/test/fixture.js'
+import { beforeEach, expect, test, vi } from 'vitest'
+import { createSchemaFixture } from '../../db/test/fixture.js'
 import {
   auditLog,
   googleAdsConnections,
@@ -41,14 +38,7 @@ function outcomes() {
 const NOW = '2026-08-14T12:00:00.000Z'
 const SHA = 'a'.repeat(64)
 
-function createTempDb() {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-google-marketing-sync-'))
-  onTestFinished(() => fs.rmSync(directory, { recursive: true, force: true }))
-  const db = createTestDatabase(path.join(directory, 'test.db'))
-  return db
-}
-
-function seedProject(db: ReturnType<typeof createTempDb>) {
+function seedProject(db: ReturnType<typeof createSchemaFixture>) {
   db.insert(projects).values({
     id: 'project_1', name: 'example', displayName: 'Example', canonicalDomain: 'example.com',
     country: 'US', language: 'en', createdAt: NOW, updatedAt: NOW,
@@ -130,7 +120,7 @@ function googleAdsSyncResult() {
 }
 
 test('Google Ads sync publishes selected-customer and inventory evidence atomically', async () => {
-  const db = createTempDb()
+  const db = createSchemaFixture()
   seedProject(db)
   db.insert(googleAdsConnections).values({
     id: 'ads_connection', projectId: 'project_1', selectedCustomerId: '1234567890',
@@ -165,7 +155,7 @@ test('Google Ads sync publishes selected-customer and inventory evidence atomica
 })
 
 test('same-value Google Ads reselection rejects an in-flight sync at one timestamp', async () => {
-  const db = createTempDb()
+  const db = createSchemaFixture()
   seedProject(db)
   db.insert(googleAdsConnections).values({
     id: 'ads_connection', projectId: 'project_1', selectedCustomerId: '1234567890',
@@ -199,7 +189,7 @@ test('same-value Google Ads reselection rejects an in-flight sync at one timesta
 })
 
 test('Google Ads reconnect during a sync rejects evidence from the former principal', async () => {
-  const db = createTempDb()
+  const db = createSchemaFixture()
   seedProject(db)
   db.insert(googleAdsConnections).values({
     id: 'ads_connection', projectId: 'project_1', selectedCustomerId: '1234567890',
@@ -236,7 +226,7 @@ test('Google Ads reconnect during a sync rejects evidence from the former princi
 })
 
 test('GTM sync publishes only the sanitized graph and validated selection metadata', async () => {
-  const db = createTempDb()
+  const db = createSchemaFixture()
   seedProject(db)
   db.insert(gtmConnections).values({
     id: 'gtm_connection', projectId: 'project_1', selectedAccountId: 'account_1',
@@ -262,7 +252,7 @@ test('GTM sync publishes only the sanitized graph and validated selection metada
 })
 
 test('GTM sync rejects a graph whose workspace does not match the selected workspace', async () => {
-  const db = createTempDb()
+  const db = createSchemaFixture()
   seedProject(db)
   db.insert(gtmConnections).values({
     id: 'gtm_connection', projectId: 'project_1', selectedAccountId: 'account_1',
@@ -295,7 +285,7 @@ test.each([
 ])('GTM sync saves $adopted as the selection when a publish replaced the selected workspace', async ({
   remaining, adopted, adoptedName,
 }) => {
-  const db = createTempDb()
+  const db = createSchemaFixture()
   seedProject(db)
   db.insert(gtmConnections).values({
     id: 'gtm_connection', projectId: 'project_1', selectedAccountId: 'account_1',
@@ -332,7 +322,7 @@ test.each([
 })
 
 test('same-value GTM reselection rejects an in-flight sync at one timestamp', async () => {
-  const db = createTempDb()
+  const db = createSchemaFixture()
   seedProject(db)
   db.insert(gtmConnections).values({
     id: 'gtm_connection', projectId: 'project_1', selectedAccountId: 'account_1',
@@ -364,7 +354,7 @@ test('same-value GTM reselection rejects an in-flight sync at one timestamp', as
 })
 
 test('GTM reconnect during a sync rejects evidence from the former principal', async () => {
-  const db = createTempDb()
+  const db = createSchemaFixture()
   seedProject(db)
   db.insert(gtmConnections).values({
     id: 'gtm_connection', projectId: 'project_1', selectedAccountId: 'account_1',
@@ -400,7 +390,7 @@ test('GTM reconnect during a sync rejects evidence from the former principal', a
 })
 
 test('failed sync stores a bounded redacted error and no snapshot', async () => {
-  const db = createTempDb()
+  const db = createSchemaFixture()
   seedProject(db)
   db.insert(gtmConnections).values({
     id: 'gtm_connection', projectId: 'project_1', selectedAccountId: 'account_1',
@@ -424,7 +414,7 @@ test('failed sync stores a bounded redacted error and no snapshot', async () => 
 })
 
 test('failed sync redacts credentials from a thrown provider object', async () => {
-  const db = createTempDb()
+  const db = createSchemaFixture()
   seedProject(db)
   db.insert(gtmConnections).values({
     id: 'gtm_connection', projectId: 'project_1', selectedAccountId: 'account_1',
@@ -449,7 +439,7 @@ test('failed sync redacts credentials from a thrown provider object', async () =
 })
 
 test('a mismatched callback cannot fail another project run', async () => {
-  const db = createTempDb()
+  const db = createSchemaFixture()
   seedProject(db)
   db.insert(runs).values({
     id: 'ads_run', projectId: 'project_1', kind: RunKinds['google-ads-sync'],
@@ -465,7 +455,7 @@ test('a mismatched callback cannot fail another project run', async () => {
 })
 
 test('a duplicate callback cannot overwrite a completed run', async () => {
-  const db = createTempDb()
+  const db = createSchemaFixture()
   seedProject(db)
   db.insert(runs).values({
     id: 'gtm_run', projectId: 'project_1', kind: RunKinds['gtm-sync'],
@@ -481,7 +471,7 @@ test('a duplicate callback cannot overwrite a completed run', async () => {
 })
 
 test('cancelling an in-flight sync prevents evidence publication and completion overwrite', async () => {
-  const db = createTempDb()
+  const db = createSchemaFixture()
   seedProject(db)
   db.insert(gtmConnections).values({
     id: 'gtm_connection', projectId: 'project_1', selectedAccountId: 'account_1',
@@ -509,7 +499,7 @@ test('cancelling an in-flight sync prevents evidence publication and completion 
 })
 
 test('reselection during a sync rolls back stale evidence and preserves the new selection', async () => {
-  const db = createTempDb()
+  const db = createSchemaFixture()
   seedProject(db)
   db.insert(gtmConnections).values({
     id: 'gtm_connection', projectId: 'project_1', selectedAccountId: 'account_1',
@@ -540,7 +530,7 @@ test('reselection during a sync rolls back stale evidence and preserves the new 
     .toMatchObject({ status: RunStatuses.failed })
 })
 
-function seedGoogleAds(db: ReturnType<typeof createTempDb>, run: { status?: string; selectedCustomerId?: string | null } = {}) {
+function seedGoogleAds(db: ReturnType<typeof createSchemaFixture>, run: { status?: string; selectedCustomerId?: string | null } = {}) {
   seedProject(db)
   db.insert(googleAdsConnections).values({
     id: 'ads_connection', projectId: 'project_1',
@@ -554,7 +544,7 @@ function seedGoogleAds(db: ReturnType<typeof createTempDb>, run: { status?: stri
 }
 
 test('reports a Google Ads sync with its campaigns and metric rows after the evidence is saved', async () => {
-  const db = createTempDb()
+  const db = createSchemaFixture()
   seedGoogleAds(db)
   const result = googleAdsSyncResult()
   if (result.inventory.payload.kind === 'inventory') {
@@ -577,7 +567,7 @@ test('reports a Google Ads sync with its campaigns and metric rows after the evi
 })
 
 test('reports a Google Ads sync by reason: no selected customer, an expired grant, a run already running, a selection change', async () => {
-  const cases: Array<{ arrange: (db: ReturnType<typeof createTempDb>) => GoogleMarketingRuntime; outcome: Record<string, unknown> }> = [
+  const cases: Array<{ arrange: (db: ReturnType<typeof createSchemaFixture>) => GoogleMarketingRuntime; outcome: Record<string, unknown> }> = [
     {
       arrange: (db) => {
         seedGoogleAds(db, { selectedCustomerId: null })
@@ -617,7 +607,7 @@ test('reports a Google Ads sync by reason: no selected customer, an expired gran
   ]
   for (const testCase of cases) {
     trackEvent.mockReset()
-    const db = createTempDb()
+    const db = createSchemaFixture()
     const runtime = testCase.arrange(db)
     await expect(executeGoogleAdsMarketingSync(db, runtime, 'ads_run', 'project_1')).rejects.toThrow()
     expect(outcomes()).toEqual([[
@@ -628,7 +618,7 @@ test('reports a Google Ads sync by reason: no selected customer, an expired gran
 })
 
 test('reports a GTM sync with the tags in the published container', async () => {
-  const db = createTempDb()
+  const db = createSchemaFixture()
   seedProject(db)
   db.insert(gtmConnections).values({
     id: 'gtm_connection', projectId: 'project_1', selectedAccountId: 'account_1',
@@ -672,7 +662,7 @@ test('reports a GTM sync with the tags in the published container', async () => 
 })
 
 test('reports GTM evidence that failed our own consistency check as internal', async () => {
-  const db = createTempDb()
+  const db = createSchemaFixture()
   seedProject(db)
   db.insert(gtmConnections).values({
     id: 'gtm_connection', projectId: 'project_1', selectedAccountId: 'account_1',

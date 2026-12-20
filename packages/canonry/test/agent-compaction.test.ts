@@ -1,6 +1,3 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { agentMemory, projects, type DatabaseClient } from '@canonry/canonry-db'
@@ -62,21 +59,19 @@ describe('shouldCompact', () => {
 })
 
 describe('compactMessages', () => {
-  let tmpDir: string
   let db: DatabaseClient
   let projectId: string
   let faux: AeroFaux
 
   beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-compaction-'))
-    db = createTestDatabase(path.join(tmpDir, 'test.db'))
+    db = createTestDatabase()
     projectId = insertProject(db)
     faux = registerAeroFaux({ api: 'faux-api', provider: 'faux', models: [{ id: 'faux-model' }] })
   })
 
   afterEach(() => {
     faux.unregister()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
+    db.$client.close()
   })
 
   it.each([
