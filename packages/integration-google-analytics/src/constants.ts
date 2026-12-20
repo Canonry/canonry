@@ -5,6 +5,20 @@ export const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token'
 export const GA4_DEFAULT_SYNC_DAYS = 30
 export const GA4_MAX_SYNC_DAYS = 180
 
+interface Ga4SyncWindow {
+  /** What the caller asked for, after defaulting. Never `NaN`. */
+  requestedDays: number
+  /** What will actually be fetched — `requestedDays` bounded to `[1, GA4_MAX_SYNC_DAYS]`. */
+  effectiveDays: number
+  /** True when the bound moved the window, i.e. the caller did not get the range they asked for. */
+  clamped: boolean
+}
+
+function boundSyncWindow(requestedDays: number): Ga4SyncWindow {
+  const effectiveDays = Math.min(Math.max(1, requestedDays), GA4_MAX_SYNC_DAYS)
+  return { requestedDays, effectiveDays, clamped: effectiveDays !== requestedDays }
+}
+
 /**
  * Resolve a caller-supplied sync window into the window that will actually be
  * fetched, and say whether the two differ.
@@ -17,19 +31,11 @@ export const GA4_MAX_SYNC_DAYS = 180
  * A non-finite `days` (e.g. `parseInt('abc')`) falls back to the default
  * rather than propagating `NaN` into the response contract.
  */
-export function resolveGa4SyncDays(days?: number | null): {
-  /** What the caller asked for, after defaulting. Never `NaN`. */
-  requestedDays: number
-  /** What will actually be fetched — `requestedDays` bounded to `[1, GA4_MAX_SYNC_DAYS]`. */
-  effectiveDays: number
-  /** True when the bound moved the window, i.e. the caller did not get the range they asked for. */
-  clamped: boolean
-} {
+export function resolveGa4SyncDays(days?: number | null): Ga4SyncWindow {
   const requestedDays = days != null && Number.isFinite(days)
     ? Math.trunc(days)
     : GA4_DEFAULT_SYNC_DAYS
-  const effectiveDays = Math.min(Math.max(1, requestedDays), GA4_MAX_SYNC_DAYS)
-  return { requestedDays, effectiveDays, clamped: effectiveDays !== requestedDays }
+  return boundSyncWindow(requestedDays)
 }
 
 // Timeout for the OAuth token exchange and Admin API reads (30 s): small
