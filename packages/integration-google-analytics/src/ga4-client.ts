@@ -600,7 +600,9 @@ async function readReportPages(
     }
     rows.push(...pageRows)
     offset += pageRows.length
+    if (reported !== undefined && response.rowCount !== undefined && reported !== response.rowCount) return null
     reported = response.rowCount ?? reported
+    if (reported !== undefined && offset > reported) return null
     const state = gaPageState(pageRows.length, pageSize, offset, reported)
     if (state === 'complete') return rows
     if (state === 'stalled') return null
@@ -611,8 +613,8 @@ async function readReportPages(
 /**
  * `fetchPagedReport` for a report whose first page also carries what the rows
  * cannot rebuild: GA4's `totals` (from `metricAggregations`), `metadata` and
- * `rowCount`. Stops at `maxRows` instead of throwing, and says so: `capped` is
- * true whenever fewer rows were read than GA4 reported. `maxRows` is clamped to
+ * `rowCount`. Keep the largest reported size so callers can compare it with
+ * the number of distinct rows after deduplication. `maxRows` is clamped to
  * what `GA4_MAX_PAGES` pages of `pageSize` can read, so a small page size caps
  * the window rather than hitting the page limit.
  */
@@ -621,7 +623,7 @@ async function fetchPagedReportWithTotals(
   propertyId: string,
   baseRequest: Omit<GA4RunReportRequest, 'limit' | 'offset'>,
   options: { pageSize: number; maxRows: number },
-): Promise<{ rows: GA4ReportRow[]; firstPage: GA4RunReportResponse; reportRowCount: number; capped: boolean }> {
+): Promise<{ rows: GA4ReportRow[]; firstPage: GA4RunReportResponse; reportRowCount: number }> {
   const pageSize = Math.max(1, Math.trunc(options.pageSize))
   const maxRows = Math.min(Math.max(1, Math.trunc(options.maxRows)), pageSize * GA4_MAX_PAGES)
   const rows: GA4ReportRow[] = []
@@ -632,7 +634,7 @@ async function fetchPagedReportWithTotals(
     const limit = Math.min(pageSize, maxRows - rows.length)
     const response = await runReport(accessToken, propertyId, { ...baseRequest, limit, offset })
     firstPage ??= response
-    if (response.rowCount !== undefined) reportedRowCount = response.rowCount
+    if (response.rowCount !== undefined) reportedRowCount = Math.max(reportedRowCount ?? 0, response.rowCount)
     const pageRows = response.rows ?? []
     rows.push(...pageRows)
     offset += pageRows.length
@@ -642,7 +644,7 @@ async function fetchPagedReportWithTotals(
   // The loop always runs at least once, so the first page is set.
   const first = firstPage as GA4RunReportResponse
   const reportRowCount = Math.max(reportedRowCount ?? rows.length, rows.length)
-  return { rows, firstPage: first, reportRowCount, capped: rows.length < reportRowCount }
+  return { rows, firstPage: first, reportRowCount }
 }
 
 export async function fetchAcquisitionByChannel(
@@ -1887,7 +1889,7 @@ async function fetchSearchLandingWindow(
     startDate: isoDateDaysBeforeInTimeZone(options.requestedAt, days, options.timeZone),
     endDate: isoDateDaysBeforeInTimeZone(options.requestedAt, 1, options.timeZone),
   }
-  const { rows: rawRows, firstPage, reportRowCount, capped } = await fetchPagedReportWithTotals(accessToken, propertyId, {
+  const { rows: rawRows, firstPage, reportRowCount } = await fetchPagedReportWithTotals(accessToken, propertyId, {
     // A known reporting zone pins the planner's calendar bounds across I/O.
     // Otherwise GA4 resolves the relative range in its own reporting zone.
     dateRanges: [explicitRange ?? { startDate: `${days}daysAgo`, endDate: 'yesterday' }],
@@ -1941,7 +1943,7 @@ async function fetchSearchLandingWindow(
     total,
     rows,
     reportRowCount,
-    rowsCapped: capped,
+    rowsCapped: rows.length < reportRowCount,
     subjectToThresholding: firstPage.metadata?.subjectToThresholding === true,
     dataLossFromOtherRow: firstPage.metadata?.dataLossFromOtherRow === true,
     emptyReason: firstPage.metadata?.emptyReason?.trim() || null,

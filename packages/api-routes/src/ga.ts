@@ -16,7 +16,7 @@ import { buildAiReferralDailySeries, normalizeAiTrafficClass, pickWinningAttribu
 import { groupAiEngines, groupSocialPlatforms, paidSocialSummary, socialPlatformDailySeries } from './ga-referral-groups.js'
 import { loadSocialPlatformPerformance } from './ga-social-platform-performance.js'
 import { clearGaDataOnPropertyChange, clearGaPropertyData, resolveCurrentGa4PropertyId, projectsSharingGoogleConnection, readGa4Properties } from './ga-property-data.js'
-import { planGaSyncCoverage, saveGaSyncCoverage, fetchGaSyncRanges, type GaSyncCoveragePlan } from './ga-sync-coverage.js'
+import { GA_PAGED_DEFINITION, planGaSyncCoverage, saveGaSyncCoverage, fetchGaSyncRanges, type GaSyncCoveragePlan } from './ga-sync-coverage.js'
 import { keptGaWindows, settleGaWindows } from './ga-sync-windows.js'
 import { persistSearchLandingFailure, persistSearchLandingSnapshot, searchLandingWindowsToFetch } from './ga-search-landing-pages.js'
 import {
@@ -1134,7 +1134,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
       }
       const keptWindows = keptGaWindows(WINDOW_KEYS, failedWindows)
       const requested = { startDate: summary.periodStart, endDate: summary.periodEnd }
-      const definition = JSON.stringify(['v1', reportTimeZone ?? 'UTC'])
+      const definition = JSON.stringify([GA_PAGED_DEFINITION, reportTimeZone ?? 'UTC'])
       const planInput = { projectId: project.id, propertyId, requested, definition }
       const trafficPlan = planGaSyncCoverage(app.db, { ...planInput, component: 'traffic' }, startedAt)
       const aiPlan = planGaSyncCoverage(app.db, { ...planInput, component: 'ai' }, startedAt)
@@ -1145,7 +1145,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
       const longestWindow = windowMetrics.find(metric => metric.windowKey === longestWindowKey)
         ?? gaOverviewComparisonRanges(longestWindowKey, windowsRequestedAt, reportTimeZone ?? 'UTC')
       const dailyPlan = planGaSyncCoverage(app.db, {
-        ...planInput, component: 'daily',
+        ...planInput, component: 'daily', definition: JSON.stringify(['v1', reportTimeZone ?? 'UTC']),
         requested: { startDate: longestWindow.previous.startDate, endDate: shiftIsoCalendarDate(longestWindow.current.endDate, 1) },
       }, startedAt)
       const acquisitionPlan = planGaSyncCoverage(app.db, {

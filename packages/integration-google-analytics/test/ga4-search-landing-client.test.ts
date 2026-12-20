@@ -72,11 +72,14 @@ describe('fetchSearchLandingPages', () => {
     _resetGa4ConcurrencyStateForTests()
   })
 
-  it('keeps the capture provenance next to the data', () => {
-    expect(FIXTURE._note).toMatch(/shape captured from a live GA4 Data API runReport/)
-    expect(FIXTURE._note).toMatch(/values, totals, rowCount and landing page paths are synthetic/)
-    expect(FIXTURE.response.kind).toBe('analyticsData#runReport')
-    expect(FIXTURE.response.totals[0]?.dimensionValues[0]?.value).toBe('RESERVED_TOTAL')
+  it('marks a moved page incomplete when a repeated landing row displaces a real one', async () => {
+    const rows = [CAPTURED_ROWS[0]!, CAPTURED_ROWS[1]!, CAPTURED_ROWS[1]!]
+    serveCapture(fetchSpy, { rows })
+    const report = await fetchSearchLandingPages('fake-token', '123456', { windows: ['7d'], pageSize: 2 })
+    expect(report.status).toBe('ready')
+    if (report.status !== 'ready') return
+    expect(report.windows[0]?.rows).toHaveLength(2)
+    expect(report.windows[0]).toMatchObject({ reportRowCount: 3, rowsCapped: true })
   })
 
   it('sends one Search Console request per window and parses the captured report with GA4\'s own Total', async () => {

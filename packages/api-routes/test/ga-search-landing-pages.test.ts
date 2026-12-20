@@ -383,7 +383,7 @@ describe('GA4 Search Console landing pages', () => {
         } else if (reason === 'property') {
           ctx.credentials.set(PROJECT, { ...ctx.credentials.get(PROJECT)!, propertyId: '654321' })
         } else if (reason === 'definition') {
-          ctx.db.update(gaSearchLandingWindows).set({ reportDefinition: null }).where(eq(gaSearchLandingWindows.projectId, ctx.projectId)).run()
+          ctx.db.update(gaSearchLandingWindows).set({ reportDefinition: 'search-landing-v1' }).where(eq(gaSearchLandingWindows.projectId, ctx.projectId)).run()
         } else if (reason === 'prior-failure') {
           ctx.db.update(gaMeasurementSyncStates).set({ searchLandingStatus: 'error', searchLandingError: 'previous provider failure' }).where(eq(gaMeasurementSyncStates.projectId, ctx.projectId)).run()
         }
