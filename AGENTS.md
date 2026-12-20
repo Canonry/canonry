@@ -39,7 +39,7 @@ Key types, scope gates, read-only keys, `keys.write`, and what a multi-tenant mi
 ## Local validation and merging (Critical)
 
 - **FINAL commit only.** During iteration use `pnpm check` and diff review. No tests, watchers or long checks. Finish edits, integrate upstream and review the diff first. Reserve `pnpm verify`, full suites, workspace lint/typechecks and full builds for the final commit intended for upstream push. One agent runs them once. If the commit changes, rerun affected checks on the new final commit. For local-only work, run focused checks on the finished change.
-- Run `pnpm check` before committing. At final validation run affected package **tests, typechecks, and type-aware lint**. Include dependent packages for shared runtime, contract, dependency, DB, or auth changes. Reuse passing results while their inputs remain unchanged. For owner changes, `pnpm verify` is optional locally, not a per-push requirement.
+- Run `pnpm check` before committing. At final validation run `pnpm prove` and affected package **tests, typechecks, and type-aware lint**. Include dependent packages for shared runtime, contract, dependency, DB, or auth changes. Reuse passing results while their inputs remain unchanged. For owner changes, `pnpm verify` is optional locally, not a per-push requirement.
 - Before opening an outside code PR (including drafts), run `pnpm check` and `pnpm verify`. Follow [CONTRIBUTING.md](CONTRIBUTING.md#before-submitting-a-pr) and the [PR template](.github/pull_request_template.md). Missing or failed required checks block submission without an explicit maintainer exception.
 - Build and smoke affected CLI/API/MCP/UI surfaces; smoke installed tarballs for packaging changes. Check SDK/plugin drift; fix its source.
 - Fetch and integrate the latest target, resolve conflicts, and review the full PR diff. Recheck release versions against the target tip and npm.
@@ -64,7 +64,7 @@ Key types, scope gates, read-only keys, `keys.write`, and what a multi-tenant mi
 ```bash
 ./canonry-install.sh            # one-command dev setup: install deps, build all packages, install canonry globally
 pnpm install
-pnpm check                      # fast lint of staged, unstaged, and untracked JS/TS files
+pnpm check                      # lint uncommitted files; prove changed business rules
 pnpm lint:staged                # fast lint of the exact staged JS/TS content
 pnpm verify                     # full check; required before outside code PRs
 pnpm build:cli:dev              # Local CLI/server JavaScript and agent assets only
@@ -265,7 +265,7 @@ Canonry can run behind a reverse proxy sub-path (e.g. `/canonry/`); code that ig
 **Use [test-audit](.agents/skills/test-audit/SKILL.md) before selecting, writing, reviewing, auditing, running or removing tests.** Follow its authoring and retention rules and [docs/testing.md](docs/testing.md).
 
 - Every non-trivial product change needs coverage. Name the wrong result, invalid input, permission error or broken transition. Find and extend the strongest existing check first.
-- Replace repeated examples with a proof in `scripts/proofs/rules.mjs` or a seeded `fast-check` property. Run changed proofs once via `pnpm verify` or `pnpm prove` at final validation. Keep distinct SQL, HTTP and UI checks.
+- Prove small decisions (thresholds, labels, eligibility) by the [how-to](docs/testing.md#formal-verification). Never loosen a proof to pass. Use a seeded `fast-check` property for larger inputs. Keep distinct SQL, HTTP and UI checks.
 - One expensive operation per scenario. Assert related fields on one result. Reuse resettable fixtures. Use `createTestDatabase` for fresh DBs and real clients for migrations, upgrades and restarts.
 - In review, explain each extra setup, request, render or fork. Never weaken isolation or skip coverage to clear a guard.
 - [Test budgets](docs/testing.md#test-budgets) count files, expanded cases and isolated files per project. Lower limits when work shrinks. Explain increases in the PR. Never hide work in a loop. Reserve mutation testing for scheduled cloud CI.

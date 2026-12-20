@@ -25,7 +25,7 @@ This runs `pnpm install`, builds all packages, and installs `canonry` globally v
 Individual commands:
 
 ```bash
-pnpm check                  # Fast lint of changed JS/TS files
+pnpm check                  # Lint changed JS/TS files and prove changed business rules
 pnpm lint:staged            # Fast lint of staged JS/TS content
 pnpm typecheck              # Incremental workspace check
 pnpm typecheck:source       # Force a check against the original sources

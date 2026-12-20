@@ -101,41 +101,98 @@ The oracle replicates the smaller population and counts votes. The
 production implementation uses rate differences. Fixed examples cover
 the two-answer noise boundary, opposite signals and changing denominators.
 
-### Formal verification
-
-`pnpm verify` runs `pnpm prove` once. Hosted CI does the same in its required
-typecheck job, outside the test shards. If you skip full verification and
-change a covered decision, specification or the runner, run `pnpm prove`
-once on the final commit. A failed translation, missing obligation, timeout
-or counterexample fails the check.
-
-`pnpm install` pins LemmaScript 0.6.23. On first use the proof runner downloads
-the official Dafny 4.11.0 archive (including Z3) with curl, checks its SHA-256,
-and extracts it into `node_modules/.cache` using unzip or Windows tar. This
-supports macOS arm64/x64, Linux x64 and Windows x64. For offline use or
-another platform, set `DAFNY_PATH` to an installed Dafny 4.11.0 executable.
-
-Add an independent contract for the production function to
-[the proof registry](../scripts/proofs/rules.mjs). Write postconditions using the
-parameter names and `outcome` for the return value. Cover absence and ties.
-The runner reads the production body, binds referenced
-constants, widens string aliases and generates Dafny with one LemmaScript
-invocation. A single verifier run checks the generated postconditions. The
-registry covers scoring, movement, query reporting, attribution, eligibility,
-retry policy, crawl sizing, setup and dashboard thresholds.
-
-These are proofs of the translated decisions under mathematical integer, string,
-boolean and optional-value semantics. Translation is trusted. Keep executable
-checks for fractions, overflow, non-finite values, coercion, unsupported types,
-callers and persisted or transported data. Replace equivalent examples once
-the invariant covers them. No separate fault run is required.
-
 For a single-connection route suite, seed a real server and database in
 `beforeAll` and use `useSharedRouteFixture` for per-test rollback and cleanup.
 Keep fresh identities for cached versions and stateful hosts. Exercise real
 upgrades from `createSchemaFixture(version)`, and keep file databases for
 commit visibility, multiple connections and restart. Use a shuffled run of
 the affected cases when validating a new shared fixture.
+
+### Formal verification
+
+A proof checks a business rule for every input, not a few examples.
+`pnpm prove` runs them all in about 3 seconds.
+
+**When to use one.** Use a proof for a decision in one small function: a
+threshold, label, status, eligibility rule or null case. Use a test or a
+`fast-check` property for lists, loops, dates, SQL, HTTP and rendering.
+
+**Add a proof**
+
+1. Write down what the business rule says. Do not copy conditions from the
+   function, because a copy repeats its mistakes.
+2. Add an entry to [the proof registry](../scripts/proofs/rules.mjs): the file,
+   the function with its parameters in order, and the postconditions. In these,
+   use the parameter names, and `outcome` for the return value. Write cutoffs
+   and labels as literals. Cover null inputs and ties.
+3. Raise `proofs` in [test-budget.json](../test-setup/test-budget.json).
+4. Run `pnpm prove`.
+5. Keep one test of a caller that uses the result. Remove test cases that only
+   repeat the rule, and keep cases that also check something else.
+
+```js
+// `intelligence` is a path prefix from the top of the registry.
+rule(intelligence + 'movement-summary.ts', 'movementTone(gained, lost)', [
+  '(outcome === "positive") === (gained > lost)',
+  '(outcome === "negative") === (lost > gained)',
+  '(outcome === "neutral") === (gained === lost)',
+]),
+```
+
+The postconditions must leave one possible answer for every input. With only
+the first line above, a function that swaps "negative" and "neutral" would
+pass, so the runner rejects it.
+
+The runner reads constants from the production file and its
+`@canonry/canonry-contracts` imports. Some functions need an option in a last
+argument:
+
+| Option | Use it for | Example |
+|---|---|---|
+| `strings` | Named parameter types that are unions of strings | `{ strings: ['QueryWorkspace'] }` |
+| `output` | A return type that can be null or is an alias for a number | `{ output: 'string \| null' }` |
+| `defaults` | Parameter defaults, as written in the code | `{ defaults: { max: 'MAX_STARS' } }` |
+| `id` | A unique name when two proved functions share one | `{ id: 'pageScoreTone' }` |
+| `unique` | Sort comparators only, where any number with the right sign is correct | `{ unique: 'sign' }` |
+
+**Limits**
+
+- Numbers are whole. The prover cannot tell `score >= 70` from `score > 69`.
+  If real values have fractions, keep a test at and just below each cutoff.
+  `NaN`, infinity and overflow also need tests.
+- The function must be a top-level `function` with a return type, no generics
+  and no destructured parameters.
+- The body can use `const`, `if`, conditional expressions and comparisons.
+  `switch`, loops, `%`, `throw`, `Number.isFinite`, type casts, reassigned
+  variables and calls to your own functions are not supported.
+- A proof covers the function, not its callers or the stored data.
+
+If a function does not fit, keep ordinary tests. Change it only when the result
+is also clearer production code.
+
+**When it fails**
+
+| Message | What to do |
+|---|---|
+| `the code breaks this contract` | Compare both with the business rule. Fix the code, or update the contract if the rule changed and say so in the PR. |
+| `the contract allows two different answers` | Add postconditions. |
+| `The parameters are now` | Check the argument order at every caller, then update the entry. |
+| `PROOF_COUNT_CHANGED` | Restore the proof, or change `proofs` and explain why in the PR. |
+| `cannot be modelled`, `not supported` | Check the limits above. |
+
+Never loosen a contract or delete a proof to get a passing run.
+
+**When it runs.** `pnpm check` runs the proofs if an uncommitted change touches
+a file with a proved function, `packages/contracts/src` or the proof code.
+`pnpm verify` and contributor CI always run them. The pre-commit hook does not,
+so run `pnpm prove` at final validation. To see whether a function is proved,
+search for its name in the registry.
+
+`pnpm install` pins LemmaScript 0.6.23, which translates the production code.
+That translation is trusted. The first run downloads Dafny 4.11.0 with its
+solver, checks its SHA-256 and unpacks it into `node_modules/.cache`. This works
+on macOS arm64/x64, Linux x64 and Windows x64. Elsewhere or offline, set
+`DAFNY_PATH` to an installed Dafny 4.11.0 executable.
 
 ## Test Runner
 
@@ -206,8 +263,9 @@ pnpm check
 ```
 
 `pnpm check` and `pnpm lint:changed` lint staged, unstaged, and untracked JS/TS files using their working content.
+`pnpm check` also runs the [proofs](#formal-verification) when one of those files holds a proved function.
 They skip deleted files, symlinks, and files `.oxlintrc.json` ignores.
-They run oxlint's syntax rules and repository guards without type information. They do not run tests, builds, or code generation.
+The lint runs oxlint's syntax rules and repository guards without type information. They do not run tests, builds, or code generation.
 They cover local changes, not every committed change on the branch. Contributor CI checks the full workspace; owner changes require local validation.
 `pnpm lint` runs one type-aware oxlint pass over the paths declared by each package’s lint script. Package-level lint still works independently. Unsupported scripts stop the workspace run so a new path or flag cannot silently lose coverage. Neither lint mode caches results.
 
@@ -308,7 +366,7 @@ Full workspace checks also run in contributor CI after submission.
 
 Follow the [final commit rule](#fast-local-checks) for local validation.
 
-1. Run `pnpm check` before committing. Run affected package tests, typechecks, and type-aware lint at final validation. Cover meaningful invalid, boundary, and permission cases; broaden validation for shared runtime, contracts, dependencies, migrations, and authorization changes.
+1. Run `pnpm check` before committing. Run `pnpm prove` and affected package tests, typechecks, and type-aware lint at final validation. Cover meaningful invalid, boundary, and permission cases; broaden validation for shared runtime, contracts, dependencies, migrations, and authorization changes.
 2. Build the affected surface and smoke its actual behavior through the relevant API, CLI, MCP, or browser. Packaging changes require a packed install smoke check; database changes require applicable fresh-install and upgrade migration checks.
 3. Run the applicable SDK and plugin drift checks. Regenerate from the source and review the generated changes. Keep the drift checks in place.
 4. Fetch the latest PR target, integrate upstream changes, inspect the complete target-to-head diff, and resolve conflicts. At final validation, rerun only checks whose inputs changed.
