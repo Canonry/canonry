@@ -8,6 +8,7 @@ import { resolve } from 'node:path'
 import * as ts from 'typescript/ast'
 import * as sdk from '../../packages/api-client-generated/src/generated/sdk.gen.ts'
 import * as publicSdk from '../../packages/api-client-generated/src/index.ts'
+import { inputContracts, verifyInputs } from './client-inputs.mjs'
 import { proofSources } from './sources.mjs'
 import { name } from './syntax.mjs'
 
@@ -98,6 +99,10 @@ function generatedOperations(tree) {
           } else {
             assert.ok(key === 'security' || key === 'headers', id)
             metadata(property.initializer, options)
+            if (key === 'headers') {
+              const headers = property.initializer.properties
+              assert.ok(forwarded && ts.isSpreadAssignment(headers.at(-1)), id)
+            }
           }
         }
       }
@@ -142,6 +147,7 @@ function properties(object) {
 function requestOptions(options) {
   assert.ok(ts.isObjectLiteralExpression(options))
   const fixed = new Map()
+  let queryGuard
   for (const p of options.properties) {
     if (ts.isSpreadAssignment(p)) {
       const expr = p.expression
@@ -154,7 +160,11 @@ function requestOptions(options) {
         assert.ok(ts.isBinaryExpression(choice.left) && choice.left.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken)
       }
       const branch = ts.isConditionalExpression(choice) ? choice.whenTrue : choice.right
-      assert.deepEqual([...properties(branch).keys()], ['query'])
+      const fields = properties(branch)
+      assert.deepEqual([...fields.keys()], ['query'])
+      assert.ok(!fixed.has('query'))
+      fixed.set('query', fields.get('query'))
+      queryGuard = ts.isConditionalExpression(choice) ? choice.condition : choice.left
       continue
     }
     assert.ok(ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p))
@@ -163,7 +173,7 @@ function requestOptions(options) {
     fixed.set(key, p.initializer ?? p.name)
   }
   assert.equal(field(fixed.get('client'), 'heyClient').kind, ts.SyntaxKind.ThisKeyword)
-  return { client: fixed.get('client'), projection: fixed.has('path') ? properties(fixed.get('path')) : new Map() }
+  return { fixed, queryGuard, projection: fixed.has('path') ? properties(fixed.get('path')) : new Map() }
 }
 
 function origins(method, operation, projection) {
@@ -189,13 +199,17 @@ function origins(method, operation, projection) {
 // try block. Permit query setup and response readers around that boundary.
 function primary(invoke, method) {
   let expr = invoke
-  if (ts.isAwaitExpression(expr.parent)) expr = expr.parent
+  const awaited = ts.isAwaitExpression(expr.parent)
+  if (awaited) expr = expr.parent
   if (ts.isCallExpression(expr.parent)) {
-    assert.ok(argument(expr.parent) === expr)
+    assert.ok(awaited && argument(expr.parent) === expr)
+    const reader = expr.parent.expression
+    assert.ok(ts.isIdentifier(reader) || ts.isIdentifier(field(reader, 'parse')))
     expr = expr.parent
   }
   if (ts.isBinaryExpression(expr.parent)) {
-    assert.ok(expr.parent.right === expr && expr.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken)
+    assert.ok(awaited && ts.isIdentifier(expr.parent.left) && expr.parent.right === expr &&
+      expr.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken)
     expr = expr.parent
   }
   let statement = expr.parent
@@ -205,16 +219,13 @@ function primary(invoke, method) {
   } else {
     assert.ok(ts.isReturnStatement(statement) || ts.isExpressionStatement(statement))
   }
+  assert.ok(awaited || ts.isReturnStatement(statement))
   if (ts.isTryStatement(statement.parent.parent)) {
     assert.ok(statement.parent.statements[0] === statement && statement.parent.parent.tryBlock === statement.parent)
     statement = statement.parent.parent
   }
   assert.ok(statement.parent === method.body, name(method.name))
-  for (const prior of method.body.statements) {
-    if (prior === statement) break
-    if (ts.isVariableStatement(prior)) continue
-    assert.ok(ts.isIfStatement(prior) && !prior.elseStatement && ts.isExpressionStatement(prior.thenStatement))
-  }
+  return method.body.statements.slice(0, method.body.statements.indexOf(statement))
 }
 
 // Only a parameter declaration and its projection may use the symbol. This
@@ -247,7 +258,7 @@ function preserve(method, bindings, call, invoke, client, projection) {
   visit(method.body)
 }
 
-function dispatch(method, bindings, operations) {
+function dispatch(method, bindings, operations, inputs, tree) {
   const calls = []
   function visit(node) {
     if (ts.isCallExpression(node) && bindings.has(node.expression.text)) calls.push(node)
@@ -259,19 +270,21 @@ function dispatch(method, bindings, operations) {
   const operationId = bindings.get(name(call.expression))
   const operation = operations.get(operationId)
   const closure = call.parent
-  assert.ok(ts.isArrowFunction(closure) && !closure.parameters.length && closure.body === call)
+  assert.ok(ts.isArrowFunction(closure) && !closure.parameters.length && !closure.modifiers?.length && closure.body === call)
   const invoke = closure.parent
   assert.ok(argument(invoke) === closure)
   assert.equal(field(invoke.expression, 'invoke').kind, ts.SyntaxKind.ThisKeyword)
-  primary(invoke, method)
-  const { client, projection } = requestOptions(argument(call))
+  const prior = primary(invoke, method)
+  const { fixed, projection, queryGuard } = requestOptions(argument(call))
   const path = origins(method, operation, projection)
-  preserve(method, bindings, call, invoke, client, projection)
-  return { operationId, operation, path }
+  preserve(method, bindings, call, invoke, fixed.get('client'), projection)
+  verifyInputs(method, projection.size, fixed, queryGuard, prior, inputs.get(operation))
+  return { operationId, operation, path, start: closure.getStart(tree) }
 }
 
 export function verifyClient(catalog) {
   const result = new Map()
+  const callbacks = []
   const used = new Set()
   let operations
   for (const { tree, rule } of proofSources([{ file: generatedFile }, { file: clientFile }])) {
@@ -284,6 +297,7 @@ export function verifyClient(catalog) {
     const classes = tree.statements.filter(s => ts.isClassDeclaration(s) && s.name?.text === 'ApiClient')
     assert.equal(classes.length, 1)
     assert.ok(classes[0].modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword))
+    const inputs = inputContracts(tree, classes[0])
     for (const method of classes[0].members.filter(ts.isMethodDeclaration)) {
       const key = name(method.name)
       if (indirect.has(key)) continue
@@ -291,7 +305,8 @@ export function verifyClient(catalog) {
       assert.ok(method.modifiers?.every(m => m.kind === ts.SyntaxKind.AsyncKeyword || m.kind === ts.SyntaxKind.PublicKeyword), key)
       const line = tree.getLineAndCharacterOfPosition(method.getStart(tree)).line + 1
       try {
-        const entry = dispatch(method, bindings, operations)
+        const { start, ...entry } = dispatch(method, bindings, operations, inputs, tree)
+        callbacks.push({ file: clientFile, start })
         assert.ok(!used.has(entry.operationId), 'Shared dispatch ' + entry.operationId)
         used.add(entry.operationId)
         result.set(key, { ...entry, line })
@@ -308,5 +323,5 @@ export function verifyClient(catalog) {
     }
   }
   assert.ok(result.size, 'Empty ApiClient')
-  return { clients: result, operations }
+  return { clients: result, operations, callbacks }
 }
