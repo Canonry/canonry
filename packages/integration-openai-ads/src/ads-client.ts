@@ -443,6 +443,11 @@ async function fetchAllPages<T>(
     beforeRequest?.()
     const pairs: string[] = after ? [...queryPairs, `after=${encodeURIComponent(after)}`] : [...queryPairs]
     const response: OpenAiAdsListResponse<T> = await adsFetch<OpenAiAdsListResponse<T>>(apiKey, path, pairs)
+    // Full reads replace stored inventory. A malformed response must never
+    // be interpreted as an empty account or as the end of a partial list.
+    if (!response || !Array.isArray(response.data) || typeof response.has_more !== 'boolean') {
+      throw new OpenAiAdsApiError('OpenAI Ads API returned an invalid list response', 502, 'invalid_list_response')
+    }
     items.push(...response.data)
     const cursor = typeof response.last_id === 'string' ? response.last_id : ''
     const state = adsPageState(response.has_more, page + 1, maxPages, cursor.trim() !== '' && !seen.has(cursor))

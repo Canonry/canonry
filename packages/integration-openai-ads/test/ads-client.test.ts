@@ -246,8 +246,13 @@ describe('planning reads', () => {
 
 describe('listCampaigns', () => {
   it('parses the list envelope and returns the campaigns', async () => {
-    mockFetchOnce(makeListResponse([FIXTURE_CAMPAIGN]))
+    // A missing completion signal must not let a sync clear the stored account.
+    mockFetchOnce({ object: 'list', data: [] })
+    await expect(listCampaigns('test-key')).rejects.toMatchObject({
+      name: 'OpenAiAdsApiError', status: 502, code: 'invalid_list_response',
+    })
 
+    mockFetchOnce(makeListResponse([FIXTURE_CAMPAIGN]))
     const campaigns = await listCampaigns('test-key')
 
     expect(campaigns.length).toBe(1)
