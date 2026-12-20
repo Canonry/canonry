@@ -110,12 +110,11 @@ describe('By engine report', () => {
     expect(screen.getByRole('table', { name: 'By engine, unclassified queries' })).toBeTruthy()
   })
 
-  test.each(['first-sweep', 'older-server'] as const)('keeps %s evidence unavailable', state => {
+  test('keeps older reports without an engine breakdown unavailable', () => {
     const report = reportFixture()
-    if (state === 'first-sweep') report.selection.run.id = null
-    else delete report.populations[1]!.breakdown.providers
+    delete report.populations[1]!.breakdown.providers
     renderCard(report)
-    expect(screen.getByText(state === 'first-sweep' ? 'Engine results appear after your first check.' : 'Engine breakdown unavailable for this report.')).toBeTruthy()
+    expect(screen.getByText('Engine breakdown unavailable for this report.')).toBeTruthy()
     expect(screen.queryByRole('table')).toBeNull()
   })
 
@@ -127,6 +126,7 @@ describe('By engine report', () => {
     onTestFinished(() => client.clear())
     const view = render(<QueryClientProvider client={client}><CitationVisibilitySection projectName="demo" revision="before" /></QueryClientProvider>)
     await screen.findByText('Engine results appear after your first check.')
+    expect(screen.queryByRole('table')).toBeNull()
     saved = reportFixture()
     if (refresh === 'run-revision') view.rerender(<QueryClientProvider client={client}><CitationVisibilitySection projectName="demo" revision="after" /></QueryClientProvider>)
     else invalidateQueriesForRunKind(client, RunKinds['answer-visibility'], 'demo')

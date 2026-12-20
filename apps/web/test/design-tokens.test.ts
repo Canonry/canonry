@@ -9,6 +9,13 @@ const actions = (['default', 'destructive'] as const).map(variant => ({
 const css = await compileAppStyles(actions.flatMap(action => action.classes))
 const rules = parseCompiledCss(css)
 
+test('moves the demo agent instructions into Explore on small screens', () => {
+  const mobile = '@media (max-width: 639px)'
+  expect(compiledDeclarations(rules, '.demo-banner-panel-agent').display).toBe('none')
+  expect(compiledDeclarations(rules, '.demo-banner-agent', mobile).display).toBe('none')
+  expect(compiledDeclarations(rules, '.demo-banner-panel-agent', mobile).display).toBe('block')
+})
+
 // Return the body of the compiled rule whose selector list contains `selector`.
 // Matches `selector` only as a standalone member of a selector prelude, so it
 // handles comma-grouped selectors (`.a, .b { … }`) and never matches a prefix

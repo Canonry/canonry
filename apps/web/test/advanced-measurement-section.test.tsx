@@ -1,3 +1,4 @@
+import { waitForState } from './wait-for-state.js'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type {
@@ -763,8 +764,8 @@ describe('AdvancedMeasurementSection server draft controller', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Discard draft and restart' }))
 
-    await waitFor(() => expect(fake.service.discard).toHaveBeenCalledWith(PROJECT, '"mpd_7"'))
-    await waitFor(() => expect(fake.service.createDraft).toHaveBeenCalledWith(PROJECT, 5))
+    await waitForState(() => expect(fake.service.discard).toHaveBeenCalledWith(PROJECT, '"mpd_7"'))
+    await waitForState(() => expect(fake.service.createDraft).toHaveBeenCalledWith(PROJECT, 5))
     expect(await screen.findByRole('heading', { name: 'Add Properties' })).toBeTruthy()
   })
 
@@ -852,7 +853,7 @@ describe('AdvancedMeasurementSection server draft controller', () => {
     fireEvent.change(screen.getByLabelText('Apply to'), { target: { value: 'all' } })
     await selectQueries()
     await clickReadyAssignment(/Assign 1 query to every Property \(4\)/)
-    await waitFor(() => expect(fake.service.applyAssignments).toHaveBeenCalledTimes(1))
+    await waitForState(() => expect(fake.service.applyAssignments).toHaveBeenCalledTimes(1))
     fireEvent.click(screen.getByRole('button', { name: /^Continue(?: with \d+ Propert(?:y|ies))?$/ }))
     await screen.findByRole('heading', { name: 'Review & publish' })
 
@@ -912,7 +913,7 @@ describe('AdvancedMeasurementSection server draft controller', () => {
 
     await changeSelection(() => fireEvent.change(applyTo, { target: { value: 'all' } }))
     await clickReadyAssignment(/Assign 1 query to every Property \(3\)/)
-    await waitFor(() => expect(fake.service.applyAssignments).toHaveBeenCalledTimes(1))
+    await waitForState(() => expect(fake.service.applyAssignments).toHaveBeenCalledTimes(1))
     expect(fake.service.previewAssignments).toHaveBeenCalledWith(PROJECT, {
       targetKeys: targets.map(target => target.stableKey),
       queryIds: [QUERIES[0]!.id],
@@ -929,7 +930,7 @@ describe('AdvancedMeasurementSection server draft controller', () => {
     await selectQueries(QUERIES)
     await clickReadyAssignment(/Assign 2 queries to every Property \(3\)/)
 
-    await waitFor(() => expect(fake.service.applyAssignments).toHaveBeenCalledTimes(1))
+    await waitForState(() => expect(fake.service.applyAssignments).toHaveBeenCalledTimes(1))
     expect(fake.service.previewAssignments).toHaveBeenCalledTimes(1)
     expect(fake.service.applyAssignments).toHaveBeenCalledWith(
       PROJECT,
@@ -959,7 +960,7 @@ describe('AdvancedMeasurementSection server draft controller', () => {
     await selectQueries()
     await clickReadyAssignment(/Assign 1 query to Dallas/)
 
-    await waitFor(() => expect(fake.service.applyAssignments).toHaveBeenCalledTimes(1))
+    await waitForState(() => expect(fake.service.applyAssignments).toHaveBeenCalledTimes(1))
     expect(fake.service.previewAssignments).toHaveBeenLastCalledWith(PROJECT, {
       groupKeys: ['group-dallas'],
       queryIds: [QUERIES[0]!.id],
@@ -994,7 +995,7 @@ describe('AdvancedMeasurementSection server draft controller', () => {
       queryIds: [QUERIES[0]!.id],
       contextOverride: { providers: [route], models: {} },
     }
-    await waitFor(() => expect(fake.service.applyAssignments).toHaveBeenCalledTimes(1))
+    await waitForState(() => expect(fake.service.applyAssignments).toHaveBeenCalledTimes(1))
     expect(fake.service.previewAssignments).toHaveBeenLastCalledWith(PROJECT, expected)
     expect(fake.service.applyAssignments).toHaveBeenCalledWith(PROJECT, '"mpd_7"', expected)
   })
@@ -1055,7 +1056,7 @@ describe('AdvancedMeasurementSection server draft controller', () => {
       queryIds: [QUERIES[0]!.id],
       contextOverride: { providers: ['openai'], models: { openai: 'gpt-market-b' } },
     }
-    await waitFor(() => expect(fake.service.applyAssignments).toHaveBeenCalledTimes(1))
+    await waitForState(() => expect(fake.service.applyAssignments).toHaveBeenCalledTimes(1))
     expect(fake.service.previewAssignments).toHaveBeenLastCalledWith(PROJECT, expected)
     expect(fake.service.applyAssignments).toHaveBeenCalledWith(PROJECT, '"mpd_7"', expected)
   })
@@ -1086,13 +1087,13 @@ describe('AdvancedMeasurementSection server draft controller', () => {
     expect(screen.getByRole('checkbox', { name: /Property 001.*Dallas.*Non-brand/ })).toHaveProperty('checked', false)
     expect(screen.getByRole('button', { name: 'Continue' })).toHaveProperty('disabled', true)
     fireEvent.click(screen.getByRole('button', { name: 'Save market' }))
-    await waitFor(() => expect(fake.service.upsertMarket).toHaveBeenCalledTimes(1))
+    await waitForState(() => expect(fake.service.upsertMarket).toHaveBeenCalledTimes(1))
     expect(vi.mocked(fake.service.upsertMarket).mock.calls[0]![2]).toEqual({ stableKey: 'market-austin', label: 'Austin', kind: 'market', usageEdges: [austin] })
     await waitFor(() => expect(screen.queryByLabelText('Market name')).toBeNull())
     fireEvent.click(screen.getByRole('button', { name: 'Edit Dallas market' }))
     fireEvent.change(screen.getByLabelText('Market name'), { target: { value: 'Dallas customers' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save market' }))
-    await waitFor(() => expect(fake.service.upsertMarket).toHaveBeenCalledTimes(2))
+    await waitForState(() => expect(fake.service.upsertMarket).toHaveBeenCalledTimes(2))
     expect(vi.mocked(fake.service.upsertMarket).mock.calls[1]![2]).toEqual({ stableKey: 'market-dallas', label: 'Dallas customers', kind: 'market', groupKey: 'group-texas', usageEdges: [dallas] })
     expect(fake.service.publish).not.toHaveBeenCalled()
   })
@@ -1162,7 +1163,7 @@ describe('AdvancedMeasurementSection server draft controller', () => {
     })
     fireEvent.click(save)
 
-    await waitFor(() => expect(fake.service.routeMarkets).toHaveBeenCalledTimes(1))
+    await waitForState(() => expect(fake.service.routeMarkets).toHaveBeenCalledTimes(1))
     expect(fake.service.routeMarkets).toHaveBeenCalledWith(PROJECT, '"mpd_7"', {
       marketKeys: ['market-dallas'],
       contextOverride: { providers: [route], models: {} },
@@ -1182,7 +1183,7 @@ describe('AdvancedMeasurementSection server draft controller', () => {
     await selectQueries()
     await clickReadyAssignment(/Assign 1 query to 2 Properties/)
 
-    await waitFor(() => expect(fake.service.applyAssignments).toHaveBeenCalledTimes(1))
+    await waitForState(() => expect(fake.service.applyAssignments).toHaveBeenCalledTimes(1))
     expect(fake.service.applyAssignments).toHaveBeenCalledWith(PROJECT, '"mpd_7"', {
       targetKeys: ['property-001', 'property-003'],
       queryIds: [QUERIES[0]!.id],
@@ -1208,7 +1209,7 @@ describe('AdvancedMeasurementSection server draft controller', () => {
     fireEvent.click(screen.getAllByLabelText('Select Property 002').at(-1)!)
     fireEvent.click(screen.getByRole('button', { name: 'Replace with 1 Property' }))
 
-    await waitFor(() => expect(fake.service.replaceAssignments).toHaveBeenCalledTimes(1))
+    await waitForState(() => expect(fake.service.replaceAssignments).toHaveBeenCalledTimes(1))
     expect(fake.service.replaceAssignments).toHaveBeenCalledWith(PROJECT, '"mpd_7"', {
       targetKeys: ['property-002'],
       queryIds: [QUERIES[0]!.id],
@@ -1233,7 +1234,7 @@ describe('AdvancedMeasurementSection server draft controller', () => {
     fireEvent.change(screen.getByLabelText('Query pattern'), { target: { value: 'events at {property}' } })
     fireEvent.click(screen.getByRole('button', { name: 'Add 1 query' }))
 
-    await waitFor(() => expect(fake.service.applyPairedAssignments).toHaveBeenCalledTimes(1))
+    await waitForState(() => expect(fake.service.applyPairedAssignments).toHaveBeenCalledTimes(1))
     expect(fake.service.applyPairedAssignments).toHaveBeenCalledWith(
       PROJECT,
       '"mpd_7"',
@@ -1259,7 +1260,7 @@ describe('AdvancedMeasurementSection server draft controller', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Back' }))
     await screen.findByRole('heading', { name: 'Groups' })
     fireEvent.click(screen.getByRole('button', { name: 'Remove Dallas' }))
-    await waitFor(() => expect(fake.service.removeGroup).toHaveBeenCalledTimes(1))
+    await waitForState(() => expect(fake.service.removeGroup).toHaveBeenCalledTimes(1))
     fireEvent.click(await screen.findByRole('button', { name: 'Continue without groups' }))
     await screen.findByRole('heading', { name: 'Queries' })
 
@@ -1313,7 +1314,7 @@ describe('AdvancedMeasurementSection server draft controller', () => {
     const pattern = await screen.findByLabelText('Query pattern')
     fireEvent.change(pattern, { target: { value: 'events at {property}' } })
     fireEvent.click(screen.getByRole('button', { name: 'Add 2 queries' }))
-    await waitFor(() => expect(fake.service.applyPairedAssignments).toHaveBeenCalledTimes(1))
+    await waitForState(() => expect(fake.service.applyPairedAssignments).toHaveBeenCalledTimes(1))
 
     const adding = screen.getAllByRole('button', { name: 'Adding…' })
     expect(adding).toHaveLength(2)
@@ -1341,7 +1342,7 @@ describe('AdvancedMeasurementSection server draft controller', () => {
     await advancePropertiesToQuestions()
     fireEvent.click(screen.getByRole('button', { name: `Clear query assignments for ${QUERIES[0]!.query}` }))
 
-    await waitFor(() => expect(fake.service.removeAssignment).toHaveBeenCalledTimes(1))
+    await waitForState(() => expect(fake.service.removeAssignment).toHaveBeenCalledTimes(1))
     expect(fake.service.removeAssignment).toHaveBeenCalledWith(
       PROJECT,
       '"mpd_7"',
@@ -1426,7 +1427,7 @@ describe('AdvancedMeasurementSection server draft controller', () => {
     fireEvent.change(screen.getByLabelText('Competitor domains'), { target: { value: 'rival.example' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save group' }))
 
-    await waitFor(() => expect(fake.service.upsertGroup).toHaveBeenCalledTimes(1))
+    await waitForState(() => expect(fake.service.upsertGroup).toHaveBeenCalledTimes(1))
     expect(fake.service.upsertGroup).toHaveBeenCalledWith(PROJECT, '"mpd_7"', {
       stableKey: 'group-synthetic-metro',
       label: 'Synthetic metro',
@@ -1461,7 +1462,7 @@ describe('AdvancedMeasurementSection server draft controller', () => {
     fireEvent.change(screen.getByLabelText('Group name'), { target: { value: 'Target Stores' } })
     fireEvent.click(screen.getByLabelText('Select Property 001'))
     fireEvent.click(screen.getByRole('button', { name: 'Save group' }))
-    await waitFor(() => expect(fake.service.upsertGroup).toHaveBeenCalledTimes(1))
+    await waitForState(() => expect(fake.service.upsertGroup).toHaveBeenCalledTimes(1))
     fireEvent.click(screen.getByRole('button', { name: /^Continue(?: with \d+ Propert(?:y|ies))?$/ }))
     await screen.findByRole('heading', { name: 'Queries' })
     fireEvent.click(screen.getByRole('button', { name: /^Continue(?: with \d+ Propert(?:y|ies))?$/ }))
@@ -1544,13 +1545,13 @@ describe('AdvancedMeasurementSection server draft controller', () => {
     await clickReadyAssignment(assignButtonName)
 
     expect(await screen.findByRole('alert')).toBeTruthy()
-    await waitFor(() => expect(previewAssignments).toHaveBeenCalledTimes(2))
+    await waitForState(() => expect(previewAssignments).toHaveBeenCalledTimes(2))
     expect(fake.service.applyAssignments).toHaveBeenCalledTimes(1)
     expect(screen.getByRole('button', { name: assignButtonName })).toHaveProperty('disabled', true)
 
     await act(async () => { releaseRefreshedPreview() })
     await clickReadyAssignment(assignButtonName)
-    await waitFor(() => expect(fake.service.applyAssignments).toHaveBeenCalledTimes(2))
+    await waitForState(() => expect(fake.service.applyAssignments).toHaveBeenCalledTimes(2))
     expect(vi.mocked(fake.service.applyAssignments).mock.calls[1]![1]).toBe('"mpd_8"')
     expect(fake.getDraft()?.authoring.assignments).toHaveLength(1)
   })
@@ -1567,7 +1568,7 @@ describe('AdvancedMeasurementSection server draft controller', () => {
     await screen.findByRole('button', { name: 'Publish setup' })
     fireEvent.click(screen.getByRole('button', { name: 'Publish setup' }))
 
-    await waitFor(() => expect(fake.service.publish).toHaveBeenCalledTimes(1))
+    await waitForState(() => expect(fake.service.publish).toHaveBeenCalledTimes(1))
     expect(fake.service.publish).toHaveBeenCalledWith(PROJECT, '"mpd_7"', {
       expectedActiveRevision: 4,
       expectedCompiledChecksum: COMPILED_CHECKSUM,
@@ -1615,7 +1616,7 @@ describe('AdvancedMeasurementSection server draft controller', () => {
     expect(message?.getAttribute('role') ?? null).toBe(sweepActive ? 'status' : null)
     fireEvent.click(publish)
     if (sweepActive) expect(fake.service.publish).not.toHaveBeenCalled()
-    else await waitFor(() => expect(fake.service.publish).toHaveBeenCalledTimes(1))
+    else await waitForState(() => expect(fake.service.publish).toHaveBeenCalledTimes(1))
   })
 
   test('groups repeated review checks into concise Property actions while retaining distinct fixes', async () => {
@@ -1889,7 +1890,7 @@ describe('AdvancedMeasurementSection server draft controller', () => {
     expect(fake.service.discard).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Discard unpublished changes' }))
 
-    await waitFor(() => expect(fake.service.discard).toHaveBeenCalledTimes(1))
+    await waitForState(() => expect(fake.service.discard).toHaveBeenCalledTimes(1))
     expect(fake.service.discard).toHaveBeenCalledWith(PROJECT, '"mpd_7"')
     expect(fake.getDraft()).toBeNull()
   })
@@ -1902,8 +1903,8 @@ describe('AdvancedMeasurementSection server draft controller', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }))
     fireEvent.click(screen.getByRole('button', { name: 'Discard unpublished changes' }))
 
-    await waitFor(() => expect(fake.service.discard).toHaveBeenCalledTimes(1))
-    await waitFor(() => expect(fake.service.loadDraft).toHaveBeenCalledTimes(2))
+    await waitForState(() => expect(fake.service.discard).toHaveBeenCalledTimes(1))
+    await waitForState(() => expect(fake.service.loadDraft).toHaveBeenCalledTimes(2))
     expect(await screen.findByText('Start setup from the project Overview.')).toBeTruthy()
     expect(document.body.textContent).not.toContain('Measurement plan draft')
   })

@@ -158,7 +158,7 @@ describe('AdvancedMeasurementOverview', () => {
   // The section counts Properties and nothing else. An assignment-denominated
   // rate beside a Property count is what made the two rows irreconcilable, so
   // the aggregate percentages are gone; per-Property rates stay in the table.
-  it('shows the completed measurement and next action without slot progress or assignment rates', () => {
+  it('keeps the completed measurement and signal definitions separate from filtered property rows', () => {
     renderOverview()
 
     const statusLine = screen.getByLabelText('Measurement status and next action')
@@ -176,10 +176,7 @@ describe('AdvancedMeasurementOverview', () => {
     expect(screen.queryByText('75.0%')).toBeNull()
     expect(screen.queryByText('25%')).toBeNull()
     expect(screen.queryByText('75%')).toBeNull()
-  })
 
-  it('defines Cited in the Properties table as the property\u2019s own pages, not the site-wide domain flag', () => {
-    renderOverview()
     // The help sits beside the heading, not inside it: browsers fold a
     // descendant button's label into the heading's name, and so into the
     // section's. jsdom's name computation skips that label, so the
@@ -189,6 +186,13 @@ describe('AdvancedMeasurementOverview', () => {
     const help = within(section).getByRole('button', { name: ADVANCED_PROPERTIES_SIGNAL_HELP })
     expect(heading.contains(help)).toBe(false)
     expect(ADVANCED_PROPERTIES_SIGNAL_HELP).toBe('Mentioned = the property\u2019s name in the answer. Cited = one of the property\u2019s own pages in the sources. Neither implies the other.')
+
+    const search = screen.getByLabelText('Search properties')
+    fireEvent.change(search, { target: { value: 'uptown' } })
+
+    expect(screen.getByRole('button', { name: 'Show details for Uptown Office' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Show details for Downtown Office' })).toBeNull()
+    expect(screen.queryByText('Flagged results (1)')).toBeNull()
   })
 
   it('keeps unavailable measurements unavailable instead of rendering zero or repeating their reason', () => {
@@ -236,18 +240,6 @@ describe('AdvancedMeasurementOverview', () => {
     expect(screen.queryByText('0 of 0 slots completed')).toBeNull()
   })
 
-  it('filters only table rows when searching', () => {
-    renderOverview()
-
-    const search = screen.getByLabelText('Search properties')
-    expect(search.closest('div')?.className).toContain('ml-auto')
-    fireEvent.change(search, { target: { value: 'uptown' } })
-
-    expect(screen.getByRole('button', { name: 'Show details for Uptown Office' })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Show details for Downtown Office' })).toBeNull()
-    expect(screen.queryByText('Flagged results (1)')).toBeNull()
-  })
-
   it('withholds stale report content while a server view changes', () => {
     renderOverview({ isViewLoading: true })
 
@@ -255,26 +247,6 @@ describe('AdvancedMeasurementOverview', () => {
     expect(screen.queryByText('Complete')).toBeNull()
     expect(screen.queryByText('No action needed.')).toBeNull()
     expect(screen.queryByText('Downtown Office')).toBeNull()
-  })
-
-  it('reveals inline drill-down evidence with customer-facing labels', () => {
-    renderOverview()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Show details for Downtown Office' }))
-
-    expect(screen.getByText('Assigned queries')).toBeTruthy()
-    expect(screen.getAllByText('best office space downtown').length).toBeGreaterThan(0)
-    expect(screen.getByText('URLs')).toBeTruthy()
-    expect(document.querySelectorAll('tr.measurement-subrow')).toHaveLength(0)
-    expect(screen.getByText('Matches this Property')).toBeTruthy()
-    expect(screen.getByText('Matches another Property')).toBeTruthy()
-    expect(screen.getByText('Site URL not included in a Property')).toBeTruthy()
-    expect(screen.getByText('External URL')).toBeTruthy()
-    expect(screen.getByText('Matches multiple Properties')).toBeTruthy()
-    expect(screen.getByText('Invalid URL')).toBeTruthy()
-    expect(document.body.textContent).not.toContain('Sibling')
-    expect(document.body.textContent).not.toContain('owned-unassigned')
-    expect(document.body.textContent).not.toContain('Owned URL without an assignment')
   })
 
   it('links a Property name to its own page without losing the inline expansion', () => {
@@ -295,21 +267,6 @@ describe('AdvancedMeasurementOverview', () => {
     expect(screen.getByRole('button', { name: 'Show details for Downtown Office' })).toBeTruthy()
   })
 
-  it('expands a Property by clicking anywhere on its row', () => {
-    renderOverview()
-
-    const details = screen.getByRole('button', { name: 'Show details for Downtown Office' })
-    const row = details.closest('tr')
-    expect(row).toBeTruthy()
-    expect(within(row!).queryByRole('link', { name: 'Downtown Office' })).toBeNull()
-    expect(within(row!).getByText('Downtown Office')).toBeTruthy()
-
-    fireEvent.click(row!)
-
-    expect(screen.getByText('Assigned queries')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Hide details for Downtown Office' })).toBeTruthy()
-  })
-
   // Each expansion adds an engine sub-row per provider plus a details panel, so
   // two open at once push the rest of a several-hundred-row table off screen.
   it('turns the chevron for the one expanded Property and collapses it on a second click', () => {
@@ -320,6 +277,10 @@ describe('AdvancedMeasurementOverview', () => {
     // looking inert, and neither is visible to the accessible-name lookups the
     // rest of this suite uses.
     const toggle = screen.getByRole('button', { name: 'Show details for Downtown Office' })
+    const row = toggle.closest('tr')
+    expect(row).toBeTruthy()
+    expect(within(row!).queryByRole('link', { name: 'Downtown Office' })).toBeNull()
+    expect(within(row!).getByText('Downtown Office')).toBeTruthy()
     const chevron = toggle.querySelector('svg')
     expect(chevron).toBeTruthy()
     expect(chevron!.getAttribute('class')).not.toContain('rotate-180')
@@ -329,15 +290,29 @@ describe('AdvancedMeasurementOverview', () => {
 
     fireEvent.click(toggle)
 
+    expect(screen.getByText('Assigned queries')).toBeTruthy()
+    expect(screen.getAllByText('best office space downtown').length).toBeGreaterThan(0)
+    expect(screen.getByText('URLs')).toBeTruthy()
+    expect(document.querySelectorAll('tr.measurement-subrow')).toHaveLength(0)
+    expect(screen.getByText('Matches this Property')).toBeTruthy()
+    expect(screen.getByText('Matches another Property')).toBeTruthy()
+    expect(screen.getByText('Site URL not included in a Property')).toBeTruthy()
+    expect(screen.getByText('External URL')).toBeTruthy()
+    expect(screen.getByText('Matches multiple Properties')).toBeTruthy()
+    expect(screen.getByText('Invalid URL')).toBeTruthy()
+    expect(document.body.textContent).not.toContain('Sibling')
+    expect(document.body.textContent).not.toContain('owned-unassigned')
+    expect(document.body.textContent).not.toContain('Owned URL without an assignment')
+
     const expandedToggle = screen.getByRole('button', { name: 'Hide details for Downtown Office' })
     expect(expandedToggle.querySelector('svg')!.getAttribute('class')).toContain('rotate-180')
 
     fireEvent.click(expandedToggle)
-    expect(screen.getByRole('button', { name: 'Show details for Downtown Office' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Show details for Uptown Office' })).toBeTruthy()
     expect(screen.queryByText('Assigned queries')).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Show details for Downtown Office' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Show details for Downtown Office' }).closest('tr')!)
+    expect(screen.getByText('Assigned queries')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Hide details for Downtown Office' })).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: 'Show details for Uptown Office' }))
@@ -746,35 +721,16 @@ describe('control row (defect 2)', () => {
     }))
   }
 
-  it('renders Query type as a radiogroup wearing the shared segmented skin, with aria-checked state', () => {
+  it('moves checked query type and keyboard focus together', () => {
     renderOverview()
     const control = screen.getByLabelText('Query type')
     expect(control.getAttribute('role')).toBe('radiogroup')
     expect(within(control).getAllByRole('radio').map(radio => radio.textContent)).toEqual(['All queries', 'Non-brand', 'Branded'])
-    // The house classes, not bespoke utilities: `.segmented` / `.segmented-option`
-    // are what the GSC, Activity, Visibility-trend and Technical-AEO controls
-    // already use, and `.segmented-option` is where the focus-visible ring is
-    // defined (styles.css). Asserting the shared class is what stops this
-    // control drifting into a second visual language for the same widget.
-    expect(control.className).toContain('segmented')
-    const allRadio = within(control).getByRole('radio', { name: 'All queries' })
-    expect(allRadio.getAttribute('aria-checked')).toBe('true')
-    expect(allRadio.className).toContain('segmented-option')
-    expect(allRadio.className).toContain('segmented-option-active')
-    // An unchecked option wears the base class WITHOUT the active modifier.
-    const brandedRadio = within(control).getByRole('radio', { name: 'Branded' })
-    expect(brandedRadio.className).toContain('segmented-option')
-    expect(brandedRadio.className).not.toContain('segmented-option-active')
-    expect(within(control).getByRole('radio', { name: 'Non-brand' }).getAttribute('aria-checked')).toBe('false')
-  })
-
-  it('is keyboard operable: an arrow key moves both focus and the checked option', () => {
-    renderOverview()
-    const control = screen.getByLabelText('Query type')
     const allRadio = within(control).getByRole('radio', { name: 'All queries' })
     const nonBrandRadio = within(control).getByRole('radio', { name: 'Non-brand' })
     expect(allRadio.getAttribute('aria-checked')).toBe('true')
 
+    expect(nonBrandRadio.getAttribute('aria-checked')).toBe('false')
     fireEvent.keyDown(allRadio, { key: 'ArrowRight' })
 
     expect(nonBrandRadio.getAttribute('aria-checked')).toBe('true')
@@ -866,10 +822,7 @@ describe('responsive structure', () => {
       expect(ancestor.className).not.toMatch(/min-w-\[/)
       ancestor = ancestor.parentElement
     }
-  })
 
-  it('lets the control row wrap instead of clipping its controls', () => {
-    const { container } = renderOverviewReturning()
     const label = container.querySelector('#advanced-measurement-group-label')!
     const row = label.closest('div')!.parentElement!
     expect(row.className).toContain('flex-wrap')

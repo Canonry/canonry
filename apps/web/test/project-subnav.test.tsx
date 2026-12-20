@@ -91,13 +91,6 @@ test('the section list leads with AI Visibility and ends with Queries, in senten
   expect(viewer.overflow.map(item => item.label)).toEqual(moreLabels)
 })
 
-test('wide navigation keeps the primary sections and the embed Settings tab visible', async () => {
-  const { nav } = await renderNav()
-  expect(within(nav).getAllByRole('link').map(item => item.textContent)).toEqual([...primaryLabels, 'Settings'])
-  fireEvent.click(within(nav).getByRole('button', { name: 'More' }))
-  expect(within(nav).getAllByRole('menuitem').map(item => item.textContent)).toEqual(moreLabels)
-})
-
 test('a narrow container moves the later primary sections into More, Queries first', async () => {
   const { nav } = await renderNav()
   const viewportWidth = window.innerWidth
@@ -125,10 +118,12 @@ test('the active primary section stays visible and Settings overflows on very na
 
 test('the overflow menu supports keyboard navigation and restores focus on Escape', async () => {
   const { nav } = await renderNav()
+  expect(within(nav).getAllByRole('link').map(item => item.textContent)).toEqual([...primaryLabels, 'Settings'])
   const trigger = within(nav).getByRole('button', { name: 'More' })
   trigger.focus()
   fireEvent.keyDown(trigger, { key: 'ArrowDown' })
   await waitFor(() => expect(document.activeElement?.textContent).toBe('Conversions'))
+  expect(within(nav).getAllByRole('menuitem').map(item => item.textContent)).toEqual(moreLabels)
   fireEvent.keyDown(document.activeElement!, { key: 'End' })
   expect(document.activeElement?.textContent).toBe('Change history')
   fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' })

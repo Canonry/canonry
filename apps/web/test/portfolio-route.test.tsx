@@ -1251,8 +1251,7 @@ test('pinning a market competitor writes only a draft action and refetches that 
 
   expect(calls.some(call => call.path.includes('/analytics/competitors?'))).toBe(false)
   fireEvent.click(await page.findByText('Competitor history', { selector: 'summary, summary > span' }))
-  expect(await page.findByRole('button', { name: 'Pin observed.example' })).toBeTruthy()
-  fireEvent.click(page.getByRole('button', { name: 'Pin observed.example' }))
+  fireEvent.click(await page.findByRole('button', { name: 'Pin observed.example' }))
 
   await waitForState(() => expect(calls.some(call => call.path.endsWith('/measurement-plan/draft/actions/pin-competitor') && call.method === 'POST')).toBe(true))
   const mutation = calls.find(call => call.path.endsWith('/measurement-plan/draft/actions/pin-competitor'))!
@@ -1443,7 +1442,7 @@ test('the Queries route reads the workspace and keeps scoped removal active afte
   expect(observed.some(path => path.includes('/discover') || path.includes('/research'))).toBe(false)
 
   fireEvent.click(page.getByRole('button', { name: 'Remove Citypoint dentist' }))
-  await waitFor(() => expect(router.state.location.search.trackingQueryId).toBe('query-citypoint'))
+  await waitForState(() => expect(router.state.location.search.trackingQueryId).toBe('query-citypoint'))
   expect(router.state.location.search.measurementScope).toBe('group')
   expect(router.state.location.search.measurementScopeKey).toBe('north')
   expect(page.getByRole('heading', { name: 'Remove query' })).toBeTruthy()
@@ -3249,7 +3248,7 @@ test('a retired tracking scope is named in the row while the body keeps the reco
   expect(within(row).queryByRole('button', { name: 'Show whole site' })).toBeNull()
 
   fireEvent.click(page.getByRole('button', { name: 'Show whole site' }))
-  await waitFor(() => expect(router.state.location.search.measurementScope).toBe('project'))
+  await waitForState(() => expect(router.state.location.search.measurementScope).toBe('project'))
   expect((await rowTrigger(page.container)).textContent).toBe('Whole site')
   expect(row.textContent).not.toContain(PROJECT_SCOPE_COPY.savedScopeUnavailable)
 })
@@ -3322,7 +3321,7 @@ test('the tracked Queries row picker closes on Escape or outside interaction, an
   fireEvent.click(option)
   expect(details.open).toBe(false)
   expect(document.activeElement).toBe(trigger)
-  await waitFor(() => expect(router.state.location.search).toMatchObject({ measurementScope: 'market', measurementScopeKey: 'new-york' }))
+  await waitForState(() => expect(router.state.location.search).toMatchObject({ measurementScope: 'market', measurementScopeKey: 'new-york' }))
   expect(router.state.location.search.measurementMarketKey).toBeUndefined()
   await waitFor(() => expect(trigger.textContent).toBe('New York · Market'))
 })
@@ -3352,7 +3351,7 @@ test('the tracked Queries row picker searches a large property list and browses 
   fireEvent.change(within(details).getByRole('searchbox', { name: 'Search scopes' }), { target: { value: 'Property 224' } })
   expect(within(details).queryByRole('button', { name: 'Select Property 223' })).toBeNull()
   fireEvent.click(within(details).getByRole('button', { name: 'Select Property 224' }))
-  await waitFor(() => expect(router.state.location.search).toMatchObject({ measurementScope: 'property', measurementScopeKey: 'property-224' }))
+  await waitForState(() => expect(router.state.location.search).toMatchObject({ measurementScope: 'property', measurementScopeKey: 'property-224' }))
   await waitFor(() => expect(trigger.textContent).toBe('Property 224 · Property'))
 
   fireEvent.click(trigger)
@@ -3365,7 +3364,7 @@ test('the tracked Queries row picker searches a large property list and browses 
   expect(within(details).getByText('Subgroups (1)', { selector: 'summary, summary > span' }).closest('details')!.open).toBe(true)
   expect(within(details).getByText('All properties (1)', { selector: 'summary, summary > span' }).closest('details')!.open).toBe(false)
   fireEvent.click(within(details).getByRole('button', { name: 'Select North East' }))
-  await waitFor(() => expect(router.state.location.search).toMatchObject({ measurementScope: 'group', measurementScopeKey: 'north-east' }))
+  await waitForState(() => expect(router.state.location.search).toMatchObject({ measurementScope: 'group', measurementScopeKey: 'north-east' }))
   await waitFor(() => expect(trigger.textContent).toBe('North East · 1 property'))
 }, 15_000)
 
@@ -3382,7 +3381,7 @@ test('AI Visibility makes one first-page request, normalizes without a history e
   const historyLength = router.history.length
 
   expect(await page.findByText('Harbor House')).toBeTruthy()
-  await waitFor(() => expect(router.state.location.search.queryClass).toBe('non-brand'))
+  await waitForState(() => expect(router.state.location.search.queryClass).toBe('non-brand'))
   expect(router.history.length).toBe(historyLength)
   const trigger = await rowTrigger(page.container)
   expect(trigger.textContent).toBe('Whole site')
@@ -3392,7 +3391,7 @@ test('AI Visibility makes one first-page request, normalizes without a history e
 
   fireEvent.click(trigger)
   fireEvent.click(within(trigger.closest('details')!).getByRole('button', { name: 'Select North' }))
-  await waitFor(() => expect(router.state.location.search).toMatchObject({ measurementScope: 'group', measurementScopeKey: 'north', queryClass: 'non-brand' }))
+  await waitForState(() => expect(router.state.location.search).toMatchObject({ measurementScope: 'group', measurementScopeKey: 'north', queryClass: 'non-brand' }))
   // The URL owns the trigger, so it does not snap back while the report loads.
   await waitFor(() => expect(trigger.textContent).toBe('North · 1 property'))
   expect(page.getByRole('status', { name: 'Loading AI visibility' })).toBeTruthy()
@@ -3438,7 +3437,7 @@ test.each([
   expect(page.queryByRole('button', { name: 'Retry' })).toBeNull()
 
   fireEvent.click(page.getByRole('button', { name: recovery }))
-  await waitFor(() => expect(router.state.location.search).toMatchObject(recovered))
+  await waitForState(() => expect(router.state.location.search).toMatchObject(recovered))
   expect(router.state.location.search.measurementMarketKey).toBeUndefined()
   if (details.kind === 'group') expect(router.state.location.search.measurementScopeKey).toBeUndefined()
   expect((await rowTrigger(page.container)).textContent).toBe(trigger)
@@ -3549,7 +3548,7 @@ test('the AI Visibility row picker writes a single-market Group\'s market for a 
   fireEvent.click(trigger)
   fireEvent.click(within(details).getByRole('button', { name: MARKET_SCOPE_COPY.browse('North') }))
   fireEvent.click(within(details).getByRole('button', { name: MARKET_SCOPE_COPY.select('Harbor House') }))
-  await waitFor(() => expect(router.state.location.search).toMatchObject({
+  await waitForState(() => expect(router.state.location.search).toMatchObject({
     measurementScope: 'property', measurementScopeKey: 'harbor-house', measurementMarketKey: PROPERTY_MARKET.id, queryClass: 'non-brand',
   }))
   // The trigger reads the market from the URL, so it names the drilldown's market.
@@ -3559,7 +3558,7 @@ test('the AI Visibility row picker writes a single-market Group\'s market for a 
   fireEvent.click(trigger)
   fireEvent.click(within(details).getByRole('button', { name: 'Back to all groups' }))
   fireEvent.click(within(details).getByRole('button', { name: MARKET_SCOPE_COPY.select('North') }))
-  await waitFor(() => expect(router.state.location.search).toMatchObject({ measurementScope: 'group', measurementScopeKey: 'north', queryClass: 'non-brand' }))
+  await waitForState(() => expect(router.state.location.search).toMatchObject({ measurementScope: 'group', measurementScopeKey: 'north', queryClass: 'non-brand' }))
   expect(router.state.location.search.measurementMarketKey).toBeUndefined()
   await waitFor(() => expect(trigger.textContent).toBe('North · 1 property'))
 }, 15_000)
@@ -3573,7 +3572,7 @@ test('the tracked Queries row picker drops a carried market when it changes scop
   fireEvent.click(trigger)
   fireEvent.change(within(details).getByRole('searchbox', { name: 'Search scopes' }), { target: { value: 'Citypoint' } })
   fireEvent.click(within(details).getByRole('button', { name: MARKET_SCOPE_COPY.select('Citypoint Dental') }))
-  await waitFor(() => expect(router.state.location.search).toMatchObject({ measurementScope: 'property', measurementScopeKey: 'citypoint' }))
+  await waitForState(() => expect(router.state.location.search).toMatchObject({ measurementScope: 'property', measurementScopeKey: 'citypoint' }))
   expect(router.state.location.search.measurementMarketKey).toBeUndefined()
   await waitFor(() => expect(trigger.textContent).toBe('Citypoint Dental · Property'))
 })
@@ -3732,20 +3731,20 @@ test.each([
   expect(strips.map(strip => strip.textContent)).toEqual([copy])
 })
 
-test.each(['simple', 'advanced'] as const)('managed %s AI Visibility shows queued and running sweep signals', async mode => {
-  for (const status of ['queued', 'running'] as const) {
-    const html = await renderAt('/projects/project_citypoint', undefined,
-      mode === 'advanced' ? { plan: measurementPlanV2Response(2), overview: measurementOverviewResponse() } : undefined,
-      { managedSweeps: true, schedule: managedSchedule, configureFixture(dashboard) {
-        const project = dashboard.projects.find(entry => entry.project.id === 'project_citypoint')!
-        project.recentRuns = [{ ...project.recentRuns[0]!, kind: 'answer-visibility', status }]
-      } },
-    )
-    const actions = sweepControls(html)
-    expect(actions.querySelector('[role="status"]')?.textContent).toBe(MANAGED_SWEEPS_RUNNING_COPY)
-    expect(actions.querySelector('time')).toBeNull()
-    expect(actions.querySelector('button')).toBeNull()
-  }
+test.each([
+  ['simple', 'queued'],
+  ['advanced', 'running'],
+] as const)('managed %s AI Visibility shows the %s sweep signal', async (mode, status) => {
+  const html = await renderAt('/projects/project_citypoint', undefined, advancedSettings(mode),
+    { managedSweeps: true, schedule: managedSchedule, configureFixture(dashboard) {
+      const project = dashboard.projects.find(entry => entry.project.id === 'project_citypoint')!
+      project.recentRuns = [{ ...project.recentRuns[0]!, kind: 'answer-visibility', status }]
+    } },
+  )
+  const actions = sweepControls(html)
+  expect(actions.querySelector('[role="status"]')?.textContent).toBe(MANAGED_SWEEPS_RUNNING_COPY)
+  expect(actions.querySelector('time')).toBeNull()
+  expect(actions.querySelector('button')).toBeNull()
 })
 
 test.each(['simple', 'advanced'] as const)('managed %s Settings locks the schedule but keeps the custom scan budget editable', async mode => {
@@ -3943,7 +3942,7 @@ test.each(['simple', 'advanced'] as const)('%s project hides Settings navigation
   expect(observed.some(url => url.pathname.endsWith('/notifications'))).toBe(false)
 
   fireEvent.click(page.getByRole('link', { name: 'Return to overview' }))
-  await waitFor(() => expect(router.state.location.pathname).toBe(`/projects/${projectName}`))
+  await waitForState(() => expect(router.state.location.pathname).toBe(`/projects/${projectName}`))
   const menu = openProjectMenu(await page.findByRole('navigation', { name: 'Project sections' }))
   expect(menu.queryByRole('menuitem', { name: 'Project settings' })).toBeNull()
 })

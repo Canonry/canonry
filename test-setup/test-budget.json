@@ -45,9 +45,9 @@
     "provider-openai": {"files": 5, "tests": 29, "isolatedFiles": 0, "cpuSeconds": 2.11},
     "provider-openrouter": {"files": 1, "tests": 12, "isolatedFiles": 1, "cpuSeconds": 0.41},
     "provider-perplexity": {"files": 4, "tests": 56, "isolatedFiles": 0, "cpuSeconds": 1.83},
-    "web (dom)": {"files": 168, "tests": 2608, "isolatedFiles": 168, "cpuSeconds": 107.95},
+    "web (dom)": {"files": 156, "tests": 2419, "isolatedFiles": 156, "cpuSeconds": 107.95},
     "web (native)": {"files": 2, "tests": 2, "isolatedFiles": 0, "cpuSeconds": 2.37},
-    "web (node)": {"files": 26, "tests": 219, "isolatedFiles": 0, "cpuSeconds": 3.36}
+    "web (node)": {"files": 38, "tests": 343, "isolatedFiles": 0, "cpuSeconds": 3.36}
   },
   "slowFileThresholdSeconds": 2,
   "fileCeilingSeconds": 20,

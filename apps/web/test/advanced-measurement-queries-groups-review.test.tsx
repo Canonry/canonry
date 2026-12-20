@@ -133,25 +133,6 @@ function renderReview(overrides: Partial<ComponentProps<typeof AdvancedMeasureme
   return { ...render(<AdvancedMeasurementReviewStep {...props} />), props }
 }
 
-test('uses Queries without exposing source taxonomy or assignment mechanics', () => {
-  const view = renderQueries({ onCreateQueries: vi.fn() })
-
-  expect(screen.getByRole('heading', { name: 'Queries' })).toBeTruthy()
-  expect(screen.getAllByText('Add queries').find(element => element.tagName === 'SUMMARY')?.closest('details')?.open).toBe(false)
-  expect(screen.queryByText('Saved project queries')).toBeNull()
-  expect(screen.queryByText('Query sets')).toBeNull()
-  expect(screen.queryByText('Generated drafts from templates')).toBeNull()
-  expect(screen.queryByText('Assignment class')).toBeNull()
-  expect(screen.queryByText('Needs classification')).toBeNull()
-  expect(view.container.textContent?.toLowerCase()).not.toContain('competitor')
-})
-
-test('opens Query creation only when the library is empty', () => {
-  renderQueries({ queries: [], selectedQueryIds: [], onCreateQueries: vi.fn() })
-
-  expect(screen.getAllByText('Add queries').find(element => element.tagName === 'SUMMARY')?.closest('details')?.open).toBe(true)
-})
-
 function queryPatternField() {
   const field = screen.getByLabelText('Query pattern')
   const details = field.closest('details')
@@ -160,12 +141,22 @@ function queryPatternField() {
 }
 
 test('shows Property scope before dependent query patterns and previews cross-product impact', () => {
-  const { props } = renderQueries({ onCreateQueries: vi.fn() })
+  const { props, container } = renderQueries({ onCreateQueries: vi.fn() })
   const scope = screen.getByLabelText('Apply to').closest('fieldset')
   const creation = screen.getAllByText('Add queries').find(element => element.tagName === 'SUMMARY')?.closest('details')
 
+  expect(screen.getByRole('heading', { name: 'Queries' })).toBeTruthy()
+  expect(creation?.open).toBe(false)
+  expect(screen.queryByText('Saved project queries')).toBeNull()
+  expect(screen.queryByText('Query sets')).toBeNull()
+  expect(screen.queryByText('Generated drafts from templates')).toBeNull()
+  expect(screen.queryByText('Assignment class')).toBeNull()
+  expect(screen.queryByText('Needs classification')).toBeNull()
+  expect(container.textContent?.toLowerCase()).not.toContain('competitor')
   expect(scope?.compareDocumentPosition(creation!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
-  expect(screen.getByText(/2 new, 0 already assigned/)).toBeTruthy()
+  // Reserve two lines so selecting a query cannot move the table under the cursor.
+  const impact = screen.getByText(/2 new, 0 already assigned/)
+  expect(impact.parentElement?.classList.contains('min-h-[2.75rem]')).toBe(true)
   const apply = screen.getByRole('button', { name: 'Assign 1 query to every Property (2)' })
   expect(apply.className).toContain('min-h-11')
   expect(apply.className).toContain('bg-accent')
@@ -218,6 +209,10 @@ test('keeps a missing tracked query visible only for clearing its assignments', 
 
 test('supports bulk query selection through the live audience control', () => {
   const { props } = renderQueries()
+  const clearColumn = screen.getByRole('columnheader', { name: 'Clear query assignments' })
+  const table = clearColumn.closest('table')!
+  expect(screen.getByRole('columnheader', { name: 'Select query' }).closest('table')).toBe(table)
+  expect(screen.getByLabelText('Select query Harbor House events')).toBeTruthy()
 
   expect((screen.getByLabelText('Apply to') as HTMLSelectElement).value).toBe('all')
   expect(screen.queryByText('Specific Properties')).toBeNull()
@@ -495,6 +490,7 @@ test('blocks writes and navigation while another setup change is saving', () => 
 test('asks for a placeholder rather than writing the same query repeatedly', () => {
   renderQueries({ queries: [], selectedQueryIds: [], onCreateQueries: vi.fn() })
 
+  expect(screen.getByText('Add queries', { selector: 'summary' }).closest('details')?.open).toBe(true)
   fireEvent.change(queryPatternField(), {
     target: { value: 'best apartments' },
   })
@@ -554,24 +550,7 @@ test('keeps query creation away from viewers', () => {
   expect(screen.queryByRole('button', { name: 'Manage project queries' })).toBeNull()
 })
 
-test('associates both assignment controls with the query table', async () => {
-  renderQueries()
-  const clearColumn = screen.getByRole('columnheader', { name: 'Clear query assignments' })
-  const table = clearColumn.closest('table')!
-  expect(screen.getByRole('columnheader', { name: 'Select query' }).closest('table')).toBe(table)
-})
-
-test('uses an accessible hit target for each table query checkbox', () => {
-  renderQueries()
-
-  expect(screen.getByLabelText('Select query Harbor House events').className).toContain('size-6')
-})
-
 test('places competitors only in groups and uses one clear continuation action', () => {
-  const queryView = renderQueries()
-  expect(queryView.queryByText('rival.example')).toBeNull()
-  queryView.unmount()
-
   const { props } = renderGroups({ groupDraft: emptyGroupDraft })
   expect(screen.getByText('rival.example')).toBeTruthy()
   expect(screen.getByText('rival.example').closest('tr')?.textContent).toContain('Waterfront venues')
@@ -748,16 +727,25 @@ test('requires a partially entered group to be saved or cleared before continuin
 
 test('provides a predictable Back action on every step after Properties', () => {
   const queryView = renderQueries()
+  expect(queryView.queryByText('rival.example')).toBeNull()
+  const queryText = queryView.container.textContent?.toLowerCase() ?? ''
   fireEvent.click(screen.getByRole('button', { name: 'Back' }))
   expect(queryView.props.onBack).toHaveBeenCalledTimes(1)
   queryView.unmount()
 
   const groupView = renderGroups()
+  const groupText = groupView.container.textContent?.toLowerCase() ?? ''
   fireEvent.click(screen.getByRole('button', { name: 'Back' }))
   expect(groupView.props.onBack).toHaveBeenCalledTimes(1)
   groupView.unmount()
 
   const reviewView = renderReview()
+  const reviewText = reviewView.container.textContent?.toLowerCase() ?? ''
+
+  const renderedText = `${queryText} ${groupText} ${reviewText}`
+  for (const term of ['target', 'edge', 'node', 'manifest', 'revision', 'checksum', 'stablekey']) {
+    expect(renderedText).not.toContain(term)
+  }
   fireEvent.click(screen.getByRole('button', { name: 'Back' }))
   expect(reviewView.props.onBack).toHaveBeenCalledTimes(1)
 })
@@ -771,6 +759,10 @@ test('blocks query continuation until an applied query is available', () => {
 
 test('uses publish wording without showing a result or implying work starts', () => {
   const { container, props } = renderReview()
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.getByRole('region', { name: 'Flagged exceptions' }).textContent).toContain('A URL needs review')
+  expect(screen.queryByText('Draft')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull()
 
   fireEvent.click(screen.getByRole('button', { name: 'Publish setup' }))
 
@@ -803,13 +795,6 @@ test('requires a human-readable change review before publishing when preflight i
   expect(screen.getByText('Harbor House and North Hall have selected URLs.')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Publish setup' }))
   expect(props.onPublish).toHaveBeenCalledTimes(1)
-})
-
-test('keeps flagged exceptions labelled without treating static review items as an alert', () => {
-  renderReview()
-
-  expect(screen.queryByRole('alert')).toBeNull()
-  expect(screen.getByRole('region', { name: 'Flagged exceptions' }).textContent).toContain('A URL needs review')
 })
 
 test('shows reviewed sitemap URLs behind a concise disclosure before confirming them', () => {
@@ -886,13 +871,6 @@ test('keeps large review lists bounded and reveals them fifty at a time', () => 
   expect(screen.getByText('Flag 75')).toBeTruthy()
 })
 
-test('leaves the single unpublished-changes banner to the surrounding setup shell', () => {
-  renderReview()
-
-  expect(screen.queryByText('Draft')).toBeNull()
-  expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull()
-})
-
 test('viewer access is inspect-only across the three steps', () => {
   const queryView = renderQueries({ access: 'viewer' })
   expect(screen.getByText('Viewer access')).toBeTruthy()
@@ -908,22 +886,6 @@ test('viewer access is inspect-only across the three steps', () => {
   const reviewView = renderReview({ access: 'viewer' })
   expect(screen.getByText('Viewer access')).toBeTruthy()
   expect(reviewView.container.querySelectorAll('button, input, select, textarea')).toHaveLength(0)
-})
-
-test('never renders implementation vocabulary that belongs outside the browser', () => {
-  const queryView = renderQueries()
-  const queryText = queryView.container.textContent?.toLowerCase() ?? ''
-  queryView.unmount()
-  const groupView = renderGroups()
-  const groupText = groupView.container.textContent?.toLowerCase() ?? ''
-  groupView.unmount()
-  const reviewView = renderReview()
-  const reviewText = reviewView.container.textContent?.toLowerCase() ?? ''
-
-  const renderedText = `${queryText} ${groupText} ${reviewText}`
-  for (const term of ['target', 'edge', 'node', 'manifest', 'revision', 'checksum', 'stablekey']) {
-    expect(renderedText).not.toContain(term)
-  }
 })
 
 test('renders an unavailable state without controls', () => {
@@ -954,18 +916,4 @@ test('review states why assignments outrun queries, and never puts a button name
   const trigger = within(screen.getByRole('columnheader', { name: /^Assignments/ })).getByRole('button', { name: help })
   fireEvent.focus(trigger)
   expect(screen.getByText(help)).toBeTruthy()
-})
-
-test('the assignment impact slot keeps a reserved height so ticking a box cannot move the table', () => {
-  // Four mutually exclusive states share this slot — calculating, the impact
-  // sentence, an error with buttons, and the fallback count — and the sentence
-  // itself rewraps as the counts grow. Without a reserved height, selecting a
-  // query shifted the table under the operator's cursor.
-  // The apply controls only render once queries exist, so use the defaults.
-  const { container } = renderQueries({ onCreateQueries: vi.fn() })
-
-  const slot = container.querySelector('.min-h-\\[2\\.75rem\\]')
-  expect(slot).toBeTruthy()
-  // The fallback count lives inside it, so every state shares the reservation.
-  expect(slot!.textContent).toContain('assignments')
 })

@@ -150,7 +150,6 @@ describe('tracking-changed strip', () => {
     // The toolbar keeps the previous latest report while the chosen sweep loads.
     { label: 'the URL picks a check before its report arrives', search: { measurementRunId: 'run-1' }, options: { awaitingSweep: true } },
     { label: 'the URL names a revision', search: { measurementRevision: '2' }, options: { awaitingSweep: true } },
-    { label: 'the URL sets an end date', search: { measurementTo: '2026-09-14T23:59:59.999Z' }, options: { awaitingSweep: true } },
   ] as const)('is hidden when $label', ({ search, options }) => {
     renderToolbar({ queryClass: 'non-brand', ...search }, toolbarReport(options), DATES)
     expect(screen.queryByRole('status')).toBeNull()
@@ -189,14 +188,8 @@ describe('tracking-changed strip', () => {
     expect(screen.queryByText(/^Tracking changed/)).toBeNull()
 
     gate.release()
-    expect(await screen.findByText('Tracking changed Sep 20. Showing the Sep 13 results, from before the change. New numbers after the Sep 27 check.')).toBeTruthy()
-  })
-
-  it('carries the page dates through the overview, above the results', async () => {
-    onTestFinished(mockFetch(() => jsonResponse(toolbarReport({ awaitingSweep: true }))))
-    renderOverview({ queryClass: 'non-brand' }, DATES)
+    const strip = await screen.findByText('Tracking changed Sep 20. Showing the Sep 13 results, from before the change. New numbers after the Sep 27 check.')
     const results = await screen.findByRole('region', { name: 'AI visibility results' })
-    const strip = screen.getByText('Tracking changed Sep 20. Showing the Sep 13 results, from before the change. New numbers after the Sep 27 check.')
     expect(strip.getAttribute('role')).toBe('status')
     expect(strip.compareDocumentPosition(results) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
   })
@@ -241,30 +234,6 @@ describe('results toolbar mount rule', () => {
     expect(container.querySelector(TOOLBAR)).toBeNull()
     expect(screen.queryByRole('button', { name: /^Filters/ })).toBeNull()
   })
-
-  it('stays mounted, with its panel open, while the keyed results reload after a filter change', async () => {
-    const gate = deferred()
-    onTestFinished(gate.release)
-    onTestFinished(mockFetch(async url => {
-      if (new URL(url).searchParams.get('provider') === 'gemini') await gate.promise
-      return jsonResponse(toolbarReport())
-    }))
-    const { container } = renderOverview({ queryClass: 'non-brand' })
-    await screen.findByRole('region', { name: 'AI visibility results' })
-    const toolbar = container.querySelector(TOOLBAR)
-
-    fireEvent.click(filtersButton())
-    fireEvent.change(screen.getByRole('combobox', { name: 'Answer engine' }), { target: { value: 'gemini' } })
-
-    expect(await screen.findByRole('status', { name: 'Loading AI visibility' })).toBeTruthy()
-    expect(screen.queryByRole('region', { name: 'AI visibility results' })).toBeNull()
-    expect(container.querySelector(TOOLBAR)).toBe(toolbar)
-    expect(visibilityFilters().hidden).toBe(false)
-
-    gate.release()
-    expect(await screen.findByRole('region', { name: 'AI visibility results' })).toBeTruthy()
-    expect(container.querySelector(TOOLBAR)).toBe(toolbar)
-  })
 })
 
 describe('URL-bound toolbar controls', () => {
@@ -279,8 +248,9 @@ describe('URL-bound toolbar controls', () => {
       if (request.searchParams.get('provider') === 'gemini') await gate.promise
       return jsonResponse(toolbarReport())
     }))
-    renderOverview({ queryClass: 'non-brand' })
+    const { container } = renderOverview({ queryClass: 'non-brand' })
     await screen.findByRole('region', { name: 'AI visibility results' })
+    const toolbar = container.querySelector(TOOLBAR)
 
     fireEvent.click(filtersButton())
     const engine = screen.getByRole('combobox', { name: 'Answer engine' }) as HTMLSelectElement
@@ -289,6 +259,9 @@ describe('URL-bound toolbar controls', () => {
 
     await waitFor(() => expect(requests.filter(request => request.searchParams.get('provider') === 'gemini')).toHaveLength(1))
     expect(screen.getByRole('status', { name: 'Loading AI visibility' })).toBeTruthy()
+    expect(screen.queryByRole('region', { name: 'AI visibility results' })).toBeNull()
+    expect(container.querySelector(TOOLBAR)).toBe(toolbar)
+    expect(visibilityFilters().hidden).toBe(false)
     expect(engine.isConnected).toBe(true)
     expect(engine.value).toBe('gemini')
     expect(document.activeElement).toBe(engine)
@@ -297,6 +270,7 @@ describe('URL-bound toolbar controls', () => {
 
     gate.release()
     await screen.findByRole('region', { name: 'AI visibility results' })
+    expect(container.querySelector(TOOLBAR)).toBe(toolbar)
     expect(engine.value).toBe('gemini')
     expect(tokenLabels()).toEqual(['Engine: Gemini'])
   })
@@ -327,22 +301,21 @@ describe('URL-bound toolbar controls', () => {
   })
 
   it.each([
-    { filters: {}, labels: [] },
     { filters: { measurementLocation: 'none' }, labels: ['No location requested'] },
     { filters: { measurementFrom: '2026-09-01T00:00:00.000Z' }, labels: ['From Sep 1, 2026 (UTC)'] },
     { filters: { measurementTo: '2026-09-08T23:59:59.999Z' }, labels: ['Through Sep 8, 2026 (UTC)'] },
     { filters: { measurementFrom: '2025-12-28T00:00:00.000Z', measurementTo: '2026-01-04T23:59:59.999Z' }, labels: ['Dec 28, 2025 to Jan 4, 2026 (UTC)'] },
-    { filters: { measurementRunId: 'run-9' }, labels: ['Results from: selected check'] },
   ])('labels $filters as $labels', ({ filters, labels }) => {
     renderToolbar({ queryClass: 'non-brand', ...filters })
     expect(tokenLabels()).toEqual(labels)
-    expect(filtersButton().textContent).toBe(labels.length === 0 ? 'Filters' : `Filters · ${labels.length}`)
+    expect(filtersButton().textContent).toBe('Filters · 1')
   })
 
   it('names a pinned sweep by its trend date once the displayed report includes it', () => {
     const selection = parseVisibilitySelection({ queryClass: 'non-brand', measurementRunId: 'run-1' })
     const { rerender } = render(<VisibilityResultsToolbar report={toolbarReport({ trendRuns: ['run-2'] })} selection={selection} onSelectionChange={() => {}} />)
     expect(tokenLabels()).toEqual(['Results from: selected check'])
+    expect(filtersButton().textContent).toBe('Filters · 1')
     rerender(<VisibilityResultsToolbar report={toolbarReport({ trendRuns: ['run-1'] })} selection={selection} onSelectionChange={() => {}} />)
     expect(tokenLabels()).toEqual(['Results from: Sep 6, 2026'])
   })

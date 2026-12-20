@@ -1328,16 +1328,25 @@ test('the demo never sends free text', async () => {
   expectNoLiveCalls()
 })
 
+// Load the preview through the real query client before controlling the
+// scripted thinking, tool and typing delays. Keep the network on real timers.
+async function startDemoTool() {
+  fireEvent.click(screen.getByRole('button', { name: /Ask Aero about citypoint/i }))
+  const starter = await screen.findByRole('button', { name: 'Status' })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  onTestFinished(() => { vi.useRealTimers() })
+  await act(async () => { fireEvent.click(starter) })
+  await act(async () => { await vi.advanceTimersByTimeAsync(500) })
+  expect(screen.getByText('Checking the latest check.')).toBeTruthy()
+  expect(screen.getByText('Getting project overview (composite)…')).toBeTruthy()
+}
+
 test('Stop in the demo keeps the partial answer and says nothing was left running', async () => {
   const { expectNoLiveCalls } = await renderPreview({ reducedMotion: false })
-  fireEvent.click(screen.getByRole('button', { name: /Ask Aero about citypoint/i }))
-  fireEvent.click(await screen.findByRole('button', { name: 'Status' }))
-
-  await screen.findByText('Checking the latest check.')
-  expect(screen.getByText('Getting project overview (composite)…')).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: 'Stop Aero' }))
-
-  expect(await screen.findByText('Stopped. The sample answer so far is kept.')).toBeTruthy()
+  await startDemoTool()
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Stop Aero' })) })
+  await act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
+  expect(screen.getByText('Stopped. The sample answer so far is kept.')).toBeTruthy()
   expect(screen.queryByText(/dispatched/)).toBeNull()
   expect(screen.getByText('Checking the latest check.')).toBeTruthy()
   // The pill stays on the collapsed header.
@@ -1349,13 +1358,12 @@ test('Stop in the demo keeps the partial answer and says nothing was left runnin
 
 test('with motion the demo shows the tool running, then types the answer to completion', async () => {
   await renderPreview({ reducedMotion: false })
-  fireEvent.click(screen.getByRole('button', { name: /Ask Aero about citypoint/i }))
-  fireEvent.click(await screen.findByRole('button', { name: 'Status' }))
-
-  expect(await screen.findByText('Getting project overview (composite)…')).toBeTruthy()
+  await startDemoTool()
   expect(screen.getByText('step 1')).toBeTruthy()
-  await screen.findByText('The latest check completed on all three engines.', {}, { timeout: 4000 })
-  await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop Aero' })).toBeNull())
+  expect(screen.queryByText('The latest check completed on all three engines.')).toBeNull()
+  await act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
+  expect(screen.getByText('The latest check completed on all three engines.')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Stop Aero' })).toBeNull()
   const header = screen.getByRole('button', { name: /^1 step/ })
   expect(header.textContent).toBe('1 step640ms')
   fireEvent.click(header)
@@ -1365,10 +1373,8 @@ test('with motion the demo shows the tool running, then types the answer to comp
 
 test('unmounting the demo bar stops playback', async () => {
   const { unmount } = await renderPreview({ reducedMotion: false })
+  await startDemoTool()
   const abort = vi.spyOn(AbortController.prototype, 'abort')
-  fireEvent.click(screen.getByRole('button', { name: /Ask Aero about citypoint/i }))
-  fireEvent.click(await screen.findByRole('button', { name: 'Status' }))
-  await screen.findByText('Checking the latest check.')
   unmount()
   expect(abort).toHaveBeenCalled()
 })

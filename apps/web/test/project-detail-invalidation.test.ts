@@ -24,40 +24,19 @@ describe('isProjectDetailQuery', () => {
     return { queryKey: key }
   }
 
-  it('matches the per-project dashboard key (current — useProjectDashboard)', () => {
-    expect(isProjectDetailQuery(q(['project-dashboard-full', 'project-id', 'run-ids-key']))).toBe(true)
-    expect(isProjectDetailQuery(q(['project-dashboard-full', null, 'none']))).toBe(true)
-    expect(isProjectDetailQuery(q(['project-dashboard-full', 'project-id', 'run-ids-key', 'overview']))).toBe(true)
-    expect(isProjectDetailQuery(q(['project-dashboard-full', 'project-id', 'run-ids-key', 'evidence']))).toBe(true)
-  })
-
-  it('matches the legacy portfolio-wide key (useDashboard)', () => {
-    expect(isProjectDetailQuery(q(['projects', 'project-id', 'run-ids-key']))).toBe(true)
-  })
-
-  it('does not match the slim portfolio overview (useDashboardOverview)', () => {
-    // The overview row is invalidated separately by its consumers; we
-    // don't want every query/competitor write to churn it.
-    expect(isProjectDetailQuery(q(['project-overview-slim', 'project-id', 'cache-bust']))).toBe(false)
-  })
-
-  it('does not match generated SDK query keys (object head with `_id`)', () => {
-    // The generated SDK uses `[{ _id: 'getApiV1...' }, ...]`. Mutations
-    // that need to invalidate generated keys do so with their own
-    // predicate; this one is for the hand-rolled tuple keys.
-    expect(isProjectDetailQuery(q([{ _id: 'getApiV1ProjectsByName' }, { name: 'p' }]))).toBe(false)
-  })
-
-  it('does not match the top-level projects-list key', () => {
-    // Just `'projects'` with no projectId tail is the legacy portfolio
-    // list, not the per-project detail.
-    expect(isProjectDetailQuery(q(['projects']))).toBe(false)
-  })
-
-  it('does not match unrelated tuple keys', () => {
-    expect(isProjectDetailQuery(q(['runs', 'run-id']))).toBe(false)
-    expect(isProjectDetailQuery(q(['something-else']))).toBe(false)
-    expect(isProjectDetailQuery(q([]))).toBe(false)
+  it('invalidates current and legacy details without invalidating lists, overviews or SDK queries', () => {
+    const details = [
+      ['project-dashboard-full', 'project-id', 'run-ids-key'],
+      ['project-dashboard-full', 'project-id', 'run-ids-key', 'overview'],
+      ['project-dashboard-full', 'project-id', 'run-ids-key', 'evidence'],
+      ['project-dashboard-full', null, 'none'],
+      ['projects', 'project-id', 'run-ids-key'],
+    ]
+    const cache = [
+      ...details, ['projects'], ['project-overview-slim', 'project-id', 'cache-bust'],
+      [{ _id: 'getApiV1ProjectsByName' }, { name: 'p' }], ['runs', 'run-id'], [],
+    ]
+    expect(cache.filter(key => isProjectDetailQuery(q(key)))).toEqual(details)
   })
 })
 
@@ -101,11 +80,14 @@ describe('patchProjectDashboardCache', () => {
     return queryClient.getQueryData<{ project: ApiProject }>(['project-dashboard-full', projectId, runIdsKey])
   }
 
-  it('patches only the edited project and leaves other projects untouched', () => {
+  it('patches every revision of the edited project and leaves unrelated data untouched', () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const a = project('id-a', 'client-a')
     const b = project('id-b', 'client-b')
     seed(queryClient, a)
+    seed(queryClient, a, 'run-2')
+    queryClient.setQueryData(['project-overview-slim', 'id-a', 'run-1'], { project: a })
+    queryClient.setQueryData(['project-dashboard-full', 'id-a', 'none'], { queries: [] })
     seed(queryClient, b)
 
     const savedA = project('id-a', 'client-a', { openai: 'gpt-5' })
@@ -117,34 +99,7 @@ describe('patchProjectDashboardCache', () => {
     expect(cached(queryClient, 'id-b')?.project.id).toBe('id-b')
     expect(cached(queryClient, 'id-b')?.project.providerModels).toEqual({})
 
-    queryClient.clear()
-  })
-
-  it('patches every run-ids revision of the edited project', () => {
-    // A project accumulates one detail entry per completed-sweep revision;
-    // all of them are the same project and all must pick up the save.
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const a = project('id-a', 'client-a')
-    seed(queryClient, a, 'run-1')
-    seed(queryClient, a, 'run-2')
-
-    patchProjectDashboardCache(queryClient, project('id-a', 'client-a', { openai: 'gpt-5' }))
-
-    expect(cached(queryClient, 'id-a', 'run-1')?.project.providerModels).toEqual({ openai: 'gpt-5' })
     expect(cached(queryClient, 'id-a', 'run-2')?.project.providerModels).toEqual({ openai: 'gpt-5' })
-
-    queryClient.clear()
-  })
-
-  it('leaves non-dashboard cache entries and shapes without a `project` field alone', () => {
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const a = project('id-a', 'client-a')
-    // Same id in the tail position, different head — must not match.
-    queryClient.setQueryData(['project-overview-slim', 'id-a', 'run-1'], { project: a })
-    queryClient.setQueryData(['project-dashboard-full', 'id-a', 'none'], { queries: [] })
-
-    patchProjectDashboardCache(queryClient, project('id-a', 'client-a', { openai: 'gpt-5' }))
-
     expect(queryClient.getQueryData<{ project: ApiProject }>(['project-overview-slim', 'id-a', 'run-1'])?.project).toBe(a)
     expect(queryClient.getQueryData(['project-dashboard-full', 'id-a', 'none'])).toEqual({ queries: [] })
 
