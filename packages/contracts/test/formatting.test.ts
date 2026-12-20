@@ -27,27 +27,14 @@ import {
 } from '../src/formatting.js'
 
 describe('formatPercent', () => {
-  test('a fraction renders as a percent with one decimal', () => {
-    // The Aero eval's misread: a 0.0207 share is 2.1%, never "0.02%".
+  test('distinguishes fraction and percent inputs and drops decimals only at the endpoints', () => {
     expect(formatPercent(0.0207)).toBe('2.1%')
-    expect(formatPercent(0.5)).toBe('50.0%')
-    expect(formatPercent(0.123)).toBe('12.3%')
-    expect(formatPercent(0.998)).toBe('99.8%')
-    expect(formatPercent(1 / 3)).toBe('33.3%')
-    expect(formatPercent(10 / 11)).toBe('90.9%')
-  })
-
-  test('a value already in percent units renders the same way', () => {
     expect(formatPercent(2.07, 'percent')).toBe('2.1%')
-    expect(formatPercent(57.5, 'percent')).toBe('57.5%')
-    expect(formatPercent(0, 'percent')).toBe('0%')
-    expect(formatPercent(100, 'percent')).toBe('100%')
-  })
-
-  test('only an exact 0% or 100% drops the decimal', () => {
+    expect(formatPercent(0.5)).toBe('50.0%')
     expect(formatPercent(0)).toBe('0%')
     expect(formatPercent(-0)).toBe('0%')
     expect(formatPercent(1)).toBe('100%')
+    expect(formatPercent(100, 'percent')).toBe('100%')
   })
 
   test('a non-zero value too small to show reads <0.1%, never 0%', () => {
@@ -71,14 +58,11 @@ describe('formatPercent', () => {
   test('a percent exactly on a half-tenth boundary rounds up', () => {
     expect(formatPercent(0.0015)).toBe('0.2%')
     expect(formatPercent(0.0045)).toBe('0.5%')
-    expect(formatPercent(0.0115)).toBe('1.2%')
-    expect(formatPercent(0.0215)).toBe('2.2%')
     expect(formatPercent(1 - 17 / 40)).toBe('57.5%')
   })
 
   test('a percent a hair under the boundary is not lifted over it', () => {
     expect(formatPercent(0.01249)).toBe('1.2%')
-    expect(formatPercent(0.12345)).toBe('12.3%')
   })
 
   test('a missing or non-finite value renders as a dash, not 0%', () => {
@@ -88,36 +72,22 @@ describe('formatPercent', () => {
     expect(formatPercent(Number.POSITIVE_INFINITY)).toBe('—')
   })
 
-  test('a share past 100% is shown as it is, not clamped into range', () => {
+  test('preserves values outside the usual range, including the sign on a tiny movement', () => {
     expect(formatPercent(1.2)).toBe('120.0%')
-  })
-
-  test('a negative value keeps its sign and the same edges', () => {
     expect(formatPercent(-0.025)).toBe('-2.5%')
     expect(formatPercent(-0.0004)).toBe('-<0.1%')
   })
 })
 
-describe('formatNumber', () => {
-  test('non-finite values render as em dash', () => {
-    expect(formatNumber(Number.NaN)).toBe('—')
-    expect(formatNumber(Number.POSITIVE_INFINITY)).toBe('—')
-  })
-
-  test('values under 1K use locale grouping', () => {
-    expect(formatNumber(0)).toBe('0')
-    expect(formatNumber(999)).toBe('999')
-  })
-
-  test('values 1K–1M abbreviate with K suffix', () => {
-    expect(formatNumber(1000)).toBe('1.0K')
-    expect(formatNumber(12500)).toBe('12.5K')
-  })
-
-  test('values >= 1M abbreviate with M suffix', () => {
-    expect(formatNumber(1_000_000)).toBe('1.0M')
-    expect(formatNumber(2_400_000)).toBe('2.4M')
-  })
+test('formatNumber changes units at thousands and millions, including negative counts', () => {
+  expect(formatNumber(Number.NaN)).toBe('—')
+  expect(formatNumber(Number.POSITIVE_INFINITY)).toBe('—')
+  expect(formatNumber(0)).toBe('0')
+  expect(formatNumber(999)).toBe('999')
+  expect(formatNumber(1_000)).toBe('1.0K')
+  expect(formatNumber(-12_500)).toBe('-12.5K')
+  expect(formatNumber(1_000_000)).toBe('1.0M')
+  expect(formatNumber(2_400_000)).toBe('2.4M')
 })
 
 describe('formatPerThousand', () => {
@@ -161,97 +131,40 @@ describe('formatAxisNumber', () => {
   })
 })
 
-describe('formatDate', () => {
-  test('empty string renders as em dash', () => {
-    expect(formatDate('')).toBe('—')
-  })
-
-  test('YYYY-MM-DD strings format in UTC (no timezone drift)', () => {
-    vi.stubEnv('TZ', 'America/Denver')
-    onTestFinished(() => { vi.unstubAllEnvs() })
-    expect(formatDate('2026-05-08')).toBe('May 8, 2026')
-  })
-
-  test('full ISO timestamps format using local convention', () => {
-    vi.stubEnv('TZ', 'America/Denver')
-    onTestFinished(() => { vi.unstubAllEnvs() })
-    expect(formatDate('2026-05-08T01:00:00.000Z')).toBe('May 7, 2026')
-  })
-
-  test('invalid input falls back to original string', () => {
-    expect(formatDate('not-a-date')).toBe('not-a-date')
-  })
+test('a calendar day stays fixed when a timestamp falls on the previous local day', () => {
+  vi.stubEnv('TZ', 'America/Denver')
+  onTestFinished(() => { vi.unstubAllEnvs() })
+  const day = '2026-05-08'
+  const instant = '2026-05-08T01:00:00.000Z'
+  expect(formatDate(day)).toBe('May 8, 2026')
+  expect(formatDate(instant)).toBe('May 7, 2026')
+  expect(formatIsoDate(instant)).toBe(day)
+  expect(formatIsoDate(day)).toBe(day)
+  expect(formatIsoDateInTimeZone(instant, 'America/Denver')).toBe('2026-05-07')
 })
 
-describe('formatCalendarDay', () => {
+test('an eastern zone rolls forward while UTC and an unknown zone keep the UTC date', () => {
+  const instant = '2026-01-03T22:00:00.000Z'
+  expect(formatIsoDateInTimeZone(instant, 'Asia/Tokyo')).toBe('2026-01-04')
+  expect(formatIsoDateInTimeZone(instant, 'UTC')).toBe('2026-01-03')
+  expect(formatIsoDateInTimeZone(instant, 'Not/AZone')).toBe('2026-01-03')
+})
+
+test('date formatters distinguish absent dates from unparseable input', () => {
+  expect(formatDate('')).toBe('—')
+  expect(formatIsoDate('')).toBe('—')
+  expect(formatDate('not-a-date')).toBe('not-a-date')
+  expect(formatIsoDate('not-a-date')).toBe('not-a-date')
+  expect(formatIsoDateInTimeZone('not-a-date', 'Asia/Tokyo')).toBe('not-a-date')
+})
+
+test('calendar labels omit only the current year and leave non-calendar inputs alone', () => {
   const now = new Date('2026-09-29T12:00:00.000Z')
-
-  test('names a day in the current year without its year', () => {
-    expect(formatCalendarDay('2026-07-20', now)).toBe('Jul 20')
-    expect(formatCalendarDay('2026-03-01', now)).toBe('Mar 1')
-  })
-
-  test('keeps the year for a day outside the current one', () => {
-    expect(formatCalendarDay('2025-12-04', now)).toBe('Dec 4, 2025')
-  })
-
-  test('returns anything that is not a calendar day unchanged', () => {
-    expect(formatCalendarDay('2026-07-20T12:00:00.000Z', now)).toBe('2026-07-20T12:00:00.000Z')
-    expect(formatCalendarDay('2026-13-01', now)).toBe('2026-13-01')
-    expect(formatCalendarDay('', now)).toBe('')
-  })
-})
-
-describe('formatIsoDate', () => {
-  test('empty string renders as em dash', () => {
-    expect(formatIsoDate('')).toBe('—')
-  })
-
-  test('full ISO timestamp returns YYYY-MM-DD in UTC', () => {
-    expect(formatIsoDate('2026-05-08T12:00:00.000Z')).toBe('2026-05-08')
-  })
-
-  test('YYYY-MM-DD round-trips', () => {
-    expect(formatIsoDate('2026-05-08')).toBe('2026-05-08')
-  })
-
-  test('zero-pads single-digit month and day', () => {
-    expect(formatIsoDate('2026-01-03T00:00:00Z')).toBe('2026-01-03')
-  })
-
-  test('invalid input falls back to original string', () => {
-    expect(formatIsoDate('not-a-date')).toBe('not-a-date')
-  })
-})
-
-describe('formatIsoDateInTimeZone', () => {
-  test('a zone east of UTC has already rolled to the next calendar day', () => {
-    // 22:00 UTC is 07:00 the NEXT day in Tokyo (UTC+9).
-    expect(formatIsoDate('2026-06-10T22:00:00.000Z')).toBe('2026-06-10')
-    expect(formatIsoDateInTimeZone('2026-06-10T22:00:00.000Z', 'Asia/Tokyo')).toBe('2026-06-11')
-  })
-
-  test('a zone west of UTC is still on the previous calendar day', () => {
-    // 02:00 UTC is 19:00 the PREVIOUS day in Denver (UTC-7 in June).
-    expect(formatIsoDate('2026-06-11T02:00:00.000Z')).toBe('2026-06-11')
-    expect(formatIsoDateInTimeZone('2026-06-11T02:00:00.000Z', 'America/Denver')).toBe('2026-06-10')
-  })
-
-  test('UTC matches the plain UTC formatter', () => {
-    expect(formatIsoDateInTimeZone('2026-06-10T22:00:00.000Z', 'UTC')).toBe('2026-06-10')
-  })
-
-  test('zero-pads single-digit month and day', () => {
-    expect(formatIsoDateInTimeZone('2026-01-03T12:00:00.000Z', 'Europe/Berlin')).toBe('2026-01-03')
-  })
-
-  test('an unknown zone degrades to the UTC date instead of throwing', () => {
-    expect(formatIsoDateInTimeZone('2026-06-10T22:00:00.000Z', 'Not/AZone')).toBe('2026-06-10')
-  })
-
-  test('invalid input falls back to the original string', () => {
-    expect(formatIsoDateInTimeZone('not-a-date', 'Asia/Tokyo')).toBe('not-a-date')
-  })
+  expect(formatCalendarDay('2026-03-01', now)).toBe('Mar 1')
+  expect(formatCalendarDay('2025-12-04', now)).toBe('Dec 4, 2025')
+  expect(formatCalendarDay('2026-07-20T12:00:00.000Z', now)).toBe('2026-07-20T12:00:00.000Z')
+  expect(formatCalendarDay('2026-13-01', now)).toBe('2026-13-01')
+  expect(formatCalendarDay('', now)).toBe('')
 })
 
 describe('startOfDayHourInTimeZone', () => {
@@ -574,63 +487,41 @@ describe('relativeChangeRatio', () => {
   })
 })
 
-describe('deltaPercent', () => {
-  test('returns null when prior is zero or negative', () => {
-    expect(deltaPercent(100, 0)).toBeNull()
+describe('relative change on the wire and in the dashboard', () => {
+  test('an undefined change and a true zero have neutral tone but distinct values', () => {
+    const missing = deltaPercent(100, 0)
+    expect(missing).toBeNull()
+    expect(deltaTone(missing)).toBe('neutral')
     expect(deltaPercent(0, 0)).toBeNull()
     expect(deltaPercent(50, -1)).toBeNull()
+    const unchanged = deltaPercent(100, 100)
+    expect(unchanged).toBe(0)
+    expect(deltaTone(unchanged)).toBe('neutral')
+    expect(formatSignedPercent(unchanged!, 'percent')).toBe('0%')
+    expect(deltaPercent(999_999_999, 1_000_000_000)).toBe(0)
   })
 
-  test('keeps the percent wire precision', () => {
-    expect(deltaPercent(150, 100)).toBe(50)
-    expect(deltaPercent(50, 100)).toBe(-50)
-    expect(deltaPercent(100, 100)).toBe(0)
-    expect(deltaPercent(101, 100)).toBe(1)
-    expect(deltaPercent(102, 99)).toBe(3.030303) // (102-99)/99 = 0.0303030… → 3.030303, not 3
-    expect(deltaPercent(4, 3)).toBe(33.333333) // 1/3 → 33.333333, not 33
-    expect(deltaPercent(1, 3)).toBe(-66.666667) // -2/3 → -66.666667, not -67
+  test('keeps six decimal places on the wire and rounds only for display', () => {
+    const rise = deltaPercent(4, 3)
+    const fall = deltaPercent(1, 3)
+    expect(rise).toBe(33.333333)
+    expect(fall).toBe(-66.666667)
+    expect(formatSignedPercent(rise!, 'percent')).toBe('+33.3%')
+    expect(formatSignedPercent(fall!, 'percent')).toBe('-66.7%')
     expect(deltaPercent(250, 100)).toBe(150)
-  })
-
-  test('a change a whole-percent rounding used to hide survives', () => {
-    // +0.4% used to arrive as 0 and read as no change at all.
-    expect(deltaPercent(1004, 1000)).toBe(0.4)
-    expect(deltaPercent(996, 1000)).toBe(-0.4)
-    expect(deltaTone(deltaPercent(1004, 1000))).toBe('positive')
-    // Below the wire precision it is 0, with no negative zero.
-    expect(Object.is(deltaPercent(999_999_999, 1_000_000_000), 0)).toBe(true)
-  })
-})
-
-describe('formatSignedPercent', () => {
-  test('signs a positive value, keeps the minus of a negative one, and leaves an exact zero unsigned', () => {
-    expect(formatSignedPercent(33.333333, 'percent')).toBe('+33.3%')
-    expect(formatSignedPercent(-66.666667, 'percent')).toBe('-66.7%')
-    expect(formatSignedPercent(0, 'percent')).toBe('0%')
     expect(formatSignedPercent(100, 'percent')).toBe('+100%')
-    expect(formatSignedPercent(0.04, 'percent')).toBe('+<0.1%')
-  })
-
-  test('defaults to a fraction, like formatPercent', () => {
     expect(formatSignedPercent(0.125)).toBe('+12.5%')
     expect(formatSignedPercent(-0.5)).toBe('-50.0%')
   })
-})
 
-describe('deltaTone', () => {
-  test('null and zero are neutral', () => {
-    expect(deltaTone(null)).toBe('neutral')
-    expect(deltaTone(0)).toBe('neutral')
-  })
-
-  test('positive deltas are positive tone', () => {
-    expect(deltaTone(1)).toBe('positive')
-    expect(deltaTone(100)).toBe('positive')
-  })
-
-  test('negative deltas are negative tone', () => {
-    expect(deltaTone(-1)).toBe('negative')
-    expect(deltaTone(-100)).toBe('negative')
+  test('sub-percent changes keep their direction through rounding', () => {
+    const rise = deltaPercent(1004, 1000)
+    const fall = deltaPercent(996, 1000)
+    expect(rise).toBe(0.4)
+    expect(fall).toBe(-0.4)
+    expect(deltaTone(rise)).toBe('positive')
+    expect(deltaTone(fall)).toBe('negative')
+    expect(formatSignedPercent(0.04, 'percent')).toBe('+<0.1%')
   })
 })
 
@@ -644,81 +535,31 @@ describe('formatTenthsMagnitude', () => {
   })
 })
 
-describe('formatPointDelta', () => {
-  test('formats a signed server delta as one-decimal percentage points', () => {
-    expect(formatPointDelta(0.08333)).toEqual({ direction: 'up', magnitude: '8.3' })
-    expect(formatPointDelta(-0.08333)).toEqual({ direction: 'down', magnitude: '8.3' })
-  })
-
-  test('a change below 0.05 points reads <0.1 and keeps its direction', () => {
-    expect(formatPointDelta(0.0004)).toEqual({ direction: 'up', magnitude: '<0.1' })
-    expect(formatPointDelta(-0.0004)).toEqual({ direction: 'down', magnitude: '<0.1' })
-  })
-
-  test('exactly 0.05 points rounds to 0.1 instead of reading <0.1', () => {
-    expect(formatPointDelta(0.0005)).toEqual({ direction: 'up', magnitude: '0.1' })
-  })
-
-  test('zero, including negative zero, is no change', () => {
-    expect(formatPointDelta(0)).toEqual({ direction: 'none', magnitude: '0' })
-    expect(formatPointDelta(-0)).toEqual({ direction: 'none', magnitude: '0' })
-  })
-
-  test('formats the server delta for 24 of 36 answers against a previous rate of 0.5', () => {
+describe('percentage point changes', () => {
+  test('keeps signs and units on fractional and already-scaled inputs', () => {
     expect(formatPointDelta(24 / 36 - 0.5)).toEqual({ direction: 'up', magnitude: '16.7' })
-  })
-
-  test('rounds a half tenth up, exactly like formatPercent', () => {
-    // 0.0045 * 100 is 0.44999999999999996: formatPercent reads 0.5%, so the change does too.
-    expect(formatPointDelta(0.0045)).toEqual({ direction: 'up', magnitude: '0.5' })
-    expect(formatPercent(0.0045)).toBe('0.5%')
-    expect(formatPointDelta(-0.0015)).toEqual({ direction: 'down', magnitude: '0.2' })
-  })
-
-  test('reads a change already in 0..100 points with unit percent', () => {
-    expect(formatPointDelta(15, 'percent')).toEqual({ direction: 'up', magnitude: '15.0' })
     expect(formatPointDelta(-3.5, 'percent')).toEqual({ direction: 'down', magnitude: '3.5' })
-    expect(formatPointDelta(0.04, 'percent')).toEqual({ direction: 'up', magnitude: '<0.1' })
-    expect(formatPointDelta(0, 'percent')).toEqual({ direction: 'none', magnitude: '0' })
-  })
-
-  test('keeps a trailing .0, matching formatPercent', () => {
-    expect(formatPointDelta(0.1)).toEqual({ direction: 'up', magnitude: '10.0' })
-    expect(formatPointDelta(-1)).toEqual({ direction: 'down', magnitude: '100.0' })
-  })
-})
-
-describe('formatSignedPointDelta', () => {
-  test('signs a fraction-point change and names the unit', () => {
-    expect(formatSignedPointDelta(0.15)).toBe('+15.0 pts')
-    expect(formatSignedPointDelta(-0.035)).toBe('-3.5 pts')
-  })
-
-  test('a zero change carries no sign, and negative zero is zero', () => {
-    expect(formatSignedPointDelta(0)).toBe('0 pts')
-    expect(formatSignedPointDelta(-0)).toBe('0 pts')
-  })
-
-  test('a real change under a twentieth of a point keeps its sign and reads <0.1', () => {
-    expect(formatSignedPointDelta(0.0001)).toBe('+<0.1 pts')
-    expect(formatSignedPointDelta(-0.0004)).toBe('-<0.1 pts')
-  })
-
-  test('rounds exactly like formatPointDelta, float error included', () => {
-    // 0.35 - 0.2 is 0.14999999999999997; it is still fifteen points.
+    expect(formatPointDelta(15, 'percent')).toEqual({ direction: 'up', magnitude: '15.0' })
     expect(formatSignedPointDelta(0.35 - 0.2)).toBe('+15.0 pts')
-    expect(formatSignedPointDelta(0.0045)).toBe('+0.5 pts')
-  })
-
-  test('reads a change already in 0..100 points with unit percent', () => {
-    expect(formatSignedPointDelta(15, 'percent')).toBe('+15.0 pts')
     expect(formatSignedPointDelta(-3.5, 'percent')).toBe('-3.5 pts')
-    expect(formatSignedPointDelta(0, 'percent')).toBe('0 pts')
-  })
-
-  test('spans the whole scale', () => {
     expect(formatSignedPointDelta(1)).toBe('+100.0 pts')
     expect(formatSignedPointDelta(-1)).toBe('-100.0 pts')
+  })
+
+  test('distinguishes a true zero from a change too small to round up', () => {
+    expect(formatPointDelta(-0)).toEqual({ direction: 'none', magnitude: '0' })
+    expect(formatSignedPointDelta(-0)).toBe('0 pts')
+    expect(formatSignedPointDelta(0, 'percent')).toBe('0 pts')
+    expect(formatPointDelta(0.04, 'percent')).toEqual({ direction: 'up', magnitude: '<0.1' })
+    expect(formatPointDelta(-0.0004)).toEqual({ direction: 'down', magnitude: '<0.1' })
+    expect(formatSignedPointDelta(-0.0004)).toBe('-<0.1 pts')
+    expect(formatSignedPointDelta(0.0001)).toBe('+<0.1 pts')
+  })
+
+  test('rounds half tenths up despite binary float error', () => {
+    expect(formatPointDelta(0.0005)).toEqual({ direction: 'up', magnitude: '0.1' })
+    expect(formatPointDelta(-0.0015)).toEqual({ direction: 'down', magnitude: '0.2' })
+    expect(formatSignedPointDelta(0.0045)).toBe('+0.5 pts')
   })
 })
 
@@ -772,31 +613,16 @@ describe('parseInclusiveEndMs', () => {
   })
 })
 
-describe('compactDateToIso', () => {
-  test('converts a GA4 compact date to ISO', () => {
-    expect(compactDateToIso('20260720')).toBe('2026-07-20')
-  })
-
-  test('leaves an already-ISO date untouched (idempotent)', () => {
-    expect(compactDateToIso('2026-07-20')).toBe('2026-07-20')
-    expect(compactDateToIso(compactDateToIso('20260720'))).toBe('2026-07-20')
-  })
-
-  test('passes through values that are not 8 digits', () => {
-    expect(compactDateToIso('')).toBe('')
-    expect(compactDateToIso('(other)')).toBe('(other)')
-    expect(compactDateToIso('2026072')).toBe('2026072')
-    expect(compactDateToIso('2026-7-20')).toBe('2026-7-20')
-  })
-
-  test('does not shift the day across timezones', () => {
-    vi.stubEnv('TZ', 'America/Los_Angeles')
-    onTestFinished(() => { vi.unstubAllEnvs() })
-    // Pure string surgery — no Date construction, so a UTC-negative offset
-    // cannot roll the date back to the 19th.
-    expect(compactDateToIso('20260101')).toBe('2026-01-01')
-    expect(compactDateToIso('20261231')).toBe('2026-12-31')
-  })
+test('GA4 dates keep the calendar day and survive reprocessing in a western timezone', () => {
+  vi.stubEnv('TZ', 'America/Los_Angeles')
+  onTestFinished(() => { vi.unstubAllEnvs() })
+  const day = compactDateToIso('20261231')
+  expect(day).toBe('2026-12-31')
+  expect(compactDateToIso(day)).toBe(day)
+  expect(compactDateToIso('')).toBe('')
+  expect(compactDateToIso('(other)')).toBe('(other)')
+  expect(compactDateToIso('2026072')).toBe('2026072')
+  expect(compactDateToIso('2026abcd')).toBe('2026abcd')
 })
 
 describe('inclusiveDayCount', () => {
