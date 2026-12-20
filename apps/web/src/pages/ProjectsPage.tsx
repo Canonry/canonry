@@ -146,7 +146,7 @@ export function ProjectsPage() {
                     <td className="text-secondary">{p.project.canonicalDomain}</td>
                     {!isEmbed() && <td>
                       {pendingProjectIds.has(p.project.id) ? <div className="skeleton-text w-16" aria-busy="true" /> : <>
-                        <span className="tabular-nums text-strong">{coverage?.rate == null ? <span className="text-label-12 text-muted">Not measured</span> : formatPercent(coverage.rate, 'fraction')}<span className="sr-only"> · non-brand queries</span></span>
+                        <span className="tabular-nums text-strong">{coverage?.rate == null ? <span className="text-label-13 text-muted">Not measured</span> : formatPercent(coverage.rate, 'fraction')}<span className="sr-only"> · non-brand queries</span></span>
                         {coverage?.rate != null && <p className="mt-1 text-label-12 text-muted">{coverage.numerator != null && coverage.denominator != null ? `${coverage.numerator} of ${coverage.denominator} answers` : 'Not measured'}</p>}
                         {branded && branded.answerCount > 0 && <details className="mt-1 text-label-12 text-muted"><summary className="cursor-pointer">Branded queries</summary><p className="mt-1">{branded.mentionCoverage.rate == null ? 'Not measured' : formatPercent(branded.mentionCoverage.rate, 'fraction')}{branded.mentionCoverage.numerator != null && branded.mentionCoverage.denominator != null ? ` · ${branded.mentionCoverage.numerator} of ${branded.mentionCoverage.denominator} answers` : ''}</p></details>}
                       </>}

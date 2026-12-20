@@ -1202,7 +1202,7 @@ function SeoChart({ title, caption, category, unit, points, view, onOpen, contro
           <Bar dataKey="plotted" fill={color} maxBarSize={46} minPointSize={1} radius={[3, 3, 0, 0]} isAnimationActive={false} />
         </BarChart> : <ComposedChart data={chartRows} layout="vertical" accessibilityLayer={false} margin={{ top: 3, right: 58, bottom: 2, left: 0 }}>
           <CartesianGrid stroke={CHART_GRID_STROKE} strokeDasharray="3 4" horizontal={false} />
-          <YAxis type="category" dataKey="label" tick={CHART_AXIS_TICK} tickFormatter={categoryTick} tickLine={false} axisLine={false} width={view === SeoCapabilities['domain-intelligence'] ? 48 : 112} interval={0} />
+          <YAxis type="category" dataKey="label" tick={CHART_AXIS_TICK} tickFormatter={categoryTick} tickLine={false} axisLine={false} width={view === SeoCapabilities['domain-intelligence'] ? 56 : 112} interval={0} />
           <XAxis type="number" tick={CHART_AXIS_TICK} tickFormatter={(value: number) => rankAxis && value < 1 ? '' : numericTick(value)} tickLine={false} axisLine={false} allowDecimals={false} domain={rankAxis ? [1, 'auto'] : [0, 'auto']} />
           {tooltip}
           {rankAxis

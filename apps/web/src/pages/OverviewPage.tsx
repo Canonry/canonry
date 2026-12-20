@@ -364,7 +364,7 @@ function OverviewProjectCard({ project, index, showDate, competitorsSet, pending
             const excluded = coverage && excludedAnswersLabel(coverage, value === 'mentionCoverage' ? 'mentioned' : 'cited')
             return <span key={value} className={`overview-rate tabular-nums${project.providerCoverage ? ' text-caution' : ''}`} title={excluded || (coverage?.rate == null ? 'Not measured' : undefined)}>
               <span className="sr-only">{label} · non-brand queries · </span>
-              {coverage?.rate == null ? <span className="text-label-12 text-secondary">Not measured</span>
+              {coverage?.rate == null ? <span className="text-label-13 text-secondary">Not measured</span>
                 : formatPercent(coverage.rate, RatioUnits.fraction)}
               {excluded && <span className="text-caution">*<span className="sr-only"> {excluded}.</span></span>}
               {coverage?.rate != null && coverage.numerator != null && coverage.denominator != null && coverage.denominator > 0 &&
@@ -373,7 +373,7 @@ function OverviewProjectCard({ project, index, showDate, competitorsSet, pending
           })}
           <div className="pressure-summary">
             {pending ? <div className="skeleton-text-sm w-16" /> : !checkedAt && project.hasMeasurement === false
-              ? <><span className="sr-only">Competitors cited · </span><span className="text-label-12 text-secondary">Not checked yet</span></> : <>
+              ? <><span className="sr-only">Competitors cited · </span><span className="text-label-13 text-secondary">Not checked yet</span></> : <>
               <span className="sr-only">Competitors cited · all queries · </span>
               <Pressure label={pressure} />
             </>}

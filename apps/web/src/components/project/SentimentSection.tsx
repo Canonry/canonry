@@ -30,6 +30,10 @@ export const SENTIMENT_COPY = {
   noJudgments: 'No ratings available.',
   /** Why a Favorable column is empty: its tooltip, its screen-reader text and the Details row. */
   minRated: `Shown from ${SENTIMENT_MIN_RATED} ratings`,
+  /** A Favorable column with no share: true for any count below the minimum, none included. */
+  belowMinRated: `Under ${SENTIMENT_MIN_RATED} ratings`,
+  /** A Rated column while sentiment is off; the note under the bar says it in full. */
+  ratedOff: 'Off',
   partial: 'Partial results',
   columns: { favorable: 'Favorable', rated: 'With opinion' },
   /** The section's visible title and the line under it. */
@@ -147,7 +151,7 @@ function FavorableCell({ value, label }: { value: Pick<SentimentHeadline, 'score
   return <div role="group" aria-label={`${label} favorable share`} className="sentiment-class-favorable">
     {drawsSegments(value)
       ? <span className="sentiment-class-share text-heading-16">{value.score.favorableDisplay}</span>
-      : <span className="sentiment-class-empty">{SENTIMENT_COPY.minRated}</span>}
+      : <span className="sentiment-class-empty" title={SENTIMENT_COPY.minRated}>{SENTIMENT_COPY.belowMinRated}</span>}
   </div>
 }
 
@@ -169,7 +173,7 @@ export function sentimentRatedShare(coverage: RatedCoverage): { display: string;
   if (eligibleAnswers === undefined) return { display: SENTIMENT_COPY.ratedUnavailable, detail: SENTIMENT_COPY.ratedUnavailable, empty: true }
   if (eligibleAnswers <= 0) return { display: SENTIMENT_COPY.noAnswers, detail: SENTIMENT_COPY.noAnswers, empty: true }
   // A null share with eligible answers means the server withholds it: sentiment is off.
-  if (coverage.ratedAnswerRate === null || coverage.ratedAnswerRate === undefined) return { display: SENTIMENT_COPY.states.disabled, detail: SENTIMENT_COPY.states.disabled, empty: true }
+  if (coverage.ratedAnswerRate === null || coverage.ratedAnswerRate === undefined) return { display: SENTIMENT_COPY.ratedOff, detail: SENTIMENT_COPY.states.disabled, empty: true }
   return { display: formatPercent(coverage.ratedAnswerRate, RatioUnits.fraction), detail: ratedAnswersText(coverage), empty: false }
 }
 
@@ -182,7 +186,7 @@ export function sentimentRatedShare(coverage: RatedCoverage): { display: string;
 function RatedCell({ coverage, label }: { coverage: RatedCoverage; label: string }) {
   const { display, detail, empty } = sentimentRatedShare(coverage)
   return <div role="group" aria-label={`${label} share rated`} className="sentiment-class-ratings">
-    {empty ? <span className="sentiment-class-empty">{detail}</span>
+    {empty ? <span className="sentiment-class-empty" title={detail === display ? undefined : detail}>{display}</span>
       : <><span aria-hidden="true" title={detail}>{display}</span><span className="sr-only">{`${display}, ${detail}`}</span></>}
   </div>
 }

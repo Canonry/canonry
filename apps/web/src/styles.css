@@ -3218,7 +3218,7 @@
   }
 
   .sentiment-class-empty {
-    @apply text-label-12 text-muted;
+    @apply text-label-13 text-muted;
   }
 
   .sentiment-class-ratings {
@@ -3954,7 +3954,7 @@
   .overview-project-heading { @apply mb-2 flex flex-wrap items-center gap-1; }
   .overview-panel-footer { @apply flex min-h-13 items-center py-1.5 text-label-13 text-secondary; }
   .project-columns {
-    @apply grid min-h-17 min-w-0 grid-cols-[minmax(0,1fr)_4.5rem_3.5rem] items-center gap-x-2 py-2 pr-10 text-label-13 text-primary;
+    @apply grid min-h-17 min-w-0 grid-cols-[minmax(0,1fr)_4.5rem_4rem] items-center gap-x-2 py-2 pr-10 text-label-13 text-primary;
   }
 
   .check-date { @apply hidden text-label-13 text-secondary; }

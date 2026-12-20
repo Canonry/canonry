@@ -53,7 +53,7 @@ function classDetails(row: Element) {
   return { toggle, panel }
 }
 /** The app's empty value for a metric with no figure. */
-const FAVORABLE_EMPTY = 'Shown from 10 ratings'
+const FAVORABLE_EMPTY = 'Under 10 ratings'
 /**
  * The plain outcome names the component shows in Details, engine rows and
  * evidence. The map is private to the component, so the shipped strings are
@@ -86,6 +86,7 @@ function expectEmptyFavorable(cell: Element) {
   // Words in place of the share, the same for sight and screen readers.
   expect(mark.textContent).toBe(FAVORABLE_EMPTY)
   expect(mark.getAttribute('aria-hidden')).toBeNull()
+  expect(mark.title).toBe('Shown from 10 ratings')
   expect(cell.textContent).toBe(FAVORABLE_EMPTY)
   expect(cell.querySelector('.sentiment-class-share')).toBeNull()
 }
@@ -712,7 +713,7 @@ describe('sentiment share rated', () => {
     expect(sentimentRatedShare({})).toEqual({ display: 'Unavailable', detail: 'Unavailable', empty: true })
     expect(sentimentRatedShare({ ratedAnswers: 3, ratedAnswerRate: 0.5 })).toEqual({ display: 'Unavailable', detail: 'Unavailable', empty: true })
     // A withheld share (sentiment off) is empty too, but never claims there are no answers.
-    expect(sentimentRatedShare({ ratedAnswers: 0, eligibleAnswers: 4, ratedAnswerRate: null })).toEqual({ display: SENTIMENT_COPY.states.disabled, detail: SENTIMENT_COPY.states.disabled, empty: true })
+    expect(sentimentRatedShare({ ratedAnswers: 0, eligibleAnswers: 4, ratedAnswerRate: null })).toEqual({ display: 'Off', detail: SENTIMENT_COPY.states.disabled, empty: true })
   })
 })
 
