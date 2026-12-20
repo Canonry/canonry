@@ -129,6 +129,18 @@ export function aiReferralMeasuredZeroDates(
     .sort()
 }
 
+/**
+ * Whether GA4 had finished filling `date` when a sync fetched it at `syncedAt`:
+ * the day was older than that moment's filling days, the same rule the helpers
+ * above apply at the time of the read. A later fetch rewrites the receipt, so
+ * this is false only for a day nothing fetched again once it had settled. An
+ * unreadable timestamp keeps the receipt.
+ */
+function fetchedAfterFilling(date: string, syncedAt: string): boolean {
+  const fetched = new Date(syncedAt)
+  return Number.isNaN(fetched.getTime()) || date < gaFillingFrom(fetched)
+}
+
 const addMonths = (month: string, n: number) => {
   const [y, m] = month.split('-').map(Number) as [number, number]
   return new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7)
@@ -2278,9 +2290,14 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
     // which both daily helpers below already require, and from
     // `aiCoverageStart` in the months.
     const firstAiReceipt = firstReceipts.get('ai') ?? null
-    const aiReceiptDates = new Set(app.db.select({ date: gaSyncCoverage.date }).from(gaSyncCoverage)
+    // A receipt for a day GA4 was still filling when it was fetched holds a
+    // part reading. Syncs that keep running fetch it again and rewrite the
+    // receipt; when they stopped right after (the last days before an outage)
+    // nothing did, so it is not a measurement. `settled: false` alone is not
+    // that: the planner marks the last 14 days of every sync unsettled.
+    const aiReceiptDates = new Set(app.db.select({ date: gaSyncCoverage.date, syncedAt: gaSyncCoverage.syncedAt }).from(gaSyncCoverage)
       .where(and(eq(gaSyncCoverage.projectId, project.id), eq(gaSyncCoverage.component, 'ai'), ...dateRangeConditions(gaSyncCoverage.date, range)))
-      .all().map(row => row.date))
+      .all().filter(row => fetchedAfterFilling(row.date, row.syncedAt)).map(row => row.date))
     const aiFetchedDates = measuredDates.filter(date => aiReceiptDates.has(date) || firstAiReceipt === null || date < firstAiReceipt)
     const now = new Date()
     return {
