@@ -151,8 +151,8 @@ const lastDayOf = (month: string) => new Date(Date.parse(`${addMonths(month, 1)}
  * The daily AI sessions folded into calendar months across the range, and a
  * line through the complete ones. A month is complete when the range holds
  * all of it, every day is in `measuredDates` on or after `aiCoverageStart`,
- * and none is still filling. A month GA4 reported no day of reads null, not
- * zero.
+ * and none is still filling. A month with no AI sessions and no day an AI
+ * sync read reads null, not zero.
  *
  * The route passes as `measuredDates` the days an AI sync fetched that GA4
  * reported a site total for, as for the daily helpers above. A day an AI

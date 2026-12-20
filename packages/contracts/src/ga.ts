@@ -1091,9 +1091,13 @@ export type GA4AiReferralDailyTrend = z.infer<typeof ga4AiReferralDailyTrendSche
 export const ga4AiReferralMonthSchema = z.object({
   /** `YYYY-MM`, in the property's reporting days. */
   month: z.string(),
-  /** Sessions on the month's days inside the requested range; null when GA4 reported none of those days. */
+  /** Sessions on the month's days inside the requested range; null when the month has no AI sessions and no day an AI sync read. */
   sessions: z.number().nullable(),
-  /** Every day of the month is measured, inside the range and no longer filling, so the month can be compared. */
+  /**
+   * Every day of the month is inside the range, no longer filling, and read by
+   * an AI sync (the days `measuredZeroDates` counts, from the first day the AI
+   * sync reached), so the month can be compared.
+   */
   complete: z.boolean(),
   /** The month's sessions by engine, largest first, keyed as `byEngine`. */
   engines: z.array(z.object({ key: z.string(), label: z.string(), sessions: z.number() })),
@@ -1118,11 +1122,11 @@ export const ga4AiReferralDailyDtoSchema = z.object({
   /**
    * Ascending dates absent from `days` that GA4 measured as zero AI sessions:
    * GA4 reported the site's daily total for the date, an AI sync fetched it
-   * (it has an AI coverage receipt, or it predates the first one), it is on or
-   * after the project's first stored AI row, and it is not
-   * one of the last two UTC days (still filling). The same days `trend` counts
-   * as zero. Any other absent date was not measured. Optional so a newer
-   * client reads an older API.
+   * after it finished filling (it has such an AI coverage receipt, or it
+   * predates the first receipt), it is on or after the project's first stored
+   * AI row, and it is not one of the last two UTC days (still filling). The
+   * same days `trend` counts as zero. Any other absent date was not measured.
+   * Optional so a newer client reads an older API.
    */
   measuredZeroDates: z.array(z.string()).optional(),
   /** Sources present in the window, ordered by total sessions descending. */
