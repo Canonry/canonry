@@ -57,6 +57,7 @@ describe('backfill answer-visibility provider reparsing', () => {
     } else {
       process.env.CANONRY_CONFIG_DIR = originalConfigDir
     }
+    db.$client.close()
     fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 

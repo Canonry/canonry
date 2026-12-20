@@ -1,9 +1,6 @@
-import { test, expect } from 'vitest'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
+import { test, expect, onTestFinished } from 'vitest'
 import { eq } from 'drizzle-orm'
-import { createTestDatabase } from '../../db/test/fixture.js'
+import { createSchemaFixture } from '../../db/test/fixture.js'
 import { projects, schedules, runs, siteCrawlRunRequests } from '@canonry/canonry-db'
 import { Scheduler } from '../src/scheduler.js'
 
@@ -19,16 +16,8 @@ function taskCount(scheduler: unknown, opts: { includeHealth?: boolean } = {}): 
   return [...tasks.keys()].filter(key => !key.endsWith('::doctor')).length
 }
 
-
-function createTempDb() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-scheduler-test-'))
-  const dbPath = path.join(tmpDir, 'test.db')
-  const db = createTestDatabase(dbPath)
-  return { db, tmpDir }
-}
-
 test('scheduler removes orphaned tasks after project deletion', () => {
-  const { db, tmpDir } = createTempDb()
+  const db = createSchemaFixture()
   const now = new Date().toISOString()
 
   db.insert(projects).values({
@@ -58,6 +47,7 @@ test('scheduler removes orphaned tasks after project deletion', () => {
     onRunCreated: (runId) => createdRunIds.push(runId),
   })
 
+  onTestFinished(() => scheduler.stop())
   scheduler.start()
   expect(taskCount(scheduler)).toBe(1)
 
@@ -67,13 +57,10 @@ test('scheduler removes orphaned tasks after project deletion', () => {
 
   expect(createdRunIds.length).toBe(0)
   expect(taskCount(scheduler)).toBe(0)
-
-  scheduler.stop()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
 })
 
 test('scheduler keys tasks by (projectId, kind) — both kinds can register independently', () => {
-  const { db, tmpDir } = createTempDb()
+  const db = createSchemaFixture()
   const now = new Date().toISOString()
 
   db.insert(projects).values({
@@ -115,6 +102,7 @@ test('scheduler keys tasks by (projectId, kind) — both kinds can register inde
   ]).run()
 
   const scheduler = new Scheduler(db, { onRunCreated: () => {} })
+  onTestFinished(() => scheduler.stop())
   scheduler.start()
   // Both schedules registered.
   expect(taskCount(scheduler)).toBe(2)
@@ -126,13 +114,10 @@ test('scheduler keys tasks by (projectId, kind) — both kinds can register inde
   // removeAllForProject clears both.
   scheduler.removeAllForProject('proj_2')
   expect(taskCount(scheduler)).toBe(0)
-
-  scheduler.stop()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
 })
 
 test('traffic-sync trigger fires onTrafficSyncRequested with the configured source ID', () => {
-  const { db, tmpDir } = createTempDb()
+  const db = createSchemaFixture()
   const now = new Date().toISOString()
 
   db.insert(projects).values({
@@ -173,12 +158,10 @@ test('traffic-sync trigger fires onTrafficSyncRequested with the configured sour
   expect(trafficCalls[0]).toEqual({ projectName: 'tsync-project', sourceId: 'src-uuid-x' })
   // answer-visibility callback must NOT fire for traffic-sync
   expect(runCalls).toHaveLength(0)
-
-  fs.rmSync(tmpDir, { recursive: true, force: true })
 })
 
 test('gbp-sync trigger creates a run row and fires onGbpSyncRequested', () => {
-  const { db, tmpDir } = createTempDb()
+  const db = createSchemaFixture()
   const now = new Date().toISOString()
 
   db.insert(projects).values({
@@ -238,11 +221,10 @@ test('gbp-sync trigger creates a run row and fires onGbpSyncRequested', () => {
   expect(trafficCalls).toHaveLength(0)
 
   scheduler.stop()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
 })
 
 test('gbp-sync trigger skips silently when no callback is registered', () => {
-  const { db, tmpDir } = createTempDb()
+  const db = createSchemaFixture()
   const now = new Date().toISOString()
 
   db.insert(projects).values({
@@ -280,11 +262,10 @@ test('gbp-sync trigger skips silently when no callback is registered', () => {
   expect(runRows).toHaveLength(0)
 
   scheduler.stop()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
 })
 
 test('traffic-sync trigger skips silently when sourceId is missing', () => {
-  const { db, tmpDir } = createTempDb()
+  const db = createSchemaFixture()
   const now = new Date().toISOString()
 
   db.insert(projects).values({
@@ -321,11 +302,10 @@ test('traffic-sync trigger skips silently when sourceId is missing', () => {
   }).triggerRun('sched_nosrc', 'proj_4', 'traffic-sync')
 
   expect(trafficCalls).toHaveLength(0)
-  fs.rmSync(tmpDir, { recursive: true, force: true })
 })
 
 test('data-refresh trigger fires onDataRefreshRequested with the project name only', () => {
-  const { db, tmpDir } = createTempDb()
+  const db = createSchemaFixture()
   const now = new Date().toISOString()
 
   db.insert(projects).values({
@@ -367,12 +347,10 @@ test('data-refresh trigger fires onDataRefreshRequested with the project name on
   // Neither the answer-visibility nor the traffic-sync callback fires for data-refresh.
   expect(runCalls).toHaveLength(0)
   expect(trafficCalls).toHaveLength(0)
-
-  fs.rmSync(tmpDir, { recursive: true, force: true })
 })
 
 test('data-refresh trigger skips silently when no onDataRefreshRequested callback is registered', () => {
-  const { db, tmpDir } = createTempDb()
+  const db = createSchemaFixture()
   const now = new Date().toISOString()
 
   db.insert(projects).values({
@@ -404,12 +382,10 @@ test('data-refresh trigger skips silently when no onDataRefreshRequested callbac
       triggerRun: (scheduleId: string, projectId: string, kind: 'answer-visibility' | 'traffic-sync' | 'data-refresh') => void
     }).triggerRun('sched_dr2', 'proj_dr2', 'data-refresh'),
   ).not.toThrow()
-
-  fs.rmSync(tmpDir, { recursive: true, force: true })
 })
 
 test('backlinks-sync trigger fires onBacklinksSyncRequested with the project name and creates no run row', () => {
-  const { db, tmpDir } = createTempDb()
+  const db = createSchemaFixture()
   const now = new Date().toISOString()
 
   db.insert(projects).values({
@@ -462,11 +438,10 @@ test('backlinks-sync trigger fires onBacklinksSyncRequested with the project nam
   expect(refreshCalls).toHaveLength(0)
 
   scheduler.stop()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
 })
 
 test('backlinks-sync trigger skips silently when no onBacklinksSyncRequested callback is registered', () => {
-  const { db, tmpDir } = createTempDb()
+  const db = createSchemaFixture()
   const now = new Date().toISOString()
 
   db.insert(projects).values({
@@ -498,12 +473,10 @@ test('backlinks-sync trigger skips silently when no onBacklinksSyncRequested cal
       triggerRun: (scheduleId: string, projectId: string, kind: 'answer-visibility' | 'backlinks-sync') => void
     }).triggerRun('sched_bl2', 'proj_bl2', 'backlinks-sync'),
   ).not.toThrow()
-
-  fs.rmSync(tmpDir, { recursive: true, force: true })
 })
 
 test('ads-sync trigger creates a run row and fires onAdsSyncRequested', () => {
-  const { db, tmpDir } = createTempDb()
+  const db = createSchemaFixture()
   const now = new Date().toISOString()
 
   db.insert(projects).values({
@@ -545,11 +518,10 @@ test('ads-sync trigger creates a run row and fires onAdsSyncRequested', () => {
   expect(runRow!.status).toBe('queued')
 
   scheduler.stop()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
 })
 
 test('ads-sync trigger skips (no new run, no callback) when one is already in flight', () => {
-  const { db, tmpDir } = createTempDb()
+  const db = createSchemaFixture()
   const now = new Date().toISOString()
 
   db.insert(projects).values({
@@ -601,14 +573,13 @@ test('ads-sync trigger skips (no new run, no callback) when one is already in fl
   expect(adsRuns).toHaveLength(1)
 
   scheduler.stop()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
 })
 
 // A seo-sync schedule spends on a paid source: it hands the host the
 // occurrence (so a repeated fire replays instead of paying twice), creates no
 // run row itself, and never stacks on a refresh that is still in flight.
 test('seo-sync trigger fires onSeoSyncRequested with the occurrence and creates no run row', () => {
-  const { db, tmpDir } = createTempDb()
+  const db = createSchemaFixture()
   const now = new Date().toISOString()
   db.insert(projects).values({ id: 'proj_seo', name: 'seo-project', displayName: 'SEO Project', canonicalDomain: 'example.com', country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
   db.insert(schedules).values({ id: 'sched_seo', projectId: 'proj_seo', kind: 'seo-sync', cronExpr: '0 7 2 * *', timezone: 'UTC', enabled: true, providers: [], sourceId: null, createdAt: now, updatedAt: now }).run()
@@ -626,11 +597,10 @@ test('seo-sync trigger fires onSeoSyncRequested with the occurrence and creates 
   expect(db.select().from(schedules).where(eq(schedules.id, 'sched_seo')).get()!.lastRunAt).not.toBeNull()
 
   scheduler.stop()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
 })
 
 test('seo-sync trigger skips while a refresh for the project is queued or running', () => {
-  const { db, tmpDir } = createTempDb()
+  const db = createSchemaFixture()
   const now = new Date().toISOString()
   db.insert(projects).values({ id: 'proj_seo2', name: 'seo-project-2', displayName: 'SEO Project 2', canonicalDomain: 'example.com', country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
   db.insert(schedules).values({ id: 'sched_seo2', projectId: 'proj_seo2', kind: 'seo-sync', cronExpr: '0 7 2 * *', timezone: 'UTC', enabled: true, providers: [], sourceId: null, createdAt: now, updatedAt: now }).run()
@@ -644,7 +614,6 @@ test('seo-sync trigger skips while a refresh for the project is queued or runnin
   expect(db.select().from(schedules).where(eq(schedules.id, 'sched_seo2')).get()!.lastRunAt).toBeNull()
 
   scheduler.stop()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
 })
 
 // A scheduled audit uses the project's saved page budget, else the full site,
@@ -654,7 +623,7 @@ for (const { label, saved, expectedPages } of [
   { label: 'no saved budget (the full site, the 50,000 hard limit)', saved: null, expectedPages: 50_000 },
 ]) {
   test(`site-audit schedule hands the host ${label} and records it`, () => {
-    const { db, tmpDir } = createTempDb()
+    const db = createSchemaFixture()
     const now = new Date().toISOString()
     db.insert(projects).values({
       id: 'proj_site_audit',
@@ -714,12 +683,11 @@ for (const { label, saved, expectedPages } of [
     })
 
     scheduler.stop()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 }
 
 test('a site-audit schedule with deep checks scans for dead links and location, and records them', () => {
-  const { db, tmpDir } = createTempDb()
+  const db = createSchemaFixture()
   const now = new Date().toISOString()
   db.insert(projects).values({
     id: 'proj_deep_scan', name: 'deep-scan-project', displayName: 'Deep Scan Project', canonicalDomain: 'example.com',
@@ -750,5 +718,4 @@ test('a site-audit schedule with deep checks scans for dead links and location, 
   })
 
   scheduler.stop()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
 })

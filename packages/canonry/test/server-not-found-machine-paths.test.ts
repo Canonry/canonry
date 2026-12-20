@@ -63,6 +63,7 @@ async function buildServer(basePath?: string): Promise<Built> {
     app,
     cleanup: async () => {
       await app.close()
+      db.$client.close()
       fs.rmSync(tmpDir, { recursive: true, force: true })
     },
   }

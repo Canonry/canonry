@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -19,11 +20,8 @@ import { invokeCli } from './cli-test-utils.js'
 // create|update|show --site-audit-max-pages` writes and prints, and that a scan
 // started without a budget, from the CLI or MCP, runs with the saved one.
 
-const state = vi.hoisted(() => ({ client: undefined as unknown }))
-vi.mock('../src/client.js', async importOriginal => ({
-  ...await importOriginal(),
-  createApiClient: () => state.client,
-}))
+let activeClient: ApiClient
+mockApiClient(() => activeClient)
 const { dispatchRegisteredCommand } = await import('../src/cli-dispatch.js')
 const { PROJECT_CLI_COMMANDS } = await import('../src/cli-commands/project.js')
 const { TECHNICAL_AEO_CLI_COMMANDS } = await import('../src/cli-commands/technical-aeo.js')
@@ -58,7 +56,7 @@ async function harness(): Promise<Harness> {
   const address = app.server.address()
   if (!address || typeof address === 'string') throw new Error('Missing test address')
   const api = new ApiClient(`http://127.0.0.1:${address.port}`, 'cnry_test', { skipProbe: true })
-  state.client = api
+  activeClient = api
   await api.putProject(PROJECT, { displayName: 'Northwind', canonicalDomain: 'northwind.example', country: 'US', language: 'en' })
   return { db, api, scanBudgets }
 }

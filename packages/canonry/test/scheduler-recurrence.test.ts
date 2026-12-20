@@ -19,9 +19,9 @@ function setup(now: string, nextRunAt: string | null, enabled = true, fakeTimers
   vi.useFakeTimers({ toFake: fakeTimers ? ['Date', 'setTimeout', 'clearTimeout'] : ['Date'] })
   vi.setSystemTime(new Date(now))
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-calendar-scheduler-'))
+  cleanups.push(() => fs.rmSync(directory, { recursive: true, force: true }))
   const db = createTestDatabase(path.join(directory, 'test.db'))
   cleanups.push(() => db.$client.close())
-  cleanups.push(() => fs.rmSync(directory, { recursive: true, force: true }))
   db.insert(projects).values({
     id: 'project', name: 'calendar-project', displayName: 'Calendar Project', canonicalDomain: 'example.test',
     country: 'US', language: 'en', createdAt: now, updatedAt: now,

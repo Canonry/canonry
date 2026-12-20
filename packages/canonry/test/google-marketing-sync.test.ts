@@ -1,5 +1,6 @@
+import { captureTelemetryEvents } from './helpers/capture-telemetry.js'
 import { eq } from 'drizzle-orm'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { expect, test } from 'vitest'
 import { createSchemaFixture } from '../../db/test/fixture.js'
 import {
   auditLog,
@@ -23,13 +24,7 @@ import {
   executeGtmMarketingSync,
 } from '../src/google-marketing-sync.js'
 
-const trackEvent = vi.hoisted(() => vi.fn())
-vi.mock('../src/telemetry.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../src/telemetry.js')>()),
-  trackEvent,
-}))
-
-beforeEach(() => trackEvent.mockReset())
+const trackEvent = captureTelemetryEvents()
 
 function outcomes() {
   return trackEvent.mock.calls.filter((call) => call[0] === 'feature.completed').map((call) => call.slice(1))

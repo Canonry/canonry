@@ -105,6 +105,7 @@ describe('site-audit crash recovery', () => {
       expect(db.select().from(siteCrawlAttempts).where(eq(siteCrawlAttempts.id, 'terminal-attempt')).get()?.state).toBe('running')
     } finally {
       await app.close()
+      db.$client.close()
     }
   })
 })

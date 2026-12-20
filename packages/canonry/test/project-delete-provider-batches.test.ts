@@ -36,6 +36,7 @@ afterEach(() => {
   vi.restoreAllMocks()
   if (previousConfigDir === undefined) delete process.env.CANONRY_CONFIG_DIR
   else process.env.CANONRY_CONFIG_DIR = previousConfigDir
+  db.$client.close()
   fs.rmSync(tmpDir, { recursive: true, force: true })
 })
 

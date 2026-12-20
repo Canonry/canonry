@@ -198,6 +198,7 @@ describe('server wiring', () => {
 
   afterEach(async () => {
     await app.close()
+    db.$client.close()
     if (origConfigDir === undefined) delete process.env.CANONRY_CONFIG_DIR
     else process.env.CANONRY_CONFIG_DIR = origConfigDir
     if (origTelemetryDisabled === undefined) delete process.env.CANONRY_TELEMETRY_DISABLED

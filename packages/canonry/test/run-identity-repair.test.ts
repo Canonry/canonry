@@ -102,6 +102,7 @@ describe('a sweep that outlives a competitor names change', () => {
     else process.env.CANONRY_CONFIG_DIR = origConfigDir
     if (origTelemetryDisabled === undefined) delete process.env.CANONRY_TELEMETRY_DISABLED
     else process.env.CANONRY_TELEMETRY_DISABLED = origTelemetryDisabled
+    db.$client.close()
     fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 

@@ -120,6 +120,7 @@ describe('the agent provider configuration is not disclosed through doctor', () 
 
   afterEach(async () => {
     await app.close()
+    db.$client.close()
     fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 

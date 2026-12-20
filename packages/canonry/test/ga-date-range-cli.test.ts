@@ -1,4 +1,5 @@
-import { describe, expect, it, beforeEach, vi } from 'vitest'
+import { mockApiClient } from './helpers/mock-api-client.js'
+import { afterEach, describe, expect, it, beforeEach, vi } from 'vitest'
 
 const mockGaAcquisition = vi.fn()
 const mockGaTraffic = vi.fn()
@@ -7,15 +8,13 @@ const mockGaAiReferralDaily = vi.fn()
 const mockGaSocialReferralHistory = vi.fn()
 const mockGaSessionHistory = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    gaTraffic: mockGaTraffic,
-    gaAcquisition: mockGaAcquisition,
-    gaAiReferralHistory: mockGaAiReferralHistory,
-    gaAiReferralDaily: mockGaAiReferralDaily,
-    gaSocialReferralHistory: mockGaSocialReferralHistory,
-    gaSessionHistory: mockGaSessionHistory,
-  }),
+mockApiClient(() => ({
+  gaTraffic: mockGaTraffic,
+  gaAcquisition: mockGaAcquisition,
+  gaAiReferralHistory: mockGaAiReferralHistory,
+  gaAiReferralDaily: mockGaAiReferralDaily,
+  gaSocialReferralHistory: mockGaSocialReferralHistory,
+  gaSessionHistory: mockGaSessionHistory,
 }))
 
 const { GA_CLI_COMMANDS } = await import('../src/cli-commands/ga.js')
@@ -26,8 +25,8 @@ async function dispatch(argv: string[]): Promise<void> {
 }
 
 describe('ga CLI --start / --end', () => {
+  afterEach(() => { vi.restoreAllMocks() })
   beforeEach(() => {
-    vi.restoreAllMocks()
     mockGaAcquisition.mockReset().mockResolvedValue({ rows: [], window: { startDate: null, endDate: null } })
     mockGaTraffic.mockReset().mockResolvedValue({
       totalSessions: 0,

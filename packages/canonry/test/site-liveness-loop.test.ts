@@ -1,12 +1,11 @@
-import { beforeEach, test, expect, onTestFinished, vi } from 'vitest'
+import { captureTelemetryEvents } from './helpers/capture-telemetry.js'
+import { test, expect, onTestFinished, vi } from 'vitest'
 import crypto from 'node:crypto'
 import { createSchemaFixture } from '../../db/test/fixture.js'
 import { projects } from '@canonry/canonry-db'
 import { runSiteLivenessPass, startSiteLivenessLoop, SITE_LIVENESS_INTERVAL_MS, type SiteLivenessCheckResult } from '../src/site-liveness-loop.js'
 
-const trackEvent = vi.hoisted(() => vi.fn())
-vi.mock('../src/telemetry.js', () => ({ trackEvent }))
-beforeEach(() => trackEvent.mockReset())
+const trackEvent = captureTelemetryEvents()
 
 // The loop is deliberately not a schedule row: a row carries a kind, and an
 // older build would run an unknown kind as a paid answer-visibility sweep after

@@ -1,3 +1,4 @@
+import * as google from '@canonry/canonry-integration-google'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -9,10 +10,10 @@ import { createClient, gscSitemaps, projects, runs, sitemapListSyncs } from '@ca
 import type { GscSitemap } from '@canonry/canonry-integration-google'
 
 const listSitemapsMock = vi.fn<(token: string, property: string, index?: string) => Promise<GscSitemap[]>>()
-vi.mock('@canonry/canonry-integration-google', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@canonry/canonry-integration-google')>()),
-  listSitemaps: (token: string, property: string, index?: string) => listSitemapsMock(token, property, index),
-}))
+beforeEach(() => {
+  vi.spyOn(google, 'listSitemaps').mockImplementation(listSitemapsMock)
+  return () => { vi.restoreAllMocks() }
+})
 const { syncGscSitemaps, GSC_SITEMAP_INDEX_MAX_PER_SYNC } = await import('../src/gsc-sync.js')
 
 const S = 'https://example.com'

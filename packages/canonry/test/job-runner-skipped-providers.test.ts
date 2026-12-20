@@ -1,6 +1,7 @@
+import { captureTelemetryEvents } from './helpers/capture-telemetry.js'
 import crypto from 'node:crypto'
 import { eq } from 'drizzle-orm'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { beforeEach, expect, test } from 'vitest'
 import { parseRunError, type ProviderAccountStreak } from '@canonry/canonry-contracts'
 import { createSchemaFixture } from '../../db/test/fixture.js'
 import { projects, queries, querySnapshots, runs, simpleMeasurementDefinitions, usageCounters } from '@canonry/canonry-db'
@@ -15,14 +16,9 @@ import { fakeAdapter, type RecordedCall } from './fake-measurement-provider.js'
 // run's roster: the frozen definition keeps the same engines, so a skip day
 // reads as missing answers, not as a new series.
 
-const telemetry = vi.hoisted(() => ({ trackEvent: vi.fn() }))
-vi.mock('../src/telemetry.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../src/telemetry.js')>()),
-  trackEvent: telemetry.trackEvent,
-}))
+const trackEvent = captureTelemetryEvents()
 
 beforeEach(() => {
-  telemetry.trackEvent.mockReset()
   resetSharedProviderExecutionGates()
 })
 
@@ -83,7 +79,7 @@ test('a planless run never calls a skipped provider and records why it has no an
     .where(eq(simpleMeasurementDefinitions.runId, runId)).get()!.definition
   expect(definition.engines.map(engine => engine.provider).sort()).toEqual(['gemini', 'openai'])
 
-  const completed = telemetry.trackEvent.mock.calls.filter(([event]) => event === 'run.completed')
+  const completed = trackEvent.mock.calls.filter(([event]) => event === 'run.completed')
   expect(completed).toHaveLength(1)
   expect(completed[0]![1]).toMatchObject({
     status: 'partial',

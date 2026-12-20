@@ -1,5 +1,6 @@
+import { captureTelemetryEvents } from './helpers/capture-telemetry.js'
 import crypto from 'node:crypto'
-import { beforeEach, describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { createSchemaFixture } from '../../db/test/fixture.js'
 import { createClient, discoverySessions, measurementPlanVersions, projects, runs, queries, querySnapshots, healthSnapshots, insights, gbpLocations, gbpLodgingSnapshots } from '@canonry/canonry-db'
@@ -8,9 +9,7 @@ import { Notifier } from '../src/notifier.js'
 import { IntelligenceService } from '../src/intelligence-service.js'
 import { RunCoordinator, type AeroEventContext } from '../src/run-coordinator.js'
 
-const trackEvent = vi.hoisted(() => vi.fn())
-vi.mock('../src/telemetry.js', () => ({ trackEvent }))
-beforeEach(() => trackEvent.mockReset())
+const trackEvent = captureTelemetryEvents()
 
 function seedFixture(db: ReturnType<typeof createClient>, trigger: 'manual' | 'probe' = 'manual') {
   const now = new Date().toISOString()

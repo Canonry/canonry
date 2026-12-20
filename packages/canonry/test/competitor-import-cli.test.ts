@@ -1,15 +1,15 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { invokeCli } from './cli-test-utils.js'
 
-const client = vi.hoisted(() => ({ listCompetitors: vi.fn(), appendCompetitors: vi.fn(), getProject: vi.fn(), setCompetitorAliases: vi.fn() }))
-vi.mock('../src/client.js', () => ({ createApiClient: () => client }))
-vi.mock('../src/skills-autosync.js', () => ({ autoSyncSkills: async () => null, formatAutoSyncNotice: () => null }))
+const client = { listCompetitors: vi.fn(), appendCompetitors: vi.fn(), getProject: vi.fn(), setCompetitorAliases: vi.fn() }
 let directory: string
 beforeEach(() => {
   vi.resetAllMocks()
+  vi.stubEnv('CANONRY_NO_AUTO_SKILLS_SYNC', '1')
   vi.stubEnv('DO_NOT_TRACK', '1')
   vi.stubEnv('CANONRY_DISABLE_UPDATE_CHECK', '1')
   directory = fs.mkdtempSync(path.join(os.tmpdir(), 'competitor-import-'))
@@ -18,6 +18,7 @@ beforeEach(() => {
   client.getProject.mockResolvedValue({ answerFieldsRecompute: null })
   client.setCompetitorAliases.mockResolvedValue({ id: 'rival', domain: 'rival.example', aliases: ['New Name'] })
 })
+mockApiClient(() => client)
 afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); fs.rmSync(directory, { recursive: true, force: true }) })
 
 const args = ['competitor', 'add', 'example', 'rival.example', '--alias', 'Rival Name']

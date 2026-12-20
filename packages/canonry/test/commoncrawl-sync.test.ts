@@ -1,3 +1,4 @@
+import { captureTelemetryEvents } from './helpers/capture-telemetry.js'
 import crypto from 'node:crypto'
 import fs from 'node:fs/promises'
 import os from 'node:os'
@@ -14,8 +15,7 @@ import {
 } from '@canonry/canonry-db'
 import { executeReleaseSync, syncLatestReleaseOnSchedule, type ReleaseSyncDeps } from '../src/commoncrawl-sync.js'
 
-const trackEvent = vi.hoisted(() => vi.fn())
-vi.mock('../src/telemetry.js', () => ({ trackEvent }))
+const trackEvent = captureTelemetryEvents()
 
 let tmpDir: string
 let db: DatabaseClient
@@ -59,12 +59,12 @@ function insertSyncRow(id: string, release: string): void {
 }
 
 beforeEach(async () => {
-  trackEvent.mockReset()
   tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'cc-sync-'))
-  db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  db = createTestDatabase()
 })
 
 afterEach(async () => {
+  db.$client.close()
   await fs.rm(tmpDir, { recursive: true, force: true })
 })
 

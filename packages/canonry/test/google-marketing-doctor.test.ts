@@ -64,6 +64,7 @@ async function withExampleProject(
     await run({ db, config, projectId, doctor })
   } finally {
     await app.close()
+    db.$client.close()
     fs.rmSync(tmpDir, { recursive: true, force: true })
     if (previousConfigDir === undefined) delete process.env.CANONRY_CONFIG_DIR
     else process.env.CANONRY_CONFIG_DIR = previousConfigDir

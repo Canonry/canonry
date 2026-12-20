@@ -1,17 +1,14 @@
+import { captureTelemetryEvents } from './helpers/capture-telemetry.js'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { apiKeys, projects } from '@canonry/canonry-db'
 import type { CanonryConfig } from '../src/config.js'
 
-const trackEvent = vi.hoisted(() => vi.fn())
-vi.mock('../src/telemetry.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../src/telemetry.js')>()),
-  trackEvent,
-}))
+const trackEvent = captureTelemetryEvents()
 
 const { createServer } = await import('../src/server.js')
 
@@ -79,6 +76,7 @@ describe('sync outcomes reported by the server', () => {
       ])
     } finally {
       await app.close()
+      db.$client.close()
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }
   })

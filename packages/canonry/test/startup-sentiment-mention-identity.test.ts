@@ -1,3 +1,4 @@
+import * as contracts from '@canonry/canonry-contracts'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -12,20 +13,18 @@ import { claimSentimentAssessment } from './helpers/sentiment-assessment.js'
 
 // The repair scores each answer of a chunk after reading the chunk and before
 // writing it. `whileScoring` acts at that moment, as another process can.
-const whileScoring = vi.hoisted(() => ({ answerText: null as string | null, act: null as (() => void) | null }))
-vi.mock('@canonry/canonry-contracts', async importOriginal => {
-  const actual = await importOriginal<typeof import('@canonry/canonry-contracts')>()
-  return {
-    ...actual,
-    determineAnswerMentioned: (...args: Parameters<typeof actual.determineAnswerMentioned>) => {
-      const act = whileScoring.act
-      if (act && args[0] === whileScoring.answerText) {
-        whileScoring.act = null
-        act()
-      }
-      return actual.determineAnswerMentioned(...args)
-    },
-  }
+const whileScoring = { answerText: null as string | null, act: null as (() => void) | null }
+beforeEach(() => {
+  const score = contracts.determineAnswerMentioned
+  const spy = vi.spyOn(contracts, 'determineAnswerMentioned').mockImplementation((...args) => {
+    const act = whileScoring.act
+    if (act && args[0] === whileScoring.answerText) {
+      whileScoring.act = null
+      act()
+    }
+    return score(...args)
+  })
+  return () => { spy.mockRestore() }
 })
 
 const NOW = '2026-12-01T00:00:00.000Z'

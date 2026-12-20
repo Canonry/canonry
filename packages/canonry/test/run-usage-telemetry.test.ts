@@ -1,3 +1,4 @@
+import { captureTelemetryEvents } from './helpers/capture-telemetry.js'
 import crypto from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -25,13 +26,9 @@ import {
 // them), how many came through a provider batch, and each provider's median
 // sync call latency.
 
-const telemetry = vi.hoisted(() => ({ trackEvent: vi.fn() }))
-vi.mock('../src/telemetry.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../src/telemetry.js')>()),
-  trackEvent: telemetry.trackEvent,
-}))
+const trackEvent = captureTelemetryEvents()
 
-const runCompleted = () => telemetry.trackEvent.mock.calls
+const runCompleted = () => trackEvent.mock.calls
   .filter(([event]) => event === 'run.completed')
   .map(([, props]) => props as Record<string, unknown>)
 
@@ -44,7 +41,6 @@ function answerAfter(latencies: Record<string, number>) {
 }
 
 beforeEach(() => {
-  telemetry.trackEvent.mockReset()
   resetSharedProviderExecutionGates()
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2026-10-09T12:00:00.000Z'))

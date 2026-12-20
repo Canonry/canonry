@@ -106,6 +106,7 @@ async function boot(seed?: (db: DatabaseClient) => void): Promise<Booted> {
     else process.env.CANONRY_CONFIG_DIR = origConfigDir
     if (origTelemetryDisabled === undefined) delete process.env.CANONRY_TELEMETRY_DISABLED
     else process.env.CANONRY_TELEMETRY_DISABLED = origTelemetryDisabled
+    db.$client.close()
     fs.rmSync(tmpDir, { recursive: true, force: true })
   })
   return { db, app, auth: { authorization: `Bearer ${apiKeyPlain}` }, close }

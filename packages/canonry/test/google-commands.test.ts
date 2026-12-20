@@ -77,7 +77,10 @@ describe('google CLI commands', () => {
     config.apiUrl = serverUrl
     fs.writeFileSync(configPath, JSON.stringify(config), 'utf-8')
 
-    close = () => app.close()
+    close = async () => {
+      await app.close()
+      db.$client.close()
+    }
     client = new ApiClient(serverUrl, apiKeyPlain)
   })
 

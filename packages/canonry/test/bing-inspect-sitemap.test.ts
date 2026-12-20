@@ -1,3 +1,4 @@
+import { captureTelemetryEvents } from './helpers/capture-telemetry.js'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
@@ -15,11 +16,7 @@ import type { CanonryConfig } from '../src/config.js'
 import { INSPECT_FAILFAST_THRESHOLD } from '../src/gsc-inspect-paced.js'
 import { addLogListener, type LogEntry } from '../src/logger.js'
 
-const trackEvent = vi.hoisted(() => vi.fn())
-vi.mock('../src/telemetry.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../src/telemetry.js')>()),
-  trackEvent,
-}))
+const trackEvent = captureTelemetryEvents()
 
 function startSitemapServer(routes: Record<string, string | undefined>): Promise<{ server: http.Server; baseUrl: string }> {
   return new Promise((resolve) => {
@@ -94,6 +91,7 @@ describe('executeBingInspectSitemap', () => {
 
   afterAll(async () => {
     vi.restoreAllMocks()
+    db.$client.close()
     fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
@@ -607,8 +605,6 @@ describe('executeBingInspectSitemap', () => {
       expect(calls).toHaveLength(1)
       return calls[0]!.slice(1)
     }
-
-    beforeEach(() => trackEvent.mockReset())
 
     it('reports the coverage sweep as bing inspection, with URL counts, after it is saved', async () => {
       const s = await startSitemapServer({ '/sitemap.xml': sitemapOf(2) })

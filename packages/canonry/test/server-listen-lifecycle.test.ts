@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { eq } from 'drizzle-orm'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as google from '@canonry/canonry-integration-google'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
@@ -21,13 +21,12 @@ import {
 import { createServer, waitForServerRuntimeStartup } from '../src/server.js'
 import { Scheduler } from '../src/scheduler.js'
 
-const tempDirs: string[] = []
-
 function fixture() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-listen-lifecycle-'))
-  tempDirs.push(dir)
+  onTestFinished(() => fs.rmSync(dir, { recursive: true, force: true }))
   const database = path.join(dir, 'data.db')
   const db = createTestDatabase(database)
+  onTestFinished(() => { db.$client.close() })
   const now = new Date().toISOString()
   const projectId = crypto.randomUUID()
   const apiKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
@@ -57,10 +56,6 @@ function fixture() {
   }).run()
   return { db, database, projectId, apiKey }
 }
-
-afterEach(() => {
-  for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
-})
 
 describe('server listen lifecycle', () => {
   it.each(['current', 'superseded', 'edited', 'disabled', 'reconnected', 'deselected', 'unmarked', 'running', 'started', 'finished', 'cancelled'])(
@@ -134,7 +129,6 @@ describe('server listen lifecycle', () => {
       } finally {
         vi.useRealTimers()
         refresh.mockRestore()
-        db.$client.close()
       }
     },
   )

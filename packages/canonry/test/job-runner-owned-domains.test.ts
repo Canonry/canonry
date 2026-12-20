@@ -1,8 +1,5 @@
-import { test, expect, onTestFinished } from 'vitest'
+import { test, expect } from 'vitest'
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import type {
   ProviderAdapter,
@@ -12,16 +9,13 @@ import type {
   RawQueryResult,
   NormalizedQueryResult,
 } from '@canonry/canonry-contracts'
-import { createTestDatabase } from '../../db/test/fixture.js'
+import { createSchemaFixture } from '../../db/test/fixture.js'
 import { queries, projects, querySnapshots, runs } from '@canonry/canonry-db'
 import { JobRunner } from '../src/job-runner.js'
 import { ProviderRegistry } from '../src/provider-registry.js'
 
 test('JobRunner marks citations on owned domains as cited', async () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-owned-domains-'))
-  onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  const dbPath = path.join(tmpDir, 'test.db')
-  const db = createTestDatabase(dbPath)
+  const db = createSchemaFixture()
 
   const projectId = crypto.randomUUID()
   const queryId = crypto.randomUUID()
@@ -111,10 +105,7 @@ test('JobRunner marks citations on owned domains as cited', async () => {
 })
 
 test('JobRunner stores answerMentioned when the answer names the project', async () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-answer-mentioned-'))
-  onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  const dbPath = path.join(tmpDir, 'test.db')
-  const db = createTestDatabase(dbPath)
+  const db = createSchemaFixture()
 
   const projectId = crypto.randomUUID()
   const queryId = crypto.randomUUID()
@@ -202,10 +193,7 @@ test('JobRunner marks answerMentioned via project alias when displayName is abse
   // should fire answerMentioned: true when an LLM answer mentions only the
   // alias. Without aliases, the project-name + owned-domain token pool
   // requires 2 matches, so a standalone alias mention would miss.
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-alias-'))
-  onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  const dbPath = path.join(tmpDir, 'test.db')
-  const db = createTestDatabase(dbPath)
+  const db = createSchemaFixture()
 
   const projectId = crypto.randomUUID()
   const queryId = crypto.randomUUID()

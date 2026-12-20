@@ -52,6 +52,7 @@ async function buildServer(agent?: CanonryConfig['agent']): Promise<Built> {
     apiKey,
     cleanup: async () => {
       await app.close()
+      db.$client.close()
       fs.rmSync(tmpDir, { recursive: true, force: true })
     },
   }

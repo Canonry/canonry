@@ -93,6 +93,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await app.close()
+  db.$client.close()
   fs.rmSync(tmpDir, { recursive: true, force: true })
 })
 

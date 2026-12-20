@@ -1,7 +1,8 @@
+import { mockWebhookDelivery } from './helpers/mock-webhook-delivery.js'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { it, expect, afterEach, beforeEach, vi } from 'vitest'
+import { it, expect, afterEach, vi } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { deliverWebhook, measurementRunCompleteness } from '@canonry/canonry-api-routes'
 import { CitationStates, RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
@@ -17,20 +18,7 @@ import {
 } from '@canonry/canonry-db'
 import { Notifier } from '../src/notifier.js'
 
-vi.mock('@canonry/canonry-api-routes', async importOriginal => {
-  const actual = await importOriginal<typeof import('@canonry/canonry-api-routes')>()
-  return {
-    ...actual,
-    resolveWebhookTarget: vi.fn(async (url: string) => ({
-      ok: true, target: { url: new URL(url), address: '203.0.113.1', family: 4 },
-    })),
-    deliverWebhook: vi.fn(),
-  }
-})
-
-beforeEach(() => {
-  vi.mocked(deliverWebhook).mockReset().mockResolvedValue({ status: 204, error: null })
-})
+mockWebhookDelivery()
 
 // Regression suite for #480 fan-out behavior in the citation-change notifier.
 // The pre-#480 logic compared `runs[0]` vs `runs[1]` for the run-completed

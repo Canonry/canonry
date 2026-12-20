@@ -1,21 +1,16 @@
+import { captureTelemetryEvents } from './helpers/capture-telemetry.js'
+import * as routes from '@canonry/canonry-api-routes'
 import { eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { buildSimpleMeasurementDefinition, createSentimentEvaluationDefinition, type SentimentClassifierInput, type SentimentClassifierOutput, type SentimentOutcome } from '@canonry/canonry-contracts'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { dataRepairCompletions, llmUsageEvents, projects, queries, querySnapshots, recordSentimentCompletion, runs, SentimentRepository, sentimentAttempts, sentimentJobs, sentimentSettings, sentimentWorkItems, simpleMeasurementDefinitions, type DatabaseClient } from '@canonry/canonry-db'
-import { SentimentService, backfillProjectAnswerMentions, selectSentimentSources, sentimentHash } from '@canonry/canonry-api-routes'
+import { SentimentService, backfillProjectAnswerMentions, sentimentHash } from '@canonry/canonry-api-routes'
 import { resolveSentimentInstallConfig, type SentimentInstallConfig } from '@canonry/canonry-config'
 import { SentimentWorker, createSentimentPoller, sentimentRateLimitDelayMs } from '../src/sentiment-worker.js'
 import { repairSentimentMentionIdentityOnStartup } from '../src/startup-sentiment-mention-identity.js'
 
-const trackEvent = vi.hoisted(() => vi.fn())
-vi.mock('../src/telemetry.js', () => ({ trackEvent }))
-
-// Pass-through spy: counts the worker's source selections without changing them.
-vi.mock('@canonry/canonry-api-routes', async importOriginal => {
-  const actual = await importOriginal<typeof import('@canonry/canonry-api-routes')>()
-  return { ...actual, selectSentimentSources: vi.fn(actual.selectSentimentSources) }
-})
+const trackEvent = captureTelemetryEvents()
 
 let db: DatabaseClient
 let service: SentimentService
@@ -29,9 +24,7 @@ const classified = (input: SentimentClassifierInput): SentimentClassifierOutput 
 const refused = (code: 'provider-rate-limit' | 'provider-authorization', retryAfterMs: number | null = null): SentimentClassifierOutput => ({ kind: 'failed', outcome: 'failed', returnedModel: null, usage: { kind: 'unknown', inputTokens: null, outputTokens: null }, error: { code, message: 'Safe refusal', retryable: code === 'provider-rate-limit', retryAfterMs } })
 const later = (ms: number) => new Date(Date.parse(time) + ms).toISOString()
 beforeEach(() => {
-  trackEvent.mockReset()
   enabled = true; apiKey = 'private-test-key'; maxAttempts = 3; time = '2026-09-28T00:00:00.000Z'
-  vi.mocked(selectSentimentSources).mockClear()
   db = createTestDatabase();
   db.insert(projects).values({ id: 'p', name: 'test', displayName: 'Acme', canonicalDomain: 'acme.example', country: 'US', language: 'en', createdAt: time, updatedAt: time }).run()
   db.insert(queries).values({ id: 'q', projectId: 'p', query: 'Acme reviews', createdAt: time }).run()
@@ -311,7 +304,9 @@ describe('durable sentiment worker', () => {
   it('selects each completion once, including a query class with nothing to assess', async () => {
     service.configure('p', { enabled: true }); source('r')
     const lookups = vi.spyOn(SentimentRepository.prototype, 'lookupJob')
-    const selections = () => vi.mocked(selectSentimentSources).mock.calls.map(([, , filter]) => `${filter.runId}:${filter.queryClass}`)
+    const sources = vi.spyOn(routes, 'selectSentimentSources')
+    onTestFinished(() => { sources.mockRestore() })
+    const selections = () => sources.mock.calls.map(([, , filter]) => `${filter.runId}:${filter.queryClass}`)
     const { runtime, classify } = worker()
     await runtime.tick()
     // The branded-only answer leaves the non-brand selection empty.

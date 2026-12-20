@@ -63,7 +63,10 @@ describe('bing stored-read CLI commands', () => {
     const addr = app.server.address()
     config.apiUrl = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`
     fs.writeFileSync(configPath, JSON.stringify(config), 'utf-8')
-    close = () => app.close()
+    close = async () => {
+      await app.close()
+      db.$client.close()
+    }
   })
 
   afterEach(async () => {

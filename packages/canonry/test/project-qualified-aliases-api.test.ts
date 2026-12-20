@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -14,11 +15,8 @@ import { CliError, printCliError } from '../src/cli-error.js'
 // server refuses a qualified alias, and that a competitor added through the
 // API never leaves a stored name that turns later CLI edits into a 400.
 
-const state = vi.hoisted(() => ({ client: undefined as unknown }))
-vi.mock('../src/client.js', async importOriginal => ({
-  ...await importOriginal(),
-  createApiClient: () => state.client,
-}))
+let activeClient: ApiClient
+mockApiClient(() => activeClient)
 const { dispatchRegisteredCommand } = await import('../src/cli-dispatch.js')
 const { PROJECT_CLI_COMMANDS } = await import('../src/cli-commands/project.js')
 
@@ -38,7 +36,7 @@ async function harness(): Promise<{ db: DatabaseClient; api: ApiClient }> {
   const address = app.server.address()
   if (!address || typeof address === 'string') throw new Error('Missing test address')
   const api = new ApiClient(`http://127.0.0.1:${address.port}`, 'cnry_test', { skipProbe: true })
-  state.client = api
+  activeClient = api
   vi.spyOn(console, 'log').mockImplementation(() => {})
   await api.putProject('harborline', {
     displayName: 'Harborline Labs',

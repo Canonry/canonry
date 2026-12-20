@@ -79,6 +79,7 @@ describe('canonry ga attribution --format json', () => {
     } else {
       process.env.CANONRY_CONFIG_DIR = origConfigDir
     }
+    db.$client.close()
     if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 

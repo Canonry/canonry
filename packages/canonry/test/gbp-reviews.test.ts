@@ -1,3 +1,5 @@
+import * as places from '@canonry/canonry-integration-google-places'
+import * as businessProfile from '@canonry/canonry-integration-google-business-profile'
 import { describe, test, expect, beforeEach, vi } from 'vitest'
 import { createSchemaFixture } from '../../db/test/fixture.js'
 import { gbpReviewRatings, gbpReviews, projects, runs } from '@canonry/canonry-db'
@@ -13,17 +15,10 @@ import {
 const listReviewsMock = vi.fn()
 const getPlaceReviewSignalsMock = vi.fn()
 
-vi.mock('@canonry/canonry-integration-google-business-profile', async () => {
-  const actual = await vi.importActual<typeof import('@canonry/canonry-integration-google-business-profile')>(
-    '@canonry/canonry-integration-google-business-profile',
-  )
-  return { ...actual, listReviews: (...a: unknown[]) => listReviewsMock(...a) }
-})
-vi.mock('@canonry/canonry-integration-google-places', async () => {
-  const actual = await vi.importActual<typeof import('@canonry/canonry-integration-google-places')>(
-    '@canonry/canonry-integration-google-places',
-  )
-  return { ...actual, getPlaceReviewSignals: (...a: unknown[]) => getPlaceReviewSignalsMock(...a) }
+beforeEach(() => {
+  vi.spyOn(businessProfile, 'listReviews').mockImplementation(listReviewsMock)
+  vi.spyOn(places, 'getPlaceReviewSignals').mockImplementation(getPlaceReviewSignalsMock)
+  return () => { vi.restoreAllMocks() }
 })
 
 const DAY = 86_400_000

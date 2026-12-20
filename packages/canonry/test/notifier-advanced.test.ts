@@ -1,3 +1,4 @@
+import { mockWebhookDelivery } from './helpers/mock-webhook-delivery.js'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { and, eq } from 'drizzle-orm'
 import { deliverWebhook } from '@canonry/canonry-api-routes'
@@ -7,16 +8,7 @@ import { notifications, projects, queries, querySnapshots, runs, type DatabaseCl
 import { measurementPlanV2Fixture, publishPlanV2, seedPlanV2Sweep, type PlanV2Answer } from '../../api-routes/test/measurement-plan-v2-fixture.js'
 import { Notifier } from '../src/notifier.js'
 
-vi.mock('@canonry/canonry-api-routes', async importOriginal => {
-  const actual = await importOriginal<typeof import('@canonry/canonry-api-routes')>()
-  return {
-    ...actual,
-    resolveWebhookTarget: vi.fn(async (url: string) => ({
-      ok: true, target: { url: new URL(url), address: '203.0.113.1', family: 4 },
-    })),
-    deliverWebhook: vi.fn(),
-  }
-})
+mockWebhookDelivery()
 
 /**
  * Change webhooks on a custom portfolio: each transition is one Property's
@@ -33,7 +25,6 @@ const NOTHING_NAMED: PlanV2Answer = { answerText: 'No property names are supplie
 let db: DatabaseClient
 
 beforeEach(() => {
-  vi.mocked(deliverWebhook).mockReset().mockResolvedValue({ status: 204, error: null })
   db = createTestDatabase()
   db.insert(projects).values({
     id: PROJECT_ID, name: 'northstar', displayName: 'Northstar', canonicalDomain: 'northstar.example',

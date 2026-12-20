@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -14,11 +15,8 @@ import { CliError } from '../src/cli-error.js'
 // show` through the real routes: the mode is sent only when the flag is given,
 // so an unrelated edit never overwrites a mode set elsewhere.
 
-const state = vi.hoisted(() => ({ client: undefined as unknown }))
-vi.mock('../src/client.js', async importOriginal => ({
-  ...await importOriginal(),
-  createApiClient: () => state.client,
-}))
+let activeClient: ApiClient
+mockApiClient(() => activeClient)
 const { dispatchRegisteredCommand } = await import('../src/cli-dispatch.js')
 const { PROJECT_CLI_COMMANDS } = await import('../src/cli-commands/project.js')
 
@@ -39,7 +37,7 @@ async function harness(): Promise<{ db: DatabaseClient; api: ApiClient }> {
   const address = app.server.address()
   if (!address || typeof address === 'string') throw new Error('Missing test address')
   const api = new ApiClient(`http://127.0.0.1:${address.port}`, 'cnry_test', { skipProbe: true })
-  state.client = api
+  activeClient = api
   await api.putProject(PROJECT, { displayName: 'Northwind', canonicalDomain: 'northwind.example', country: 'US', language: 'en' })
   return { db, api }
 }

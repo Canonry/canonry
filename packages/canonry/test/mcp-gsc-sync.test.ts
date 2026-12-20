@@ -1,3 +1,4 @@
+import * as google from '@canonry/canonry-integration-google'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
@@ -14,11 +15,11 @@ import type { CanonryMcpTool } from '../src/mcp/tool-registry.js'
 // route, background sync and database are the real ones.
 const fetchSearchAnalyticsMock = vi.fn<(token: string, property: string, opts: { dimensions?: string[] }) => Promise<GscSearchAnalyticsRow[]>>()
 const listSitemapsMock = vi.fn<(token: string, property: string, index?: string) => Promise<GscSitemap[]>>()
-vi.mock('@canonry/canonry-integration-google', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@canonry/canonry-integration-google')>()),
-  fetchSearchAnalytics: (token: string, property: string, opts: { dimensions?: string[] }) => fetchSearchAnalyticsMock(token, property, opts),
-  listSitemaps: (token: string, property: string, index?: string) => listSitemapsMock(token, property, index),
-}))
+beforeEach(() => {
+  vi.spyOn(google, 'fetchSearchAnalytics').mockImplementation(fetchSearchAnalyticsMock)
+  vi.spyOn(google, 'listSitemaps').mockImplementation(listSitemapsMock)
+  return () => { vi.restoreAllMocks() }
+})
 const { ApiClient: RealApiClient } = await import('../src/client.js')
 const { executeGscSync } = await import('../src/gsc-sync.js')
 const { getGoogleConnection } = await import('../src/google-config.js')

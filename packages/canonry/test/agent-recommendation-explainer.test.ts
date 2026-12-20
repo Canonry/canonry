@@ -1,30 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { ContentTargetRowDto } from '@canonry/canonry-contracts'
 
-// Stub `completeOnce` at module-load time so the explainer's
-// `import { completeOnce }` resolves to the mock. Each test seeds
-// `mockState.completeImpl` to control what `completeOnce` returns / throws
-// for that test.
+import * as models from '../src/agent/pi-models.js'
+
 const mockState: {
   completeImpl: ((model: unknown, context: unknown, opts: unknown) => Promise<unknown>) | null
   callCount: number
   lastCall: { model: unknown; context: unknown; opts: unknown } | null
 } = { completeImpl: null, callCount: 0, lastCall: null }
-
-vi.mock('../src/agent/pi-models.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../src/agent/pi-models.js')>()
-  return {
-    ...actual,
-    completeOnce: async (model: unknown, context: unknown, opts: unknown) => {
-      mockState.callCount++
-      mockState.lastCall = { model, context, opts }
-      if (!mockState.completeImpl) {
-        throw new Error('test did not seed mockState.completeImpl before invoking completeOnce()')
-      }
-      return mockState.completeImpl(model, context, opts)
-    },
-  }
-})
 
 const {
   RECOMMENDATION_EXPLAIN_PROMPT_VERSION,
@@ -63,6 +46,13 @@ beforeEach(() => {
   mockState.completeImpl = null
   mockState.callCount = 0
   mockState.lastCall = null
+  const complete = vi.spyOn(models, 'completeOnce').mockImplementation((model, context, opts) => {
+    mockState.callCount++
+    mockState.lastCall = { model, context, opts }
+    if (!mockState.completeImpl) throw new Error('test did not seed mockState.completeImpl before invoking completeOnce()')
+    return mockState.completeImpl(model, context, opts) as ReturnType<typeof models.completeOnce>
+  })
+  return () => { complete.mockRestore() }
 })
 
 afterEach(() => {

@@ -1,3 +1,5 @@
+import * as config from '../src/config.js'
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 import { captureLog } from './helpers/command-output.js'
 
@@ -7,20 +9,22 @@ const mockUpdateGoogleSettings = vi.fn()
 const mockReloadProviders = vi.fn()
 const mockSaveConfigPatch = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    getSettings: mockGetSettings,
-    updateProvider: mockUpdateProvider,
-    updateGoogleSettings: mockUpdateGoogleSettings,
-    reloadProviders: mockReloadProviders,
-  }),
+mockApiClient(() => ({
+  getSettings: mockGetSettings,
+  updateProvider: mockUpdateProvider,
+  updateGoogleSettings: mockUpdateGoogleSettings,
+  reloadProviders: mockReloadProviders,
 }))
 
-vi.mock('../src/config.js', () => ({
-  loadConfig: () => ({ google: { clientId: 'cid', clientSecret: 'secret' } }),
-  saveConfigPatch: mockSaveConfigPatch,
-  getConfigPath: () => '/tmp/canonry/config.yaml',
-}))
+beforeEach(() => {
+  vi.spyOn(config, 'loadConfig').mockReturnValue({
+    apiUrl: 'https://unused.invalid', apiKey: 'fake', database: ':memory:',
+    google: { clientId: 'cid', clientSecret: 'secret' },
+  })
+  vi.spyOn(config, 'saveConfigPatch').mockImplementation(mockSaveConfigPatch)
+  vi.spyOn(config, 'getConfigPath').mockReturnValue('/tmp/canonry/config.yaml')
+  return () => { vi.restoreAllMocks() }
+})
 
 const { showSettings, setGoogleAuth, setProvider, reloadProviders } = await import('../src/commands/settings.js')
 

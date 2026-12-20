@@ -129,6 +129,7 @@ afterEach(async () => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
+  db.$client.close()
   fs.rmSync(tmpDir, { recursive: true, force: true })
   expect(indexNowAnswers).toHaveLength(0)
 })

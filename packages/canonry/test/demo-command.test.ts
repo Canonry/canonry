@@ -1,11 +1,14 @@
-import { describe, expect, it, vi, afterEach } from 'vitest'
+import * as demoServerModule from '../src/demo-server.js'
+import { beforeEach, describe, expect, it, vi, afterEach } from 'vitest'
 import Fastify from 'fastify'
 import { DEMO_CLI_COMMANDS } from '../src/cli-commands/demo.js'
 import { dispatchRegisteredCommand } from '../src/cli-dispatch.js'
 import { demoCommand, parseDemoListenOptions, parseDemoTrustedProxies } from '../src/commands/demo.js'
 
-const demoServer = vi.hoisted(() => ({ create: vi.fn() }))
-vi.mock('../src/demo-server.js', () => ({ createDemoServer: demoServer.create }))
+const demoServer = { create: vi.fn() }
+beforeEach(() => {
+  vi.spyOn(demoServerModule, 'createDemoServer').mockImplementation(demoServer.create)
+})
 
 afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks() })
 

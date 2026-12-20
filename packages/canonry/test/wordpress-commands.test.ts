@@ -142,6 +142,7 @@ async function startHarness(opts?: {
     serverUrl,
     close: async () => {
       await app.close()
+      db.$client.close()
       fs.rmSync(tmpDir, { recursive: true, force: true })
     },
   }

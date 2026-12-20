@@ -19,7 +19,7 @@ import {
   type TrackedQueryInput,
 } from '@canonry/canonry-contracts'
 import { queueRunFill, queueRunIfProjectIdle } from '@canonry/canonry-api-routes'
-import { createTestDatabase } from '../../db/test/fixture.js'
+import { createSchemaFixture } from '../../db/test/fixture.js'
 import {
   competitors,
   measurementPlans,
@@ -103,7 +103,7 @@ function seed(options: { planned: boolean; count: number }): { db: DatabaseClien
     if (savedHome === undefined) delete process.env.HOME
     else process.env.HOME = savedHome
   })
-  const db = createTestDatabase(path.join(dir, 'test.db'))
+  const db = createSchemaFixture()
   const projectId = crypto.randomUUID()
   db.insert(projects).values({
     id: projectId, name: 'planned', displayName: 'Planned Co', canonicalDomain: 'example.com', aliases: ['Planned Co'],

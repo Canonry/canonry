@@ -1,7 +1,4 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { createClient, projects } from '@canonry/canonry-db'
@@ -114,15 +111,13 @@ describe('Bing job lane', () => {
   })
 
   describe('runBingJob', () => {
-    let tmpDir: string
     let db: ReturnType<typeof createClient>
 
     beforeEach(() => {
-      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bing-job-lane-'))
-      db = createTestDatabase(path.join(tmpDir, 'test.db'))
+      db = createTestDatabase()
     })
 
-    afterEach(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
+    afterEach(() => { db.$client.close() })
 
     function project(domain: string): string {
       const id = crypto.randomUUID()

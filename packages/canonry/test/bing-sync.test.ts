@@ -1,6 +1,6 @@
+import { captureTelemetryEvents } from './helpers/capture-telemetry.js'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { eq, sql } from 'drizzle-orm'
@@ -25,11 +25,7 @@ import { BingApiError, __resetBingThrottleCooldownForTest } from '@canonry/canon
 import { BING_KEYWORD_DEMAND_MAX_PER_SYNC, executeBingSync } from '../src/bing-sync.js'
 import type { CanonryConfig } from '../src/config.js'
 
-const trackEvent = vi.hoisted(() => vi.fn())
-vi.mock('../src/telemetry.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../src/telemetry.js')>()),
-  trackEvent,
-}))
+const trackEvent = captureTelemetryEvents()
 
 // The integration package's fixtures are captured live Bing responses
 // (anonymised), so the sync is exercised against Bing's real field names.
@@ -70,14 +66,12 @@ function mockBing(override: Responder = () => undefined): string[] {
 }
 
 describe('executeBingSync', () => {
-  let tmpDir: string
   let db: ReturnType<typeof createClient>
   let projectId: string
   let originalFetch: typeof globalThis.fetch
 
   beforeAll(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bing-sync-test-'))
-    db = createTestDatabase(path.join(tmpDir, 'test.db'))
+    db = createTestDatabase()
     projectId = crypto.randomUUID()
     const now = new Date().toISOString()
     db.insert(projects).values({
@@ -105,11 +99,10 @@ describe('executeBingSync', () => {
   })
 
   afterAll(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true })
+    db.$client.close()
   })
 
   beforeEach(() => {
-    trackEvent.mockReset()
     originalFetch = globalThis.fetch
     __resetBingThrottleCooldownForTest()
     for (const table of [bingTrafficDaily, bingQueryStats, bingPageStats, bingCrawlStats, bingSitemaps, sitemapListSyncs, bingSiteSnapshots, bingKeywordDemand, runs]) {

@@ -12,16 +12,11 @@ import type {
   RawQueryResult,
   NormalizedQueryResult,
 } from '@canonry/canonry-contracts'
-import { createTestDatabase } from '../../db/test/fixture.js'
+import { createSchemaFixture } from '../../db/test/fixture.js'
 import { queries, projects, querySnapshots, runs } from '@canonry/canonry-db'
 import { JobRunner } from '../src/job-runner.js'
 import { ProviderRegistry } from '../src/provider-registry.js'
-import { captureCitedUrls } from '../src/cited-url-capture.js'
-
-vi.mock('../src/cited-url-capture.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../src/cited-url-capture.js')>()
-  return { ...actual, captureCitedUrls: vi.fn(actual.captureCitedUrls) }
-})
+import * as capture from '../src/cited-url-capture.js'
 
 // Persistence guard for the served-model wiring. `extractServedModel` is pinned in
 // each provider package, but nothing proved the value survived the JobRunner insert —
@@ -105,7 +100,7 @@ async function runWithStub(prefix: string, opts: StubOptions) {
     else process.env.HOME = savedHome
   })
 
-  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  const db = createSchemaFixture()
 
   const projectId = crypto.randomUUID()
   const queryId = crypto.randomUUID()
@@ -238,7 +233,8 @@ test('JobRunner persists a route-capable query when Vertex resolution fails', as
 })
 
 test('JobRunner fails open when cited URL capture throws', async () => {
-  vi.mocked(captureCitedUrls).mockRejectedValueOnce(new Error('capture dependency fault'))
+  const failed = vi.spyOn(capture, 'captureCitedUrls').mockRejectedValueOnce(new Error('capture dependency fault'))
+  onTestFinished(() => { failed.mockRestore() })
 
   const { snapshot, run } = await runWithStub('canonry-cited-url-capture-throws-', {
     servedModel: SERVED_MODEL,

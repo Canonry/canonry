@@ -229,6 +229,7 @@ async function buildServer(researchAllowViewers = false): Promise<Built> {
     cleanup: async () => {
       await app.close()
       vi.unstubAllEnvs()
+      db.$client.close()
       fs.rmSync(tmpDir, { recursive: true, force: true })
     },
   }

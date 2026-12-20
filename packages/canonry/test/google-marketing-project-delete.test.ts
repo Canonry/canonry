@@ -101,6 +101,7 @@ it('purges both Google Marketing credentials on project delete before a name can
     expect(persisted?.gtm?.connections ?? []).toEqual([])
   } finally {
     await app.close()
+    db.$client.close()
     fs.rmSync(tmpDir, { recursive: true, force: true })
   }
 })
@@ -185,6 +186,7 @@ it('aborts project delete and restores Google Marketing credentials when config 
     expect(getGtmConnection(config, projectId)).toBeUndefined()
   } finally {
     await app.close()
+    db.$client.close()
     fs.rmSync(tmpDir, { recursive: true, force: true })
   }
 })
@@ -252,6 +254,7 @@ it('reconciles project-ID Google Marketing credentials left on disk by a crash a
   } finally {
     await restarted?.close()
     await app.close()
+    db.$client.close()
     fs.rmSync(tmpDir, { recursive: true, force: true })
   }
 })

@@ -141,6 +141,7 @@ describe('ViewerAeroSessions', () => {
   })
 
   afterEach(() => {
+    db.$client.close()
     fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
@@ -342,6 +343,7 @@ describe('agent routes with viewers allowed', () => {
   afterEach(async () => {
     principal = undefined
     await app.close()
+    db.$client.close()
     fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
@@ -482,6 +484,7 @@ describe.each([
 
   afterEach(async () => {
     await app.close()
+    db.$client.close()
     fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 

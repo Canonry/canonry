@@ -82,6 +82,7 @@ afterEach(async () => {
   for (const close of closers.splice(0)) await close()
   vi.restoreAllMocks()
   vi.unstubAllEnvs()
+  db.$client.close()
   fs.rmSync(directory, { recursive: true, force: true })
 })
 

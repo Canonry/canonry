@@ -1,10 +1,8 @@
+import { captureTelemetryEvents } from './helpers/capture-telemetry.js'
 import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi } from 'vitest'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import { RunStatuses } from '@canonry/canonry-contracts'
-import { createTestDatabase } from '../../db/test/fixture.js'
+import { createSchemaFixture } from '../../db/test/fixture.js'
 import {
   projects,
   runs,
@@ -22,11 +20,7 @@ import {
 } from '../src/ads-sync.js'
 import type { CanonryConfig } from '../src/config.js'
 
-const trackEvent = vi.hoisted(() => vi.fn())
-vi.mock('../src/telemetry.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../src/telemetry.js')>()),
-  trackEvent,
-}))
+const trackEvent = captureTelemetryEvents()
 
 const NOW = '2026-06-10T00:00:00.000Z'
 
@@ -40,14 +34,7 @@ function accountHourFor(at: Date, timezone: string): string {
   return `${value('year')}-${value('month')}-${value('day')}T${value('hour')}`
 }
 
-function createTempDb() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-ads-sync-test-'))
-  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
-  onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  return db
-}
-
-function seed(db: ReturnType<typeof createTempDb>) {
+function seed(db: ReturnType<typeof createSchemaFixture>) {
   db.insert(projects).values({
     id: 'proj_1', name: 'acme', displayName: 'Acme', canonicalDomain: 'acme-exteriors.example',
     country: 'US', language: 'en', createdAt: NOW, updatedAt: NOW,
@@ -139,7 +126,7 @@ afterEach(() => {
 
 describe('executeAdsSync', () => {
   it('skips the first OpenAI Ads request if the run stops immediately after claim', async () => {
-    const db = createTempDb()
+    const db = createSchemaFixture()
     seed(db)
     db.$client.exec(`
       CREATE TRIGGER cancel_after_claim AFTER UPDATE OF status ON runs
@@ -158,7 +145,7 @@ describe('executeAdsSync', () => {
   })
 
   it('reports nothing for a sync cancelled before it started, and one outcome for the next sync', async () => {
-    const db = createTempDb()
+    const db = createSchemaFixture()
     seed(db)
     db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: NOW }).where(eq(runs.id, 'run_1')).run()
     const provider = vi.spyOn(globalThis, 'fetch')
@@ -184,7 +171,7 @@ describe('executeAdsSync', () => {
     ['/ads', AD],
     ['/ad_groups/adgrp_ddd/insights', AD_GROUP_INSIGHTS[0]],
   ] as const)('stops requesting OpenAI Ads data when cancelled during %s', async (endpoint, item) => {
-    const db = createTempDb()
+    const db = createSchemaFixture()
     seed(db)
     const respond = globalThis.fetch
     const afterCancel: string[] = []
@@ -218,7 +205,7 @@ describe('executeAdsSync', () => {
   })
 
   it('reports a sync cancelled during its last read as cancelled, once, and saves nothing', async () => {
-    const db = createTempDb()
+    const db = createSchemaFixture()
     seed(db)
     const respond = globalThis.fetch
     const afterCancel: string[] = []
@@ -253,7 +240,7 @@ describe('executeAdsSync', () => {
   })
 
   it('reports a sync whose account request fails after a cancel as cancelled, not failed', async () => {
-    const db = createTempDb()
+    const db = createSchemaFixture()
     seed(db)
     globalThis.fetch = async () => {
       db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: NOW }).where(eq(runs.id, 'run_1')).run()
@@ -462,7 +449,7 @@ describe('executeAdsSync', () => {
   })
 
   it('snapshots entities, normalizes insights spend to micros, and completes the run', async () => {
-    const db = createTempDb()
+    const db = createSchemaFixture()
     seed(db)
 
     await executeAdsSync(db, 'run_1', 'proj_1', { config: testConfig() })
@@ -518,7 +505,7 @@ describe('executeAdsSync', () => {
   })
 
   it('captures conversion counts and flags the connection when conversion tracking is configured', async () => {
-    const db = createTempDb()
+    const db = createSchemaFixture()
     seed(db)
 
     // A conversion-tracking account: the campaign carries a configured event id
@@ -562,7 +549,7 @@ describe('executeAdsSync', () => {
   })
 
   it('is idempotent: a re-sync replaces snapshots and upserts insights without duplicating', async () => {
-    const db = createTempDb()
+    const db = createSchemaFixture()
     seed(db)
 
     await executeAdsSync(db, 'run_1', 'proj_1', { config: testConfig() })
@@ -578,7 +565,7 @@ describe('executeAdsSync', () => {
   })
 
   it('overwrites the in-progress day on the next sync rather than duplicating or sticking', async () => {
-    const db = createTempDb()
+    const db = createSchemaFixture()
     seed(db)
 
     // 18:00 UTC is 12:00 in Denver, so the account's local 2026-06-10 is a
@@ -650,7 +637,7 @@ describe('executeAdsSync', () => {
   })
 
   it('leaves a stored conversion count alone on a day the provider will not report', async () => {
-    const db = createTempDb()
+    const db = createSchemaFixture()
     seed(db)
 
     vi.useFakeTimers()
@@ -696,7 +683,7 @@ describe('executeAdsSync', () => {
   })
 
   it('KEEPS a still-listed campaign whose sub-fetch fails, rather than dropping it', async () => {
-    const db = createTempDb()
+    const db = createSchemaFixture()
     seed(db)
 
     // First sync succeeds and snapshots the campaign.
@@ -737,7 +724,7 @@ describe('executeAdsSync', () => {
   })
 
   it('leaves a PARTIAL sync detectable: preserved rows keep the older syncRunId', async () => {
-    const db = createTempDb()
+    const db = createSchemaFixture()
     seed(db)
     const CAMPAIGN_TWO = { ...CAMPAIGN, id: 'cmpn_ccc', name: 'Commercial Reroof' }
 
@@ -791,7 +778,7 @@ describe('executeAdsSync', () => {
   })
 
   it('does NOT advance lastSyncedAt when the cycle refreshed nothing', async () => {
-    const db = createTempDb()
+    const db = createSchemaFixture()
     seed(db)
     await executeAdsSync(db, 'run_1', 'proj_1', { config: testConfig() })
     const afterFirst = db.select().from(adsConnections).where(eq(adsConnections.projectId, 'proj_1')).get()
@@ -825,7 +812,7 @@ describe('executeAdsSync', () => {
   })
 
   it('advances lastSyncedAt for an account that genuinely has no campaigns', async () => {
-    const db = createTempDb()
+    const db = createSchemaFixture()
     seed(db)
     globalThis.fetch = async (url: string | URL | Request) => {
       const u = String(url)
@@ -842,7 +829,7 @@ describe('executeAdsSync', () => {
   })
 
   it('DELETES a campaign the provider no longer lists', async () => {
-    const db = createTempDb()
+    const db = createSchemaFixture()
     seed(db)
     await executeAdsSync(db, 'run_1', 'proj_1', { config: testConfig() })
     expect(db.select().from(adsCampaigns).where(eq(adsCampaigns.id, 'cmpn_bbb')).get()).toBeTruthy()
@@ -865,7 +852,7 @@ describe('executeAdsSync', () => {
   })
 
   it('fails the run when no config credential exists for the project', async () => {
-    const db = createTempDb()
+    const db = createSchemaFixture()
     seed(db)
     const config = testConfig()
     config.openaiAds = undefined
@@ -876,7 +863,7 @@ describe('executeAdsSync', () => {
   })
 
   it('fails the run when no connection row exists', async () => {
-    const db = createTempDb()
+    const db = createSchemaFixture()
     seed(db)
     db.delete(adsConnections).where(eq(adsConnections.projectId, 'proj_1')).run()
 
@@ -897,10 +884,8 @@ describe('executeAdsSync outcome telemetry', () => {
     globalThis.fetch = async (url: string | URL | Request, init?: RequestInit) => override(String(url)) ?? fallback(url, init)
   }
 
-  beforeEach(() => trackEvent.mockReset())
-
   it('reports campaigns and insight rows after the snapshot is saved', async () => {
-    const db = createTempDb()
+    const db = createSchemaFixture()
     seed(db)
 
     await executeAdsSync(db, 'run_1', 'proj_1', { config: testConfig() })
@@ -915,7 +900,7 @@ describe('executeAdsSync outcome telemetry', () => {
   })
 
   it('reports an account with no campaigns as skipped for lack of data', async () => {
-    const db = createTempDb()
+    const db = createSchemaFixture()
     seed(db)
     serveWith((url) => url.includes('/campaigns') ? new Response(JSON.stringify(list([])), { status: 200 }) : null)
 
@@ -931,7 +916,7 @@ describe('executeAdsSync outcome telemetry', () => {
   })
 
   it('reports a campaign the provider refused, and a rejected key, by reason', async () => {
-    const db = createTempDb()
+    const db = createSchemaFixture()
     seed(db)
     db.insert(runs).values({ id: 'run_2', projectId: 'proj_1', kind: 'ads-sync', status: 'queued', trigger: 'scheduled', createdAt: NOW }).run()
     const refused = (status: number) => new Response(JSON.stringify({ error: { message: 'refused', code: 'refused' } }), { status })
@@ -960,7 +945,7 @@ describe('executeAdsSync outcome telemetry', () => {
   })
 
   it('reports a missing connection as not connected', async () => {
-    const db = createTempDb()
+    const db = createSchemaFixture()
     seed(db)
     db.delete(adsConnections).where(eq(adsConnections.projectId, 'proj_1')).run()
 

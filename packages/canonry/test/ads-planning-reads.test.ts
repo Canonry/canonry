@@ -95,6 +95,7 @@ describe('ads planning reads', () => {
       expect(eventSettings.body).not.toContain('sk-do-not-return')
     } finally {
       await app.close()
+      db.$client.close()
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }
   })

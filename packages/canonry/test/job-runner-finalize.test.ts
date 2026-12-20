@@ -1,3 +1,4 @@
+import { captureTelemetryEvents } from './helpers/capture-telemetry.js'
 import crypto from 'node:crypto'
 import { and, eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -18,18 +19,13 @@ import { ProviderRegistry } from '../src/provider-registry.js'
 import { resetSharedProviderExecutionGates } from '../src/provider-execution-gate.js'
 import { getCurrentUsageDay, reserveDailyQueryQuota } from '../src/usage-quota.js'
 
-const telemetry = vi.hoisted(() => ({ trackEvent: vi.fn() }))
-vi.mock('../src/telemetry.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../src/telemetry.js')>()),
-  trackEvent: telemetry.trackEvent,
-}))
+const trackEvent = captureTelemetryEvents()
 
 beforeEach(() => {
-  telemetry.trackEvent.mockReset()
   resetSharedProviderExecutionGates()
 })
 
-const events = (name: string) => telemetry.trackEvent.mock.calls.filter(([event]) => event === name)
+const events = (name: string) => trackEvent.mock.calls.filter(([event]) => event === name)
 
 function seed(status: 'queued' | 'running' | 'cancelled', queryCount = 1) {
   const db = createSchemaFixture()
@@ -152,7 +148,7 @@ describe('finalizeRun', () => {
     expect(runRow(db, runId)).toEqual(before)
     expect(onRunCompleted).not.toHaveBeenCalled()
     expect(onFirstActivation).not.toHaveBeenCalled()
-    expect(telemetry.trackEvent).not.toHaveBeenCalled()
+    expect(trackEvent).not.toHaveBeenCalled()
     expect(runsCounted(db, projectId)).toBe(0)
     expect(quotaUsed(db, projectId)).toBe(1)
   })

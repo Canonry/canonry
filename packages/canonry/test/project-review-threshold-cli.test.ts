@@ -1,19 +1,13 @@
+import * as projectCommands from '../src/commands/project.js'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { dispatchRegisteredCommand } from '../src/cli-dispatch.js'
 
 const updateProjectSettings = vi.fn()
 
-vi.mock('../src/commands/project.js', () => ({
-  addLocation: vi.fn(),
-  createProject: vi.fn(),
-  deleteProject: vi.fn(),
-  listLocations: vi.fn(),
-  listProjects: vi.fn(),
-  removeLocation: vi.fn(),
-  setDefaultLocation: vi.fn(),
-  showProject: vi.fn(),
-  updateProjectSettings,
-}))
+beforeEach(() => {
+  vi.spyOn(projectCommands, 'updateProjectSettings').mockImplementation(updateProjectSettings)
+  return () => { vi.restoreAllMocks() }
+})
 
 const { PROJECT_CLI_COMMANDS } = await import('../src/cli-commands/project.js')
 

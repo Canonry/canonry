@@ -10,15 +10,8 @@ import { apiRoutes } from '@canonry/canonry-api-routes'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { projects } from '@canonry/canonry-db'
 
-vi.mock('../src/client.js', async (original) => ({
-  ...await original<typeof import('../src/client.js')>(),
-  createApiClient: vi.fn(),
-}))
-vi.mock('../src/site-audit-root.js', () => ({
-  resolveSiteAuditRootUrl: async (url: string) => ({ requestedUrl: url, effectiveUrl: url, redirects: [] }),
-}))
-
-import { ApiClient, createApiClient } from '../src/client.js'
+import * as client from '../src/client.js'
+import * as siteAuditRoot from '../src/site-audit-root.js'
 import { executeSiteAudit } from '../src/execute-site-audit.js'
 import { TECHNICAL_AEO_CLI_COMMANDS } from '../src/cli-commands/technical-aeo.js'
 import { dispatchRegisteredCommand } from '../src/cli-dispatch.js'
@@ -69,8 +62,11 @@ it.each([
   await app.listen({ host: '127.0.0.1', port: 0 })
   const address = app.server.address()
   if (!address || typeof address === 'string') throw new Error('Missing test address')
-  const api = new ApiClient(`http://127.0.0.1:${address.port}`, 'cnry_test', { skipProbe: true })
-  vi.mocked(createApiClient).mockReturnValue(api)
+  const api = new client.ApiClient(`http://127.0.0.1:${address.port}`, 'cnry_test', { skipProbe: true })
+  vi.spyOn(client, 'createApiClient').mockReturnValue(api)
+  vi.spyOn(siteAuditRoot, 'resolveSiteAuditRootUrl').mockImplementation(async url => ({
+    requestedUrl: url, effectiveUrl: url, redirects: [],
+  }))
   let runId: string
   if (surface === 'cli') {
     const lines: string[] = []

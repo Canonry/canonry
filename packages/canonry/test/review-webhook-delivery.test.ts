@@ -1,3 +1,4 @@
+import { mockWebhookDelivery } from './helpers/mock-webhook-delivery.js'
 import { describe, it, expect, vi, onTestFinished } from 'vitest'
 import { createSchemaFixture } from '../../db/test/fixture.js'
 import {
@@ -21,18 +22,14 @@ import {
 import type { ReviewWebhookPayload } from '@canonry/canonry-contracts'
 import { Notifier } from '../src/notifier.js'
 
-const transport = vi.hoisted(() => ({
+const transport = {
   calls: [] as Array<{ url: string; payload: ReviewWebhookPayload }>,
   outcomes: new Map<string, number[]>(),
-}))
-vi.mock('@canonry/canonry-api-routes', async importOriginal => ({
-  ...await importOriginal<typeof import('@canonry/canonry-api-routes')>(),
-  resolveWebhookTarget: vi.fn(async (url: string) => ({ ok: true, target: { url: new URL(url), address: '203.0.113.5', family: 4 } })),
-  deliverWebhook: vi.fn(async (target: { url: URL }, payload: ReviewWebhookPayload) => {
-    transport.calls.push({ url: target.url.href, payload })
-    return { status: transport.outcomes.get(target.url.href)?.shift() ?? 200, error: null }
-  }),
-}))
+}
+mockWebhookDelivery(async (target, payload) => {
+  transport.calls.push({ url: target.url.href, payload: payload as ReviewWebhookPayload })
+  return { status: transport.outcomes.get(target.url.href)?.shift() ?? 200, error: null, requestSent: true }
+})
 
 const NOW = Date.parse('2026-10-23T18:00:00.000Z')
 function fixture(url = 'https://receiver.example/events') {

@@ -1,7 +1,5 @@
+import * as google from '@canonry/canonry-integration-google'
 import { describe, test, expect, beforeEach, vi } from 'vitest'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { asc, eq } from 'drizzle-orm'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
@@ -13,28 +11,20 @@ import {
   gscDataWatermarks,
 } from '@canonry/canonry-db'
 import type { CanonryConfig } from '../src/config.js'
+import { executeGscSync } from '../src/gsc-sync.js'
 
 // --- mock the integration HTTP clients (no network in unit tests) ---
 const fetchSearchAnalyticsMock = vi.fn()
 const inspectUrlMock = vi.fn()
 const refreshAccessTokenMock = vi.fn()
 
-vi.mock('@canonry/canonry-integration-google', async () => {
-  const actual = await vi.importActual<typeof import('@canonry/canonry-integration-google')>(
-    '@canonry/canonry-integration-google',
-  )
-  return {
-    ...actual,
-    fetchSearchAnalytics: (...a: unknown[]) => fetchSearchAnalyticsMock(...a),
-    // The sync also stores the sitemap list; these tests are about search data.
-    listSitemaps: async () => [],
-    inspectUrl: (...a: unknown[]) => inspectUrlMock(...a),
-    refreshAccessToken: (...a: unknown[]) => refreshAccessTokenMock(...a),
-  }
+beforeEach(() => {
+  vi.spyOn(google, 'fetchSearchAnalytics').mockImplementation(fetchSearchAnalyticsMock)
+  vi.spyOn(google, 'inspectUrl').mockImplementation(inspectUrlMock)
+  vi.spyOn(google, 'refreshAccessToken').mockImplementation(refreshAccessTokenMock)
+  vi.spyOn(google, 'listSitemaps').mockResolvedValue([])
+  return () => { vi.restoreAllMocks() }
 })
-
-// Imported AFTER the mock is registered so the module picks up the mocked deps.
-const { executeGscSync } = await import('../src/gsc-sync.js')
 
 const DOMAIN = 'harborline.example.com'
 const PROPERTY = 'sc-domain:harborline.example.com'
@@ -55,12 +45,6 @@ function pacificToday(): string {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit',
   }).format(new Date())
-}
-
-function createTempDb() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-gsc-sync-test-'))
-  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
-  return { db, tmpDir }
 }
 
 function seedProject(db: ReturnType<typeof createClient>) {
@@ -126,7 +110,7 @@ describe('executeGscSync — fetch window', () => {
     // data stayed a day behind the Search Console UI on every run. Google's
     // delay varies, so the only correct ceiling is today: the API returns the
     // days that exist and omits the rest.
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db)
       seedRun(db, 'run_window')
@@ -148,7 +132,7 @@ describe('executeGscSync — fetch window', () => {
         .toISOString().slice(0, 10)
       expect((firstCall[2] as { startDate: string }).startDate).toBe(start)
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 })
@@ -174,7 +158,7 @@ describe('executeGscSync — data watermark', () => {
   }
 
   test('records the furthest date the sync observed, and how far it asked', async () => {
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db)
       seedRun(db, 'run_wm1')
@@ -188,7 +172,7 @@ describe('executeGscSync — data watermark', () => {
       // what makes "zero traffic" distinguishable from "never requested".
       expect(row?.syncedThroughDate).toBe(pacificToday())
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 
@@ -197,7 +181,7 @@ describe('executeGscSync — data watermark', () => {
     // quiet stretch makes the observed max walk backward. If the watermark
     // followed it, every anchored window would slide into the past and its
     // totals would move for a reason unrelated to the site.
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db)
 
@@ -214,13 +198,13 @@ describe('executeGscSync — data watermark', () => {
 
       expect(watermark(db)?.dataThroughDate).toBe(daysAgo(4))
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 
   test('advances when real data moves past the stored frontier', async () => {
     // Monotonic means "never backward", not "frozen".
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db)
 
@@ -234,14 +218,14 @@ describe('executeGscSync — data watermark', () => {
       await executeGscSync(db, 'run_wm5', 'proj_gsc', { config: testConfig() })
       expect(watermark(db)?.dataThroughDate).toBe(daysAgo(3))
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 })
 
 describe('executeGscSync — gsc_daily_totals (property total)', () => {
   test('stores property-level daily totals from the dimensions:[date] call', async () => {
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db)
       seedRun(db, 'run_1')
@@ -304,12 +288,12 @@ describe('executeGscSync — gsc_daily_totals (property total)', () => {
       const run = db.select().from(runs).where(eq(runs.id, 'run_1')).get()
       expect(run!.status).toBe('completed')
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 
   test('re-sync replaces daily totals for the window (no duplicates)', async () => {
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db)
 
@@ -338,7 +322,7 @@ describe('executeGscSync — gsc_daily_totals (property total)', () => {
       expect(totals[0]!.clicks).toBe(10)
       expect(totals[0]!.impressions).toBe(100)
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 })

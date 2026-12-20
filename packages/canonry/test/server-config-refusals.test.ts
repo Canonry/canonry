@@ -51,6 +51,7 @@ describe('requests that need configuration this instance lacks', () => {
   afterEach(async () => {
     await app.close()
     vi.unstubAllEnvs()
+    db.$client.close()
     fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 

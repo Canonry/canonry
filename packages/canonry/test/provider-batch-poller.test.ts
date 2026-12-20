@@ -1,3 +1,4 @@
+import { captureTelemetryEvents } from './helpers/capture-telemetry.js'
 import { and, eq, inArray } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { parseRunError } from '@canonry/canonry-contracts'
@@ -35,18 +36,13 @@ import {
 // step is keyed off the database, so a restart resumes where the last process
 // stopped and nothing is recorded, released or reported twice.
 
-const telemetry = vi.hoisted(() => ({ trackEvent: vi.fn() }))
-vi.mock('../src/telemetry.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../src/telemetry.js')>()),
-  trackEvent: telemetry.trackEvent,
-}))
+const trackEvent = captureTelemetryEvents()
 
 beforeEach(() => {
-  telemetry.trackEvent.mockReset()
   resetSharedProviderExecutionGates()
 })
 
-const events = (name: string) => telemetry.trackEvent.mock.calls.filter(([event]) => event === name)
+const events = (name: string) => trackEvent.mock.calls.filter(([event]) => event === name)
 const statuses = () => events('run.completed').map(([, props]) => (props as { status: string }).status)
 const HOUR = 60 * 60 * 1000
 
@@ -381,7 +377,7 @@ describe('a restart', () => {
     db.insert(runs).values({ id: 'run-f', projectId: e.projectId, kind: 'answer-visibility', status: 'partial', trigger: 'manual', startedAt: NOW, finishedAt: NOW, createdAt: NOW }).run()
     db.insert(runFills).values({ id: 'fill-f', projectId: e.projectId, runId: 'run-f', status: 'running', createdAt: NOW }).run()
 
-    telemetry.trackEvent.mockReset()
+    trackEvent.mockReset()
     // The restart: a new runner and poller over the same database, talking to
     // the provider that still holds A's batch.
     const transport = first.transport

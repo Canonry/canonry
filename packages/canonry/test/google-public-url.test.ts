@@ -105,6 +105,7 @@ describe('resolveGooglePublicUrl', () => {
       expect(body.authUrl).toContain(encodeURIComponent('http://localhost:5555/api/v1/google/callback'))
     } finally {
       await app.close()
+      db.$client.close()
     }
   })
 })
