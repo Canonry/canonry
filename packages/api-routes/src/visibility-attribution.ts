@@ -29,6 +29,8 @@ export interface QueryAttribution {
  * visibility compare, the timeline and snapshot diff, the report-sweeps check,
  * and a run's answers in run detail and the setup read
  * (`createRemovedQueryResolver`) share, so they attribute an answer the same way.
+ * The snapshot diff and the report-sweeps check read a frozen run's answers
+ * through its frozen record instead.
  */
 export function buildQueryAttribution(projectQueries: readonly CurrentQuery[]): QueryAttribution {
   const byId = new Map<string, CurrentQuery>()
