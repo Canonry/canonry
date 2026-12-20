@@ -79,9 +79,9 @@ describe('compileCompetitiveSignalResolver', () => {
       .toEqual(['spoketuneworks.example', 'qvx.example'])
     // Mention never implies citation.
     expect(curated.resolve({ answerText: 'TuneSpoke quoted fast.' }).citedCompetitorDomains).toEqual([])
-    // Without the curated alias the 3-letter label stays below the domain floor.
+    // Without the curated alias the tracked competitor's 3-letter label counts by itself.
     expect(compileCompetitiveSignalResolver(['qvx.example']).resolve({ answerText: 'QVX quoted fast.' }).mentionedCompetitorDomains)
-      .toEqual([])
+      .toEqual(['qvx.example'])
     // Exact brand identity: no substring hits.
     expect(curated.resolve({ answerText: 'Great qvxshop deals here.' }).mentionedCompetitorDomains).toEqual([])
   })

@@ -7,6 +7,7 @@ import {
   compareText,
   compileBrandAliases,
   competitorBrandAliases,
+  untrackedDomainBrandAliases,
   competitorDomainProjectClaim,
   extractAnswerTextAnchors,
   extractBusinessNameCandidates,
@@ -171,7 +172,7 @@ export async function rankMentionedCompetitors(
     const candidate = byDomain.get(domain)
     const pin = tracked.get(domain)
     const surface = classifications.get(domain)
-    const aliases = competitorBrandAliases(pin ?? { domain })
+    const aliases = pin ? competitorBrandAliases(pin) : untrackedDomainBrandAliases(domain)
     const domainName = brandLabelFromDomain(domain)
     const trusted = Boolean(pin || surface === 'direct-competitor')
     const paired = candidate?.names.filter(item => item.pairedAnswers && plausibleName(item.name)) ?? []

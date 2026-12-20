@@ -104,11 +104,11 @@ describe('competitor matcher identity', () => {
       .toEqual(['spoketuneworks', 'TuneSpoke'])
   })
 
-  it('keeps a 3-letter brand only when it is curated', () => {
-    // The domain label `qvx` is below the domain floor (4) ...
-    expect(competitorNameAliases({ domain: 'qvx.example' })).toEqual([])
-    expect(competitorBrandAliases({ domain: 'qvx.example' })).toEqual(['qvx.example'])
-    // ... but an operator-approved `QVX` takes the alias floor (3).
+  it('counts a tracked competitor\'s 3-letter domain label as a name', () => {
+    // A tracked competitor's domain label `qvx` takes the alias floor (3) ...
+    expect(competitorNameAliases({ domain: 'qvx.example' })).toEqual(['qvx'])
+    expect(competitorBrandAliases({ domain: 'qvx.example' })).toEqual(['qvx', 'qvx.example'])
+    // ... and a curated `QVX` that restates it replaces it.
     expect(competitorNameAliases({ domain: 'qvx.example', aliases: ['QVX'] })).toEqual(['QVX'])
     expect(textContainsAnyBrandAlias('Try QVX for linen.', competitorNameAliases({ domain: 'qvx.example', aliases: ['QVX'] }))).toBe(true)
     expect(textContainsAnyBrandAlias('Great qvxshop deals.', competitorNameAliases({ domain: 'qvx.example', aliases: ['QVX'] }))).toBe(false)

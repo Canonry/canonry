@@ -9,11 +9,10 @@ import { brandLabelFromDomain, hostMatchesDomain, hostOf, normalizeCompetitorDom
  *
  * A competitor is stored as a registrable domain. Answers name it by brand, and
  * the brand is often not the domain label: a firm at `spoketuneworks.example`
- * is "TuneSpoke" in prose, and a 3-letter brand at `qvx.example` never passes
- * the domain-label floor. Curated aliases close that gap. They are matched as
+ * is "TuneSpoke" in prose. Curated aliases close that gap. They are matched as
  * exact brand identities (complete adjacent words, never fuzzy) and take the
- * operator-approved alias floor (`MIN_BRAND_ALIAS_KEY_LENGTH`), not the
- * stricter floor a label DERIVED from a domain takes.
+ * operator-approved alias floor (`MIN_BRAND_ALIAS_KEY_LENGTH`), the floor the
+ * competitor's own domain label takes too.
  *
  * Every write surface (REST, CLI, MCP, config-as-code apply) runs the same
  * rules through `planCompetitorAliases`, and every read-time matcher builds its
@@ -98,29 +97,47 @@ export function competitorAutoAliasNames(competitor: CompetitorIdentityInput): s
 }
 
 /**
- * The names a competitor goes by in answer prose: its aliases
- * (`competitorIdentityAliases`, alias floor) plus its domain label when that
- * label passes the domain floor. Used by matchers that check the written host
- * separately.
+ * The names a tracked competitor goes by in answer prose: its domain label and
+ * its aliases (`competitorIdentityAliases`), all at the alias floor. Adding the
+ * domain as a competitor approved its label, so a 3-letter brand at
+ * `qvx.example` counts as `QVX` with no alias, in share of voice and By brand
+ * alike. An alias that restates the label (`QVX`) is the same name in the
+ * operator's spelling, so it replaces the label rather than doubling it. Used
+ * by matchers that check the written host separately.
  */
 export function competitorNameAliases(competitor: CompetitorIdentityInput): string[] {
+  const aliases = competitorIdentityAliases(competitor)
   const label = brandLabelFromDomain(competitor.domain)
-  return usableBrandAliases([
-    ...(brandKeyFromText(label).length >= MIN_DOMAIN_BRAND_KEY_LENGTH ? [label] : []),
-    ...competitorIdentityAliases(competitor),
-  ])
+  const labelKey = brandKeyFromText(label)
+  const restated = aliases.some(alias => brandKeyFromText(alias) === labelKey)
+  return usableBrandAliases([...(restated ? [] : [label]), ...aliases])
 }
 
 /**
  * Every brand token a competitor is matched by in answer prose: its names
- * (`competitorNameAliases`) plus the full written host. A short registrable
- * label is too noisy by itself (`AI`), but the written domain (`ai.com`) is
- * operator-approved identity.
+ * (`competitorNameAliases`) plus the full written host. A label under the
+ * alias floor is too noisy by itself (`AI`), but the written domain (`ai.com`)
+ * is operator-approved identity.
  */
 export function competitorBrandAliases(competitor: CompetitorIdentityInput): string[] {
   const host = hostOf(competitor.domain)
   return usableBrandAliases([
     ...competitorNameAliases(competitor),
+    ...(host?.includes('.') ? [host] : []),
+  ])
+}
+
+/**
+ * The brand tokens of a domain no one added as a competitor (a cited or
+ * suggested domain): its written host, and its label only at the stricter
+ * domain floor, because no one approved a short label there (`one.com` would
+ * count every "one").
+ */
+export function untrackedDomainBrandAliases(domain: string): string[] {
+  const label = brandLabelFromDomain(domain)
+  const host = hostOf(domain)
+  return usableBrandAliases([
+    ...(brandKeyFromText(label).length >= MIN_DOMAIN_BRAND_KEY_LENGTH ? [label] : []),
     ...(host?.includes('.') ? [host] : []),
   ])
 }
@@ -357,8 +374,8 @@ function conflictingNameField(alias: IdentityName, other: IdentityName): { confl
  * so neither `Acme`, `Cycles`, `acmecycles.example`, `shop.acmecycles.example`
  * nor `Acme Cycles Outlet` can be a competitor alias of the project
  * "AcmeCycles" at `acmecycles.example`; no overlap with any identity name of
- * another competitor: its curated aliases, its domain label when that passes
- * the domain floor, and its written host (`competitorBrandAliases`); no
+ * another competitor: its curated aliases, its domain label when that has 3
+ * or more letters or digits, and its written host (`competitorBrandAliases`); no
  * overlap with any name of a competitor an Advanced market pins (`marketPins`:
  * its label, curated aliases, domain label and host), because an Advanced read
  * counts tracked competitors and market pins together ('market-competitor').
@@ -769,14 +786,14 @@ export interface CompetitorAutoAliasPlan {
  *
  * 1. Curated identity wins. An auto name is dropped when its brand key is
  *    shorter than the domain-label floor (`MIN_DOMAIN_BRAND_KEY_LENGTH`: a
- *    derived name, like a derived domain label, needs an operator's approval
- *    to count at 3 letters), when its brand key is blocked for that
- *    competitor, when the competitor's own identity already matches it as
- *    complete words (its domain label at the domain floor, a curated alias,
- *    a kept auto name it contains, or, for a NEW name only, a name of its own
- *    active or draft Advanced plan pin: 'already-matched'), when it overlaps
- *    a project name or host ('project-brand'), or when it overlaps another
- *    competitor's domain identity or curated alias, or any name of a market
+ *    detected name needs an operator's approval to count at 3 letters), when
+ *    its brand key is blocked for that competitor, when the competitor's own
+ *    identity already matches it as complete words (its domain label, a
+ *    curated alias, a kept auto name it contains, or, for a NEW name only, a
+ *    name of its own active or draft Advanced plan pin: 'already-matched'),
+ *    when it overlaps a project name or host ('project-brand'), or when it
+ *    overlaps another competitor's domain identity or curated alias, or any
+ *    name of a market
  *    pin of another registrable domain (`marketPins`, the pins the curated
  *    rules take: its label, curated aliases, domain label and host;
  *    'other-competitor', `conflictsWith` the pin). The competitor's own pins

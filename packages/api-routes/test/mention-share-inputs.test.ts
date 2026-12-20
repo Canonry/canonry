@@ -81,9 +81,9 @@ describe('mention-share input identity', () => {
     expect(result.breakdown.competitorMentionSnapshots).toBe(1)
   })
 
-  it('does not promote a three-letter domain label into an implicit alias', () => {
+  it('counts a tracked competitor\'s three-letter domain label as a name', () => {
     const competitors = mentionShareCompetitors([{ domain: 'ibm.com' }])
-    expect(competitors[0]!.brandTokens).toEqual(['ibm.com'])
+    expect(competitors[0]!.brandTokens).toEqual(['ibm', 'ibm.com'])
 
     const inputs = buildMentionShareInputs({
       project: { displayName: 'Acme' },
@@ -95,12 +95,13 @@ describe('mention-share input identity', () => {
     })
     const result = buildMentionShare(inputs.snapshots, { competitors: inputs.competitors })
 
-    expect(result.breakdown.competitorMentionSnapshots).toBe(1)
+    expect(result.breakdown.competitorMentionSnapshots).toBe(2)
   })
 
   describe('curated competitor aliases', () => {
     // A stored-shape fixture: competitors are registrable domains whose labels
-    // never appear in the answers, while the brands they go by do.
+    // never appear in the answers, while the brands they go by do. The one
+    // exception is the 3-letter QVX, which counts by itself.
     const project = { displayName: 'Rotorwise', canonicalDomain: 'rotorwise.example' }
     const answers = [
       ...Array.from({ length: 4 }, () => 'Rotorwise is a solid pick for tune-ups.'),
@@ -128,8 +129,8 @@ describe('mention-share input identity', () => {
         ['ravenwoodbikeinc', 'Ravenwood Cycling', 'ravenwoodbikeinc.example'],
         ['QVX', 'qvx.example'],
       ])
-      // No curated alias: the 3-letter label stays below the domain floor.
-      expect(mentionShareCompetitors([{ domain: 'qvx.example' }]).map(c => c.brandTokens)).toEqual([['qvx.example']])
+      // No curated alias: the tracked competitor's 3-letter label still counts.
+      expect(mentionShareCompetitors([{ domain: 'qvx.example' }]).map(c => c.brandTokens)).toEqual([['qvx', 'qvx.example']])
     })
 
     it('counts competitors named only by their curated aliases', () => {
@@ -138,13 +139,13 @@ describe('mention-share input identity', () => {
       expect(withoutResult.scope).toBe('non-brand')
       expect(withoutResult.breakdown).toMatchObject({
         projectMentionSnapshots: 4,
-        competitorMentionSnapshots: 2,
-        combinedMentionSnapshots: 6,
+        competitorMentionSnapshots: 3,
+        combinedMentionSnapshots: 7,
         snapshotsWithAnswerText: 14,
       })
-      expect(withoutResult.breakdown.score).toBe(percentOf(4, 6))
-      expect(withoutResult.breakdown.score).toBe(66.666667)
-      expect(formatPercent(withoutResult.breakdown.score, 'percent')).toBe('66.7%')
+      expect(withoutResult.breakdown.score).toBe(percentOf(4, 7))
+      expect(withoutResult.breakdown.score).toBe(57.142857)
+      expect(formatPercent(withoutResult.breakdown.score, 'percent')).toBe('57.1%')
 
       const withAliases = buildMentionShareInputs({ project, competitors: curated, snapshots })
       const result = buildMentionShare(withAliases.snapshots, { competitors: withAliases.competitors, classificationAvailable: withAliases.classified })
@@ -180,7 +181,7 @@ describe('mention-share input identity', () => {
         competitors: [{ domain: 'qvx.example', aliases: ['QV'] }],
         snapshots: [{ queryText: 'best bike repair shop', answerMentioned: null, answerText: 'QV is where the mechanics are based.' }],
       })
-      expect(inputs.competitors[0]!.brandTokens).toEqual(['qvx.example'])
+      expect(inputs.competitors[0]!.brandTokens).toEqual(['qvx', 'qvx.example'])
       const result = buildMentionShare(inputs.snapshots, { competitors: inputs.competitors, classificationAvailable: inputs.classified })
       expect(result.breakdown.competitorMentionSnapshots).toBe(0)
       expect(result.breakdown.score).toBeNull()

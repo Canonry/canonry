@@ -465,11 +465,10 @@ describe('resolveCompetitorAutoAliases', () => {
       lastSeen: tuneSpoke.lastSeen,
       addedAt: NOW,
     }])
-    // A 3-letter name needs an operator's approval, as a 3-letter domain label does.
+    // `QVX` restates the 3-letter domain label, which already counts, so it is not listed.
     expect(result['qvx.example']!.added).toEqual([])
     expect(result['qvx.example']!.candidates.map(candidate => [candidate.name, candidate.status, candidate.reason])).toEqual([
       ['Quiet Vox Supply', 'review', 'no-label-affinity'],
-      ['QVX', 'review', 'needs-approval'],
     ])
     expect(result['qvx.example']!.namesChanged).toBe(false)
     expect(result['roofpro.example']!).toMatchObject({ added: [], removed: [], namesChanged: false, recordsChanged: false })

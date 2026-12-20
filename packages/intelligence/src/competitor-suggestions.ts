@@ -6,6 +6,7 @@ import {
   brandLabelFromDomain,
   brandKeyFromText,
   competitorBrandAliases,
+  untrackedDomainBrandAliases,
   competitorDomainProjectClaim,
   externalCitedDomains,
   findOwnedUrlPrefix,
@@ -285,7 +286,7 @@ export async function buildCompetitorSuggestions(options: BuildCompetitorSuggest
       await yieldToEventLoop()
       const identity = scoped === undefined ? trackedByDomain.get(candidate.domain) : scoped.get(candidate.domain)
       if (scoped !== undefined && candidate.tracked && !identity) continue
-      for (const alias of competitorBrandAliases(identity ?? { domain: candidate.domain })) {
+      for (const alias of identity ? competitorBrandAliases(identity) : untrackedDomainBrandAliases(candidate.domain)) {
         const key = brandKeyFromText(alias)
         if (!key) continue
         const owners = candidatesByAlias.get(key) ?? []

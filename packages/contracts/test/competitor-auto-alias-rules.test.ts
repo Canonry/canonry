@@ -321,19 +321,21 @@ describe('a stored name the answers now give to another competitor, or that lost
 
 describe('the auto name cap', () => {
   it('keeps the strongest names, not the shortest', () => {
-    // 12 names for qvx.example, each written with its 3-letter label as a
-    // word: 10 paired in 3 answers, 2 shorter ones paired in only 2.
-    const strong = ['Alderwood', 'Birchmont', 'Cedarbrook', 'Driftwood', 'Elmhurst', 'Fernhill', 'Glenmoor', 'Hollybrook', 'Ironwood', 'Juniper'].map(word => `QVX ${word}`)
-    const weak = ['QVX Ab', 'QVX Cd']
-    const competitors = [{ domain: 'qvx.example' }]
+    // 12 names for qv.example, each written with its 2-letter label as a
+    // word: 10 paired in 3 answers, 2 shorter ones paired in only 2. The
+    // label is too short to count by itself, so it does not already match
+    // them (a 3-letter label would).
+    const strong = ['Alderwood', 'Birchmont', 'Cedarbrook', 'Driftwood', 'Elmhurst', 'Fernhill', 'Glenmoor', 'Hollybrook', 'Ironwood', 'Juniper'].map(word => `QV ${word}`)
+    const weak = ['QV Ab', 'QV Cd']
+    const competitors = [{ domain: 'qv.example' }]
     const answers = [
-      ...strong.flatMap(name => ['run-1', 'run-2', 'run-3'].map(run => paired(run, name, 'qvx.example'))),
-      ...weak.flatMap(name => [paired('run-1', name, 'qvx.example'), paired('run-2', name, 'qvx.example'), answer('run-3', `Ask ${name} about parts.`, ['qvx.example'])]),
+      ...strong.flatMap(name => ['run-1', 'run-2', 'run-3'].map(run => paired(run, name, 'qv.example'))),
+      ...weak.flatMap(name => [paired('run-1', name, 'qv.example'), paired('run-2', name, 'qv.example'), answer('run-3', `Ask ${name} about parts.`, ['qv.example'])]),
       ...background(300),
     ]
     const scores = score(answers, competitors)
-    for (const name of [...strong, ...weak]) expect(evidence(scores, 'qvx.example', name)!.rejection).toBeNull()
-    const [result] = resolveCompetitorAutoAliases(scores, states(['qvx.example']), PROJECT, NOW)
+    for (const name of [...strong, ...weak]) expect(evidence(scores, 'qv.example', name)!.rejection).toBeNull()
+    const [result] = resolveCompetitorAutoAliases(scores, states(['qv.example']), PROJECT, NOW)
     expect(result!.added).toHaveLength(COMPETITOR_ALIAS_LIMIT)
     expect([...result!.added].sort()).toEqual([...strong].sort())
     expect(weak.map(name => statusOf(result!, name))).toEqual([['rejected', 'over-limit', undefined], ['rejected', 'over-limit', undefined]])

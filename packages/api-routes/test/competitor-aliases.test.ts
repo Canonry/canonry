@@ -681,10 +681,11 @@ describe('read-time matchers use stored aliases', () => {
     await app.inject({ method: 'POST', url: '/api/v1/projects/rotorwise/competitors', payload: { competitors: ['spoketuneworks.example', 'ravenwoodbikeinc.example', 'qvx.example'] } })
     const { runId } = seedSweep(project.id)
 
-    // Domains only: no answer names a domain label, so no competitor is mentioned.
+    // Domains only: the one answer that names a domain label names the
+    // 3-letter QVX, so one competitor answer counts.
     const before = (await app.inject({ method: 'GET', url: '/api/v1/projects/rotorwise/overview' })).json()
-    expect(before.scores.mentionShare.breakdown).toMatchObject({ projectMentionSnapshots: 2, competitorMentionSnapshots: 0 })
-    expect(before.scores.mentionShare.breakdown.score).toBe(100)
+    expect(before.scores.mentionShare.breakdown).toMatchObject({ projectMentionSnapshots: 2, competitorMentionSnapshots: 1 })
+    expect(before.scores.mentionShare.breakdown.score).toBe(percentOf(2, 3))
 
     await setAliases('spoketuneworks.example', ['TuneSpoke'])
     await setAliases('ravenwoodbikeinc.example', ['Ravenwood Cycling'])
@@ -784,9 +785,10 @@ describe('every mention-share reader counts curated aliases', () => {
     await seedTwoMonths()
     const before = (await app.inject({ method: 'GET', url: '/api/v1/projects/rotorwise/analytics/metrics?window=all' })).json()
     expect(before.mentionShareScope).toBe('non-brand')
+    // Before the aliases only the 3-letter label QVX counts: 2 / (2 + 1) per sweep.
     expect(before.buckets.map((b: { mentionShare: unknown }) => b.mentionShare)).toEqual([
-      { scope: 'non-brand', rate: 1, projectMentionSnapshots: 2, competitorMentionSnapshots: 0 },
-      { scope: 'non-brand', rate: 1, projectMentionSnapshots: 2, competitorMentionSnapshots: 0 },
+      { scope: 'non-brand', rate: 0.66666667, projectMentionSnapshots: 2, competitorMentionSnapshots: 1 },
+      { scope: 'non-brand', rate: 0.66666667, projectMentionSnapshots: 2, competitorMentionSnapshots: 1 },
     ])
 
     await setAll()
@@ -802,7 +804,7 @@ describe('every mention-share reader counts curated aliases', () => {
   it('visibility-stats --share-of-voice pools both sweeps with the aliases', async () => {
     await seedTwoMonths()
     const before = (await app.inject({ method: 'GET', url: '/api/v1/projects/rotorwise/visibility-stats?shareOfVoice=1' })).json()
-    expect(before.shareOfVoice).toMatchObject({ queryClass: 'non-brand', projectMentions: 4, competitorMentions: 0, percent: 100 })
+    expect(before.shareOfVoice).toMatchObject({ queryClass: 'non-brand', projectMentions: 4, competitorMentions: 2, percent: percentOf(4, 6) })
 
     await setAll()
     const after = (await app.inject({ method: 'GET', url: '/api/v1/projects/rotorwise/visibility-stats?shareOfVoice=1' })).json()
@@ -832,7 +834,7 @@ describe('every mention-share reader counts curated aliases', () => {
       return res.json().metrics.find((metric: { key: string }) => metric.key === 'mention-share-of-voice')
     }
     const before = await read()
-    expect(before).toMatchObject({ queryClass: 'non-brand', from: { numerator: 2, denominator: 2, point: 1 }, to: { numerator: 2, denominator: 2, point: 1 } })
+    expect(before).toMatchObject({ queryClass: 'non-brand', from: { numerator: 2, denominator: 3, point: 0.6667 }, to: { numerator: 2, denominator: 3, point: 0.6667 } })
 
     await setAll()
     const after = await read()

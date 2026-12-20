@@ -92,8 +92,10 @@ import {
  * times the direct pairs of any other tracked competitor for the name (a
  * business described next to several citations belongs to its own site); a
  * brand key of at least `AUTO_ALIAS_MIN_KEY_LENGTH` (a 3-letter name is
- * listed for review, `needs-approval`, as a 3-letter domain label needs
- * approval); and LABEL AFFINITY with the domain (`hasDomainLabelAffinity`).
+ * listed for review, `needs-approval`: a detected name needs an operator's
+ * approval to count at 3 letters, while one that restates a 3-letter domain
+ * label is already counted); and LABEL AFFINITY with the domain
+ * (`hasDomainLabelAffinity`).
  * Applied names then pass the shared identity rules
  * (`planCompetitorAutoAliases`), strongest evidence first into the
  * `COMPETITOR_ALIAS_LIMIT` cap.
