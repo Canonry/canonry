@@ -22,7 +22,7 @@ import type {
   DiscoveryCompetitorType,
   ProviderName,
 } from '@canonry/canonry-contracts'
-import { deriveWinnabilityClass, classifyCitedSurface } from '@canonry/canonry-contracts'
+import { clamp01, deriveWinnabilityClass, classifyCitedSurface } from '@canonry/canonry-contracts'
 
 import { classifyContentAction } from './content-classifier.js'
 import { scoreContentTarget } from './content-scorer.js'
@@ -437,10 +437,4 @@ function computeTargetRef(input: {
     hash = ((hash << 5) - hash + key.charCodeAt(i)) | 0
   }
   return `tgt_${(hash >>> 0).toString(36)}`
-}
-
-function clamp01(value: number): number {
-  if (value < 0) return 0
-  if (value > 1) return 1
-  return value
 }

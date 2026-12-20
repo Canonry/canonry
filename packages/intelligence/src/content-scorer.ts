@@ -16,7 +16,7 @@
  * auditable. No LLM-generated prose; every driver is a derived label.
  */
 
-import { formatPercent, type ContentAction, type DemandSource } from '@canonry/canonry-contracts'
+import { clamp01, formatPercent, type ContentAction, type DemandSource } from '@canonry/canonry-contracts'
 
 export interface ScorerInput {
   // Demand signals
@@ -99,12 +99,6 @@ function classifyDemandSource(gscImpressions: number, competitorCount: number): 
   if (hasGsc && hasCompetitor) return 'both'
   if (hasCompetitor) return 'competitor-evidence'
   return 'gsc'
-}
-
-function clamp01(value: number): number {
-  if (value < 0) return 0
-  if (value > 1) return 1
-  return value
 }
 
 function buildDrivers(input: ScorerInput): string[] {

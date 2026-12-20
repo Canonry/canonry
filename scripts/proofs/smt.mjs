@@ -21,7 +21,7 @@ export function proveEquivalences(dafny, claims) {
   }
   const run = input => execFileSync(z3, ['-in', '-smt2'], { input, encoding: 'utf8', timeout: 60_000 }).trim()
   const names = new Set()
-  const problems = claims.map(({ name, variables, actual, expected }) => {
+  const problems = claims.map(({ name, variables, actual, expected, nullable }) => {
     assert.ok(name && !names.has(name), 'Duplicate or missing proof name ' + name)
     names.add(name)
     const declarations = Object.entries(variables).map(([symbol, type]) => {
@@ -32,6 +32,11 @@ export function proveEquivalences(dafny, claims) {
     return [
       '(reset)',
       '(set-option :timeout 5000)',
+      // These equivalences hold for *any* fixed binary64 division function,
+      // including the JS round-to-nearest operation. Keeping division abstract
+      // avoids bit-blasting the same 53-bit quotient on both sides.
+      ...(actual.includes('(divide ') || expected.includes('(divide ') ? ['(declare-fun divide (Float64 Float64) Float64)'] : []),
+      ...(nullable ? ['(declare-datatypes () ((OptionalNumber none (some (number Float64)))))'] : []),
       ...declarations,
       `(assert (distinct ${actual} ${expected}))`,
       '(check-sat)',

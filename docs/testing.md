@@ -131,7 +131,10 @@ For each ordered pair of traffic tables it checks the generated cursor
 predicate against the read order for every combination of key comparisons.
 The keys must be non-null and unique per project. This assumes well-typed
 cursor values and SQLite ordering. Unsupported SQL or an inconclusive solver
-fails the gate. The route tests still check persistence and aggregation in SQLite.
+fails the gate. The [database rules](../scripts/proofs/database-sql.mjs) also
+check job settlement, write guards, retry eligibility and cursor advances by
+translating the supported query fragments into predicates over typed values.
+The route tests still check persistence and aggregation in SQLite.
 
 Add an independent contract for the production function to
 [the proof registry](../scripts/proofs/rules.mjs). Write postconditions using the
@@ -142,10 +145,15 @@ invocation. A single verifier run checks the generated postconditions. The
 registry covers scoring, movement, query reporting, attribution, eligibility,
 retry policy, crawl sizing, setup and dashboard thresholds.
 
-These are proofs of the translated decisions under mathematical integer, string,
-boolean and optional-value semantics. Translation is trusted. Keep executable
-checks for fractions, overflow, non-finite values, coercion, unsupported types,
-callers and persisted or transported data. Replace equivalent examples once
+Dafny checks mathematical integers, strings, booleans, records, collections and
+optional values. The [numeric registry](../scripts/proofs/numbers.mjs) checks
+selected production decisions separately with Z3 over every binary64 input,
+including infinities, signed zero and NaN. Division uses an arbitrary fixed
+function of its operands. This proves which inputs are divided and how the
+result is used, assuming the same division operation on both sides.
+Translation is trusted. Keep executable checks for JS arithmetic outside
+that model, coercion, unsupported types, callers and persisted or transported
+data. Replace equivalent examples once
 the invariant covers them. No separate fault run is required.
 
 For a single-connection route suite, seed a real server and database in
