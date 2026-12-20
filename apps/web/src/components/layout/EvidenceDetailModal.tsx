@@ -1,4 +1,4 @@
-import { formatModelName, openRouterRouteModel } from '@canonry/canonry-contracts'
+import { changedModels, formatModelName, openRouterRouteModel } from '@canonry/canonry-contracts'
 import { type ReactNode, useEffect, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Search, X } from 'lucide-react'
@@ -209,6 +209,7 @@ export function EvidenceDetailModal({
   const projectDomains = effectiveDomains(project.project)
   const myDomains = new Set(projectDomains.map(normalizeProjectDomain))
   const history = evidence.runHistory
+  const changes = changedModels(history)
   // The timeline can include newer, unfinished sweeps after the displayed answer.
   const latestRun = evidence.sourceRunId
     ? history.find(run => run.runId === evidence.sourceRunId && (run.location ?? null) === evidence.location)
@@ -439,7 +440,7 @@ export function EvidenceDetailModal({
                     ? 'bg-positive-400' : status === MentionStates['not-mentioned'] && transition === MentionTransitions.lost
                       ? 'bg-negative-400' : 'bg-mono-600'
                   const label = !evidence.location && run.location ? `${chipLabels[i]} · ${run.location}` : chipLabels[i]!
-                  const modelChanged = Boolean(run.model && i > 0 && history[i - 1]?.model && history[i - 1]!.model !== run.model)
+                  const modelChanged = Boolean(changes[i])
                   return (
                     <button
                       key={checkKey(run)}
@@ -472,10 +473,11 @@ export function EvidenceDetailModal({
                 <div className="mt-2 flex flex-wrap gap-2">
                   {evidence.modelTransitions!.map((transition) => (
                     <span
-                      key={`${transition.runId}:${transition.toModel ?? 'unknown'}`}
+                      key={JSON.stringify([transition.runId, transition.location ?? null])}
                       className="inline-flex items-center rounded-full border border-caution-400/30 bg-caution-400/10 px-2 py-1 text-label-12 text-caution-100"
                     >
-                      {`${transition.fromModel ?? 'unknown'} -> ${transition.toModel ?? 'unknown'} on ${new Date(transition.createdAt).toLocaleDateString()}`}
+                      {`${transition.fromModel} -> ${transition.toModel} on ${new Date(transition.createdAt).toLocaleDateString()}`}
+                      {!evidence.location && transition.location ? ` · ${transition.location}` : null}
                     </span>
                   ))}
                 </div>

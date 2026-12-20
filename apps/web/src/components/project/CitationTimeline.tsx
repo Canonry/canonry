@@ -1,4 +1,4 @@
-import { CitationStates, ComputedTransitions, formatModelName } from '@canonry/canonry-contracts'
+import { changedModels, CitationStates, ComputedTransitions, formatModelName } from '@canonry/canonry-contracts'
 import type { CitationInsightVm, CitationState, RunHistoryPoint } from '../../view-models.js'
 import { CITATION_NOT_MEASURED } from '../../lib/citation-not-measured-copy.js'
 
@@ -32,6 +32,7 @@ export function CitationTimeline({ history, maxDots = 12, signal = 'citations' }
     emerging: 'rounded-full',
   }
 
+  const changes = changedModels(dots)
   const lastIndex = dots.length - 1
   const firstDate = new Date(dots[0].createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
   const lastDate = new Date(dots[lastIndex].createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
@@ -52,11 +53,11 @@ export function CitationTimeline({ history, maxDots = 12, signal = 'citations' }
           // whose model changed mid-history reads as if an older run were the
           // current one. The two markers use different CSS properties
           // (box-shadow vs outline) so a run that is both still shows both.
-          const modelChanged = Boolean(d.model && i > 0 && dots[i - 1]?.model && dots[i - 1]!.model !== d.model)
+          const modelChanged = Boolean(changes[i])
           const isLatest = i === lastIndex
           return (
             <span
-              key={`${d.runId}:${d.createdAt}`}
+              key={JSON.stringify([d.runId, d.location ?? null, d.createdAt])}
               className={`h-2.5 w-2.5 shrink-0 ${shapeMap[d.citationState] ?? 'rounded-sm'} ${colorMap[d.citationState] ?? 'bg-mono-700'} ${
                 modelChanged ? 'ring-1 ring-caution-300/80 ring-offset-1 ring-offset-bg' : ''
               } ${isLatest ? 'outline outline-1 outline-offset-2 outline-mono-400' : ''}`}

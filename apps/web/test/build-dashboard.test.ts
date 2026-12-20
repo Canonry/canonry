@@ -461,6 +461,7 @@ test('buildProjectCommandCenter preserves provider continuity while marking mixe
   // The unlocated answer has no model, while London used one named "unknown".
   const unlocated = { runId: 'run_1', createdAt: '2026-03-14T00:00:00Z', citationState: 'cited', transition: 'new', location: null }
   const london = { ...unlocated, location: 'London' }
+  const paris = { ...unlocated, location: 'Paris' }
   const literalUnknown = '%5B%22openrouter%22%2C%22unknown%22%5D'
   const data: ProjectData = {
     project: {
@@ -516,7 +517,7 @@ test('buildProjectCommandCenter preserves provider continuity while marking mixe
           { runId: 'run_1', createdAt: '2026-03-14T00:00:00Z', citationState: 'cited', transition: 'new' },
           { runId: 'run_2', createdAt: '2026-03-15T00:00:00Z', citationState: 'cited', transition: 'cited' },
         ],
-        openrouter: [unlocated, london],
+        openrouter: [london, paris, unlocated],
         'openrouter:openai/gpt-4.1': [unlocated],
       },
       modelRuns: {
@@ -528,6 +529,7 @@ test('buildProjectCommandCenter preserves provider continuity while marking mixe
         ],
         'openrouter:unknown': [unlocated],
         [literalUnknown]: [london],
+        'openrouter:other': [paris],
         'openrouter:openai/gpt-4.1:openai/gpt-4.1': [unlocated],
       },
       modelRunIdentities: {
@@ -591,10 +593,13 @@ test('buildProjectCommandCenter preserves provider continuity while marking mixe
 
   const rows = buildProjectCommandCenter(data).visibilityEvidence
   const evidence = rows.find(row => row.provider === 'openai')!
-  expect(rows.find(row => row.provider === 'openrouter')?.runHistory).toMatchObject([
-    { location: null, model: null },
+  const routed = rows.find(row => row.provider === 'openrouter')!
+  expect(routed.runHistory).toMatchObject([
     { location: 'London', model: 'unknown' },
+    { location: 'Paris', model: 'other' },
+    { location: null, model: null },
   ])
+  expect(routed.modelTransitions).toEqual([])
   expect(rows.find(row => row.provider === 'openrouter:openai/gpt-4.1')?.modelsSeen).toEqual(['openai/gpt-4.1'])
   expect(evidence.changeLabel).toBe('Cited in the last 2 checks')
   expect(evidence.historyScope).toBe('provider')

@@ -109,3 +109,15 @@ export function resolveProviderModel(provider: string, model: string): string {
   const aliases = PROVIDER_MODEL_ALIASES[provider]
   return aliases !== undefined && Object.hasOwn(aliases, model) ? aliases[model]! : model
 }
+
+/** Previous model at each change, with an independent baseline per location.
+ * A missing name interrupts comparison until two checks have known models. */
+export function changedModels(history: readonly { runId: string; location?: string | null; model?: string | null }[]): (string | null)[] {
+  const previous = new Map<string | null, typeof history[number]>()
+  return history.map(point => {
+    const key = point.location ?? null
+    const prior = previous.get(key)
+    previous.set(key, point)
+    return prior?.model && point.model && prior.runId !== point.runId && prior.model !== point.model ? prior.model : null
+  })
+}

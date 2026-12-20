@@ -1,5 +1,5 @@
 import type { ProjectDto, InsightDto, MentionShareBreakdownDto, ProjectOverviewDto, ProjectOverviewSummaryDto, QueryClassifier, RunErrorDto, RunKind } from '@canonry/canonry-contracts'
-import { RunKinds, RunStatuses, RunTriggers, CitationStates, MentionStates, VisibilityStates, formatRunErrorOneLine, isWhatChangedActiveRun, overviewActivityRuns, portfolioWhatChangedItems } from '@canonry/canonry-contracts'
+import { changedModels, RunKinds, RunStatuses, RunTriggers, CitationStates, MentionStates, VisibilityStates, formatRunErrorOneLine, isWhatChangedActiveRun, overviewActivityRuns, portfolioWhatChangedItems } from '@canonry/canonry-contracts'
 import type {
   ApiCompetitor,
   ApiBingCoverageSummary,
@@ -499,23 +499,12 @@ function collectModels(history: RunHistoryPoint[]): string[] {
 }
 
 function computeModelTransitions(history: RunHistoryPoint[]): ModelTransitionVm[] {
-  const transitions: ModelTransitionVm[] = []
-  let previousModel: string | null = null
-
-  for (const point of history) {
-    const currentModel = point.model ?? null
-    if (currentModel !== previousModel && previousModel !== null) {
-      transitions.push({
-        runId: point.runId,
-        createdAt: point.createdAt,
-        fromModel: previousModel,
-        toModel: currentModel,
-      })
-    }
-    previousModel = currentModel
-  }
-
-  return transitions
+  const changes = changedModels(history)
+  return history.flatMap(({ runId, createdAt, model, location }, i) => {
+    const fromModel = changes[i]
+    if (!fromModel || !model) return []
+    return [{ runId, createdAt, fromModel, toModel: model, ...(location != null && { location }) }]
+  })
 }
 
 /**

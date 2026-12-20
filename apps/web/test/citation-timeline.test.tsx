@@ -65,7 +65,7 @@ test('a mid-history model change never reads as the current run', () => {
       history={[
         { runId: 'run-1', citationState: 'cited', createdAt: '2026-07-20T12:00:00.000Z', model: 'old-model' },
         { runId: 'run-2', citationState: 'cited', createdAt: '2026-07-29T17:23:00.000Z', model: 'new-model' },
-        { runId: 'run-3', citationState: 'cited', createdAt: '2026-07-29T17:39:00.000Z', model: 'new-model' },
+        { runId: 'run-3', location: 'London', citationState: 'cited', createdAt: '2026-07-29T17:39:00.000Z', model: 'local-model' },
         { runId: 'run-4', citationState: 'cited', createdAt: '2026-07-29T17:51:00.000Z', model: 'new-model' },
       ]}
     />,
@@ -78,6 +78,7 @@ test('a mid-history model change never reads as the current run', () => {
   // The model-changed ring stays where the model actually changed...
   expect(dots[1]!.getAttribute('title')).toContain('model changed')
   expect(dots[1]!.className).not.toContain('outline-mono-400')
+  expect(dots[2]!.getAttribute('title')).not.toContain('model changed')
   // ...and the newest run is marked independently of it.
   expect(dots[3]!.getAttribute('title')).toContain('latest run')
   expect(dots[3]!.getAttribute('title')).not.toContain('model changed')

@@ -129,8 +129,9 @@ export type EvidenceHistoryScope = 'query' | 'model' | 'provider'
 export interface ModelTransitionVm {
   runId: string
   createdAt: string
-  fromModel: string | null
-  toModel: string | null
+  location?: string | null
+  fromModel: string
+  toModel: string
 }
 
 export interface MergedAnswerSources {
