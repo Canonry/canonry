@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { isIsoInstant } from '@canonry/canonry-contracts'
 import { normalizeWordpressTrafficEvent } from './normalize.js'
 import type {
   ListWordpressTrafficEventsOptions,
@@ -88,11 +89,16 @@ function parseRequestedBoundary(
   value: string | undefined,
 ): RequestedWindowBoundary | undefined {
   if (value === undefined || value === '') return undefined
-  const timestampMs = Date.parse(value)
-  if (!Number.isFinite(timestampMs)) {
+  // The feed stores whole UTC milliseconds. An event at the truncated
+  // millisecond precedes a fractional bound for both >= since and < until.
+  const tail = /\.\d{3}0*[1-9]/.test(value)
+  const timestampMs = Date.parse(value) + (tail ? 1 : 0)
+  if (!isIsoInstant(value) || !Number.isFinite(timestampMs)) {
     throw new WordpressTrafficApiError(`${name} must be a valid ISO 8601 timestamp`, 400)
   }
-  return { value, timestampMs }
+  const utc = new Date(timestampMs).toISOString()
+  if (utc.length !== 24) throw new WordpressTrafficApiError(`${name} is outside the supported UTC date range`, 400)
+  return { value: utc, timestampMs }
 }
 
 function parseRequestedWindow(options: ListWordpressTrafficEventsOptions): RequestedWindow {
@@ -211,14 +217,8 @@ export async function listWordpressTrafficEvents(
     if (cursor !== undefined && cursor !== '') {
       url.searchParams.set('cursor', cursor)
     }
-    if (options.since !== undefined && options.since !== '') {
-      // INCLUSIVE lower bound — the plugin filters `observed_at >= since`.
-      url.searchParams.set('since', options.since)
-    }
-    if (options.until !== undefined && options.until !== '') {
-      // EXCLUSIVE upper bound — the plugin filters `observed_at < until`.
-      url.searchParams.set('until', options.until)
-    }
+    if (requestedWindow.since) url.searchParams.set('since', requestedWindow.since.value)
+    if (requestedWindow.until) url.searchParams.set('until', requestedWindow.until.value)
     // Cache-buster. Some WordPress hosts front the site with a page cache
     // (LiteSpeed and similar) that caches this REST response keyed on the URL
     // despite its no-cache headers. Without a unique param the sync's request

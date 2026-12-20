@@ -337,7 +337,7 @@ describe('listWordpressTrafficEvents', () => {
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 
-  it('passes since/until ISO 8601 bounds through as query params on every page', async () => {
+  it('uses the same UTC millisecond bounds to request and validate every page', async () => {
     const urls: string[] = []
     fetchSpy.mockImplementation(async (input) => {
       urls.push(String(input))
@@ -365,8 +365,8 @@ describe('listWordpressTrafficEvents', () => {
       baseUrl: 'https://example.com',
       username: 'u',
       applicationPassword: 'p',
-      since: '2026-05-11T11:00:00.000Z',
-      until: '2026-05-11T13:00:00.000Z',
+      since: '2026-05-11T14:00:00+02:00',
+      until: '2026-05-11T12:30:00.00000001Z',
       maxPages: 5,
       pageSize: 100,
     })
@@ -374,13 +374,13 @@ describe('listWordpressTrafficEvents', () => {
     expect(urls).toHaveLength(2)
     // Both pages carry the same window bounds; cursor advances on page 2.
     const u1 = new URL(urls[0]!)
-    expect(u1.searchParams.get('since')).toBe('2026-05-11T11:00:00.000Z')
-    expect(u1.searchParams.get('until')).toBe('2026-05-11T13:00:00.000Z')
+    expect(u1.searchParams.get('since')).toBe('2026-05-11T12:00:00.000Z')
+    expect(u1.searchParams.get('until')).toBe('2026-05-11T12:30:00.001Z')
     expect(u1.searchParams.get('cursor')).toBeNull()
 
     const u2 = new URL(urls[1]!)
-    expect(u2.searchParams.get('since')).toBe('2026-05-11T11:00:00.000Z')
-    expect(u2.searchParams.get('until')).toBe('2026-05-11T13:00:00.000Z')
+    expect(u2.searchParams.get('since')).toBe('2026-05-11T12:00:00.000Z')
+    expect(u2.searchParams.get('until')).toBe('2026-05-11T12:30:00.001Z')
     expect(u2.searchParams.get('cursor')).toBe('NEXT')
   })
 
