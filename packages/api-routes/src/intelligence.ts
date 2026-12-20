@@ -197,7 +197,7 @@ function aggregateHealthSnapshots(
 
 // Legacy snapshots without a run remain readable. A diagnostic probe or
 // a spot check must never become the project headline or a history point.
-export function readHealthHistory(db: DatabaseClient, projectId: string, limit: number): HealthSnapshotDto[] {
+function readHealthHistory(db: DatabaseClient, projectId: string, limit: number): HealthSnapshotDto[] {
   return db.select({ health: healthSnapshots })
     .from(healthSnapshots)
     .leftJoin(runs, eq(runs.id, healthSnapshots.runId))
@@ -210,6 +210,24 @@ export function readHealthHistory(db: DatabaseClient, projectId: string, limit: 
     .limit(limit)
     .all()
     .map(row => mapHealthSnapshotRow(row.health))
+}
+
+// Both callers already selected the latest completed, non-probe sweep.
+export function readLatestHealth(
+  db: DatabaseClient, projectId: string, latestGroup: readonly { id: string }[], allowProjectFallback: boolean,
+): HealthSnapshotDto | null {
+  if (latestGroup.length > 0) {
+    const rows = db.select().from(healthSnapshots)
+      .where(and(
+        eq(healthSnapshots.projectId, projectId),
+        inArray(healthSnapshots.runId, latestGroup.map(run => run.id)),
+      ))
+      .all()
+    if (rows.length > 0) return aggregateHealthSnapshots(projectId, rows)
+  }
+  // The latest sweep may still await analysis. Legacy project-wide data
+  // has no location or sweep timestamp to match against a narrowed read.
+  return allowProjectFallback ? readHealthHistory(db, projectId, 1)[0] ?? null : null
 }
 
 // Only an explicit run read may include a probe.
@@ -346,30 +364,7 @@ export async function intelligenceRoutes(app: FastifyInstance) {
       .orderBy(desc(runs.createdAt), desc(runs.id))
       .all()
     const latestGroup = groupRunsByCreatedAt(projectVisRuns)[0] ?? []
-    const latestGroupRunIds = latestGroup.map(r => r.id)
-
-    // Try the group-aware aggregation first. Two fallback layers:
-    //   (a) Runs exist but no snapshot was written for the latest group
-    //       yet (intelligence service hasn't run for them) — use the
-    //       most recent healthSnapshot regardless of group.
-    //   (b) No completed visibility runs exist at all — also fall back to
-    //       the most recent healthSnapshot. Handles legacy rows written
-    //       without a runId reference and "snapshot inserted manually" cases.
-    if (latestGroupRunIds.length > 0) {
-      const groupRows = app.db
-        .select()
-        .from(healthSnapshots)
-        .where(and(
-          eq(healthSnapshots.projectId, project.id),
-          inArray(healthSnapshots.runId, latestGroupRunIds),
-        ))
-        .all()
-      if (groupRows.length > 0) {
-        return reply.send(aggregateHealthSnapshots(project.id, groupRows))
-      }
-    }
-
-    return reply.send(readHealthHistory(app.db, project.id, 1)[0] ?? emptyHealthSnapshot(project.id))
+    return reply.send(readLatestHealth(app.db, project.id, latestGroup, true) ?? emptyHealthSnapshot(project.id))
   })
 
   // GET /projects/:name/health/history — health snapshot history

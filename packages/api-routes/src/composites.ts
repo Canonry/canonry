@@ -106,7 +106,7 @@ import {
   type SuggestedQueryGscRow,
 } from '@canonry/canonry-intelligence'
 import { isScopedRun, notProbeRun, resolveProject } from './helpers.js'
-import { compareInsightsForTriage, mapInsightRow, readHealthHistory, readInsightRows } from './intelligence.js'
+import { compareInsightsForTriage, mapInsightRow, readLatestHealth, readInsightRows } from './intelligence.js'
 import { buildOverviewWhatChanged } from './overview-what-changed.js'
 import { runAdmissionState } from './run-queue.js'
 import { readOverviewVisibility } from './visibility-report.js'
@@ -326,7 +326,7 @@ export async function compositeRoutes(app: FastifyInstance, options: {
       ? { totalRuns, run: summarizeRun(latestRunRow), admission, manualAdmission }
       : { totalRuns: 0, run: null, admission, manualAdmission }
 
-    const health = readHealthHistory(app.db, project.id, 1)[0] ?? null
+    const health = readLatestHealth(app.db, project.id, latestVisRunGroup, filterLocation === null && sinceIso === null)
     const insightRows = readInsightRows(app.db, project.id)
     const topInsights: InsightDto[] = insightRows
       .filter(row => !row.dismissed)

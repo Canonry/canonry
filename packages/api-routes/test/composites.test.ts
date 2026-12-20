@@ -502,6 +502,7 @@ describe('GET /api/v1/projects/:name/overview', () => {
     // Seed has no runs with location='Boston' — every snapshot-derived metric
     // collapses to its empty form.
     expect(body.latestRun.totalRuns).toBe(0)
+    expect(body.health).toBeNull()
     expect(body.runHistory).toHaveLength(0)
     expect(body.scores.visibility.value).toBe('No data')
   })
@@ -802,7 +803,11 @@ describe('GET /api/v1/projects/:name/overview', () => {
   // visible in queryCounts/providerScores/movementSummary and mislabeling the
   // sibling location's current run as "previous."
   it('aggregates snapshots from both fan-out locations into latestSnapshots', async () => {
-    const { app } = seedTwoLocationFanOut({ withPreviousGroup: true })
+    const { app, db, projectId, latestFlId, latestMiId } = seedTwoLocationFanOut({ withPreviousGroup: true })
+    db.insert(healthSnapshots).values([
+      { id: 'fl', projectId, runId: latestFlId, overallCitedRate: '1', totalPairs: 1, citedPairs: 1, createdAt: '2026-05-13T17:24:00Z' },
+      { id: 'mi', projectId, runId: latestMiId, overallCitedRate: '0', totalPairs: 1, citedPairs: 0, createdAt: '2026-05-13T17:25:00Z' },
+    ]).run()
     await app.ready()
 
     const res = await app.inject({ method: 'GET', url: '/api/v1/projects/acme-coatings-test/overview' })
@@ -820,6 +825,7 @@ describe('GET /api/v1/projects/:name/overview', () => {
     const gemini = body.providers.find(p => p.provider === 'gemini')
     expect(gemini?.total).toBe(2)
     expect(gemini?.cited).toBe(1)
+    expect(body.health).toMatchObject({ totalPairs: 2, citedPairs: 1, overallCitedRate: 0.5 })
 
     await app.close()
   })
