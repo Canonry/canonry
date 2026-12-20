@@ -4,8 +4,9 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import * as ts from 'typescript/ast'
-import { percentOf } from '../../packages/contracts/src/index.ts'
+import { compareText, percentOf } from '../../packages/contracts/src/index.ts'
 import { percentOf as wire } from '../../packages/contracts/src/ratio-unit.ts'
+import { compareText as directText } from '../../packages/contracts/src/text-order.ts'
 import { proofSources } from './sources.mjs'
 import { call, declaration, method, name } from './syntax.mjs'
 
@@ -201,15 +202,7 @@ function sorted(node) {
   const comparator = arrow(sort, ['a', 'b'])
   assert.ok(ts.isBinaryExpression(comparator) && comparator.operatorToken.kind === ts.SyntaxKind.BarBarToken)
   assert.equal(expr(comparator.left, { 'a.mentionSnapshots': 'left', 'b.mentionSnapshots': 'right' }), '(right - left)')
-  // JS lexical tie-breaking and native sorting are exercised at runtime.
-  const tie = comparator.right
-  assert.ok(ts.isParenthesizedExpression(tie) && ts.isConditionalExpression(tie.expression))
-  const c = tie.expression.condition
-  assert.ok(ts.isBinaryExpression(c) && c.operatorToken.kind === ts.SyntaxKind.LessThanToken)
-  assert.deepEqual([ref(c.left), ref(c.right)], ['a.domain', 'b.domain'])
-  assert.equal(expr(tie.expression.whenFalse), '1')
-  const yes = tie.expression.whenTrue
-  assert.ok(ts.isPrefixUnaryExpression(yes) && yes.operator === ts.SyntaxKind.MinusToken && expr(yes.operand) === '1')
+  assert.deepEqual(call(comparator.right, 'compareText', 2).map(ref), ['a.domain', 'b.domain'])
   return rows
 }
 
@@ -426,9 +419,10 @@ opaque ghost function SharePublish(hint: Option<bool>, size: nat, n: nat, a: Sha
 
 export function mentionProof() {
   assert.equal(percentOf, wire)
+  assert.equal(compareText, directText)
   for (const { tree } of proofSources([{ file }])) {
     const functions = new Map()
-    const needed = new Set(['answerProseForMentions', 'compileBrandAliases', 'formatPercent', 'matcherMatchesText', 'percentOf', 'prepareBrandMatchText', 'usableBrandAliases'])
+    const needed = new Set(['answerProseForMentions', 'compareText', 'compileBrandAliases', 'formatPercent', 'matcherMatchesText', 'percentOf', 'prepareBrandMatchText', 'usableBrandAliases'])
     for (const stmt of tree.statements) {
       if (ts.isImportDeclaration(stmt)) {
         assert.equal(stmt.moduleSpecifier.text, '@canonry/canonry-contracts')
@@ -437,7 +431,7 @@ export function mentionProof() {
         for (const m of clause.namedBindings.elements) if (!m.isTypeOnly) assert.ok(!m.propertyName && needed.delete(name(m.name)))
       } else if (ts.isFunctionDeclaration(stmt)) {
         const id = name(stmt.name)
-        assert.ok(id !== 'Map' && !functions.has(id))
+        assert.ok(id !== 'Map' && id !== 'compareText' && !functions.has(id))
         functions.set(id, stmt)
       } else assert.ok(ts.isExportDeclaration(stmt) || ts.isInterfaceDeclaration(stmt) || ts.isTypeAliasDeclaration(stmt))
     }

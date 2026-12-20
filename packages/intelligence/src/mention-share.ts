@@ -1,5 +1,6 @@
 import {
   answerProseForMentions,
+  compareText,
   compileBrandAliases,
   formatPercent,
   matcherMatchesText,
@@ -153,7 +154,7 @@ function toBreakdown(tally: ClassTally, competitors: readonly MentionShareCompet
       shareOfCompetitiveTotal: percentOf(tally.competitorCounts.get(c.domain) ?? 0, competitorMentionSnapshots) ?? 0,
     }))
     .filter(row => row.mentionSnapshots > 0)
-    .sort((a, b) => b.mentionSnapshots - a.mentionSnapshots || (a.domain < b.domain ? -1 : 1))
+    .sort((a, b) => b.mentionSnapshots - a.mentionSnapshots || compareText(a.domain, b.domain))
 
   return {
     projectMentionSnapshots: tally.projectMentionSnapshots,
@@ -188,7 +189,7 @@ function rankMentionShare(
   }
   const rivals = competitors
     .map(c => ({ domain: c.domain, mentionSnapshots: tally.competitorCounts.get(c.domain) ?? 0 }))
-    .sort((a, b) => b.mentionSnapshots - a.mentionSnapshots || (a.domain < b.domain ? -1 : 1))
+    .sort((a, b) => b.mentionSnapshots - a.mentionSnapshots || compareText(a.domain, b.domain))
     .map((c): MentionShareRankingRow => ({
       kind: 'competitor',
       domain: c.domain,
