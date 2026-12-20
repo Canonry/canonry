@@ -22,14 +22,13 @@ final class Recorder {
 
     /** @param array<string, mixed> $server */
     public static function record(array $server, ?int $status): void {
-        if (!self::shouldRecord($server)) return;
-
-        $method = self::stringOrNull($server['REQUEST_METHOD'] ?? null);
-        $host = self::stringOrNull($server['HTTP_HOST'] ?? null);
         $uri = self::stringOrNull($server['REQUEST_URI'] ?? null);
         if ($uri === null) return; // Can't record without a URI.
         [$path, $queryString] = self::splitUri($uri);
+        if (!self::shouldRecord($server, $path)) return;
 
+        $method = self::stringOrNull($server['REQUEST_METHOD'] ?? null);
+        $host = self::stringOrNull($server['HTTP_HOST'] ?? null);
         $userAgent = self::stringOrNull($server['HTTP_USER_AGENT'] ?? null);
         $referer = self::stringOrNull($server['HTTP_REFERER'] ?? null);
         // Resolve the real client IP. Forwarded headers are consulted only
@@ -72,11 +71,10 @@ final class Recorder {
     }
 
     /** @param array<string, mixed> $server */
-    private static function shouldRecord(array $server): bool {
-        $uri = (string) ($server['REQUEST_URI'] ?? '');
-        if ($uri === '') return false;
-        if (strpos($uri, '/wp-admin/') !== false) return false;
-        if (strpos($uri, '/wp-json/canonry/') !== false) return false; // Don't log our own endpoint.
+    private static function shouldRecord(array $server, string $path): bool {
+        if ($path === '') return false;
+        if (strpos($path, '/wp-admin/') !== false) return false;
+        if (strpos($path, '/wp-json/canonry/') !== false) return false; // Don't log our own endpoint.
 
         // WP defines DOING_AJAX during admin-ajax handling. Skip if set.
         if (defined('DOING_AJAX') && DOING_AJAX) return false;

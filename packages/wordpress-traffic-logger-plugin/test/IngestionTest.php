@@ -20,7 +20,7 @@ final class IngestionTest extends TestCase {
         $request = [
             'REQUEST_METHOD' => 'GET',
             'HTTP_HOST'      => 'example.com',
-            'REQUEST_URI'    => '/blog/post?utm_source=chatgpt.com',
+            'REQUEST_URI'    => '/blog/post?utm_source=chatgpt.com&next=/wp-admin/edit.php',
             'HTTP_USER_AGENT'=> 'GPTBot/1.2',
             'REMOTE_ADDR'    => '203.0.113.4',
             'HTTP_REFERER'   => 'https://chatgpt.com/',
@@ -36,7 +36,7 @@ final class IngestionTest extends TestCase {
         $this->assertSame('GET', $row['method']);
         $this->assertSame('example.com', $row['host']);
         $this->assertSame('/blog/post', $row['path']);
-        $this->assertSame('utm_source=chatgpt.com', $row['query_string']);
+        $this->assertSame('utm_source=chatgpt.com&next=/wp-admin/edit.php', $row['query_string']);
         $this->assertSame(200, $row['status']);
         $this->assertSame('GPTBot/1.2', $row['user_agent']);
         $this->assertSame('https://chatgpt.com/', $row['referer']);
