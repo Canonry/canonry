@@ -3,18 +3,13 @@
 // the check covers every payload, including missing Error instances.
 import assert from 'node:assert/strict'
 import * as ts from 'typescript/ast'
+import { errorFields, errorMethods } from './error-fields.mjs'
 import { proofSources } from './sources.mjs'
-import { call, declaration, declarations, name } from './syntax.mjs'
+import { call, declaration, declarations, imported, name } from './syntax.mjs'
 
 const file = 'packages/canonry/src/cli-error.ts'
 const client = 'packages/canonry/src/client.ts'
-export const exitRules = ['exitCodeFor', 'errorCodeFor', 'isEndpointMissing', 'mostSevereExitCode'].map(name => ({ file, name }))
-
-function imported(tree, source, id) {
-  assert.equal(declarations(tree).get(id), 1, id)
-  assert.ok(tree.statements.some(stmt => ts.isImportDeclaration(stmt) && stmt.moduleSpecifier.text === source &&
-    stmt.importClause?.namedBindings?.elements?.some(item => !item.propertyName && name(item.name) === id)), id)
-}
+const decisions = ['exitCodeFor', 'errorCodeFor', 'isEndpointMissing', 'mostSevereExitCode']
 
 function returns(stmt) {
   assert.ok(ts.isReturnStatement(stmt) && stmt.expression)
@@ -117,8 +112,8 @@ lemma BatchRetry(xs: seq<int>)
 
 // Start at the rejection arm. Transport and body parsing still have real
 // response checks. No spread may replace the exit after the status binding.
-function transports(tree) {
-  for (const id of ['CliError', 'httpExitCode']) imported(tree, './cli-error.js', id)
+function transports(tree, sites) {
+  imported(tree, './cli-error.js', 'CliError', 'httpExitCode')
   imported(tree, './client-reliability.js', 'httpErrorDetails')
   const api = tree.statements.find(n => ts.isClassDeclaration(n) && n.name?.text === 'ApiClient')
   for (const [method, guard, response] of [
@@ -127,6 +122,7 @@ function transports(tree) {
     ['downloadResultsExport', '!res.ok', 'res'],
   ]) {
     const fn = api.members.find(m => ts.isMethodDeclaration(m) && m.name.text === method)
+    sites.push({ file: client, start: fn.getStart() })
     const branch = fn.body.statements.find(s => ts.isIfStatement(s) && s.expression.getText() === guard)
     // Permit the raw body read and local projections before the throw,
     // never a second conditional exit with a different status policy.
@@ -159,11 +155,38 @@ function transports(tree) {
   }
 }
 
-export function exitProof() {
+function checkCliFields(cls) {
+  const methods = errorMethods(cls)
+  assert.equal(methods.length, 1)
+  const [ctor] = methods
+  assert.ok(ts.isConstructorDeclaration(ctor) && ctor.parameters.length === 1)
+  const [input] = ctor.parameters
+  assert.ok(!input.initializer && !input.dotDotDotToken && !input.modifiers?.length)
+  function project(node) {
+    if (ts.isStringLiteral(node)) return node.text
+    if (ts.isBinaryExpression(node)) {
+      assert.equal(node.operatorToken.getText(), '??')
+      assert.equal(name(node.right), 'EXIT_USER_ERROR')
+      return [project(node.left), 1]
+    }
+    assert.ok(ts.isPropertyAccessExpression(node) && !node.questionDotToken)
+    assert.equal(name(node.expression), name(input.name))
+    return Symbol.for(name(node.name))
+  }
+  assert.deepEqual(errorFields(ctor, project), {
+    name: 'CliError', message: Symbol.for('message'), code: Symbol.for('code'),
+    displayMessage: Symbol.for('displayMessage'), details: Symbol.for('details'),
+    exitCode: [Symbol.for('exitCode'), 1],
+  })
+  return ctor
+}
+
+export function exitModel() {
+  const sites = []
   let program
   for (const { tree, rule } of proofSources([{ file: client }, { file }])) {
     if (rule.file === client) {
-      transports(tree)
+      transports(tree, sites)
       continue
     }
     imported(tree, '@canonry/canonry-contracts', 'AppError')
@@ -176,15 +199,11 @@ export function exitProof() {
     }
     for (const id of ['CliError', 'httpExitCode']) assert.equal(declarations(tree).get(id), 1)
     const cli = tree.statements.find(n => ts.isClassDeclaration(n) && n.name.text === 'CliError')
-    const constructor = cli.members.find(ts.isConstructorDeclaration)
-    assert.deepEqual(constructor.body.statements.map(n => n.getText()), [
-      'super(options.message)', "this.name = 'CliError'", 'this.code = options.code',
-      'this.displayMessage = options.displayMessage', 'this.details = options.details',
-      'this.exitCode = options.exitCode ?? EXIT_USER_ERROR',
-    ])
-    for (const { name: id } of exitRules) {
+    sites.push({ file, start: checkCliFields(cli).getStart() })
+    for (const id of decisions) {
       assert.equal(declarations(tree).get(id), 1)
       const fn = tree.statements.find(n => ts.isFunctionDeclaration(n) && n.name.text === id)
+      sites.push({ file, start: fn.getStart() })
       assert.ok(!fn.asteriskToken && !fn.modifiers?.some(m => m.kind === ts.SyntaxKind.AsyncKeyword))
       assert.equal(fn.parameters.length, 1)
       if (id === 'mostSevereExitCode') program = batch(fn, constants)
@@ -196,5 +215,5 @@ export function exitProof() {
       ]) assert.equal(classify(fn, kind, constants), id === 'errorCodeFor' ? code : exit, id + ' ' + kind)
     }
   }
-  return program
+  return { sites, program }
 }

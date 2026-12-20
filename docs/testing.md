@@ -355,6 +355,18 @@ ordering and page boundaries. They assume canonical dates, SQLite binary
 order and integer pagination. SQL rounding, returned rows and response
 mapping stay covered by stored-data checks.
 
+The [error contracts](../scripts/proofs/error-contract.mjs) follow parameters
+through error factories, constructors and JSON envelopes. They check message
+inputs and detail precedence, treating wording and remediation helpers as
+opaque. The [HTTP classifier](../scripts/proofs/error-response.mjs) checks
+local limits, upstream throttling, unexpected error masking and the reply
+for integer statuses or absent fields. It takes the provider marker as input.
+[CLI checks](../scripts/proofs/cli-exits.mjs) bind HTTP status to the retry
+decision for JSON, streams, exports and local errors. They also verify the
+404/405 fallback and prove batch severity for any finite failure list.
+These checks assume ordinary data, unmodified classes and built-ins. Exercise
+provider detection, fetch, header parsing and command dispatch at runtime.
+
 The [transaction check](../scripts/proofs/transactions.mjs) follows direct
 SQLite calls and their callback arguments. It checks for suspension,
 deferred work, promises and escaped handles in the supported call shapes.

@@ -11,7 +11,9 @@ import { cacheBindings } from './sdk-cache.mjs'
 import { attributionRules } from './attribution.mjs'
 import { modelEvidenceRules } from './model-evidence.mjs'
 import { mismatchRules } from './model-mismatch.mjs'
-import { exitRules } from './cli-exits.mjs'
+import { errorSites } from './error-contract.mjs'
+import { responseSites } from './error-response.mjs'
+import { exitModel } from './cli-exits.mjs'
 import { verifyClient } from './client.mjs'
 import { extraContractRules } from './contracts-extra.mjs'
 import { webExtraRules } from './web-extra.mjs'
@@ -56,7 +58,6 @@ function register(list, model) {
 register(rules, 'dafny')
 const numeric = scalarClaims(await translate(rules), rules)
 for (const { rule, model } of numeric) register([rule], model)
-register(exitRules, 'cli-exit')
 register(contentRules, 'content')
 register(extraContractRules, 'coverage-rate')
 register(webExtraRules, 'web-scope')
@@ -97,11 +98,13 @@ const bindings = new Map()
 for (const [model, sites] of [
   ['sdk-cache', cacheBindings(operations)], ['schema', schemaProof().sites], ['client-inputs', callbacks],
   ['web-request', webBindings(operations)], ['transaction', transactionSites()],
+  ['error-contract', errorSites()], ['http-error', responseSites()], ['cli-exit', exitModel().sites],
 ]) {
   for (const { file, start } of sites) {
     const key = file + '#' + start
-    assert.ok(!bindings.has(key), 'Duplicate binding ' + key)
-    bindings.set(key, model)
+    const models = bindings.get(key) ?? []
+    assert.ok(!models.includes(model), 'Duplicate binding ' + model + ' ' + key)
+    bindings.set(key, [...models, model])
   }
 }
 const comparisons = new Map(lexicalSites().map(({ file, start, keys }) => [file + '#' + start, keys]))
@@ -125,7 +128,7 @@ function describe(tree, file) {
       if (models.length) registered.delete(key)
       const handlerKey = file + '#' + node.getStart(tree)
       const binding = bindings.get(handlerKey)
-      if (bindings.delete(handlerKey)) models.push(binding)
+      if (bindings.delete(handlerKey)) models.push(...binding)
       const tool = handlers.get(handlerKey)
       const ordering = comparisons.get(handlerKey)
       const fold = folds.get(handlerKey)

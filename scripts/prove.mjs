@@ -8,7 +8,9 @@ import { schemaProof } from './proofs/relations.mjs'
 import { apiWindowClaims } from './proofs/api-windows.mjs'
 import { aggregationProof, visibilityLemmas } from './proofs/aggregation.mjs'
 import { attributionLemmas, attributionProof } from './proofs/attribution.mjs'
-import { exitProof } from './proofs/cli-exits.mjs'
+import { errorSites } from './proofs/error-contract.mjs'
+import { responseClaims } from './proofs/error-response.mjs'
+import { exitModel } from './proofs/cli-exits.mjs'
 import { verifyCatalog } from './proofs/catalog.mjs'
 import { extraContractClaims } from './proofs/contracts-extra.mjs'
 import { webExtraClaims } from './proofs/web-extra.mjs'
@@ -64,6 +66,8 @@ assert.equal(obligations.size, rules.length, 'Duplicate proof names')
 const total = rules.reduce((sum, rule) => sum + rule.ensures.length, 0)
 console.log(`[prove] ${rules.length} production decisions, ${total} postconditions`)
 verifyCatalog()
+const exits = exitModel()
+console.log(`[prove] Checked ${errorSites().length} error bindings and ${exits.sites.length} CLI error paths`)
 const schema = schemaProof()
 console.log(`[prove] ${schema.tables} tables, ${schema.indexes} indexes, ${schema.foreignKeys} foreign keys, ${schema.scoped} project paths`)
 const program = await translate(rules)
@@ -71,7 +75,7 @@ const verifier = dafny()
 const refinements = scalarClaims(program, rules)
 console.log(`[prove] ${refinements.length} JS numeric refinements`)
 const claims = [
-  ...apiWindowClaims(), ...extraContractClaims(), ...webExtraClaims(),
+  ...apiWindowClaims(), ...responseClaims(), ...extraContractClaims(), ...webExtraClaims(),
   ...contentClaims(), ...dashboardModeClaims(), ...dictionaryClaims(), ...dispatchClaims(), ...domClaims(), ...domainClaims(), ...exactSumClaims(), ...mismatchClaims(), ...modelKeyClaims(), ...numberClaims(), ...orderClaims(), ...refinements,
   ...readClaims(), ...referralClaims(), ...sweepOrderClaims(), ...trafficPathClaims(), ...trafficCursorClaims(), ...wordpressClaims(),
 ]
@@ -101,7 +105,7 @@ async function proveHistories(cwd) {
   const histories = [
     readFileSync(new URL('./proofs/indexes.dfy', import.meta.url), 'utf8'),
     readFileSync(new URL('./proofs/array-folds.dfy', import.meta.url), 'utf8'),
-    exitProof(), streamSizeProof(), planPresenceProof(), attributionProof(), modelEvidenceProof(),
+    exits.program, streamSizeProof(), planPresenceProof(), attributionProof(), modelEvidenceProof(),
     aggregationProof(), healthProof(), lexical.program, wordpressWindowProof(), locationHistoryProof(), metricsProof(), modelHistoryProof(),
     mentionProof(), movementProof(), providerTotalsProof(), slotProof(), streakProof(), transitionProof(), rivalProof(),
   ].join('\n')

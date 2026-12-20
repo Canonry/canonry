@@ -315,10 +315,6 @@ describe('provider rate limits', () => {
     expect(providerRateLimited('Try again later.').details).toEqual({ reason: 'provider-rate-limited' })
   })
 
-  it('keeps its reason when the caller\'s details name another', () => {
-    expect(providerRateLimited('Try again later.', { reason: 'bing-throttled' }).details).toEqual({ reason: 'provider-rate-limited' })
-  })
-
   it('isProviderRateLimited tells a provider rate limit from every other error', () => {
     expect(isProviderRateLimited(providerRateLimited('Try again later.'))).toBe(true)
     // The envelope's fields as a client holds them, with no AppError class.

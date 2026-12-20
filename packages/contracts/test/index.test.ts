@@ -7,7 +7,6 @@ import {
 
 import {
   notFound,
-  validationError,
   projectConfigSchema,
   projectConfigExportSchema,
   resolveConfigSpecQueries,
@@ -486,14 +485,6 @@ test('AppError serializes to JSON with code and message', () => {
   expect(err.statusCode).toBe(404)
   expect(err.toJSON()).toEqual({
     error: { code: 'NOT_FOUND', message: "Project 'my-project' not found" },
-  })
-})
-
-test('validationError includes details in JSON output', () => {
-  const err = validationError('Invalid config', { field: 'name' })
-  expect(err.statusCode).toBe(400)
-  expect(err.toJSON()).toEqual({
-    error: { code: 'VALIDATION_ERROR', message: 'Invalid config', details: { field: 'name' } },
   })
 })
 

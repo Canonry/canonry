@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import * as ts from 'typescript/ast'
 import { proofSources } from './sources.mjs'
-import { declaration, declarations, name } from './syntax.mjs'
+import { declaration, declarations, imported, name } from './syntax.mjs'
 
 const contracts = 'packages/contracts/src/analytics.ts'
 const evidence = 'packages/api-routes/src/model-evidence.ts'
@@ -26,13 +26,6 @@ function body(scope, key, args) {
     return name(p.name)
   }), args)
   return fn.body
-}
-
-function imported(tree, id, from) {
-  assert.equal(declarations(tree).get(id), 1)
-  assert.ok(tree.statements.some(s => ts.isImportDeclaration(s) && s.moduleSpecifier.text === from
-    && !s.importClause.isTypeOnly && s.importClause.namedBindings?.elements?.some(p =>
-      !p.propertyName && !p.isTypeOnly && p.name.text === id)))
 }
 
 const ops = new Map([['&&', 'and'], ['||', 'or'], ['===', '='], ['!==', 'distinct'],
@@ -100,7 +93,7 @@ function equivalent(tree) {
 }
 
 function mismatch(tree, equal) {
-  imported(tree, 'modelIdsEquivalent', '@canonry/canonry-contracts')
+  imported(tree, '@canonry/canonry-contracts', 'modelIdsEquivalent')
   const statements = body(tree, 'modelEvidenceMismatched', ['configured', 'served']).statements
   const [refuse, result] = statements
   assert.ok(statements.length === 2 && ts.isReturnStatement(result))
@@ -113,8 +106,8 @@ function mismatch(tree, equal) {
 }
 
 function publish(tree, decision) {
-  imported(tree, 'ownValue', '@canonry/canonry-contracts')
-  imported(tree, 'modelEvidenceMismatched', './model-evidence.js')
+  imported(tree, '@canonry/canonry-contracts', 'ownValue')
+  imported(tree, './model-evidence.js', 'modelEvidenceMismatched')
   assert.ok(!declarations(tree).has('Object'))
   const metrics = body(body(tree, 'analyticsRoutes'), 'metrics')
   const index = metrics.statements.findIndex(s => ts.isVariableStatement(s)

@@ -4,6 +4,7 @@
 // required substitutions. Quoting and remediation helpers are opaque calls.
 import assert from 'node:assert/strict'
 import * as ts from 'typescript/ast'
+import { errorFields, errorMethods, member } from './error-fields.mjs'
 import { proofSources } from './sources.mjs'
 import { declaration, declarations, name } from './syntax.mjs'
 
@@ -178,21 +179,10 @@ function project(node, scope) {
   return record
 }
 
-function member(node) {
-  assert.ok(ts.isPropertyAccessExpression(node) && !node.questionDotToken && node.expression.kind === ts.SyntaxKind.ThisKeyword)
-  return name(node.name)
-}
-
 // Compose the public fields with the envelope actually returned by toJSON.
 // Keep statusCode off the wire and omit details iff they were not supplied.
 function envelope(cls) {
-  const [base] = cls.heritageClauses
-  assert.ok(base.token === ts.SyntaxKind.ExtendsKeyword && name(base.types[0].expression) === 'Error')
-  const methods = cls.members.filter(m => {
-    if (!ts.isPropertyDeclaration(m)) return true
-    assert.ok(!m.initializer && ts.isIdentifier(m.name))
-    return false
-  })
+  const methods = errorMethods(cls)
   assert.equal(methods.length, 2)
   const [ctor, method] = methods
   assert.ok(ts.isConstructorDeclaration(ctor) && ts.isMethodDeclaration(method) && name(method.name) === 'toJSON')
@@ -204,24 +194,12 @@ function envelope(cls) {
     assert.ok(!p.initializer && !p.dotDotDotToken && !p.modifiers?.length)
     return name(p.name)
   }), ['code', 'message', 'statusCode', 'details'])
-  const [init, ...writes] = ctor.body.statements
-  assert.ok(ts.isExpressionStatement(init) && ts.isCallExpression(init.expression))
-  assert.equal(init.expression.expression.kind, ts.SyntaxKind.SuperKeyword)
-  assert.deepEqual(init.expression.arguments.map(name), ['message'])
   for (const details of detailRecords) {
     const message = Symbol('message')
     const code = Symbol('code')
     const statusCode = Symbol('statusCode')
     const args = new Map(Object.entries({ message, code, statusCode, details }))
-    const fields = { message }
-    for (const stmt of writes) {
-      assert.ok(ts.isExpressionStatement(stmt) && ts.isBinaryExpression(stmt.expression))
-      const { left, operatorToken, right } = stmt.expression
-      assert.equal(operatorToken.kind, ts.SyntaxKind.EqualsToken)
-      const key = member(left)
-      assert.ok(!Object.hasOwn(fields, key))
-      fields[key] = project(right, args)
-    }
+    const fields = errorFields(ctor, node => project(node, args))
     assert.deepEqual(fields, { name: 'AppError', message, code, statusCode, details })
     const scope = new Map(Object.entries(fields).map(([key, value]) => ['this.' + key, value]))
     assert.deepEqual(project(result.expression, scope), { error: { message, code, ...(details === undefined ? {} : { details }) } })

@@ -6,21 +6,12 @@ import assert from 'node:assert/strict'
 import * as ts from 'typescript/ast'
 import { httpRules } from './http.mjs'
 import { proofSources } from './sources.mjs'
-import { call, declaration, declarations, method, name } from './syntax.mjs'
+import { call, declaration, declarations, imported, method, name } from './syntax.mjs'
 
 const source = 'packages/api-routes/src/error-response.ts'
 const entry = 'packages/api-routes/src/index.ts'
 const choose = (test, yes, no) => `(ite ${test} ${yes} ${no})`
 const client = status => `(and (<= 400 ${status}) (< ${status} 500))`
-
-function imported(tree, from, ...ids) {
-  for (const id of ids) {
-    assert.equal(declarations(tree).get(id), 1, id)
-    assert.ok(tree.statements.some(s => ts.isImportDeclaration(s) && s.moduleSpecifier.text === from
-      && !s.importClause.isTypeOnly && s.importClause.namedBindings?.elements?.some(p =>
-        !p.propertyName && !p.isTypeOnly && p.name.text === id)), id)
-  }
-}
 
 function parameters(fn, args) {
   assert.ok(!fn.asteriskToken && !fn.modifiers?.some(m => m.kind === ts.SyntaxKind.AsyncKeyword))

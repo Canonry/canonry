@@ -58,3 +58,12 @@ export function declarations(tree) {
   bindings.set(tree, names)
   return names
 }
+
+export function imported(tree, from, ...ids) {
+  for (const id of ids) {
+    assert.equal(declarations(tree).get(id), 1, id)
+    assert.ok(tree.statements.some(s => ts.isImportDeclaration(s) && s.moduleSpecifier.text === from
+      && !s.importClause.isTypeOnly && s.importClause.namedBindings?.elements?.some(p =>
+        !p.propertyName && !p.isTypeOnly && p.name.text === id)), id)
+  }
+}
