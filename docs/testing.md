@@ -160,6 +160,13 @@ side. It checks the regex and declared string length bounds on the named
 Zod fields. Optionality, preprocessing, cross-field rules and the engines
 that execute the regexes remain runtime assumptions.
 
+For [numeric CLI inputs](../scripts/proofs/cli-numbers.mjs) the language
+check covers signed integers, unsigned paging flags and decimal discovery
+thresholds. Z3 checks the resulting limit, offset, positive integer and
+threshold decisions, including out-of-range binary64 values. It takes the
+option reader, whitespace trimming, numeric conversion, safe integer
+predicate and Zod execution as given. Keep dispatch and I/O checks.
+
 The [CLI resolver](../scripts/proofs/cli-match.dfy) selects the longest
 registered prefix, taking the first entry on a tie. The [registration
 check](../packages/canonry/test/helpers/cli-registration.ts) resolves each
