@@ -243,17 +243,37 @@ function keyMatches(matcher: BrandAliasMatcher, candidate: string, loose: boolea
  * against thousands of texts: a caller classifying a whole property's answers
  * should build this once, not once per answer.
  */
-export function compileBrandAliases(aliases: readonly string[]): BrandAliasMatcher {
+export function compileBrandAliases(
+  aliases: readonly string[],
+  /** Drop names whose key is shorter (an alias floor), keying each name once. */
+  minKeyLength = 1,
+): BrandAliasMatcher {
   const keys = new Set<string>()
   let longest = 0
   for (const alias of aliases) {
     if (!alias) continue
     const key = brandKeyFromText(alias)
-    if (!key) continue
+    if (!key || key.length < minKeyLength) continue
     keys.add(key)
     if (key.length > longest) longest = key.length
   }
   return { keys, longest }
+}
+
+/**
+ * A matcher from brand keys a caller already computed (`brandKeyFromText`),
+ * for one that keyed its names to filter them: compiling the names again
+ * would key each one twice.
+ */
+export function compileBrandKeys(keys: Iterable<string>): BrandAliasMatcher {
+  const compiled = new Set<string>()
+  let longest = 0
+  for (const key of keys) {
+    if (!key) continue
+    compiled.add(key)
+    if (key.length > longest) longest = key.length
+  }
+  return { keys: compiled, longest }
 }
 
 /**
