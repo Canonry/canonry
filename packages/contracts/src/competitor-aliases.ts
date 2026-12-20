@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { MIN_BRAND_ALIAS_KEY_LENGTH, MIN_DOMAIN_BRAND_KEY_LENGTH, usableBrandAliases } from './answer-visibility.js'
 import { brandKeyFromText, textContainsAnyBrandAlias, textContainsBrandAlias } from './brand-matching.js'
 import { validationError } from './errors.js'
+import { asRecord } from './record.js'
 import { brandLabelFromDomain, hostMatchesDomain, hostOf, normalizeCompetitorDomain, registrableDomain } from './url-normalize.js'
 
 /**
@@ -76,9 +77,9 @@ export function normalizeCompetitorAliases(aliases: readonly string[] | null | u
  */
 export function competitorIdentityAliases(competitor: CompetitorIdentityInput): string[] {
   const curated = normalizeCompetitorAliases(competitor.aliases)
+  // Stored JSON may contain a null or malformed detection alongside valid names.
   const auto = (competitor.autoAliases ?? [])
-    .map(entry => entry.name)
-    // Stored JSON: a malformed entry is skipped, never matched.
+    .map(entry => asRecord(entry)?.name)
     .filter((name): name is string => typeof name === 'string')
   if (auto.length === 0) return curated
   const blocked = new Set(normalizeCompetitorAliases(competitor.blockedAliases).map(brandKeyFromText))

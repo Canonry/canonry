@@ -771,7 +771,7 @@ describe('auto-detected names in the matcher identity', () => {
     const competitor = {
       domain: 'spoketuneworks.example',
       aliases: ['TuneSpoke'],
-      autoAliases: [{ name: 'tunespoke' }, { name: 'Spoke Tune Works Co' }, { name: 'Spoke-Crew' }],
+      autoAliases: JSON.parse('[null,{"name":"tunespoke"},{"name":"Spoke Tune Works Co"},{"name":"Spoke-Crew"}]') as { name: unknown }[],
       blockedAliases: ['spoke crew'],
     }
     expect(competitorIdentityAliases(competitor)).toEqual(['TuneSpoke', 'Spoke Tune Works Co'])
