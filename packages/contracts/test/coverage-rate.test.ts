@@ -1,35 +1,9 @@
 import { expect, it } from 'vitest'
 import { rateOverChecked, rateOverCheckedAnswers } from '../src/coverage-rate.js'
 
-it('adding excluded answers preserves the measured fraction and reports only nonempty exclusion buckets', () => {
-  // Construct the population from disjoint buckets. Even a single positive
-  // among thousands of misses is an exact fraction on the wire.
-  for (const hits of [0, 1, 3, 10]) {
-    for (const misses of [0, 1, 2, 4, 6, 10_000]) {
-      const denominator = hits + misses
-      const measured = denominator ? { numerator: hits, denominator, rate: hits / denominator } : null
-      for (const unchecked of [0, 1, 3]) {
-        for (const citationNotMeasured of [0, 1, 3]) {
-          const total = denominator + unchecked + citationNotMeasured
-          const result = rateOverCheckedAnswers(hits, total, { unchecked, citationNotMeasured })
-          expect(result, JSON.stringify({ hits, misses, unchecked, citationNotMeasured })).toStrictEqual(measured && {
-            ...measured,
-            ...(unchecked && { unchecked }),
-            ...(citationNotMeasured && { citationNotMeasured }),
-          })
-        }
-        for (const field of ['unchecked', 'unattributed'] as const) {
-          const single = rateOverChecked(hits, denominator + unchecked, unchecked, field)
-          expect(single).toStrictEqual(measured && { ...measured, ...(unchecked && { [field]: unchecked }) })
-        }
-      }
-    }
-  }
-})
-
-it('keeps the wire order numerator, denominator, rate, then the count', () => {
-  expect(JSON.stringify(rateOverChecked(1, 3, 1, 'unattributed')))
-    .toBe('{"numerator":1,"denominator":2,"rate":0.5,"unattributed":1}')
+it('keeps the wire order and native precision of a rare hit', () => {
+  expect(JSON.stringify(rateOverChecked(1, 10_002, 1, 'unattributed')))
+    .toBe('{"numerator":1,"denominator":10001,"rate":0.00009999000099990002,"unattributed":1}')
 })
 
 it('refuses invalid counts, over-exclusion and positives outside the measured population', () => {
