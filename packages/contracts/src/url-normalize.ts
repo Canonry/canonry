@@ -319,16 +319,20 @@ export function textContainsDomain(
 }
 
 /** Bump when path normalization changes require repairing previously stored GA paths. */
-export const URL_PATH_NORMALIZATION_VERSION = 3
+export const URL_PATH_NORMALIZATION_VERSION = 4
 
 export function normalizeUrlPath(input: string | null | undefined): string | null {
   if (input == null) return null
   let trimmed = input.trim()
   if (trimmed === '') return null
 
-  // Pre-normalization artifact cleanup (GA artifacts, Slack/doc copy-paste)
+  // In a query, &nbsp; may be an ampersand followed by a literal key.
+  // Sorting that key after another must not turn it into a pasted space.
+  const entity = trimmed.indexOf('&nbsp;')
+  if (entity !== -1 && !/[?#]/.test(trimmed.slice(0, entity))) {
+    trimmed = trimmed.slice(0, entity)
+  }
   trimmed = trimmed
-    .replace(/&nbsp;/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
 

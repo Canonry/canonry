@@ -179,7 +179,8 @@ Each project syncs data from one GA4 property. Sync coverage and Search Console 
 Both HTTP hosts repair normalized landing pages once per table and normalization
 version. Version 2 preserves punctuation in query values, drops empty separators,
 recognizes escaped and mixed-case tracking keys and collapses slash-only paths
-and root index files. Version 3 also keeps balanced parentheses in slugs.
+and root index files. Version 3 keeps balanced parentheses in slugs.
+Version 4 limits pasted HTML space cleanup to the part before the query.
 Each page checks the table version inside its write transaction so an older
 host cannot overwrite keys after a newer version completes. The repair
 updates only the derived key, leaving raw URLs,

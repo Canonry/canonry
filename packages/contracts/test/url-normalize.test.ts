@@ -229,15 +229,20 @@ describe('URL_PATH_NORMALIZATION_VERSION', () => {
     ['https://site.com/a?name=Research(UK)', '/a?name=Research(UK)'],
     ['/news?%75TM_medium=ref&keep=A%2BB', '/news?keep=A%2BB'],
   ] as const
+  const balancedSlugs = [
+    ...queryIdentity,
+    ['/wiki/Paris_(Texas)?ref=abc', '/wiki/Paris_(Texas)?ref=abc'],
+    ['/wiki/Paris_(Texas))/', '/wiki/Paris_(Texas)'],
+    ['/a(b(c)).', '/a(b(c))'],
+    ['https://example.org/)foo?x=3', '/)foo?x=3'],
+  ] as const
   const NORMALIZED_PATHS_BY_VERSION: Record<number, ReadonlyArray<readonly [string, string | null]>> = {
     1: original,
     2: queryIdentity,
-    3: [
-      ...queryIdentity,
-      ['/wiki/Paris_(Texas)?ref=abc', '/wiki/Paris_(Texas)?ref=abc'],
-      ['/wiki/Paris_(Texas))/', '/wiki/Paris_(Texas)'],
-      ['/a(b(c)).', '/a(b(c))'],
-      ['https://example.org/)foo?x=3', '/)foo?x=3'],
+    3: balancedSlugs,
+    4: [
+      ...balancedSlugs,
+      ['/p?nbsp;=3&a=4', '/p?a=4&nbsp;=3'],
     ],
   }
 
