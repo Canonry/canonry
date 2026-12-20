@@ -82,15 +82,20 @@ describe('GA measurement analysis operator parity', () => {
   it('forwards every filter and degrades jsonl to the stable JSON document', async () => {
     gaMeasurementAnalysisMock.mockResolvedValue(ANALYSIS)
     const output = vi.spyOn(console, 'log').mockImplementation(() => undefined)
-    const { gaMeasurementAnalysis } = await import('../src/commands/ga.js')
-
-    await gaMeasurementAnalysis('acme', {
-      window: '90d',
-      hostScope: 'marketing',
-      pathPrefix: '/blog',
-      limit: 5,
-      format: 'jsonl',
+    const { GA_CLI_COMMANDS } = await import('../src/cli-commands/ga.js')
+    const { dispatchRegisteredCommand } = await import('../src/cli-dispatch.js')
+    const analyze = (limit: string) => dispatchRegisteredCommand([
+      'ga', 'measurement-analysis', 'acme', '--window', '90d', '--host-scope', 'marketing',
+      '--path-prefix', '/blog', '--limit', limit, '--format', 'jsonl',
+    ], 'json', GA_CLI_COMMANDS)
+    await expect(analyze('5.2')).rejects.toMatchObject({
+      code: 'CLI_USAGE_ERROR', details: { command: 'ga.measurement-analysis', option: 'limit', value: '5.2' },
     })
+    expect(gaMeasurementAnalysisMock).not.toHaveBeenCalled()
+    gaMeasurementAnalysisMock.mockRejectedValueOnce(new Error('limit must be between 1 and 100'))
+    await expect(analyze('0')).rejects.toThrow('limit must be between 1 and 100')
+    expect(gaMeasurementAnalysisMock).toHaveBeenCalledWith('acme', expect.objectContaining({ limit: '0' }))
+    await analyze('5')
 
     expect(gaMeasurementAnalysisMock).toHaveBeenCalledWith('acme', {
       window: '90d',

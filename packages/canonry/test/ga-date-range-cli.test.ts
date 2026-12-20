@@ -82,9 +82,16 @@ describe('ga CLI --start / --end', () => {
     expect(mockGaSessionHistory).toHaveBeenCalledWith('acme', { startDate: '2026-05-01', endDate: '2026-05-31' })
   })
 
-  it('forwards a calendar month from ga traffic alongside limit', async () => {
-    await dispatch(['ga', 'traffic', 'acme', '--start', '2026-05-01', '--end', '2026-05-31', '--limit', '10'])
+  it('forwards a calendar month from ga traffic with a whole limit, including zero', async () => {
+    const args = ['ga', 'traffic', 'acme', '--start', '2026-05-01', '--end', '2026-05-31', '--limit']
+    await expect(dispatch([...args, '10rows'])).rejects.toMatchObject({
+      code: 'CLI_USAGE_ERROR', details: { command: 'ga.traffic', option: 'limit', value: '10rows' },
+    })
+    expect(mockGaTraffic).not.toHaveBeenCalled()
+    await dispatch([...args, '10'])
     expect(mockGaTraffic).toHaveBeenCalledWith('acme', { limit: '10', startDate: '2026-05-01', endDate: '2026-05-31' })
+    await dispatch(['ga', 'traffic', 'acme', '--limit', '0'])
+    expect(mockGaTraffic).toHaveBeenLastCalledWith('acme', { limit: '0' })
   })
 
   it('forwards a calendar month from ga ai-referral-history', async () => {
