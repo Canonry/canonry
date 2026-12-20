@@ -279,12 +279,12 @@ describe('listCampaigns', () => {
     expect(urls[1]).toContain('after=cmpn_page1')
   })
 
-  it('stops when has_more is false even though last_id is set', async () => {
-    const calls = mockFetchOnce(makeListResponse([FIXTURE_CAMPAIGN]))
-
-    await listCampaigns('test-key')
-
-    expect(calls.length).toBe(1)
+  it('rejects an incomplete collection without a continuation cursor', async () => {
+    const calls = mockFetchOnce(makeListResponse([FIXTURE_CAMPAIGN], { has_more: true, last_id: null }))
+    await expect(listCampaigns('test-key')).rejects.toMatchObject({
+      name: 'OpenAiAdsApiError', status: 502, code: 'pagination_invalid_cursor',
+    })
+    expect(calls).toHaveLength(1)
   })
 
   it('fails closed when the collection is still incomplete at the pagination safety cap', async () => {
@@ -783,7 +783,7 @@ describe('insights', () => {
       urls.push(String(url))
       return new Response(JSON.stringify(makeListResponse(
         [FIXTURE_INSIGHT_ROW_IN_PROGRESS_DAY],
-        { has_more: true, last_id: FIXTURE_INSIGHT_ROW_IN_PROGRESS_DAY.id },
+        { has_more: true, last_id: null },
       )), { status: 200 })
     }
 

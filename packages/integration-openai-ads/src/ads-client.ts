@@ -418,6 +418,12 @@ async function adsFetch<T>(
   }
 }
 
+// Only a caller explicitly asking for a prefix can accept an incomplete page.
+function adsPageState(more: boolean, pages: number, maxPages: number, freshCursor: boolean): 'done' | 'next' | 'invalid' {
+  if (!more || (maxPages < OPENAI_ADS_MAX_PAGES && pages === maxPages)) return 'done'
+  return freshCursor ? 'next' : 'invalid'
+}
+
 // Every collection endpoint returns the same list envelope with
 // first_id/last_id/has_more (captured live). The `after=` request param
 // follows the OpenAI list convention; it has not been exercised against a
@@ -431,21 +437,22 @@ async function fetchAllPages<T>(
 ): Promise<T[]> {
   const items: T[] = []
   let after: string | null = null
+  const seen = new Set<string>()
 
   for (let page = 0; page < maxPages; page++) {
     beforeRequest?.()
     const pairs: string[] = after ? [...queryPairs, `after=${encodeURIComponent(after)}`] : [...queryPairs]
     const response: OpenAiAdsListResponse<T> = await adsFetch<OpenAiAdsListResponse<T>>(apiKey, path, pairs)
     items.push(...response.data)
-    if (!response.has_more || !response.last_id) {
-      return items
+    const cursor = typeof response.last_id === 'string' ? response.last_id : ''
+    const state = adsPageState(response.has_more, page + 1, maxPages, cursor.trim() !== '' && !seen.has(cursor))
+    if (state === 'done') return items
+    if (state === 'invalid') {
+      throw new OpenAiAdsApiError('OpenAI Ads API returned a missing or repeated pagination cursor', 502, 'pagination_invalid_cursor')
     }
-    after = response.last_id
+    seen.add(cursor)
+    after = cursor
   }
-
-  // A caller that asked for ONE page said the rest is not its business, so a
-  // truncated walk is the requested outcome rather than the safety cap firing.
-  if (maxPages < OPENAI_ADS_MAX_PAGES) return items
 
   adsClientLog('error', 'pagination.cap-reached', { path, pages: OPENAI_ADS_MAX_PAGES, items: items.length })
   throw new OpenAiAdsApiError(
