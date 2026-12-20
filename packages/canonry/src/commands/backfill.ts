@@ -1222,7 +1222,7 @@ function scoreVisibilityChunk(
         groundingSources: readStoredGroundingSources(snapshot.rawResponse),
       }
       if (answerReparse || snapshot.citedUrls?.length || evidence.groundingSources.length) {
-        const state = determineCitationState(evidence, projectDomains, ownedUrlPrefixes, snapshot.citedUrls)
+        const state = determineCitationState({ ...evidence, provider: snapshot.provider }, projectDomains, ownedUrlPrefixes, snapshot.citedUrls)
         const changed = snapshot.citationState !== state
         if (changed) nextPatch.citationState = state
         if (changed || (committedCitations.has(snapshot.id) && !isDeepStrictEqual(snapshot.rescoredOwnership, ownership))) {

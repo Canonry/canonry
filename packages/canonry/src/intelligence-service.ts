@@ -1133,7 +1133,7 @@ export class IntelligenceService {
       const ownership = r.rescoredOwnership ?? projectDomainRow?.pinned
       const prefixes = ownership?.ownedUrlPrefixes ?? projectDomainRow?.ownedUrlPrefixes ?? []
       const citationUrl = citationState === CitationStates.cited
-        ? pickProjectCitedDomain(domains, ownership?.domains ?? projectDomains, prefixes, r.citedUrls, groundingSources)
+        ? pickProjectCitedDomain(r.provider, domains, ownership?.domains ?? projectDomains, prefixes, r.citedUrls, groundingSources)
         : undefined
       const citedCompetitorDomains = competitiveSignalResolver.resolve(
         externalCitationEvidence(r, groundingSources, prefixes),
