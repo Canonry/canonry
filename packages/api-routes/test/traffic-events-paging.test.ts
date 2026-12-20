@@ -88,8 +88,11 @@ describe('traffic events paging, filters and groups', () => {
     expect(rows.slice(0, 5).map((row) => row.kind)).toEqual(['crawler', 'crawler', 'crawler', 'ai-user-fetch', 'ai-referral'])
   })
 
-  it('returns no cursor when one page holds every row', async () => {
+  it('requires a whole page size and returns no cursor when one page holds every row', async () => {
     crawler(1, 'gptbot', '/a')
+    const invalid = await read(`${window}&limit=5.5`)
+    expect(invalid.statusCode).toBe(400)
+    expect(invalid.json().error.code).toBe('VALIDATION_ERROR')
     const body = (await read(`${window}&limit=5`)).json()
     expect(body.eventRows).toEqual({ total: 1, returned: 1, truncated: false, nextCursor: null })
   })

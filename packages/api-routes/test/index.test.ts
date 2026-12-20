@@ -855,7 +855,7 @@ describe('api-routes', () => {
     expect(page2.total).toBe(3)
     expect(page2.snapshots.map(s => s.id)).toEqual(['snap-a'])
 
-    const nullLoc = (await app.inject({ method: 'GET', url: '/api/v1/projects/snapshot-paging-project/snapshots?location=' })).json() as {
+    const nullLoc = (await app.inject({ method: 'GET', url: '/api/v1/projects/snapshot-paging-project/snapshots?location=&limit=0.5&offset=1x' })).json() as {
       snapshots: Array<{ id: string; location: string | null }>; total: number
     }
     expect(nullLoc.total).toBe(1)
@@ -959,7 +959,7 @@ describe('api-routes', () => {
       },
     ]).run()
 
-    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/timeline-visibility-project/timeline' })
+    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/timeline-visibility-project/timeline?limit=1x' })
     expect(res.statusCode).toBe(200)
     const named = encodeURIComponent(JSON.stringify(['cdp:chatgpt', 'unknown']))
     const byLocation = [

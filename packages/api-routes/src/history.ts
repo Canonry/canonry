@@ -5,6 +5,7 @@ import { runFills, auditLog, projects, competitors, querySnapshots, runs, querie
 import { compileCompetitiveSignalResolver, providerKey } from '@canonry/canonry-intelligence'
 import { runFillInProgress,
   auditHistoryQuerySchema,
+  parseDecimalInteger,
   escapeLikePattern,
   type AuditHistoryQuery,
   CitationStates,
@@ -161,10 +162,8 @@ export async function historyRoutes(app: FastifyInstance) {
   }>('/projects/:name/snapshots', async (request, reply) => {
     const project = resolveProject(app.db, request.params.name)
 
-    const parsedLimit = Number.parseInt(request.query.limit ?? '50', 10)
-    const parsedOffset = Number.parseInt(request.query.offset ?? '0', 10)
-    const limit = Number.isFinite(parsedLimit) ? Math.max(0, Math.min(parsedLimit, 500)) : 50
-    const offset = Number.isFinite(parsedOffset) ? Math.max(0, parsedOffset) : 0
+    const limit = Math.max(0, Math.min(parseDecimalInteger(request.query.limit) ?? 50, 500))
+    const offset = Math.max(0, parseDecimalInteger(request.query.offset) ?? 0)
 
     const locationFilter = request.query.location
     const snapshotWhere = and(
@@ -797,14 +796,13 @@ function addAuditHistoryFilters(filters: SQL[], query: AuditHistoryQuery): void 
 }
 
 function parseBoundedInt(value: string | number | undefined, fallback: number, max: number): number {
-  const parsed = Number.parseInt(String(value ?? ''), 10)
-  if (!Number.isFinite(parsed) || parsed < 0) return fallback
+  const parsed = typeof value === 'number' ? value : parseDecimalInteger(value)
+  if (parsed === null || !Number.isSafeInteger(parsed) || parsed < 0) return fallback
   return Math.min(parsed, max)
 }
 
 function parseOptionalPositiveInt(value: string | undefined, max: number): number | undefined {
-  if (value == null) return undefined
-  const parsed = Number.parseInt(value, 10)
-  if (!Number.isFinite(parsed) || parsed <= 0) return undefined
+  const parsed = parseDecimalInteger(value)
+  if (parsed === null || parsed <= 0) return undefined
   return Math.min(parsed, max)
 }

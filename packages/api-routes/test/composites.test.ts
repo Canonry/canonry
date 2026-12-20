@@ -1748,7 +1748,7 @@ describe('GET /api/v1/projects/:name/search', () => {
     expect(cappedBody.truncated).toBe(true)
     expect(cappedBody.hits.every(h => h.kind === 'review' && h.origin === 'gbp')).toBe(true)
 
-    const allEligible = await app.inject({ method: 'GET', url: '/api/v1/projects/reviews-dedup/search?q=cobaltpump&kinds=review&limit=25' })
+    const allEligible = await app.inject({ method: 'GET', url: '/api/v1/projects/reviews-dedup/search?q=cobaltpump&kinds=review&limit=1e2' })
     expect(allEligible.statusCode).toBe(200)
     const allBody = allEligible.json() as ProjectSearchResponseDto
     expect(allBody.totalHits).toBe(12)

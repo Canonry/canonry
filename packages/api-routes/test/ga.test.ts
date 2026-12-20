@@ -701,7 +701,7 @@ describe('GA4 routes', () => {
 
     const res = await app.inject({
       method: 'GET',
-      url: '/api/v1/projects/test-project/ga/traffic',
+      url: '/api/v1/projects/test-project/ga/traffic?limit=1.5',
     })
     expect(res.statusCode).toBe(200)
     const body = JSON.parse(res.payload)

@@ -19,6 +19,7 @@ import {
   RunTriggers,
   backlinkSourceSchema,
   missingDependency,
+  parseDecimalInteger,
   parseRunError,
   validationError,
   type BacklinkHistoryEntry,
@@ -548,8 +549,8 @@ export async function backlinksRoutes(app: FastifyInstance, opts: BacklinksRoute
       return reply.send(response)
     }
 
-    const limit = Math.min(Math.max(parseInt(request.query.limit ?? '50', 10) || 50, 1), 500)
-    const offset = Math.max(parseInt(request.query.offset ?? '0', 10) || 0, 0)
+    const limit = Math.min(Math.max(parseDecimalInteger(request.query.limit) || 50, 1), 500)
+    const offset = Math.max(parseDecimalInteger(request.query.offset) ?? 0, 0)
     const excludeCrawlers = parseExcludeCrawlers(request.query.excludeCrawlers)
 
     const baseDomainCondition = and(

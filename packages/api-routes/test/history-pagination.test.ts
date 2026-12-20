@@ -51,7 +51,7 @@ useSharedRouteFixture(() => ({ app, db }))
 
 describe('audit history pagination', () => {
   it('uses createdAt DESC, id DESC to provide non-overlapping offset pages beyond 500 rows', async () => {
-    const first = await app.inject('/api/v1/projects/history-page/history?limit=500&offset=0')
+    const first = await app.inject('/api/v1/projects/history-page/history?limit=500&offset=1.5')
     const second = await app.inject('/api/v1/projects/history-page/history?limit=500&offset=500')
 
     expect(first.statusCode).toBe(200)

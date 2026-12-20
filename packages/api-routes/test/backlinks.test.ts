@@ -669,7 +669,7 @@ describe('Backlinks routes', () => {
 
       const res = await app.inject({
         method: 'GET',
-        url: '/projects/roots/backlinks/domains?limit=10&excludeCrawlers=1',
+        url: '/projects/roots/backlinks/domains?limit=1.5&offset=1x&excludeCrawlers=1',
       })
       const body = res.json() as {
         total: number

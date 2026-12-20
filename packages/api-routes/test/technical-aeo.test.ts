@@ -442,7 +442,7 @@ describe('GET /technical-aeo/pages', () => {
   })
 
   it('sorts score-desc and paginates', async () => {
-    const { body } = await get<SiteAuditPagesResponseDto>('/api/v1/projects/tech-aeo/technical-aeo/pages?sort=score-desc&limit=1&offset=0')
+    const { body } = await get<SiteAuditPagesResponseDto>('/api/v1/projects/tech-aeo/technical-aeo/pages?sort=score-desc&limit=1&offset=1.5')
     expect(body.total).toBe(3)
     expect(body.pages).toHaveLength(1)
     expect(body.pages[0]!.overallScore).toBe(80)

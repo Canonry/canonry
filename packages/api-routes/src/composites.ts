@@ -43,6 +43,7 @@ import {
   formatPercent,
   PROJECT_OVERVIEW_QUERY_CLASS_SCOPE,
   projectOverviewDtoSchema,
+  parseDecimalInteger,
   parseRunError,
   RatioUnits,
   roundRatio,
@@ -1033,12 +1034,7 @@ function runMatchesFilters(
 }
 
 function clampSearchLimit(raw: string | undefined): number {
-  if (!raw) return 25
-  const parsed = Number.parseInt(raw, 10)
-  if (Number.isNaN(parsed)) return 25
-  if (parsed < 1) return 1
-  if (parsed > SEARCH_HIT_HARD_LIMIT) return SEARCH_HIT_HARD_LIMIT
-  return parsed
+  return Math.max(1, Math.min(parseDecimalInteger(raw) ?? 25, SEARCH_HIT_HARD_LIMIT))
 }
 
 function singleQueryString(raw: unknown, name: string): string | undefined {
