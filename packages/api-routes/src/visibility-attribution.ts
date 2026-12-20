@@ -25,9 +25,10 @@ export interface QueryAttribution {
 }
 
 /**
- * Build the current-query lookup every historical visibility reader uses
- * (visibility stats and its by-topic rows, visibility compare, the timeline,
- * the report-sweeps check), so they all attribute an answer the same way.
+ * Build the current-query lookup that visibility stats and its by-topic rows,
+ * visibility compare, the timeline and snapshot diff, the report-sweeps check,
+ * and a run's answers in run detail and the setup read
+ * (`createRemovedQueryResolver`) share, so they attribute an answer the same way.
  */
 export function buildQueryAttribution(projectQueries: readonly CurrentQuery[]): QueryAttribution {
   const byId = new Map<string, CurrentQuery>()
