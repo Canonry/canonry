@@ -20,6 +20,7 @@ import { readClaims } from './proofs/reads.mjs'
 import { referralClaims } from './proofs/referrals.mjs'
 import { proveEquivalences } from './proofs/smt.mjs'
 import { rules } from './proofs/rules.mjs'
+import { streakProof } from './proofs/streak.mjs'
 import { trafficCursorClaims } from './proofs/traffic-cursors.mjs'
 import { trafficPathClaims } from './proofs/traffic-paths.mjs'
 import { translate } from './proofs/translate.mjs'
@@ -45,9 +46,10 @@ try {
   execFileSync(process.execPath, [compiler, 'gen', '--backend=dafny', 'rules.ts'], {
     cwd, stdio: 'inherit', env: { ...process.env, LSC_RUN_LOG: 'false' },
   })
-  const histories = [aggregationProof(), locationHistoryProof(), metricsProof(), modelHistoryProof()].join('\n')
+  const histories = [aggregationProof(), locationHistoryProof(), metricsProof(), modelHistoryProof(), streakProof()].join('\n')
   const inductive = ['CitationHistories', 'IndependentSignals', 'QueryHistories', 'ConsecutiveRuns', 'RunReduction', 'DuplicateAnswers', 'QueryTotals', 'MapReduction', 'GaugeInputs',
     'TimelineBaselines', 'TimelinePoints', 'TimelineScopes', 'ModelBaselines', 'ModelChanges',
+    'StreakPrefixes', 'CitationStreak', 'MentionStreak',
     'ObservedQueryTotals', 'ObservedClassTotals', 'HistoryCoverage', 'HistoryCounts', 'HistoryRates',
   ]
   for (const name of inductive) {

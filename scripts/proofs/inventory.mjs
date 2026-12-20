@@ -26,6 +26,8 @@ register(dashboardModeRules, 'dashboard')
 register([{ file: 'packages/intelligence/src/provider-trends.ts', name: 'providerKey' }], 'model-key')
 register([{ file: 'apps/web/src/contexts/account-context.tsx', name: 'accountStateForApiKey' }], 'jsx')
 register([
+  { file: 'apps/web/src/build-dashboard.ts', name: 'computeStreak' },
+  { file: 'apps/web/src/build-dashboard.ts', name: 'computeVisibilityStreak' },
   { file: 'packages/contracts/src/models.ts', name: 'changedModels' },
   { file: 'packages/contracts/src/query-counts.ts', name: 'summarizeObservedQueryCounts' },
   { file: 'packages/contracts/src/query-counts.ts', name: 'summarizeObservedQueryCountsByClass' },
