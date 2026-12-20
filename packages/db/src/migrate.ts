@@ -6243,6 +6243,19 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
        BEGIN SELECT RAISE(ABORT, 'Sentiment result requires a work item'); END`,
     ],
   },
+  {
+    version: 241,
+    name: 'require-site-crawl-request-run',
+    // A missing run must not detach the request from its project/run pair.
+    statements: [
+      `CREATE TRIGGER IF NOT EXISTS site_crawl_requests_require_run_insert
+       BEFORE INSERT ON site_crawl_run_requests WHEN NEW.run_id IS NULL
+       BEGIN SELECT RAISE(ABORT, 'Site crawl request requires a run'); END`,
+      `CREATE TRIGGER IF NOT EXISTS site_crawl_requests_require_run_update
+       BEFORE UPDATE ON site_crawl_run_requests WHEN NEW.run_id IS NULL
+       BEGIN SELECT RAISE(ABORT, 'Site crawl request requires a run'); END`,
+    ],
+  },
 ]
 
 function sqlJsonStringArrayText(expr: string): string {

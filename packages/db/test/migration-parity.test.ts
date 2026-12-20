@@ -101,8 +101,10 @@ test('a fresh migration records each version, checkpoints the WAL and creates th
         if (fields.includes('project_id') && ref.columns.every(c => c.name === 'project_id' || c.notNull)) {
           for (const field of fields) {
             if (field === 'project_id') continue
-            // Migration 240 enforces this one via triggers at the write boundary.
+            // The persistence suites exercise the insert and update
+            // guards on these two legacy TEXT primary keys (v240–241).
             if (name === 'sentiment_results' && field === 'work_item_id') continue
+            if (name === 'site_crawl_run_requests' && field === 'run_id') continue
             expect.soft(actualColumns.find(c => c.name === field)?.required, `${name}.${field}`).toBe(1)
           }
         }

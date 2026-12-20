@@ -109,6 +109,16 @@ test('crawl rows cannot mix projects, runs, or attempts', () => {
     INSERT INTO site_crawl_run_requests (run_id, project_id, identity_key, effective_options, created_at)
     VALUES ('run-a', 'project-a', '[1,null,5000,250000,null,false]', '{"schemaVersion":1}', ${NOW})
   `)
+  expect(db.$client.prepare('UPDATE site_crawl_run_requests SET run_id = run_id').run().changes).toBe(1)
+  for (const statement of [
+    'INSERT INTO site_crawl_run_requests (project_id, identity_key, effective_options, created_at) SELECT project_id, identity_key, effective_options, created_at FROM site_crawl_run_requests',
+    'UPDATE site_crawl_run_requests SET run_id = NULL',
+  ]) {
+    expect.soft(() => db.$client.exec(statement)).toThrowError(expect.objectContaining({
+      code: 'SQLITE_CONSTRAINT_TRIGGER',
+      message: 'Site crawl request requires a run',
+    }))
+  }
   expect(() => db.run(sql`
     INSERT INTO site_crawl_run_requests (run_id, project_id, identity_key, effective_options, created_at)
     VALUES ('run-b', 'project-a', 'wrong-project', '{}', ${NOW})
