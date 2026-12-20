@@ -233,7 +233,7 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
           reason: 'legacy-mcp-resume', kind,
         })
       }
-      const timing = previewScheduleTiming({ preset, cron, recurrence, timezone }, { requireFuture: enabledBool })
+      const timing = previewScheduleTiming({ preset, cron, recurrence, timezone }, { requireFuture: enabledBool, storedCron: existing?.cronExpr })
       const { cronExpr } = timing
       const nextRunAt = enabledBool ? timing.nextRunAt : null
       const now = nextScheduleUpdatedAt(existing?.updatedAt)

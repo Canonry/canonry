@@ -50,6 +50,7 @@ test('validateCron accepts standard 5-field cron', () => {
   expect(validateCron('0 0 1 1 0')).toBe(true)
   expect(validateCron('0 6,18 * * *')).toBe(true)
   expect(validateCron('0 6 * * 1-5')).toBe(true)
+  expect(validateCron('05,15-45/10 22-6/2 15W 01,12 1#5,5L')).toBe(true)
 })
 
 test('validateCron rejects invalid cron expressions', () => {
@@ -57,6 +58,13 @@ test('validateCron rejects invalid cron expressions', () => {
   expect(validateCron('* * *')).toBe(false)
   expect(validateCron('60 * * * *')).toBe(false)
   expect(validateCron('* 25 * * *')).toBe(false)
+  expect(['1e2', '1-2.5', '*/2junk', '0,+2', '*/0', '5/15', '1#2'].filter(field => validateCron(`${field} * * * *`))).toEqual([])
+  const cron = '*/2junk * * * *'
+  const timing = { cron, timezone: 'UTC' }
+  expect(() => previewScheduleTiming(timing, { requireFuture: false, storedCron: '*/2 * * * *' }))
+    .toThrow(expect.objectContaining({ code: 'VALIDATION_ERROR', details: expect.objectContaining({ reason: 'cron-unreadable', field: 'minute' }) }))
+  expect(previewScheduleTiming(timing, { requireFuture: false, storedCron: cron }).nextRunAt).toBeNull()
+  expect(() => previewScheduleTiming(timing, { storedCron: cron })).toThrow(expect.objectContaining({ code: 'VALIDATION_ERROR' }))
 })
 
 // --- isValidTimezone ---
