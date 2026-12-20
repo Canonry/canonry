@@ -170,7 +170,10 @@ describe('citation transitions require measured evidence', () => {
   it('tracks multiple rival sources on the same answer and excludes stable and untracked domains', () => {
     const pair = { query: 'roofers', provider: 'gemini', cited: false }
     const previous = run('r1', [{ ...pair, citedCompetitorDomains: ['prior.com', 'lost.com'] }])
-    const current = run('r2', [{ ...pair, citedCompetitorDomains: ['prior.com', 'rival-a.com', 'untracked.com', 'rival-b.com'] }])
+    const current = run('r2', [
+      { ...pair, citedCompetitorDomains: ['prior.com', 'rival-a.com', 'untracked.com', 'rival-b.com'] },
+      { ...pair, provider: 'local', cited: null, citedCompetitorDomains: ['lost.com'] },
+    ])
     const tracked = { trackedCompetitors: ['prior.com', 'rival-a.com', 'rival-b.com', 'lost.com'] }
 
     expect(detectCompetitorGains(current, previous, { trackedCompetitors: [] })).toEqual([])

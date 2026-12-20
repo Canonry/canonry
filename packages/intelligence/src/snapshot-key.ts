@@ -51,7 +51,12 @@ function gainedCitation(observed: boolean, previouslyCited: boolean, current: bo
  */
 export function oneSnapshotPerKey(snapshots: readonly Snapshot[]): Snapshot[] {
   const byKey = new Map<string, Snapshot>()
-  for (const snap of snapshots) {
+  for (const row of snapshots) {
+    // A legacy row without a source measurement can still carry stale
+    // domains. Never attach them to a measured sibling during a merge.
+    const snap = row.cited === null && (row.citedDomains || row.citedCompetitorDomains || row.citationUrl)
+      ? { ...row, citedDomains: undefined, citedCompetitorDomains: undefined, citationUrl: undefined }
+      : row
     const key = snapshotKey(snap)
     const first = byKey.get(key)
     if (!first) {
