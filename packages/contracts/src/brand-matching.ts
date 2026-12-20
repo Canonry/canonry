@@ -18,9 +18,20 @@
  *
  * A SHORT KEY THAT ENDS A HYPHENATED WORD COUNTS ONLY IN CAPITALS. A hyphen
  * breaks words, so `follow-ups` holds the word `ups`: an everyday word, not
- * UPS. Written `follow-UPS`, it is the brand. A short key standing alone or
- * opening a hyphenated word (`UPS-branded`, `ups-and-downs`) matches in any
- * case, as longer keys do anywhere.
+ * UPS. Written `follow-UPS`, it is the brand. Only the END needs capitals: a
+ * short key standing alone, opening a hyphenated word (`UPS-branded`,
+ * `ups-and-downs`) or inside one (`Hyundai-Kia-Genesis`, `pre-ups-era`)
+ * matches in any case, as longer keys do anywhere. A hyphen is ONE character
+ * between two words, `-` or `‐`. Two or more (`--`, `---`, `->`) are a dash
+ * or an arrow, so the word after them stands alone: `pick--Kia--has` and
+ * `Hyundai->Kia` name Kia in any case.
+ *
+ * THE CAPITALS RULE IS FOR ANSWER PROSE. Names compared with names ignore it
+ * (`textContainsAnyBrandAliasInAnyCase`): a competitor's `Kia` covers the name
+ * `Hyundai-Kia` however either is written. A query is read case-free
+ * (`prepareQueryMatchText`), as its identity is, so in a query a short key at
+ * the end of a hyphenated word never counts: neither `fedex-ups rates` nor
+ * `FedEx-UPS rates` names UPS.
  *
  * A FIXED LOCALE, deliberately. `undefined` resolves to whatever the host is
  * set to, which makes a KPI depend on the machine that computed it: the same
@@ -133,9 +144,12 @@ interface WordRuns {
   /** Where each run starts in the normalized text; it ends `words[i].length` later. */
   readonly starts: readonly number[]
   /**
-   * The runs that end a hyphenated word: tight to the run before, with a
-   * hyphen between them (`ups` in `follow-ups`). A short key starting at one
-   * counts only in capitals.
+   * The runs a hyphen joins to the run before: tight to it, with one `-` or
+   * `‐` and nothing else between them (`ups` in `follow-ups`; `kia` and
+   * `genesis` in `hyundai-kia-genesis`). A dash or an arrow (`--`, `->`) joins
+   * nothing. A short key that starts at one of these runs and ends the
+   * hyphenated word, with no hyphen joining the run after it, needs capitals
+   * (`keyCounts`).
    */
   readonly hyphenTails: ReadonlySet<number>
 }
@@ -347,8 +361,13 @@ function capitalsOfRuns(written: readonly string[]): InCapitals {
  * Whether `candidate`, the words `start` to `end` of one walk step joined,
  * counts as a match: it is a compiled key, and a key shorter than
  * `SHORT_KEY_LENGTH` spans only tight joins (`loose` is false) and, where it
- * ends a hyphenated word, is written in capitals (`inCapitals` reads the
- * runs' case). Every walk below asks this, so they agree.
+ * ends a hyphenated word (a hyphen joins run `start` to the run before, and
+ * none joins the run after `end`), is written in capitals. Every walk below
+ * asks this, so they agree. `inCapitals` is the walk's reading of case: in
+ * place over a prepared answer (`capitalsInPlace`), over the runs as written
+ * (`aliasOccurrencesAsWritten`), always yes for names compared with names
+ * (`textContainsAnyBrandAliasInAnyCase`), and always no for a query
+ * (`prepareQueryMatchText`).
  */
 function keyCounts(
   matcher: BrandAliasMatcher,
