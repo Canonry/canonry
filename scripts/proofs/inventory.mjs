@@ -1,7 +1,11 @@
-import { queryModel } from './url-query.mjs'
 // Count every executable JS/TS body in product sources, including callbacks,
 // generated code and methods. A registered decision is not a proof of its
 // callers. Database and transport fragments are deliberately counted separately.
+import { aliasSites } from './alias-conflict.mjs'
+import { autoAliasSites } from './auto-alias.mjs'
+import { gaGroupingSites } from './ga-grouping.mjs'
+import { socialSites } from './social-identity.mjs'
+import { queryModel } from './url-query.mjs'
 import assert from 'node:assert/strict'
 import { globSync } from 'node:fs'
 import { resolve, sep } from 'node:path'
@@ -99,6 +103,8 @@ register([
 const { clients, operations, callbacks } = verifyClient()
 const bindings = new Map()
 for (const [model, sites] of [
+  ['alias-conflict', aliasSites()], ['auto-alias', autoAliasSites()],
+  ['ga-grouping', gaGroupingSites()], ['social-identity', socialSites()],
   ['url-query', queryModel().sites],
   ['sdk-cache', cacheBindings(operations)], ['schema', schemaProof().sites], ['client-inputs', callbacks],
   ['web-request', webBindings(operations)], ['transaction', transactionSites()],

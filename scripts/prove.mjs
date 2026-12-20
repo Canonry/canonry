@@ -58,6 +58,10 @@ import { transitionProof } from './proofs/transitions.mjs'
 import { trafficPathClaims } from './proofs/traffic-paths.mjs'
 import { wordpressWindowProof, wordpressWindowLemmas } from './proofs/wordpress-window.mjs'
 import { wordpressClaims } from './proofs/wordpress.mjs'
+import { aliasLemmas, aliasProof } from './proofs/alias-conflict.mjs'
+import { autoAliasClaims } from './proofs/auto-alias.mjs'
+import { gaGroupingLemmas, gaGroupingProof } from './proofs/ga-grouping.mjs'
+import { socialClaims, socialLemmas, socialProof } from './proofs/social-identity.mjs'
 import { queryModel } from './proofs/url-query.mjs'
 import { translate } from './proofs/translate.mjs'
 
@@ -81,7 +85,7 @@ const { program, claims, exits } = await withProofParser(async () => {
   const claims = [
     ...apiWindowClaims(), ...responseClaims(), ...webErrorClaims(), ...extraContractClaims(), ...webExtraClaims(),
     ...contentClaims(), ...dashboardModeClaims(), ...dictionaryClaims(), ...dispatchClaims(), ...domClaims(), ...domainClaims(), ...exactSumClaims(), ...mismatchClaims(), ...modelKeyClaims(), ...numberClaims(), ...orderClaims(), ...refinements,
-    ...queryModel().claims, ...readClaims(), ...referralClaims(), ...sweepOrderClaims(), ...trafficPathClaims(), ...trafficCursorClaims(), ...wordpressClaims(),
+    ...autoAliasClaims(), ...socialClaims(), ...queryModel().claims, ...readClaims(), ...referralClaims(), ...sweepOrderClaims(), ...trafficPathClaims(), ...trafficCursorClaims(), ...wordpressClaims(),
   ]
   return { program, claims, exits }
 })
@@ -111,11 +115,13 @@ function historyProgram() {
     readFileSync(new URL('./proofs/indexes.dfy', import.meta.url), 'utf8'),
     readFileSync(new URL('./proofs/array-folds.dfy', import.meta.url), 'utf8'),
     readFileSync(new URL('./proofs/url-query.dfy', import.meta.url), 'utf8'), queryModel().proof,
+    aliasProof(), gaGroupingProof(), socialProof(),
     exits.program, streamSizeProof(), planPresenceProof(), attributionProof(), modelEvidenceProof(),
     aggregationProof(), healthProof(), lexical.program, wordpressWindowProof(), locationHistoryProof(), metricsProof(), modelHistoryProof(),
     mentionProof(), movementProof(), providerTotalsProof(), slotProof(), streakProof(), transitionProof(), rivalProof(),
   ].join('\n')
   const inductive = [
+    ...aliasLemmas, ...gaGroupingLemmas, ...socialLemmas,
     'QueryRawPair', 'InsertQueryOrder', 'QueryRoundTrip', 'QueryIdempotent',
     'BatchRetry', 'IndexMembership', 'IndexCardinality', 'IndexFirstAppearance',
     'OrderedReduction<T>', 'ProjectionAppend', 'ExactReduction', 'FilteredLength', 'StreamByteLimits', 'PlanPresence',

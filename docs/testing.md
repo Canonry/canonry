@@ -121,6 +121,24 @@ With four or more CPUs the standalone Z3 batch overlaps LemmaScript and
 Dafny. Smaller hosts run the two checks in sequence. Dafny uses at most
 two workers. Both checks must succeed before verification continues.
 
+For GA acquisition the [grouping proof](../scripts/proofs/ga-grouping.dfy)
+checks dimension selection, deduplication, projection, and conservation of
+sessions over every finite filtered input, before paging. It binds the
+selected columns, sum, grouping and tie-breaks to the production query.
+The SQL check keeps repeated keys, fallback paths, filters and pagination.
+The proof assumes SQLite groups equal keys together and sums exactly.
+
+The [alias proofs](../scripts/proofs/alias-conflict.dfy) cover adjacent
+word matching, stored claims, collision handling, first spelling, blocked
+names and curated precedence. [Automatic detection](../scripts/proofs/auto-alias.mjs)
+checks evidence counts, unrounded admission and retention, business and
+place predicates and selection order. Text segmentation, domain extraction,
+affinity, case folding, message formatting and output caps remain runtime
+inputs. [Social attribution](../scripts/proofs/social-identity.dfy) checks
+platform and path selection, account comparisons and precedence of the
+longest matching source. URL parsing, regex matches and the reserved name
+lists are trusted inputs.
+
 The [query projection](../scripts/proofs/url-query.dfy) proves that both URL
 policies preserve the count and relative order of retained pairs for each
 key. Landing queries also sort by raw key. A second projection is a no-op.
