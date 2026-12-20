@@ -183,7 +183,7 @@ describe('GET /projects/:name/analytics/competitors', () => {
   it('withholds competitive shares for a mention-conditioned answer selection, including every model group', async () => {
     db.delete(querySnapshots).run()
     db.update(queries).set({ query: 'best homes in the city' }).run()
-    db.insert(querySnapshots).values(['Northwind and Rival are good.', 'Rival is good.'].map((answerText, index) => ({
+    db.insert(querySnapshots).values(['Northwind and Rival are good.', 'Rival is good.'].map((answerText, index): typeof querySnapshots.$inferInsert => ({
       id: `conditioned-${index}`, runId: 'run_normal', queryId: 'market-query', queryText: 'best homes in the city',
       provider: 'openai', model: 'model-one', citationState: 'not-cited', answerMentioned: index === 0,
       answerText, citedDomains: ['rival.example'], citedUrls: ['https://rival.example/listing'],
@@ -797,7 +797,7 @@ describe('GET /projects/:name/analytics/competitors', () => {
 
   it('caps ranked observed and other source rows deterministically without dropping pins', async () => {
     const ranked = Array.from({ length: 101 }, (_, index) => String(index).padStart(3, '0'))
-    db.insert(domainClassifications).values(ranked.map(index => ({
+    db.insert(domainClassifications).values(ranked.map((index): typeof domainClassifications.$inferInsert => ({
       id: crypto.randomUUID(),
       projectId: 'project_northwind',
       domain: `ranked-${index}.example`,

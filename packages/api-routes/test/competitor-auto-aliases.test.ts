@@ -31,8 +31,8 @@ async function startApp(anchors?: (provider: string, rawResponse: string | null)
   app.register(apiRoutes, {
     db,
     skipAuth: true,
-    onCompetitorAliasesChanged: (_id, name) => namesChanged.push(name),
-    onCompetitorAutoAliasRescan: (_id, name) => rescans.push(name),
+    onCompetitorAliasesChanged: (_id: string, name: string) => namesChanged.push(name),
+    onCompetitorAutoAliasRescan: (_id: string, name: string) => rescans.push(name),
     ...(anchors ? { competitorAnswerAnchors: anchors } : {}),
   })
   await app.ready()
@@ -259,8 +259,8 @@ describe('GET and POST /projects/:name/competitor-auto-aliases', () => {
     app.register(apiRoutes, {
       db,
       skipAuth: true,
-      onCompetitorAliasesChanged: (_id, name) => namesChanged.push(name),
-      runCompetitorAutoAliasPass: async (projectId) => {
+      onCompetitorAliasesChanged: (_id: string, name: string) => namesChanged.push(name),
+      runCompetitorAutoAliasPass: async (projectId: string) => {
         hostCalls.push(projectId)
         const { applyCompetitorAutoAliases } = await import('../src/competitor-auto-aliases.js')
         return applyCompetitorAutoAliases(db, projectId)

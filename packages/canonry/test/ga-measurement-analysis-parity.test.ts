@@ -33,6 +33,8 @@ const ANALYSIS: GaMeasurementAnalysisDto = {
     syncedAt: '2026-07-23T12:00:00.000Z',
     attributionScope: 'landing-page',
     hostAndPathFiltersApplied: true,
+    countedEvents: { configured: [], keyEventsEnabled: false, keyEvents: null, keyEventsError: null, ignoredKeyEvents: [] },
+    events: [],
     periods: [],
     channels: [],
     aiEngines: {
