@@ -1,3 +1,4 @@
+import { integerParameter } from './decimal-integer.js'
 import { z } from 'zod'
 import {
   competitorLandscapeScopeSchema,
@@ -8,10 +9,10 @@ import {
 
 export const competitorSuggestionsQuerySchema = z.object({
   window: metricsWindowSchema.optional(),
-  minAnswers: z.coerce.number().int().min(1).max(1000).optional(),
+  minAnswers: integerParameter(z.number().int().min(1).max(1000)).optional(),
   queryClass: z.enum(['non-brand', 'branded', 'all']).optional(),
   groupKey: z.string().trim().min(1).optional(),
-  limit: z.coerce.number().int().min(1).max(100).optional(),
+  limit: integerParameter(z.number().int().min(1).max(100)).optional(),
 }).strict()
 export type CompetitorSuggestionsQuery = z.infer<typeof competitorSuggestionsQuerySchema>
 

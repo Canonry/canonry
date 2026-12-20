@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { integerParameter } from './decimal-integer.js'
 import {
   googleAdsRawSnapshotDtoSchema,
   googleAdsRawSnapshotMetadataDtoSchema,
@@ -147,6 +148,11 @@ export type GoogleMarketingDisconnectResponse = z.infer<typeof googleMarketingDi
 
 /** Metadata-first paging keeps normal snapshot list reads bounded. */
 export const GOOGLE_MARKETING_STORED_SNAPSHOT_PAGE_MAX = 100
+
+export const googleMarketingSnapshotPageQuerySchema = z.object({
+  limit: integerParameter(z.number().int().min(1).max(GOOGLE_MARKETING_STORED_SNAPSHOT_PAGE_MAX)).optional(),
+  cursor: z.string().min(1).optional(),
+}).strict()
 
 export const googleAdsStoredSnapshotPageSchema = z.object({
   snapshots: z.array(googleAdsRawSnapshotMetadataDtoSchema).max(GOOGLE_MARKETING_STORED_SNAPSHOT_PAGE_MAX),
