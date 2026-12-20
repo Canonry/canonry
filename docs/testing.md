@@ -117,6 +117,12 @@ another platform, set `DAFNY_PATH` to an installed Dafny 4.11.0 executable.
 If its sibling `z3/bin` directory lacks the bundled solver, set `Z3_PATH` to
 the Z3 4.14.1 executable.
 
+The [dashboard proofs](../scripts/proofs/dom.mjs) follow the rendered JSX
+disabled conditions through the shared write button and native button. Each
+Boolean input is an independent observation at render time. Native browser
+behavior, click handlers, re-render timing and server authorization remain
+separate concerns.
+
 The [HTTP catalog check](../scripts/proofs/catalog.mjs) enumerates every
 OpenAPI operation, checks its SDK method and route template (excluding event
 streams), and verifies that overlapping templates agree on access. It assumes
