@@ -342,12 +342,20 @@ describe('GET /projects/:name/setup', () => {
     answer('check', 'generic-b', 'openai', false, 'Northstar has local staff.')
     // Removing the query clears its answer's link; adding it back makes a new row.
     const route = '/api/v1/projects/northstar/queries'
-    expect((await app.inject({ method: 'DELETE', url: route, payload: { queries: ['find a local service'] } })).statusCode).toBeLessThan(300)
-    expect((await app.inject({ method: 'POST', url: route, payload: { queries: ['find a local service'] } })).statusCode).toBeLessThan(300)
-    expect(db.select({ id: queries.id }).from(queries).where(eq(queries.query, 'find a local service')).get()?.id).not.toBe('generic-b')
+    expect((await app.inject({ method: 'DELETE', url: route, payload: { queries: ['find a local service'] } })).statusCode).toBe(200)
+    expect((await app.inject({ method: 'POST', url: route, payload: { queries: ['find a local service'] } })).statusCode).toBe(200)
+    const readdedId = db.select({ id: queries.id }).from(queries).where(eq(queries.query, 'find a local service')).get()?.id
+    expect(readdedId).toEqual(expect.any(String))
+    expect(readdedId).not.toBe('generic-b')
+    expect(db.select({ queryId: querySnapshots.queryId }).from(querySnapshots).where(eq(querySnapshots.queryText, 'find a local service')).get()?.queryId).toBeNull()
 
     const result = (await setup()).tracks.aiVisibility.result
     expect(result?.queryCounts).toEqual({ totalQueries: 2, citedQueries: 1, mentionedQueries: 2, citationNotMeasuredQueries: 0 })
+    expect(result?.queryCountsByClass).toEqual({
+      nonBrand: { totalQueries: 2, citedQueries: 1, mentionedQueries: 2, citationNotMeasuredQueries: 0 },
+      branded: { totalQueries: 0, citedQueries: 0, mentionedQueries: 0, citationNotMeasuredQueries: 0 },
+      unclassifiedQueries: 0,
+    })
     const detail = (await app.inject({ method: 'GET', url: '/api/v1/runs/check' })).json<RunDetailDto>()
     expect({ queryCounts: detail.queryCounts, queryCountsByClass: detail.queryCountsByClass }).toEqual({
       queryCounts: result?.queryCounts,

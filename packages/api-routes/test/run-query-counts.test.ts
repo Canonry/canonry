@@ -140,12 +140,12 @@ describe('GET /runs/:id observed query counts', () => {
   it('withholds the whole count when a deleted query leaves an unattributable historical answer', async () => {
     seedRun('historical')
     seedSnapshot({ id: 'retained', runId: 'historical', queryId: 'first', citationState: CitationStates.cited, answerMentioned: true })
-    // Its stored text matches no query this project tracks, so nothing can
-    // claim it; another project's query with that text does not count.
-    seedSnapshot({ id: 'orphan', runId: 'historical', queryId: 'second', queryText: 'retired query', citationState: CitationStates.cited, answerMentioned: true })
+    // This project no longer tracks its stored text, so nothing can claim it;
+    // another project's query with that text does not count.
+    seedSnapshot({ id: 'orphan', runId: 'historical', queryId: 'second', queryText: 'second query', citationState: CitationStates.cited, answerMentioned: true })
     db.delete(queries).where(eq(queries.id, 'second')).run()
     seedProject('other-project')
-    seedQuery('retired', 'other-project')
+    db.insert(queries).values({ id: 'other-second', projectId: 'other-project', query: 'second query', createdAt: NOW }).run()
 
     const response = await app.inject({ method: 'GET', url: '/api/v1/runs/historical' })
     expect(response.statusCode).toBe(200)
@@ -163,8 +163,8 @@ describe('GET /runs/:id observed query counts', () => {
     seedSnapshot({ id: 'readded', runId: 'before-readd', queryId: 'second', queryText: 'second query', citationState: CitationStates['not-cited'], answerMentioned: true })
     // Removing the query clears the answer's link; adding it back makes a new row.
     const route = '/api/v1/projects/counts-project/queries'
-    expect((await app.inject({ method: 'DELETE', url: route, payload: { queries: ['second query'] } })).statusCode).toBeLessThan(300)
-    expect((await app.inject({ method: 'POST', url: route, payload: { queries: ['second query'] } })).statusCode).toBeLessThan(300)
+    expect((await app.inject({ method: 'DELETE', url: route, payload: { queries: ['second query'] } })).statusCode).toBe(200)
+    expect((await app.inject({ method: 'POST', url: route, payload: { queries: ['second query'] } })).statusCode).toBe(200)
     const readdedId = db.select({ id: queries.id }).from(queries).where(eq(queries.query, 'second query')).get()?.id
     expect(readdedId).toBeTruthy()
     expect(readdedId).not.toBe('second')
@@ -180,10 +180,11 @@ describe('GET /runs/:id observed query counts', () => {
 
   it('counts an answer to a removed spelling of a tracked query as that query, once', async () => {
     seedRun('case-variant')
+    // A second spelling of `first query`, tracked beside it, answered and then removed.
+    db.insert(queries).values({ id: 'first-variant', projectId: 'counts-project', query: 'First Query', createdAt: NOW }).run()
     seedSnapshot({ id: 'tracked', runId: 'case-variant', queryId: 'first', queryText: 'first query', citationState: CitationStates.cited, answerMentioned: true })
-    // A query that differed from a tracked one only in case, then removed.
-    seedSnapshot({ id: 'variant', runId: 'case-variant', queryId: 'second', queryText: 'First Query', citationState: CitationStates['not-cited'], answerMentioned: false })
-    db.delete(queries).where(eq(queries.id, 'second')).run()
+    seedSnapshot({ id: 'variant', runId: 'case-variant', queryId: 'first-variant', queryText: 'First Query', citationState: CitationStates['not-cited'], answerMentioned: false })
+    db.delete(queries).where(eq(queries.id, 'first-variant')).run()
 
     const body = (await app.inject({ method: 'GET', url: '/api/v1/runs/case-variant' })).json<RunDetailDto>()
     expect(body.snapshots?.map(snapshot => [snapshot.id, snapshot.queryId, snapshot.query]).sort()).toEqual([
@@ -223,6 +224,25 @@ describe('GET /runs/:id query counts by class', () => {
     const body = (await app.inject({ method: 'GET', url: '/api/v1/runs/advanced-classified' })).json<RunDetailDto>()
     expect(body.queryCounts).toEqual(counts(3, 2, 2, 0))
     expect(body.queryCountsByClass).toEqual({ nonBrand: counts(1, 1, 1, 0), branded: counts(1, 0, 1, 0), unclassifiedQueries: 1 })
+  })
+
+  it('counts an Advanced answer whose query was removed and added back, unclassified until a plan assigns the new row', async () => {
+    seedRun('advanced-readded', true)
+    db.insert(measurementPlans).values({ projectId: 'counts-project', activeVersionId: 'frozen-version', createdAt: NOW, updatedAt: NOW }).run()
+    seedSnapshot({ id: 'first-answer', runId: 'advanced-readded', queryId: 'first', queryText: 'first query', citationState: CitationStates.cited, answerMentioned: true })
+    seedSnapshot({ id: 'second-answer', runId: 'advanced-readded', queryId: 'second', queryText: 'second query', citationState: CitationStates['not-cited'], answerMentioned: true })
+    // The plan stores `second` as branded. Its answer loses that link, and the
+    // same text added back is a new row the plan never assigned.
+    db.delete(queries).where(eq(queries.id, 'second')).run()
+    db.insert(queries).values({ id: 'second-again', projectId: 'counts-project', query: 'second query', createdAt: NOW }).run()
+
+    const body = (await app.inject({ method: 'GET', url: '/api/v1/runs/advanced-readded' })).json<RunDetailDto>()
+    expect(body.snapshots?.map(snapshot => [snapshot.id, snapshot.queryId, snapshot.query]).sort()).toEqual([
+      ['first-answer', 'first', 'first query'],
+      ['second-answer', 'second-again', 'second query'],
+    ])
+    expect(body.queryCounts).toEqual(counts(2, 1, 2, 0))
+    expect(body.queryCountsByClass).toEqual({ nonBrand: counts(1, 1, 1, 0), branded: counts(0, 0, 0, 0), unclassifiedQueries: 1 })
   })
 
   it('is null, never non-brand, when the project has no usable brand name', async () => {
