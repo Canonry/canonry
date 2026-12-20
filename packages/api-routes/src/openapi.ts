@@ -439,6 +439,13 @@ const locationQueryParameter: OpenApiParameter = {
   schema: stringSchema,
 }
 
+const excludeBacklinkCrawlersParameter: OpenApiParameter = {
+  name: 'excludeCrawlers',
+  in: 'query',
+  description: 'Set to "1", "true" or "yes" to exclude crawler and proxy hosts from linking domains and totals.',
+  schema: stringSchema,
+}
+
 const scheduleKindQueryParameter: OpenApiParameter = {
   name: 'kind',
   in: 'query',
@@ -4062,7 +4069,13 @@ const routeCatalog: OpenApiOperation[] = [
     summary: 'Create or update a schedule',
     description: 'Provide exactly one of preset, cron, or recurrence. Calendar recurrence repeats every N local calendar days from startDate at time in the IANA timezone; it retains the anchor across daylight-saving changes. Omit enabled to keep the state of an existing refresh. A new integration schedule takes over its job from data-refresh while enabled. Pre-upgrade GBP and ChatGPT Ads pairs keep both times.',
     tags: ['schedules'],
-    parameters: [nameParameter, scheduleKindQueryParameter],
+    parameters: [
+      nameParameter, scheduleKindQueryParameter,
+      {
+        name: INTEGRATION_SCHEDULES_HEADER, in: 'header', required: false, schema: stringSchema,
+        description: 'MCP adapters that preserve explicit schedule enablement send "true" to support resuming a paused refresh.',
+      },
+    ],
     requestBody: {
       required: true,
       content: {
@@ -9015,6 +9028,7 @@ const routeCatalog: OpenApiOperation[] = [
     tags: ['backlinks'],
     parameters: [
       nameParameter,
+      excludeBacklinkCrawlersParameter,
       { name: 'release', in: 'query', description: 'Release id filter.', schema: stringSchema },
       { name: 'source', in: 'query', description: 'Stored source. Common Crawl is active; bing-webmaster is historical-only.', schema: stringSchema },
     ],
@@ -9032,6 +9046,7 @@ const routeCatalog: OpenApiOperation[] = [
     tags: ['backlinks'],
     parameters: [
       nameParameter,
+      excludeBacklinkCrawlersParameter,
       { name: 'release', in: 'query', description: 'Release id filter.', schema: stringSchema },
       { name: 'limit', in: 'query', description: 'Max results (1-500).', schema: stringSchema },
       { name: 'offset', in: 'query', description: 'Pagination offset.', schema: stringSchema },
@@ -9065,7 +9080,7 @@ const routeCatalog: OpenApiOperation[] = [
     tags: ['backlinks'],
     parameters: [
       nameParameter,
-      { name: 'excludeCrawlers', in: 'query', description: 'When "1"/"true", count linking domains excluding crawler/proxy hosts (matches the dashboard). Default off.', schema: stringSchema },
+      excludeBacklinkCrawlersParameter,
     ],
     responses: {
       200: jsonResponse('Per-source availability returned.', 'BacklinkSourcesResponse'),

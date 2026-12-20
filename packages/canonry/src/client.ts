@@ -6403,7 +6403,7 @@ export class ApiClient {
       getApiV1ProjectsByNameBacklinksSources({
         client: this.heyClient,
         path: { name: project },
-        query: { excludeCrawlers: opts.excludeCrawlers ? '1' : undefined } as never,
+        query: { excludeCrawlers: opts.excludeCrawlers ? '1' : undefined },
       }),
     )
   }
@@ -6420,7 +6420,7 @@ export class ApiClient {
           release: opts.release,
           excludeCrawlers: opts.excludeCrawlers ? '1' : undefined,
           source: opts.source,
-        } as never,
+        },
       }),
     )
   }
@@ -6434,12 +6434,12 @@ export class ApiClient {
         client: this.heyClient,
         path: { name: project },
         query: {
-          limit: opts.limit,
-          offset: opts.offset,
+          limit: opts.limit?.toString(),
+          offset: opts.offset?.toString(),
           release: opts.release,
           excludeCrawlers: opts.excludeCrawlers ? '1' : undefined,
           source: opts.source,
-        } as never,
+        },
       }),
     )
   }

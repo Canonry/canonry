@@ -35990,6 +35990,12 @@ export type PutApiV1ProjectsByNameScheduleData = {
          */
         expectedUpdatedAt?: string | null;
     };
+    headers?: {
+        /**
+         * MCP adapters that preserve explicit schedule enablement send "true" to support resuming a paused refresh.
+         */
+        'x-canonry-integration-schedules'?: string;
+    };
     path: {
         /**
          * Project name.
@@ -47708,6 +47714,10 @@ export type GetApiV1ProjectsByNameBacklinksSummaryData = {
     };
     query?: {
         /**
+         * Set to "1", "true" or "yes" to exclude crawler and proxy hosts from linking domains and totals.
+         */
+        excludeCrawlers?: string;
+        /**
          * Release id filter.
          */
         release?: string;
@@ -47746,6 +47756,10 @@ export type GetApiV1ProjectsByNameBacklinksDomainsData = {
         name: string;
     };
     query?: {
+        /**
+         * Set to "1", "true" or "yes" to exclude crawler and proxy hosts from linking domains and totals.
+         */
+        excludeCrawlers?: string;
         /**
          * Release id filter.
          */
@@ -47829,7 +47843,7 @@ export type GetApiV1ProjectsByNameBacklinksSourcesData = {
     };
     query?: {
         /**
-         * When "1"/"true", count linking domains excluding crawler/proxy hosts (matches the dashboard). Default off.
+         * Set to "1", "true" or "yes" to exclude crawler and proxy hosts from linking domains and totals.
          */
         excludeCrawlers?: string;
     };
