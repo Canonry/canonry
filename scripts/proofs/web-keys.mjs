@@ -8,7 +8,7 @@ import { posix } from 'node:path'
 import * as ts from 'typescript/ast'
 import * as keys from '../../packages/api-client-generated/src/react-query.ts'
 import {
-  PROJECT_QUERY_DOMAINS, invalidateProjectQueryDomain, invalidateQueryTrackingPublication,
+  PROJECT_QUERY_DOMAINS, invalidateProjectQueryDomain, invalidateQueryTrackingPublication, refreshQueriesAfterWrite,
 } from '../../apps/web/src/queries/query-invalidation.ts'
 import { document } from './document.mjs'
 import { proofSources } from './sources.mjs'
@@ -61,6 +61,7 @@ function verifyInvalidations() {
       }
     }
   }
+  verifyWriteFilters(reads, projectName)
   const check = (label, match, expected) => {
     let hits = 0
     for (const read of reads) {
@@ -88,12 +89,83 @@ function verifyInvalidations() {
       || resource?.startsWith('measurement-') === true))
 }
 
-// Bind the two checked actions and only the actual predicates supplied to
-// invalidateQueries. Other callbacks in the same file are separate decisions.
+// Given an empty identity cache and canonical project names, compare the
+// project, launch and Aero filters against every non-stream GET. No cached
+// response or alias is assumed. Only mounted reads may be cancelled.
+function verifyWriteFilters(reads, projectName) {
+  const global = new Set(['projects', 'runs', 'history', 'notifications/events'].map(path => '/api/v1/' + path))
+  const launch = new Set(['', 'overview', 'runs', 'run-preview', 'agent-readiness/runs', 'timeline',
+    'seo/overview', 'seo/runs', 'seo/status'])
+  for (const event of ['queries', 'runs', 'agent/conversations']) {
+    assert.ok(document.paths['/api/v1/projects/{name}/' + event].post)
+    const effects = []
+    const url = 'https://dashboard.invalid/canonry/api/v1/projects/' + encodeURIComponent(projectName) + '/' + event
+    refreshQueriesAfterWrite({
+      getQueryCache: () => ({ getAll: () => [] }),
+      cancelQueries: filters => effects.push(['cancel', filters]),
+      invalidateQueries: filters => effects.push(['invalidate', filters]),
+    }, new Request(url, { method: 'POST' }), {})
+    const match = effects[0]?.[1].predicate
+    assert.equal(typeof match, 'function')
+    assert.deepEqual(effects, [
+      ['cancel', { predicate: match, type: 'active' }],
+      ['invalidate', { predicate: match }],
+    ])
+    let hits = 0
+    for (const { url: path, resource, owner, queryKey } of reads) {
+      const owned = resource !== undefined && owner === projectName
+      const expected = event === 'agent/conversations'
+        ? owned && resource.startsWith('agent/')
+        : global.has(path) || (owned && (event === 'queries' || launch.has(resource)))
+      if (expected) hits++
+      assert.equal(match({ queryKey, state: {} }), expected, event + ' → ' + path)
+    }
+    assert.ok(hits > 0)
+  }
+}
+
+// Bind only the checked project branch of the post-write predicate and its
+// local filters. The identity scan and project deletion remain uncounted.
+function invoked(tree, fn, ids) {
+  const calls = new Set(ids)
+  for (const id of calls) assert.equal(declarations(tree).get(id), 1, id)
+  function visit(node) {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) calls.delete(node.expression.text)
+    node.forEachChild(visit)
+  }
+  visit(fn.body)
+  assert.deepEqual([...calls], [])
+}
+
 function invalidationSites() {
   const sites = []
   const pending = new Set([invalidateProjectQueryDomain.name, invalidateQueryTrackingPublication.name])
   for (const { tree } of proofSources([{ file: invalidation }])) {
+    const bind = node => sites.push({ file: invalidation, start: node.getStart(tree) })
+    const find = id => tree.statements.find(n => ts.isFunctionDeclaration(n) && n.name?.text === id)
+    const write = find(refreshQueriesAfterWrite.name)
+    const locals = new Map()
+    for (const stmt of write.body.statements) {
+      if (!ts.isVariableStatement(stmt)) continue
+      for (const local of stmt.declarationList.declarations) locals.set(local.name.text, local.initializer)
+    }
+    const end = write.body.statements.at(-1)
+    assert.ok(ts.isExpressionStatement(end) && ts.isVoidExpression(end.expression))
+    const [options] = method(end.expression.expression, name(write.parameters[0].name), 'invalidateQueries', 1)
+    assert.ok(ts.isObjectLiteralExpression(options) && options.properties.length === 1)
+    const [field] = options.properties
+    assert.ok(ts.isShorthandPropertyAssignment(field) && name(field.name) === 'predicate')
+    const choice = locals.get('predicate')
+    assert.ok(ts.isConditionalExpression(choice) && name(choice.condition) === 'projectName' && ts.isArrowFunction(choice.whenTrue))
+    const filters = ['isProjectRead', 'isGlobalRead', 'isRunStateRead']
+    invoked(tree, choice.whenTrue, filters)
+    bind(choice.whenTrue)
+    for (const id of filters) {
+      assert.ok(ts.isArrowFunction(locals.get(id)))
+      bind(locals.get(id))
+    }
+    invoked(tree, locals.get('isProjectRead'), ['isAeroQueryId'])
+    bind(find('isAeroQueryId'))
     for (const fn of tree.statements) {
       if (!ts.isFunctionDeclaration(fn) || !pending.delete(fn.name?.text)) continue
       const result = fn.body.statements.at(-1)
@@ -104,7 +176,8 @@ function invalidationSites() {
       assert.ok(ts.isObjectLiteralExpression(options) && options.properties.length === 1)
       const [field] = options.properties
       assert.ok(ts.isPropertyAssignment(field) && name(field.name) === 'predicate' && ts.isArrowFunction(field.initializer))
-      for (const node of [fn, field.initializer]) sites.push({ file: invalidation, start: node.getStart(tree) })
+      bind(fn)
+      bind(field.initializer)
     }
   }
   assert.equal(pending.size, 0)
