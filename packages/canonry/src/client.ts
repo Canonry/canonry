@@ -1772,7 +1772,7 @@ export class ApiClient {
         code: error?.code ?? 'API_ERROR',
         message: error?.message ?? `HTTP ${res.status}: ${res.statusText}`,
         exitCode: httpExitCode(res.status),
-        details: { ...(error?.details ?? {}), httpStatus: res.status },
+        details: httpErrorDetails(error?.details, res),
       })
     }
 

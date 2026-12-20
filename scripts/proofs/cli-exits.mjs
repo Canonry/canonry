@@ -119,6 +119,7 @@ lemma BatchRetry(xs: seq<int>)
 // response checks. No spread may replace the exit after the status binding.
 function transports(tree) {
   for (const id of ['CliError', 'httpExitCode']) imported(tree, './cli-error.js', id)
+  imported(tree, './client-reliability.js', 'httpErrorDetails')
   const api = tree.statements.find(n => ts.isClassDeclaration(n) && n.name?.text === 'ApiClient')
   for (const [method, guard, response] of [
     ['invoke', 'result.error !== undefined && result.error !== null', 'result.response'],
@@ -150,6 +151,11 @@ function transports(tree) {
     const exit = options.properties.find(p => p.name.text === 'exitCode')
     const [input] = call(exit.initializer, 'httpExitCode', 1)
     assert.equal(input.getText(), response + '.status', method)
+    const fieldsFrom = options.properties.find(p => p.name.text === 'details').initializer
+    assert.ok(ts.isCallExpression(fieldsFrom), method + ' must preserve Retry-After and request IDs')
+    const [details, received] = call(fieldsFrom, 'httpErrorDetails', 2)
+    assert.equal(details.getText(), (method === 'downloadResultsExport' ? 'error' : 'errorObj') + '?.details')
+    assert.equal(received.getText(), response, method)
   }
 }
 
