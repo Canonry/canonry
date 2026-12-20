@@ -129,6 +129,11 @@ unmeasured states, and the operands supplied to percentage and display
 functions. Rounding, formatting, source unions and ordering before grouping
 remain outside this proof.
 
+The [health proofs](../scripts/proofs/health.dfy) partition answers by provider,
+compare the measured and total populations, and check the final two rates
+used for each trend. They check division and subtraction operands and order.
+The wire test covers JSON keys and the displayed percentages.
+
 The [query and run proofs](../scripts/proofs/metrics.dfy) count distinct
 queries, keep branded, non-brand and unclassified populations separate, and
 check both denominators. A query's classification must stay fixed for a read.

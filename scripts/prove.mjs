@@ -10,6 +10,7 @@ import { dafny } from './proofs/dafny.mjs'
 import { dashboardModeClaims } from './proofs/dashboard-mode.mjs'
 import { domClaims } from './proofs/dom.mjs'
 import { scalarClaims } from './proofs/ecmascript.mjs'
+import { healthProof } from './proofs/health.mjs'
 import { locationHistoryProof } from './proofs/location-history.mjs'
 import { metricsProof } from './proofs/metrics.mjs'
 import { modelHistoryProof } from './proofs/model-history.mjs'
@@ -47,9 +48,10 @@ try {
   execFileSync(process.execPath, [compiler, 'gen', '--backend=dafny', 'rules.ts'], {
     cwd, stdio: 'inherit', env: { ...process.env, LSC_RUN_LOG: 'false' },
   })
-  const histories = [aggregationProof(), locationHistoryProof(), metricsProof(), modelHistoryProof(), streakProof()].join('\n')
+  const histories = [aggregationProof(), healthProof(), locationHistoryProof(), metricsProof(), modelHistoryProof(), streakProof()].join('\n')
   const inductive = [
     'CitationHistories', 'IndependentSignals', 'QueryHistories', 'ConsecutiveRuns', 'RunReduction', 'DuplicateAnswers', 'QueryTotals', 'MapReduction', 'GaugeInputs',
+    'HealthPairCounts', 'HealthPartition', 'HealthProviderTotals', 'HealthRates', 'HealthTrends',
     'TimelineBaselines', 'TimelinePoints', 'TimelineScopes', 'ModelBaselines', 'ModelChanges',
     'StreakPrefixes', 'CitationStreak', 'MentionStreak',
     'ObservedQueryTotals', 'ObservedClassTotals', 'HistoryCoverage', 'HistoryCounts', 'HistoryRates',
