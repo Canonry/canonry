@@ -18,13 +18,13 @@ declare(strict_types=1);
 namespace Canonry\TrafficLogger;
 
 final class Rest {
-    public const NAMESPACE = 'canonry/v1';
+    public const REST_NAMESPACE = 'canonry/v1';
     public const ROUTE = '/events';
     public const DEFAULT_LIMIT = 500;
     public const MAX_LIMIT = 1000;
 
     public static function register(): void {
-        register_rest_route(self::NAMESPACE, self::ROUTE, [
+        register_rest_route(self::REST_NAMESPACE, self::ROUTE, [
             'methods'             => 'GET',
             'callback'            => ['\\Canonry\\TrafficLogger\\Rest', 'handleList'],
             'permission_callback' => ['\\Canonry\\TrafficLogger\\Rest', 'checkPermission'],
