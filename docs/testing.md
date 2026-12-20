@@ -181,6 +181,12 @@ in their original sweep. It assumes canonical UTC stamps and standard SQLite
 ordering. Keep route and dashboard coverage for selection, merging and the
 displayed precision.
 
+The [provider proofs](../scripts/proofs/provider-totals.dfy) count measured
+answers per provider and model for the headline and distinct measured queries
+per run for the trend. For a selected history, absence gives a zero point
+and unmeasured answers alone give a null point. Native sorting, truncation
+and percentage rounding are covered in JavaScript.
+
 The [model key checks](../scripts/proofs/model-key.mjs) follow the provider
 and nullable model into scores, trends and timeline groups. They check the
 legacy label owner and collision fallback, assuming standard JSON tuple

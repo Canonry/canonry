@@ -13,6 +13,7 @@ import { healthRules } from './health.mjs'
 import { movementRules } from './movement.mjs'
 import { numberRules } from './numbers.mjs'
 import { orderRules } from './order.mjs'
+import { providerTotalsRules } from './provider-totals.mjs'
 import { rivalRules } from './rivals.mjs'
 import { rules } from './rules.mjs'
 import { transitionRules } from './transitions.mjs'
@@ -32,6 +33,7 @@ for (const { rule, model } of numeric) register([rule], model)
 register(contentRules, 'content')
 register(healthRules, 'history')
 register(movementRules, 'history')
+register(providerTotalsRules, 'history')
 register(rivalRules, 'history')
 register(transitionRules, 'history')
 register(numberRules, 'binary64')

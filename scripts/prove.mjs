@@ -19,6 +19,7 @@ import { modelKeyClaims } from './proofs/model-key.mjs'
 import { movementLemmas, movementProof } from './proofs/movement.mjs'
 import { numberClaims } from './proofs/numbers.mjs'
 import { orderClaims } from './proofs/order.mjs'
+import { providerTotalsLemmas, providerTotalsProof } from './proofs/provider-totals.mjs'
 import { readClaims } from './proofs/reads.mjs'
 import { referralClaims } from './proofs/referrals.mjs'
 import { rivalLemmas, rivalProof } from './proofs/rivals.mjs'
@@ -64,12 +65,12 @@ async function proveHistories(cwd) {
   await run(process.execPath, [compiler, 'gen', '--backend=dafny', 'rules.ts'], cwd)
   const histories = [
     aggregationProof(), healthProof(), locationHistoryProof(), metricsProof(), modelHistoryProof(),
-    movementProof(), streakProof(), transitionProof(), rivalProof(),
+    movementProof(), providerTotalsProof(), streakProof(), transitionProof(), rivalProof(),
   ].join('\n')
   const inductive = [
     'CitationHistories', 'IndependentSignals', 'QueryHistories', 'ConsecutiveRuns', 'RunReduction', 'AppendGapRow', 'GapRows', 'GapPublication', 'DuplicateAnswers', 'QueryTotals', 'MapReduction', 'GaugeInputs',
     'HealthPairCounts', 'HealthPartition', 'HealthProviderTotals', 'HealthRates', 'HealthTrends',
-    ...movementLemmas, ...rivalLemmas,
+    ...movementLemmas, ...providerTotalsLemmas, ...rivalLemmas,
     'AnswerKeys', 'TransitionBaseline', 'CurrentCitations', 'CitationEvents', 'MarketIdentity',
     'TimelineBaselines', 'TimelinePoints', 'TimelineScopes', 'ModelBaselines', 'ModelChanges',
     'StreakPrefixes', 'CitationStreak', 'MentionStreak',
