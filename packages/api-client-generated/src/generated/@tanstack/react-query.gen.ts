@@ -5845,14 +5845,14 @@ export const getApiV1ProjectsByNameGoogleGscPerformanceInfiniteQueryKey = (optio
  * Get GSC search performance data
  */
 export const getApiV1ProjectsByNameGoogleGscPerformanceInfiniteOptions = (options: Options<GetApiV1ProjectsByNameGoogleGscPerformanceData>) => {
-    const opts = infiniteQueryOptions<GetApiV1ProjectsByNameGoogleGscPerformanceResponse, GetApiV1ProjectsByNameGoogleGscPerformanceError, InfiniteData<GetApiV1ProjectsByNameGoogleGscPerformanceResponse>, QueryKey<Options<GetApiV1ProjectsByNameGoogleGscPerformanceData>>, string | Pick<QueryKey<Options<GetApiV1ProjectsByNameGoogleGscPerformanceData>>[0], 'body' | 'headers' | 'path' | 'query'>>(
+    const opts = infiniteQueryOptions<GetApiV1ProjectsByNameGoogleGscPerformanceResponse, GetApiV1ProjectsByNameGoogleGscPerformanceError, InfiniteData<GetApiV1ProjectsByNameGoogleGscPerformanceResponse>, QueryKey<Options<GetApiV1ProjectsByNameGoogleGscPerformanceData>>, number | Pick<QueryKey<Options<GetApiV1ProjectsByNameGoogleGscPerformanceData>>[0], 'body' | 'headers' | 'path' | 'query'>>(
     // @ts-ignore
     {
         queryFn: async ({ pageParam, queryKey, signal }) => {
             // @ts-ignore
             const page: Pick<QueryKey<Options<GetApiV1ProjectsByNameGoogleGscPerformanceData>>[0], 'body' | 'headers' | 'path' | 'query'> = typeof pageParam === 'object' ? pageParam : {
                 query: {
-                    page: pageParam
+                    offset: pageParam
                 }
             };
             const params = createInfiniteParams(queryKey, page);
@@ -7617,14 +7617,14 @@ export const getApiV1ProjectsByNameBingPagesInfiniteQueryKey = (options: Options
  * Get stored Bing page stats (weekly buckets summed over the window)
  */
 export const getApiV1ProjectsByNameBingPagesInfiniteOptions = (options: Options<GetApiV1ProjectsByNameBingPagesData>) => {
-    const opts = infiniteQueryOptions<GetApiV1ProjectsByNameBingPagesResponse, GetApiV1ProjectsByNameBingPagesError, InfiniteData<GetApiV1ProjectsByNameBingPagesResponse>, QueryKey<Options<GetApiV1ProjectsByNameBingPagesData>>, string | Pick<QueryKey<Options<GetApiV1ProjectsByNameBingPagesData>>[0], 'body' | 'headers' | 'path' | 'query'>>(
+    const opts = infiniteQueryOptions<GetApiV1ProjectsByNameBingPagesResponse, GetApiV1ProjectsByNameBingPagesError, InfiniteData<GetApiV1ProjectsByNameBingPagesResponse>, QueryKey<Options<GetApiV1ProjectsByNameBingPagesData>>, number | Pick<QueryKey<Options<GetApiV1ProjectsByNameBingPagesData>>[0], 'body' | 'headers' | 'path' | 'query'>>(
     // @ts-ignore
     {
         queryFn: async ({ pageParam, queryKey, signal }) => {
             // @ts-ignore
             const page: Pick<QueryKey<Options<GetApiV1ProjectsByNameBingPagesData>>[0], 'body' | 'headers' | 'path' | 'query'> = typeof pageParam === 'object' ? pageParam : {
                 query: {
-                    page: pageParam
+                    offset: pageParam
                 }
             };
             const params = createInfiniteParams(queryKey, page);
@@ -7731,36 +7731,6 @@ export const getApiV1ProjectsByNameBingPageQueriesOptions = (options: Options<Ge
     queryKey: getApiV1ProjectsByNameBingPageQueriesQueryKey(options)
 });
 
-export const getApiV1ProjectsByNameBingPageQueriesInfiniteQueryKey = (options: Options<GetApiV1ProjectsByNameBingPageQueriesData>): QueryKey<Options<GetApiV1ProjectsByNameBingPageQueriesData>> => createQueryKey('getApiV1ProjectsByNameBingPageQueries', options, true);
-
-/**
- * Read live from Bing: the queries one page showed for
- */
-export const getApiV1ProjectsByNameBingPageQueriesInfiniteOptions = (options: Options<GetApiV1ProjectsByNameBingPageQueriesData>) => {
-    const opts = infiniteQueryOptions<GetApiV1ProjectsByNameBingPageQueriesResponse, GetApiV1ProjectsByNameBingPageQueriesError, InfiniteData<GetApiV1ProjectsByNameBingPageQueriesResponse>, QueryKey<Options<GetApiV1ProjectsByNameBingPageQueriesData>>, string | Pick<QueryKey<Options<GetApiV1ProjectsByNameBingPageQueriesData>>[0], 'body' | 'headers' | 'path' | 'query'>>(
-    // @ts-ignore
-    {
-        queryFn: async ({ pageParam, queryKey, signal }) => {
-            // @ts-ignore
-            const page: Pick<QueryKey<Options<GetApiV1ProjectsByNameBingPageQueriesData>>[0], 'body' | 'headers' | 'path' | 'query'> = typeof pageParam === 'object' ? pageParam : {
-                query: {
-                    page: pageParam
-                }
-            };
-            const params = createInfiniteParams(queryKey, page);
-            const { data } = await getApiV1ProjectsByNameBingPageQueries({
-                ...options,
-                ...params,
-                signal,
-                throwOnError: true
-            });
-            return data;
-        },
-        queryKey: getApiV1ProjectsByNameBingPageQueriesInfiniteQueryKey(options)
-    });
-    return opts as Omit<typeof opts, 'initialData'>;
-};
-
 export const getApiV1ProjectsByNameBingQueryHistoryQueryKey = (options: Options<GetApiV1ProjectsByNameBingQueryHistoryData>) => createQueryKey('getApiV1ProjectsByNameBingQueryHistory', options);
 
 /**
@@ -7778,36 +7748,6 @@ export const getApiV1ProjectsByNameBingQueryHistoryOptions = (options: Options<G
     },
     queryKey: getApiV1ProjectsByNameBingQueryHistoryQueryKey(options)
 });
-
-export const getApiV1ProjectsByNameBingQueryHistoryInfiniteQueryKey = (options: Options<GetApiV1ProjectsByNameBingQueryHistoryData>): QueryKey<Options<GetApiV1ProjectsByNameBingQueryHistoryData>> => createQueryKey('getApiV1ProjectsByNameBingQueryHistory', options, true);
-
-/**
- * Read live from Bing: one query per day, or per week on one page
- */
-export const getApiV1ProjectsByNameBingQueryHistoryInfiniteOptions = (options: Options<GetApiV1ProjectsByNameBingQueryHistoryData>) => {
-    const opts = infiniteQueryOptions<GetApiV1ProjectsByNameBingQueryHistoryResponse, GetApiV1ProjectsByNameBingQueryHistoryError, InfiniteData<GetApiV1ProjectsByNameBingQueryHistoryResponse>, QueryKey<Options<GetApiV1ProjectsByNameBingQueryHistoryData>>, string | Pick<QueryKey<Options<GetApiV1ProjectsByNameBingQueryHistoryData>>[0], 'body' | 'headers' | 'path' | 'query'>>(
-    // @ts-ignore
-    {
-        queryFn: async ({ pageParam, queryKey, signal }) => {
-            // @ts-ignore
-            const page: Pick<QueryKey<Options<GetApiV1ProjectsByNameBingQueryHistoryData>>[0], 'body' | 'headers' | 'path' | 'query'> = typeof pageParam === 'object' ? pageParam : {
-                query: {
-                    page: pageParam
-                }
-            };
-            const params = createInfiniteParams(queryKey, page);
-            const { data } = await getApiV1ProjectsByNameBingQueryHistory({
-                ...options,
-                ...params,
-                signal,
-                throwOnError: true
-            });
-            return data;
-        },
-        queryKey: getApiV1ProjectsByNameBingQueryHistoryInfiniteQueryKey(options)
-    });
-    return opts as Omit<typeof opts, 'initialData'>;
-};
 
 export const getApiV1ProjectsByNameBingUrlTrafficQueryKey = (options: Options<GetApiV1ProjectsByNameBingUrlTrafficData>) => createQueryKey('getApiV1ProjectsByNameBingUrlTraffic', options);
 
