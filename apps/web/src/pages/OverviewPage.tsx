@@ -350,11 +350,14 @@ function OverviewProjectCard({ project, index, showDate, competitorsSet, pending
         </div>
         {unavailable ? <span className="col-end-[-1] col-start-2 text-right text-caution">Check unavailable</span> : <>
           {embedded ? <span className="col-span-2 justify-self-end">
-            {pending ? <div className="skeleton-text-sm w-16" aria-busy="true" />
-              : project.lastRun.createdAt ? <StatusBadge status={project.lastRun.status} />
-              // The run list covers 30 days. Before that only the latest check's date is known, not how its run ended.
-              : checkedAt ? <time className="text-secondary" dateTime={checkedAt} title={formatSweepInstant(checkedAt)}>{formatSweepDay(checkedAt)}</time>
-              : <span className="text-secondary">No runs yet</span>}
+            {pending ? <div className="skeleton-text-sm w-16" aria-busy="true" /> : <>
+              <span className="sr-only">Last run · </span>
+              {project.lastRun.createdAt ? <StatusBadge status={project.lastRun.status} />
+                // The run list covers 30 days, up to a cap. Without the newest run only the
+                // latest check's date is known, not how its run ended, so the cell says what it is.
+                : checkedAt ? <span className="text-secondary">Checked <time dateTime={checkedAt} title={formatSweepInstant(checkedAt)}>{formatSweepDay(checkedAt)}</time></span>
+                : <span className="text-secondary">{project.whatChanged ? 'Not checked yet' : 'Unavailable'}</span>}
+            </>}
           </span> : signals.map(({ value, label }) => {
             if (pending) return <div key={value} className="skeleton-text-sm w-12" aria-busy="true" />
             const coverage = nonBrand(project, value)
@@ -556,7 +559,7 @@ export function OverviewPage() {
                 {/* An embed shows no rates or query classes, only Last run and Competitors cited. */}
                 <h2>Projects{!isEmbed() && <> <span className="text-label-13 text-secondary">· Non-brand queries</span></>}</h2>
                 <InfoTooltip text={isEmbed()
-                  ? "Latest check for each project. Last run shows the status of the newest run, which can be newer than the latest check. With no run in the last 30 days, it shows the latest check's date. Competitors cited is how often answers cite a tracked competitor's site, across all queries. A dash means not checked yet. Expand a row for its query changes."
+                  ? "Latest check for each project. Last run shows the status of the newest run, which can be newer than the latest check. If that status is not available, it says when the latest check ran. Competitors cited is how often answers cite a tracked competitor's site, across all queries. A dash means not checked yet. Expand a row for its query changes."
                   : "Latest check for each project. Mentioned and cited rates use non-brand queries. Competitors cited is how often answers cite a tracked competitor's site, across all queries. A dash means unmeasured. Expand a row for other query classes and changes."} />
                 <Button className="ml-auto text-label-13" type="button" size="sm" variant="outline" ref={filterTrigger} aria-expanded={filtersOpen}
                   title="Search, filter and sort projects" onClick={() => setFiltersOpen(!filtersOpen)}>

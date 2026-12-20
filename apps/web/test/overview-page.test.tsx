@@ -376,18 +376,26 @@ test.each([
     latestCheck: { runIds: ['run_recent'], createdAt: '2026-09-08T00:00:00.000Z' },
     lastRun: 'Completed',
   },
-  { when: 'its latest check is older', runs: [], latestCheck: { runIds: ['run_old'], createdAt: '2026-07-02T12:00:00.000Z' }, lastRun: 'Jul 2' },
-  { when: 'it has no check yet', runs: [], latestCheck: null, lastRun: 'No runs yet' },
+  { when: 'its latest check is older', runs: [], latestCheck: { runIds: ['run_old'], createdAt: '2026-07-02T12:00:00.000Z' }, lastRun: 'Checked Jul 2' },
+  { when: 'it has no check yet', runs: [], latestCheck: null, lastRun: 'Not checked yet' },
 ])('an embed row says when the project ran: $when', async ({ runs, latestCheck, lastRun }) => {
   pinClockIn2026()
   window.__CANONRY_CONFIG__ = { embed: { enabled: true } }
   onTestFinished(() => { delete window.__CANONRY_CONFIG__ })
-  await renderOverviewOf({ runs: () => runs, whatChanged: project => ({ ...whatChanged(project), latestCheck }) })
+  // With no check, What changed is what the server sends then: nothing to compare.
+  await renderOverviewOf({ runs: () => runs, whatChanged: project => ({
+    ...whatChanged(project), latestCheck,
+    ...(latestCheck ? {} : { comparison: { state: 'unavailable' as const, reason: 'not-measured' as const } }),
+  }) })
 
   // One project, so its check date heads the list and the row's columns hold no other date.
   const columns = (await screen.findByRole('link', { name: 'Open Acme Coatings' })).closest('.project-columns')!
-  await waitFor(() => expect(columns.textContent).toContain(lastRun))
-  for (const other of ['Completed', 'Jul 2', 'No runs yet'].filter(text => text !== lastRun)) expect(columns.textContent).not.toContain(other)
+  // The column's name is hidden from a screen reader, so the cell says it.
+  await waitFor(() => expect(columns.textContent).toContain(`Last run · ${lastRun}`))
+  // No other state shows, and a status never comes with its check's date (Sep 8).
+  for (const other of ['Completed', 'Checked', 'Sep 8', 'Jul 2', 'Not checked yet', 'Unavailable'].filter(text => !lastRun.includes(text))) {
+    expect(columns.textContent).not.toContain(other)
+  }
 })
 
 // The failure keeps the destination's one name, the sidebar link's.
