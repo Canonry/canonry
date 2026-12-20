@@ -8181,6 +8181,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Sync completed for every provider asked.', 'WebAnalyticsSyncResponse'),
       400: errorResponse('Invalid request, unknown provider, no connection to sync, or refused credentials.'),
       404: errorResponse('Project not found.'),
+      409: errorResponse('RUN_CANCELLED: a run was cancelled during the sync (details.reason cancelled), or a newer sync of its connection started (details.reason superseded, details.supersededBy). That run, details.runId, stored nothing. CONFLICT: a stored connection no longer matches its source (details.reason web-analytics-connection-changed); reconnect it. The server\'s own scheduled refresh also gets CONFLICT, with no details.reason, when it is no longer current before its next connection starts. details.completed lists the connections that synced.'),
       429: errorResponse('The provider rate limit held through every retry.'),
       502: errorResponse('The provider could not be reached or answered with an error.'),
     },

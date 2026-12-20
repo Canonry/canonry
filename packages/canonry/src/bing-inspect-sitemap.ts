@@ -272,22 +272,16 @@ export async function executeBingInspectSitemap(
         // attempts = 20 requests for one throttled URL, so the breaker's
         // five-failure budget spent ~100 requests and inspected nothing.
         maxRetries: 0,
-        log,
+        // The driver logs the stop once, named for its cause: a breaker trip
+        // or a throttled account. The run's ids ride on that entry, so this
+        // sweep logs no stop of its own.
+        log: {
+          info: (action, ctx) => log.info(action, { runId, projectId, ...ctx }),
+          error: (action, ctx) => log.error(action, { runId, projectId, ...ctx }),
+        },
         ...opts.pacedDeps,
       },
     )
-
-    if (outcome.aborted) {
-      log.error('inspect.circuit-break', {
-        runId,
-        projectId,
-        inspected,
-        errors,
-        attempted: inspected + errors,
-        remaining: total - inspected,
-        note: 'Bing inspection stopped early after sustained failures; the remaining pages were not attempted.',
-      })
-    }
 
     // A sweep that measured NOTHING must not publish a coverage snapshot.
     //
