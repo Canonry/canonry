@@ -88,8 +88,9 @@ describe('GET /insights filters', () => {
   })
 
   it('rejects an invalid severity with 400', async () => {
-    const { status } = await list('?severity=urgent')
-    expect(status).toBe(400)
+    const response = await ctx.app.inject('/api/v1/projects/demo/insights?severity=constructor')
+    expect(response.statusCode).toBe(400)
+    expect(response.json().error.code).toBe('VALIDATION_ERROR')
   })
 
   it('rejects a non-positive / non-integer limit with 400', async () => {

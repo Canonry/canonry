@@ -1,7 +1,7 @@
 import { eq, desc, and, inArray, like, isNull, or, type SQL } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { groupRunsByCreatedAt, insights, healthSnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
-import { notFound, validationError, RunKinds, RunStatuses, InsightActionGroups, insightActionGroupByType, type InsightDto, type HealthSnapshotDto } from '@canonry/canonry-contracts'
+import { notFound, validationError, RunKinds, RunStatuses, InsightActionGroups, insightActionGroupByType, insightSeveritySchema, type InsightDto, type HealthSnapshotDto } from '@canonry/canonry-contracts'
 import { notProbeRun, notScopedRun, resolveProject } from './helpers.js'
 
 // Severity ordering for the insights `severity` filter (a MINIMUM-level gate:
@@ -10,11 +10,12 @@ const SEVERITY_RANK: Record<InsightDto['severity'], number> = { low: 0, medium: 
 
 /** Severities at or above `min`, or throw a validation error for an unknown level. */
 function severitiesAtOrAbove(min: string): InsightDto['severity'][] {
-  const floor = SEVERITY_RANK[min as InsightDto['severity']]
-  if (floor === undefined) {
+  const minimum = insightSeveritySchema.safeParse(min)
+  if (!minimum.success) {
     throw validationError(`Invalid severity "${min}". Use one of: low, medium, high, critical.`)
   }
-  return (Object.keys(SEVERITY_RANK) as InsightDto['severity'][]).filter((s) => SEVERITY_RANK[s] >= floor)
+  const floor = SEVERITY_RANK[minimum.data]
+  return insightSeveritySchema.options.filter(s => SEVERITY_RANK[s] >= floor)
 }
 
 /**
