@@ -257,6 +257,15 @@ describe('a raised mark after a name', () => {
     expect(brandWords('Hab²itat and MᶜDonald')).toEqual(['hab2itat', 'and', 'mcdonald'])
   })
 
+  it('reads a run that carries many marks in one pass', () => {
+    // Looking back over the marks before each raised character took 12 s
+    // for one sign carrying 50,000 marks; one pass takes milliseconds.
+    const text = `Acme™${'\u0301'.repeat(20_000)} is open.`
+    const started = performance.now()
+    expect(textContainsBrandAlias(text, 'Acme')).toBe(true)
+    expect(performance.now() - started).toBeLessThan(500)
+  })
+
   it('never begins a name, so a footnote is not the first word of the next one', () => {
     const LEADS = ['Keeper', 'Kia', 'Northstar'] as const
     const RAISED = [['¹', '1'], ['²', '2'], ['™', 'TM'], ['ᴾᴿᴼ', 'PRO']] as const

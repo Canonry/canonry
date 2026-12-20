@@ -92,8 +92,13 @@ const RAISED = `${RAISED_LETTERS}${RAISED_SIGNS}`
 /** A whole run of raised characters, with the marks written on them (`™️`). */
 const RAISED_RUN = new RegExp(`[${RAISED}][${RAISED}\\p{M}]*`, 'gu')
 
-/** Where a word of a raised run begins: a raised letter or digit with none just before it in the run (`¹` in `⁽¹⁾`). */
-const RAISED_WORD_START = new RegExp(`(?<![${RAISED_LETTERS}]\\p{M}*)[${RAISED_LETTERS}]`, 'gu')
+/**
+ * Each word of a raised run: a raised letter or digit, with the raised
+ * letters, digits and marks after it (`¹` in `⁽¹⁾`, `™️¹` in `™️¹`). A
+ * whole word per match reads a run once; looking back over the marks before
+ * each character read a run with many marks once per mark.
+ */
+const RAISED_RUN_WORD = new RegExp(`[${RAISED_LETTERS}][${RAISED_LETTERS}\\p{M}]*`, 'gu')
 
 /** Whether the text just before `lastIndex` is a letter or digit (with its marks). */
 const AFTER_LETTER_OR_DIGIT = /(?<=[\p{L}\p{N}]\p{M}*)/uy
@@ -163,7 +168,7 @@ function compatibilityForm(value: string): string {
   const apart = text.replace(RAISED_RUN, (run: string, at: number) => {
     AFTER_LETTER_OR_DIGIT.lastIndex = at
     if (!AFTER_LETTER_OR_DIGIT.test(text) || runsOnAfter(text, run, at + run.length)) return run
-    return run.replace(RAISED_WORD_START, `${RAISED_WORD}$&`)
+    return run.replace(RAISED_RUN_WORD, `${RAISED_WORD}$&`)
   })
   return apart.normalize('NFKC')
 }
