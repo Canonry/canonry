@@ -234,7 +234,7 @@ function scan(tree) {
     // catch bindings, import aliases and parameters of containing closures.
     if (node.name && ts.isIdentifier(node.name) && !ts.isPropertyAccessExpression(node)) {
       const key = node.name.text
-      if (key === 'compareText' || key === 'Number' || key === 'ROOT_PATH') {
+      if (key === 'compareText' || key === 'brandKeyLength' || key === 'Number' || key === 'ROOT_PATH') {
         names.set(key, [...(names.get(key) ?? []), node])
       }
     }
@@ -251,15 +251,19 @@ function scan(tree) {
   return { groups, names }
 }
 
-// order.mjs separately checks the direct implementation and public re-export.
-function checkTextImport(file, names) {
-  const bindings = names.get('compareText')
-  assert.equal(bindings?.length, 1, 'Missing or shadowed compareText')
+function importedFrom(names, symbol) {
+  const bindings = names.get(symbol)
+  assert.equal(bindings?.length, 1, 'Missing or shadowed ' + symbol)
   const [spec] = bindings
   assert.ok(ts.isImportSpecifier(spec) && !spec.propertyName && !spec.isTypeOnly)
   const clause = spec.parent.parent
   assert.ok(ts.isImportClause(clause) && !clause.isTypeOnly)
-  const from = clause.parent.moduleSpecifier.text
+  return clause.parent.moduleSpecifier.text
+}
+
+// order.mjs separately checks the direct implementation and public re-export.
+function checkTextImport(file, names) {
+  const from = importedFrom(names, 'compareText')
   assert.ok(from === '@canonry/canonry-contracts'
     || (from === './text-order.js' && file.startsWith('packages/contracts/src/') && file.split('/').length === 4))
 }
@@ -307,9 +311,9 @@ function rootRank(node, names) {
 // Treat records and tuples as stable ordinary data with the declared field
 // types. TypeScript non-null assertions have no runtime effect. A supported
 // default belongs to the projection and must agree on both sides.
-function projection(node, bindings, kind, names) {
+function projection(node, bindings, kind, names, file) {
   if (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node)) {
-    return projection(node.expression, bindings, kind, names)
+    return projection(node.expression, bindings, kind, names, file)
   }
   if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken) {
     const fallback = node.right
@@ -318,6 +322,12 @@ function projection(node, bindings, kind, names) {
     return { ...field(node.left, bindings), fallback: kind === 'number' ? Number(fallback.text) : fallback.text }
   }
   if (kind === 'number' && ts.isCallExpression(node)) {
+    if (ts.isIdentifier(node.expression) && node.expression.text === 'brandKeyLength') {
+      assert.equal(file, 'packages/contracts/src/competitor-auto-aliases.ts')
+      assert.equal(importedFrom(names, 'brandKeyLength'), './brand-matching.js')
+      assert.ok(!node.questionDotToken && node.arguments.length === 1)
+      return { ...field(node.arguments[0], bindings), measure: 'codePoints' }
+    }
     const { input, equals } = rootRank(node, names)
     return { ...field(input, bindings), equals }
   }
@@ -355,8 +365,8 @@ function lower(call, file, names) {
   const bindings = variables(callback)
   const keys = []
   function pair(kind, left, right) {
-    const { side: a, ...x } = projection(left, bindings, kind, names)
-    const { side: b, ...y } = projection(right, bindings, kind, names)
+    const { side: a, ...x } = projection(left, bindings, kind, names, file)
+    const { side: b, ...y } = projection(right, bindings, kind, names, file)
     assert.notEqual(a, b, 'Expected opposite operands')
     assert.deepEqual(x, y, 'Both operands must project the same key')
     keys.push({ kind, ...x, direction: a === 0 ? 1 : -1 })
