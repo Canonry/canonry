@@ -6,6 +6,7 @@
  * charting library. See apps/web/AGENTS.md "Charting and graph rendering".
  */
 import type { CSSProperties } from 'react'
+import { ownValue } from '@canonry/canonry-contracts'
 import {
   Area,
   Bar,
@@ -109,7 +110,7 @@ export const PROVIDER_SERIES_COLORS: Record<string, string> = {
 
 /** Color for an engine's line/legend swatch — stable map first, palette fallback. */
 export function providerSeriesColor(provider: string, fallbackIndex = 0): string {
-  return PROVIDER_SERIES_COLORS[provider] ?? CHART_SERIES_COLORS[fallbackIndex % CHART_SERIES_COLORS.length]!
+  return ownValue(PROVIDER_SERIES_COLORS, provider) ?? CHART_SERIES_COLORS[fallbackIndex % CHART_SERIES_COLORS.length]!
 }
 
 /**

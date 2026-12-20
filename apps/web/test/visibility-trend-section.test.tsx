@@ -134,8 +134,8 @@ function detailsText(root: Element): string[] {
   return [...(details?.querySelectorAll(':scope > .av-details-list > li') ?? [])].map(item => item.textContent ?? '')
 }
 
-function renderSection(competitorDomains: readonly string[] = []) {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+function renderSection(competitorDomains: readonly string[] = [], initialData?: ReturnType<typeof metricsDto>) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, initialData, initialDataUpdatedAt: 0 } } })
   return render(
     <QueryClientProvider client={queryClient}>
       <VisibilityTrendSection projectName="test-project" competitorDomains={competitorDomains} />
@@ -233,20 +233,27 @@ test('defaults to the by-engine view with a per-engine legend, and toggles to al
   expect(screen.queryByText(/pools all answers/)).toBeNull()
 })
 
-test('names the engine and collecting service in the same chart legend entry', async () => {
-  const bucket = TWO_BUCKETS[1]!
-  const byProvider = { gemini: provider(0.75, 0.5), 'cloro:gemini': provider(0.5, 0.25), 'exa:standard': provider(0.25, 0.75) }
-  const metrics = { ...metricsDto([{ ...bucket, byProvider }]), byProvider }
+test('keeps engine, service and custom provider readings distinct after a refresh', async () => {
+  const byProvider = {
+    gemini: provider(0.75, 0.5), 'cloro:gemini': provider(0.5, 0.25), 'exa:standard': provider(0.25, 0.75),
+    ['__proto__']: provider(0, 0.5), constructor: provider(0, 0.5), __cited__: provider(1, 0.5),
+  }
+  const metrics = { ...metricsDto([{ ...TWO_BUCKETS[0], byProvider }, TWO_BUCKETS[1]]), byProvider }
   onTestFinished(mockFetch(url => {
     if (url.split('?')[0]!.endsWith('/projects/test-project/analytics/metrics')) return jsonResponse(metrics)
     throw new Error(`Unexpected fetch: ${url}`)
   }))
-  renderSection()
+  renderSection([], metricsDto(TWO_BUCKETS))
 
   const legend = await screen.findByRole('list', { name: 'Engines' })
+  expect((await within(legend).findByText('Gemini via Cloro')).closest('li')?.textContent).toBe('Gemini via Cloro25.0%')
   expect(within(legend).getByText('Gemini').closest('li')?.textContent).toBe('Gemini50.0%')
-  expect(within(legend).getByText('Gemini via Cloro').closest('li')?.textContent).toBe('Gemini via Cloro25.0%')
   expect(within(legend).getByText('Standard via Exa').closest('li')?.textContent).toBe('Standard via Exa75.0%')
+  expect(within(legend).getByText('__cited__').closest('li')?.textContent).toBe('__cited__50.0%')
+  expect(within(legend).getByText('__proto__').closest('li')?.textContent).toBe('__proto__50.0%')
+  const summary = screen.getByRole('table', { name: 'Mentioned trend data' }).textContent
+  expect(summary).toContain('__proto__ no data')
+  expect(summary).toContain('Constructor no data')
 })
 
 test.each(MODEL_EVENT_TIMEZONES)('keeps model names out of the legend and lists each model change in What changed ($timezone)', async ({ timezone, changeDay }) => {

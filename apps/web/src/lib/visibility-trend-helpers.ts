@@ -1,4 +1,4 @@
-import { defaultProviderDisplayName, formatAnswerServiceRouteLabel, formatModelName, openRouterRouteModel, type ModelDefinition } from '@canonry/canonry-contracts'
+import { defaultProviderDisplayName, formatAnswerServiceRouteLabel, formatModelName, openRouterRouteModel, ownValue, type ModelDefinition } from '@canonry/canonry-contracts'
 import type {
   BasketChangeEvent,
   BrandMetricsDto,
@@ -41,7 +41,7 @@ export interface TrendRow {
 
 export interface TrendData {
   rows: TrendRow[]
-  /** Line keys to plot: cited/mentioned keys in overall mode, provider names in byProvider mode. */
+  /** Overall metric keys or raw provider names. Only the plotted fields use providerDataKey. */
   series: string[]
   hasData: boolean
   /** A single bucket can't draw a line — the chart shows a dot + "not enough history" hint. */
@@ -211,6 +211,11 @@ function bucketProviders(bucket: BrandMetricsDto['buckets'][number]): Record<str
   return (bucket as BucketWithOptionalProviders).byProvider ?? {}
 }
 
+/** Keep the date field separate. Recharts also ignores a bare __proto__ data key. */
+export function providerDataKey(provider: string): string {
+  return `provider:${provider}`
+}
+
 export function buildTrendRows(
   dto: BrandMetricsDto,
   metric: PresenceMetricChoice,
@@ -239,11 +244,11 @@ export function buildTrendRows(
     const row: TrendRow = { date: b.startDate }
     const providers = bucketProviders(b)
     for (const provider of series) {
-      const metricRow = providers[provider]
+      const metricRow = ownValue(providers, provider)
       // null (not 0) when a provider has no data in this bucket, or no answer
       // with sources (its cited rate is not measured) — Recharts `connectNulls`
       // bridges the gap rather than dropping the line to zero.
-      row[provider] = metricRow ? toPlotted(metricRow[field]) : null
+      row[providerDataKey(provider)] = metricRow ? toPlotted(metricRow[field]) : null
     }
     return row
   })
@@ -364,7 +369,7 @@ export interface ModelAttributionEventPartition {
 export function partitionModelAttributionEvents(
   attribution: ModelAttribution,
 ): ModelAttributionEventPartition {
-  const inWindow: ModelAttribution = {}
+  const inWindow = Object.create(null) as ModelAttribution
   const beforeWindow: GroupedModelAttributionEvent[] = []
   for (const [provider, entry] of Object.entries(attribution)) {
     const datable = entry.events.filter(event => !event.fromPreWindowAnchor)
@@ -468,7 +473,7 @@ export function citationMeasuredInWindow(dto: BrandMetricsDto): boolean {
  */
 export function providerCitationNotMeasured(dto: BrandMetricsDto, provider: string): boolean {
   const rows = dto.buckets.flatMap(b => {
-    const row = bucketProviders(b)[provider]
+    const row = ownValue(bucketProviders(b), provider)
     return row ? [row] : []
   })
   return rows.length > 0 && rows.every(row => row.citationRate === null)
@@ -501,7 +506,7 @@ export function metricWindowChange(dto: BrandMetricsDto, metric: MetricChoice): 
 export function latestProviderRate(dto: BrandMetricsDto, provider: string, metric: PresenceMetricChoice): number | null {
   const field: 'citationRate' | 'mentionRate' = metric === 'mentioned' ? 'mentionRate' : 'citationRate'
   for (let i = dto.buckets.length - 1; i >= 0; i--) {
-    const rate = bucketProviders(dto.buckets[i]!)[provider]?.[field]
+    const rate = ownValue(bucketProviders(dto.buckets[i]!), provider)?.[field]
     if (rate !== undefined && rate !== null) return rate
   }
   return null
@@ -638,8 +643,7 @@ function modelChangeRow(
 export function modelChangeRows(attribution: ModelAttribution, served: ServedModelAttribution): ModelChangeRow[] {
   const rows: ModelChangeRow[] = []
   for (const [provider, entry] of Object.entries(attribution)) {
-    const servedEntry = served[provider] as ServedModelAttribution[string] | undefined
-    const servedEvents = servedEntry?.events ?? []
+    const servedEvents = ownValue(served, provider)?.events ?? []
     const configuredAt = new Set(entry.events.map(event => event.observedAt))
     for (const event of entry.events) {
       const servedEvent = isPerplexityPreset(provider, event.to)

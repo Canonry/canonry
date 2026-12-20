@@ -244,7 +244,9 @@ test('dates every model change "on or before" Sep 29 on 7 days, bounded by the J
 
 test('the first and latest point tooltips carry their own dates, counts and models', async () => {
   const metrics = ainycMetrics('all')
-  const payload = ['claude', 'gemini', 'openai', 'perplexity'].map(provider => ({ dataKey: provider, name: provider }))
+  // A missing engine must never inherit the bucket's all-engine rate.
+  const payload = ['claude', 'gemini', 'openai', 'perplexity', 'constructor', 'absent']
+    .map(provider => ({ dataKey: `provider:${provider}`, name: provider }))
   const tooltipText = () => [...screen.getByTestId('trend-tooltip').querySelectorAll('p, .trend-tooltip-row')].map(node => node.textContent)
 
   tooltip.current = { active: true, label: metrics.buckets[0]!.startDate, payload }

@@ -1,5 +1,5 @@
 import { SentimentControls, SentimentHeadlines, SentimentQueryScore, SentimentAnswerOutcome, useSentimentResolvedSource } from './SentimentSection.js'
-import { CITATION_NOT_MEASURED_REASON, VISIBILITY_DISPLAY_COPY } from '@canonry/canonry-contracts'
+import { CITATION_NOT_MEASURED_REASON, ownValue, VISIBILITY_DISPLAY_COPY } from '@canonry/canonry-contracts'
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -56,7 +56,6 @@ import {
   buildSelectedTrendRows,
   citationMeasuredInWindow,
   competitorFrameKey,
-  CITED_KEY,
   formatBucketDateLabel,
   formatBucketDateTick,
   formatBucketDayRange,
@@ -66,8 +65,6 @@ import {
   isPerplexityPreset,
   joinWithAnd,
   latestProviderRate,
-  MENTION_SHARE_KEY,
-  MENTIONED_KEY,
   metricWindowChange,
   modelChangeRows,
   normalizeProviderKey,
@@ -75,6 +72,7 @@ import {
   plottedMetricRates,
   pointQuerySetShift,
   providerCitationNotMeasured,
+  providerDataKey,
   providerDisplayName,
   querySetChanges,
   querySetMovePhrase,
@@ -1108,32 +1106,18 @@ function spokenPointChange(change: PointChange): string {
   return change.direction === 'none' ? 'no change over the period' : `${pointChangeWords(change)} over the period`
 }
 
-function isOverallSeries(key: string): boolean {
-  return key === CITED_KEY || key === MENTIONED_KEY || key === MENTION_SHARE_KEY
-}
-
-function seriesLabel(key: string): string {
-  if (key === CITED_KEY) return 'Cited'
-  if (key === MENTIONED_KEY) return 'Mentioned'
-  if (key === MENTION_SHARE_KEY) return 'Mention share'
-  return providerDisplayName(key)
-}
-
-function seriesColor(key: string, index: number): string {
-  if (key === CITED_KEY) return CHART_TONE.positive // emerald
-  if (key === MENTIONED_KEY) return CHART_SERIES_COLORS[1]! // blue
-  if (key === MENTION_SHARE_KEY) return MENTION_SHARE_COLOR
-  return providerSeriesColor(normalizeProviderKey(key), index)
+function seriesColor(metric: MetricChoice, provider: string | null, index: number): string {
+  if (provider !== null) return providerSeriesColor(normalizeProviderKey(provider), index)
+  if (metric === 'cited') return CHART_TONE.positive
+  if (metric === 'mentioned') return CHART_SERIES_COLORS[1]!
+  return MENTION_SHARE_COLOR
 }
 
 type MetricsBucket = BrandMetricsDto['buckets'][number]
-type ProviderMetricBucket = MetricsBucket['byProvider'][string]
 type MentionShareScope = MetricsBucket['mentionShare']['scope']
 
 interface TooltipPayloadItem {
   name?: string | number
-  dataKey?: string | number
-  value?: string | number | null
   color?: string
 }
 
@@ -1191,7 +1175,7 @@ function providerMetricCount(
   provider: string,
   metric: Exclude<MetricChoice, 'mentionShare'>,
 ): PointMetric | null {
-  const row = (bucket.byProvider as Record<string, ProviderMetricBucket | undefined>)[provider]
+  const row = ownValue(bucket.byProvider, provider)
   return row ? metricCounts(row, metric) : null
 }
 
@@ -1410,8 +1394,7 @@ function WhatChanged({
   const providers = [...new Set(modelRows.map(row => row.provider))]
     .sort((a, b) => providerDisplayName(a).localeCompare(providerDisplayName(b)))
   for (const provider of providers) {
-    const servedEntry = served[provider] as (typeof served)[string] | undefined
-    const latestServedIds = servedEntry?.latestServedModelIds ?? null
+    const latestServedIds = ownValue(served, provider)?.latestServedModelIds ?? null
     const rows = modelRows.filter(row => row.provider === provider)
     groups.push({
       key: provider,
@@ -1631,22 +1614,21 @@ function TrendTooltip({
     )
   }
 
-  const items = mode === 'byProvider'
-    ? (payload ?? []).filter(item => item.dataKey !== undefined)
-    : [{ dataKey: metric === 'cited' ? CITED_KEY : MENTIONED_KEY }]
+  const items: TooltipPayloadItem[] = mode === 'byProvider' ? payload ?? [] : [{}]
   return (
     <div className="trend-tooltip">
       {head}
       {items.map((item, index) => {
-        const key = String(item.dataKey ?? item.name ?? '')
+        const provider = mode === 'byProvider' ? String(item.name ?? '') : null
         // The API's rate for this point, not the chart row, which is rounded to the axis.
-        const point = (mode === 'byProvider' ? providerMetricCount(bucket, key, metric) : null) ?? metricCounts(bucket, metric)
-        const color = item.color ?? seriesColor(key, index)
+        const point = provider === null ? metricCounts(bucket, metric) : providerMetricCount(bucket, provider, metric)
+        if (!point) return null
+        const color = item.color ?? seriesColor(metric, provider, index)
         return (
-          <div key={`${key}-${index}`} className="trend-tooltip-block">
+          <div key={provider ?? metric} className="trend-tooltip-block">
             <div className="trend-tooltip-row">
               <span className="trend-tooltip-swatch" style={{ backgroundColor: color }} aria-hidden="true" />
-              <span className="trend-tooltip-name">{seriesLabel(key)}</span>
+              <span className="trend-tooltip-name">{provider === null ? metricLabel(metric) : providerDisplayName(provider)}</span>
               <span className="trend-tooltip-value">{point.rate === null ? CITATION_NOT_MEASURED_TREND_COPY.value : formatPercent(point.rate)}</span>
               <span className="trend-tooltip-count">{pointCountText(point)}</span>
             </div>
@@ -1775,6 +1757,9 @@ export function VisibilityTrendSection({
     // The class rides last, so the frame key and revision keep their places.
     queryKey: ['analytics-metrics', projectName, window, metricsFrameKey, analyticsRevision, requestedClass],
     queryFn: () => fetchAnalyticsMetrics(projectName, window, requestedClass),
+    // TanStack's structural sharing copies changed dictionaries by assignment,
+    // dropping a provider named __proto__ on refresh.
+    structuralSharing: false,
     staleTime: STATIC_VISIBILITY_STALE_MS,
   })
   const data = metricsQuery.data ?? null
@@ -1844,9 +1829,7 @@ export function VisibilityTrendSection({
   const spokenLabel = spokenMetricLabel(metric, mentionShareScope)
   // The headline is the pooled rate of every answer, which no single engine
   // line matches, so in by-engine mode its dot takes no engine's color.
-  const headlineDotColor = byProviderMode
-    ? CHART_NEUTRAL.textDim
-    : metric === 'cited' ? CHART_TONE.positive : metric === 'mentionShare' ? MENTION_SHARE_COLOR : CHART_SERIES_COLORS[1]!
+  const headlineDotColor = byProviderMode ? CHART_NEUTRAL.textDim : seriesColor(metric, null, 0)
   // The x-axis KEY stays `startDate` (monotonic, and what the setup-change
   // reference lines are positioned by), but the tick a reader sees is resolved
   // back to the bucket's real first sweep. A key that has no bucket gets no
@@ -2002,10 +1985,10 @@ export function VisibilityTrendSection({
                   <li key={key} className="trend-legend-item">
                     <span
                       className="trend-legend-swatch"
-                      style={{ backgroundColor: seriesColor(key, i) }}
+                      style={{ backgroundColor: seriesColor(metric, key, i) }}
                       aria-hidden="true"
                     />
-                    <span className="trend-legend-name">{seriesLabel(key)}</span>
+                    <span className="trend-legend-name">{providerDisplayName(key)}</span>
                     {rate !== null
                       ? <span className="trend-legend-value">{formatPercent(rate)}</span>
                       : metric === 'cited' && providerCitationNotMeasured(data, key) && <span className="trend-legend-value">{CITATION_NOT_MEASURED_TREND_COPY.value}</span>}
@@ -2056,24 +2039,26 @@ export function VisibilityTrendSection({
                     ifOverflow="extendDomain"
                   />
                 ))}
-                {series.map((key, i) => (
-                  <Line
-                    key={key}
+                {series.map((key, i) => {
+                  const color = seriesColor(metric, byProviderMode ? key : null, i)
+                  const dataKey = byProviderMode ? providerDataKey(key) : key
+                  return <Line
+                    key={dataKey}
                     type="monotone"
-                    dataKey={key}
+                    dataKey={dataKey}
                     name={key}
-                    stroke={seriesColor(key, i)}
-                    strokeDasharray={key === MENTION_SHARE_KEY ? '5 4' : undefined}
-                    strokeWidth={isOverallSeries(key) ? 2.5 : 2}
+                    stroke={color}
+                    strokeDasharray={metric === 'mentionShare' ? '5 4' : undefined}
+                    strokeWidth={byProviderMode ? 2 : 2.5}
                     // A solid marker on every run/bucket point so the readings are visible.
-                    dot={key === MENTION_SHARE_KEY
-                      ? { r: 2.75, fill: 'var(--chart-tooltip-bg)', stroke: seriesColor(key, i), strokeWidth: 1.5 }
-                      : { r: 2.5, fill: seriesColor(key, i), strokeWidth: 0 }}
+                    dot={metric === 'mentionShare'
+                      ? { r: 2.75, fill: 'var(--chart-tooltip-bg)', stroke: color, strokeWidth: 1.5 }
+                      : { r: 2.5, fill: color, strokeWidth: 0 }}
                     activeDot={{ r: 4, strokeWidth: 2, stroke: ACTIVE_DOT_RING }}
-                    connectNulls={key !== MENTION_SHARE_KEY}
+                    connectNulls={metric !== 'mentionShare'}
                     isAnimationActive={false}
                   />
-                ))}
+                })}
               </ComposedChart>
             </ResponsiveContainer>
           </div>
