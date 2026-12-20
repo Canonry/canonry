@@ -28,12 +28,17 @@
  * the word after them stands alone: `pick--Kia--has` and `Hyundai->Kia` name
  * Kia in any case.
  *
- * THE CAPITALS RULE IS FOR ANSWER PROSE. Names compared with names ignore it
- * (`textContainsAnyBrandAliasInAnyCase`): a competitor's `Kia` covers the name
- * `Hyundai-Kia` however either is written. A query is read case-free
- * (`prepareQueryMatchText`), as its identity is, so in a query a short key at
- * the end of a hyphenated word never counts: neither `fedex-ups rates` nor
- * `FedEx-UPS rates` names UPS.
+ * THE CAPITALS RULE IS FOR TEXT AS WRITTEN: answer prose, and the names read
+ * from it. Alias learning is the one exception. Its checks of whether names a
+ * competitor already has cover a name it could learn ignore case
+ * (`textContainsAnyBrandAliasInAnyCase`): `Kia` covers `Hyundai-Kia` however
+ * either is written, so Canonry never learns a name the rule refuses. Every
+ * other check of a name against names reads it as prose does, so for a Kia
+ * project a laid-out `Hyundai-Kia` is another business (a recommended
+ * competitor), and a Property named `Hyundai-Kia Downtown` does not name the
+ * brand. A query is read case-free (`prepareQueryMatchText`), as its identity
+ * is, so in a query a short key at the end of a hyphenated word never counts:
+ * neither `fedex-ups rates` nor `FedEx-UPS rates` names UPS.
  *
  * A FIXED LOCALE, deliberately. `undefined` resolves to whatever the host is
  * set to, which makes a KPI depend on the machine that computed it: the same
@@ -375,9 +380,9 @@ function capitalsOfRuns(written: readonly string[]): InCapitals {
  * none joins the run after `end`), is written in capitals. Every walk below
  * asks this, so they agree. `inCapitals` is the walk's reading of case: in
  * place over a prepared answer (`capitalsInPlace`), over the runs as written
- * (`aliasOccurrencesAsWritten`), always yes for names compared with names
- * (`textContainsAnyBrandAliasInAnyCase`), and always no for a query
- * (`prepareQueryMatchText`).
+ * (`aliasOccurrencesAsWritten`), always yes for alias learning's checks of
+ * names against names (`textContainsAnyBrandAliasInAnyCase`), and always no
+ * for a query (`prepareQueryMatchText`).
  */
 function keyCounts(
   matcher: BrandAliasMatcher,
@@ -701,11 +706,12 @@ const IN_ANY_CASE: InCapitals = () => true
  * holds `Kia`. Every other rule still holds: complete words, and tight joins
  * for a short key.
  *
- * For comparing NAMES with names (do a competitor's own names already cover a
- * name it could learn?), never answer prose. A learned name matches answers
- * in any case once its key is 4 letters or longer, so a check that read
- * capitals would let `kia.com` learn "Hyundai-Kia" and then count "the
- * hyundai-kia group" for Kia, which the capitals rule refuses.
+ * For alias learning only (do a competitor's own names already cover a name
+ * it could learn?), never answer prose and never other name checks, which
+ * read a name as prose does. A learned name matches answers in any case once
+ * its key is 4 letters or longer, so a check that read capitals would let
+ * `kia.com` learn "Hyundai-Kia" and then count "the hyundai-kia group" for
+ * Kia, which the capitals rule refuses.
  */
 export function textContainsAnyBrandAliasInAnyCase(
   text: string | null | undefined,
