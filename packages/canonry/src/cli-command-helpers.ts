@@ -100,12 +100,10 @@ export function parseIntegerOption(
   config: { message: string; usage: string; command: string },
 ): number | undefined {
   const value = getString(input.values, key)
-  if (!value) return undefined
-
-  const parsed = Number.parseInt(value, 10)
-  if (!Number.isNaN(parsed)) {
-    return parsed
-  }
+  if (value === undefined) return undefined
+  const decimal = value.trim()
+  const parsed = Number(decimal)
+  if (/^[+-]?\d+$/.test(decimal) && Number.isSafeInteger(parsed)) return parsed
 
   throw usageError(`Error: ${config.message}\nUsage: ${config.usage}`, {
     message: config.message,
