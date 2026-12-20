@@ -141,7 +141,7 @@ function nodeProjects(name: string, root: string) {
   // The upload tests substitute guarded fetch at import time. A fresh VM
   // graph preserves that boundary. Native module mocks still use forks.
   const vm = mocking.filter(file => name === 'api-routes'
-    && (file === 'test/webflow.test.ts' || file === 'test/webflow-authorization.test.ts'))
+    && file === 'test/webflow-authorization.test.ts')
   const forks = mocking.filter(file => !vm.includes(file))
   return [
     { test: { ...base, name: `${name}:shared`, isolate: false, exclude: [...configDefaults.exclude, ...mocking] } },

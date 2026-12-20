@@ -145,7 +145,7 @@ describe('analytics leave answers without sources out of cited figures', () => {
   }
 
   describe('GET /analytics/metrics', () => {
-    it('rates citation over the answers whose sources were checked, and mention over every answer', async () => {
+    it('keeps separate measured and mentioned populations across providers, buckets and trends', async () => {
       const body = brandMetricsDtoSchema.parse(await get('/api/v1/projects/mixed/analytics/metrics?window=all'))
 
       // 7 answers outside the probe; 4 are Local's (two stored not-measured,
@@ -154,11 +154,6 @@ describe('analytics leave answers without sources out of cited figures', () => {
       expect(body.overall).toEqual({ citationRate: 0.3333, cited: 1, total: 7, citationNotMeasured: 4, citedTotal: 3, mentionRate: 0.4286, mentionedCount: 3 })
       expect(body.byProvider.gemini).toEqual({ citationRate: 0.3333, cited: 1, total: 3, citationNotMeasured: 0, citedTotal: 3, mentionRate: 0.3333, mentionedCount: 1 })
       expect(body.byProvider.local).toEqual({ citationRate: null, cited: 0, total: 4, citationNotMeasured: 4, citedTotal: 0, mentionRate: 0.5, mentionedCount: 2 })
-    })
-
-    it('keeps each bucket and engine line on its own base, with no point where nothing was measured', async () => {
-      const body = brandMetricsDtoSchema.parse(await get('/api/v1/projects/mixed/analytics/metrics?window=all'))
-
       expect(body.buckets.map(bucket => ({
         cited: bucket.cited, total: bucket.total, citationNotMeasured: bucket.citationNotMeasured, citedTotal: bucket.citedTotal,
         citationRate: bucket.citationRate, mentionRate: bucket.mentionRate,
@@ -168,11 +163,6 @@ describe('analytics leave answers without sources out of cited figures', () => {
       ])
       expect(body.buckets[1]!.byProvider.gemini).toMatchObject({ citationRate: 0, cited: 0, total: 1, citationNotMeasured: 0 })
       expect(body.buckets[1]!.byProvider.local).toMatchObject({ citationRate: null, cited: 0, total: 2, citationNotMeasured: 2 })
-    })
-
-    it('compares and trends citation across the measured buckets only', async () => {
-      const body = brandMetricsDtoSchema.parse(await get('/api/v1/projects/mixed/analytics/metrics?window=all'))
-
       expect(body.windowChange.citationRate).toEqual({ first: 0.5, latest: 0, delta: -0.5 })
       // 1 of 2 checked, then 0 of 1: a 50-point fall. Pooled with Local's
       // answers it would read 1 of 4 then 0 of 3.
@@ -203,7 +193,7 @@ describe('analytics leave answers without sources out of cited figures', () => {
   })
 
   describe('GET /analytics/gaps', () => {
-    it('sets apart a query only an engine without sources answered, and keeps its mention', async () => {
+    it('excludes unmeasured answers from citation gaps and consistency while counting mentions', async () => {
       const body = await get('/api/v1/projects/mixed/analytics/gaps?window=all') as GapAnalysisDto
       const byQuery = (rows: GapAnalysisDto['cited']) => rows.map(row => row.query)
 
@@ -217,10 +207,6 @@ describe('analytics leave answers without sources out of cited figures', () => {
       // Local's answer named the brand, which a mention lane still counts.
       expect(byQuery(body.mentionedQueries)).toEqual(['crm for agencies'])
       expect(byQuery(body.notMentioned)).toEqual(['crm pricing'])
-    })
-
-    it('counts citation consistency over the sweeps that checked a source', async () => {
-      const body = await get('/api/v1/projects/mixed/analytics/gaps?window=all') as GapAnalysisDto
       const consistency = Object.fromEntries([...body.uncited, ...body.citationNotMeasured].map(row => [row.query, row.consistency]))
 
       expect(consistency['crm for agencies']).toEqual({ citedRuns: 1, totalRuns: 2, mentionedRuns: 2, citationNotMeasuredRuns: 0, citedTotalRuns: 2 })

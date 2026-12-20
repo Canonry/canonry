@@ -181,7 +181,7 @@ afterEach(async () => {
 
 // ─── T2 ────────────────────────────────────────────────────────────────────
 
-test('T2: creating the first account turns sign-in on for the whole install', async () => {
+test('T2/T6: first-account sign-in grants administrator access until server-side logout', async () => {
   const before = await app.inject({ method: 'GET', url: '/api/v1/auth/session' })
   expect(JSON.parse(before.body)).toEqual({ authRequired: false, user: null })
 
@@ -197,7 +197,25 @@ test('T2: creating the first account turns sign-in on for the whole install', as
   expect(JSON.parse(read.body).error.code).toBe('AUTH_REQUIRED')
 
   const write = await app.inject({ method: 'POST', url: '/api/v1/projects/sample/runs', payload: {} })
-  expect(write.statusCode).toBe(401)
+  expect([write.statusCode, write.json().error.code]).toEqual([401, 'AUTH_REQUIRED'])
+
+  const session = await signIn('owner', ADMIN_PASSWORD)
+
+  const viaSession = await app.inject({ method: 'GET', url: '/api/v1/projects', headers: withCookie(session) })
+  const viaKey = await app.inject({ method: 'GET', url: '/api/v1/projects', headers: withKey(ROOT_KEY) })
+
+  expect(viaSession.statusCode).toBe(200)
+  expect(JSON.parse(viaSession.body)).toEqual(JSON.parse(viaKey.body))
+
+  const whoami = await app.inject({ method: 'GET', url: '/api/v1/auth/session', headers: withCookie(session) })
+  expect(JSON.parse(whoami.body)).toEqual({ authRequired: true, user: { name: 'owner', role: 'admin' } })
+  const out = await app.inject({ method: 'POST', url: '/api/v1/auth/logout', headers: withCookie(session) })
+  expect(out.statusCode).toBe(204)
+  expect(String(out.headers['set-cookie'])).toContain('Max-Age=0')
+
+  // A browser that kept the cookie anyway gets nowhere.
+  const replay = await app.inject({ method: 'GET', url: '/api/v1/projects', headers: withCookie(session) })
+  expect([replay.statusCode, replay.json().error.code]).toEqual([401, 'AUTH_REQUIRED'])
 })
 
 test('T2: the shared dashboard password stops opening the door once accounts exist', async () => {
@@ -234,27 +252,30 @@ test('T2: the shared dashboard password stops opening the door once accounts exi
   expect(afterAccounts.statusCode).toBe(401)
 })
 
-test('T2: a signed-in admin sees exactly what the root key sees', async () => {
-  await createAccount('owner', ADMIN_PASSWORD, 'admin')
-  const session = await signIn('owner', ADMIN_PASSWORD)
-
-  const viaSession = await app.inject({ method: 'GET', url: '/api/v1/projects', headers: withCookie(session) })
-  const viaKey = await app.inject({ method: 'GET', url: '/api/v1/projects', headers: withKey(ROOT_KEY) })
-
-  expect(viaSession.statusCode).toBe(200)
-  expect(JSON.parse(viaSession.body)).toEqual(JSON.parse(viaKey.body))
-
-  const whoami = await app.inject({ method: 'GET', url: '/api/v1/auth/session', headers: withCookie(session) })
-  expect(JSON.parse(whoami.body)).toEqual({ authRequired: true, user: { name: 'owner', role: 'admin' } })
-})
-
 // ─── T3 ────────────────────────────────────────────────────────────────────
 
-test('T3: every administrative action is refused for a viewer and works for an admin', async () => {
+test('T3: administrative reads and writes are refused for a viewer and work for an admin', async () => {
   await createAccount('owner', ADMIN_PASSWORD, 'admin')
   await createAccount('watcher', VIEWER_PASSWORD, 'viewer')
   const admin = await signIn('owner', ADMIN_PASSWORD)
   const viewer = await signIn('watcher', VIEWER_PASSWORD)
+
+  const adminOnlyReads = ['/api/v1/keys', '/api/v1/users', '/api/v1/settings']
+
+  for (const url of adminOnlyReads) {
+    const asViewer = await app.inject({ method: 'GET', url, headers: withCookie(viewer) })
+    expect(asViewer.statusCode, url).toBe(403)
+    expect(asViewer.json().error.code).toBe('FORBIDDEN')
+    expect(JSON.parse(asViewer.body).error.message).toBe('Only an administrator account can use this.')
+
+    const asAdmin = await app.inject({ method: 'GET', url, headers: withCookie(admin) })
+    expect(asAdmin.statusCode, url).toBe(200)
+  }
+
+  for (const url of ['/api/v1/projects', '/api/v1/projects/sample', '/api/v1/projects/sample/queries']) {
+    const res = await app.inject({ method: 'GET', url, headers: withCookie(viewer) })
+    expect(res.statusCode, url).toBe(200)
+  }
 
   // Publish a plan carrying both targets first, so the publish action below
   // has a revision to supersede and the retire action has a target that is no
@@ -332,30 +353,6 @@ test('T3: every administrative action is refused for a viewer and works for an a
     adminResults.push({ label: action.label, status: res.statusCode })
   }
   expect(adminResults).toEqual(actions.map(a => ({ label: a.label, status: a.adminStatus })))
-})
-
-test('T3: administrator-only reads are refused at the server, not merely hidden', async () => {
-  await createAccount('owner', ADMIN_PASSWORD, 'admin')
-  await createAccount('watcher', VIEWER_PASSWORD, 'viewer')
-  const admin = await signIn('owner', ADMIN_PASSWORD)
-  const viewer = await signIn('watcher', VIEWER_PASSWORD)
-
-  const adminOnlyReads = ['/api/v1/keys', '/api/v1/users', '/api/v1/settings']
-
-  for (const url of adminOnlyReads) {
-    const asViewer = await app.inject({ method: 'GET', url, headers: withCookie(viewer) })
-    expect(asViewer.statusCode, url).toBe(403)
-    expect(asViewer.json().error.code).toBe('FORBIDDEN')
-    expect(JSON.parse(asViewer.body).error.message).toBe('Only an administrator account can use this.')
-
-    const asAdmin = await app.inject({ method: 'GET', url, headers: withCookie(admin) })
-    expect(asAdmin.statusCode, url).toBe(200)
-  }
-
-  for (const url of ['/api/v1/projects', '/api/v1/projects/sample', '/api/v1/projects/sample/queries']) {
-    const res = await app.inject({ method: 'GET', url, headers: withCookie(viewer) })
-    expect(res.statusCode, url).toBe(200)
-  }
 })
 
 // ─── T4 ────────────────────────────────────────────────────────────────────
@@ -521,11 +518,8 @@ test('T5: API keys behave identically whether or not accounts exist', async () =
     readerPreview: 403,
     readerDiscovery: 403,
   })
-})
 
-test('T5: a key and a session are peers, and a bad session never blocks a good key', async () => {
-  await createAccount('owner', ADMIN_PASSWORD, 'admin')
-
+  // A stale session must never take precedence over a valid API key.
   const res = await app.inject({
     method: 'GET',
     url: '/api/v1/projects',
@@ -536,29 +530,11 @@ test('T5: a key and a session are peers, and a bad session never blocks a good k
 
 // ─── T6 ────────────────────────────────────────────────────────────────────
 
-test('T6: an expired session stops working and is cleaned up', async () => {
+test('T6: a session renews on use while live and is removed once expired', async () => {
   await createAccount('owner', ADMIN_PASSWORD, 'admin')
   const session = await signIn('owner', ADMIN_PASSWORD)
 
-  const live = await app.inject({ method: 'GET', url: '/api/v1/projects', headers: withCookie(session) })
-  expect(live.statusCode).toBe(200)
-
-  db.update(userSessions)
-    .set({ expiresAt: new Date(Date.now() - 1000).toISOString() })
-    .where(eq(userSessions.tokenHash, hashSessionToken(session)))
-    .run()
-
-  const dead = await app.inject({ method: 'GET', url: '/api/v1/projects', headers: withCookie(session) })
-  expect(dead.statusCode).toBe(401)
-  expect(db.select().from(userSessions).where(eq(userSessions.tokenHash, hashSessionToken(session))).get()).toBeUndefined()
-})
-
-test('T6: a session in use is extended rather than dropped mid-task', async () => {
-  await createAccount('owner', ADMIN_PASSWORD, 'admin')
-  const session = await signIn('owner', ADMIN_PASSWORD)
-
-  // Wind it down to just under the halfway mark — the point at which a session
-  // still in use should be extended.
+  // A live session below half its TTL should renew on use.
   const nearlyDone = new Date(Date.now() + USER_SESSION_TTL_MS / 4).toISOString()
   db.update(userSessions).set({ expiresAt: nearlyDone }).where(eq(userSessions.tokenHash, hashSessionToken(session))).run()
 
@@ -568,19 +544,15 @@ test('T6: a session in use is extended rather than dropped mid-task', async () =
   const after = db.select().from(userSessions).where(eq(userSessions.tokenHash, hashSessionToken(session))).get()!
   expect(Date.parse(after.expiresAt)).toBeGreaterThan(Date.parse(nearlyDone))
   expect(String(res.headers['set-cookie'])).toContain(USER_SESSION_COOKIE_NAME)
-})
 
-test('T6: signing out ends the session on the server, not just in the browser', async () => {
-  await createAccount('owner', ADMIN_PASSWORD, 'admin')
-  const session = await signIn('owner', ADMIN_PASSWORD)
+  db.update(userSessions)
+    .set({ expiresAt: new Date(Date.now() - 1000).toISOString() })
+    .where(eq(userSessions.tokenHash, hashSessionToken(session)))
+    .run()
 
-  const out = await app.inject({ method: 'POST', url: '/api/v1/auth/logout', headers: withCookie(session) })
-  expect(out.statusCode).toBe(204)
-  expect(String(out.headers['set-cookie'])).toContain('Max-Age=0')
-
-  // A browser that kept the cookie anyway gets nowhere.
-  const replay = await app.inject({ method: 'GET', url: '/api/v1/projects', headers: withCookie(session) })
-  expect(replay.statusCode).toBe(401)
+  const dead = await app.inject({ method: 'GET', url: '/api/v1/projects', headers: withCookie(session) })
+  expect([dead.statusCode, dead.json().error.code]).toEqual([401, 'AUTH_REQUIRED'])
+  expect(db.select().from(userSessions).where(eq(userSessions.tokenHash, hashSessionToken(session))).get()).toBeUndefined()
 })
 
 test('T6: a failed sign-in never reveals whether the name exists', async () => {

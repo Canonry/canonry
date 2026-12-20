@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import Fastify from 'fastify'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { createClient, projects } from '@canonry/canonry-db'
+import { useSharedRouteFixture } from './route-fixture.js'
 import { apiRoutes } from '../src/index.js'
 
 const metrics = ['7d', '30d', '90d', 'all']
@@ -18,12 +19,12 @@ const cases: Array<[string, string, string[]]> = [
 describe('stored API window errors', () => {
   let app: ReturnType<typeof Fastify>
   let db: ReturnType<typeof createClient>
-  beforeEach(async () => {
+  beforeAll(async () => {
     db = createTestDatabase();
     db.insert(projects).values({ id: 'project', name: 'example', displayName: 'Example', canonicalDomain: 'example.test', country: 'US', language: 'en', createdAt: '2026-10-01T00:00:00.000Z', updatedAt: '2026-10-01T00:00:00.000Z' }).run()
     app = Fastify(); await app.register(apiRoutes, { db, skipAuth: true, googleStateSecret: 'synthetic-window-test-secret', ga4CredentialStore: { getConnection: () => ({ projectName: 'example', propertyId: '123456', clientEmail: 'synthetic@example.test', privateKey: 'synthetic-key', createdAt: '2026-10-01T00:00:00.000Z', updatedAt: '2026-10-01T00:00:00.000Z' }), upsertConnection: value => value, deleteConnection: () => false } }); await app.ready()
   })
-  afterEach(async () => { await app.close(); db.$client.close() })
+  useSharedRouteFixture(() => ({ app, db }))
   it.each(cases)('%s names exactly the stored windows it supports', async (path, field, allowed) => {
     const response = await app.inject({ method: 'GET', url: `/api/v1/projects/example/${path}?${field}=29d` })
     expect(response.statusCode).toBe(400)

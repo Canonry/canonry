@@ -150,7 +150,7 @@ async function get<T>(url: string): Promise<{ status: number; body: T }> {
 }
 
 describe('spot checks stay out of sweep series and latest-sweep picks', () => {
-  it('overview trends plot the two sweeps only', async () => {
+  it('overview trends, headline and movement use just the two full sweeps', async () => {
     const { body } = await get<ProjectOverviewDto>('/api/v1/projects/spot/overview')
     expect(body.runHistory.map(point => ({
       runId: point.runId,
@@ -168,10 +168,6 @@ describe('spot checks stay out of sweep series and latest-sweep picks', () => {
     expect(body.providerScores.map(score => ({ provider: score.provider, trend: score.trend }))).toEqual([
       { provider: 'openai', trend: [50, 100] },
     ])
-  })
-
-  it('overview headline and movement read the latest sweep against the sweep before it', async () => {
-    const { body } = await get<ProjectOverviewDto>('/api/v1/projects/spot/overview')
     // The newest run of any kind is still the spot check, and it still counts.
     expect(body.latestRun.run?.id).toBe(ctx.spotAfter)
     expect(body.latestRun.totalRuns).toBe(4)

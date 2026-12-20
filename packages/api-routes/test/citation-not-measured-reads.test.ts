@@ -1,12 +1,10 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import type { CitationState, RetrievalStatus } from '@canonry/canonry-contracts'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { projects, queries, querySnapshots, runs } from '@canonry/canonry-db'
+import { useSharedRouteFixture } from './route-fixture.js'
 import { apiRoutes } from '../src/index.js'
 
 // Per-answer reads of an engine that returns no sources (Local). Its answers
@@ -27,14 +25,13 @@ const NOT_NAMED = 'HubSpot and Pipedrive are common picks for agencies.'
 
 interface Ctx {
   app: ReturnType<typeof Fastify>
-  tmpDir: string
+  db: ReturnType<typeof createTestDatabase>
   runIds: { r1: string; r2: string; r3: string; probe: string }
   snapshotIds: Record<string, string>
 }
 
 function buildCtx(): Ctx {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-not-measured-reads-'))
-  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  const db = createTestDatabase()
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
 
@@ -99,15 +96,12 @@ function buildCtx(): Ctx {
   answer('probe', 'gemini', 'cited', 'used', false)
   answer('probe', 'local', 'not-measured', 'not-applicable', true)
 
-  return { app, tmpDir, runIds, snapshotIds }
+  return { app, db, runIds, snapshotIds }
 }
 
 let ctx: Ctx
-beforeEach(() => { ctx = buildCtx() })
-afterEach(async () => {
-  await ctx.app.close()
-  fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-})
+beforeAll(() => { ctx = buildCtx() })
+useSharedRouteFixture(() => ctx)
 
 async function get<T>(url: string): Promise<T> {
   const res = await ctx.app.inject({ method: 'GET', url: `/api/v1${url}` })
@@ -135,10 +129,6 @@ describe('timeline', () => {
       [true, 'mentioned'],
       [true, 'mentioned'],
     ])
-  })
-
-  it('gives an engine without sources only not-measured entries, and its peer a gap-free history', async () => {
-    const [entry] = await get<Timeline>(`/projects/${PROJECT}/timeline`)
     expect(entry!.providerRuns.local!.map(run => [run.citationState, run.transition])).toEqual([
       ['not-measured', 'not-measured'],
       ['not-measured', 'not-measured'],
