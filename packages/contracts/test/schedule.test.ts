@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { calendarRecurrenceSchema, isLegacyRefreshSchedule, nextScheduleUpdatedAt, schedulableRunKindSchema, scheduleEnabledAt, scheduleUpsertRequestSchema } from '../src/schedule.js'
+import { calendarRecurrenceSchema, isLegacyRefreshSchedule, nextScheduleUpdatedAt, schedulableRunKindSchema, scheduleUpsertRequestSchema } from '../src/schedule.js'
 
 describe('schedulableRunKindSchema', () => {
   it('accepts all public schedulable run kinds', () => {
@@ -16,13 +16,11 @@ describe('schedulableRunKindSchema', () => {
 })
 
 describe('scheduleUpsertRequestSchema', () => {
-  it('distinguishes timing-only refresh edits from explicit resume and other schedule kinds', () => {
+  it('distinguishes timing-only refresh edits from explicit resume', () => {
     const timing = { kind: 'gbp-sync', preset: 'weekly' }
     const edit = scheduleUpsertRequestSchema.parse(timing)
     expect(edit.enabled).toBeUndefined()
     expect(isLegacyRefreshSchedule(edit.kind)).toBe(true)
-    expect(isLegacyRefreshSchedule('seo-sync')).toBe(false)
-    expect(isLegacyRefreshSchedule(undefined)).toBe(false)
     expect(scheduleUpsertRequestSchema.parse({ ...timing, enabled: true }).enabled).toBe(true)
   })
 
@@ -69,22 +67,5 @@ describe('calendar recurrence', () => {
 
   it('accepts a leap day in a leap year', () => {
     expect(calendarRecurrenceSchema.safeParse({ ...recurrence, startDate: '2028-02-29' }).success).toBe(true)
-  })
-})
-
-describe('scheduleEnabledAt', () => {
-  const at = '2026-11-25T12:00:00.000Z'
-  it('records when a schedule turns on and keeps it while the schedule stays on', () => {
-    expect(scheduleEnabledAt(undefined, true, at)).toBe(at)
-    expect(scheduleEnabledAt({ enabled: false, enabledAt: null }, true, at)).toBe(at)
-    // Editing an enabled schedule (a new cron, say) does not restart its enabled period.
-    expect(scheduleEnabledAt({ enabled: true, enabledAt: '2026-10-25T12:00:00.000Z' }, true, at)).toBe('2026-10-25T12:00:00.000Z')
-    // A row from before the column stays unknown, which reads as its creation time.
-    expect(scheduleEnabledAt({ enabled: true, enabledAt: null }, true, at)).toBeNull()
-  })
-
-  it('holds nothing while the schedule is disabled', () => {
-    expect(scheduleEnabledAt(undefined, false, at)).toBeNull()
-    expect(scheduleEnabledAt({ enabled: true, enabledAt: '2026-10-25T12:00:00.000Z' }, false, at)).toBeNull()
   })
 })

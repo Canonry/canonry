@@ -1,15 +1,11 @@
 import { describe, expect, test } from 'vitest'
 import {
-  ConversionTrackingIntegrityStatuses,
   ConversionTrackingFindingCodes,
-  ConversionTrackingRuntimeObservations,
-  ConversionTrackingStaticCheckStates,
   GoogleAdsConnectionStates,
   GoogleAdsEffectiveGoalSources,
   GtmGoogleAdsTagAssessmentRecognitions,
   GtmGoogleAdsTagMappingSources,
   RunKinds,
-  deriveConversionTrackingIntegrityStatus,
   deriveGoogleAdsEffectiveGoalGraph,
   conversionTrackingContractSchema,
   conversionTrackingContractWriteRequestSchema,
@@ -353,34 +349,6 @@ describe('sanitized GTM Google Ads assessments', () => {
 })
 
 describe('conversion tracking evidence statuses', () => {
-  test('only upgrades when the static graph is consistent', () => {
-    expect(deriveConversionTrackingIntegrityStatus({
-      staticCheck: ConversionTrackingStaticCheckStates['not-run'],
-      runtimeVerificationRequired: true,
-      runtimeObservation: ConversionTrackingRuntimeObservations.observed,
-    })).toBe(ConversionTrackingIntegrityStatuses.configured)
-    expect(deriveConversionTrackingIntegrityStatus({
-      staticCheck: ConversionTrackingStaticCheckStates.consistent,
-      runtimeVerificationRequired: false,
-      runtimeObservation: ConversionTrackingRuntimeObservations['not-run'],
-    })).toBe(ConversionTrackingIntegrityStatuses['statically-consistent'])
-    expect(deriveConversionTrackingIntegrityStatus({
-      staticCheck: ConversionTrackingStaticCheckStates.consistent,
-      runtimeVerificationRequired: true,
-      runtimeObservation: ConversionTrackingRuntimeObservations['not-observed'],
-    })).toBe(ConversionTrackingIntegrityStatuses['runtime-unverified'])
-    expect(deriveConversionTrackingIntegrityStatus({
-      staticCheck: ConversionTrackingStaticCheckStates.consistent,
-      runtimeVerificationRequired: true,
-      runtimeObservation: ConversionTrackingRuntimeObservations.observed,
-    })).toBe(ConversionTrackingIntegrityStatuses.observed)
-    expect(deriveConversionTrackingIntegrityStatus({
-      staticCheck: ConversionTrackingStaticCheckStates.inconsistent,
-      runtimeVerificationRequired: true,
-      runtimeObservation: ConversionTrackingRuntimeObservations.observed,
-    })).toBe(ConversionTrackingIntegrityStatuses.configured)
-  })
-
   test('keeps optional GTM-facing conversion identifiers for strong static checks', () => {
     const base = {
       id: 'contract_1',

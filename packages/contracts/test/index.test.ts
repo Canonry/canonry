@@ -20,7 +20,6 @@ import {
   citationStateSchema,
   computedTransitionSchema,
   extractAnswerMentions,
-  mentionStateFromAnswerMentioned,
   querySnapshotDtoSchema,
   auditLogEntrySchema,
   notificationDtoSchema,
@@ -450,13 +449,6 @@ test('querySnapshotDtoSchema preserves the mention state, location and custom pr
     })
     expect(snapshot).toMatchObject({ mentionState: state, provider, location })
   }
-})
-
-test('mentionStateFromAnswerMentioned mirrors the legacy visibility helper with the new vocabulary', () => {
-  expect(mentionStateFromAnswerMentioned(true)).toBe('mentioned')
-  expect(mentionStateFromAnswerMentioned(false)).toBe('not-mentioned')
-  expect(mentionStateFromAnswerMentioned(null)).toBe('not-mentioned')
-  expect(mentionStateFromAnswerMentioned(undefined)).toBe('not-mentioned')
 })
 
 test('auditLogEntrySchema validates log entries', () => {

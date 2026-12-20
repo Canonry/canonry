@@ -143,6 +143,9 @@ export const contractsRules = [
   contract('http-status.ts', 'isLocationRedirectStatus', [
     'outcome === (status in [301, 302, 303, 307, 308])',
   ], { bindings: { LOCATION_REDIRECT_STATUSES } }),
+  contract('indexnow.ts', 'indexNowOutcomeTookUrls', [
+    'outcome === (submission in ["accepted", "pending-key-validation"])',
+  ], { strings: ['IndexNowSubmissionOutcome'], bindings: { IndexNowSubmissionOutcomes } }),
   contract('indexnow.ts', 'indexNowSubmissionOutcome', [
     '(outcome === "pending-key-validation") === (httpStatus === 202)',
     '(outcome === "accepted") === (httpStatus !== null && httpStatus >= 200 && httpStatus < 300 && httpStatus !== 202)',

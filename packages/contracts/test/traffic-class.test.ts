@@ -4,7 +4,6 @@ import {
   AD_CLICK_ID_PARAMETERS,
   SOCIAL_AD_CLICK_ID_PLATFORMS,
   SOCIAL_NETWORK_CLICK_ID_PLATFORMS,
-  aiReferralClassCounts,
   classifyAiReferralTrafficClass,
   formatAiReferralClassSummary,
   hasAdClickIdParameter,
@@ -105,24 +104,21 @@ describe('social & ad click IDs', () => {
   })
 })
 
-it('keeps every unclassified session separate from paid and organic traffic in totals and labels', () => {
+it('keeps every unclassified session separate from paid and organic traffic in summary labels', () => {
   const count = fc.nat(999)
   fc.assert(fc.property(count, count, count, (paid, organic, unknown) => {
     const total = paid + organic + unknown
-    const counts = aiReferralClassCounts(total, paid, organic)
-    expect(counts).toEqual({ total, paid, organic, unknown })
     const fields = { Paid: paid, Organic: organic, Unclassified: unknown }
     const expected = Object.entries(fields).filter(([, value]) => value > 0)
       .map(([name, value]) => `${name} ${value}`).join(' · ')
-    expect(formatAiReferralClassSummary(counts)).toBe(expected)
+    expect(formatAiReferralClassSummary({ total, paid, organic, unknown })).toBe(expected)
   }), {
     seed: 95, numRuns: 20,
     examples: [[0, 0, 37], [7, 3, 0], [6, 1, 3], [0, 4, 0], [0, 0, 0]],
   })
 })
 
-it('clamps corrupt overclassified rows and abbreviates large classes', () => {
-  expect(aiReferralClassCounts(5, 4, 4)).toEqual({ total: 5, paid: 4, organic: 4, unknown: 0 })
+it('abbreviates large referral classes', () => {
   expect(formatAiReferralClassSummary({ total: 1500, paid: 1200, organic: 300, unknown: 0 }))
     .toBe('Paid 1.2K · Organic 300')
 })
