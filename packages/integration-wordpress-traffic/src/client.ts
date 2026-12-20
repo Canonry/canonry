@@ -157,6 +157,10 @@ async function readResponseJson(response: Response): Promise<unknown> {
   }
 }
 
+function inWordpressWindow(at: number, since: number | undefined, until: number | undefined): boolean {
+  return (since === undefined || at >= since) && (until === undefined || at < until)
+}
+
 function assertEntryIsWithinRequestedWindow(entry: unknown, window: RequestedWindow): void {
   if (!window.since && !window.until) return
 
@@ -164,10 +168,7 @@ function assertEntryIsWithinRequestedWindow(entry: unknown, window: RequestedWin
     ? entry.observed_at
     : undefined
   const observedAtMs = observedAt === undefined ? Number.NaN : Date.parse(observedAt)
-  const outsideWindow = !Number.isFinite(observedAtMs)
-    || (window.since !== undefined && observedAtMs < window.since.timestampMs)
-    || (window.until !== undefined && observedAtMs >= window.until.timestampMs)
-  if (!outsideWindow) return
+  if (Number.isFinite(observedAtMs) && inWordpressWindow(observedAtMs, window.since?.timestampMs, window.until?.timestampMs)) return
 
   const lower = window.since?.value ?? '-infinity'
   const upper = window.until?.value ?? '+infinity'

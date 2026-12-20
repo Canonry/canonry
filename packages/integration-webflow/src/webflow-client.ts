@@ -108,6 +108,24 @@ async function responseError(response: Response): Promise<WebflowApiError> {
   return new WebflowApiError(kind, status)
 }
 
+function webflowPageError(cursor: number, offset: number, previousTotal: number | undefined, total: number): 'upstream' | 'conflict' | null {
+  if (offset !== cursor) return 'upstream'
+  if (previousTotal !== undefined && previousTotal !== total) return 'conflict'
+  return null
+}
+
+function webflowNextOffset(cursor: number, total: number, advanced: boolean): number | null {
+  return advanced && cursor < total ? cursor : null
+}
+
+function webflowWriteUnconfirmed(method: Method, status: number): boolean {
+  return method !== 'GET' && (status >= 500 || status === 408 || (status >= 300 && status < 400))
+}
+
+function retryWebflowThrottle(kind: WebflowErrorKind, delayMs: number | null | undefined): boolean {
+  return kind === 'rate_limited' && delayMs !== null && delayMs !== undefined && delayMs <= MAX_RETRY_DELAY_MS
+}
+
 async function readPages<T>(
   options: WebflowListOptions,
   read: (window: { offset: number; limit: number }) => Promise<{ entries: T[]; pagination: z.infer<typeof paginationSchema> }>,
@@ -121,8 +139,8 @@ async function readPages<T>(
   for (let pageIndex = 0; pageIndex < MAX_PAGES && rows.length < cap; pageIndex++) {
     const limit = Math.min(PAGE_SIZE, cap - rows.length)
     const { entries, pagination } = await read({ offset: cursor, limit })
-    if (pagination.offset !== cursor) throw new WebflowApiError('upstream')
-    if (pageIndex > 0 && pagination.total !== total) throw new WebflowApiError('conflict')
+    const error = webflowPageError(cursor, pagination.offset, pageIndex > 0 ? total : undefined, pagination.total)
+    if (error) throw new WebflowApiError(error)
     total = pagination.total
 
     const chunk = entries.slice(0, limit)
@@ -133,7 +151,7 @@ async function readPages<T>(
   }
 
   const truncated = cursor < total
-  return { rows, total, truncated, nextOffset: truncated && canAdvance ? cursor : null }
+  return { rows, total, truncated, nextOffset: webflowNextOffset(cursor, total, canAdvance) }
 }
 
 export type WebflowClient = ReturnType<typeof createWebflowClient>
@@ -171,8 +189,7 @@ export function createWebflowClient(connection: WebflowConnection) {
     } catch {
       throw new WebflowApiError(unconfirmed)
     }
-    if (method !== 'GET' && (response.status >= 500 || response.status === 408
-      || (response.status >= 300 && response.status < 400))) {
+    if (webflowWriteUnconfirmed(method, response.status)) {
       await response.body?.cancel().catch(() => {})
       throw new WebflowApiError('unknown_outcome', response.status)
     }
@@ -201,8 +218,7 @@ export function createWebflowClient(connection: WebflowConnection) {
       maxDelayMs: MAX_RETRY_DELAY_MS,
       jitter: false,
       isRetryable: (error) => error instanceof WebflowApiError
-        && error.kind === 'rate_limited'
-        && error.retryAfterMs != null && error.retryAfterMs <= MAX_RETRY_DELAY_MS
+        && retryWebflowThrottle(error.kind, error.retryAfterMs)
         && isRetryableHttpError(error),
       computeDelayMs: (_attempt, error, defaultMs) => error instanceof WebflowApiError
         ? error.retryAfterMs ?? defaultMs
