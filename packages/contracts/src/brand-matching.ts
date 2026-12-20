@@ -7,6 +7,15 @@
  * does not match `price`. Similarity is not identity, so nothing here uses
  * edit distance or substrings.
  *
+ * SHORT KEYS ARE SPELLED, NEVER ASSEMBLED. A key shorter than
+ * `SHORT_KEY_LENGTH` (a 3-letter brand such as `QVX`) joins words only when
+ * nothing but punctuation separates them (`AT&T`, `V.E.X.`, `Q-V-X`), and
+ * never joins the digits of one number. Ordinary words that happen to spell it
+ * are not the brand: `is a` is not ISA, `at T-Mobile` is not AT&T, `a PC` is
+ * not APC, and neither `$1.23` nor `24/7` names 123 or 247. Longer keys join
+ * across spaces as before (`Vexlo IQ`): a phrase that spells one by accident
+ * is rare, and the spaced spelling is a real presentation variant.
+ *
  * A FIXED LOCALE, deliberately. `undefined` resolves to whatever the host is
  * set to, which makes a KPI depend on the machine that computed it: the same
  * answer could segment one way on a laptop and another inside a container.
@@ -17,6 +26,17 @@ const WORD_SEGMENTER = new Intl.Segmenter('en', { granularity: 'word' })
 /** Everything that is not a letter or a digit, i.e. whatever separates words. */
 const NON_WORD = /[^\p{L}\p{N}]+/gu
 const WORD_RUNS = /[\p{L}\p{N}]+/gu
+
+/**
+ * Keys shorter than this match across words only when the words are tight
+ * (`WordRuns.tight`). The same length as `MIN_DOMAIN_BRAND_KEY_LENGTH`, the
+ * floor a label nobody approved must reach (answer-visibility.ts imports this
+ * module, so the number is restated rather than imported).
+ */
+const SHORT_KEY_LENGTH = 4
+const WHITESPACE = /\s/u
+const ENDS_WITH_DIGIT = /\p{N}$/u
+const STARTS_WITH_DIGIT = /^\p{N}/u
 
 /**
  * The alphabets that write an accent OVER a base letter which stands on its own.
@@ -78,6 +98,73 @@ function normalizeForMatch(value: string): string {
   return foldAccents(value.normalize('NFKC')).toLocaleLowerCase('en')
 }
 
+/**
+ * A text's word runs, and for each whether it is TIGHT to the run before it:
+ * nothing but punctuation between them (`AT&T`, `V.E.X.`, `Q-V-X`, `Joe's`),
+ * and not two digit runs of one number (`1.23`, `1,299`, `24/7`). The first
+ * run is never tight. Only short keys need tight joins (`SHORT_KEY_LENGTH`).
+ */
+interface WordRuns {
+  readonly words: readonly string[]
+  readonly tight: readonly boolean[]
+}
+
+/** ASCII first: this runs on every word of every answer that reaches the walk. */
+function endsWithDigit(word: string): boolean {
+  const code = word.charCodeAt(word.length - 1)
+  return code < 128 ? code >= 48 && code <= 57 : ENDS_WITH_DIGIT.test(word)
+}
+
+function startsWithDigit(word: string): boolean {
+  const code = word.charCodeAt(0)
+  return code < 128 ? code >= 48 && code <= 57 : STARTS_WITH_DIGIT.test(word)
+}
+
+function joinsTightly(previous: string | undefined, word: string, spaced: boolean): boolean {
+  return previous !== undefined && !spaced && !(endsWithDigit(previous) && startsWithDigit(word))
+}
+
+/**
+ * Whitespace in `text` between `from` and `to`, read by character code: the
+ * gap between two words is usually one space, and this runs for every word.
+ */
+function gapHoldsWhitespace(text: string, from: number, to: number): boolean {
+  for (let at = from; at < to; at++) {
+    const code = text.charCodeAt(at)
+    if (code === 32 || (code >= 9 && code <= 13)) return true
+    if (code > 127 && WHITESPACE.test(text[at]!)) return true
+  }
+  return false
+}
+
+/**
+ * `wordsOfNormalized`'s runs, with their tight joins. Inside one word-like
+ * segment the separators are punctuation the segmenter keeps in a word
+ * (`v.e.x`, `joe's`, `1.23`), never whitespace, so only the digit rule
+ * applies there.
+ */
+function wordRunsOfNormalized(normalized: string): WordRuns {
+  const words: string[] = []
+  const tight: boolean[] = []
+  let previous: string | undefined
+  let previousEnd = 0
+  for (const segment of WORD_SEGMENTER.segment(normalized)) {
+    if (!segment.isWordLike) continue
+    const text = segment.segment
+    const runs = text.match(WORD_RUNS)
+    if (!runs) continue
+    const spaced = previous !== undefined && gapHoldsWhitespace(normalized, previousEnd, segment.index)
+    for (let index = 0; index < runs.length; index++) {
+      const word = runs[index]!
+      tight.push(joinsTightly(previous, word, index === 0 && spaced))
+      words.push(word)
+      previous = word
+    }
+    previousEnd = segment.index + text.length
+  }
+  return { words, tight }
+}
+
 /** The word tokens of an already-normalized string. */
 function wordsOfNormalized(normalized: string): string[] {
   const words: string[] = []
@@ -123,7 +210,7 @@ export interface PreparedBrandMatchText {
   readonly stripped: string
 }
 
-const wordsByPreparedText = new WeakMap<PreparedBrandMatchText, string[]>()
+const wordsByPreparedText = new WeakMap<PreparedBrandMatchText, WordRuns>()
 
 /** Normalize an answer once before checking it against several matchers. */
 export function prepareBrandMatchText(text: string | null | undefined): PreparedBrandMatchText | null {
@@ -132,12 +219,12 @@ export function prepareBrandMatchText(text: string | null | undefined): Prepared
   return { normalized, stripped: normalized.replace(NON_WORD, '') }
 }
 
-function wordsOfPreparedText(prepared: PreparedBrandMatchText): string[] {
+function wordsOfPreparedText(prepared: PreparedBrandMatchText): WordRuns {
   const cached = wordsByPreparedText.get(prepared)
   if (cached) return cached
-  const words = wordsOfNormalized(prepared.normalized)
-  wordsByPreparedText.set(prepared, words)
-  return words
+  const runs = wordRunsOfNormalized(prepared.normalized)
+  wordsByPreparedText.set(prepared, runs)
+  return runs
 }
 
 /**
@@ -178,6 +265,9 @@ export function compileBrandAliases(aliases: readonly string[]): BrandAliasMatch
  * inside `acmeology`), which is precisely why it only ever rejects. It pays
  * because most answers mention nothing: one regex pass against a full Unicode
  * walk.
+ *
+ * A key shorter than `SHORT_KEY_LENGTH` matches across words only when every
+ * join is tight (see the module header): `is a` never names ISA.
  */
 export function matcherMatchesText(
   matcher: BrandAliasMatcher,
@@ -196,12 +286,14 @@ export function matcherMatchesText(
   }
   if (!possible) return false
 
-  const words = wordsOfPreparedText(prepared)
+  const { words, tight } = wordsOfPreparedText(prepared)
   for (let start = 0; start < words.length; start++) {
     let candidate = ''
+    let loose = false
     for (let end = start; end < words.length; end++) {
+      if (end > start && !tight[end]) loose = true
       candidate += words[end]
-      if (matcher.keys.has(candidate)) return true
+      if (matcher.keys.has(candidate) && (!loose || candidate.length >= SHORT_KEY_LENGTH)) return true
       if (candidate.length >= matcher.longest) break
     }
   }
@@ -226,12 +318,14 @@ export function matchedAliasKeys(
   const reachable = [...matcher.keys].filter(key => prepared.stripped.includes(key))
   if (reachable.length === 0) return found
 
-  const words = wordsOfPreparedText(prepared)
+  const { words, tight } = wordsOfPreparedText(prepared)
   for (let start = 0; start < words.length; start++) {
     let candidate = ''
+    let loose = false
     for (let end = start; end < words.length; end++) {
+      if (end > start && !tight[end]) loose = true
       candidate += words[end]
-      if (matcher.keys.has(candidate)) found.add(candidate)
+      if (matcher.keys.has(candidate) && (!loose || candidate.length >= SHORT_KEY_LENGTH)) found.add(candidate)
       if (candidate.length >= matcher.longest) break
     }
     if (found.size === matcher.keys.size) break
@@ -249,22 +343,29 @@ const INNER_APOSTROPHE = /^['‘’]$/
  * The word runs of an already-normalized string (exactly `wordsOfNormalized`'s
  * runs, so matching sees the same words), each with the apostrophe that joins
  * it to the run before it inside one written word, or null. `Joe's` is the
- * runs `Joe` and `s`, the second joined by `'`.
+ * runs `Joe` and `s`, the second joined by `'`. `tight` is
+ * `wordRunsOfNormalized`'s, so short keys join the same way.
  */
-function wordRunsWithJoiners(normalized: string): { runs: string[]; joiners: (string | null)[] } {
+function wordRunsWithJoiners(normalized: string): { runs: string[]; joiners: (string | null)[]; tight: boolean[] } {
   const runs: string[] = []
   const joiners: (string | null)[] = []
+  const tight: boolean[] = []
+  // Where the last segment that had runs ends, as in `wordRunsOfNormalized`.
+  let segmentEnd = 0
   for (const segment of WORD_SEGMENTER.segment(normalized)) {
     if (!segment.isWordLike) continue
+    const spaced = runs.length > 0 && gapHoldsWhitespace(normalized, segmentEnd, segment.index)
     let previousEnd = -1
     for (const match of segment.segment.matchAll(WORD_RUNS)) {
       const between = previousEnd === -1 ? '' : segment.segment.slice(previousEnd, match.index)
+      tight.push(joinsTightly(runs.at(-1), match[0], previousEnd === -1 && spaced))
       runs.push(match[0])
       joiners.push(previousEnd !== -1 && INNER_APOSTROPHE.test(between) ? between : null)
       previousEnd = match.index + match[0].length
     }
+    if (previousEnd !== -1) segmentEnd = segment.index + segment.segment.length
   }
-  return { runs, joiners }
+  return { runs, joiners, tight }
 }
 
 /**
@@ -285,7 +386,7 @@ export function aliasOccurrencesAsWritten(
 ): Map<string, string[][]> {
   const found = new Map<string, string[][]>()
   if (!text || matcher.keys.size === 0) return found
-  const { runs, joiners } = wordRunsWithJoiners(foldAccents(text.normalize('NFKC')))
+  const { runs, joiners, tight } = wordRunsWithJoiners(foldAccents(text.normalize('NFKC')))
   const lower = runs.map(word => word.toLocaleLowerCase('en'))
   const writtenWords = (start: number, end: number): string[] => {
     const words: string[] = []
@@ -298,9 +399,11 @@ export function aliasOccurrencesAsWritten(
   }
   for (let start = 0; start < lower.length; start++) {
     let candidate = ''
+    let loose = false
     for (let end = start; end < lower.length; end++) {
+      if (end > start && !tight[end]) loose = true
       candidate += lower[end]
-      if (matcher.keys.has(candidate)) {
+      if (matcher.keys.has(candidate) && (!loose || candidate.length >= SHORT_KEY_LENGTH)) {
         const occurrences = found.get(candidate) ?? []
         occurrences.push(writtenWords(start, end))
         found.set(candidate, occurrences)
