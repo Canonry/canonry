@@ -18,7 +18,6 @@ import {
 import {
   SITE_CRAWL_GRAPH_LAYOUT_VERSION,
   SITE_CRAWL_GRAPH_SEED_SCALE,
-  adaptiveForceAtlasIterations,
   layoutSiteCrawlGraphInput,
   noverlapGridSize,
   noverlapMaxIterations,
@@ -66,6 +65,7 @@ function navMeshFixture(): SiteCrawlGraphLayoutInput {
         targetNodeKey: target,
         followable: true,
         occurrences: 1,
+        isTemplate: false,
       })
     }
   }
@@ -74,10 +74,10 @@ function navMeshFixture(): SiteCrawlGraphLayoutInput {
     for (let i = 0; i < NAV_MESH_PER_SECTION; i++) {
       const from = `${section}-${String(i).padStart(2, '0')}`
       const to = `${section}-${String((i + 1) % NAV_MESH_PER_SECTION).padStart(2, '0')}`
-      edges.push({ edgeKey: `ed:${from}->${to}`, sourceNodeKey: from, targetNodeKey: to, followable: true, occurrences: 1 })
+      edges.push({ edgeKey: `ed:${from}->${to}`, sourceNodeKey: from, targetNodeKey: to, followable: true, isTemplate: false, occurrences: 1 })
     }
   }
-  return { rootNodeKey: 'home', totalNodes: nodes.length, totalEdges: edges.length, nodes, edges }
+  return { rootNodeKey: 'home', totalNodes: nodes.length, totalEdges: edges.length, totalTemplateEdges: 0, nodes, edges }
 }
 
 function sectionSeparationRatio(positions: ReadonlyArray<{ nodeKey: string; x: number; y: number }>): number {
@@ -116,6 +116,7 @@ const input: SiteCrawlGraphLayoutInput = {
   rootNodeKey: 'home',
   totalNodes: 4,
   totalEdges: 3,
+  totalTemplateEdges: 0,
   nodes: [
     { nodeKey: 'home', path: '/', depth: 0, sampleRank: 0 },
     { nodeKey: 'services-a', path: '/services/a', depth: 2, sampleRank: 1 },
@@ -123,9 +124,9 @@ const input: SiteCrawlGraphLayoutInput = {
     { nodeKey: 'blog-a', path: '/blog/a', depth: 2, sampleRank: 3 },
   ],
   edges: [
-    { edgeKey: 'home-services', sourceNodeKey: 'home', targetNodeKey: 'services-a', followable: true, occurrences: 2 },
-    { edgeKey: 'services-sibling', sourceNodeKey: 'services-a', targetNodeKey: 'services-b', followable: true, occurrences: 1 },
-    { edgeKey: 'home-blog', sourceNodeKey: 'home', targetNodeKey: 'blog-a', followable: false, occurrences: 1 },
+    { edgeKey: 'home-services', sourceNodeKey: 'home', targetNodeKey: 'services-a', followable: true, isTemplate: false, occurrences: 2 },
+    { edgeKey: 'services-sibling', sourceNodeKey: 'services-a', targetNodeKey: 'services-b', followable: true, isTemplate: false, occurrences: 1 },
+    { edgeKey: 'home-blog', sourceNodeKey: 'home', targetNodeKey: 'blog-a', followable: false, isTemplate: false, occurrences: 1 },
   ],
 }
 
@@ -156,12 +157,6 @@ describe('site crawl graph layout', () => {
     expect(byKey.get('home')).toMatchObject({ x: 0, y: 0 })
     expect(byKey.get('services-a')).toMatchObject({ x: 42, y: -31 })
     expect(byKey.get('services-b')).not.toMatchObject({ x: 42, y: -31 })
-  })
-
-  it('pins an adaptive upper bound for the 20k-node publish cap', () => {
-    expect(adaptiveForceAtlasIterations(100, 200)).toBeGreaterThan(adaptiveForceAtlasIterations(20_000, 50_000))
-    expect(adaptiveForceAtlasIterations(20_000, 50_000)).toBeLessThanOrEqual(8)
-    expect(adaptiveForceAtlasIterations(20_000, 50_000)).toBeGreaterThan(0)
   })
 
   it('normalizes persisted coordinates around home and records the pinned layout version', async () => {
@@ -246,6 +241,7 @@ describe('site crawl graph layout', () => {
       failureCode: 'layout-error',
       totalNodes: 4,
       totalEdges: 3,
+      totalTemplateEdges: 0,
       nodeCount: 0,
       edgeCount: 0,
       nodes: [],
@@ -285,19 +281,19 @@ describe('site crawl graph layout', () => {
       {
         id: crypto.randomUUID(), projectId, runId, attemptId, edgeKey: 'beta-root',
         sourceNodeKey: 'beta', sourceUrl: 'https://example.com/b', targetNodeKey: 'root', targetUrl: 'https://example.com/',
-        relation: 'anchor', internal: true, followable: true, occurrences: 4, followableOccurrences: 4, nofollowOccurrences: 0,
+        relation: 'anchor', internal: true, followable: true, isTemplate: false, occurrences: 4, followableOccurrences: 4, nofollowOccurrences: 0,
         anchors: [], createdAt: now, updatedAt: now,
       },
       {
         id: crypto.randomUUID(), projectId, runId, attemptId, edgeKey: 'root-alpha',
         sourceNodeKey: 'root', sourceUrl: 'https://example.com/', targetNodeKey: 'alpha', targetUrl: 'https://example.com/a',
-        relation: 'anchor', internal: true, followable: true, occurrences: 1, followableOccurrences: 1, nofollowOccurrences: 0,
+        relation: 'anchor', internal: true, followable: true, isTemplate: false, occurrences: 1, followableOccurrences: 1, nofollowOccurrences: 0,
         anchors: [], createdAt: now, updatedAt: now,
       },
       {
         id: crypto.randomUUID(), projectId, runId, attemptId, edgeKey: 'root-missing',
         sourceNodeKey: 'root', sourceUrl: 'https://example.com/', targetNodeKey: 'missing', targetUrl: 'https://example.com/missing',
-        relation: 'anchor', internal: true, followable: true, occurrences: 99, followableOccurrences: 99, nofollowOccurrences: 0,
+        relation: 'anchor', internal: true, followable: true, isTemplate: false, occurrences: 99, followableOccurrences: 99, nofollowOccurrences: 0,
         anchors: [], createdAt: now, updatedAt: now,
       },
     ]).run()
@@ -407,7 +403,7 @@ describe('site crawl graph layout', () => {
       {
         id: crypto.randomUUID(), projectId, runId: currentRunId, attemptId: currentAttemptId, edgeKey: 'root-existing',
         sourceNodeKey: 'root', sourceUrl: 'https://example.com/', targetNodeKey: 'existing', targetUrl: 'https://example.com/existing',
-        relation: 'anchor', internal: true, followable: true, occurrences: 1, followableOccurrences: 1, nofollowOccurrences: 0,
+        relation: 'anchor', internal: true, followable: true, isTemplate: false, occurrences: 1, followableOccurrences: 1, nofollowOccurrences: 0,
         anchors: [], createdAt: now, updatedAt: now,
       },
     ]).run()

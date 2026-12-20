@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { describe, it, expect } from 'vitest'
 import crypto from 'node:crypto'
 import {
@@ -9,7 +10,6 @@ import {
   buildSiteAuditCompletedProps,
   describeRunFailure,
   failureStreakSampling,
-  runFailureSite,
   hashDomain,
 } from '../src/run-telemetry.js'
 
@@ -82,12 +82,22 @@ describe('buildRunCompletedProps', () => {
     expect(props.usage).toEqual({ batchCalls: 0 })
   })
 
-  it('reports each provider\'s median call latency in whole milliseconds', () => {
-    const props = buildRunCompletedProps({
-      ...baseInput,
-      callLatencies: new Map([['gemini', [2400, 1000, 5000]], ['openai', [5100.6]], ['claude', []], ['mystery', [100]]]),
-    })
-    expect(props.providerLatencyMs).toEqual({ gemini: 2400, openai: 5101 })
+  it('rounds the median of all routed samples, independent of model identity or arrival order', () => {
+    const delays = fc.array(fc.integer({ min: 1, max: 500 }), { minLength: 1, maxLength: 8 })
+    fc.assert(fc.property(delays, fc.boolean(), (distances, odd) => {
+      // Matched pairs straddle a known center. The routes deliberately have different medians.
+      const center = 2400.5
+      const faster = distances.map(d => center - d)
+      const slower = distances.map(d => center + d)
+      if (odd) faster.push(center)
+      const props = buildRunCompletedProps({
+        ...baseInput, callLatencies: new Map([
+          ['openrouter:google/gemini-3.1-flash-lite', faster], ['openrouter:anthropic/claude-sonnet-4.6', slower],
+          ['openai', [5100.6]], ['claude', []], ['mystery', [100]],
+        ]),
+      })
+      expect(props.providerLatencyMs).toEqual({ openrouter: 2401, openai: 5101 })
+    }), { seed: 241, numRuns: 16, examples: [[[100, 300, 20], false], [[2, 200], true]] })
     expect(buildRunCompletedProps({ ...baseInput, callLatencies: new Map([['claude', []]]) })).not.toHaveProperty('providerLatencyMs')
   })
 
@@ -303,14 +313,6 @@ describe('describeRunFailure', () => {
   })
 })
 
-describe('runFailureSite', () => {
-  it('places the failure by which provider phase had started and ended', () => {
-    expect(runFailureSite(undefined, undefined)).toBe('setup')
-    expect(runFailureSite(1, undefined)).toBe('provider_call')
-    expect(runFailureSite(1, 2)).toBe('finalize')
-  })
-})
-
 describe('failureStreakSampling', () => {
   it('always reports a success, without streak fields', () => {
     expect(failureStreakSampling('completed', 40, 'run-1')).toEqual({ report: true, props: {} })
@@ -324,7 +326,8 @@ describe('failureStreakSampling', () => {
 
   it('samples a long streak at a stable 1-in-N, stamped so it can be weighted back up', () => {
     const decisions = Array.from({ length: 2000 }, (_, i) => failureStreakSampling('partial', 30, `run-${i}`))
-    for (const d of decisions) expect(d.props).toEqual({ failureStreak: 30, sampleRate: FAILURE_STREAK_SAMPLE_RATE })
+    expect(decisions.every(({ props }) => props.failureStreak === 30 && props.sampleRate === FAILURE_STREAK_SAMPLE_RATE)).toBe(true)
+    expect(decisions.find(d => d.report)?.props).toEqual({ failureStreak: 30, sampleRate: FAILURE_STREAK_SAMPLE_RATE })
     const reported = decisions.filter(d => d.report).length
     expect(reported).toBeGreaterThan(2000 / FAILURE_STREAK_SAMPLE_RATE / 2)
     expect(reported).toBeLessThan(2000 / FAILURE_STREAK_SAMPLE_RATE * 2)

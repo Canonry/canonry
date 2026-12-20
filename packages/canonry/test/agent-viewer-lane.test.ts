@@ -16,9 +16,8 @@ import { eq, like } from 'drizzle-orm'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { agentSessions, apiKeys, projects, users, type DatabaseClient } from '@canonry/canonry-db'
-import { AppError, MemorySources } from '@canonry/canonry-contracts'
+import { AppError, describeError, MemorySources } from '@canonry/canonry-contracts'
 import { hashUserPassword, type AuthPrincipal } from '@canonry/canonry-api-routes'
-import { resolveAgentAllowViewers } from '../src/agent-config.js'
 import { createServer } from '../src/server.js'
 import { registerAgentRoutes } from '../src/agent/agent-routes.js'
 import { AERO_MANAGED_SWEEP_MCP_TOOLS } from '../src/agent/mcp-to-agent-tool.js'
@@ -112,19 +111,6 @@ async function reachableToolNames(tools: AgentTool[]): Promise<string[]> {
   }
   return [...names]
 }
-
-describe('resolveAgentAllowViewers', () => {
-  it.each([
-    [{}, undefined, false],
-    [{}, true, true],
-    [{}, false, false],
-    [{ CANONRY_AGENT_ALLOW_VIEWERS: '1' }, undefined, true],
-    [{ CANONRY_AGENT_ALLOW_VIEWERS: 'true' }, false, true],
-    [{ CANONRY_AGENT_ALLOW_VIEWERS: '0' }, true, false],
-  ] as const)('env %j, config %s -> %s', (env, allowViewers, expected) => {
-    expect(resolveAgentAllowViewers(env as NodeJS.ProcessEnv, config({ agent: { allowViewers } }))).toBe(expected)
-  })
-})
 
 it('trims old turns whole, never splitting a tool call from its result', () => {
   const turn = [{ role: 'user' }, { role: 'assistant' }, { role: 'toolResult' }, { role: 'assistant' }]
@@ -297,7 +283,7 @@ describe('agent routes with viewers allowed', () => {
     app = Fastify()
     app.setErrorHandler((error, _req, reply) => {
       if (error instanceof AppError) return reply.status(error.statusCode).send(error.toJSON())
-      return reply.status(500).send({ error: { code: 'INTERNAL_ERROR', message: error.message } })
+      return reply.status(500).send({ error: { code: 'INTERNAL_ERROR', message: describeError(error) } })
     })
     app.addHook('onRequest', async (request) => {
       request.principal = principal

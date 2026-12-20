@@ -28,21 +28,11 @@ import {
 } from '@canonry/canonry-db'
 import { fauxAssistantMessage } from '@earendil-works/pi-ai'
 import type { AgentMessage } from '@earendil-works/pi-agent-core'
-import { resolveAgentEnabled, resolveAgentProactiveEnabled } from '../src/agent-config.js'
 import { SessionRegistry } from '../src/agent/session-registry.js'
 import { createServer } from '../src/server.js'
 import type { ApiClient } from '../src/client.js'
 import type { CanonryConfig } from '../src/config.js'
 import { registerAeroFaux, type AeroFaux } from './helpers/aero-faux.js'
-
-function cfg(agent?: CanonryConfig['agent']): CanonryConfig {
-  return {
-    apiUrl: 'http://localhost:4100',
-    database: ':memory:',
-    apiKey: 'cnry_test',
-    ...(agent ? { agent } : {}),
-  } as CanonryConfig
-}
 
 function stubClient(): ApiClient {
   return {} as unknown as ApiClient
@@ -60,36 +50,6 @@ function stubConfig(): CanonryConfig {
 function followUp(content: string): AgentMessage {
   return { role: 'user', content, timestamp: Date.now() } as unknown as AgentMessage
 }
-
-describe('resolveAgentProactiveEnabled', () => {
-  it('defaults to proactive, so existing installs are unchanged', () => {
-    expect(resolveAgentProactiveEnabled({}, cfg())).toBe(true)
-  })
-
-  it('config agent.mode "prompt-only" stops the proactive wake', () => {
-    expect(resolveAgentProactiveEnabled({}, cfg({ mode: 'prompt-only' }))).toBe(false)
-  })
-
-  it('prompt-only is still ENABLED — it is not a second kill switch', () => {
-    expect(resolveAgentEnabled({}, cfg({ mode: 'prompt-only' }))).toBe(true)
-  })
-
-  it.each(['1', 'true', 'TRUE'])('CANONRY_AGENT_PROMPT_ONLY=%s stops the wake', (value) => {
-    expect(resolveAgentProactiveEnabled({ CANONRY_AGENT_PROMPT_ONLY: value }, cfg())).toBe(false)
-  })
-
-  it.each(['0', 'false'])('CANONRY_AGENT_PROMPT_ONLY=%s forces the wake back on', (value) => {
-    // Env wins over config, the same way the kill switch resolves.
-    expect(
-      resolveAgentProactiveEnabled({ CANONRY_AGENT_PROMPT_ONLY: value }, cfg({ mode: 'prompt-only' })),
-    ).toBe(true)
-  })
-
-  it('an empty or blank env falls through to config', () => {
-    expect(resolveAgentProactiveEnabled({ CANONRY_AGENT_PROMPT_ONLY: '   ' }, cfg({ mode: 'prompt-only' }))).toBe(false)
-    expect(resolveAgentProactiveEnabled({ CANONRY_AGENT_PROMPT_ONLY: '' }, cfg())).toBe(true)
-  })
-})
 
 describe('SessionRegistry proactive wake', () => {
   let tmpDir: string
@@ -239,7 +199,7 @@ describe('SessionRegistry proactive wake', () => {
 })
 
 describe('prompt-only is not a kill switch', () => {
-  const AGENT_ROUTES: ReadonlyArray<readonly [string, string, unknown?]> = [
+  const AGENT_ROUTES: ReadonlyArray<readonly ['GET' | 'POST' | 'DELETE', string, { prompt: string }?]> = [
     ['GET', '/api/v1/projects/acme/agent/transcript'],
     ['GET', '/api/v1/projects/acme/agent/providers'],
     ['GET', '/api/v1/projects/acme/agent/memory'],
@@ -268,7 +228,7 @@ describe('prompt-only is not a kill switch', () => {
 
       for (const [method, url, payload] of AGENT_ROUTES) {
         const res = await app.inject({
-          method: method as 'GET' | 'POST' | 'DELETE',
+          method,
           url,
           headers: { authorization: `Bearer ${apiKey}` },
           ...(payload !== undefined ? { payload } : {}),

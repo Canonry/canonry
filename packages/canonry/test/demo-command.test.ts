@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import * as demoServerModule from '../src/demo-server.js'
 import { beforeEach, describe, expect, it, vi, afterEach } from 'vitest'
 import Fastify from 'fastify'
@@ -14,12 +15,15 @@ afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks() })
 
 const FORWARDED = '192.0.2.77'
 
-/** The client address Fastify reports for a request from peer that claims FORWARDED. */
-async function believedAddress(trustProxy: readonly string[], peer: string): Promise<string> {
+/** Reuse a listener across peers with the same proxy policy. */
+async function checkPeers(trustProxy: readonly string[], peers: readonly string[], forwarded: boolean) {
   const app = Fastify({ trustProxy: [...trustProxy] })
   app.get('/', async request => request.ip)
   try {
-    return (await app.inject({ url: '/', remoteAddress: peer, headers: { 'x-forwarded-for': FORWARDED } })).body
+    for (const peer of peers) {
+      const response = await app.inject({ url: '/', remoteAddress: peer, headers: { 'x-forwarded-for': FORWARDED } })
+      expect(response.body, peer).toBe(forwarded ? FORWARDED : peer)
+    }
   } finally {
     await app.close()
   }
@@ -41,11 +45,20 @@ describe('demo listener options', () => {
     vi.stubEnv('CANONRY_CONFIG_DIR', '/should-never-be-read')
     expect(parseDemoListenOptions({})).toEqual({ host: '127.0.0.1', port: 4188 })
   })
-  it('accepts explicitly selected listener options', () => {
-    expect(parseDemoListenOptions({ port: '4189', host: '0.0.0.0' })).toEqual({ host: '0.0.0.0', port: 4189 })
-  })
-  it.each(['0', '-1', '65536', '4.1', '4100junk', '1e3', ''])('rejects invalid port %s before starting a server', port => {
-    expect(() => parseDemoListenOptions({ port })).toThrow()
+  it('accepts decimal listener ports in range and rejects out-of-range or malformed options before startup', () => {
+    const host = '0.0.0.0'
+    const invalid = fc.oneof(
+      fc.integer({ max: 0 }).map(String),
+      fc.integer({ min: 65_536 }).map(String),
+      fc.integer({ min: 1, max: 65_535 }).map(port => `${port}junk`),
+    )
+    fc.assert(fc.property(fc.integer({ min: 1, max: 65_535 }), invalid, (port, rejected) => {
+      expect(parseDemoListenOptions({ host, port: String(port) })).toEqual({ host, port })
+      expect(() => parseDemoListenOptions({ host, port: rejected })).toThrow(expect.objectContaining({ code: 'INVALID_PORT' }))
+    }), {
+      seed: 4188, numRuns: 24,
+      examples: [[1, '0'], [65_535, '65536'], [4189, '4.1'], [4100, '4100junk'], [1000, '1e3'], [1, '-1'], [4188, '']],
+    })
   })
 })
 
@@ -83,20 +96,31 @@ describe('demo trusted proxies', () => {
 
   it('accepts only ranges under which Fastify still ignores a forwarded address from the open internet', async () => {
     const values = parseDemoTrustedProxies(['10.0.0.5', '10.0.1.0/24', '2001:db8::/32', '::ffff:10.0.0.9', '::ffff:10.0.0.0/104', '64:ff9b::/96'])
-    for (const peer of ['203.0.113.9', '::ffff:203.0.113.9', '2600::9']) {
-      expect(await believedAddress(values, peer), peer).toBe(peer)
-    }
+    await checkPeers(values, ['203.0.113.9', '::ffff:203.0.113.9', '2600::9'], false)
   })
 
-  it.each([
-    'proxy.example', 'loopback', '10.0.0.256', '10.0.0', '', ' 10.0.0.5', '10.0.0.5 ',
-    '10.0.0.0/', '/8', '10.0.0.0/33', '10.0.0.0/08', '10.0.0.0/-1', '10.0.0.0/8/8', '10.0.0.0/8.0',
-    '2001:db8::/129', 'fe80::1%eth0', '10.0.0.5,10.0.0.6',
-  ])('refuses %j with a usage error before starting', value => {
-    expect(() => parseDemoTrustedProxies([value])).toThrow(expect.objectContaining({
-      code: 'INVALID_TRUST_PROXY',
-      message: expect.stringContaining('--trust-proxy'),
-    }))
+  it('rejects malformed proxy addresses and prefixes alongside a valid explicit proxy', () => {
+    const suffix = fc.oneof(
+      fc.integer({ min: 33, max: 256 }).map(n => `/${n}`),
+      fc.integer({ min: 1, max: 32 }).map(n => `/0${n}`),
+      fc.constantFrom('/', '/8/8', '/-1', '/8.0', ' ', ',10.0.0.6'),
+    )
+    const invalid = fc.tuple(fc.nat(255), suffix).map(([octet, tail]) => `10.0.0.${octet}${tail}`)
+    fc.assert(fc.property(invalid, fc.integer({ min: 1, max: 32 }), (value, bits) => {
+      const proxy = `10.0.0.0/${bits}`
+      expect(parseDemoTrustedProxies([proxy])).toEqual([proxy])
+      expect(() => parseDemoTrustedProxies([proxy, value])).toThrow(expect.objectContaining({
+        code: 'INVALID_TRUST_PROXY', message: expect.stringContaining('--trust-proxy'), details: { value },
+      }))
+    }), {
+      seed: 771, numRuns: 36,
+      examples: [
+        ['proxy.example', 32], ['loopback', 24], ['10.0.0.256', 8], ['10.0.0', 8], ['', 8],
+        [' 10.0.0.5', 8], ['10.0.0.5 ', 8], ['10.0.0.0/', 8], ['/8', 8], ['10.0.0.0/33', 32],
+        ['10.0.0.0/08', 8], ['10.0.0.0/-1', 1], ['10.0.0.0/8/8', 8], ['10.0.0.0/8.0', 8],
+        ['2001:db8::/129', 8], ['fe80::1%eth0', 8], ['10.0.0.5,10.0.0.6', 8],
+      ],
+    })
   })
 
   it.each([
@@ -116,9 +140,7 @@ describe('demo trusted proxies', () => {
     // Fastify now excludes IPv4 peers from unqualified IPv6 ranges. Canonry
     // still refuses ranges covering the entire mapped block conservatively.
     const excludesIPv4 = value === '::/1' || value === '::/80'
-    for (const peer of ['100.64.0.9', '203.0.113.9', '::ffff:203.0.113.9']) {
-      expect(await believedAddress([value], peer), `${value} ${peer}`).toBe(excludesIPv4 ? peer : FORWARDED)
-    }
+    await checkPeers([value], ['100.64.0.9', '203.0.113.9', '::ffff:203.0.113.9'], !excludesIPv4)
   })
 
   it.each([
@@ -132,11 +154,11 @@ describe('demo trusted proxies', () => {
       code: 'INVALID_TRUST_PROXY',
       message: expect.stringContaining(`together would trust ${scope}`),
     }))
-    for (const peer of peers) expect(await believedAddress(values, peer), `${peer}`).toBe(FORWARDED)
+    await checkPeers(values, peers, true)
   })
 
   it('still ignores IPv4 visitors under a set that trusts every IPv6 address outside the IPv4 block', async () => {
-    expect(await believedAddress(everyIPv6RangeOutsideIPv4, '203.0.113.9')).toBe('203.0.113.9')
+    await checkPeers(everyIPv6RangeOutsideIPv4, ['203.0.113.9'], false)
   })
 })
 
