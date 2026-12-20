@@ -30,6 +30,7 @@ import {
   roundRatio,
   runCancelled,
   shareOf,
+  calendarDateRange,
   shiftIsoCalendarDate,
   inclusiveDayCount,
   windowDays,
@@ -133,12 +134,6 @@ function chunks<T>(items: readonly T[], size: number): T[][] {
   const out: T[][] = []
   for (let index = 0; index < items.length; index += size) out.push(items.slice(index, index + size))
   return out
-}
-
-function calendarDays(startDate: string, endDate: string): string[] {
-  const days: string[] = []
-  for (let date = startDate; date <= endDate; date = shiftIsoCalendarDate(date, 1)) days.push(date)
-  return days
 }
 
 /** Zod issues without the values that failed: a connect body carries secrets. */
@@ -799,7 +794,7 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
           .from(webAnalyticsDailyTotals).where(readScope(webAnalyticsDailyTotals)).get()?.date ?? null
     const span = firstDay !== null && firstDay <= lastDay ? inclusiveDayCount(firstDay, lastDay) ?? 0 : 0
     if (span > MAX_READ_DAYS) throw validationError(`Choose a range of at most ${MAX_READ_DAYS} days.`, { days: span })
-    const listed = span > 0 ? calendarDays(firstDay!, lastDay) : []
+    const listed = firstDay === null ? [] : calendarDateRange(firstDay, lastDay, MAX_READ_DAYS)
 
     const scope = (table: typeof webAnalyticsAiReferrals | typeof webAnalyticsDailyTotals) => and(
       readScope(table),

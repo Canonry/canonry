@@ -534,8 +534,9 @@ describe('web analytics ai-referrals read', () => {
     await app.inject({ method: 'POST', url: '/projects/site/web-analytics/sync', payload: { days: 1 } })
     const measured = (await app.inject({ method: 'GET', url: '/projects/site/web-analytics/ai-referrals?startDate=2026-11-30&endDate=2026-11-30' })).json<WebAnalyticsAiReferralsResponse>()
     expect(measured).toMatchObject({ countUnit: 'sessions', measuredDays: 1, totals: { aiReferrals: 0, siteTotal: 40, aiShare: 0 } })
-    const unsynced = (await app.inject({ method: 'GET', url: '/projects/site/web-analytics/ai-referrals?startDate=2026-10-01&endDate=2026-10-02' })).json<WebAnalyticsAiReferralsResponse>()
+    const unsynced = (await app.inject({ method: 'GET', url: '/projects/site/web-analytics/ai-referrals?startDate=9999-12-30&endDate=9999-12-31' })).json<WebAnalyticsAiReferralsResponse>()
     expect(unsynced).toMatchObject({ measuredDays: 0, totals: { aiReferrals: 0, siteTotal: null, aiShare: null } })
+    expect(unsynced.days.map(day => day.date)).toEqual(['9999-12-30', '9999-12-31'])
     expect(unsynced.days.every(day => !day.measured && day.aiReferrals === null)).toBe(true)
   })
 
