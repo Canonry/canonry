@@ -29,11 +29,16 @@ interface SeededRegression {
 
 function seedRegressionScenario(
   db: ReturnType<typeof createClient>,
-  opts: { gscImpressions?: number
-  gscDate?: string
-  skipAccurateGsc?: boolean; priorRegressions?: number } = {},
+  opts: {
+    gscImpressions?: number
+    gscDate?: string
+    skipAccurateGsc?: boolean
+    priorRegressions?: number
+    provider?: string
+  } = {},
 ): SeededRegression {
   const now = new Date()
+  const provider = opts.provider ?? 'gemini'
   const projectId = crypto.randomUUID()
   db.insert(projects).values({
     id: projectId,
@@ -42,7 +47,7 @@ function seedRegressionScenario(
     canonicalDomain: 'sev.example.com',
     country: 'US',
     language: 'en',
-    providers: ['gemini'],
+    providers: [provider],
     createdAt: now.toISOString(),
     updatedAt: now.toISOString(),
   }).run()
@@ -78,7 +83,7 @@ function seedRegressionScenario(
     id: crypto.randomUUID(),
     runId: previousRunId,
     queryId,
-    provider: 'gemini',
+    provider,
     model: 'test',
     citationState: 'cited',
     citedDomains: ['sev.example.com'],
@@ -90,7 +95,7 @@ function seedRegressionScenario(
     id: crypto.randomUUID(),
     runId: currentRunId,
     queryId,
-    provider: 'gemini',
+    provider,
     model: 'test',
     citationState: 'not-cited',
     citedDomains: [],
@@ -151,9 +156,9 @@ function seedRegressionScenario(
       runId: oldRunId,
       type: 'regression',
       severity: 'high',
-      title: 'Lost gemini citation for "foo query"',
+      title: `Lost ${provider} citation for "foo query"`,
       query: 'foo query',
-      provider: 'gemini',
+      provider,
       recommendation: null,
       cause: null,
       dismissed: false,
@@ -176,16 +181,31 @@ function persistedSeverity(db: ReturnType<typeof createClient>, runId: string): 
 import { eq } from 'drizzle-orm'
 
 describe('IntelligenceService — regression severity tiering', () => {
-  it('persists "critical" when both high traffic and recurrence are present', () => {
+  it('counts recurrence only for the same query and provider, including routed models', () => {
     const db = createSchemaFixture()
-    const { projectId, currentRunId } = seedRegressionScenario(db, {
-      gscImpressions: 500,
-      priorRegressions: 3,
+    const provider = 'openrouter:openai/gpt-5:gemini'
+    const { projectId, previousRunId, currentRunId } = seedRegressionScenario(db, {
+      gscImpressions: 500, priorRegressions: 2, provider,
     })
+
+    // The same delimiter-joined text represents a different query with no prior losses.
+    const query = 'foo query:openrouter:openai/gpt-5'
+    const queryId = crypto.randomUUID()
+    const createdAt = new Date().toISOString()
+    db.insert(queries).values({ id: queryId, projectId, query, createdAt }).run()
+    const sibling = { queryId, provider: 'gemini', model: 'test', competitorOverlap: [], createdAt }
+    db.insert(querySnapshots).values([
+      { ...sibling, id: crypto.randomUUID(), runId: previousRunId, citationState: 'cited', citedDomains: ['sev.example.com'] },
+      { ...sibling, id: crypto.randomUUID(), runId: currentRunId, citationState: 'not-cited', citedDomains: [] },
+    ]).run()
 
     new IntelligenceService(db).analyzeAndPersist(currentRunId, projectId)
 
-    expect(persistedSeverity(db, currentRunId)).toBe('critical')
+    expect(db.select({ query: insights.query, provider: insights.provider, severity: insights.severity })
+      .from(insights).where(eq(insights.runId, currentRunId)).orderBy(insights.query).all()).toEqual([
+      { query: 'foo query', provider, severity: 'critical' },
+      { query, provider: 'gemini', severity: 'low' },
+    ])
   })
 
   it('persists "high" when only one signal qualifies (high traffic, no history)', () => {

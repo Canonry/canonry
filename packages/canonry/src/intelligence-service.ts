@@ -1,7 +1,7 @@
 import { eq, desc, asc, and, ne, or, inArray, gte, lte, isNull, sql, exists } from 'drizzle-orm'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { competitors, groupRunsByCreatedAt, gscSearchData, healthSnapshots, insights, projects, queries, querySnapshots, runs, gbpLocations, gbpKeywordMonthly, gbpPlaceActions, gbpLodgingSnapshots, gbpPlaceDetails } from '@canonry/canonry-db'
-import { analyzeRuns, analyzeGbp, classifyRegressionSeverity, compileCompetitiveSignalResolver, oneSnapshotPerKey, PERSISTENT_GAP_THRESHOLD, GBP_INSIGHT_PROVIDER } from '@canonry/canonry-intelligence'
+import { analyzeRuns, analyzeGbp, classifyRegressionSeverity, compileCompetitiveSignalResolver, oneSnapshotPerKey, queryProviderKey, PERSISTENT_GAP_THRESHOLD, GBP_INSIGHT_PROVIDER } from '@canonry/canonry-intelligence'
 import type { RunData, Snapshot, AnalysisResult, Insight, GbpLocationSignals, GbpKeywordPoint } from '@canonry/canonry-intelligence'
 import { extractPlaceAmenities, type PlaceDetails } from '@canonry/canonry-integration-google-places'
 import {
@@ -99,6 +99,10 @@ function severityGscWindow(endDate: string): { startDate: string, endDate: strin
   const end = new Date(`${endDate}T00:00:00Z`)
   end.setUTCDate(end.getUTCDate() - (SEVERITY_GSC_WINDOW_DAYS - 1))
   return { startDate: end.toISOString().slice(0, 10), endDate }
+}
+
+function dismissalKey(insight: Pick<typeof insights.$inferSelect, 'query' | 'provider' | 'type'>): string {
+  return JSON.stringify([insight.query, insight.provider, insight.type])
 }
 
 export class IntelligenceService {
@@ -807,7 +811,7 @@ export class IntelligenceService {
       .all()
     for (const row of existingInsights) {
       if (row.dismissed) {
-        previouslyDismissed.add(`${row.query}:${row.provider}:${row.type}`)
+        previouslyDismissed.add(dismissalKey(row))
       }
     }
 
@@ -818,7 +822,7 @@ export class IntelligenceService {
       const now = new Date().toISOString()
 
       for (const insight of result.insights) {
-        const wasDismissed = previouslyDismissed.has(`${insight.query}:${insight.provider}:${insight.type}`)
+        const wasDismissed = previouslyDismissed.has(dismissalKey(insight))
         tx.insert(insights).values({
           id: insight.id,
           projectId,
@@ -1035,7 +1039,7 @@ export class IntelligenceService {
       const regressionGroups = new Map<string, Set<string>>()
       for (const row of priorRows) {
         if (!row.runId) continue
-        const key = `${row.query}:${row.provider}`
+        const key = queryProviderKey(row)
         const groupKey = recentRunIdToCreatedAt.get(row.runId) ?? row.runId
         let groups = regressionGroups.get(key)
         if (!groups) {
@@ -1055,7 +1059,7 @@ export class IntelligenceService {
         ? gscImpressionsByQuery.get(insight.query.toLowerCase()) ?? 0
         : undefined
       const recurrenceCount = haveHistory
-        ? priorRegressionsByPair.get(`${insight.query}:${insight.provider}`) ?? 0
+        ? priorRegressionsByPair.get(queryProviderKey(insight)) ?? 0
         : undefined
       const severity = classifyRegressionSeverity({
         gscImpressions,

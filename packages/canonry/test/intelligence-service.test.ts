@@ -260,14 +260,17 @@ describe('IntelligenceService', () => {
     it('is idempotent — reprocessing preserves dismissed and active states', () => {
       const db = createSchemaFixture()
       const projectId = seedProject(db)
-      const queryId = seedQuery(db, projectId, 'best roofing')
-      const activeQueryId = seedQuery(db, projectId, 'roof repair')
+      // The query and the route can both contain the same colon-delimited text.
+      const route = { query: 'best roofing', provider: 'openrouter:openai/gpt-5:gemini' }
+      const active = { query: 'best roofing:openrouter:openai/gpt-5', provider: 'gemini' }
+      const queryId = seedQuery(db, projectId, route.query)
+      const activeQueryId = seedQuery(db, projectId, active.query)
       const run1 = seedRun(db, projectId, 'completed', '2024-01-01T00:00:00Z')
-      seedSnapshot(db, run1, queryId, 'gemini', 'cited', { citedDomains: ['example.com'] })
-      seedSnapshot(db, run1, activeQueryId, 'gemini', 'cited', { citedDomains: ['example.com'] })
+      seedSnapshot(db, run1, queryId, route.provider, 'cited', { citedDomains: ['example.com'] })
+      seedSnapshot(db, run1, activeQueryId, active.provider, 'cited', { citedDomains: ['example.com'] })
       const run2 = seedRun(db, projectId, 'completed', '2024-02-01T00:00:00Z')
-      seedSnapshot(db, run2, queryId, 'gemini', 'not-cited')
-      seedSnapshot(db, run2, activeQueryId, 'gemini', 'not-cited')
+      seedSnapshot(db, run2, queryId, route.provider, 'not-cited')
+      seedSnapshot(db, run2, activeQueryId, active.provider, 'not-cited')
 
       const service = new IntelligenceService(db)
       service.analyzeAndPersist(run2, projectId)
@@ -280,18 +283,18 @@ describe('IntelligenceService', () => {
         type: insights.type,
         dismissed: insights.dismissed,
       }).from(insights).orderBy(insights.query).all()
-      const regression = { projectId, runId: run2, provider: 'gemini', type: 'regression' }
+      const regression = { projectId, runId: run2, type: 'regression' }
       expect(readStates()).toEqual([
-        { ...regression, query: 'best roofing', dismissed: false },
-        { ...regression, query: 'roof repair', dismissed: false },
+        { ...regression, ...route, dismissed: false },
+        { ...regression, ...active, dismissed: false },
       ])
 
-      db.update(insights).set({ dismissed: true }).where(eq(insights.query, 'best roofing')).run()
+      db.update(insights).set({ dismissed: true }).where(eq(insights.query, route.query)).run()
       service.analyzeAndPersist(run2, projectId)
 
       expect(readStates()).toEqual([
-        { ...regression, query: 'best roofing', dismissed: true },
-        { ...regression, query: 'roof repair', dismissed: false },
+        { ...regression, ...route, dismissed: true },
+        { ...regression, ...active, dismissed: false },
       ])
       expect(db.select().from(healthSnapshots).all()).toHaveLength(1)
     })
