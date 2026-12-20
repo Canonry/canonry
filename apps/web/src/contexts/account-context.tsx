@@ -39,7 +39,7 @@ export type ApiKeyAccess = Pick<ApiKeyDto, 'id' | 'scopes' | 'projectId' | 'read
  * domain-specific grant such as `ads.write` into permission for every write
  * control in the application.
  */
-export function accountStateForApiKey(apiKey: ApiKeyAccess): AccountState {
+function accountStateForApiKey(apiKey: ApiKeyAccess): AccountState {
   const hasGeneralWrite = apiKey.scopes.includes(WILDCARD_SCOPE)
   return {
     account: null,

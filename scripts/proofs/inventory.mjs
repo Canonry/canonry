@@ -6,6 +6,7 @@ import { globSync } from 'node:fs'
 import { resolve, sep } from 'node:path'
 import * as ts from 'typescript/ast'
 import { API } from 'typescript/sync'
+import { dashboardModeRules } from './dashboard-mode.mjs'
 import { numberRules } from './numbers.mjs'
 import { orderRules } from './order.mjs'
 import { rules } from './rules.mjs'
@@ -21,6 +22,8 @@ function register(list, model) {
 register(rules, 'dafny')
 register(numberRules, 'binary64')
 register(orderRules, 'order')
+register(dashboardModeRules, 'dashboard')
+register([{ file: 'apps/web/src/contexts/account-context.tsx', name: 'accountStateForApiKey' }], 'jsx')
 register([
   { file: 'packages/contracts/src/query-counts.ts', name: 'summarizeObservedQueryCounts' },
   { file: 'packages/contracts/src/query-counts.ts', name: 'summarizeObservedQueryCountsByClass' },
