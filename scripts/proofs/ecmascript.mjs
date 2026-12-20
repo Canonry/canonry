@@ -9,7 +9,7 @@ import { fp } from './float.mjs'
 const integral = new Set(`
   webflowWriteUnconfirmed vercelDeadlineCursor arrivalCoversStep standInCoversLanding
   amplitudeUnattributedCount serpReservationMicros labsReservationMicros customerCoverage
-  boundedStars releaseMonths uncachedInputTokens batchRejection geminiWithoutSearchEvidence
+  calendarSpan boundedStars releaseMonths uncachedInputTokens batchRejection geminiWithoutSearchEvidence
   searchAnalyticsPage releasableBatchQuota batchPlacement nextBatchPollDelay batchDeadlineAction
   batchReadExpired gbpRetryExpired insightMagnitudeChanged livenessObservation sentimentClaimLimit
   sentimentBudgetRefusal aiReferralClassCounts advanceScheduleTime partialProviderRun nextGapStreak

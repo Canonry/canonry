@@ -49,6 +49,16 @@ const invalidQuery = '(input.dimension === "query" && (input.scope === "generati
 const invalidDevice = '(input.dimension === "device" && input.type === "discover")'
 
 export const contractsRules = [
+  contract('formatting.ts', 'calendarSpan', [
+    '(outcome === null) === (first === null || last === null || first > last)',
+    'first !== null && last !== null && first <= last ==> outcome === last - first + 1',
+  ], { output: 'number | null' }),
+  contract('formatting.ts', 'shiftedDay', [
+    'outcome >= 0 && outcome <= 3652424',
+    'day + delta < 0 ==> outcome === 0',
+    'day + delta > 3652424 ==> outcome === 3652424',
+    'day + delta >= 0 && day + delta <= 3652424 ==> outcome === day + delta',
+  ], { constants: ['LAST_DAY'] }),
   contract('operation-access.ts', 'classifyOperation', [
     'listed.write ==> outcome === "write"',
     '!listed.write && (listed.stored || (method !== "GET" && listed.preview)) ==> outcome === "stored"',

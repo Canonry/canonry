@@ -3,6 +3,7 @@
 // callers. Database and transport fragments are deliberately counted separately.
 import { integerParamRules } from './integer-params.mjs'
 import { cliNumberRules } from './cli-numbers.mjs'
+import { amplitudeRules } from './amplitude.mjs'
 import { landscapeRules } from './landscape.mjs'
 import { planIdentitySites } from './plan-identity.mjs'
 import { trafficRollupSites } from './traffic-rollup.mjs'
@@ -83,6 +84,7 @@ register(webExtraRules, 'web-scope')
 register(wordpressWindowRules, 'wordpress-window')
 register(healthRules, 'history')
 register(landscapeRules, 'landscape')
+register(amplitudeRules, 'amplitude')
 register(cliNumberRules, 'cli-numbers')
 register(integerParamRules, 'integer-params')
 register(visibilityRules, 'history')

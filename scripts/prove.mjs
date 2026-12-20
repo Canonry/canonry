@@ -64,6 +64,8 @@ import { planIdentityLemmas, planIdentityProof } from './proofs/plan-identity.mj
 import { trafficRollupClaims } from './proofs/traffic-rollup.mjs'
 import { integerParamClaims } from './proofs/integer-params.mjs'
 import { cliNumberClaims } from './proofs/cli-numbers.mjs'
+import { amplitudeProof, amplitudeLemmas } from './proofs/amplitude.mjs'
+import { cronLanguages } from './proofs/cron.mjs'
 import { schemaLanguages } from './proofs/language.mjs'
 import { cliMatchLemmas, cliMatchProof } from './proofs/cli-match.mjs'
 import { routeParamSites } from './proofs/route-params.mjs'
@@ -89,7 +91,7 @@ console.log(`[prove] ${rules.length} production decisions, ${total} postconditio
 const { program, claims, exits } = await withProofParser(async () => {
   verifyCatalog()
   const formats = schemaLanguages()
-  console.log(`[prove] ${formats.languages} input languages across ${formats.bindings} schema bindings`)
+  console.log(`[prove] ${formats.languages} input languages across ${formats.bindings} schema bindings and ${cronLanguages()} cron fields`)
   const cli = cliRegistration()
   assert.ok(cli.checked && cli.sites.length)
   console.log(`[prove] ${cli.commands} CLI commands, ${cli.checked} direct option reads, ${routeParamSites().length} route parameter readers, ${webKeySites().length} web cache bindings`)
@@ -133,14 +135,14 @@ function historyProgram() {
     readFileSync(new URL('./proofs/indexes.dfy', import.meta.url), 'utf8'),
     readFileSync(new URL('./proofs/array-folds.dfy', import.meta.url), 'utf8'),
     readFileSync(new URL('./proofs/url-query.dfy', import.meta.url), 'utf8'), queryModel().proof,
-    cliMatchProof(), unicodeProof(), planIdentityProof(), landscapeProof(),
+    amplitudeProof(), cliMatchProof(), unicodeProof(), planIdentityProof(), landscapeProof(),
     aliasProof(), gaGroupingProof(), ownershipModel().proof, repairProof(), socialProof(),
     exits.program, streamSizeProof(), planPresenceProof(), attributionProof(), modelEvidenceProof(),
     aggregationProof(), healthProof(), lexical.program, wordpressWindowProof(), locationHistoryProof(), metricsProof(), modelHistoryProof(),
     mentionProof(), movementProof(), providerTotalsProof(), slotProof(), streakProof(), transitionProof(), rivalProof(),
   ].join('\n')
   const inductive = [
-    ...cliMatchLemmas, ...unicodeLemmas, ...planIdentityLemmas, ...landscapeLemmas,
+    ...amplitudeLemmas, ...cliMatchLemmas, ...unicodeLemmas, ...planIdentityLemmas, ...landscapeLemmas,
     ...aliasLemmas, ...gaGroupingLemmas, ...ownershipLemmas, ...repairLemmas, ...socialLemmas,
     'QueryRawPair', 'InsertQueryOrder', 'QueryRoundTrip', 'QueryIdempotent',
     'BatchRetry', 'IndexMembership', 'IndexCardinality', 'IndexFirstAppearance',

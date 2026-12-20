@@ -169,6 +169,14 @@ predicate and Zod execution as given. The [integer parameter model](../scripts/p
 checks the actual preprocessing step, defaults and numeric bounds of shared
 paging, reporting and revision fields. Keep dispatch and I/O checks.
 
+The [cron grammar](../scripts/proofs/cron.mjs) checks each field's legal
+values, ranges, steps and modifiers. Scheduler feasibility and state
+changes need runtime checks. Calendar proofs cover inclusive counts on day
+indices and shifted dates bounded by years 0000 and 9999. The
+[Amplitude partition](../scripts/proofs/amplitude.dfy) covers every
+requested day exactly once. Date parsing, UTC conversion and label
+formatting are runtime assumptions.
+
 The [CLI resolver](../scripts/proofs/cli-match.dfy) selects the longest
 registered prefix, taking the first entry on a tie. The [registration
 check](../packages/canonry/test/helpers/cli-registration.ts) resolves each
