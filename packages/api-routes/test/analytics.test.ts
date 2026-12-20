@@ -439,7 +439,7 @@ describe('analytics routes', () => {
     const seedServedProject = (
       name: string,
       provider: string,
-      sweeps: ReadonlyArray<{ daysAgo: number; model: string | null; servedModel: string | null }>,
+      sweeps: ReadonlyArray<{ daysAgo: number; provider?: string; model: string | null; servedModel: string | null }>,
     ) => {
       const projectId = crypto.randomUUID()
       const now = new Date()
@@ -456,7 +456,7 @@ describe('analytics routes', () => {
         language: 'en',
         tags: '[]',
         labels: '{}',
-        providers: JSON.stringify([provider]),
+        providers: [...new Set(sweeps.map(sweep => sweep.provider ?? provider))],
         locations: '[]',
         defaultLocation: null,
         configSource: 'api',
@@ -486,7 +486,7 @@ describe('analytics routes', () => {
           id: crypto.randomUUID(),
           runId,
           queryId,
-          provider,
+          provider: sweep.provider ?? provider,
           model: sweep.model,
           servedModel: sweep.servedModel,
           citationState: 'not-cited',
@@ -555,10 +555,12 @@ describe('analytics routes', () => {
       expect(body.modelAttribution.openai.events).toEqual([])
     })
 
-    it('reports a real served swap and the substitution, leaving the configured series silent', async () => {
+    it('reports a served substitution only when the latest observations come from the same sweep', async () => {
       const { at } = seedServedProject('served-swap-project', 'openai', [
         { daysAgo: 6, model: 'gpt-5.6', servedModel: 'gpt-5.6' },
+        { daysAgo: 5, provider: 'gemini', model: 'gemini-2.5-flash', servedModel: 'gemini-2.5-flash' },
         { daysAgo: 2, model: 'gpt-5.6', servedModel: 'gpt-5.6-sol' },
+        { daysAgo: 1, provider: 'gemini', model: 'gemini-2.5-pro', servedModel: null },
       ])
 
       const body = await metricsFor('served-swap-project', '30d')
@@ -577,6 +579,10 @@ describe('analytics routes', () => {
         configured: { status: 'known', model: 'gpt-5.6' },
         served: { status: 'known', model: 'gpt-5.6-sol' },
       })
+      // Gemini last disclosed a served model before the configuration changed.
+      expect(body.modelAttribution.gemini.latestObservation.observedAt).toBe(at(1))
+      expect(body.servedModelAttribution.gemini.latestObservation.observedAt).toBe(at(5))
+      expect(body.modelServiceMismatch.gemini).toBeUndefined()
     })
 
     it('keeps a change whose anchor predates the window, dated to the anchor range', async () => {

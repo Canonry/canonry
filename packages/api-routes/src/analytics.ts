@@ -468,14 +468,12 @@ export async function analyticsRoutes(app: FastifyInstance) {
       bucketStartFor: observedAt => bucketStartDateFor(observedAt, earliest, bucketSize),
     })
 
-    // Where both series have a known latest state and they name different
-    // top-level models, the provider substituted something else for what the
-    // project configured. A dated snapshot of the configured model is
-    // agreement and never lands here.
+    // A provider can stop reporting served IDs. Compare only the same sweep,
+    // since a later configuration may have changed in the meantime.
     const modelServiceMismatch: Record<string, ModelServiceMismatch> = {}
     for (const [provider, served] of Object.entries(servedModelAttribution)) {
       const configured = modelAttribution[provider]?.latestObservation
-      if (!configured) continue
+      if (!configured || configured.observedAt !== served.latestObservation.observedAt) continue
       if (!modelEvidenceMismatched(configured.state, served.latestObservation.state)) continue
       modelServiceMismatch[provider] = {
         observedAt: served.latestObservation.observedAt,
