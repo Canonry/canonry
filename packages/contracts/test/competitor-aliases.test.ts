@@ -776,6 +776,8 @@ describe('auto-detected names in the matcher identity', () => {
     }
     expect(competitorIdentityAliases(competitor)).toEqual(['TuneSpoke', 'Spoke Tune Works Co'])
     expect(competitorAutoAliasNames(competitor)).toEqual(['Spoke Tune Works Co'])
+    expect(competitorIdentityAliases({ ...competitor, autoAliases: JSON.parse('{"name":"Legacy"}') as { name: unknown }[] }))
+      .toEqual(['TuneSpoke'])
     expect(competitorNameAliases(competitor)).toEqual(['spoketuneworks', 'TuneSpoke', 'Spoke Tune Works Co'])
     expect(textContainsAnyBrandAlias('Ask Spoke Tune Works Co.', competitorNameAliases(competitor))).toBe(true)
     expect(textContainsAnyBrandAlias('Ask Spoke Crew.', competitorNameAliases(competitor))).toBe(false)

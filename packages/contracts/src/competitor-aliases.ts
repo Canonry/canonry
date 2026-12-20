@@ -68,6 +68,12 @@ export function normalizeCompetitorAliases(aliases: readonly string[] | null | u
   return result
 }
 
+/** Ignore malformed stored JSON without discarding valid detections or their evidence. */
+export function storedAutoAliasRecords<T extends { name: unknown }>(records: readonly T[] | null | undefined): (T & { name: string })[] {
+  if (!Array.isArray(records)) return []
+  return records.filter((entry: T): entry is T & { name: string } => typeof asRecord(entry)?.name === 'string')
+}
+
 /**
  * Every alias a competitor answers to besides its domain: its curated aliases,
  * then its auto-detected names, minus any name the operator blocked (compared
@@ -77,10 +83,7 @@ export function normalizeCompetitorAliases(aliases: readonly string[] | null | u
  */
 export function competitorIdentityAliases(competitor: CompetitorIdentityInput): string[] {
   const curated = normalizeCompetitorAliases(competitor.aliases)
-  // Stored JSON may contain a null or malformed detection alongside valid names.
-  const auto = (competitor.autoAliases ?? [])
-    .map(entry => asRecord(entry)?.name)
-    .filter((name): name is string => typeof name === 'string')
+  const auto = storedAutoAliasRecords(competitor.autoAliases).map(entry => entry.name)
   if (auto.length === 0) return curated
   const blocked = new Set(normalizeCompetitorAliases(competitor.blockedAliases).map(brandKeyFromText))
   return normalizeCompetitorAliases([
