@@ -6229,6 +6229,20 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
        END`,
     ],
   },
+  {
+    version: 240,
+    name: 'require-sentiment-result-work-item',
+    // A rowid table's TEXT PRIMARY KEY can be NULL. SQLite then skips the
+    // composite project/work reference. Guard writes without rewriting old rows.
+    statements: [
+      `CREATE TRIGGER IF NOT EXISTS sentiment_results_require_work_insert
+       BEFORE INSERT ON sentiment_results WHEN NEW.work_item_id IS NULL
+       BEGIN SELECT RAISE(ABORT, 'Sentiment result requires a work item'); END`,
+      `CREATE TRIGGER IF NOT EXISTS sentiment_results_require_work_update
+       BEFORE UPDATE ON sentiment_results WHEN NEW.work_item_id IS NULL
+       BEGIN SELECT RAISE(ABORT, 'Sentiment result requires a work item'); END`,
+    ],
+  },
 ]
 
 function sqlJsonStringArrayText(expr: string): string {

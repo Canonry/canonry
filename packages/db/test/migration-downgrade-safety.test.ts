@@ -89,6 +89,11 @@ const REVIEWED_DATA_STATEMENTS: ReadonlyMap<number, readonly RegExp[]> = new Map
     /^DROP TRIGGER IF EXISTS preserve_legacy_refresh$/i,
     /^CREATE TRIGGER IF NOT EXISTS preserve_legacy_refresh AFTER DELETE ON schedules WHEN OLD\.last_run_at IS NOT NULL AND OLD\.last_run_at IS NOT OLD\.last_refresh_reserved_at [^;]+ BEGIN INSERT INTO scheduled_refreshes \([^;]+ FROM all_schedules s WHERE s\.project_id = OLD\.project_id [^;]+ WHERE scheduled_refreshes\.due_at <= excluded\.due_at; END$/i,
   ]],
+  // v240 preserves every existing row. All previous sentiment writers
+  // supply the claimed work item ID on each result.
+  [240, [
+    /^CREATE TRIGGER IF NOT EXISTS sentiment_results_require_work_(insert|update) BEFORE \1 ON sentiment_results WHEN NEW\.work_item_id IS NULL BEGIN SELECT RAISE\(ABORT, 'Sentiment result requires a work item'\); END$/i,
+  ]],
 ])
 
 test(`every migration after v${DOWNGRADE_BASELINE} has additive schema or reviewed data changes (downgrade-safe)`, () => {

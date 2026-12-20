@@ -104,6 +104,16 @@ test('results are unique, preserve opposite subject judgments and are reused wit
   }
   repo.admitJob({ ...admission, idempotencyKey: 'second-job' })
   expect(repo.claim({ owner: 'worker', now: NOW, leaseMs: 30_000 })).toBeUndefined()
+  // A null child key bypasses SQLite's entire composite foreign key.
+  for (const statement of [
+    "INSERT INTO sentiment_results (project_id, outcome, result, completed_at) SELECT project_id, outcome, result, completed_at FROM sentiment_results LIMIT 1",
+    "UPDATE sentiment_results SET work_item_id = NULL WHERE outcome = 'favorable'",
+  ]) {
+    expect.soft(() => db.$client.exec(statement)).toThrowError(expect.objectContaining({
+      code: 'SQLITE_CONSTRAINT_TRIGGER',
+      message: 'Sentiment result requires a work item',
+    }))
+  }
   expect(db.select().from(sentimentResults).all().map(r => r.outcome).sort()).toEqual(['favorable', 'unfavorable'])
 })
 
