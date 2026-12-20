@@ -1640,7 +1640,7 @@ describe('googleRoutes: GET /projects/:name/google/gsc/performance offset pagina
     expect(noOffset.json()).toEqual(withZero.json())
   })
 
-  it('clamps negative or non-numeric offset to 0', async () => {
+  it('clamps negative or malformed offsets to 0', async () => {
     const res = await context.app.inject({
       method: 'GET',
       url: '/projects/perf/google/gsc/performance?orderBy=date&limit=2&offset=-5',
@@ -1651,7 +1651,7 @@ describe('googleRoutes: GET /projects/:name/google/gsc/performance offset pagina
 
     const garbage = await context.app.inject({
       method: 'GET',
-      url: '/projects/perf/google/gsc/performance?orderBy=date&limit=2&offset=abc',
+      url: '/projects/perf/google/gsc/performance?orderBy=date&limit=2&offset=1e2',
     })
     expect(garbage.statusCode).toBe(200)
     const garbageRows = (garbage.json() as { rows: Array<{ date: string }> }).rows
