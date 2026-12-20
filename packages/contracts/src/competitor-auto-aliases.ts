@@ -3,11 +3,12 @@ import { competitorShareImpactSchema } from './competitor-change-preview.js'
 import { answerProseForMentions, isCitationLabel, stripCitationChips } from './answer-prose.js'
 import { MIN_BRAND_ALIAS_KEY_LENGTH, MIN_DOMAIN_BRAND_KEY_LENGTH } from './answer-visibility.js'
 import {
+  aliasMatchSpans,
   aliasOccurrencesAsWritten,
   brandKeyFromText,
-  brandWords,
   compileBrandAliases,
   matchedAliasKeys,
+  type BrandWordSpan,
 } from './brand-matching.js'
 import {
   cleanBusinessNameCandidate,
@@ -651,31 +652,6 @@ interface PairStats {
   lastSeen: string
 }
 
-/** A match's first and last word, as indexes into `brandWords` of the text. */
-type WordSpan = readonly [number, number]
-
-/**
- * Where each of `keys` is written as complete adjacent words: the walk
- * `matchedAliasKeys` makes over the same words (`brandWords`), keeping each
- * match's position so a match inside a longer one can be told apart.
- */
-function keySpans(words: readonly string[], keys: ReadonlySet<string>, longest: number): Map<string, WordSpan[]> {
-  const spans = new Map<string, WordSpan[]>()
-  for (let start = 0; start < words.length; start++) {
-    let candidate = ''
-    for (let end = start; end < words.length; end++) {
-      candidate += words[end]
-      if (keys.has(candidate)) {
-        const found = spans.get(candidate)
-        if (found) found.push([start, end])
-        else spans.set(candidate, [[start, end]])
-      }
-      if (candidate.length >= longest) break
-    }
-  }
-  return spans
-}
-
 /** Lift to 2 decimals (a multiple, not a ratio unit). */
 function roundLift(value: number): number {
   return Math.round(value * 100) / 100
@@ -823,8 +799,11 @@ export function createAutoAliasAccumulator(input: {
         for (const identity of longer) spanKeys.add(identity)
       }
     }
-    let spanLongest = 0
-    for (const key of spanKeys) spanLongest = Math.max(spanLongest, key.length)
+    // Where each key and each longer identity is written (`aliasMatchSpans`:
+    // the walk `matchedAliasKeys` makes, so the spans line up with the
+    // matches and with `aliasOccurrencesAsWritten`). Brand keys compile to
+    // themselves.
+    const spanMatcher = compileBrandAliases([...spanKeys])
     // Per scope, so each competitor sums only the answers it is measured by.
     const naming = new Map<string, number[]>()
     const nameCased = new Map<string, number[]>()
@@ -855,7 +834,7 @@ export function createAutoAliasAccumulator(input: {
         const found = matchedAliasKeys(matcher, answer.prose)
         if (found.size === 0) continue
         const occurrences = aliasOccurrencesAsWritten(matcher, answer.prose)
-        let spans: Map<string, WordSpan[]> | undefined
+        let spans: Map<string, BrandWordSpan[]> | undefined
         for (const key of found) {
           const written = occurrences.get(key) ?? []
           const cased = written.some(isNameCasedOccurrence)
@@ -864,7 +843,7 @@ export function createAutoAliasAccumulator(input: {
           for (const index of pairs.get(key)!.keys()) {
             const longer = longerIdentity.get(key)?.get(index)
             if (longer) {
-              spans ??= keySpans(brandWords(answer.prose), spanKeys, spanLongest)
+              spans ??= aliasMatchSpans(spanMatcher, answer.prose)
               const own = spans.get(key) ?? []
               const outer = longer.flatMap(identity => spans!.get(identity) ?? [])
               const standalone = own.flatMap(([start, end], position) =>

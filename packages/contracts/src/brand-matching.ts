@@ -228,6 +228,15 @@ function wordsOfPreparedText(prepared: PreparedBrandMatchText): WordRuns {
 }
 
 /**
+ * Whether `candidate`, the words of one walk step joined, counts as a match:
+ * it is a compiled key, and a key shorter than `SHORT_KEY_LENGTH` spans only
+ * tight joins (`loose` is false). Every walk below asks this, so they agree.
+ */
+function keyMatches(matcher: BrandAliasMatcher, candidate: string, loose: boolean): boolean {
+  return matcher.keys.has(candidate) && (!loose || candidate.length >= SHORT_KEY_LENGTH)
+}
+
+/**
  * Compile approved aliases into a reusable matcher.
  *
  * Exposed rather than hidden because the shape of the work is one alias list
@@ -293,7 +302,7 @@ export function matcherMatchesText(
     for (let end = start; end < words.length; end++) {
       if (end > start && !tight[end]) loose = true
       candidate += words[end]
-      if (matcher.keys.has(candidate) && (!loose || candidate.length >= SHORT_KEY_LENGTH)) return true
+      if (keyMatches(matcher, candidate, loose)) return true
       if (candidate.length >= matcher.longest) break
     }
   }
@@ -325,12 +334,48 @@ export function matchedAliasKeys(
     for (let end = start; end < words.length; end++) {
       if (end > start && !tight[end]) loose = true
       candidate += words[end]
-      if (matcher.keys.has(candidate) && (!loose || candidate.length >= SHORT_KEY_LENGTH)) found.add(candidate)
+      if (keyMatches(matcher, candidate, loose)) found.add(candidate)
       if (candidate.length >= matcher.longest) break
     }
     if (found.size === matcher.keys.size) break
   }
   return found
+}
+
+/** A match's first and last word, as indexes into `brandWords` of the text. */
+export type BrandWordSpan = readonly [start: number, end: number]
+
+/**
+ * WHERE each compiled alias matches: every match as a word span into
+ * `brandWords(text)`, from the walk {@link matchedAliasKeys} makes, short-key
+ * rule included. For a reader that needs positions (a match inside a longer
+ * one, the longest match at each word): a walk rebuilt over `brandWords`
+ * would join short names the matcher refuses to (`is a` as ISA).
+ */
+export function aliasMatchSpans(
+  matcher: BrandAliasMatcher,
+  text: string | null | undefined,
+): Map<string, BrandWordSpan[]> {
+  const spans = new Map<string, BrandWordSpan[]>()
+  if (!text || matcher.keys.size === 0) return spans
+  const prepared = prepareBrandMatchText(text)
+  if (!prepared) return spans
+  const { words, tight } = wordsOfPreparedText(prepared)
+  for (let start = 0; start < words.length; start++) {
+    let candidate = ''
+    let loose = false
+    for (let end = start; end < words.length; end++) {
+      if (end > start && !tight[end]) loose = true
+      candidate += words[end]
+      if (keyMatches(matcher, candidate, loose)) {
+        const found = spans.get(candidate)
+        if (found) found.push([start, end])
+        else spans.set(candidate, [[start, end]])
+      }
+      if (candidate.length >= matcher.longest) break
+    }
+  }
+  return spans
 }
 
 /**
@@ -403,7 +448,7 @@ export function aliasOccurrencesAsWritten(
     for (let end = start; end < lower.length; end++) {
       if (end > start && !tight[end]) loose = true
       candidate += lower[end]
-      if (matcher.keys.has(candidate) && (!loose || candidate.length >= SHORT_KEY_LENGTH)) {
+      if (keyMatches(matcher, candidate, loose)) {
         const occurrences = found.get(candidate) ?? []
         occurrences.push(writtenWords(start, end))
         found.set(candidate, occurrences)
