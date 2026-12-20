@@ -401,7 +401,7 @@ function wordsCoverLabel(words: readonly string[], labelKey: string, opening: nu
 function isSubsequence(needle: string, haystack: string): boolean {
   let at = 0
   for (const char of haystack) {
-    if (char === needle[at]) at++
+    if (needle.startsWith(char, at)) at += char.length
     if (at === needle.length) return true
   }
   return needle.length === 0

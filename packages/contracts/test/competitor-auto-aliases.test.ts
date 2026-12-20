@@ -114,12 +114,12 @@ describe('isAutoAliasNameShaped', () => {
 })
 
 describe('hasDomainLabelAffinity', () => {
-  const labels = ['rotorwise', 'spoketuneworks', 'foamandsealworks', 'spokegarage', 'spokeworks', 'qvx', 'airinspokes', 'getgoingbikes']
+  const labels = ['rotorwise', 'spoketuneworks', 'foamandsealworks', 'spokegarage', 'spokeworks', 'qvx', 'airin𐐀pokes', 'getgoingbikes']
   it.each([
     ['TuneSpoke', 'spoketuneworks.example', true, 'its joined words sit inside the label'],
     ['QVX', 'qvx.example', true, 'its key equals a 3-letter label'],
     ['FoamSeal', 'foamandsealworks.example', true, 'its key is an in-order subsequence with the same first four letters'],
-    ['AIR Spokes', 'airinspokes.example', true, 'its key is an in-order subsequence and the label starts with its first word'],
+    ['AIR 𐐀pokes', 'airin𐐀pokes.example', true, 'its first word opens the label and its subsequence includes a supplementary letter'],
     ['Spoke Garage Bikes', 'spokegarage.example', true, 'it contains the whole label'],
     ['Get', 'getgoingbikes.example', false, 'a short word inside a long label proves nothing'],
     ['Spoke Masters', 'spokegarage.example', false, 'its only matching word is shared by two labels'],
