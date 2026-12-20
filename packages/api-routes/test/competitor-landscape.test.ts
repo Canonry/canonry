@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import Fastify from 'fastify'
-import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   auditLog,
@@ -704,22 +704,14 @@ describe('GET /projects/:name/analytics/competitors', () => {
   })
 
   it('refuses a class-scoped read it cannot classify instead of reporting an empty landscape', async () => {
-    const previous = db.select().from(projects).where(eq(projects.id, 'project_northwind')).get()!
     db.update(projects)
       .set({ displayName: '', canonicalDomain: '', ownedDomains: [] })
       .where(eq(projects.id, 'project_northwind'))
       .run()
-    onTestFinished(() => {
-      db.update(projects).set({
-        displayName: previous.displayName,
-        canonicalDomain: previous.canonicalDomain,
-        ownedDomains: previous.ownedDomains,
-      }).where(eq(projects.id, 'project_northwind')).run()
-    })
 
     const scoped = await app.inject({ method: 'GET', url: '/api/v1/projects/northwind/analytics/competitors?window=all&queryClass=non-brand' })
     expect(scoped.statusCode, scoped.body).toBe(400)
-    expect(scoped.json().error.message).toContain('brand name or alias')
+    expect(scoped.json().error).toMatchObject({ code: 'VALIDATION_ERROR', message: expect.stringContaining('brand name or alias') })
 
     // The pooled reading is still honest without a brand, so it still answers.
     const pooled = await app.inject({ method: 'GET', url: '/api/v1/projects/northwind/analytics/competitors?window=all' })
