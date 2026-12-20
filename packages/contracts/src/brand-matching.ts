@@ -267,8 +267,9 @@ export interface PreparedBrandMatchText {
   /**
    * `normalized` before lowercasing, for the one rule that reads case. Read in
    * place, at the offsets of the runs in `normalized` (`capitalsInPlace`).
+   * `null` for a text read case-free: a query (`prepareQueryMatchText`).
    */
-  readonly written: string
+  readonly written: string | null
 }
 
 const wordsByPreparedText = new WeakMap<PreparedBrandMatchText, WordRuns>()
@@ -279,6 +280,23 @@ export function prepareBrandMatchText(text: string | null | undefined): Prepared
   const written = foldAccents(text.normalize('NFKC'))
   const normalized = lowerForMatch(written)
   return { normalized, stripped: normalized.replace(NON_WORD, ''), written }
+}
+
+/**
+ * Normalize a QUERY for matching: {@link prepareBrandMatchText}, read
+ * case-free. A query's identity ignores case (`normalizeQueryText`), so its
+ * class must too, or two spellings of one tracked query could fall in two
+ * classes. A short key at the end of a hyphenated word therefore never counts
+ * in a query, however it is written: neither `fedex-ups rates` nor
+ * `FedEx-UPS rates` names UPS. Every other rule matches as in answer prose.
+ *
+ * Read case-free here, never by lowercasing the query first: lowercasing
+ * leaves a character with no lowercase form as it is, and NFKC may then write
+ * it as a capital (mathematical bold `𝐔𝐏𝐒` becomes `UPS`).
+ */
+export function prepareQueryMatchText(text: string | null | undefined): PreparedBrandMatchText | null {
+  const prepared = prepareBrandMatchText(text)
+  return prepared && { ...prepared, written: null }
 }
 
 function wordsOfPreparedText(prepared: PreparedBrandMatchText): WordRuns {
@@ -296,17 +314,22 @@ function wordsOfPreparedText(prepared: PreparedBrandMatchText): WordRuns {
  */
 type InCapitals = (start: number, end: number) => boolean
 
+/** A text read case-free (a query): nothing in it is in capitals. */
+const NEVER_IN_CAPITALS: InCapitals = () => false
+
 /**
  * `InCapitals` for a prepared text, read in place: `written` from where run
  * `start` begins to where run `end` stops in `normalized`, with no second
  * segmentation. The offsets carry over: after NFKC and the accent fold,
  * lowercasing changes no code point's UTF-16 length (checked over every code
  * point, alone and beside a final sigma), and what sits between two runs is
- * never a letter.
+ * never a letter. A text with no `written` is read case-free.
  */
 function capitalsInPlace(prepared: PreparedBrandMatchText, runs: WordRuns): InCapitals {
+  const { written } = prepared
+  if (written === null) return NEVER_IN_CAPITALS
   return (start, end) => !LOWERCASE_LETTER.test(
-    prepared.written.slice(runs.starts[start]!, runs.starts[end]! + runs.words[end]!.length),
+    written.slice(runs.starts[start]!, runs.starts[end]! + runs.words[end]!.length),
   )
 }
 
