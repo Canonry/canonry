@@ -21,7 +21,7 @@ import { aggregateDefaults, isolatedTests, testFiles } from './test-setup/worker
  * `test/package-vitest-configs.test.ts` checks every starting point.
  *
  * Special cases:
- *   - `web` runs in a jsdom environment. Here it runs without
+ *   - `web` runs browser tests in jsdom and pure helpers in Node. Here it runs without
  *     `apps/web/vite.config.ts` (React + Tailwind plugins); apps/web's own
  *     `pnpm test` loads that file through `apps/web/vitest.config.ts`.
  *   - `integration-commoncrawl` only has `.test.ts` (no `.test.tsx`), but
@@ -82,7 +82,7 @@ const NODE_APPS = ['api', 'mcp-gateway'] as const
  * with `--project '<name>:*'`.
  *
  * The CLI and browser use their own worker policies in test-setup/.
- * Small projects with a single mock keep the regular pool.
+ * Projects with process-wide state keep the regular pool.
  */
 const SHARED_WORKER_PROJECTS: ReadonlySet<string> = new Set([
   'api-client-generated',
@@ -94,6 +94,7 @@ const SHARED_WORKER_PROJECTS: ReadonlySet<string> = new Set([
   'integration-cloud-run',
   'integration-cloudflare-queue',
   'integration-cloudflare-worker',
+  'integration-commoncrawl',
   'integration-google',
   'integration-google-ads',
   'integration-google-analytics',
@@ -108,6 +109,8 @@ const SHARED_WORKER_PROJECTS: ReadonlySet<string> = new Set([
   'integration-web-analytics',
   'integration-wordpress',
   'integration-wordpress-traffic',
+  'intelligence',
+  'provider-answer-services',
   'provider-cdp',
   'provider-claude',
   'provider-gemini',
@@ -146,14 +149,23 @@ export default defineConfig({
     env: { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE ?? path.resolve(import.meta.dirname, '.tmp/test-compilation/node') },
     reporters: [...configDefaults.reporters, {
       onTestRunEnd(modules) {
-        if (modules.length < 10) return
-        const slowest = modules.map(file => {
-          const { duration, collectDuration, setupDuration, environmentSetupDuration, prepareDuration } = file.diagnostic()
+        if (modules.length < 10 && process.env.CANONRY_TEST_TIMINGS !== '1') return
+        const timings = modules.map(file => {
+          const { duration, collectDuration, setupDuration, environmentSetupDuration, prepareDuration, workerId } = file.diagnostic()
           const total = duration + collectDuration + setupDuration + environmentSetupDuration + prepareDuration
-          return { file: path.relative(import.meta.dirname, file.moduleId), total, duration, collectDuration }
-        }).sort((a, b) => b.total - a.total).slice(0, 10)
+          return {
+            file: path.relative(import.meta.dirname, file.moduleId), project: file.project.name, workerId,
+            total, duration, collectDuration, setupDuration, environmentSetupDuration, prepareDuration,
+          }
+        }).sort((a, b) => b.total - a.total)
+        if (process.env.CANONRY_TEST_TIMINGS === '1') {
+          const dir = path.resolve(import.meta.dirname, '.tmp/ci-local')
+          fs.mkdirSync(dir, { recursive: true })
+          fs.writeFileSync(path.join(dir, 'test-timings.json'), JSON.stringify(timings, null, 2))
+        }
+        if (modules.length < 10) return
         console.log('Slowest files in ms (total / tests and hooks / collection)')
-        for (const { file, total, duration, collectDuration } of slowest) {
+        for (const { file, total, duration, collectDuration } of timings.slice(0, 10)) {
           console.log(`  ${Math.round(total)} / ${Math.round(duration)} / ${Math.round(collectDuration)}  ${file}`)
         }
       },

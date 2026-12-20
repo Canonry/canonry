@@ -121,10 +121,15 @@ The root test run shares Vite transforms across Node projects. Each project keep
 Projects in `SHARED_WORKER_PROJECTS` (`vitest.config.ts`) run their test files in shared workers, so each worker imports the package graph once instead of once per file. Before each file, the shared setup file restores the environment, stubbed globals, the working directory, real timers, and the network guards. Module state persists between files, so a test that changes a module-level cache resets it.
 Vitest keeps module mocks across a shared worker's files, so a file that calls `vi.mock` or `vi.doMock` runs in its own process: `api-routes` runs as `api-routes:shared` and `api-routes:isolated`. Select both with `--project 'api-routes:*'`.
 
-`--project canonry` and `--project web` each select both worker groups for that package.
+`--project canonry` and `--project web` each select all worker groups for that package. For split Node packages, use the wildcard form above, including `--project 'intelligence:*'` and `--project 'integration-commoncrawl:*'`.
+
+In CLI dispatch tests, `mockApiClient(() => ({ … }))` from `packages/canonry/test/helpers/mock-api-client.ts` restores the real factory after each case. Use it when the command resolves its client at dispatch. Keep module mocks for import-time behavior. Restore other spies in teardown so they stay installed during the test.
+
+Pure web helpers listed in `test-setup/vitest.web.config.ts` share a Node worker without jsdom or Testing Library. Check the entire import graph for browser APIs and mutable stores before adding a file. Route tests await the matched route and preload only the components they need. Reserve the full route preload for cross-route coverage.
+
 The CLI shares workers for files that can reuse the module cache. Provider gates, servers, telemetry and native compiler lifetimes require fresh forks. Browser tests use VM forks to reuse jsdom while each file gets its own window, document and module graph. Tests that mock modules, use native build tools or web streams, or replace the window keep ordinary isolated forks. Put new isolation requirements in the corresponding config in `test-setup/`.
 
-For runs of ten or more files the log lists the ten slowest files with total, tests and hooks, and collection times in milliseconds. Total includes environment and setup time. Files run concurrently, so these times do not add up to wall time.
+For runs of ten or more files the log lists the ten slowest files with total, tests and hooks, and collection times in milliseconds. Total includes environment and setup time. Files run concurrently, so these times do not add up to wall time. Set `CANONRY_TEST_TIMINGS=1` on the planned run to save the breakdown for every file in `.tmp/ci-local/test-timings.json`. Each row includes the project, worker ID and phase durations in milliseconds. `duration` is the time spent on tests and hooks.
 Local workers reuse Node bytecode under `.tmp/test-compilation/node` unless `NODE_COMPILE_CACHE` points elsewhere or `NODE_DISABLE_COMPILE_CACHE=1` disables it. No passing results are cached.
 
 ## Fast Local Checks
@@ -227,7 +232,7 @@ Include the tested SHA, exact commands, test totals, and results before submissi
 Failed or unrun required checks block submission without an explicit maintainer exception.
 Docs/comment-only and configuration changes use the applicable checks under [Before Merging](#before-merging).
 
-`pnpm verify` includes generated-file drift, workspace tests, typechecks, and lint.
+`pnpm verify` includes generated-file drift, workspace tests, typechecks, and lint. It reports elapsed seconds per command. With at least eight available CPUs and 24 GiB of memory, drift checks run alongside the workspace typecheck, followed by the source typecheck alongside lint. Smaller machines run the checks serially. Vitest starts only after all five checks pass.
 Contributor CI also checks that each package has an `AGENTS.md` with `bash scripts/check-docs.sh`.
 It stops at the first failure. Report only checks that actually ran.
 For owner (`arberx`) changes, `pnpm verify` remains optional locally, not a per-commit or per-push requirement.

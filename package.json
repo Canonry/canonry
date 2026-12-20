@@ -21,7 +21,7 @@
     "lint": "node scripts/lint-workspace.mjs",
     "gen": "pnpm --filter @canonry/canonry-api-client gen",
     "gen:check": "pnpm --filter @canonry/canonry-api-client gen:check",
-    "verify": "pnpm gen:check && pnpm plugin:check && pnpm run typecheck && pnpm run typecheck:source && pnpm run lint && pnpm run test",
+    "verify": "node scripts/verify-checks.mjs && pnpm run test",
     "plugin:sync": "node scripts/sync-canonry-plugin.mjs",
     "guide:sync": "node scripts/sync-agent-operations.mjs && pnpm plugin:sync",
     "guide:check": "node scripts/sync-agent-operations.mjs --check",
