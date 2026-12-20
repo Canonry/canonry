@@ -190,6 +190,7 @@ function thresholdClaim(tree) {
   rejects(body[4])
   const option = discoveryRunRequestSchema.shape.dedupThreshold
   assert.equal(option.type, 'optional')
+  assert.ok(!option.def.checks?.length)
   const schema = option.unwrap()
   assert.ok(schema.type === 'number' && !schema.def.coerce)
   const bounds = schema.def.checks.map(({ _zod: { def } }) => {

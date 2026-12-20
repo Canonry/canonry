@@ -78,6 +78,10 @@ export function integerParamClaims() {
     const pipe = fallback === undefined ? schema.unwrap() : schema
     assert.equal(pipe.type, 'pipe', label)
     const { in: input, out } = pipe.def
+    for (const wrapper of [schema, pipe, input, out]) {
+      if (wrapper.type !== 'number') assert.ok(!wrapper.def.checks?.length, label)
+    }
+    assert.equal(input.def.transform, contracts.integerInput, label)
     assert.equal(input.type, 'transform', label)
     assert.equal(input.def.transform, integerParameter(out).def.in.def.transform, label)
     assert.equal(out.type, fallback === undefined ? 'number' : 'default', label)
