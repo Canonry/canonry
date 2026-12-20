@@ -192,3 +192,110 @@ lemma QueryTotals(xs: seq<QueryEvidence>)
   assert |selected| + |remainder| == |QueryCoverage(xs).Keys|;
   assert |QueryCoverage(xs).Keys| == |QueryCoverage(xs)|;
 }
+
+// Both countGaps and filtering a boolean map count one per matching value,
+// including equal values under different query IDs. Quantify over every
+// traversal of the keys. The ordering of the two maps need not agree.
+ghost function Visited(order: seq<string>): set<string> {
+  set k | k in order
+}
+
+ghost predicate NoRepeats(order: seq<string>)
+  decreases |order|
+{
+  |order| == 0 || (order[|order|-1] !in order[..|order|-1] && NoRepeats(order[..|order|-1]))
+}
+
+ghost function CountKeys(order: seq<string>, accepted: set<string>): nat
+  decreases |order|
+{
+  if |order| == 0 then 0 else
+  CountKeys(order[..|order|-1], accepted) + (if order[|order|-1] in accepted then 1 else 0)
+}
+
+lemma MapReduction(order: seq<string>, accepted: set<string>)
+  ensures NoRepeats(order) ==> CountKeys(order, accepted) == |accepted * Visited(order)|
+  decreases |order|
+{
+  if |order| != 0 && NoRepeats(order) {
+    var prior := order[..|order|-1];
+    var k := order[|order|-1];
+    MapReduction(prior, accepted);
+    assert order == prior + [k];
+    assert Visited(order) == Visited(prior) + {k};
+    var before := accepted * Visited(prior);
+    if k in accepted {
+      assert k !in before;
+      assert accepted * Visited(order) == before + {k};
+    } else {
+      assert accepted * Visited(order) == before;
+    }
+  }
+}
+
+ghost function Answered(xs: seq<QueryEvidence>): set<string> {
+  set row | row in xs :: row.key
+}
+
+ghost function Eligible(xs: seq<QueryEvidence>): set<string> {
+  set row | row in xs && row.project.Some? :: row.key
+}
+
+datatype GaugeMode = NoData | Unmeasured | Scored
+datatype GaugeOperands = GaugeOperands(numerator: nat, denominator: nat, displayedCount: nat,
+  notMeasured: int, mode: GaugeMode)
+
+ghost function CitationMode(xs: seq<QueryEvidence>): GaugeMode {
+  if |xs| == 0 then NoData else if |Eligible(xs)| == 0 then Unmeasured else Scored
+}
+
+ghost function MentionMode(xs: seq<QueryEvidence>): GaugeMode {
+  if |xs| == 0 then NoData else Scored
+}
+
+// For the appropriate projection of every input, prove the two numerators,
+// denominator and residual over distinct keys. No precondition on provider
+// order or number of repeats. Only Map.values() must visit each key once.
+lemma GaugeInputs(xs: seq<QueryEvidence>, order: seq<string>)
+  ensures QueryCoverage(xs).Keys == Eligible(xs) == QueryGaps(xs).Keys
+  ensures CitationMode(xs) == Scored <==> |Eligible(xs)| > 0
+  ensures (forall row :: row in xs ==> row.project.Some?) ==>
+    Answered(xs) == Eligible(xs) && (MentionMode(xs) == Scored <==> |Eligible(xs)| > 0)
+  ensures NoRepeats(order) && Visited(order) == Eligible(xs) ==>
+    CitationScoreInputs(xs, order) ==
+      GaugeOperands(|CoveredKeys(xs)|, |Eligible(xs)|, |CoveredKeys(xs)|, |Answered(xs) - Eligible(xs)|, CitationMode(xs))
+  ensures NoRepeats(order) && Visited(order) == Eligible(xs) ==>
+    MentionScoreInputs(xs, order) == GaugeOperands(|CoveredKeys(xs)|, |Eligible(xs)|, |CoveredKeys(xs)|, 0, MentionMode(xs))
+  ensures NoRepeats(order) && Visited(order) == Eligible(xs) ==>
+    CitationGapInputs(xs, order) == GaugeOperands(|GapKeys(xs)|, |Eligible(xs)|, |GapKeys(xs)|, 0, CitationMode(xs))
+  ensures NoRepeats(order) && Visited(order) == Eligible(xs) ==>
+    MentionGapInputs(xs, order) == GaugeOperands(|GapKeys(xs)|, |Eligible(xs)|, |GapKeys(xs)|, 0, MentionMode(xs))
+{
+  QueryTotals(xs);
+  forall k: string
+    ensures k in QueryCoverage(xs) <==> k in Eligible(xs)
+  {
+    QueryHistories(xs, k);
+    assert k in Eligible(xs) <==> Measured(xs, k);
+  }
+  assert QueryCoverage(xs).Keys == Eligible(xs);
+  assert |QueryCoverage(xs)| == |Eligible(xs)| == |QueryGaps(xs)|;
+  assert Eligible(xs) <= Answered(xs);
+  if |xs| == 0 {
+    assert Eligible(xs) == {};
+  } else if (forall row :: row in xs ==> row.project.Some?) {
+    assert xs[0] in xs;
+    assert xs[0].key in Eligible(xs);
+    assert Answered(xs) == Eligible(xs);
+  }
+  var remaining := Answered(xs) - Eligible(xs);
+  assert remaining !! Eligible(xs);
+  assert remaining + Eligible(xs) == Answered(xs);
+  assert |remaining| + |Eligible(xs)| == |Answered(xs)|;
+  if NoRepeats(order) && Visited(order) == Eligible(xs) {
+    MapReduction(order, CoveredKeys(xs));
+    MapReduction(order, GapKeys(xs));
+    assert CoveredKeys(xs) * Visited(order) == CoveredKeys(xs);
+    assert GapKeys(xs) * Visited(order) == GapKeys(xs);
+  }
+}

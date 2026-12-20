@@ -264,11 +264,201 @@ function RecordRun(current: GapHistory, index: nat, observed: Option<bool>): Gap
 }`
 }
 
+// countGaps is a reduction over values. Extract its filter, initializer,
+// increment and return, rejecting any extra statements or early exits.
+function gapFilter(fn) {
+  assert.equal(fn.body.statements.length, 3)
+  const [init, each, result] = fn.body.statements
+  assert.ok(ts.isVariableStatement(init) && init.declarationList.declarations.length === 1)
+  const [counter] = init.declarationList.declarations
+  assert.ok(ts.isNumericLiteral(counter.initializer) && Number(counter.initializer.text) === 0)
+  assert.ok(ts.isReturnStatement(result) && name(result.expression) === name(counter.name))
+  assert.ok(ts.isForOfStatement(each) && !each.awaitModifier && ts.isBlock(each.statement))
+  method(each.expression, name(fn.parameters[0].name), 'values', 0)
+  assert.equal(each.statement.statements.length, 1)
+  const [branch] = each.statement.statements
+  assert.ok(ts.isIfStatement(branch) && !branch.elseStatement && ts.isExpressionStatement(branch.thenStatement))
+  const step = branch.thenStatement.expression
+  assert.ok(ts.isPostfixUnaryExpression(step) && step.operator === ts.SyntaxKind.PlusPlusToken)
+  assert.equal(name(step.operand), name(counter.name))
+  const cond = branch.expression
+  assert.ok(ts.isBinaryExpression(cond) && cond.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken)
+  assert.equal(name(cond.left), name(each.initializer.declarations[0].name))
+  assert.ok(ts.isStringLiteral(cond.right))
+  assert.match(cond.right.text, /^[a-z-]+$/)
+  return 'gaps[k] == ' + JSON.stringify(cond.right.text)
+}
+
+function filterHits(node, owner) {
+  assert.ok(ts.isPropertyAccessExpression(node) && !node.questionDotToken && name(node.name) === 'length')
+  const filter = node.expression
+  assert.ok(ts.isCallExpression(filter) && !filter.questionDotToken && filter.arguments.length === 1)
+  assert.equal(name(filter.arguments[0]), 'Boolean')
+  assert.ok(ts.isPropertyAccessExpression(filter.expression) && !filter.expression.questionDotToken)
+  assert.equal(name(filter.expression.name), 'filter')
+  const values = filter.expression.expression
+  assert.ok(ts.isArrayLiteralExpression(values) && values.elements.length === 1 && ts.isSpreadElement(values.elements[0]))
+  method(values.elements[0].expression, owner, 'values', 0)
+  return 'coverage[k]'
+}
+
+// Reject mutation and map aliases outside the recognized fold. Only the
+// collector, size reads and reduction may touch the local collection.
+function closedFold(fn, owner, reducer) {
+  const collect = fn.body.statements.find(ts.isForOfStatement)
+  if (reducer) assert.ok(collect.end <= reducer.pos, 'Count read before collection finished')
+  function check(node) {
+    if (node === collect || node === reducer) return
+    if (ts.isIdentifier(node) && node.text === owner) {
+      if (ts.isVariableDeclaration(node.parent) && node.parent.name === node) return
+      assert.equal(field(node.parent, owner), 'size')
+      assert.ok(collect.end <= node.pos, 'Size read before collection finished')
+    }
+    node.forEachChild(check)
+  }
+  check(fn.body)
+}
+
+// Translate only the early returns that decide whether the gauge has a
+// measured denominator. Empty inputs and unanswered citations differ.
+function mode(fn, owner, binding) {
+  const branches = fn.body.statements.filter(ts.isIfStatement)
+  const cases = branches.map(branch => {
+    assert.ok(!branch.elseStatement && ts.isBlock(branch.thenStatement) && branch.thenStatement.statements.length === 1)
+    const [exit] = branch.thenStatement.statements
+    assert.ok(ts.isReturnStatement(exit) && ts.isObjectLiteralExpression(exit.expression))
+    const values = exit.expression.properties.filter(p => {
+      assert.ok(ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p))
+      assert.ok(name(p.name) !== 'progress')
+      return name(p.name) === 'value'
+    })
+    assert.ok(values.length === 1 && ts.isPropertyAssignment(values[0]) && ts.isStringLiteral(values[0].initializer))
+    const status = new Map([['No data', 'NoData'], ['Not measured', 'Unmeasured']]).get(values[0].initializer.text)
+    assert.ok(status)
+    const cond = branch.expression
+    assert.ok(ts.isBinaryExpression(cond) && cond.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken)
+    assert.ok(ts.isNumericLiteral(cond.right) && Number(cond.right.text) === 0)
+    let test = cond.left
+    if (ts.isIdentifier(test)) test = binding(name(test))
+    assert.ok(ts.isPropertyAccessExpression(test))
+    if (name(test.expression) === 'snapshots') {
+      assert.equal(field(test, 'snapshots'), 'length')
+      return 'if |xs| == 0 then ' + status
+    }
+    assert.equal(field(test, owner), 'size')
+    return 'if total == 0 then ' + status
+  })
+  return [...cases, 'Scored'].join(' else ')
+}
+
+// Follow the operands into percentOf, the displayed ratio or count and the
+// residual. Rounding and formatting themselves are outside the integer model.
+function gauge(fn, label, owner, count, gapPredicate) {
+  const statements = fn.body.statements
+  function binding(id) {
+    const vars = statements.filter(s => ts.isVariableStatement(s)
+      && s.declarationList.declarations.some(d => ts.isIdentifier(d.name) && d.name.text === id))
+    assert.equal(vars.length, 1, id)
+    return declaration(vars[0])[1]
+  }
+  assert.ok(statements.slice(0, -1).every(s => ts.isVariableStatement(s) || ts.isIfStatement(s) || ts.isForOfStatement(s)))
+  const result = statements.at(-1)
+  assert.ok(ts.isReturnStatement(result) && ts.isObjectLiteralExpression(result.expression))
+  function property(key) {
+    const properties = result.expression.properties.filter(p => {
+      assert.ok(ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p))
+      return name(p.name) === key
+    })
+    assert.ok(properties.length === 1 && ts.isPropertyAssignment(properties[0]))
+    return properties[0].initializer
+  }
+  assert.equal(field(binding('totalCount'), owner), 'size')
+  closedFold(fn, owner, binding(count))
+  if (owner === 'queryCited') closedFold(fn, 'answeredQueries')
+  const map = gapPredicate ? 'gaps' : 'coverage'
+  let predicate = gapPredicate
+  if (gapPredicate) assert.equal(name(call(binding(count), 'countGaps', 1)[0]), owner)
+  else predicate = filterHits(binding(count), owner)
+  const measures = new Map([[count, 'n'], ['totalCount', 'total']])
+  function operand(node) {
+    const value = measures.get(name(node))
+    assert.ok(value)
+    return value
+  }
+  let score = property('progress')
+  if (ts.isIdentifier(score)) score = binding(name(score))
+  assert.ok(ts.isBinaryExpression(score) && score.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)
+  assert.ok(ts.isNumericLiteral(score.right) && Number(score.right.text) === 0)
+  const [numerator, denominator] = call(score.left, 'percentOf', 2).map(operand)
+  const display = property('value')
+  let shown
+  if (gapPredicate) {
+    assert.ok(ts.isTemplateExpression(display) && display.head.text === '' && display.templateSpans.length === 1)
+    assert.equal(display.templateSpans[0].literal.text, '')
+    shown = operand(display.templateSpans[0].expression)
+  } else {
+    const [ratio] = call(display, 'formatPercent', 1)
+    assert.ok(ts.isBinaryExpression(ratio) && ratio.operatorToken.kind === ts.SyntaxKind.SlashToken)
+    shown = operand(ratio.left)
+    assert.equal(operand(ratio.right), 'total')
+  }
+  let residual = '0'
+  if (owner === 'queryCited') {
+    const set = binding('answeredQueries')
+    assert.ok(ts.isNewExpression(set) && name(set.expression) === 'Set' && set.arguments?.length === 0)
+    const missing = binding('notMeasuredCount')
+    assert.ok(ts.isBinaryExpression(missing) && missing.operatorToken.kind === ts.SyntaxKind.MinusToken)
+    assert.equal(field(missing.left, 'answeredQueries'), 'size')
+    residual = '|Answered(xs)| - ' + operand(missing.right)
+  }
+  return `ghost function ${label}(xs: seq<QueryEvidence>, order: seq<string>): GaugeOperands {
+  var ${map} := Query${gapPredicate ? 'Gaps' : 'Coverage'}(xs);
+  var n := CountKeys(order, set k | k in ${map} && ${predicate});
+  var total := |${map}|;
+  GaugeOperands(${numerator}, ${denominator}, ${shown}, ${residual}, ${mode(fn, owner, binding)})
+}`
+}
+
+// Built-ins in the supported expressions must be the actual built-ins.
+// Validate direct imports as well as declarations local to each fold.
+function checkBindings(tree, file) {
+  const expected = new Map([
+    ['percentOf', '@canonry/canonry-contracts'], ['formatPercent', '@canonry/canonry-contracts'],
+    ['CitationStates', '@canonry/canonry-contracts'], ['isCitationStateMeasured', '@canonry/canonry-contracts'],
+    ['recordCoverage', './query-coverage.js'], ['recordCitation', './query-coverage.js'],
+  ])
+  const globals = new Set(['Map', 'Set', 'Boolean', 'undefined'])
+  function visit(node) {
+    if (node.name && ts.isIdentifier(node.name)) {
+      const id = node.name.text
+      if (ts.isImportSpecifier(node) || ts.isImportClause(node) || ts.isNamespaceImport(node)) {
+        assert.ok(!globals.has(id), id)
+        if (expected.has(id)) {
+          assert.ok(ts.isImportSpecifier(node) && !node.propertyName && !node.isTypeOnly)
+          assert.equal(node.parent.parent.parent.moduleSpecifier.text, expected.get(id))
+        }
+      } else if (ts.isVariableDeclaration(node) || ts.isParameterDeclaration(node) || ts.isBindingElement(node)
+        || ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) {
+        assert.ok(!globals.has(id), id)
+        if (expected.has(id)) {
+          assert.ok(file === 'query-coverage' && expected.get(id) === './query-coverage.js', id)
+          assert.ok(ts.isFunctionDeclaration(node) && node.parent === tree, id)
+        }
+      }
+    }
+    node.forEachChild(visit)
+  }
+  visit(tree)
+}
+
 export function aggregationProof() {
   const api = new API()
   const files = new Map()
   function lookup(file, fn) {
-    if (!files.has(file)) files.set(file, api.createSourceFileFromFile(resolve('packages/intelligence/src/' + file + '.ts')))
+    if (!files.has(file)) {
+      files.set(file, api.createSourceFileFromFile(resolve('packages/intelligence/src/' + file + '.ts')))
+      checkBindings(files.get(file).sourceFile, file)
+    }
     const matches = files.get(file).sourceFile.statements.filter(node => ts.isFunctionDeclaration(node) && node.name?.text === fn)
     assert.equal(matches.length, 1, fn)
     assert.ok(matches[0].body && !matches[0].asteriskToken && !matches[0].modifiers?.some(m => m.kind === ts.SyntaxKind.AsyncKeyword))
@@ -277,14 +467,23 @@ export function aggregationProof() {
   try {
     const streak = streakUpdate(lookup('persistent-gaps', 'detectPersistentGaps'))
     const updates = recordUpdate(lookup('query-coverage', 'recordCoverage'))
-    const cited = coverageInput(lookup('visibility-score', 'buildVisibilityScore'), lookup('query-coverage', 'recordCitation'))
-    const mentioned = coverageInput(lookup('mention-coverage', 'buildMentionCoverage'))
-    const citationGaps = gapInput(lookup('gap-query-score', 'buildGapQueryScore'))
-    const mentionGaps = gapInput(lookup('gap-query-score', 'buildMentionGapScore'))
+    const citations = lookup('visibility-score', 'buildVisibilityScore')
+    const mentions = lookup('mention-coverage', 'buildMentionCoverage')
+    const gaps = lookup('gap-query-score', 'buildGapQueryScore')
+    const mentionGap = lookup('gap-query-score', 'buildMentionGapScore')
+    const rival = gapFilter(lookup('gap-query-score', 'countGaps'))
+    const cited = coverageInput(citations, lookup('query-coverage', 'recordCitation'))
+    const mentioned = coverageInput(mentions)
+    const citationGaps = gapInput(gaps)
+    const mentionGaps = gapInput(mentionGap)
     const induction = readFileSync(new URL('./aggregation.dfy', import.meta.url), 'utf8')
     return `
 ${updates}
 ${streak}
+${gauge(citations, 'CitationScoreInputs', 'queryCited', 'citedCount')}
+${gauge(mentions, 'MentionScoreInputs', 'queryMentioned', 'mentionedCount')}
+${gauge(gaps, 'CitationGapInputs', 'byQuery', 'gapCount', rival)}
+${gauge(mentionGap, 'MentionGapInputs', 'byQuery', 'gapCount', rival)}
 ${induction}
 lemma IndependentSignals(row: GaugeRow, coverage: map<string, bool>, gaps: map<string, string>)
   ensures RecordCoverage(coverage, row.queryId, ${cited}) ==

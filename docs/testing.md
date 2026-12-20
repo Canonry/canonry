@@ -122,8 +122,10 @@ arbitrary sequences of normalized answers and runs, including empty sequences,
 duplicates, missing measurements and unrelated queries. They connect production
 map updates and decisions to coverage, competitor-only gaps and consecutive
 misses. They assume typed observations, standard maps, correct grouping and
-one visit per row. Source unions and ordering before grouping remain outside
-this proof.
+one visit per row. The reductions check distinct key counts, empty and
+unmeasured states, and the operands supplied to percentage and display
+functions. Rounding, formatting, source unions and ordering before grouping
+remain outside this proof.
 
 The [dashboard proofs](../scripts/proofs/dom.mjs) follow the rendered JSX
 disabled conditions through the shared write button and native button. Each
