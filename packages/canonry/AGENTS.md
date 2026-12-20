@@ -550,15 +550,19 @@ Neither is visible in a fixture-only test. A test that seeds two sweeps at one
 location never puts a foreign kind or a sibling arm in the window, which is why
 both survived a green suite for so long.
 
-Two supporting rules:
+Three supporting rules
 
 - **Eligibility is a property of the run, not of its recency.** Resolve the run
   being analyzed by id under `analyzableRunPredicates()`; never find it inside
   the window. Finding it there silently makes "is this analyzable?" depend on
   "is it one of the N newest rows?" — that coupling is what dropped fan-out
-  arms. The window is then anchored with `lte(runChronologyKey, …)` so it never
-  looks forward, which also makes re-analyzing a historical run correct instead
-  of refused.
+  arms. Anchor history strictly before the selected run in
+  `(finishedAt ?? createdAt, createdAt, id)` order.
+- **A planned sweep must fill its manifest.** Use `incompleteMeasurementRuns`
+  once per batch and page past incomplete runs until the window is full.
+  Exclude them from current analysis, baselines and severity recurrence.
+  Backfill counts them as skipped. Recheck after a fill. Planless partial
+  runs still supply measured observations.
 - **A run with no snapshots is not a comparison point.** The kind filter drops
   sync/audit runs, but an `answer-visibility` run can still measure nothing (a
   `completed` sweep with no tracked queries at sweep time) and anchor the same

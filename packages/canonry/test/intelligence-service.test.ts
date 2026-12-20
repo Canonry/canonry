@@ -2,7 +2,7 @@ import crypto from 'node:crypto'
 import { describe, it, expect } from 'vitest'
 import { eq, inArray } from 'drizzle-orm'
 import { createSchemaFixture } from '../../db/test/fixture.js'
-import { createClient, projects, runs, queries, competitors, querySnapshots, insights, healthSnapshots } from '@canonry/canonry-db'
+import { createClient, projects, runs, queries, competitors, querySnapshots, insights, healthSnapshots, measurementPlanVersions } from '@canonry/canonry-db'
 import { IntelligenceService } from '../src/intelligence-service.js'
 
 function seedProject(db: ReturnType<typeof createClient>) {
@@ -1097,45 +1097,60 @@ describe('IntelligenceService', () => {
       ])
     })
 
-    it('backfill draws baselines from sweeps only, so a reanalyze clears the false rows', () => {
-      // The reanalyze path had the same defect, so re-running it would have
-      // rewritten the same false insights it exists to clear.
+    it('ignores incomplete plans in analysis, recurrence and backfill even beyond the history window', () => {
       const db = createSchemaFixture()
       const projectId = seedProject(db)
-      const q1 = seedQuery(db, projectId, 'roof repair')
-
-      const sweepA = insertRun(db, projectId, 'answer-visibility', '2026-01-01T00:00:00Z')
-      seedSnapshot(db, sweepA, q1, 'gemini', 'cited', { citedDomains: ['example.com'] })
-      insertRun(db, projectId, 'ga-sync', '2026-01-02T00:00:00Z')
-      const sweepB = insertRun(db, projectId, 'answer-visibility', '2026-01-03T00:00:00Z')
-      seedSnapshot(db, sweepB, q1, 'gemini', 'cited', { citedDomains: ['example.com'] })
-
-      const service = new IntelligenceService(db)
-
-      // Plant the false rows a pre-fix analysis would have written, then
-      // prove the backfill removes them rather than reproducing them.
-      db.insert(insights).values({
-        id: crypto.randomUUID(),
-        projectId,
-        runId: sweepB,
-        type: 'first-citation',
-        severity: 'medium',
-        title: 'First citation for "roof repair" on gemini',
-        query: 'roof repair',
-        provider: 'gemini',
-        dismissed: false,
-        createdAt: '2026-01-03T00:00:00Z',
+      const version = 'plan-1'
+      db.insert(measurementPlanVersions).values({
+        id: version, projectId, revision: 1, canonicalJson: '{}', checksum: 'a'.repeat(64), createdAt: '2026-01-01T00:00:00Z',
       }).run()
+      const slots = ['roof repair', 'metal roofing', 'roof coating'].map((queryText, i) => ({
+        executionId: `slot-${i}`, queryText, provider: 'gemini', context: null,
+      }))
+      const sweeps = Array.from({ length: 8 }, (_, i) => {
+        const at = `2026-01-0${i + 1}T00:00:00Z`
+        return {
+          id: `sweep-${i}`, projectId, createdAt: at, finishedAt: at,
+          status: i === 0 || i === 7 ? 'completed' : 'partial',
+          measurementPlanVersionId: version, measurementManifest: { schemaVersion: 1, expectedSlots: slots },
+        }
+      })
+      db.insert(runs).values(sweeps).run()
+      db.insert(querySnapshots).values(sweeps.flatMap((run, i) => {
+        const complete = i === 0 || i === 7
+        return slots.slice(0, complete ? 3 : 2).map((slot, j) => {
+          const cited = j === 0 ? i !== 7 : complete
+          return {
+            id: crypto.randomUUID(), runId: run.id, queryText: slot.queryText, provider: slot.provider,
+            measurementExecutionId: slot.executionId, model: 'test', createdAt: run.createdAt,
+            citationState: cited ? 'cited' as const : 'not-cited' as const,
+            citedDomains: cited ? ['example.com'] : [], competitorOverlap: [],
+          }
+        })
+      })).run()
+      insertRun(db, projectId, 'ga-sync', '2026-01-07T12:00:00Z')
 
-      const result = service.backfill('test-project')
+      // Two stale receipts on unfinished sweeps cannot make the real loss recur.
+      db.insert(insights).values(sweeps.slice(5, 7).map(run => ({
+        id: crypto.randomUUID(), projectId, runId: run.id, type: 'regression', severity: 'high',
+        title: 'Lost citation', query: 'roof repair', provider: 'gemini', createdAt: run.createdAt,
+      }))).run()
+      const service = new IntelligenceService(db)
+      expect.soft(service.analyzeAndPersist('sweep-1', projectId)).toBeNull()
+      const current = service.analyzeAndPersist('sweep-7', projectId)!
+      expect.soft(current.regressions).toMatchObject([{ query: 'roof repair', previousRunId: 'sweep-0' }])
+      expect.soft(current.insights).toMatchObject([{ query: 'roof repair', type: 'regression', severity: 'low' }])
 
-      // Only the two sweeps are visited; the sync is not a target.
-      expect(result.processed).toBe(2)
-      expect(result.skipped).toBe(0)
-
-      const remaining = db.select().from(insights).all()
-      expect(remaining.filter(i => i.type === 'first-citation')).toHaveLength(0)
-      expect(remaining.filter(i => i.type === 'gain')).toHaveLength(0)
+      // Reprocessing must also clear a false gain on the final complete run.
+      db.insert(insights).values({
+        id: crypto.randomUUID(), projectId, runId: 'sweep-7', type: 'first-citation', severity: 'medium',
+        title: 'First citation', query: 'metal roofing', provider: 'gemini', createdAt: '2026-01-08T00:00:00Z',
+      }).run()
+      expect.soft(service.backfill('test-project')).toEqual({ processed: 2, skipped: 6, totalInsights: 1 })
+      expect.soft(db.select({ runId: healthSnapshots.runId }).from(healthSnapshots).orderBy(healthSnapshots.runId).all())
+        .toEqual([{ runId: 'sweep-0' }, { runId: 'sweep-7' }])
+      expect(db.select({ query: insights.query, type: insights.type, severity: insights.severity }).from(insights)
+        .where(eq(insights.runId, 'sweep-7')).all()).toEqual([{ query: 'roof repair', type: 'regression', severity: 'low' }])
     })
   })
 
