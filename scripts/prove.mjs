@@ -8,6 +8,7 @@ import { aggregationProof } from './proofs/aggregation.mjs'
 import { verifyCatalog } from './proofs/catalog.mjs'
 import { dafny } from './proofs/dafny.mjs'
 import { domClaims } from './proofs/dom.mjs'
+import { locationHistoryProof } from './proofs/location-history.mjs'
 import { numberClaims } from './proofs/numbers.mjs'
 import { readClaims } from './proofs/reads.mjs'
 import { referralClaims } from './proofs/referrals.mjs'
@@ -34,8 +35,9 @@ try {
   execFileSync(process.execPath, [compiler, 'gen', '--backend=dafny', 'rules.ts'], {
     cwd, stdio: 'inherit', env: { ...process.env, LSC_RUN_LOG: 'false' },
   })
-  const histories = aggregationProof()
-  const inductive = ['CitationHistories', 'IndependentSignals', 'QueryHistories', 'ConsecutiveRuns', 'RunReduction', 'DuplicateAnswers', 'QueryTotals', 'MapReduction', 'GaugeInputs']
+  const histories = aggregationProof() + '\n' + locationHistoryProof()
+  const inductive = ['CitationHistories', 'IndependentSignals', 'QueryHistories', 'ConsecutiveRuns', 'RunReduction', 'DuplicateAnswers', 'QueryTotals', 'MapReduction', 'GaugeInputs',
+    'TimelineBaselines', 'TimelinePoints', 'TimelineScopes']
   for (const name of inductive) {
     const declaration = histories.split('\nlemma ' + name + '(')
     assert.equal(declaration.length, 2, name)
