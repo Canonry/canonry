@@ -143,6 +143,9 @@ describe('project measurement update flags', () => {
   })
 
   it('passes an explicit revision guard through the PATCH request', async () => {
+    await expect(run('project', 'update', 'measurement-project', '--display-name', 'Renamed', '--expect-revision', '4.0000000000000001'))
+      .rejects.toMatchObject({ code: 'CLI_USAGE_ERROR' })
+    expect(mockGetProject).not.toHaveBeenCalled()
     await run('project', 'update', 'measurement-project', '--display-name', 'Renamed', '--expect-revision', '4', '--format', 'json')
     expect(body().expectedConfigRevision).toBe(4)
   })

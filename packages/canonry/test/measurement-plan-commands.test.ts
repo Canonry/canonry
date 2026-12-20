@@ -369,12 +369,15 @@ describe('measurement-plan CLI commands', () => {
       counts: { needsAttention: 1 },
     })
 
-    await expect(command('measurement-plan groups apply').run({
+    const applyRow = async (row: string) => command('measurement-plan groups apply').run({
       positionals: ['acme', csvPath],
-      values: { confirm: true, 'accept-row': ['1'] },
+      values: { confirm: true, 'accept-row': [row] },
       format: 'json',
       dryRun: false,
-    })).rejects.toThrow('--acknowledge-skipped')
+    })
+    await expect(applyRow('1.0000000000000001')).rejects.toMatchObject({ code: 'CLI_USAGE_ERROR', message: expect.stringContaining('--accept-row') })
+    expect(previewMeasurementDraftGroupMembership).not.toHaveBeenCalled()
+    await expect(applyRow('1')).rejects.toThrow('--acknowledge-skipped')
     expect(applyMeasurementDraftGroupMembership).not.toHaveBeenCalled()
   })
 
@@ -539,8 +542,8 @@ describe('measurement-plan CLI commands', () => {
     })).toThrow('--max-urls must be an integer from 1 to 10000')
 
     expect(() => command('measurement-plan report').run({
-      positionals: ['acme'], values: { revision: 'nope' }, format: 'json', dryRun: false,
-    })).toThrow('--revision must be a positive integer')
+      positionals: ['acme'], values: { revision: '9007199254740993' }, format: 'json', dryRun: false,
+    })).toThrow(expect.objectContaining({ code: 'CLI_USAGE_ERROR', message: '--revision must be a positive integer' }))
   })
 
   it('reads a revision-pinned measurement report', async () => {

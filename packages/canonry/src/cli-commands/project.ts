@@ -4,6 +4,7 @@ import {
   getString,
   getStringArray,
   multiStringOption,
+  positiveIntegerFlag,
   requirePositional,
   requireProject,
   stringOption,
@@ -128,10 +129,8 @@ export const PROJECT_CLI_COMMANDS: readonly CliCommandSpec[] = [
       )
       const providers = getStringArray(input.values, 'provider')
       const expectedRevisionRaw = getString(input.values, 'expect-revision')
-      const expectedConfigRevision = expectedRevisionRaw === undefined ? undefined : Number(expectedRevisionRaw)
-      if (expectedConfigRevision !== undefined && (!Number.isInteger(expectedConfigRevision) || expectedConfigRevision < 1)) {
-        throw usageError('Error: --expect-revision must be a positive integer')
-      }
+      const expectedConfigRevision = expectedRevisionRaw === undefined ? undefined
+        : positiveIntegerFlag(expectedRevisionRaw, 'Error: --expect-revision must be a positive integer')
       const allProviders = getBoolean(input.values, 'all-providers')
       if (allProviders && providers?.length) throw usageError('Error: --all-providers conflicts with --provider')
       const providerModels = parseProviderModelAssignments(getStringArray(input.values, 'provider-model'))
