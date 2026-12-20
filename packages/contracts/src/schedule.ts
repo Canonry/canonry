@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { providerNameSchema } from './provider.js'
+import { hasOneScheduleTiming, oneScheduleTimingMessage } from './schedule-timing.js'
 
 /**
  * Run kinds that can be scheduled by the project schedule system. Subset of
@@ -139,15 +140,18 @@ export const scheduleExpectedUpdatedAtSchema = z.string().datetime()
  */
 export function scheduleEnabledAt(previous: { enabled: boolean; enabledAt: string | null } | undefined, enabled: boolean, now: string): string | null {
   if (!enabled) return null
-  return previous?.enabled ? previous.enabledAt : now
+  if (!previous || !previous.enabled) return now
+  return previous.enabledAt
 }
 
 /** Advance the schedule's compare-and-swap version even when wall time stalls or moves backwards. */
 export function nextScheduleUpdatedAt(previous: string | undefined, nowMs = Date.now()): string {
   const previousMs = previous === undefined ? Number.NaN : Date.parse(previous)
-  return new Date(Number.isFinite(previousMs)
-    ? Math.max(nowMs, previousMs + 1)
-    : nowMs).toISOString()
+  return new Date(Number.isFinite(previousMs) ? advanceScheduleTime(previousMs, nowMs) : nowMs).toISOString()
+}
+
+function advanceScheduleTime(previousMs: number, nowMs: number): number {
+  return Math.max(nowMs, previousMs + 1)
 }
 
 /** Timing-only preview. It does not validate credentials, enable recurrence, or start work. */
@@ -156,10 +160,7 @@ export const schedulePreviewRequestSchema = z.object({
   cron: z.string().min(1).optional(),
   recurrence: calendarRecurrenceSchema.optional(),
   timezone: z.string().optional().default('UTC'),
-}).refine(
-  data => [data.preset, data.cron, data.recurrence].filter(value => value !== undefined).length === 1,
-  { message: 'Exactly one of "preset", "cron", or "recurrence" must be provided' },
-)
+}).refine(hasOneScheduleTiming, oneScheduleTimingMessage)
 export type SchedulePreviewRequest = z.infer<typeof schedulePreviewRequestSchema>
 export const schedulePreviewDtoSchema = z.object({
   cronExpr: z.string(),
@@ -192,9 +193,6 @@ export const scheduleUpsertRequestSchema = z.object({
    * null creates only while the schedule is absent. Omit for legacy behavior.
    */
   expectedUpdatedAt: scheduleExpectedUpdatedAtSchema.nullable().optional(),
-}).refine(
-  (data) => [data.preset, data.cron, data.recurrence].filter(value => value !== undefined).length === 1,
-  { message: 'Exactly one of "preset", "cron", or "recurrence" must be provided' },
-)
+}).refine(hasOneScheduleTiming, oneScheduleTimingMessage)
 
 export type ScheduleUpsertRequest = z.infer<typeof scheduleUpsertRequestSchema>

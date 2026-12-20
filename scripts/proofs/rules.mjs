@@ -1,3 +1,4 @@
+import { contractsRules } from './contracts.mjs'
 import { intelligenceRules } from './intelligence.mjs'
 // The expected bands are the product contract. Never infer them from the implementation.
 import { databaseRules } from './database.mjs'
@@ -37,6 +38,7 @@ const page = web + 'components/project/PageAuditEvidence.tsx'
 const factorBands = bands('score', 70, 40, ['pass', 'partial', 'fail'])
 
 export const rules = [
+  ...contractsRules,
   ...intelligenceRules,
   ...databaseRules,
   ...databaseSqlRules,
