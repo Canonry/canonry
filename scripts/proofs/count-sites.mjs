@@ -230,6 +230,11 @@ function verify(tree, fn, model) {
         return row => stances.includes(arg(row))
       }
       assert.ok(ts.isPropertyAccessExpression(node.expression))
+      if (name(node.expression.name) === 'hasOwn') {
+        assert.ok(!declarations(tree).has('Object'))
+        const [record, key] = method(node, 'Object', 'hasOwn', 2)
+        return projection('Object.hasOwn(' + keyOf(record) + ',' + keyOf(key) + ')')
+      }
       if (name(node.expression.name) === 'includes') {
         const set = name(node.expression.expression)
         captures.add(set)
@@ -551,8 +556,8 @@ register(cli, 'research-runner', 'finalizeResearchRun', ({ count, block }) => {
 // both availability and the admission check. Cross two distinct provider
 // IDs and the empty string to cover equality, inequality and truthiness.
 register(api, 'run-queue', 'previewManualRun', ({ count, block, tree }) => {
-  const admission = table({ 'available.has($.provider)': flags, 'admission.providers[$.provider]': [undefined, other] },
-    (available, failure) => available && failure === undefined)
+  const admission = table({ 'available.has($.provider)': flags, 'Object.hasOwn(admission.providers,$.provider)': flags },
+    (available, held) => available && !held)
   verify(tree, callback(local(block, 'called'), 'filter', 'slots'), admission)
   const engines = output(block, 'engines')
   assert.ok(ts.isCallExpression(engines) && !engines.questionDotToken)
