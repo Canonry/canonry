@@ -173,9 +173,11 @@ retry policy, crawl sizing, setup and dashboard thresholds.
 Dafny checks mathematical integers, strings, booleans, records, collections and
 optional values. The [numeric registry](../scripts/proofs/numbers.mjs) checks
 selected production decisions separately with Z3 over every binary64 input,
-including infinities, signed zero and NaN. Division uses an arbitrary fixed
-function of its operands. This proves which inputs are divided and how the
-result is used, assuming the same division operation on both sides.
+including infinities, signed zero and NaN. Division, Math.round, conversion
+through toFixed(6) and the call to percent-unit wire rounding are arbitrary
+fixed functions of their operands. This checks the guards, operands, scale
+and order of operations. It assumes the same primitive on both sides.
+The wire rounding implementation has its own scale and operation-order check.
 Translation is trusted. Keep executable checks for JS arithmetic outside
 that model, coercion, unsupported types, callers and persisted or transported
 data. Replace equivalent examples once

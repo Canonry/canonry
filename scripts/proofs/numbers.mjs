@@ -24,7 +24,26 @@ function rule(file, name, expected, constants) {
   return { file, name, expected, constants }
 }
 
+const finite = n => `(and (not (fp.isInfinite ${n})) (not (fp.isNaN ${n})))`
+const change = '(divide (fp.sub RNE current baseline) baseline)'
+const factor = `(ite percentUnit ${fp(1e6)} ${fp(1e8)})`
+
 export const numberRules = [
+  rule(contracts + 'statistics.ts', 'shareOf',
+    `(ite (and ${finite('part')} ${finite('total')})
+      (ite (fp.leq part ${zero}) (some ${zero}) (ite (fp.gt total ${zero}) (some (divide part total)) none)) none)`),
+  rule(contracts + 'formatting.ts', 'relativeChangeRatio',
+    `(ite (and (fp.gt baseline ${zero}) ${finite('current')} ${finite('baseline')} ${finite(change)}) (some ${change}) none)`),
+  rule(contracts + 'technical-aeo.ts', 'templateLinkUbiquityAvailable',
+    `(and (fp.leq ${fp(15)} pagesFetched) (not (fp.isInfinite pagesFetched)))`, ['TEMPLATE_LINK_MIN_FETCHED_PAGES']),
+  rule(contracts + 'money.ts', 'dollarsToMicros',
+    `(jsRound (fp.mul RNE dollars ${fp(1e6)}))`, ['MICROS_PER_UNIT']),
+  rule(contracts + 'ads.ts', 'adsCpcMicros',
+    `(ite (or (fp.isNaN clicks) (fp.leq clicks ${zero})) none (some (jsRound (divide spendMicros clicks))))`),
+  rule(contracts + 'ratio-unit.ts', 'percentOf',
+    `(ite (or (fp.isNaN whole) (fp.leq whole ${zero})) none (some (wirePercent (fp.mul RNE (divide part whole) ${fp(100)}))))`),
+  rule(contracts + 'ratio-unit.ts', 'roundRatio',
+    `(let ((scale ${factor})) (divide (fp.add RNE (jsRound (fromFixed6 (fp.mul RNE value scale))) ${zero}) scale))`),
   rule(contracts + 'money.ts', 'microsToDollars', `(divide micros ${fp(1e6)})`, ['MICROS_PER_UNIT']),
   rule(contracts + 'ads.ts', 'adsCtr', rate('clicks', 'impressions', 'none')),
   rule('packages/api-routes/src/bing-data.ts', 'ctrOf', rate('clicks', 'impressions', zero)),

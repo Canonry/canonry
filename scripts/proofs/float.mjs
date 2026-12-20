@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import * as ts from 'typescript/ast'
 import { API } from 'typescript/sync'
+import { RATIO_WIRE_DECIMALS, RatioUnits } from '../../packages/contracts/src/ratio-unit.ts'
 
 export function fp(number) {
   const bytes = Buffer.alloc(8)
@@ -29,10 +30,16 @@ function compile(tree, { name, file, constants = [], expected }) {
   const nullable = fn.type.getText(tree) === 'number | null'
   const variables = {}
   const bindings = new Map()
+  const unitFile = file === 'packages/contracts/src/ratio-unit.ts'
   for (const arg of fn.parameters) {
     assert.ok(ts.isIdentifier(arg.name) && !arg.questionToken && !arg.initializer && !arg.dotDotDotToken)
-    assert.equal(arg.type?.getText(tree), 'number')
     const key = arg.name.text
+    if (unitFile && key === 'unit' && arg.type?.getText(tree) === 'RatioUnit') {
+      assert.deepEqual(Object.keys(RatioUnits).sort(), ['fraction', 'percent'])
+      variables.percentUnit = 'Bool'
+      continue
+    }
+    assert.equal(arg.type?.getText(tree), 'number')
     assert.ok(!bindings.has(key))
     bindings.set(key, key)
     variables[key] = 'Float64'
@@ -51,6 +58,29 @@ function compile(tree, { name, file, constants = [], expected }) {
       return '"' + node.text + '"'
     }
     if (ts.isParenthesizedExpression(node)) return expression(node.expression)
+    if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) {
+      return '(not ' + expression(node.operand) + ')'
+    }
+    if (ts.isCallExpression(node) && !node.questionDotToken) {
+      const [arg, unit] = node.arguments
+      const callee = node.expression.getText(tree)
+      if (node.arguments.length === 1 && callee === 'Number.isFinite') {
+        const n = expression(arg)
+        return `(not (or (fp.isNaN ${n}) (fp.isInfinite ${n})))`
+      }
+      if (node.arguments.length === 1 && callee === 'Math.round') return '(jsRound ' + expression(arg) + ')'
+      if (unitFile && node.arguments.length === 1 && callee === 'Number' && ts.isCallExpression(arg)
+        && ts.isPropertyAccessExpression(arg.expression) && arg.expression.name.text === 'toFixed'
+        && arg.arguments.length === 1 && arg.arguments[0].getText(tree) === '6') {
+        return '(fromFixed6 ' + expression(arg.expression.expression) + ')'
+      }
+      if (unitFile && callee === 'roundRatio' && node.arguments.length === 2 && unit.getText(tree) === 'RatioUnits.percent') {
+        return '(wirePercent ' + expression(arg) + ')'
+      }
+    }
+    if (unitFile && variables.percentUnit && node.getText(tree) === '10 ** RATIO_WIRE_DECIMALS[unit]') {
+      return `(ite percentUnit ${fp(10 ** RATIO_WIRE_DECIMALS.percent)} ${fp(10 ** RATIO_WIRE_DECIMALS.fraction)})`
+    }
     if (ts.isConditionalExpression(node)) {
       return `(ite ${expression(node.condition)} ${expression(node.whenTrue)} ${expression(node.whenFalse)})`
     }
