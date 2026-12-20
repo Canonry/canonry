@@ -15,7 +15,7 @@ export const landscapeRules = [
   { file, name: 'buildCompetitorLandscapeHistory' }, { file, name: 'finalizeRow' },
   { file: frameFile, name: 'buildShareOfVoiceFrame' },
 ]
-export const landscapeLemmas = ['LandscapeCoverage', 'LandscapeSelection', 'LandscapePublication']
+export const landscapeLemmas = ['LandscapeCoverage', 'LandscapeSelection', 'LandscapeBasis', 'LandscapePublication']
 const counts = ['answeredResults', 'sourceResults', 'missingAnswerTextResults']
 
 function body(tree, id, parameters) {
@@ -188,11 +188,18 @@ function frame(tree) {
   }
   const args = call(reason.right, 'publicationBlocker', 5).map(n => expr(n, vars))
   return selection(tree, steps) + `
+ghost function LandscapeBasisOf(pop: LandscapePopulation): Option<string> {
+  var tracked := LandscapeTracked(|pop.pins|);
+  var inherited := if LandscapeInherit(tracked, !pop.whole.Undefined?) then pop.whole else Undefined;
+  frameBasis(tracked, inherited, |LandscapeCandidates(pop)|)
+}
+
 ghost function LandscapeFrame(project: nat, rivals: nat, answers: int, scoped: bool,
-    block: Option<string>, basis: Option<string>, size: nat): LandscapeDecision {
+    block: Option<string>, pop: LandscapePopulation, size: nat): LandscapeDecision {
+  var basis := LandscapeBasisOf(pop);
   var total := ${expr(denominator, { 'input.projectMentions': 'project', competitorMentions: 'rivals' })};
   var reason := if block.Some? then block else publicationBlocker(${args.join(', ')});
-  LandscapeDecision(${expr(out.denominator, vars)}, ${expr(out.availability, vars)}, ${expr(out.reason, vars)}, ${expr(out.score, vars)})
+  LandscapeDecision(basis, ${expr(out.denominator, vars)}, ${expr(out.availability, vars)}, ${expr(out.reason, vars)}, ${expr(out.score, vars)})
 }
 `
 }
@@ -266,9 +273,13 @@ function selection(tree, steps) {
     return '(if ' + predicate + ' then Some(' + expr(pair.mentions, { [row + '.mentions']: 'mentions' }) + ') else None)'
   }
   return `
+ghost predicate LandscapeInherit(tracked: bool, supplied: bool) {
+  ${expr(inherit, from)}
+}
+
 ghost function LandscapeSelected(tracked: bool, supplied: bool, inWhole: bool,
     present: bool, mentions: nat): Option<int> {
-  var inherited := ${expr(inherit, from)};
+  var inherited := LandscapeInherit(tracked, supplied);
   ${branch(local(steps[2], 'selected'))}
 }
 `
@@ -285,11 +296,19 @@ function candidates(stmt, tracked) {
   const [row, keep] = callback(filter)
   const vars = { 'pinned.size': 'pins', [row + '.mentionCount']: 'mentions', [row + '.citationCount']: 'citations' }
   return `
+ghost predicate LandscapeTracked(pins: nat) {
+  ${expr(tracked, { 'pinned.size': 'pins' })}
+}
+
+ghost predicate LandscapePresent(pins: nat, pinned: bool, observed: bool, mentions: nat, citations: nat) {
+  var found := ${expr(population, { 'pinned.size': 'pins', pinned: 'pinned', observed: 'observed' })};
+  found && ${expr(keep, vars)}
+}
+
 ghost function LandscapeCandidate(pins: nat, pinned: bool, observed: bool, supplied: bool, inWhole: bool,
     mentions: nat, citations: nat): Option<int> {
-  var found := ${expr(population, { 'pinned.size': 'pins', pinned: 'pinned', observed: 'observed' })};
-  var present := found && ${expr(keep, vars)};
-  LandscapeSelected(${expr(tracked, { 'pinned.size': 'pins' })}, supplied, inWhole, present, mentions)
+  var present := LandscapePresent(pins, pinned, observed, mentions, citations);
+  LandscapeSelected(LandscapeTracked(pins), supplied, inWhole, present, mentions)
 }
 `
 }
@@ -325,9 +344,15 @@ function publish(stmts) {
   const visible = [...counts, 'mentionCredits'].map(k => expr(evidence[k], bindings))
   function result(node, collection) {
     let candidate
+    let keep
     if (collection) {
       if (collection !== 'pinned') node = mapped(node, 'sort')[0]
-      if (collection === 'observed') node = mapped(node, 'filter')[0]
+      if (collection === 'observed') {
+        const [rows, filter] = mapped(node, 'filter')
+        const [entry, predicate] = callback(filter)
+        keep = expr(predicate, { [entry + '.mentionCount']: 'entry.mentions', [entry + '.citationCount']: 'entry.citations' })
+        node = rows
+      }
       const [array, fn] = mapped(node, 'map')
       assert.ok(ts.isArrayLiteralExpression(array) && array.elements.length === 1 && ts.isSpreadElement(array.elements[0]))
       method(array.elements[0].expression, collection, 'values', 0)
@@ -342,17 +367,18 @@ function publish(stmts) {
       assert.equal(ref(method(source.expression, 'candidateRows', 'get', 1)[0]), candidate + '.domain')
     } else assert.equal(name(source), 'projectRow')
     const values = rest.map(n => expr(n, { ...bindings, candidate }))
-    return 'LandscapeFinalize(' + (collection ? 'mentions, citations' : 'project, ownCitations') + ', ' + values.join(', ') + ')'
+    const value = 'LandscapeFinalize(' + (collection ? 'mentions, citations' : 'project, ownCitations') + ', ' + values.join(', ') + ')'
+    return keep ? '(var entry := ' + value + '; if ' + keep + ' then Some(entry) else None)' : value
   }
   return candidates(rows, args.tracked) + `
 ghost function LandscapeView(t: LandscapeCounts, project: nat, ownCitations: nat, rivals: nat, scoped: bool,
-    block: Option<string>, basis: Option<string>, size: nat, member: bool, mentions: nat, citations: nat): LandscapeOutput {
+    block: Option<string>, pop: LandscapePopulation, size: nat, member: bool, mentions: nat, citations: nat): LandscapeOutput {
   var f := LandscapeFrame(${expr(args.projectMentions, operands)}, rivals, ${expr(args.answeredResults, operands)},
-    ${expr(args.classSelected, operands)}, ${expr(args.unavailableReason, operands)}, basis, size);
+    ${expr(args.classSelected, operands)}, ${expr(args.unavailableReason, operands)}, pop, size);
   var credits := ${expr(local(credits, 'mentionCredits'), vars)};
   var publish := ${expr(local(allowed, 'competitive'), vars)};
   LandscapeOutput(LandscapeCounts(${visible.slice(0, 3).join(', ')}), ${visible.at(-1)},
-    ${expr(out.availability, vars)}, ${expr(out.reason, vars)}, f.score,
+    f.basis, ${expr(out.availability, vars)}, ${expr(out.reason, vars)}, f.score,
     ${result(out.project)}, ${result(out.pinned, 'pinned')},
     ${result(out.observed, 'observed')}, ${result(out.otherSources, 'others')})
 }
