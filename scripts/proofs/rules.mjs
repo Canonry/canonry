@@ -1,3 +1,4 @@
+import { paginationRules } from './pagination.mjs'
 import { cliRules } from './cli.mjs'
 import { contractsRules } from './contracts.mjs'
 import { intelligenceRules } from './intelligence.mjs'
@@ -39,6 +40,7 @@ const page = web + 'components/project/PageAuditEvidence.tsx'
 const factorBands = bands('score', 70, 40, ['pass', 'partial', 'fail'])
 
 export const rules = [
+  ...paginationRules,
   ...cliRules,
   ...contractsRules,
   ...intelligenceRules,

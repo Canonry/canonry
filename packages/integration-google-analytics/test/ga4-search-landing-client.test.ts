@@ -35,7 +35,7 @@ type RunReportBody = {
  */
 function serveCapture(
   fetchSpy: ReturnType<typeof vi.spyOn>,
-  options: { rows?: GA4ReportRow[]; rowCount?: number; laterTotals?: GA4ReportRow[] } = {},
+  options: { responseLimit?: number; rows?: GA4ReportRow[]; rowCount?: number; laterTotals?: GA4ReportRow[] } = {},
 ): RunReportBody[] {
   const rows = options.rows ?? CAPTURED_ROWS
   const requests: RunReportBody[] = []
@@ -44,7 +44,7 @@ function serveCapture(
     requests.push(body)
     return jsonResponse({
       ...FIXTURE.response,
-      rows: rows.slice(body.offset, body.offset + body.limit),
+      rows: rows.slice(body.offset, body.offset + Math.min(body.limit, options.responseLimit ?? body.limit)),
       rowCount: options.rowCount ?? rows.length,
       totals: body.offset > 0 && options.laterTotals ? options.laterTotals : FIXTURE.response.totals,
     })
@@ -228,19 +228,20 @@ describe('fetchSearchLandingPages', () => {
 
   it('pages with limit/offset until every row is read and keeps the first page\'s Total', async () => {
     const requests = serveCapture(fetchSpy, {
+      responseLimit: 7,
       // A later page that disagreed would be ignored: the Total is read once.
       laterTotals: [metricRow('RESERVED_TOTAL', ['9999', '9999', '0.5', '1', '9999'])],
     })
 
-    const report = await fetchSearchLandingPages('fake-token', '123456', { pageSize: 7 })
+    const report = await fetchSearchLandingPages('fake-token', '123456', { pageSize: 8 })
 
     expect(requests).toHaveLength(8)
     expect(requests.map((request) => [request.dateRanges[0]!.startDate, request.offset, request.limit])).toEqual(
       expect.arrayContaining([
-        ['7daysAgo', 0, 7], ['7daysAgo', 7, 7],
-        ['28daysAgo', 0, 7], ['28daysAgo', 7, 7],
-        ['90daysAgo', 0, 7], ['90daysAgo', 7, 7],
-        ['180daysAgo', 0, 7], ['180daysAgo', 7, 7],
+        ['7daysAgo', 0, 8], ['7daysAgo', 7, 8],
+        ['28daysAgo', 0, 8], ['28daysAgo', 7, 8],
+        ['90daysAgo', 0, 8], ['90daysAgo', 7, 8],
+        ['180daysAgo', 0, 8], ['180daysAgo', 7, 8],
       ]),
     )
     expect(report.status).toBe('ready')

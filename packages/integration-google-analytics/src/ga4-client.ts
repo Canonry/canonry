@@ -570,7 +570,15 @@ function splitByDate(
   ]
 }
 
-/** One read of every page, or `null` when a page repeats a row this read already has. */
+// GA4 can return fewer than the requested number of rows. A reported total
+// takes precedence over page size. Never request an unchanged offset.
+function gaPageState(received: number, limit: number, offset: number, reported: number | undefined): 'complete' | 'stalled' | 'more' {
+  if (reported === undefined) return received < limit ? 'complete' : 'more'
+  if (offset >= reported) return 'complete'
+  return received === 0 ? 'stalled' : 'more'
+}
+
+/** One read of every page, or `null` when the row set moved between pages. */
 async function readReportPages(
   accessToken: string,
   propertyId: string,
@@ -579,6 +587,7 @@ async function readReportPages(
 ): Promise<GA4ReportRow[] | null> {
   const rows: GA4ReportRow[] = []
   const seen = new Set<string>()
+  let reported: number | undefined
   let offset = 0
   for (let page = 0; page < GA4_MAX_PAGES; page++) {
     const response: GA4RunReportResponse | null = await runReport(accessToken, propertyId, { ...request, limit: pageSize, offset })
@@ -591,7 +600,10 @@ async function readReportPages(
     }
     rows.push(...pageRows)
     offset += pageRows.length
-    if (pageRows.length < pageSize || (response.rowCount !== undefined && offset >= response.rowCount)) return rows
+    reported = response.rowCount ?? reported
+    const state = gaPageState(pageRows.length, pageSize, offset, reported)
+    if (state === 'complete') return rows
+    if (state === 'stalled') return null
   }
   throw new Error(`GA4 report truncated: page limit (${GA4_MAX_PAGES}) reached before all rows were fetched`)
 }
@@ -624,11 +636,8 @@ async function fetchPagedReportWithTotals(
     const pageRows = response.rows ?? []
     rows.push(...pageRows)
     offset += pageRows.length
-    if (pageRows.length < limit) break
-    if (reportedRowCount !== undefined && offset >= reportedRowCount) break
-    // Every page that does not break adds at least `limit` rows, so with
-    // `maxRows` clamped above this is reached by the last page at the latest.
-    if (rows.length >= maxRows) break
+    // A stalled read remains explicitly capped, as does reaching either bound.
+    if (rows.length >= maxRows || gaPageState(pageRows.length, limit, offset, reportedRowCount) !== 'more') break
   }
   // The loop always runs at least once, so the first page is set.
   const first = firstPage as GA4RunReportResponse

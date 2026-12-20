@@ -64,7 +64,8 @@ describe('GA4 measurement reports', () => {
       })
     })
 
-    const report = await fetchAcquisitionByChannel('fake-token', '123456', 90, { pageSize: 1 })
+    // The first short page reports another row. Offset follows the rows returned.
+    const report = await fetchAcquisitionByChannel('fake-token', '123456', 90, { pageSize: 2 })
 
     expect(requests).toHaveLength(2)
     expect(requests.map(request => request.offset)).toEqual([0, 1])
