@@ -868,13 +868,13 @@ describe('api-routes', () => {
     expect(zeroLimit.snapshots).toEqual([])
   })
 
-  it('project timeline exposes answer visibility states and transitions', async () => {
+  it('project timeline combines runs by query but compares provider and model answers within each location', async () => {
     const projectId = crypto.randomUUID()
     const queryId = crypto.randomUUID()
     const run1Id = crypto.randomUUID()
     const run2Id = crypto.randomUUID()
-    const run1At = new Date(Date.now() + 40_000).toISOString()
-    const run2At = new Date(Date.now() + 50_000).toISOString()
+    const run1At = '2026-01-01T00:00:00.000Z'
+    const run2At = '2026-01-02T00:00:00.000Z'
 
     db.insert(projects).values({
       id: projectId,
@@ -912,12 +912,10 @@ describe('api-routes', () => {
       },
     ]).run()
 
+    const answer = { queryId, provider: 'gemini', model: 'flash' }
     db.insert(querySnapshots).values([
       {
-        id: crypto.randomUUID(),
-        runId: run1Id,
-        queryId,
-        provider: 'gemini',
+        ...answer, id: crypto.randomUUID(), runId: run1Id,
         citationState: 'not-cited',
         answerMentioned: false,
         answerText: 'Here are several vendors to consider.',
@@ -928,10 +926,11 @@ describe('api-routes', () => {
         createdAt: run1At,
       },
       {
-        id: crypto.randomUUID(),
-        runId: run2Id,
-        queryId,
-        provider: 'gemini',
+        ...answer, id: crypto.randomUUID(), runId: run1Id, location: 'florida',
+        citationState: 'not-cited', answerMentioned: false, createdAt: '2026-01-01T00:00:01.000Z',
+      },
+      {
+        ...answer, id: crypto.randomUUID(), runId: run2Id,
         citationState: 'not-cited',
         answerMentioned: true,
         answerText: 'Example.com is one of the vendors to consider.',
@@ -941,40 +940,33 @@ describe('api-routes', () => {
         rawResponse: '{"groundingSources":[],"searchQueries":[]}',
         createdAt: run2At,
       },
+      {
+        ...answer, id: crypto.randomUUID(), runId: run2Id, location: 'michigan',
+        citationState: 'cited', citedDomains: ['example.com'], answerMentioned: true, createdAt: '2026-01-02T00:00:01.000Z',
+      },
+      {
+        ...answer, id: crypto.randomUUID(), runId: run2Id, location: 'florida',
+        citationState: 'not-cited', answerMentioned: false, createdAt: '2026-01-02T00:00:02.000Z',
+      },
     ]).run()
 
     const res = await app.inject({ method: 'GET', url: '/api/v1/projects/timeline-visibility-project/timeline' })
     expect(res.statusCode).toBe(200)
-    const body = JSON.parse(res.payload) as Array<{
-      runs: Array<{
-        answerMentioned?: boolean
-        visibilityState?: string
-        visibilityTransition?: string
-      }>
-      providerRuns?: Record<string, Array<{
-        answerMentioned?: boolean
-        visibilityState?: string
-        visibilityTransition?: string
-      }>>
-    }>
-
-    expect(body[0]?.runs).toEqual([
-      expect.objectContaining({
-        answerMentioned: false,
-        visibilityState: 'not-visible',
-        visibilityTransition: 'new',
-      }),
-      expect.objectContaining({
-        answerMentioned: true,
-        visibilityState: 'visible',
-        visibilityTransition: 'emerging',
-      }),
-    ])
-    expect(body[0]?.providerRuns?.gemini?.[1]).toEqual(expect.objectContaining({
-      answerMentioned: true,
-      visibilityState: 'visible',
-      visibilityTransition: 'emerging',
-    }))
+    const byLocation = [
+      { runId: run1Id, location: null, transition: 'new', mentionTransition: 'new' },
+      { runId: run1Id, location: 'florida', transition: 'new', mentionTransition: 'new' },
+      { runId: run2Id, location: null, transition: 'not-cited', mentionTransition: 'emerging', answerMentioned: true, visibilityState: 'visible', visibilityTransition: 'emerging' },
+      { runId: run2Id, location: 'michigan', transition: 'new', mentionTransition: 'new' },
+      { runId: run2Id, location: 'florida', transition: 'not-cited', mentionTransition: 'not-mentioned', visibilityTransition: 'not-visible' },
+    ]
+    expect(res.json()).toMatchObject([{
+      runs: [
+        { runId: run1Id, answerMentioned: false, visibilityState: 'not-visible', visibilityTransition: 'new', transition: 'new' },
+        { runId: run2Id, answerMentioned: true, visibilityState: 'visible', visibilityTransition: 'emerging', transition: 'emerging' },
+      ],
+      providerRuns: { gemini: byLocation },
+      modelRuns: { 'gemini:flash': byLocation },
+    }])
 
     const limitedRes = await app.inject({ method: 'GET', url: '/api/v1/projects/timeline-visibility-project/timeline?limit=1' })
     expect(limitedRes.statusCode).toBe(200)

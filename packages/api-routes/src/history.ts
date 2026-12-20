@@ -477,31 +477,30 @@ export async function historyRoutes(app: FastifyInstance) {
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
     }
 
-    function computeTransitions(snaps: readonly ResolvedTimelineSnapshot[]) {
-      // The last measured citation state. An answer without sources neither
-      // gains nor loses a citation, so a measured answer after one compares
-      // with the measured answer before it.
-      let lastMeasured: CitationState | null = null
-      return snaps.map((snap, idx) => {
+    function computeTransitions(snaps: readonly ResolvedTimelineSnapshot[], scope: 'query' | 'location') {
+      // Query points combine all locations. Engine and model points keep
+      // their own history for each location, including the unlocated slot.
+      const previous = new Map<string | null, { answerMentioned: boolean; lastMeasured: CitationState | null }>()
+      return snaps.map(snap => {
         const runCreatedAt = runCreatedAtById.get(snap.runId)
+        const key = scope === 'location' ? snap.location : null
+        const prev = previous.get(key)
+        const lastMeasured = prev?.lastMeasured ?? null
         const transition = citationTransition(lastMeasured, snap.citationState)
-        if (isCitationStateMeasured(snap.citationState)) lastMeasured = snap.citationState
+        previous.set(key, {
+          answerMentioned: snap.answerMentioned,
+          // An answer without sources can change mentions but cannot reset the citation baseline.
+          lastMeasured: isCitationStateMeasured(snap.citationState) ? snap.citationState : lastMeasured,
+        })
         let visibilityTransition: string = snap.answerMentioned ? 'visible' : 'not-visible'
         let mentionTransition: string = snap.answerMentioned ? 'mentioned' : 'not-mentioned'
 
-        if (idx === 0) {
+        if (!prev) {
           visibilityTransition = 'new'
           mentionTransition = 'new'
-        } else {
-          const prev = snaps[idx - 1]!
-
-          if (!prev.answerMentioned && snap.answerMentioned) {
-            visibilityTransition = 'emerging'
-            mentionTransition = 'emerging'
-          } else if (prev.answerMentioned && !snap.answerMentioned) {
-            visibilityTransition = 'lost'
-            mentionTransition = 'lost'
-          }
+        } else if (prev.answerMentioned !== snap.answerMentioned) {
+          mentionTransition = snap.answerMentioned ? 'emerging' : 'lost'
+          visibilityTransition = mentionTransition
         }
 
         return {
@@ -526,14 +525,14 @@ export async function historyRoutes(app: FastifyInstance) {
       const qSnapshots = (dedupedByQuery.get(q.id) ?? [])
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
 
-      const runEntries = computeTransitions(qSnapshots)
+      const runEntries = computeTransitions(qSnapshots, 'query')
 
       // Build per-provider run histories from raw snapshots
       const providerRuns: Record<string, typeof runEntries> = {}
       const byProvider = rawByQueryProvider.get(q.id)
       if (byProvider) {
         for (const [provider, provSnaps] of byProvider) {
-          providerRuns[provider] = computeTransitions(oneAnswerPerRunAndLocation(provSnaps))
+          providerRuns[provider] = computeTransitions(oneAnswerPerRunAndLocation(provSnaps), 'location')
         }
       }
 
@@ -542,7 +541,7 @@ export async function historyRoutes(app: FastifyInstance) {
       const byModel = rawByQueryModel.get(q.id)
       if (byModel) {
         for (const [modelKey, modelSnaps] of byModel) {
-          modelRuns[modelKey] = computeTransitions(oneAnswerPerRunAndLocation(modelSnaps))
+          modelRuns[modelKey] = computeTransitions(oneAnswerPerRunAndLocation(modelSnaps), 'location')
         }
       }
 
