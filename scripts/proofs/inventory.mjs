@@ -13,6 +13,7 @@ import { verifyClient } from './client.mjs'
 import { contentRules } from './content.mjs'
 import { countSites } from './count-sites.mjs'
 import { dashboardModeRules } from './dashboard-mode.mjs'
+import { dictionaryRules } from './dictionary.mjs'
 import { scalarClaims } from './ecmascript.mjs'
 import { healthRules } from './health.mjs'
 import { lexicalSites } from './lexical.mjs'
@@ -48,6 +49,7 @@ register(movementRules, 'history')
 register(providerTotalsRules, 'history')
 register(rivalRules, 'history')
 register(slotRules, 'slots')
+register(dictionaryRules, 'dictionary')
 register(attributionRules, 'attribution')
 register(modelEvidenceRules, 'model-evidence')
 register(mismatchRules, 'model-mismatch')

@@ -204,6 +204,12 @@ can use the live query set. One field alone fails before the manifest parser.
 These checks trust SQL null preservation, standard string normalization,
 JSON tuples and Map/Set semantics. SQLite reads, damaged manifests and fill jobs keep runtime tests.
 
+The [provider lookup check](../scripts/proofs/dictionary.mjs) distinguishes
+stored values from inherited properties and absent records. It covers
+display names, model notices and location handling. It assumes stable data
+properties and ordinary JS built-ins. Check the actual catalog values and
+JSON round trips at runtime.
+
 The [model evidence proofs](../scripts/proofs/model-evidence.dfy) check
 known, missing and mixed observations, equality and monthly continuity. IDs
 have ranks in default JavaScript string order after trimming. The

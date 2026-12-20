@@ -11,6 +11,7 @@ import { contentClaims } from './proofs/content.mjs'
 import { countSites } from './proofs/count-sites.mjs'
 import { dafny } from './proofs/dafny.mjs'
 import { dashboardModeClaims } from './proofs/dashboard-mode.mjs'
+import { dictionaryClaims } from './proofs/dictionary.mjs'
 import { domClaims } from './proofs/dom.mjs'
 import { scalarClaims } from './proofs/ecmascript.mjs'
 import { exactSumClaims } from './proofs/exact-sums.mjs'
@@ -54,7 +55,7 @@ const verifier = dafny()
 const refinements = scalarClaims(program, rules)
 console.log(`[prove] ${refinements.length} JS numeric refinements`)
 const claims = [
-  ...contentClaims(), ...dashboardModeClaims(), ...domClaims(), ...exactSumClaims(), ...mismatchClaims(), ...modelKeyClaims(), ...numberClaims(), ...orderClaims(), ...refinements,
+  ...contentClaims(), ...dashboardModeClaims(), ...dictionaryClaims(), ...domClaims(), ...exactSumClaims(), ...mismatchClaims(), ...modelKeyClaims(), ...numberClaims(), ...orderClaims(), ...refinements,
   ...readClaims(), ...referralClaims(), ...sweepOrderClaims(), ...trafficPathClaims(), ...trafficCursorClaims(),
 ]
 const compiler = fileURLToPath(new URL('../node_modules/lemmascript/tools/dist/lsc.js', import.meta.url))
