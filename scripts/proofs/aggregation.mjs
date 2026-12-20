@@ -1,0 +1,305 @@
+// Translate the map writes in the two coverage and two gap loops. The
+// induction then quantifies over histories of normalized observations. It
+// assumes standard Map semantics, typed snapshots and one visit per row.
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import * as ts from 'typescript/ast'
+import { API } from 'typescript/sync'
+import { CitationStates } from '../../packages/contracts/src/run.ts'
+
+function name(node) {
+  assert.ok(ts.isIdentifier(node))
+  return node.text
+}
+
+function call(node, callee, arity) {
+  assert.ok(ts.isCallExpression(node) && !node.questionDotToken)
+  assert.equal(node.arguments.length, arity)
+  assert.equal(name(node.expression), callee)
+  return [...node.arguments]
+}
+
+function method(node, owner, member, arity) {
+  assert.ok(ts.isCallExpression(node) && !node.questionDotToken)
+  assert.ok(ts.isPropertyAccessExpression(node.expression) && !node.expression.questionDotToken)
+  assert.equal(name(node.expression.expression), owner)
+  assert.equal(name(node.expression.name), member)
+  assert.equal(node.arguments.length, arity)
+  return [...node.arguments]
+}
+
+function declaration(node) {
+  assert.ok(ts.isVariableStatement(node) && (node.declarationList.flags & ts.NodeFlags.Const))
+  assert.equal(node.declarationList.declarations.length, 1)
+  const [decl] = node.declarationList.declarations
+  return [name(decl.name), decl.initializer]
+}
+
+// Map absence and the unavailable observation each have two states in
+// their own type (None or Some). They never share a TypeScript variable.
+function recordUpdate(fn) {
+  const [map, key, observed] = fn.parameters.map(p => name(p.name))
+  const statements = fn.body.statements
+  assert.equal(statements.length, 3)
+  const [previous, read] = declaration(statements[0])
+  const [readKey] = method(read, map, 'get', 1)
+  assert.equal(name(readKey), key)
+  const [next, compute] = declaration(statements[1])
+  const [prior, current] = call(compute, 'nextCoverage', 2)
+  const names = new Map([[previous, 'before'], [next, 'after'], [observed, 'observation'], ['undefined', 'None']])
+  function expression(node) {
+    if (ts.isIdentifier(node) && names.has(node.text)) return names.get(node.text)
+    assert.ok(ts.isBinaryExpression(node))
+    const op = { '!==': '!=', '===': '==', '&&': '&&', '||': '||' }[node.operatorToken.getText()]
+    assert.ok(op)
+    return '(' + expression(node.left) + ' ' + op + ' ' + expression(node.right) + ')'
+  }
+  assert.equal(name(prior), previous)
+  assert.equal(name(current), observed)
+  const guard = statements[2]
+  assert.ok(ts.isIfStatement(guard) && !guard.elseStatement && ts.isExpressionStatement(guard.thenStatement))
+  const [writeKey, value] = method(guard.thenStatement.expression, map, 'set', 2)
+  assert.equal(name(writeKey), key)
+  return `function RecordCoverage(m: map<string, bool>, key: string, observation: Option<bool>): map<string, bool>
+{
+  var before := if key in m then Some(m[key]) else None;
+  var after := nextCoverage(before, observation);
+  if ${expression(guard.expression)} then m[key := ${expression(value)}.value] else m
+}`
+}
+
+function emptyMap(fn, variable, before) {
+  const at = fn.body.statements.indexOf(before)
+  const declarations = fn.body.statements.slice(0, at)
+    .filter(ts.isVariableStatement)
+    .flatMap(statement => [...statement.declarationList.declarations])
+    .filter(d => ts.isIdentifier(d.name) && d.name.text === variable)
+  assert.equal(declarations.length, 1, variable)
+  const value = declarations[0].initializer
+  assert.ok(value && ts.isNewExpression(value) && name(value.expression) === 'Map' && value.arguments?.length === 0)
+}
+
+function loop(fn, map) {
+  const loops = fn.body.statements.filter(ts.isForOfStatement)
+  assert.equal(loops.length, 1)
+  const [iteration] = loops
+  emptyMap(fn, map, iteration)
+  assert.ok(ts.isBlock(iteration.statement) && !iteration.awaitModifier)
+  assert.equal(name(iteration.expression), 'snapshots')
+  const [item] = iteration.initializer.declarations
+  return [name(item.name), [...iteration.statement.statements]]
+}
+
+function field(node, object) {
+  assert.ok(ts.isPropertyAccessExpression(node) && !node.questionDotToken)
+  assert.equal(name(node.expression), object)
+  return name(node.name)
+}
+
+function signal(node, snap, state) {
+  assert.ok(ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken)
+  if (node.right.kind === ts.SyntaxKind.TrueKeyword) {
+    assert.equal(field(node.left, snap), 'answerMentioned')
+    return '(row.answerMentioned == Value(true))'
+  }
+  if (state) assert.equal(name(node.left), state)
+  else assert.equal(field(node.left, snap), 'citationState')
+  assert.equal(field(node.right, 'CitationStates'), 'cited')
+  return '(row.citationState == ' + JSON.stringify(CitationStates.cited) + ')'
+}
+
+function citationInput(fn) {
+  const [map, key, state] = fn.parameters.map(p => name(p.name))
+  assert.equal(fn.body.statements.length, 1)
+  assert.ok(ts.isExpressionStatement(fn.body.statements[0]))
+  const [target, id, input] = call(fn.body.statements[0].expression, 'recordCoverage', 3)
+  assert.equal(name(target), map)
+  assert.equal(name(id), key)
+  assert.ok(ts.isConditionalExpression(input) && input.whenFalse.kind === ts.SyntaxKind.NullKeyword)
+  assert.equal(name(call(input.condition, 'isCitationStateMeasured', 1)[0]), state)
+  return `(if isCitationStateMeasured(row.citationState) then Some(${signal(input.whenTrue, null, state)}) else None)`
+}
+
+function coverageInput(fn, citation) {
+  const [snap, statements] = loop(fn, citation ? 'queryCited' : 'queryMentioned')
+  assert.equal(statements.length, citation ? 2 : 1)
+  assert.ok(statements.every(ts.isExpressionStatement))
+  if (citation) {
+    const [id] = method(statements[0].expression, 'answeredQueries', 'add', 1)
+    assert.equal(field(id, snap), 'queryId')
+  }
+  const [map, key, input] = call(statements.at(-1).expression, citation ? 'recordCitation' : 'recordCoverage', 3)
+  assert.equal(name(map), citation ? 'queryCited' : 'queryMentioned')
+  assert.equal(field(key, snap), 'queryId')
+  if (!citation) return 'Some(' + signal(input, snap) + ')'
+  assert.equal(field(input, snap), 'citationState')
+  return citationInput(citation)
+}
+
+function gapInput(fn) {
+  const [snap, statements] = loop(fn, 'byQuery')
+  assert.ok(statements.length === 1 || statements.length === 2)
+  let guard = ''
+  if (statements.length === 2) {
+    const skip = statements[0]
+    assert.ok(ts.isIfStatement(skip) && !skip.elseStatement && ts.isContinueStatement(skip.thenStatement) && !skip.thenStatement.label)
+    assert.ok(ts.isPrefixUnaryExpression(skip.expression) && skip.expression.operator === ts.SyntaxKind.ExclamationToken)
+    const [arg] = call(skip.expression.operand, 'isCitationStateMeasured', 1)
+    assert.equal(field(arg, snap), 'citationState')
+    guard = 'if !isCitationStateMeasured(row.citationState) then gaps else '
+  }
+  assert.ok(ts.isExpressionStatement(statements.at(-1)))
+  const [key, value] = method(statements.at(-1).expression, 'byQuery', 'set', 2)
+  assert.equal(field(key, snap), 'queryId')
+  const [prior, project, count] = call(value, 'addGapEvidence', 3)
+  assert.equal(field(method(prior, 'byQuery', 'get', 1)[0], snap), 'queryId')
+  assert.ok(ts.isPropertyAccessExpression(count) && !count.questionDotToken && name(count.name) === 'length')
+  const rivals = field(count.expression, snap)
+  assert.ok(['citedCompetitorDomains', 'mentionedCompetitorDomains'].includes(rivals))
+  return guard + 'gaps[row.queryId := addGapEvidence(previous, ' + signal(project, snap) + ', row.' + rivals + ')]'
+}
+
+function update(statement, target) {
+  assert.ok(ts.isExpressionStatement(statement))
+  const assignment = statement.expression
+  assert.ok(ts.isBinaryExpression(assignment) && assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken)
+  assert.equal(field(assignment.left, 'state'), target)
+  return assignment.right
+}
+
+// Recognize the per-query traversal and derive the state updates in order.
+// Dafny checks the actual arguments, including the run index stored for the
+// next tick. The history proof starts after projecting one nonempty query.
+function streakUpdate(fn) {
+  const loops = fn.body.statements.filter(ts.isForOfStatement)
+  assert.equal(loops.length, 2)
+  const [runs, output] = loops
+  emptyMap(fn, 'queries', runs)
+  function fields(iteration) {
+    assert.ok(ts.isForOfStatement(iteration) && ts.isBlock(iteration.statement) && !iteration.awaitModifier)
+    const [bound] = iteration.initializer.declarations
+    return bound.name.elements.map(e => {
+      assert.ok(ts.isBindingElement(e) && !e.propertyName && !e.dotDotDotToken && !e.initializer)
+      return name(e.name)
+    })
+  }
+  assert.deepEqual(fields(runs), ['index', 'run'])
+  method(runs.expression, 'runs', 'entries', 0)
+  assert.equal(runs.statement.statements.length, 1)
+  const [answers] = runs.statement.statements
+  assert.deepEqual(fields(answers), ['query', 'cited'])
+  assert.equal(field(answers.expression, 'run'), 'snapshots')
+  assert.equal(answers.statement.statements.length, 6)
+  const [empty, read, init, skip, streak, measured] = answers.statement.statements
+  function unless(node, id) {
+    assert.ok(ts.isIfStatement(node) && !node.elseStatement)
+    assert.ok(ts.isPrefixUnaryExpression(node.expression) && node.expression.operator === ts.SyntaxKind.ExclamationToken)
+    assert.equal(name(node.expression.operand), id)
+  }
+  unless(empty, 'query')
+  assert.ok(ts.isContinueStatement(empty.thenStatement) && !empty.thenStatement.label)
+  assert.ok(ts.isVariableStatement(read) && read.declarationList.declarations.length === 1)
+  const [state] = read.declarationList.declarations
+  assert.equal(name(state.name), 'state')
+  assert.equal(name(method(state.initializer, 'queries', 'get', 1)[0]), 'query')
+  unless(init, 'state')
+  assert.ok(ts.isBlock(init.thenStatement) && init.thenStatement.statements.length === 2)
+  const [start, insert] = init.thenStatement.statements
+  assert.ok(ts.isExpressionStatement(start) && ts.isExpressionStatement(insert))
+  const initial = start.expression
+  assert.ok(ts.isBinaryExpression(initial) && initial.operatorToken.kind === ts.SyntaxKind.EqualsToken && name(initial.left) === 'state')
+  assert.ok(ts.isObjectLiteralExpression(initial.right) && initial.right.properties.length === 2)
+  const values = new Map(initial.right.properties.map(property => {
+    assert.ok(ts.isPropertyAssignment(property))
+    const literal = property.initializer.getText()
+    assert.match(literal, /^-?\d+$/)
+    return [name(property.name), literal]
+  }))
+  assert.deepEqual(method(insert.expression, 'queries', 'set', 2).map(name), ['query', 'state'])
+  assert.ok(ts.isIfStatement(skip) && !skip.elseStatement && ts.isContinueStatement(skip.thenStatement) && !skip.thenStatement.label)
+  const condition = skip.expression
+  assert.ok(ts.isBinaryExpression(condition) && condition.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken)
+  assert.ok(name(condition.left) === 'cited' && condition.right.kind === ts.SyntaxKind.NullKeyword)
+  function argument(node) {
+    if (ts.isIdentifier(node) && node.text === 'index') return 'index'
+    if (ts.isIdentifier(node) && node.text === 'cited') return 'observed.value'
+    if (ts.isPropertyAccessExpression(node)) {
+      const property = field(node, 'state')
+      assert.ok(['lastMeasured', 'streak'].includes(property))
+      return 'current.' + property
+    }
+    throw new Error('Unsupported persistent gap argument')
+  }
+  const args = call(update(streak, 'streak'), 'nextGapStreak', 4).map(argument)
+  const last = update(measured, 'lastMeasured')
+  assert.ok(ts.isIdentifier(last) || ts.isNumericLiteral(last))
+  const timestamp = ts.isNumericLiteral(last) ? last.text : argument(last)
+  assert.deepEqual(fields(output), ['query', 'state'])
+  assert.equal(name(output.expression), 'queries')
+  assert.equal(output.statement.statements.length, 2)
+  const [result, include] = output.statement.statements
+  const [resultName, terminal] = declaration(result)
+  assert.equal(resultName, 'streak')
+  const [when, count, length, threshold] = call(terminal, 'terminalGap', 4)
+  assert.equal(field(when, 'state'), 'lastMeasured')
+  assert.equal(field(count, 'state'), 'streak')
+  assert.equal(field(length, 'runs'), 'length')
+  assert.equal(name(threshold), 'threshold')
+  assert.ok(ts.isIfStatement(include) && ts.isBinaryExpression(include.expression))
+  assert.ok(name(include.expression.left) === 'streak' && include.expression.right.kind === ts.SyntaxKind.NullKeyword)
+  assert.equal(include.expression.operatorToken.kind, ts.SyntaxKind.ExclamationEqualsEqualsToken)
+  assert.ok(!include.elseStatement && ts.isBlock(include.thenStatement) && include.thenStatement.statements.length === 1)
+  const [push] = include.thenStatement.statements
+  assert.ok(ts.isExpressionStatement(push))
+  const [entry] = method(push.expression, 'result', 'push', 1)
+  assert.ok(ts.isObjectLiteralExpression(entry))
+  assert.deepEqual(entry.properties.map(p => {
+    assert.ok(ts.isShorthandPropertyAssignment(p))
+    return name(p.name)
+  }).sort(), ['query', 'streak', 'threshold'])
+  return `function InitialGap(): GapHistory { GapHistory(${values.get('lastMeasured')}, ${values.get('streak')}) }
+function RecordRun(current: GapHistory, index: nat, observed: Option<bool>): GapHistory {
+  if observed.None? then current else GapHistory(${timestamp}, nextGapStreak(${args.join(', ')}))
+}`
+}
+
+export function aggregationProof() {
+  const api = new API()
+  const files = new Map()
+  function lookup(file, fn) {
+    if (!files.has(file)) files.set(file, api.createSourceFileFromFile(resolve('packages/intelligence/src/' + file + '.ts')))
+    const matches = files.get(file).sourceFile.statements.filter(node => ts.isFunctionDeclaration(node) && node.name?.text === fn)
+    assert.equal(matches.length, 1, fn)
+    assert.ok(matches[0].body && !matches[0].asteriskToken && !matches[0].modifiers?.some(m => m.kind === ts.SyntaxKind.AsyncKeyword))
+    return matches[0]
+  }
+  try {
+    const streak = streakUpdate(lookup('persistent-gaps', 'detectPersistentGaps'))
+    const updates = recordUpdate(lookup('query-coverage', 'recordCoverage'))
+    const cited = coverageInput(lookup('visibility-score', 'buildVisibilityScore'), lookup('query-coverage', 'recordCitation'))
+    const mentioned = coverageInput(lookup('mention-coverage', 'buildMentionCoverage'))
+    const citationGaps = gapInput(lookup('gap-query-score', 'buildGapQueryScore'))
+    const mentionGaps = gapInput(lookup('gap-query-score', 'buildMentionGapScore'))
+    const induction = readFileSync(new URL('./aggregation.dfy', import.meta.url), 'utf8')
+    return `
+${updates}
+${streak}
+${induction}
+lemma IndependentSignals(row: GaugeRow, coverage: map<string, bool>, gaps: map<string, string>)
+  ensures RecordCoverage(coverage, row.queryId, ${cited}) ==
+    RecordCoverage(coverage, row.queryId, CitationEvidence(row).project)
+  ensures RecordCoverage(coverage, row.queryId, ${mentioned}) ==
+    RecordCoverage(coverage, row.queryId, MentionEvidence(row).project)
+  ensures (var previous := if row.queryId in gaps then Some(gaps[row.queryId]) else None;
+    ${citationGaps}) == RecordGap(gaps, CitationEvidence(row))
+  ensures (var previous := if row.queryId in gaps then Some(gaps[row.queryId]) else None;
+    ${mentionGaps}) == RecordGap(gaps, MentionEvidence(row))
+{
+}
+`
+  } finally {
+    for (const lease of files.values()) lease.dispose()
+    api.close()
+  }
+}

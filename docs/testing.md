@@ -117,6 +117,14 @@ another platform, set `DAFNY_PATH` to an installed Dafny 4.11.0 executable.
 If its sibling `z3/bin` directory lacks the bundled solver, set `Z3_PATH` to
 the Z3 4.14.1 executable.
 
+The [history lemmas](../scripts/proofs/aggregation.dfy) use induction over
+arbitrary sequences of normalized answers and runs, including empty sequences,
+duplicates, missing measurements and unrelated queries. They connect production
+map updates and decisions to coverage, competitor-only gaps and consecutive
+misses. They assume typed observations, standard maps, correct grouping and
+one visit per row. Source unions and ordering before grouping remain outside
+this proof.
+
 The [dashboard proofs](../scripts/proofs/dom.mjs) follow the rendered JSX
 disabled conditions through the shared write button and native button. Each
 Boolean input is an independent observation at render time. Native browser

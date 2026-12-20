@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { aggregationProof } from './proofs/aggregation.mjs'
 import { verifyCatalog } from './proofs/catalog.mjs'
 import { dafny } from './proofs/dafny.mjs'
 import { domClaims } from './proofs/dom.mjs'
@@ -33,7 +34,16 @@ try {
   execFileSync(process.execPath, [compiler, 'gen', '--backend=dafny', 'rules.ts'], {
     cwd, stdio: 'inherit', env: { ...process.env, LSC_RUN_LOG: 'false' },
   })
-  const proof = readFileSync(join(cwd, 'rules.dfy'), 'utf8')
+  const histories = aggregationProof()
+  const inductive = ['IndependentSignals', 'QueryHistories', 'ConsecutiveRuns', 'RunReduction', 'DuplicateAnswers', 'QueryTotals']
+  for (const name of inductive) {
+    const declaration = histories.split('\nlemma ' + name + '(')
+    assert.equal(declaration.length, 2, name)
+    assert.match(declaration[1].split('\n{')[0], /\n +ensures /, name)
+  }
+  const proof = readFileSync(join(cwd, 'rules.dfy'), 'utf8') + histories
+  writeFileSync(join(cwd, 'rules.dfy'), proof)
+  console.log(`[prove] ${inductive.length} history and signal lemmas`)
   // LemmaScript proves expression functions with a companion lemma. Switch
   // statements compile to a method with the contract on the method itself.
   const blocks = proof.split(/\n(?=(?:lemma|method|function|datatype) )/)

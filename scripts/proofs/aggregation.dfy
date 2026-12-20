@@ -1,0 +1,194 @@
+
+// For either signal independently, project is None outside its denominator.
+// The same query may reappear under any number of providers in any order.
+// A missing map key is distinct from a measured false answer.
+datatype QueryEvidence = QueryEvidence(key: string, project: Option<bool>, rivals: nat)
+
+// The two input projections used by the independent specification. A row
+// without sources is still an answer in the mention denominator.
+datatype GaugeRow = GaugeRow(queryId: string, citationState: string,
+  answerMentioned: Nullish<bool>, citedCompetitorDomains: nat, mentionedCompetitorDomains: nat)
+
+function CitationEvidence(row: GaugeRow): QueryEvidence {
+  QueryEvidence(row.queryId, if row.citationState == "not-measured" then None
+    else Some(row.citationState == "cited"), row.citedCompetitorDomains)
+}
+
+function MentionEvidence(row: GaugeRow): QueryEvidence {
+  QueryEvidence(row.queryId, Some(row.answerMentioned == Value(true)), row.mentionedCompetitorDomains)
+}
+
+function QueryCoverage(xs: seq<QueryEvidence>): map<string, bool>
+  decreases |xs|
+{
+  if |xs| == 0 then map[] else
+  var row := xs[|xs|-1];
+  RecordCoverage(QueryCoverage(xs[..|xs|-1]), row.key, row.project)
+}
+
+function RecordGap(m: map<string, string>, row: QueryEvidence): map<string, string> {
+  var oldValue := if row.key in m then Some(m[row.key]) else None;
+  if row.project.None? then m else
+  m[row.key := addGapEvidence(oldValue, row.project.value, row.rivals)]
+}
+
+function QueryGaps(xs: seq<QueryEvidence>): map<string, string>
+  decreases |xs|
+{
+  if |xs| == 0 then map[] else
+  RecordGap(QueryGaps(xs[..|xs|-1]), xs[|xs|-1])
+}
+
+ghost predicate Measured(xs: seq<QueryEvidence>, key: string) {
+  exists row :: row in xs && row.key == key && row.project.Some?
+}
+ghost predicate Hit(xs: seq<QueryEvidence>, key: string) {
+  exists row :: row in xs && row.key == key && row.project == Some(true)
+}
+ghost predicate Rival(xs: seq<QueryEvidence>, key: string) {
+  exists row :: row in xs && row.key == key && row.project.Some? && row.rivals > 0
+}
+
+// Both gauges must have exactly the same denominator. Their numerators are
+// disjoint even when one provider found only rivals and another found us.
+lemma QueryHistories(xs: seq<QueryEvidence>, key: string)
+  ensures key in QueryCoverage(xs) <==> Measured(xs, key)
+  ensures key in QueryGaps(xs) <==> Measured(xs, key)
+  ensures key in QueryCoverage(xs) ==> (QueryCoverage(xs)[key] <==> Hit(xs, key))
+  ensures key in QueryGaps(xs) ==> (QueryGaps(xs)[key] == "project" <==> Hit(xs, key))
+  ensures key in QueryGaps(xs) ==> (QueryGaps(xs)[key] == "competitor-only" <==> Rival(xs, key) && !Hit(xs, key))
+  decreases |xs|
+{
+  if |xs| != 0 {
+    var tail := xs[|xs|-1];
+    var prior := xs[..|xs|-1];
+    QueryHistories(prior, key);
+    assert xs == prior + [tail];
+    assert Measured(xs, key) <==> Measured(prior, key) || (tail.key == key && tail.project.Some?);
+    assert Hit(xs, key) <==> Hit(prior, key) || (tail.key == key && tail.project == Some(true));
+    assert Rival(xs, key) <==> Rival(prior, key) || (tail.key == key && tail.project.Some? && tail.rivals > 0);
+  }
+}
+
+// Per key, reduce each run's observations in input order. An absent query is
+// an empty run, a sourceless response is None. Neither can extend a miss.
+datatype GapHistory = GapHistory(lastMeasured: int, streak: int)
+
+function AddRun(state: GapHistory, index: nat, answers: seq<Option<bool>>): GapHistory
+  decreases |answers|
+{
+  if |answers| == 0 then state else
+  var prior := AddRun(state, index, answers[..|answers|-1]);
+  var answer := answers[|answers|-1];
+  RecordRun(prior, index, answer)
+}
+
+function RunHistory(runs: seq<seq<Option<bool>>>): GapHistory
+  decreases |runs|
+{
+  if |runs| == 0 then InitialGap() else
+  AddRun(RunHistory(runs[..|runs|-1]), |runs|-1, runs[|runs|-1])
+}
+
+ghost predicate OnlyMisses(answers: seq<Option<bool>>) {
+  Some(false) in answers && Some(true) !in answers
+}
+
+// The independent specification counts the maximal suffix of measured
+// runs where no provider cited the project. It never counts providers.
+ghost function MissSuffix(runs: seq<seq<Option<bool>>>): nat
+  decreases |runs|
+{
+  if |runs| == 0 || !OnlyMisses(runs[|runs|-1]) then 0
+  else 1 + MissSuffix(runs[..|runs|-1])
+}
+
+lemma RunReduction(state: GapHistory, index: nat, answers: seq<Option<bool>>)
+  ensures state.lastMeasured < index ==>
+    (if Some(true) in answers then AddRun(state, index, answers) == GapHistory(index, 0)
+     else if Some(false) in answers then AddRun(state, index, answers) ==
+        GapHistory(index, 1 + (if state.lastMeasured + 1 == index then state.streak else 0))
+     else AddRun(state, index, answers) == state)
+  decreases |answers|
+{
+  if |answers| != 0 {
+    var prior := answers[..|answers|-1];
+    RunReduction(state, index, prior);
+    assert answers == prior + [answers[|answers|-1]];
+  }
+}
+
+lemma ConsecutiveRuns(runs: seq<seq<Option<bool>>>, threshold: int)
+  ensures RunHistory(runs).lastMeasured < |runs|
+  ensures MissSuffix(runs) <= |runs|
+  ensures MissSuffix(runs) ==
+    (if RunHistory(runs).lastMeasured + 1 == |runs| then RunHistory(runs).streak else 0)
+  ensures threshold > 0 ==>
+    terminalGap(RunHistory(runs).lastMeasured, RunHistory(runs).streak, |runs|, threshold) ==
+      (if MissSuffix(runs) >= threshold then Some(MissSuffix(runs)) else None)
+  decreases |runs|
+{
+  if |runs| != 0 {
+    var prior := runs[..|runs|-1];
+    ConsecutiveRuns(prior, threshold);
+    RunReduction(RunHistory(prior), |prior|, runs[|runs|-1]);
+  }
+}
+
+// For a fixed query/provider/location key, merge either signal independently.
+// The first row is stored verbatim. A later unmeasured answer cannot erase
+// evidence, and two spellings of the same query cannot double its vote.
+function MergedAnswers(xs: seq<Nullish<bool>>): Nullish<bool>
+  decreases |xs|
+{
+  if |xs| == 0 then Undefined
+  else if |xs| == 1 then xs[0]
+  else either(MergedAnswers(xs[..|xs|-1]), xs[|xs|-1])
+}
+
+lemma DuplicateAnswers(xs: seq<Nullish<bool>>)
+  ensures MergedAnswers(xs) == Value(true) <==> Value(true) in xs
+  ensures MergedAnswers(xs) == Value(false) <==> Value(false) in xs && Value(true) !in xs
+  ensures MergedAnswers(xs).Value? <==> Value(false) in xs || Value(true) in xs
+  decreases |xs|
+{
+  if |xs| != 0 {
+    var prior := xs[..|xs|-1];
+    DuplicateAnswers(prior);
+    var result := MergedAnswers(xs);
+    if result.Value? {
+      if result.value { assert result == Value(true); }
+      else { assert result == Value(false); }
+    }
+    assert xs == prior + [xs[|xs|-1]];
+  }
+}
+
+ghost function CoveredKeys(xs: seq<QueryEvidence>): set<string> {
+  set k | k in QueryCoverage(xs) && QueryCoverage(xs)[k]
+}
+ghost function GapKeys(xs: seq<QueryEvidence>): set<string> {
+  set k | k in QueryGaps(xs) && QueryGaps(xs)[k] == "competitor-only"
+}
+
+lemma QueryTotals(xs: seq<QueryEvidence>)
+  ensures QueryCoverage(xs).Keys == QueryGaps(xs).Keys
+  ensures CoveredKeys(xs) !! GapKeys(xs)
+  ensures |CoveredKeys(xs)| + |GapKeys(xs)| <= |QueryCoverage(xs)|
+{
+  forall k: string
+    ensures k in QueryCoverage(xs) <==> k in QueryGaps(xs)
+    ensures k in CoveredKeys(xs) ==> k !in GapKeys(xs)
+  {
+    QueryHistories(xs, k);
+  }
+  assert CoveredKeys(xs) !! GapKeys(xs);
+  var selected := CoveredKeys(xs) + GapKeys(xs);
+  assert |selected| == |CoveredKeys(xs)| + |GapKeys(xs)|;
+  assert selected <= QueryCoverage(xs).Keys;
+  var remainder := QueryCoverage(xs).Keys - selected;
+  assert selected !! remainder;
+  assert selected + remainder == QueryCoverage(xs).Keys;
+  assert |selected| + |remainder| == |QueryCoverage(xs).Keys|;
+  assert |QueryCoverage(xs).Keys| == |QueryCoverage(xs)|;
+}
