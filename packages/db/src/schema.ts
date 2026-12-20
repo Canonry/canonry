@@ -131,8 +131,8 @@ export const queryTopicMembers = sqliteTable('query_topic_members', {
 ])
 
 // Every persisted name must carry evidence, including dates and counts used
-// by empty scans. Keep valid siblings and preserve their extra fields on
-// subsequent writes. Name-only projections belong to identity matchers.
+// by empty scans. Decode valid siblings with their original fields intact.
+// Name-only projections belong to identity matchers.
 const autoAliasEvidence = customType<{ data: StoredCompetitorAutoAlias[]; driverData: string }>({
   dataType: () => 'text',
   toDriver: value => JSON.stringify(value),
