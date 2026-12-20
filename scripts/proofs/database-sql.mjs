@@ -140,6 +140,8 @@ function guardedWrite(tree, owner, operation, table) {
 function writeRule({ file, name, owner, operation, table, columns, args, assignment, ensures }) {
   return {
     name, file, ensures,
+    // The model's parameters are the registry's own columns and arguments, in order.
+    parameters: [...columns, ...Object.values(args).map(([variable]) => variable)],
     derive(tree) {
       const { values, where } = guardedWrite(tree, owner, operation, table)
       assert.ok(ts.isObjectLiteralExpression(values) && values.properties.every(ts.isPropertyAssignment))
@@ -213,6 +215,7 @@ const writes = [
 ]
 
 const valid = counters.map(key => key + ' >= 0').join(' && ')
+const sum = '(' + counters.join(' + ') + ')'
 const active = valid + ' && state !== "canceled"'
 const terminal = active + ' && runningItems === 0 && pendingItems === 0'
 
@@ -241,6 +244,7 @@ function sqlTaskSelection() {
 export const databaseSqlRules = [...writes, {
   file: sentimentFile,
   name: 'sentimentJobState',
+  parameters: ['state', ...counters],
   derive,
   ensures: [
     'state === "canceled" ? outcome === "canceled" : true',
@@ -250,10 +254,13 @@ export const databaseSqlRules = [...writes, {
     terminal + ' ? (outcome === "failed") === (failedItems > 0 && completedItems === 0 && canceledItems === 0) : true',
     terminal + ' ? (outcome === "canceled") === (canceledItems > 0 && completedItems === 0 && failedItems === 0) : true',
     terminal + ' ? (outcome === "partial") === ((completedItems > 0 && failedItems + canceledItems > 0) || (failedItems > 0 && canceledItems > 0)) : true',
+    // SQL never stores a count below zero. For one anyway, the documented precedence decides.
+    '!(' + valid + ') && state !== "canceled" ==> outcome === (completedItems === ' + sum + ' ? "complete" : runningItems > 0 ? "running" : pendingItems > 0 ? "pending" : canceledItems === ' + sum + ' ? "canceled" : failedItems === ' + sum + ' ? "failed" : "partial")',
   ],
 }, {
   file: 'packages/db/src/seo-repository.ts',
   name: 'countsSqlSeoTask',
+  parameters: ['status', 'retry', 'replaced'],
   derive: sqlTaskSelection,
   ensures: ['!outcome === (replaced || (retry && status === "cancelled"))'],
 }]

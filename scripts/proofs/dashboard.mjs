@@ -1,8 +1,7 @@
-import { SetupTrackStates } from '../../packages/contracts/src/project-setup.ts'
-import { CitationStates, MentionStates, MentionTransitions, VisibilityStates } from '../../packages/contracts/src/run.ts'
+import { parseSignature } from './translate.mjs'
 
 function rule(file, name, ensures, options = {}) {
-  return { file: 'apps/web/src/' + file, name, ensures, ...options }
+  return { file: 'apps/web/src/' + file, ...parseSignature(name), ensures, ...options }
 }
 
 const setup = 'pages/ProjectSetupTracker.tsx'
@@ -13,7 +12,7 @@ const review = 'components/project/advanced-measurement/SetupQueriesGroupsReview
 const scan = 'components/project/SiteHealthSection.tsx'
 const evidence = 'components/project/EvidenceTable.tsx'
 const integrity = 'components/project/ConversionIntegritySection.tsx'
-const setupState = { strings: ['SetupTrackState'], bindings: { SetupTrackStates } }
+const setupState = { strings: ['SetupTrackState'] }
 const scanPhase = { strings: ["SiteAuditProgressSnapshot['phase']"] }
 const terminal = value => `(${value} === "completed" || ${value} === "failed" || ${value} === "partial" || ${value} === "cancelled")`
 const assessment = { strings: ['ConversionIntegrityWorkspaceState'] }
@@ -32,47 +31,47 @@ const hasMentionState = '(input.mentionState === "mentioned" || input.mentionSta
 const legacyMention = `(${noAssessment} && !${hasMentionState})`
 
 export const dashboardRules = [
-  rule('lib/evidence-slot.ts', 'consensusModel', [
+  rule('lib/evidence-slot.ts', 'consensusModel(prior, next)', [
     'prior === undefined ==> outcome === next',
     '(outcome !== null) === (next !== null && (prior === undefined || prior === next))',
     'outcome === null || outcome === next',
     'prior === null ==> outcome === null',
   ], { output: 'string | null' }),
-  rule(project, 'awaitingMeasurementMode', [
+  rule(project, 'awaitingMeasurementMode(hasSetup, hasPlan, loadingSetup, loadingPlan)', [
     '!outcome === (hasSetup || hasPlan || (!loadingSetup && !loadingPlan))',
   ]),
-  rule(project, 'citationGapBase', [
+  rule(project, 'citationGapBase(queryCounts)', [
     'outcome + queryCounts.citationNotMeasured === queryCounts.total',
   ]),
-  rule('lib/ai-visibility-provider-readiness.ts', 'selectedProviderReadiness', [
+  rule('lib/ai-visibility-provider-readiness.ts', 'selectedProviderReadiness(api, cdp)', [
     '(outcome === false) === (api === false && cdp === false)',
     '(outcome === true) === (api === true || cdp === true)',
     '(outcome === undefined) === ((api === undefined || cdp === undefined) && api !== true && cdp !== true)',
   ], { output: 'boolean | undefined' }),
-  rule(project, 'sweepReadiness', [
+  rule(project, 'sweepReadiness(input)', [
     `(outcome === "failed") === ${failedRead}`,
     `(outcome === "pending") === (!${failedRead} && ${unsettled})`,
     `(outcome === "ready") === (!${failedRead} && !${unsettled} && ${prerequisites})`,
     `(outcome === "setup") === (!${failedRead} && !${unsettled} && !${prerequisites})`,
   ]),
-  rule(project, 'sweepPreviewAllowsStart', [
+  rule(project, 'sweepPreviewAllowsStart(canStart, pending, failed)', [
     '!outcome === (canStart !== true || pending || failed)',
   ]),
-  rule(project, 'canConfirmProjectSweep', [
+  rule(project, 'canConfirmProjectSweep(input)', [
     '!outcome === (input.confirmationProject !== input.projectName || !input.canWrite || !input.showVisibilityChecks || input.managed || input.pending || input.active || input.onHold || !input.ready)',
   ]),
-  rule(research, 'researchAccessAllowed', [
+  rule(research, 'researchAccessAllowed(reported, canWrite, grantedViewer, historyError)', [
     'historyError ? !outcome : true',
     'reported === undefined ? outcome === (!historyError && (canWrite || grantedViewer)) : outcome === (!historyError && reported === true)',
   ]),
-  rule(research, 'canRunResearch', [
+  rule(research, 'canRunResearch(input)', [
     '!outcome === (!input.allowed || input.embedded || input.pending || !input.settingsReady || !input.projectReady || !input.engineSelected || input.setupErrors !== 0 || input.rowErrors !== 0 || (input.repeat && !input.hasPreview))',
   ]),
-  rule('lib/measurement-view-url.ts', 'shouldResetMeasurementView', [
+  rule('lib/measurement-view-url.ts', 'shouldResetMeasurementView(previous, next)', [
     '!outcome === (previous === null || next === null || previous === next)',
   ]),
   // Only a published plan changes the surface. A draft can change the next action.
-  rule(portfolio, 'resolveAdvancedMeasurementMode', [
+  rule(portfolio, 'resolveAdvancedMeasurementMode(status)', [
     '(outcome.surface === "simple-overview") === (status.activePlanSchemaVersion === null)',
     `(outcome.surface === "advanced-overview-v1") === ${legacy}`,
     `(outcome.surface === "advanced-overview") === ${advanced}`,
@@ -81,7 +80,7 @@ export const dashboardRules = [
     `(outcome.setupAction === "edit") === (!status.hasDraft && ${advanced})`,
     '(outcome.setupAction === "set-up") === (!status.hasDraft && status.activePlanSchemaVersion === null)',
   ], { output: 'AdvancedMeasurementMode', strings: ['AdvancedMeasurementSurface', 'AdvancedMeasurementSetupAction'] }),
-  rule(portfolio, 'evidenceKind', [
+  rule(portfolio, 'evidenceKind(classification)', [
     '(outcome === "this-property") === (classification === "assigned")',
     '(outcome === "another-property") === (classification === "sibling")',
     '(outcome === "owned-unassigned") === (classification === "ownedUnmapped")',
@@ -89,67 +88,69 @@ export const dashboardRules = [
     '(outcome === "external") === (classification === "external")',
     'outcome === "this-property" || outcome === "another-property" || outcome === "owned-unassigned" || outcome === "multiple-properties" || outcome === "external" || outcome === "invalid-url"',
   ], classification),
-  rule(portfolio, 'evidenceTone', [
+  rule(portfolio, 'evidenceTone(classification)', [
     '(outcome === "positive") === (classification === "assigned")',
     '(outcome === "neutral") === (classification === "external")',
     '(outcome === "negative") === (classification === "invalid")',
     'outcome === "positive" || outcome === "neutral" || outcome === "negative" || outcome === "caution"',
   ], classification),
-  rule(review, 'isViewer', [
+  rule(review, 'isViewer(access)', [
     'outcome === (access === "viewer")',
   ], { strings: ['AdvancedMeasurementAccess'], id: 'measurementReviewViewer' }),
-  rule(review, 'membershipTone', [
+  rule(review, 'membershipTone(status)', [
     '(outcome === "positive") === (status === "matched")',
     '(outcome === "neutral") === (status === "duplicate")',
     '(outcome === "caution") === (status === "ambiguous" || status === "proposed" || status === "excluded")',
     'outcome === "positive" || outcome === "neutral" || outcome === "negative" || outcome === "caution"',
   ], membership),
-  rule('lib/onboarding-telemetry.ts', 'onboardingSystemBlockReason', [
+  rule('lib/onboarding-telemetry.ts', 'onboardingSystemBlockReason(input)', [
     '(outcome === "api_unavailable") === !input.apiReady',
     '(outcome === "database_unavailable") === (input.apiReady && input.databaseConfigured === false)',
     '(outcome === "worker_unavailable") === (input.apiReady && input.databaseConfigured !== false && !input.workerReady)',
     '(outcome === "no_provider") === (input.apiReady && input.databaseConfigured !== false && input.workerReady && !input.providerReady)',
     '(outcome === undefined) === (input.apiReady && input.databaseConfigured !== false && input.workerReady && input.providerReady)',
   ], { output: 'string | undefined' }),
-  rule(setup, 'isActive', [
+  rule(setup, 'isActive(state)', [
     'outcome === (state === "running" || state === "queued")',
   ], { ...setupState, id: 'setupTrackActive' }),
-  rule(setup, 'needsStart', [
+  rule(setup, 'needsStart(state)', [
     'outcome === (state === "cancelled" || state === "not_started" || state === "failed")',
   ], { ...setupState, id: 'setupTrackNeedsStart' }),
-  rule('components/setup/SetupTracker.tsx', 'setupRowMark', [
+  rule('components/setup/SetupTracker.tsx', 'setupRowMark(state)', [
     'state === "partial" || state === "completed" ? outcome === "done" : true',
     'state === "queued" || state === "running" ? outcome === "active" : true',
     'state === "not_started" || state === "cancelled" ? outcome === "idle" : true',
     'state === "failed" ? outcome === "attention" : true',
+    // TypeScript allows no other state; the exhaustive fallback returns it unchanged.
+    '!(state in ["partial", "completed", "queued", "running", "not_started", "cancelled", "failed"]) ==> outcome === state',
   ], setupState),
 
   // Polling stops on the same terminal states that release exact-run evidence.
-  rule('lib/run-tracker-store.ts', 'isTerminalRunStatus', [`outcome === ${terminal('status')}`]),
-  rule('lib/run-tracker-store.ts', 'trackedRunExpired', [
+  rule('lib/run-tracker-store.ts', 'isTerminalRunStatus(status)', [`outcome === ${terminal('status')}`]),
+  rule('lib/run-tracker-store.ts', 'trackedRunExpired(present, trackedAt, now, staleMs)', [
     'present ? !outcome : true',
     'trackedAt === undefined ? outcome === (!present && now >= staleMs) : outcome === (!present && now >= trackedAt + staleMs)',
   ]),
-  rule(scan, 'isTerminalSiteAuditPhase', [`outcome === ${terminal('phase')}`], scanPhase),
-  rule(scan, 'isActiveSiteAuditPhase', [
+  rule(scan, 'isTerminalSiteAuditPhase(phase)', [`outcome === ${terminal('phase')}`], scanPhase),
+  rule(scan, 'isActiveSiteAuditPhase(phase)', [
     'outcome === (phase === "checking" || phase === "discovering" || phase === "arranging-map" || phase === "queued")',
   ], scanPhase),
-  rule(scan, 'deferScanEvidence', [
+  rule(scan, 'deferScanEvidence(input)', [
     '!outcome === (!input.unpublished && !input.active && !input.pending && (!input.needsAuthority || !input.failedRead))',
   ]),
-  rule(scan, 'scanTone', [
+  rule(scan, 'scanTone(status)', [
     '(outcome === "positive") === (status === "completed")',
     '(outcome === "negative") === (status === "failed" || status === "cancelled")',
     '(outcome === "caution") === (status === "queued" || status === "running" || status === "partial")',
     'outcome === "neutral" || outcome === "positive" || outcome === "negative" || outcome === "caution"',
   ]),
-  rule('lib/tone-helpers.ts', 'toneFromRunStatus', [
+  rule('lib/tone-helpers.ts', 'toneFromRunStatus(status)', [
     '(outcome === "positive") === (status === "completed")',
     '(outcome === "negative") === (status === "failed")',
     '(outcome === "caution") === (status === "partial" || status === "cancelled")',
     'outcome === "positive" || outcome === "neutral" || outcome === "negative" || outcome === "caution"',
   ], { strings: ["RunListItemVm['status']"] }),
-  rule('lib/tone-helpers.ts', 'toneFromCitationState', [
+  rule('lib/tone-helpers.ts', 'toneFromCitationState(state)', [
     '(outcome === "positive") === (state === "cited")',
     '(outcome === "negative") === (state === "lost")',
     '(outcome === "caution") === (state === "emerging" || state === "not-cited")',
@@ -157,23 +158,23 @@ export const dashboardRules = [
   ], { strings: ["CitationInsightVm['citationState']"] }),
 
   // The unclassified bucket stays distinct from both classified populations.
-  rule(evidence, 'queryClassLabel', [
+  rule(evidence, 'queryClassLabel(queryClass)', [
     '(outcome === "Branded") === (queryClass === "branded")',
     '(outcome === "Non-brand") === (queryClass === "non-brand")',
     'outcome === "Unclassified" || outcome === "Branded" || outcome === "Non-brand"',
   ], { strings: ['QueryClass'] }),
-  rule(evidence, 'queryClassRank', [
+  rule(evidence, 'queryClassRank(queryClass)', [
     '(outcome === 0) === (queryClass === "non-brand")',
     '(outcome === 1) === (queryClass === "branded")',
     'outcome >= 0',
     'outcome <= 2',
   ], { strings: ['QueryClass'] }),
-  rule('lib/evidence-slot.ts', 'preferIncomingAnswer', [
+  rule('lib/evidence-slot.ts', 'preferIncomingAnswer(previous, incoming)', [
     'previous === "mentioned" ==> !outcome',
     'previous !== "mentioned" && incoming === "mentioned" ==> outcome',
     'incoming !== "mentioned" ==> (outcome === (incoming === "not-mentioned" && previous !== "mentioned" && previous !== "not-mentioned"))',
-  ], { strings: ['MentionDisplayStatus'], bindings: { MentionStates } }),
-  rule('lib/mention-display-status.ts', 'mentionDisplayStatus', [
+  ], { strings: ['MentionDisplayStatus'] }),
+  rule('lib/mention-display-status.ts', 'mentionDisplayStatus(input)', [
     'input.answerMentioned === true ==> outcome === "mentioned"',
     'input.answerMentioned === false ==> outcome === "not-mentioned"',
     `${noAssessment} && ${hasMentionState} ==> outcome === input.mentionState`,
@@ -181,8 +182,8 @@ export const dashboardRules = [
     `${legacyMention} && input.visibilityState === "not-visible" ==> outcome === "not-mentioned"`,
     `${legacyMention} && input.visibilityState === "pending" ==> outcome === "pending"`,
     `(outcome === "unmeasured") === (${legacyMention} && input.visibilityState !== "visible" && input.visibilityState !== "not-visible" && input.visibilityState !== "pending")`,
-  ], { bindings: { MentionStates, VisibilityStates } }),
-  rule('lib/mention-display-status.ts', 'mentionDisplayTransition', [
+  ], ),
+  rule('lib/mention-display-status.ts', 'mentionDisplayTransition(status, transition)', [
     '(outcome === "new") === (transition === "new" && (status === "mentioned" || status === "not-mentioned"))',
     '(outcome === "emerging") === (transition === "emerging" && status === "mentioned")',
     '(outcome === "lost") === (transition === "lost" && status === "not-mentioned")',
@@ -190,22 +191,22 @@ export const dashboardRules = [
     '(outcome === "not-mentioned") === (status === "not-mentioned" && transition !== "new" && transition !== "lost")',
     '(outcome === "pending") === (status === "pending")',
     '(outcome === "unmeasured") === (status !== "mentioned" && status !== "not-mentioned" && status !== "pending")',
-  ], { strings: ['MentionDisplayStatus'], bindings: { MentionStates, MentionTransitions } }),
-  rule(evidence, 'deriveStateForMode', [
+  ], { strings: ['MentionDisplayStatus'] }),
+  rule(evidence, 'deriveStateForMode(citationState, mention, mode)', [
     'mode === "citations" ==> outcome === citationState',
-    'mode === "mentions" ==> (outcome === "cited") === (mention === "mentioned")',
-    'mode === "mentions" ==> (outcome === "not-cited") === (mention === "not-mentioned")',
-    'mode === "mentions" ==> (outcome === "pending" || outcome === "cited" || outcome === "not-cited")',
-  ], { strings: ['CoverageMode', 'MentionDisplayStatus'], bindings: { CitationStates, MentionStates } }),
+    'mode !== "citations" ==> (outcome === "cited") === (mention === "mentioned")',
+    'mode !== "citations" ==> (outcome === "not-cited") === (mention === "not-mentioned")',
+    'mode !== "citations" ==> (outcome === "pending" || outcome === "cited" || outcome === "not-cited")',
+  ], { strings: ['CoverageMode', 'MentionDisplayStatus'] }),
 
   // A declared conversion can still lack both a valid static check and a runtime observation.
-  rule(integrity, 'evidenceStepTone', [
+  rule(integrity, 'evidenceStepTone(step, state)', [
     `(outcome === "positive") === ((step === "configured" && ${configured}) || (step === "static" && ${assessed}) || (${runtime} && state === "observed"))`,
     `(outcome === "caution") === ((step === "static" && state === "configured") || (${runtime} && state === "runtime-unverified"))`,
     '(outcome === "negative") === (step === "static" && (state === "assessment-unavailable" || state === "static-mismatch"))',
     'outcome === "neutral" || outcome === "positive" || outcome === "caution" || outcome === "negative"',
   ], assessment),
-  rule(integrity, 'evidenceStepLabel', [
+  rule(integrity, 'evidenceStepLabel(step, state)', [
     `(outcome === "Declared") === (step === "configured" && ${configured})`,
     '(outcome === "Not declared") === (step === "configured" && state === "not-configured")',
     '(outcome === "Choose conversion") === (step === "configured" && state === "contract-selection-required")',

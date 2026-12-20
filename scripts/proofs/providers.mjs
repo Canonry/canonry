@@ -1,103 +1,101 @@
 // Contracts start after the SDK payload is decoded. A missing response,
 // an explicit non-search and evidence of retrieval have different effects.
-import { CompletionStatuses, SourceRelationships } from '../../packages/contracts/src/answer-evidence.ts'
-import { RetrievalStatuses } from '../../packages/contracts/src/retrieval.ts'
+import { parseSignature } from './translate.mjs'
 
 function decision(file, name, ensures, options = {}) {
-  return { file: file + '.ts', name, ensures, ...options }
+  return { file: file + '.ts', ...parseSignature(name), ensures, ...options }
 }
 
 function provider(name, module, ...spec) {
   return decision('packages/provider-' + name + '/src/' + module, ...spec)
 }
 
-const retrieval = { bindings: { RetrievalStatuses } }
 const gateway = 'apps/mcp-gateway/src/'
 
 export const providersRules = [
-  decision('packages/contracts/src/retry', 'retryableHttpStatus', [
+  decision('packages/contracts/src/retry', 'retryableHttpStatus(status)', [
     'status === undefined ==> outcome',
     'status !== undefined ==> (!outcome === (status < 500 && status !== 429))',
   ]),
-  decision('packages/contracts/src/retry', 'providerRetryBudget', [
+  decision('packages/contracts/src/retry', 'providerRetryBudget(askedMs)', [
     '!outcome === (askedMs !== null && askedMs > 65000)',
   ]),
-  provider('answer-services', 'core/evidence', 'streamCutShort', [
+  provider('answer-services', 'core/evidence', 'streamCutShort(status, ended)', [
     'outcome === (status === "complete" && ended !== "terminal")',
-  ], { strings: ['CompletionStatus'], bindings: { CompletionStatuses } }),
-  provider('answer-services', 'core/evidence', 'priceableBasis', [
+  ], { strings: ['CompletionStatus'] }),
+  provider('answer-services', 'core/evidence', 'priceableBasis(tokens, searches)', [
     '!outcome === (tokens !== "reported" || searches === "unknown")',
   ], { strings: ['CountBasis', 'TokenUsageBasis'] }),
-  provider('answer-services', 'services/parallel/parse', 'parallelCompletion', [
+  provider('answer-services', 'services/parallel/parse', 'parallelCompletion(status, answer, id)', [
     '(outcome === "pending") === (id !== null && (status === "queued" || status === "in_progress"))',
     '(outcome === "complete") === (answer === "completed" && (status === null || status === "completed"))',
     '(outcome === "partial") === (status === "incomplete" || (status === null && answer === "incomplete") || (status === "completed" && answer !== null && answer !== "completed"))',
     'outcome in ["complete", "pending", "partial", "failed"]',
-  ], { bindings: { CompletionStatuses } }),
-  provider('answer-services', 'services/parallel/parse', 'trailCountKnown', [
+  ], ),
+  provider('answer-services', 'services/parallel/parse', 'trailCountKnown(complete, count)', [
     '!outcome === (!complete && count <= 0)',
   ]),
-  decision('packages/contracts/src/sweep-pricing', 'uncachedInputTokens', [
+  decision('packages/contracts/src/sweep-pricing', 'uncachedInputTokens(total, cached, written)', [
     'outcome >= 0',
     '(outcome === 0) === (cached + written >= total)',
     'outcome > 0 ==> outcome + cached + written === total',
     'total >= 0 && cached >= 0 && written >= 0 ==> outcome <= total',
   ], { defaults: { written: '0' } }),
-  provider('claude', 'batch', 'batchRejection', [
+  provider('claude', 'batch', 'batchRejection(status)', [
     '(outcome === "retry") === (status === 429)',
     '(outcome === "ambiguous") === (status < 400 || status > 499 || status === 408 || status === 409)',
     '(outcome === "rejected") === (status >= 400 && status <= 499 && !(status in [408,409,429]))',
   ]),
-  provider('openai', 'normalize', 'openaiRetrieval', [
+  provider('openai', 'normalize', 'openaiRetrieval(searched, status)', [
     '(outcome === "used") === searched',
     '(outcome === "not-used") === (!searched && (status === undefined || status === "completed"))',
     '(outcome === "unknown") === (!searched && status !== undefined && status !== "completed")',
-  ], retrieval),
-  provider('gemini', 'adapter', 'geminiWithoutSearchEvidence', [
+  ]),
+  provider('gemini', 'adapter', 'geminiWithoutSearchEvidence(stopped, hasAnswer, promptTokens)', [
     '(outcome === "not-used") === (hasAnswer && stopped && promptTokens >= 1 && promptTokens <= 60)',
     'outcome === "not-used" || outcome === "unknown"',
-  ], { ...retrieval, constants: ['QUERY_ONLY_PROMPT_TOKEN_LIMIT'] }),
-  provider('muse', 'normalize', 'museRetrieval', [
+  ]),
+  provider('muse', 'normalize', 'museRetrieval(answered, completedSearch, failedSearch)', [
     '(outcome === "used") === (completedSearch && answered)',
     '(outcome === "unknown") === (!answered || (failedSearch && !completedSearch))',
     '(outcome === "not-used") === (answered && !completedSearch && !failedSearch)',
   ]),
-  provider('perplexity', 'normalize', 'perplexityRetrieval', [
+  provider('perplexity', 'normalize', 'perplexityRetrieval(previous, item)', [
     'item in ["search_results", "fetch_url_results"] ==> outcome === "used"',
     'item === "message" ==> outcome === "not-used"',
     '!(item in ["search_results", "fetch_url_results", "message"]) ==> outcome === previous',
-  ], { strings: ['RetrievalStatus'], constants: ['RETRIEVAL_OUTPUT_TYPES'] }),
-  provider('openrouter', 'adapter', 'textAnswerModel', [
+  ], { strings: ['RetrievalStatus'] }),
+  provider('openrouter', 'adapter', 'textAnswerModel(output)', [
     '!outcome === (!("text" in output) || "audio" in output || "image" in output)',
   ]),
-  provider('openrouter', 'adapter', 'openRouterRetrieval', [
+  provider('openrouter', 'adapter', 'openRouterRetrieval(searchCount, sourceCount)', [
     '(outcome === "unknown") === (sourceCount <= 0 && searchCount <= 0)',
     'outcome === "unknown" || outcome === "used"',
-  ], retrieval),
-  provider('answer-services', 'services/cloro/parse', 'sourcesRelationship', [
+  ]),
+  provider('answer-services', 'services/cloro/parse', 'sourcesRelationship(profileId)', [
     '(outcome === "page-read") === (profileId === "bing-aimode")',
     '(outcome === "answer-support") === (profileId !== "bing-aimode")',
-  ], { bindings: { SourceRelationships } }),
-  decision('packages/contracts/src/telemetry', 'ghostSweep', [
+  ], ),
+  decision('packages/contracts/src/telemetry', 'ghostSweep(eventName, withoutProviders, location)', [
     'outcome === (withoutProviders && eventName in ["run.completed", "run.aborted"] && location in ["lax","nyc","chi"])',
-  ], { constants: ['GHOST_TELEMETRY_TEST_LOCATIONS'] }),
-  decision(gateway + 'server', 'permitsGatewayScopes', [
+  ], ),
+  decision(gateway + 'server', 'permitsGatewayScopes(requested)', [
     '!outcome === exists(s:string, s in requested && !(s in ["read", "offline_access"]))',
   ]),
-  decision(gateway + 'server', 'acceptsGatewayAudience', [
+  decision(gateway + 'server', 'acceptsGatewayAudience(audience, workspace)', [
     'workspace === undefined ==> outcome === (audience !== undefined)',
     'workspace === null ==> outcome === (audience === null)',
     'workspace !== null && workspace !== undefined ==> outcome === (audience === workspace)',
   ]),
-  decision(gateway + 'proxy', 'gatewayCapacity', [
+  decision(gateway + 'proxy', 'gatewayCapacity(grant, user, total)', [
     '!outcome.grantFull === (grant < 16)',
     '!outcome.userFull === (user < 32)',
     '!outcome.globalFull === (total < 1000)',
-  ], { output: 'GatewayCapacity', constants: ['MAX_GRANT_SESSIONS', 'MAX_USER_SESSIONS', 'MAX_SESSIONS'] }),
-  decision(gateway + 'proxy', 'catalogReadOnly', [
+  ], { output: 'GatewayCapacity' }),
+  decision(gateway + 'proxy', 'catalogReadOnly(readOnly, destructive)', [
     '!outcome === (readOnly === undefined || readOnly === false || destructive === undefined || destructive === true)',
   ]),
-  decision(gateway + 'proxy', 'canEvictLease', [
+  decision(gateway + 'proxy', 'canEvictLease(active, grantFull, sameGrant, userFull, sameUser)', [
     '!outcome === (active || (userFull && !sameUser) || (grantFull && !sameGrant))',
   ]),
 ]

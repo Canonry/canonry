@@ -1,3 +1,4 @@
+import { parseSignature } from './translate.mjs'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import * as ts from 'typescript/ast'
@@ -10,7 +11,7 @@ const contracts = 'packages/contracts/src/'
 
 function selection(module, name, input, legacy) {
   return {
-    file: contracts + module + '.ts', name, output: 'string[]',
+    file: contracts + module + '.ts', ...parseSignature(name + '(' + input + ')'), output: 'string[]',
     ensures: [
       `${input}.queries !== undefined ==> outcome === ${input}.queries`,
       `(${input}.queries === undefined && ${input}.${legacy} !== undefined) ==> outcome === ${input}.${legacy}`,
@@ -24,9 +25,8 @@ export const metricsRules = [
   selection('snapshot', 'resolveSnapshotRequestQueries', 'input', 'phrases'),
   {
     file: contracts + 'trend-stability.ts',
-    name: 'isTrendBaseline',
+    ...parseSignature('isTrendBaseline(points)'),
     strings: ['unknown'],
-    bindings: { MIN_TREND_POINTS },
     ensures: ['!outcome === (points.length >= 4)'],
   },
 ]

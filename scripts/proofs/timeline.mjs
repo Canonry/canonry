@@ -1,6 +1,5 @@
-import { CitationStates, ComputedTransitions } from '../../packages/contracts/src/run.ts'
+import { parseSignature } from './translate.mjs'
 
-const bindings = { CitationStates, ComputedTransitions }
 const present = '("cited" in states || "emerging" in states)'
 const absent = '("not-cited" in states || "lost" in states)'
 const measured = `(${present} || ${absent})`
@@ -8,8 +7,7 @@ const measured = `(${present} || ${absent})`
 export const timelineRules = [
   {
     file: 'apps/web/src/components/project/CitationTimeline.tsx',
-    name: 'mergedTimelineState',
-    bindings,
+    ...parseSignature('mergedTimelineState(states)'),
     ensures: [
       '(outcome === "cited") === ("cited" in states)',
       '(outcome === "emerging") === (!("cited" in states) && "emerging" in states)',
@@ -20,8 +18,7 @@ export const timelineRules = [
   },
   {
     file: 'apps/web/src/components/project/EvidenceTable.tsx',
-    name: 'measuredSignal',
-    bindings,
+    ...parseSignature('measuredSignal(point)'),
     ensures: ['outcome === (point.citationState in ["cited", "not-cited", "emerging", "lost"])'],
   },
 ]

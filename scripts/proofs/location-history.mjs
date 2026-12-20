@@ -1,26 +1,26 @@
 // The GET /timeline callback advances a local Map during Array.map. Lower its
 // reads, writes and returned fields in order. Grouping and sorting happen
 // before this boundary, so the induction accepts any order of resolved rows.
+import { parseSignature } from './translate.mjs'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import * as ts from 'typescript/ast'
 import { proofSources } from './sources.mjs'
 import { isCitationStateMeasured as direct } from '../../packages/contracts/src/citation-measurement.ts'
 import { isCitationStateMeasured as published } from '../../packages/contracts/src/index.ts'
-import { CitationStates, ComputedTransitions } from '../../packages/contracts/src/run.ts'
+import { CitationStates } from '../../packages/contracts/src/run.ts'
 
 const file = 'packages/api-routes/src/history.ts'
 export const locationHistoryRules = [{
-  file, name: 'citationTransition',
+  file, ...parseSignature('citationTransition(lastMeasured, state)'),
   strings: ['CitationState'],
-  bindings: { CitationStates, ComputedTransitions },
   ensures: [
     '(outcome === "not-measured") === (state === "not-measured")',
     '(outcome === "new") === (state !== "not-measured" && lastMeasured === null)',
     '(outcome === "emerging") === (state === "cited" && lastMeasured === "not-cited")',
     '(outcome === "lost") === (state === "not-cited" && lastMeasured === "cited")',
-    '(state === "cited" && lastMeasured === "cited") ==> outcome === state',
-    '(state === "not-cited" && lastMeasured === "not-cited") ==> outcome === state',
+    // Any other measured pair repeats the current state; only "cited" reads as cited.
+    '(state !== "not-measured" && lastMeasured !== null && !(state === "cited" && lastMeasured === "not-cited") && !(state === "not-cited" && lastMeasured === "cited")) ==> outcome === (state === "cited" ? "cited" : "not-cited")',
   ],
 }]
 

@@ -1,10 +1,9 @@
-import { ProviderNames } from '../../packages/contracts/src/provider.ts'
+import { parseSignature } from './translate.mjs'
 
 export const citationPolicyRules = [
   {
     file: 'packages/canonry/src/citation-utils.ts',
-    name: 'citationEngine',
-    bindings: { ProviderNames },
+    ...parseSignature('citationEngine(provider)'),
     output: 'string | null',
     ensures: [
       '(outcome === "chatgpt") === (provider === "openai" || provider === "cdp:chatgpt")',
