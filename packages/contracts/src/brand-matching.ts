@@ -13,10 +13,12 @@
  * `kia1`, and neither named its brand. A run of raised characters
  * (trademark and service mark signs, superscript digits and letters) that
  * ends a word is read as a word of its own (`compatibilityForm`), so both
- * name their brand. Nothing is dropped: a name written with its mark
- * (`Steady™`, a product named with an everyday word) still needs the mark,
- * and `Vexlo²` still matches `Vexlo2`. A run inside a word (`Hab²itat`)
- * stays part of that word.
+ * name their brand. That word belongs to the word before it: a name can end
+ * on it or run through it but never begins on it, so `Keeper¹ password`
+ * does not name `1Password`. Nothing is dropped: a name written with its
+ * mark (`Steady™`, a product named with an everyday word) still needs the
+ * mark, and `Vexlo²` still matches `Vexlo2`. A run inside a word
+ * (`Hab²itat`) stays part of that word.
  *
  * A FIXED LOCALE, deliberately. `undefined` resolves to whatever the host is
  * set to, which makes a KPI depend on the machine that computed it: the same
@@ -69,6 +71,12 @@ function foldAccents(value: string): string {
   })
 }
 
+/** Raised characters NFKC writes as letters and digits (`™` as `TM`, `²` as `2`, `ᴾ` as `P`). */
+const RAISED_LETTERS = String.raw`\u00B2\u00B3\u00B9\u02B0-\u02B8\u02E0-\u02E4\u1D2C-\u1D2E\u1D30-\u1D3A\u1D3C-\u1D4D\u1D4F-\u1D61\u1D9B-\u1DBF\u2070\u2071\u2074-\u2079\u207F\u2120\u2122\u2C7D\uA770\uA7F2-\uA7F4\uA7F8\uA7F9\uAB5C-\uAB5F\uAB69\u{10781}-\u{10785}\u{10787}-\u{107B0}\u{107B2}-\u{107BA}\u{1F16A}-\u{1F16C}`
+
+/** Raised characters NFKC writes as signs and brackets: `⁺ ⁻ ⁼ ⁽ ⁾`. */
+const RAISED_SIGNS = String.raw`\u207A-\u207E`
+
 /**
  * The raised characters NFKC writes on the line: the trademark and service
  * mark signs (`™`, `℠`, and the raised MC, MD and MR signs) and superscript
@@ -79,10 +87,13 @@ function foldAccents(value: string): string {
  * the CJK annotation marks). Subscripts (`H₂O`, `CO₂`) are not raised marks
  * after a name; they stay as NFKC writes them.
  */
-const RAISED = String.raw`\u00B2\u00B3\u00B9\u02B0-\u02B8\u02E0-\u02E4\u1D2C-\u1D2E\u1D30-\u1D3A\u1D3C-\u1D4D\u1D4F-\u1D61\u1D9B-\u1DBF\u2070\u2071\u2074-\u207F\u2120\u2122\u2C7D\uA770\uA7F2-\uA7F4\uA7F8\uA7F9\uAB5C-\uAB5F\uAB69\u{10781}-\u{10785}\u{10787}-\u{107B0}\u{107B2}-\u{107BA}\u{1F16A}-\u{1F16C}`
+const RAISED = `${RAISED_LETTERS}${RAISED_SIGNS}`
 
 /** A whole run of raised characters, with the marks written on them (`™️`). */
 const RAISED_RUN = new RegExp(`[${RAISED}][${RAISED}\\p{M}]*`, 'gu')
+
+/** Where a word of a raised run begins: a raised letter or digit with none just before it in the run (`¹` in `⁽¹⁾`). */
+const RAISED_WORD_START = new RegExp(`(?<![${RAISED_LETTERS}]\\p{M}*)[${RAISED_LETTERS}]`, 'gu')
 
 /** Whether the text just before `lastIndex` is a letter or digit (with its marks). */
 const AFTER_LETTER_OR_DIGIT = /(?<=[\p{L}\p{N}]\p{M}*)/uy
@@ -90,15 +101,18 @@ const AFTER_LETTER_OR_DIGIT = /(?<=[\p{L}\p{N}]\p{M}*)/uy
 /** Whether a letter or digit begins the text. */
 const STARTS_WITH_LETTER_OR_DIGIT = /^[\p{L}\p{N}]/u
 
+/** Whether the text is only combining marks, or empty. */
+const MARKS_ONLY = /^\p{M}*$/u
+
 /**
- * Set before each raised run `compatibilityForm` sets apart, so the run
- * stands apart and `wordRunsWithJoiners` can keep it on its written word.
- * U+FDD0 is a noncharacter, which no text means to hold. The segmenter
- * breaks words at it; NFKC, the accent fold and case mapping keep it; and
- * case mapping reads it as the end of a word. A `^` would not: `ΟΔΟΣ^TM`
- * lowercases its `Σ` as a letter inside a word (`σ`), while the word `ΟΔΟΣ`
- * on its own ends in `ς`, so two readers that lowercase differently would
- * disagree.
+ * Set before each word a raised run writes after a word
+ * (`compatibilityForm`), so it stands apart and `wordListOfNormalized` knows
+ * it as raised. U+FDD0 is a noncharacter, which no text means to hold. The
+ * segmenter breaks words at it; NFKC, the accent fold and case mapping keep
+ * it; and case mapping reads it as the end of a word. A `^` would not:
+ * `ΟΔΟΣ^TM` lowercases its `Σ` as a letter inside a word (`σ`), while the
+ * word `ΟΔΟΣ` on its own ends in `ς`, so two readers that lowercase
+ * differently would disagree.
  */
 const RAISED_WORD = '\uFDD0'
 
@@ -131,17 +145,17 @@ function runsOnAfter(text: string, run: string, end: number): boolean {
 }
 
 /**
- * NFKC, with `RAISED_WORD` before each run of raised characters that
- * follows a letter or digit and does not run on into the text after it
- * (`UPS™`, `Kia¹`, `Tesla™️`, `UPS™'s`, `Sony™の`). NFKC alone writes the
- * run on the line, glued to the word before it (`UPS™` is `UPSTM`). Set
- * apart, the run is a word of its own and the name before it is whole.
- * Every letter and digit stays where it was, so a name's key keeps its
- * letters (`brandKeyFromText` joins the words): `Steady™` is still
- * `steadytm`, and `Vexlo²` is still `vexlo2`. A run that runs on is inside
- * a word (`Hab²itat`, `MᶜDonald`, `[pʰæt]`), and a run after anything else
- * (a space, `_`, punctuation) is already apart from the word before it;
- * both stay as NFKC writes them.
+ * NFKC, with `RAISED_WORD` before each word of a raised run that follows a
+ * letter or digit and does not run on into the text after it (`UPS™`,
+ * `Kia¹`, `Tesla™️`, `UPS™'s`, `Sony™の`, both words of `Acme™⁽¹⁾`). NFKC
+ * alone writes the run on the line, glued to the word before it (`UPS™` is
+ * `UPSTM`). Set apart, the run is a word of its own and the name before it
+ * is whole. Every letter and digit stays where it was, so a name's key
+ * keeps its letters (`brandKeyFromText` joins the words): `Steady™` is
+ * still `steadytm`, and `Vexlo²` is still `vexlo2`. A run that runs on is
+ * inside a word (`Hab²itat`, `MᶜDonald`, `[pʰæt]`), and a run after
+ * anything else (a space, `_`, punctuation) is already apart from the word
+ * before it; both stay as NFKC writes them.
  */
 function compatibilityForm(value: string): string {
   if (!MAY_HOLD_RAISED.test(value)) return value.normalize('NFKC')
@@ -149,7 +163,7 @@ function compatibilityForm(value: string): string {
   const apart = text.replace(RAISED_RUN, (run: string, at: number) => {
     AFTER_LETTER_OR_DIGIT.lastIndex = at
     if (!AFTER_LETTER_OR_DIGIT.test(text) || runsOnAfter(text, run, at + run.length)) return run
-    return RAISED_WORD + run
+    return run.replace(RAISED_WORD_START, `${RAISED_WORD}$&`)
   })
   return apart.normalize('NFKC')
 }
@@ -174,14 +188,32 @@ function normalizeForMatch(value: string): string {
   return foldAccents(compatibilityForm(value)).toLocaleLowerCase('en')
 }
 
-/** The word tokens of an already-normalized string. */
-function wordsOfNormalized(normalized: string): string[] {
+/** A text's words for brand matching, and which of them a raised mark wrote. */
+export interface BrandWordList {
+  readonly words: readonly string[]
+  /**
+   * Indexes of the words a raised mark wrote (`tm` in `UPS™`). Such a word
+   * belongs to the word before it: a match can end on it or run through it
+   * but never begins on it (`Keeper¹ password` is not `1Password`).
+   */
+  readonly raised: ReadonlySet<number>
+}
+
+const NO_RAISED_WORDS: ReadonlySet<number> = new Set()
+
+/** The word tokens of an already-normalized string, with the raised ones. */
+function wordListOfNormalized(normalized: string): { words: string[]; raised: ReadonlySet<number> } {
   const words: string[] = []
+  let raised: Set<number> | undefined
   for (const segment of WORD_SEGMENTER.segment(normalized)) {
     if (!segment.isWordLike) continue
+    const first = words.length
     for (const word of segment.segment.match(WORD_RUNS) ?? []) words.push(word)
+    if (words.length > first && segment.index > 0 && normalized[segment.index - 1] === RAISED_WORD) {
+      (raised ??= new Set()).add(first)
+    }
   }
-  return words
+  return { words, raised: raised ?? NO_RAISED_WORDS }
 }
 
 /**
@@ -189,7 +221,16 @@ function wordsOfNormalized(normalized: string): string[] {
  * normalization folds presentation variants without changing spelling.
  */
 export function brandWords(value: string): string[] {
-  return wordsOfNormalized(normalizeForMatch(value))
+  return wordListOfNormalized(normalizeForMatch(value)).words
+}
+
+/**
+ * `brandWords`, with the words raised marks wrote. A walk over the words
+ * that compares their joins with alias keys must skip a raised word as a
+ * start, exactly as the walks here do.
+ */
+export function brandWordList(value: string): BrandWordList {
+  return wordListOfNormalized(normalizeForMatch(value))
 }
 
 /**
@@ -224,7 +265,7 @@ export interface PreparedBrandMatchText {
   readonly stripped: string
 }
 
-const wordsByPreparedText = new WeakMap<PreparedBrandMatchText, string[]>()
+const wordsByPreparedText = new WeakMap<PreparedBrandMatchText, BrandWordList>()
 
 /** Normalize an answer once before checking it against several matchers. */
 export function prepareBrandMatchText(text: string | null | undefined): PreparedBrandMatchText | null {
@@ -233,12 +274,12 @@ export function prepareBrandMatchText(text: string | null | undefined): Prepared
   return { normalized, stripped: normalized.replace(NON_WORD, '') }
 }
 
-function wordsOfPreparedText(prepared: PreparedBrandMatchText): string[] {
+function wordsOfPreparedText(prepared: PreparedBrandMatchText): BrandWordList {
   const cached = wordsByPreparedText.get(prepared)
   if (cached) return cached
-  const words = wordsOfNormalized(prepared.normalized)
-  wordsByPreparedText.set(prepared, words)
-  return words
+  const list = wordListOfNormalized(prepared.normalized)
+  wordsByPreparedText.set(prepared, list)
+  return list
 }
 
 /**
@@ -297,8 +338,9 @@ export function matcherMatchesText(
   }
   if (!possible) return false
 
-  const words = wordsOfPreparedText(prepared)
+  const { words, raised } = wordsOfPreparedText(prepared)
   for (let start = 0; start < words.length; start++) {
+    if (raised.has(start)) continue
     let candidate = ''
     for (let end = start; end < words.length; end++) {
       candidate += words[end]
@@ -327,8 +369,9 @@ export function matchedAliasKeys(
   const reachable = [...matcher.keys].filter(key => prepared.stripped.includes(key))
   if (reachable.length === 0) return found
 
-  const words = wordsOfPreparedText(prepared)
+  const { words, raised } = wordsOfPreparedText(prepared)
   for (let start = 0; start < words.length; start++) {
+    if (raised.has(start)) continue
     let candidate = ''
     for (let end = start; end < words.length; end++) {
       candidate += words[end]
@@ -347,28 +390,34 @@ export function matchedAliasKeys(
 const INNER_APOSTROPHE = /^['‘’]$/
 
 /**
- * The word runs of an already-normalized string (exactly `wordsOfNormalized`'s
- * runs, so matching sees the same words), each with what joins it to the
- * run before it inside one written word, or null: the apostrophe of `Joe's`
- * (the runs `Joe` and `s`, the second joined by `'`), or nothing for a
- * raised run, so `Steady™` is written `SteadyTM`, as NFKC writes it.
+ * The word runs of an already-normalized string (exactly
+ * `wordListOfNormalized`'s runs and raised words, so matching sees the same
+ * words), each with what joins it to the run before it inside one written
+ * word, or null: the apostrophe of `Joe's` (the runs `Joe` and `s`, the
+ * second joined by `'`), or nothing for a raised word set right against the
+ * word before it, so `Steady™` is written `SteadyTM`, as NFKC writes it.
  */
-function wordRunsWithJoiners(normalized: string): { runs: string[]; joiners: (string | null)[] } {
+function wordRunsWithJoiners(normalized: string): { runs: string[]; joiners: (string | null)[]; raised: ReadonlySet<number> } {
   const runs: string[] = []
   const joiners: (string | null)[] = []
+  let raised: Set<number> | undefined
+  let lastRunEnd = -1
   for (const segment of WORD_SEGMENTER.segment(normalized)) {
     if (!segment.isWordLike) continue
     const afterRaisedMark = segment.index > 0 && normalized[segment.index - 1] === RAISED_WORD
+    const againstWordBefore = afterRaisedMark && lastRunEnd !== -1 && MARKS_ONLY.test(normalized.slice(lastRunEnd, segment.index - 1))
     let previousEnd = -1
     for (const match of segment.segment.matchAll(WORD_RUNS)) {
       const opensRaised = previousEnd === -1 && afterRaisedMark
+      if (opensRaised) (raised ??= new Set()).add(runs.length)
       const between = previousEnd === -1 ? '' : segment.segment.slice(previousEnd, match.index)
-      joiners.push(opensRaised && runs.length > 0 ? '' : previousEnd !== -1 && INNER_APOSTROPHE.test(between) ? between : null)
+      joiners.push(opensRaised && againstWordBefore ? '' : previousEnd !== -1 && INNER_APOSTROPHE.test(between) ? between : null)
       runs.push(match[0])
       previousEnd = match.index + match[0].length
     }
+    if (previousEnd !== -1) lastRunEnd = segment.index + previousEnd
   }
-  return { runs, joiners }
+  return { runs, joiners, raised: raised ?? NO_RAISED_WORDS }
 }
 
 /**
@@ -390,7 +439,7 @@ export function aliasOccurrencesAsWritten(
 ): Map<string, string[][]> {
   const found = new Map<string, string[][]>()
   if (!text || matcher.keys.size === 0) return found
-  const { runs, joiners } = wordRunsWithJoiners(foldAccents(compatibilityForm(text)))
+  const { runs, joiners, raised } = wordRunsWithJoiners(foldAccents(compatibilityForm(text)))
   const lower = runs.map(word => word.toLocaleLowerCase('en'))
   const writtenWords = (start: number, end: number): string[] => {
     const words: string[] = []
@@ -402,6 +451,7 @@ export function aliasOccurrencesAsWritten(
     return words
   }
   for (let start = 0; start < lower.length; start++) {
+    if (raised.has(start)) continue
     let candidate = ''
     for (let end = start; end < lower.length; end++) {
       candidate += lower[end]
