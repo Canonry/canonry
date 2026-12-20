@@ -8,8 +8,9 @@ const retiredMarket = { reason: 'retired-market', kind: 'market', key: 'coastal-
 describe('apiErrorDetails', () => {
   it('keeps the original message and data on the dashboard error class', () => {
     const details = { reason: 'gsc-api-disabled', enableUrl: 'https://x' }
-    const error = new ApiError('Search Console is disabled', 403, 'FORBIDDEN', details)
-    expect(extractApiErrorInfo(error)).toEqual({ message: error.message, code: 'FORBIDDEN', details })
+    const message = 'Search Console is disabled'
+    const error = new ApiError(message, 403, 'FORBIDDEN', details)
+    expect(extractApiErrorInfo(error)).toEqual({ message, code: 'FORBIDDEN', details })
     expect(apiErrorDetails(error)).toBe(details)
   })
 

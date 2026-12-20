@@ -364,8 +364,15 @@ for integer statuses or absent fields. It takes the provider marker as input.
 [CLI checks](../scripts/proofs/cli-exits.mjs) bind HTTP status to the retry
 decision for JSON, streams, exports and local errors. They also verify the
 404/405 fallback and prove batch severity for any finite failure list.
-These checks assume ordinary data, unmodified classes and built-ins. Exercise
-provider detection, fetch, header parsing and command dispatch at runtime.
+[MCP result checks](../scripts/proofs/mcp-results.mjs) follow successful
+and rejected calls to structured output and the corresponding text payload.
+The [dashboard decoder](../scripts/proofs/web-errors.mjs) checks which
+message, code and details survive a failed request. The [record
+proof](../scripts/proofs/dictionary.mjs) distinguishes arrays, null and
+non-objects from records including error instances.
+These checks assume ordinary JSON data, valid Zod issues, unmodified classes
+and built-ins. Exercise provider detection, fetch, headers, command dispatch
+and serialization at runtime.
 
 The [transaction check](../scripts/proofs/transactions.mjs) follows direct
 SQLite calls and their callback arguments. It checks for suspension,

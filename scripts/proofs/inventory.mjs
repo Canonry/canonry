@@ -16,6 +16,7 @@ import { responseSites } from './error-response.mjs'
 import { exitModel } from './cli-exits.mjs'
 import { verifyClient } from './client.mjs'
 import { extraContractRules } from './contracts-extra.mjs'
+import { webErrorSites } from './web-errors.mjs'
 import { webExtraRules } from './web-extra.mjs'
 import { contentRules } from './content.mjs'
 import { countSites } from './count-sites.mjs'
@@ -25,6 +26,7 @@ import { dispatchRules } from './dispatch.mjs'
 import { scalarClaims } from './ecmascript.mjs'
 import { healthRules } from './health.mjs'
 import { lexicalSites } from './lexical.mjs'
+import { resultSites } from './mcp-results.mjs'
 import { verifyMcp } from './mcp.mjs'
 import { mentionRules } from './mention.mjs'
 import { movementRules } from './movement.mjs'
@@ -99,6 +101,7 @@ for (const [model, sites] of [
   ['sdk-cache', cacheBindings(operations)], ['schema', schemaProof().sites], ['client-inputs', callbacks],
   ['web-request', webBindings(operations)], ['transaction', transactionSites()],
   ['error-contract', errorSites()], ['http-error', responseSites()], ['cli-exit', exitModel().sites],
+  ['mcp-result', resultSites()], ['web-error', webErrorSites()],
 ]) {
   for (const { file, start } of sites) {
     const key = file + '#' + start

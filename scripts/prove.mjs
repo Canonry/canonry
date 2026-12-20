@@ -13,6 +13,7 @@ import { responseClaims } from './proofs/error-response.mjs'
 import { exitModel } from './proofs/cli-exits.mjs'
 import { verifyCatalog } from './proofs/catalog.mjs'
 import { extraContractClaims } from './proofs/contracts-extra.mjs'
+import { webErrorClaims } from './proofs/web-errors.mjs'
 import { webExtraClaims } from './proofs/web-extra.mjs'
 import { contentClaims } from './proofs/content.mjs'
 import { countSites } from './proofs/count-sites.mjs'
@@ -31,6 +32,7 @@ import { mentionLemmas, mentionProof } from './proofs/mention.mjs'
 import { metricsProof } from './proofs/metrics.mjs'
 import { modelEvidenceLemmas, modelEvidenceProof } from './proofs/model-evidence.mjs'
 import { modelHistoryProof } from './proofs/model-history.mjs'
+import { resultSites } from './proofs/mcp-results.mjs'
 import { modelKeyClaims } from './proofs/model-key.mjs'
 import { mismatchClaims } from './proofs/model-mismatch.mjs'
 import { movementLemmas, movementProof } from './proofs/movement.mjs'
@@ -69,14 +71,14 @@ console.log(`[prove] ${rules.length} production decisions, ${total} postconditio
 const { program, claims, exits } = await withProofParser(async () => {
   verifyCatalog()
   const exits = exitModel()
-  console.log(`[prove] Checked ${errorSites().length} error bindings and ${exits.sites.length} CLI error paths`)
+  console.log(`[prove] Checked ${errorSites().length} error bindings, ${exits.sites.length} CLI error paths and ${resultSites().length} MCP result helpers`)
   const schema = schemaProof()
   console.log(`[prove] ${schema.tables} tables, ${schema.indexes} indexes, ${schema.foreignKeys} foreign keys, ${schema.scoped} project paths`)
   const program = await translate(rules)
   const refinements = scalarClaims(program, rules)
   console.log(`[prove] ${refinements.length} JS numeric refinements`)
   const claims = [
-    ...apiWindowClaims(), ...responseClaims(), ...extraContractClaims(), ...webExtraClaims(),
+    ...apiWindowClaims(), ...responseClaims(), ...webErrorClaims(), ...extraContractClaims(), ...webExtraClaims(),
     ...contentClaims(), ...dashboardModeClaims(), ...dictionaryClaims(), ...dispatchClaims(), ...domClaims(), ...domainClaims(), ...exactSumClaims(), ...mismatchClaims(), ...modelKeyClaims(), ...numberClaims(), ...orderClaims(), ...refinements,
     ...readClaims(), ...referralClaims(), ...sweepOrderClaims(), ...trafficPathClaims(), ...trafficCursorClaims(), ...wordpressClaims(),
   ]

@@ -8,11 +8,53 @@ import { call, declaration, declarations, method, name } from './syntax.mjs'
 
 const contracts = 'packages/contracts/src/'
 export const dictionaryRules = [
+  { file: contracts + 'record.ts', name: 'asRecord' },
   { file: contracts + 'record.ts', name: 'ownValue' },
   { file: contracts + 'provider.ts', name: 'defaultProviderDisplayName', table: 'PROVIDER_DISPLAY_NAMES' },
   { file: contracts + 'model-pointers.ts', name: 'answerEngineName', table: 'ANSWER_ENGINE_NAMES' },
   { file: contracts + 'provider.ts', name: 'getProviderLocationHandling', table: 'PROVIDER_LOCATION_HANDLING' },
 ]
+
+// All supported operations distinguish only null, arrays, other objects
+// (including Error subclasses), and everything else. Tag 1 is the only
+// class whose identity should be returned. All other results must be null.
+function record(expr, input) {
+  function guard(n) {
+    if (ts.isParenthesizedExpression(n)) return guard(n.expression)
+    if (ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.ExclamationToken) return '(not ' + guard(n.operand) + ')'
+    if (ts.isCallExpression(n)) {
+      assert.deepEqual(method(n, 'Array', 'isArray', 1).map(name), [input])
+      return '(= tag 2)'
+    }
+    assert.ok(ts.isBinaryExpression(n))
+    const op = n.operatorToken.getText()
+    if (op === '&&' || op === '||') return '(' + (op === '&&' ? 'and' : 'or') + ' ' + guard(n.left) + ' ' + guard(n.right) + ')'
+    assert.ok(op === '===' || op === '!==')
+    let match
+    if (ts.isTypeOfExpression(n.left)) {
+      assert.equal(name(n.left.expression), input)
+      assert.ok(ts.isStringLiteral(n.right) && n.right.text === 'object')
+      match = '(and (<= 0 tag) (<= tag 2))'
+    } else {
+      assert.equal(name(n.left), input)
+      assert.equal(n.right.kind, ts.SyntaxKind.NullKeyword)
+      match = '(= tag 0)'
+    }
+    return op === '===' ? match : '(not ' + match + ')'
+  }
+  function result(n) {
+    if (ts.isAsExpression(n)) return result(n.expression)
+    if (n.kind === ts.SyntaxKind.NullKeyword) return 'false'
+    assert.equal(name(n), input)
+    return 'true'
+  }
+  assert.ok(ts.isConditionalExpression(expr))
+  return {
+    name: 'dictionary.asRecord', variables: { tag: 'Int' },
+    actual: '(ite ' + guard(expr.condition) + ' ' + result(expr.whenTrue) + ' ' + result(expr.whenFalse) + ')',
+    expected: '(= tag 1)',
+  }
+}
 
 function lookup(expr) {
   assert.ok(ts.isConditionalExpression(expr) && ts.isBinaryExpression(expr.condition))
@@ -74,7 +116,10 @@ export function dictionaryClaims() {
     const list = fn.body.statements
     const ret = list.at(-1)
     assert.ok(ts.isReturnStatement(ret))
-    if (rule.name === 'ownValue') {
+    if (rule.name === 'asRecord') {
+      assert.ok(!bindings.has('Array') && list.length === 1 && args.length === 1)
+      claims.push(record(ret.expression, args[0]))
+    } else if (rule.name === 'ownValue') {
       assert.equal(list.length, 1)
       assert.deepEqual(args, ['record', 'key'])
       result = lookup(ret.expression)
