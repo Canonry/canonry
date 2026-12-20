@@ -21,6 +21,7 @@ import { numberClaims } from './proofs/numbers.mjs'
 import { orderClaims } from './proofs/order.mjs'
 import { readClaims } from './proofs/reads.mjs'
 import { referralClaims } from './proofs/referrals.mjs'
+import { rivalLemmas, rivalProof } from './proofs/rivals.mjs'
 import { proveEquivalences } from './proofs/smt.mjs'
 import { rules } from './proofs/rules.mjs'
 import { streakProof } from './proofs/streak.mjs'
@@ -61,11 +62,14 @@ function run(command, args, cwd) {
 async function proveHistories(cwd) {
   writeFileSync(join(cwd, 'rules.ts'), program)
   await run(process.execPath, [compiler, 'gen', '--backend=dafny', 'rules.ts'], cwd)
-  const histories = [aggregationProof(), healthProof(), locationHistoryProof(), metricsProof(), modelHistoryProof(), movementProof(), streakProof(), transitionProof()].join('\n')
+  const histories = [
+    aggregationProof(), healthProof(), locationHistoryProof(), metricsProof(), modelHistoryProof(),
+    movementProof(), streakProof(), transitionProof(), rivalProof(),
+  ].join('\n')
   const inductive = [
     'CitationHistories', 'IndependentSignals', 'QueryHistories', 'ConsecutiveRuns', 'RunReduction', 'DuplicateAnswers', 'QueryTotals', 'MapReduction', 'GaugeInputs',
     'HealthPairCounts', 'HealthPartition', 'HealthProviderTotals', 'HealthRates', 'HealthTrends',
-    ...movementLemmas,
+    ...movementLemmas, ...rivalLemmas,
     'AnswerKeys', 'TransitionBaseline', 'CitationEvents',
     'TimelineBaselines', 'TimelinePoints', 'TimelineScopes', 'ModelBaselines', 'ModelChanges',
     'StreakPrefixes', 'CitationStreak', 'MentionStreak',

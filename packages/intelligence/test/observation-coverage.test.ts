@@ -1,9 +1,8 @@
 import { detectFirstCitations, detectGains, detectProviderPickups, detectRegressions } from '../src/citation-changes.js'
 import { describe, expect, it } from 'vitest'
 import { detectCompetitorGains, detectCompetitorLosses } from '../src/competitor-changes.js'
-import { observedKeys } from '../src/observation-coverage.js'
 import { detectPersistentGaps } from '../src/persistent-gaps.js'
-import type { CompetitorChange, PersistentGap, RunData, Snapshot } from '../src/types.js'
+import type { PersistentGap, RunData, Snapshot } from '../src/types.js'
 
 function run(runId: string, snapshots: Snapshot[] = []): RunData {
   return { runId, projectId: 'p', completedAt: '2026-01-01T00:00:00Z', snapshots }
@@ -20,27 +19,6 @@ function histories(length: number): Outcome[][] {
     rows = rows.flatMap(row => outcomes.map(next => [...row, next]))
   }
   return rows
-}
-
-// Put all 4^4 histories in one pair of sweeps. The query identifies the failing
-// history and a measured sibling query must never plug a hole in this one.
-function* transitions() {
-  const sweeps = histories(2)
-  for (const before of sweeps) {
-    for (const after of sweeps) {
-      const query = `roof repair ${JSON.stringify(before)} → ${JSON.stringify(after)}`
-      // Keep the Local-only baseline and Local beside a measured provider.
-      const providers = [before[0] === null && after[0] === null ? 'local' : 'gemini', 'openai']
-      yield { query, providers, before, after }
-    }
-  }
-}
-
-// A single provider can establish presence. Absence needs at least one
-// measurement and no positive evidence from any provider.
-function queryStatus(sweep: Outcome[]): boolean | null {
-  if (sweep.includes(true)) return true
-  return sweep.includes(false) ? false : null
 }
 
 describe('citation transitions require measured evidence', () => {
@@ -67,65 +45,17 @@ describe('citation transitions require measured evidence', () => {
     expect(detectProviderPickups(current, previous)).toEqual(expected)
   })
 
-  it('requires matching run and snapshot locations for both gains and losses', () => {
-    const locations = [
-      { label: undefined, timeline: 0 }, { label: null, timeline: 0 },
-      { label: 'florida', timeline: 1 }, { label: '__none__', timeline: 2 },
-    ]
-    for (const a of locations) {
-      for (const b of locations) {
-        for (const scope of ['run', 'snapshot', 'both']) {
-          const pair = { query: 'roofers', provider: 'gemini' }
-          const miss = run('r1', [{ ...pair, cited: false, location: scope === 'run' ? undefined : a.label }])
-          const hit = run('r2', [{ ...pair, cited: true, location: scope === 'run' ? undefined : b.label }])
-          if (scope !== 'snapshot') {
-            miss.location = a.label
-            hit.location = b.label
-          }
-          const label = `${scope}: ${a.label} → ${b.label}`
-          const same = a.timeline === b.timeline
-          expect(detectGains(hit, miss), label).toEqual(same ? [{ ...pair, runId: 'r2' }] : [])
-          expect(detectRegressions(miss, hit), label).toEqual(same ? [{ ...pair, previousRunId: 'r2', currentRunId: 'r1' }] : [])
-          expect(detectFirstCitations(hit, miss), label).toEqual(same ? [{ ...pair, runId: 'r2' }] : [])
-          miss.snapshots.push({ ...miss.snapshots[0]!, provider: 'openai', cited: true })
-          expect(detectProviderPickups(hit, miss), label).toEqual(same ? [{ ...pair, runId: 'r2' }] : [])
-          const competitorDomain = 'rival.com'
-          hit.snapshots[0]!.citedCompetitorDomains = [competitorDomain]
-          const tracked = { trackedCompetitors: [competitorDomain] }
-          expect(detectCompetitorGains(hit, miss, tracked), label).toEqual(same ? [{ query: pair.query, competitorDomain }] : [])
-        }
-      }
-    }
-  })
-
-  it('counts a tracked rival once per query across all two-provider histories, regardless of which provider cited it', () => {
-    const previous = run('r1')
-    const current = run('r2')
-    const gains: CompetitorChange[] = []
-    const losses: CompetitorChange[] = []
-    const competitorDomain = 'rival.com'
-    const tracked = { trackedCompetitors: [competitorDomain] }
-
-    for (const { query, providers, before, after } of transitions()) {
-      for (const [sweep, evidence] of [[previous, before], [current, after]] as const) {
-        for (const [i, provider] of providers.entries()) {
-          const rival = evidence[i]
-          if (rival === 'missing') continue
-          sweep.snapshots.push({
-            query, provider,
-            cited: rival === null ? null : provider === 'openai',
-            citedCompetitorDomains: rival === true ? [competitorDomain] : [],
-          })
-        }
-      }
-
-      const was = queryStatus(before)
-      const now = queryStatus(after)
-      if (was === false && now === true) gains.push({ query, competitorDomain })
-      if (was === true && now === false) losses.push({ query, competitorDomain })
-    }
-    expect(detectCompetitorGains(current, previous, tracked)).toEqual(gains)
-    expect(detectCompetitorLosses(current, previous, tracked)).toEqual(losses)
+  it('keeps a literal location label distinct from missing or null locations in JSON keys', () => {
+    const pair = { query: 'roofers', provider: 'gemini' }
+    const miss = run('r1', [{ ...pair, cited: false, location: null }])
+    const hit = run('r2', [{ ...pair, cited: true, location: '__none__', citedCompetitorDomains: ['rival.com'] }])
+    const tracked = { trackedCompetitors: ['rival.com'] }
+    expect(detectGains(hit, miss)).toEqual([])
+    expect(detectCompetitorGains(hit, miss, tracked)).toEqual([])
+    delete hit.snapshots[0]!.location
+    expect(detectGains(hit, miss)).toEqual([{ ...pair, runId: 'r2' }])
+    expect(detectRegressions(miss, hit)).toEqual([{ ...pair, previousRunId: 'r2', currentRunId: 'r1' }])
+    expect(detectCompetitorGains(hit, miss, tracked)).toEqual([{ query: pair.query, competitorDomain: 'rival.com' }])
   })
 
   it('tracks multiple rival sources on the same answer and excludes stable and untracked domains', () => {
@@ -143,14 +73,6 @@ describe('citation transitions require measured evidence', () => {
       { query: 'roofers', competitorDomain: 'rival-b.com' },
     ])
     expect(detectCompetitorLosses(current, previous, tracked)).toEqual([{ query: 'roofers', competitorDomain: 'lost.com' }])
-  })
-
-  it('reports no losses when the entire current sweep failed', () => {
-    const previous = run('r1', [{ query: 'roofers', provider: 'gemini', cited: true, citedCompetitorDomains: ['rival.com'] }])
-    const current = run('r2')
-    expect(observedKeys(current, s => s.query)).toEqual(new Set())
-    expect(detectRegressions(current, previous)).toEqual([])
-    expect(detectCompetitorLosses(current, previous, { trackedCompetitors: ['rival.com'] })).toEqual([])
   })
 })
 
