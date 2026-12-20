@@ -1,3 +1,4 @@
+import { queryModel } from './url-query.mjs'
 // Count every executable JS/TS body in product sources, including callbacks,
 // generated code and methods. A registered decision is not a proof of its
 // callers. Database and transport fragments are deliberately counted separately.
@@ -98,6 +99,7 @@ register([
 const { clients, operations, callbacks } = verifyClient()
 const bindings = new Map()
 for (const [model, sites] of [
+  ['url-query', queryModel().sites],
   ['sdk-cache', cacheBindings(operations)], ['schema', schemaProof().sites], ['client-inputs', callbacks],
   ['web-request', webBindings(operations)], ['transaction', transactionSites()],
   ['error-contract', errorSites()], ['http-error', responseSites()], ['cli-exit', exitModel().sites],

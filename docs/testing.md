@@ -121,6 +121,14 @@ With four or more CPUs the standalone Z3 batch overlaps LemmaScript and
 Dafny. Smaller hosts run the two checks in sequence. Dafny uses at most
 two workers. Both checks must succeed before verification continues.
 
+The [query projection](../scripts/proofs/url-query.dfy) proves that both URL
+policies preserve the count and relative order of retained pairs for each
+key. Landing queries also sort by raw key. A second projection is a no-op.
+The extractor checks the actual tracking vocabulary, flags, slicing and
+encoding against these rules. URL parsing, percent decoding, case folding,
+slug cleanup and the stable sort primitive rely on the runtime. Stored-path
+version vectors and database repair checks cover those boundaries.
+
 The [history lemmas](../scripts/proofs/aggregation.dfy) use induction over
 arbitrary sequences of normalized answers and runs, including empty sequences,
 duplicates, missing measurements and unrelated queries. They connect production
