@@ -2618,6 +2618,9 @@ describe('GET /discover/sessions/:id/harvest', () => {
       expect(denied.statusCode).toBe(403)
       expect(denied.json()).toMatchObject({ error: { code: 'FORBIDDEN' } })
     }
+    const malformed = await app.inject({ method: 'GET', url: url + '?minProbeHits=2.5', headers: bearer('operator') })
+    expect(malformed.statusCode).toBe(400)
+    expect(malformed.json().error.code).toBe('VALIDATION_ERROR')
     expect(embedQueries).not.toHaveBeenCalled()
 
     for (const headers of [bearer('operator'), cookie('admin')]) {
@@ -2651,7 +2654,7 @@ describe('GET /discover/sessions/:id/harvest', () => {
 
     const response = await app.inject({
       method: 'GET',
-      url: `/api/v1/projects/harbor-iq/discover/sessions/${sessionId}/harvest?minProbeHits=2.5`,
+      url: `/api/v1/projects/harbor-iq/discover/sessions/${sessionId}/harvest`,
     })
     expect(response.statusCode).toBe(200)
     const harvest = response.json() as DiscoveryHarvestDto

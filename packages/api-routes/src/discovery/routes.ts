@@ -414,7 +414,8 @@ export async function discoveryRoutes(app: FastifyInstance, opts: DiscoveryRoute
       // minProbeHits: recurrence floor (default 1). anchor: apply the subject
       // anchor (default true; pass anchor=false to disable for new-subject
       // discovery on a well-scoped project).
-      const minProbeHits = Math.max(1, parseDecimalInteger(request.query.minProbeHits) ?? 1)
+      const minProbeHits = request.query.minProbeHits === undefined ? 1 : parseDecimalInteger(request.query.minProbeHits)
+      if (minProbeHits === null || minProbeHits < 1) throw validationError('"minProbeHits" must be a positive integer')
       const applyAnchor = request.query.anchor !== 'false'
       const provider = session.seedProvider ?? 'gemini'
 
