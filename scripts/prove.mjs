@@ -64,6 +64,7 @@ import { planIdentityLemmas, planIdentityProof } from './proofs/plan-identity.mj
 import { trafficRollupClaims } from './proofs/traffic-rollup.mjs'
 import { integerParamClaims } from './proofs/integer-params.mjs'
 import { cliNumberClaims } from './proofs/cli-numbers.mjs'
+import { portfolioSizingPaths } from './proofs/portfolio-sizing.mjs'
 import { amplitudeProof, amplitudeLemmas } from './proofs/amplitude.mjs'
 import { cronLanguages } from './proofs/cron.mjs'
 import { schemaLanguages } from './proofs/language.mjs'
@@ -90,6 +91,7 @@ const total = rules.reduce((sum, rule) => sum + rule.ensures.length, 0)
 console.log(`[prove] ${rules.length} production decisions, ${total} postconditions`)
 function verifyBindings(parser) {
   verifyCatalog()
+  console.log(`[prove] ${portfolioSizingPaths()} compact portfolio sizing paths`)
   const formats = schemaLanguages()
   console.log(`[prove] ${formats.languages} input languages across ${formats.bindings} schema bindings and ${cronLanguages()} cron fields`)
   const cli = cliRegistration(parser)
