@@ -99,11 +99,24 @@ test('vitest started at the repository root gives every project the shared setup
     'packages/canonry/test/cli-option-refusals.test.ts',
     'packages/canonry/test/discovery-native-product-reproduction.test.ts',
     'packages/canonry/test/mcp-http-modern.test.ts',
-    'apps/web/test/sr-only-table.test.tsx',
     'apps/web/test/aero-stream.test.ts',
     'apps/web/test/managed-sweeps.test.tsx',
   ]) expect(workers(file), file).toEqual([['forks', true]])
   expect(workers('packages/canonry/test/mcp-google-marketing.test.ts')).toEqual([['forks', false]])
+  // Server fixtures need both a sandbox before imports and a budget reset
+  // after teardown. A shared fork without the runtime setup leaks limits.
+  const server = path.join(repoRoot, 'packages/canonry/test/server-embed.test.ts')
+  const runtime = specs.find(spec => path.resolve(spec.moduleId) === server)?.project.config
+  expect(runtime?.isolate).toBe(false)
+  expect(runtime?.sequence.setupFiles).toBe('list')
+  expect(runtime?.setupFiles).toEqual([
+    SHARED_SETUP,
+    path.join(repoRoot, 'packages/canonry/test/helpers/runtime-worker.ts'),
+  ])
+  // A module mock can use a fresh VM graph, but must never enter the Node
+  // helper group where other files would see its imported dependencies.
+  expect(workers('apps/web/test/sr-only-table.test.tsx')).toEqual([['vmForks', false]])
+  expect(workers('apps/web/test/site-health-paths.test.ts')).toEqual([['forks', false]])
   expect(workers('apps/web/test/advanced-measurement-overview.test.tsx')).toEqual([['vmForks', false]])
 }, 60_000)
 
