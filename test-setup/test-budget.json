@@ -1,4 +1,5 @@
 {
+  "proofs": 51,
   "projects": {
     "api": {"files": 3, "tests": 14, "isolatedFiles": 0, "cpuSeconds": 3.99},
     "api-client-generated": {"files": 1, "tests": 9, "isolatedFiles": 0, "cpuSeconds": 0.06},

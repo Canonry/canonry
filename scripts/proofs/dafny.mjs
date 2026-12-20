@@ -18,7 +18,7 @@ const releases = {
 export function dafny() {
   if (process.env.DAFNY_PATH) {
     const binary = resolve(process.env.DAFNY_PATH)
-    assert.equal(execFileSync(binary, ['--version'], { encoding: 'utf8' }).trim().split('+')[0], version)
+    assert.equal(execFileSync(binary, ['--version'], { encoding: 'utf8' }).trim().split('+')[0], version, 'DAFNY_PATH must point to Dafny ' + version)
     return binary
   }
 

@@ -1,14 +1,9 @@
-// The expected bands are the product contract. Never infer them from the implementation.
-import { MIN_PCT_BASE } from '../../packages/contracts/src/formatting.ts'
-import { GaMoverChangeBases } from '../../packages/contracts/src/ga.ts'
-import { ProviderErrorCodes } from '../../packages/contracts/src/provider-errors.ts'
-import { ProviderNames } from '../../packages/contracts/src/provider.ts'
-import { SiteAuditFactorStatuses } from '../../packages/contracts/src/technical-aeo.ts'
-import { TrendBetter, TrendTones } from '../../packages/contracts/src/trends.ts'
-import { SEVERITY_THRESHOLDS } from '../../packages/intelligence/src/insight-severity.ts'
+// How to add a proof: docs/testing.md#formal-verification.
+// The expected bands are the product contract. Write them as literals, never from the implementation.
+import { parseSignature } from './translate.mjs'
 
-function rule(file, name, ensures, options = {}) {
-  return { file, name, ensures, ...options }
+function rule(file, signature, ensures, options = {}) {
+  return { file, ...parseSignature(signature), ensures, ...options }
 }
 
 function bands(value, high, medium, labels = ['positive', 'caution', 'negative']) {
@@ -32,188 +27,189 @@ const page = web + 'components/project/PageAuditEvidence.tsx'
 const factorBands = bands('score', 70, 40, ['pass', 'partial', 'fail'])
 
 export const rules = [
-  rule(intelligence + 'content-confidence.ts', 'calculateActionConfidence', [
+  rule(intelligence + 'content-confidence.ts', 'calculateActionConfidence(input)', [
     '(outcome === "high") === (input.hasGsc && input.gscImpressions >= 100 && input.runsOfHistory >= 3)',
     '(outcome === "low") === (!input.hasGsc && !input.hasInventoryMatch)',
     'outcome === "low" || outcome === "medium" || outcome === "high"',
-  ], { constants: ['GSC_DENSE_IMPRESSIONS_THRESHOLD', 'RUN_HISTORY_HIGH_CONFIDENCE_THRESHOLD'] }),
-  rule(intelligence + 'insight-severity.ts', 'classifyRegressionSeverity', [
+  ]),
+  rule(intelligence + 'insight-severity.ts', 'classifyRegressionSeverity(signals)', [
     `(outcome === "critical") === (${traffic(100)} && ${recurring})`,
     `(outcome === "high" || outcome === "critical") === (${unknown} || ${traffic(100)} || ${recurring})`,
     `(outcome !== "low") === (${unknown} || ${traffic(10)} || ${recurring})`,
     'outcome === "low" || outcome === "medium" || outcome === "high" || outcome === "critical"',
-  ], { bindings: { SEVERITY_THRESHOLDS } }),
-  rule(intelligence + 'content-scorer.ts', 'classifyDemandSource', [
+  ]),
+  rule(intelligence + 'content-scorer.ts', 'classifyDemandSource(gscImpressions, competitorCount)', [
     '(outcome === "both") === (gscImpressions > 0 && competitorCount > 0)',
     '(outcome === "competitor-evidence") === (gscImpressions <= 0 && competitorCount > 0)',
     '(outcome === "gsc") === (competitorCount <= 0)',
   ]),
-  rule(intelligence + 'movement-summary.ts', 'movementTone', [
+  rule(intelligence + 'movement-summary.ts', 'movementTone(gained, lost)', [
     '(outcome === "positive") === (gained > lost)',
     '(outcome === "negative") === (lost > gained)',
     '(outcome === "neutral") === (gained === lost)',
   ]),
-  rule(intelligence + 'score-tones.ts', 'scoreTone', bands('score', 70, 40)),
-  rule(intelligence + 'score-tones.ts', 'pressureTone', [
+  rule(intelligence + 'score-tones.ts', 'scoreTone(score)', bands('score', 70, 40)),
+  rule(intelligence + 'score-tones.ts', 'pressureTone(label)', [
     '(outcome === "negative") === (label === "High")',
     '(outcome === "caution") === (label === "Moderate")',
     '(outcome === "neutral") === (label !== "High" && label !== "Moderate")',
   ]),
-  rule(intelligence + 'mention-share.ts', 'mentionShareTone', bands('score', 50, 25)),
+  rule(intelligence + 'mention-share.ts', 'mentionShareTone(score)', bands('score', 50, 25)),
 
-  rule(intelligence + 'snapshot-key.ts', 'either', [
+  rule(intelligence + 'snapshot-key.ts', 'either(left, right)', [
     '(outcome === true) === (left === true || right === true)',
     '(outcome === false) === (left !== true && right !== true && (left === false || right === false))',
     '(outcome === null) === ((left === null || left === undefined) && right === null)',
   ], { output: 'boolean | null | undefined' }),
 
-  rule(routes + 'ads.ts', 'inProgressWindowDate', [
+  rule(routes + 'ads.ts', 'inProgressWindowDate(newestDate, accountToday)', [
     '(outcome === null) === (newestDate !== accountToday)',
     'outcome === null || outcome === accountToday',
   ], { output: 'string | null' }),
-  rule(routes + 'gsc-period-comparison.ts', 'difference', [
+  rule(routes + 'gsc-period-comparison.ts', 'difference(trailing, prior)', [
     '(outcome === null) === (trailing === null || prior === null)',
     'outcome !== null && prior !== null ? outcome + prior === trailing : true',
   ], { output: 'number | null' }),
-  rule(routes + 'analytics.ts', 'bucketSizeForSpan', [
+  rule(routes + 'analytics.ts', 'bucketSizeForSpan(spanDays)', [
     '(outcome === 1) === (spanDays <= 14)',
     '(outcome === 7) === (spanDays > 14 && spanDays <= 60)',
     '(outcome === 14) === (spanDays > 60 && spanDays <= 180)',
     '(outcome === 30) === (spanDays > 180)',
   ]),
-  rule(routes + 'ga-source-mover.ts', 'moverChangeBasis', [
+  rule(routes + 'ga-source-mover.ts', 'moverChangeBasis(prior)', [
     '(outcome === "new") === (prior <= 0)',
     '(outcome === "small-base") === (prior > 0 && prior < 30)',
     '(outcome === "percent") === (prior >= 30)',
-  ], { bindings: { GaMoverChangeBases, MIN_PCT_BASE } }),
-  rule(routes + 'advanced-signal-changes.ts', 'change', [
+  ]),
+  rule(routes + 'advanced-signal-changes.ts', 'change(before, now)', [
     '(outcome === "gained") === (before === false && now === true)',
     '(outcome === "lost") === (before === true && now === false)',
     '(outcome === null) === (before === null || now === null || before === now)',
   ], { output: 'string | null' }),
-  rule(routes + 'results-export.ts', 'recordMentionState', [
+  rule(routes + 'results-export.ts', 'recordMentionState(answerMentioned)', [
     '(outcome === null) === (answerMentioned === null)',
     '(outcome === "mentioned") === (answerMentioned === true)',
     '(outcome === "not-mentioned") === (answerMentioned === false)',
   ], { output: 'string | null' }),
 
-  rule(contracts + 'gbp.ts', 'businessProfileReviewsCover', [
+  rule(contracts + 'gbp.ts', 'businessProfileReviewsCover(access, v4HasWorked)', [
     'v4HasWorked ? outcome === (access === "ok" || access === "error") : outcome === (access === "ok")',
   ], { strings: ['GbpReviewsAccess'] }),
-  rule(contracts + 'gbp.ts', 'resolveNegativeReviewMaxStars', [
+  rule(contracts + 'gbp.ts', 'resolveNegativeReviewMaxStars(setting)', [
     'setting === null || setting === undefined ? outcome === 3 : outcome === setting',
-  ], { constants: ['GBP_NEGATIVE_REVIEW_MAX_STARS'] }),
-  rule(contracts + 'gbp.ts', 'isNegativeReviewRating', [
+  ]),
+  rule(contracts + 'gbp.ts', 'isNegativeReviewRating(starRating, maxStars)', [
     'starRating === null ? !outcome : !outcome === (starRating <= 0 || starRating > maxStars)',
   ], { defaults: { maxStars: 'GBP_NEGATIVE_REVIEW_MAX_STARS' } }),
-  rule(contracts + 'provider.ts', 'providerSupportsLocationContext', [
+  rule(contracts + 'provider.ts', 'providerSupportsLocationContext(adapter)', [
     '!outcome === (adapter.supportsLocationContext === false || adapter.supportsLocationContext === undefined)',
   ]),
-  rule(contracts + 'provider.ts', 'isCitationMeasurable', [
+  rule(contracts + 'provider.ts', 'isCitationMeasurable(result)', [
     'outcome === (result.citationMeasurable === true || result.citationMeasurable === undefined)',
   ]),
-  rule(contracts + 'provider-errors.ts', 'isProviderAccountFailure', [
+  rule(contracts + 'provider-errors.ts', 'isProviderAccountFailure(code)', [
     'outcome === (code === "PROVIDER_BILLING" || code === "PROVIDER_AUTH")',
-  ], { strings: ['ProviderErrorCode'], bindings: { ProviderErrorCodes } }),
-  rule(contracts + 'outcome-telemetry.ts', 'statusClassOf', [
+  ], { strings: ['ProviderErrorCode'] }),
+  rule(contracts + 'outcome-telemetry.ts', 'statusClassOf(status)', [
     '(outcome === "network") === (status === undefined || status === null || status === 0)',
     'status === undefined || status === null || status === 0 ? true : (outcome === "2xx") === (status < 300)',
     'status === undefined || status === null ? true : (outcome === "3xx") === (status >= 300 && status < 400)',
     'status === undefined || status === null ? true : (outcome === "4xx") === (status >= 400 && status < 500)',
     'status === undefined || status === null ? true : (outcome === "5xx") === (status >= 500)',
   ]),
-  rule(contracts + 'answer-service.ts', 'isRetrySafeStatus', [
+  rule(contracts + 'answer-service.ts', 'isRetrySafeStatus(status)', [
     'outcome === (status === 408 || status === 429 || (status >= 500 && status < 600))',
   ]),
-  rule(contracts + 'technical-aeo.ts', 'factorStatusFromScore', factorBands, { bindings: { SiteAuditFactorStatuses } }),
-  rule(contracts + 'technical-aeo.ts', 'factorStatusFromDistribution', [
+  rule(contracts + 'technical-aeo.ts', 'factorStatusFromScore(score)', factorBands),
+  rule(contracts + 'technical-aeo.ts', 'factorStatusFromDistribution(input)', [
     '(outcome === "fail") === (input.pagesFailing > 0)',
     '(outcome === "partial") === (input.pagesFailing <= 0 && input.pagesPartial > 0)',
     '(outcome === "pass") === (input.pagesFailing <= 0 && input.pagesPartial <= 0)',
-  ], { bindings: { SiteAuditFactorStatuses } }),
-  rule(contracts + 'formatting.ts', 'deltaTone', [
+  ]),
+  rule(contracts + 'formatting.ts', 'deltaTone(deltaPct)', [
     '(outcome === "neutral") === (deltaPct === null || deltaPct === 0)',
     '(outcome === "positive") === (deltaPct !== null && deltaPct > 0)',
     '(outcome === "negative") === (deltaPct !== null && deltaPct < 0)',
   ]),
-  rule(contracts + 'trends.ts', 'toneFor', [
+  rule(contracts + 'trends.ts', 'toneFor(better, difference)', [
     '(outcome === "neutral") === (difference === 0 || better === "neither")',
     '(outcome === "better") === ((better === "higher" && difference > 0) || (better !== "higher" && better !== "neither" && difference < 0))',
     'outcome === "better" || outcome === "worse" || outcome === "neutral"',
-  ], { bindings: { TrendBetter, TrendTones }, strings: ['TrendBetter'] }),
-  rule(contracts + 'traffic-path.ts', 'sumInfraHits', [
+  ], { strings: ['TrendBetter'] }),
+  rule(contracts + 'traffic-path.ts', 'sumInfraHits(segments)', [
     'outcome - segments.sitemap - segments.robots === segments.asset',
   ]),
-  rule(contracts + 'what-changed.ts', 'countsTotal', [
+  rule(contracts + 'what-changed.ts', 'countsTotal(counts)', [
     'outcome - counts.activeRuns === (counts.lostMentionQueries + counts.gainedMentionQueries) + (counts.lostCitationQueries + counts.gainedCitationQueries)',
   ]),
-  ...['Asc', 'Desc'].map(order => rule(contracts + 'seo-research-sort.ts', 'compareNullable' + order, [
+  // Sorting reads only the sign. Nulls go last in both directions.
+  ...[['compareNullableAsc(a, b)', '<'], ['compareNullableDesc(a, b)', '>']].map(([signature, before]) => rule(contracts + 'seo-research-sort.ts', signature, [
     '(a === null && b !== null) ? outcome > 0 : true',
     '(a !== null && b === null) ? outcome < 0 : true',
     '(outcome === 0) === (a === b)',
-    `(a !== null && b !== null) ? ((outcome < 0) === (a ${order === 'Asc' ? '<' : '>'} b)) : true`,
-  ])),
-  rule(contracts + 'skills.ts', 'classifySkillFile', [
+    `(a !== null && b !== null) ? ((outcome < 0) === (a ${before} b)) : true`,
+  ], { unique: 'sign' })),
+  rule(contracts + 'skills.ts', 'classifySkillFile(params)', [
     '(outcome === "missing") === (params.installedHash === null || params.installedHash === undefined)',
     '(outcome === "unchanged") === (params.installedHash === params.bundledHash)',
     '(outcome === "stale") === (params.installedHash !== undefined && params.installedHash !== null && params.installedHash !== params.bundledHash && params.installedHash === params.manifestHash)',
     'outcome === "missing" || outcome === "unchanged" || outcome === "stale" || outcome === "edited"',
   ]),
 
-  rule(cli + 'review-webhook-delivery.ts', 'permanentlyRefused', [
+  rule(cli + 'review-webhook-delivery.ts', 'permanentlyRefused(status)', [
     '!outcome === (status < 400 || status >= 500 || status === 408 || status === 425 || status === 429)',
   ]),
-  rule(cli + 'site-audit-root.ts', 'isRedirect', ['outcome === (status >= 300 && status <= 399)']),
-  rule(cli + 'run-telemetry.ts', 'runFailureSite', [
+  rule(cli + 'site-audit-root.ts', 'isRedirect(status)', ['outcome === (status >= 300 && status <= 399)']),
+  rule(cli + 'run-telemetry.ts', 'runFailureSite(providerCallStart, providerCallEnd)', [
     '(outcome === "setup") === (providerCallStart === undefined)',
     '(outcome === "provider_call") === (providerCallStart !== undefined && providerCallEnd === undefined)',
     '(outcome === "finalize") === (providerCallStart !== undefined && providerCallEnd !== undefined)',
   ]),
-  rule(cli + 'notifier.ts', 'healthRank', [
+  rule(cli + 'notifier.ts', 'healthRank(status)', [
     '(outcome === 2) === (status === "fail")',
     '(outcome === 1) === (status === "warn")',
     'outcome === 0 || outcome === 1 || outcome === 2',
   ]),
-  rule(cli + 'provider-execution-gate.ts', 'sharedConcurrency', [
+  rule(cli + 'provider-execution-gate.ts', 'sharedConcurrency(connection, configured)', [
     'connection === "cdp:chatgpt" ? outcome === 1 : outcome === configured',
-  ], { bindings: { ProviderNames } }),
-  rule(cli + 'usage-telemetry.ts', 'statusClass', [
+  ]),
+  rule(cli + 'usage-telemetry.ts', 'statusClass(statusCode)', [
     '(outcome === "5xx") === (statusCode >= 500)',
     '(outcome === "4xx") === (statusCode >= 400 && statusCode < 500)',
     '(outcome === "3xx") === (statusCode >= 300 && statusCode < 400)',
     '(outcome === "2xx") === (statusCode < 300)',
   ]),
-  rule(cli + 'cli-error.ts', 'isMachineFormat', [
+  rule(cli + 'cli-error.ts', 'isMachineFormat(format)', [
     'outcome === (format === "json" || format === "jsonl")',
   ]),
-  rule(cli + 'snapshot-cell.ts', 'citedBase', [
+  rule(cli + 'snapshot-cell.ts', 'citedBase(total, notMeasured)', [
     'notMeasured === undefined ? outcome === total : outcome + notMeasured === total',
   ]),
-  rule(cli + 'site-crawl-graph-layout.ts', 'adaptiveForceAtlasIterations', [
+  rule(cli + 'site-crawl-graph-layout.ts', 'adaptiveForceAtlasIterations(nodeCount, edgeCount)', [
     'outcome === 100 || outcome === 70 || outcome === 40 || outcome === 24 || outcome === 12 || outcome === 6',
     ...[[100, 100, 500], [70, 500, 2500], [40, 2000, 10000], [24, 5000, 20000], [12, 10000, 35000]]
       .map(([iterations, nodes, edges]) => `(outcome >= ${iterations}) === (nodeCount <= ${nodes} && edgeCount <= ${edges})`),
   ]),
 
   // The server, drill-down and summary must agree at both score cutoffs.
-  rule(page, 'scoreTone', bands('score', 70, 40), { id: 'pageScoreTone' }),
-  rule(page, 'scoreStatus', factorBands),
-  rule(audit, 'scoreTone', bands('score', 70, 40), { id: 'auditScoreTone' }),
-  rule(audit, 'scoreTextClass', bands('score', 70, 40, ['text-positive-400', 'text-caution-400', 'text-negative-400'])),
-  rule(audit, 'statusLabel', bands('score', 70, 40, ['Pass', 'Partial', 'Fail'])),
-  rule(web + 'lib/tone-helpers.ts', 'mentionShareTone', bands('percent', 50, 25), { id: 'webMentionShareTone' }),
-  rule(web + 'components/shared/SentimentOverviewMetric.tsx', 'showsFavorableShare', ['outcome === (judged >= 10)'], { constants: ['SENTIMENT_MIN_RATED'] }),
-  rule(web + 'lib/project-scope.ts', 'effectiveQueryWorkspace', [
+  rule(page, 'scoreTone(score)', bands('score', 70, 40), { id: 'pageScoreTone' }),
+  rule(page, 'scoreStatus(score)', factorBands),
+  rule(audit, 'scoreTone(score)', bands('score', 70, 40), { id: 'auditScoreTone' }),
+  rule(audit, 'scoreTextClass(score)', bands('score', 70, 40, ['text-positive-400', 'text-caution-400', 'text-negative-400'])),
+  rule(audit, 'statusLabel(score)', bands('score', 70, 40, ['Pass', 'Partial', 'Fail'])),
+  rule(web + 'lib/tone-helpers.ts', 'mentionShareTone(percent)', bands('percent', 50, 25), { id: 'webMentionShareTone' }),
+  rule(web + 'components/shared/SentimentOverviewMetric.tsx', 'showsFavorableShare(judged)', ['outcome === (judged >= 10)']),
+  rule(web + 'lib/project-scope.ts', 'effectiveQueryWorkspace(requested, canUseResearch)', [
     'canUseResearch ? outcome === requested : outcome !== "research"',
     'requested !== "research" ? outcome === requested : (canUseResearch || outcome === "tracked")',
   ], { strings: ['QueryWorkspace'] }),
-  rule(web + 'components/project/GbpSection.tsx', 'completionTone', [
+  rule(web + 'components/project/GbpSection.tsx', 'completionTone(count, total, emptyTone)', [
     'count === total ? outcome === "positive" : (count === 0 ? outcome === emptyTone : outcome === "caution")',
   ]),
-  rule(web + 'pages/SetupPage.tsx', 'isSuccessfulSetupRun', [
+  rule(web + 'pages/SetupPage.tsx', 'isSuccessfulSetupRun(status, snapshotCount)', [
     'outcome === (snapshotCount >= 1 && (status === "completed" || status === "partial"))',
   ], { strings: ["RunListItemVm['status']"] }),
-  rule(web + 'pages/SetupPage.tsx', 'deriveSetupStep', [
+  rule(web + 'pages/SetupPage.tsx', 'deriveSetupStep(input)', [
     '(outcome === 0) === !input.launchReady',
     '(outcome > 1) === (input.launchReady && input.hasProject)',
     '(outcome > 2) === (input.launchReady && input.hasProject && input.queryCount !== 0)',
