@@ -271,6 +271,9 @@ describe('content routes', () => {
 
     it('ranks the three eligible targets and chooses actions from page and competitor evidence', async () => {
       const { latestRunId } = seedProject(db)
+      // Some engines supply source domains without a captured page URL.
+      db.update(querySnapshots).set({ citedDomains: ['example.com'], rawResponse: null })
+        .where(and(eq(querySnapshots.runId, latestRunId), eq(querySnapshots.citationState, 'cited'))).run()
       const res = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
       expect(res.statusCode).toBe(200)
       const { targets, contextMetrics } = contentTargetsResponseDtoSchema.parse(res.json())

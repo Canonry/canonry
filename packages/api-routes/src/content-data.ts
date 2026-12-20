@@ -715,7 +715,12 @@ function aggregateCandidate(opts: AggregateCandidateOpts): CandidateQuery {
     const state = readCitationState(snap)
     const measured = isCitationStateMeasured(state)
     if (measured) citationBase++
-    if (state === CitationStates.cited) citedCount++
+    // The stored decision includes domains without a captured URL and
+    // rescored ownership. Grounding data alone cannot reconstruct it.
+    if (state === CitationStates.cited) {
+      citedCount++
+      if (isLatestRun) ourCitedInLatestRun = true
+    }
 
     // Older Local rows copied prose domains into source columns. Keep the
     // answer text for mentions, but ignore every unmeasured source field.
@@ -754,7 +759,6 @@ function aggregateCandidate(opts: AggregateCandidateOpts): CandidateQuery {
       const domain = hostOf(g.uri) ?? ''
       if (!domain) continue
       if (findMatchingDomain(domain, opts.ourDomains) || findOwnedUrlPrefix(g.uri, opts.ownedUrlPrefixes)) {
-        if (isLatestRun) ourCitedInLatestRun = true
         recordGroundingHit(ourGroundingTally, g, domain, snap.provider)
         continue
       }
