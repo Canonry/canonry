@@ -5,32 +5,28 @@ import { SourceLink } from '../src/components/shared/SourceLink.js'
 
 afterEach(cleanup)
 
-test('renders a title and full destination, including path, query, and fragment', () => {
-  const url = `https://hotel.example/rooms/${'ocean-view-'.repeat(20)}?arrival=2026-09-28&guests=2#availability`
-  render(<SourceLink url={url} title="Hotel rooms" />)
-  expect(screen.getByText('Hotel rooms')).toBeTruthy()
-  const link = screen.getByRole('link', { name: url })
-  expect(link.textContent).toBe(url)
-  expect(link.getAttribute('href')).toBe(url)
-  expect(link.getAttribute('target')).toBe('_blank')
-  expect(link.getAttribute('rel')).toBe('noopener noreferrer')
-  expect(link.parentElement?.textContent).toBe(`Hotel rooms ${url}`)
-})
+test('shows every recorded source without a duplicate title and links only HTTP(S) destinations', () => {
+  const long = `https://hotel.example/rooms/${'ocean-view-'.repeat(20)}?arrival=2026-09-28&guests=2#availability`
+  const http = 'HTTP://hotel.example/rooms'
+  const suite = 'https://hotel.example/suite'
+  const rooms = 'https://hotel.example/rooms'
+  const unsafe = ['javascript:alert(1)', 'data:text/html,hello', 'mailto:hotel@example.com', '/relative-source', '//hotel.example/rooms']
+  render(<ul>
+    <li><SourceLink url={long} title="Hotel rooms" /></li>
+    <li><SourceLink url={http} /></li>
+    <li><SourceLink url={suite} title="" /></li>
+    <li><SourceLink url={rooms} title={rooms} /></li>
+    {unsafe.map(url => <li key={url}><SourceLink url={url} title="Recorded source" /></li>)}
+  </ul>)
 
-test.each([undefined, '', 'https://hotel.example/rooms'])('shows a URL without a duplicate title when title is %s', title => {
-  render(<SourceLink url="https://hotel.example/rooms" title={title} />)
-  expect(screen.getAllByText('https://hotel.example/rooms')).toHaveLength(1)
-  expect(screen.getAllByRole('link')).toHaveLength(1)
-})
-
-test.each(['javascript:alert(1)', 'data:text/html,hello', 'mailto:hotel@example.com', '/relative-source', '//hotel.example/rooms'])('keeps non-HTTP source %s readable without making it navigable', url => {
-  render(<SourceLink url={url} title="Recorded source" />)
-  expect(screen.getByText('Recorded source')).toBeTruthy()
-  expect(screen.getByText(url)).toBeTruthy()
-  expect(screen.queryByRole('link')).toBeNull()
-})
-
-test('retains HTTP sources and mixed-case schemes', () => {
-  render(<SourceLink url="HTTP://hotel.example/rooms" />)
-  expect(screen.getByRole('link').getAttribute('href')).toBe('HTTP://hotel.example/rooms')
+  expect(screen.getAllByRole('listitem').map(item => item.textContent)).toEqual([
+    `Hotel rooms ${long}`, http, suite, rooms, ...unsafe.map(url => `Recorded source ${url}`),
+  ])
+  const links = screen.getAllByRole('link')
+  expect(links.map(link => link.getAttribute('href'))).toEqual([long, http, suite, rooms])
+  for (const link of links) {
+    expect(link.textContent).toBe(link.getAttribute('href'))
+    expect(link.getAttribute('target')).toBe('_blank')
+    expect(link.getAttribute('rel')).toBe('noopener noreferrer')
+  }
 })
