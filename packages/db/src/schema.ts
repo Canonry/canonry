@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { blob, check, customType, foreignKey, index, integer, primaryKey, real, sqliteTable, sqliteView, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
-import { asRecord, isIndependentRefreshKind } from '@canonry/canonry-contracts'
+import { asRecord, competitorAutoAliasSchema, isIndependentRefreshKind } from '@canonry/canonry-contracts'
 import { parseJsonColumn } from './json.js'
 import type { AgentProviderBackgroundPause, AiReferralEngine, WebAnalyticsSignal, IndexNowSubmissionOutcome, IndexNowSubmissionSource } from '@canonry/canonry-contracts'
 import type { AgentJourneyCorrelationBasis, AgentTrustReason, StoredAgentTrust, CompetitorAutoAlias as StoredCompetitorAutoAlias, CompetitorAutoAliasMode, ConfigSource, ProviderAccountStreak, ProviderBatchRequestOutcome, ProviderBatchStatus, ProviderDispatchMode, ProviderDispatchModesMap, RunProviderFailure, RunSyncSummary, SiteCrawlIssueEvidence, SiteCrawlSiteDto, SnapshotUsage, SocialMonitorPlatform, SocialPlatform, VerificationStatus } from '@canonry/canonry-contracts'
@@ -130,6 +130,19 @@ export const queryTopicMembers = sqliteTable('query_topic_members', {
   }).onDelete('cascade'),
 ])
 
+// Every persisted name must carry evidence, including dates and counts used
+// by empty scans. Keep valid siblings and preserve their extra fields on
+// subsequent writes. Name-only projections belong to identity matchers.
+const autoAliasEvidence = customType<{ data: StoredCompetitorAutoAlias[]; driverData: string }>({
+  dataType: () => 'text',
+  toDriver: value => JSON.stringify(value),
+  fromDriver(value) {
+    const records = parseJsonColumn<unknown>(value, null)
+    if (!Array.isArray(records)) return []
+    return records.filter((entry: unknown): entry is StoredCompetitorAutoAlias => competitorAutoAliasSchema.safeParse(entry).success)
+  },
+})
+
 export const competitors = sqliteTable('competitors', {
   id: text('id').primaryKey(),
   projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
@@ -150,7 +163,7 @@ export const competitors = sqliteTable('competitors', {
    * `competitor_auto_aliases` mode is `apply`, or an explicit apply-now), and
    * pruned by the shared competitor writer and the block route.
    */
-  autoAliases: text('auto_aliases', { mode: 'json' }).$type<StoredCompetitorAutoAlias[]>().notNull().default([]),
+  autoAliases: autoAliasEvidence('auto_aliases').notNull().default([]),
   /**
    * Names the operator blocked from auto-detection, never auto-applied again
    * until unblocked. They outlive the row: removing the competitor keeps them
@@ -187,7 +200,7 @@ export const marketCompetitorNames = sqliteTable('market_competitor_names', {
   /** `normalizeCompetitorDomain` (registrable) form. */
   domain: text('domain').notNull(),
   /** Detected names with their evidence (`CompetitorAutoAlias` in contracts), as on `competitors.auto_aliases`. */
-  autoAliases: text('auto_aliases', { mode: 'json' }).$type<StoredCompetitorAutoAlias[]>().notNull().default([]),
+  autoAliases: autoAliasEvidence('auto_aliases').notNull().default([]),
   /** Names the operator blocked from auto-detection for this competitor. */
   blockedAliases: text('blocked_aliases', { mode: 'json' }).$type<string[]>().notNull().default([]),
   createdAt: text('created_at').notNull(),

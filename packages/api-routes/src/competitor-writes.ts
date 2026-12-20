@@ -260,7 +260,6 @@ export function readStoredCompetitors(db: Pick<DatabaseClient, 'select'>, projec
     .where(eq(competitors.projectId, projectId))
     .orderBy(competitors.domain)
     .all()
-    .map(row => ({ ...row, autoAliases: storedAutoAliasRecords(row.autoAliases) }))
 }
 
 /** Every stored row that is the competitor `domain` names, in any spelling. */

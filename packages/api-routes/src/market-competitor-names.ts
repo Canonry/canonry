@@ -6,7 +6,6 @@ import {
   normalizeCompetitorAliases,
   normalizeCompetitorDomain,
   planCompetitorAutoAliases,
-  storedAutoAliasRecords,
   type CompetitorAutoAlias,
   type CompetitorDto,
 } from '@canonry/canonry-contracts'
@@ -76,7 +75,6 @@ type StoredMarketNames = typeof marketCompetitorNames.$inferSelect
 
 function readStoredMarketNames(db: Reader, projectId: string): StoredMarketNames[] {
   return db.select().from(marketCompetitorNames).where(eq(marketCompetitorNames.projectId, projectId)).all()
-    .map(row => ({ ...row, autoAliases: storedAutoAliasRecords(row.autoAliases) }))
 }
 
 /**
