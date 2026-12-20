@@ -9,7 +9,7 @@
     "canonry (sandbox)": {"files": 31, "tests": 305, "isolatedFiles": 31, "cpuSeconds": 33.52},
     "canonry (shared)": {"files": 331, "tests": 3669, "isolatedFiles": 0, "cpuSeconds": 65.81},
     "config": {"files": 6, "tests": 26, "isolatedFiles": 0, "cpuSeconds": 1.99},
-    "contracts": {"files": 151, "tests": 2350, "isolatedFiles": 0, "cpuSeconds": 4.56},
+    "contracts": {"files": 151, "tests": 2291, "isolatedFiles": 0, "cpuSeconds": 4.56},
     "db": {"files": 68, "tests": 262, "isolatedFiles": 0, "cpuSeconds": 29.58},
     "integration-bing": {"files": 3, "tests": 59, "isolatedFiles": 0, "cpuSeconds": 1.22},
     "integration-cloud-run": {"files": 1, "tests": 5, "isolatedFiles": 0, "cpuSeconds": 0.40},
