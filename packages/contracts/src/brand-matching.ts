@@ -86,31 +86,45 @@ const RAISED_RUN = new RegExp(`[${RAISED}][${RAISED}\\p{M}]*`, 'gu')
 const AFTER_LETTER_OR_DIGIT = /(?<=[\p{L}\p{N}]\p{M}*)/uy
 
 /**
- * A cheap first look, over UTF-16 code units: true for every text holding a
- * raised character, and for some that hold none (an emoji shares the first
- * half of `🅪`'s pair). It runs over every answer, and one short class reads
- * a text several times faster than the exact pattern, which needs Unicode
- * mode.
+ * Set before each raised run `compatibilityForm` sets apart, so the run
+ * stands apart and `wordRunsWithJoiners` can keep it on its written word.
+ * U+FDD0 is a noncharacter, which no text means to hold. The segmenter
+ * breaks words at it; NFKC, the accent fold and case mapping keep it; and
+ * case mapping reads it as the end of a word. A `^` would not: `ΟΔΟΣ^TM`
+ * lowercases its `Σ` as a letter inside a word (`σ`), while the word `ΟΔΟΣ`
+ * on its own ends in `ς`, so two readers that lowercase differently would
+ * disagree.
  */
-const MAY_HOLD_RAISED = /[\u00B2\u00B3\u00B9\u02B0-\u02E4\u1D2C-\u1DBF\u2070-\u207F\u2120\u2122\u2C7D\uA770-\uAB69\uD801\uD83C]/
+const RAISED_WORD = '\uFDD0'
+
+/** Written for a U+FDD0 the text holds itself (the same breaks and case), so only `compatibilityForm` marks a raised word. */
+const NOT_RAISED_WORD = '\uFDD1'
 
 /**
- * NFKC, with a `^` before each run of raised characters that follows a
- * letter or digit, the way plain text writes a superscript (`x^2`). NFKC
- * alone writes the run on the line, glued to the word before it (`UPS™` is
- * `UPSTM`, `Kia¹` is `Kia1`). Set apart, the run is a word of its own and
- * the name before it is whole. Every letter and digit stays where it was,
- * so a name's key keeps its letters (`brandKeyFromText` joins the words):
- * `Steady™` is still `steadytm`, and `Vexlo²` is still `vexlo2`. After
- * anything else (a space, `_`, punctuation) a run is already apart from the
- * word before it, and a `^` there could only change how the segmenter reads
- * the punctuation.
+ * A cheap first look, over UTF-16 code units: true for every text holding a
+ * raised character or U+FDD0, and for some that hold neither (an emoji
+ * shares the first half of `🅪`'s pair). It runs over every answer, and one
+ * short class reads a text several times faster than the exact pattern,
+ * which needs Unicode mode.
+ */
+const MAY_HOLD_RAISED = /[\u00B2\u00B3\u00B9\u02B0-\u02E4\u1D2C-\u1DBF\u2070-\u207F\u2120\u2122\u2C7D\uA770-\uAB69\uD801\uD83C\uFDD0]/
+
+/**
+ * NFKC, with `RAISED_WORD` before each run of raised characters that
+ * follows a letter or digit. NFKC alone writes the run on the line, glued
+ * to the word before it (`UPS™` is `UPSTM`, `Kia¹` is `Kia1`). Set apart,
+ * the run is a word of its own and the name before it is whole. Every
+ * letter and digit stays where it was, so a name's key keeps its letters
+ * (`brandKeyFromText` joins the words): `Steady™` is still `steadytm`, and
+ * `Vexlo²` is still `vexlo2`. After anything else (a space, `_`,
+ * punctuation) a run is already apart from the word before it.
  */
 function compatibilityForm(value: string): string {
   if (!MAY_HOLD_RAISED.test(value)) return value.normalize('NFKC')
-  const apart = value.replace(RAISED_RUN, (run: string, at: number) => {
+  const text = value.replaceAll(RAISED_WORD, NOT_RAISED_WORD)
+  const apart = text.replace(RAISED_RUN, (run: string, at: number) => {
     AFTER_LETTER_OR_DIGIT.lastIndex = at
-    return AFTER_LETTER_OR_DIGIT.test(value) ? `^${run}` : run
+    return AFTER_LETTER_OR_DIGIT.test(text) ? RAISED_WORD + run : run
   })
   return apart.normalize('NFKC')
 }
@@ -309,20 +323,23 @@ const INNER_APOSTROPHE = /^['‘’]$/
 
 /**
  * The word runs of an already-normalized string (exactly `wordsOfNormalized`'s
- * runs, so matching sees the same words), each with the apostrophe that joins
- * it to the run before it inside one written word, or null. `Joe's` is the
- * runs `Joe` and `s`, the second joined by `'`.
+ * runs, so matching sees the same words), each with what joins it to the
+ * run before it inside one written word, or null: the apostrophe of `Joe's`
+ * (the runs `Joe` and `s`, the second joined by `'`), or nothing for a
+ * raised run, so `Steady™` is written `SteadyTM`, as NFKC writes it.
  */
 function wordRunsWithJoiners(normalized: string): { runs: string[]; joiners: (string | null)[] } {
   const runs: string[] = []
   const joiners: (string | null)[] = []
   for (const segment of WORD_SEGMENTER.segment(normalized)) {
     if (!segment.isWordLike) continue
+    const afterRaisedMark = segment.index > 0 && normalized[segment.index - 1] === RAISED_WORD
     let previousEnd = -1
     for (const match of segment.segment.matchAll(WORD_RUNS)) {
+      const opensRaised = previousEnd === -1 && afterRaisedMark
       const between = previousEnd === -1 ? '' : segment.segment.slice(previousEnd, match.index)
+      joiners.push(opensRaised && runs.length > 0 ? '' : previousEnd !== -1 && INNER_APOSTROPHE.test(between) ? between : null)
       runs.push(match[0])
-      joiners.push(previousEnd !== -1 && INNER_APOSTROPHE.test(between) ? between : null)
       previousEnd = match.index + match[0].length
     }
   }
@@ -339,7 +356,8 @@ function wordRunsWithJoiners(normalized: string): { runs: string[]; joiners: (st
  * A possessive or contraction clitic stays part of the word it is written
  * on: `Joe's Spokes` is the words `Joe's` and `Spokes`, never `Joe`, `s` and
  * `Spokes`, so a reader judging capitalization never mistakes the clitic for
- * a lowercase word.
+ * a lowercase word. A raised mark stays on its word the same way
+ * (`Vexloᵖʳᵒ` is the one word `Vexlopro`).
  */
 export function aliasOccurrencesAsWritten(
   matcher: BrandAliasMatcher,
@@ -353,7 +371,7 @@ export function aliasOccurrencesAsWritten(
     const words: string[] = []
     for (let at = start; at <= end; at++) {
       const joiner = joiners[at]
-      if (at > start && joiner) words[words.length - 1] += joiner + runs[at]!
+      if (at > start && typeof joiner === 'string') words[words.length - 1] += joiner + runs[at]!
       else words.push(runs[at]!)
     }
     return words
