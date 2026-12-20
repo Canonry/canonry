@@ -6,9 +6,10 @@ lemma SlotIdentity(a: (string,string), b: (string,string))
 {}
 
 lemma SlotEvidence(expected: set<(string,string)>, rows: seq<(string,string)>)
-  ensures var r := SlotFold(expected, rows);
-    r.0 == (set k | k in expected && k.0 != "" && k in rows)
-  ensures SlotFold(expected, rows).1 <==> exists i | 0 <= i < |rows| :: rows[i].0 == ""
+  ensures SlotFold(expected, rows) == (set k | k in expected && k.0 != "" && k in rows)
+  ensures |SlotFold(expected, rows)| <= |rows|
+  ensures !RejectedSlots(rows, SlotFold(expected, rows)) <==>
+    (forall i | 0 <= i < |rows| :: rows[i] in expected && rows[i].0 != "" && rows[i] !in rows[..i])
   decreases |rows|
 {
   reveal SlotFold();
@@ -19,21 +20,22 @@ lemma SlotEvidence(expected: set<(string,string)>, rows: seq<(string,string)>)
     SlotIdentity(row, row);
     assert rows == rows[..n] + [row];
     assert forall k :: (k in rows <==> k in rows[..n] || k == row);
-    if row.0 == "" { assert rows[n].0 == ""; }
+    assert forall i | 0 <= i < n :: rows[..n][..i] == rows[..i];
+    var prev := SlotFold(expected, rows[..n]);
+    if row !in prev { assert |prev + {row}| == |prev| + 1; }
   }
 }
 
 lemma SlotPartition(expected: set<(string,string)>, rows: seq<(string,string)>)
   ensures var r := SlotFold(expected, rows);
-    |r.0| + |MissingSlots(expected, r.0)| == |expected|
+    |r| + |MissingSlots(expected, r)| == |expected|
   ensures var r := SlotFold(expected, rows);
-    (MissingSlots(expected, r.0) == {} && !r.1) <==>
-      (expected <= (set k | k in rows) && forall k | k in rows :: k.0 != "")
+    (MissingSlots(expected, r) == {} && !RejectedSlots(rows, r)) <==>
+      (|expected| == |rows| && forall k | k in expected :: k.0 != "" && k in rows)
 {
   SlotEvidence(expected, rows);
   var r := SlotFold(expected, rows);
-  var missing := MissingSlots(expected, r.0);
-  assert r.0 !! missing;
-  assert r.0 + missing == expected;
-  assert r.1 <==> exists k | k in rows :: k.0 == "";
+  var missing := MissingSlots(expected, r);
+  assert r !! missing;
+  assert r + missing == expected;
 }

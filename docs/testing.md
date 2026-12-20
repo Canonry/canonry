@@ -195,8 +195,9 @@ and percentage rounding are covered in JavaScript.
 
 The [measurement proofs](../scripts/proofs/slots.dfy) check slot identity
 after normalization. For any valid manifest and any sequence of snapshot
-keys, recorded and missing slots partition the manifest. Duplicate answers
-cannot mask a missing slot. An unbound row disqualifies a planned run.
+keys, recorded and missing slots partition the manifest. A complete planned
+run has exactly one row per expected key. A duplicate, unexpected key or
+unbound row disqualifies it even if every expected key is present.
 These checks trust standard string normalization, JSON tuples and Map/Set
 semantics. SQLite reads, damaged manifests and fill jobs keep runtime tests.
 

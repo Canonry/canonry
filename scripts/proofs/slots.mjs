@@ -10,6 +10,7 @@ import { call, declaration, method, name } from './syntax.mjs'
 export const slotRules = [
   { file: 'packages/contracts/src/measurement-service.ts', name: 'measurementSlotKey' },
   { file: 'packages/api-routes/src/measurement-run-completeness.ts', name: 'slotState' },
+  { file: 'packages/api-routes/src/measurement-run-completeness.ts', name: 'recordedMeasurementSlots' },
 ]
 
 function source(fn, params) {
@@ -73,12 +74,17 @@ function membership(node) {
   })
 }
 
-function fold(fn) {
+function fold(fn, helper) {
   const body = source(fn, ['manifest', 'rows'])
-  assert.equal(body.length, 6)
-  const [map, load, set, flag, scan, result] = body
+  assert.equal(body.length, 4)
+  const [map, load, capture, result] = body
   collection(map, 'expected', 'Map')
   assert.ok(ts.isTryStatement(load) && !load.finallyBlock && load.catchClause && load.tryBlock.statements.length === 1)
+  const failed = load.catchClause.block.statements
+  assert.ok(failed.length === 1 && ts.isReturnStatement(failed[0]) && ts.isObjectLiteralExpression(failed[0].expression))
+  assert.deepEqual(failed[0].expression.properties.map(p => p.getText()), [
+    'planned: true', 'readable: false', 'expected: []', 'missing: []', 'executed: 0', 'hasUnboundSnapshot: false',
+  ])
   const [build] = load.tryBlock.statements
   const init = loop(build, 'slot')
   assert.equal(build.expression.getText(), 'parseMeasurementRunManifestV1(manifest).expectedSlots')
@@ -92,8 +98,14 @@ function fold(fn) {
   assert.deepEqual(entry.properties.map(p => p.getText()), [
     'executionId: slot.executionId', 'provider', 'requestedModel: slot.requestedModel ?? null',
   ])
+  const [local, collect] = declaration(capture)
+  assert.equal(local, 'recorded')
+  assert.deepEqual(call(collect, 'recordedMeasurementSlots', 2).map(name), ['expected', 'rows'])
+  const reduction = source(helper, ['expected', 'rows'])
+  assert.equal(reduction.length, 3)
+  const [set, scan, finish] = reduction
+  assert.ok(ts.isReturnStatement(finish) && name(finish.expression) === local)
   collection(set, 'recorded', 'Set')
-  assert.equal(flag.getText(), 'let hasUnboundSnapshot = false')
   const statements = loop(scan, 'row')
   assert.equal(name(scan.expression), 'rows')
   assert.equal(statements.length, 4)
@@ -101,12 +113,11 @@ function fold(fn) {
   const [id, trimmed] = declaration(execution)
   assert.equal(id, 'executionId')
   assert.equal(trimmed.getText(), 'row.executionId?.trim()')
-  assert.ok(ts.isIfStatement(skip) && !skip.elseStatement && ts.isBlock(skip.thenStatement))
+  assert.ok(ts.isIfStatement(skip) && !skip.elseStatement && ts.isContinueStatement(skip.thenStatement) && !skip.thenStatement.label)
   const unbound = negate(skip.expression, e => {
     assert.equal(name(e), id)
     return 'row.0 != ""'
   })
-  assert.deepEqual(skip.thenStatement.statements.map(s => s.getText()), ['hasUnboundSnapshot = true', 'continue'])
   const [key, encoded] = declaration(slot)
   assert.equal(key, 'key')
   assert.deepEqual(call(encoded, 'measurementSlotKey', 2).map(arg => arg.getText()), [id, 'row.provider'])
@@ -117,9 +128,16 @@ function fold(fn) {
   const fields = result.expression.properties
   assert.equal(fields.length, 6)
   const [planned, readable, expected, missing, executed, unboundFlag] = fields
-  assert.deepEqual([planned, readable, expected, executed, unboundFlag].map(e => e.getText()), [
-    'planned: true', 'readable: true', 'expected: [...expected.values()]', 'executed: recorded.size', 'hasUnboundSnapshot',
+  assert.deepEqual([planned, readable, expected, executed].map(e => e.getText()), [
+    'planned: true', 'readable: true', 'expected: [...expected.values()]', 'executed: recorded.size',
   ])
+  assert.ok(ts.isPropertyAssignment(unboundFlag) && name(unboundFlag.name) === 'hasUnboundSnapshot')
+  const comparison = unboundFlag.initializer
+  assert.ok(ts.isBinaryExpression(comparison))
+  assert.equal(comparison.left.getText(), 'rows.length')
+  assert.equal(comparison.right.getText(), 'recorded.size')
+  const op = { '===': '==', '!==': '!=' }[comparison.operatorToken.getText()]
+  assert.ok(op)
   assert.ok(ts.isPropertyAssignment(missing) && name(missing.name) === 'missing')
   const filter = missing.initializer
   assert.ok(ts.isCallExpression(filter) && !filter.questionDotToken && filter.arguments.length === 1)
@@ -136,16 +154,20 @@ function fold(fn) {
     return 'key in recorded'
   })
   return `
-opaque function SlotFold(expected: set<(string,string)>, rows: seq<(string,string)>): (set<(string,string)>,bool)
+opaque function SlotFold(expected: set<(string,string)>, rows: seq<(string,string)>): set<(string,string)>
   decreases |rows|
 {
-  if |rows| == 0 then ({}, false) else
+  if |rows| == 0 then {} else
   var row := rows[|rows|-1];
   var prior := SlotFold(expected, rows[..|rows|-1]);
   var key := FrozenSlot(row.0, row.1);
-  if ${unbound} then (prior.0, true)
-  else if ${membership(record.expression)} then (prior.0 + {key}, prior.1)
+  if ${unbound} then prior
+  else if ${membership(record.expression)} then prior + {key}
   else prior
+}
+
+function RejectedSlots(rows: seq<(string,string)>, recorded: set<(string,string)>): bool {
+  |rows| ${op} |recorded|
 }
 
 function MissingSlots(expected: set<(string,string)>, recorded: set<(string,string)>): set<(string,string)> {
@@ -156,7 +178,7 @@ function MissingSlots(expected: set<(string,string)>, recorded: set<(string,stri
 
 export function slotProof() {
   let out = ''
-  for (const { tree, rule } of proofSources(slotRules)) {
+  for (const { tree, rule } of proofSources(slotRules.slice(0, 2))) {
     const matches = tree.statements.filter(s => ts.isFunctionDeclaration(s) && s.name?.text === rule.name)
     assert.equal(matches.length, 1, rule.name)
     if (rule.name === 'measurementSlotKey') out += projection(matches[0])
@@ -169,7 +191,21 @@ export function slotProof() {
         return name(s.name)
       })
       assert.ok(names.includes('measurementSlotKey') && names.includes('parseMeasurementRunManifestV1'))
-      out += fold(matches[0])
+      const readers = tree.statements.filter(s => ts.isFunctionDeclaration(s) && s.name?.text === 'completeness')
+      assert.equal(readers.length, 1)
+      const decisions = source(readers[0], ['state'])
+      assert.ok(decisions.length === 1 && ts.isReturnStatement(decisions[0]) && ts.isObjectLiteralExpression(decisions[0].expression))
+      const fields = decisions[0].expression.properties
+      assert.ok(fields.length === 4 && ts.isPropertyAssignment(fields[3]) && name(fields[3].name) === 'complete')
+      assert.deepEqual(fields.slice(0, 3).map(p => p.getText()), [
+        'planned: state.planned', 'executed: state.executed', 'expected: state.expected.length',
+      ])
+      assert.deepEqual(call(fields[3].initializer, 'isCompleteMeasurement', 4).map(arg => arg.getText()), [
+        'state.planned', 'state.readable', 'state.missing.length', 'state.hasUnboundSnapshot',
+      ])
+      const helpers = tree.statements.filter(s => ts.isFunctionDeclaration(s) && s.name?.text === slotRules[2].name)
+      assert.equal(helpers.length, 1)
+      out += fold(matches[0], helpers[0])
     }
   }
   return out + readFileSync(new URL('./slots.dfy', import.meta.url), 'utf8')
