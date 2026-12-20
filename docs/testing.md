@@ -260,6 +260,13 @@ require safe integer inputs and **every** prefix sum to stay safe. Fractional
 totals retain JS rounding. Test the actual selection of rows, missing data
 and publication of results at their owners.
 
+The [index contracts](../scripts/proofs/index-contracts.mjs) bind the source,
+key and projected field to each named lookup, count or ordered list.
+[The proof](../scripts/proofs/indexes.dfy) establishes membership, distinct
+cardinality, first appearance order and the last value for duplicate keys
+under JS `SameValueZero` equality. It does not establish that a source has
+unique keys or that a last-write policy suits every report.
+
 The [response size check](../scripts/proofs/stream-size.mjs) counts bytes in
 chunks returned by the JSON and event stream readers, including framing and
 partial UTF-8 data on interrupted streams. The read limit is 8 MiB. Raw data
@@ -291,7 +298,12 @@ The [HTTP catalog check](../scripts/proofs/catalog.mjs) enumerates every
 OpenAPI operation, checks its SDK method and route template (excluding event
 streams), and verifies that overlapping templates agree on access. It assumes
 a parameter occupies exactly one nonempty segment. The [client check](../scripts/proofs/client.mjs)
-follows positional arguments into the primary SDK callback. The [MCP check](../scripts/proofs/mcp.mjs)
+follows positional arguments into the primary SDK callback. The
+[input checks](../scripts/proofs/client-inputs.mjs) also follow body, query
+and header bindings, including optional fields and their guards. The
+[dashboard checks](../scripts/proofs/web-client.mjs) bind `invokeWeb`
+callers to HTTP operations, URL parameters and selected payload fields.
+They assume ordinary typed data and successful parsing. The [MCP check](../scripts/proofs/mcp.mjs)
 links direct calls to those methods, the declared operations and the input
 fields for project and resource IDs. It checks the visibility preflight
 separately and verifies that deprecated aliases reuse their canonical handler.
@@ -342,6 +354,13 @@ queries for query-day selection, legacy fallback, aggregation operands,
 ordering and page boundaries. They assume canonical dates, SQLite binary
 order and integer pagination. SQL rounding, returned rows and response
 mapping stay covered by stored-data checks.
+
+The [transaction check](../scripts/proofs/transactions.mjs) follows direct
+SQLite calls and their callback arguments. It checks for suspension,
+deferred work, promises and escaped handles in the supported call shapes.
+It trusts static types, synchronous helpers and plain row data. Indirect
+dispatch, helper side effects, persistence and rollback still need runtime
+coverage.
 
 The [WordPress checks](../scripts/proofs/wordpress.mjs) parse the plugin with
 `php-parser` and follow the inputs to its SQL, row projection and cursor.

@@ -2,10 +2,11 @@
 // a literal or a parameter. Unification decides intersection for all values
 // of single-segment parameters, without sampling project names or IDs.
 import assert from 'node:assert/strict'
-import { buildOpenApiDocument } from '../../packages/api-routes/src/openapi.ts'
+import { document } from './document.mjs'
 import * as sdk from '../../packages/api-client-generated/src/generated/sdk.gen.ts'
 import { verifyClient } from './client.mjs'
 import { cacheBindings } from './sdk-cache.mjs'
+import { webBindings } from './web-client.mjs'
 import { verifyMcp } from './mcp.mjs'
 import {
   LIVE_READ_OPERATIONS, READ_SEMANTIC_OPERATIONS, STORED_READ_OPERATIONS, WRITE_OPERATIONS,
@@ -44,7 +45,7 @@ export function verifyCatalog() {
   const operations = new Map()
   const methods = new Map()
   const ids = new Set()
-  const { paths } = buildOpenApiDocument({ includeCanonryLocal: true })
+  const { paths } = document
   for (const [path, routes] of Object.entries(paths)) {
     const { parts, params } = parse(path)
     for (const [verb, route] of Object.entries(routes)) {
@@ -93,7 +94,9 @@ export function verifyCatalog() {
   console.log(`[prove] Checked ${operations.size} HTTP operations and ${methods.size} SDK bindings`)
   const cache = cacheBindings(methods)
   console.log(`[prove] Checked ${cache.length} generated query and mutation bindings`)
-  const { clients } = verifyClient(methods)
+  const { clients, callbacks } = verifyClient(methods)
+  const web = webBindings(methods)
+  console.log(`[prove] Checked ${callbacks.length} client payload bindings and ${web.length} dashboard bindings`)
   const handlers = verifyMcp(clients)
   console.log(`[prove] Checked path bindings for ${clients.size} client methods and ${handlers.size} MCP handlers`)
 }

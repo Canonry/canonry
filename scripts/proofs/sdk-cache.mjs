@@ -5,7 +5,7 @@
 // Authentication context, cache lifetime and transport are external.
 import assert from 'node:assert/strict'
 import * as ts from 'typescript/ast'
-import { buildOpenApiDocument } from '../../packages/api-routes/src/openapi.ts'
+import { document } from './document.mjs'
 import * as helpers from '../../packages/api-client-generated/src/generated/@tanstack/react-query.gen.ts'
 import * as exported from '../../packages/api-client-generated/src/react-query.ts'
 import { verifyClient } from './client.mjs'
@@ -223,7 +223,7 @@ function pagination(path, route) {
 
 export function cacheBindings(operations = verifyClient().operations) {
   const sites = []
-  const { paths } = buildOpenApiDocument({ includeCanonryLocal: true })
+  const { paths } = document
   for (const { tree } of proofSources([{ file }])) {
     const symbols = declarations(tree)
     const imports = new Map()

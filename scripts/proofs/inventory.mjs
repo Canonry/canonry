@@ -32,6 +32,9 @@ import { rivalRules } from './rivals.mjs'
 import { rules } from './rules.mjs'
 import { slotRules } from './slots.mjs'
 import { rawStorage } from './stream-size.mjs'
+import { webBindings } from './web-client.mjs'
+import { transactionSites } from './transactions.mjs'
+import { indexSites } from './index-sites.mjs'
 import { sumSites } from './sum-sites.mjs'
 import { transitionRules } from './transitions.mjs'
 import { schemaProof } from './relations.mjs'
@@ -40,6 +43,7 @@ import { wordpressWindowRules } from './wordpress-window.mjs'
 import { wordpressClaims } from './wordpress.mjs'
 import { translate } from './translate.mjs'
 
+process.env.GOMAXPROCS ??= '2'
 const registered = new Map()
 function register(list, model) {
   for (const { file, name, derive } of list) {
@@ -86,9 +90,12 @@ register([
 
 // Bind the extracted methods and anonymous handlers to the exact nodes in
 // this checkout. An unrelated callback on the same line must stay unmarked.
-const { clients, operations } = verifyClient()
+const { clients, operations, callbacks } = verifyClient()
 const bindings = new Map()
-for (const [model, sites] of [['sdk-cache', cacheBindings(operations)], ['schema', schemaProof().sites]]) {
+for (const [model, sites] of [
+  ['sdk-cache', cacheBindings(operations)], ['schema', schemaProof().sites], ['client-inputs', callbacks],
+  ['web-request', webBindings(operations)], ['transaction', transactionSites()],
+]) {
   for (const { file, start } of sites) {
     const key = file + '#' + start
     assert.ok(!bindings.has(key), 'Duplicate binding ' + key)
@@ -97,7 +104,7 @@ for (const [model, sites] of [['sdk-cache', cacheBindings(operations)], ['schema
 }
 const comparisons = new Map(lexicalSites().map(({ file, start, keys }) => [file + '#' + start, keys]))
 const folds = new Map()
-for (const [model, sites] of [['sum', sumSites()], ['count', countSites()]]) {
+for (const [model, sites] of [['sum', sumSites()], ['count', countSites()], ['index', indexSites()]]) {
   for (const { file, start, ...fields } of sites) {
     const key = file + '#' + start
     assert.ok(!folds.has(key), 'Duplicate fold in ' + file)
@@ -173,7 +180,7 @@ try {
 }
 assert.deepEqual([...registered.keys()], [], 'Missing registered function bodies')
 assert.equal(clients.size + handlers.size + operations.size, 0, 'Missing registered dispatch bodies')
-assert.equal(bindings.size, 0, 'Missing SDK or schema bindings')
+assert.equal(bindings.size, 0, 'Missing client or database bindings')
 assert.equal(comparisons.size, 0, 'Missing registered sort callbacks')
 assert.equal(folds.size, 0, 'Missing registered array folds')
 const bodies = files.flatMap(file => file.bodies ?? [])

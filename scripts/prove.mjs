@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { availableParallelism, tmpdir } from 'node:os'
+import { availableParallelism, tmpdir, totalmem } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { schemaProof } from './proofs/relations.mjs'
@@ -43,6 +43,8 @@ import { proveEquivalences } from './proofs/smt.mjs'
 import { rules } from './proofs/rules.mjs'
 import { streakProof } from './proofs/streak.mjs'
 import { streamSizeProof } from './proofs/stream-size.mjs'
+import { indexSites } from './proofs/index-sites.mjs'
+import { transactionSites } from './proofs/transactions.mjs'
 import { sumSites } from './proofs/sum-sites.mjs'
 import { sweepOrderClaims } from './proofs/sweep-order.mjs'
 import { trafficCursorClaims } from './proofs/traffic-cursors.mjs'
@@ -51,6 +53,9 @@ import { trafficPathClaims } from './proofs/traffic-paths.mjs'
 import { wordpressWindowProof, wordpressWindowLemmas } from './proofs/wordpress-window.mjs'
 import { wordpressClaims } from './proofs/wordpress.mjs'
 import { translate } from './proofs/translate.mjs'
+
+// Bound TypeScript's native workers when this runs beside lint and typecheck.
+process.env.GOMAXPROCS ??= '2'
 
 const obligations = new Map(rules.map(({ name, id = name, ensures }) => [id, ensures.length]))
 assert.ok(obligations.size, 'Empty proof registry')
@@ -89,15 +94,18 @@ async function proveHistories(cwd) {
   const lexical = lexicalProof()
   const sums = sumSites()
   const counts = countSites()
-  assert.ok(sums.length && counts.length, 'Missing production folds')
-  console.log(`[prove] ${sums.length} sum projections and ${counts.length} filter counts`)
+  const indexes = indexSites()
+  assert.ok(sums.length && counts.length && indexes.length, 'Missing production folds')
+  console.log(`[prove] ${sums.length} sum projections, ${counts.length} filter counts and ${indexes.length} business indexes`)
   const histories = [
+    readFileSync(new URL('./proofs/indexes.dfy', import.meta.url), 'utf8'),
     readFileSync(new URL('./proofs/array-folds.dfy', import.meta.url), 'utf8'),
     streamSizeProof(), planPresenceProof(), attributionProof(), modelEvidenceProof(),
     aggregationProof(), healthProof(), lexical.program, wordpressWindowProof(), locationHistoryProof(), metricsProof(), modelHistoryProof(),
     mentionProof(), movementProof(), providerTotalsProof(), slotProof(), streakProof(), transitionProof(), rivalProof(),
   ].join('\n')
   const inductive = [
+    'IndexMembership', 'IndexCardinality', 'IndexFirstAppearance',
     'OrderedReduction<T>', 'ProjectionAppend', 'ExactReduction', 'FilteredLength', 'StreamByteLimits', 'PlanPresence',
     'CitationHistories', 'IndependentSignals', 'QueryHistories', 'ConsecutiveRuns', 'RunReduction', 'AppendGapRow', 'GapRows', 'GapPublication', 'DuplicateAnswers', 'QueryTotals', 'MapReduction', 'GaugeInputs',
     'HealthPairCounts', 'HealthPartition', 'HealthProviderTotals', 'HealthRates', 'HealthTrends',
@@ -128,7 +136,27 @@ async function proveHistories(cwd) {
     assert.equal(header.match(/^ +ensures /gm)?.length, count, name)
   }
   assert.doesNotMatch(proof, /\b(?:assume|axiom|requires)\b|:verify\s+false/)
-  await run(verifier, ['verify', '--cores', String(Math.min(2, cores)), '--verification-time-limit', '30', 'rules.dfy'], cwd)
+  const verify = () => run(verifier, ['verify', '--cores', String(Math.min(2, cores)), '--verification-time-limit', '30', 'rules.dfy'], cwd)
+  // The type checker needs a full program. Only overlap its peak heap
+  // with Dafny on the same large hosts that run verify checks in parallel.
+  const overlap = cores >= 8 && (process.constrainedMemory() || totalmem()) >= 24 * 1024 ** 3
+  if (overlap) {
+    const solver = verify()
+    try {
+      verifyTransactions()
+    } finally {
+      await solver
+    }
+  } else {
+    verifyTransactions()
+    await verify()
+  }
+}
+
+function verifyTransactions() {
+  const sites = transactionSites()
+  assert.ok(sites.length, 'Missing SQLite transaction callbacks')
+  console.log(`[prove] Checked ${sites.length} synchronous transaction callbacks`)
 }
 
 // A single standalone Z3 process can run alongside LemmaScript and up to
