@@ -32,7 +32,7 @@ function countGaps(queries: ReadonlyMap<string, GapEvidence>): number {
 }
 
 /**
- * Computes the "Gap Queries" score gauge — tracked queries where a competitor
+ * Computes the "Citation Gaps" score gauge — tracked queries where a competitor
  * is cited but the project is not. A query counts as a gap when:
  *   1. No snapshot for that query has citationState='cited' for the project
  *   2. At least one snapshot cites a tracked competitor in source evidence
@@ -53,7 +53,7 @@ export function buildGapQueryScore(
 
   if (snapshots.length === 0) {
     return {
-      label: 'Gap Queries',
+      label: 'Citation Gaps',
       value: 'No data',
       delta: 'Run a sweep first',
       tone: 'neutral',
@@ -85,7 +85,7 @@ export function buildGapQueryScore(
 
   const totalCount = byQuery.size
   const gapCount = countGaps(byQuery)
-  const gapQueryLabel = gapCount === 1 ? 'query' : 'queries'
+  const gapPhrase = gapCount === 1 ? 'query currently cites' : 'queries currently cite'
 
   return {
     label: 'Citation Gaps',
@@ -93,7 +93,7 @@ export function buildGapQueryScore(
     delta: `${gapCount} of ${totalCount} ${totalCount === 1 ? 'query' : 'queries'}`,
     tone: gapTone(gapCount, totalCount),
     description: gapCount > 0
-      ? `${gapCount} tracked ${gapQueryLabel} currently cite competitors without citing your domain.`
+      ? `${gapCount} tracked ${gapPhrase} competitors without citing your domain.`
       : 'No competitive citation gaps detected in the latest visibility run.',
     tooltip,
     trend: [],
@@ -138,7 +138,7 @@ export function buildMentionGapScore(
 
   const totalCount = byQuery.size
   const gapCount = countGaps(byQuery)
-  const gapQueryLabel = gapCount === 1 ? 'query' : 'queries'
+  const gapPhrase = gapCount === 1 ? 'query mentions' : 'queries mention'
 
   return {
     label: 'Mention Gaps',
@@ -146,7 +146,7 @@ export function buildMentionGapScore(
     delta: `${gapCount} of ${totalCount} ${totalCount === 1 ? 'query' : 'queries'}`,
     tone: gapTone(gapCount, totalCount),
     description: gapCount > 0
-      ? `${gapCount} tracked ${gapQueryLabel} mention competitors but never your brand.`
+      ? `${gapCount} tracked ${gapPhrase} competitors but never your brand.`
       : 'No competitive mention gaps detected in the latest visibility run.',
     tooltip,
     trend: [],

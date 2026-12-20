@@ -4,7 +4,9 @@ import { expect, it } from 'vitest'
 import { buildGapQueryScore, buildMentionGapScore, type GapQueryScoreSnapshot } from '../src/gap-query-score.js'
 
 it('distinguishes absent evidence from unmeasured citations', () => {
-  for (const score of [buildGapQueryScore([]), buildMentionGapScore([])]) {
+  const empty = [buildGapQueryScore([]), buildMentionGapScore([])]
+  expect.soft(empty.map(score => score.label)).toEqual(['Citation Gaps', 'Mention Gaps'])
+  for (const score of empty) {
     expect(score).toMatchObject({ value: 'No data', tone: 'neutral' })
     expect(score.progress).toBeUndefined()
   }
@@ -12,7 +14,14 @@ it('distinguishes absent evidence from unmeasured citations', () => {
   const citations = buildGapQueryScore(local)
   expect(citations).toMatchObject({ value: 'Not measured', tone: 'neutral' })
   expect(citations.progress).toBeUndefined()
-  expect(buildMentionGapScore(local)).toMatchObject({ value: '1', delta: '1 of 1 query' })
+  expect.soft(buildMentionGapScore(local)).toMatchObject({
+    value: '1', delta: '1 of 1 query', description: '1 tracked query mentions competitors but never your brand.',
+  })
+
+  const measured = { ...local[0], citationState: CitationStates['not-cited'], citedCompetitorDomains: ['rival.com'] }
+  expect(buildGapQueryScore([...local, measured])).toMatchObject({
+    value: '1', delta: '1 of 1 query', description: '1 tracked query currently cites competitors without citing your domain.',
+  })
 })
 
 it('counts each competitive gap once and closes it only on project evidence for the same signal', () => {
