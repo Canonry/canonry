@@ -3,7 +3,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import { createClient, migrate, projects, gbpLocations, gbpReviewRatings, notifications, reviewWebhookDeliveries, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, gbpLocations, gbpReviewRatings, notifications, reviewWebhookDeliveries, type DatabaseClient } from '@canonry/canonry-db'
 import type { GbpReviewsAccess, ReviewDeliveryState, ReviewWebhookPayload } from '@canonry/canonry-contracts'
 import { GBP_REVIEWS_CHECK_BY_ID } from '../src/doctor/checks/gbp-reviews.js'
 import { ALL_CHECKS } from '../src/doctor/registry.js'
@@ -73,8 +74,7 @@ function ctx(overrides: Partial<DoctorContext> = {}): DoctorContext {
 
 beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'doctor-gbp-reviews-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const now = new Date().toISOString()
   db.insert(projects).values({
     id: project.id, name: project.name, displayName: project.displayName, canonicalDomain: project.canonicalDomain,

@@ -4,7 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createClient, migrate, projects, queries, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, queries, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { apiRoutes, type OutcomeTelemetryEvent } from '../src/index.js'
 import { featureOutcomes } from './feature-outcome-capture.js'
 import { parseCsvRecords, resultsExportDtoSchema, type AnswerEvidence } from '@canonry/canonry-contracts'
@@ -69,8 +70,7 @@ function insertRun(
 
 function buildCtx(): Ctx {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-results-export-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const projectId = crypto.randomUUID()
   db.insert(projects).values({
     id: projectId,

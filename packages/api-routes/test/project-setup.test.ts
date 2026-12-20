@@ -21,14 +21,13 @@ import {
   type RunStatus,
   type SiteAuditEffectiveRequest,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   apiKeys,
   auditLog,
-  createClient,
   measurementPlanDrafts,
   measurementPlans,
   measurementPlanVersions,
-  migrate,
   projects,
   queries,
   querySnapshots,
@@ -63,8 +62,7 @@ const FINISHED = new Set<RunStatus>([RunStatuses.completed, RunStatuses.partial,
 
 async function harness(options: { skipAuth?: boolean } = {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-project-setup-'))
-  const db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(directory, 'test.db'))
   let available = ['openai', 'gemini']
   const app = Fastify()
   app.register(apiRoutes, {

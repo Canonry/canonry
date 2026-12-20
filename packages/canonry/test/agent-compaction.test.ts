@@ -2,7 +2,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { agentMemory, createClient, migrate, projects, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { agentMemory, projects, type DatabaseClient } from '@canonry/canonry-db'
 import { MemorySources } from '@canonry/canonry-contracts'
 import { fauxAssistantMessage, fauxToolCall, type Message, type FauxResponseFactory } from '@earendil-works/pi-ai'
 import type { AgentMessage } from '@earendil-works/pi-agent-core'
@@ -68,8 +69,7 @@ describe('compactMessages', () => {
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-compaction-'))
-    db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    db = createTestDatabase(path.join(tmpDir, 'test.db'))
     projectId = insertProject(db)
     faux = registerAeroFaux({ api: 'faux-api', provider: 'faux', models: [{ id: 'faux-model' }] })
   })

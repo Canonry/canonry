@@ -6,7 +6,8 @@ import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
-import { bingQueryStats, bingUrlInspections, bingCoverageSnapshots, createClient, migrate, projects, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { bingQueryStats, bingUrlInspections, bingCoverageSnapshots, createClient, projects, runs } from '@canonry/canonry-db'
 import { bingRoutes, __resetBingCrawlIssuesCacheForTest } from '../src/bing.js'
 import type { BingConnectionRecord, BingConnectionStore } from '../src/bing.js'
 import { createOutcomeEmitter, type OutcomeTelemetryEvent } from '../src/outcome-telemetry.js'
@@ -14,8 +15,7 @@ import { createOutcomeEmitter, type OutcomeTelemetryEvent } from '../src/outcome
 function buildApp() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bing-routes-test-'))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
 
   const connections = new Map<string, BingConnectionRecord>()
   const bingConnectionStore: BingConnectionStore = {

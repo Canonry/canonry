@@ -4,15 +4,15 @@ import path from 'node:path'
 import os from 'node:os'
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
-import { createClient, migrate, projects, queries, runs, querySnapshots, competitors, domainClassifications } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, queries, runs, querySnapshots, competitors, domainClassifications } from '@canonry/canonry-db'
 import { brandMetricsDtoSchema, MODEL_POINTER_REGISTRY_CHECKED_THROUGH, SOURCE_BREAKDOWN_COUNT_UNITS, sourceBreakdownDtoSchema, type RankedSourceList } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 
 function buildApp() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'analytics-test-'))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
 
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })

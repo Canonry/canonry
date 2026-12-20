@@ -3,7 +3,8 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, expect, it } from 'vitest'
-import { createClient, migrate, projects, schedules, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, schedules, type DatabaseClient } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 
 const STORED_AT = '2026-03-01T00:00:00.000Z'
@@ -17,8 +18,7 @@ let app: FastifyInstance
 
 beforeEach(async () => {
   directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-doctor-schedules-'))
-  db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(directory, 'test.db'))
   for (const name of ['example', 'quiet']) {
     db.insert(projects).values({
       id: name, name, displayName: name, canonicalDomain: `${name}.test`,

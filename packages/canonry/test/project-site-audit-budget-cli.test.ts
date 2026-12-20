@@ -8,7 +8,8 @@ import { InMemoryTransport } from '@modelcontextprotocol/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { apiRoutes } from '@canonry/canonry-api-routes'
 import { SITE_AUDIT_MAX_PAGE_LIMIT } from '@canonry/canonry-contracts'
-import { createClient, migrate, projects, siteCrawlRunRequests, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, siteCrawlRunRequests, type DatabaseClient } from '@canonry/canonry-db'
 import { ApiClient } from '../src/client.js'
 import { CliError } from '../src/cli-error.js'
 import { prepareCliReadFixture } from './cli-read-fixture.js'
@@ -44,8 +45,7 @@ interface Harness {
 
 async function harness(): Promise<Harness> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-site-audit-budget-'))
-  const db = createClient(path.join(dir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(dir, 'test.db'))
   const scanBudgets: Array<number | undefined> = []
   const app = Fastify()
   cleanup.push(async () => { await app.close(); db.$client.close(); fs.rmSync(dir, { recursive: true, force: true }) })

@@ -4,7 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createClient, migrate, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects } from '@canonry/canonry-db'
 import { apiRoutes } from '@canonry/canonry-api-routes'
 
 // The whole point of this file is the seam BETWEEN the HTTP route and the
@@ -32,8 +33,7 @@ describe('site-audit edge budget through the run route', () => {
 
   beforeEach(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-edge-budget-'))
-    db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    db = createTestDatabase(path.join(tmpDir, 'test.db'))
     db.insert(projects).values({
       id: crypto.randomUUID(), name: 'edge-budget', displayName: 'Edge Budget',
       canonicalDomain: 'example.com', country: 'US', language: 'en', providers: [], locations: [],

@@ -5,7 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { and, eq } from 'drizzle-orm'
 import { deliverWebhook } from '@canonry/canonry-api-routes'
 import type { WebhookPayload } from '@canonry/canonry-contracts'
-import { createClient, migrate, notifications, projects, queries, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { notifications, projects, queries, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { measurementPlanV2Fixture, publishPlanV2, seedPlanV2Sweep, type PlanV2Answer } from '../../api-routes/test/measurement-plan-v2-fixture.js'
 import { Notifier } from '../src/notifier.js'
 
@@ -38,8 +39,7 @@ let db: DatabaseClient
 beforeEach(() => {
   vi.mocked(deliverWebhook).mockReset().mockResolvedValue({ status: 204, error: null })
   directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-notifier-advanced-'))
-  db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(directory, 'test.db'))
   db.insert(projects).values({
     id: PROJECT_ID, name: 'northstar', displayName: 'Northstar', canonicalDomain: 'northstar.example',
     country: 'US', language: 'en', createdAt: FIRST, updatedAt: FIRST,

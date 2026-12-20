@@ -419,8 +419,8 @@ test('keeps Gemini onboarding guidance out of administrator-only setup for a rea
   expect(screen.queryByLabelText('API key')).toBeNull()
 })
 
-test('introduces Gemini free-tier setup before the API key field with its limits and official links', async () => {
-  renderProjectSetup({ panel: true, providerReady: false })
+test('shows Gemini setup before the key field and switches provider links without saving', async () => {
+  const { requests } = renderProjectSetup({ panel: true, providerReady: false })
   const heading = await screen.findByRole('heading', { name: 'Connect Gemini' })
   const keyInput = screen.getByLabelText('API key')
   expect(heading.compareDocumentPosition(keyInput) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -433,11 +433,7 @@ test('introduces Gemini free-tier setup before the API key field with its limits
   expect(pricingLink.getAttribute('href')).toBe('https://ai.google.dev/gemini-api/docs/pricing')
   expect(pricingLink.getAttribute('target')).toBe('_blank')
   expect(screen.queryByRole('link', { name: 'Get API key ↗' })).toBeNull()
-})
 
-test('switches Gemini free-tier guidance with the selected provider and preserves other key links', async () => {
-  const { requests } = renderProjectSetup({ panel: true, providerReady: false })
-  expect(await screen.findByRole('heading', { name: 'Connect Gemini' })).toBeTruthy()
   const provider = screen.getByLabelText('Provider to connect')
   fireEvent.change(provider, { target: { value: 'Claude' } })
   expect(screen.queryByRole('heading', { name: 'Connect Gemini' })).toBeNull()
@@ -1160,36 +1156,17 @@ function resultSummary(text: string) {
 
 test.each([
   {
-    scenario: 'one query across two positive providers',
-    status: 'completed',
-    snapshots: [setupResultSnapshot({}), setupResultSnapshot({ id: 'snapshot_two', provider: 'openai' })],
-    queryCounts: { totalQueries: 1, citedQueries: 1, mentionedQueries: 1 },
-    mentioned: '1 of 1 query', cited: '1 of 1 query', checks: '2',
-  },
-  {
-    scenario: 'distinct query IDs with identical display text',
-    status: 'completed',
-    snapshots: [setupResultSnapshot({}), setupResultSnapshot({ id: 'snapshot_two', queryId: 'query_two' })],
-    queryCounts: { totalQueries: 2, citedQueries: 2, mentionedQueries: 2 },
-    mentioned: '2 of 2 queries', cited: '2 of 2 queries', checks: '2',
-  },
-  {
-    scenario: 'an identified query without optional display text',
-    status: 'completed',
-    snapshots: [setupResultSnapshot({ query: undefined })],
-    queryCounts: { totalQueries: 1, citedQueries: 1, mentionedQueries: 1 },
-    mentioned: '1 of 1 query', cited: '1 of 1 query', checks: '1',
-  },
-  {
-    scenario: 'independent citation and mention signals',
+    scenario: 'answer count and query counts stay distinct across repeated IDs, shared text and missing text',
     status: 'completed',
     snapshots: [
-      setupResultSnapshot({ answerMentioned: false }),
-      setupResultSnapshot({ id: 'snapshot_two', provider: 'openai', citationState: 'not-cited' }),
-      setupResultSnapshot({ id: 'snapshot_three', queryId: 'query_two', query: 'another query', citationState: 'not-cited', answerMentioned: false }),
+      setupResultSnapshot({}),
+      setupResultSnapshot({ id: 'snapshot_two', provider: 'openai' }),
+      setupResultSnapshot({ id: 'snapshot_three', queryId: 'query_two', answerMentioned: false }),
+      setupResultSnapshot({ id: 'snapshot_four', queryId: 'query_two', provider: 'openai', citationState: 'not-cited' }),
+      setupResultSnapshot({ id: 'snapshot_five', queryId: 'query_three', query: undefined, citationState: 'not-cited', answerMentioned: false }),
     ],
-    queryCounts: { totalQueries: 2, citedQueries: 1, mentionedQueries: 1 },
-    mentioned: '1 of 2 queries', cited: '1 of 2 queries', checks: '3',
+    queryCounts: { totalQueries: 3, citedQueries: 2, mentionedQueries: 2 },
+    mentioned: '2 of 3 queries', cited: '2 of 3 queries', checks: '5',
   },
   {
     scenario: 'server summary values independent from snapshot positives',
@@ -1712,17 +1689,19 @@ test('a running check says which engine is failing before it ends, with its mess
   expect(within(disclosure).getByText('Engine message', { selector: 'summary' })).toBeTruthy()
 })
 
-test('says what each provider to connect is and what connecting it takes', async () => {
-  renderProjectSetup({
-    panel: true,
-    providerReady: false,
-    includeLocalProvider: true,
-    extraProviders: [
-      { name: 'perplexity', displayName: 'Perplexity' },
-      { name: 'muse', displayName: 'Muse' },
-      { name: 'openrouter', displayName: 'OpenRouter' },
-    ],
-  })
+test('names every available engine before connecting and describes the selected provider', async () => {
+  const extraProviders = [
+    { name: 'perplexity', displayName: 'Perplexity' },
+    { name: 'muse', displayName: 'Muse' },
+    { name: 'openrouter', displayName: 'OpenRouter' },
+  ]
+  renderProjectSetup({ panel: true, providerReady: false, includeLocalProvider: true, extraProviders })
+  // The form opens on Gemini, so this line is where the others show up: the
+  // server's own list, OpenRouter's one key spelled out, local models last.
+  const engines = await screen.findByRole('region', { name: 'AI engines' })
+  expect(await within(engines).findByText(
+    'Works with Gemini, OpenAI, Claude, Perplexity, Muse, OpenRouter (many models with one key) and models you run yourself. Start with one and add more any time in Settings.',
+  )).toBeTruthy()
   const provider = () => screen.getByRole('combobox', { name: 'Provider to connect' }) as HTMLSelectElement
   // Gemini stays the first choice.
   expect((await screen.findByRole('combobox', { name: 'Provider to connect' }) as HTMLSelectElement).value).toBe('Gemini')
@@ -1738,21 +1717,6 @@ test('says what each provider to connect is and what connecting it takes', async
     if (provider().value !== value) fireEvent.change(provider(), { target: { value } })
     expect(screen.getByRole('combobox', { name: 'Provider to connect', description: guidance })).toHaveProperty('value', value)
   }
-})
-
-test('names every engine it can connect, and that more can follow, until one is connected', async () => {
-  const extraProviders = [
-    { name: 'perplexity', displayName: 'Perplexity' },
-    { name: 'muse', displayName: 'Muse' },
-    { name: 'openrouter', displayName: 'OpenRouter' },
-  ]
-  renderProjectSetup({ panel: true, providerReady: false, includeLocalProvider: true, extraProviders })
-  // The form opens on Gemini, so this line is where the others show up: the
-  // server's own list, OpenRouter's one key spelled out, local models last.
-  const engines = await screen.findByRole('region', { name: 'AI engines' })
-  expect(await within(engines).findByText(
-    'Works with Gemini, OpenAI, Claude, Perplexity, Muse, OpenRouter (many models with one key) and models you run yourself. Start with one and add more any time in Settings.',
-  )).toBeTruthy()
   cleanup()
 
   renderProjectSetup({ panel: true, includeLocalProvider: true, extraProviders })

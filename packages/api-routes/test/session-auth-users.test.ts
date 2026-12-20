@@ -13,10 +13,9 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   apiKeys,
-  createClient,
-  migrate,
   projects,
   queries,
   runs,
@@ -149,8 +148,7 @@ function samplePlan(targetKeys: string[] = ['north']) {
 
 beforeEach(async () => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-session-auth-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(tmpDir, 'test.db'))
   seedKey('root', ROOT_KEY, ['*'])
   seedKey('reader', READ_KEY, ['read'])
 

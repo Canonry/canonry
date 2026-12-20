@@ -5,6 +5,7 @@ import path from 'node:path'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   agentJourneyEvents,
   aiReferralEventsHourly,
@@ -12,9 +13,7 @@ import {
   aiUserFetchLikelyFakeHourly,
   auditLog,
   crawlerEventsHourly,
-  createClient,
   journeyEvents,
-  migrate,
   projects,
   rawEventSamples,
   runs,
@@ -85,8 +84,7 @@ const EMPTY_WORDPRESS_PAGE: WordpressPage = { events: [], rawEntryCount: 0, skip
 
 async function harness(options: { journeyKeySecret?: string, failingPulls?: number, wordpressMaxPages?: number, sampleLimit?: number } = { journeyKeySecret: SECRET }) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'traffic-log-import-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const credentials = new Map<string, CloudRunCredentialRecord>()
   const ingested: TrafficIngestedEvent[] = []
   const outcomes: OutcomeTelemetryEvent[] = []

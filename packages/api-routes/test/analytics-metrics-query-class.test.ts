@@ -4,8 +4,9 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient, measurementPlans, measurementPlanVersions, migrate, projects, queries, queryBasketVersions, querySnapshots, runs,
+  createClient, measurementPlans, measurementPlanVersions, projects, queries, queryBasketVersions, querySnapshots, runs,
 } from '@canonry/canonry-db'
 import { brandMetricsDtoSchema, canonicalMeasurementPlanV2Json, type BrandMetricsDto } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
@@ -56,8 +57,7 @@ describe('GET /projects/:name/analytics/metrics?queryClass=', () => {
 
   beforeAll(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'analytics-metrics-class-'))
-    db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    db = createTestDatabase(path.join(tmpDir, 'test.db'))
     app = Fastify()
     app.register(apiRoutes, { db, skipAuth: true })
     await app.ready()

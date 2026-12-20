@@ -3,7 +3,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import { expect, onTestFinished, test, vi } from 'vitest'
-import { createClient, gbpLocations, integrationSchedules, migrate, projects, runs, scheduledRefreshes, schedules } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, gbpLocations, integrationSchedules, projects, runs, scheduledRefreshes, schedules } from '@canonry/canonry-db'
 import { refreshKinds, RunKinds, RunStatuses, RunTriggers, SchedulableRunKinds, type RefreshKind } from '@canonry/canonry-contracts'
 import { runBingJob, runInBingLane } from '../src/bing-job-lane.js'
 import { patchGoogleConnection } from '../src/google-config.js'
@@ -23,8 +24,7 @@ function setup() {
   vi.setSystemTime(new Date(now))
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'refresh-queue-'))
   const file = path.join(dir, 'test.db')
-  const db = createClient(file)
-  migrate(db)
+  const db = createTestDatabase(file)
   db.insert(projects).values({
     id: 'p', name: 'example', displayName: 'Example', canonicalDomain: 'example.com',
     country: 'US', language: 'en', createdAt: now, updatedAt: now,

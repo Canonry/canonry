@@ -5,9 +5,8 @@ import { join } from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { describe, it, expect, vi, onTestFinished } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
-  migrate,
   projects,
   gbpLocations,
   apiKeys,
@@ -50,8 +49,7 @@ const post = {
 async function fixture(options: { tokenExpiresAt?: string; connectionMissing?: boolean } = {}) {
   vi.mocked(hotelEditorialDestination).mockResolvedValue(true)
   const root = mkdtempSync(join(tmpdir(), 'cnry-gbp-posts-'))
-  const db = createClient(join(root, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(join(root, 'test.db'))
   const app = Fastify()
   onTestFinished(async () => {
     vi.unstubAllGlobals()

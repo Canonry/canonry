@@ -3,7 +3,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { eq } from 'drizzle-orm'
-import { createClient, migrate, projects, schedules, runs, siteCrawlRunRequests } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, schedules, runs, siteCrawlRunRequests } from '@canonry/canonry-db'
 import { Scheduler } from '../src/scheduler.js'
 
 /**
@@ -22,8 +23,7 @@ function taskCount(scheduler: unknown, opts: { includeHealth?: boolean } = {}): 
 function createTempDb() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-scheduler-test-'))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
   return { db, tmpDir }
 }
 

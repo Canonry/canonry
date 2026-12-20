@@ -3,10 +3,9 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { eq } from 'drizzle-orm'
+import { createTestDatabase } from './fixture.js'
 import {
-  createClient,
   gbpReviewSettings,
-  migrate,
   projects,
   readAllNegativeReviewMaxStars,
   readNegativeReviewMaxStars,
@@ -16,8 +15,7 @@ import {
 function createDb() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-gbp-review-settings-'))
   onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const now = '2026-09-27T00:00:00.000Z'
   for (const id of ['p1', 'p2']) {
     db.insert(projects).values({

@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import Fastify from 'fastify'
 import { expect, test, vi } from 'vitest'
 import type { WebflowChangesDto, WebflowPublicHtmlDto, WebflowSeoContextDto, WebflowSyncDto } from '@canonry/canonry-contracts'
-import { createClient, gscDailyTotals, migrate, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { gscDailyTotals, projects } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 
 const fetchWebflow = vi.hoisted(() => vi.fn<(url: URL, init?: RequestInit) => Promise<Response>>())
@@ -39,8 +40,7 @@ function evidence(url: string, status: number): WebflowPublicHtmlDto {
 
 test('resumes a paused Webflow collection and reads pinned public snapshots without provider calls', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'webflow-sync-route-'))
-  const db = createClient(join(dir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(join(dir, 'test.db'))
   for (const id of ['fixture', 'other']) db.insert(projects).values({
     id, name: id, displayName: id, canonicalDomain: 'example.test', country: 'US',
     language: 'en', createdAt: at, updatedAt: at,

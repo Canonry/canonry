@@ -3,7 +3,8 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { createClient, gbpLocations, migrate, projects, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, gbpLocations, projects, runs } from '@canonry/canonry-db'
 import { CheckCategories, GBP_NO_SELECTED_LOCATIONS_ERROR, serializeRunError } from '@canonry/canonry-contracts'
 import { INTEGRATION_SYNC_CHECKS } from '../src/doctor/checks/integration-sync.js'
 import type { GoogleMarketingDoctorInput } from '../src/doctor/checks/google-marketing.js'
@@ -89,8 +90,7 @@ describe('integration sync failure checks', () => {
     refreshAccessTokenMock.mockReset()
     refreshAccessTokenMock.mockRejectedValue(new Error('unexpected token refresh'))
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'doctor-integration-sync-'))
-    db = createClient(path.join(tmp, 'test.db'))
-    migrate(db)
+    db = createTestDatabase(path.join(tmp, 'test.db'))
     const id = crypto.randomUUID()
     const now = new Date().toISOString()
     db.insert(projects).values({

@@ -5,7 +5,8 @@ import path from 'node:path'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, expect, test } from 'vitest'
-import { apiKeys, createClient, migrate, oauthClients, oauthGrants, oauthTokens, users, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, oauthClients, oauthGrants, oauthTokens, users, type DatabaseClient } from '@canonry/canonry-db'
 import { UserRoles, type McpProfileDto } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 import { hashApiKey } from '../src/auth.js'
@@ -23,8 +24,7 @@ let app: FastifyInstance
 
 beforeEach(async () => {
   directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-mcp-profile-'))
-  db = createClient(path.join(directory, 'fixture.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(directory, 'fixture.db'))
   const createdAt = new Date().toISOString()
   db.insert(users).values({ id: USER_ID, name: 'Synthetic Reader', nameKey: 'synthetic reader', passwordHash: 'unused', role: UserRoles.admin, createdAt }).run()
   db.insert(oauthClients).values({ id: 'profile-client', name: 'Synthetic connector', redirectUris: ['https://client.example/callback'], createdAt }).run()

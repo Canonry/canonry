@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import Fastify from 'fastify'
-import { createClient, migrate, projects, gaAcquisitionDaily, gaMeasurementSyncStates, apiKeys, measurementPlans, measurementPlanVersions } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, gaAcquisitionDaily, gaMeasurementSyncStates, apiKeys, measurementPlans, measurementPlanVersions } from '@canonry/canonry-db'
 import { canonicalMeasurementPlanV2Json } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 import { hashApiKey } from '../src/auth.js'
@@ -16,8 +17,7 @@ describe('stored GA acquisition', () => {
     db.insert(gaAcquisitionDaily).values({ id, projectId: 'project', date: '2026-09-10', channelGroup: 'Organic Search', source: 'google', medium: 'organic', hostName: 'EXAMPLE.com', landingPage: `/pricing?utm_source=${id}`, landingPageNormalized: '/pricing', sessions, syncedAt: date, createdAt: date, ...overrides }).run()
   }
   beforeEach(async () => {
-    db = createClient(':memory:')
-    migrate(db)
+    db = createTestDatabase()
     for (const name of ['example', 'other']) db.insert(projects).values({ id: name === 'example' ? 'project' : 'other', name, displayName: name, canonicalDomain: `${name}.com`, country: 'US', language: 'en', createdAt: date, updatedAt: date }).run()
     app = Fastify()
     await app.register(apiRoutes, { db, skipAuth: true })

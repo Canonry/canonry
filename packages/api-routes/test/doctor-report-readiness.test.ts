@@ -4,7 +4,8 @@ import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { createClient, migrate, projects, queries, querySnapshots, runs, measurementPlans, measurementPlanVersions, gaDailyTotals, gaTrafficSummaries, gscDailyTotals, gscDataWatermarks } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, queries, querySnapshots, runs, measurementPlans, measurementPlanVersions, gaDailyTotals, gaTrafficSummaries, gscDailyTotals, gscDataWatermarks } from '@canonry/canonry-db'
 import { buildSimpleMeasurementDefinition, canonicalMeasurementPlanJson, canonicalMeasurementPlanV2Json, CheckCategories, CheckScopes, CitationStates, compileMeasurementPlan, RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
 import { measurementPlanV2Fixture } from './measurement-plan-v2-fixture.js'
 import { buildMeasurementPlanV2Manifest, buildMeasurementRunManifest } from '../src/measurement-report-adapter.js'
@@ -23,8 +24,7 @@ describe('monthly report readiness (stored evidence only)', () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(NOW)
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'report-doctor-'))
-    db = createClient(path.join(tmp, 'test.db'))
-    migrate(db)
+    db = createTestDatabase(path.join(tmp, 'test.db'))
     project = { id: randomUUID(), name: 'client', displayName: 'Client', canonicalDomain: 'https://Client.example/' }
     db.insert(projects).values({ ...project, country: 'US', language: 'en', providers: ['perplexity'], createdAt: '2026-08-01T00:00:00.000Z', updatedAt: NOW }).run()
     queryId = randomUUID()

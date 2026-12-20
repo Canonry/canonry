@@ -15,15 +15,14 @@ import {
   type TrafficEventsResponse,
   type TrafficSourceStatus,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   aiReferralEventsHourly,
   aiUserFetchEventsHourly,
   apiKeys,
   crawlerEventsHourly,
-  createClient,
   measurementPlans,
   measurementPlanVersions,
-  migrate,
   MIGRATION_VERSIONS,
   projects,
   trafficSources,
@@ -119,8 +118,7 @@ beforeEach(async () => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date(NOW))
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-traffic-analytics-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(tmpDir, 'test.db'))
   seedKey(READ_KEY)
   app = Fastify()
   app.register(apiRoutes, { db })

@@ -3,7 +3,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createClient, migrate, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects } from '@canonry/canonry-db'
 import * as bingModule from '@canonry/canonry-integration-bing'
 import { BING_LANE_MAX_COOLDOWN_WAIT_MS, __resetBingJobLanesForTest, runBingJob, runInBingLane } from '../src/bing-job-lane.js'
 import type { CanonryConfig } from '../src/config.js'
@@ -118,8 +119,7 @@ describe('Bing job lane', () => {
 
     beforeEach(() => {
       tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bing-job-lane-'))
-      db = createClient(path.join(tmpDir, 'test.db'))
-      migrate(db)
+      db = createTestDatabase(path.join(tmpDir, 'test.db'))
     })
 
     afterEach(() => fs.rmSync(tmpDir, { recursive: true, force: true }))

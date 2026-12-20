@@ -7,7 +7,8 @@ import type http from 'node:http'
 import Fastify from 'fastify'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DoctorReportDto } from '@canonry/canonry-contracts'
-import { createClient, migrate, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects } from '@canonry/canonry-db'
 import type { WordpressConnectionRecord } from '@canonry/canonry-integration-wordpress'
 import { apiRoutes } from '../src/index.js'
 import type { WordpressTrafficCredentialRecord } from '../src/traffic.js'
@@ -49,8 +50,7 @@ function servedPaths(): string[] {
 
 async function buildApp() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wordpress-egress-test-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const now = new Date().toISOString()
   db.insert(projects).values({
     id: crypto.randomUUID(),

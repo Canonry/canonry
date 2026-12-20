@@ -1161,29 +1161,14 @@ test('falls back to the newest terminal run when scan history omits preferred se
   expect(screen.getByText(/stopped at the page limit/i)).not.toBeNull()
 })
 
-test('keeps dead-link checks off by default when starting a scan', () => {
-  renderSection()
-
-  fireEvent.click(screen.getByText('Scan settings'))
-  const checkbox = screen.getByRole('checkbox', { name: 'Check dead links' }) as HTMLInputElement
-  expect(checkbox.checked).toBe(false)
-
-  fireEvent.click(screen.getByRole('button', { name: 'Run scan' }))
-
-  expect(mutationMock.mutate).toHaveBeenCalledWith(expect.objectContaining({
-    projectName,
-    projectId,
-    body: { checkDeadLinks: false },
-  }))
-})
-
-test('closes Scan settings on an outside click, on Escape, and when a scan starts', () => {
+test('dismisses Scan settings on outside click, Escape or launch and starts one labelled scan with safe defaults', () => {
   renderSection()
   const summary = screen.getByText('Scan settings', { selector: 'summary' })
   const settings = summary.closest('details') as HTMLDetailsElement
   const pageBudget = screen.getByRole('combobox', { name: 'Page budget' })
 
-  settings.open = true
+  fireEvent.click(summary)
+  expect(screen.getByRole('checkbox', { name: 'Check dead links' })).toHaveProperty('checked', false)
   fireEvent.pointerDown(pageBudget)
   expect(settings.open).toBe(true)
   fireEvent.pointerDown(document.body)
@@ -1201,14 +1186,12 @@ test('closes Scan settings on an outside click, on Escape, and when a scan start
   fireEvent.click(screen.getByRole('button', { name: 'Run scan' }))
   expect(mutationMock.mutate).toHaveBeenCalledTimes(1)
   expect(settings.open).toBe(false)
-})
-
-test('names the project by its display name in the scan-queued notice', () => {
-  renderSection()
-
-  fireEvent.click(screen.getByRole('button', { name: 'Run scan' }))
-
-  expect(mutationMock.mutate).toHaveBeenCalledWith(expect.objectContaining({ projectLabel: 'Citypoint' }))
+  expect(mutationMock.mutate).toHaveBeenCalledWith(expect.objectContaining({
+    projectName,
+    projectId,
+    projectLabel: 'Citypoint',
+    body: { checkDeadLinks: false },
+  }))
 })
 
 test('releases a pinned onboarding scan before the header starts its replacement', async () => {

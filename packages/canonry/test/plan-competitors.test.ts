@@ -16,7 +16,8 @@ import {
   type RawQueryResult,
 } from '@canonry/canonry-contracts'
 import { createRunCompetitorResolver, measurementPlanCompetitorDomains, measurementPlanCompetitors, queueRunIfProjectIdle, readMarketCompetitorNames } from '@canonry/canonry-api-routes'
-import { competitors, createClient, marketCompetitorNames, measurementPlans, measurementPlanVersions, migrate, projects, queries, querySnapshots, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { competitors, marketCompetitorNames, measurementPlans, measurementPlanVersions, projects, queries, querySnapshots, type DatabaseClient } from '@canonry/canonry-db'
 import { backfillProjectAnswerMentions } from '../src/commands/backfill.js'
 import { JobRunner } from '../src/job-runner.js'
 import { ProviderRegistry } from '../src/provider-registry.js'
@@ -52,8 +53,7 @@ function plan(): MeasurementPlanV2 {
 function seed(): { db: DatabaseClient; projectId: string } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-plan-competitors-'))
   onTestFinished(() => fs.rmSync(dir, { recursive: true, force: true }))
-  const db = createClient(path.join(dir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(dir, 'test.db'))
   const projectId = crypto.randomUUID()
   db.insert(projects).values({
     id: projectId, name: 'planned', displayName: 'Brand Co', canonicalDomain: 'brand.example', aliases: ['Brand Co'],

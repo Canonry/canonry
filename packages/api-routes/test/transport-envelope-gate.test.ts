@@ -3,7 +3,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-import { createClient, migrate, apiKeys, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, apiKeys, projects } from '@canonry/canonry-db'
 import Fastify from 'fastify'
 import { expect, test } from 'vitest'
 
@@ -28,8 +29,7 @@ import { apiRoutes } from '../src/index.js'
 
 function buildApp() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-envelope-test-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const app = Fastify()
   return { app, db, cleanup: () => fs.rmSync(tmpDir, { recursive: true, force: true }) }
 }

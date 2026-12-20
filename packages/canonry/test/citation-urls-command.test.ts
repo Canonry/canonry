@@ -3,7 +3,8 @@ import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import { apiKeys, createClient, migrate, projects, queries, querySnapshots, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, createClient, projects, queries, querySnapshots, runs } from '@canonry/canonry-db'
 import { createServer } from '../src/server.js'
 import { ApiClient } from '../src/client.js'
 import { invokeCli, parseJsonOutput } from './cli-test-utils.js'
@@ -25,8 +26,7 @@ describe('canonry citations urls', () => {
 
     const dbPath = path.join(tmpDir, 'data.db')
     const configPath = path.join(tmpDir, 'config.yaml')
-    db = createClient(dbPath)
-    migrate(db)
+    db = createTestDatabase(dbPath)
     const apiKeyPlain = `cnry_${crypto.randomBytes(16).toString('hex')}`
     db.insert(apiKeys).values({
       id: crypto.randomUUID(), name: 'test', keyHash: crypto.createHash('sha256').update(apiKeyPlain).digest('hex'),

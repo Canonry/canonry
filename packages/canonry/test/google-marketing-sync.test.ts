@@ -3,14 +3,13 @@ import os from 'node:os'
 import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import { beforeEach, expect, onTestFinished, test, vi } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   auditLog,
-  createClient,
   googleAdsConnections,
   googleAdsRawSnapshots,
   gtmConnections,
   gtmRawSnapshots,
-  migrate,
   projects,
   runs,
 } from '@canonry/canonry-db'
@@ -45,8 +44,7 @@ const SHA = 'a'.repeat(64)
 function createTempDb() {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-google-marketing-sync-'))
   onTestFinished(() => fs.rmSync(directory, { recursive: true, force: true }))
-  const db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(directory, 'test.db'))
   return db
 }
 

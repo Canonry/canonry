@@ -3,7 +3,8 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { apiKeys, createClient, migrate, projects, users } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, projects, users } from '@canonry/canonry-db'
 import { operationInProgress, validationError } from '@canonry/canonry-contracts'
 import { apiRoutes, hashApiKey, type ApiRoutesOptions, type OutcomeTelemetryEvent } from '../src/index.js'
 import { featureOutcomes } from './feature-outcome-capture.js'
@@ -15,8 +16,7 @@ afterEach(async () => {
 
 async function harness(supported = true, liveRegistry = false) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-provider-reload-'))
-  const db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(directory, 'test.db'))
   const now = new Date().toISOString()
   db.insert(projects).values({
     id: 'example', name: 'example', displayName: 'Example', canonicalDomain: 'example.com',

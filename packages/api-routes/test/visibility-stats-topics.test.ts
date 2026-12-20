@@ -5,7 +5,8 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createClient, migrate, projects, queries as queriesTable } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, queries as queriesTable } from '@canonry/canonry-db'
 import { RatioUnits, roundRatio, type QueryTopicDto, type VisibilityStatsCounts, type VisibilityStatsDto, type VisibilityStatsTopicRow } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 
@@ -62,8 +63,7 @@ let ctx: Ctx
 
 async function buildCtx(): Promise<Ctx> {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-topic-stats-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
   // The fixture tracks two spellings of one query on purpose. It writes its

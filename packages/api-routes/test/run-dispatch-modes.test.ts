@@ -15,11 +15,10 @@ import {
   type MeasurementPlanV2,
   type SnapshotUsage,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
   measurementPlans,
   measurementPlanVersions,
-  migrate,
   projects,
   providerBatches,
   queries,
@@ -172,8 +171,7 @@ function runRow(runId: string) {
 
 beforeEach(async () => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-run-dispatch-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(tmpDir, 'test.db'))
   batchEligible = ['claude', 'openai']
   created.length = 0
   app = Fastify()

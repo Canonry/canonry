@@ -4,9 +4,8 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { eq } from 'drizzle-orm'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
-  migrate,
   projects,
   queries,
   runs,
@@ -34,8 +33,7 @@ describe('content.winnability.coverage', () => {
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-doctor-content-'))
-    db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    db = createTestDatabase(path.join(tmpDir, 'test.db'))
     project = seedProject(db)
   })
 

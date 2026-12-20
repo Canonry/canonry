@@ -5,7 +5,8 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { competitors, createClient, migrate, projects, queries as queriesTable } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { competitors, createClient, projects, queries as queriesTable } from '@canonry/canonry-db'
 import { percentOf, type BrandMetricsDto, type VisibilityStatsDto, type VisibilityStatsShareOfVoice } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 import { shareOfVoiceFromLandscape } from '../src/mention-share-inputs.js'
@@ -50,8 +51,7 @@ let ctx: Ctx
 
 function buildCtx(): Ctx {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-topic-share-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
   const projectId = crypto.randomUUID()

@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import crypto from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import Fastify from 'fastify'
-import { createClient, migrate, projects, queries, querySnapshots, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, queries, querySnapshots, runs } from '@canonry/canonry-db'
 import { canonicalCitedUrl, citationUrlsResponseSchema, sourceBreakdownDtoSchema, type CitationState } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 
@@ -72,8 +73,7 @@ describe('GET /projects/:name/citations/urls', () => {
   }
 
   beforeEach(async () => {
-    db = createClient(':memory:')
-    migrate(db)
+    db = createTestDatabase()
     projectId = crypto.randomUUID()
     db.insert(projects).values({ id: projectId, name: 'acme', displayName: 'Acme Tank', canonicalDomain: 'acme.example', country: 'US', language: 'en', providers: ['gemini', 'openai'], createdAt: at(30), updatedAt: at(30) }).run()
     queryIds = {}

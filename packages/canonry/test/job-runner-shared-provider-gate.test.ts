@@ -14,7 +14,8 @@ import type {
   RawQueryResult,
   TrackedQueryInput,
 } from '@canonry/canonry-contracts'
-import { createClient, migrate, projects, queries, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, queries, runs } from '@canonry/canonry-db'
 import { JobRunner } from '../src/job-runner.js'
 import { ProviderRegistry } from '../src/provider-registry.js'
 import { getSharedProviderExecutionGate, resetSharedProviderExecutionGates, updateSharedProviderExecutionGate } from '../src/provider-execution-gate.js'
@@ -109,8 +110,7 @@ test('two concurrent runs for different projects share one concurrency budget fo
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-shared-gate-'))
   onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
 
   let inFlight = 0
   let maxSeen = 0
@@ -161,8 +161,7 @@ function seedSweep(db: ReturnType<typeof createClient>, kind: 'Simple' | 'Advanc
 }
 
 test.each(['Simple', 'Advanced'] as const)('%s sweeps share newly available capacity with a waiting project', async kind => {
-  const db = createClient(':memory:')
-  migrate(db)
+  const db = createTestDatabase()
   onTestFinished(() => { db.$client.close() })
   const large = seedSweep(db, kind, 16)
   const peer = seedProjectAndRun(db, 1)
@@ -202,8 +201,7 @@ test.each(['Simple', 'Advanced'] as const)('%s sweeps share newly available capa
 test.each(['cancel', 'breaker'] as const)('%s frees an API sweep waiting for the minute window without charging its remaining queries', async stop => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
   onTestFinished(() => vi.useRealTimers())
-  const db = createClient(':memory:')
-  migrate(db)
+  const db = createTestDatabase()
   onTestFinished(() => { db.$client.close() })
   const sweep = seedSweep(db, stop === 'cancel' ? 'Simple' : 'Advanced', 8)
   const peer = seedProjectAndRun(db, 1)

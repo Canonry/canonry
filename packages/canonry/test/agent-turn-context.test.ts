@@ -3,7 +3,8 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { createClient, migrate, projects, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, type DatabaseClient } from '@canonry/canonry-db'
 import { AppError, notFound, validationError, agentViewContextSchema } from '@canonry/canonry-contracts'
 import { fauxAssistantMessage, fauxToolCall } from '@earendil-works/pi-ai'
 import { aeroEvidenceFixture } from '../../contracts/test/fixtures/aero-evidence.js'
@@ -23,8 +24,7 @@ const context = agentViewContextSchema.parse({ view: 'property', selection: { sc
 
 beforeEach(async () => {
   directory = fs.mkdtempSync(path.join(os.tmpdir(), 'aero-turn-'))
-  db = createClient(path.join(directory, 'data.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(directory, 'data.db'))
   const now = new Date().toISOString()
   db.insert(projects).values({ id: 'demo', name: 'demo', displayName: 'Demo', canonicalDomain: 'demo.example', country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
   read.mockReset().mockResolvedValue(aeroEvidenceFixture('advanced'))

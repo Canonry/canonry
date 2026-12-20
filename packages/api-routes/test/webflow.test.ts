@@ -5,7 +5,8 @@ import { Writable } from 'node:stream'
 import Fastify from 'fastify'
 import { afterEach, expect, test, vi } from 'vitest'
 import { WEBFLOW_LIVE_READ_SCOPE, WEBFLOW_PUBLISH_SCOPE, WEBFLOW_WRITE_SCOPE, type WebflowConnectionRecord } from '@canonry/canonry-contracts'
-import { apiKeys, auditLog, createClient, migrate, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, auditLog, projects } from '@canonry/canonry-db'
 import { apiRoutes, hashApiKey } from '../src/index.js'
 
 const fetchWebflow = vi.hoisted(() => vi.fn<(url: URL, init?: RequestInit) => Promise<Response>>())
@@ -53,8 +54,7 @@ afterEach(async () => {
 
 async function buildApp() {
   const dir = mkdtempSync(join(tmpdir(), 'webflow-route-'))
-  const db = createClient(join(dir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(join(dir, 'test.db'))
   for (const { id, name } of [{ id: PROJECT_ID, name: 'test' }, { id: OTHER_PROJECT_ID, name: 'other' }]) {
     db.insert(projects).values({
       id, name, displayName: name, canonicalDomain: `${name}.example`,

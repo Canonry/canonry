@@ -10,10 +10,9 @@ import {
   type MeasurementPlan,
   type MeasurementPlanV2,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
   measurementPlanVersions,
-  migrate,
   projects,
   querySnapshots,
   runs,
@@ -118,8 +117,7 @@ function seedSnapshot(runId: string, values: Partial<typeof querySnapshots.$infe
 
 beforeEach(() => {
   directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-measurement-adapter-'))
-  db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(directory, 'test.db'))
   projectId = crypto.randomUUID()
   db.insert(projects).values({
     id: projectId,

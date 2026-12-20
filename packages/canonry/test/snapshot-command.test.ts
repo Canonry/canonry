@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
-import { createClient, migrate } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import { apiRoutes } from '@canonry/canonry-api-routes'
 import type { SnapshotReportDto, SnapshotRequestDto } from '@canonry/canonry-contracts'
 import { invokeCli } from './cli-test-utils.js'
@@ -124,8 +124,7 @@ describe('snapshot command', () => {
     snapshotInputs = []
 
     const dbPath = path.join(tmpDir, 'test.db')
-    const db = createClient(dbPath)
-    migrate(db)
+    const db = createTestDatabase(dbPath)
 
     app = Fastify()
     app.register(apiRoutes, {

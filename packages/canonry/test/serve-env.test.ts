@@ -247,9 +247,13 @@ it.each(SETTINGS)('CLI serve resolves settings: $id', async row => {
   expect(healthBody).toMatchObject({ status: 'ok', service: 'canonry' })
   if (row.prefix) expect(healthBody).toHaveProperty('basePath', row.prefix)
   else expect(healthBody).not.toHaveProperty('basePath')
-  const api = await fetch(`${endpoint}${prefix}/api/v1/openapi.json`)
-  expect(api.status).toBe(200)
-  await api.text()
+  // Exercise each API mount and embed policy. Varying only the port or
+  // display settings does not need another full OpenAPI document.
+  if (row.prefix || row.embed || row.id === 'default-json') {
+    const api = await fetch(`${endpoint}${prefix}/api/v1/openapi.json`)
+    expect(api.status).toBe(200)
+    await api.text()
+  }
   if (row.prefix) {
     const unprefixed = await fetch(`${endpoint}/api/v1/openapi.json`)
     expect(unprefixed.status).toBe(404)

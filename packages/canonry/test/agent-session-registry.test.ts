@@ -3,9 +3,8 @@ import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
-  migrate,
   projects,
   agentSessions,
   agentMemory,
@@ -107,8 +106,7 @@ describe('SessionRegistry', () => {
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-session-registry-'))
-    db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    db = createTestDatabase(path.join(tmpDir, 'test.db'))
     faux = registerAeroFaux({
       api: 'faux-api',
       provider: 'faux',

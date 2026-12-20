@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createClient, migrate, projects, runs, querySnapshots, measurementPlanVersions, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, runs, querySnapshots, measurementPlanVersions, type DatabaseClient } from '@canonry/canonry-db'
 import * as contracts from '@canonry/canonry-contracts'
 import { canonicalMeasurementPlanV2Json } from '@canonry/canonry-contracts'
 import { selectSentimentSources } from '../src/sentiment-source.js'
@@ -15,7 +16,7 @@ vi.mock('@canonry/canonry-contracts', async importOriginal => {
 let db: DatabaseClient
 const now = '2026-09-28T00:00:00.000Z'
 beforeEach(() => {
-  db = createClient(':memory:'); migrate(db)
+  db = createTestDatabase();
   db.insert(projects).values({ id: 'p', name: 'test', displayName: 'Northstar', canonicalDomain: 'northstar.example', country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
 })
 afterEach(() => { db.$client.close() })

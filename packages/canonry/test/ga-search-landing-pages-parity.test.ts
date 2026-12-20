@@ -3,7 +3,8 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { apiKeys, createClient, gaMeasurementSyncStates, gaSearchLandingPages, gaSearchLandingWindows, gscDailyTotals, migrate, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, gaMeasurementSyncStates, gaSearchLandingPages, gaSearchLandingWindows, gscDailyTotals, projects } from '@canonry/canonry-db'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { gaSearchLandingPagesResponseSchema } from '@canonry/canonry-contracts'
 import type { GaSearchLandingPagesResponse } from '@canonry/canonry-contracts'
@@ -34,8 +35,7 @@ describe('ga search-landing-pages parity', () => {
     process.env.CANONRY_CONFIG_DIR = tmpDir
     const dbPath = path.join(tmpDir, 'data.db')
     const configPath = path.join(tmpDir, 'config.yaml')
-    db = createClient(dbPath)
-    migrate(db)
+    db = createTestDatabase(dbPath)
     const apiKeyPlain = `cnry_${crypto.randomBytes(16).toString('hex')}`
     db.insert(apiKeys).values({
       id: crypto.randomUUID(),

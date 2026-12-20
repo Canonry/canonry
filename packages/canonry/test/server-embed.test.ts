@@ -4,7 +4,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { brotliCompressSync, brotliDecompressSync, gzipSync, gunzipSync } from 'node:zlib'
-import { createClient, migrate, apiKeys, projects, runs, users, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, apiKeys, projects, runs, users, type DatabaseClient } from '@canonry/canonry-db'
 import { hashUserPassword } from '@canonry/canonry-api-routes'
 import { RunKinds } from '@canonry/canonry-contracts'
 import { createServer } from '../src/server.js'
@@ -14,6 +15,9 @@ import type { CanonryConfig } from '../src/config.js'
 const FIXTURE_HTML =
   '<!doctype html><html><head><title>canonry</title></head><body><div id="root"></div></body></html>'
 const FIXTURE_SCRIPT = fs.readFileSync(new URL('../../../apps/web/src/lib/ui-telemetry-install.ts', import.meta.url), 'utf8')
+
+const FIXTURE_BROTLI = brotliCompressSync(FIXTURE_SCRIPT)
+const FIXTURE_GZIP = gzipSync(FIXTURE_SCRIPT)
 
 const EMBED_ENV = [
   'CANONRY_EMBED',
@@ -63,12 +67,11 @@ async function buildServer(
   if (withIndexHtml) fs.writeFileSync(path.join(assetsDir, 'index.html'), indexHtml)
   // A real static asset so we can assert the framing header is NOT set on it.
   fs.writeFileSync(path.join(assetsDir, 'app.js'), FIXTURE_SCRIPT)
-  fs.writeFileSync(path.join(assetsDir, 'app.js.br'), brotliCompressSync(FIXTURE_SCRIPT))
-  fs.writeFileSync(path.join(assetsDir, 'app.js.gz'), gzipSync(FIXTURE_SCRIPT))
+  fs.writeFileSync(path.join(assetsDir, 'app.js.br'), FIXTURE_BROTLI)
+  fs.writeFileSync(path.join(assetsDir, 'app.js.gz'), FIXTURE_GZIP)
 
   const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
 
   const apiKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
   const config: CanonryConfig = {
@@ -83,6 +86,7 @@ async function buildServer(
   try {
     app = await createServer({ config, db, logger: false, assetsDir })
   } catch (error) {
+    db.$client.close()
     fs.rmSync(tmpDir, { recursive: true, force: true })
     throw error
   }
@@ -92,6 +96,7 @@ async function buildServer(
     db,
     cleanup: async () => {
       await app.close()
+      db.$client.close()
       fs.rmSync(tmpDir, { recursive: true, force: true })
     },
   }

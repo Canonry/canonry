@@ -4,13 +4,13 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   apiKeys,
   createClient,
   measurementPlans,
   measurementPlanVersions,
   measurementQueryTemplates,
-  migrate,
   projects,
   researchRuns,
   runs,
@@ -79,8 +79,7 @@ async function signIn(app: ReturnType<typeof Fastify>, name: string, password: s
 
 async function harness(allowViewers: boolean, viewerDailyRunLimit = 20) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-research-viewer-'))
-  const db = createClient(path.join(dir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(dir, 'test.db'))
   const now = new Date().toISOString()
   for (const name of ['alpha', 'beta']) {
     db.insert(projects).values({

@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { auditLog, createClient, indexNowSubmissions, migrate, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { auditLog, createClient, indexNowSubmissions, projects } from '@canonry/canonry-db'
 import {
   indexNowKeyPreview,
   indexNowStatusDtoSchema,
@@ -137,8 +138,7 @@ beforeEach(async () => {
   }))
 
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-indexnow-'))
-  db = createClient(path.join(tmp, 'test.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(tmp, 'test.db'))
   const now = '2026-12-01T00:00:00.000Z'
   // `site` is a real site's shape (www and apex); `local` is the loopback server.
   for (const [name, canonicalDomain] of [['site', 'www.site.test'], ['local', '127.0.0.1']] as const) {

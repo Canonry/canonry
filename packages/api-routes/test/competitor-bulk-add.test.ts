@@ -5,7 +5,8 @@ import crypto from 'node:crypto'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { apiKeys, auditLog, competitors, createClient, migrate, projects, runs, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, auditLog, competitors, projects, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { COMPETITOR_BULK_ADD_THRESHOLD } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 
@@ -16,8 +17,7 @@ let app: ReturnType<typeof Fastify>
 
 beforeEach(async () => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-competitor-bulk-add-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(tmpDir, 'test.db'))
   db.insert(projects).values({
     id: 'bulk-project', name: 'bulk', displayName: 'Synthetic', canonicalDomain: 'synthetic.example',
     ownedDomains: [], country: 'US', language: 'en', providers: ['openai'], locations: [], createdAt: NOW, updatedAt: NOW,

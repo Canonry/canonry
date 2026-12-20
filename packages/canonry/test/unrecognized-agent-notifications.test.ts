@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { deliverWebhook } from '@canonry/canonry-api-routes'
-import { createClient, migrate, notifications, projects, trafficSources, unrecognizedAgentEventsHourly, unrecognizedAgentNotifyState } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { notifications, projects, trafficSources, unrecognizedAgentEventsHourly, unrecognizedAgentNotifyState } from '@canonry/canonry-db'
 import type { UnrecognizedAgentWebhookPayload } from '@canonry/canonry-contracts'
 import { Notifier } from '../src/notifier.js'
 
@@ -27,8 +28,7 @@ const NOW = Date.parse('2026-10-31T12:00:00.000Z')
 const hoursAgo = (hours: number) => new Date(NOW - hours * 3_600_000).toISOString()
 
 function harness(events: string[] = ['traffic.agent.discovered'], { recordedSince = 8 * 24 }: { recordedSince?: number | null } = {}) {
-  const db = createClient(':memory:')
-  migrate(db)
+  const db = createTestDatabase()
   onTestFinished(() => db.$client.close())
   const created = new Date(NOW).toISOString()
   db.insert(projects).values({

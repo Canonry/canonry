@@ -5,9 +5,9 @@ import os from 'node:os'
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
 import { and, eq } from 'drizzle-orm'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   createClient,
-  migrate,
   projects,
   queries,
   competitors,
@@ -35,8 +35,7 @@ interface SeededProject {
 function buildApp() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'content-routes-test-'))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
 
   const app = Fastify()
   app.decorate('db', db)

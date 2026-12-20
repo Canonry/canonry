@@ -16,11 +16,11 @@ import {
   type GoogleAdsCampaignMetricDto,
   type GoogleAdsPerformanceDto,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   createClient,
   googleAdsConnections,
   googleAdsRawSnapshots,
-  migrate,
   projects,
   runs,
 } from '@canonry/canonry-db'
@@ -50,8 +50,7 @@ interface TestContext {
 
 function buildApp(): TestContext {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'google-ads-performance-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   db.insert(projects).values({
     id: 'project_acme', name: 'acme', displayName: 'Acme',
     canonicalDomain: 'https://acme.example', country: 'US', language: 'en',

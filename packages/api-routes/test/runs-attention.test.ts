@@ -3,7 +3,8 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createClient, migrate, projects, runs, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { RunKinds, RunStatuses, RunTriggers, runsAttentionDtoSchema, type RunKind, type RunStatus, type RunTrigger } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 
@@ -24,8 +25,7 @@ const daysAgo = (days: number, minutes = 0) => new Date(NOW - days * 86_400_000 
 
 beforeEach(async () => {
   directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-runs-attention-'))
-  db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(directory, 'test.db'))
   app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
   await app.ready()

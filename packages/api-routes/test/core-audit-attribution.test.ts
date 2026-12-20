@@ -4,7 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { apiKeys, auditLog, createClient, migrate } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, auditLog, createClient } from '@canonry/canonry-db'
 import { eq, inArray } from 'drizzle-orm'
 import { apiRoutes } from '../src/index.js'
 import { hashApiKey } from '../src/auth.js'
@@ -19,8 +20,7 @@ interface Ctx {
 
 function buildCtx(): Ctx {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-core-audit-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const keyId = crypto.randomUUID()
   const token = 'cnry_core_audit_attribution_key'
   db.insert(apiKeys).values({

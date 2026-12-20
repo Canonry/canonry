@@ -4,12 +4,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   backlinkDomains,
   backlinkSummaries,
   ccReleaseSyncs,
-  createClient,
-  migrate,
   projects,
   runs,
   type DatabaseClient,
@@ -67,8 +66,7 @@ async function insertReadyReleaseSync(id: string, release: string, { createFiles
 beforeEach(async () => {
   trackEvent.mockReset()
   tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'cc-extract-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(tmpDir, 'test.db'))
 })
 
 afterEach(async () => {

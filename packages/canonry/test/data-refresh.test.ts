@@ -1,7 +1,8 @@
 import Fastify from 'fastify'
 import { and, eq } from 'drizzle-orm'
 import { describe, expect, onTestFinished, test, vi } from 'vitest'
-import { apiKeys, createClient, migrate, projects, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, projects, runs } from '@canonry/canonry-db'
 
 import { gaRefreshDays, refreshIntegration, type DataRefreshClient } from '../src/data-refresh.js'
 import { CliError, EXIT_SYSTEM_ERROR, EXIT_USER_ERROR } from '../src/cli-error.js'
@@ -192,8 +193,7 @@ describe('scheduled integration requests', () => {
   })
 
   test('names only the GA failure saved by its response despite competing runs', async () => {
-    const db = createClient(':memory:')
-    migrate(db)
+    const db = createTestDatabase()
     const app = Fastify()
     const entries: LogEntry[] = []
     const remove = addLogListener(entry => { if (entry.module === 'DataRefresh') entries.push(entry) })

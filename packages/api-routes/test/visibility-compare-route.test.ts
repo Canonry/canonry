@@ -5,9 +5,9 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   createClient,
-  migrate,
   projects,
   queries as queriesTable,
   competitors,
@@ -56,8 +56,7 @@ function seedRun(db: Ctx['db'], projectId: string, queryId: string, opts: {
 
 beforeEach(async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vis-compare-route-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
   await app.ready()

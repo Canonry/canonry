@@ -266,9 +266,11 @@ Canonry can run behind a reverse proxy sub-path (e.g. `/canonry/`); code that ig
 
 **Use the repository [test-audit skill](.agents/skills/test-audit/SKILL.md) whenever writing, changing, reviewing, running, or auditing tests.** Read it before selecting tests. Apply its authoring gate to changes and its retention bar to deletions. For routine runs check the contract and failure mode. See [docs/testing.md](docs/testing.md).
 
-**Test Canonry logic and data.** Before adding a case, name the wrong result, invalid input, permission failure or broken state transition it catches. Check the strongest existing test first. Extend it when possible. Reuse setup and exercise each expensive operation once per distinct scenario. Skip obvious assertions, copies of fixtures or source text, and duplicate cases across layers.
+**Test Canonry logic and data.** Before adding a case, name the wrong result, invalid input, permission failure or broken state transition it catches. Extend the strongest existing check. Prefer business invariants over repeated examples. Reuse setup and exercise each expensive operation once per distinct scenario. Skip obvious assertions, copies of fixtures or source text, and duplicate cases across layers.
 
-Product tests must not run Git, npm, pnpm, builds or linters, or simulate CI and release failures. Keep infrastructure checks in their owning workflows. See the test-audit skill for details.
+Product tests must not run Git, npm, pnpm, builds or linters, or simulate CI and release failures. Keep infrastructure checks in their owning workflows.
+
+For fresh Vitest databases use `createTestDatabase` in `packages/db/test/fixture.ts`. For migration, upgrade and restart behavior use the real client and migrations.
 
 Every non-trivial product change needs coverage. Reuse existing tests when they already catch the failure.
 

@@ -3,7 +3,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
-import { createClient, migrate, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { type DatabaseClient } from '@canonry/canonry-db'
 import type { CanonryConfig } from '../src/config.js'
 
 // The server owns the daily `install.state` loop: it starts once the listener
@@ -21,8 +22,7 @@ beforeEach(() => {
 async function listening(extra: Partial<CanonryConfig> = {}): Promise<{ app: Awaited<ReturnType<typeof createServer>>; db: DatabaseClient; config: CanonryConfig }> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-install-state-server-'))
   const database = path.join(dir, 'test.db')
-  const db = createClient(database)
-  migrate(db)
+  const db = createTestDatabase(database)
   const config: CanonryConfig = { apiUrl: 'http://localhost:4100', database, apiKey: `cnry_${crypto.randomBytes(16).toString('hex')}`, providers: {}, ...extra }
   const app = await createServer({ config, db, logger: false })
   onTestFinished(async () => {

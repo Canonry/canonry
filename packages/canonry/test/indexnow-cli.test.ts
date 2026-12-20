@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url'
 import { parse } from 'yaml'
 import { sql } from 'drizzle-orm'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { apiKeys, createClient, migrate, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, createClient, projects } from '@canonry/canonry-db'
 import { indexNowKeyPreview } from '@canonry/canonry-contracts'
 import { INDEXNOW_ENDPOINT, IndexNowApiError } from '@canonry/canonry-integration-indexnow'
 import { createServer } from '../src/server.js'
@@ -98,8 +99,7 @@ beforeEach(async () => {
   vi.stubEnv('CANONRY_CONFIG_DIR', tmpDir)
   const dbPath = path.join(tmpDir, 'data.db')
   configPath = path.join(tmpDir, 'config.yaml')
-  db = createClient(dbPath)
-  migrate(db)
+  db = createTestDatabase(dbPath)
   const apiKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
   db.insert(apiKeys).values({
     id: crypto.randomUUID(),

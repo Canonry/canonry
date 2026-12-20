@@ -9,9 +9,10 @@ import {
   canonicalMeasurementPlanV2Json, parseMeasurementRunManifestV1, runPreviewDtoSchema,
   RunKinds, RunTriggers, type RunPreviewDto,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  apiKeys, auditLog, createClient, measurementPlanDrafts, measurementPlans, measurementPlanVersions,
-  migrate, projects, queries, runs,
+  apiKeys, auditLog, measurementPlanDrafts, measurementPlans, measurementPlanVersions,
+ projects, queries, runs,
 } from '@canonry/canonry-db'
 import { apiRoutes, queueRunIfProjectIdle } from '../src/index.js'
 import { hashApiKey } from '../src/auth.js'
@@ -25,8 +26,7 @@ const EMPTY_DRAFT = JSON.stringify({ defaultContext: { providers: ['openai'], lo
 
 async function harness() {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-run-preview-'))
-  const db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(directory, 'test.db'))
   const dispatched: string[] = []
   const requestErrors: string[] = []
   let available = ['openai', 'gemini']

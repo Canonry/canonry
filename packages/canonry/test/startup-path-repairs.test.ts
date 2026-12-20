@@ -4,8 +4,9 @@ import path from 'node:path'
 import { eq, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as contracts from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient, dataRepairCompletions, gaAiReferrals, gaTrafficSnapshots, migrate, projects,
+  createClient, dataRepairCompletions, gaAiReferrals, gaTrafficSnapshots, projects,
 } from '@canonry/canonry-db'
 import {
   backfillAiReferralPaths, backfillAiReferralPathsCommand,
@@ -32,8 +33,7 @@ describe('durable startup path repairs', () => {
   beforeEach(() => {
     directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-startup-paths-'))
     databasePath = path.join(directory, 'canonry.db')
-    db = createClient(databasePath)
-    migrate(db)
+    db = createTestDatabase(databasePath)
     const configDir = path.join(directory, 'config')
     fs.mkdirSync(configDir)
     fs.writeFileSync(path.join(configDir, 'config.yaml'), JSON.stringify({

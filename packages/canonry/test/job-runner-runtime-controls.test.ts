@@ -12,7 +12,8 @@ import type {
   RawQueryResult,
   TrackedQueryInput,
 } from '@canonry/canonry-contracts'
-import { createClient, queries, migrate, projects, querySnapshots, runs, usageCounters } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, queries, projects, querySnapshots, runs, usageCounters } from '@canonry/canonry-db'
 import { JobRunner } from '../src/job-runner.js'
 import { ProviderRegistry } from '../src/provider-registry.js'
 import { resetSharedProviderExecutionGates } from '../src/provider-execution-gate.js'
@@ -27,8 +28,7 @@ function createTempDb(prefix: string) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
   onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
   return { db, tmpDir }
 }
 

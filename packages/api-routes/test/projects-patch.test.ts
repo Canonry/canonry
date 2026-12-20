@@ -4,7 +4,8 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { auditLog, createClient, measurementPlans, measurementPlanVersions, migrate, parseJsonColumn, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { auditLog, createClient, measurementPlans, measurementPlanVersions, parseJsonColumn, projects } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 import { measurementPlanV2Fixture } from './measurement-plan-v2-fixture.js'
 
@@ -39,8 +40,7 @@ let aliasCallbacks: string[]
 
 beforeEach(async () => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-project-patch-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(tmpDir, 'test.db'))
   aliasCallbacks = []
   app = Fastify()
   app.register(apiRoutes, {

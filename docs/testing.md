@@ -50,6 +50,12 @@ one fixture and check exact totals through the route. Keep a separate case
 when ordering, identity, validation or isolation can fail independently.
 Bounded checks cover only the inputs they enumerate.
 
+For larger input spaces, the contracts package uses `fast-check` with a fixed
+seed and a small run budget. Build expectations independently, for example
+from distinct queries before expanding their answers into rows. Include fixed
+examples for known regressions. Use the reported seed and path to replay a
+shrunk failure. Keep generators away from database setup and network calls.
+
 At final validation, `node scripts/prove-intelligence.mjs` optionally proves
 action confidence and regression severity in one Dafny invocation. It needs
 LemmaScript 0.6.23 (`lsc`) and Dafny 4.11.0 (`dafny`) on PATH. The script
@@ -72,8 +78,25 @@ Tests live in `test/` directories colocated with each package (e.g. `packages/ca
 
 ### Migrated test databases
 
-`test-setup/global-setup.ts` migrates one empty database per run. When a test calls `migrate(db)` on an empty database, the shared setup file replays that database's schema and rows (`test-setup/migrated-database.ts`) instead of running every migration again: about 15 ms instead of 200 ms. Each test still gets its own database.
-A custom version list, or a database that already holds a table, runs the real migrations. To exercise the real runner from an empty database with every version, pass a copy of the list: `migrate(db, [...MIGRATION_VERSIONS])`.
+Use `createTestDatabase()` from `packages/db/test/fixture.ts` for an independent
+in-memory database. Pass an absolute path inside the test's temporary directory
+when the scenario needs a second connection, a report reader or a real file.
+Close the client before deleting its directory.
+
+Global setup runs migrations once, checks the replayed schema and rows against
+the result, then saves a private SQLite image for this run. Workers copy the
+image for new fixtures. The per-run directory is removed at teardown. An
+already-open empty connection can still use the SQL replay via `migrate(db)`.
+
+Use `createClient` and explicit migrations for installation and upgrade tests.
+Custom version lists and populated databases run the actual migrations.
+Pass `migrate(db, [...MIGRATION_VERSIONS])` to exercise every version from
+scratch. Standalone helpers outside Vitest must use the production client.
+
+A suite can share a single server and roll back a savepoint after each case
+when all operations use that connection. Keep independent setups for commit
+visibility, concurrent readers, external files and mutable server state that
+cannot be reset. Await in-flight work before rolling back.
 
 ### Shared workers
 

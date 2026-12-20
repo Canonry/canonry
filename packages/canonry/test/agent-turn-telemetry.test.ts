@@ -3,7 +3,8 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { agentProviderCooldowns, createClient, migrate, projects, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { agentProviderCooldowns, projects, type DatabaseClient } from '@canonry/canonry-db'
 import { agentProvidersResponseDtoSchema, AppError } from '@canonry/canonry-contracts'
 import type { AgentMessage } from '@earendil-works/pi-agent-core'
 import { createAssistantMessageEventStream, createProvider, type Api, type AssistantMessage, type Model } from '@earendil-works/pi-ai'
@@ -88,8 +89,7 @@ beforeEach(async () => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2026-10-09T12:00:00.000Z'))
   directory = fs.mkdtempSync(path.join(os.tmpdir(), 'aero-turn-telemetry-'))
-  db = createClient(path.join(directory, 'data.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(directory, 'data.db'))
   const now = new Date().toISOString()
   db.insert(projects).values({ id: 'demo', name: 'demo', displayName: 'Demo', canonicalDomain: 'demo.example', country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
   config = { apiKey: 'test', providers: { claude: { apiKey: 'test' } } } as CanonryConfig
@@ -291,8 +291,7 @@ describe('Aero turn outcome', () => {
     // Reopen the real on-disk database and mount the same public API on a new registry.
     await app.close()
     db.$client.close()
-    db = createClient(path.join(directory, 'data.db'))
-    migrate(db)
+    db = createTestDatabase(path.join(directory, 'data.db'))
     registry = new SessionRegistry({ db, client: {} as ApiClient, config })
     app = Fastify()
     registerAgentRoutes(app, { db, sessionRegistry: registry })

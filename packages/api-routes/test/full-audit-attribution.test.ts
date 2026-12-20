@@ -4,7 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, describe, expect, it } from 'vitest'
-import { apiKeys, auditLog, createClient, migrate, projects, users } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, auditLog, projects, users } from '@canonry/canonry-db'
 import { eq, inArray } from 'drizzle-orm'
 import { apiRoutes, hashApiKey, hashUserPassword } from '../src/index.js'
 import { USER_SESSION_COOKIE_NAME } from '../src/user-session.js'
@@ -18,8 +19,7 @@ describe('full HTTP audit attribution', () => {
 
   it('attributes representative local mutations to normal keys, named users, and delegated MCP keys', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-full-audit-'))
-    const db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    const db = createTestDatabase(path.join(tmpDir, 'test.db'))
     const now = new Date().toISOString()
     const projectId = crypto.randomUUID()
     db.insert(projects).values({ id: projectId, name: 'audit-full', displayName: 'Audit full', canonicalDomain: 'audit-full.example', country: 'US', language: 'en', providers: ['openai'], locations: [], createdAt: now, updatedAt: now }).run()

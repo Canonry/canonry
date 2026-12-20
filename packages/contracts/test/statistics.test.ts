@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import { breakdownShares, linearTrend, median, shareOf, wilsonInterval } from '../src/statistics.js'
 
@@ -46,52 +47,36 @@ describe('wilsonInterval', () => {
 })
 
 describe('linearTrend', () => {
-  it('recovers an exact line and reports its endpoints', () => {
-    // y = 2x + 1 over indices 0..4.
-    const trend = linearTrend([1, 3, 5, 7, 9])
-    expect(trend).toEqual({ slope: 2, intercept: 1, r2: 1, start: 1, end: 9, n: 5, startIndex: 0, endIndex: 4 })
-  })
-
-  it('fits a falling series with a negative slope', () => {
-    // y = -3x + 20 over indices 0..3.
-    const trend = linearTrend([20, 17, 14, 11])
-    expect(trend).toEqual({ slope: -3, intercept: 20, r2: 1, start: 20, end: 11, n: 4, startIndex: 0, endIndex: 3 })
-  })
-
-  it('calls a constant series a perfect flat fit rather than dividing by zero', () => {
-    // ssTot is 0 here; r2 must be 1, not NaN.
-    expect(linearTrend([5, 5, 5])).toEqual({ slope: 0, intercept: 5, r2: 1, start: 5, end: 5, n: 3, startIndex: 0, endIndex: 2 })
+  it('recovers the original line and its measured extent through gaps, given at least two observations', () => {
+    // Build the line first. Masking any set of dates must preserve its slope per calendar day.
+    const day = fc.oneof(fc.constant(true), fc.constantFrom(null, undefined, Number.NaN, Number.POSITIVE_INFINITY))
+    const mask = fc.array(day, { maxLength: 31 })
+    fc.assert(fc.property(fc.integer({ min: 1000, max: 90_000 }), fc.integer({ min: -30, max: 30 }), mask,
+      (intercept, slope, days) => {
+        const line = (i: number) => intercept + slope * i
+        const series = days.map((d, i) => d === true ? line(i) : d)
+        const n = days.filter(d => d === true).length
+        const startIndex = days.indexOf(true)
+        const endIndex = days.lastIndexOf(true)
+        expect(linearTrend(series)).toEqual(n < 2 ? null : {
+          slope, intercept, r2: 1, n, startIndex, endIndex, start: line(startIndex), end: line(endIndex),
+        })
+      }), {
+      seed: 995, numRuns: 64,
+      examples: [
+        [1, 2, [true, true, true, true, true]], [20, -3, [true, true, true, true]], [5, 0, [true, true, true]],
+        [0, 2, [true, null, true]], [0, 4, [true, true]], [1, 1, [true, null, true, undefined, true]],
+        [1, 2, [true, Number.NaN, true, Number.POSITIVE_INFINITY, true]],
+        [-10, 10, [null, null, true, true, true, null]],
+        [7, 0, []], [7, 0, [true]], [7, 0, [null, true, null]], [7, 0, [null, undefined]],
+      ],
+    })
   })
 
   it('computes the exact least-squares fit for a noisy series', () => {
     // [1, 2, 4]: slope 3/2, intercept 5/6, ssRes 1/6, ssTot 14/3.
     const trend = linearTrend([1, 2, 4])
     expect(trend).toEqual({ slope: 1.5, intercept: 0.833333, r2: 0.9643, start: 0.833333, end: 3.83333, n: 3, startIndex: 0, endIndex: 2 })
-  })
-
-  it('keeps the true index of a point across a gap instead of compressing the axis', () => {
-    // Observations at x=0 and x=2, so the slope is 2 — NOT the 4 you would get
-    // by dropping the hole and treating the points as adjacent.
-    const trend = linearTrend([0, null, 4])
-    expect(trend).toEqual({ slope: 2, intercept: 0, r2: 1, start: 0, end: 4, n: 2, startIndex: 0, endIndex: 2 })
-    expect(linearTrend([0, 4])!.slope).toBe(4)
-  })
-
-  it('counts only the observations it used, not the series length', () => {
-    expect(linearTrend([1, null, 3, undefined, 5])!.n).toBe(3)
-  })
-
-  it('returns null when a line is undefined', () => {
-    expect(linearTrend([])).toBeNull()
-    expect(linearTrend([7])).toBeNull()
-    expect(linearTrend([null, 7, null])).toBeNull()
-    expect(linearTrend([null, undefined])).toBeNull()
-  })
-
-  it('skips non-finite observations rather than poisoning the fit with NaN', () => {
-    expect(linearTrend([1, Number.NaN, 5, Number.POSITIVE_INFINITY, 9])).toEqual({
-      slope: 2, intercept: 1, r2: 1, start: 1, end: 9, n: 3, startIndex: 0, endIndex: 4,
-    })
   })
 
   it('reports zero explanatory power on a symmetric series with no linear signal', () => {
@@ -122,16 +107,6 @@ describe('linearTrend precision and extent', () => {
     expect(trend.slope).not.toBe(0)
     expect(trend.slope).toBeCloseTo(0.001 / 30, 9)
   })
-
-  it('reports the index range the fit actually covers', () => {
-    // Leading and trailing gaps: the fit spans indices 2..4 only, so a caller
-    // must not draw it across 0..5 as though those dates were measured.
-    const trend = linearTrend([null, null, 10, 20, 30, null])!
-    expect(trend.startIndex).toBe(2)
-    expect(trend.endIndex).toBe(4)
-    expect(trend.n).toBe(3)
-  })
-
 })
 
 describe('calendar index space', () => {
@@ -182,20 +157,17 @@ describe('shareOf', () => {
   })
 })
 
-describe('breakdownShares', () => {
-  it('gives each part its share of the parts, in order, adding up to 1', () => {
-    expect(breakdownShares([6, 3, 1])).toEqual([0.6, 0.3, 0.1])
-    const thirds = breakdownShares([1, 1, 1])
-    expect(thirds).toEqual([1 / 3, 1 / 3, 1 / 3])
-    expect(thirds.reduce((sum, share) => sum + share, 0)).toBeCloseTo(1, 12)
-    const uneven = breakdownShares([7, 5, 3, 2, 1, 1])
-    expect(uneven.reduce((sum, share) => sum + share, 0)).toBeCloseTo(1, 12)
-    expect(uneven[0]).toBe(7 / 19)
-  })
-
-  it('shares out nothing when the parts sum to zero', () => {
-    expect(breakdownShares([0, 0])).toEqual([0, 0])
-    expect(breakdownShares([])).toEqual([])
+it('breakdownShares assigns each row its exact fraction in order, conserving the full total whenever any row has data', () => {
+  const counts = fc.array(fc.nat(1_000_000), { maxLength: 32 })
+  fc.assert(fc.property(counts, parts => {
+    const total = parts.reduce((sum, count) => sum + count, 0)
+    const expected = parts.map(count => total ? count / total : 0)
+    const shares = breakdownShares(parts)
+    expect(shares).toEqual(expected)
+    expect(shares.reduce((sum, share) => sum + share, 0)).toBeCloseTo(total ? 1 : 0, 12)
+  }), {
+    seed: 1213, numRuns: 48,
+    examples: [[[]], [[0, 0]], [[6, 3, 1]], [[1, 1, 1]], [[7, 5, 3, 2, 1, 1]], [[0, 1, 0, 1_000_000]]],
   })
 })
 

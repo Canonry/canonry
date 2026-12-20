@@ -25,12 +25,11 @@ import {
   type TrackedQueryInput,
 } from '@canonry/canonry-contracts'
 import { queueRunIfProjectIdle } from '@canonry/canonry-api-routes'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   competitors,
-  createClient,
   measurementPlans,
   measurementPlanVersions,
-  migrate,
   projects,
   providerBatches,
   providerBatchRequests,
@@ -77,8 +76,7 @@ export const GEMINI_STANDARD_COST = 1_800
 export function tempDb(prefix = 'canonry-batch-'): DatabaseClient {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
   onTestFinished(() => fs.rmSync(dir, { recursive: true, force: true }))
-  const db = createClient(path.join(dir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(dir, 'test.db'))
   return db
 }
 

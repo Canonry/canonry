@@ -15,12 +15,11 @@ import {
   type VisibilityReportResponse,
   type VisibilityReportScopeOption,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   apiKeys,
-  createClient,
   measurementPlans,
   measurementPlanVersions,
-  migrate,
   projects,
   type DatabaseClient,
 } from '@canonry/canonry-db'
@@ -123,8 +122,7 @@ async function read(pathName: string): Promise<Record<string, unknown>> {
 
 beforeEach(async () => {
   directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-tracking-scope-options-'))
-  db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(directory, 'test.db'))
   db.insert(projects).values({
     id: PROJECT_ID, name: 'northstar', displayName: 'Northstar', canonicalDomain: 'northstar.example',
     ownedDomains: [], aliases: [], country: 'US', language: 'en', providers: [], providerModels: {},

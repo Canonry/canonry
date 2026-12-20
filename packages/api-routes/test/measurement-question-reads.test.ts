@@ -8,11 +8,10 @@ import {
   canonicalMeasurementPlanV2Json,
   type MeasurementPlanV2,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
   measurementPlans,
   measurementPlanVersions,
-  migrate,
   projects,
   querySnapshots,
   runs,
@@ -190,8 +189,7 @@ async function questionResult(query: string): Promise<{ status: number; body: Qu
 
 beforeEach(async () => {
   directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-measurement-question-reads-'))
-  db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(directory, 'test.db'))
   projectId = crypto.randomUUID()
   db.insert(projects).values({
     id: projectId,

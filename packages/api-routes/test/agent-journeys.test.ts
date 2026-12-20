@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { agentJourneyCaptureDays, agentJourneyEvents, aiUserFetchLikelyFakeHourly, apiKeys, createClient, measurementPlans, measurementPlanVersions, migrate, projects, trafficSources } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { agentJourneyCaptureDays, agentJourneyEvents, aiUserFetchLikelyFakeHourly, apiKeys, createClient, measurementPlans, measurementPlanVersions, projects, trafficSources } from '@canonry/canonry-db'
 import { agentJourneyDetailResponseSchema, agentJourneysResponseSchema, canonicalMeasurementPlanJson, canonicalMeasurementPlanV2Json, compileMeasurementPlan, type AgentJourneysResponse } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 import { hashApiKey } from '../src/auth.js'
@@ -31,7 +32,7 @@ describe('observed agent journeys', () => {
   }
   beforeEach(async () => {
     vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date(NOW))
-    db = createClient(':memory:'); migrate(db)
+    db = createTestDatabase();
     for (const [id, name, source] of [['project', 'example', 'source'], ['other', 'other', 'foreign']] as const) {
       db.insert(projects).values({ id, name, displayName: name, canonicalDomain: 'https://Northstar.EXAMPLE', country: 'US', language: 'en', createdAt: NOW, updatedAt: NOW }).run()
       db.insert(trafficSources).values({ id: source, projectId: id, sourceType: 'cloud-run', displayName: source, status: 'connected', createdAt: NOW, updatedAt: NOW }).run()

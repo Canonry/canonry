@@ -4,10 +4,10 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   aiReferralEventsHourly,
   aiUserFetchEventsHourly,
-  createClient,
   crawlerEventsHourly,
   gaAcquisitionDaily,
   gaAiReferrals,
@@ -17,7 +17,6 @@ import {
   gscDailyTotals,
   gscQueryDailyTotals,
   gscSearchData,
-  migrate,
   projects,
   runs,
   trafficSources,
@@ -35,8 +34,7 @@ const GSC_ANCHOR = '2026-07-20'
 
 function buildApp() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-organic-native-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
   return { app, db, tmpDir }

@@ -4,7 +4,8 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
 import { afterEach, describe, expect, it } from 'vitest'
-import { createClient, migrate, insights, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { insights, projects } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 import type { ApiRoutesOptions } from '../src/index.js'
 import type { InsightDto } from '@canonry/canonry-contracts'
@@ -27,8 +28,7 @@ const FILTER_SEED: Seed = [
 
 function buildApp(seed: Seed = FILTER_SEED) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-insights-filters-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true } satisfies ApiRoutesOptions)
 

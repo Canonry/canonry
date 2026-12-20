@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, expect, test, vi } from 'vitest'
-import { createClient, migrate, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 
 const fetchWebflow = vi.hoisted(() => vi.fn<(url: URL, init?: RequestInit) => Promise<Response>>())
@@ -61,8 +62,7 @@ afterEach(async () => {
 
 async function start() {
   const dir = mkdtempSync(join(tmpdir(), 'webflow-read-'))
-  const db = createClient(join(dir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(join(dir, 'test.db'))
   db.insert(projects).values({
     id: 'project-id', name: 'test', displayName: 'Test', canonicalDomain: 'example.test',
     country: 'US', language: 'en', createdAt: at, updatedAt: at,

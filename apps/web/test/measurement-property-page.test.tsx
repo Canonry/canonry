@@ -954,44 +954,24 @@ describe('Property answer evidence', () => {
     return answersTable()
   }
 
-  it('renders an answer row for every measured answer when this Property was cited in none of them', async () => {
+  it('keeps every uncited answer and displays each mention verdict on its own row', async () => {
     const evidence = await renderAnswers([
       answerRow({ slot: 'a', queryText: 'where to stay by the water' }),
       answerRow({ slot: 'b', queryText: 'best small hotels in the old port' }),
-      answerRow({ slot: 'c', queryText: 'quiet hotels with harbour views' }),
+      answerRow({ slot: 'c', queryText: 'quiet hotels with harbour views', mentioned: true, sources: [externalSource('https://guide.example/harbour-stays')] }),
+      answerRow({ slot: 'd', queryText: 'small hotels near the station', mentioned: false, mentionIdentity: 'wrong-subject' }),
     ])
 
-    // Three answers, zero citations. The per-URL shape had nothing to emit for
-    // any of them, which is exactly the gap this panel exists to show.
-    expect(within(evidence).getAllByRole('row')).toHaveLength(4)
-    expect(within(evidence).getByText('where to stay by the water')).toBeTruthy()
-    expect(within(evidence).getByText('quiet hotels with harbour views')).toBeTruthy()
+    expect(within(evidence).getAllByRole('row')).toHaveLength(5)
     expect(screen.queryByText('No answers matched this Property in the displayed measurement.')).toBeNull()
-  })
-
-  it('renders a mention with no citation as mentioned yes and cited no', async () => {
-    const evidence = await renderAnswers([
-      answerRow({
-        slot: 'a',
-        queryText: 'where to stay by the water',
-        mentioned: true,
-        sources: [externalSource('https://guide.example/harbour-stays')],
-      }),
-    ])
-    const row = answerFor(evidence, 'where to stay by the water')
+    const row = answerFor(evidence, 'quiet hotels with harbour views')
 
     expect(within(row).getByText('Mentioned', { selector: 'div' })).toBeTruthy()
     expect(within(row).getByText('Not cited')).toBeTruthy()
     expect(within(row).queryByText('Not mentioned')).toBeNull()
     expect(within(row).queryByText('Cited', { selector: 'div' })).toBeNull()
-  })
 
-  it('renders a name match sentiment judged wrong-subject as not mentioned, with the reason beside it', async () => {
-    const evidence = await renderAnswers([
-      answerRow({ slot: 'a', queryText: 'where to stay by the water', mentioned: false, mentionIdentity: 'wrong-subject' }),
-      answerRow({ slot: 'b', queryText: 'best small hotels in the old port', mentioned: false }),
-    ])
-    const ruledOut = answerFor(evidence, 'where to stay by the water')
+    const ruledOut = answerFor(evidence, 'small hotels near the station')
     const missed = answerFor(evidence, 'best small hotels in the old port')
 
     expect(within(ruledOut).getByText('Not mentioned')).toBeTruthy()
@@ -1000,6 +980,9 @@ describe('Property answer evidence', () => {
     // An ordinary miss carries no verdict and says nothing more.
     expect(within(missed).getByText('Not mentioned')).toBeTruthy()
     expect(within(missed).queryByText('Different subject')).toBeNull()
+
+    fireEvent.click(within(evidence).getByRole('button', { name: 'Read the answer for where to stay by the water' }))
+    expect(within(evidence).getByText('This answer returned no source URLs at all.')).toBeTruthy()
   })
 
   it('renders an unread mention as Not measured with its reason and never as a zero', async () => {
@@ -1025,30 +1008,19 @@ describe('Property answer evidence', () => {
     expect(within(evidence).queryByText(/0%/)).toBeNull()
   })
 
-  it('renders an uncaptured citation as Not measured, never as Not cited', async () => {
-    // `cited: null` means the sources were never fully captured. "Not cited"
-    // states a measured miss, and a source count of 0 claims the engine returned
-    // no URLs when we simply never saw them.
+  it('distinguishes a missing source list from an engine without sources, neither a measured miss', async () => {
     const evidence = await renderAnswers([
-      answerRow({ slot: 'a', queryText: 'where to stay by the water', cited: null, sources: [] }),
+      answerRow({ slot: 'a', queryText: 'where to stay by the water', cited: null }),
+      answerRow({ slot: 'b', queryText: 'hotels near the pier', cited: null, citationMeasured: false }),
     ])
-    const unknown = answerFor(evidence, 'where to stay by the water')
-
-    expect(within(unknown).queryByText('Not cited')).toBeNull()
-    expect(within(unknown).getAllByText('Not measured').length).toBeGreaterThan(0)
-    expect(within(unknown).getByText('Sources were not fully captured')).toBeTruthy()
-  })
-
-  it('renders an answer from an engine without sources as Not measured for that reason', async () => {
-    // A local model returns no sources: `cited` is null because citation was
-    // never measured, which is neither a miss nor a partly saved list.
-    const evidence = await renderAnswers([
-      answerRow({ slot: 'a', queryText: 'where to stay by the water', cited: null, citationMeasured: false, sources: [] }),
-    ])
-    const local = answerFor(evidence, 'where to stay by the water')
-
-    expect(within(local).queryByText('Not cited')).toBeNull()
-    expect(within(local).getAllByText('Not measured').length).toBeGreaterThan(0)
+    const incomplete = answerFor(evidence, 'where to stay by the water')
+    const local = answerFor(evidence, 'hotels near the pier')
+    for (const row of [incomplete, local]) {
+      expect(within(row).queryByText('Not cited')).toBeNull()
+      expect(within(row).getByText('Not measured')).toBeTruthy()
+    }
+    expect(within(incomplete).getByText('Sources were not fully captured')).toBeTruthy()
+    expect(within(incomplete).queryByText('The engine returns no sources')).toBeNull()
     expect(within(local).getByText('The engine returns no sources')).toBeTruthy()
     expect(within(local).queryByText('Sources were not fully captured')).toBeNull()
   })
@@ -1124,13 +1096,6 @@ describe('Property answer evidence', () => {
     expect(within(sources).queryByRole('link', { name: invalidUrl })).toBeNull()
     fireEvent.click(summary)
     expect(disclosure.open).toBe(false)
-  })
-
-  it('says an answer cited nothing rather than leaving its detail blank', async () => {
-    const evidence = await renderAnswers([answerRow({ slot: 'a', queryText: 'where to stay by the water' })])
-
-    fireEvent.click(within(evidence).getByRole('button', { name: 'Read the answer for where to stay by the water' }))
-    expect(within(evidence).getByText('This answer returned no source URLs at all.')).toBeTruthy()
   })
 
   it('re-scopes the answers when the question type changes', async () => {

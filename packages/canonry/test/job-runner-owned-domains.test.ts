@@ -12,7 +12,8 @@ import type {
   RawQueryResult,
   NormalizedQueryResult,
 } from '@canonry/canonry-contracts'
-import { createClient, migrate, queries, projects, querySnapshots, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { queries, projects, querySnapshots, runs } from '@canonry/canonry-db'
 import { JobRunner } from '../src/job-runner.js'
 import { ProviderRegistry } from '../src/provider-registry.js'
 
@@ -20,8 +21,7 @@ test('JobRunner marks citations on owned domains as cited', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-owned-domains-'))
   onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
 
   const projectId = crypto.randomUUID()
   const queryId = crypto.randomUUID()
@@ -114,8 +114,7 @@ test('JobRunner stores answerMentioned when the answer names the project', async
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-answer-mentioned-'))
   onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
 
   const projectId = crypto.randomUUID()
   const queryId = crypto.randomUUID()
@@ -206,8 +205,7 @@ test('JobRunner marks answerMentioned via project alias when displayName is abse
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-alias-'))
   onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
 
   const projectId = crypto.randomUUID()
   const queryId = crypto.randomUUID()

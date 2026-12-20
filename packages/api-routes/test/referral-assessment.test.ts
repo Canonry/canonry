@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { createClient, migrate, projects, trafficSources, aiReferralEventsHourly, gaAiReferrals, gaTrafficSummaries, measurementPlans, measurementPlanVersions } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, trafficSources, aiReferralEventsHourly, gaAiReferrals, gaTrafficSummaries, measurementPlans, measurementPlanVersions } from '@canonry/canonry-db'
 import { canonicalMeasurementPlanV2Json } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 import { measurementPlanV2Fixture } from './measurement-plan-v2-fixture.js'
@@ -31,8 +32,7 @@ describe('stored referral assessment', () => {
   }
   const comparison = async (query = '') => (await app.inject({ method: 'GET', url: `${url}${query}` })).json().comparison
   beforeEach(async () => {
-    db = createClient(':memory:')
-    migrate(db)
+    db = createTestDatabase()
     db.insert(projects).values({ id: 'project', name: 'example', displayName: 'Example', canonicalDomain: 'https://EXAMPLE.com', country: 'US', language: 'en', createdAt: date, updatedAt: date }).run()
     db.insert(trafficSources).values({ id: 'source', projectId: 'project', sourceType: 'cloudflare', displayName: 'Edge', status: 'connected', createdAt: date, updatedAt: date }).run()
     app = Fastify()

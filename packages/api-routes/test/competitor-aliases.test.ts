@@ -5,7 +5,8 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { and, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { apiKeys, auditLog, competitors, createClient, migrate, projects, queries, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, auditLog, competitors, projects, queries, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { formatPercent, percentOf } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 
@@ -21,8 +22,7 @@ let projectAliasHooks: string[]
 
 beforeEach(async () => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'api-routes-competitor-aliases-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(tmpDir, 'test.db'))
   competitorAliasHooks = []
   projectAliasHooks = []
   app = Fastify()

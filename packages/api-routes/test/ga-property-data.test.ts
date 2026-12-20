@@ -15,7 +15,8 @@ import {
   RunStatuses,
 } from '@canonry/canonry-contracts'
 import type { GaOverviewWindow } from '@canonry/canonry-contracts'
-import { auditLog, createClient, migrate, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { auditLog, runs } from '@canonry/canonry-db'
 import type { GA4WindowMetrics, GA4WindowMetricsPeriod } from '@canonry/canonry-integration-google-analytics'
 import { apiRoutes } from '../src/index.js'
 import type { OutcomeTelemetryEvent } from '../src/outcome-telemetry.js'
@@ -43,8 +44,7 @@ function daysAgo(days: number): string {
 
 function buildApp() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-ga-property-data-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const credentials = new Map<string, Ga4CredentialRecord>()
   const ga4CredentialStore: Ga4CredentialStore = {
     getConnection: projectName => credentials.get(projectName),

@@ -4,9 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { sql } from 'drizzle-orm'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
-  migrate,
   projects,
   runs,
   siteCrawlAttempts,
@@ -257,8 +256,7 @@ describe('site crawl graph layout', () => {
   it('samples root and depth-zero first, then link score with stable ties, and excludes dangling edges', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-graph-layout-order-'))
     onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-    const db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    const db = createTestDatabase(path.join(tmpDir, 'test.db'))
     const now = '2026-08-09T12:00:00.000Z'
     const projectId = crypto.randomUUID()
     const runId = crypto.randomUUID()
@@ -359,8 +357,7 @@ describe('site crawl graph layout', () => {
   it('loads surviving coordinates from the latest compatible complete snapshot', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-graph-layout-prior-'))
     onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-    const db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    const db = createTestDatabase(path.join(tmpDir, 'test.db'))
     const now = '2026-08-09T12:00:00.000Z'
     const projectId = crypto.randomUUID()
     const priorRunId = crypto.randomUUID()

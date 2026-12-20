@@ -14,12 +14,11 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   apiKeys,
   chatgptLoginTransactions,
   chatgptPlanConnections,
-  createClient,
-  migrate,
   userExternalIdentities,
   userInvitations,
   users,
@@ -262,8 +261,7 @@ beforeEach(async () => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(START)
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'chatgpt-sign-in-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(tmpDir, 'test.db'))
   seedRootKey()
   openai = fakeOpenAi()
   settings = {

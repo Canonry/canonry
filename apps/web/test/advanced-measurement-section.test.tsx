@@ -621,6 +621,24 @@ async function advancePropertiesToQuestions() {
   await advanceGroupsToQuestions()
 }
 
+// Drive the real preview debounce only while changing the selection. Keep
+// conflict handling, SDK responses and the following write on real timers.
+async function changeSelection(change: () => void) {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    change()
+    await act(async () => { await vi.advanceTimersByTimeAsync(300) })
+  } finally {
+    vi.useRealTimers()
+  }
+}
+
+async function selectQueries(queries: typeof QUERIES = [QUERIES[0]!]) {
+  await changeSelection(() => {
+    for (const query of queries) fireEvent.click(screen.getByLabelText(`Select query ${query.query}`))
+  })
+}
+
 // Re-query after the wait and verify the live button is still enabled at click time.
 async function clickReadyAssignment(name: RegExp): Promise<void> {
   await waitFor(() => {
@@ -832,7 +850,7 @@ describe('AdvancedMeasurementSection server draft controller', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Continue(?: with \d+ Propert(?:y|ies))?$/ }))
     await advanceGroupsToQuestions()
     fireEvent.change(screen.getByLabelText('Apply to'), { target: { value: 'all' } })
-    fireEvent.click(screen.getByLabelText(`Select query ${QUERIES[0]!.query}`))
+    await selectQueries()
     await clickReadyAssignment(/Assign 1 query to every Property \(4\)/)
     await waitFor(() => expect(fake.service.applyAssignments).toHaveBeenCalledTimes(1))
     fireEvent.click(screen.getByRole('button', { name: /^Continue(?: with \d+ Propert(?:y|ies))?$/ }))
@@ -887,13 +905,12 @@ describe('AdvancedMeasurementSection server draft controller', () => {
     expect(screen.getByRole('option', { name: 'Every Property (3)' })).toBeTruthy()
     expect(screen.getByRole('option', { name: 'Specific Properties…' })).toBeTruthy()
     expect(screen.queryByText('Specific Properties')).toBeNull()
-    fireEvent.click(screen.getByLabelText(`Select query ${QUERIES[0]!.query}`))
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 300)) })
+    await selectQueries()
     expect(fake.service.previewAssignments).not.toHaveBeenCalled()
     expect(screen.getByRole('button', { name: 'Assign 1 query' })).toHaveProperty('disabled', true)
     expect(screen.getByText('Choose where to apply first.')).toBeTruthy()
 
-    fireEvent.change(applyTo, { target: { value: 'all' } })
+    await changeSelection(() => fireEvent.change(applyTo, { target: { value: 'all' } }))
     await clickReadyAssignment(/Assign 1 query to every Property \(3\)/)
     await waitFor(() => expect(fake.service.applyAssignments).toHaveBeenCalledTimes(1))
     expect(fake.service.previewAssignments).toHaveBeenCalledWith(PROJECT, {
@@ -909,7 +926,7 @@ describe('AdvancedMeasurementSection server draft controller', () => {
 
     await advanceGroupsToQuestions()
     fireEvent.change(screen.getByLabelText('Apply to'), { target: { value: 'all' } })
-    for (const query of QUERIES) fireEvent.click(screen.getByLabelText(`Select query ${query.query}`))
+    await selectQueries(QUERIES)
     await clickReadyAssignment(/Assign 2 queries to every Property \(3\)/)
 
     await waitFor(() => expect(fake.service.applyAssignments).toHaveBeenCalledTimes(1))
@@ -939,7 +956,7 @@ describe('AdvancedMeasurementSection server draft controller', () => {
 
     await advanceGroupsToQuestions()
     fireEvent.change(screen.getByLabelText('Apply to'), { target: { value: 'group:group-dallas' } })
-    fireEvent.click(screen.getByLabelText(`Select query ${QUERIES[0]!.query}`))
+    await selectQueries()
     await clickReadyAssignment(/Assign 1 query to Dallas/)
 
     await waitFor(() => expect(fake.service.applyAssignments).toHaveBeenCalledTimes(1))
@@ -969,7 +986,7 @@ describe('AdvancedMeasurementSection server draft controller', () => {
     await advanceGroupsToQuestions()
     fireEvent.change(screen.getByLabelText('Apply to'), { target: { value: 'group:group-dallas' } })
     fireEvent.change(screen.getByLabelText('Answer engine for these assignments'), { target: { value: route } })
-    fireEvent.click(screen.getByLabelText(`Select query ${QUERIES[0]!.query}`))
+    await selectQueries()
     await clickReadyAssignment(/Assign 1 query to Dallas/)
 
     const expected = {
@@ -1030,7 +1047,7 @@ describe('AdvancedMeasurementSection server draft controller', () => {
     expect(screen.getByRole('option', { name: 'Gemini 2.5 Pro via OpenRouter' })).toBeTruthy()
     fireEvent.change(screen.getByLabelText('Apply to'), { target: { value: 'group:group-texas' } })
     fireEvent.change(screen.getByLabelText('Answer engine for these assignments'), { target: { value: secondModel.value } })
-    fireEvent.click(screen.getByLabelText(`Select query ${QUERIES[0]!.query}`))
+    await selectQueries()
     await clickReadyAssignment(/Assign 1 query to Texas/)
 
     const expected = {
@@ -1162,7 +1179,7 @@ describe('AdvancedMeasurementSection server draft controller', () => {
     fireEvent.change(screen.getByLabelText('Apply to'), { target: { value: 'specific' } })
     fireEvent.click(screen.getByLabelText('Select Property 003'))
     fireEvent.click(screen.getByLabelText('Select Property 001'))
-    fireEvent.click(screen.getByLabelText(`Select query ${QUERIES[0]!.query}`))
+    await selectQueries()
     await clickReadyAssignment(/Assign 1 query to 2 Properties/)
 
     await waitFor(() => expect(fake.service.applyAssignments).toHaveBeenCalledTimes(1))
@@ -1523,7 +1540,7 @@ describe('AdvancedMeasurementSection server draft controller', () => {
     renderSection(fake)
     await advanceGroupsToQuestions()
     fireEvent.change(screen.getByLabelText('Apply to'), { target: { value: 'all' } })
-    fireEvent.click(screen.getByLabelText(`Select query ${QUERIES[0]!.query}`))
+    await selectQueries()
     await clickReadyAssignment(assignButtonName)
 
     expect(await screen.findByRole('alert')).toBeTruthy()

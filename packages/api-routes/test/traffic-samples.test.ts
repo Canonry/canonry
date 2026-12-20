@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import Fastify from 'fastify'
-import { createClient, migrate, projects, trafficSources, rawEventSamples, aiReferralEventsHourly, apiKeys, measurementPlans, measurementPlanVersions } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, trafficSources, rawEventSamples, aiReferralEventsHourly, apiKeys, measurementPlans, measurementPlanVersions } from '@canonry/canonry-db'
 import { canonicalMeasurementPlanV2Json } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 import { hashApiKey } from '../src/auth.js'
@@ -18,8 +19,7 @@ describe('stored traffic samples', () => {
     db.insert(rawEventSamples).values({ id, projectId: 'project', sourceId: 'source', ts: date, eventType: 'ai_referral', ipHash: 'private-hash', userAgent: 'Mozilla/5.0 (Synthetic Browser)', pathNormalized: '/blog/post', status: 200, refererHost: 'chatgpt.com', classifierDetailsJson: { crawler: null, aiUserFetch: null, aiReferral: referral }, createdAt: date, ...overrides }).run()
   }
   beforeEach(async () => {
-    db = createClient(':memory:')
-    migrate(db)
+    db = createTestDatabase()
     for (const [id, name] of [['project', 'example'], ['other', 'other']]) {
       db.insert(projects).values({ id: id!, name: name!, displayName: name!, canonicalDomain: `${name}.example`, country: 'US', language: 'en', createdAt: date, updatedAt: date }).run()
       db.insert(trafficSources).values({ id: id === 'project' ? 'source' : 'foreign', projectId: id!, sourceType: 'cloudflare', displayName: 'Edge', status: 'connected', createdAt: date, updatedAt: date }).run()

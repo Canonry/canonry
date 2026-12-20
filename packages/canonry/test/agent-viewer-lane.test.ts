@@ -14,7 +14,8 @@ import crypto from 'node:crypto'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { eq, like } from 'drizzle-orm'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
-import { agentSessions, apiKeys, createClient, migrate, projects, users, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { agentSessions, apiKeys, projects, users, type DatabaseClient } from '@canonry/canonry-db'
 import { AppError, MemorySources } from '@canonry/canonry-contracts'
 import { hashUserPassword, type AuthPrincipal } from '@canonry/canonry-api-routes'
 import { resolveAgentAllowViewers } from '../src/agent-config.js'
@@ -132,8 +133,7 @@ describe('ViewerAeroSessions', () => {
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-viewer-aero-'))
-    db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    db = createTestDatabase(path.join(tmpDir, 'test.db'))
     project = seedProject(db)
     seedViewer(db, 'viewer-a')
     seedViewer(db, 'viewer-b')
@@ -318,8 +318,7 @@ describe('agent routes with viewers allowed', () => {
 
   beforeEach(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-viewer-aero-routes-'))
-    db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    db = createTestDatabase(path.join(tmpDir, 'test.db'))
     const project = seedProject(db)
     seedViewer(db, 'viewer-a')
     seedOperatorAero(db, project.id)
@@ -452,8 +451,7 @@ describe.each([
   beforeEach(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-viewer-aero-server-'))
     const dbPath = path.join(tmpDir, 'test.db')
-    db = createClient(dbPath)
-    migrate(db)
+    db = createTestDatabase(dbPath)
     const apiKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
     // A stand-in dashboard page, so the injected client config can be read.
     const assetsDir = path.join(tmpDir, 'assets')

@@ -2,9 +2,10 @@ import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  apiKeys, bingKeywordDemand, bingQueryStats, createClient, gscDataWatermarks, gscDailyTotals, gscUrlInspections,
-  migrate, projects, runs, sitemapListSyncs,
+  apiKeys, bingKeywordDemand, bingQueryStats, gscDataWatermarks, gscDailyTotals, gscUrlInspections,
+ projects, runs, sitemapListSyncs,
 } from '@canonry/canonry-db'
 import { apiRoutes, hashApiKey } from '../src/index.js'
 import type { GoogleConnectionRecord } from '../src/google.js'
@@ -18,8 +19,7 @@ const newSite = 'https://example.com/new/'
 const sitemap = 'https://example.com/custom-map.xml'
 
 function fixture(skipAuth = true) {
-  const db = createClient(':memory:')
-  migrate(db)
+  const db = createTestDatabase()
   const app = Fastify()
   let google: GoogleConnectionRecord | undefined = {
     domain, connectionType: 'gsc', propertyId: oldSite, sitemapUrl: sitemap, accessToken: 'test', refreshToken: 'test',

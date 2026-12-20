@@ -5,14 +5,13 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { and, eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   apiKeys,
   auditLog,
-  createClient,
   measurementPlanDrafts,
   measurementQuerySetItems,
   measurementQuerySets,
-  migrate,
   projects,
   providerBatches,
   providerBatchRequests,
@@ -56,8 +55,7 @@ afterEach(async () => {
 
 function openDb(): DatabaseClient {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-case-identity-'))
-  const db = createClient(path.join(dir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(dir, 'test.db'))
   cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }))
   const now = '2026-11-01T00:00:00.000Z'
   db.insert(projects).values({ id: PROJECT_ID, name: 'case', displayName: 'Case', canonicalDomain: 'case.example', country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()

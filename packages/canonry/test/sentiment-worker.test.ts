@@ -1,7 +1,8 @@
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildSimpleMeasurementDefinition, createSentimentEvaluationDefinition, type SentimentClassifierInput, type SentimentClassifierOutput, type SentimentOutcome } from '@canonry/canonry-contracts'
-import { createClient, dataRepairCompletions, llmUsageEvents, migrate, projects, queries, querySnapshots, recordSentimentCompletion, runs, SentimentRepository, sentimentAttempts, sentimentJobs, sentimentSettings, sentimentWorkItems, simpleMeasurementDefinitions, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { dataRepairCompletions, llmUsageEvents, projects, queries, querySnapshots, recordSentimentCompletion, runs, SentimentRepository, sentimentAttempts, sentimentJobs, sentimentSettings, sentimentWorkItems, simpleMeasurementDefinitions, type DatabaseClient } from '@canonry/canonry-db'
 import { SentimentService, backfillProjectAnswerMentions, selectSentimentSources, sentimentHash } from '@canonry/canonry-api-routes'
 import { resolveSentimentInstallConfig, type SentimentInstallConfig } from '@canonry/canonry-config'
 import { SentimentWorker, createSentimentPoller, sentimentRateLimitDelayMs } from '../src/sentiment-worker.js'
@@ -31,7 +32,7 @@ beforeEach(() => {
   trackEvent.mockReset()
   enabled = true; apiKey = 'private-test-key'; maxAttempts = 3; time = '2026-09-28T00:00:00.000Z'
   vi.mocked(selectSentimentSources).mockClear()
-  db = createClient(':memory:'); migrate(db)
+  db = createTestDatabase();
   db.insert(projects).values({ id: 'p', name: 'test', displayName: 'Acme', canonicalDomain: 'acme.example', country: 'US', language: 'en', createdAt: time, updatedAt: time }).run()
   db.insert(queries).values({ id: 'q', projectId: 'p', query: 'Acme reviews', createdAt: time }).run()
   service = new SentimentService(db, { install: () => ({ enabled, ready: enabled, reason: enabled ? null : 'install-disabled', model: 'jev-1.13.0' }), now, previewSecret: 'secret' })

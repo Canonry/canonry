@@ -4,7 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, describe, expect, it } from 'vitest'
-import { apiKeys, createClient, migrate, projects, queries, queryTopicMembers, queryTopics, users } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, projects, queries, queryTopicMembers, queryTopics, users } from '@canonry/canonry-db'
 import { apiRoutes, createUserSession, hashApiKey, USER_SESSION_COOKIE_NAME } from '../src/index.js'
 import { VIEWER_DENIED_MESSAGE } from '../src/auth.js'
 
@@ -40,8 +41,7 @@ const OTHER_PROJECT_MESSAGE = 'This API key is scoped to a different project.'
 
 function setup() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-topic-auth-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const projectNames = new Map<string, string>()
   for (const name of ['clinic-a', 'clinic-b']) {
     const projectId = crypto.randomUUID()

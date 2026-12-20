@@ -6,7 +6,8 @@ import path from 'node:path'
 
 import { addLogListener, type LogEntry } from '@canonry/canonry-api-routes/runtime-logger'
 import { getPlatformEnv } from '@canonry/canonry-config'
-import { apiKeys, competitors, createClient, migrate, projects, queries, querySnapshots, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../../packages/db/test/fixture.js'
+import { apiKeys, competitors, projects, queries, querySnapshots, runs } from '@canonry/canonry-db'
 
 import { buildApp } from '../src/app.js'
 
@@ -38,8 +39,7 @@ const ALIAS_URL = '/api/v1/projects/rotorwise/competitors/spoketuneworks.example
 async function seedCloud() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'api-competitor-aliases-'))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
   const rawKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
   db.insert(apiKeys).values({
     id: crypto.randomUUID(),

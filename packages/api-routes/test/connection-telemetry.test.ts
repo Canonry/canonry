@@ -1,7 +1,8 @@
 import Fastify, { type FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { forbidden, internalError, notImplemented, ProviderKinds, validationError, type ProviderConnectionConfigDto } from '@canonry/canonry-contracts'
-import { createClient, migrate, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects } from '@canonry/canonry-db'
 import { BingApiError, getSites } from '@canonry/canonry-integration-bing'
 import { GA4ApiError, verifyConnection } from '@canonry/canonry-integration-google-analytics'
 import { getSiteStatus, runAudit, verifyWordpressConnection, WordpressApiError } from '@canonry/canonry-integration-wordpress'
@@ -45,8 +46,7 @@ afterEach(async () => {
 })
 
 async function harness(options: Partial<Omit<ApiRoutesOptions, 'db'>> = {}, principal?: AuthPrincipal & { operator?: boolean }) {
-  const db = createClient(':memory:')
-  migrate(db)
+  const db = createTestDatabase()
   db.insert(projects).values({
     id: 'proj-1', name: 'acme', displayName: 'Acme', canonicalDomain: 'acme.example', country: 'US', language: 'en', createdAt: NOW, updatedAt: NOW,
   }).run()

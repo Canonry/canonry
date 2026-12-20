@@ -2,7 +2,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createClient, migrate, projects, researchRunQueries, researchRuns } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, researchRunQueries, researchRuns } from '@canonry/canonry-db'
 import { ResearchQueryStatuses, ResearchRunStatuses } from '@canonry/canonry-contracts'
 import { createServer, waitForServerRuntimeStartup } from '../src/server.js'
 
@@ -22,8 +23,7 @@ describe('research run recovery', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-research-recovery-'))
     cleanup.push(dir)
     const dbPath = path.join(dir, 'data.db')
-    const db = createClient(dbPath)
-    migrate(db)
+    const db = createTestDatabase(dbPath)
     const now = new Date().toISOString()
     db.insert(projects).values({ id: 'project', name: 'project', displayName: 'Project', canonicalDomain: 'example.com', country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
     db.insert(researchRuns).values({ id: 'run', projectId: 'project', status: ResearchRunStatuses.queued, provider: 'missing', resolvedModel: 'missing-model', totalQueries: 1, createdAt: now }).run()

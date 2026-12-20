@@ -2,7 +2,8 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { createClient, migrate, projects, adsConnections } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, adsConnections } from '@canonry/canonry-db'
 import { ADS_CHECKS } from '../src/doctor/checks/ads.js'
 import type { DoctorContext, ProjectInfo } from '../src/doctor/types.js'
 
@@ -23,8 +24,7 @@ describe('ads doctor checks', () => {
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'doctor-ads-test-'))
-    db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    db = createTestDatabase(path.join(tmpDir, 'test.db'))
     db.insert(projects).values({
       id: 'p1', name: 'demo', displayName: 'Demo', canonicalDomain: 'example.com',
       country: 'US', language: 'en',

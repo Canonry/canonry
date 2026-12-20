@@ -4,7 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { eq } from 'drizzle-orm'
-import { createClient, migrate, projects, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, type DatabaseClient } from '@canonry/canonry-db'
 import type { CanonryConfig } from '../src/config.js'
 import { loadConfig, loadConfigRaw, saveConfig, saveConfigPatch } from '../src/config.js'
 import {
@@ -27,8 +28,7 @@ afterEach(() => {
 it('purges both Google Marketing credentials on project delete before a name can be recreated', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-google-marketing-delete-'))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db: DatabaseClient = createClient(dbPath)
-  migrate(db)
+  const db: DatabaseClient = createTestDatabase(dbPath)
   const apiKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
   const config: CanonryConfig = {
     apiUrl: 'http://localhost:4100',
@@ -108,8 +108,7 @@ it('purges both Google Marketing credentials on project delete before a name can
 it('aborts project delete and restores Google Marketing credentials when config persistence fails', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-google-marketing-delete-save-failure-'))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db: DatabaseClient = createClient(dbPath)
-  migrate(db)
+  const db: DatabaseClient = createTestDatabase(dbPath)
   const apiKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
   const config: CanonryConfig = {
     apiUrl: 'http://localhost:4100',
@@ -193,8 +192,7 @@ it('aborts project delete and restores Google Marketing credentials when config 
 it('reconciles project-ID Google Marketing credentials left on disk by a crash after project deletion', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-google-marketing-orphan-'))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db: DatabaseClient = createClient(dbPath)
-  migrate(db)
+  const db: DatabaseClient = createTestDatabase(dbPath)
   const apiKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
   const config: CanonryConfig = {
     apiUrl: 'http://localhost:4100',

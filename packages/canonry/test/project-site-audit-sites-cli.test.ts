@@ -7,7 +7,8 @@ import { Client } from '@modelcontextprotocol/client'
 import { InMemoryTransport } from '@modelcontextprotocol/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { apiRoutes } from '@canonry/canonry-api-routes'
-import { createClient, migrate, projects, siteCrawlRunRequests, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, siteCrawlRunRequests, type DatabaseClient } from '@canonry/canonry-db'
 import { ApiClient } from '../src/client.js'
 
 // The owned domains an Agent Readiness scan covers, through the real routes:
@@ -33,8 +34,7 @@ afterEach(async () => {
 
 async function harness() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-site-audit-sites-'))
-  const db = createClient(path.join(dir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(dir, 'test.db'))
   const scanSites: Array<string[] | undefined> = []
   const app = Fastify()
   cleanup.push(async () => { await app.close(); db.$client.close(); fs.rmSync(dir, { recursive: true, force: true }) })

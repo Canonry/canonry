@@ -4,7 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
-import { createClient, migrate, apiKeys, oauthClients, users, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, oauthClients, users, type DatabaseClient } from '@canonry/canonry-db'
 import { createUserSession, USER_SESSION_COOKIE_NAME } from '@canonry/canonry-api-routes'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -156,8 +157,7 @@ async function buildServer(researchAllowViewers = false): Promise<Built> {
   const tmpDir = path.join(os.tmpdir(), `canonry-mcp-http-${crypto.randomUUID()}`)
   fs.mkdirSync(tmpDir, { recursive: true })
   const dbPath = path.join(tmpDir, 'test.db')
-  const db: DatabaseClient = createClient(dbPath)
-  migrate(db)
+  const db: DatabaseClient = createTestDatabase(dbPath)
 
   const wildcardKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
   const readOnlyKey = `cnry_${crypto.randomBytes(16).toString('hex')}`

@@ -16,7 +16,8 @@ import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import { createClient, migrate, users, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { users, type DatabaseClient } from '@canonry/canonry-db'
 import { hashUserPassword } from '@canonry/canonry-api-routes'
 import { createServer } from '../src/server.js'
 import type { CanonryConfig } from '../src/config.js'
@@ -100,8 +101,7 @@ describe('the agent provider configuration is not disclosed through doctor', () 
   beforeEach(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-doctor-agent-disclosure-'))
     const dbPath = path.join(tmpDir, 'test.db')
-    db = createClient(dbPath)
-    migrate(db)
+    db = createTestDatabase(dbPath)
     apiKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
     app = await createServer({
       config: {

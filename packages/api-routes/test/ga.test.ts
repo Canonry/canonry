@@ -6,7 +6,8 @@ import crypto from 'node:crypto'
 import Fastify from 'fastify'
 import { eq, inArray } from 'drizzle-orm'
 import { calendarDateRange, percentOf, RunKinds, RunStatuses, RunTriggers, formatPercent, ga4AiReferralHistoryEntrySchema, gaAttributionTrendResponseSchema, gaSocialReferralTrendResponseSchema, gaTrafficResponseSchema, type GA4AiReferralHistoryEntry } from '@canonry/canonry-contracts'
-import { createClient, migrate, gaAiReferrals, gaSocialReferrals, gaSyncCoverage, gaTrafficSnapshots, gaTrafficSummaries, gaTrafficWindowSummaries, gaDailyTotals, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, gaAiReferrals, gaSocialReferrals, gaSyncCoverage, gaTrafficSnapshots, gaTrafficSummaries, gaTrafficWindowSummaries, gaDailyTotals, runs } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 import type { Ga4CredentialStore, Ga4CredentialRecord } from '../src/ga.js'
 import { dailyTotals as dailyTotalsFixture, unknownWindowMetrics } from './ga-sync-fixtures.js'
@@ -14,8 +15,7 @@ import { dailyTotals as dailyTotalsFixture, unknownWindowMetrics } from './ga-sy
 function buildApp() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ga-routes-test-'))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
 
   // In-memory credential store for tests
   const credentials: Map<string, Ga4CredentialRecord> = new Map()

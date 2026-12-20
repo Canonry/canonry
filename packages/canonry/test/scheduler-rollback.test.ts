@@ -1,7 +1,8 @@
 import { eq } from 'drizzle-orm'
 import { expect, onTestFinished, test, vi } from 'vitest'
 import { refreshKinds, RunStatuses, SchedulableRunKinds, type RefreshKind } from '@canonry/canonry-contracts'
-import { createClient, integrationSchedules, migrate, projects, runs, scheduledRefreshes, schedules } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { integrationSchedules, projects, runs, scheduledRefreshes, schedules } from '@canonry/canonry-db'
 import { RefreshQueue } from '../src/refresh-queue.js'
 import { SCHEDULE_SPREAD_MS, Scheduler } from '../src/scheduler.js'
 
@@ -18,8 +19,7 @@ function setup(first: string, projectId = 'p', spreadMs = 60_000) {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setImmediate', 'clearImmediate'] })
   vi.setSystemTime(Date.parse(due) - 1_000)
   const now = new Date().toISOString()
-  const db = createClient(':memory:')
-  migrate(db)
+  const db = createTestDatabase()
   db.insert(projects).values({
     id: projectId, name: 'example', displayName: 'Example', canonicalDomain: 'example.com',
     country: 'US', language: 'en', createdAt: now, updatedAt: now,

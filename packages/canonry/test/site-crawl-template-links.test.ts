@@ -4,9 +4,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { asc, eq } from 'drizzle-orm'
 import { describe, expect, it, onTestFinished } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   createClient,
-  migrate,
   projects,
   runs,
   siteCrawlAttempts,
@@ -21,8 +21,7 @@ const NAV_TARGETS = ['services', 'pricing', 'about', 'contact'] as const
 
 function freshDb() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-template-links-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
   return db
 }

@@ -15,7 +15,8 @@ import {
   withSkippedProviders,
   type ProviderAccountStreak,
 } from '@canonry/canonry-contracts'
-import { auditLog, createClient, measurementPlans, measurementPlanVersions, migrate, projects, queries, querySnapshots, runs, schedules } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { auditLog, measurementPlans, measurementPlanVersions, projects, queries, querySnapshots, runs, schedules } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 
 /**
@@ -52,8 +53,7 @@ afterEach(async () => {
 
 async function harness(options: { locations?: boolean; projectProviders?: string[]; runnableProviders?: string[] } = {}) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-account-guard-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const created: string[] = []
   const app = Fastify()
   app.register(apiRoutes, {

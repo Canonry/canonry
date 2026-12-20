@@ -6,7 +6,8 @@ import Fastify, { type FastifyInstance } from 'fastify'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { apiRoutes } from '@canonry/canonry-api-routes'
 import { compileQueryClassifier, determineAnswerMentioned, effectiveBrandNames, effectiveDomains } from '@canonry/canonry-contracts'
-import { createClient, healthSnapshots, insights, migrate, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { healthSnapshots, insights, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { PERSISTENT_GAP_THRESHOLD } from '@canonry/canonry-intelligence'
 import { HISTORY_WINDOW_RUNS } from '../src/intelligence-service.js'
 import { seedDemoCore } from '../src/demo/seed-core.js'
@@ -30,8 +31,7 @@ let rowsBySweep: Row[][]
 
 beforeAll(async () => {
   directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-demo-summit-'))
-  db = createClient(path.join(directory, 'demo.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(directory, 'demo.db'))
   seedDemoCore(db, context)
   sweeps = db.select().from(runs).where(eq(runs.projectId, context.simple.id)).orderBy(asc(runs.createdAt)).all()
   const rows = db.select().from(querySnapshots).where(inArray(querySnapshots.runId, sweeps.map(sweep => sweep.id))).all()

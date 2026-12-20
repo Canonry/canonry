@@ -1,7 +1,8 @@
 import crypto from 'node:crypto'
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { deliverWebhook } from '@canonry/canonry-api-routes'
-import { auditLog, createClient, insightNotifyState, migrate, notifications, projects, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { auditLog, insightNotifyState, notifications, projects, runs } from '@canonry/canonry-db'
 import type { AnalysisResult, Insight } from '@canonry/canonry-intelligence'
 import type { InsightWebhookPayload } from '@canonry/canonry-contracts'
 import { Notifier } from '../src/notifier.js'
@@ -35,8 +36,7 @@ function finding(title = TITLE, overrides: Partial<Insight> = {}): Insight {
 }
 
 function harness() {
-  const db = createClient(':memory:')
-  migrate(db)
+  const db = createTestDatabase()
   onTestFinished(() => db.$client.close())
   const projectId = 'insight-project'
   db.insert(projects).values({

@@ -6,7 +6,8 @@ import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it } from 'vitest'
 import { buildProviderRunError, PROVIDER_ACCOUNT_FAILURE_STREAK, serializeRunError, type CheckResultDto } from '@canonry/canonry-contracts'
-import { auditLog, createClient, migrate, projects, querySnapshots, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { auditLog, projects, querySnapshots, runs } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 
 /**
@@ -29,8 +30,7 @@ afterEach(async () => {
 
 async function harness(runnable: string[] = ['claude', 'openai'], providers: string[] = ['claude', 'openai']) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-doctor-accounts-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true, getRunnableProviderNames: () => runnable })
   await app.ready()

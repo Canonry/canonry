@@ -11,7 +11,8 @@ import type {
   RawQueryResult,
   TrackedQueryInput,
 } from '@canonry/canonry-contracts'
-import { createClient, migrate, projects, queries, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, queries, runs } from '@canonry/canonry-db'
 import { JobRunner } from '../src/job-runner.js'
 import { ProviderRegistry } from '../src/provider-registry.js'
 
@@ -91,8 +92,7 @@ function buildAdapter(): ProviderAdapter {
 function createFixture(queryCount: number) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-activation-telemetry-'))
   onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
 
   const now = new Date().toISOString()
   const projectId = crypto.randomUUID()

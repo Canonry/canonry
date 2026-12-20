@@ -6,8 +6,9 @@ import {
   type MeasurementPlanV2, type SentimentClassifierOutput, type SentimentEvidencePage, type SentimentOutcome, type SentimentSelection,
 } from '@canonry/canonry-contracts'
 import { eq } from 'drizzle-orm'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  apiKeys, createClient, measurementPlanVersions, migrate, projects, queries, querySnapshots, runs,
+  apiKeys, measurementPlanVersions, projects, queries, querySnapshots, runs,
   sentimentWorkItems, simpleMeasurementDefinitions, SentimentRepository, type DatabaseClient,
 } from '@canonry/canonry-db'
 
@@ -33,7 +34,7 @@ const install = { enabled: true, ready: true, reason: null as string | null, mod
 const options = { install: () => ({ ...install }), now: () => new Date(NOW), previewSecret: 'service-test-secret' }
 beforeEach(() => {
   Object.assign(install, { enabled: true, ready: true, reason: null })
-  db = createClient(':memory:'); migrate(db)
+  db = createTestDatabase();
   db.insert(projects).values({ id: 'p', name: 'p', displayName: 'Acme', canonicalDomain: 'acme.example', country: 'US', language: 'en', createdAt: NOW, updatedAt: NOW }).run()
   db.insert(apiKeys).values({ id: 'root', name: 'root', keyHash: hashApiKey('cnry_service-root'), keyPrefix: 'cnry_test', scopes: ['*'], createdAt: NOW }).run()
   service = new SentimentService(db, options); repository = new SentimentRepository(db)

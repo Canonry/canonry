@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import Fastify from 'fastify'
-import { createClient, migrate, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 
 const metrics = ['7d', '30d', '90d', 'all']
@@ -18,7 +19,7 @@ describe('stored API window errors', () => {
   let app: ReturnType<typeof Fastify>
   let db: ReturnType<typeof createClient>
   beforeEach(async () => {
-    db = createClient(':memory:'); migrate(db)
+    db = createTestDatabase();
     db.insert(projects).values({ id: 'project', name: 'example', displayName: 'Example', canonicalDomain: 'example.test', country: 'US', language: 'en', createdAt: '2026-10-01T00:00:00.000Z', updatedAt: '2026-10-01T00:00:00.000Z' }).run()
     app = Fastify(); await app.register(apiRoutes, { db, skipAuth: true, googleStateSecret: 'synthetic-window-test-secret', ga4CredentialStore: { getConnection: () => ({ projectName: 'example', propertyId: '123456', clientEmail: 'synthetic@example.test', privateKey: 'synthetic-key', createdAt: '2026-10-01T00:00:00.000Z', updatedAt: '2026-10-01T00:00:00.000Z' }), upsertConnection: value => value, deleteConnection: () => false } }); await app.ready()
   })

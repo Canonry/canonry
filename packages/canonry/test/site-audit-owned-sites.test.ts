@@ -4,7 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createClient, migrate, projects, runs, siteAuditSnapshots, siteCrawlPages, siteCrawlSnapshots } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, runs, siteAuditSnapshots, siteCrawlPages, siteCrawlSnapshots } from '@canonry/canonry-db'
 
 // Tested at the event boundary, like execute-site-audit.test.ts: the engine's
 // own suite covers crawling a second host; Canonry owns which hosts it asks
@@ -97,8 +98,7 @@ describe('Agent Readiness scans of more than one owned site', () => {
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-owned-sites-'))
-    db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    db = createTestDatabase(path.join(tmpDir, 'test.db'))
     projectId = crypto.randomUUID()
     db.insert(projects).values({
       id: projectId, name: 'p', displayName: 'P', canonicalDomain: 'example.com', ownedDomains: ['apartments.example.com'],

@@ -12,7 +12,8 @@ import type {
   RawQueryResult,
   NormalizedQueryResult,
 } from '@canonry/canonry-contracts'
-import { createClient, migrate, queries, projects, querySnapshots, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { queries, projects, querySnapshots, runs } from '@canonry/canonry-db'
 import { JobRunner } from '../src/job-runner.js'
 import { ProviderRegistry } from '../src/provider-registry.js'
 import { captureCitedUrls } from '../src/cited-url-capture.js'
@@ -104,8 +105,7 @@ async function runWithStub(prefix: string, opts: StubOptions) {
     else process.env.HOME = savedHome
   })
 
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
 
   const projectId = crypto.randomUUID()
   const queryId = crypto.randomUUID()

@@ -3,9 +3,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import Fastify from 'fastify'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   createClient,
-  migrate,
   projects,
   gaAcquisitionDaily,
   gaDailyTotals,
@@ -206,8 +206,7 @@ describe('GET /ga/traffic socialPlatformPerformance', () => {
 
   beforeEach(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ga-social-platforms-'))
-    db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    db = createTestDatabase(path.join(tmpDir, 'test.db'))
     db.insert(projects).values({ id: 'p', name: 'shop', displayName: 'Shop', canonicalDomain: 'shop.example', country: 'US', language: 'en', createdAt: stamp, updatedAt: stamp }).run()
     const connection: Ga4CredentialRecord = { projectName: 'shop', propertyId: '123', clientEmail: 'ga@example.com', privateKey: 'unused', createdAt: stamp, updatedAt: stamp }
     const ga4CredentialStore: Ga4CredentialStore = {

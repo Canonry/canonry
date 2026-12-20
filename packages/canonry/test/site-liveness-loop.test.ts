@@ -3,7 +3,8 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { createClient, migrate, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects } from '@canonry/canonry-db'
 import { runSiteLivenessPass, startSiteLivenessLoop, SITE_LIVENESS_INTERVAL_MS, type SiteLivenessCheckResult } from '../src/site-liveness-loop.js'
 
 const trackEvent = vi.hoisted(() => vi.fn())
@@ -17,8 +18,7 @@ beforeEach(() => trackEvent.mockReset())
 function harness(names: string[]) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cnry-liveness-loop-'))
   onTestFinished(() => fs.rmSync(tmp, { recursive: true, force: true }))
-  const db = createClient(path.join(tmp, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmp, 'test.db'))
   const now = new Date().toISOString()
   for (const name of names) {
     db.insert(projects).values({

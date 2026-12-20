@@ -4,7 +4,8 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { and, desc, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { auditLog, competitors, createClient, migrate, projects, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { auditLog, competitors, projects, type DatabaseClient } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 
 // `competitorAutoAliases` decides what answer-derived competitor alias
@@ -23,8 +24,7 @@ let app: ReturnType<typeof Fastify>
 
 beforeEach(async () => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'api-routes-auto-alias-mode-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(tmpDir, 'test.db'))
   app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
   await app.ready()

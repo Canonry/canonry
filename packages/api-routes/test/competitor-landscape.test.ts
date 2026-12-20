@@ -5,13 +5,12 @@ import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import Fastify from 'fastify'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   auditLog,
   apiKeys,
   competitors,
-  createClient,
   domainClassifications,
-  migrate,
   measurementPlans,
   measurementPlanDrafts,
   measurementPlanVersions,
@@ -41,8 +40,7 @@ let app: ReturnType<typeof Fastify>
 
 beforeEach(async () => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-competitor-landscape-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(tmpDir, 'test.db'))
   db.insert(projects).values({
     id: 'project_northwind',
     name: 'northwind',

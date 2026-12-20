@@ -5,7 +5,8 @@ import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { buildProviderRunError, PROVIDER_ACCOUNT_FAILURE_STREAK, PROVIDER_ACCOUNT_RETRY_HOURS, serializeRunError } from '@canonry/canonry-contracts'
-import { auditLog, createClient, migrate, projects, queries, runs, schedules } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { auditLog, projects, queries, runs, schedules } from '@canonry/canonry-db'
 import { addLogListener, type LogEntry } from '../src/logger.js'
 import { hashDomain } from '../src/run-telemetry.js'
 import { Scheduler } from '../src/scheduler.js'
@@ -36,8 +37,7 @@ afterEach(() => {
 it('skips a scheduled sweep while every provider fails on its account, records the refusal once, and advances the schedule', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-sched-account-'))
   onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
 
   const projectId = crypto.randomUUID()
   db.insert(projects).values({

@@ -10,11 +10,10 @@ import {
   measurementPlanResponseSchema,
   measurementReportResponseSchema,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   apiKeys,
-  createClient,
   measurementPlanVersions,
-  migrate,
   projects,
   queries,
   querySnapshots,
@@ -95,8 +94,7 @@ async function publishPlan() {
 
 beforeEach(async () => {
   directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-measurement-service-'))
-  db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(directory, 'test.db'))
   seedKey('root', ROOT_KEY, ['*'])
   seedKey('plan', PLAN_KEY, ['measurement-plan.write'])
   seedKey('runs', RUNS_KEY, ['runs.write'])

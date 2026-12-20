@@ -6,7 +6,8 @@ import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { apiRoutes } from '@canonry/canonry-api-routes'
 import { isIndependentRefreshKind, isRefreshKind, type ScheduleDto, type SchedulableRunKind, SchedulableRunKinds } from '@canonry/canonry-contracts'
-import { createClient, migrate, projects, schedules, scheduleTableForKind, trafficSources } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, schedules, scheduleTableForKind, trafficSources } from '@canonry/canonry-db'
 import { Scheduler } from '../src/scheduler.js'
 
 const NOW = '2026-09-05T12:00:00.000Z'
@@ -20,8 +21,7 @@ afterEach(async () => {
 
 function harness() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-scheduler-cas-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   cleanups.push(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
   cleanups.push(() => db.$client.close())
   db.insert(projects).values({

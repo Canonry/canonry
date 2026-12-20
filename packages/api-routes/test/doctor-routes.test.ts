@@ -4,7 +4,8 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createClient, migrate, projects, trafficSources } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, trafficSources } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 import type { ApiRoutesOptions } from '../src/index.js'
 import type { GoogleConnectionRecord, GoogleConnectionStore } from '../src/google.js'
@@ -77,8 +78,7 @@ function gaStoreEmpty(): Ga4CredentialStore {
 function buildApp(opts: Partial<ApiRoutesOptions> = {}) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-doctor-'))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
 
   db.insert(projects).values({
     id: crypto.randomUUID(),

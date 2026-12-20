@@ -4,7 +4,8 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { and, eq } from 'drizzle-orm'
-import { auditLog, createClient, migrate, notifications } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { auditLog, createClient, notifications } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 
 const HOOK_URL = 'https://8.8.8.8/hook'
@@ -16,8 +17,7 @@ describe('PATCH /projects/:name/notifications/:id', () => {
 
   beforeEach(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-notification-update-'))
-    db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    db = createTestDatabase(path.join(tmpDir, 'test.db'))
     app = Fastify()
     app.register(apiRoutes, { db, skipAuth: true })
     await app.ready()

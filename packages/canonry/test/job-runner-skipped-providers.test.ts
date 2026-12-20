@@ -5,7 +5,8 @@ import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import { beforeEach, expect, onTestFinished, test, vi } from 'vitest'
 import { parseRunError, type ProviderAccountStreak } from '@canonry/canonry-contracts'
-import { createClient, migrate, projects, queries, querySnapshots, runs, simpleMeasurementDefinitions, usageCounters } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, queries, querySnapshots, runs, simpleMeasurementDefinitions, usageCounters } from '@canonry/canonry-db'
 import { JobRunner } from '../src/job-runner.js'
 import { ProviderRegistry } from '../src/provider-registry.js'
 import { resetSharedProviderExecutionGates } from '../src/provider-execution-gate.js'
@@ -39,8 +40,7 @@ const OPENAI: ProviderAccountStreak = {
 test('a planless run never calls a skipped provider and records why it has no answers', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-skipped-providers-'))
   onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const now = new Date().toISOString()
   const projectId = crypto.randomUUID()
   const runId = crypto.randomUUID()

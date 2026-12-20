@@ -5,12 +5,12 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   backlinkDomains,
   backlinkSummaries,
   ccReleaseSyncs,
   createClient,
-  migrate,
   projects,
   runs,
 } from '@canonry/canonry-db'
@@ -23,8 +23,7 @@ import { featureOutcomes } from './feature-outcome-capture.js'
 function buildApp(overrides: Partial<BacklinksRoutesOptions> = {}) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'backlinks-routes-'))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
 
   const app = Fastify()
   app.decorate('db', db)

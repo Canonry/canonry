@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { auditLog, citedSourceDetails, competitors, createClient, migrate, projects, queries, querySnapshots, runs, sourceOwners } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { auditLog, citedSourceDetails, competitors, createClient, projects, queries, querySnapshots, runs, sourceOwners } from '@canonry/canonry-db'
 import {
   citedSocialLookupResponseSchema,
   citedSocialResponseSchema,
@@ -137,8 +138,7 @@ describe('cited social posts and source owners', () => {
   }
 
   beforeEach(async () => {
-    db = createClient(':memory:')
-    migrate(db)
+    db = createTestDatabase()
     projectId = crypto.randomUUID()
     db.insert(projects).values({ id: projectId, name: 'northwind', displayName: 'Northwind Outfitters', canonicalDomain: 'northwind-outfitters.example', country: 'US', language: 'en', providers: ['gemini', 'openai'], createdAt: at(30), updatedAt: at(30) }).run()
     db.insert(competitors).values({ id: crypto.randomUUID(), projectId, domain: 'summitgear.example', createdAt: at(30) }).run()

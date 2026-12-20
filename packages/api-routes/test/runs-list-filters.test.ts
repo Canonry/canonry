@@ -1,7 +1,8 @@
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { createClient, migrate, projects, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, runs } from '@canonry/canonry-db'
 import { RunKinds, RunStatuses, RunTriggers, type RunStatus } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 
@@ -42,8 +43,7 @@ const SEEDED_TOTAL = 27
 const ALL_STATUSES = Object.values(RunStatuses)
 
 function buildCtx(): Ctx {
-  const db = createClient(':memory:')
-  migrate(db)
+  const db = createTestDatabase()
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
 

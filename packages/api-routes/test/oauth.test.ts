@@ -5,7 +5,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-import { apiKeys, createClient, migrate, oauthClients, oauthGrants, oauthTokens, users } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, createClient, oauthClients, oauthGrants, oauthTokens, users } from '@canonry/canonry-db'
 import { eq } from 'drizzle-orm'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { beforeEach, afterEach, expect, test, vi } from 'vitest'
@@ -47,8 +48,7 @@ const PASSWORD = 'correct-horse'
 
 async function build() {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-oauth-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(tmpDir, 'test.db'))
 
   const now = new Date().toISOString()
   const userId = crypto.randomUUID()

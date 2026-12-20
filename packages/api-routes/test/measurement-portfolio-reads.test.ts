@@ -1,10 +1,7 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { and, eq } from 'drizzle-orm'
 import Fastify, { type FastifyInstance } from 'fastify'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   buildMeasurementExecutionIdentity,
   canonicalMeasurementPlanV2Json,
@@ -17,11 +14,10 @@ import {
   type MetricValue,
   type VisibilityReportResponse,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
   measurementPlans,
   measurementPlanVersions,
-  migrate,
   projects,
   querySnapshots,
   runFills,
@@ -63,7 +59,6 @@ const IDENTITY_B = buildMeasurementExecutionIdentity({
   models: { openai: 'gpt-measurement-next', gemini: 'gemini-measurement' },
 }, 'b'.repeat(64))
 
-let directory: string
 let db: DatabaseClient
 let app: FastifyInstance
 let projectId: string
@@ -197,10 +192,8 @@ async function quality(query = ''): Promise<{ status: number; body: MeasurementD
 }
 
 describe('measurement portfolio reads', () => {
-  beforeEach(async () => {
-    directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-measurement-portfolio-reads-'))
-    db = createClient(path.join(directory, 'test.db'))
-    migrate(db)
+  beforeAll(async () => {
+    db = createTestDatabase()
     projectId = crypto.randomUUID()
     db.insert(projects).values({
       id: projectId,
@@ -215,19 +208,21 @@ describe('measurement portfolio reads', () => {
       createdAt: NOW,
       updatedAt: NOW,
     }).run()
-    plan = measurementPlanV2Fixture()
-    portfolioReadWork.evaluatorBuilds = 0
-    portfolioReadWork.targetMentionChecks = 0
-
     app = Fastify()
     app.register(apiRoutes, { db, skipAuth: true })
     await app.ready()
   })
 
-  afterEach(async () => {
+  beforeEach(() => {
+    db.$client.exec('SAVEPOINT measurement_fixture')
+    plan = measurementPlanV2Fixture()
+    portfolioReadWork.evaluatorBuilds = 0
+    portfolioReadWork.targetMentionChecks = 0
+  })
+  afterEach(() => { db.$client.exec('ROLLBACK TO measurement_fixture; RELEASE measurement_fixture') })
+  afterAll(async () => {
     await app.close()
     db.$client.close()
-    fs.rmSync(directory, { recursive: true, force: true })
   })
 
   it.each([{ aliases: [] }, { aliases: ['!!!'] }])('withholds never-mentioned totals and treats unusable stored aliases as unknown: $aliases', async ({ aliases }) => {

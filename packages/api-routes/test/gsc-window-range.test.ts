@@ -1,6 +1,7 @@
 import crypto from 'node:crypto'
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { createClient, migrate, projects, runs, gscSearchData, gscDailyTotals, gscDataWatermarks } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, runs, gscSearchData, gscDailyTotals, gscDataWatermarks } from '@canonry/canonry-db'
 
 import {
   readEarliestGscDataDate, readLatestGscDataDate, resolveGscWindowDays, resolveGscWindowRange,
@@ -100,8 +101,7 @@ describe('stored GSC date bounds', () => {
   let projectId: string
 
   beforeEach(() => {
-    db = createClient(':memory:')
-    migrate(db)
+    db = createTestDatabase()
     projectId = crypto.randomUUID()
     const now = '2026-08-12T00:00:00.000Z'
     db.insert(projects).values({

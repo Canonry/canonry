@@ -5,9 +5,8 @@ import os from 'node:os'
 import { createHmac } from 'node:crypto'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
-  migrate,
   trafficSources,
   crawlerEventsHourly,
   crawlerVerificationManifestsHourly,
@@ -45,8 +44,7 @@ async function buildHarness(opts: {
 } = {}) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cf-traffic-routes-test-'))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
 
   const cloudflareCredentials = new Map<string, CloudflareTrafficCredentialRecord>()
   const cloudflareTrafficCredentialStore: CloudflareTrafficCredentialStore = {

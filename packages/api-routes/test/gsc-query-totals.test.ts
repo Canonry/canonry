@@ -3,7 +3,8 @@ import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { test, expect, describe, beforeEach, afterEach } from 'vitest'
-import { createClient, migrate, projects, runs, gscQueryDailyTotals, gscSearchData } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, runs, gscQueryDailyTotals, gscSearchData } from '@canonry/canonry-db'
 import { mergeGscQueryTotalsWithFallback, readGscQueryDailyFallbackRows, readGscQueryDailyRows } from '../src/gsc-totals.js'
 
 /**
@@ -120,8 +121,7 @@ describe('readGscQueryDailyRows', () => {
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsc-query-totals-'))
-    db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    db = createTestDatabase(path.join(tmpDir, 'test.db'))
     const now = '2026-07-21T00:00:00Z'
     db.insert(projects).values({
       id: projectId, name: 'p', displayName: 'P', canonicalDomain: 'example.com',
@@ -198,8 +198,7 @@ describe('readGscQueryDailyFallbackRows', () => {
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsc-query-fallback-'))
-    db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    db = createTestDatabase(path.join(tmpDir, 'test.db'))
     const now = '2026-07-21T00:00:00Z'
     db.insert(projects).values({
       id: projectId, name: 'p', displayName: 'P', canonicalDomain: 'example.com',

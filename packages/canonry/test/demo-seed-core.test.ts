@@ -3,7 +3,8 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createClient, migrate, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { type DatabaseClient } from '@canonry/canonry-db'
 import { apiRoutes } from '@canonry/canonry-api-routes'
 import { createDemoSeedContext } from '../src/demo/types.js'
 import { seedDemoCore } from '../src/demo/seed-core.js'
@@ -17,8 +18,7 @@ describe('seedDemoCore', () => {
 
   beforeEach(async () => {
     directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-demo-core-'))
-    db = createClient(path.join(directory, 'demo.db'))
-    migrate(db)
+    db = createTestDatabase(path.join(directory, 'demo.db'))
     seedDemoCore(db, createDemoSeedContext(NOW))
     app = Fastify()
     app.register(apiRoutes, { db, skipAuth: true })

@@ -15,10 +15,9 @@ import {
   type MentionIdentity,
   type ProjectOverviewWhatChangedDto,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
   competitors,
-  migrate,
   projects,
   queries,
   querySnapshots,
@@ -46,8 +45,7 @@ let app: FastifyInstance
 
 beforeEach(async () => {
   directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-what-changed-'))
-  db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(directory, 'test.db'))
   app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
   await app.ready()

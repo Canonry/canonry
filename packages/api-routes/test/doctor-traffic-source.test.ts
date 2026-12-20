@@ -3,9 +3,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import crypto from 'node:crypto'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   createClient,
-  migrate,
   projects,
   runs,
   trafficSources,
@@ -42,8 +42,7 @@ interface Harness {
 
 function buildHarness(): Harness {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'doctor-traffic-test-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const projectId = crypto.randomUUID()
   const now = new Date().toISOString()
   db.insert(projects).values({

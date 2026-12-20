@@ -6,7 +6,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { scoreFactors } from '@canonry/agent-readiness/scoring'
 import { and, eq } from 'drizzle-orm'
 import { apiRoutes } from '@canonry/canonry-api-routes'
-import { createClient, migrate, projects, runs, siteCrawlGraphLayouts, siteCrawlGraphNodes, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, runs, siteCrawlGraphLayouts, siteCrawlGraphNodes, type DatabaseClient } from '@canonry/canonry-db'
 import { SITE_CRAWL_GRAPH_LAYOUT_VERSION } from '../src/site-crawl-graph-layout.js'
 import {
   buildDemoSiteCrawl, DEMO_AUDIT_FACTORS, seedSiteCrawl,
@@ -239,8 +240,7 @@ describe('stored demo site crawls', () => {
 
   beforeAll(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-demo-site-crawl-'))
-    db = createClient(path.join(tmpDir, 'demo.db'))
-    migrate(db)
+    db = createTestDatabase(path.join(tmpDir, 'demo.db'))
     for (const site of SITES) {
       const input = site.input()
       db.insert(projects).values({ id: input.project.id, name: input.project.name, displayName: input.project.displayName, canonicalDomain: input.project.domain, country: 'US', language: 'en', createdAt: nowIso, updatedAt: nowIso }).run()

@@ -15,7 +15,8 @@ import {
   type TrafficPagesResponse,
   type VisibilityReportResponse,
 } from '@canonry/canonry-contracts'
-import { createClient, healthSnapshots, migrate, projects, queries, querySnapshots, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, healthSnapshots, projects, queries, querySnapshots, runs } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 
 /**
@@ -52,8 +53,7 @@ interface Ctx {
 
 function buildCtx(): Ctx {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-spot-check-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
 

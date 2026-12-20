@@ -3,7 +3,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, test, expect, beforeEach, afterEach } from 'vitest'
-import { createClient, migrate, projects, runs, gscQueryDailyTotals, gscSearchData } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, runs, gscQueryDailyTotals, gscSearchData } from '@canonry/canonry-db'
 import {
   mergeGscQueryTotalsWithFallback, readGscQueryDailyFallbackRows, readGscQueryDailyRows,
   readGscQueryTotalsPage, type GscQueryAggregate,
@@ -72,8 +73,7 @@ describe('readGscQueryTotalsPage', () => {
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsc-query-totals-sql-'))
-    db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    db = createTestDatabase(path.join(tmpDir, 'test.db'))
     for (const id of [PROJECT, OTHER]) {
       db.insert(projects).values({
         id, name: id, displayName: id, canonicalDomain: `${id}.example.com`,

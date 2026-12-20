@@ -4,7 +4,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { eq } from 'drizzle-orm'
-import { createClient, migrate, projects, queries, queryBasketVersions } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, queries, queryBasketVersions } from '@canonry/canonry-db'
 import { Scheduler } from '../src/scheduler.js'
 
 // Basket revisions are normally minted when a sweep is queued. That left a gap:
@@ -20,8 +21,7 @@ import { Scheduler } from '../src/scheduler.js'
 function harness() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-basket-mint-'))
   onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   return db
 }
 

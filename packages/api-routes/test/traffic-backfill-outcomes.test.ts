@@ -4,12 +4,11 @@ import path from 'node:path'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   aiReferralEventsHourly,
   aiUserFetchEventsHourly,
   crawlerEventsHourly,
-  createClient,
-  migrate,
   type DatabaseClient,
 } from '@canonry/canonry-db'
 import type { NormalizedTrafficRequest } from '@canonry/canonry-contracts'
@@ -42,8 +41,7 @@ afterEach(async () => { await Promise.all(closers.splice(0).map(close => close()
 
 async function harness(options: { logger?: ReturnType<typeof logCapture>['logger'] } = {}) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'traffic-backfill-outcomes-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const credentials = new Map<string, CloudRunCredentialRecord>()
   const pull: { events: NormalizedTrafficRequest[]; error?: Error; gate?: Promise<void> } = { events: [] }
   const outcomes: OutcomeTelemetryEvent[] = []

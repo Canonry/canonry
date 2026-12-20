@@ -1,12 +1,12 @@
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { expect, it, onTestFinished, vi } from 'vitest'
-import { apiKeys, createClient, migrate, projects, users } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, projects, users } from '@canonry/canonry-db'
 import { apiRoutes, createUserSession, hashApiKey, USER_SESSION_COOKIE_NAME } from '../src/index.js'
 
 async function fixture(operatorApiKeyIds = ['operator', 'writer', 'project', 'delegated'], accountless = false) {
-  const db = createClient(':memory:')
-  migrate(db)
+  const db = createTestDatabase()
   const now = new Date().toISOString()
   db.insert(projects).values({ id: 'project', name: 'customer', displayName: 'Customer', canonicalDomain: 'customer.invalid', country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
   if (!accountless) for (const role of ['admin', 'viewer'] as const) db.insert(users).values({ id: role, name: role, nameKey: role, passwordHash: 'unused', role, createdAt: now }).run()

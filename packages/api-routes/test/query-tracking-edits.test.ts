@@ -14,13 +14,12 @@ import {
   queryTrackingWorkspaceResponseSchema,
   type MeasurementPlanV2,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   apiKeys,
-  createClient,
   measurementPlanVersions,
   measurementPlans,
   measurementQueryTemplates,
-  migrate,
   projects,
   queries,
   querySnapshots,
@@ -236,8 +235,7 @@ function addActiveDestinationAndStaleDuplicate() {
 
 beforeEach(async () => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-query-tracking-edits-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(tmpDir, 'test.db'))
   db.insert(apiKeys).values({
     id: crypto.randomUUID(), name: 'root', keyHash: hashApiKey(ROOT_KEY), keyPrefix: ROOT_KEY.slice(0, 9),
     scopes: ['*'], projectId: null, createdAt: NOW,

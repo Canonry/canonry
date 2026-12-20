@@ -5,8 +5,9 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient, migrate, projects, runs, siteCrawlAttempts, siteCrawlPages, siteCrawlSnapshots,
+  createClient, projects, runs, siteCrawlAttempts, siteCrawlPages, siteCrawlSnapshots,
 } from '@canonry/canonry-db'
 import {
   siteAuditIssuesResponseSchema, siteAuditIssuePagesResponseSchema,
@@ -56,8 +57,7 @@ describe('stored audit issue feed', () => {
 
   beforeEach(() => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-audit-issues-'))
-    db = createClient(path.join(tmp, 'test.db'))
-    migrate(db)
+    db = createTestDatabase(path.join(tmp, 'test.db'))
     app = Fastify()
     app.register(apiRoutes, { db, skipAuth: true })
   })

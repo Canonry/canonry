@@ -4,9 +4,9 @@ import path from 'node:path'
 import os from 'node:os'
 import Fastify from 'fastify'
 import { eq, sql } from 'drizzle-orm'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   createClient,
-  migrate,
   projects,
   trafficSources,
   crawlerEventsHourly,
@@ -200,10 +200,12 @@ async function buildHarness(
   const trafficSyncedEvents: Array<unknown> = []
   const outcomes: OutcomeTelemetryEvent[] = []
   const scheduleUpdates: Array<{ action: string; projectId: string; kind: string }> = []
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'traffic-routes-test-'))
-  const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  // Commit-order tests open a second connection from the callback.
+  const tmpDir = options.onScheduleUpdated || options.onTrafficSynced
+    ? fs.mkdtempSync(path.join(os.tmpdir(), 'traffic-routes-test-'))
+    : undefined
+  const dbPath = tmpDir ? path.join(tmpDir, 'test.db') : ':memory:'
+  const db = createTestDatabase(dbPath)
 
   const credentials = new Map<string, CloudRunCredentialRecord>()
   const cloudRunCredentialStore: CloudRunCredentialStore = {
@@ -255,6 +257,7 @@ async function buildHarness(
     deleteConnection: (projectName) => cloudflareCredentials.delete(projectName),
   }
 
+  let cloudRunEvents = events
   let pullInvocations = 0
   const observedWindows: Array<{ startTime: string; endTime: string }> = []
   const observedFirstSync: Array<boolean | undefined> = []
@@ -282,8 +285,8 @@ async function buildHarness(
       // (where Cloud Logging may legitimately re-return the same event in two
       // adjacent pulls) opt out via `bypassTimeFilter`.
       const filtered = options.bypassTimeFilter
-        ? events.slice()
-        : events.filter((e) => {
+        ? cloudRunEvents.slice()
+        : cloudRunEvents.filter((e) => {
           const t = new Date(e.observedAt).getTime()
           return t >= new Date(startIso).getTime()
             && t <= new Date(endIso).getTime()
@@ -415,7 +418,7 @@ async function buildHarness(
     wpCredentials,
     vercelCredentials,
     cloudflareCredentials,
-    tmpDir,
+    dbPath,
     getPullCount: () => pullInvocations,
     getObservedWindows: () => observedWindows,
     getObservedFirstSync: () => observedFirstSync,
@@ -424,7 +427,9 @@ async function buildHarness(
     getScheduleUpdates: () => scheduleUpdates,
     getWpProbeInvocations: () => wpProbeInvocations,
     getVercelProbeInvocations: () => vercelProbeInvocations,
+    setCloudRunEvents(rows: NormalizedTrafficRequest[]) { cloudRunEvents = rows },
     resetObservations() {
+      cloudRunEvents = []
       for (const store of [credentials, wpCredentials, vercelCredentials, cloudflareCredentials]) store.clear()
       for (const list of [trafficSyncedEvents, outcomes, scheduleUpdates, observedWindows,
         observedFirstSync, wpProbeInvocations, vercelProbeInvocations]) list.length = 0
@@ -433,21 +438,22 @@ async function buildHarness(
     close: async () => {
       await app.close()
       db.$client.close()
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true })
     },
   }
 }
 
-// The empty provider fixture has identical routes and one seeded project.
+// The default provider fixture has identical routes and one seeded project.
 // Keep at most one idle instance. Overlapping requests, custom providers and
 // cross-connection commit checks always own separate servers and databases.
 let idle: Awaited<ReturnType<typeof buildHarness>> | undefined
 afterAll(async () => { await idle?.close() })
 
-async function defaultHarness() {
+async function defaultHarness(events: NormalizedTrafficRequest[] = []) {
   const available = idle
   idle = undefined
   const h = available ?? await buildHarness([])
+  h.setCloudRunEvents(events)
   h.db.$client.exec('SAVEPOINT traffic_fixture')
   let released = false
   return {
@@ -1666,7 +1672,7 @@ describe('POST /traffic/connect/vercel', () => {
     h = await buildHarness([], { onScheduleUpdated: (event) => {
       observed.push({ event, schedule: reader.select().from(schedules).where(eq(schedules.projectId, event.projectId)).get() })
     } })
-    const reader = createClient(path.join(h.tmpDir, 'test.db'))
+    const reader = createClient(h.dbPath)
     try {
       const response = await h.app.inject({ method: 'POST', url: '/api/v1/projects/test-project/traffic/connect/vercel', payload: validBody })
       expect(response.statusCode).toBe(200)
@@ -2682,7 +2688,7 @@ describe('POST /traffic/sources/:id/sync', () => {
       buildEvent({ userAgent: 'curl/7.x', path: '/anything', status: 404, observedAt: fromBase(32) }),
     ]
 
-    const h = await buildHarness(events)
+    const h = await defaultHarness(events)
     try {
       // Connect first
       const connectRes = await h.app.inject({
@@ -2854,7 +2860,7 @@ describe('POST /traffic/sources/:id/sync', () => {
       buildEvent({ userAgent: 'Mozilla/5.0', path: '/', status: 200, observedAt: fromBase(15) }),
     ]
 
-    const h = await buildHarness(events)
+    const h = await defaultHarness(events)
     try {
       const connectRes = await h.app.inject({
         method: 'POST',
@@ -2974,7 +2980,7 @@ describe('POST /traffic/sources/:id/sync', () => {
     const events: NormalizedTrafficRequest[] = [
       buildEvent({ userAgent: 'GPTBot/1.0', path: '/blog/foo', status: 200, observedAt }),
     ]
-    const h = await buildHarness(events)
+    const h = await defaultHarness(events)
     try {
       const connectRes = await h.app.inject({
         method: 'POST',
@@ -3022,7 +3028,7 @@ describe('POST /traffic/sources/:id/sync', () => {
     const events: NormalizedTrafficRequest[] = [
       buildEvent({ userAgent: 'GPTBot/1.0', path: '/blog/foo', status: 200, observedAt }),
     ]
-    const h = await buildHarness(events)
+    const h = await defaultHarness(events)
     try {
       const connectRes = await h.app.inject({
         method: 'POST',
@@ -3186,124 +3192,6 @@ describe('POST /traffic/sources/:id/sync', () => {
     }
   })
 
-  it('marks the source as error and the run as failed when the pull throws', async () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'traffic-routes-test-'))
-    const dbPath = path.join(tmpDir, 'test.db')
-    const db = createClient(dbPath)
-    migrate(db)
-
-    const credentials = new Map<string, CloudRunCredentialRecord>()
-    const cloudRunCredentialStore: CloudRunCredentialStore = {
-      getConnection: (n) => credentials.get(n),
-      upsertConnection: (r) => { credentials.set(r.projectName, r); return r },
-      deleteConnection: (n) => credentials.delete(n),
-    }
-
-    const app = Fastify()
-    app.register(apiRoutes, {
-      db,
-      skipAuth: true,
-      cloudRunCredentialStore,
-      pullCloudRunEvents: async () => {
-        throw new Error('Cloud Logging boom')
-      },
-      resolveCloudRunAccessToken: async () => 'mock-token',
-    })
-    await app.ready()
-
-    await app.inject({
-      method: 'PUT',
-      url: '/api/v1/projects/test-project',
-      payload: { displayName: 'Test', canonicalDomain: 'example.com', country: 'US', language: 'en' },
-    })
-
-    const connectRes = await app.inject({
-      method: 'POST',
-      url: '/api/v1/projects/test-project/traffic/connect/cloud-run',
-      payload: { gcpProjectId: 'openclaw-nyc', keyJson: SA_KEY },
-    })
-    const sourceId = JSON.parse(connectRes.payload).id
-
-    const syncRes = await app.inject({
-      method: 'POST',
-      url: `/api/v1/projects/test-project/traffic/sources/${sourceId}/sync`,
-      payload: {},
-    })
-    // Upstream pull failure surfaces as PROVIDER_ERROR (502) so CLI exit code is
-    // 2 (system error → retry) rather than 1 (user error). The DB transaction
-    // for the failed run + source must commit before the error is thrown.
-    expect(syncRes.statusCode).toBe(502)
-    expect(JSON.parse(syncRes.payload).error.code).toBe('PROVIDER_ERROR')
-
-    const sourceRow = db.select().from(trafficSources).all()[0]
-    expect(sourceRow.status).toBe(TrafficSourceStatuses.error)
-    expect(sourceRow.lastError).toMatch(/boom/)
-
-    const runRow = db.select().from(runs).all()[0]
-    expect(runRow.status).toBe(RunStatuses.failed)
-    expect(runRow.error).toMatch(/boom/)
-
-    await app.close()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
-  })
-
-  it('marks the source as error and returns PROVIDER_ERROR (502) when access-token resolution fails', async () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'traffic-routes-test-'))
-    const dbPath = path.join(tmpDir, 'test.db')
-    const db = createClient(dbPath)
-    migrate(db)
-
-    const credentials = new Map<string, CloudRunCredentialRecord>()
-    const cloudRunCredentialStore: CloudRunCredentialStore = {
-      getConnection: (n) => credentials.get(n),
-      upsertConnection: (r) => { credentials.set(r.projectName, r); return r },
-      deleteConnection: (n) => credentials.delete(n),
-    }
-
-    const app = Fastify()
-    app.register(apiRoutes, {
-      db,
-      skipAuth: true,
-      cloudRunCredentialStore,
-      pullCloudRunEvents: async () => ({
-        events: [], rawEntryCount: 0, skippedEntryCount: 0, nextPageToken: undefined, filter: 'mock',
-      }),
-      resolveCloudRunAccessToken: async () => {
-        throw new Error('IAM signBlob denied')
-      },
-    })
-    await app.ready()
-
-    await app.inject({
-      method: 'PUT',
-      url: '/api/v1/projects/test-project',
-      payload: { displayName: 'Test', canonicalDomain: 'example.com', country: 'US', language: 'en' },
-    })
-    const connectRes = await app.inject({
-      method: 'POST',
-      url: '/api/v1/projects/test-project/traffic/connect/cloud-run',
-      payload: { gcpProjectId: 'openclaw-nyc', keyJson: SA_KEY },
-    })
-    const sourceId = JSON.parse(connectRes.payload).id
-
-    const syncRes = await app.inject({
-      method: 'POST',
-      url: `/api/v1/projects/test-project/traffic/sources/${sourceId}/sync`,
-      payload: {},
-    })
-    expect(syncRes.statusCode).toBe(502)
-    expect(JSON.parse(syncRes.payload).error.code).toBe('PROVIDER_ERROR')
-    expect(JSON.parse(syncRes.payload).error.message).toMatch(/IAM signBlob denied/)
-
-    const sourceRow = db.select().from(trafficSources).all()[0]
-    expect(sourceRow.status).toBe(TrafficSourceStatuses.error)
-    const runRow = db.select().from(runs).all()[0]
-    expect(runRow.status).toBe(RunStatuses.failed)
-
-    await app.close()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
-  })
-
   it('fires onTrafficSynced with status=completed and aggregated counts on success', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date('2026-10-05T12:00:00.000Z'))
@@ -3317,7 +3205,7 @@ describe('POST /traffic/sources/:id/sync', () => {
       onCloudRunPull: () => { vi.setSystemTime(new Date('2026-10-05T12:00:00.250Z')) },
       onTrafficSynced: () => { committed.push({ run: reader.select().from(runs).get(), source: reader.select().from(trafficSources).get(), hits: reader.select().from(crawlerEventsHourly).all().reduce((sum, row) => sum + row.hits, 0) }) },
     })
-    const reader = createClient(path.join(h.tmpDir, 'test.db'))
+    const reader = createClient(h.dbPath)
     try {
       const connectRes = await h.app.inject({
         method: 'POST',
@@ -3347,44 +3235,18 @@ describe('POST /traffic/sources/:id/sync', () => {
     }
   })
 
-  it('fires onTrafficSynced with status=failed and errorCode=PROVIDER_AUTH when token resolution fails', async () => {
-    const h = await buildHarness([], { failResolveAccessTokenWith: 'invalid_grant' })
+  it.each([
+    { errorCode: 'PROVIDER_AUTH', message: 'IAM signBlob denied', failure: 'failResolveAccessTokenWith' },
+    { errorCode: 'PROVIDER_PULL', message: 'Cloud Logging boom', failure: 'failPullWith' },
+  ] as const)('persists the failed run and source and reports $errorCode for the same sync', async ({ errorCode, message, failure }) => {
+    const h = await buildHarness([], { [failure]: message })
     try {
       const connectRes = await h.app.inject({
         method: 'POST',
         url: '/api/v1/projects/test-project/traffic/connect/cloud-run',
         payload: { gcpProjectId: 'openclaw-nyc', keyJson: SA_KEY },
       })
-      const sourceId = JSON.parse(connectRes.payload).id
-
-      const syncRes = await h.app.inject({
-        method: 'POST',
-        url: `/api/v1/projects/test-project/traffic/sources/${sourceId}/sync`,
-        payload: {},
-      })
-      expect(syncRes.statusCode).toBe(502)
-
-      const fired = h.getTrafficSyncedEvents()
-      expect(fired.length).toBe(1)
-      const ev = fired[0] as {
-        status: string; pulledEvents: number; errorCode?: string
-      }
-      expect(ev.status).toBe('failed')
-      expect(ev.errorCode).toBe('PROVIDER_AUTH')
-      expect(ev.pulledEvents).toBe(0)
-    } finally {
-      await h.close()
-    }
-  })
-
-  it('fires onTrafficSynced with errorCode=PROVIDER_PULL when the pull throws', async () => {
-    const h = await buildHarness([], { failPullWith: 'Cloud Logging 503 backend unavailable' })
-    try {
-      const connectRes = await h.app.inject({
-        method: 'POST',
-        url: '/api/v1/projects/test-project/traffic/connect/cloud-run',
-        payload: { gcpProjectId: 'openclaw-nyc', keyJson: SA_KEY },
-      })
+      expect(connectRes.statusCode).toBe(200)
       const sourceId = JSON.parse(connectRes.payload).id
       const syncRes = await h.app.inject({
         method: 'POST',
@@ -3392,10 +3254,14 @@ describe('POST /traffic/sources/:id/sync', () => {
         payload: {},
       })
       expect(syncRes.statusCode).toBe(502)
-
-      const fired = h.getTrafficSyncedEvents()
-      expect(fired.length).toBe(1)
-      expect((fired[0] as { errorCode: string }).errorCode).toBe('PROVIDER_PULL')
+      expect(syncRes.json().error).toMatchObject({ code: 'PROVIDER_ERROR', message: expect.stringContaining(message) })
+      expect(h.db.select().from(trafficSources).all()).toMatchObject([
+        { id: sourceId, status: TrafficSourceStatuses.error, lastError: expect.stringContaining(message) },
+      ])
+      expect(h.db.select().from(runs).all()).toMatchObject([
+        { status: RunStatuses.failed, error: expect.stringContaining(message) },
+      ])
+      expect(h.getTrafficSyncedEvents()).toMatchObject([{ status: 'failed', sourceId, pulledEvents: 0, errorCode }])
     } finally {
       await h.close()
     }
@@ -5002,7 +4868,7 @@ describe('POST /traffic/sources/:id/backfill', () => {
         observedAt: eventInBoundaryHour,
       }),
     ]
-    const h = await buildHarness(events)
+    const h = await defaultHarness(events)
     try {
       const connectRes = await h.app.inject({
         method: 'POST',
@@ -5270,7 +5136,7 @@ describe('GET /traffic/sources/:id', () => {
       }),
     ]
 
-    const h = await buildHarness(events)
+    const h = await defaultHarness(events)
     try {
       const connectRes = await h.app.inject({
         method: 'POST',
@@ -5409,7 +5275,7 @@ describe('GET /traffic/sources/:id', () => {
       // Same agent claim asking for a secret file: likely fake, counted apart.
       buildEvent({ userAgent: 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0; +https://openai.com/bot', remoteIp: null, path: '/.env', status: 404, observedAt: fromBase(12) }),
     ]
-    const h = await buildHarness(events)
+    const h = await defaultHarness(events)
     try {
       const connectRes = await h.app.inject({
         method: 'POST',
@@ -5534,7 +5400,7 @@ describe('GET /traffic/status', () => {
         observedAt: fromBase(15),
       }),
     ]
-    const h = await buildHarness(events)
+    const h = await defaultHarness(events)
     try {
       const connectRes = await h.app.inject({
         method: 'POST',
@@ -5625,7 +5491,7 @@ describe('GET /traffic/events', () => {
       }),
     ]
 
-    const h = await buildHarness(events)
+    const h = await defaultHarness(events)
     const connectRes = await h.app.inject({
       method: 'POST',
       url: '/api/v1/projects/test-project/traffic/connect/cloud-run',
@@ -5833,7 +5699,7 @@ describe('GET /traffic/events', () => {
       }),
     ]
 
-    const h = await buildHarness(events)
+    const h = await defaultHarness(events)
     try {
       const connectRes = await h.app.inject({
         method: 'POST',
@@ -5921,7 +5787,7 @@ describe('GET /traffic/events', () => {
         observedAt: fromBase(15),
       }),
     ]
-    const h = await buildHarness(events)
+    const h = await defaultHarness(events)
     try {
       const connectRes = await h.app.inject({
         method: 'POST',
@@ -5979,7 +5845,7 @@ describe('GET /traffic/events', () => {
       buildEvent({ userAgent: 'GPTBot/1.0', path: '/blog/foo', status: 200, observedAt: fromBase(1) }),
       buildEvent({ userAgent: 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0; +https://openai.com/bot', remoteIp: null, path: '/', status: 200, observedAt: fromBase(5) }),
     ]
-    const h = await buildHarness(events)
+    const h = await defaultHarness(events)
     try {
       const connectRes = await h.app.inject({
         method: 'POST',
@@ -6065,7 +5931,7 @@ describe('GET /traffic/events', () => {
       buildEvent({ userAgent: 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0; +https://openai.com/bot', remoteIp: null, path: '/', status: 200, observedAt: fromBase(5) }),
       buildEvent({ userAgent: 'Mozilla/5.0', path: '/landing', queryString: 'utm_source=chatgpt.com', status: 200, observedAt: fromBase(15) }),
     ]
-    const h = await buildHarness(events)
+    const h = await defaultHarness(events)
     try {
       const connectRes = await h.app.inject({
         method: 'POST',
@@ -6143,7 +6009,7 @@ describe('GET /traffic/events', () => {
       buildEvent({ userAgent: 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0; +https://openai.com/bot', remoteIp: null, path: '/', status: 200, observedAt: fromBase(70) }),
       buildEvent({ userAgent: 'GPTBot/1.0', path: '/blog/late', status: 200, observedAt: fromBase(125) }),
     ]
-    const h = await buildHarness(events)
+    const h = await defaultHarness(events)
     try {
       const connectRes = await h.app.inject({
         method: 'POST',
@@ -6383,7 +6249,7 @@ describe('crawler-hit content/infra segmentation', () => {
       crawl('/report.pdf', 15),
     ]
 
-    const h = await buildHarness(events)
+    const h = await defaultHarness(events)
     const connectRes = await h.app.inject({
       method: 'POST',
       url: '/api/v1/projects/test-project/traffic/connect/cloud-run',
@@ -7649,7 +7515,7 @@ describe('AI visitor journeys from pulled traffic', () => {
   })
 
   it('stores nothing without a journey secret', async () => {
-    const h = await buildHarness(visitorTraffic())
+    const h = await defaultHarness(visitorTraffic())
     try {
       const sourceId = await connect(h)
       const sync = await h.app.inject({ method: 'POST', url: `/api/v1/projects/test-project/traffic/sources/${sourceId}/sync`, payload: { sinceMinutes: 120 } })

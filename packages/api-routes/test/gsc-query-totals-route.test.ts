@@ -1,8 +1,9 @@
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
 import { describe, it, expect, beforeAll, beforeEach, afterEach, afterAll, vi } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient, migrate, projects, runs,
+ projects, runs,
   gscSearchData, gscQueryDailyTotals, gscDailyTotals,
 } from '@canonry/canonry-db'
 import { AppError, gscQueryTotalsDtoSchema, type GscQueryTotalRow, type GscQueryTotalsDto } from '@canonry/canonry-contracts'
@@ -15,8 +16,7 @@ import { googleRoutes } from '../src/google.js'
  */
 
 function buildApp() {
-  const db = createClient(':memory:')
-  migrate(db)
+  const db = createTestDatabase()
 
   const app = Fastify()
   app.decorate('db', db)

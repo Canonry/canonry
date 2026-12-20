@@ -6,6 +6,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { parse, stringify } from 'yaml'
 import { eq } from 'drizzle-orm'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   adsActivationGrants,
   apiKeys,
@@ -376,8 +377,7 @@ describe('canonry', () => {
     fs.mkdirSync(tmpDir, { recursive: true })
     const dbPath = path.join(tmpDir, 'test.db')
 
-    const db = createClient(dbPath)
-    migrate(db)
+    const db = createTestDatabase(dbPath)
 
     // Insert a test API key
     const rawKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
@@ -417,8 +417,7 @@ describe('canonry', () => {
     fs.mkdirSync(tmpDir, { recursive: true })
     const dbPath = path.join(tmpDir, 'test.db')
 
-    const db = createClient(dbPath)
-    migrate(db)
+    const db = createTestDatabase(dbPath)
 
     const rawKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
     const keyHash = crypto.createHash('sha256').update(rawKey).digest('hex')
@@ -769,8 +768,7 @@ describe('canonry', () => {
     fs.mkdirSync(tmpDir, { recursive: true })
     const dbPath = path.join(tmpDir, 'test.db')
 
-    const db = createClient(dbPath)
-    migrate(db)
+    const db = createTestDatabase(dbPath)
 
     // Insert a test API key
     const rawKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
@@ -836,8 +834,7 @@ describe('canonry', () => {
     fs.mkdirSync(tmpDir, { recursive: true })
     const dbPath = path.join(tmpDir, 'test.db')
 
-    const db = createClient(dbPath)
-    migrate(db)
+    const db = createTestDatabase(dbPath)
 
     const rawKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
     const keyHash = crypto.createHash('sha256').update(rawKey).digest('hex')
@@ -1097,8 +1094,7 @@ describe('canonry', () => {
     vi.stubEnv('CANONRY_CONFIG_DIR', tmpDir)
 
     const dbPath = path.join(tmpDir, 'test.db')
-    const db = createClient(dbPath)
-    migrate(db)
+    const db = createTestDatabase(dbPath)
 
     const rawKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
     const keyHash = crypto.createHash('sha256').update(rawKey).digest('hex')
@@ -1152,8 +1148,7 @@ describe('canonry', () => {
     vi.stubEnv('CANONRY_CONFIG_DIR', tmpDir)
 
     const dbPath = path.join(tmpDir, 'test.db')
-    const db = createClient(dbPath)
-    migrate(db)
+    const db = createTestDatabase(dbPath)
 
     const rawKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
     const keyHash = crypto.createHash('sha256').update(rawKey).digest('hex')
@@ -1255,8 +1250,7 @@ describe('canonry', () => {
     vi.stubEnv('CANONRY_CONFIG_DIR', tmpDir)
 
     const dbPath = path.join(tmpDir, 'test.db')
-    const db = createClient(dbPath)
-    migrate(db)
+    const db = createTestDatabase(dbPath)
 
     const rawKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
     const keyHash = crypto.createHash('sha256').update(rawKey).digest('hex')
@@ -1350,8 +1344,7 @@ describe('canonry', () => {
     fs.mkdirSync(tmpDir, { recursive: true })
     vi.stubEnv('CANONRY_CONFIG_DIR', tmpDir)
     const dbPath = path.join(tmpDir, 'test.db')
-    const db = createClient(dbPath)
-    migrate(db)
+    const db = createTestDatabase(dbPath)
     const rawKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
     db.insert(apiKeys).values({
       id: crypto.randomUUID(),
@@ -1412,8 +1405,7 @@ describe('canonry', () => {
     fs.mkdirSync(tmpDir, { recursive: true })
     const dbPath = path.join(tmpDir, 'test.db')
 
-    const db = createClient(dbPath)
-    migrate(db)
+    const db = createTestDatabase(dbPath)
 
     const rawKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
     const keyHash = crypto.createHash('sha256').update(rawKey).digest('hex')
@@ -1449,8 +1441,7 @@ describe('canonry', () => {
     fs.mkdirSync(tmpDir, { recursive: true })
     const dbPath = path.join(tmpDir, 'test.db')
 
-    const db = createClient(dbPath)
-    migrate(db)
+    const db = createTestDatabase(dbPath)
 
     const rawKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
     const keyHash = crypto.createHash('sha256').update(rawKey).digest('hex')
@@ -1493,8 +1484,7 @@ describe('canonry', () => {
     fs.mkdirSync(tmpDir, { recursive: true })
     const dbPath = path.join(tmpDir, 'test.db')
 
-    const db = createClient(dbPath)
-    migrate(db)
+    const db = createTestDatabase(dbPath)
 
     const rawKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
     const keyHash = crypto.createHash('sha256').update(rawKey).digest('hex')
@@ -1553,8 +1543,7 @@ describe('canonry', () => {
     fs.mkdirSync(tmpDir, { recursive: true })
     const dbPath = path.join(tmpDir, 'test.db')
 
-    const db = createClient(dbPath)
-    migrate(db)
+    const db = createTestDatabase(dbPath)
 
     const rawKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
     const keyHash = crypto.createHash('sha256').update(rawKey).digest('hex')
@@ -1600,8 +1589,7 @@ describe('canonry', () => {
     fs.mkdirSync(tmpDir, { recursive: true })
     const dbPath = path.join(tmpDir, 'test.db')
 
-    const db = createClient(dbPath)
-    migrate(db)
+    const db = createTestDatabase(dbPath)
 
     const rawKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
     const keyHash = crypto.createHash('sha256').update(rawKey).digest('hex')
@@ -1657,8 +1645,7 @@ describe('canonry', () => {
     fs.mkdirSync(tmpDir, { recursive: true })
     const dbPath = path.join(tmpDir, 'test.db')
 
-    const db = createClient(dbPath)
-    migrate(db)
+    const db = createTestDatabase(dbPath)
 
     const rawKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
     const keyHash = crypto.createHash('sha256').update(rawKey).digest('hex')
@@ -1806,8 +1793,7 @@ describe('canonry', () => {
     fs.mkdirSync(tmpDir, { recursive: true })
     const dbPath = path.join(tmpDir, 'test.db')
 
-    const db = createClient(dbPath)
-    migrate(db)
+    const db = createTestDatabase(dbPath)
 
     const rawKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
     const keyHash = crypto.createHash('sha256').update(rawKey).digest('hex')

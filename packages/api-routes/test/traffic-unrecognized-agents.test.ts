@@ -6,7 +6,8 @@ import {
   TrafficSourceTypes,
   type NormalizedTrafficRequest,
 } from '@canonry/canonry-contracts'
-import { createClient, crawlerEventsHourly, migrate, projects, trafficSources, unrecognizedAgentEventsHourly } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, crawlerEventsHourly, projects, trafficSources, unrecognizedAgentEventsHourly } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 import { writeTrafficEventBatch } from '../src/traffic-event-ingest.js'
 
@@ -56,8 +57,7 @@ describe('unrecognized bots and agents', () => {
   }
 
   beforeEach(async () => {
-    db = createClient(':memory:')
-    migrate(db)
+    db = createTestDatabase()
     for (const [id, name, sourceId] of [['project', 'example', 'source'], ['other', 'other', 'foreign']]) {
       db.insert(projects).values({ id: id!, name: name!, displayName: name!, canonicalDomain: `${name}.example`, country: 'US', language: 'en', createdAt: date, updatedAt: date }).run()
       db.insert(trafficSources).values({ id: sourceId!, projectId: id!, sourceType: 'cloudflare', displayName: 'Edge', status: 'connected', createdAt: date, updatedAt: date }).run()

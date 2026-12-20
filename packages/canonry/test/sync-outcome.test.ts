@@ -7,7 +7,8 @@ import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { parseRunError, RunKinds, RunStatuses } from '@canonry/canonry-contracts'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { createClient, migrate, projects, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, runs } from '@canonry/canonry-db'
 import { registerRequestContext } from '@canonry/canonry-api-routes/request-context'
 import { GoogleApiError, GoogleAuthError } from '@canonry/canonry-integration-google'
 
@@ -28,8 +29,7 @@ const NOW = '2026-10-09T12:00:00.000Z'
 function createTempDb() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-sync-outcome-test-'))
   onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   db.insert(projects).values({
     id: 'proj_1', name: 'harborline', displayName: 'Harborline', canonicalDomain: 'harborline.example.com',
     country: 'US', language: 'en', createdAt: NOW, updatedAt: NOW,

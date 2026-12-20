@@ -6,7 +6,8 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { canonicalMeasurementPlanJson, compileMeasurementPlan, canonicalMeasurementPlanV2Json, effectiveBrandNames, visibilityCompareDtoSchema, type MeasurementPlanV2, type RetrievalStatus } from '@canonry/canonry-contracts'
-import { competitors, createClient, queries, measurementPlans, measurementPlanVersions, migrate, projects, querySnapshots, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { competitors, createClient, queries, measurementPlans, measurementPlanVersions, projects, querySnapshots, runs } from '@canonry/canonry-db'
 import { computeVisibilityCompare } from '../src/visibility-compare.js'
 import { apiRoutes } from '../src/index.js'
 import { buildMeasurementPlanV2Manifest } from '../src/measurement-report-adapter.js'
@@ -50,8 +51,7 @@ async function compare(selection = '') {
 }
 beforeEach(async () => {
   directory = fs.mkdtempSync(path.join(os.tmpdir(), 'compare-advanced-'))
-  db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(directory, 'test.db'))
   db.insert(projects).values({ id: projectId, name: 'monthly', displayName: 'Unrelated live brand', canonicalDomain: 'northstar.example', country: 'US', language: 'en', providers: ['openai', 'gemini'], locations: [], createdAt: before, updatedAt: before }).run()
   for (const query of measurementPlanV2Fixture().querySnapshots) db.insert(queries).values({ id: query.queryId, projectId, query: query.queryText, createdAt: before }).run()
   app = Fastify()

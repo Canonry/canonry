@@ -3,7 +3,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { eq } from 'drizzle-orm'
-import { createClient, migrate, projects, runs, schedules } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, runs, schedules } from '@canonry/canonry-db'
 import { Scheduler } from '../src/scheduler.js'
 
 const recurrence = { everyDays: 14, startDate: '2026-09-23', time: '00:00' }
@@ -18,8 +19,7 @@ function setup(now: string, nextRunAt: string | null, enabled = true, fakeTimers
   vi.useFakeTimers({ toFake: fakeTimers ? ['Date', 'setTimeout', 'clearTimeout'] : ['Date'] })
   vi.setSystemTime(new Date(now))
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-calendar-scheduler-'))
-  const db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(directory, 'test.db'))
   cleanups.push(() => db.$client.close())
   cleanups.push(() => fs.rmSync(directory, { recursive: true, force: true }))
   db.insert(projects).values({

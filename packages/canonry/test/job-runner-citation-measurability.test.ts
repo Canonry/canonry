@@ -4,7 +4,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { eq } from 'drizzle-orm'
-import { createClient, migrate, queries, projects, querySnapshots, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { queries, projects, querySnapshots, runs } from '@canonry/canonry-db'
 import { localAdapter } from '@canonry/canonry-provider-local'
 import { JobRunner } from '../src/job-runner.js'
 import { ProviderRegistry } from '../src/provider-registry.js'
@@ -19,8 +20,7 @@ const quotaPolicy = { maxConcurrency: 1, maxRequestsPerMinute: 60, maxRequestsPe
 async function sweepWithLocal(answer: string) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-citation-measurability-'))
   onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
 
   const registry = new ProviderRegistry()
   registry.register(localAdapter, { provider: 'local', baseUrl: await startLocalRuntime(answer), model: 'llama3', quotaPolicy })

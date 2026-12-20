@@ -4,7 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { competitors, createClient, migrate, projects, queries as queriesTable, runs, querySnapshots } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { competitors, createClient, projects, queries as queriesTable, runs, querySnapshots } from '@canonry/canonry-db'
 import type { VisibilityStatsDto } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 import { computeVisibilityStats, type VisibilityStatsSnapshotInput } from '../src/visibility-stats.js'
@@ -329,8 +330,7 @@ function seedRun(opts: {
 
 function buildCtx(): Ctx {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-vis-stats-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
 

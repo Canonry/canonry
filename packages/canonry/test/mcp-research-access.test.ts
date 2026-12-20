@@ -8,7 +8,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Client } from '@modelcontextprotocol/client'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { apiRoutes, createUserSession, hashApiKey, USER_SESSION_COOKIE_NAME, type ApiRoutesOptions } from '@canonry/canonry-api-routes'
-import { apiKeys, createClient, measurementPlans, measurementPlanVersions, measurementQueryTemplates, migrate, oauthClients, oauthTokens, projects, researchRuns, users } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, measurementPlans, measurementPlanVersions, measurementQueryTemplates, oauthClients, oauthTokens, projects, researchRuns, users } from '@canonry/canonry-db'
 import { canonicalMeasurementPlanV2Json } from '@canonry/canonry-contracts'
 import { openaiAdapter } from '@canonry/canonry-provider-openai'
 import { ApiClient } from '../src/client.js'
@@ -22,8 +23,7 @@ afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) awai
 
 async function harness(allowViewers = true, catalogOptions: Pick<ApiRoutesOptions, 'getProviderModels' | 'getCachedProviderModels'> = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-mcp-research-'))
-  const db = createClient(path.join(dir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(dir, 'test.db'))
   const now = new Date().toISOString()
   db.insert(projects).values([
     { id: 'demo', name: 'demo', displayName: 'Demo', canonicalDomain: 'demo.example', country: 'US', language: 'en', providers: ['openai'], locations: [{ label: 'New York', city: 'New York', region: 'NY', country: 'US' }], defaultLocation: 'New York', createdAt: now, updatedAt: now },

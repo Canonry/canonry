@@ -5,7 +5,8 @@ import os from 'node:os'
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
 import { and, eq } from 'drizzle-orm'
-import { auditLog, competitors, createClient, migrate, projects, queries, querySnapshots, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { auditLog, competitors, createClient, projects, queries, querySnapshots, runs } from '@canonry/canonry-db'
 import { keywordGenerateResponseSchema, projectDefaultLocationResponseSchema, queryGenerateResponseSchema } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 import type { ApiRoutesOptions } from '../src/index.js'
@@ -13,8 +14,7 @@ import type { ApiRoutesOptions } from '../src/index.js'
 function buildApp(opts: Partial<Omit<ApiRoutesOptions, 'db'>> = {}) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'api-routes-test-'))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
 
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true, ...opts })

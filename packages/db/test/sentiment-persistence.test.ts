@@ -9,6 +9,7 @@ import {
   sentimentDefinitions, sentimentSettings, sentimentCompletionReceipts, sentimentJobs,
   sentimentWorkItems, sentimentJobItems, sentimentResults, sentimentAttempts, llmUsageEvents,
 } from '../src/index.js'
+import { createTestDatabase } from './fixture.js'
 import { insertLegacyProject, insertLegacyRow } from './legacy-rows.js'
 
 const NOW = '2026-09-28T12:00:00.000Z'
@@ -17,9 +18,10 @@ const LATER = '2026-09-28T12:01:00.000Z'
 
 function fixture(upgrade = false) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-sentiment-'))
-  const db = createClient(path.join(dir, 'test.db'))
+  const file = path.join(dir, 'test.db')
+  const db = upgrade ? createClient(file) : createTestDatabase(file)
   onTestFinished(() => { db.$client.close(); fs.rmSync(dir, { recursive: true, force: true }) })
-  migrate(db, upgrade ? MIGRATION_VERSIONS.filter(v => v.version < SENTIMENT_MIGRATION) : MIGRATION_VERSIONS)
+  if (upgrade) migrate(db, MIGRATION_VERSIONS.filter(v => v.version < SENTIMENT_MIGRATION))
   // Physical columns, not Drizzle: the upgrade path seeds a pre-sentiment schema,
   // and Drizzle names every current `projects`, `runs` and `query_snapshots`
   // column (see test/legacy-rows.ts).
@@ -80,7 +82,7 @@ test('concurrent database connections cannot claim one assessment twice and expi
   const { repo, admission, dir } = fixture()
   repo.admitJob(admission)
   const secondDb = createClient(path.join(dir, 'test.db'))
-  onTestFinished(() => secondDb.$client.close())
+  onTestFinished(() => { secondDb.$client.close() })
   const second = new SentimentRepository(secondDb)
   const first = repo.claim({ owner: 'first', now: NOW, leaseMs: 30_000 })!
   expect(second.claim({ owner: 'second', now: NOW, leaseMs: 30_000 })).toBeUndefined()
@@ -253,7 +255,7 @@ test('observed install disable survives restart and resume excludes its completi
   expect(repo.getSettings('p')).toMatchObject({ enabled: true, installSuspended: true, enablementEpoch: 1 })
   const during = recordSentimentCompletion(db, { projectId: 'p', runId: 'r', completionKey: 'during-disabled', completedAt: LATER })!
   const reopenedDb = createClient(path.join(dir, 'test.db'))
-  onTestFinished(() => reopenedDb.$client.close())
+  onTestFinished(() => { reopenedDb.$client.close() })
   const reopened = new SentimentRepository(reopenedDb)
   expect(reopened.claim({ owner: 'restarted', now: LATER, leaseMs: 30_000 })).toBeUndefined()
   expect(() => reopened.admitJob({ ...admission, idempotencyKey: 'new' })).toThrow(/disabled/i)
@@ -289,7 +291,7 @@ test('crash recovery preserves the started attempt budget and explicit replay re
   const first = repo.startAttempt({ workItemId: claimed.id, owner: 'crashed', requestedModel: 'jev-1.13.0', now: NOW, maxAttempts: 1 })!
   // A process loss leaves the transmitted attempt's completion and billing unknown.
   const secondDb = createClient(path.join(dir, 'test.db'))
-  onTestFinished(() => secondDb.$client.close())
+  onTestFinished(() => { secondDb.$client.close() })
   const restarted = new SentimentRepository(secondDb)
   const recovered = restarted.claim({ owner: 'restarted', now: LATER, leaseMs: 30_000 })!
   expect(recovered).toMatchObject({ attemptCount: 1, attemptBudgetStart: 0 })

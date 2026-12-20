@@ -4,7 +4,8 @@ import path from 'node:path'
 import os from 'node:os'
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
-import { createClient, migrate, projects, queries, runs, querySnapshots, competitors } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, queries, runs, querySnapshots, competitors } from '@canonry/canonry-db'
 import { brandMetricsDtoSchema, sourceBreakdownDtoSchema, type CitationState, type GapAnalysisDto, type RetrievalStatus } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 
@@ -81,8 +82,7 @@ describe('analytics leave answers without sources out of cited figures', () => {
 
   beforeAll(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'analytics-not-measured-'))
-    db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    db = createTestDatabase(path.join(tmpDir, 'test.db'))
     app = Fastify()
     app.register(apiRoutes, { db, skipAuth: true })
     await app.ready()

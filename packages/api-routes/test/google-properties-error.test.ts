@@ -3,7 +3,8 @@ import path from 'node:path'
 import os from 'node:os'
 import { describe, it, beforeEach, afterEach, expect, vi } from 'vitest'
 import Fastify from 'fastify'
-import { createClient, migrate, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects } from '@canonry/canonry-db'
 import { AppError } from '@canonry/canonry-contracts'
 // `GoogleApiError` / `GoogleAuthError` are spread through from the real module
 // by the mock below, so these are the same class identities google.ts checks
@@ -37,8 +38,7 @@ vi.mock('@canonry/canonry-integration-google', async (importActual) => {
 
 function buildApp(opts: { tokenExpiresAt?: string } = {}) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsc-properties-error-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
 
   const now = new Date().toISOString()
   db.insert(projects).values({

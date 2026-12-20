@@ -1,7 +1,8 @@
 import crypto from 'node:crypto'
 import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { deliverWebhook } from '@canonry/canonry-api-routes'
-import { auditLog, createClient, migrate, notifications, projects, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { auditLog, notifications, projects, runs } from '@canonry/canonry-db'
 import type { AnalysisResult } from '@canonry/canonry-intelligence'
 import { Notifier } from '../src/notifier.js'
 import { PACKAGE_VERSION } from '../src/package-version.js'
@@ -22,8 +23,7 @@ beforeEach(() => {
 const NOW = '2026-10-08T00:00:00.000Z'
 
 function harness(url: string) {
-  const db = createClient(':memory:')
-  migrate(db)
+  const db = createTestDatabase()
   onTestFinished(() => db.$client.close())
   const projectId = 'loopback-project'
   db.insert(projects).values({

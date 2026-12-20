@@ -3,11 +3,10 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { expect, it, vi } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
   googleAdsConnections,
   gtmConnections,
-  migrate,
   notifications,
   runs,
   type DatabaseClient,
@@ -27,8 +26,7 @@ async function withExampleProject(
 ): Promise<void> {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-google-marketing-doctor-'))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db: DatabaseClient = createClient(dbPath)
-  migrate(db)
+  const db: DatabaseClient = createTestDatabase(dbPath)
   const apiKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
   const config: CanonryConfig = {
     apiUrl: 'http://localhost:4100',

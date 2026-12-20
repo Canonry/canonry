@@ -4,7 +4,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { eq } from 'drizzle-orm'
-import { apiKeys, createClient, migrate, projects, queries, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, projects, queries, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { createServer } from '../src/server.js'
 
 // The local server's `onCompetitorAliasesChanged` wiring, end to end: an alias
@@ -28,8 +29,7 @@ describe('competitor alias backfill hook', () => {
     process.env.CANONRY_TELEMETRY_DISABLED = '1'
 
     const dbPath = path.join(tmpDir, 'data.db')
-    db = createClient(dbPath)
-    migrate(db)
+    db = createTestDatabase(dbPath)
     const apiKeyPlain = `cnry_${crypto.randomBytes(16).toString('hex')}`
     db.insert(apiKeys).values({
       id: crypto.randomUUID(),

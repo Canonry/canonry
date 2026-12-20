@@ -22,7 +22,8 @@ import {
 } from '@earendil-works/pi-ai'
 import type { Agent, AgentMessage, AgentOptions, AgentTool } from '@earendil-works/pi-agent-core'
 import { AppError } from '@canonry/canonry-contracts'
-import { agentSessions, agentToolEvents, createClient, llmUsageEvents, migrate, parseJsonColumn, projects, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { agentSessions, agentToolEvents, llmUsageEvents, parseJsonColumn, projects, type DatabaseClient } from '@canonry/canonry-db'
 import { registerAeroFaux, type AeroFaux } from './helpers/aero-faux.js'
 import { aeroStreamFn, completeOnce } from '../src/agent/pi-models.js'
 import { aeroTurnStatus, configureAeroRuntime, isRunFailureMessage, isSystemMessage, setAeroSystemPrompt } from '../src/agent/runtime.js'
@@ -53,8 +54,7 @@ let faux: AeroFaux
 
 beforeEach(() => {
   directory = fs.mkdtempSync(path.join(os.tmpdir(), 'aero-pi-upgrade-'))
-  db = createClient(path.join(directory, 'data.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(directory, 'data.db'))
   faux = registerAeroFaux({
     api: 'aero-pi-upgrade-test',
     provider: 'aero-pi-upgrade-test',

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createClient, gbpLocations, migrate, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { gbpLocations, projects } from '@canonry/canonry-db'
 import { exchangeCode, GoogleAuthError } from '@canonry/canonry-integration-google'
 import { googleRoutes, type GoogleConnectionRecord } from '../src/google.js'
 import { buildSignedGoogleOAuthState, GOOGLE_OAUTH_STATE_MAX_AGE_MS } from '../src/google-oauth-state.js'
@@ -14,8 +15,7 @@ const STATE_SECRET = 'test-secret-32-bytes-long-enough!'
 const NOW = '2026-10-09T00:00:00.000Z'
 
 async function harness() {
-  const db = createClient(':memory:')
-  migrate(db)
+  const db = createTestDatabase()
   db.insert(projects).values({
     id: 'proj-1', name: 'acme', displayName: 'Acme', canonicalDomain: 'acme.example', country: 'US', language: 'en', createdAt: NOW, updatedAt: NOW,
   }).run()

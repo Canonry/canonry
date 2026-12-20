@@ -7,7 +7,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import { parse } from 'yaml'
-import { apiKeys, createClient, dashboardSessions, migrate, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, dashboardSessions, type DatabaseClient } from '@canonry/canonry-db'
 import { clearDashboardPassword, loadConfig, type CanonryConfig } from '../src/config.js'
 import { createServer } from '../src/server.js'
 
@@ -69,8 +70,7 @@ describe('first-run POST /session/setup authority', () => {
     configPath = path.join(tmpDir, 'config.yaml'),
   ) {
     const database = path.join(tmpDir, 'test.db')
-    db = createClient(database)
-    migrate(db)
+    db = createTestDatabase(database)
     const rootKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
     db.insert(apiKeys).values({
       id: DEFAULT_KEY_ID, name: 'default',
@@ -133,8 +133,9 @@ describe('first-run POST /session/setup authority', () => {
     response: Awaited<ReturnType<typeof setup>>,
     config: CanonryConfig,
     error: { code: string; message: string },
+    name?: string,
   ) {
-    expect(response.statusCode).toBe(401)
+    expect(response.statusCode, name).toBe(401)
     expect(response.json()).toEqual({ error })
     expect(response.cookies).toEqual([])
     expect(config.dashboardPasswordHash).toBeUndefined()
@@ -163,42 +164,29 @@ describe('first-run POST /session/setup authority', () => {
   }
 
   describe('on an off-box bind', () => {
-    it.each([
-      { name: 'a read-only key', mint: () => ({ name: 'agent', scopes: ['read'] }) },
-      { name: 'a project key limited to read', mint: (projectId: string) => ({ name: 'client-read', scopes: ['read'], projectId }) },
-      // Minted with no scopes, a project key is stored as `*` plus its project,
-      // so a check on `scopes.includes('*')` alone would let it through.
-      { name: 'a project key with every scope', mint: (projectId: string) => ({ name: 'client', projectId }) },
-      { name: 'a second full-instance key', mint: () => ({ name: 'ci' }) },
-    ])('refuses $name, writes nothing, and leaves setup open for the operator', async ({ mint }) => {
+    it('keeps first-run setup untouched until the exact root key is presented as a Bearer token', async () => {
       const { config, rootKey } = await buildServer('0.0.0.0')
       const projectId = await createProject(rootKey)
-      const narrow = await mintKey(rootKey, mint(projectId))
-      expect(narrow.id).not.toBe(DEFAULT_KEY_ID)
-
-      const refused = await setup({ ...LAN, authorization: `Bearer ${narrow.key}` })
-      expectRefusedWithoutWrites(refused, config, ROOT_KEY_REQUIRED)
+      // The two independent dimensions are project restriction and scopes.
+      // Even a second unrestricted instance key cannot set the root password.
+      for (const project of [{}, { projectId }]) {
+        for (const scope of [{}, { scopes: ['read'] }]) {
+          const key = await mintKey(rootKey, { name: crypto.randomUUID(), ...project, ...scope })
+          expect(key.id).not.toBe(DEFAULT_KEY_ID)
+          expectRefusedWithoutWrites(await setup({ ...LAN, authorization: `Bearer ${key.key}` }), config, ROOT_KEY_REQUIRED)
+        }
+      }
+      for (const authorization of [
+        undefined, `Bearer cnry_${crypto.randomBytes(16).toString('hex')}`, 'Bearer', 'Bearer ',
+        rootKey, `Basic ${rootKey}`, `bearer ${rootKey}`, `Bearer  ${rootKey}`, `Bearer ${rootKey} ${rootKey}`,
+      ]) {
+        const refused = await setup(authorization === undefined ? LAN : { ...LAN, authorization })
+        expectRefusedWithoutWrites(refused, config, ROOT_KEY_REQUIRED)
+      }
 
       const accepted = await setup({ ...LAN, authorization: `Bearer ${rootKey}` })
       expect(accepted.statusCode).toBe(200)
       expect(await sessionKey(accepted, LAN)).toMatchObject({ id: DEFAULT_KEY_ID, scopes: ['*'], projectId: null })
-    })
-
-    it.each([
-      { name: 'no Authorization header', authorization: () => undefined },
-      { name: 'an unknown key', authorization: () => `Bearer cnry_${crypto.randomBytes(16).toString('hex')}` },
-      { name: 'a bare scheme', authorization: () => 'Bearer' },
-      { name: 'an empty token', authorization: () => 'Bearer ' },
-      { name: 'the root key without a scheme', authorization: (key: string) => key },
-      { name: 'the root key under Basic', authorization: (key: string) => `Basic ${key}` },
-      { name: 'a lowercase scheme', authorization: (key: string) => `bearer ${key}` },
-      { name: 'a doubled separator', authorization: (key: string) => `Bearer  ${key}` },
-      { name: 'a trailing extra token', authorization: (key: string) => `Bearer ${key} ${key}` },
-    ])('refuses $name', async ({ authorization }) => {
-      const { config, rootKey } = await buildServer('0.0.0.0')
-      const value = authorization(rootKey)
-      const refused = await setup({ ...LAN, ...(value === undefined ? {} : { authorization: value }) })
-      expectRefusedWithoutWrites(refused, config, ROOT_KEY_REQUIRED)
     })
 
     // Only the bind refuses these: each request is direct and local in every
@@ -337,7 +325,7 @@ describe('first-run POST /session/setup authority', () => {
   describe('on a loopback bind', () => {
     // Each case changes one thing about an otherwise direct local request, on a
     // server whose config names no other way in.
-    it.each<SetupRequestCase>([
+    const indirect: SetupRequestCase[] = [
       { name: 'Host is a LAN address', headers: { host: '192.168.1.10:4100' } },
       { name: 'X-Forwarded-For is present', headers: { host: '127.0.0.1:4100', 'x-forwarded-for': '203.0.113.9' } },
       // A trusted proxy would turn this into a loopback `request.ip`; the header alone refuses it.
@@ -356,16 +344,24 @@ describe('first-run POST /session/setup authority', () => {
       { name: 'CF-Connecting-IP is present', headers: { ...LOCAL_LOOKING, 'cf-connecting-ip': '203.0.113.9' } },
       { name: 'True-Client-IP is present', headers: { ...LOCAL_LOOKING, 'true-client-ip': '203.0.113.9' } },
       { name: 'the socket peer is not loopback', headers: { host: '127.0.0.1:4100' }, remoteAddress: '203.0.113.9' },
-    ])('requires the root key when $name', async ({ headers, remoteAddress }) => {
+    ]
+
+    it('denies indirect requests without side effects and accepts each with the root key', async () => {
       const { config, rootKey } = await buildServer('127.0.0.1')
+      for (const { name, headers, remoteAddress } of indirect) {
+        const refused = await setup(headers, remoteAddress)
+        expectRefusedWithoutWrites(refused, config, ROOT_KEY_REQUIRED, name)
 
-      const refused = await setup(headers, remoteAddress)
-      expectRefusedWithoutWrites(refused, config, ROOT_KEY_REQUIRED)
-
-      // The operator finishes setup through the same path with the root key.
-      const accepted = await setup({ ...headers, authorization: `Bearer ${rootKey}` }, remoteAddress)
-      expect(accepted.statusCode).toBe(200)
-      expect(await sessionKey(accepted, headers)).toMatchObject({ id: DEFAULT_KEY_ID })
+        // The positive control writes a session, an audit entry and a password.
+        // Reset all three before trying the next path against the same listener.
+        db!.$client.exec('SAVEPOINT first_run')
+        const accepted = await setup({ ...headers, authorization: `Bearer ${rootKey}` }, remoteAddress)
+        expect(accepted.statusCode, name).toBe(200)
+        expect(await sessionKey(accepted, headers)).toMatchObject({ id: DEFAULT_KEY_ID })
+        db!.$client.exec('ROLLBACK TO first_run; RELEASE first_run')
+        delete config.dashboardPasswordHash
+        fs.unlinkSync(path.join(tmpDir, 'config.yaml'))
+      }
     })
 
     // Host is whatever the client sent, and a proxy or TCP forwarder that adds

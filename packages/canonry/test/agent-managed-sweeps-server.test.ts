@@ -9,7 +9,7 @@ import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import { createClient, migrate } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import { createServer } from '../src/server.js'
 import type { CanonryConfig } from '../src/config.js'
 
@@ -63,8 +63,7 @@ describe('createServer managed sweeps for Aero', () => {
     Object.assign(process.env, env)
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-aero-managed-'))
     const dbPath = path.join(tmpDir, 'test.db')
-    const db = createClient(dbPath)
-    migrate(db)
+    const db = createTestDatabase(dbPath)
     const app = await createServer({
       config: {
         apiUrl: 'http://localhost:4100',

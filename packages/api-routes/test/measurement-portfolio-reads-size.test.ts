@@ -12,9 +12,6 @@
  */
 
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
@@ -27,11 +24,10 @@ import {
   type MeasurementPlanV2,
   type MeasurementPortfolioSummaryResponse,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
   measurementPlans,
   measurementPlanVersions,
-  migrate,
   projects,
   querySnapshots,
   runs,
@@ -176,7 +172,6 @@ function largePortfolio(): PortfolioFixture {
   return { plan, queryCount }
 }
 
-let directory: string
 let db: DatabaseClient
 let app: FastifyInstance
 let fixture: PortfolioFixture
@@ -260,9 +255,7 @@ async function summary(query = ''): Promise<{ status: number; body: MeasurementP
 }
 
 beforeAll(async () => {
-  directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-measurement-portfolio-size-'))
-  db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
+  db = createTestDatabase()
   fixture = largePortfolio()
   seedLargeRun()
   app = Fastify()
@@ -272,7 +265,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await app.close()
-  fs.rmSync(directory, { recursive: true, force: true })
+  db.$client.close()
 })
 
 describe('portfolio summary size at portfolio scale', () => {
@@ -307,15 +300,17 @@ describe('portfolio summary size at portfolio scale', () => {
   }, 120_000)
 
   it('pages every selected compact Property, ranking, market and filtered evidence list under the formatted tool budget', async () => {
+    const stored = db.select({ citedDomains: querySnapshots.citedDomains, citedUrls: querySnapshots.citedUrls }).from(querySnapshots).all()
+    const sources = new Set(stored.flatMap(row => [...row.citedDomains, ...(row.citedUrls ?? [])]))
     const lists = ['weakest-properties', 'strongest-mentions', 'weakest-mentions', 'excluded-mentions', 'markets', 'observed-names', 'cited-domains'] as const
     const seen = lists.map(() => new Set<string>())
     let namesTotal = 0
-    let domainsTotal = 0
     for (const [selected, list] of lists.entries()) {
       const cursors = new Set<string>()
       let cursor: string | null | undefined
       let pages = 0
       do {
+        hostParses.count = 0
         const { status, body } = await summary(`compact=true&includeNestedMarkets=true&answers=not-mentioned&list=${list}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`)
         expect(status).toBe(200)
         expect(body.pageList).toBe(list)
@@ -342,7 +337,10 @@ describe('portfolio summary size at portfolio scale', () => {
           }
         }
         namesTotal = body.answerEvidence!.observedNamesTotal
-        domainsTotal = body.answerEvidence!.citedDomainsTotal
+        expect(body.answerEvidence!.citedDomainsTotal).toBe(SOURCE_DOMAINS.length)
+        // Both source lists are rebuilt before paging. Resolving sources
+        // per answer took over 70,000 host parses on a single request.
+        expect(hostParses.count).toBeLessThanOrEqual(2 * sources.size)
         cursor = body.nextCursor
         if (cursor) {
           expect(cursors.has(cursor)).toBe(false)
@@ -358,7 +356,7 @@ describe('portfolio summary size at portfolio scale', () => {
     expect(seen[3]!.size).toBe(0)
     expect([...seen[4]!].sort()).toEqual(fixture.plan.groups.map(group => group.stableKey).sort())
     expect(seen[5]!.size).toBe(namesTotal)
-    expect(seen[6]!.size).toBe(domainsTotal)
+    expect([...seen[6]!].sort()).toEqual([...SOURCE_DOMAINS].sort())
   }, 120_000)
 
   it('pages compact overview rows without losing the remainder to the formatted result cap', async () => {
@@ -431,18 +429,5 @@ describe('portfolio summary size at portfolio scale', () => {
     expect(status).toBe(200)
     expect(body.markets).toHaveLength(150)
     expect(body).toMatchObject({ totalMarkets: 150, marketsTruncated: false })
-  })
-
-  it('parses each cited source once per source list, not once per answer citing it', async () => {
-    const stored = db.select({ citedDomains: querySnapshots.citedDomains, citedUrls: querySnapshots.citedUrls }).from(querySnapshots).all()
-    const sources = new Set(stored.flatMap(row => [...row.citedDomains, ...(row.citedUrls ?? [])]))
-    hostParses.count = 0
-    const { status, body } = await summary('compact=true&answers=not-mentioned')
-    expect(status).toBe(200)
-    expect(body.weakestAnswerSources).toMatchObject({ properties: TIED_AT_ZERO, domainTotal: SOURCE_DOMAINS.length })
-    expect(body.answerEvidence?.citedDomainsTotal).toBe(SOURCE_DOMAINS.length)
-    // Two source lists: the weakest Properties' answers and the not-mentioned
-    // answers. Parsing per answer citing a source took over 70,000 parses here.
-    expect(hostParses.count).toBeLessThanOrEqual(2 * sources.size)
   })
 })

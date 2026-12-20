@@ -4,7 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createClient, gaAiReferrals, gaSocialReferrals, gaTrafficSummaries, migrate } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { gaAiReferrals, gaSocialReferrals, gaTrafficSummaries } from '@canonry/canonry-db'
 import { ga4AiReferralDailyDtoSchema, gaTrafficResponseSchema } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 import type { Ga4CredentialRecord, Ga4CredentialStore } from '../src/ga.js'
@@ -19,8 +20,7 @@ const PERIOD = { periodStart: '2026-10-01', periodEnd: '2026-10-07' }
 
 function buildApp() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-ga-groups-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const credentials = new Map<string, Ga4CredentialRecord>()
   const ga4CredentialStore: Ga4CredentialStore = {
     getConnection: projectName => credentials.get(projectName),

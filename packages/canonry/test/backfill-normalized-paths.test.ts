@@ -3,10 +3,10 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import * as contracts from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   createClient,
   gaTrafficSnapshots,
-  migrate,
   projects,
 } from '@canonry/canonry-db'
 import { eq, sql } from 'drizzle-orm'
@@ -25,8 +25,7 @@ describe('backfill normalized-paths', () => {
     configDir = path.join(tmpDir, 'config')
     fs.mkdirSync(configDir, { recursive: true })
     dbPath = path.join(tmpDir, 'canonry.db')
-    db = createClient(dbPath)
-    migrate(db)
+    db = createTestDatabase(dbPath)
 
     originalConfigDir = process.env.CANONRY_CONFIG_DIR
     process.env.CANONRY_CONFIG_DIR = configDir

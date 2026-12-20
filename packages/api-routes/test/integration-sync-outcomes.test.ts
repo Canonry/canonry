@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createClient, migrate } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import { BingApiError } from '@canonry/canonry-integration-bing'
 import { GA4ApiError } from '@canonry/canonry-integration-google-analytics'
 import { GoogleAuthError } from '@canonry/canonry-integration-google'
@@ -20,8 +20,7 @@ const SCHEDULER = { 'user-agent': 'canonry-cli/7.19.0', 'x-canonry-surface': 'sy
 
 async function buildApp() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'integration-sync-outcomes-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const outcomes: OutcomeTelemetryEvent[] = []
   const googleConnections: GoogleConnectionRecord[] = []
   const bingConnections = new Map<string, BingConnectionRecord>()

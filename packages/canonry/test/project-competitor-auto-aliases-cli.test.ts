@@ -5,7 +5,8 @@ import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { apiRoutes } from '@canonry/canonry-api-routes'
-import { createClient, migrate, projects, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, type DatabaseClient } from '@canonry/canonry-db'
 import { ApiClient } from '../src/client.js'
 import { CliError } from '../src/cli-error.js'
 
@@ -30,8 +31,7 @@ afterEach(async () => {
 
 async function harness(): Promise<{ db: DatabaseClient; api: ApiClient }> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-auto-alias-mode-cli-'))
-  const db = createClient(path.join(dir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(dir, 'test.db'))
   const app = Fastify()
   cleanup.push(async () => { await app.close(); db.$client.close(); fs.rmSync(dir, { recursive: true, force: true }) })
   app.register(apiRoutes, { db, skipAuth: true })

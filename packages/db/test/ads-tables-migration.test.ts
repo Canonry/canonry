@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { eq, and } from 'drizzle-orm'
 import { sql } from 'drizzle-orm'
+import { createTestDatabase } from './fixture.js'
 import {
   createClient,
   migrate,
@@ -22,8 +23,7 @@ import {
 function createTempDb() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-ads-test-'))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
   return { db, tmpDir }
 }
 

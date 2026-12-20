@@ -1,8 +1,6 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
+import { createSchemaFixture } from './fixture.js'
 import { eq } from 'drizzle-orm'
-import { expect, onTestFinished, test } from 'vitest'
+import { expect, test } from 'vitest'
 import {
   RunKinds,
   RunStatuses,
@@ -14,7 +12,6 @@ import {
 import {
   MIGRATION_VERSIONS,
   conversionTrackingContracts,
-  createClient,
   googleAdsConnections,
   googleAdsRawSnapshots,
   gtmConnections,
@@ -25,15 +22,7 @@ import {
 
 const NOW = '2026-08-14T12:00:00.000Z'
 
-function createTempDb(prefix: string, through = Number.POSITIVE_INFINITY) {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
-  onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db, MIGRATION_VERSIONS.filter(migration => migration.version <= through))
-  return db
-}
-
-function seedProject(db: ReturnType<typeof createTempDb>, id: string) {
+function seedProject(db: ReturnType<typeof createSchemaFixture>, id: string) {
   db.$client.prepare(`
     INSERT INTO projects
       (id, name, display_name, canonical_domain, country, language, created_at, updated_at)
@@ -41,7 +30,7 @@ function seedProject(db: ReturnType<typeof createTempDb>, id: string) {
   `).run(id, id, NOW, NOW)
 }
 
-function seedGoogleMarketingParents(db: ReturnType<typeof createTempDb>, projectId = 'project_1') {
+function seedGoogleMarketingParents(db: ReturnType<typeof createSchemaFixture>, projectId = 'project_1') {
   db.insert(googleAdsConnections).values({
     id: `${projectId}_ads_connection`,
     projectId,
@@ -152,7 +141,7 @@ function googleAdsSnapshotValues(projectId: string, connectionId: string, runId:
 }
 
 test('Google marketing connections, immutable snapshots, and contract semantics round-trip without credentials', () => {
-  const db = createTempDb('canonry-google-marketing-persistence-')
+  const db = createSchemaFixture()
   seedProject(db, 'project_1')
   seedGoogleMarketingParents(db)
 
@@ -205,7 +194,7 @@ test('Google marketing connections, immutable snapshots, and contract semantics 
 })
 
 test('snapshot run/connection ownership cannot cross project boundaries', () => {
-  const db = createTempDb('canonry-google-marketing-same-project-')
+  const db = createSchemaFixture()
   seedProject(db, 'project_1')
   seedProject(db, 'project_2')
   seedGoogleMarketingParents(db, 'project_1')
@@ -220,7 +209,7 @@ test('snapshot run/connection ownership cannot cross project boundaries', () => 
 })
 
 test('v142 adds the project-scoped conversion-tracking contract anchor over a v141 database', () => {
-  const db = createTempDb('canonry-google-marketing-v142-upgrade-', 141)
+  const db = createSchemaFixture(141)
   expect(db.$client.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'conversion_tracking_contracts'`).get())
     .toBeUndefined()
 
@@ -236,7 +225,7 @@ test('v142 adds the project-scoped conversion-tracking contract anchor over a v1
 })
 
 test('v143 adds private generation and exact-snapshot anchors over an existing v142 database', () => {
-  const db = createTempDb('canonry-google-marketing-v143-upgrade-', 142)
+  const db = createSchemaFixture(142)
   seedProject(db, 'project_1')
   db.$client.prepare(`
     INSERT INTO google_ads_connections (id, project_id, scopes, created_at, updated_at)

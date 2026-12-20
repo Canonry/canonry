@@ -3,7 +3,8 @@ import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import { createClient, migrate, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { type DatabaseClient } from '@canonry/canonry-db'
 import { createServer } from '../src/server.js'
 import type { CanonryConfig } from '../src/config.js'
 
@@ -34,8 +35,7 @@ async function buildServer(agent?: CanonryConfig['agent']): Promise<Built> {
   const tmpDir = path.join(os.tmpdir(), `canonry-agent-disabled-${crypto.randomUUID()}`)
   fs.mkdirSync(tmpDir, { recursive: true })
   const dbPath = path.join(tmpDir, 'test.db')
-  const db: DatabaseClient = createClient(dbPath)
-  migrate(db)
+  const db: DatabaseClient = createTestDatabase(dbPath)
 
   const apiKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
   const config: CanonryConfig = {

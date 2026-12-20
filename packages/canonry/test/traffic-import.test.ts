@@ -9,7 +9,8 @@ import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { apiRoutes, hashApiKey } from '@canonry/canonry-api-routes'
-import { aiReferralEventsHourly, apiKeys, crawlerEventsHourly, createClient, migrate, projects, trafficLogImportHours, trafficSources } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { aiReferralEventsHourly, apiKeys, crawlerEventsHourly, projects, trafficLogImportHours, trafficSources } from '@canonry/canonry-db'
 import { TRAFFIC_LOG_IMPORT_MAX_LINE_LENGTH, TRAFFIC_LOG_IMPORT_MAX_TEXT_LENGTH, TrafficSourceStatuses, TrafficSourceTypes, VerificationStatuses, shellQuote, type TrafficLogImportResponse } from '@canonry/canonry-contracts'
 import { AccessLogChunker } from '@canonry/canonry-integration-traffic'
 import { ApiClient } from '../src/client.js'
@@ -74,8 +75,7 @@ afterEach(async () => {
 
 async function harness() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-traffic-import-'))
-  const db = createClient(path.join(dir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(dir, 'test.db'))
   const now = new Date().toISOString()
   db.insert(projects).values({
     id: 'project-site', name: 'site', displayName: 'Site', canonicalDomain: 'https://www.example.com', country: 'US', language: 'en', createdAt: now, updatedAt: now,

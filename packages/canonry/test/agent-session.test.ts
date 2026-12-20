@@ -4,7 +4,8 @@ import path from 'node:path'
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { fauxAssistantMessage } from '@earendil-works/pi-ai'
 import type { HealthSnapshotDto, ProjectDto, RunDto } from '@canonry/canonry-contracts'
-import { createClient, migrate, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { type DatabaseClient } from '@canonry/canonry-db'
 import {
   createAeroSession,
   detectAgentProvider,
@@ -111,8 +112,7 @@ describe('createAeroSession — end-to-end with faux provider', () => {
       models: [{ id: 'faux-model' }],
     })
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-session-'))
-    db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    db = createTestDatabase(path.join(tmpDir, 'test.db'))
   })
 
   afterEach(() => {

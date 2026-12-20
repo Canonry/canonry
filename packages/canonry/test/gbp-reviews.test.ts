@@ -2,7 +2,8 @@ import { describe, test, expect, beforeEach, onTestFinished, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { createClient, migrate, gbpReviewRatings, gbpReviews, projects, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { gbpReviewRatings, gbpReviews, projects, runs } from '@canonry/canonry-db'
 import { GbpApiError } from '@canonry/canonry-integration-google-business-profile'
 import {
   fetchLocationReviews,
@@ -35,8 +36,7 @@ const daysBefore = (n: number) => new Date(NOW.getTime() - n * DAY).toISOString(
 function tempDb() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cnry-gbp-reviews-'))
   onTestFinished(() => fs.rmSync(tmp, { recursive: true, force: true }))
-  const db = createClient(path.join(tmp, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmp, 'test.db'))
   const now = NOW.toISOString()
   db.insert(projects).values({
     id: 'proj', name: 'harborline', displayName: 'Harborline', canonicalDomain: 'harborline.example.com',

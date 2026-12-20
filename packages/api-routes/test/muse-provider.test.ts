@@ -6,7 +6,8 @@ import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { parseMeasurementRunManifestV1 } from '@canonry/canonry-contracts'
-import { apiKeys, createClient, migrate, projects, queries, runs, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, projects, queries, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 import { hashApiKey } from '../src/auth.js'
 
@@ -44,8 +45,7 @@ async function seedProject(name: string) {
 
 beforeEach(async () => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-muse-route-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(tmpDir, 'test.db'))
   for (const [token, scopes] of [[ROOT_KEY, ['*']], [READ_KEY, ['read']]] as const) {
     db.insert(apiKeys).values({
       id: crypto.randomUUID(),

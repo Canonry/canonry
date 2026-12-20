@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 
 import { getPlatformEnv } from '@canonry/canonry-config'
 import { isSweepProvider, PROVIDER_NAMES } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../../packages/db/test/fixture.js'
 import { createClient, migrate, MIGRATION_VERSIONS, apiKeys, queries, runs } from '@canonry/canonry-db'
 
 import { buildApp } from '../src/app.js'
@@ -108,8 +109,7 @@ test('cloud REST host exposes durable redacted runtime logs without weakening ac
   vi.stubEnv('CANONRY_OPERATOR_KEY_IDS', 'runtime-key')
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'api-runtime-logs-'))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
   const token = 'cnry_cloud_runtime_fixture'
   db.insert(apiKeys).values({
     id: 'runtime-key', name: 'runtime-fixture', keyHash: crypto.createHash('sha256').update(token).digest('hex'),
@@ -158,8 +158,7 @@ test('buildApp registers health and API routes', async () => {
   })
 
   // Pre-create and migrate the database
-  const db = createClient(dbPath)
-  migrate(db)
+  createTestDatabase(dbPath).$client.close()
 
   const env = getPlatformEnv({
     DATABASE_URL: dbPath,
@@ -233,8 +232,7 @@ test('cloud accepts every registered provider name', async () => {
     fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
 
   const rawKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
   db.insert(apiKeys).values({
@@ -357,8 +355,7 @@ test('a plan-pinned run queued on Cloud freezes the inherited provider model int
     fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
 
   const rawKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
   db.insert(apiKeys).values({

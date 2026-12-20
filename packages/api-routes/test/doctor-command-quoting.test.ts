@@ -3,7 +3,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { CheckScopes } from '@canonry/canonry-contracts'
-import { createClient, gbpLocations, migrate, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { gbpLocations, projects } from '@canonry/canonry-db'
 import { ALL_CHECKS } from '../src/doctor/registry.js'
 import { runChecks } from '../src/doctor/runner.js'
 import type { DoctorContext } from '../src/doctor/types.js'
@@ -24,8 +25,7 @@ afterEach(() => {
 
 function context(): DoctorContext {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-doctor-quoting-'))
-  const db = createClient(path.join(dir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(dir, 'test.db'))
   cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }))
   const now = new Date().toISOString()
   db.insert(projects).values({

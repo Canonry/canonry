@@ -2,9 +2,8 @@ import { test, expect, onTestFinished } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { createTestDatabase } from './fixture.js'
 import {
-  createClient,
-  migrate,
   projects,
   domainClassifications,
 } from '../src/index.js'
@@ -12,8 +11,7 @@ import {
 function createTempDb() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-domclass-test-'))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
   return { db, dbPath, tmpDir }
 }
 

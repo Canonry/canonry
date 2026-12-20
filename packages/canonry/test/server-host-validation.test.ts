@@ -3,7 +3,8 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { apiKeys, createClient, migrate, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, type DatabaseClient } from '@canonry/canonry-db'
 import type { CanonryConfig } from '../src/config.js'
 import { createServer } from '../src/server.js'
 
@@ -35,8 +36,7 @@ describe('server request Host and Origin validation', () => {
 
   async function buildServer(host?: string, configPatch: Partial<CanonryConfig> = {}) {
     const database = path.join(tmpDir, 'test.db')
-    db = createClient(database)
-    migrate(db)
+    db = createTestDatabase(database)
     const apiKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
     db.insert(apiKeys).values({
       id: crypto.randomUUID(), name: 'test',

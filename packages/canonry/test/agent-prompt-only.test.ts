@@ -19,10 +19,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { eq } from 'drizzle-orm'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   agentSessions,
-  createClient,
-  migrate,
   parseJsonColumn,
   projects,
   type DatabaseClient,
@@ -120,8 +119,7 @@ describe('SessionRegistry proactive wake', () => {
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-prompt-only-'))
-    db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    db = createTestDatabase(path.join(tmpDir, 'test.db'))
     faux = registerAeroFaux({ api: 'faux-api', provider: 'faux', models: [{ id: 'faux-model' }] })
   })
 
@@ -251,8 +249,7 @@ describe('prompt-only is not a kill switch', () => {
   it('serves the whole interactive surface with agent.mode "prompt-only"', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-prompt-only-server-'))
     const dbPath = path.join(tmpDir, 'test.db')
-    const db = createClient(dbPath)
-    migrate(db)
+    const db = createTestDatabase(dbPath)
     const apiKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
     const app = await createServer({
       config: { apiUrl: 'http://localhost:4100', database: dbPath, apiKey, providers: {}, agent: { mode: 'prompt-only' } } as CanonryConfig,

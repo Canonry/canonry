@@ -12,7 +12,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it, describe } from 'vitest'
 import { eq } from 'drizzle-orm'
-import { apiKeys, createClient, migrate, oauthClients, users, userSessions, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, oauthClients, users, userSessions, type DatabaseClient } from '@canonry/canonry-db'
 import { createUserSession, hashUserPassword, USER_SESSION_COOKIE_NAME } from '@canonry/canonry-api-routes'
 import type { CanonryConfig } from '../src/config.js'
 import { createServer } from '../src/server.js'
@@ -77,8 +78,7 @@ function addAccount(name: string, role: 'admin' | 'viewer') {
 
 beforeEach(async () => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-named-accounts-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(tmpDir, 'test.db'))
   rawKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
   db.insert(apiKeys).values({
     id: crypto.randomUUID(),

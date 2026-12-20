@@ -4,9 +4,9 @@ import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   createClient,
-  migrate,
   apiKeys,
   projects,
   queries,
@@ -91,8 +91,7 @@ describe('citation visibility CLI + parity', () => {
 
     const dbPath = path.join(tmpDir, 'data.db')
     const configPath = path.join(tmpDir, 'config.yaml')
-    db = createClient(dbPath)
-    migrate(db)
+    db = createTestDatabase(dbPath)
 
     const apiKeyPlain = `cnry_${crypto.randomBytes(16).toString('hex')}`
     const hashed = crypto.createHash('sha256').update(apiKeyPlain).digest('hex')

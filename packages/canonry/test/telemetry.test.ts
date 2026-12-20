@@ -4,7 +4,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { parse } from 'yaml'
-import { createClient, migrate, projects, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, runs } from '@canonry/canonry-db'
 import { JobRunner } from '../src/job-runner.js'
 import { ProviderRegistry } from '../src/provider-registry.js'
 
@@ -878,8 +879,7 @@ describe('telemetry', () => {
       saveConfig(makeConfig({ anonymousId: crypto.randomUUID() }))
 
       const dbPath = path.join(os.tmpdir(), `canonry-jr-test-${crypto.randomUUID()}`, 'test.db')
-      const db = createClient(dbPath)
-      migrate(db)
+      const db = createTestDatabase(dbPath)
 
       const projectId = crypto.randomUUID()
       const runId = crypto.randomUUID()
@@ -964,8 +964,7 @@ describe('telemetry', () => {
       saveConfig(makeConfig({ anonymousId: crypto.randomUUID() }))
 
       const dbPath = path.join(os.tmpdir(), `canonry-jr-test-${crypto.randomUUID()}`, 'test.db')
-      const db = createClient(dbPath)
-      migrate(db)
+      const db = createTestDatabase(dbPath)
 
       const realProjectId = crypto.randomUUID()
       const runId = crypto.randomUUID()
@@ -1029,8 +1028,7 @@ describe('telemetry', () => {
       saveConfig(makeConfig({ anonymousId: crypto.randomUUID() }))
 
       const dbPath = path.join(os.tmpdir(), `canonry-jr-test-${crypto.randomUUID()}`, 'test.db')
-      const db = createClient(dbPath)
-      migrate(db)
+      const db = createTestDatabase(dbPath)
 
       // Run with a non-existent runId — triggers the "Run X not found" path.
       const ghostRunId = crypto.randomUUID()

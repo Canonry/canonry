@@ -5,11 +5,10 @@ import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it, onTestFinished } from 'vitest'
 import { canonicalMeasurementPlanJson, compileMeasurementPlan, type LocationContext } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
   measurementPlans,
   measurementPlanVersions,
-  migrate,
   projects,
   providerBatches,
   queries,
@@ -44,8 +43,7 @@ function captureLogs(): LogEntry[] {
 function harness(options: { planned: boolean }) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-sched-batch-'))
   onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
 
   const projectId = crypto.randomUUID()
   const queryId = crypto.randomUUID()

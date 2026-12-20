@@ -4,7 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { eq } from 'drizzle-orm'
-import { createClient, migrate, projects, providerBatches, runs, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, providerBatches, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { ProviderBatchStatuses, RunStatuses } from '@canonry/canonry-contracts'
 import { claudeAdapter } from '@canonry/canonry-provider-claude'
 import type { CanonryConfig } from '../src/config.js'
@@ -26,8 +27,7 @@ let apiKey: string
 beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-project-delete-batches-'))
   const dbPath = path.join(tmpDir, 'test.db')
-  db = createClient(dbPath)
-  migrate(db)
+  db = createTestDatabase(dbPath)
   apiKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
   process.env.CANONRY_CONFIG_DIR = tmpDir
 })

@@ -5,13 +5,13 @@ import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import Fastify from 'fastify'
 import { RunKinds, runKindSchema } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   adsCampaigns,
   adsInsightsDaily,
   backlinkSummaries,
   bingCoverageSnapshots,
   conversionTrackingContracts,
-  createClient,
   gaAiReferrals,
   gaDailyTotals,
   gaWindowMetrics,
@@ -20,7 +20,6 @@ import {
   gscDailyTotals,
   gscQueryDailyTotals,
   insights,
-  migrate,
   projects,
   runs,
   siteCrawlFindings,
@@ -40,8 +39,7 @@ const context = createDemoSeedContext(new Date('2026-09-09T12:00:00.000Z'))
 
 beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-demo-signals-'))
-  db = createClient(path.join(tmpDir, 'demo.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(tmpDir, 'demo.db'))
   const now = context.now.toISOString()
   for (const project of [context.simple, context.portfolio]) {
     db.insert(projects).values({

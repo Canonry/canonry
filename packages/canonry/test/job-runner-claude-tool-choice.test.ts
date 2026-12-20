@@ -12,11 +12,10 @@ import {
   type ProviderModels,
 } from '@canonry/canonry-contracts'
 import { queueRunIfProjectIdle } from '@canonry/canonry-api-routes'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
   measurementPlans,
   measurementPlanVersions,
-  migrate,
   projects,
   queries,
   querySnapshots,
@@ -88,8 +87,7 @@ function claudeRegistry() {
 function seedDb(prefix: string): DatabaseClient {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
   onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   return db
 }
 

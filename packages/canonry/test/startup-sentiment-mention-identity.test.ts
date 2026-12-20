@@ -4,7 +4,8 @@ import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SentimentOutcome } from '@canonry/canonry-contracts'
-import { createClient, dataRepairCompletions, migrate, projects, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, dataRepairCompletions, projects, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { repairSentimentMentionIdentityOnStartup } from '../src/startup-sentiment-mention-identity.js'
 import { storeAdvancedRun } from './helpers/advanced-plan.js'
 import { claimSentimentAssessment } from './helpers/sentiment-assessment.js'
@@ -43,8 +44,7 @@ let backfill: DatabaseClient | undefined
 beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-startup-repair-'))
   dbPath = path.join(tmpDir, 'canonry.db')
-  db = createClient(dbPath)
-  migrate(db)
+  db = createTestDatabase(dbPath)
   db.insert(projects).values({ id: 'p', name: 'canonry', displayName: 'Canonry', canonicalDomain: 'canonry.ai', ownedDomains: [], country: 'US', language: 'en', providers: ['openai'], createdAt: NOW, updatedAt: NOW }).run()
   db.insert(runs).values({ id: 'r', projectId: 'p', kind: 'answer-visibility', status: 'completed', trigger: 'manual', createdAt: NOW }).run()
   // Completed at version 1, before the backfill race was repaired.

@@ -21,11 +21,10 @@ import {
   type TrackedQueryInput,
 } from '@canonry/canonry-contracts'
 import { apiRoutes, evaluateRunFill, queueRunFill, queueRunIfProjectIdle, readRunCompleteness } from '@canonry/canonry-api-routes'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
   measurementPlans,
   measurementPlanVersions,
-  migrate,
   projects,
   queries,
   querySnapshots,
@@ -76,8 +75,7 @@ function plan(count: number, models: Record<string, string> = MODELS, providers:
 function testDb(): DatabaseClient {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-run-fill-'))
   onTestFinished(() => fs.rmSync(dir, { recursive: true, force: true }))
-  const db = createClient(path.join(dir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(dir, 'test.db'))
   return db
 }
 

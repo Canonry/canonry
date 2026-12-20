@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import Fastify from 'fastify'
-import { createClient, migrate } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient } from '@canonry/canonry-db'
 import { projectConfigExportSchema } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 import { buildOpenApiDocument, canonryLocalRouteCatalog } from '../src/openapi.js'
@@ -12,8 +13,7 @@ interface RouteObserverContext {
 }
 
 function buildObservedApp(): RouteObserverContext {
-  const db = createClient(':memory:')
-  migrate(db)
+  const db = createTestDatabase()
 
   const observedRoutes: Array<{ method: string; url: string }> = []
   const app = Fastify()

@@ -1,24 +1,14 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
+import { createSchemaFixture } from './fixture.js'
 import { getTableColumns, getTableName, is } from 'drizzle-orm'
 import { SQLiteTable } from 'drizzle-orm/sqlite-core'
-import { expect, onTestFinished, test } from 'vitest'
-import { MIGRATION_VERSIONS, createClient, migrate } from '../src/index.js'
+import { expect, test } from 'vitest'
+import { MIGRATION_VERSIONS, migrate } from '../src/index.js'
 import * as schema from '../src/schema.js'
 
 const TARGET_MODEL_MIGRATION_VERSION = 117
 const NOW = '2026-07-30T00:00:00.000Z'
 
-function createTempDb(prefix: string, through = Number.POSITIVE_INFINITY) {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
-  onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db, MIGRATION_VERSIONS.filter(migration => migration.version <= through))
-  return db
-}
-
-function seedProject(db: ReturnType<typeof createTempDb>, id: string) {
+function seedProject(db: ReturnType<typeof createSchemaFixture>, id: string) {
   db.$client.prepare(`
     INSERT INTO projects
       (id, name, display_name, canonical_domain, country, language, created_at, updated_at)
@@ -26,7 +16,7 @@ function seedProject(db: ReturnType<typeof createTempDb>, id: string) {
   `).run(id, id, NOW, NOW)
 }
 
-function seedLegacyHistory(db: ReturnType<typeof createTempDb>, projectId = 'project-a') {
+function seedLegacyHistory(db: ReturnType<typeof createSchemaFixture>, projectId = 'project-a') {
   seedProject(db, projectId)
   db.$client.prepare(`
     INSERT INTO runs (id, project_id, kind, status, trigger, created_at)
@@ -39,7 +29,7 @@ function seedLegacyHistory(db: ReturnType<typeof createTempDb>, projectId = 'pro
   `).run(NOW)
 }
 
-function seedPlanVersion(db: ReturnType<typeof createTempDb>, projectId: string, id = 'version-1') {
+function seedPlanVersion(db: ReturnType<typeof createSchemaFixture>, projectId: string, id = 'version-1') {
   db.$client.prepare(`
     INSERT INTO measurement_plan_versions
       (id, project_id, revision, canonical_json, checksum, created_at)
@@ -47,11 +37,11 @@ function seedPlanVersion(db: ReturnType<typeof createTempDb>, projectId: string,
   `).run(id, projectId, NOW)
 }
 
-function columns(db: ReturnType<typeof createTempDb>, table: string) {
+function columns(db: ReturnType<typeof createSchemaFixture>, table: string) {
   return db.$client.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>
 }
 
-function foreignKeys(db: ReturnType<typeof createTempDb>, table: string) {
+function foreignKeys(db: ReturnType<typeof createSchemaFixture>, table: string) {
   return db.$client.prepare(`PRAGMA foreign_key_list(${table})`).all() as Array<{
     from: string
     table: string
@@ -61,7 +51,7 @@ function foreignKeys(db: ReturnType<typeof createTempDb>, table: string) {
 }
 
 test.each([110, 114, 115])('populated v%i upgrades through the Target model without rewriting history', legacyVersion => {
-  const db = createTempDb(`canonry-target-model-v${legacyVersion}-`, legacyVersion)
+  const db = createSchemaFixture(legacyVersion)
   seedLegacyHistory(db)
   if (legacyVersion >= 115) {
     db.$client.prepare(`UPDATE runs SET query_basket_revision = 7 WHERE id = 'legacy-run'`).run()
@@ -97,7 +87,7 @@ test.each([110, 114, 115])('populated v%i upgrades through the Target model with
 })
 
 test('Target and group identities share a project-local stable-key namespace', () => {
-  const db = createTempDb('canonry-target-segments-')
+  const db = createSchemaFixture()
   seedProject(db, 'project-a')
   seedProject(db, 'project-b')
 
@@ -121,7 +111,7 @@ test('Target and group identities share a project-local stable-key namespace', (
 })
 
 test('runs pin an immutable plan version from the same project', () => {
-  const db = createTempDb('canonry-target-run-pin-')
+  const db = createSchemaFixture()
   seedProject(db, 'project-a')
   seedProject(db, 'project-b')
   seedPlanVersion(db, 'project-a')
@@ -141,7 +131,7 @@ test('runs pin an immutable plan version from the same project', () => {
 })
 
 test('project deletion cascades through pinned plans and their historical runs', () => {
-  const db = createTempDb('canonry-target-project-delete-')
+  const db = createSchemaFixture()
   seedProject(db, 'project-a')
   seedPlanVersion(db, 'project-a')
   db.$client.prepare(`
@@ -162,7 +152,7 @@ test('project deletion cascades through pinned plans and their historical runs',
 })
 
 test('execution context is nullable for legacy rows and unique per run, execution and provider', () => {
-  const db = createTempDb('canonry-target-snapshots-')
+  const db = createSchemaFixture()
   seedLegacyHistory(db)
 
   db.$client.prepare(`
@@ -212,7 +202,7 @@ test('schema mirrors the Target plan persistence boundary', () => {
   expect(snapshotColumns.requestedContext.name).toBe('requested_context')
   expect(snapshotColumns.supportedContext.name).toBe('supported_context')
 
-  const db = createTempDb('canonry-target-schema-fks-')
+  const db = createSchemaFixture()
   expect(foreignKeys(db, 'runs')).toEqual(expect.arrayContaining([
     expect.objectContaining({ from: 'measurement_plan_version_id', table: 'measurement_plan_versions', to: 'id' }),
   ]))

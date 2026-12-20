@@ -7,11 +7,10 @@ import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as google from '@canonry/canonry-integration-google'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   apiKeys,
-  createClient,
   gbpLocations,
-  migrate,
   projects,
   queries,
   queryBasketVersions,
@@ -28,8 +27,7 @@ function fixture() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-listen-lifecycle-'))
   tempDirs.push(dir)
   const database = path.join(dir, 'data.db')
-  const db = createClient(database)
-  migrate(db)
+  const db = createTestDatabase(database)
   const now = new Date().toISOString()
   const projectId = crypto.randomUUID()
   const apiKey = `cnry_${crypto.randomBytes(16).toString('hex')}`

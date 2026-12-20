@@ -1,10 +1,11 @@
 import { expect, onTestFinished, test } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { SeoAdapterOutcomes, SeoCapabilities, SeoRunStatuses, emptySeoResults, type SeoAdapterResult, type SeoProfileInput } from '@canonry/canonry-contracts'
-import { createClient, currentSeoTaskCondition, currentSeoTasks, migrate, projects, runs, SeoRepository, seoBudgets, seoJobs, seoProfiles, seoTasks, type SeoAdmission } from '../src/index.js'
+import { createTestDatabase } from './fixture.js'
+import { currentSeoTaskCondition, currentSeoTasks, projects, runs, SeoRepository, seoBudgets, seoJobs, seoProfiles, seoTasks, type SeoAdmission } from '../src/index.js'
 
 function setup() {
-  const db = createClient(':memory:'); migrate(db)
+  const db = createTestDatabase();
   onTestFinished(() => db.$client.close())
   const now = new Date().toISOString()
   db.insert(projects).values({ id: 'project', name: 'project', displayName: 'Project', canonicalDomain: 'example.com', country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()

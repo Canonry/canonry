@@ -4,7 +4,8 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { eq } from 'drizzle-orm'
-import { createClient, measurementPlans, measurementPlanVersions, migrate, projects, queries, querySnapshots, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, measurementPlans, measurementPlanVersions, projects, queries, querySnapshots, runs } from '@canonry/canonry-db'
 import { canonicalMeasurementPlanV2Json, CitationStates, runCompletenessDtoSchema, RunKinds, RunStatuses, RunTriggers, type CitedUrlCaptureStatus, type RunDetailDto } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 import { measurementPlanV2Fixture } from './measurement-plan-v2-fixture.js'
@@ -59,8 +60,7 @@ function seedSnapshot(input: Pick<typeof querySnapshots.$inferInsert, 'id' | 'ru
 
 beforeEach(async () => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-query-counts-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(tmpDir, 'test.db'))
   seedProject('counts-project')
   for (const id of ['first', 'second', 'third', 'unobserved']) seedQuery(id)
   app = Fastify()

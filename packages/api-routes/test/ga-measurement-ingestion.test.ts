@@ -8,13 +8,12 @@ import { eq } from 'drizzle-orm'
 import {
   RunStatuses,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
   gaAcquisitionDaily,
   gaLeadEventsDaily,
   gaMeasurementSyncStates,
   gaSyncCoverage,
-  migrate,
   projects,
   runs,
 } from '@canonry/canonry-db'
@@ -37,8 +36,7 @@ function measurementRange(days: number) {
 
 function buildApp(leadEventNames: string[] = ['generate_lead', 'book_demo']) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-ga-measurement-ingestion-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const credentials = new Map<string, Ga4CredentialRecord>()
   const ga4CredentialStore: Ga4CredentialStore = {
     getConnection: projectName => credentials.get(projectName),

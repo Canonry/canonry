@@ -4,7 +4,8 @@ import path from 'node:path'
 import os from 'node:os'
 import { describe, it, beforeAll, afterAll, expect } from 'vitest'
 import Fastify from 'fastify'
-import { createClient, migrate, projects, runs, gscSearchData } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, runs, gscSearchData } from '@canonry/canonry-db'
 import { AppError } from '@canonry/canonry-contracts'
 import { googleRoutes } from '../src/google.js'
 
@@ -32,8 +33,7 @@ type PerformanceResponse = {
 function buildApp() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsc-perf-order-test-'))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
 
   const app = Fastify()
   app.decorate('db', db)

@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import Fastify from 'fastify'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   aiReferralEventsHourly,
   aiUserFetchEventsHourly,
   crawlerEventsHourly,
   createClient,
-  migrate,
   projects,
   trafficSources,
 } from '@canonry/canonry-db'
@@ -51,8 +51,7 @@ describe('traffic events paging, filters and groups', () => {
   }
 
   beforeEach(async () => {
-    db = createClient(':memory:')
-    migrate(db)
+    db = createTestDatabase()
     for (const [id, name] of [['project', 'example'], ['other', 'other']] as const) {
       db.insert(projects).values({ id, name, displayName: name, canonicalDomain: `${name}.example`, country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
     }

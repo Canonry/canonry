@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi } from 'vitest'
+import { describe, it, expect, afterEach, onTestFinished, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -7,9 +7,8 @@ import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { AdsOperationKinds, AdsOperationStates, AppError, RunKinds, RunStatuses } from '@canonry/canonry-contracts'
 import type { AdsDeliveryDiagnosticsDto, AdsUnresolvedOperationListResponse } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
-  migrate,
   projects,
   runs,
   auditLog,
@@ -90,11 +89,8 @@ function buildApp(overrides: {
   beforeCreateCampaign?: () => Promise<void>
   verifiedAccountIdForKey?: (apiKey: string) => string
   databasePath?: string
-  tmpDir?: string
 } = {}) {
-  const tmpDir = overrides.tmpDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'ads-routes-test-'))
-  const db = createClient(overrides.databasePath ?? path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(overrides.databasePath ?? ':memory:')
 
   const configConnections: AdsConnectionConfigEntryLike[] = []
   const syncRequests: Array<{ runId: string; projectId: string }> = []
@@ -370,7 +366,7 @@ function buildApp(overrides: {
   }
 
   return {
-    app, db, tmpDir, configConnections, syncRequests, operatorCalls, readerCalls, verificationCalls, outcomes,
+    app, db, configConnections, syncRequests, operatorCalls, readerCalls, verificationCalls, outcomes,
     seedProject, seedConnection, seedSnapshots, seedInsights,
   }
 }
@@ -378,14 +374,14 @@ function buildApp(overrides: {
 describe('ads routes', () => {
   let ctx: ReturnType<typeof buildApp>
 
-  beforeEach(async () => {
-    ctx = buildApp()
+  async function start(overrides: Parameters<typeof buildApp>[0] = {}) {
+    ctx = buildApp(overrides)
     await ctx.app.ready()
-  })
+  }
 
   afterEach(async () => {
     await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
+    ctx.db.$client.close()
   })
 
   function insertAdsSync(projectId: string, id: string, status = RunStatuses.completed): void {
@@ -400,6 +396,7 @@ describe('ads routes', () => {
   }
 
   it('GET /ads/delivery-diagnostics keeps a disconnected account unavailable and does not call the provider', async () => {
+    await start()
     ctx.seedProject()
 
     const res = await ctx.app.inject({ method: 'GET', url: '/projects/acme/ads/delivery-diagnostics' })
@@ -412,6 +409,7 @@ describe('ads routes', () => {
   })
 
   it('GET /ads/delivery-diagnostics fails closed when stored entity rows have no sync provenance', async () => {
+    await start()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
     ctx.seedSnapshots(projectId)
@@ -425,6 +423,7 @@ describe('ads routes', () => {
   })
 
   it('GET /ads/delivery-diagnostics fails closed when stored entities span sync runs', async () => {
+    await start()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
     ctx.seedSnapshots(projectId)
@@ -442,6 +441,7 @@ describe('ads routes', () => {
   })
 
   it('GET /ads/delivery-diagnostics fails closed when entity provenance belongs to another project', async () => {
+    await start()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
     ctx.seedSnapshots(projectId)
@@ -459,6 +459,7 @@ describe('ads routes', () => {
   })
 
   it('GET /ads/delivery-diagnostics accepts an explicitly empty tree only from a completed ads sync', async () => {
+    await start()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
     insertAdsSync(projectId, 'sync_empty')
@@ -473,6 +474,7 @@ describe('ads routes', () => {
   })
 
   it('GET /ads/delivery-diagnostics reports stored preflight facts and historical campaign activity without claiming serving', async () => {
+    await start()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
     ctx.seedSnapshots(projectId)
@@ -504,6 +506,7 @@ describe('ads routes', () => {
   })
 
   it('GET /ads/delivery-diagnostics fails closed after disconnecting and reconnecting without a sync', async () => {
+    await start()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
     ctx.seedSnapshots(projectId)
@@ -528,6 +531,7 @@ describe('ads routes', () => {
   })
 
   it('POST /ads/connect resets the sync binding when rebinding to another account', async () => {
+    await start()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
     ctx.seedSnapshots(projectId)
@@ -551,6 +555,7 @@ describe('ads routes', () => {
   })
 
   it('GET /ads/delivery-diagnostics reports no observed activity for a complete tree with zero campaign impressions', async () => {
+    await start()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
     ctx.seedSnapshots(projectId)
@@ -570,6 +575,7 @@ describe('ads routes', () => {
   })
 
   it('GET /ads/delivery-diagnostics rejects entity provenance from a completed non-ads-sync run', async () => {
+    await start()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
     ctx.seedSnapshots(projectId)
@@ -589,6 +595,7 @@ describe('ads routes', () => {
   })
 
   it('POST /ads/connect verifies the key, stores the credential in config, and writes the row + audit', async () => {
+    await start()
     const projectId = ctx.seedProject()
     const res = await ctx.app.inject({
       method: 'POST', url: '/projects/acme/ads/connect', payload: { apiKey: 'sk-good' },
@@ -616,6 +623,7 @@ describe('ads routes', () => {
   })
 
   it('POST /ads/connect rejects an upstream-invalid key with a 400', async () => {
+    await start()
     ctx.seedProject()
     const res = await ctx.app.inject({
       method: 'POST', url: '/projects/acme/ads/connect', payload: { apiKey: 'bad-key' },
@@ -626,6 +634,7 @@ describe('ads routes', () => {
   })
 
   it('POST /ads/connect is idempotent: reconnecting updates instead of duplicating', async () => {
+    await start()
     const projectId = ctx.seedProject()
     await ctx.app.inject({ method: 'POST', url: '/projects/acme/ads/connect', payload: { apiKey: 'sk-1' } })
     await ctx.app.inject({ method: 'POST', url: '/projects/acme/ads/connect', payload: { apiKey: 'sk-2' } })
@@ -637,6 +646,7 @@ describe('ads routes', () => {
   })
 
   it('GET /ads/status reports not-connected and connected states', async () => {
+    await start()
     const projectId = ctx.seedProject()
     let res = await ctx.app.inject({ method: 'GET', url: '/projects/acme/ads/status' })
     expect(JSON.parse(res.body).connected).toBe(false)
@@ -654,6 +664,7 @@ describe('ads routes', () => {
   })
 
   it('serves the live account, geo, pixel, and conversion-event planning reads', async () => {
+    await start()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
 
@@ -712,6 +723,7 @@ describe('ads routes', () => {
   })
 
   it('fails planning reads closed when the project has no ads credential', async () => {
+    await start()
     ctx.seedProject()
 
     for (const url of [
@@ -733,10 +745,7 @@ describe('ads routes', () => {
     { status: 429, code: 'rate_limit_exceeded' },
     { status: 503, code: 'provider_unavailable' },
   ])('maps an upstream $status planning-read failure to a sanitized provider error', async ({ status, code }) => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-    ctx = buildApp({ readerError: Object.assign(new Error('secret-bearing provider failure'), { status, code }) })
-    await ctx.app.ready()
+    await start({ readerError: Object.assign(new Error('secret-bearing provider failure'), { status, code }) })
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
 
@@ -754,10 +763,7 @@ describe('ads routes', () => {
   })
 
   it('maps malformed or otherwise unclassified planning-read failures to a provider error', async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-    ctx = buildApp({ readerError: new Error('invalid JSON containing sk-secret') })
-    await ctx.app.ready()
+    await start({ readerError: new Error('invalid JSON containing sk-secret') })
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
 
@@ -775,6 +781,7 @@ describe('ads routes', () => {
   })
 
   it('resolves every planning read credential from the requested project', async () => {
+    await start()
     const acmeId = ctx.seedProject('acme')
     const betaId = ctx.seedProject('beta')
     ctx.seedConnection(acmeId, 'acme', 'sk-acme')
@@ -792,6 +799,7 @@ describe('ads routes', () => {
   })
 
   it('strips caller status, creates campaigns paused, and replays without a second upstream call', async () => {
+    await start()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
     const payload = {
@@ -841,12 +849,11 @@ describe('ads routes', () => {
   })
 
   it('atomically claims one operation across two SQLite connections so only one request reaches the provider', async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
     const sharedTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ads-routes-multi-instance-'))
+    onTestFinished(() => fs.rmSync(sharedTmpDir, { recursive: true, force: true }))
     const databasePath = path.join(sharedTmpDir, 'shared.db')
-    ctx = buildApp({ tmpDir: sharedTmpDir, databasePath })
-    const peer = buildApp({ tmpDir: sharedTmpDir, databasePath })
+    ctx = buildApp({ databasePath })
+    const peer = buildApp({ databasePath })
     await Promise.all([ctx.app.ready(), peer.app.ready()])
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
@@ -877,10 +884,12 @@ describe('ads routes', () => {
       expect([JSON.parse(first.body).replayed, JSON.parse(second.body).replayed].sort()).toEqual([false, true])
     } finally {
       await peer.app.close()
+      peer.db.$client.close()
     }
   })
 
   it('returns a hash conflict under simultaneous different payloads without a unique-violation 500', async () => {
+    await start()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
     const base = {
@@ -905,20 +914,17 @@ describe('ads routes', () => {
   })
 
   it('rejects manual reconciliation while the original mutation is still inside the idle window', async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
     let signalStarted!: () => void
     let releaseProvider!: () => void
     const started = new Promise<void>((resolve) => { signalStarted = resolve })
     const providerGate = new Promise<void>((resolve) => { releaseProvider = resolve })
-    ctx = buildApp({
+    await start({
       campaignCandidates: [],
       beforeCreateCampaign: async () => {
         signalStarted()
         await providerGate
       },
     })
-    await ctx.app.ready()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
     const operationKey = 'weekend:campaign:late-success'
@@ -970,13 +976,11 @@ describe('ads routes', () => {
   })
 
   it('leaves the original request to record its own error after fresh reconcile is rejected', async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
     let signalStarted!: () => void
     let releaseProvider!: () => void
     const started = new Promise<void>((resolve) => { signalStarted = resolve })
     const providerGate = new Promise<void>((resolve) => { releaseProvider = resolve })
-    ctx = buildApp({
+    await start({
       campaignCandidates: [{
         id: 'cmpn_existing_match', status: 'paused', updatedAt: 999,
         name: 'Slow Failing AEO Campaign', description: null,
@@ -989,7 +993,6 @@ describe('ads routes', () => {
         await providerGate
       },
     })
-    await ctx.app.ready()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
     const operationKey = 'weekend:campaign:late-error'
@@ -1030,6 +1033,7 @@ describe('ads routes', () => {
   })
 
   it('forwards click bidding and conversion settings when creating a paused campaign', async () => {
+    await start()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
 
@@ -1062,6 +1066,7 @@ describe('ads routes', () => {
   })
 
   it('creates a click-billed campaign that carries no conversion event settings', async () => {
+    await start()
     // biddingType is what the account pays for; conversion event settings are
     // what delivery optimizes toward. Click billing without conversion tracking
     // is a supported configuration, and biddingType is immutable after create.
@@ -1095,10 +1100,7 @@ describe('ads routes', () => {
   })
 
   it('emergency-pauses a create when the provider does not return the required paused state', async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-    ctx = buildApp({ mutationStatus: 'active' })
-    await ctx.app.ready()
+    await start({ mutationStatus: 'active' })
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
 
@@ -1121,10 +1123,7 @@ describe('ads routes', () => {
   })
 
   it('records an unknown receipt with the entity id when emergency pause is not confirmed', async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-    ctx = buildApp({ mutationStatus: 'active', pauseStatus: 'active' })
-    await ctx.app.ready()
+    await start({ mutationStatus: 'active', pauseStatus: 'active' })
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
 
@@ -1147,10 +1146,7 @@ describe('ads routes', () => {
   })
 
   it('preserves the created entity id when emergency pause throws', async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-    ctx = buildApp({ mutationStatus: 'active', pauseShouldFail: true })
-    await ctx.app.ready()
+    await start({ mutationStatus: 'active', pauseShouldFail: true })
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
 
@@ -1177,6 +1173,7 @@ describe('ads routes', () => {
   })
 
   it('strips caller status, creates paused ad groups and ads, then can pause each entity', async () => {
+    await start()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
 
@@ -1255,6 +1252,7 @@ describe('ads routes', () => {
   })
 
   it('archives a paused campaign, ad group, and ad, recording the archive operation kind', async () => {
+    await start()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
 
@@ -1300,10 +1298,7 @@ describe('ads routes', () => {
   })
 
   it('refuses to archive an active entity and tells the caller to pause it first', async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-    ctx = buildApp({ currentStatus: 'active' })
-    await ctx.app.ready()
+    await start({ currentStatus: 'active' })
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
 
@@ -1323,6 +1318,7 @@ describe('ads routes', () => {
   })
 
   it('refuses to archive against a stale expectedUpdatedAt', async () => {
+    await start()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
 
@@ -1342,6 +1338,7 @@ describe('ads routes', () => {
   })
 
   it('requires expectedUpdatedAt on an archive request', async () => {
+    await start()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
 
@@ -1356,6 +1353,7 @@ describe('ads routes', () => {
   })
 
   it('replays an archive by operation key instead of re-issuing the irreversible write', async () => {
+    await start()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
     const payload = { operationKey: 'retire:campaign:replay', expectedUpdatedAt: 123 }
@@ -1381,10 +1379,7 @@ describe('ads routes', () => {
   })
 
   it('fails loudly when the provider does not confirm the archived state, without remediating', async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-    ctx = buildApp({ archiveStatus: 'paused' })
-    await ctx.app.ready()
+    await start({ archiveStatus: 'paused' })
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
 
@@ -1415,11 +1410,8 @@ describe('ads routes', () => {
   // NEVER by a list read, which would turn a landed irreversible archive into a
   // bogus 502 and then quarantine the receipt.
   it('confirms an archive without reading the eventually consistent list', async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
     // The list lags the write and still calls the campaign paused.
-    ctx = buildApp({ campaignCandidates: [{ id: 'cmpn_old', status: 'paused', updatedAt: 123 }] })
-    await ctx.app.ready()
+    await start({ campaignCandidates: [{ id: 'cmpn_old', status: 'paused', updatedAt: 123 }] })
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
 
@@ -1440,13 +1432,10 @@ describe('ads routes', () => {
   })
 
   it('reconciles an archive receipt by direct read while the list still reports paused', async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-    ctx = buildApp({
+    await start({
       currentStatus: 'archived',
       campaignCandidates: [{ id: 'cmpn_old', status: 'paused', updatedAt: 123 }],
     })
-    await ctx.app.ready()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
 
@@ -1487,10 +1476,7 @@ describe('ads routes', () => {
   })
 
   it('refuses an archive without the ads.write scope', async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-    ctx = buildApp({ scopes: ['read'] })
-    await ctx.app.ready()
+    await start({ scopes: ['read'] })
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
 
@@ -1506,13 +1492,10 @@ describe('ads routes', () => {
   })
 
   it('rejects an ad-group billing event that does not match the live parent campaign before create', async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-    ctx = buildApp({
+    await start({
       currentCampaignBiddingType: 'clicks',
       currentCampaignConversionEventSettingIds: ['cevent_audit_booked'],
     })
-    await ctx.app.ready()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
 
@@ -1565,10 +1548,7 @@ describe('ads routes', () => {
   })
 
   it('keeps an ad-group operation key retryable when the campaign preflight read fails', async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-    ctx = buildApp({ getCampaignFailures: 1 })
-    await ctx.app.ready()
+    await start({ getCampaignFailures: 1 })
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
     const payload = {
@@ -1629,10 +1609,7 @@ describe('ads routes', () => {
   })
 
   it('treats a null campaign bidding type as impressions and still rejects click billing', async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-    ctx = buildApp({ currentCampaignBiddingType: null })
-    await ctx.app.ready()
+    await start({ currentCampaignBiddingType: null })
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
     const base = {
@@ -1668,10 +1645,7 @@ describe('ads routes', () => {
   })
 
   it('fails a stale update closed before calling the upstream update', async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-    ctx = buildApp({ currentUpdatedAt: 456 })
-    await ctx.app.ready()
+    await start({ currentUpdatedAt: 456 })
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
 
@@ -1690,10 +1664,7 @@ describe('ads routes', () => {
   })
 
   it('requires an upstream entity to be paused before updating it', async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-    ctx = buildApp({ currentStatus: 'active' })
-    await ctx.app.ready()
+    await start({ currentStatus: 'active' })
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
 
@@ -1713,6 +1684,7 @@ describe('ads routes', () => {
   })
 
   it('updates a paused entity only after the optimistic concurrency check passes', async () => {
+    await start()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
 
@@ -1731,10 +1703,7 @@ describe('ads routes', () => {
   })
 
   it('preserves the live ad-group billing event when updating its max bid', async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-    ctx = buildApp({ currentAdGroupBillingEventType: 'click' })
-    await ctx.app.ready()
+    await start({ currentAdGroupBillingEventType: 'click' })
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
 
@@ -1759,6 +1728,7 @@ describe('ads routes', () => {
   })
 
   it('rejects clearing campaign geo targeting and forwards a valid non-empty update', async () => {
+    await start()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
 
@@ -1792,6 +1762,7 @@ describe('ads routes', () => {
   })
 
   it('forwards an ad URL tracking template and refuses a malformed one', async () => {
+    await start()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
 
@@ -1823,10 +1794,7 @@ describe('ads routes', () => {
   })
 
   it('recovers a write that set a tracking template, matching the upstream value', async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-    ctx = buildApp({ currentEntity: { landingPageQueryStringTemplate: 'utm_source=chatgpt&utm_medium=cpc' } })
-    await ctx.app.ready()
+    await start({ currentEntity: { landingPageQueryStringTemplate: 'utm_source=chatgpt&utm_medium=cpc' } })
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
     const operationKey = 'reconcile:campaign:utm-set'
@@ -1851,10 +1819,7 @@ describe('ads routes', () => {
   })
 
   it('recovers a write that cleared a tracking template', async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-    ctx = buildApp({ currentEntity: { landingPageQueryStringTemplate: null } })
-    await ctx.app.ready()
+    await start({ currentEntity: { landingPageQueryStringTemplate: null } })
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
     const operationKey = 'reconcile:campaign:utm-cleared'
@@ -1879,15 +1844,12 @@ describe('ads routes', () => {
   })
 
   it('recovers a create that carried a tracking template', async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-    ctx = buildApp({ currentEntity: {
+    await start({ currentEntity: {
       name: 'Tagged campaign', description: null,
       startTime: null, endTime: null, lifetimeSpendLimitMicros: 25_000_000,
       locationIds: ['1000232'], biddingType: 'impressions', conversionEventSettingIds: null,
       landingPageQueryStringTemplate: 'utm_source=chatgpt&utm_content={ad_id}',
     } })
-    await ctx.app.ready()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
     const operationKey = 'reconcile:campaign:utm-create'
@@ -1914,10 +1876,7 @@ describe('ads routes', () => {
   })
 
   it('leaves a template the provider does not report unverified rather than assuming it applied', async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-    ctx = buildApp({ currentEntity: { landingPageQueryStringTemplate: null } })
-    await ctx.app.ready()
+    await start({ currentEntity: { landingPageQueryStringTemplate: null } })
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
     const operationKey = 'reconcile:campaign:utm-unreported'
@@ -1942,6 +1901,7 @@ describe('ads routes', () => {
   })
 
   it('clears an ad URL tracking template with an explicit null', async () => {
+    await start()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
 
@@ -1960,10 +1920,7 @@ describe('ads routes', () => {
   })
 
   it('marks an ambiguous upstream outcome unknown and never retries it blindly', async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-    ctx = buildApp({ operatorShouldFail: true })
-    await ctx.app.ready()
+    await start({ operatorShouldFail: true })
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
     const payload = {
@@ -1993,10 +1950,7 @@ describe('ads routes', () => {
   })
 
   it('checkpoints a known update entity id before the first provider read', async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-    ctx = buildApp({ operatorShouldFail: true })
-    await ctx.app.ready()
+    await start({ operatorShouldFail: true })
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
 
@@ -2020,15 +1974,12 @@ describe('ads routes', () => {
   })
 
   it('keeps uncheckpointed creates unresolved even when exactly one provider entity has matching mutable fields', async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-    ctx = buildApp({ campaignCandidates: [{
+    await start({ campaignCandidates: [{
       id: 'cmpn_preexisting', status: 'paused', updatedAt: 999,
       name: 'AEO Audit Candidate', description: null,
       startTime: null, endTime: null, lifetimeSpendLimitMicros: 25_000_000,
       locationIds: ['1000232'], biddingType: 'impressions', conversionEventSettingIds: null,
     }] })
-    await ctx.app.ready()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
     const operationKey = 'reconcile:campaign:no-provider-id'
@@ -2070,14 +2021,11 @@ describe('ads routes', () => {
   })
 
   it('reconciles a create by GET when its provider id was durably checkpointed', async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-    ctx = buildApp({ currentEntity: {
+    await start({ currentEntity: {
       name: 'Checkpointed campaign', description: null,
       startTime: null, endTime: null, lifetimeSpendLimitMicros: 25_000_000,
       locationIds: ['1000232'], biddingType: 'impressions', conversionEventSettingIds: null,
     } })
-    await ctx.app.ready()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
     const operationKey = 'reconcile:campaign:checkpointed'
@@ -2107,9 +2055,7 @@ describe('ads routes', () => {
   })
 
   it('uses the persisted safe-field fingerprint and parent binding for parented create recovery', async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-    ctx = buildApp({ currentEntity: {
+    await start({ currentEntity: {
       name: 'Audit buyers',
       description: null,
       contextHints: ['book an aeo audit'],
@@ -2117,7 +2063,6 @@ describe('ads routes', () => {
       billingEventType: 'impression',
       campaignId: null,
     } })
-    await ctx.app.ready()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
     const operationKey = 'reconcile:ad-group:bound-fields'
@@ -2182,12 +2127,9 @@ describe('ads routes', () => {
   })
 
   it('keeps an account-A receipt unresolved after the project reconnects to account B', async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-    ctx = buildApp({
+    await start({
       verifiedAccountIdForKey: (apiKey) => apiKey === 'sk-account-b' ? 'adacct_bbb' : 'adacct_aaa',
     })
-    await ctx.app.ready()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
     const operationKey = 'reconcile:account:a-to-b'
@@ -2222,12 +2164,9 @@ describe('ads routes', () => {
   })
 
   it('accepts same-account key rotation but rejects a manually swapped cross-account key', async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-    ctx = buildApp({
+    await start({
       verifiedAccountIdForKey: (apiKey) => apiKey === 'sk-account-b' ? 'adacct_bbb' : 'adacct_aaa',
     })
-    await ctx.app.ready()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
     const operationKey = 'reconcile:account:key-rotation'
@@ -2273,6 +2212,7 @@ describe('ads routes', () => {
   })
 
   it('keeps a legacy receipt without an account binding unresolved', async () => {
+    await start()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
     const operationKey = 'reconcile:account:legacy-unbound'
@@ -2298,10 +2238,7 @@ describe('ads routes', () => {
   })
 
   it('reconciles checkpointed update and pause receipts by GET without replaying either mutation', async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-    ctx = buildApp({ currentEntity: { name: 'AEO audit card v2' } })
-    await ctx.app.ready()
+    await start({ currentEntity: { name: 'AEO audit card v2' } })
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
 
@@ -2342,6 +2279,7 @@ describe('ads routes', () => {
   })
 
   it('keeps image upload receipts manual-only and makes no provider call while reconciling', async () => {
+    await start()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
     const operationKey = 'reconcile:image:manual'
@@ -2370,6 +2308,7 @@ describe('ads routes', () => {
   })
 
   it('honors active leases, then reclaims an expired lease and increments the attempt counter', async () => {
+    await start()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
     const operationKey = 'reconcile:lease:pause'
@@ -2407,6 +2346,7 @@ describe('ads routes', () => {
   })
 
   it('never lets the generic reconciler claim a campaign tree activation receipt', async () => {
+    await start()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
     const operationKey = 'activate:tree:dedicated-recovery'
@@ -2447,11 +2387,8 @@ describe('ads routes', () => {
   })
 
   it('sweeps a stale pending receipt with the leased inspection-only reconciler', async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
     useSweepClock()
-    ctx = buildApp({ adsReconcileSweepIntervalMs: 5, adsReconcilePendingStaleMs: 1 })
-    await ctx.app.ready()
+    await start({ adsReconcileSweepIntervalMs: 5, adsReconcilePendingStaleMs: 1 })
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
     const operationKey = 'reconcile:sweep:pending'
@@ -2472,11 +2409,8 @@ describe('ads routes', () => {
   })
 
   it('marks an uncheckpointed create unknown once and does not sweep it repeatedly', async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
     useSweepClock()
-    ctx = buildApp({ adsReconcileSweepIntervalMs: 5, adsReconcilePendingStaleMs: 1 })
-    await ctx.app.ready()
+    await start({ adsReconcileSweepIntervalMs: 5, adsReconcilePendingStaleMs: 1 })
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
     const operationKey = 'reconcile:sweep:uncheckpointed-create'
@@ -2511,20 +2445,17 @@ describe('ads routes', () => {
   })
 
   it('backs off inconclusive sweeps, quarantines at the attempt cap, and reuses exact account verification', async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
     // Backoff is `base * 2^(attempts-1)`, and the checks below prove a NEGATIVE:
     // no further attempt within a window. On real timers a busy runner pushed
     // the sleep past the next attempt; the faked clock makes each window exact.
     useSweepClock()
-    ctx = buildApp({
+    await start({
       currentStatus: 'active',
       adsReconcileSweepIntervalMs: 5,
       adsReconcilePendingStaleMs: 1,
       adsReconcileBackoffBaseMs: 400,
       adsReconcileMaxAttempts: 3,
     })
-    await ctx.app.ready()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
     const operationKey = 'reconcile:sweep:finite-retries'
@@ -2601,6 +2532,7 @@ describe('ads routes', () => {
   })
 
   it('invalidates the account verification cache on credential rotation without weakening account binding', async () => {
+    await start()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
 
@@ -2623,10 +2555,8 @@ describe('ads routes', () => {
   })
 
   it('does not let older credential-less receipts starve a bounded reconciliation sweep', async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
     useSweepClock()
-    ctx = buildApp({
+    await start({
       adsReconcileSweepIntervalMs: 5,
       adsReconcilePendingStaleMs: 1,
       adsReconcileBatchSize: 1,
@@ -2665,7 +2595,6 @@ describe('ads routes', () => {
       createdAt: '2020-01-01T00:00:00.000Z',
       updatedAt: '2020-01-01T00:00:00.000Z',
     }).run()
-    await ctx.app.ready()
 
     await advanceUntil(() => {
       const connected = ctx.db.select().from(adsOperations)
@@ -2680,6 +2609,7 @@ describe('ads routes', () => {
   })
 
   it('lists and reconciles unresolved operations within the requested project only', async () => {
+    await start()
     const acmeId = ctx.seedProject('acme')
     const betaId = ctx.seedProject('beta')
     ctx.seedConnection(acmeId, 'acme', 'sk-acme')
@@ -2713,6 +2643,7 @@ describe('ads routes', () => {
   })
 
   it('keyset-pages unresolved receipts past permanent rows and binds cursors to project and filter', async () => {
+    await start()
     const acmeId = ctx.seedProject('acme')
     const betaId = ctx.seedProject('beta')
     const receipt = {
@@ -2776,10 +2707,7 @@ describe('ads routes', () => {
   })
 
   it('requires the ads.write scope for every lifecycle mutation', async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-    ctx = buildApp({ scopes: ['read'] })
-    await ctx.app.ready()
+    await start({ scopes: ['read'] })
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
     const payload = {
@@ -2799,9 +2727,8 @@ describe('ads routes', () => {
     expect(deniedConnect.statusCode).toBe(403)
 
     await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-    ctx = buildApp({ scopes: ['ads.write'] })
-    await ctx.app.ready()
+    ctx.db.$client.close()
+    await start({ scopes: ['ads.write'] })
     const allowedProjectId = ctx.seedProject()
     ctx.seedConnection(allowedProjectId)
     const allowed = await ctx.app.inject({ method: 'POST', url: '/projects/acme/ads/campaigns', payload })
@@ -2809,6 +2736,7 @@ describe('ads routes', () => {
   })
 
   it('POST /ads/sync requires a connection, creates the run row, and fires the host callback', async () => {
+    await start()
     const projectId = ctx.seedProject()
     let res = await ctx.app.inject({ method: 'POST', url: '/projects/acme/ads/sync' })
     expect(res.statusCode).toBe(400)
@@ -2834,6 +2762,7 @@ describe('ads routes', () => {
   })
 
   it('POST /ads/sync is idempotent: a second call while one is in flight returns the existing run', async () => {
+    await start()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
 
@@ -2854,6 +2783,7 @@ describe('ads routes', () => {
   })
 
   it('GET /ads/campaigns nests ad groups and ads, mapping creative target_url → targetUrl', async () => {
+    await start()
     const projectId = ctx.seedProject()
     ctx.seedSnapshots(projectId)
 
@@ -2888,6 +2818,7 @@ describe('ads routes', () => {
   })
 
   it('GET /ads/insights derives ctr and cpcMicros exactly, with nulls for zero denominators', async () => {
+    await start()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
     ctx.seedInsights(projectId)
@@ -2913,6 +2844,7 @@ describe('ads routes', () => {
   })
 
   it('GET /ads/insights rejects invalid and unsupported levels and filters by entity', async () => {
+    await start()
     const projectId = ctx.seedProject()
     ctx.seedInsights(projectId)
 
@@ -2934,6 +2866,7 @@ describe('ads routes', () => {
   })
 
   it('GET /ads/summary sums CAMPAIGN-level rollups only (no double counting) with window bounds', async () => {
+    await start()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId)
     ctx.seedSnapshots(projectId)
@@ -2967,6 +2900,7 @@ describe('ads routes', () => {
   })
 
   it('marks the account current local day as still filling, in the ACCOUNT timezone', async () => {
+    await start()
     const projectId = ctx.seedProject()
     ctx.seedConnection(projectId) // America/Denver
     ctx.seedSnapshots(projectId)
@@ -3012,6 +2946,7 @@ describe('ads routes', () => {
   })
 
   it('DELETE /ads/connection removes the row + credential and is idempotent', async () => {
+    await start()
     const projectId = ctx.seedProject()
     await ctx.app.inject({ method: 'POST', url: '/projects/acme/ads/connect', payload: { apiKey: 'sk-good' } })
 
@@ -3025,6 +2960,7 @@ describe('ads routes', () => {
   })
 
   it('404s for an unknown project', async () => {
+    await start()
     const res = await ctx.app.inject({ method: 'GET', url: '/projects/nope/ads/status' })
     expect(res.statusCode).toBe(404)
   })
@@ -3041,7 +2977,7 @@ describe('ads outcome telemetry', () => {
 
   afterEach(async () => {
     await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
+    ctx.db.$client.close()
   })
 
   const campaign = (operationKey: string) => ({

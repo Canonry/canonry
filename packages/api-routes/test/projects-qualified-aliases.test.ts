@@ -5,7 +5,8 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { auditLog, competitors, createClient, migrate, projects, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { auditLog, competitors, projects, type DatabaseClient } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 
 // `qualifiedAliases` is a sentiment-only project setting: the subset of aliases
@@ -19,8 +20,7 @@ let aliasChanges: string[]
 
 beforeEach(async () => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'api-routes-qualified-aliases-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(tmpDir, 'test.db'))
   aliasChanges = []
   app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true, onAliasesChanged: (_id, name) => aliasChanges.push(name) })

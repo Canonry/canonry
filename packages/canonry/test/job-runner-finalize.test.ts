@@ -14,7 +14,8 @@ import {
   type RawQueryResult,
   type TrackedQueryInput,
 } from '@canonry/canonry-contracts'
-import { createClient, migrate, projects, queries, querySnapshots, runs, sentimentCompletionReceipts, usageCounters, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, queries, querySnapshots, runs, sentimentCompletionReceipts, usageCounters, type DatabaseClient } from '@canonry/canonry-db'
 import { JobRunner, type RunFinalization } from '../src/job-runner.js'
 import { ProviderRegistry } from '../src/provider-registry.js'
 import { resetSharedProviderExecutionGates } from '../src/provider-execution-gate.js'
@@ -36,8 +37,7 @@ const events = (name: string) => telemetry.trackEvent.mock.calls.filter(([event]
 function seed(status: 'queued' | 'running' | 'cancelled', queryCount = 1) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-finalize-'))
   onTestFinished(() => fs.rmSync(dir, { recursive: true, force: true }))
-  const db = createClient(path.join(dir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(dir, 'test.db'))
   const now = new Date().toISOString()
   const projectId = crypto.randomUUID()
   const runId = crypto.randomUUID()

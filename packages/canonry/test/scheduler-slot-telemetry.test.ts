@@ -4,7 +4,8 @@ import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import type { SchedulableRunKind } from '@canonry/canonry-contracts'
-import { createClient, migrate, projects, runs, scheduledRefreshes, schedules, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, runs, scheduledRefreshes, schedules, type DatabaseClient } from '@canonry/canonry-db'
 import { Scheduler, type SchedulerCallbacks } from '../src/scheduler.js'
 
 // A `schedules.slot` outcome says whether a slot fired or why it did not; the
@@ -19,8 +20,7 @@ const NOW = new Date().toISOString()
 
 function harness(callbacks: Partial<SchedulerCallbacks> = {}) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-scheduler-slots-'))
-  const db: DatabaseClient = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db: DatabaseClient = createTestDatabase(path.join(tmpDir, 'test.db'))
   db.insert(projects).values({
     id: 'proj', name: 'slots', displayName: 'Slots', canonicalDomain: 'example.com', country: 'US', language: 'en',
     providers: ['openai'], createdAt: NOW, updatedAt: NOW,

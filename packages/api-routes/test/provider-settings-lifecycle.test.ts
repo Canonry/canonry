@@ -17,7 +17,8 @@ import {
   type ProviderConnectionConfigDto,
   type ProviderSettingsUpdateRequest,
 } from '@canonry/canonry-contracts'
-import { apiKeys, createClient, measurementPlanDrafts, measurementPlans, measurementPlanVersions, migrate, projects, schedules, users } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, measurementPlanDrafts, measurementPlans, measurementPlanVersions, projects, schedules, users } from '@canonry/canonry-db'
 import { apiRoutes, hashApiKey, type ApiRoutesOptions } from '../src/index.js'
 import { measurementPlanV2Fixture } from './measurement-plan-v2-fixture.js'
 
@@ -39,7 +40,7 @@ function config(name: string, configured = true): ProviderConnectionConfigDto {
 
 async function harness(supported = true) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-provider-settings-'))
-  const db = createClient(path.join(directory, 'test.db')); migrate(db)
+  const db = createTestDatabase(path.join(directory, 'test.db'));
   db.insert(projects).values({ id: 'alpha', name: 'alpha', displayName: 'Alpha', canonicalDomain: 'alpha.example', country: 'US', language: 'en', providers: ['gemini', route], createdAt: now, updatedAt: now }).run()
   db.insert(users).values({ id: 'viewer', name: 'viewer', nameKey: 'viewer', passwordHash: 'unused', role: 'viewer', createdAt: now }).run()
   for (const key of [

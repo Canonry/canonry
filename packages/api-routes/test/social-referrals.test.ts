@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import Fastify from 'fastify'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   aiReferralEventsHourly,
   aiUserFetchEventsHourly,
   crawlerEventsHourly,
   createClient,
-  migrate,
   projects,
   socialReferralEventsHourly,
   trafficSources,
@@ -57,8 +57,7 @@ describe('server-side social referrals ingest and /traffic/events read', () => {
   const sourceId = 'src-social-1'
 
   beforeEach(async () => {
-    db = createClient(':memory:')
-    migrate(db)
+    db = createTestDatabase()
     const now = '2026-12-01T00:00:00.000Z'
     db.insert(projects).values({
       id: projectId,

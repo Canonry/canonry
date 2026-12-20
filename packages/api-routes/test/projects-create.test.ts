@@ -6,7 +6,8 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { and, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { apiKeys, auditLog, createClient, migrate, projects, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, auditLog, projects, type DatabaseClient } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 import { PROJECT_BOUND_CREATE_MESSAGE, hashApiKey } from '../src/auth.js'
 import { buildOpenApiDocument } from '../src/openapi.js'
@@ -90,8 +91,7 @@ async function signIn(name: string, password: string): Promise<string> {
 
 beforeEach(async () => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-project-create-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(tmpDir, 'test.db'))
 
   const now = new Date().toISOString()
   existingProjectId = crypto.randomUUID()

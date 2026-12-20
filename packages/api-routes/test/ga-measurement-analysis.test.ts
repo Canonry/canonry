@@ -4,15 +4,14 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
   gaAcquisitionDaily,
   gaLeadEventsDaily,
   gaMeasurementSyncStates,
   gscDailyTotals,
   gscQueryDailyTotals,
   gscSearchData,
-  migrate,
   runs,
 } from '@canonry/canonry-db'
 import { gaMeasurementAnalysisDtoSchema, RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
@@ -31,8 +30,7 @@ function daysBefore(date: string, days: number): string {
 
 function buildApp() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-ga-measurement-analysis-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const credentials = new Map<string, Ga4CredentialRecord>()
   const ga4CredentialStore: Ga4CredentialStore = {
     getConnection: projectName => credentials.get(projectName),

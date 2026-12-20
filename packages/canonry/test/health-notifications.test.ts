@@ -4,7 +4,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { eq } from 'drizzle-orm'
-import { createClient, migrate, doctorHealthState, notifications, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { doctorHealthState, notifications, projects } from '@canonry/canonry-db'
 import type { HealthWebhookPayload } from '@canonry/canonry-contracts'
 import { addLogListener, type LogEntry } from '../src/logger.js'
 import { Notifier } from '../src/notifier.js'
@@ -24,8 +25,7 @@ import { Notifier } from '../src/notifier.js'
 function harness() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cnry-health-'))
   onTestFinished(() => fs.rmSync(tmp, { recursive: true, force: true }))
-  const db = createClient(path.join(tmp, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmp, 'test.db'))
   const now = new Date().toISOString()
   const projectId = crypto.randomUUID()
   db.insert(projects).values({

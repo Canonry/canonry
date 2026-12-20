@@ -1,5 +1,5 @@
 import Fastify from 'fastify'
-import { createClient, migrate } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import { describe, expect, it } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -96,8 +96,7 @@ describe('OpenAPI operation access metadata', () => {
 
   it('checks semantic and paid-read tables against actual registered route config', async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-access-routes-'))
-    const db = createClient(path.join(tmp, 'test.db'))
-    migrate(db)
+    const db = createTestDatabase(path.join(tmp, 'test.db'))
     const app = Fastify()
     const semantic: string[] = []
     const paidReads: string[] = []

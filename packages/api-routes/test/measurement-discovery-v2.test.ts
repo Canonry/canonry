@@ -5,6 +5,7 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { eq } from 'drizzle-orm'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   auditLog,
   createClient,
@@ -12,7 +13,6 @@ import {
   measurementPlanDrafts,
   measurementPlanVersions,
   measurementPlans,
-  migrate,
   projects,
   runs,
 } from '@canonry/canonry-db'
@@ -93,8 +93,7 @@ async function importSitemap(payload: unknown = { sitemapUrl: `https://${HOST}/s
 beforeEach(async () => {
   fetchSitemap.mockReset().mockResolvedValue(sitemap('/locations/{slug}', ['north-park', 'harbour-quay']))
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-measurement-discovery-v2-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(tmpDir, 'test.db'))
   db.insert(projects).values({
     id: 'prj_1',
     name: 'northstar',

@@ -24,11 +24,10 @@ import {
   type MeasurementPlanV2,
   type MeasurementPortfolioSummaryResponse,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
   measurementPlans,
   measurementPlanVersions,
-  migrate,
   projects,
   querySnapshots,
   runs,
@@ -180,8 +179,7 @@ async function changes(query = ''): Promise<{ status: number; body: MeasurementC
 
 beforeEach(async () => {
   directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-measurement-cosmetic-continuity-'))
-  db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(directory, 'test.db'))
   projectId = crypto.randomUUID()
   db.insert(projects).values({
     id: projectId,

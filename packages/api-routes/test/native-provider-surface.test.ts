@@ -5,7 +5,8 @@ import Fastify from 'fastify'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { parseMeasurementRunManifestV1 } from '@canonry/canonry-contracts'
-import { createClient, migrate, projects, queries, runs, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, queries, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 import { buildOpenApiDocument } from '../src/openapi.js'
 
@@ -17,8 +18,7 @@ describe('native provider surface', () => {
 
   beforeEach(async () => {
     directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-native-provider-surface-'))
-    db = createClient(path.join(directory, 'test.db'))
-    migrate(db)
+    db = createTestDatabase(path.join(directory, 'test.db'))
     onProviderUpdate.mockClear()
     app = Fastify()
     app.register(apiRoutes, {

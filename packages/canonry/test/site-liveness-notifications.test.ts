@@ -4,7 +4,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { eq } from 'drizzle-orm'
-import { createClient, migrate, doctorHealthState, notifications, projects, siteLivenessState } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { doctorHealthState, notifications, projects, siteLivenessState } from '@canonry/canonry-db'
 import { Notifier, SITE_LIVENESS_FAILURES_TO_PAGE, SITE_LIVENESS_MIN_PASS_GAP_MS, SITE_LIVENESS_MAX_PASS_GAP_MS } from '../src/notifier.js'
 
 // A site-down page has to mean the site is down for real, and a recovery has to
@@ -15,8 +16,7 @@ import { Notifier, SITE_LIVENESS_FAILURES_TO_PAGE, SITE_LIVENESS_MIN_PASS_GAP_MS
 function harness(delivery: { delivered?: boolean } = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cnry-liveness-'))
   onTestFinished(() => fs.rmSync(tmp, { recursive: true, force: true }))
-  const db = createClient(path.join(tmp, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmp, 'test.db'))
   const now = new Date().toISOString()
   const projectId = crypto.randomUUID()
   db.insert(projects).values({

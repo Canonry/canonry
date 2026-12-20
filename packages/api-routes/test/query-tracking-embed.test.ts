@@ -11,7 +11,8 @@ import {
   queryTrackingPreviewResponseSchema,
   queryTrackingWorkspaceResponseSchema,
 } from '@canonry/canonry-contracts'
-import { apiKeys, auditLog, createClient, migrate, projects, queries, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, auditLog, projects, queries, type DatabaseClient } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 import { hashApiKey } from '../src/auth.js'
 import { assertEmbedQueryWorkspace } from '../src/embed-queries.js'
@@ -102,8 +103,7 @@ const ADD = (text: string) => ({ additions: [{ input: { source: 'manual', text }
 
 beforeEach(async () => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-embed-questions-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(tmpDir, 'test.db'))
   addProject('project-northwind', 'northwind')
   addProject('project-other', 'other')
   addQuestion('q-existing', 'best solar installer in phoenix')

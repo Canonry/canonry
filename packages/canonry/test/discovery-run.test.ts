@@ -3,11 +3,11 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   competitors,
   createClient,
   discoverySessions,
-  migrate,
   projects,
   runs,
 } from '@canonry/canonry-db'
@@ -25,8 +25,7 @@ function setup(): { db: ReturnType<typeof createClient>; projectId: string; sess
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-disc-run-'))
   onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
 
   const projectId = crypto.randomUUID()
   const now = new Date().toISOString()

@@ -4,13 +4,13 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   backlinkDomains,
   backlinkSummaries,
   bingCoverageSnapshots,
   createClient,
   gscCoverageSnapshots,
-  migrate,
   projects,
   runs,
   siteAuditSnapshots,
@@ -29,8 +29,7 @@ let ctx: Ctx
 
 beforeEach(async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-trends-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
   const projectId = crypto.randomUUID()

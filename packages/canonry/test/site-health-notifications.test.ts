@@ -4,7 +4,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { eq } from 'drizzle-orm'
-import { createClient, migrate, notifications, projects, runs, siteCrawlAttempts, siteCrawlPages, siteCrawlSnapshots, siteHealthNotifyState } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { notifications, projects, runs, siteCrawlAttempts, siteCrawlPages, siteCrawlSnapshots, siteHealthNotifyState } from '@canonry/canonry-db'
 import type { SiteHealthIssueWebhookPayload } from '@canonry/canonry-contracts'
 import { Notifier } from '../src/notifier.js'
 
@@ -18,8 +19,7 @@ const site = 'https://harborline.example.com'
 function harness(events: string[] = ['site-health.issue.new']) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cnry-site-health-alerts-'))
   onTestFinished(() => fs.rmSync(tmp, { recursive: true, force: true }))
-  const db = createClient(path.join(tmp, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmp, 'test.db'))
   const now = new Date().toISOString()
   const projectId = crypto.randomUUID()
   db.insert(projects).values({

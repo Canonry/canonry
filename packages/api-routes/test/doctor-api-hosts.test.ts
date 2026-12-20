@@ -4,7 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, describe, expect, it } from 'vitest'
-import { createClient, gbpLocations, migrate, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { gbpLocations, projects } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 import type { GoogleConnectionRecord, GoogleConnectionStore } from '../src/google.js'
 import { GOOGLE_TOKEN_URL, GSC_API_BASE, INDEXING_API_BASE, URL_INSPECTION_API } from '../../integration-google/src/constants.js'
@@ -19,8 +20,7 @@ afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(
 
 function buildApp(probe: (host: string) => Promise<{ kind: 'reachable' | 'null-routed' | 'private-address' | 'no-address' | 'resolver-unavailable' | 'connect-failed' | 'tls-failed'; host: string; addresses: string[]; durationMs: number }>, connected = true, integration: 'gsc' | 'gbp' = 'gsc') {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-api-hosts-'))
-  const db = createClient(path.join(dir, 'doctor.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(dir, 'doctor.db'))
   const projectId = crypto.randomUUID()
   const now = new Date().toISOString()
   db.insert(projects).values({ id: projectId, name: 'demo', displayName: 'Demo', canonicalDomain: 'example.com', country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()

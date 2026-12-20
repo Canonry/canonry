@@ -3,7 +3,8 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { createClient, migrate, projects, runs, gaDailyTotals, gscDailyTotals, gscDataWatermarks } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, runs, gaDailyTotals, gscDailyTotals, gscDataWatermarks } from '@canonry/canonry-db'
 import {
   DATA_FRESHNESS_CHECKS,
   daysBetweenIsoDates,
@@ -94,8 +95,7 @@ describe('data freshness checks', () => {
 
   beforeEach(() => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'doctor-freshness-'))
-    db = createClient(path.join(tmp, 'test.db'))
-    migrate(db)
+    db = createTestDatabase(path.join(tmp, 'test.db'))
     const id = insertProject('client', 'client.example')
     project = { id, name: 'client', canonicalDomain: 'client.example', displayName: 'client' }
   })

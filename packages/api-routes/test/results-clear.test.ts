@@ -3,15 +3,15 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, describe, expect, it } from 'vitest'
-import { createClient, migrate, projects, queries, runs, querySnapshots, researchRuns, researchRunQueries, auditLog } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, queries, runs, querySnapshots, researchRuns, researchRunQueries, auditLog } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 
 const cleanup: Array<() => Promise<void>> = []
 afterEach(async () => { for (const fn of cleanup.splice(0)) await fn() })
 function harness() {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'results-clear-'))
-  const db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(directory, 'test.db'))
   const now = new Date().toISOString()
   for (const name of ['alpha', 'beta']) db.insert(projects).values({ id: name, name, displayName: name, canonicalDomain: `${name}.example`, country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
   db.insert(queries).values({ id: 'query', projectId: 'alpha', query: 'best example', createdAt: now }).run()

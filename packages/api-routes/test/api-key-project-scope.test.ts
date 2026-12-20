@@ -5,7 +5,8 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createClient, migrate, apiKeys, auditLog, doctorHealthState, projects, queries, querySnapshots, runs, schedules, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, auditLog, doctorHealthState, projects, queries, querySnapshots, runs, schedules, type DatabaseClient } from '@canonry/canonry-db'
 import { CitationStates, projectOverviewDtoSchema } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 import { hashApiKey } from '../src/auth.js'
@@ -92,8 +93,7 @@ function seedAudit(projectId: string, action: string): void {
 
 beforeEach(async () => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'key-scope-test-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(tmpDir, 'test.db'))
   projectAId = seedProject('project-a')
   projectBId = seedProject('project-b')
   runAId = seedRun(projectAId)

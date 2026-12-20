@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest'
 import { and, eq } from 'drizzle-orm'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import { apiKeys, auditLog, competitors, createClient, migrate, projects, queries, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { createCompetitorAutoAliasRunner } from '../src/competitor-auto-alias-runner.js'
 import { extractStoredAnswerAnchors } from '../src/stored-answer-anchors.js'
@@ -179,8 +180,7 @@ describe('server wiring', () => {
     process.env.CANONRY_CONFIG_DIR = tmpDir
     process.env.CANONRY_TELEMETRY_DISABLED = '1'
     const dbPath = path.join(tmpDir, 'data.db')
-    db = createClient(dbPath)
-    migrate(db)
+    db = createTestDatabase(dbPath)
     const apiKeyPlain = `cnry_${crypto.randomBytes(16).toString('hex')}`
     db.insert(apiKeys).values({
       id: crypto.randomUUID(),

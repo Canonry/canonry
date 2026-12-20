@@ -3,7 +3,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createClient, migrate, projects, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { writeRescoredSnapshots } from '../src/sentiment-mention-identity.js'
 
 // Deciding a mention is the moment between the write's verdict re-read and
@@ -35,8 +36,7 @@ let server: DatabaseClient
 beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-rescore-lock-'))
   const dbPath = path.join(tmpDir, 'canonry.db')
-  backfill = createClient(dbPath)
-  migrate(backfill)
+  backfill = createTestDatabase(dbPath)
   server = createClient(dbPath)
   server.$client.pragma('busy_timeout = 0')
   backfill.insert(projects).values({ id: 'p', name: 'acme', displayName: 'Acme', canonicalDomain: 'acme.example', country: 'US', language: 'en', createdAt: NOW, updatedAt: NOW }).run()

@@ -1,7 +1,8 @@
 import Fastify from 'fastify'
 import { afterEach, expect, test, vi } from 'vitest'
 import type { WebflowConnectionRecord } from '@canonry/canonry-contracts'
-import { apiKeys, createClient, migrate, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, projects } from '@canonry/canonry-db'
 import recording from '../../integration-webflow/test/fixtures/disposable-site.json' with { type: 'json' }
 import { apiRoutes, hashApiKey } from '../src/index.js'
 
@@ -36,8 +37,7 @@ afterEach(async () => {
 })
 
 async function client() {
-  const db = createClient(':memory:')
-  migrate(db)
+  const db = createTestDatabase()
   db.insert(projects).values({
     id: projectId, name: project, canonicalDomain: 'blog.example', displayName: 'Blog', country: 'US', language: 'en',
     createdAt: now, updatedAt: now,

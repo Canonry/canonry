@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
-import { apiKeys, createClient, gscDailyTotals, gscQueryDailyTotals, gscSearchData, gscSitemaps, migrate, projects, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, createClient, gscDailyTotals, gscQueryDailyTotals, gscSearchData, gscSitemaps, projects, runs } from '@canonry/canonry-db'
 import { apiRoutes, hashApiKey, type ApiRoutesOptions } from '@canonry/canonry-api-routes'
 import type { GscSearchAnalyticsRow, GscSitemap } from '@canonry/canonry-integration-google'
 import type { ApiClient } from '../src/client.js'
@@ -91,8 +92,7 @@ let syncs: Promise<unknown>[]
 
 async function start(connected: boolean): Promise<void> {
   const config = testConfig(connected)
-  db = createClient(':memory:')
-  migrate(db)
+  db = createTestDatabase()
   db.insert(projects).values({ id: 'proj-harborline', name: 'harborline', displayName: 'Harborline', canonicalDomain: DOMAIN, country: 'US', language: 'en', createdAt: NOW, updatedAt: NOW }).run()
   db.insert(apiKeys).values({ id: 'writer', name: 'Writer', keyHash: hashApiKey(TOKEN), keyPrefix: TOKEN.slice(0, 9), scopes: ['*'], createdAt: NOW }).run()
   syncs = []

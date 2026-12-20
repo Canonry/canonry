@@ -7,7 +7,8 @@ import { Client } from '@modelcontextprotocol/client'
 import { InMemoryTransport } from '@modelcontextprotocol/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { apiRoutes } from '@canonry/canonry-api-routes'
-import { createClient, migrate, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects } from '@canonry/canonry-db'
 
 vi.mock('../src/client.js', async (original) => ({
   ...await original<typeof import('../src/client.js')>(),
@@ -39,8 +40,7 @@ it.each([
   { surface: 'mcp', agentSkills: false },
 ] as const)('$surface agent checks default on and honor opt-out ($agentSkills) in saved results', async ({ surface, agentSkills }) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-optional-factors-'))
-  const db = createClient(path.join(dir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(dir, 'test.db'))
   cleanup.push(() => { db.$client.close(); fs.rmSync(dir, { recursive: true, force: true }) })
   const now = new Date().toISOString()
   db.insert(projects).values({

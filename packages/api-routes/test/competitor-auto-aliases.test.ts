@@ -5,7 +5,8 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { and, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { auditLog, competitors, createClient, marketCompetitorNames, measurementPlans, measurementPlanVersions, migrate, projects, queries, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { auditLog, competitors, marketCompetitorNames, measurementPlans, measurementPlanVersions, projects, queries, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
 import {
   canonicalMeasurementPlanV2Json,
   competitorLandscapeResponseSchema,
@@ -40,8 +41,7 @@ async function startApp(anchors?: (provider: string, rawResponse: string | null)
 
 beforeEach(async () => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'api-routes-competitor-auto-aliases-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(tmpDir, 'test.db'))
   namesChanged = []
   rescans = []
 })

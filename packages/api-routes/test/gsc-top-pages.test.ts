@@ -4,7 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { createClient, migrate, projects, runs, gscSearchData, gscDailyTotals } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, runs, gscSearchData, gscDailyTotals } from '@canonry/canonry-db'
 import { AppError } from '@canonry/canonry-contracts'
 import { googleRoutes } from '../src/google.js'
 
@@ -24,8 +25,7 @@ const PROPERTY_ACTUAL = { clicks: 1_142, impressions: 34_916 }
 
 function buildApp() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsc-top-pages-test-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
 
   const app = Fastify()
   app.decorate('db', db)

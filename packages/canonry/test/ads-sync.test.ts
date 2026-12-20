@@ -4,9 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import { RunStatuses } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
-  migrate,
   projects,
   runs,
   adsConnections,
@@ -43,8 +42,7 @@ function accountHourFor(at: Date, timezone: string): string {
 
 function createTempDb() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-ads-sync-test-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
   return db
 }

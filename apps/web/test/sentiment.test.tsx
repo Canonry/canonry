@@ -790,41 +790,12 @@ describe('sentiment bars', () => {
       const chevrons = within(group).getAllByRole('button', { name: /details$/ })
       expect(chevrons.map(button => button.getAttribute('aria-label'))).toEqual(['Branded details'])
       expect(screen.queryByLabelText('Non-brand favorable share')).toBeNull()
-    } finally { page.close() }
-  })
-
-  it('shows the server share of answers with an opinion, with its counts in its tooltip, its screen-reader text and Details', async () => {
-    const page = renderScope(<SentimentHeadlines />, { branded: branded(), nonBrand: nonBrand() })
-    try {
-      const line = (await screen.findByLabelText('Branded favorable share')).closest('.sentiment-class')!
-      await waitFor(() => expect(summariesLoaded(page.client)).toBe(true))
-      // Branded 16 of 20 answers rated; non-brand's 1 of 32 has no line to show it.
-      expect([branded(), nonBrand()].map(value => [value.coverage.ratedAnswers, value.coverage.eligibleAnswers, value.coverage.ratedAnswerRate])).toEqual([[16, 20, 0.8], [1, 32, 0.03125]])
-      expectRated(line, 'Branded', '80.0%', '16 of 20 answers rated')
-      expect(screen.getByRole('group', { name: 'Branded share rated' })).toBe(line.querySelector('.sentiment-class-ratings'))
+      // Non-brand's 1 of 32 opinions must not leak into either figure.
+      expect(screen.getByRole('group', { name: 'Branded share rated' })).toBe(row.querySelector('.sentiment-class-ratings'))
       expect(screen.queryByRole('group', { name: 'Non-brand share rated' })).toBeNull()
       expect(document.body.textContent).not.toContain('3.1%')
-      // The raw count is not removed: Details still lists it beside the share.
-      const panel = classDetails(line).panel!
-      expect([...panel.querySelectorAll('dl > div')].map(item => [item.querySelector('dt')!.textContent, item.querySelector('dd')!.textContent])).toContainEqual([SENTIMENT_COPY.details.ratedAnswers, '16 of 20'])
-      // The Favorable column is untouched: the share from ten ratings.
-      expect(figures(line).favorable).toBe('56.3%')
-    } finally { page.close() }
-  })
-
-  it('names the figure columns Favorable and With opinion, with what the second counts in its tooltip, and adds no tab stop', async () => {
-    const page = renderScope(<SentimentHeadlines />, { branded: branded(), nonBrand: nonBrand() })
-    try {
-      await screen.findByLabelText('Branded favorable share')
-      const header = document.querySelector<HTMLElement>('.sentiment-headlines-columns')!
-      expect(header.getAttribute('aria-hidden')).toBe('true')
-      expect([...header.children].map(child => [child.className, child.textContent, (child as HTMLElement).title])).toEqual([
-        ['sentiment-headlines-favorable', 'Favorable', ''],
-        ['sentiment-headlines-ratings', 'With opinion', 'Share of answers that give an opinion (favorable, mixed or unfavorable) about who they name'],
-      ])
-      expect(SENTIMENT_COPY.columns).toEqual({ favorable: 'Favorable', rated: 'With opinion' })
-      expect(SENTIMENT_COPY.rated).toBe('Share of answers that give an opinion (favorable, mixed or unfavorable) about who they name')
-      expect(header.querySelector('button, a, [tabindex]')).toBeNull()
+      expect([...panel.querySelectorAll('dl > div')].map(item => [item.querySelector('dt')!.textContent, item.querySelector('dd')!.textContent]))
+        .toContainEqual([SENTIMENT_COPY.details.ratedAnswers, '16 of 20'])
     } finally { page.close() }
   })
 
@@ -910,7 +881,7 @@ describe('sentiment bars', () => {
     } finally { second.close() }
   })
 
-  it('names the segment colors in a legend under the Sentiment title once the bar has segments, and adds no tab stop', async () => {
+  it('labels rated figures and the outcome legend without adding a tab stop', async () => {
     const page = renderScope(<SentimentHeadlines />, { branded: branded(), nonBrand: nonBrand() })
     try {
       await screen.findByLabelText('Branded favorable share')
@@ -929,8 +900,13 @@ describe('sentiment bars', () => {
         expect(bar.getAttribute('tabindex')).toBeNull()
         expect(bar.querySelector('button, a, [tabindex], summary')).toBeNull()
       }
-      // Neither the column header nor a figure is a tab stop.
-      expect(group.querySelector('.sentiment-headlines-columns')!.querySelector('button, a, [tabindex]')).toBeNull()
+      const header = document.querySelector<HTMLElement>('.sentiment-headlines-columns')!
+      expect(header.getAttribute('aria-hidden')).toBe('true')
+      expect([...header.children].map(child => [child.className, child.textContent, (child as HTMLElement).title])).toEqual([
+        ['sentiment-headlines-favorable', 'Favorable', ''],
+        ['sentiment-headlines-ratings', 'With opinion', 'Share of answers that give an opinion (favorable, mixed or unfavorable) about who they name'],
+      ])
+      expect(header.querySelector('button, a, [tabindex]')).toBeNull()
       // Controls inside a closed Details panel are not reachable until it opens.
       const focusable = [...group.querySelectorAll<HTMLElement>('button')].filter(element => !element.closest('[hidden]')).map(element => element.getAttribute('aria-label'))
       expect(focusable).toEqual([SENTIMENT_COPY.favorable, 'Branded details'])

@@ -1,12 +1,8 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
+import { createSchemaFixture } from './fixture.js'
 import { eq, sql } from 'drizzle-orm'
-import { expect, onTestFinished, test } from 'vitest'
+import { expect, test } from 'vitest'
 import { RunKinds, RunStatuses, RunTriggers, type SimpleMeasurementDefinition } from '@canonry/canonry-contracts'
 import {
-  MIGRATION_VERSIONS,
-  createClient,
   migrate,
   runs,
   simpleMeasurementDefinitions,
@@ -16,18 +12,7 @@ import { insertLegacyRow } from './legacy-rows.js'
 const NOW = '2026-09-04T12:00:00.000Z'
 const PRE_SIDECAR_VERSION = 149
 
-function createTempDb(prefix: string, through = Number.POSITIVE_INFINITY) {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  onTestFinished(() => {
-    db.$client.close()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
-  })
-  migrate(db, MIGRATION_VERSIONS.filter(migration => migration.version <= through))
-  return db
-}
-
-function seedProject(db: ReturnType<typeof createTempDb>, id = 'project_1') {
+function seedProject(db: ReturnType<typeof createSchemaFixture>, id = 'project_1') {
   db.$client.prepare(`
     INSERT INTO projects
       (id, name, display_name, canonical_domain, country, language, created_at, updated_at)
@@ -35,7 +20,7 @@ function seedProject(db: ReturnType<typeof createTempDb>, id = 'project_1') {
   `).run(id, id, NOW, NOW)
 }
 
-function seedRun(db: ReturnType<typeof createTempDb>, projectId = 'project_1', id = 'run_1') {
+function seedRun(db: ReturnType<typeof createSchemaFixture>, projectId = 'project_1', id = 'run_1') {
   // Physical columns only: some tests seed a v149 database, which predates
   // run columns the current Drizzle schema declares.
   insertLegacyRow(db, 'runs', {
@@ -80,7 +65,7 @@ function definitionValues(runId = 'run_1', projectId = 'project_1') {
 }
 
 test('fresh schema creates the immutable simple measurement definition sidecar', () => {
-  const db = createTempDb('canonry-simple-measurement-fresh-')
+  const db = createSchemaFixture()
 
   const columns = db.$client.prepare('PRAGMA table_info(simple_measurement_definitions)').all() as Array<{ name: string }>
   expect(columns.map(column => column.name)).toEqual([
@@ -95,7 +80,7 @@ test('fresh schema creates the immutable simple measurement definition sidecar',
 })
 
 test('v150 adds no sidecars or rewrites to existing v149 runs', () => {
-  const db = createTempDb('canonry-simple-measurement-upgrade-', PRE_SIDECAR_VERSION)
+  const db = createSchemaFixture(PRE_SIDECAR_VERSION)
   seedProject(db)
   seedRun(db)
 
@@ -108,7 +93,7 @@ test('v150 adds no sidecars or rewrites to existing v149 runs', () => {
 })
 
 test('typed simple definitions round-trip as native JSON', () => {
-  const db = createTempDb('canonry-simple-measurement-roundtrip-')
+  const db = createSchemaFixture()
   seedProject(db)
   seedRun(db)
 
@@ -119,7 +104,7 @@ test('typed simple definitions round-trip as native JSON', () => {
 })
 
 test('definition ownership cannot cross project boundaries', () => {
-  const db = createTempDb('canonry-simple-measurement-ownership-')
+  const db = createSchemaFixture()
   seedProject(db, 'project_1')
   seedProject(db, 'project_2')
   seedRun(db, 'project_1', 'run_1')
@@ -129,7 +114,7 @@ test('definition ownership cannot cross project boundaries', () => {
 })
 
 test('a sidecar always names its run', () => {
-  const db = createTempDb('canonry-simple-measurement-run-required-')
+  const db = createSchemaFixture()
   seedProject(db)
   seedRun(db)
 
@@ -140,7 +125,7 @@ test('a sidecar always names its run', () => {
 })
 
 test('a frozen simple definition cannot be updated', () => {
-  const db = createTempDb('canonry-simple-measurement-immutable-')
+  const db = createSchemaFixture()
   seedProject(db)
   seedRun(db)
   db.insert(simpleMeasurementDefinitions).values(definitionValues()).run()
@@ -152,7 +137,7 @@ test('a frozen simple definition cannot be updated', () => {
 })
 
 test('the sidecar trigger does not block normal run lifecycle updates', () => {
-  const db = createTempDb('canonry-simple-measurement-run-update-')
+  const db = createSchemaFixture()
   seedProject(db)
   seedRun(db)
   db.insert(simpleMeasurementDefinitions).values(definitionValues()).run()
@@ -165,7 +150,7 @@ test('the sidecar trigger does not block normal run lifecycle updates', () => {
 })
 
 test('run and project deletion cascade through the sidecar', () => {
-  const db = createTempDb('canonry-simple-measurement-cascade-')
+  const db = createSchemaFixture()
   seedProject(db, 'project_1')
   seedProject(db, 'project_2')
   seedRun(db, 'project_1', 'run_1')
@@ -183,7 +168,7 @@ test('run and project deletion cascade through the sidecar', () => {
 })
 
 test('the v150 migration is safe on a second boot', () => {
-  const db = createTempDb('canonry-simple-measurement-rerun-', PRE_SIDECAR_VERSION)
+  const db = createSchemaFixture(PRE_SIDECAR_VERSION)
 
   migrate(db)
   migrate(db)

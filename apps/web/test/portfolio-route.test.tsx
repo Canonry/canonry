@@ -61,9 +61,9 @@ vi.mock('../src/components/project/advanced-measurement/AdvancedMeasurementSecti
 })
 
 /** The Simple overview opens on the trend chart: no Visibility card or table above it. */
-function expectTrendChartFirst(html: string) {
-  const doc = new DOMParser().parseFromString(html, 'text/html')
-  expect(doc.getElementById('overview-brief-title')).toBeNull()
+function expectTrendChartFirst(page: string | ParentNode) {
+  const doc = typeof page === 'string' ? new DOMParser().parseFromString(page, 'text/html') : page
+  expect(doc.querySelector('#overview-brief-title')).toBeNull()
   expect(doc.querySelector('table[aria-label="Visibility by query type"]')).toBeNull()
   expect(doc.querySelector('.av-card-title')?.textContent).toBe('AI answers over time')
 }
@@ -791,8 +791,7 @@ function competitorLandscapeResponse({
 }
 
 /** Simple overviews keep their own controls: no results toolbar and no Filters button. */
-function expectNoResultsToolbar(html: string) {
-  const doc = new DOMParser().parseFromString(html, 'text/html')
+function expectNoResultsToolbar(doc: ParentNode) {
   expect(doc.querySelector('.visibility-results-toolbar')).toBeNull()
   expect([...doc.querySelectorAll('button')].filter(button => /^Filters/.test(button.textContent ?? ''))).toEqual([])
 }
@@ -812,7 +811,10 @@ test.each([false, true])('a Simple project retains its overview with or without 
 
   expect(html).toContain('AI answers over time')
   expect(html).toContain('Time window')
-  expectTrendChartFirst(html)
+  const doc = renderedPage(html)
+  // A settled, absent plan must leave the skeleton with or without cached results (#953).
+  expect(html).not.toContain('Loading project overview')
+  expectTrendChartFirst(doc)
   expect(html).toContain('Where competitors are winning')
   expect(html).toContain('Mention gaps')
   expect(html).toContain('Citation gaps')
@@ -824,26 +826,31 @@ test.each([false, true])('a Simple project retains its overview with or without 
   expect(html).toContain('AI Visibility check running')
   expect(html).not.toContain('Set up advanced measurement')
   expect(html).not.toContain('Republish setup')
-  expectNoResultsToolbar(html)
+  expectNoResultsToolbar(doc)
   expect(html).not.toContain('Project signals')
   expect(html).not.toContain('Latest signals')
+  if (seedVisibilityReport) {
+    openEvidence(doc)
+    // Deletion belongs to Settings, never the default results page.
+    expect(within(doc).queryByRole('button', { name: 'Delete project' })).toBeNull()
+  }
 })
 
-test.each([false, true])('Simple query evidence stays open with both signals (embed: %s)', async embed => {
-  const html = await renderAt(
-    '/projects/project_citypoint',
-    embed ? { enabled: true } : undefined,
-  )
-  const document = new DOMParser().parseFromString(html, 'text/html')
-  const section = document.querySelector<HTMLDetailsElement>('#evidence-section')
+test('embedded Simple evidence stays open without a query management action', async () => {
+  const page = renderedPage(await renderAt('/projects/project_citypoint', { enabled: true }))
+  const section = openEvidence(page)
+  expect(section.textContent).not.toContain('Manage queries')
+})
 
+function openEvidence(page: HTMLElement) {
+  const section = page.querySelector<HTMLDetailsElement>('#evidence-section')
   expect(section).not.toBeNull()
   expect(section!.open).toBe(true)
   expect(section!.querySelector('.evidence-table')).not.toBeNull()
   expect(section!.textContent).toContain('Mentions')
   expect(section!.textContent).toContain('Citations')
-  if (embed) expect(section!.textContent).not.toContain('Manage queries')
-})
+  return section!
+}
 
 test('closing Simple answer evidence restores its View control after a direct-link visit', async () => {
   const fixture = createDashboardFixture({})
@@ -888,10 +895,11 @@ test('an unpublished Advanced draft and stale report filters do not replace the 
   })
 
   expect(html).toContain('AI answers over time')
-  expectTrendChartFirst(html)
+  const doc = renderedPage(html)
+  expectTrendChartFirst(doc)
   expect(html).toContain('Query evidence')
   expect(html).toContain('pinned.example')
-  expectNoResultsToolbar(html)
+  expectNoResultsToolbar(doc)
   expect(html).not.toContain('Unclassified queries')
 })
 
@@ -920,7 +928,7 @@ test.each([false, true])('a clean Simple dashboard shows older saved results imm
   if (!embed) expect((within(evidence!).getByLabelText('Query class') as HTMLSelectElement).value).toBe('all')
   expect(evidence?.querySelector('.evidence-table')?.textContent).toContain('Older saved query')
   if (!embed) expect(evidence?.querySelector('.evidence-table')?.textContent).toContain('Unclassified')
-  expectTrendChartFirst(html)
+  expectTrendChartFirst(doc)
   expect(doc.querySelector('select[aria-label="Query type"]')).toBeNull()
   expect(html).not.toContain('frozen query classification')
 })
@@ -1853,36 +1861,7 @@ test('a DISABLED schedule promises no next sweep, even though the row still carr
   expect(html).toContain('AI Visibility check')
 })
 
-test('a fresh project offers one AI Visibility setup action instead of an unready sweep', async () => {
-  const html = await renderAt('/projects/project_citypoint', undefined, undefined, {
-    configureFixture(dashboard) {
-      forceNoisyFreshVisibility(dashboard)
-      const project = dashboard.projects.find(entry => entry.project.id === 'project_citypoint')!
-      project.project.providers = ['gemini']
-      dashboard.settings.providerStatuses = []
-    },
-    settleReadiness: true,
-    readiness: false,
-  })
-
-  expect(html).toContain('>Check Agent Readiness<')
-  expect(html).toContain('Set up AI Visibility')
-  expectTrendChartFirst(html)
-  expect(html).not.toContain('Where competitors are winning')
-  expect([...new DOMParser().parseFromString(html, 'text/html').querySelectorAll('h2')].map(heading => heading.textContent)).not.toContain('By engine')
-  expect(html).toContain('Competitors over time')
-  expect(html).toContain('Add competitor')
-  expect(html).not.toContain('Competitive mention and citation gaps appear after the first AI Visibility check.')
-  expect(html).not.toContain('No completed check')
-  expect(html.match(/No data/g) ?? []).toHaveLength(0)
-  expect(html.match(/Run a check first/g) ?? []).toHaveLength(0)
-  expect(html).not.toContain('No comparison yet')
-  expect(html).not.toContain('Run another check')
-  expect(html).not.toContain('Baseline captured')
-  expect(html).not.toContain('Run AI Visibility check')
-})
-
-test('Check Agent Readiness is the overview primary action and is omitted on Agent Readiness', async () => {
+test('a fresh project offers setup and only invites a scan until Agent Readiness has evidence', async () => {
   const unmappedProject = {
     configureFixture(dashboard: ReturnType<typeof createDashboardFixture>['dashboard']) {
       forceNoisyFreshVisibility(dashboard)
@@ -1894,12 +1873,24 @@ test('Check Agent Readiness is the overview primary action and is omitted on Age
     readiness: false,
   }
 
-  const overview = await renderAt('/projects/project_citypoint', undefined, undefined, unmappedProject)
-  expect(overview).toContain('>Check Agent Readiness<')
-  const overviewRow = contextRow(new DOMParser().parseFromString(overview, 'text/html'))
-  const overviewActions = [...overviewRow.querySelectorAll('[data-project-actions] button')].map(button => button.textContent)
-  expect(overviewActions).toEqual(['Check Agent Readiness'])
-  expect(within(sweepControls(overview)).getByRole('button', { name: 'Set up AI Visibility' })).toBeTruthy()
+  const html = await renderAt('/projects/project_citypoint', undefined, undefined, unmappedProject)
+  const doc = renderedPage(html)
+  const actions = contextRow(doc).querySelectorAll('[data-project-actions] button')
+  expect([...actions].map(button => button.textContent)).toEqual(['Check Agent Readiness'])
+  expect(within(sweepControls(doc)).getByRole('button', { name: 'Set up AI Visibility' })).toBeTruthy()
+  expectTrendChartFirst(doc)
+  expect(html).not.toContain('Where competitors are winning')
+  expect([...doc.querySelectorAll('h2')].map(heading => heading.textContent)).not.toContain('By engine')
+  expect(html).toContain('Competitors over time')
+  expect(html).toContain('Add competitor')
+  expect(html).not.toContain('Competitive mention and citation gaps appear after the first AI Visibility check.')
+  expect(html).not.toContain('No completed check')
+  expect(html.match(/No data/g) ?? []).toHaveLength(0)
+  expect(html.match(/Run a check first/g) ?? []).toHaveLength(0)
+  expect(html).not.toContain('No comparison yet')
+  expect(html).not.toContain('Run another check')
+  expect(html).not.toContain('Baseline captured')
+  expect(html).not.toContain('Run AI Visibility check')
 
   const siteHealth = await renderAt('/projects/project_citypoint/agent-readiness', undefined, undefined, unmappedProject)
   expect(siteHealth).not.toContain('>Check Agent Readiness<')
@@ -1921,6 +1912,8 @@ test('Check Agent Readiness is the overview primary action and is omitted on Age
     siteHealthScan: 'partial',
   })
   expect(partiallyMapped).not.toContain('>Check Agent Readiness<')
+  const scannedRow = contextRow(renderedPage(partiallyMapped))
+  expect([...scannedRow.querySelectorAll('[data-project-actions] button')].map(button => button.textContent)).toContain('View Agent Readiness score')
 
   // A failed scan left nothing to read, so the invitation still stands.
   const failedScan = await renderAt('/projects/project_citypoint', undefined, undefined, {
@@ -1928,28 +1921,6 @@ test('Check Agent Readiness is the overview primary action and is omitted on Age
     siteHealthScan: 'failed',
   })
   expect(failedScan).toContain('>Check Agent Readiness<')
-})
-
-test('a scanned project is pointed at the evidence it has, not an empty tab', async () => {
-  // `/projects/:name` opens on AI Visibility, which for a project with no
-  // queries is entirely empty, while the Agent Readiness score the operator just
-  // waited through onboarding for is two tabs away with nothing pointing at it.
-  const scanned = await renderAt('/projects/project_citypoint', undefined, undefined, {
-    configureFixture(dashboard) {
-      forceNoisyFreshVisibility(dashboard)
-      const project = dashboard.projects.find(entry => entry.project.id === 'project_citypoint')!
-      project.project.providers = ['gemini']
-      dashboard.settings.providerStatuses = []
-    },
-    settleReadiness: true,
-    readiness: false,
-    siteHealthScan: 'partial',
-  })
-
-  expect(scanned).toContain('>View Agent Readiness score<')
-  expect(scanned).not.toContain('>Check Agent Readiness<')
-  const scannedRow = contextRow(new DOMParser().parseFromString(scanned, 'text/html'))
-  expect([...scannedRow.querySelectorAll('[data-project-actions] button')].map(button => button.textContent)).toContain('View Agent Readiness score')
 })
 
 test('a first sweep in flight replaces empty-state instructions with one live status', async () => {
@@ -2843,14 +2814,6 @@ test('an established schedule stays visible when run prerequisites need repair',
 // Deleting a project destroys every query, run and snapshot. It used to be an
 // icon button in the page header, the same size as and immediately beside the
 // most-clicked button on the page.
-test('deleting the project is not reachable from the AI Visibility tab', async () => {
-  const html = await renderAt('/projects/project_citypoint')
-
-  expect(within(renderedPage(html)).queryByRole('button', { name: 'Delete project' })).toBeNull()
-})
-
-// The assertion above would also pass if deleting had been removed outright,
-// so prove it still exists — just somewhere a misclick cannot reach.
 test('deleting the project is still offered, at the end of the Settings tab', async () => {
   const html = await renderAt('/projects/project_citypoint/settings')
 
@@ -2898,9 +2861,7 @@ test('Settings resumes an unpublished draft over an active advanced setup', asyn
   expect(html).not.toContain('Edit setup')
 })
 
-// Restored: these two shipped in #953 and were dropped when a later branch's
-// version of this file was taken wholesale. The guard they cover
-// (`isMeasurementModeUnresolved`) stayed on main the whole time, unguarded.
+// The settled-plan control lives in the Simple overview case above (#953).
 test('an unresolved measurement plan shows a skeleton instead of flashing legacy or unified metrics', async () => {
   // The bug: `resolveAdvancedMeasurementMode` reads a pending plan read as
   // `null`, and `null` means "this project has no plan". So a project WITH an
@@ -2912,15 +2873,6 @@ test('an unresolved measurement plan shows a skeleton instead of flashing legacy
   // Neither the old overview nor a cached report can answer an unresolved plan.
   expect(html).not.toContain('Where competitors are winning')
   expect(html).not.toContain('Non-brand queries')
-})
-
-test('a settled absent plan renders the Simple overview, so the guard is not a permanent skeleton', async () => {
-  // The other half: once the plan settles as absent, render the Simple overview. A guard that cannot tell pending from settled would
-  // strand this on the skeleton forever.
-  const html = await renderAt('/projects/project_citypoint')
-
-  expect(html).toContain('AI answers over time')
-  expect(html).not.toContain('Loading project overview')
 })
 
 // ── Measurement view state lives in the URL ──────────────────────────────────
@@ -3780,8 +3732,8 @@ function renderedPage(html: string) {
   return container
 }
 
-function sweepControls(html: string) {
-  return within(renderedPage(html)).getByRole('group', { name: 'AI Visibility checks' })
+function sweepControls(page: string | HTMLElement) {
+  return within(typeof page === 'string' ? renderedPage(page) : page).getByRole('group', { name: 'AI Visibility checks' })
 }
 
 test('managed sweeps unset preserves the operator sweep control and identical opt-out markup', async () => {
@@ -3807,14 +3759,15 @@ test.each(['simple', 'advanced'] as const)('managed sweeps replaces the %s AI Vi
         dashboard.projects.find(entry => entry.project.id === 'project_citypoint')!.recentRuns = []
       } },
     )
-    const actions = sweepControls(html)
+    const page = renderedPage(html)
+    const actions = sweepControls(page)
     expect(actions.querySelectorAll('button')).toHaveLength(0)
     expect(actions.querySelector('time')?.dateTime).toBe(managedSchedule.nextRunAt)
     expect(actions.textContent).toContain(MANAGED_SWEEPS_NEXT_LABEL)
     if (mode === 'advanced') {
       // No default range: Advanced renders no meta element at all, and the
       // actions hold nothing but the managed status.
-      expect(renderedPage(html).querySelector('.project-context-meta')).toBeNull()
+      expect(page.querySelector('.project-context-meta')).toBeNull()
       expect(actions.querySelectorAll('p:not([role="status"])')).toHaveLength(0)
     }
     expect(html).not.toMatch(/Run AI Visibility check|Run measurement|Checking AI engines|Set up AI Visibility/)
@@ -3983,7 +3936,7 @@ test.each(['', '/agent-readiness', '/settings', '/history'])('unset managed run 
         expect(within(doc).getByRole('heading', { name: 'Audit scan' })).toBeTruthy()
       }
       if (suffix === '') {
-        expect(within(sweepControls(html)).getByRole('button', { name: /AI Visibility check running|Checking AI engines|Set up AI Visibility|Run AI Visibility check/ }).hasAttribute('disabled')).toBe(true)
+        expect(within(sweepControls(doc)).getByRole('button', { name: /AI Visibility check running|Checking AI engines|Set up AI Visibility|Run AI Visibility check/ }).hasAttribute('disabled')).toBe(true)
       } else {
         expect(within(doc).queryByRole('group', { name: 'AI Visibility checks' })).toBeNull()
       }
@@ -3992,7 +3945,7 @@ test.each(['', '/agent-readiness', '/settings', '/history'])('unset managed run 
         expect(within(doc).getByRole('link', { name: 'Return to overview' })).toBeTruthy()
       }
       if (suffix === '/history') expect(within(within(doc).getByRole('tablist', { name: 'Project history views' })).getByRole('tab', { name: 'Changes' }).getAttribute('aria-selected')).toBe('true')
-      if (suffix === '' && mode === 'simple') expectTrendChartFirst(html)
+      if (suffix === '' && mode === 'simple') expectTrendChartFirst(doc)
       if (suffix === '' && mode === 'advanced') expect(doc.querySelector('.visibility-scope-trigger')?.textContent).toBe('Whole site')
     }
   }

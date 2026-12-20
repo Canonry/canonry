@@ -4,7 +4,8 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it } from 'vitest'
-import { apiKeys, createClient, migrate, oauthClients, projects, users } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, oauthClients, projects, users } from '@canonry/canonry-db'
 import { apiRoutes, hashApiKey, hashUserPassword, registerOAuthAdminRoutes } from '../src/index.js'
 
 /**
@@ -32,8 +33,7 @@ afterEach(async () => {
 
 async function harness() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-oauth-admin-'))
-  const db = createClient(path.join(dir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(dir, 'test.db'))
   const now = new Date().toISOString()
   db.insert(projects).values({
     id: 'p-demo', name: 'demo', displayName: 'demo', canonicalDomain: 'demo.example', country: 'US', language: 'en', createdAt: now, updatedAt: now,

@@ -3,8 +3,8 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
   crawlerEventsHourly,
   gbpDailyMetrics,
   gbpLocations,
@@ -13,7 +13,6 @@ import {
   gscDataWatermarks,
   measurementPlanVersions,
   measurementPlans,
-  migrate,
   projects,
   queries,
   querySnapshots,
@@ -43,8 +42,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(NOW)
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-answerability-'))
-  db = createClient(path.join(dir, 'answerability.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(dir, 'answerability.db'))
   db.insert(projects).values({
     id: PROJECT_ID, name: 'demo', displayName: 'Demo', canonicalDomain: 'example.com', country: 'US', language: 'en',
     ownedDomains: '[]', tags: '[]', providers: '[]', createdAt: ago(90), updatedAt: ago(90),

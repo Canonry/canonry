@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { createClient, migrate, projects, gbpLocations } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, gbpLocations } from '@canonry/canonry-db'
 import { GbpApiError } from '@canonry/canonry-integration-google-business-profile'
 import { GBP_AUTH_CHECK_BY_ID } from '../src/doctor/checks/gbp-auth.js'
 import type { DoctorContext, ProjectInfo } from '../src/doctor/types.js'
@@ -63,8 +64,7 @@ function ctx(overrides: Partial<DoctorContext>): DoctorContext {
 /** A migrated database holding project `p1` (and a sibling `p2`) with the given GBP locations. */
 function dbWithLocations(rows: Array<{ id: string; selected: boolean; syncedAt: string | null; projectId?: string }>) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'doctor-gbp-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const now = new Date().toISOString()
   db.insert(projects).values({ id: 'p1', name: 'demo', displayName: 'Demo', canonicalDomain: 'example.com', country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
   db.insert(projects).values({ id: 'p2', name: 'sibling', displayName: 'Sibling', canonicalDomain: 'sibling.example.com', country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
