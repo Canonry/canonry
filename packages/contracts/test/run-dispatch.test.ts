@@ -112,7 +112,16 @@ describe('resolveRunDispatchModes', () => {
   })
 
   it('matches provider names case-insensitively', () => {
-    expect(resolveRunDispatchModes(input({ projectModes: { Claude: 'batch' }, batchEligibleProviders: ['CLAUDE'] })).modes).toEqual({ claude: 'batch' })
+    expect(resolveRunDispatchModes(input({
+      providers: ['CLAUDE', '__proto__', 'constructor', 'Claude'],
+      expectedSlots: [...SLOTS, { provider: '__proto__', requestedModel: 'custom' }],
+      projectModes: { Claude: 'batch', ['__proto__']: 'batch', constructor: 'batch' },
+      batchEligibleProviders: ['CLAUDE', '__PROTO__'],
+    }))).toEqual({
+      requested: ['__proto__', 'claude', 'constructor'],
+      modes: { claude: 'batch', ['__proto__']: 'batch' },
+      ineligible: { constructor: ProviderBatchIneligibilityReasons.batch_unavailable },
+    })
   })
 })
 
