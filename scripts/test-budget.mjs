@@ -34,6 +34,12 @@ function mergeShards(reports, versions, shardCount) {
 export function checkBudget(reports, budget, versions = [process.versions.node], shardCount = 1) {
   const warnings = []
   const exceeded = []
+  const tooSlow = []
+  const { slowFileThresholdSeconds: threshold, fileCeilingSeconds: ceiling, slowFiles } = budget
+  if (!Number.isFinite(threshold) || threshold <= 0 || !Number.isFinite(ceiling) || ceiling <= threshold
+      || !slowFiles || Object.values(slowFiles).some(time => !Number.isFinite(time) || time <= threshold)) {
+    incomplete('invalid slow file thresholds or baseline')
+  }
   for (const [node, { files }] of mergeShards(reports, versions, shardCount)) {
     const projects = new Map()
     for (const row of files.values()) {
@@ -43,6 +49,20 @@ export function checkBudget(reports, budget, versions = [process.versions.node],
       metrics.isolatedFiles += Number(row.isolated)
       metrics.cpuSeconds += row.cpuSeconds
       projects.set(row.project, metrics)
+
+      // Diagnostic totals include collection and setup. Keep comparisons in
+      // milliseconds and round only the displayed value.
+      if (!Number.isFinite(row.total) || row.total < 0) incomplete(`invalid timing for ${row.file}`)
+      const before = slowFiles[row.file]
+      const seconds = (row.total / 1000).toFixed(3)
+      const file = `Node ${node} ${row.file}`
+      if (row.total > ceiling * 1000) {
+        tooSlow.push(`${file} ceiling ${ceiling}s, actual ${seconds}s`)
+      } else if (before === undefined && row.total > threshold * 1000) {
+        warnings.push(`${file} is newly slow at ${seconds}s`)
+      } else if (before !== undefined && row.total > before * 1500) {
+        warnings.push(`${file} grew from ${before}s to ${seconds}s`)
+      }
     }
     for (const name of new Set([...Object.keys(budget.projects), ...projects.keys()])) {
       const actual = projects.get(name) ?? { files: 0, tests: 0, isolatedFiles: 0, cpuSeconds: 0 }
@@ -60,9 +80,13 @@ export function checkBudget(reports, budget, versions = [process.versions.node],
       }
     }
   }
-  if (exceeded.length) {
-    const code = 'TEST_BUDGET_EXCEEDED'
-    throw Object.assign(new Error(`${code}: ${exceeded.join('\n')}`), { code })
+  if (exceeded.length || tooSlow.length) {
+    const code = exceeded.length ? 'TEST_BUDGET_EXCEEDED' : 'TEST_FILE_TOO_SLOW'
+    const messages = [
+      ...exceeded.map(detail => `TEST_BUDGET_EXCEEDED: ${detail}`),
+      ...tooSlow.map(detail => `TEST_FILE_TOO_SLOW: ${detail}`),
+    ]
+    throw Object.assign(new Error(messages.join('\n')), { code, warnings })
   }
   return warnings
 }
@@ -71,9 +95,18 @@ const readJSON = file => JSON.parse(readFileSync(file, 'utf8'))
 
 export function enforceBudget(reports, versions, shardCount) {
   const budget = readJSON(new URL('../test-setup/test-budget.json', import.meta.url))
-  const warnings = checkBudget(reports, budget, versions, shardCount)
-  for (const warning of warnings) console.warn(`[test-budget] warning: ${warning}`)
-  console.log(`[test-budget] passed for ${reports.length} report(s)`)
+  const warn = warnings => {
+    for (const warning of warnings) console.warn(`[test-budget] warning: ${warning}`)
+  }
+  try {
+    warn(checkBudget(reports, budget, versions, shardCount))
+    console.log(`[test-budget] passed for ${reports.length} report(s)`)
+  } catch (error) {
+    if (!error.warnings) throw error
+    warn(error.warnings)
+    console.error(error.message)
+    process.exitCode = 1
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

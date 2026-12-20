@@ -3,7 +3,8 @@ import { checkBudget } from '../scripts/test-budget.mjs'
 
 const node = process.versions.node
 const file = { file: 'apps/web/test/report.test.tsx', project: 'web (dom)', tests: 4, isolated: true, cpuSeconds: 1, total: 1050 }
-const budget = { projects: { 'web (dom)': { files: 6, tests: 24, isolatedFiles: 6, cpuSeconds: 6 } } }
+const timing = { slowFileThresholdSeconds: 2, fileCeilingSeconds: 20, slowFiles: {} }
+const budget = { ...timing, projects: { 'web (dom)': { files: 6, tests: 24, isolatedFiles: 6, cpuSeconds: 6 } } }
 function shards(version = node) {
   return Array.from({ length: 6 }, (_, i) => ({
     node: version, shard: { index: i + 1, count: 6 },
@@ -24,7 +25,7 @@ test('combines shards separately per Node version and rejects one extra test on 
 test('enforces file and isolation counts even with spare cases, and only warns on CPU', () => {
   const row = { ...file, tests: 3, isolated: false, cpuSeconds: 2 }
   const report = { node, shard: { index: 1, count: 1 }, files: [row] }
-  const check = () => checkBudget([report], { projects: { [file.project]: { files: 1, tests: 10, isolatedFiles: 0, cpuSeconds: 1 } } })
+  const check = () => checkBudget([report], { ...timing, projects: { [file.project]: { files: 1, tests: 10, isolatedFiles: 0, cpuSeconds: 1 } } })
   expect(check()).toEqual([
     `Node ${node} web (dom) tests budget 10, actual 3. Lower the budget in test-setup/test-budget.json.`,
     `Node ${node} web (dom) cpuSeconds budget 1, actual 2.000`,
@@ -56,4 +57,29 @@ test('incomplete or overlapping reports cannot pass the aggregate check', () => 
   rows.pop()
   rows[5] = { ...last, files: rows[0]!.files }
   expect(check).toThrowError(expect.objectContaining({ code: 'TEST_BUDGET_INCOMPLETE' }))
+})
+
+test('warns on new slow files and growth above 50%, failing only beyond the hard ceiling', () => {
+  const rows = shards()
+  const listed = rows[0]!.files[0]!
+  const fresh = rows[1]!.files[0]!
+  const limits = { ...budget, slowFiles: { [listed.file]: 2.4 } }
+  const check = () => checkBudget(rows, limits, [node], 6)
+  listed.total = 3600
+  fresh.total = 2000
+  expect(check()).toEqual([])
+  listed.total++
+  fresh.total++
+  expect(check()).toEqual([
+    expect.stringContaining(`${listed.file} grew from 2.4s to 3.601s`),
+    expect.stringContaining(`${fresh.file} is newly slow at 2.001s`),
+  ])
+  listed.total = 20_000
+  expect(check).not.toThrow()
+  listed.total++
+  expect(check).toThrowError(expect.objectContaining({
+    code: 'TEST_FILE_TOO_SLOW',
+    message: expect.stringContaining(`${listed.file} ceiling 20s, actual 20.001s`),
+    warnings: [expect.stringContaining(`${fresh.file} is newly slow at 2.001s`)],
+  }))
 })
