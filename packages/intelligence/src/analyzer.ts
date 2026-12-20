@@ -1,8 +1,5 @@
 import { queryProviderKey } from './snapshot-key.js'
-import { detectRegressions } from './regressions.js'
-import { detectGains } from './gains.js'
-import { detectFirstCitations } from './first-citations.js'
-import { detectProviderPickups } from './provider-pickups.js'
+import { detectCitationChanges } from './citation-changes.js'
 import { detectPersistentGaps, PERSISTENT_GAP_THRESHOLD } from './persistent-gaps.js'
 import { detectCompetitorGains, detectCompetitorLosses } from './competitor-changes.js'
 import { computeHealth, computeHealthTrend } from './health.js'
@@ -32,10 +29,7 @@ export function analyzeRuns(
   const history = opts.history ?? []
   const persistentGapThreshold = opts.persistentGapThreshold ?? PERSISTENT_GAP_THRESHOLD
 
-  const regressions = detectRegressions(currentRun, previousRun)
-  const gains = detectGains(currentRun, previousRun)
-  const firstCitations = detectFirstCitations(currentRun, previousRun)
-  const providerPickups = detectProviderPickups(currentRun, previousRun)
+  const { regressions, gains, firstCitations, providerPickups } = detectCitationChanges(currentRun, previousRun)
   const competitorGains = detectCompetitorGains(currentRun, previousRun, { trackedCompetitors })
   const competitorLosses = detectCompetitorLosses(currentRun, previousRun, { trackedCompetitors })
   const persistentGaps = history.length >= persistentGapThreshold

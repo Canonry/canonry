@@ -1,11 +1,8 @@
+import { detectFirstCitations, detectGains, detectProviderPickups, detectRegressions } from '../src/citation-changes.js'
 import { describe, expect, it } from 'vitest'
 import { detectCompetitorGains, detectCompetitorLosses } from '../src/competitor-changes.js'
-import { detectFirstCitations } from '../src/first-citations.js'
-import { detectGains } from '../src/gains.js'
 import { observedKeys } from '../src/observation-coverage.js'
 import { detectPersistentGaps } from '../src/persistent-gaps.js'
-import { detectProviderPickups } from '../src/provider-pickups.js'
-import { detectRegressions } from '../src/regressions.js'
 import type { CompetitorChange, FirstCitation, Gain, PersistentGap, ProviderPickup, Regression, RunData, Snapshot } from '../src/types.js'
 
 function run(runId: string, snapshots: Snapshot[] = []): RunData {
@@ -132,6 +129,13 @@ describe('citation transitions require measured evidence', () => {
           const same = a.timeline === b.timeline
           expect(detectGains(hit, miss), label).toEqual(same ? [{ ...pair, runId: 'r2' }] : [])
           expect(detectRegressions(miss, hit), label).toEqual(same ? [{ ...pair, previousRunId: 'r2', currentRunId: 'r1' }] : [])
+          expect(detectFirstCitations(hit, miss), label).toEqual(same ? [{ ...pair, runId: 'r2' }] : [])
+          miss.snapshots.push({ ...miss.snapshots[0]!, provider: 'openai', cited: true })
+          expect(detectProviderPickups(hit, miss), label).toEqual(same ? [{ ...pair, runId: 'r2' }] : [])
+          const competitorDomain = 'rival.com'
+          hit.snapshots[0]!.citedCompetitorDomains = [competitorDomain]
+          const tracked = { trackedCompetitors: [competitorDomain] }
+          expect(detectCompetitorGains(hit, miss, tracked), label).toEqual(same ? [{ query: pair.query, competitorDomain }] : [])
         }
       }
     }

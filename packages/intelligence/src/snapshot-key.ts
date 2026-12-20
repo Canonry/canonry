@@ -1,5 +1,4 @@
-import { observedKeys } from './observation-coverage.js'
-import type { RunData, Snapshot } from './types.js'
+import type { Snapshot } from './types.js'
 
 /**
  * Key composition for transition detection. Location is included so two
@@ -12,33 +11,17 @@ export function snapshotKey(snap: Pick<Snapshot, 'query' | 'provider' | 'locatio
   return JSON.stringify([snap.query, snap.provider, snap.location ?? null])
 }
 
-// Provider routes and queries can both contain colons. First citations,
-// pickups and causes intentionally group locations within the same pair.
+export function queryLocationKey(snap: Pick<Snapshot, 'query' | 'location'>): string {
+  return JSON.stringify([snap.query, snap.location ?? null])
+}
+
+// Causes group all locations. Provider routes and queries can both contain colons.
 export function queryProviderKey(snap: Pick<Snapshot, 'query' | 'provider'>): string {
   return JSON.stringify([snap.query, snap.provider])
 }
 
 export function sameRunLocation(current: string | null | undefined, previous: string | null | undefined): boolean {
   return (current ?? null) === (previous ?? null)
-}
-
-// Collect both sets in the same traversal so the keys and measurement gate
-// cannot drift. A single citation vetoes a gain even when another engine missed.
-export function gainDetector(
-  run: RunData,
-  keyOf: (snap: Snapshot) => string,
-): (key: string, current: boolean | null) => boolean {
-  const cited = new Set<string>()
-  const observed = observedKeys(run, snap => {
-    const key = keyOf(snap)
-    if (snap.cited === true) cited.add(key)
-    return key
-  })
-  return (key, current) => gainedCitation(observed.has(key), cited.has(key), current)
-}
-
-function gainedCitation(observed: boolean, previouslyCited: boolean, current: boolean | null): boolean {
-  return observed && !previouslyCited && current === true
 }
 
 /**

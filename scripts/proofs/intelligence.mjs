@@ -20,12 +20,14 @@ export const intelligenceRules = [
   decision('snapshot-key', 'sameRunLocation', [
     'outcome === (current === previous || ((current === null || current === undefined) && (previous === null || previous === undefined)))',
   ]),
-  decision('snapshot-key', 'gainedCitation', [
-    'outcome === (current === true && observed && !previouslyCited)',
-  ]),
-  decision('regressions', 'lostCitation', [
-    'outcome === (current === false && previouslyCited)',
-  ]),
+  decision('citation-changes', 'citationDecision', [
+    'outcome.gain === (current === true && pair === false)',
+    'outcome.loss === (current === false && pair === true)',
+    'outcome.first === (current === true && query === false)',
+    'outcome.pickup === (current === true && query === true && pair === false)',
+    'outcome.pickup ==> outcome.gain && !outcome.first',
+    'outcome.loss ==> !outcome.gain && !outcome.first && !outcome.pickup',
+  ], { output: 'CitationDecision' }),
   decision('query-coverage', 'nextCoverage', [
     '(outcome === undefined) === (previous === undefined && observation === null)',
     '(outcome === true) === (previous === true || observation === true)',
