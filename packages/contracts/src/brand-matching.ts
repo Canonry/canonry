@@ -7,14 +7,16 @@
  * does not match `price`. Similarity is not identity, so nothing here uses
  * edit distance or substrings.
  *
- * A RAISED MARK IS ITS OWN WORD. Compatibility normalization writes `™` as
- * `TM` and `¹` as `1` on the line, glued to the word before them, so `UPS™`
- * read as the one word `upstm`, `Kia¹` as `kia1`, and neither named its
- * brand. A run of raised characters (trademark and service mark signs,
- * superscript digits and letters) is read as a word of its own instead
- * (`compatibilityForm`), so both name their brand. Nothing is dropped: a
- * name written with its mark (`Steady™`, a product named with an everyday
- * word) still needs the mark, and `Vexlo²` still matches `Vexlo2`.
+ * A RAISED MARK AFTER A WORD IS A WORD OF ITS OWN. Compatibility
+ * normalization writes `™` as `TM` and `¹` as `1` on the line, glued to the
+ * word before them, so `UPS™` read as the one word `upstm`, `Kia¹` as
+ * `kia1`, and neither named its brand. A run of raised characters
+ * (trademark and service mark signs, superscript digits and letters) that
+ * ends a word is read as a word of its own (`compatibilityForm`), so both
+ * name their brand. Nothing is dropped: a name written with its mark
+ * (`Steady™`, a product named with an everyday word) still needs the mark,
+ * and `Vexlo²` still matches `Vexlo2`. A run inside a word (`Hab²itat`)
+ * stays part of that word.
  *
  * A FIXED LOCALE, deliberately. `undefined` resolves to whatever the host is
  * set to, which makes a KPI depend on the machine that computed it: the same
@@ -85,6 +87,9 @@ const RAISED_RUN = new RegExp(`[${RAISED}][${RAISED}\\p{M}]*`, 'gu')
 /** Whether the text just before `lastIndex` is a letter or digit (with its marks). */
 const AFTER_LETTER_OR_DIGIT = /(?<=[\p{L}\p{N}]\p{M}*)/uy
 
+/** Whether a letter or digit begins the text. */
+const STARTS_WITH_LETTER_OR_DIGIT = /^[\p{L}\p{N}]/u
+
 /**
  * Set before each raised run `compatibilityForm` sets apart, so the run
  * stands apart and `wordRunsWithJoiners` can keep it on its written word.
@@ -110,21 +115,41 @@ const NOT_RAISED_WORD = '\uFDD1'
 const MAY_HOLD_RAISED = /[\u00B2\u00B3\u00B9\u02B0-\u02E4\u1D2C-\u1DBF\u2070-\u207F\u2120\u2122\u2C7D\uA770-\uAB69\uD801\uD83C\uFDD0]/
 
 /**
+ * Whether the word a raised run writes runs on into the character after it,
+ * as NFKC writes both and the segmenter reads them. `Hab²itat` and
+ * `MᶜDonald` run on, so each stays one word. `Sony™の` does not: the
+ * segmenter ends a word in Latin letters before kana, so `TM` ends there
+ * too. A space, punctuation or the end of the text never runs on.
+ */
+function runsOnAfter(text: string, run: string, end: number): boolean {
+  const next = text.codePointAt(end)
+  if (next === undefined) return false
+  const after = String.fromCodePoint(next).normalize('NFKC')
+  if (!STARTS_WITH_LETTER_OR_DIGIT.test(after)) return false
+  const written = run.normalize('NFKC')
+  return WORD_SEGMENTER.segment(written + after).containing(written.length)!.index < written.length
+}
+
+/**
  * NFKC, with `RAISED_WORD` before each run of raised characters that
- * follows a letter or digit. NFKC alone writes the run on the line, glued
- * to the word before it (`UPS™` is `UPSTM`, `Kia¹` is `Kia1`). Set apart,
- * the run is a word of its own and the name before it is whole. Every
- * letter and digit stays where it was, so a name's key keeps its letters
- * (`brandKeyFromText` joins the words): `Steady™` is still `steadytm`, and
- * `Vexlo²` is still `vexlo2`. After anything else (a space, `_`,
- * punctuation) a run is already apart from the word before it.
+ * follows a letter or digit and does not run on into the text after it
+ * (`UPS™`, `Kia¹`, `Tesla™️`, `UPS™'s`, `Sony™の`). NFKC alone writes the
+ * run on the line, glued to the word before it (`UPS™` is `UPSTM`). Set
+ * apart, the run is a word of its own and the name before it is whole.
+ * Every letter and digit stays where it was, so a name's key keeps its
+ * letters (`brandKeyFromText` joins the words): `Steady™` is still
+ * `steadytm`, and `Vexlo²` is still `vexlo2`. A run that runs on is inside
+ * a word (`Hab²itat`, `MᶜDonald`, `[pʰæt]`), and a run after anything else
+ * (a space, `_`, punctuation) is already apart from the word before it;
+ * both stay as NFKC writes them.
  */
 function compatibilityForm(value: string): string {
   if (!MAY_HOLD_RAISED.test(value)) return value.normalize('NFKC')
   const text = value.replaceAll(RAISED_WORD, NOT_RAISED_WORD)
   const apart = text.replace(RAISED_RUN, (run: string, at: number) => {
     AFTER_LETTER_OR_DIGIT.lastIndex = at
-    return AFTER_LETTER_OR_DIGIT.test(text) ? RAISED_WORD + run : run
+    if (!AFTER_LETTER_OR_DIGIT.test(text) || runsOnAfter(text, run, at + run.length)) return run
+    return RAISED_WORD + run
   })
   return apart.normalize('NFKC')
 }
