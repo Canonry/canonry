@@ -7,6 +7,7 @@ import { resolve, sep } from 'node:path'
 import * as ts from 'typescript/ast'
 import { API } from 'typescript/sync'
 import { numberRules } from './numbers.mjs'
+import { orderRules } from './order.mjs'
 import { rules } from './rules.mjs'
 
 const registered = new Map()
@@ -19,6 +20,7 @@ function register(list, model) {
 }
 register(rules, 'dafny')
 register(numberRules, 'binary64')
+register(orderRules, 'order')
 
 function describe(tree, file) {
   const bodies = []

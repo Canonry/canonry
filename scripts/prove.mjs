@@ -10,6 +10,7 @@ import { dafny } from './proofs/dafny.mjs'
 import { domClaims } from './proofs/dom.mjs'
 import { locationHistoryProof } from './proofs/location-history.mjs'
 import { numberClaims } from './proofs/numbers.mjs'
+import { orderClaims } from './proofs/order.mjs'
 import { readClaims } from './proofs/reads.mjs'
 import { referralClaims } from './proofs/referrals.mjs'
 import { proveEquivalences } from './proofs/smt.mjs'
@@ -26,7 +27,7 @@ console.log(`[prove] ${rules.length} production decisions, ${total} postconditio
 verifyCatalog()
 const verifier = dafny()
 proveEquivalences(verifier, [
-  ...domClaims(), ...numberClaims(), ...readClaims(), ...referralClaims(), ...trafficPathClaims(), ...trafficCursorClaims(),
+  ...domClaims(), ...numberClaims(), ...orderClaims(), ...readClaims(), ...referralClaims(), ...trafficPathClaims(), ...trafficCursorClaims(),
 ])
 const compiler = fileURLToPath(new URL('../node_modules/lemmascript/tools/dist/lsc.js', import.meta.url))
 const cwd = mkdtempSync(join(tmpdir(), 'canonry-proof-'))
