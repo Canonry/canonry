@@ -24,12 +24,12 @@ import { mentionShareCompetitors as mentionShareCompetitorsFor, projectQueryClas
 import { latestSweepRuns, planQueryClassesByRun, pooledRunIds, readCompetitorIdentityChangedAt, readCompetitorSetChangedAt } from './competitor-landscape.js'
 import { assertTopicsSupported, EMPTY_TOPIC_MESSAGE, readQueryTopicMembership, readQueryTopicScope, type QueryTopicScope } from './query-topics.js'
 import { activeMeasurementPlan } from './measurement-overview.js'
-import { compileSnapshotMentionResolver, isScopedRun, notProbeRun, resolveProject } from './helpers.js'
+import { compileSnapshotMentionResolver, isScopedRun, notProbeRun, notScopedRun, resolveProject } from './helpers.js'
 import { buildModelAttribution, buildServedModelAttribution } from './analytics-model-attribution.js'
 import {
   classifyModelEvidence, classifyServedModelEvidence, modelEvidenceMismatched, type ModelEvidenceValue,
 } from './model-evidence.js'
-import { measurementRunCompleteness } from './measurement-run-completeness.js'
+import { incompleteMeasurementRuns, measurementRunCompleteness, plannedMeasurementRun } from './measurement-run-completeness.js'
 import { competitorIdentityColumns } from './competitor-writes.js'
 import { readStoredGroundingSources } from './snapshot-competitor-refresh.js'
 
@@ -231,49 +231,37 @@ export async function analyticsRoutes(app: FastifyInstance) {
       .from(querySnapshots)
       .where(inArray(querySnapshots.runId, runIds))
       .all()
-    // Deleting a query nulls `query_id` on its historical snapshots (post-v58,
-    // see schema.ts), and this route used to drop those rows outright — so
-    // removing a query erased its past from the chart even after the same
-    // question was re-added. With a recorded basket the snapshot's own
-    // `query_text` is enough identity to rejoin: if the text is a member of the
-    // set being measured NOW, its history belongs on the trend, whatever
-    // happened to the row id in between. Orphans whose text is not in the
-    // basket stay out — that query was deliberately dropped from measurement.
-    //
-    // Without a basket there is no membership to test against, so orphans are
-    // dropped exactly as before; the deploy changes nothing until a revision is
-    // recorded.
-    const rawSnapshots = referenceBasket
-      ? loadedSnapshots.filter(s =>
-          s.queryId !== null ||
-          (s.queryText !== null && referenceBasket.has(normalizeQueryText(s.queryText))),
-        )
-      : filterTrackedSnapshots(loadedSnapshots)
+
+    // Both sides of a model change must describe the same query population.
+    // Deleting a query nulls query_id. Its old answers rejoin by normalized
+    // text only when the current recorded basket contains that query again.
+    function snapshotScope({ queryId, queryText }: Pick<typeof querySnapshots.$inferSelect, 'queryId' | 'queryText'>) {
+      const trackedText = queryId ? queryTextById.get(queryId) : undefined
+      const basketKey = normalizeQueryText(queryText ?? trackedText ?? '') || queryId || ''
+      if (queryId === null && (queryText === null || !referenceBasket?.has(basketKey))) return null
+      const classification = classifyQuery ? classifyQuery(trackedText ?? queryText) : null
+      if (queryClass !== 'all' && classification !== queryClass) return null
+      if (topicScope && !(queryId !== null ? topicScope.queryIds.has(queryId) : topicScope.hasKey(basketKey))) return null
+      return { queryClass: classification, basketKey }
+    }
 
     // Resolve answerMentioned for each snapshot (handles null/legacy data)
     const mentionResolver = compileSnapshotMentionResolver(project)
     const runCreatedAt = new Map(projectRuns.map(run => [run.id, run.createdAt]))
     const runBasketRevision = new Map(projectRuns.map(run => [run.id, run.queryBasketRevision ?? null]))
-    const allSnapshots = rawSnapshots.map(s => ({
-      ...s,
-      // An answer whose engine returns no sources reads `not-measured`, stored
-      // as such or (an older row) as `not-cited` beside retrieval `not-applicable`.
-      citationState: readCitationState(s),
-      runCreatedAt: runCreatedAt.get(s.runId)!,
-      resolvedMentioned: mentionResolver.mentioned(s),
-      queryClass: classifyQuery
-        ? classifyQuery((s.queryId ? queryTextById.get(s.queryId) : undefined) ?? s.queryText ?? null)
-        : null,
-      // Falls back to the id if no text resolves, so two distinct queries can
-      // never collapse into one member on an empty key. (An orphan only gets
-      // this far when its text matched the basket, so its key is never empty.)
-      basketKey:
-        normalizeQueryText(s.queryText ?? (s.queryId ? queryTextById.get(s.queryId) ?? '' : '')) ||
-        s.queryId || '',
-      runBasketRevision: runBasketRevision.get(s.runId) ?? null,
-    }))
-      .filter(s => queryClass === 'all' || s.queryClass === queryClass)
-      .filter(s => !topicScope || (s.queryId !== null ? topicScope.queryIds.has(s.queryId) : topicScope.hasKey(s.basketKey)))
+    const allSnapshots = loadedSnapshots.flatMap(s => {
+      const scope = snapshotScope(s)
+      if (!scope) return []
+      return [{
+        ...s,
+        ...scope,
+        // Engines with no sources include legacy rows stored as not-cited.
+        citationState: readCitationState(s),
+        runCreatedAt: runCreatedAt.get(s.runId)!,
+        resolvedMentioned: mentionResolver.mentioned(s),
+        runBasketRevision: runBasketRevision.get(s.runId) ?? null,
+      }]
+    })
     const mentionShareCompetitors = mentionShareCompetitorsFor(
       app.db
         .select(competitorIdentityColumns)
@@ -338,6 +326,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
         eq(runs.kind, RunKinds['answer-visibility']),
         inArray(runs.status, [RunStatuses.completed, RunStatuses.partial]),
         notProbeRun(),
+        notScopedRun(),
         lt(runs.createdAt, cutoff),
       )
       // Walk pre-window logical sweeps newest-first and stop as soon as every
@@ -362,16 +351,16 @@ export async function analyticsRoutes(app: FastifyInstance) {
 
       if (anchorSweepTimes.length > 0) {
         const anchorRuns = app.db
-          .select({ id: runs.id, createdAt: runs.createdAt })
+          .select({ id: runs.id, createdAt: runs.createdAt, planned: plannedMeasurementRun })
           .from(runs)
           .where(and(anchorRunPredicate, gte(runs.createdAt, anchorSweepTimes[anchorSweepTimes.length - 1]!)))
           .all()
         // Same-timestamp `--all-locations` runs collapse into one logical sweep.
-        const runIdsBySweep = new Map<string, string[]>()
+        const runsBySweep = new Map<string, typeof anchorRuns>()
         for (const run of anchorRuns) {
-          const ids = runIdsBySweep.get(run.createdAt) ?? []
-          ids.push(run.id)
-          runIdsBySweep.set(run.createdAt, ids)
+          const group = runsBySweep.get(run.createdAt) ?? []
+          group.push(run)
+          runsBySweep.set(run.createdAt, group)
         }
 
         const pending = new Set(windowProviders)
@@ -386,21 +375,26 @@ export async function analyticsRoutes(app: FastifyInstance) {
         for (const observedAt of anchorSweepTimes) {
           if (pending.size === 0) break
           visitedSweeps += 1
-          const runIds = runIdsBySweep.get(observedAt)
-          if (!runIds || runIds.length === 0) continue
+          const group = runsBySweep.get(observedAt) ?? []
+          // Check frozen slots only for sweeps the search actually visits.
+          const incomplete = incompleteMeasurementRuns(app.db, group.filter(run => run.planned).map(run => run.id))
+          const runIds = group.filter(run => !incomplete.has(run.id)).map(run => run.id)
+          if (!runIds.length) continue
 
           const modelsByProvider = new Map<string, ModelEvidenceValue[]>()
           const servedByProvider = new Map<string, string[]>()
-          for (const snapshot of filterTrackedSnapshots(app.db
+          for (const snapshot of app.db
             .select({
               queryId: querySnapshots.queryId,
+              queryText: querySnapshots.queryText,
               provider: querySnapshots.provider,
               model: querySnapshots.model,
               servedModel: querySnapshots.servedModel,
             })
             .from(querySnapshots)
             .where(inArray(querySnapshots.runId, runIds))
-            .all())) {
+            .all()) {
+            if (!snapshotScope(snapshot)) continue
             if (pending.has(snapshot.provider)) {
               const models = modelsByProvider.get(snapshot.provider) ?? []
               models.push(snapshot.model)

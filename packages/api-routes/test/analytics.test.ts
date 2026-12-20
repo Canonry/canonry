@@ -2,9 +2,10 @@ import { describe, it, beforeAll, beforeEach, afterAll, expect } from 'vitest'
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
 import { createTestDatabase } from '../../db/test/fixture.js'
-import { createClient, projects, queries, runs, querySnapshots, competitors, domainClassifications } from '@canonry/canonry-db'
-import { brandMetricsDtoSchema, MODEL_POINTER_REGISTRY_CHECKED_THROUGH, SOURCE_BREAKDOWN_COUNT_UNITS, sourceBreakdownDtoSchema, type RankedSourceList } from '@canonry/canonry-contracts'
-import { apiRoutes } from '../src/index.js'
+import { createClient, projects, queries, runs, querySnapshots, competitors, domainClassifications, measurementPlanVersions, queryTopicMembers, queryTopics } from '@canonry/canonry-db'
+import { brandMetricsDtoSchema, canonicalMeasurementPlanV2Json, MODEL_POINTER_REGISTRY_CHECKED_THROUGH, SOURCE_BREAKDOWN_COUNT_UNITS, sourceBreakdownDtoSchema, type RankedSourceList } from '@canonry/canonry-contracts'
+import { apiRoutes, ensureCurrentQueryBasketRevision } from '../src/index.js'
+import { measurementPlanV2Fixture } from './measurement-plan-v2-fixture.js'
 
 function buildApp() {
   const db = createTestDatabase()
@@ -309,23 +310,32 @@ describe('analytics routes', () => {
         updatedAt: anchorAt.toISOString(),
       }).run()
       const queryId = crypto.randomUUID()
-      db.insert(queries).values({
-        id: queryId,
-        projectId: attributionProjectId,
-        query: 'model attribution query',
-        createdAt: anchorAt.toISOString(),
+      const base = { projectId: attributionProjectId, createdAt: anchorAt.toISOString() }
+      const query = 'homes near harbor'
+      db.insert(queries).values([
+        { ...base, id: queryId, query },
+        { ...base, id: 'branded', query: 'Model Attribution reviews' },
+        { ...base, id: 'other', query: 'best mortgage rates' },
+      ]).run()
+      ensureCurrentQueryBasketRevision(db, attributionProjectId)
+      db.insert(queryTopics).values({ ...base, id: 'loans', name: 'Loans', nameKey: 'loans', updatedAt: base.createdAt }).run()
+      db.insert(queryTopicMembers).values({ ...base, queryKey: 'best mortgage rates', topicId: 'loans' }).run()
+      const plan = measurementPlanV2Fixture()
+      db.insert(measurementPlanVersions).values({
+        ...base, id: 'old-plan', revision: 1, schemaVersion: 2, compiledChecksum: plan.compiledChecksum,
+        canonicalJson: canonicalMeasurementPlanV2Json(plan), checksum: 'c'.repeat(64),
       }).run()
 
       const insertRun = (
         createdAt: string,
         location: string | null,
-        kind: 'answer-visibility' | 'traffic-sync' = 'answer-visibility',
+        options: Pick<typeof runs.$inferInsert, 'kind' | 'queries' | 'measurementPlanVersionId'> = {},
       ) => {
         const id = crypto.randomUUID()
         db.insert(runs).values({
           id,
           projectId: attributionProjectId,
-          kind,
+          ...options,
           status: 'completed',
           trigger: 'manual',
           location,
@@ -336,13 +346,15 @@ describe('analytics routes', () => {
         }).run()
         return id
       }
-      const insertSnapshot = (runId: string, model: string | null) => {
+      const insertSnapshot = (runId: string, model: string | null, trackedId: string | null = queryId) => {
         db.insert(querySnapshots).values({
           id: crypto.randomUUID(),
           runId,
-          queryId,
+          queryId: trackedId,
+          queryText: trackedId === null ? query : null,
           provider: 'claude',
           model,
+          servedModel: model,
           citationState: 'not-cited',
           answerText: '',
           citedDomains: [],
@@ -355,23 +367,36 @@ describe('analytics routes', () => {
         }).run()
       }
 
-      insertSnapshot(insertRun(anchorAt.toISOString(), null), 'claude-opus-5')
+      // The re-added query keeps its old history by text. The other class and
+      // topic in that sweep, a later spot check and a lost manifest stay out.
+      const anchor = insertRun(anchorAt.toISOString(), null)
+      insertSnapshot(anchor, 'claude-opus-5', null)
+      insertSnapshot(anchor, 'other-class', 'branded')
+      insertSnapshot(anchor, 'other-topic', 'other')
+      const beforeWindow = (days: number) => new Date(now.getTime() - days * 86_400_000).toISOString()
+      insertSnapshot(insertRun(beforeWindow(9), null, { queries: [query] }), 'spot-check')
+      insertSnapshot(insertRun(beforeWindow(8), null, { measurementPlanVersionId: 'old-plan' }), 'lost-manifest')
       const mixedFirstRun = insertRun(mixedAt.toISOString(), 'US')
       const mixedSecondRun = insertRun(mixedAt.toISOString(), 'EU')
       insertSnapshot(mixedFirstRun, 'claude-sonnet-5')
       insertSnapshot(mixedSecondRun, null)
       insertSnapshot(insertRun(knownAt.toISOString(), null), 'claude-sonnet-5')
       // Non-answer runs are operational activity, not answer-engine evidence.
-      insertSnapshot(insertRun(now.toISOString(), null, 'traffic-sync'), 'claude-ignored')
+      insertSnapshot(insertRun(now.toISOString(), null, { kind: 'traffic-sync' }), 'claude-ignored')
 
       const res = await app.inject({
         method: 'GET',
-        url: '/api/v1/projects/model-attribution-project/analytics/metrics?window=7d',
+        url: '/api/v1/projects/model-attribution-project/analytics/metrics?window=7d&queryClass=non-brand&topic=Unassigned',
       })
       expect(res.statusCode).toBe(200)
       const body = JSON.parse(res.payload)
 
       expect(body.window).toBe('7d')
+      expect.soft(body.servedModelAttribution.claude.events).toMatchObject([{
+        anchorObservedAt: anchorAt.toISOString(),
+        from: { status: 'known', model: 'claude-opus-5' },
+        to: { status: 'known', model: 'claude-sonnet-5' },
+      }])
       expect(body.modelAttribution.claude.latestObservation).toEqual({
         observedAt: knownAt.toISOString(),
         state: { status: 'known', model: 'claude-sonnet-5' },
