@@ -185,7 +185,8 @@ function health(input, statements) {
   const names = record(result.expression, overallFields).slice(2, -1).map(id)
   const initial = names.map(key => digit(read(totals, key)))
   const [breakdown, empty] = declaration(output)
-  assert.equal(call(empty, 'Object.create', 1)[0].kind, ts.SyntaxKind.NullKeyword)
+  assert.ok(ts.isAsExpression(empty))
+  assert.equal(call(empty.expression, 'Object.create', 1)[0].kind, ts.SyntaxKind.NullKeyword)
   const [binding, ...writes] = loop(reduce, map, 5)
   assert.ok(ts.isArrayBindingPattern(binding) && binding.elements.length === 2)
   const [provider, stats] = binding.elements.map(e => {

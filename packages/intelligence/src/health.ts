@@ -40,7 +40,7 @@ export function computeHealth(run: RunData): HealthScore {
     providerStats.set(snap.provider, stats)
   }
 
-  const providerBreakdown: HealthScore['providerBreakdown'] = Object.create(null)
+  const providerBreakdown = Object.create(null) as HealthScore['providerBreakdown']
   for (const [provider, stats] of providerStats) {
     totalPairs += stats.total
     citedPairs += stats.cited

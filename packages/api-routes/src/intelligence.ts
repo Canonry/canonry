@@ -81,7 +81,7 @@ export function mapInsightRow(r: typeof insights.$inferSelect): InsightDto {
 function coalesceProviderBreakdown(
   breakdown: Record<string, { citedRate: number | null; mentionRate?: number; cited: number; mentioned?: number; total: number; citationNotMeasured?: number }>,
 ): HealthSnapshotDto['providerBreakdown'] {
-  const out: HealthSnapshotDto['providerBreakdown'] = Object.create(null)
+  const out = Object.create(null) as HealthSnapshotDto['providerBreakdown']
   for (const [provider, entry] of Object.entries(breakdown)) {
     out[provider] = {
       citedRate: entry.citedRate,
@@ -145,7 +145,7 @@ function aggregateHealthSnapshots(
   let totalPairs = 0
   let citedPairs = 0
   let mentionedPairs = 0
-  const mergedProviders: HealthSnapshotDto['providerBreakdown'] = Object.create(null)
+  const mergedProviders = Object.create(null) as HealthSnapshotDto['providerBreakdown']
   let newestCreatedAt = ''
   const runIds: string[] = []
 
@@ -265,7 +265,7 @@ function latestProjectHealth(db: DatabaseClient, projectId: string): HealthSnaps
       .orderBy(desc(runs.createdAt), desc(runs.id))
       .all()
     if (rows.length === 0) break
-    const group = groupRunsByCreatedAt(measuredRows(db, rows))[0]
+    const group = groupRunsByCreatedAt(measuredRows(db, rows)).at(0)
     if (group) return aggregateHealthSnapshots(projectId, group.map(({ row }) => row))
     before = rows[rows.length - 1]!.createdAt
   }
