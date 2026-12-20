@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { escapeRegExp } from '@canonry/canonry-contracts'
 import { buttonVariants } from '../src/components/ui/button.js'
 import { compileAppStyles, compiledDeclarations, parseCompiledCss } from './compiled-app-css.js'
@@ -14,6 +15,26 @@ test('moves the demo agent instructions into Explore on small screens', () => {
   expect(compiledDeclarations(rules, '.demo-banner-panel-agent').display).toBe('none')
   expect(compiledDeclarations(rules, '.demo-banner-agent', mobile).display).toBe('none')
   expect(compiledDeclarations(rules, '.demo-banner-panel-agent', mobile).display).toBe('block')
+})
+
+test('menus stay opaque, and motion, contrast and font choices reach the compiled styles', () => {
+  // Without its own surface, the menu shows the report text behind it.
+  expect(compiledDeclarations(rules, '.visibility-scope-menu')).toMatchObject({ position: 'absolute', 'background-color': 'var(--color-bg)' })
+  expect(compiledDeclarations(rules, 'html', '@media (prefers-reduced-motion: reduce)')['scroll-behavior']).toBe('auto')
+  for (const selector of ['.sentiment-bar-segment', '.sentiment-legend-swatch']) {
+    expect(compiledDeclarations(rules, selector, '@media (forced-colors: active)')['forced-color-adjust']).toBe('none')
+  }
+  const main = readFileSync(new URL('../src/main.tsx', import.meta.url), 'utf8')
+  for (const family of ['geist', 'geist-mono']) expect(main).toContain(`import '@fontsource-variable/${family}/wght.css'`)
+})
+
+test('chart colors name a theme token and fall back to its dark value', () => {
+  const tokens = compiledDeclarations(rules, ':root')
+  const source = readFileSync(new URL('../src/components/shared/ChartPrimitives.tsx', import.meta.url), 'utf8')
+  const bridges = [...source.matchAll(/var\((--chart-[\w-]+),((?:[^()]|\([^()]*\))+)\)/g)]
+  expect(bridges.length).toBeGreaterThan(15)
+  // A misspelled token silently draws its fallback in every theme.
+  for (const [, name, fallback] of bridges) expect(tokens[name!], name).toBe(fallback!.trim())
 })
 
 // Return the body of the compiled rule whose selector list contains `selector`.
