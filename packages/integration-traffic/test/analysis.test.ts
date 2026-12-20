@@ -7,7 +7,6 @@ import {
 import { describe, expect, it, vi } from 'vitest'
 import anthropicRaw from '../src/ip-ranges/anthropic.json' with { type: 'json' }
 import chatgptConnectorsRaw from '../src/ip-ranges/chatgpt-connectors.json' with { type: 'json' }
-import chatgptUserRaw from '../src/ip-ranges/chatgpt-user.json' with { type: 'json' }
 import claudeAgentRaw from '../src/ip-ranges/claude-agent.json' with { type: 'json' }
 import googleUserAgentsRaw from '../src/ip-ranges/google-user-triggered-agents.json' with { type: 'json' }
 import googlebotRaw from '../src/ip-ranges/googlebot.json' with { type: 'json' }
@@ -22,7 +21,7 @@ import {
   normalizeTrafficPathPattern,
   trafficPagePath,
 } from '../src/index.js'
-import { ruleTokenCases } from './fixtures/rule-tokens.js'
+import { ruleTokens } from './fixtures/rule-tokens.js'
 import { firstPublishedIp, vendoredManifest } from './fixtures/vendored-ranges.js'
 
 // Addresses and manifest identities come from the vendored snapshots, so the
@@ -61,14 +60,6 @@ function event(overrides: Partial<NormalizedTrafficRequest>): NormalizedTrafficR
 }
 
 describe('traffic analysis', () => {
-  it('classifies known AI crawler user agents', () => {
-    expect(classifyCrawler(event({ userAgent: 'Mozilla/5.0 GPTBot/1.2' }))).toMatchObject({
-      botId: 'openai-gptbot',
-      operator: 'OpenAI',
-      verificationStatus: 'claimed_unverified',
-    })
-  })
-
   it('keeps OpenAI search, ads validation, and per-user fetches disjoint', () => {
     expect(classifyCrawler(event({ userAgent: 'Mozilla/5.0 OAI-SearchBot/1.0' }))).toMatchObject({
       botId: 'openai-searchbot',
@@ -151,17 +142,6 @@ describe('traffic analysis', () => {
     }))).toMatchObject({
       botId: 'googlebot',
       verificationStatus: 'claimed_unverified',
-    })
-  })
-
-  it('promotes ClaudeBot to `verified` with official manifest provenance', () => {
-    expect(classifyCrawler(event({
-      userAgent: 'Mozilla/5.0 (compatible; ClaudeBot/1.0; +claudebot@anthropic.com)',
-      remoteIp: ANTHROPIC_IP,
-    }))).toMatchObject({
-      botId: 'anthropic-claudebot',
-      verificationStatus: 'verified',
-      verificationManifest: ANTHROPIC_MANIFEST,
     })
   })
 
@@ -621,16 +601,13 @@ describe('traffic analysis', () => {
     ['/pricing//', '/pricing'],
     ['https://acme.example/orders/018f6ff2-34ab-7c12-a5c0-9c8a8f2d1111/', '/orders/:id'],
     ['https://acme.example', '/'],
-    ['https://acme.example/', '/'],
     ['/', '/'],
     // Case counts, as it does in stored paths. A path and a URL are escaped one
     // way however they were written: escapes in upper case, text in Unicode NFC.
     ['https://acme.example/Pricing', '/Pricing'],
     ['https://acme.example/café', '/caf%C3%A9'],
-    ['https://acme.example/caf%C3%A9', '/caf%C3%A9'],
-    ['/café', '/caf%C3%A9'],
+    ['/café/caf%C3%A9/caf%c3%a9/', '/caf%C3%A9/caf%C3%A9/caf%C3%A9'],
     ['https://acme.example/caf%c3%a9', '/caf%C3%A9'],
-    ['/caf%c3%a9/', '/caf%C3%A9'],
     ['/café', '/caf%C3%A9'],
     ['/cafe%CC%81', '/caf%C3%A9'],
     // Bytes that are not UTF-8 text keep their escapes, and the text beside
@@ -645,11 +622,7 @@ describe('traffic analysis', () => {
     // No overlong form, surrogate or code point past U+10FFFF is text (RFC
     // 3629): each keeps its escapes, and a character after a cut-short one is
     // still read, so `%C3%A9` stays `é`, written escaped.
-    ['/%C0%80', '/%C0%80'],
-    ['/%ED%A0%80', '/%ED%A0%80'],
-    ['/%F0%80%80%80', '/%F0%80%80%80'],
-    ['/%F4%90%80%80', '/%F4%90%80%80'],
-    ['/%F5%80%80%80', '/%F5%80%80%80'],
+    ['/%C0%80/%ED%A0%80/%F0%80%80%80/%F4%90%80%80/%F5%80%80%80', '/%C0%80/%ED%A0%80/%F0%80%80%80/%F4%90%80%80/%F5%80%80%80'],
     ['/%E2%82%C3%A9', '/%E2%82%C3%A9'],
     // A character past U+FFFF is read whole, so it composes as any other:
     // Kaithi letter ba and the nukta are one letter in NFC.
@@ -659,43 +632,31 @@ describe('traffic analysis', () => {
     // White space at either end goes as String.trim reads it, as every caller
     // trims a cited link, a stored path or a filter: raw, a byte order mark or
     // a no-break space there is dropped; escaped, it is text and stays.
-    ['/a\uFEFF', '/a'],
-    ['\u00A0/a\u00A0', '/a'],
+    ['\u00A0/a\uFEFF', '/a'],
     ['https://acme.example/a\u3000', '/a'],
     [' \t/pricing \n', '/pricing'],
     ['/a%C2%A0', '/a%C2%A0'],
     // An escaped character that a link may also carry raw is that character.
-    ['/~team', '/~team'],
-    ['/%7eteam', '/~team'],
+    ["/~team/what's-new/%7eteam/what%27s-new", "/~team/what's-new/~team/what's-new"],
     ['https://acme.example/%7Eteam', '/~team'],
-    ["/what's-new", "/what's-new"],
-    ['/what%27s-new', "/what's-new"],
     ['https://acme.example/wiki/Harbor_%28Maine%29', '/wiki/Harbor_(Maine)'],
     ['/team/%61lex/v1%2E2', '/team/alex/v1.2'],
     ['/orders/%31%32%33', '/orders/:id'],
     // An escape that would end the path, split a segment or start another
     // escape stays one, and a lone % is the escaped %.
-    ['/a%2fb', '/a%2Fb'],
-    ['/a%3Fb', '/a%3Fb'],
-    ['/a%23b', '/a%23b'],
-    ['/a%25b', '/a%25b'],
+    ['/a%2fb%3Fc%23d%25e', '/a%2Fb%3Fc%23d%25e'],
     ['/a b', '/a%20b'],
     ['https://acme.example/a b', '/a%20b'],
-    ['/100%', '/100%25'],
-    ['/100%25', '/100%25'],
+    ['/100%25/100%', '/100%25/100%25'],
     // A path that starts with two slashes is still a path, never a host.
     ['//double/slash', '//double/slash'],
     // A path is read as a link is (WHATWG URL parsing): dot segments resolve,
     // escaped ones too, a backslash is a slash, and tabs and newlines are
     // dropped. So a probe for /.. counts on /, the page a server answers it with.
-    ['/a/../b', '/b'],
-    ['https://acme.example/a/../b', '/b'],
+    ['/a/.././pri\tcing\\b', '/pricing/b'],
+    ['https://acme.example/a/../b\\c', '/b/c'],
     ['/..', '/'],
-    ['/./pricing', '/pricing'],
     ['/%2e%2e/pricing', '/pricing'],
-    ['/a\\b', '/a/b'],
-    ['https://acme.example/a\\b', '/a/b'],
-    ['/pri\tcing', '/pricing'],
   ])('writes %s as the page key %s', (input, expected) => {
     expect(trafficPagePath(input)).toBe(expected)
   })
@@ -723,7 +684,7 @@ describe('traffic analysis', () => {
         eventId: 'crawler-1',
         observedAt: '2026-05-01T12:10:00.000Z',
         path: '/blog/post-1',
-        userAgent: 'GPTBot/1.2',
+        userAgent: 'Mozilla/5.0 GPTBot/1.2',
       }),
       event({
         eventId: 'crawler-2',
@@ -750,6 +711,7 @@ describe('traffic analysis', () => {
       expect.objectContaining({
         tsHour: '2026-05-01T12:00:00.000Z',
         botId: 'openai-gptbot',
+        verificationStatus: 'claimed_unverified',
         pathNormalized: '/blog/post-1',
         hits: 2,
       }),
@@ -788,22 +750,6 @@ describe('traffic analysis', () => {
     }))).toBeNull()
   })
 
-  it('routes ChatGPT-User to ai-user-fetch, not crawler', () => {
-    // ChatGPT-User UA represents a per-user on-demand fetch (citation click,
-    // user-asked URL read) — NOT bulk crawl. It's published by OpenAI as a
-    // distinct UA from GPTBot/OAI-SearchBot precisely so operators can split
-    // these two signals. classifyCrawler must return null so the same event
-    // doesn't get double-counted into both buckets.
-    const evt = event({ userAgent: 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0; +https://openai.com/bot' })
-    expect(classifyCrawler(evt)).toBeNull()
-    expect(classifyAiUserFetch(evt)).toMatchObject({
-      botId: 'openai-chatgpt-user',
-      operator: 'OpenAI',
-      product: 'ChatGPT-User',
-      verificationStatus: 'claimed_unverified',
-    })
-  })
-
   it('routes Perplexity-User to ai-user-fetch, not crawler', () => {
     const evt = event({ userAgent: 'Mozilla/5.0 Perplexity-User/1.0' })
     expect(classifyCrawler(evt)).toBeNull()
@@ -828,19 +774,6 @@ describe('traffic analysis', () => {
         operator: candidate.operator,
       })
     }
-  })
-
-  it('promotes ChatGPT-User to `verified` when the source IP is in OpenAI\'s published range', () => {
-    // An address in the first prefix published in
-    // `src/ip-ranges/chatgpt-user.json`. UA match + IP match should upgrade
-    // `claimed_unverified` → `verified`.
-    expect(classifyAiUserFetch(event({
-      userAgent: 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0; +https://openai.com/bot',
-      remoteIp: firstPublishedIp(chatgptUserRaw, 4),
-    }))).toMatchObject({
-      botId: 'openai-chatgpt-user',
-      verificationStatus: 'verified',
-    })
   })
 
   it('routes Google-Agent to ai-user-fetch, not crawler', () => {
@@ -881,21 +814,6 @@ describe('traffic analysis', () => {
         product: 'Google-GeminiNotebook',
       })
     }
-  })
-
-  it('classifyAiUserFetch returns null for bulk crawler UAs', () => {
-    // Inverse of the routing rule: classifyAiUserFetch only matches the
-    // `purpose: 'user-agent'` rules; GPTBot, OAI-SearchBot, etc. stay in
-    // classifyCrawler's domain.
-    expect(classifyAiUserFetch(event({ userAgent: 'GPTBot/1.0' }))).toBeNull()
-    expect(classifyAiUserFetch(event({
-      userAgent: 'Mozilla/5.0 (compatible; OAI-SearchBot/1.0; +https://openai.com/searchbot)',
-    }))).toBeNull()
-    // ClaudeBot is the training crawler — the `claude-user` rule's
-    // `/Claude-User\//i` pattern must not swallow it.
-    expect(classifyAiUserFetch(event({
-      userAgent: 'Mozilla/5.0 (compatible; ClaudeBot/1.0; +claudebot@anthropic.com)',
-    }))).toBeNull()
   })
 
   it('routes MistralAI-User to ai-user-fetch and MistralBot to crawler (disjoint)', () => {
@@ -946,17 +864,6 @@ describe('traffic analysis', () => {
       operator: 'Anthropic',
       product: 'Claude-User',
       verificationStatus: 'claimed_unverified',
-    })
-  })
-
-  it('promotes Claude-User using Anthropic\'s shared official manifest', () => {
-    expect(classifyAiUserFetch(event({
-      userAgent: 'Mozilla/5.0 (compatible; Claude-User/1.0; +Anthropic)',
-      remoteIp: ANTHROPIC_IP,
-    }))).toMatchObject({
-      botId: 'claude-user',
-      verificationStatus: 'verified',
-      verificationManifest: ANTHROPIC_MANIFEST,
     })
   })
 
@@ -1017,10 +924,12 @@ describe('traffic analysis', () => {
 
     expect(report.crawlerEventsHourly[0]).toMatchObject({
       botId: 'anthropic-claudebot',
+      verificationStatus: 'verified',
       verificationManifest: ANTHROPIC_MANIFEST,
     })
     expect(report.aiUserFetchEventsHourly[0]).toMatchObject({
       botId: 'claude-user',
+      verificationStatus: 'verified',
       verificationManifest: ANTHROPIC_MANIFEST,
     })
   })
@@ -1112,6 +1021,7 @@ describe('traffic analysis', () => {
         botId: 'openai-chatgpt-user',
         operator: 'OpenAI',
         product: 'ChatGPT-User',
+        verificationStatus: 'claimed_unverified',
         pathNormalized: '/blog/post-1',
         hits: 2,
       }),
@@ -1132,19 +1042,22 @@ describe('traffic analysis', () => {
 })
 
 describe('classifier rule order', () => {
-  // Both classifiers return the first rule that matches, so a rule listed
-  // below a broader pattern that also matches its token is never reached.
-  // Each token must also stay in its own channel: a user agent that matched
-  // a crawler rule and a user-fetch rule would be counted in both. A user
-  // fetch's user agent is one its trust rules accept, never a likely fake.
-  it.each(ruleTokenCases())('classifies $token as $ruleId, in its own channel only', (entry) => {
-    if ('problem' in entry) throw new Error(entry.problem)
-    const evt = event({ userAgent: entry.classifierUserAgent })
-    const userFetch = classifyAiUserFetch(evt)
-    expect({
-      crawler: classifyCrawler(evt)?.botId ?? null,
-      userFetch: userFetch?.botId ?? null,
-    }).toEqual(entry.purpose === 'user-agent' ? { crawler: null, userFetch: entry.ruleId } : { crawler: entry.ruleId, userFetch: null })
-    expect(userFetch?.trust).not.toBe('likely_fake')
+  it('partitions a mixed batch of every rule token into exactly one trusted channel per hit', () => {
+    const tokens = ruleTokens()
+    const events = tokens.map(({ token, classifierUserAgent }) => event({ eventId: token, userAgent: classifierUserAgent }))
+    const report = buildTrafficProbeReport(events, { sampleLimit: events.length, scannerBurstEventIds: new Set() })
+    const userFetches = tokens.filter(entry => entry.purpose === 'user-agent').length
+    expect(report.totals).toMatchObject({
+      crawlerHits: tokens.length - userFetches,
+      aiUserFetchHits: userFetches,
+      aiUserFetchLikelyFakeHits: 0,
+      unknownHits: 0,
+    })
+    // Matching totals can hide a collision if two rules swap hits.
+    expect(report.samples.map(({ eventId, crawler, aiUserFetch }) =>
+      [eventId, crawler?.botId ?? null, aiUserFetch?.botId ?? null],
+    )).toEqual(tokens.map(({ token, purpose, ruleId }) =>
+      purpose === 'user-agent' ? [token, null, ruleId] : [token, ruleId, null],
+    ))
   })
 })

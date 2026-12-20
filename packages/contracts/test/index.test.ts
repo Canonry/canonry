@@ -29,8 +29,6 @@ import {
   effectiveBrandNames,
   normalizeProjectAliases,
   normalizeProjectDomain,
-  registrableDomain,
-  brandLabelFromDomain,
   locationContextSchema,
   resolveLocations,
   resultsExportRecordSchema,
@@ -114,50 +112,6 @@ test('project search snapshot hits classify cited URL matches', () => {
 test('normalizeProjectDomain strips scheme and www prefix', () => {
   expect(normalizeProjectDomain('https://www.Docs.Example.com/path')).toBe('docs.example.com')
   expect(normalizeProjectDomain('WWW.example.com')).toBe('example.com')
-})
-
-describe('registrableDomain', () => {
-  it('returns the eTLD+1 for a subdomained host', () => {
-    expect(registrableDomain('offers.roofquill.test')).toBe('roofquill.test')
-    expect(registrableDomain('app.example.io')).toBe('example.io')
-    expect(registrableDomain('blog.news.example.org')).toBe('example.org')
-  })
-
-  it('returns the input unchanged when there is no subdomain', () => {
-    expect(registrableDomain('roofquill.test')).toBe('roofquill.test')
-    expect(registrableDomain('example.ai')).toBe('example.ai')
-  })
-
-  it('strips scheme, port, path, and www prefix before parsing', () => {
-    expect(registrableDomain('https://www.offers.Roofquill.test/foo?x=1')).toBe('roofquill.test')
-    expect(registrableDomain('http://api.example.com:8080/v1')).toBe('example.com')
-  })
-
-  it('keeps the third label for known multi-label public suffixes', () => {
-    expect(registrableDomain('bbc.co.uk')).toBe('bbc.co.uk')
-    expect(registrableDomain('news.bbc.co.uk')).toBe('bbc.co.uk')
-    expect(registrableDomain('shop.example.com.au')).toBe('example.com.au')
-    expect(registrableDomain('foo.bar.example.co.jp')).toBe('example.co.jp')
-  })
-
-  it('returns empty string for empty or single-label input', () => {
-    expect(registrableDomain('')).toBe('')
-    expect(registrableDomain('localhost')).toBe('')
-    expect(registrableDomain('   ')).toBe('')
-  })
-})
-
-describe('brandLabelFromDomain', () => {
-  it('returns the leftmost label of the registrable domain', () => {
-    expect(brandLabelFromDomain('offers.roofquill.test')).toBe('roofquill')
-    expect(brandLabelFromDomain('roofquill.test')).toBe('roofquill')
-    expect(brandLabelFromDomain('app.acme.io')).toBe('acme')
-  })
-
-  it('returns empty string when there is no registrable domain', () => {
-    expect(brandLabelFromDomain('')).toBe('')
-    expect(brandLabelFromDomain('localhost')).toBe('')
-  })
 })
 
 test('effectiveDomains deduplicates canonical and owned domain variants', () => {

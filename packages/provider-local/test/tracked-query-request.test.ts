@@ -49,10 +49,10 @@ function configFor(baseUrl: string) {
   return { provider: 'local', apiKey: '', baseUrl, model: 'llama3', quotaPolicy }
 }
 
-test('buildTrackedQueryRequest returns the exact body the sync path sends', async () => {
+test('sync and batch agree on the wire request, stored result and billed usage', async () => {
   const { baseUrl, sent } = await startRuntime(COMPLETION)
   const config = configFor(baseUrl)
-  await localAdapter.executeTrackedQuery(QUERY, config)
+  const viaSync = await localAdapter.executeTrackedQuery(QUERY, config)
 
   const built = localAdapter.buildTrackedQueryRequest!(QUERY, config)
   expect(sent).toHaveLength(1)
@@ -72,22 +72,7 @@ test('buildTrackedQueryRequest returns the exact body the sync path sends', asyn
       },
     ],
   })
-})
 
-test('a location reaches the wire through the built body', async () => {
-  const { baseUrl, sent } = await startRuntime(COMPLETION)
-  const config = configFor(baseUrl)
-  const input = { ...QUERY, location: LOCATION }
-  await localAdapter.executeTrackedQuery(input, config)
-
-  const built = localAdapter.buildTrackedQueryRequest!(input, config)
-  expect(sent[0]!.body).toEqual(built.body)
-  expect(JSON.stringify(built.body)).toContain('The user is searching from San Francisco, CA, US.')
-})
-
-test('the SDK and public parser preserve independent result fields', async () => {
-  const { baseUrl } = await startRuntime(COMPLETION)
-  const viaSync = await localAdapter.executeTrackedQuery(QUERY, configFor(baseUrl))
   const viaParse = localAdapter.parseTrackedQueryResponse!(structuredClone(COMPLETION), 'llama3')
 
   const expected = {
@@ -112,6 +97,17 @@ test('the SDK and public parser preserve independent result fields', async () =>
   }
   expect(viaSync).toStrictEqual(expected)
   expect(viaParse).toStrictEqual(expected)
+})
+
+test('a location reaches the wire through the built body', async () => {
+  const { baseUrl, sent } = await startRuntime(COMPLETION)
+  const config = configFor(baseUrl)
+  const input = { ...QUERY, location: LOCATION }
+  await localAdapter.executeTrackedQuery(input, config)
+
+  const built = localAdapter.buildTrackedQueryRequest!(input, config)
+  expect(sent[0]!.body).toEqual(built.body)
+  expect(JSON.stringify(built.body)).toContain('The user is searching from San Francisco, CA, US.')
 })
 
 test.each([

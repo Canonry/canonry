@@ -60,9 +60,23 @@ describe('hostOf', () => {
 })
 
 describe('domain identity', () => {
-  it('uses the Public Suffix List for registrable domains', () => {
+  it('extracts the brand and registrable domain from stored URLs and multi-label suffixes', () => {
+    const stored = 'https://www.offers.Roofquill.test:8080/foo?x=1'
+    expect(registrableDomain(stored)).toBe('roofquill.test')
+    expect(brandLabelFromDomain(stored)).toBe('roofquill')
+    expect(registrableDomain('example.ai')).toBe('example.ai')
+    expect(brandLabelFromDomain('example.ai')).toBe('example')
     expect(registrableDomain('https://news.bbc.co.uk/story')).toBe('bbc.co.uk')
     expect(brandLabelFromDomain('https://news.bbc.co.uk/story')).toBe('bbc')
+    expect(registrableDomain('shop.example.com.au')).toBe('example.com.au')
+    expect(registrableDomain('foo.bar.example.co.jp')).toBe('example.co.jp')
+  })
+
+  it('finds no brand or registrable domain in blank and single-label values', () => {
+    expect(registrableDomain('   ')).toBe('')
+    expect(brandLabelFromDomain('   ')).toBe('')
+    expect(registrableDomain('localhost')).toBe('')
+    expect(brandLabelFromDomain('localhost')).toBe('')
   })
 
   it('treats private-suffix tenants as separate domains', () => {

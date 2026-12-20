@@ -319,7 +319,8 @@ describe('buildMentionShare — branded vs non-brand are never pooled', () => {
   }
 
   it('ranks the subject LAST on non-brand queries even though it is named in 100% of branded answers', () => {
-    const result = buildMentionShare(lopsidedBasket(), { competitors: RIVALS })
+    const snaps = lopsidedBasket()
+    const result = buildMentionShare(snaps, { competitors: RIVALS })
 
     // The headline is the non-brand figure, and it is last place.
     expect(result.scope).toBe('non-brand')
@@ -342,6 +343,14 @@ describe('buildMentionShare — branded vs non-brand are never pooled', () => {
     expect(result.branded.competitorMentionSnapshots).toBe(0)
     expect(result.branded.score).toBe(100)
     expect(result.branded.snapshotsTotal).toBe(20)
+    expect(result.breakdown.snapshotsTotal).toBe(32)
+    expect(result.breakdown.snapshotsTotal + result.branded.snapshotsTotal).toBe(snaps.length)
+    expect(result.breakdown.projectMentionSnapshots + result.branded.projectMentionSnapshots).toBe(21)
+    expect(result.delta).toBe('1 of 25 brand mentions · non-brand queries')
+    expect(result.description).toContain('on non-brand queries')
+    // 1 of 25 is 4 on the wire; the sentence prints it through the shared percent rule.
+    expect(result.description).toMatch(/^4\.0% of brand mentions on non-brand queries are you\. Top competitor: /)
+    expect(result.description).toContain('20 of 20 answers to queries that contain your name')
   })
 
   it('the SAME basket pooled would have ranked the subject FIRST — which is why the split exists', () => {
@@ -358,16 +367,6 @@ describe('buildMentionShare — branded vs non-brand are never pooled', () => {
     expect(pooled.delta).toBe('21 of 45 brand mentions · pooled queries · classification unavailable')
     const topCompetitor = pooled.breakdown.perCompetitor[0]!
     expect(pooled.breakdown.projectMentionSnapshots).toBeGreaterThan(topCompetitor.mentionSnapshots)
-  })
-
-  it('the two classes are disjoint: snapshot counts partition, and no mention is counted twice', () => {
-    const snaps = lopsidedBasket()
-    const result = buildMentionShare(snaps, { competitors: RIVALS })
-    expect(result.breakdown.snapshotsTotal + result.branded.snapshotsTotal).toBe(snaps.length)
-    expect(result.breakdown.snapshotsTotal).toBe(32)
-    expect(result.branded.snapshotsTotal).toBe(20)
-    // Project mentions partition too: 1 non-brand + 20 branded = the 21 in the run.
-    expect(result.breakdown.projectMentionSnapshots + result.branded.projectMentionSnapshots).toBe(21)
   })
 
   it('a partially-classified basket never folds the unclassified rows into the competitive figure', () => {
@@ -415,15 +414,6 @@ describe('buildMentionShare — branded vs non-brand are never pooled', () => {
     expect(result.description).toContain('Non-brand queries are tracked')
     expect(result.breakdown.snapshotsTotal).toBe(1)
     expect(result.breakdown.snapshotsWithAnswerText).toBe(0)
-  })
-
-  it('the delta and description name the class, so a number is never read as the other one', () => {
-    const result = buildMentionShare(lopsidedBasket(), { competitors: RIVALS })
-    expect(result.delta).toBe('1 of 25 brand mentions · non-brand queries')
-    expect(result.description).toContain('on non-brand queries')
-    // 1 of 25 is 4 on the wire; the sentence prints it through the shared percent rule.
-    expect(result.description).toMatch(/^4\.0% of brand mentions on non-brand queries are you\. Top competitor: /)
-    expect(result.description).toContain('20 of 20 answers to queries that contain your name')
   })
 
   it('score is null (not 0) when a class had no brand mentions at all', () => {

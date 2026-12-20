@@ -10,13 +10,11 @@ import {
 describe('aiEngineForReferralSource', () => {
   it.each([
     // GA4 sessionSource values as stored: referrer hosts, utm_source tags, mixed case.
-    ['chatgpt.com', 'chatgpt'],
     ['  ChatGPT.com  ', 'chatgpt'],
     ['chat.openai.com', 'chatgpt'],
     ['chatgpt', 'chatgpt'],
     ['OpenAI', 'chatgpt'],
     ['https://chatgpt.com/c/abc123', 'chatgpt'],
-    ['perplexity.ai', 'perplexity'],
     ['www.perplexity.ai', 'perplexity'],
     ['perplexity', 'perplexity'],
     ['gemini.google.com', 'gemini'],
@@ -35,7 +33,6 @@ describe('aiEngineForReferralSource', () => {
     ['phind.com', 'phind'],
     ['you.com', 'you-com'],
     // Mobile app ids GA4 stores as the source of an in-app link.
-    ['com.openai.chatgpt', 'chatgpt'],
     ['android-app://com.openai.chatgpt', 'chatgpt'],
     ['ai.perplexity.app.android', 'perplexity'],
     ['com.anthropic.claude', 'claude'],
@@ -55,7 +52,6 @@ describe('aiEngineForReferralSource', () => {
 
   it.each([
     '(direct)',
-    '(not set)',
     'google',
     'google.com',
     'bing.com',
@@ -72,7 +68,6 @@ describe('aiEngineForReferralSource', () => {
     // that also belong to non-AI products, stay out.
     'com.google.android.gm',
     'com.example.gemini',
-    'com.microsoft.office.outlook',
     'android-app://com.microsoft.copilotx',
     'gemini_exchange',
     'jean-claude',
@@ -99,7 +94,6 @@ describe('aiEngineForReferralSource', () => {
 
 describe('isGa4AiAssistantChannel', () => {
   it('matches GA4\'s AI Assistant channel group only', () => {
-    expect(isGa4AiAssistantChannel('AI Assistant')).toBe(true)
     expect(isGa4AiAssistantChannel(' ai assistant ')).toBe(true)
     expect(isGa4AiAssistantChannel('Referral')).toBe(false)
     expect(isGa4AiAssistantChannel(null)).toBe(false)

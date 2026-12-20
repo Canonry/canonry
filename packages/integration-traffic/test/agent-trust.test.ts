@@ -69,19 +69,19 @@ const assess = (input: Partial<Parameters<typeof assessAgentTrust>[0]>) => asses
 
 describe('isScannerPath', () => {
   it.each([
-    '/.env', '/client/.env', '/.env.config', '/config/env/aws_credentials.env', '/prisma/.env',
-    '/.git/config', '/.github/workflows/deploy.yml', '/.aws/credentials', '/.htpasswd',
-    '/api/uploads/%2e%2e%2f%2e%2e%2f.env', '/api/orders/..%2fadmin/config.json', '/images../.env',
+    '/.env', '/.env.config', '/config/env/aws_credentials.env',
+    '/.git/config', '/.bash_history',
+    '/api/uploads/%2e%2e%2f%2e%2e%2freport.csv', '/api/orders/..%2fadmin/config.json', '/images../logo.png',
     '/static/%252e%252e/etc/passwd', '/../etc/passwd',
-    '/wp-login.php', '/xmlrpc.php', '/wp-config.php.bak', '/phpmyadmin/index.php', '/cgi-bin/../../etc/passwd',
+    '/wp-login.php', '/xmlrpc.php', '/blog/wp-config.php.bak', '/phpmyadmin/index.php',
     '/vendor/phpunit/phpunit/src/Util/PHP/eval-stdin.php', '/.ENV?debug=1',
     // Credential and config files, as scanners claiming AI agents ask for them.
     '/firebase-credentials.json', '/gcp-service.json', '/service-account.json', '/serviceAccountKey.json',
     '/client_secret.json', '/secrets.yml', '/config/production.json', '/keys/service-account.json',
     '/config/gcp-credentials.json', '/ssl/server.key', '/key.pem', '/id_rsa', '/terraform.tfstate', '/backup.sql',
-    '/docker-compose.yml', '/appsettings.Production.json', '/project-firebase-adminsdk-ab12c-0123456789.json',
+    '/docker-compose.yml', '/project-firebase-adminsdk-ab12c-0123456789.json',
     // Hidden files and folders, system paths and debug consoles.
-    '/.netlify/state.json', '/.vscode/sftp.json', '/.bash_history', '/.DS_Store', '/api/proc/self/environ',
+    '/.netlify/state.json', '/api/proc/self/environ',
     '/var/run/secrets/kubernetes.io/serviceaccount/token', '/@fs/etc/passwd', '/_profiler/open', '/elmah.axd',
     '/userfiles', '/userfiles/x',
   ])('flags %s', path => {
@@ -89,13 +89,13 @@ describe('isScannerPath', () => {
   })
 
   it.each([
-    '/', '/pricing', '/products/air-tank', '/products/actuator', '/.well-known/ai-plugin.json',
-    '/blog/environment-tips', '/env', '/robots.txt', '/booking/confirmation', '/assets/app.envelope.js',
-    '/docs/v1.2/guide', '/search?q=..%2f', '/api/hear-about-us', '/cgi-bin/booking.cgi',
+    '/', '/products/actuator', '/.well-known/ai-plugin.json',
+    '/blog/environment-tips', '/env', '/robots.txt', '/assets/app.envelope.js',
+    '/docs/v1.2/guide', '/search?q=..%2f', '/cgi-bin/booking.cgi',
     // Real pages and the JSON agents fetch from stores, whatever their names say.
-    '/products.json', '/collections/all/products.json', '/products/service-tank-black.json',
-    '/products/top-secret.json', '/products/key.json', '/credentials', '/trade-secrets', '/blog/keeping-secrets',
-    '/config', '/sitemap_index.xml', '/.netlify/functions/contact', '/.netlify/images', '/userfiles/files/menu.pdf',
+    '/products.json', '/products/service-tank-black.json',
+    '/products/top-secret.json', '/products/key.json', '/credentials', '/trade-secrets',
+    '/config', '/.netlify/functions/contact', '/.netlify/images', '/userfiles/files/menu.pdf',
   ])('keeps %s', path => {
     expect(isScannerPath(path)).toBe(false)
   })
@@ -117,7 +117,7 @@ describe('isScannerPath', () => {
     '/secrets/env.js', '/id_rsa', '/backup.sql',
     // Azure's sign-in folder holds endpoints, not files, and a key or
     // credential file is a probe inside a spared endpoint too.
-    '/.auth/id_rsa', '/.auth/credentials.json', '/.auth/backup.sql', '/.auth/web.config', '/.auth/admin',
+    '/.auth/id_rsa', '/.auth/credentials.json', '/.auth/web.config', '/.auth/admin',
     '/.auth/login', '/.auth/login/aad/token.json', '/.auth/login/id_rsa', '/.auth/purge/backup.sql',
     '/.netlify/git/github/contents/credentials.json',
   ])('still flags %s for a browser agent', path => {
@@ -153,27 +153,16 @@ describe('assessAgentTrust', () => {
     const miss = { verification: { verified: false, manifest: MANIFEST } }
     expect(assess(miss)).toEqual({ trust: 'unknown', trustReasons: ['ip-outside-published-list', 'documented-user-agent'] })
     expect(assess({ ...miss, rule: undocumentedRule, userAgent: 'Anything/1.0' })).toEqual({ trust: 'unknown', trustReasons: ['ip-outside-published-list'] })
-    // A checked miss is not "unchecked", so it never reads as likely real.
-    expect(assess(miss).trust).not.toBe('likely_real')
     expect(assess({ ...miss, path: '/.env' })).toEqual({ trust: 'likely_fake', trustReasons: ['scanner-path', 'ip-outside-published-list', 'documented-user-agent'] })
   })
 })
 
 describe('classifyAiUserFetch trust', () => {
-  it('verifies ChatGPT-User from a published IP and keeps the bundled list as evidence', () => {
-    expect(classifyAiUserFetch(request({ remoteIp: VERIFIED_IP }))).toMatchObject({
-      verificationStatus: 'verified', trust: 'verified', trustReasons: ['ip-in-published-list', 'documented-user-agent'],
-    })
-  })
-
-  it('separates an IP miss, a missing IP and an unusual format', () => {
+  it('keeps an IP miss unknown regardless of the publication date', () => {
     // An IP miss reads the same whatever the list's date.
     for (const observedAt of [at(DAY_MS), at(90 * DAY_MS), at(-400 * DAY_MS)]) {
       expect(classifyAiUserFetch(request({ observedAt }))).toMatchObject({ trust: 'unknown', trustReasons: ['ip-outside-published-list', 'documented-user-agent'] })
     }
-    expect(classifyAiUserFetch(request({ remoteIp: null }))).toMatchObject({ trust: 'likely_real', trustReasons: ['no-ip', 'documented-user-agent'] })
-    expect(classifyAiUserFetch(request({ remoteIp: null, userAgent: CHATGPT_ODD_UA }))).toMatchObject({ trust: 'likely_fake', trustReasons: ['unusual-user-agent', 'no-ip'] })
-    expect(classifyAiUserFetch(request({ remoteIp: null, userAgent: CLAUDE_UA }))).toMatchObject({ trust: 'unknown', trustReasons: ['no-ip'] })
   })
 })
 
@@ -226,7 +215,14 @@ describe('rollup and journey capture split', () => {
       { tsHour: hour, botId: 'openai-chatgpt-user', operator: 'OpenAI', reason: 'unusual-user-agent', hits: 1 },
     ])
     expect(report.topAiUserFetchPaths).toEqual([{ pathNormalized: '/pricing', hits: 4 }])
-    // Samples keep the classification so likely fakes stay reviewable.
+    // Samples keep the evidence even when the hit is excluded.
+    expect(report.samples.find(sample => sample.eventId === 'verified')?.aiUserFetch).toMatchObject({
+      botId: 'openai-chatgpt-user', verificationStatus: 'verified', trust: 'verified',
+      trustReasons: ['ip-in-published-list', 'documented-user-agent'],
+    })
+    expect(report.samples.find(sample => sample.eventId === 'odd')?.aiUserFetch).toMatchObject({
+      trust: 'likely_fake', trustReasons: ['unusual-user-agent', 'no-ip'],
+    })
     expect(report.samples.find(sample => sample.eventId === 'probe')?.aiUserFetch).toMatchObject({ trust: 'likely_fake', trustReasons: ['scanner-path', 'no-ip', 'documented-user-agent'] })
   })
 

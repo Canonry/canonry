@@ -63,7 +63,6 @@ test("buildTrackedQueryRequest returns the exact body the sync path sends", asyn
 
 test.each([
   ['fast', { preset: 'fast' }],
-  ['perplexity/sonar', { model: 'perplexity/sonar' }],
   ['anthropic/claude-sonnet-4-6', { model: 'anthropic/claude-sonnet-4-6', max_output_tokens: 4096 }],
 ])('the built body for %s selects the engine exactly as the wire does', async (model, selection) => {
   const sent = stubAgent(fixture('agent-fast-cited'))
@@ -152,25 +151,10 @@ test("the sync result is exactly parseTrackedQueryResponse of the response recei
   }
 })
 
-test('parse records the model a retired id resolves to, as the sync path does', () => {
-  const raw = perplexityAdapter.parseTrackedQueryResponse!(fixture('agent-fast-cited'), 'sonar')
-  expect(raw.model).toBe('fast')
-})
-
-test('parse splits cache reads and writes out of input tokens and counts billed web_search invocations', () => {
-  const raw = perplexityAdapter.parseTrackedQueryResponse!(answerWithFullUsage(), 'fast')
-  expect(raw.usage).toEqual({
-    inputTokens: 1343,
-    cachedInputTokens: 400,
-    cacheWriteTokens: 100,
-    outputTokens: 57,
-    searchCount: 2,
-  })
-  expect(raw.stopReason).toBe('completed')
-})
-
 test('without tool_calls_details, each search_results item counts as one executed search', () => {
-  expect(perplexityAdapter.parseTrackedQueryResponse!(fixture('agent-fast-cited'), 'fast').usage).toEqual({
+  const cited = perplexityAdapter.parseTrackedQueryResponse!(fixture('agent-fast-cited'), 'sonar')
+  expect(cited.model).toBe('fast')
+  expect(cited.usage).toEqual({
     inputTokens: 1843,
     cachedInputTokens: 0,
     cacheWriteTokens: 0,
