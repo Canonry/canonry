@@ -242,7 +242,7 @@ export function EvidenceDetailModal({
   }, [selectedKey, cacheKey, runId, location, loadingHistory, evidence.query, evidence.provider])
 
   // A refresh may rescore a check while its missing answer is in flight.
-  // Cache just the fetched snapshot. Always read the current row's assessment.
+  // Cache only the snapshot. A saved row can supersede it on refresh.
   const [fetched, setFetched] = useState<{ key: string; snapshot: ApiSnapshot } | null>(null)
   const latestRunId = evidence.sourceRunId ?? latestRun?.runId
   const latestLocation = latestRun?.location ?? evidence.location
@@ -260,7 +260,11 @@ export function EvidenceDetailModal({
     return () => { cancelled = true }
   }, [requestKey, latestRunId, evidence.query, evidence.provider, latestLocation, loaded])
 
-  const current = loaded && currentStatus === 'unmeasured' ? loaded : evidence
+  // When this provider missed the latest sweep, the timeline has no matched
+  // terms or identity. Its fetched answer supplies the complete assessment.
+  const historyOnly = !evidence.sourceSnapshotId && !evidence.sourceRunId
+  const current = loaded && (currentStatus === 'unmeasured' || (historyOnly && mentionDisplayStatus(loaded) !== 'unmeasured'))
+    ? loaded : evidence
   const resolvedStatus = mentionDisplayStatus(current)
   const latestTransition = mentionDisplayTransition(resolvedStatus, latestRun?.mentionTransition ?? latestRun?.visibilityTransition)
   const isViewingHistory = !!selectedRun

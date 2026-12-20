@@ -160,22 +160,25 @@ test('checks from one sweep keep separate answers by location', async () => {
   const [old, latest] = twoChecks()
   const places = ['Queens', 'Brooklyn']
   const row = {
-    ...savedAnswer(), sourceSnapshotId: null, sourceRunId: null, answerSnippet: '',
-    runHistory: [...places.map(location => ({ ...old, location })), { ...latest, location: 'Brooklyn' }],
+    ...savedAnswer(), sourceSnapshotId: null, sourceRunId: null, answerSnippet: '', answerMentioned: false, matchedTerms: [],
+    runHistory: [...places.map(location => ({ ...old, location })), { ...latest, location: 'Brooklyn', answerMentioned: false }],
   }
   onTestFinished(mockFetch(url => jsonResponse({
     snapshots: url.endsWith('/runs/run_new')
-      ? [pastAnswer(row, 'Brooklyn now requires appointments.', 'Brooklyn')]
+      ? [{ ...pastAnswer(row, 'Citypoint in Brooklyn now requires appointments.', 'Brooklyn'),
+          answerMentioned: false, mentionIdentity: 'wrong-subject', matchedTerms: ['Citypoint'] }]
       : places.map(place => pastAnswer(row, `Walk-ins welcome in ${place}.`, place)),
   })))
   const refresh = renderDrawer(row)
-  await screen.findByText('Brooklyn now requires appointments.')
-  // The current result now has an assessment. The previously fetched answer must not override it.
+  await screen.findByText(/in Brooklyn now requires appointments/)
+  expect(screen.getByText('Matched in answer')).toBeTruthy()
+  expect(screen.getByText(/The answer uses your name/)).toBeTruthy()
+  // A newer assessment of that same check replaces the fetched explanation.
   refresh({
-    ...row, answerSnippet: 'Brooklyn now requires appointments.', answerMentioned: false,
-    runHistory: [...row.runHistory.slice(0, -1), { ...latest, location: 'Brooklyn', answerMentioned: false, mentionTransition: 'not-mentioned', visibilityTransition: 'lost' }],
+    ...row, answerSnippet: 'Citypoint in Brooklyn now requires appointments.', answerMentioned: true,
+    runHistory: [...row.runHistory.slice(0, -1), { ...latest, location: 'Brooklyn', answerMentioned: true, mentionTransition: 'mentioned', visibilityTransition: 'lost' }],
   })
-  expect(screen.getByText('Your brand or domain was not mentioned in this answer')).toBeTruthy()
+  expect(screen.getByText('Your brand or domain is mentioned in this answer')).toBeTruthy()
   fireEvent.click(screen.getAllByRole('button', { name: /^Check Nov 5/ })[1]!)
   await screen.findByText('Walk-ins welcome in Brooklyn.')
   expect(screen.getByRole('button', { name: /Check .*Brooklyn/, pressed: true })).toBeTruthy()
