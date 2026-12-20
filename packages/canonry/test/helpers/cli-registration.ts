@@ -645,6 +645,17 @@ function checkReaders({ spec, source }: Analysis): number {
   const options = commandOptions(spec)
   let checked = 0
   const inputName = parameter.text
+  const carriers = new Set([inputName + '.values'])
+  if (run.body && ts.isBlock(run.body)) {
+    for (const step of run.body.statements) {
+      if (!ts.isVariableStatement(step) || !(step.declarationList.flags & ts.NodeFlags.Const)) continue
+      for (const decl of step.declarationList.declarations) {
+        if (ts.isIdentifier(decl.name) && decl.initializer && carriers.has(unwrap(decl.initializer).getText())) {
+          carriers.add(decl.name.text)
+        }
+      }
+    }
+  }
   function visit(node: ts.Node): void {
     node.forEachChild(visit)
     if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression)) return
@@ -653,8 +664,8 @@ function checkReaders({ spec, source }: Analysis): number {
     if (!type) return
     const [arg, key] = node.arguments
     if (!arg || !key || !ts.isStringLiteral(key)) return
-    const expected = inputName + (helper.startsWith('get') ? '.values' : '')
-    if (arg.getText() !== expected) return
+    const receiver = unwrap(arg).getText()
+    assert.ok(helper.startsWith('get') ? carriers.has(receiver) : receiver === inputName, location(sf, node) + ' unsupported option input ' + receiver)
     const imported = sf.statements.some(stmt => {
       if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier)
         || stmt.moduleSpecifier.text !== '../cli-command-helpers.js') return false
