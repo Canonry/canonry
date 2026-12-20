@@ -674,6 +674,11 @@ function unsupportedAdvancedResponse(query: VisibilityReportQuery, active: NonNu
   })
 }
 
+function firstMeasuredOnPage(db: DatabaseClient, page: readonly { id: string }[]) {
+  const incomplete = incompleteMeasurementRuns(db, page.map(row => row.id))
+  return page.find(row => !incomplete.has(row.id))
+}
+
 function completedVisibilityRuns(
   db: DatabaseClient,
   projectId: string,
@@ -699,16 +704,13 @@ function completedVisibilityRuns(
     return db.select().from(runs).where(eligible).orderBy(...order).limit(VISIBILITY_REPORT_MAX_RUNS).all()
   }
 
-  // An overview needs only the latest measured pair. Prefer the active
-  // revision chain, then fall back to older v2 evidence. Find the predecessor
-  // in chronological order so a material revision still breaks comparison.
+  // Prefer the active revision chain, then fall back to older v2 evidence.
   const candidates = db.select({ id: runs.id, version: runs.measurementPlanVersionId }).from(runs)
     .where(and(eligible, isNotNull(runs.measurementManifest))).orderBy(...order).all()
   function firstMeasured(rows: typeof candidates) {
     for (let start = 0; start < rows.length;) {
       const page = rows.slice(start, start + (start === 0 ? 1 : 16))
-      const incomplete = incompleteMeasurementRuns(db, page.map(row => row.id))
-      const match = page.find(row => !incomplete.has(row.id))
+      const match = firstMeasuredOnPage(db, page)
       if (match) return match
       start += page.length
     }
@@ -718,35 +720,48 @@ function completedVisibilityRuns(
   const compatible = (row: typeof candidates[number]) => row.version !== null && overview.comparable.has(row.version)
   const current = firstMeasured(v2.filter(compatible)) ?? firstMeasured(v2.filter(row => !compatible(row)))
   if (!current) return []
-  const previous = firstMeasured(candidates.slice(candidates.indexOf(current) + 1))
-  const ids = previous ? [current.id, previous.id] : [current.id]
-  return db.select().from(runs).where(and(eligible, inArray(runs.id, ids))).orderBy(...order).all()
+  return db.select().from(runs).where(and(eligible, eq(runs.id, current.id))).all()
 }
 
 /**
- * The eligible whole-project sweep immediately before `selected`. Unlike the
- * report's run list, it ignores the date window, run pin, and revision: a
- * change compares against the sweep that actually came before, which can
- * predate the charted window.
+ * A report compares with the immediately preceding sweep, even before its
+ * chart window. Overview and change webhooks share the preceding measured
+ * sweep, within the overview's optional window. Both keep revision breaks.
  */
 function previousEligibleVisibilityRun(
   db: DatabaseClient,
   projectId: string,
-  planless: boolean,
   selected: Pick<typeof runs.$inferSelect, 'id' | 'createdAt'>,
+  overview?: Pick<VisibilityReportQuery, 'from'>,
 ) {
-  return db.select().from(runs).where(and(
+  const eligible = and(
     eq(runs.projectId, projectId),
     eq(runs.kind, RunKinds['answer-visibility']),
     inArray(runs.status, [RunStatuses.completed, RunStatuses.partial]),
     notProbeRun(),
-    planless ? isNull(runs.measurementPlanVersionId) : isNotNull(runs.measurementPlanVersionId),
+    isNotNull(runs.measurementPlanVersionId),
     notScopedRun(),
-    or(
-      lt(runs.createdAt, selected.createdAt),
-      and(eq(runs.createdAt, selected.createdAt), lt(runs.id, selected.id)),
-    ),
-  )).orderBy(desc(runs.createdAt), desc(runs.id)).limit(1).get()
+    overview?.from === undefined ? undefined : gte(runs.createdAt, overview.from),
+  )
+  const earlier = (cursor: typeof selected) => or(
+    lt(runs.createdAt, cursor.createdAt),
+    and(eq(runs.createdAt, cursor.createdAt), lt(runs.id, cursor.id)),
+  )
+  const order = [desc(runs.createdAt), desc(runs.id)]
+  if (!overview) return db.select().from(runs).where(and(eligible, earlier(selected))).orderBy(...order).limit(1).get()
+
+  // Check only the nearest sweep first. Page past gaps without loading
+  // answer bodies or walking the project's full history on every webhook.
+  let cursor = selected
+  for (;;) {
+    const size = cursor === selected ? 1 : 16
+    const page = db.select({ id: runs.id, createdAt: runs.createdAt }).from(runs)
+      .where(and(eligible, isNotNull(runs.measurementManifest), earlier(cursor))).orderBy(...order).limit(size).all()
+    const match = firstMeasuredOnPage(db, page)
+    if (match) return db.select().from(runs).where(and(eligible, eq(runs.id, match.id))).get()
+    if (page.length < size) return undefined
+    cursor = page[page.length - 1]!
+  }
 }
 
 /**
@@ -917,7 +932,7 @@ function advancedReaderInput(
     // first), so it needs no predecessor read.
     if (!includePrevious || selectedSource === undefined || isScopedRun(selectedSource.run)) return null
     return readPreviousSweep(() => {
-      const predecessor = overview ? sourceRuns[1] : previousEligibleVisibilityRun(db, projectId, false, selectedSource.run)
+      const predecessor = previousEligibleVisibilityRun(db, projectId, selectedSource.run, options.overview ? query : undefined)
       if (predecessor === undefined) return null
       const loaded = candidates.find(candidate => candidate.id === predecessor.id)
       if (loaded !== undefined) return { run: loaded }

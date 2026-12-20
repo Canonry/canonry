@@ -22,7 +22,7 @@ import {
   runs,
   type DatabaseClient,
 } from '@canonry/canonry-db'
-import { apiRoutes } from '../src/index.js'
+import { apiRoutes, readAdvancedSignalTransitions } from '../src/index.js'
 import { measurementPlanV2Fixture, publishPlanV2, seedPlanV2Sweep } from './measurement-plan-v2-fixture.js'
 
 /**
@@ -705,6 +705,12 @@ describe('What changed: Advanced projects', () => {
     })
     expect(summary.queryCounts).toEqual({ totalQueries: 2, citedQueries: 0, citationNotMeasuredQueries: 0 })
     expect(summary.visibilitySummary).toMatchObject({ label: 'Citation Coverage', value: '0%' })
+    // Webhooks pin the completed sweep and must see the same prior check.
+    expect(readAdvancedSignalTransitions(db, PROJECT_ID, 'run_2')).toMatchObject({
+      state: 'available', previousRunId: 'run_1',
+      mention: [{ queryId: 'q-nearby', provider: 'openai', from: 'mentioned', to: 'not-mentioned' }],
+      citation: [{ queryId: 'q-nearby', provider: 'openai', from: 'cited', to: 'not-cited' }],
+    })
   })
 
   it('counts each Property\'s gained mention and gained citation from the same transitions the change webhooks send', async () => {
