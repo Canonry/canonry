@@ -210,10 +210,22 @@ function update(statement, target) {
 // Dafny checks the actual arguments, including the run index stored for the
 // next tick. The history proof starts after projecting one nonempty query.
 function streakUpdate(fn) {
-  const loops = fn.body.statements.filter(ts.isForOfStatement)
-  assert.equal(loops.length, 2)
-  const [runs, output] = loops
+  assert.deepEqual(fn.parameters.map(p => name(p.name)), ['runs', 'threshold'])
+  assert.ok(!fn.parameters[0].initializer && name(fn.parameters[1].initializer) === 'PERSISTENT_GAP_THRESHOLD')
+  const statements = fn.body.statements
+  assert.equal(statements.length, 6)
+  const [early, map, runs, list, output, end] = statements
+  assert.ok(ts.isIfStatement(early) && !early.elseStatement && ts.isReturnStatement(early.thenStatement))
+  const conditionNode = early.expression
+  assert.ok(ts.isBinaryExpression(conditionNode) && field(conditionNode.left, 'runs') === 'length')
+  const op = conditionNode.operatorToken.getText()
+  assert.ok(['<', '<=', '>', '>='].includes(op) && name(conditionNode.right) === 'threshold')
+  const emptyArray = node => ts.isArrayLiteralExpression(node) && node.elements.length === 0
+  assert.ok(emptyArray(early.thenStatement.expression))
+  assert.equal(declaration(map)[0], 'queries')
   emptyMap(fn, 'queries', runs)
+  const [target, initList] = declaration(list)
+  assert.ok(target === 'result' && emptyArray(initList) && ts.isReturnStatement(end) && name(end.expression) === target)
   function fields(iteration) {
     assert.ok(ts.isForOfStatement(iteration) && ts.isBlock(iteration.statement) && !iteration.awaitModifier)
     const [bound] = iteration.initializer.declarations
@@ -299,6 +311,9 @@ function streakUpdate(fn) {
   return `function InitialGap(): GapHistory { GapHistory(${values.get('lastMeasured')}, ${values.get('streak')}) }
 function RecordRun(current: GapHistory, index: nat, observed: Option<bool>): GapHistory {
   if observed.None? then current else GapHistory(${timestamp}, nextGapStreak(${args.join(', ')}))
+}
+function PublishGap(state: GapHistory, size: nat, threshold: int): Option<int> {
+  if size ${op} threshold then None else terminalGap(state.lastMeasured, state.streak, size, threshold)
 }`
 }
 

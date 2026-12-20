@@ -2,23 +2,10 @@ import { detectFirstCitations, detectGains, detectProviderPickups, detectRegress
 import { describe, expect, it } from 'vitest'
 import { detectCompetitorGains, detectCompetitorLosses } from '../src/competitor-changes.js'
 import { detectPersistentGaps } from '../src/persistent-gaps.js'
-import type { PersistentGap, RunData, Snapshot } from '../src/types.js'
+import type { RunData, Snapshot } from '../src/types.js'
 
 function run(runId: string, snapshots: Snapshot[] = []): RunData {
   return { runId, projectId: 'p', completedAt: '2026-01-01T00:00:00Z', snapshots }
-}
-
-// A failed call writes no row. A sourceless engine writes a row with cited=null.
-// Neither is a measured miss. Enumerate both to keep those failure modes distinct.
-const outcomes = ['missing', null, false, true] as const
-type Outcome = typeof outcomes[number]
-
-function histories(length: number): Outcome[][] {
-  let rows: Outcome[][] = [[]]
-  for (let i = 0; i < length; i++) {
-    rows = rows.flatMap(row => outcomes.map(next => [...row, next]))
-  }
-  return rows
 }
 
 describe('citation transitions require measured evidence', () => {
@@ -99,31 +86,6 @@ describe('citation transitions require measured evidence', () => {
 })
 
 describe('persistent gaps', () => {
-  it('counts exactly the trailing measured misses in all five-sweep histories', () => {
-    const runs = Array.from({ length: 5 }, (_, i) => run(`r${i}`))
-    const gaps: PersistentGap[] = []
-    for (const history of histories(runs.length)) {
-      const query = `roof coating ${JSON.stringify(history)}`
-      for (const [i, outcome] of history.entries()) {
-        if (outcome === 'missing') continue
-        const { snapshots } = runs[i]
-        snapshots.push({ query, provider: 'local', cited: null })
-        if (outcome !== null) snapshots.push({ query, provider: 'gemini', cited: false })
-        if (outcome === true) snapshots.push({ query, provider: 'openai', cited: true })
-      }
-
-      const stop = history.slice().reverse().findIndex(outcome => outcome !== false)
-      const streak = stop === -1 ? history.length : stop
-      if (streak >= 3) gaps.push({ query, streak, threshold: 3 })
-    }
-
-    // Batching histories gives them different first-seen runs. Order is
-    // covered separately, so compare the exact multiset of qualifying gaps.
-    const byQuery = (a: PersistentGap, b: PersistentGap) => a.query.localeCompare(b.query)
-    expect(detectPersistentGaps(runs).sort(byQuery)).toEqual(gaps.sort(byQuery))
-    expect(detectPersistentGaps(runs, 4).sort(byQuery)).toEqual(gaps.filter(g => g.streak >= 4).map(g => ({ ...g, threshold: 4 })))
-  })
-
   it('requires three sweeps by default and honors an explicit two-sweep threshold', () => {
     const miss = { query: 'roof coating', provider: 'gemini', cited: false }
     const runs = [run('r1', [miss]), run('r2', [miss])]

@@ -157,6 +157,93 @@ lemma ConsecutiveRuns(runs: seq<seq<Option<bool>>>, threshold: int)
   }
 }
 
+// Relate independent per-query histories to the shared map in the outer
+// traversal. Every run occupies a slot even when a query has no answers.
+datatype GapRow = GapRow(query: string, cited: Option<bool>)
+
+function FoldGapRows(states: map<string, GapHistory>, index: nat, rows: seq<GapRow>): map<string, GapHistory>
+  decreases |rows|
+{
+  if |rows| == 0 then states else
+  var prior := FoldGapRows(states, index, rows[..|rows|-1]);
+  var row := rows[|rows|-1];
+  var state := if row.query in prior then prior[row.query] else InitialGap();
+  if row.query == "" then prior else prior[row.query := RecordRun(state, index, row.cited)]
+}
+
+function GapMap(runs: seq<seq<GapRow>>): map<string, GapHistory>
+  decreases |runs|
+{
+  if |runs| == 0 then map[] else FoldGapRows(GapMap(runs[..|runs|-1]), |runs|-1, runs[|runs|-1])
+}
+
+function AnswersOf(rows: seq<GapRow>, q: string): seq<Option<bool>>
+  decreases |rows|
+{
+  if |rows| == 0 then [] else
+  var row := rows[|rows|-1];
+  AnswersOf(rows[..|rows|-1], q) + (if row.query == q then [row.cited] else [])
+}
+
+function ProjectGaps(runs: seq<seq<GapRow>>, q: string): seq<seq<Option<bool>>>
+  decreases |runs|
+{
+  if |runs| == 0 then [] else
+  ProjectGaps(runs[..|runs|-1], q) + [AnswersOf(runs[|runs|-1], q)]
+}
+
+function GapAt(m: map<string, GapHistory>, q: string): GapHistory {
+  if q in m then m[q] else InitialGap()
+}
+
+lemma AppendGapRow(state: GapHistory, index: nat, answers: seq<Option<bool>>, answer: Option<bool>)
+  ensures AddRun(state, index, answers + [answer]) == RecordRun(AddRun(state, index, answers), index, answer)
+{
+  assert (answers + [answer])[..|answers|] == answers;
+}
+
+lemma GapRows(states: map<string, GapHistory>, index: nat, rows: seq<GapRow>, q: string)
+  ensures q != "" ==>
+    GapAt(FoldGapRows(states, index, rows), q) == AddRun(GapAt(states, q), index, AnswersOf(rows, q))
+  ensures q == "" && q !in states ==> q !in FoldGapRows(states, index, rows)
+  decreases |rows|
+{
+  if |rows| > 0 {
+    var prefix := rows[..|rows|-1];
+    GapRows(states, index, prefix, q);
+    var row := rows[|rows|-1];
+    var prior := FoldGapRows(states, index, prefix);
+    var after := FoldGapRows(states, index, rows);
+    if row.query == q && q != "" {
+      assert GapAt(after, q) == RecordRun(GapAt(prior, q), index, row.cited);
+      assert AnswersOf(rows, q) == AnswersOf(prefix, q) + [row.cited];
+      AppendGapRow(GapAt(states, q), index, AnswersOf(prefix, q), row.cited);
+    } else if q != "" {
+      assert GapAt(after, q) == GapAt(prior, q);
+      assert AnswersOf(rows, q) == AnswersOf(prefix, q);
+    }
+  }
+}
+
+lemma GapPublication(runs: seq<seq<GapRow>>, q: string, threshold: int)
+  ensures |ProjectGaps(runs, q)| == |runs|
+  ensures q == "" ==> q !in GapMap(runs)
+  ensures q != "" ==> GapAt(GapMap(runs), q) == RunHistory(ProjectGaps(runs, q))
+  ensures threshold > 0 ==>
+    (if q in GapMap(runs) then PublishGap(GapMap(runs)[q], |runs|, threshold) else None) ==
+    (var n := MissSuffix(ProjectGaps(runs, q)); if q != "" && n >= threshold then Some(n) else None)
+  decreases |runs|
+{
+  var history := ProjectGaps(runs, q);
+  if |runs| > 0 {
+    var prior := runs[..|runs|-1];
+    GapPublication(prior, q, threshold);
+    GapRows(GapMap(prior), |prior|, runs[|runs|-1], q);
+    assert history[..|history|-1] == ProjectGaps(prior, q);
+  }
+  ConsecutiveRuns(history, threshold);
+}
+
 // For a fixed query/provider/location key, merge either signal independently.
 // The first row is stored verbatim. A later unmeasured answer cannot erase
 // evidence, and two spellings of the same query cannot double its vote.

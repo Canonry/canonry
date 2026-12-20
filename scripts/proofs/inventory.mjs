@@ -46,6 +46,7 @@ register([
   { file: 'packages/contracts/src/query-counts.ts', name: 'summarizeObservedQueryCounts' },
   { file: 'packages/contracts/src/query-counts.ts', name: 'summarizeObservedQueryCountsByClass' },
   { file: 'packages/intelligence/src/run-history.ts', name: 'buildRunHistory' },
+  { file: 'packages/intelligence/src/persistent-gaps.ts', name: 'detectPersistentGaps' },
 ], 'history')
 
 function describe(tree, file) {

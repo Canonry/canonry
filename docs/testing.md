@@ -125,7 +125,9 @@ The [history lemmas](../scripts/proofs/aggregation.dfy) use induction over
 arbitrary sequences of normalized answers and runs, including empty sequences,
 duplicates, missing measurements and unrelated queries. They connect production
 loops to citation rollups, coverage, competitor-only gaps and consecutive
-misses. The citation fold distinguishes an empty input from an unmeasured
+misses. For a positive integer gap threshold the published streak matches
+the trailing measured misses for each nonempty query, including when
+other queries fill an otherwise missing run. The citation fold distinguishes an empty input from an unmeasured
 one and proves that any hit wins, followed by a measured miss, for every
 finite ordering. The lemmas assume typed observations, standard maps, correct grouping and
 one visit per row. The reductions check distinct key counts, empty and
@@ -137,13 +139,14 @@ The [transition proofs](../scripts/proofs/transitions.dfy) fold every prior
 answer at both query and provider granularity. They check each current row's
 gain, loss, first citation, pickup, last URL and deduplication update. Location
 must match at both run and snapshot level. A citation moving between
-markets stays present, and the API reports one change per query and provider.
+applied locations in one run stays present. Project insights report each change
+once per query and provider. These keys do not identify plan market memberships.
 Keys assume standard JSON tuple encoding. The regression fixture exercises real strings containing colons.
 
 The [competitor proofs](../scripts/proofs/rivals.dfy) require a tracked rival,
 an observed query at the same location on both sides, and source evidence
-on only one side. A prior rival citation in any market vetoes a gain.
-Each query and rival appear once across all matching markets, in either
+on only one side. A prior rival citation at any applied location vetoes a gain.
+Each query and rival appear once across all matching locations within a run, in either
 direction. JS insertion order stays a runtime check.
 
 The [movement proofs](../scripts/proofs/movement.dfy) compare the gained
