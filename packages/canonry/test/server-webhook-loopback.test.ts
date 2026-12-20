@@ -55,6 +55,7 @@ async function startServer() {
   cleanup.push(() => fs.rmSync(dir, { recursive: true, force: true }))
   const database = path.join(dir, 'data.db')
   const db = createTestDatabase(database)
+  cleanup.push(() => { db.$client.close() })
   const projectId = crypto.randomUUID()
   db.insert(projects).values({
     id: projectId, name: 'local', displayName: 'Local', canonicalDomain: 'local.example',

@@ -64,6 +64,7 @@ function setup(options: { trigger?: 'manual' | 'scheduled'; kind?: 'gsc-sync' | 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-gsc-outcome-test-'))
   onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
   const db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  onTestFinished(() => { db.$client.close() })
   db.insert(projects).values({
     id: 'proj_gsc', name: 'harborline', displayName: 'Harborline', canonicalDomain: DOMAIN,
     country: 'US', language: 'en', createdAt: NOW, updatedAt: NOW,

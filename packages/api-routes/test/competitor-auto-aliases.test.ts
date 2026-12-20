@@ -1,11 +1,13 @@
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
 import { and, eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, onTestFinished } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { auditLog, competitors, marketCompetitorNames, measurementPlans, measurementPlanVersions, projects, queries, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
 import {
   canonicalMeasurementPlanV2Json,
+  CitationStates,
   competitorLandscapeResponseSchema,
   measurementPlanV2Schema,
   type AnchoredAnswerSpan,
@@ -35,16 +37,27 @@ async function startApp(anchors?: (provider: string, rawResponse: string | null)
   await app.ready()
 }
 
-beforeEach(async () => {
+let sharedApp: ReturnType<typeof Fastify>
+beforeAll(async () => {
   db = createTestDatabase()
+  await startApp()
+  sharedApp = app
+})
+useSharedRouteFixture(() => ({ app: sharedApp, db }))
+
+beforeEach(() => {
+  app = sharedApp
   namesChanged = []
   rescans = []
 })
 
-afterEach(async () => {
-  await app.close()
-  db.$client.close()
-})
+function useCustomHost() {
+  onTestFinished(async () => {
+    const custom = app
+    app = sharedApp
+    if (custom !== sharedApp) await custom.close()
+  })
+}
 
 async function createProject(): Promise<string> {
   const res = await app.inject({
@@ -73,14 +86,13 @@ function seedSweeps(projectId: string, sweeps: SeededAnswer[][], opts: { created
     const runId = crypto.randomUUID()
     const at = opts.createdAt?.(index) ?? `2026-09-${String(index + 1).padStart(2, '0')}T00:00:00.000Z`
     db.insert(runs).values({ id: runId, projectId, kind: 'answer-visibility', status: 'completed', trigger: 'scheduled', createdAt: at, finishedAt: at }).run()
-    db.transaction((tx) => {
-      for (const entry of answers) {
-        tx.insert(querySnapshots).values({
-          id: crypto.randomUUID(), runId, queryId, provider: 'gemini', citationState: 'not-cited', answerMentioned: false,
-          answerText: entry.text, citedDomains: entry.cited, rawResponse: entry.rawResponse ?? null, createdAt: at,
-        }).run()
-      }
-    })
+    // Stay under SQLite's parameter limit for the 6,000-snapshot cap case.
+    for (let offset = 0; offset < answers.length; offset += 400) {
+      db.insert(querySnapshots).values(answers.slice(offset, offset + 400).map(entry => ({
+        id: crypto.randomUUID(), runId, queryId, provider: 'gemini', citationState: CitationStates['not-cited'], answerMentioned: false,
+        answerText: entry.text, citedDomains: entry.cited, rawResponse: entry.rawResponse ?? null, createdAt: at,
+      }))).run()
+    }
   })
 }
 
@@ -111,7 +123,6 @@ const block = (domain: string, aliases: string[], action: 'block' | 'unblock' = 
 
 describe('GET and POST /projects/:name/competitor-auto-aliases', () => {
   it('previews without writing, then applies once, audits as the system and stays idempotent', async () => {
-    await startApp()
     const projectId = await createProject()
     track(projectId, 'spoketuneworks.example')
     seedTuneSpoke(projectId)
@@ -168,6 +179,7 @@ describe('GET and POST /projects/:name/competitor-auto-aliases', () => {
 
   it('reads provider citation structures through the host reader', async () => {
     const readerCalls: string[] = []
+    useCustomHost()
     await startApp((provider, rawResponse) => {
       readerCalls.push(provider)
       return rawResponse === 'anchored'
@@ -188,7 +200,6 @@ describe('GET and POST /projects/:name/competitor-auto-aliases', () => {
   })
 
   it('counts the runs of one multi-location sweep as one sweep', async () => {
-    await startApp()
     const projectId = await createProject()
     track(projectId, 'spoketuneworks.example')
     // Three locations of one sweep share the moment it started.
@@ -200,7 +211,6 @@ describe('GET and POST /projects/:name/competitor-auto-aliases', () => {
   })
 
   it('does not count an answer that writes the name only inside a curated alias as naming it', async () => {
-    await startApp()
     const projectId = await createProject()
     track(projectId, 'spoketuneworks.example')
     // Per sweep: one answer pairs "TuneSpoke" with its site, two write only
@@ -220,7 +230,6 @@ describe('GET and POST /projects/:name/competitor-auto-aliases', () => {
   })
 
   it('stops at the snapshot cap inside a run instead of reading the run whole', async () => {
-    await startApp()
     const projectId = await createProject()
     track(projectId, 'spoketuneworks.example')
     seedSweeps(projectId, [
@@ -235,6 +244,7 @@ describe('GET and POST /projects/:name/competitor-auto-aliases', () => {
 
   it('applies through the host\'s per-project pass when it provides one', async () => {
     const hostCalls: string[] = []
+    useCustomHost()
     app = Fastify()
     app.register(apiRoutes, {
       db,
@@ -258,7 +268,6 @@ describe('GET and POST /projects/:name/competitor-auto-aliases', () => {
   })
 
   it('applies one pass at a time per project: a concurrent apply waits and finds nothing left to change', async () => {
-    await startApp()
     const projectId = await createProject()
     track(projectId, 'spoketuneworks.example')
     seedTuneSpoke(projectId)
@@ -270,7 +279,6 @@ describe('GET and POST /projects/:name/competitor-auto-aliases', () => {
   })
 
   it('returns 404 for an unknown project', async () => {
-    await startApp()
     const res = await app.inject({ method: 'GET', url: '/api/v1/projects/nobody/competitor-auto-aliases' })
     expect(res.statusCode).toBe(404)
   })
@@ -278,7 +286,6 @@ describe('GET and POST /projects/:name/competitor-auto-aliases', () => {
 
 describe('auto names in the competitor matchers', () => {
   it('credits an answer that names a competitor only by its auto name, and stops once the name is blocked', async () => {
-    await startApp()
     const projectId = await createProject()
     track(projectId, 'spoketuneworks.example')
     seedTuneSpoke(projectId)
@@ -303,7 +310,6 @@ describe('auto names in the competitor matchers', () => {
 
 describe('POST /projects/:name/competitors/:domain/aliases/block and unblock', () => {
   it('removes a stored auto name, keeps it out of detection, and releases it on unblock', async () => {
-    await startApp()
     const projectId = await createProject()
     track(projectId, 'spoketuneworks.example')
     seedTuneSpoke(projectId)
@@ -331,7 +337,6 @@ describe('POST /projects/:name/competitors/:domain/aliases/block and unblock', (
   })
 
   it('refuses a curated alias, an unknown competitor and an empty name', async () => {
-    await startApp()
     const projectId = await createProject()
     track(projectId, 'qvx.example', { aliases: ['QVX'] })
     const curated = await block('qvx.example', ['qvx'])
@@ -345,7 +350,6 @@ describe('POST /projects/:name/competitors/:domain/aliases/block and unblock', (
 
 describe('curated identity wins over auto names', () => {
   async function withAutoTuneSpoke(): Promise<string> {
-    await startApp()
     const projectId = await createProject()
     track(projectId, 'spoketuneworks.example')
     track(projectId, 'rimdoctor.example')
@@ -490,7 +494,6 @@ describe('a competitor an Advanced market pins without tracking it project-wide'
   }
 
   it('learns its names from that market\'s answers only, stores them for that market, and never tracks it project-wide', async () => {
-    await startApp()
     const projectId = await createProject()
     seedMarketSweeps(projectId, seedMarkets(projectId))
     expect((await landscape('north')).pinned.find(row => row.domain === 'spoketuneworks.example')).toMatchObject({ mentionCount: 0 })
@@ -513,7 +516,6 @@ describe('a competitor an Advanced market pins without tracking it project-wide'
   })
 
   it('does not count a north answer that writes the name only inside the pin\'s plan alias as naming it', async () => {
-    await startApp()
     const projectId = await createProject()
     const GARAGE_ANSWER: SeededAnswer = { text: 'Riders swear by TuneSpoke Garage for wheel truing.', cited: [] }
     const versionId = seedMarkets(projectId, { north: [{ ...SPOKE_PIN, aliases: ['TuneSpoke Garage'] }] })
@@ -529,7 +531,6 @@ describe('a competitor an Advanced market pins without tracking it project-wide'
   })
 
   it('blocks and unblocks a learned market name like a project competitor\'s', async () => {
-    await startApp()
     const projectId = await createProject()
     seedMarketSweeps(projectId, seedMarkets(projectId))
     await detect('POST')
@@ -562,7 +563,6 @@ describe('a competitor an Advanced market pins without tracking it project-wide'
     const QUIET_VOX_PIN: PinInput = { stableKey: 'qvx', label: 'Quiet Vox', domain: 'qvx.example', aliases: ['TuneSpoke'] }
 
     it('never learns the name for the market competitor, so one answer never counts for both', async () => {
-      await startApp()
       const projectId = await createProject()
       track(projectId, 'qvx.example')
       const versionId = seedMarkets(projectId, { north: [QUIET_VOX_PIN, SPOKE_PIN] })
@@ -577,7 +577,6 @@ describe('a competitor an Advanced market pins without tracking it project-wide'
     })
 
     it('stops reading a name stored before the pin listed it, and detection removes it', async () => {
-      await startApp()
       const projectId = await createProject()
       track(projectId, 'qvx.example')
       const versionId = seedMarkets(projectId, { north: [QUIET_VOX_PIN, SPOKE_PIN] })
@@ -600,7 +599,6 @@ describe('a competitor an Advanced market pins without tracking it project-wide'
     const QUIET_VOX_PIN: PinInput = { stableKey: 'qvx', label: 'Quiet Vox', domain: 'qvx.example', aliases: ['TuneSpoke'] }
 
     it('keeps the name out while a superseded revision a run was measured under still pins it', async () => {
-      await startApp()
       const projectId = await createProject()
       track(projectId, 'spoketuneworks.example')
       seedTuneSpoke(projectId)
@@ -632,7 +630,6 @@ describe('a competitor an Advanced market pins without tracking it project-wide'
     })
 
     it('drops the stored name on the next competitor write, as a curated alias would', async () => {
-      await startApp()
       const projectId = await createProject()
       track(projectId, 'spoketuneworks.example')
       track(projectId, 'rimdoctor.example')
@@ -655,7 +652,6 @@ describe('a competitor an Advanced market pins without tracking it project-wide'
   })
 
   it('keeps applying learned names to the runs whose own revision pins the competitor after a newer revision drops the pin', async () => {
-    await startApp()
     const projectId = await createProject()
     const rev1 = seedMarkets(projectId)
     seedMarketSweeps(projectId, rev1)

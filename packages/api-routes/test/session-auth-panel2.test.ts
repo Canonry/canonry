@@ -105,7 +105,8 @@ afterEach(async () => {
 
 test('one direct caller spends one budget across missing, malformed and changing forwarded headers', async () => {
   // Every name differs so only the per-caller limit can be reached.
-  const from = '203.0.113.7'
+  // Same socket behind an undeclared proxy, including a bystander's valid forwarded IP.
+  const from = '10.0.0.2'
   for (let i = 0; i < 30; i++) {
     const res = await attempt({
       name: `nobody-${i}`, password: 'a-wrong-guess', from,
@@ -114,7 +115,7 @@ test('one direct caller spends one budget across missing, malformed and changing
     expect([res.statusCode, res.json().error.code], `attempt ${i + 1}`).toEqual([401, 'AUTH_REQUIRED'])
   }
   const valid = { name: 'owner', password: ADMIN_PASSWORD }
-  for (const headers of [{}, { forwardedFor: 'totally-made-up' }, { forwardedFor: '10.0.0.240' }]) {
+  for (const headers of [{}, { forwardedFor: 'totally-made-up' }, { forwardedFor: '10.0.0.240' }, { forwardedFor: '198.51.100.4' }]) {
     const limited = await attempt({ ...valid, from, ...headers })
     expect([limited.statusCode, limited.json().error.code]).toEqual([429, 'QUOTA_EXCEEDED'])
   }
@@ -143,7 +144,7 @@ test('each source exhausts its own account allowance without locking out the own
     }
     // A correct password cannot release the source early. It must work
     // elsewhere, even when the same account is targeted from many sources.
-    for (const password of ['a-wrong-guess', ADMIN_PASSWORD]) {
+    for (const password of ['a-wrong-guess', 'another-wrong-guess', ADMIN_PASSWORD]) {
       const blocked = await attempt({ name, password, from })
       expect([blocked.statusCode, blocked.json().error.code], from).toEqual([429, 'QUOTA_EXCEEDED'])
     }

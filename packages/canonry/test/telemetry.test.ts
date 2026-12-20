@@ -874,12 +874,21 @@ describe('telemetry', () => {
   // ── JobRunner outer-catch telemetry ─────────────────────────────────
 
   describe('JobRunner fatal failure telemetry', () => {
+    let database: ReturnType<typeof createTestDatabase> | undefined
+    afterEach(() => {
+      database?.$client.close()
+      database = undefined
+    })
+    function runnerDatabase() {
+      database = createTestDatabase(path.join(tmpDir, 'test.db'))
+      return database
+    }
+
     it('emits run.aborted with reason=no_provider when no providers configured (not run.completed=failed)', async () => {
       const { saveConfig } = await import('../src/config.js')
       saveConfig(makeConfig({ anonymousId: crypto.randomUUID() }))
 
-      const dbPath = path.join(os.tmpdir(), `canonry-jr-test-${crypto.randomUUID()}`, 'test.db')
-      const db = createTestDatabase(dbPath)
+      const db = runnerDatabase()
 
       const projectId = crypto.randomUUID()
       const runId = crypto.randomUUID()
@@ -963,8 +972,7 @@ describe('telemetry', () => {
       const { saveConfig } = await import('../src/config.js')
       saveConfig(makeConfig({ anonymousId: crypto.randomUUID() }))
 
-      const dbPath = path.join(os.tmpdir(), `canonry-jr-test-${crypto.randomUUID()}`, 'test.db')
-      const db = createTestDatabase(dbPath)
+      const db = runnerDatabase()
 
       const realProjectId = crypto.randomUUID()
       const runId = crypto.randomUUID()
@@ -1027,8 +1035,7 @@ describe('telemetry', () => {
       const { saveConfig } = await import('../src/config.js')
       saveConfig(makeConfig({ anonymousId: crypto.randomUUID() }))
 
-      const dbPath = path.join(os.tmpdir(), `canonry-jr-test-${crypto.randomUUID()}`, 'test.db')
-      const db = createTestDatabase(dbPath)
+      const db = runnerDatabase()
 
       // Run with a non-existent runId — triggers the "Run X not found" path.
       const ghostRunId = crypto.randomUUID()

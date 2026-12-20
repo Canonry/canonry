@@ -3,7 +3,9 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as ts from 'typescript/ast'
 import { describe, expect, it } from 'vitest'
-import { parseSourceFile } from '../../../test-setup/typescript.js'
+import { useSourceParser } from '../../../test-setup/typescript.js'
+
+const parseSourceFile = useSourceParser()
 
 /**
  * EVERY ERROR A COMMAND THROWS SAYS WHOSE MISTAKE IT IS.

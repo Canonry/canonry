@@ -107,6 +107,7 @@ function tempDatabase(prefix: string) {
   onTestFinished(() => fs.rmSync(dir, { recursive: true, force: true }))
   const file = path.join(dir, 'test.db')
   const db = createTestDatabase(file)
+  onTestFinished(() => { db.$client.close() })
   return { db, file }
 }
 

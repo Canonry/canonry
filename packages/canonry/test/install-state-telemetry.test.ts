@@ -54,6 +54,7 @@ function tempDb(): DatabaseClient {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-install-state-'))
   onTestFinished(() => fs.rmSync(dir, { recursive: true, force: true }))
   const db = createTestDatabase(path.join(dir, 'test.db'))
+  onTestFinished(() => { db.$client.close() })
   return db
 }
 

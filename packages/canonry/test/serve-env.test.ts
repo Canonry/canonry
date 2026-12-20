@@ -8,6 +8,9 @@ import { projects, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { RunKinds, RunStatuses, RunTriggers, type RunStatus, type RunTrigger } from '@canonry/canonry-contracts'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import type { CanonryConfig } from '../src/config.js'
+import { useServeListenerCleanup } from './helpers/serve-listeners.js'
+
+useServeListenerCleanup()
 
 const native = vi.hoisted(() => {
   type Server = Awaited<ReturnType<typeof import('../src/server.js').createServer>>
@@ -200,15 +203,11 @@ async function startNative(input: {
   native.databases.length = 0
   native.binds.length = 0
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-serve-native-'))
-  const oldTerm = new Set(process.listeners('SIGTERM'))
-  const oldInt = new Set(process.listeners('SIGINT'))
   onTestFinished(async () => {
     try {
       for (const app of native.apps) await app.close()
     } finally {
       for (const db of native.databases) db.$client.close()
-      for (const listener of process.listeners('SIGTERM')) if (!oldTerm.has(listener)) process.removeListener('SIGTERM', listener)
-      for (const listener of process.listeners('SIGINT')) if (!oldInt.has(listener)) process.removeListener('SIGINT', listener)
       vi.restoreAllMocks()
       vi.unstubAllEnvs()
       fs.rmSync(dir, { recursive: true, force: true })

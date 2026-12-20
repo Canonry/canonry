@@ -77,7 +77,7 @@ const NODE_APPS = ['api', 'mcp-gateway'] as const
  * process state between files (see test-setup/vitest-defaults.ts).
  *
  * Vitest keeps module mocks across the files of a shared worker, so a file
- * that calls `vi.mock` or `vi.doMock` still gets a fresh process: a project
+ * that calls `vi.mock` or `vi.doMock` needs a fresh module graph: a project
  * with such files runs as `<name>:shared` and `<name>:isolated`. Select both
  * with `--project '<name>:*'`.
  *
@@ -107,6 +107,7 @@ const SHARED_WORKER_PROJECTS: ReadonlySet<string> = new Set([
   'integration-typesafe',
   'integration-vercel',
   'integration-web-analytics',
+  'integration-webflow',
   'integration-wordpress',
   'integration-wordpress-traffic',
   'intelligence',
@@ -119,6 +120,7 @@ const SHARED_WORKER_PROJECTS: ReadonlySet<string> = new Set([
   'provider-openai',
   'provider-perplexity',
   'api',
+  'mcp-gateway',
 ])
 
 // `dir` scopes discovery while letting Node projects share Vite's transforms.
@@ -136,9 +138,13 @@ function nodeProjects(name: string, root: string) {
   if (!SHARED_WORKER_PROJECTS.has(name)) return [{ test: { ...base, name } }]
   const mocking = isolatedTests(dir)
   if (mocking.length === 0) return [{ test: { ...base, name, isolate: false } }]
+  // The upload tests substitute guarded fetch at import time. A fresh VM
+  // graph preserves that boundary. Native module mocks still use forks.
+  const vm = name === 'api-routes' && mocking.every(file =>
+    file === 'test/webflow.test.ts' || file === 'test/webflow-authorization.test.ts')
   return [
     { test: { ...base, name: `${name}:shared`, isolate: false, exclude: [...configDefaults.exclude, ...mocking] } },
-    { test: { ...base, name: `${name}:isolated`, include: mocking } },
+    { test: { ...base, name: `${name}:isolated`, include: mocking, pool: vm ? 'vmForks' as const : 'forks' as const } },
   ]
 }
 

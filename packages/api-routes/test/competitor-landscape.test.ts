@@ -1,7 +1,8 @@
 import crypto from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import Fastify from 'fastify'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, onTestFinished } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   auditLog,
@@ -34,7 +35,7 @@ const NOW = '2026-08-20T12:00:00.000Z'
 let db: DatabaseClient
 let app: ReturnType<typeof Fastify>
 
-beforeEach(async () => {
+beforeAll(async () => {
   db = createTestDatabase()
   db.insert(projects).values({
     id: 'project_northwind',
@@ -176,10 +177,7 @@ beforeEach(async () => {
   await app.ready()
 })
 
-afterEach(async () => {
-  await app.close()
-  db.$client.close()
-})
+useSharedRouteFixture(() => ({ app, db }))
 
 describe('GET /projects/:name/analytics/competitors', () => {
   it('withholds competitive shares for a mention-conditioned answer selection, including every model group', async () => {
@@ -1488,8 +1486,13 @@ describe('GET /projects/:name/analytics/competitors', () => {
       id: 'model-writer-key', name: 'Model writer', keyHash: hashApiKey(writeKey), keyPrefix: writeKey.slice(0, 9),
       scopes: ['write'], projectId: 'project_northwind', createdAt: NOW,
     }).run()
-    await app.close()
+    const shared = app
     app = Fastify()
+    onTestFinished(async () => {
+      const secured = app
+      app = shared
+      await secured.close()
+    })
     app.register(apiRoutes, { db })
     await app.ready()
     const before = {

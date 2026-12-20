@@ -1,4 +1,6 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as google from '@canonry/canonry-integration-google'
+import * as analytics from '@canonry/canonry-integration-google-analytics'
 import { AGENT_PROVIDER_IDS } from '@canonry/canonry-contracts'
 import { GA_AUTH_CHECKS } from '../src/doctor/checks/ga-auth.js'
 import { PROVIDERS_CHECKS } from '../src/doctor/checks/providers.js'
@@ -10,22 +12,12 @@ const verifyConnectionMock = vi.fn()
 const verifyConnectionWithTokenMock = vi.fn()
 const refreshAccessTokenMock = vi.fn()
 
-vi.mock('@canonry/canonry-integration-google-analytics', async () => {
-  const actual = await vi.importActual<typeof import('@canonry/canonry-integration-google-analytics')>('@canonry/canonry-integration-google-analytics')
-  return {
-    ...actual,
-    verifyConnection: (...args: unknown[]) => verifyConnectionMock(...args),
-    verifyConnectionWithToken: (...args: unknown[]) => verifyConnectionWithTokenMock(...args),
-  }
+beforeAll(() => {
+  vi.spyOn(analytics, 'verifyConnection').mockImplementation((...args) => verifyConnectionMock(...args))
+  vi.spyOn(analytics, 'verifyConnectionWithToken').mockImplementation((...args) => verifyConnectionWithTokenMock(...args))
+  vi.spyOn(google, 'refreshAccessToken').mockImplementation((...args) => refreshAccessTokenMock(...args))
 })
-
-vi.mock('@canonry/canonry-integration-google', async () => {
-  const actual = await vi.importActual<typeof import('@canonry/canonry-integration-google')>('@canonry/canonry-integration-google')
-  return {
-    ...actual,
-    refreshAccessToken: (...args: unknown[]) => refreshAccessTokenMock(...args),
-  }
-})
+afterAll(() => { vi.restoreAllMocks() })
 
 const project: ProjectInfo = {
   id: 'p1',

@@ -1,6 +1,7 @@
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
-import { beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
+import * as sitemapClient from '../src/measurement-sitemap-fetch.js'
 import { useSharedRouteFixture } from './route-fixture.js'
 import { eq } from 'drizzle-orm'
 import { createTestDatabase } from '../../db/test/fixture.js'
@@ -22,11 +23,12 @@ import { measurementDiscoveryIdentity } from '../src/measurement-discovery-v2.js
 // The route reaches the network through this module. Mocking it keeps the
 // happy paths off a socket while leaving the real, hardened implementation
 // available to the egress test below.
+const realSitemap = sitemapClient.fetchMeasurementSitemap
 const fetchSitemap = vi.fn()
-vi.mock('../src/measurement-sitemap-fetch.js', async () => {
-  const actual = await vi.importActual<typeof import('../src/measurement-sitemap-fetch.js')>('../src/measurement-sitemap-fetch.js')
-  return { ...actual, fetchMeasurementSitemap: (...args: unknown[]) => fetchSitemap(...args) }
+beforeAll(() => {
+  vi.spyOn(sitemapClient, 'fetchMeasurementSitemap').mockImplementation((...args) => fetchSitemap(...args))
 })
+afterAll(() => { vi.restoreAllMocks() })
 
 const NOW = '2026-08-01T00:00:00.000Z'
 const HOST = 'northstar.example'
@@ -318,8 +320,7 @@ describe('import', () => {
   })
 
   test('refuses to dereference an internal URL', async () => {
-    const actual = await vi.importActual<typeof import('../src/measurement-sitemap-fetch.js')>('../src/measurement-sitemap-fetch.js')
-    fetchSitemap.mockImplementation(actual.fetchMeasurementSitemap)
+    fetchSitemap.mockImplementation(realSitemap)
 
     const response = await importSitemap({ sitemapUrl: 'http://169.254.169.254/latest/meta-data', rule: RULE })
     expect(response.statusCode).toBe(400)

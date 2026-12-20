@@ -93,6 +93,7 @@ function createFixture(queryCount: number) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-activation-telemetry-'))
   onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
   const db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  onTestFinished(() => { db.$client.close() })
 
   const now = new Date().toISOString()
   const projectId = crypto.randomUUID()

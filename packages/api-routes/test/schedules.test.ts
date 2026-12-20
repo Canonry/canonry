@@ -1,10 +1,8 @@
-import { describe, it, beforeEach, afterEach, expect, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import path from 'node:path'
-import os from 'node:os'
 import Fastify from 'fastify'
 import { and, eq } from 'drizzle-orm'
+import { useSharedRouteFixture } from './route-fixture.js'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { apiKeys, auditLog, createClient, integrationSchedules, projects, schedules, trafficSources } from '@canonry/canonry-db'
 import { SchedulableRunKinds, TrafficSourceStatuses, TrafficSourceTypes, type SchedulableRunKind } from '@canonry/canonry-contracts'
@@ -14,7 +12,6 @@ import { hashApiKey } from '../src/auth.js'
 interface Harness {
   app: ReturnType<typeof Fastify>
   db: ReturnType<typeof createClient>
-  tmpDir: string
   projectId: string
   trafficSourceId: string
   otherProjectId: string
@@ -22,9 +19,7 @@ interface Harness {
 }
 
 async function buildHarness(onScheduleUpdated?: (action: 'upsert' | 'delete', projectId: string, kind: SchedulableRunKind) => void, authenticate = false): Promise<Harness> {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'schedules-test-'))
-  const dbPath = path.join(tmpDir, 'test.db')
-  const db = createTestDatabase(dbPath)
+  const db = createTestDatabase()
 
   const now = new Date().toISOString()
   const projectId = crypto.randomUUID()
@@ -105,18 +100,17 @@ async function buildHarness(onScheduleUpdated?: (action: 'upsert' | 'delete', pr
   app.register(apiRoutes, { db, skipAuth: !authenticate, onScheduleUpdated })
   await app.ready()
 
-  return { app, db, tmpDir, projectId, trafficSourceId, otherProjectId, otherTrafficSourceId }
+  return { app, db, projectId, trafficSourceId, otherProjectId, otherTrafficSourceId }
 }
 
 async function teardown(harness: Harness) {
-  await harness.app.close()
-  fs.rmSync(harness.tmpDir, { recursive: true, force: true })
+  try { await harness.app.close() } finally { harness.db.$client.close() }
 }
 
 describe('schedule per-kind invariants', () => {
   let harness: Harness
-  beforeEach(async () => { harness = await buildHarness() })
-  afterEach(async () => { await teardown(harness) })
+  beforeAll(async () => { harness = await buildHarness() })
+  useSharedRouteFixture(() => harness)
 
   it('lists schedules with a successful empty result and keeps projects isolated', async () => {
     const emptyRes = await harness.app.inject({
@@ -244,15 +238,15 @@ describe('schedule per-kind invariants', () => {
   })
 
   it('returns the final version persisted by the scheduler callback', async () => {
-    await teardown(harness)
     const callbackDb: { current?: Harness['db'] } = {}
     const schedulerUpdatedAt = '2099-01-01T00:00:00.000Z'
     const nextRunAt = '2099-01-02T06:00:00.000Z'
-    harness = await buildHarness((action, projectId, kind) => {
+    const harness = await buildHarness((action, projectId, kind) => {
       if (action !== 'upsert') return
       callbackDb.current!.update(schedules).set({ updatedAt: schedulerUpdatedAt, nextRunAt })
         .where(and(eq(schedules.projectId, projectId), eq(schedules.kind, kind))).run()
     })
+    onTestFinished(() => teardown(harness))
     callbackDb.current = harness.db
 
     const response = await harness.app.inject({
@@ -582,11 +576,11 @@ describe('schedule per-kind invariants', () => {
 describe('crons the scheduler cannot run', () => {
   let harness: Harness
   let registered: SchedulableRunKind[]
-  beforeEach(async () => {
-    registered = []
+  beforeAll(async () => {
     harness = await buildHarness((_action, _projectId, kind) => { registered.push(kind) })
   })
-  afterEach(async () => { await teardown(harness) })
+  useSharedRouteFixture(() => harness)
+  beforeEach(() => { registered = [] })
 
   const matchStep = 'Change a field so some time matches: the scheduler runs a cron only on days that match both its day of month and its day of week, and only at times that exist in its timezone.'
   const formatStep = 'Separate its five fields with single spaces, and write each as `*`, a number, a range (`1-5`) or a list (`1,15`), with a step only after `*` or a range (`*/15`), on dates that exist.'
@@ -634,8 +628,8 @@ describe('crons the scheduler cannot run', () => {
 
 describe('site-audit schedule checks', () => {
   let harness: Harness
-  beforeEach(async () => { harness = await buildHarness() })
-  afterEach(async () => { await teardown(harness) })
+  beforeAll(async () => { harness = await buildHarness() })
+  useSharedRouteFixture(() => harness)
 
   const put = (payload: Record<string, unknown>) => harness.app.inject({ method: 'PUT', url: '/api/v1/projects/site-a/schedule', payload })
   const get = async () => JSON.parse((await harness.app.inject({ method: 'GET', url: '/api/v1/projects/site-a/schedule?kind=site-audit' })).payload)
@@ -686,8 +680,8 @@ describe('site-audit schedule checks', () => {
 
 describe('apply preserves traffic-sync schedules', () => {
   let harness: Harness
-  beforeEach(async () => { harness = await buildHarness() })
-  afterEach(async () => { await teardown(harness) })
+  beforeAll(async () => { harness = await buildHarness() })
+  useSharedRouteFixture(() => harness)
 
   async function seedBothSchedules() {
     // 1. Create the answer-visibility schedule via the public route.
@@ -785,12 +779,13 @@ describe('apply preserves traffic-sync schedules', () => {
 describe('native calendar schedule persistence', () => {
   let harness: Harness
   const recurrence = { everyDays: 14, startDate: '2026-09-23', time: '00:00' }
-  beforeEach(async () => {
+  beforeAll(async () => { harness = await buildHarness() })
+  useSharedRouteFixture(() => harness)
+  beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date('2026-09-09T18:00:00Z'))
-    harness = await buildHarness()
   })
-  afterEach(async () => { await teardown(harness); vi.useRealTimers() })
+  afterEach(() => { vi.useRealTimers() })
 
   it.each([
     { timing: { preset: 'daily@9', timezone: 'America/New_York' }, cronExpr: '0 9 * * *', nextRunAt: '2026-09-10T13:00:00.000Z' },

@@ -125,6 +125,7 @@ describe('SessionRegistry proactive wake', () => {
 
   afterEach(() => {
     faux.unregister()
+    db.$client.close()
     fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
@@ -278,6 +279,7 @@ describe('prompt-only is not a kill switch', () => {
       }
     } finally {
       await app.close()
+      db.$client.close()
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }
   })

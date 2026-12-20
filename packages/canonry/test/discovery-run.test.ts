@@ -1,5 +1,6 @@
+import { captureTelemetryEvents } from './helpers/capture-telemetry.js'
 import crypto from 'node:crypto'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { createSchemaFixture } from '../../db/test/fixture.js'
 import {
   competitors,
@@ -14,9 +15,7 @@ import {
 } from '../src/discovery-run.js'
 import { nativeDiscoveryFixture } from './discovery-native-fixture.js'
 
-const trackEvent = vi.hoisted(() => vi.fn())
-vi.mock('../src/telemetry.js', () => ({ trackEvent }))
-beforeEach(() => trackEvent.mockReset())
+const trackEvent = captureTelemetryEvents()
 
 function setup(): { db: ReturnType<typeof createClient>; projectId: string; sessionId: string; runId: string } {
   const db = createSchemaFixture()

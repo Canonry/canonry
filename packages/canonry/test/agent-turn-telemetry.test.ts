@@ -1,3 +1,4 @@
+import { captureTelemetryEvents } from './helpers/capture-telemetry.js'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -18,13 +19,9 @@ import type { CanonryConfig } from '../src/config.js'
 // it ended, who started it, the model, and the model calls, tool calls,
 // tokens and cost the turn's own responses reported.
 
-const telemetry = vi.hoisted(() => ({ trackEvent: vi.fn() }))
-vi.mock('../src/telemetry.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../src/telemetry.js')>()),
-  trackEvent: telemetry.trackEvent,
-}))
+const trackEvent = captureTelemetryEvents()
 
-const turnEvents = () => telemetry.trackEvent.mock.calls.filter(([event]) => event === 'feature.completed')
+const turnEvents = () => trackEvent.mock.calls.filter(([event]) => event === 'feature.completed')
 
 /** USD per million tokens, so a turn on this model has a known price. */
 const PRICE = { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 }
@@ -84,7 +81,6 @@ let scripted: ReturnType<typeof scriptAnthropic>
 let config: CanonryConfig
 
 beforeEach(async () => {
-  telemetry.trackEvent.mockReset()
   // A frozen clock: every turn here takes no time.
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2026-10-09T12:00:00.000Z'))
@@ -110,6 +106,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await app?.close()
   scripted.restore()
+  if (db?.$client.open) db.$client.close()
   vi.useRealTimers()
   fs.rmSync(directory, { recursive: true, force: true })
 })

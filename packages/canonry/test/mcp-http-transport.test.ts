@@ -7,7 +7,7 @@ import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/cli
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { apiKeys, oauthClients, users, type DatabaseClient } from '@canonry/canonry-db'
 import { createUserSession, USER_SESSION_COOKIE_NAME } from '@canonry/canonry-api-routes'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { ApiClient } from '../src/client.js'
 import * as clientModule from '../src/client.js'
@@ -281,6 +281,21 @@ function plainReadTool(tool: CanonryMcpTool): boolean {
     && (tool.tier !== 'webflow' || toolOperationAccess(tool) === OperationAccesses.stored)
 }
 
+it('accepts explicit research consent without granting unrelated mutations', async () => {
+  const built = await buildServer(true)
+  onTestFinished(built.cleanup)
+  const token = await mintAccessToken(built, { scope: 'read research.run offline_access' })
+  const tools = await toolsFor(built, '/api/v1/mcp', token)
+  expect(built.sessionKeys()).toEqual([{ scopes: ['read', 'research.run'], revokedAt: null }])
+  expect(tools).toContain('canonry_research_run_start')
+  expect(tools).toContain('canonry_research_batch_start')
+  expect(tools).not.toContain('canonry_measurement_query_template_upsert')
+  const storedTools = await toolsFor(built, '/api/v1/mcp/readonly', token)
+  expect(storedTools).not.toContain('canonry_research_run_start')
+  expect(storedTools).not.toContain('canonry_research_batch_start')
+  expect(built.sessionKeys().at(-1)).toEqual({ scopes: ['read'], revokedAt: null })
+})
+
 describe('MCP over OAuth', () => {
   let built: Built
 
@@ -407,42 +422,34 @@ describe('MCP over OAuth', () => {
     expect(result.result?.structuredContent, response.body).toMatchObject({ ok: expect.any(Boolean), checks: expect.any(Array) })
   })
 
-  it('accepts explicit research consent without granting unrelated mutations', async () => {
-    await built.cleanup()
-    built = await buildServer(true)
-    const token = await mintAccessToken(built, { scope: 'read research.run offline_access' })
-    const first = await initRequest(built, token)
-    expect(first.statusCode).toBe(200)
-    expect(built.sessionKeys()).toEqual([{ scopes: ['read', 'research.run'], revokedAt: null }])
-    const tools = await toolsFor(built, '/api/v1/mcp', token)
-    expect(tools).toContain('canonry_research_run_start')
-    expect(tools).toContain('canonry_research_batch_start')
-    expect(tools).not.toContain('canonry_measurement_query_template_upsert')
-    const storedTools = await toolsFor(built, '/api/v1/mcp/readonly', token)
-    expect(storedTools).not.toContain('canonry_research_run_start')
-    expect(storedTools).not.toContain('canonry_research_batch_start')
-    expect(built.sessionKeys().at(-1)).toEqual({ scopes: ['read'], revokedAt: null })
-  })
-
-  it.each([
-    { method: 'POST', payload: { jsonrpc: '2.0', id: 1, method: 'tools/list' } },
-    { method: 'POST', payload: { ...INIT, params: {} } },
-    { method: 'GET', payload: undefined },
-    { method: 'DELETE', payload: undefined },
-  ])('does not mint an OAuth session key for an invalid opening request ($method)', async ({ method, payload }) => {
+  it('mints one OAuth key after invalid opening attempts and revokes it on session close', async () => {
     const token = await mintAccessToken(built)
-    const response = await request(built, {
-      method,
-      url: '/api/v1/mcp',
-      headers: { authorization: `Bearer ${token}`, accept: MCP_ACCEPT },
-      payload,
-    })
-    expect(response.statusCode).toBe(400)
-    expect(built.sessionKeys()).toEqual([])
-    // A failed opening attempt must not poison a later valid initialization.
+    for (const [method, payload] of [
+      ['POST', { jsonrpc: '2.0', id: 1, method: 'tools/list' }],
+      ['POST', { ...INIT, params: {} }],
+      ['GET', undefined],
+      ['DELETE', undefined],
+    ] as const) {
+      const response = await request(built, {
+        method, url: '/api/v1/mcp', headers: { authorization: `Bearer ${token}`, accept: MCP_ACCEPT }, payload,
+      })
+      expect(response.statusCode, method).toBe(400)
+      expect(response.json(), method).toMatchObject({ error: { code: -32000 } })
+      expect(built.sessionKeys(), method).toEqual([])
+    }
+
     const valid = await initRequest(built, token)
     expect(valid.statusCode).toBe(200)
+    const sessionId = valid.headers['mcp-session-id']!
+    expect(sessionId).toBeTruthy()
     expect(built.sessionKeys()).toEqual([{ scopes: ['read'], revokedAt: null }])
+
+    // Client DELETE bypasses server shutdown. The ephemeral key must die here.
+    await request(built, {
+      method: 'DELETE', url: '/api/v1/mcp',
+      headers: { authorization: `Bearer ${token}`, accept: MCP_ACCEPT, 'mcp-session-id': sessionId },
+    })
+    expect(built.sessionKeys()).toEqual([{ scopes: ['read'], revokedAt: expect.any(String) }])
   })
 
   it('revokes the temporary OAuth key when the transport refuses initialization', async () => {
@@ -458,94 +465,27 @@ describe('MCP over OAuth', () => {
     expect(built.sessionKeys().filter(key => key.revokedAt === null)).toEqual([])
   })
 
-  it('reports MCP availability without opening a session', async () => {
-    const res = await request(built, { method: 'GET', url: '/health' })
-    expect(res.statusCode).toBe(200)
-    expect(res.json()).toMatchObject({ mcp: { status: 'available' } })
+  it('reports availability and one canonical OAuth audience on every public segment without opening sessions', async () => {
+    const health = await request(built, { method: 'GET', url: '/health' })
+    expect(health.statusCode).toBe(200)
+    expect(health.json()).toMatchObject({ mcp: { status: 'available' } })
+    for (const segment of ['/mcp', '/mcp/readonly', '/mcp/x/gsc/readonly']) {
+      const url = `/api/v1${segment}`
+      const metadata = `/.well-known/oauth-protected-resource${url}`
+      const unauthenticated = await request(built, { method: 'POST', url, headers: { accept: MCP_ACCEPT }, payload: INIT })
+      expect(unauthenticated.statusCode, url).toBe(401)
+      expect(unauthenticated.json(), url).toMatchObject({ error: { code: 'AUTH_REQUIRED' } })
+      expect(unauthenticated.headers['www-authenticate']).toContain('Bearer')
+      expect(unauthenticated.headers['www-authenticate']).toContain(metadata)
+      const res = await request(built, { method: 'GET', url: metadata })
+      expect(res.statusCode, url).toBe(200)
+      expect(res.json()).toEqual({
+        resource: 'https://instance.example.com/api/v1/mcp',
+        authorization_servers: ['https://instance.example.com'],
+        bearer_methods_supported: ['header'],
+      })
+    }
     expect(built.sessionKeys()).toEqual([])
-  })
-
-  it.each(['/mcp', '/mcp/readonly', '/mcp/x/gsc/readonly'])('discovers the canonical OAuth audience for %s', async (segment) => {
-    const unauthenticated = await request(built, { method: 'POST', url: `/api/v1${segment}`, headers: { accept: MCP_ACCEPT }, payload: INIT })
-    expect(unauthenticated.statusCode).toBe(401)
-    expect(unauthenticated.headers['www-authenticate']).toContain('Bearer')
-    expect(unauthenticated.headers['www-authenticate']).toContain(`/.well-known/oauth-protected-resource/api/v1${segment}`)
-    const res = await request(built, { method: 'GET', url: `/.well-known/oauth-protected-resource/api/v1${segment}` })
-    expect(res.statusCode).toBe(200)
-    expect(res.json()).toEqual({
-      resource: 'https://instance.example.com/api/v1/mcp',
-      authorization_servers: ['https://instance.example.com'],
-      bearer_methods_supported: ['header'],
-    })
-  })
-
-  it('a read-scoped token from an ADMIN cannot mint an api key', async () => {
-    // The escalation this closes. The token used to carry the person's ROLE
-    // scopes and was accepted on every REST route, so an admin approving a
-    // `scope=read` connector handed it full admin — enough to mint a root
-    // cnry_* key through POST /api/v1/keys and keep it after revocation.
-    const token = await mintAccessToken(built, { role: 'admin', scope: 'read' })
-    const res = await request(built, {
-      method: 'POST',
-      url: '/api/v1/keys',
-      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-      payload: { name: 'pwned' },
-    })
-    expect(res.statusCode).toBeGreaterThanOrEqual(400)
-  })
-
-  it('an OAuth token cannot authenticate general REST routes', async () => {
-    // Confinement, checked independently of scope: the token is minted for the
-    // MCP resource and must not authenticate the wider REST surface at all.
-    const token = await mintAccessToken(built, { role: 'admin', scope: 'read' })
-    const rest = await request(built, {
-      method: 'GET',
-      url: '/api/v1/projects',
-      headers: { authorization: `Bearer ${token}` },
-    })
-    expect(rest.statusCode).toBe(401)
-
-    const mcp = await request(built, {
-      method: 'POST',
-      url: '/api/v1/mcp',
-      headers: { authorization: `Bearer ${token}`, accept: MCP_ACCEPT, 'content-type': 'application/json' },
-      payload: INIT,
-    })
-    expect(mcp.statusCode).toBeLessThan(400)
-  })
-
-  it('mints an ephemeral key for an OAuth session and REVOKES it on close', async () => {
-    // Two defects in one test. The tool call re-enters over HTTP, where an
-    // OAuth token is deliberately refused, so without a session-scoped api key
-    // every tool call fails while initialize and tools/list look healthy.
-    // And a client-initiated DELETE closes the transport directly, bypassing
-    // the close() path — so revoking only there leaked a live credential on
-    // every well-behaved client that ended its own session.
-    const token = await mintAccessToken(built)
-    const init = await request(built, {
-      method: 'POST',
-      url: '/api/v1/mcp',
-      headers: { authorization: `Bearer ${token}`, accept: MCP_ACCEPT, 'content-type': 'application/json' },
-      payload: INIT,
-    })
-    expect(init.statusCode).toBe(200)
-    const sessionId = init.headers['mcp-session-id']!
-    expect(sessionId).toBeTruthy()
-
-    const live = built.sessionKeys()
-    expect(live.length).toBe(1)
-    expect(live[0]!.revokedAt).toBeNull()
-    // Exactly the authority already resolved for the caller, never more.
-    expect(live[0]!.scopes).toEqual(['read'])
-
-    await request(built, {
-      method: 'DELETE',
-      url: '/api/v1/mcp',
-      headers: { authorization: `Bearer ${token}`, accept: MCP_ACCEPT, 'mcp-session-id': sessionId },
-    })
-
-    const after = built.sessionKeys()
-    expect(after[0]!.revokedAt).not.toBeNull()
   })
 
   it('an operator can list clients and revoking one kills its live tokens', async () => {
@@ -971,14 +911,9 @@ describe('MCP over Streamable HTTP', () => {
     expect(stolen.statusCode).toBe(404)
   })
 
-
-  it.each([
-    ['/api/v1/mcp', false], ['/api/v1/mcp', true],
-    ['/api/v1/mcp/readonly', false], ['/api/v1/mcp/readonly', true],
-  ] as const)('exposes the entire permitted catalog at %s (read-only key: %s)', async (url, readOnlyKey) => {
-    const tools = await toolsFor(built, url, readOnlyKey ? built.readOnlyKey : built.wildcardKey)
-    const readOnly = readOnlyKey || url.endsWith('/readonly')
-    const expected = canonryMcpTools.filter(tool => !tool.requiresOperator && !tool.requiresConnectionProfile && (url.endsWith('/readonly')
+  function expectCatalog(tools: string[], readOnlyKey: boolean, storedOnly: boolean) {
+    const readOnly = readOnlyKey || storedOnly
+    const expected = canonryMcpTools.filter(tool => !tool.requiresOperator && !tool.requiresConnectionProfile && (storedOnly
       ? toolOperationAccess(tool) === OperationAccesses.stored && (!readOnlyKey || plainReadTool(tool))
       : !readOnly || plainReadTool(tool))).map(tool => tool.name)
     expect(tools).toEqual([...expected, 'canonry_help'])
@@ -996,10 +931,25 @@ describe('MCP over Streamable HTTP', () => {
     expect(tools.includes('canonry_memory_list')).toBe(!readOnlyKey)
     expect(tools.includes('canonry_research_batch_start')).toBe(!readOnly)
     expect(tools).not.toContain('canonry_load_toolkit')
+  }
+
+  it('preserves read key limits on both ordinary and stored-only catalogs', async () => {
+    expectCatalog(await toolsFor(built, '/api/v1/mcp', built.readOnlyKey), true, false)
+    expectCatalog(await toolsFor(built, '/api/v1/mcp/readonly', built.readOnlyKey), true, true)
   })
 
-  it('exposes the authorized read tools to an OAuth reader', async () => {
+  it('confines an admin read grant to MCP, including when attempting to mint a REST key', async () => {
     const token = await mintAccessToken(built, { role: 'admin', scope: 'read' })
+    for (const route of [
+      { method: 'GET', url: '/api/v1/projects' },
+      { method: 'POST', url: '/api/v1/keys', payload: { name: 'escalation-attempt' } },
+    ]) {
+      const denied = await request(built, { ...route, headers: { authorization: `Bearer ${token}` } })
+      expect(denied.statusCode, route.url).toBe(401)
+      expect(denied.json(), route.url).toMatchObject({ error: { code: 'AUTH_INVALID' } })
+      const allowed = await request(built, { ...route, headers: { authorization: `Bearer ${built.wildcardKey}` } })
+      expect(allowed.statusCode, route.url).toBe(200)
+    }
     const tools = await toolsFor(built, '/api/v1/mcp', token)
     const expected = canonryMcpTools.filter(tool => plainReadTool(tool) && !tool.requiresOperator).map(tool => tool.name)
     expect(tools).toEqual([...expected, 'canonry_help'])
@@ -1007,17 +957,9 @@ describe('MCP over Streamable HTTP', () => {
     expect(tools).not.toContain('canonry_measurement_plan_diff_preview')
   })
 
-  it('a /readonly endpoint narrows even a WILDCARD key', async () => {
-    // The safety property that makes a /readonly URL a guarantee rather than a
-    // naming convention: the path forces the read-only catalog regardless of
-    // how much authority the presented key carries.
+  it('narrows even a wildcard key to stored-only tools, one guide resource and no prompts', async () => {
     const full = await toolsFor(built, '/api/v1/mcp', built.wildcardKey)
-    const readOnly = await toolsFor(built, '/api/v1/mcp/readonly', built.wildcardKey)
-    expect(readOnly.length).toBeLessThan(full.length)
-    for (const name of readOnly) expect(full).toContain(name)
-  })
-
-  it('publishes an explicit stored-only inventory with one guide resource and no prompts', async () => {
+    expectCatalog(full, false, false)
     const url = '/api/v1/mcp/readonly'
     const initialized = await request(built, { method: 'POST', url,
       headers: { authorization: `Bearer ${built.wildcardKey}`, accept: MCP_ACCEPT }, payload: INIT })
@@ -1039,6 +981,9 @@ describe('MCP over Streamable HTTP', () => {
       expect(typeof tool.annotations.openWorldHint, tool.name).toBe('boolean')
     }
     const names = tools.map(tool => tool.name)
+    expectCatalog(names, false, true)
+    expect(names.length).toBeLessThan(full.length)
+    for (const name of names) expect(full).toContain(name)
     for (const name of ['canonry_doctor', 'canonry_gbp_accounts', 'canonry_gsc_sitemaps', 'canonry_gsc_properties', 'canonry_gsc_connect', 'canonry_gsc_set_property', 'canonry_ga_oauth_start', 'canonry_ga_connect', 'canonry_research_run_start', 'canonry_providers_reload', 'canonry_provider_settings_update', 'canonry_provider_disconnect', 'canonry_provider_test', 'canonry_load_toolkit']) {
       expect(names).not.toContain(name)
       expect((await rpc('tools/call', { name, arguments: {} })).error).toMatchObject({ code: -32602 })

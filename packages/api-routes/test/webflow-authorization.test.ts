@@ -1,6 +1,7 @@
 import Fastify, { type InjectOptions } from 'fastify'
 import { afterEach, expect, it, vi } from 'vitest'
-import { apiKeys, auditLog, createClient, migrate, projects, users } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, auditLog, projects, users } from '@canonry/canonry-db'
 import type { WebflowConnectionRecord } from '@canonry/canonry-contracts'
 import { hashApiKey } from '../src/auth.js'
 import { apiRoutes } from '../src/index.js'
@@ -41,9 +42,8 @@ afterEach(async () => {
 })
 
 async function setup(embedProjectTabs?: readonly string[]) {
-  const db = createClient(':memory:')
+  const db = createTestDatabase()
   cleanups.push(() => { db.$client.close() })
-  migrate(db)
   db.insert(projects).values({ id: 'site-id', name: 'site', displayName: 'Site', canonicalDomain: 'site.example.com',
     country: 'US', language: 'en', createdAt: at, updatedAt: at }).run()
   for (const [name, scopes] of Object.entries(authCases)) {

@@ -80,6 +80,7 @@ describe('createServer managed sweeps for Aero', () => {
       expect(captured[0]?.managedSweeps).toBe(expected)
     } finally {
       await app.close()
+      db.$client.close()
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }
   })

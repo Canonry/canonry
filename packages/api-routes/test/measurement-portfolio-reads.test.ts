@@ -2,7 +2,7 @@ import crypto from 'node:crypto'
 import { and, eq } from 'drizzle-orm'
 import fc from 'fast-check'
 import Fastify, { type FastifyInstance } from 'fastify'
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   buildMeasurementExecutionIdentity,
   canonicalMeasurementPlanV2Json,
@@ -25,26 +25,7 @@ import {
   runs,
   type DatabaseClient,
 } from '@canonry/canonry-db'
-const portfolioReadWork = vi.hoisted(() => ({
-  evaluatorBuilds: 0,
-  targetMentionChecks: 0,
-}))
-
-vi.mock('../src/measurement-report.js', async importOriginal => {
-  const actual = await importOriginal<typeof import('../src/measurement-report.js')>()
-  return {
-    ...actual,
-    createMeasurementOverviewEvaluator: (...args: Parameters<typeof actual.createMeasurementOverviewEvaluator>) => {
-      portfolioReadWork.evaluatorBuilds++
-      return actual.createMeasurementOverviewEvaluator(...args)
-    },
-    targetMentionedInAnswer: (...args: Parameters<typeof actual.targetMentionedInAnswer>) => {
-      portfolioReadWork.targetMentionChecks++
-      return actual.targetMentionedInAnswer(...args)
-    },
-  }
-})
-
+import * as report from '../src/measurement-report.js'
 import { apiRoutes } from '../src/index.js'
 import { classifyPropertyMove, compareChangeMagnitude, compareWeakestMarket } from '../src/measurement-portfolio-reads.js'
 import { buildMeasurementPlanV2Manifest } from '../src/measurement-report-adapter.js'
@@ -217,8 +198,6 @@ describe('measurement portfolio reads', () => {
   beforeEach(() => {
     db.$client.exec('SAVEPOINT measurement_fixture')
     plan = measurementPlanV2Fixture()
-    portfolioReadWork.evaluatorBuilds = 0
-    portfolioReadWork.targetMentionChecks = 0
   })
   afterEach(() => { db.$client.exec('ROLLBACK TO measurement_fixture; RELEASE measurement_fixture') })
   afterAll(async () => {
@@ -666,14 +645,17 @@ describe('measurement portfolio reads', () => {
     activate(versionId)
     seedFullRun(versionId)
 
+    const evaluator = vi.spyOn(report, 'createMeasurementOverviewEvaluator')
+    const mentioned = vi.spyOn(report, 'targetMentionedInAnswer')
+    onTestFinished(() => { vi.restoreAllMocks() })
     const { status, body } = await portfolio('limit=1')
 
     expect(status).toBe(200)
     expect(body.weakestProperties).toHaveLength(1)
-    expect(portfolioReadWork.evaluatorBuilds).toBe(1)
+    expect(evaluator).toHaveBeenCalledTimes(1)
     // Recommendation rows reuse the already prepared per-target tri-state,
     // including identity uncertainty, without repeating lexical attribution.
-    expect(portfolioReadWork.targetMentionChecks).toBe(0)
+    expect(mentioned).not.toHaveBeenCalled()
   })
 
   it('scopes each market to its own members, worst-first, and agrees with a group-scoped read', async () => {

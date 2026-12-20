@@ -48,6 +48,7 @@ function createFixture() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-recovery-telemetry-'))
   onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
   const db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  onTestFinished(() => { db.$client.close() })
   const now = Date.now()
   const iso = (msAgo: number) => new Date(now - msAgo).toISOString()
   db.insert(projects).values({

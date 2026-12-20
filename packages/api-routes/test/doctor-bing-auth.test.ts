@@ -1,4 +1,5 @@
-import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import * as bing from '@canonry/canonry-integration-bing'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { auditLog, bingCoverageSnapshots, bingKeywordStats, bingUrlInspections, projects } from '@canonry/canonry-db'
 import { BING_AUTH_CHECKS } from '../src/doctor/checks/bing-auth.js'
@@ -8,13 +9,10 @@ import type { BingConnectionRecord, BingConnectionStore } from '../src/bing.js'
 // Mock the bing integration
 const getSitesMock = vi.fn()
 
-vi.mock('@canonry/canonry-integration-bing', async () => {
-  const actual = await vi.importActual<typeof import('@canonry/canonry-integration-bing')>('@canonry/canonry-integration-bing')
-  return {
-    ...actual,
-    getSites: (...args: unknown[]) => getSitesMock(...args),
-  }
+beforeAll(() => {
+  vi.spyOn(bing, 'getSites').mockImplementation((...args) => getSitesMock(...args))
 })
+afterAll(() => { vi.restoreAllMocks() })
 
 const project: ProjectInfo = {
   id: 'p1',

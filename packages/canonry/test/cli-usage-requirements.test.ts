@@ -3,10 +3,12 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as ts from 'typescript/ast'
 import { describe, expect, it } from 'vitest'
-import { parseSourceFile } from '../../../test-setup/typescript.js'
+import { useSourceParser } from '../../../test-setup/typescript.js'
 import { REGISTERED_CLI_COMMANDS } from '../src/cli-commands.js'
 import { commandUsage } from '../src/cli-dispatch.js'
 import { usageForms } from './helpers/cli-usage-shape.js'
+
+const parseSourceFile = useSourceParser()
 
 /**
  * A USAGE LINE SHOWS EVERY OPTION AND POSITIONAL THE COMMAND CANNOT RUN WITHOUT AS REQUIRED.

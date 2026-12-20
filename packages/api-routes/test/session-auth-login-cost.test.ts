@@ -98,4 +98,6 @@ test('valid credentials sign in without an origin header', async () => {
     payload: { name: 'owner', password: ADMIN_PASSWORD },
   })
   expect(res.statusCode).toBe(200)
+  expect(String(res.headers['set-cookie'])).toContain('HttpOnly')
+  expect(String(res.headers['set-cookie'])).toContain('SameSite=Lax')
 })

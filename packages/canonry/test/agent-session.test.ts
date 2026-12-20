@@ -117,6 +117,7 @@ describe('createAeroSession — end-to-end with faux provider', () => {
 
   afterEach(() => {
     faux.unregister()
+    db.$client.close()
     fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 

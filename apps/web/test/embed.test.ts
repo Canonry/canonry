@@ -1,4 +1,6 @@
-import { describe, it, expect, afterEach } from 'vitest'
+// @vitest-environment node
+
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import {
   EMBED_PROJECT_TABS,
   effectiveEmbedProjectTabs,
@@ -13,10 +15,7 @@ import {
   resolveEmbedProjectTab,
   resolveProjectPageTab,
 } from '../src/embed.js'
-import { getEmbedConfig } from '../src/api.js'
-
-type WindowLike = { __CANONRY_CONFIG__?: { embed?: { enabled: boolean; views?: string[]; theme?: Record<string, string> } } }
-const globalRef = globalThis as typeof globalThis & { window?: WindowLike }
+import { getEmbedConfig, isDashboardManagedSweeps, isDashboardManagedRunKind } from '../src/api.js'
 
 describe('embedViewIdForPath', () => {
   it('maps known route prefixes to coarse view ids', () => {
@@ -97,27 +96,23 @@ describe('embedThemeMode', () => {
 })
 
 describe('getEmbedConfig', () => {
-  const original = globalRef.window
+  afterEach(() => { vi.unstubAllGlobals() })
 
-  afterEach(() => {
-    if (original === undefined) delete globalRef.window
-    else globalRef.window = original
-  })
-
-  it('returns null when window is undefined', () => {
-    delete globalRef.window
+  it('disables embedding and managed runs outside the browser', () => {
     expect(getEmbedConfig()).toBeNull()
+    expect(isDashboardManagedSweeps()).toBe(false)
+    expect(isDashboardManagedRunKind('site-audit')).toBe(false)
   })
 
   it('returns null when no embed block or embed is not enabled', () => {
-    globalRef.window = { __CANONRY_CONFIG__: {} }
+    vi.stubGlobal('window', { __CANONRY_CONFIG__: {} })
     expect(getEmbedConfig()).toBeNull()
-    globalRef.window = { __CANONRY_CONFIG__: { embed: { enabled: false } } }
+    vi.stubGlobal('window', { __CANONRY_CONFIG__: { embed: { enabled: false } } })
     expect(getEmbedConfig()).toBeNull()
   })
 
   it('returns the embed block when enabled', () => {
-    globalRef.window = { __CANONRY_CONFIG__: { embed: { enabled: true, views: ['overview'] } } }
+    vi.stubGlobal('window', { __CANONRY_CONFIG__: { embed: { enabled: true, views: ['overview'] } } })
     expect(getEmbedConfig()).toEqual({ enabled: true, views: ['overview'] })
   })
 })

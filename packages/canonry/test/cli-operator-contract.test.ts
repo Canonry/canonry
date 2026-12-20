@@ -1,3 +1,4 @@
+import { captureCommandDatabases } from './helpers/command-databases.js'
 import { describe, it, beforeAll, afterAll, expect, vi } from 'vitest'
 import os from 'node:os'
 import fs from 'node:fs'
@@ -1064,6 +1065,7 @@ describe('operator CLI without an installation', () => {
     process.env.GEMINI_API_KEY = 'test-gemini-key'
     process.env.CANONRY_API_URL = 'http://127.0.0.1:1'
 
+    const closeDatabases = captureCommandDatabases()
     try {
       const bootstrapResult = await invokeCli(['bootstrap', '--format', 'json'])
       expect(bootstrapResult.exitCode).toBe(undefined)
@@ -1110,6 +1112,7 @@ describe('operator CLI without an installation', () => {
       expect(stopParsed.stopped).toBe(false)
       expect(stopParsed.reason).toBe('not_running')
     } finally {
+      closeDatabases()
       if (originalConfigDir === undefined) {
         delete process.env.CANONRY_CONFIG_DIR
       } else {

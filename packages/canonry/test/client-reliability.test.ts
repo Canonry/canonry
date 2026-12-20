@@ -66,32 +66,30 @@ describe('analytics on older servers', () => {
 })
 
 describe('ApiClient reliability metadata', () => {
-  it.each(['key', 'api key', 'refresh_token', 'cookie', 'credential', 'auth'])('redacts URL parameter %s without masking unrelated names', key => {
-    const target = `https://example.test/?${encodeURIComponent(key)}=fixture-secret&monkey=visible`
-    expect(redactRequestTarget(target)).not.toContain('fixture-secret')
-    expect(connectionFailureMessage(target)).not.toContain('fixture-secret')
-    expect(redactRequestTarget(target)).toContain('monkey=visible')
-  })
-
-  it('redacts URL credentials from diagnostic targets while retaining remote guidance', () => {
-    const target = 'https://operator:password@example.test/canonry?apiKey=secret&safe=yes'
-
-    expect(redactRequestTarget(target)).toBe('https://example.test/canonry?apiKey=%3Credacted%3E&safe=yes')
-    expect(connectionFailureMessage(target)).toContain('Check that this URL is reachable')
-    expect(connectionFailureMessage(target)).not.toContain('password')
-    expect(connectionFailureMessage(target)).not.toContain('secret')
+  it('redacts credentials and every sensitive query field while preserving similar public names', () => {
+    const fields = ['key', 'api key', 'refresh_token', 'cookie', 'credential', 'auth', 'apiKey']
+    const query = new URLSearchParams(fields.map((key): [string, string] => [key, 'fixture-secret']))
+    const target = `https://operator:password@example.test/canonry?${query}&monkey=visible`
+    const masked = new URLSearchParams(fields.map((key): [string, string] => [key, '<redacted>']))
+    const safe = `https://example.test/canonry?${masked}&monkey=visible`
+    expect(redactRequestTarget(target)).toBe(safe)
+    const diagnostic = connectionFailureMessage(target)
+    expect(diagnostic).toContain(safe)
+    expect(diagnostic).toContain('Check that this URL is reachable')
+    expect(diagnostic).not.toMatch(/password|fixture-secret/)
   })
 
   it('maps SDK transport failures to the CLI connection-error contract', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('fetch failed')))
-    const client = new ApiClient('https://canonry.test', 'cnry_test', { skipProbe: true })
+    const client = new ApiClient('https://canonry.test', 'cnry_test')
 
     const error = await expectCliError(() => client.listProjects())
 
     expect(error.code).toBe('CONNECTION_ERROR')
     expect(error.exitCode).toBe(EXIT_SYSTEM_ERROR)
     expect(error.details).toEqual({ connectionUnavailable: true })
-    expect(error.message).toContain('https://canonry.test')
+    expect(error.message).toContain('Could not connect to canonry server at https://canonry.test')
+    expect(error.message).toContain('canonry serve')
   })
 
   it('maps 429 response details, Retry-After delta seconds, and request ID without retrying', async () => {

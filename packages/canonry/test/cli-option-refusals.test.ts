@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { internalError, notFound, providerError, validationError } from '@canonry/canonry-contracts'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { CliError, exitCodeFor, printCliError, systemError, usageError } from '../src/cli-error.js'
 import { ADVANCED_MEASUREMENT_OPERATIONS } from '../src/commands/measurement-plan.js'
 import { invokeCli } from './cli-test-utils.js'
@@ -17,19 +17,18 @@ import { invokeCli } from './cli-test-utils.js'
  */
 
 let configDir: string
-const savedEnv = { ...process.env }
 
 beforeAll(() => {
   configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-option-refusals-'))
   fs.writeFileSync(path.join(configDir, 'config.yaml'), `apiUrl: http://127.0.0.1:9\ndatabase: ${path.join(configDir, 'data.db')}\napiKey: cnry_option_refusals\nproviders: {}\n`)
-  process.env.CANONRY_CONFIG_DIR = configDir
-  process.env.CANONRY_TELEMETRY_DISABLED = '1'
-  process.env.CANONRY_DISABLE_UPDATE_CHECK = '1'
-  process.env.CANONRY_NO_AUTO_SKILLS_SYNC = '1'
+  vi.stubEnv('CANONRY_CONFIG_DIR', configDir)
+  vi.stubEnv('CANONRY_TELEMETRY_DISABLED', '1')
+  vi.stubEnv('CANONRY_DISABLE_UPDATE_CHECK', '1')
+  vi.stubEnv('CANONRY_NO_AUTO_SKILLS_SYNC', '1')
 })
 
 afterAll(() => {
-  process.env = savedEnv
+  vi.unstubAllEnvs()
   fs.rmSync(configDir, { recursive: true, force: true })
 })
 

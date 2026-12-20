@@ -6,7 +6,9 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import * as indexNowClient from '@canonry/canonry-integration-indexnow'
+import { useSharedRouteFixture } from './route-fixture.js'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { auditLog, createClient, indexNowSubmissions, projects } from '@canonry/canonry-db'
 import {
@@ -25,11 +27,7 @@ import type { IndexNowKeyRecord, IndexNowKeyStore } from '../src/indexnow.js'
 // The client functions are wrapped only so one test can place a second host,
 // which a loopback server cannot be, and one can end a request without waiting
 // out the client's retries.
-vi.mock('@canonry/canonry-integration-indexnow', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@canonry/canonry-integration-indexnow')>()
-  return { ...actual, checkIndexNowKeyFile: vi.fn(actual.checkIndexNowKeyFile), submitIndexNow: vi.fn(actual.submitIndexNow) }
-})
-const actualClient = await vi.importActual<typeof import('@canonry/canonry-integration-indexnow')>('@canonry/canonry-integration-indexnow')
+const checkKeyFile = indexNowClient.checkIndexNowKeyFile
 
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'integration-indexnow', 'test', 'fixtures')
 const KEY = '7c1f0e9b2d4a4c6e8f1a3b5d7e9f0a2c'
@@ -65,6 +63,7 @@ let indexNowAnswers: Array<() => Response>
 let strayFetches: string[]
 
 let app: ReturnType<typeof Fastify>
+let sharedApp: ReturnType<typeof Fastify>
 let db: ReturnType<typeof createClient>
 let keys: Map<string, IndexNowKeyRecord>
 const projectIds: Record<string, string> = {}
@@ -113,14 +112,28 @@ beforeAll(async () => {
   })
   await new Promise<void>((resolve) => site.listen(0, '127.0.0.1', resolve))
   siteOrigin = `http://127.0.0.1:${(site.address() as AddressInfo).port}`
+  db = createTestDatabase()
+  const now = '2026-12-01T00:00:00.000Z'
+  // `site` is a real site's shape (www and apex); `local` is the loopback server.
+  for (const [name, canonicalDomain] of [['site', 'www.site.test'], ['local', '127.0.0.1']] as const) {
+    projectIds[name] = crypto.randomUUID()
+    db.insert(projects).values({ id: projectIds[name]!, name, displayName: name, canonicalDomain, country: 'US', language: 'en', providers: [], locations: [], createdAt: now, updatedAt: now }).run()
+  }
+  keys = new Map()
+  sharedApp = await buildApp({ store: keyStore(keys) })
 })
+useSharedRouteFixture(() => ({ app: sharedApp, db }))
 
 afterAll(async () => {
   site.closeAllConnections()
   await new Promise<void>((resolve) => site.close(() => resolve()))
 })
 
-beforeEach(async () => {
+beforeEach(() => {
+  app = sharedApp
+  keys.clear()
+  vi.spyOn(indexNowClient, 'checkIndexNowKeyFile')
+  vi.spyOn(indexNowClient, 'submitIndexNow')
   files.clear()
   indexNowRequests = []
   indexNowAnswers = []
@@ -134,24 +147,11 @@ beforeEach(async () => {
     indexNowRequests.push(JSON.parse(String(init?.body)) as (typeof indexNowRequests)[number])
     return (indexNowAnswers.shift() ?? (() => new Response(null, { status: 200 })))()
   }))
-
-  db = createTestDatabase()
-  const now = '2026-12-01T00:00:00.000Z'
-  // `site` is a real site's shape (www and apex); `local` is the loopback server.
-  for (const [name, canonicalDomain] of [['site', 'www.site.test'], ['local', '127.0.0.1']] as const) {
-    projectIds[name] = crypto.randomUUID()
-    db.insert(projects).values({ id: projectIds[name]!, name, displayName: name, canonicalDomain, country: 'US', language: 'en', providers: [], locations: [], createdAt: now, updatedAt: now }).run()
-  }
-  keys = new Map()
-  app = await buildApp({ store: keyStore(keys) })
 })
 
-afterEach(async () => {
-  await app.close()
+afterEach(() => {
   vi.unstubAllGlobals()
-  vi.mocked(checkIndexNowKeyFile).mockReset().mockImplementation(actualClient.checkIndexNowKeyFile)
-  vi.mocked(submitIndexNow).mockReset().mockImplementation(actualClient.submitIndexNow)
-  db.$client.close()
+  vi.restoreAllMocks()
   expect(strayFetches).toEqual([])
   // Every answer a test queued was asked for.
   expect(indexNowAnswers).toHaveLength(0)
@@ -209,8 +209,9 @@ describe('IndexNow key', () => {
   })
 
   it('reports no key, and refuses to save or send, where the deployment keeps no keys', async () => {
-    await app.close()
-    app = await buildApp()
+    const withoutStore = await buildApp()
+    app = withoutStore
+    onTestFinished(async () => { await withoutStore.close() })
 
     expect((await app.inject({ method: 'GET', url: '/api/v1/projects/site/indexnow' })).json()).toMatchObject({ configured: false })
     for (const res of [await setKey('site', { key: KEY }), await submit('site', { urls: ['https://www.site.test/'] })]) {
@@ -269,7 +270,7 @@ describe('IndexNow submit', () => {
   it('stops if the key is removed during verification and permits a fresh submission', async () => {
     const urls = [page('new')]
     vi.mocked(checkIndexNowKeyFile).mockImplementationOnce(async (...args) => {
-      const check = await actualClient.checkIndexNowKeyFile(...args)
+      const check = await checkKeyFile(...args)
       keys.delete(projectIds.local!)
       return check
     })
@@ -507,7 +508,7 @@ describe('IndexNow submit', () => {
     // www.site.test cannot be reached from here, and its failure quotes the key file URL, key and all.
     vi.mocked(checkIndexNowKeyFile).mockImplementation(async (url, key, opts) => url.startsWith('https://www.site.test/')
       ? { ok: false, httpStatus: null, problem: 'unreachable', detail: `Failed to fetch ${url}` }
-      : actualClient.checkIndexNowKeyFile(url, key, opts))
+      : checkKeyFile(url, key, opts))
     indexNowAnswers.push(() => answer('url-not-on-host-422'))
     const logged: string[] = []
     const capture = (chunk: string | Uint8Array) => {

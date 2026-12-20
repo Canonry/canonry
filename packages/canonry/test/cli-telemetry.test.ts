@@ -3,8 +3,10 @@ import { fileURLToPath } from 'node:url'
 import * as ts from 'typescript/ast'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { notFound, validationError } from '@canonry/canonry-contracts'
-import { parseSourceFile } from '../../../test-setup/typescript.js'
+import { useSourceParser } from '../../../test-setup/typescript.js'
 import { CliError } from '../src/cli-error.js'
+
+const parseSourceFile = useSourceParser()
 
 const mocks = vi.hoisted(() => ({
   dispatch: vi.fn(),

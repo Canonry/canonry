@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as google from '@canonry/canonry-integration-google'
 import crypto from 'node:crypto'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { createClient, gbpLocations, projects, runs } from '@canonry/canonry-db'
@@ -12,10 +13,10 @@ import type { GoogleConnectionStore } from '../src/google.js'
 
 // The Search Console auth checks refresh the token live; nothing here may reach Google.
 const refreshAccessTokenMock = vi.fn()
-vi.mock('@canonry/canonry-integration-google', async () => {
-  const actual = await vi.importActual<typeof import('@canonry/canonry-integration-google')>('@canonry/canonry-integration-google')
-  return { ...actual, refreshAccessToken: (...args: unknown[]) => refreshAccessTokenMock(...args) }
+beforeAll(() => {
+  vi.spyOn(google, 'refreshAccessToken').mockImplementation((...args) => refreshAccessTokenMock(...args))
 })
+afterAll(() => { vi.restoreAllMocks() })
 
 // A queued sync answers its endpoint before any provider call, so a sync that
 // fails every day leaves only failed run rows behind. These pin when that

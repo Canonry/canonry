@@ -342,10 +342,8 @@ describe('gateway with two real isolated Canonry engines', () => {
     expect(unauthorized.headers.get('www-authenticate')).toContain(`${issuer}/.well-known/oauth-protected-resource/mcp`)
     const alphaTokens = await login('alpha', alpha, alpha.user)
     const betaTokens = await login('beta', beta, beta.user)
-    const a = await connect(`${issuer}/mcp`, alphaTokens.access_token, '2026-07-28')
-    const b = await connect(`${issuer}/mcp`, betaTokens.access_token)
-    const alphaIdentity = await gatewayProfile(a)
-    const betaIdentity = await gatewayProfile(b)
+    const [a, b] = await Promise.all([connect(`${issuer}/mcp`, alphaTokens.access_token, '2026-07-28'), connect(`${issuer}/mcp`, betaTokens.access_token)])
+    const [alphaIdentity, betaIdentity] = await Promise.all([gatewayProfile(a), gatewayProfile(b)])
     expect(alphaIdentity.id).not.toBe(betaIdentity.id)
     expect(alphaIdentity.id).not.toContain(alpha.user.id)
     expect(betaIdentity.id).not.toContain(beta.user.id)
@@ -359,8 +357,7 @@ describe('gateway with two real isolated Canonry engines', () => {
     const equalLocalProjects = await projectList(equalLocalId)
     expect(equalLocalProjects).toContain('tenant-beta')
     expect(equalLocalProjects).not.toContain('tenant-alpha')
-    const alphaProjects = await projectList(a)
-    const betaProjects = await projectList(b)
+    const [alphaProjects, betaProjects] = await Promise.all([projectList(a), projectList(b)])
     expect(alphaProjects).toContain('tenant-alpha')
     expect(alphaProjects).not.toContain('tenant-beta')
     expect(betaProjects).toContain('tenant-beta')
@@ -369,15 +366,13 @@ describe('gateway with two real isolated Canonry engines', () => {
     const direct = await connect(alpha.transportUrl, upstreamTokens.access_token, '2026-07-28')
     for (const name of ['canonry_measurement_plan_get', 'canonry_measurement_setup']) {
       const params = { name, arguments: { project: 'alpha-advanced' } }
-      const expected = await rpc(direct, 'tools/call', params)
-      const actual = await rpc(a, 'tools/call', params)
+      const [expected, actual] = await Promise.all([rpc(direct, 'tools/call', params), rpc(a, 'tools/call', params)])
       expect(actual.message.result?.isError).not.toBe(true)
       expect(businessResult(actual.message.result)).toEqual(businessResult(expected.message.result))
     }
     for (const scope of [{ scope: 'property', targetKey: 'harbor' }, { scope: 'group', groupKey: 'regional' }]) {
       const params = { name: 'canonry_measurement_overview', arguments: { project: 'alpha-advanced', ...scope, provider: 'openai', queryClass: 'non-brand', compact: true, limit: 1 } }
-      const expected = await rpc(direct, 'tools/call', params)
-      const actual = await rpc(a, 'tools/call', params)
+      const [expected, actual] = await Promise.all([rpc(direct, 'tools/call', params), rpc(a, 'tools/call', params)])
       expect(actual.message.result?.isError).not.toBe(true)
       expect(businessResult(actual.message.result)).toEqual(businessResult(expected.message.result))
       const overview = measurementOverviewResponseSchema.parse(actual.message.result?.structuredContent)
@@ -390,9 +385,10 @@ describe('gateway with two real isolated Canonry engines', () => {
     }
     const foreignPortfolio = await rpc(b, 'tools/call', { name: 'canonry_measurement_plan_get', arguments: { project: 'alpha-advanced' } })
     expect(foreignPortfolio.message.result?.isError).toBe(true)
+    let resources: Array<{ uri: string }> = []
     for (const method of ['tools/list', 'resources/list', 'resources/templates/list', 'prompts/list']) {
-      const expected = await rpc(direct, method)
-      const proxied = await rpc(a, method)
+      const [expected, proxied] = await Promise.all([rpc(direct, method), rpc(a, method)])
+      if (method === 'resources/list') resources = proxied.message.result?.resources as Array<{ uri: string }>
       if (method === 'tools/list') {
         expect(businessCatalog(proxied.message.result)).toEqual(businessCatalog(expected.message.result))
         const tools = proxied.message.result?.tools as Array<Record<string, unknown>>
@@ -406,8 +402,6 @@ describe('gateway with two real isolated Canonry engines', () => {
       } else expect(businessResult(proxied.message.result)).toEqual(businessResult(expected.message.result))
       expect(proxied.message.error?.code).toEqual(expected.message.error?.code)
     }
-    const listed = await rpc(a, 'resources/list')
-    const resources = listed.message.result?.resources as Array<{ uri: string }>
     expect(resources.length).toBeGreaterThan(0)
     const uri = resources[0]!.uri
     expect(businessResult((await rpc(a, 'resources/read', { uri })).message.result)).toEqual(businessResult((await rpc(direct, 'resources/read', { uri })).message.result))

@@ -1,10 +1,9 @@
 import { createHash } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { describe, it, expect, vi, onTestFinished } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import * as policy from '../src/gbp-hotel-policy.js'
+import { useSharedRouteFixture } from './route-fixture.js'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   projects,
@@ -14,9 +13,6 @@ import {
 } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 import { hotelEditorialDestination } from '../src/gbp-hotel-policy.js'
-vi.mock('../src/gbp-hotel-policy.js', () => ({
-  hotelEditorialDestination: vi.fn(async () => true),
-}))
 import { hashApiKey } from '../src/auth.js'
 import { gbpLocalPostListSchema } from '@canonry/canonry-contracts'
 
@@ -46,16 +42,24 @@ const post = {
   updateTime: NOW,
   searchUrl: 'https://local.google.com/place?id=123&use=posts&lpsid=abc',
 }
-async function fixture(options: { tokenExpiresAt?: string; connectionMissing?: boolean } = {}) {
-  vi.mocked(hotelEditorialDestination).mockResolvedValue(true)
-  const root = mkdtempSync(join(tmpdir(), 'cnry-gbp-posts-'))
-  const db = createTestDatabase(join(root, 'test.db'))
-  const app = Fastify()
-  onTestFinished(async () => {
-    vi.unstubAllGlobals()
-    await app.close()
-    rmSync(root, { recursive: true, force: true })
-  })
+const app = Fastify()
+let db: ReturnType<typeof createTestDatabase>
+let connection: ReturnType<typeof googleConnection> | undefined
+
+function googleConnection(tokenExpiresAt?: string) {
+  return {
+    domain: 'one.example',
+    connectionType: 'gbp' as const,
+    accessToken: 'fixture-token',
+    refreshToken: 'fixture-refresh',
+    tokenExpiresAt: tokenExpiresAt ?? new Date(Date.now() + 3600000).toISOString(),
+    createdAt: NOW,
+    updatedAt: NOW,
+  }
+}
+
+beforeAll(async () => {
+  db = createTestDatabase()
   for (const [id, name, domain] of [
     ['p1', 'one', 'one.example'],
     ['p2', 'two', 'two.example'],
@@ -104,15 +108,6 @@ async function fixture(options: { tokenExpiresAt?: string; connectionMissing?: b
         createdAt: NOW,
       })
       .run()
-  const connection = {
-    domain: 'one.example',
-    connectionType: 'gbp' as const,
-    accessToken: 'fixture-token',
-    refreshToken: 'fixture-refresh',
-    tokenExpiresAt: options.tokenExpiresAt ?? new Date(Date.now() + 3600000).toISOString(),
-    createdAt: NOW,
-    updatedAt: NOW,
-  }
   app.register(apiRoutes, {
     db,
     googleStateSecret: 'fixture-signing-key-not-a-real-secret',
@@ -122,13 +117,26 @@ async function fixture(options: { tokenExpiresAt?: string; connectionMissing?: b
     }),
     googleConnectionStore: {
       listConnections: () => [],
-      getConnection: () => options.connectionMissing ? undefined : connection,
+      getConnection: () => connection,
       upsertConnection: (value) => value,
-      updateConnection: (_domain, _type, patch) => options.connectionMissing ? undefined : Object.assign(connection, patch),
+      updateConnection: (_domain, _type, patch) => connection && Object.assign(connection, patch),
       deleteConnection: () => false,
     },
   })
   await app.ready()
+})
+
+useSharedRouteFixture(() => ({ app, db }))
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+  connection = undefined
+})
+
+function fixture(options: { tokenExpiresAt?: string; connectionMissing?: boolean } = {}) {
+  vi.spyOn(policy, 'hotelEditorialDestination').mockResolvedValue(true)
+  const current = googleConnection(options.tokenExpiresAt)
+  connection = options.connectionMissing ? undefined : current
   const request = (
     method: 'GET' | 'POST' | 'PUT',
     path: string,
@@ -141,7 +149,7 @@ async function fixture(options: { tokenExpiresAt?: string; connectionMissing?: b
       headers: { authorization: 'Bearer ' + key },
       ...(payload === undefined ? {} : { payload }),
     })
-  return { app, db, request, connection }
+  return { app, db, request, connection: current }
 }
 describe('GBP API transport authorization and send-once claim', () => {
   const privateValue = 'CANARY_PRIVATE_TOKEN_AND_CUSTOMER_CONTENT'
@@ -171,7 +179,7 @@ describe('GBP API transport authorization and send-once claim', () => {
     .map(failure => ({ path, ...failure }))))(
     'returns only safe diagnostics for $name on $path',
     async (test) => {
-      const f = await fixture()
+      const f = fixture()
       const fetch = vi.fn(async () => new Response(JSON.stringify(
         'error' in test ? { error: test.error } : test.path.startsWith('local-posts?') ? { localPosts: [test.payload] } : test.payload,
       ), { status: 'status' in test ? test.status : 200 }))
@@ -192,7 +200,7 @@ describe('GBP API transport authorization and send-once claim', () => {
     { label: 'mixed known and unsupported media', media: [...content.media, { mediaFormat: 'VIDEO', googleUrl: 'https://lh3.googleusercontent.com/historical-video' }] },
     { label: 'unknown media format', media: [{ mediaFormat: 'FUTURE_FORMAT' }] },
   ])('retains historical $label and pagination while exact-post verification stays strict', async (test) => {
-    const f = await fixture()
+    const f = fixture()
     const providerPhoto = test.label === 'Google-hosted photo without original source'
     const historical = { ...post, media: test.media }
     const fetch = vi.fn(async (url: string | URL | Request) => new Response(JSON.stringify(
@@ -216,7 +224,7 @@ describe('GBP API transport authorization and send-once claim', () => {
     expect(fetch).toHaveBeenCalledTimes(2)
   })
   it.each([{ media: null }, { media: {} }, { media: [null] }, { media: [7] }, { media: [[]] }])('keeps malformed media $media unavailable instead of claiming complete coverage', async ({ media }) => {
-    const f = await fixture()
+    const f = fixture()
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ localPosts: [{ ...post, media }] }))))
     const response = await f.request('GET', reads[0]!)
     expect(response.statusCode).toBe(502)
@@ -224,7 +232,7 @@ describe('GBP API transport authorization and send-once claim', () => {
     expect(response.json()).not.toHaveProperty('posts')
   })
   it('does not retain historical media from another account as complete coverage', async () => {
-    const f = await fixture()
+    const f = fixture()
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ localPosts: [{
       ...post, name: 'accounts/999/locations/222/localPosts/333',
       media: [{ mediaFormat: 'PHOTO', googleUrl: 'https://lh3.googleusercontent.com/historical' }],
@@ -234,7 +242,7 @@ describe('GBP API transport authorization and send-once claim', () => {
     expect(response.json().error.details).toEqual({ category: 'response', reason: 'WRONG_IDENTITY' })
   })
   it('keeps an unsupported newly-created image result uncertain and never submits it again', async () => {
-    const f = await fixture()
+    const f = fixture()
     const fetch = vi.fn(async () => new Response(JSON.stringify({
       ...post, media: [...content.media, { mediaFormat: 'VIDEO', googleUrl: 'https://lh3.googleusercontent.com/extra' }],
     })))
@@ -250,7 +258,7 @@ describe('GBP API transport authorization and send-once claim', () => {
     { name: 'missing connection', connectionMissing: true, expected: { category: 'token', reason: 'NOT_CONNECTED' } },
     { name: 'failed refresh', tokenExpiresAt: new Date(0).toISOString(), expected: { category: 'token', reason: 'REFRESH_FAILED', upstreamStatus: 400 } },
   ])('keeps $name separate from Google post failures without exposing token data', async (test) => {
-    const f = await fixture(test)
+    const f = fixture(test)
     const fetch = vi.fn(async () => new Response(JSON.stringify({ error: 'invalid_grant', error_description: privateValue }), { status: 400 }))
     vi.stubGlobal('fetch', fetch)
     const response = await f.request('GET', reads[0]!)
@@ -261,7 +269,7 @@ describe('GBP API transport authorization and send-once claim', () => {
     expect(f.db.select().from(auditLog).all()).toEqual([])
   })
   it('does not expose an unexpected transport exception or claim complete duplicate coverage', async () => {
-    const f = await fixture()
+    const f = fixture()
     vi.stubGlobal('fetch', vi.fn(async () => { throw new Error(privateValue) }))
     const response = await f.request('GET', reads[0]!)
     expect(response.statusCode).toBe(502)
@@ -271,7 +279,7 @@ describe('GBP API transport authorization and send-once claim', () => {
     expect(f.db.select().from(auditLog).all()).toEqual([])
   })
   it('does not interpret a malformed top-level array as complete empty duplicate coverage', async () => {
-    const f = await fixture()
+    const f = fixture()
     vi.stubGlobal('fetch', vi.fn(async () => new Response('[]')))
     const response = await f.request('GET', reads[0]!)
     expect(response.statusCode).toBe(502)
@@ -279,7 +287,7 @@ describe('GBP API transport authorization and send-once claim', () => {
     expect(response.json()).not.toHaveProperty('posts')
   })
   it('requires explicit live-read authority and refuses another project before provider access', async () => {
-    const f = await fixture()
+    const f = fixture()
     const fetch = vi.fn(async () => new Response('{}'))
     vi.stubGlobal('fetch', fetch)
     expect(
@@ -316,7 +324,7 @@ describe('GBP API transport authorization and send-once claim', () => {
     expect(fetch).toHaveBeenCalledTimes(1)
   })
   it('rejects wrong account/location and narrowed write credentials on other routes', async () => {
-    const f = await fixture()
+    const f = fixture()
     const fetch = vi.fn(async () => new Response('{}'))
     vi.stubGlobal('fetch', fetch)
     expect(
@@ -345,7 +353,7 @@ describe('GBP API transport authorization and send-once claim', () => {
         .map((change) => [stage, change] as const),
     ),
   )('refuses a %s request after %s changes', async (stage, change) => {
-    const f = await fixture(
+    const f = fixture(
       stage === 'OAuth refresh' ? { tokenExpiresAt: new Date(0).toISOString() } : {},
     )
     const entered = Promise.withResolvers<void>()
@@ -403,7 +411,7 @@ describe('GBP API transport authorization and send-once claim', () => {
       .where(eq(auditLog.action, 'gbp.local-post-claimed')).all()).toHaveLength(0)
   })
   it('allows unchanged eligibility after token refresh without an extra provider POST', async () => {
-    const f = await fixture({ tokenExpiresAt: new Date(0).toISOString() })
+    const f = fixture({ tokenExpiresAt: new Date(0).toISOString() })
     const fetch = vi.fn(async (url: string | URL | Request) =>
       new Response(JSON.stringify(String(url) === 'https://oauth2.googleapis.com/token'
         ? { access_token: 'fresh-fixture-token', expires_in: 3600, token_type: 'Bearer' }
@@ -421,7 +429,7 @@ describe('GBP API transport authorization and send-once claim', () => {
       .where(eq(auditLog.action, 'gbp.local-post-claimed')).all()).toHaveLength(1)
   })
   it('replays the saved result without another provider POST and rejects changed content', async () => {
-    const f = await fixture()
+    const f = fixture()
     const fetch = vi.fn(async () => new Response(JSON.stringify(post)))
     vi.stubGlobal('fetch', fetch)
     const first = await f.request('POST', 'local-posts', body)
@@ -451,7 +459,7 @@ describe('GBP API transport authorization and send-once claim', () => {
     // An expired token makes each request wait on a refresh between the
     // claimed-attempt check and the claim, so both pass the check before
     // either claims. The loser must not be answered with the winner's attempt.
-    const f = await fixture({ tokenExpiresAt: new Date(0).toISOString() })
+    const f = fixture({ tokenExpiresAt: new Date(0).toISOString() })
     let refreshes = 0
     let releaseRefreshes: () => void = () => {}
     const bothRefreshing = new Promise<void>((resolve) => { releaseRefreshes = resolve })
@@ -475,7 +483,7 @@ describe('GBP API transport authorization and send-once claim', () => {
     expect(fetch.mock.calls.filter(([url]) => String(url).includes('/localPosts'))).toHaveLength(1)
   })
   it('retains ambiguous sends across repeated calls and never repeats the POST', async () => {
-    const f = await fixture()
+    const f = fixture()
     const fetch = vi.fn(async () => {
       throw new Error('response lost')
     })
@@ -489,7 +497,7 @@ describe('GBP API transport authorization and send-once claim', () => {
     expect(fetch).toHaveBeenCalledTimes(1)
   })
   it('refuses OFFER, scheduling and additional media fields', async () => {
-    const f = await fixture()
+    const f = fixture()
     const fetch = vi.fn()
     vi.stubGlobal('fetch', fetch)
     for (const extra of [
@@ -510,7 +518,7 @@ describe('GBP API transport authorization and send-once claim', () => {
   it.each([null, 'Hôtel', 'Hotel'])(
     'cannot bypass editorial guard with category %s',
     async (category) => {
-      const f = await fixture()
+      const f = fixture()
       f.db
         .update(gbpLocations)
         .set({ primaryCategoryDisplayName: category })
@@ -534,7 +542,7 @@ describe('GBP API transport authorization and send-once claim', () => {
   ])(
     'does not claim complete coverage for incomplete or wrong-location reviews',
     async (reviews) => {
-      const f = await fixture()
+      const f = fixture()
       vi.stubGlobal(
         'fetch',
         vi.fn(
@@ -556,7 +564,7 @@ describe('GBP API transport authorization and send-once claim', () => {
   )
 
   it('rejects declared review coverage larger than the actual complete listing', async () => {
-    const f = await fixture()
+    const f = fixture()
     vi.stubGlobal(
       'fetch',
       vi.fn(
@@ -607,7 +615,7 @@ describe('Google review replies', () => {
   }
   const attemptPath = (query = lookup) => 'reviews/attempt?' + new URLSearchParams(query).toString()
   it('limits a reply key to its selected review and replays only an identical accepted request', async () => {
-    const f = await fixture()
+    const f = fixture()
     const fetch = vi.fn(async (_url: string, init: RequestInit) => Response.json(init.method === 'PUT' ? ack : review))
     vi.stubGlobal('fetch', fetch)
     for (const key of ['cnry_reader', 'cnry_gbpwrite', 'cnry_other']) {
@@ -647,7 +655,7 @@ describe('Google review replies', () => {
   })
 
   it.each([false, true])('binds the public reviewer name through preflight and replay (anonymous %s)', async isAnonymous => {
-    const f = await fixture()
+    const f = fixture()
     const displayName = 'Ana María López'
     const expectedReviewerName = isAnonymous ? null : displayName
     const request = { ...input, expectedReviewerName }
@@ -687,7 +695,7 @@ describe('Google review replies', () => {
   })
 
   it('exposes live reply evidence and refuses stale, answered, malformed and newly deselected reviews', async () => {
-    const f = await fixture()
+    const f = fixture()
     let current: object = { ...review, reviewReply: ack }
     let deselect = false
     const fetch = vi.fn(async (url: string, init: RequestInit) => {
@@ -720,7 +728,7 @@ describe('Google review replies', () => {
     { reply: { ...ack, reviewReplyState: 'REJECTED' }, reason: 'gbp-reply-rejected' },
     { reply: { ...ack, reviewReplyState: 'REJECTED', comment: 'A different reply' }, reason: 'gbp-reply-uncertain' },
   ])('refuses a misleading success response and preserves $reason', async ({ reply, reason }) => {
-    const f = await fixture()
+    const f = fixture()
     const fetch = vi.fn(async (_url: string, init: RequestInit) => Response.json(init.method === 'PUT' ? reply : review))
     vi.stubGlobal('fetch', fetch)
     expect((await f.request('POST', path, input)).json().error.details.reason).toBe(reason)
@@ -732,7 +740,7 @@ describe('Google review replies', () => {
   })
 
   it('refuses a replaced Google grant, then reports an uncertain send if the receipt cannot be saved', async () => {
-    const f = await fixture()
+    const f = fixture()
     let replace = true
     const fetch = vi.fn(async (_url: string, init: RequestInit) => {
       if (replace) f.connection.refreshToken = 'replacement-grant'
@@ -752,7 +760,7 @@ describe('Google review replies', () => {
   })
 
   it('replays the winning receipt when identical callers finish preflight late', async () => {
-    const f = await fixture()
+    const f = fixture()
     const pending = Promise.withResolvers<void>()
     const finish = Promise.withResolvers<void>()
     let reads = 0
@@ -777,7 +785,7 @@ describe('Google review replies', () => {
   })
 
   it('fences competing UUIDs and never retries an ambiguous PUT even when the next live GET is stale', async () => {
-    const f = await fixture()
+    const f = fixture()
     const both = Promise.withResolvers<void>()
     let reads = 0
     const fetch = vi.fn(async (_url: string, init: RequestInit) => {

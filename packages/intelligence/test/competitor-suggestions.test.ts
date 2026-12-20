@@ -1,26 +1,6 @@
+import * as contracts from '@canonry/canonry-contracts'
 import { describe, expect, it, vi } from 'vitest'
 import { buildCompetitorSuggestions } from '../src/competitor-suggestions.js'
-
-/**
- * Counts matcher builds and answer-text walks. Walking the text again for
- * every candidate is what stalled a wide scan. A wall-clock limit on that
- * fails on a slow runner, so the bound is on the work itself.
- */
-const matcherWork = vi.hoisted(() => ({ builds: 0, textWalks: 0 }))
-vi.mock('@canonry/canonry-contracts', async importOriginal => {
-  const actual = await importOriginal<typeof import('@canonry/canonry-contracts')>()
-  return {
-    ...actual,
-    compileBrandAliases: (...args: Parameters<typeof actual.compileBrandAliases>) => {
-      matcherWork.builds++
-      return actual.compileBrandAliases(...args)
-    },
-    aliasOccurrencesAsWritten: (...args: Parameters<typeof actual.aliasOccurrencesAsWritten>) => {
-      matcherWork.textWalks++
-      return actual.aliasOccurrencesAsWritten(...args)
-    },
-  }
-})
 
 const project = {
   domain: 'subject.example',
@@ -60,7 +40,7 @@ describe('buildCompetitorSuggestions', () => {
     })
   })
 
-  it('keeps a wide stored suggestion scan bounded while preserving candidate output', async () => {
+  it('keeps a wide stored suggestion scan bounded while preserving candidate output', async ({ onTestFinished }) => {
     const domains = Array.from({ length: 600 }, (_, index) => `stored-rival-${index}.example`)
     const answers = Array.from({ length: 96 }, (_, index) => answer(
       `wide-${index}`,
@@ -68,8 +48,11 @@ describe('buildCompetitorSuggestions', () => {
       'Stored answer prose contains no candidate business name.',
       domains,
     ))
-    matcherWork.builds = 0
-    matcherWork.textWalks = 0
+    // A regression walks each answer once per candidate. Measure the work
+    // directly, only on this wide scan, while retaining the real matcher.
+    const builds = vi.spyOn(contracts, 'compileBrandAliases')
+    const walks = vi.spyOn(contracts, 'aliasOccurrencesAsWritten')
+    onTestFinished(() => { builds.mockRestore(); walks.mockRestore() })
     const result = await buildCompetitorSuggestions({
       project,
       minAnswers: 3,
@@ -81,8 +64,8 @@ describe('buildCompetitorSuggestions', () => {
 
     expect(result.candidates).toHaveLength(domains.length)
     expect(result.candidates.every(candidate => candidate.namingAnswers === 0)).toBe(true)
-    expect(matcherWork.builds).toBe(1)
-    expect(matcherWork.textWalks).toBe(answers.length)
+    expect(builds).toHaveBeenCalledTimes(1)
+    expect(walks).toHaveBeenCalledTimes(answers.length)
   })
 
   it('uses stored subdomain classifications and includes naming-only sweeps in the evidence span', async () => {

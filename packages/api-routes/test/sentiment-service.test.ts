@@ -12,18 +12,15 @@ import {
   sentimentWorkItems, simpleMeasurementDefinitions, SentimentRepository, type DatabaseClient,
 } from '@canonry/canonry-db'
 
-/** Counts frozen source selections; the real selector still answers every call. */
-const selections = vi.hoisted(() => ({ count: 0 }))
-vi.mock('../src/sentiment-source.js', async importOriginal => {
-  const actual = await importOriginal<typeof import('../src/sentiment-source.js')>()
-  return { ...actual, selectSentimentSources: (...args: Parameters<typeof actual.selectSentimentSources>) => { selections.count++; return actual.selectSentimentSources(...args) } }
-})
-
+import * as sources from '../src/sentiment-source.js'
 import { apiRoutes } from '../src/index.js'
 import { hashApiKey } from '../src/auth.js'
 import { SentimentService } from '../src/sentiment-service.js'
 import { buildMeasurementPlanV2Manifest } from '../src/measurement-report-adapter.js'
 import { HARBOR_CONTEXT, measurementPlanV2Fixture } from './measurement-plan-v2-fixture.js'
+
+const selections = vi.spyOn(sources, 'selectSentimentSources')
+afterAll(() => { selections.mockRestore() })
 
 const NOW = '2026-09-28T00:00:00.000Z'
 const ANSWER = 'Acme Co offers excellent service.'
@@ -45,7 +42,7 @@ beforeAll(async () => {
 beforeEach(() => {
   db.$client.exec('SAVEPOINT sentiment_case')
   Object.assign(install, { enabled: true, ready: true, reason: null })
-  selections.count = 0
+  selections.mockClear()
 })
 afterEach(() => { db.$client.exec('ROLLBACK TO sentiment_case; RELEASE sentiment_case') })
 afterAll(async () => {
@@ -122,9 +119,9 @@ describe('sentiment service reads', () => {
       db.update(runs).set({ createdAt: new Date(Date.UTC(2026, 0, index + 1)).toISOString() }).where(eq(runs.id, id)).run()
     }
     simple('current', ['Acme reviews']); admit('current'); finish()
-    selections.count = 0
+    selections.mockClear()
     expect(service.compare('p', sentimentSelectionSchema.parse({}), 'previous-rated', 'current')).toMatchObject({ from: { selection: { runId: 'rated' } }, verdict: 'no-clear-change' })
-    expect(selections.count).toBeLessThanOrEqual(4)
+    expect(selections.mock.calls.length).toBeLessThanOrEqual(4)
   })
 
   it('distinguishes incompatible rated history and an incomplete comparison target', () => {
@@ -151,7 +148,7 @@ describe('sentiment service reads', () => {
     simple('current', ['Acme reviews'])
     admitHistory(['matching', ...history, 'current'])
     finish()
-    selections.count = 0
+    selections.mockClear()
     // A candidate whose population differs is judged from its frozen source alone: only the
     // target resolves its evaluator and stored work.
     const resolve = vi.spyOn(SentimentService.prototype as unknown as { resolve: () => unknown }, 'resolve')
@@ -159,7 +156,7 @@ describe('sentiment service reads', () => {
       expect(() => service.compare('p', sentimentSelectionSchema.parse({}), 'previous-rated', 'current')).toThrowError(expect.objectContaining({ details: expect.objectContaining({ reason: 'previous-rated-search-limit', candidateLimit: 50 }) }))
       expect(resolve).toHaveBeenCalledTimes(1)
     } finally { resolve.mockRestore() }
-    expect(selections.count).toBeLessThanOrEqual(51)
+    expect(selections.mock.calls.length).toBeLessThanOrEqual(51)
     expect(service.compare('p', sentimentSelectionSchema.parse({}), 'matching', 'current').verdict).toBe('no-clear-change')
   })
 
@@ -198,14 +195,14 @@ describe('sentiment service reads', () => {
     simple('harbor', ['Acme reviews'], 'Harbor'); simple('bayside', ['Acme reviews'], 'Bayside')
     const off = { configured: false, branded: { state: 'disabled', runIds: [], coverage: { selected: 0, eligibleAssessments: 0, eligibleAnswers: 0, ratedAnswers: 0, ratedAnswerRate: null }, score: { favorableRate: null } }, nonBrand: { state: 'disabled', runIds: [] }, overall: { queryClass: 'all', state: 'disabled', runIds: [], coverage: { selected: 0, judged: 0, eligibleAnswers: 0, ratedAnswers: 0, ratedAnswerRate: null }, score: { favorableRate: null } } }
     expect(await overviewSentiment()).toMatchObject(off)
-    expect(selections.count).toBe(0)
+    expect(selections.mock.calls.length).toBe(0)
     service.configure('p', { enabled: true }); admit('harbor'); finish()
-    service.configure('p', { enabled: false }); selections.count = 0
+    service.configure('p', { enabled: false }); selections.mockClear()
     expect(await overviewSentiment()).toMatchObject(off)
-    expect(selections.count).toBe(0)
-    service.configure('p', { enabled: true }); install.enabled = false; install.ready = false; selections.count = 0
+    expect(selections.mock.calls.length).toBe(0)
+    service.configure('p', { enabled: true }); install.enabled = false; install.ready = false; selections.mockClear()
     expect(service.overview('p', ['harbor', 'bayside'])).toMatchObject(off)
-    expect(selections.count).toBe(0)
+    expect(selections.mock.calls.length).toBe(0)
   })
 
   it('selects each run source once per class for configured overview, summary and comparison reads', () => {
@@ -213,18 +210,18 @@ describe('sentiment service reads', () => {
     simple('harbor', ['Acme reviews', 'best service options'], 'Harbor'); simple('bayside', ['Acme reviews', 'best service options'], 'Bayside')
     for (const runId of ['harbor', 'bayside']) for (const queryClass of ['branded', 'non-brand'] as const) admit(runId, queryClass)
     finish(snapshotId => ({ outcome: snapshotId === 'bayside-q-0' ? 'unfavorable' : 'favorable' }))
-    selections.count = 0
+    selections.mockClear()
     const overview = service.overview('p', ['harbor', 'bayside'])
     expect(overview).toMatchObject({ configured: true, branded: { coverage: { selected: 2, judged: 2, eligibleAnswers: 2, ratedAnswers: 2, ratedAnswerRate: 1 }, score: { favorableRate: 0.5 } }, nonBrand: { coverage: { selected: 2, judged: 2, eligibleAnswers: 2, ratedAnswers: 2, ratedAnswerRate: 1 }, score: { favorableRate: 1 } } })
     expect(overview.branded.runIds).toEqual(['bayside', 'harbor'])
     expect(overview.overall).toMatchObject({ queryClass: 'all', coverage: { selected: 4, judged: 4, distinctSourceAnswers: 4, eligibleAnswers: 4, ratedAnswers: 4, ratedAnswerRate: 1, expectedProviderSlots: 4, completedProviderSlots: 4 }, score: { favorableRate: 0.75, favorableDisplay: '75.0%' }, runIds: ['bayside', 'harbor'] })
-    expect(selections.count).toBe(4)
-    selections.count = 0
+    expect(selections.mock.calls.length).toBe(4)
+    selections.mockClear()
     expect(service.summary('p', sentimentSelectionSchema.parse({ runId: 'harbor' }))).toMatchObject({ coverage: { selected: 1, judged: 1 } })
-    expect(selections.count).toBe(1)
-    selections.count = 0
+    expect(selections.mock.calls.length).toBe(1)
+    selections.mockClear()
     service.compare('p', sentimentSelectionSchema.parse({}), 'harbor', 'bayside')
-    expect(selections.count).toBe(2)
+    expect(selections.mock.calls.length).toBe(2)
   })
 
   it('computes overall from Simple judgments rather than averaging class percentages', async () => {
@@ -446,9 +443,9 @@ describe('sentiment service reads', () => {
     simple('kept', ['Acme reviews']); simple('probed', ['Acme reviews']); simple('partial', ['Acme reviews'])
     db.$client.prepare("UPDATE runs SET trigger = 'probe' WHERE id = 'probed'").run()
     db.$client.prepare("UPDATE runs SET status = 'partial' WHERE id = 'partial'").run()
-    selections.count = 0
+    selections.mockClear()
     const preview = service.preview('p', { from: '2026-09-27T00:00:00.000Z', to: '2026-09-29T00:00:00.000Z' })
-    expect(selections.count).toBe(1)
+    expect(selections.mock.calls.length).toBe(1)
     expect(preview.eligibleAssessments).toBe(1)
     expect([...preview.skipped].sort((a, b) => a.runId.localeCompare(b.runId))).toEqual([{ runId: 'partial', reason: 'incomplete-run', count: 1 }, { runId: 'probed', reason: 'probe', count: 1 }])
   })
@@ -923,10 +920,10 @@ describe('previous-rated within a scope rated only elsewhere', () => {
       { provider: 'gemini' },
       { scope: 'property', scopeKey: 'harbor', provider: 'gemini' },
     ] as const) {
-      selections.count = 0
+      selections.mockClear()
       expect(() => previous(selection), JSON.stringify(selection)).toThrowError(unavailable)
       // Only the target can reach source reconstruction.
-      expect(selections.count, JSON.stringify(selection)).toBe(1)
+      expect(selections.mock.calls.length, JSON.stringify(selection)).toBe(1)
     }
     for (const selection of [
       { scope: 'property', scopeKey: 'harbor', provider: 'openai' },

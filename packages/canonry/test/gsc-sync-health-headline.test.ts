@@ -102,6 +102,7 @@ async function healthAlertForGscSyncFailures(): Promise<{ payload: HealthWebhook
     return { payload: sent[0], report }
   } finally {
     await app.close()
+    db.$client.close()
     fs.rmSync(tmpDir, { recursive: true, force: true })
     if (previousConfigDir === undefined) delete process.env.CANONRY_CONFIG_DIR
     else process.env.CANONRY_CONFIG_DIR = previousConfigDir

@@ -60,6 +60,7 @@ describe('site-audit edge budget through the run route', () => {
 
   afterEach(async () => {
     await app.close()
+    db.$client.close()
     fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 

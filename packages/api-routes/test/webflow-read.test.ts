@@ -1,21 +1,12 @@
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import Fastify from 'fastify'
-import { afterEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeAll, expect, test } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { projects } from '@canonry/canonry-db'
+import { useWebflowProvider } from './webflow-provider.js'
 import { apiRoutes } from '../src/index.js'
 
-const fetchWebflow = vi.hoisted(() => vi.fn<(url: URL, init?: RequestInit) => Promise<Response>>())
-vi.mock('../src/guarded-fetch.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../src/guarded-fetch.js')>()
-  return {
-    ...actual,
-    createGuardedFetch: (options?: Parameters<typeof actual.createGuardedFetch>[0]) =>
-      options?.honorErrorRedirect ? fetchWebflow : actual.createGuardedFetch(options),
-  }
-})
+const fetchWebflow = useWebflowProvider()
 
 const siteId = 'abcdef0123456789abcdef01'
 const sitePath = `/v2/sites/${siteId}`
@@ -53,16 +44,10 @@ const live = {
   fieldData: { ...draft.fieldData, name: 'Live title', slug: 'old-slug', body: '<p>Live body</p>' },
 }
 
-let cleanup: (() => Promise<void>) | undefined
-afterEach(async () => {
-  await cleanup?.()
-  cleanup = undefined
-  fetchWebflow.mockReset()
-})
-
-async function start() {
-  const dir = mkdtempSync(join(tmpdir(), 'webflow-read-'))
-  const db = createTestDatabase(join(dir, 'test.db'))
+const app = Fastify()
+let db: ReturnType<typeof createTestDatabase>
+beforeAll(async () => {
+  db = createTestDatabase()
   db.insert(projects).values({
     id: 'project-id', name: 'test', displayName: 'Test', canonicalDomain: 'example.test',
     country: 'US', language: 'en', createdAt: at, updatedAt: at,
@@ -71,18 +56,15 @@ async function start() {
     projectId: 'project-id', siteId, token, createdAt: at, updatedAt: at, lastReadAt: null,
     lastWriteAt: null, mappedCollection: null, writeScopeLastUsedAt: {},
   }
-  const app = Fastify()
   await app.register(apiRoutes, {
     db, skipAuth: true, webflowConnectionStore: {
       get: () => connection, set: () => {}, remove: () => false, markRead: () => {},
     },
   })
-  cleanup = async () => {
-    await app.close()
-    rmSync(dir, { recursive: true, force: true })
-  }
-  return app
-}
+  await app.ready()
+})
+useSharedRouteFixture(() => ({ app, db }))
+afterEach(() => { fetchWebflow.mockReset() })
 
 function providerPage(url: URL, key: string, records: unknown[]) {
   const offset = Number(url.searchParams.get('offset'))
@@ -113,7 +95,6 @@ function stubProvider(extra: (url: URL) => Response | undefined = () => undefine
 }
 
 test('published URL inventory uses the actual page and collection template path and only the live CMS version', async () => {
-  const app = await start()
   stubProvider()
 
   const response = await app.inject({ url: `${route}/inventory?host=www.example.test` })
@@ -137,7 +118,6 @@ test('published URL inventory uses the actual page and collection template path 
 })
 
 test('marks public inventory incomplete when a live item has no resolvable template path', async () => {
-  const app = await start()
   stubProvider(url => url.pathname === sitePath + '/pages'
     ? Response.json(providerPage(url, 'pages', [home, page, { ...template, publishedPath: null }]))
     : undefined)
@@ -151,7 +131,6 @@ test('marks public inventory incomplete when a live item has no resolvable templ
 })
 
 test('item detail keeps staged and live revisions separate and classifies an unpublished collection', async () => {
-  const app = await start()
   stubProvider()
 
   const response = await app.inject({ url: `${route}/items/post?collection=blog&host=www.example.test` })
@@ -169,7 +148,6 @@ test('item detail keeps staged and live revisions separate and classifies an unp
 })
 
 test('does not infer a public URL from the slug of a queued CMS revision', async () => {
-  const app = await start()
   stubProvider(url => url.pathname === '/v2/collections/blog/items/post'
     ? Response.json({ ...draft, isDraft: false })
     : undefined)
@@ -183,7 +161,6 @@ test('does not infer a public URL from the slug of a queued CMS revision', async
 })
 
 test('item pagination retains matching duplicate references and rejects a cursor with different filters', async () => {
-  const app = await start()
   // Simulate a collection bigger than Webflow's 100-record provider page.
   const rows = Array.from({ length: 230 }, (_, index) => ({
     ...draft, id: `item-${String(index).padStart(3, '0')}`,
@@ -214,7 +191,6 @@ test('item pagination retains matching duplicate references and rejects a cursor
 })
 
 test('page DOM detail preserves source IDs, headings, links and revisions', async () => {
-  const app = await start()
   const nodes = [
     { id: 'heading', type: 'text', text: { html: '<h2>Read this</h2>', text: 'Read this' } },
     { id: 'image', type: 'image', image: { alt: 'A test image', assetId: 'asset' } },
@@ -240,7 +216,6 @@ test('page DOM detail preserves source IDs, headings, links and revisions', asyn
 })
 
 test('withholds DOM returned for a different branch than the selected page', async () => {
-  const app = await start()
   const branched = { ...page, isBranch: true, branchId: 'selected-branch' }
   stubProvider(url => {
     if (url.pathname === sitePath + '/pages') return Response.json(providerPage(url, 'pages', [branched]))
@@ -256,21 +231,18 @@ test('withholds DOM returned for a different branch than the selected page', asy
 })
 
 test('stored-only mode refuses inventory reads without calling Webflow', async () => {
-  const app = await start()
   const response = await app.inject({ url: `${route}/inventory`, headers: { 'x-canonry-stored-only': 'true' } })
   expect(response.statusCode).toBe(403)
   expect(fetchWebflow).not.toHaveBeenCalled()
 })
 
 test('rejects malformed URL selectors without calling Webflow', async () => {
-  const app = await start()
   const response = await app.inject({ url: `${route}/pages?url=invalid` })
   expect(response.statusCode).toBe(400)
   expect(fetchWebflow).not.toHaveBeenCalled()
 })
 
 test('keeps returned page, template and CMS identities within the selected locale', async () => {
-  const app = await start()
   const french = 'site-french'
   const frenchCms = 'cms-french'
   stubProvider(url => {
@@ -309,7 +281,6 @@ test('keeps returned page, template and CMS identities within the selected local
 })
 
 test('reports missing CMS scope when item discovery has no readable candidate', async () => {
-  const app = await start()
   stubProvider(url => url.pathname.includes('/items/post') ? new Response(null, { status: 403 }) : undefined)
   const response = await app.inject({ url: route + '/items/post' })
   expect(response.statusCode).toBe(403)
@@ -317,7 +288,6 @@ test('reports missing CMS scope when item discovery has no readable candidate', 
 })
 
 test('asset inventory preserves public image dimensions without exposing private download URLs', async () => {
-  const app = await start()
   const base = 'https://cdn.prod.website-files.com/' + siteId + '/picture.jpg'
   const hostedUrl = base + '?width=800&height=600'
   const variant = base + '?w=400'
@@ -338,7 +308,6 @@ test('asset inventory preserves public image dimensions without exposing private
 })
 
 test('excludes assets attributed to another site from the project inventory', async () => {
-  const app = await start()
   const asset = { id: 'image', siteId, originalFileName: 'cover.jpg', hostedUrl: 'https://cdn.example.test/cover.jpg' }
   stubProvider(url => url.pathname === sitePath + '/assets'
     ? Response.json(providerPage(url, 'assets', [asset, { ...asset, id: 'foreign-image', siteId: 'foreign-site' }]))
@@ -366,7 +335,6 @@ function stubReference(related: () => Response) {
 const referenceUrl = route + '/items/post?collection=blog&source=staged&include=references'
 
 test('keeps CMS references in the selected locale when the root item omits its locale ID', async () => {
-  const app = await start()
   stubReference(() => Response.json({ ...draft, id: 'other-post', cmsLocaleId: 'cms-french' }))
   const response = await app.inject({ url: referenceUrl })
   expect(response.statusCode).toBe(200)
@@ -379,7 +347,6 @@ test('keeps CMS references in the selected locale when the root item omits its l
 })
 
 test('reports Webflow Retry-After during optional CMS reference expansion', async () => {
-  const app = await start()
   stubReference(() => new Response(null, { status: 429, headers: { 'Retry-After': '60' } }))
   const throttled = await app.inject({ url: referenceUrl })
   expect(throttled.statusCode).toBe(502)
@@ -390,7 +357,6 @@ test('reports Webflow Retry-After during optional CMS reference expansion', asyn
 })
 
 test('omits private URLs from raw CMS media fields as well as image placements', async () => {
-  const app = await start()
   const file = { fileId: 'f', url: 'https://cdn.example.test/f?opaque=private-canary', alt: 'Cover' }
   const safe = { fileId: 'g', url: 'https://cdn.example.test/g?w=300' }
   const fields = ['Image', 'MultiImage', 'File'].map(type => ({
@@ -410,13 +376,11 @@ test('omits private URLs from raw CMS media fields as well as image placements',
 })
 
 test('an explicit collection cannot turn a missing staged item and unpublished live item into a successful lookup', async () => {
-  const app = await start()
   stubProvider(url => url.pathname.includes('/items/post') ? new Response(null, { status: url.pathname.endsWith('/live') ? 409 : 404 }) : undefined)
   expect((await app.inject({ url: route + '/items/post?collection=blog' })).statusCode).toBe(404)
 })
 
 test('reports the provider cooldown instead of a missing SEO target when Webflow throttles inventory', async () => {
-  const app = await start()
   stubProvider(url => url.pathname === sitePath + '/pages'
     ? Response.json({ code: 'too_many_requests' }, { status: 429, headers: { 'Retry-After': '60' } })
     : undefined)

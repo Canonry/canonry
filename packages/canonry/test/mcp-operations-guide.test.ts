@@ -11,6 +11,7 @@ import type { ApiClient } from '../src/client.js'
 import { createCanonryMcpServerWithCatalog, type CanonryMcpServerOptions } from '../src/mcp/server.js'
 import { OPERATIONS_GUIDE } from '../src/mcp/operations-guide.generated.js'
 import { operationsHelp } from '../src/mcp/operations-guide.js'
+import { availablePlaybooks } from '../src/mcp/playbooks.js'
 import { canonryMcpTools, toolOperationAccess } from '../src/mcp/tool-registry.js'
 import { CANONRY_MCP_TIERS } from '../src/mcp/toolkits.js'
 import { operatorQuestions } from './fixtures/mcp-operator-questions.js'
@@ -123,21 +124,25 @@ describe('universal MCP operations guidance', () => {
   })
 
   it.each(CANONRY_MCP_TIERS)('only routes to offered stored reads on hosted %s profiles', async tier => {
-    const { client } = await connect({ tiers: ['core', tier], scope: 'read-only' })
+    const { client, catalog } = await connect({ tiers: ['core', tier], scope: 'read-only' })
     const listed = (await client.listTools()).tools.map(tool => tool.name)
     expect(listed).not.toContain('canonry_load_toolkit')
+    // Hosted catalogs are fixed. Check every workflow against the same live
+    // profile and exercise expanded help over the transport once per profile.
+    const snapshot = catalog.helpResult()
+    const playbooks = availablePlaybooks()
     for (const intent of Object.keys(OPERATIONS_GUIDE.workflows)) {
-      const result = await client.callTool({ name: 'canonry_help', arguments: { intent } })
-      const help = result.structuredContent!
-      expect(help).not.toHaveProperty('loadToolkits')
-      expect((help.next as string[]).length).toBeGreaterThan(0)
-      for (const name of help.next as string[]) {
-        expect(listed).toContain(name)
-        expect(canonryMcpTools.find(tool => tool.name === name)?.access).toBe('read')
+      const help = operationsHelp(snapshot, 'hosted-fixed-catalog', intent, false, playbooks)
+      expect(help, intent).not.toHaveProperty('loadToolkits')
+      expect(help.next.length, intent).toBeGreaterThan(0)
+      for (const name of help.next) {
+        expect(listed, intent).toContain(name)
+        expect(canonryMcpTools.find(tool => tool.name === name)?.access, intent).toBe('read')
       }
-      expect(JSON.stringify(help).length).toBeLessThan(2000)
+      expect(JSON.stringify(help).length, intent).toBeLessThan(2000)
     }
     const expanded = await client.callTool({ name: 'canonry_help', arguments: { includeCatalog: true } })
+    expect(expanded.structuredContent).toMatchObject({ mode: 'hosted-fixed-catalog' })
     expect(expanded.structuredContent).toHaveProperty('toolkits')
     expect(expanded.structuredContent?.usage).not.toContain('canonry_load_toolkit')
   })
@@ -192,21 +197,26 @@ describe('universal MCP operations guidance', () => {
     expect((await readOnly.client.callTool({ name: 'canonry_help', arguments: { intent: 'indexnow status' } })).structuredContent?.workflow).toBe('indexnow')
   })
 
-  it.each(['prospect', 'prospecting', 'snapshot', 'generate a prospect snapshot', 'prospect report with manual queries'])('discovers snapshot execution from "%s" without starting provider work', async intent => {
+  it('discovers snapshot execution across prospect aliases without starting provider work', async () => {
+    const intents = ['prospect', 'prospecting', 'snapshot', 'generate a prospect snapshot', 'prospect report with manual queries']
     const { client, listProjects, getSettings, createSnapshot } = await connect()
     expect((await client.listTools()).tools.map(tool => tool.name)).not.toContain('canonry_snapshot')
-    const before = await client.callTool({ name: 'canonry_help', arguments: { intent } })
-    expect(before.structuredContent).toMatchObject({
-      workflow: 'prospecting', next: ['canonry_settings_get'], loadToolkits: ['discovery'],
-    })
-    expect(before.structuredContent).not.toHaveProperty('actions')
+    for (const intent of intents) {
+      const before = await client.callTool({ name: 'canonry_help', arguments: { intent } })
+      expect(before.structuredContent, intent).toMatchObject({
+        workflow: 'prospecting', next: ['canonry_settings_get'], loadToolkits: ['discovery'],
+      })
+      expect(before.structuredContent, intent).not.toHaveProperty('actions')
+    }
     expect(getSettings).not.toHaveBeenCalled()
     expect(createSnapshot).not.toHaveBeenCalled()
     await client.callTool({ name: 'canonry_settings_get', arguments: {} })
     await client.callTool({ name: 'canonry_load_toolkit', arguments: { name: 'discovery' } })
-    const after = await client.callTool({ name: 'canonry_help', arguments: { intent } })
-    expect(after.structuredContent).toMatchObject({ next: ['canonry_settings_get'], actions: ['canonry_snapshot'] })
-    expect(after.structuredContent).not.toHaveProperty('loadToolkits')
+    for (const intent of intents) {
+      const after = await client.callTool({ name: 'canonry_help', arguments: { intent } })
+      expect(after.structuredContent, intent).toMatchObject({ next: ['canonry_settings_get'], actions: ['canonry_snapshot'] })
+      expect(after.structuredContent, intent).not.toHaveProperty('loadToolkits')
+    }
     expect((await client.listTools()).tools.map(tool => tool.name)).toContain('canonry_snapshot')
     expect(listProjects).not.toHaveBeenCalled()
     expect(createSnapshot).not.toHaveBeenCalled()

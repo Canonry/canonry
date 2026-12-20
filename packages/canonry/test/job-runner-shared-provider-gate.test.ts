@@ -111,6 +111,7 @@ test('two concurrent runs for different projects share one concurrency budget fo
   onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
   const dbPath = path.join(tmpDir, 'test.db')
   const db = createTestDatabase(dbPath)
+  onTestFinished(() => { db.$client.close() })
 
   let inFlight = 0
   let maxSeen = 0

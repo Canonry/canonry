@@ -1,4 +1,5 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as google from '@canonry/canonry-integration-google'
 import { GOOGLE_AUTH_CHECK_BY_ID } from '../src/doctor/checks/google-auth.js'
 import type { DoctorContext, ProjectInfo } from '../src/doctor/types.js'
 import type { GoogleConnectionRecord, GoogleConnectionStore } from '../src/google.js'
@@ -7,14 +8,11 @@ import type { GoogleConnectionRecord, GoogleConnectionStore } from '../src/googl
 const refreshAccessTokenMock = vi.fn()
 const listSitesMock = vi.fn()
 
-vi.mock('@canonry/canonry-integration-google', async () => {
-  const actual = await vi.importActual<typeof import('@canonry/canonry-integration-google')>('@canonry/canonry-integration-google')
-  return {
-    ...actual,
-    refreshAccessToken: (...args: unknown[]) => refreshAccessTokenMock(...args),
-    listSites: (...args: unknown[]) => listSitesMock(...args),
-  }
+beforeAll(() => {
+  vi.spyOn(google, 'refreshAccessToken').mockImplementation((...args) => refreshAccessTokenMock(...args))
+  vi.spyOn(google, 'listSites').mockImplementation((...args) => listSitesMock(...args))
 })
+afterAll(() => { vi.restoreAllMocks() })
 
 const project: ProjectInfo = {
   id: 'p1',

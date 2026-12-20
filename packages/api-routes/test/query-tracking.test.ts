@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
 import { and, eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   buildSimpleMeasurementDefinition,
   canonicalSimpleMeasurementDefinitionJson,
@@ -14,6 +14,7 @@ import {
   queryTrackingPreviewResponseSchema,
   queryTrackingWorkspaceResponseSchema,
 } from '@canonry/canonry-contracts'
+import { useSharedRouteFixture } from './route-fixture.js'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   apiKeys,
@@ -304,7 +305,7 @@ function seedOtherProject() {
   }).run()
 }
 
-beforeEach(async () => {
+beforeAll(async () => {
   db = createTestDatabase()
   db.insert(apiKeys).values({
     id: crypto.randomUUID(), name: 'root', keyHash: hashApiKey(ROOT_KEY), keyPrefix: ROOT_KEY.slice(0, 9),
@@ -334,11 +335,12 @@ beforeEach(async () => {
   await app.ready()
 })
 
-afterEach(async () => {
-  vi.useRealTimers()
-  await app.close()
-  db.$client.close()
+useSharedRouteFixture(() => ({ app, db }))
+beforeEach(() => {
+  providerSummary[0]!.model = 'gemini-test'
+  providerSummary[1]!.model = 'gpt-test'
 })
+afterEach(() => { vi.useRealTimers() })
 
 describe('query tracking workspace: simple projects', () => {
   it('returns project-owned saved research and discovery candidates, then commits without provider work', async () => {
@@ -600,8 +602,13 @@ describe('query tracking workspace: simple projects', () => {
 
 describe('query tracking workspace: retired provider models', () => {
   it('keeps simple evidence tracked when a stored override names the retired id of the model that ran', async () => {
-    await app.close()
+    const shared = app
     app = Fastify()
+    onTestFinished(async () => {
+      const retired = app
+      app = shared
+      await retired.close()
+    })
     app.register(apiRoutes, { db, getRunnableProviderNames: () => ['gemini', 'openai', 'perplexity'], providerSummary })
     await app.ready()
 

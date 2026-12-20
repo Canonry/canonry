@@ -65,6 +65,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers()
   faux.unregister()
+  db.$client.close()
   fs.rmSync(directory, { recursive: true, force: true })
 })
 

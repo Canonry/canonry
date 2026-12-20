@@ -7,24 +7,7 @@ import { createTestDatabase } from '../../db/test/fixture.js'
 import { createClient, projects, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { writeRescoredSnapshots } from '../src/sentiment-mention-identity.js'
 
-// Deciding a mention is the moment between the write's verdict re-read and
-// its update. The write holds the write lock across it, so another
-// connection's commit waits instead of leaving the re-read stale.
-const deciding = vi.hoisted(() => ({ hook: null as (() => void) | null }))
-vi.mock('@canonry/canonry-contracts', async importOriginal => {
-  const actual = await importOriginal<typeof import('@canonry/canonry-contracts')>()
-  return {
-    ...actual,
-    countsAsMention: (...args: Parameters<typeof actual.countsAsMention>) => {
-      const hook = deciding.hook
-      if (hook) {
-        deciding.hook = null
-        hook()
-      }
-      return actual.countsAsMention(...args)
-    },
-  }
-})
+import * as contracts from '@canonry/canonry-contracts'
 
 const NOW = '2026-12-01T00:00:00.000Z'
 let tmpDir: string
@@ -45,7 +28,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  deciding.hook = null
+  vi.restoreAllMocks()
   backfill.$client.close()
   server.$client.close()
   fs.rmSync(tmpDir, { recursive: true, force: true })
@@ -62,13 +45,16 @@ const stored = () => server.select({ answerMentioned: querySnapshots.answerMenti
 describe('writeRescoredSnapshots', () => {
   it('keeps every other connection from committing between its verdict re-read and its update', () => {
     let refusal: unknown = null
-    deciding.hook = () => {
+    // Enter a second connection between the verdict re-read and update.
+    const decide = contracts.countsAsMention
+    vi.spyOn(contracts, 'countsAsMention').mockImplementationOnce((...args) => {
       try {
         storeVerdict()
       } catch (error) {
         refusal = error
       }
-    }
+      return decide(...args)
+    })
 
     expect(writeRescoredSnapshots(backfill, [{ id: 's', patch: {}, nameMatched: true }])).toEqual({ updated: 1, mentioned: 1 })
     expect(refusal).toMatchObject({ code: 'SQLITE_BUSY' })

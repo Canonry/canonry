@@ -92,6 +92,11 @@ test('vitest started at the repository root gives every project the shared setup
       .map(({ project }) => [project.config.pool, project.config.isolate])
   }
   for (const file of [
+    'packages/integration-commoncrawl/test/plugin-installer.test.ts',
+    'packages/canonry/test/execute-site-audit.test.ts',
+    'packages/provider-cdp/test/healthcheck.test.ts',
+  ]) expect(workers(file), file).toEqual([['forks', true]])
+  for (const file of [
     'packages/api-routes/test/doctor-other-checks.test.ts',
     'packages/canonry/test/cli-fields-list.test.ts',
     'packages/canonry/test/job-runner-shared-provider-gate.test.ts',
@@ -99,10 +104,15 @@ test('vitest started at the repository root gives every project the shared setup
     'packages/canonry/test/cli-option-refusals.test.ts',
     'packages/canonry/test/discovery-native-product-reproduction.test.ts',
     'packages/canonry/test/mcp-http-modern.test.ts',
+    'packages/canonry/test/mcp-google-marketing.test.ts',
     'apps/web/test/aero-stream.test.ts',
+    'apps/web/test/dashboard-startup.test.ts',
+  ]) expect(workers(file), file).toEqual([['forks', false]])
+  for (const file of [
+    'packages/api-routes/test/webflow-authorization.test.ts',
+    'packages/canonry/test/telemetry.test.ts',
     'apps/web/test/managed-sweeps.test.tsx',
-  ]) expect(workers(file), file).toEqual([['forks', true]])
-  expect(workers('packages/canonry/test/mcp-google-marketing.test.ts')).toEqual([['forks', false]])
+  ]) expect(workers(file), file).toEqual([['vmForks', false]])
   // Server fixtures need both a sandbox before imports and a budget reset
   // after teardown. A shared fork without the runtime setup leaks limits.
   const server = path.join(repoRoot, 'packages/canonry/test/server-embed.test.ts')

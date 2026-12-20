@@ -1,4 +1,6 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as gbp from '@canonry/canonry-integration-google-business-profile'
+import * as google from '@canonry/canonry-integration-google'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { projects, gbpLocations } from '@canonry/canonry-db'
 import { GbpApiError } from '@canonry/canonry-integration-google-business-profile'
@@ -9,16 +11,11 @@ import type { GoogleConnectionRecord, GoogleConnectionStore } from '../src/googl
 const refreshAccessTokenMock = vi.fn()
 const listAccountsMock = vi.fn()
 
-vi.mock('@canonry/canonry-integration-google', async () => {
-  const actual = await vi.importActual<typeof import('@canonry/canonry-integration-google')>('@canonry/canonry-integration-google')
-  return { ...actual, refreshAccessToken: (...args: unknown[]) => refreshAccessTokenMock(...args) }
+beforeAll(() => {
+  vi.spyOn(google, 'refreshAccessToken').mockImplementation((...args) => refreshAccessTokenMock(...args))
+  vi.spyOn(gbp, 'listAccounts').mockImplementation((...args) => listAccountsMock(...args))
 })
-vi.mock('@canonry/canonry-integration-google-business-profile', async () => {
-  const actual = await vi.importActual<typeof import('@canonry/canonry-integration-google-business-profile')>(
-    '@canonry/canonry-integration-google-business-profile',
-  )
-  return { ...actual, listAccounts: (...args: unknown[]) => listAccountsMock(...args) }
-})
+afterAll(() => { vi.restoreAllMocks() })
 
 const GBP_SCOPE = 'https://www.googleapis.com/auth/business.manage'
 

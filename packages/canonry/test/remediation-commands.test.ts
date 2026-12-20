@@ -3,15 +3,12 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as ts from 'typescript/ast'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
-import { parseSourceFile } from '../../../test-setup/typescript.js'
+import { useSourceParser } from '../../../test-setup/typescript.js'
+import * as client from '../src/client.js'
 import type { CliCommandSpec } from '../src/cli-dispatch.js'
 import type { UsageShape } from './helpers/cli-usage-shape.js'
 
-// The Advanced Measurement operations are probed by running each with no
-// input file, so the client they would call answers every method with `{}`.
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => new Proxy({}, { get: () => async () => ({}) }),
-}))
+const parseSourceFile = useSourceParser()
 
 const { REGISTERED_CLI_COMMANDS } = await import('../src/cli-commands.js')
 const { CLI_GLOBAL_OPTIONS, commandOptions, commandUsage } = await import('../src/cli-dispatch.js')
@@ -305,6 +302,10 @@ const SPECS = [...REGISTERED_CLI_COMMANDS].sort((left, right) => right.path.leng
  */
 async function advancedOperationsNeedingInput(): Promise<Set<string>> {
   const needing = new Set<string>()
+  // Only this probe needs a no-op client for commands with optional input.
+  const factory = vi.spyOn(client, 'createApiClient').mockReturnValue(new Proxy({} as client.ApiClient, {
+    get: () => async () => ({}),
+  }))
   const log = vi.spyOn(console, 'log').mockImplementation(() => {})
   const write = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
   try {
@@ -317,6 +318,7 @@ async function advancedOperationsNeedingInput(): Promise<Set<string>> {
       }
     }
   } finally {
+    factory.mockRestore()
     log.mockRestore()
     write.mockRestore()
   }

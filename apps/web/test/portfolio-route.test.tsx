@@ -24,6 +24,7 @@ import { toRunListItem } from '../src/build-dashboard.js'
 import { mapInsightDtosToVms } from '../src/mappers/insight-mapper.js'
 import { AdvancedMeasurementSection } from '../src/components/project/advanced-measurement/AdvancedMeasurementSection.js'
 import { mockFetch } from './mock-fetch.js'
+import { waitForState } from './wait-for-state.js'
 import {
   getApiV1CdpStatusQueryKey,
   getApiV1ProjectsByNameAgentReadinessRunsByRunIdProgressQueryKey,
@@ -1155,7 +1156,7 @@ test('the unified visibility report owns scope, class, paging, search, and answe
 
   fireEvent.click(page.getByText('Query results', { selector: 'span' }).closest('summary')!)
   fireEvent.change(page.getByLabelText('Search Non-brand queries'), { target: { value: 'harbor' } })
-  await waitFor(() => expect(observed.some(path => path.includes('search=harbor'))).toBe(true))
+  await waitForState(() => expect(observed.some(path => path.includes('search=harbor'))).toBe(true))
   expect((page.getByLabelText('Search Non-brand queries') as HTMLInputElement).value).toBe('harbor')
   releaseSearch!()
   expect(await page.findByText('Harbor Search Result')).toBeTruthy()
@@ -1163,7 +1164,7 @@ test('the unified visibility report owns scope, class, paging, search, and answe
 
   fireEvent.click(page.getByRole('button', { name: 'View answers for Harbor Search Result · OpenAI' }))
   expect(await page.findByText('Stored answer text.')).toBeTruthy()
-  await waitFor(() => expect(observed.some(path => path.includes('queryKey=visibility-query-old'))).toBe(true))
+  await waitForState(() => expect(observed.some(path => path.includes('queryKey=visibility-query-old'))).toBe(true))
   fireEvent.click(page.getByRole('button', { name: 'Close answers' }))
   await waitFor(() => expect(page.queryByRole('button', { name: 'Close answers' })).toBeNull())
 
@@ -1250,13 +1251,13 @@ test('pinning a market competitor writes only a draft action and refetches that 
   expect(await page.findByRole('button', { name: 'Pin observed.example' })).toBeTruthy()
   fireEvent.click(page.getByRole('button', { name: 'Pin observed.example' }))
 
-  await waitFor(() => expect(calls.some(call => call.path.endsWith('/measurement-plan/draft/actions/pin-competitor') && call.method === 'POST')).toBe(true))
+  await waitForState(() => expect(calls.some(call => call.path.endsWith('/measurement-plan/draft/actions/pin-competitor') && call.method === 'POST')).toBe(true))
   const mutation = calls.find(call => call.path.endsWith('/measurement-plan/draft/actions/pin-competitor'))!
   expect(JSON.parse(mutation.body)).toEqual({ expectedActiveRevision: 4, groupKey: 'north', domain: 'observed.example' })
   expect(mutation.idempotencyKey).toBeTruthy()
 
   const mutationIndex = calls.indexOf(mutation)
-  await waitFor(() => expect(calls.slice(mutationIndex + 1).some(call => (
+  await waitForState(() => expect(calls.slice(mutationIndex + 1).some(call => (
     call.method === 'GET' && call.path.includes('/analytics/competitors?') && call.path.includes('groupKey=north')
   ))).toBe(true))
   expect(await page.findByRole('rowheader', { name: 'Draft rival draft-rival.example' })).toBeTruthy()
@@ -1356,8 +1357,8 @@ test('an embed with no project-tab allowlist never mounts Portfolio data reads',
   )
 
   expect(await screen.findByRole('heading', { name: 'AI answers over time' })).toBeTruthy()
-  await waitFor(() => expect(observed.some(path => path.endsWith('/runs?kind=answer-visibility'))).toBe(true))
-  await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+  await waitForState(() => expect(observed.some(path => path.endsWith('/runs?kind=answer-visibility'))).toBe(true))
+  await waitForState(() => expect(queryClient.isFetching()).toBe(0))
   expect(observed.filter(path =>
     path.endsWith('/queries')
     || path.includes('/measurement-report?')
@@ -1435,7 +1436,7 @@ test('the Queries route reads the workspace and keeps scoped removal active afte
   expect(await page.findByRole('heading', { name: 'Queries' })).toBeTruthy()
   expect(await page.findByText('Citypoint dentist')).toBeTruthy()
   expect(page.getByRole('tab', { name: 'Tracked' }).getAttribute('aria-selected')).toBe('true')
-  await waitFor(() => expect(observed.some(path => path.endsWith('/query-tracking'))).toBe(true))
+  await waitForState(() => expect(observed.some(path => path.endsWith('/query-tracking'))).toBe(true))
   expect(observed.some(path => path.includes('/discover') || path.includes('/research'))).toBe(false)
 
   fireEvent.click(page.getByRole('button', { name: 'Remove Citypoint dentist' }))
@@ -1517,7 +1518,7 @@ test.each([true, false])('the Portfolio route passes a queued sweep to setup Pub
     </QueryClientProvider>,
   )
 
-  await waitFor(() => expect(section).toHaveBeenCalled())
+  await waitForState(() => expect(section).toHaveBeenCalled())
   expect(section.mock.lastCall![0].sweepActive).toBe(sweepActive)
 })
 
@@ -1553,7 +1554,7 @@ test('the legacy Discovery route opens the separate research workspace without t
   expect(await page.findByRole('heading', { name: 'Describe your customer' })).toBeTruthy()
   expect(page.getByRole('tab', { name: 'Research' }).getAttribute('aria-selected')).toBe('true')
   expect(page.getByRole('tab', { name: 'Find queries' }).getAttribute('aria-selected')).toBe('true')
-  await waitFor(() => expect(observed.some(path => path.includes('/discover/sessions'))).toBe(true))
+  await waitForState(() => expect(observed.some(path => path.includes('/discover/sessions'))).toBe(true))
   expect(observed.some(path => path.includes('/query-tracking'))).toBe(false)
 })
 
@@ -2225,7 +2226,7 @@ test('a completed sweep discovered by the mounted Simple route refreshes By engi
   })
   const engineTable = await page.findByRole('table', { name: 'By engine, non-brand queries' })
   await waitFor(() => expect(within(engineTable).getByRole('row', { name: /OpenAI/ }).textContent).toContain('1 of 4 answers'))
-  await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+  await waitForState(() => expect(queryClient.isFetching()).toBe(0))
   const priorReads = engineReads
   generation = 1
   // The background run-list read discovers a sweep launched elsewhere. No
@@ -2236,7 +2237,7 @@ test('a completed sweep discovered by the mounted Simple route refreshes By engi
     }) })
   })
   await waitFor(() => expect(within(page.getByRole('table', { name: 'By engine, non-brand queries' })).getByRole('row', { name: /OpenAI/ }).textContent).toContain('3 of 4 answers'))
-  await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+  await waitForState(() => expect(queryClient.isFetching()).toBe(0))
   expect(engineReads).toBe(priorReads + 1)
   expect(page.getByRole('heading', { name: 'By engine' }).closest('section')!.textContent).not.toContain('1 of 4 answers')
 })
@@ -2329,7 +2330,7 @@ test('fresh project settings use the empty collection instead of a noisy schedul
   // resolve first, so a synchronous read here is a race that only passed while
   // an unrelated component happened to keep the tree re-rendering.
   expect(await page.findByText('No schedule configured. Set one to automatically trigger AI Visibility checks.')).toBeTruthy()
-  await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+  await waitForState(() => expect(queryClient.isFetching()).toBe(0))
   expect(observed.some(path => path.endsWith('/schedules'))).toBe(true)
   expect(observed.some(path => path.endsWith('/schedule'))).toBe(false)
 })
@@ -2373,8 +2374,10 @@ test('a query-ready project with a configured provider can run an AI sweep', asy
     readiness: true,
   })
 
-  expect(html).toContain('Run AI Visibility check')
-  expectTrendChartFirst(html)
+  const page = renderedPage(html)
+  expect(within(sweepControls(page)).getByRole('button', { name: 'Run AI Visibility check' }).hasAttribute('disabled')).toBe(false)
+  expect(html).not.toContain(MANAGED_SWEEPS_COPY)
+  expectTrendChartFirst(page)
   expect(html).not.toContain('Set up AI Visibility to capture a baseline')
   expect(html).not.toContain('Checking AI engines')
   }
@@ -3053,7 +3056,7 @@ test('collapsed competitor history starts on demand and follows query class', as
 
   fireEvent.click(await page.findByText('Competitor history', { selector: 'summary, summary > span' }))
   expect(await page.findByText('all-query-rival.example')).toBeTruthy()
-  await waitFor(() => expect(observed.some(path => (
+  await waitForState(() => expect(observed.some(path => (
     path.includes('/analytics/competitors?')
     && path.includes('scope=all-markets')
     && path.includes('queryClass=non-brand')
@@ -3063,7 +3066,7 @@ test('collapsed competitor history starts on demand and follows query class', as
 
   expect(await page.findByRole('heading', { name: 'Branded queries' })).toBeTruthy()
   expect(await page.findByText('branded-rival.example')).toBeTruthy()
-  await waitFor(() => expect(observed.some(path => (
+  await waitForState(() => expect(observed.some(path => (
     path.includes('/analytics/competitors?')
     && path.includes('scope=all-markets')
     && path.includes('queryClass=branded')
@@ -3707,19 +3710,16 @@ function sweepControls(page: string | HTMLElement) {
   return within(typeof page === 'string' ? renderedPage(page) : page).getByRole('group', { name: 'AI Visibility checks' })
 }
 
-test('managed sweeps unset preserves the operator sweep control and identical opt-out markup', async () => {
+test('opting out of managed sweeps preserves the enabled operator sweep control', async () => {
   const options = { settleReadiness: true, readiness: true,
     configureFixture(dashboard: ReturnType<typeof createDashboardFixture>['dashboard']) {
       dashboard.projects.find(entry => entry.project.id === 'project_citypoint')!.recentRuns = []
     },
   }
-  const original = await renderAt('/projects/project_citypoint', undefined, undefined, options)
-  const disabled = await renderAt('/projects/project_citypoint', undefined, undefined, { ...options, managedSweeps: false })
-  for (const html of [original, disabled]) {
-    const launch = within(sweepControls(html)).getByRole('button', { name: 'Run AI Visibility check' })
-    expect(launch.hasAttribute('disabled')).toBe(false)
-    expect(html).not.toContain('Checks are run by your Canonry team')
-  }
+  const html = await renderAt('/projects/project_citypoint', undefined, undefined, { ...options, managedSweeps: false })
+  const launch = within(sweepControls(html)).getByRole('button', { name: 'Run AI Visibility check' })
+  expect(launch.hasAttribute('disabled')).toBe(false)
+  expect(html).not.toContain(MANAGED_SWEEPS_COPY)
 })
 
 test.each(['simple', 'advanced'] as const)('managed sweeps replaces the %s AI Visibility control for admins and viewers', async mode => {
@@ -3893,31 +3893,26 @@ test.each(['simple', 'advanced'] as const)('managed %s Agent Readiness keeps adm
   expect(html).not.toContain('Scans are run by your Canonry team')
 })
 
-test.each(['', '/agent-readiness', '/settings', '/history'])('unset managed run kinds preserve Simple and Advanced viewer routes (%s)', async suffix => {
+// The API helpers cover omitted, empty and legacy configuration. Exercise
+// both portfolio modes on every route with one unmanaged configuration each.
+test.each(['', '/agent-readiness', '/history'])('unmanaged viewers retain the project route (%s)', async suffix => {
   for (const mode of ['simple', 'advanced'] as const) {
-    const measurement = mode === 'advanced' ? { plan: measurementPlanV2Response(2), overview: measurementOverviewResponse() } : undefined
-    const original = await renderAt(`/projects/project_citypoint${suffix}`, undefined, measurement, { accountRole: 'viewer' })
-    const empty = await renderAt(`/projects/project_citypoint${suffix}`, undefined, measurement, { accountRole: 'viewer', managedRunKinds: [] })
-    for (const html of [original, empty]) {
-      const doc = renderedPage(html)
-      expect(within(doc).getByRole('heading', { level: 1, name: 'Citypoint Dental NYC' })).toBeTruthy()
-      expect(html).not.toContain('Scans are run by your Canonry team')
-      expect(html).not.toContain('Checks are run by your Canonry team')
-      if (suffix === '/agent-readiness') {
-        expect(within(doc).getByRole('heading', { name: 'Audit scan' })).toBeTruthy()
-      }
-      if (suffix === '') {
-        expect(within(sweepControls(doc)).getByRole('button', { name: /AI Visibility check running|Checking AI engines|Set up AI Visibility|Run AI Visibility check/ }).hasAttribute('disabled')).toBe(true)
-      } else {
-        expect(within(doc).queryByRole('group', { name: 'AI Visibility checks' })).toBeNull()
-      }
-      if (suffix === '/settings') {
-        expect(within(doc).getByRole('heading', { name: 'Project settings unavailable' })).toBeTruthy()
-        expect(within(doc).getByRole('link', { name: 'Return to overview' })).toBeTruthy()
-      }
-      if (suffix === '/history') expect(within(within(doc).getByRole('tablist', { name: 'Project history views' })).getByRole('tab', { name: 'Changes' }).getAttribute('aria-selected')).toBe('true')
-      if (suffix === '' && mode === 'simple') expectTrendChartFirst(doc)
-      if (suffix === '' && mode === 'advanced') expect(doc.querySelector('.visibility-scope-trigger')?.textContent).toBe('Whole site')
+    const html = await renderAt(`/projects/project_citypoint${suffix}`, undefined, advancedSettings(mode), {
+      accountRole: 'viewer',
+      managedRunKinds: mode === 'advanced' ? [] : undefined,
+    })
+    const doc = renderedPage(html)
+    expect(within(doc).getByRole('heading', { level: 1, name: 'Citypoint Dental NYC' })).toBeTruthy()
+    expect(html).not.toContain('Scans are run by your Canonry team')
+    expect(html).not.toContain(MANAGED_SWEEPS_COPY)
+    if (suffix === '') {
+      expect(within(sweepControls(doc)).getByRole('button', { name: /AI Visibility check running|Checking AI engines|Set up AI Visibility|Run AI Visibility check/ }).hasAttribute('disabled')).toBe(true)
+      if (mode === 'simple') expectTrendChartFirst(doc)
+      else expect(doc.querySelector('.visibility-scope-trigger')?.textContent).toBe('Whole site')
+    } else {
+      expect(within(doc).queryByRole('group', { name: 'AI Visibility checks' })).toBeNull()
+      if (suffix === '/agent-readiness') expect(within(doc).getByRole('heading', { name: 'Audit scan' })).toBeTruthy()
+      else expect(within(within(doc).getByRole('tablist', { name: 'Project history views' })).getByRole('tab', { name: 'Changes' }).getAttribute('aria-selected')).toBe('true')
     }
   }
 })
@@ -3932,28 +3927,21 @@ function advancedSettings(mode: 'simple' | 'advanced') {
   return mode === 'advanced' ? { plan: measurementPlanV2Response(2), overview: measurementOverviewResponse() } : undefined
 }
 
-test.each(['simple', 'advanced'] as const)('%s Settings shows the saved Agent Readiness page budget in its editor', async mode => {
-  for (const { saved, choice, custom } of [
-    { saved: null, choice: 'full', custom: null },
-    { saved: 2_500, choice: '2500', custom: null },
-    { saved: 750, choice: 'custom', custom: '750' },
-  ]) {
-    const html = await renderAt('/projects/project_citypoint/settings', undefined, advancedSettings(mode), {
-      accountRole: 'admin',
-      configureFixture(dashboard) {
-        dashboard.projects.find(entry => entry.project.id === 'project_citypoint')!.project.siteAuditMaxPages = saved
-      },
-    })
-    const section = siteHealthScansSection(html)
-    const select = within(section).getByRole('combobox', { name: 'Page budget' }) as HTMLSelectElement
-    expect(select.value, String(saved)).toBe(choice)
-    expect((within(section).queryByRole('spinbutton', { name: 'Custom page budget' }) as HTMLInputElement | null)?.value ?? null, String(saved)).toBe(custom)
-    expect(within(section).getByRole('button', { name: 'Save scan settings' }).hasAttribute('disabled')).toBe(true)
-    // It sits right after the answer engine settings.
-    const engines = section.parentElement!.querySelector('.project-engine-settings')!
-    expect(engines).not.toBe(section)
-    expect(engines.nextElementSibling).toBe(section)
-  }
+// The settings component covers each preset. The writer and PUT tests below
+// exercise full site and 2,500 pages through the route.
+test.each(['simple', 'advanced'] as const)('%s Settings opens a saved custom scan budget without enabling Save', async mode => {
+  const html = await renderAt('/projects/project_citypoint/settings', undefined, advancedSettings(mode), {
+    accountRole: 'admin',
+    configureFixture(dashboard) {
+      dashboard.projects.find(entry => entry.project.id === 'project_citypoint')!.project.siteAuditMaxPages = 750
+    },
+  })
+  const section = siteHealthScansSection(html)
+  const controls = within(section)
+  expect((controls.getByRole('combobox', { name: 'Page budget' }) as HTMLSelectElement).value).toBe('custom')
+  expect((controls.getByRole('spinbutton', { name: 'Custom page budget' }) as HTMLInputElement).value).toBe('750')
+  expect(controls.getByRole('button', { name: 'Save scan settings' }).hasAttribute('disabled')).toBe(true)
+  expect(section.parentElement!.querySelector('.project-engine-settings')?.nextElementSibling).toBe(section)
 })
 
 function projectSettingsReads(mode: 'simple' | 'advanced') {
@@ -4002,6 +3990,10 @@ test.each(['simple', 'advanced'] as const)('%s project hides Settings navigation
   const { page, router, observed, projectName } = await renderScopeRoute('/projects/project_citypoint/settings', projectSettingsReads(mode), { accountRole: 'viewer' })
 
   expect(await page.findByRole('heading', { name: 'Project settings unavailable' })).toBeTruthy()
+  expect(page.getByRole('heading', { level: 1, name: 'Citypoint Dental NYC' })).toBeTruthy()
+  expect(page.queryByRole('group', { name: 'AI Visibility checks' })).toBeNull()
+  expect(page.container.textContent).not.toContain('Scans are run by your Canonry team')
+  expect(page.container.textContent).not.toContain(MANAGED_SWEEPS_COPY)
   expect(page.queryByRole('link', { name: 'Project settings', exact: true })).toBeNull()
   expect(page.getByText('Your account has view-only access to this project.')).toBeTruthy()
   expect(page.queryByRole('heading', { name: 'Project settings', exact: true })).toBeNull()
@@ -4109,7 +4101,7 @@ test.each(['simple', 'advanced'] as const)('%s Settings saves the page budget th
   // Full site saves null, which the server stores as "no budget".
   fireEvent.change(select, { target: { value: 'full' } })
   fireEvent.click(within(section).getByRole('button', { name: 'Save scan settings' }))
-  await waitFor(() => expect(puts).toHaveLength(2))
+  await waitForState(() => expect(puts).toHaveLength(2))
   expect(puts[1]).toHaveProperty('siteAuditMaxPages', null)
   await waitFor(() => expect(select.value).toBe('full'))
 })

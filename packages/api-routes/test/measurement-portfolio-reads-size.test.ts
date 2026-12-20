@@ -14,7 +14,7 @@
 import crypto from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import Fastify, { type FastifyInstance } from 'fastify'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   MEASUREMENT_PORTFOLIO_DEFAULT_LIMIT,
   MEASUREMENT_PORTFOLIO_DEFAULT_ROW_EVIDENCE_LIMIT,
@@ -38,22 +38,7 @@ import { apiRoutes } from '../src/index.js'
 import { buildMeasurementPlanV2Manifest } from '../src/measurement-report-adapter.js'
 import { HARBOR_CONTEXT } from './measurement-plan-v2-fixture.js'
 
-/**
- * Counts cited-source parses. Resolving every source again for each answer
- * that cited it cost about half a second per portfolio page at this scale,
- * and a paged walk reads the whole portfolio once per page.
- */
-const hostParses = vi.hoisted(() => ({ count: 0 }))
-vi.mock('@canonry/canonry-contracts', async importOriginal => {
-  const actual = await importOriginal<typeof import('@canonry/canonry-contracts')>()
-  return {
-    ...actual,
-    hostOf: (value: string | null | undefined) => {
-      hostParses.count++
-      return actual.hostOf(value)
-    },
-  }
-})
+import * as contracts from '@canonry/canonry-contracts'
 
 /** What the agent runtime keeps of one tool result. */
 const TOOL_RESULT_CAP = 20_000
@@ -305,6 +290,8 @@ describe('portfolio summary size at portfolio scale', () => {
   }, 120_000)
 
   it('pages every selected compact Property, ranking, market and filtered evidence list under the formatted tool budget', async () => {
+    const hostParses = vi.spyOn(contracts, 'hostOf')
+    onTestFinished(() => { hostParses.mockRestore() })
     const stored = db.select({ citedDomains: querySnapshots.citedDomains, citedUrls: querySnapshots.citedUrls }).from(querySnapshots).all()
     const sources = new Set(stored.flatMap(row => [...row.citedDomains, ...(row.citedUrls ?? [])]))
     const lists = ['weakest-properties', 'strongest-mentions', 'weakest-mentions', 'excluded-mentions', 'markets', 'observed-names', 'cited-domains'] as const
@@ -318,7 +305,7 @@ describe('portfolio summary size at portfolio scale', () => {
       let cursor: string | null | undefined
       let pages = 0
       do {
-        hostParses.count = 0
+        hostParses.mockClear()
         const { status, body } = await summary(`compact=true&includeNestedMarkets=true&answers=not-mentioned&list=${list}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`)
         expect(status).toBe(200)
         expect(body.pageList).toBe(list)
@@ -348,7 +335,7 @@ describe('portfolio summary size at portfolio scale', () => {
         expect(body.answerEvidence!.citedDomainsTotal).toBe(SOURCE_DOMAINS.length)
         // Both source lists are rebuilt before paging. Resolving sources
         // per answer took over 70,000 host parses on a single request.
-        expect(hostParses.count).toBeLessThanOrEqual(2 * sources.size)
+        expect(hostParses.mock.calls.length).toBeLessThanOrEqual(2 * sources.size)
         cursor = body.nextCursor
         if (cursor) {
           expect(cursors.has(cursor)).toBe(false)
