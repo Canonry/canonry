@@ -52,15 +52,10 @@ type BucketProviderMetric = BrandMetricsDto['buckets'][number]['byProvider'][str
 type BucketWithOptionalProviders = Omit<BrandMetricsDto['buckets'][number], 'byProvider'> & {
   byProvider?: Record<string, BucketProviderMetric | undefined>
 }
-type BucketWithOptionalModelEvidence = BrandMetricsDto['buckets'][number] & {
-  modelEvidenceByProvider?: Record<string, ModelEvidenceState>
-}
-type MetricsWithOptionalModelAttribution = BrandMetricsDto & {
-  modelAttribution?: ModelAttribution
-  servedModelAttribution?: ServedModelAttribution
-  modelServiceMismatch?: Record<string, ModelServiceMismatch>
-  modelPointerChanges?: Record<string, ModelPointerChangeDisclosure>
-}
+type BucketWithOptionalModelEvidence = Partial<Pick<BrandMetricsDto['buckets'][number], 'modelEvidenceByProvider'>>
+type MetricsWithOptionalModelAttribution = Partial<Pick<BrandMetricsDto,
+  'modelAttribution' | 'servedModelAttribution' | 'modelServiceMismatch' | 'modelPointerChanges'
+>>
 
 export interface GroupedModelAttributionEvent {
   provider: string
@@ -262,17 +257,15 @@ export function buildTrendRows(
  * snapshots did not record a model.
  */
 export function readBucketModelEvidence(
-  bucket: BrandMetricsDto['buckets'][number],
+  bucket: BucketWithOptionalModelEvidence,
 ): Record<string, ModelEvidenceState> | null {
-  const candidate = bucket as BucketWithOptionalModelEvidence
-  if (!Object.hasOwn(candidate, 'modelEvidenceByProvider')) return null
-  return candidate.modelEvidenceByProvider ?? {}
+  if (!Object.hasOwn(bucket, 'modelEvidenceByProvider')) return null
+  return bucket.modelEvidenceByProvider ?? {}
 }
 
-export function readModelAttribution(dto: BrandMetricsDto): ModelAttribution | null {
-  const candidate = dto as MetricsWithOptionalModelAttribution
-  if (!Object.hasOwn(candidate, 'modelAttribution')) return null
-  return candidate.modelAttribution ?? {}
+export function readModelAttribution(dto: MetricsWithOptionalModelAttribution): ModelAttribution | null {
+  if (!Object.hasOwn(dto, 'modelAttribution')) return null
+  return dto.modelAttribution ?? {}
 }
 
 /**
@@ -280,12 +273,12 @@ export function readModelAttribution(dto: BrandMetricsDto): ModelAttribution | n
  * field entirely and a project whose window predates served capture returns
  * `{}` — both render as "nothing to say", never as a change.
  */
-export function readServedModelAttribution(dto: BrandMetricsDto): ServedModelAttribution {
-  return (dto as MetricsWithOptionalModelAttribution).servedModelAttribution ?? {}
+export function readServedModelAttribution(dto: MetricsWithOptionalModelAttribution): ServedModelAttribution {
+  return dto.servedModelAttribution ?? {}
 }
 
-export function readModelServiceMismatch(dto: BrandMetricsDto): Record<string, ModelServiceMismatch> {
-  return (dto as MetricsWithOptionalModelAttribution).modelServiceMismatch ?? {}
+export function readModelServiceMismatch(dto: MetricsWithOptionalModelAttribution): Record<string, ModelServiceMismatch> {
+  return dto.modelServiceMismatch ?? {}
 }
 
 /**
@@ -295,8 +288,8 @@ export function readModelServiceMismatch(dto: BrandMetricsDto): Record<string, M
  * facts by `buildModelChangeNotice` in contracts, which the CLI calls too, so
  * neither surface can word this caveat more softly than the other.
  */
-export function readModelPointerChanges(dto: BrandMetricsDto): Record<string, ModelPointerChangeDisclosure> {
-  return (dto as MetricsWithOptionalModelAttribution).modelPointerChanges ?? {}
+export function readModelPointerChanges(dto: MetricsWithOptionalModelAttribution): Record<string, ModelPointerChangeDisclosure> {
+  return dto.modelPointerChanges ?? {}
 }
 
 /** "a", "a and b", "a, b and c". */

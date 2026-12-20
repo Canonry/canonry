@@ -405,6 +405,11 @@ function QueryProperties({ targetKeys, labels }: { targetKeys: string[]; labels:
   </details>
 }
 
+// Older visibility reports can predate the saved snapshot IDs.
+function sourceSnapshotIds(row: Partial<Pick<VisibilityReportQueryRow, 'sourceSnapshotIds'>>): string[] {
+  return row.sourceSnapshotIds ?? []
+}
+
 function QueryResultGroup({ group, queryClass, advanced, targetLabels, marketHeading, onViewAnswers }: {
   group: VisibilityQueryGroup
   queryClass: 'branded' | 'non-brand' | 'unknown'
@@ -421,7 +426,7 @@ function QueryResultGroup({ group, queryClass, advanced, targetLabels, marketHea
   return <tbody data-query-key={group.queryKey}>
     {marketHeading ? <tr><th colSpan={4} className="border-t border-default py-4 text-left"><h3 className="text-heading-16 text-heading">{marketHeading}</h3></th></tr> : null}
     <tr className="measurement-result-heading"><th scope="rowgroup" colSpan={4}>
-      <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="break-words text-heading-16 text-heading">{group.query}</h3><div className="text-label-14"><SentimentQueryScore showLabel queryId={first.queryId} sourceSnapshotIds={group.rows.flatMap(row => row.sourceSnapshotIds ?? [])} queryClass={queryClass === 'unknown' ? null : queryClass} location={sharedLocation ? first.location : undefined} /></div></div>
+      <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="break-words text-heading-16 text-heading">{group.query}</h3><div className="text-label-14"><SentimentQueryScore showLabel queryId={first.queryId} sourceSnapshotIds={group.rows.flatMap(sourceSnapshotIds)} queryClass={queryClass === 'unknown' ? null : queryClass} location={sharedLocation ? first.location : undefined} /></div></div>
       <div className="flex flex-wrap items-center gap-x-5 text-label-14 text-secondary">
         {advanced && sharedTargets ? <QueryProperties targetKeys={first.targetKeys} labels={targetLabels} /> : null}
         {sharedLocation ? <span>{locationLabel(first.location)}</span> : null}
@@ -433,7 +438,7 @@ function QueryResultGroup({ group, queryClass, advanced, targetLabels, marketHea
         {(!row.model || row.model !== openRouterRouteModel(row.provider)) && <span className="block break-words text-label-14 text-secondary" title={row.model ?? undefined}>{row.model ? (openRouterRouteModel(row.provider) ? formatModelName(row.model) : row.model) : 'Model not recorded'}</span>}
         {advanced && !sharedTargets ? <div className="mt-1 text-label-14 text-secondary"><QueryProperties targetKeys={row.targetKeys} labels={targetLabels} /></div> : null}
         {!sharedLocation ? <span className="mt-1 block text-label-14 text-secondary">{locationLabel(row.location)}</span> : null}
-        <SentimentAnswerOutcome showLabel showSubjects={advanced} queryId={row.queryId} sourceSnapshotIds={row.sourceSnapshotIds ?? []} queryClass={queryClass === 'unknown' ? null : queryClass} provider={row.provider} model={row.model} location={row.location} />
+        <SentimentAnswerOutcome showLabel showSubjects={advanced} queryId={row.queryId} sourceSnapshotIds={sourceSnapshotIds(row)} queryClass={queryClass === 'unknown' ? null : queryClass} provider={row.provider} model={row.model} location={row.location} />
       </td>
       <td><span className="measurement-result-mobile-label" aria-hidden="true">Mentioned</span><QueryResultRate value={row.mentionCoverage} signal="mentioned" singleAnswer={row.answerCount === 1} /></td>
       <td><span className="measurement-result-mobile-label" aria-hidden="true">Cited</span><QueryResultRate value={row.citationCoverage} signal="cited" singleAnswer={row.answerCount === 1} row={row} targetLabels={targetLabels} /></td>
@@ -771,8 +776,9 @@ export function VisibilityReportView({ report, isRefreshing = false, onSelection
       const results = answer.closest<HTMLDetailsElement>('details[data-query-results]')
       if (results) results.open = true
     }
-    answers[0]!.focus({ preventScroll: true })
-    answers[0]!.scrollIntoView?.({ block: 'start' })
+    const first: Pick<HTMLElement, 'focus'> & Partial<Pick<HTMLElement, 'scrollIntoView'>> = answers[0]!
+    first.focus({ preventScroll: true })
+    first.scrollIntoView?.({ block: 'start' })
     focusedQueryKey.current = answerFocusKey
   }, [answerFocusKey, isRefreshing])
   const { selection } = report
@@ -795,7 +801,7 @@ export function VisibilityReportView({ report, isRefreshing = false, onSelection
       trigger.row.provider === answerSelection.provider && trigger.row.model === answerSelection.model
       && trigger.row.location === answerSelection.location
     ))
-    if (matches && trigger?.element.isConnected) trigger.element.focus()
+    if (matches && trigger.element.isConnected) trigger.element.focus()
     else reportElement.current?.querySelector<HTMLElement>(`details[data-query-results="${selectedPopulation.queryClass}"] > summary`)?.focus()
     onSelectionChange({ measurementQueryKey: undefined, measurementAnswer: undefined })
   }
@@ -804,7 +810,7 @@ export function VisibilityReportView({ report, isRefreshing = false, onSelection
     {[selectedPopulation].map(population => {
       const queryGroups = groupVisibilityQueryRows(population.queries.items, selection.scope.kind === 'property' && !selection.market && population.queryClass === 'non-brand' ? new Map(report.scopeOptions.filter(option => option.kind === 'market').map(option => [option.id, option.label])) : undefined)
       const answers = answerPage(population)
-      const answerQuestion = answers.items[0]?.query ?? population.queries.items.find(row => row.queryKey === queryKey)?.query
+      const answerQuestion = answers.items.at(0)?.query ?? population.queries.items.find(row => row.queryKey === queryKey)?.query
       const aggregateScope = selection.mode === 'advanced' && selection.scope.kind !== 'property'
       const classNoun = REPORT_CLASS_NOUN[population.queryClass]
       const comparisonCaption = reportComparisonCaption(population.comparison, displayedSweepAt(selection, population))
@@ -1397,7 +1403,7 @@ function WhatChanged({
     const latestServedIds = ownValue(served, provider)?.latestServedModelIds ?? null
     const rows = modelRows.filter(row => row.provider === provider)
     groups.push({
-      key: provider,
+      key: providerDataKey(provider),
       label: providerDisplayName(provider),
       rows: rows.map((row, index) => {
         const notice = noticeRows.get(provider) === row ? pointerNotices.get(provider)!.text : null
@@ -1821,7 +1827,7 @@ export function VisibilityTrendSection({
   const buckets = data?.buckets ?? []
   // The top-level scope survives an empty response. Falling back to non-brand
   // here would relabel an empty, unclassifiable project as classifiable.
-  const mentionShareScope: MentionShareScope = buckets[buckets.length - 1]?.mentionShare.scope
+  const mentionShareScope: MentionShareScope = buckets.at(-1)?.mentionShare.scope
     ?? data?.mentionShareScope
     ?? 'pooled'
   // Mention share's scope is shown in the headline too, so a cropped chart

@@ -6,20 +6,26 @@ import { formatCalendarDay } from '@canonry/canonry-contracts'
 
 afterEach(cleanup)
 
-// ChartPrimitives re-exports recharts; mock the whole module so the chart is
-// inert in jsdom and the test can focus on controls + states.
-vi.mock('recharts', () => {
+// Expose the fields each mounted line reads from the chart without drawing SVG.
+vi.mock('recharts', async () => {
+  const { createContext, useContext } = await import('react')
+  type Rows = Record<string, unknown>[]
+  const ChartData = createContext<Rows>([])
   const passthrough = ({ children }: { children?: React.ReactNode }) => <div>{children}</div>
   const nul = () => null
   return {
     ResponsiveContainer: passthrough,
-    ComposedChart: passthrough,
+    ComposedChart: ({ data, children }: { data: Rows; children: React.ReactNode }) =>
+      <ChartData.Provider value={data}>{children}</ChartData.Provider>,
     CartesianGrid: nul,
     XAxis: nul,
     YAxis: nul,
     Tooltip: nul,
     Legend: nul,
-    Line: nul,
+    Line: function Line({ name, dataKey }: { name: string; dataKey: string }) {
+      const points = useContext(ChartData).map(row => row[dataKey])
+      return <span data-testid={`trend-line-${name}`} data-points={JSON.stringify(points)} />
+    },
     Area: nul,
     Bar: nul,
     BarChart: passthrough,
@@ -251,6 +257,9 @@ test('keeps engine, service and custom provider readings distinct after a refres
   expect(within(legend).getByText('Standard via Exa').closest('li')?.textContent).toBe('Standard via Exa75.0%')
   expect(within(legend).getByText('__cited__').closest('li')?.textContent).toBe('__cited__50.0%')
   expect(within(legend).getByText('__proto__').closest('li')?.textContent).toBe('__proto__50.0%')
+  expect(screen.getByTestId('trend-line-__proto__').getAttribute('data-points')).toBe('[50,null]')
+  expect(screen.getByTestId('trend-line-cloro:gemini').getAttribute('data-points')).toBe('[25,null]')
+  expect(screen.getByTestId('trend-line-gemini').getAttribute('data-points')).toBe('[50,50]')
   const summary = screen.getByRole('table', { name: 'Mentioned trend data' }).textContent
   expect(summary).toContain('__proto__ no data')
   expect(summary).toContain('Constructor no data')

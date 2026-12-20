@@ -342,7 +342,7 @@ export function MultiAxisTrendChart({
         margin={{ top: 8, right: 8, bottom: 4, left: 0 }}
         // Recharts reports the active row on the CHART, not per-dot, so a click
         // anywhere in a day's column selects it — a 2px dot is not a target.
-        onClick={onSelectX ? (state: { activeLabel?: string | number }) => {
+        onClick={onSelectX ? (state?: { activeLabel?: string | number } | null) => {
           if (state?.activeLabel !== undefined) onSelectX(String(state.activeLabel))
         } : undefined}
         style={onSelectX ? { cursor: 'pointer' } : undefined}
