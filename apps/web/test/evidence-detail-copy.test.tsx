@@ -168,8 +168,14 @@ test('checks from one sweep keep separate answers by location', async () => {
       ? [pastAnswer(row, 'Brooklyn now requires appointments.', 'Brooklyn')]
       : places.map(place => pastAnswer(row, `Walk-ins welcome in ${place}.`, place)),
   })))
-  renderDrawer(row)
+  const refresh = renderDrawer(row)
   await screen.findByText('Brooklyn now requires appointments.')
+  // The current result now has an assessment. The previously fetched answer must not override it.
+  refresh({
+    ...row, answerSnippet: 'Brooklyn now requires appointments.', answerMentioned: false,
+    runHistory: [...row.runHistory.slice(0, -1), { ...latest, location: 'Brooklyn', answerMentioned: false, mentionTransition: 'not-mentioned', visibilityTransition: 'lost' }],
+  })
+  expect(screen.getByText('Your brand or domain was not mentioned in this answer')).toBeTruthy()
   fireEvent.click(screen.getAllByRole('button', { name: /^Check Nov 5/ })[1]!)
   await screen.findByText('Walk-ins welcome in Brooklyn.')
   expect(screen.getByRole('button', { name: /Check .*Brooklyn/, pressed: true })).toBeTruthy()

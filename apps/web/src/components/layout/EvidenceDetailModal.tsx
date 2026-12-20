@@ -1,5 +1,5 @@
 import { formatModelName, openRouterRouteModel } from '@canonry/canonry-contracts'
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Search, X } from 'lucide-react'
 import { brandKeyFromText, CitationStates, effectiveDomains, MentionStates, MentionTransitions, normalizeProjectDomain, VisibilityStates, type MentionIdentity, type MentionState } from '@canonry/canonry-contracts'
@@ -241,64 +241,50 @@ export function EvidenceDetailModal({
     return () => { cancelled = true }
   }, [selectedKey, cacheKey, runId, location, loadingHistory, evidence.query, evidence.provider])
 
-  // Auto-fetch answer text when the initial evidence has none (e.g. latest run
-  // was a single-provider run that didn't include this provider).
-  const [autoFetchedDisplay, setAutoFetchedDisplay] = useState<EvidenceDisplayData | null>(null)
-  const autoFetchedRef = useRef(false)
+  // A refresh may rescore a check while its missing answer is in flight.
+  // Cache just the fetched snapshot. Always read the current row's assessment.
+  const [fetched, setFetched] = useState<{ key: string; snapshot: ApiSnapshot } | null>(null)
+  const latestRunId = evidence.sourceRunId ?? latestRun?.runId
+  const latestLocation = latestRun?.location ?? evidence.location
+  const currentStatus = mentionDisplayStatus(evidence)
+  const needsAnswer = !evidence.answerSnippet || currentStatus === 'unmeasured'
+  const requestKey = needsAnswer && latestRunId
+    ? JSON.stringify([latestRunId, evidence.query, evidence.provider, latestLocation, currentStatus]) : null
+  const loaded = fetched?.key === requestKey ? fetched.snapshot : undefined
   useEffect(() => {
-    if (autoFetchedRef.current) return
-    if (evidence.answerSnippet && mentionDisplayStatus(evidence) !== 'unmeasured') return
-    const latestRunId = evidence.sourceRunId ?? latestRun?.runId
-    if (!latestRunId) return
-    autoFetchedRef.current = true
-    fetchAnswer(latestRunId, evidence.query, evidence.provider, latestRun?.location ?? evidence.location).then(snap => {
-      if (snap) {
-        setAutoFetchedDisplay({
-          citationState: snap.citationState,
-          answerMentioned: snap.answerMentioned,
-          mentionState: snap.mentionState,
-          visibilityState: snap.visibilityState,
-          visibilityTransition: latestRun?.mentionTransition ?? latestRun?.visibilityTransition,
-          provider: snap.provider,
-          model: snap.model ?? evidence.model,
-          answerSnippet: snap.answerText ?? evidence.answerSnippet,
-          citedDomains: snap.citedDomains ?? evidence.citedDomains,
-          ...evidenceCompetitorSignals(snap, evidence),
-          recommendedCompetitors: snap.recommendedCompetitors ?? evidence.recommendedCompetitors ?? [],
-          matchedTerms: snap.matchedTerms ?? evidence.matchedTerms ?? [],
-          mentionIdentity: snap.mentionIdentity ?? null,
-          groundingSources: snap.groundingSources ?? evidence.groundingSources,
-          searchQueries: snap.searchQueries,
-          evidenceUrls: snap.citedUrls ?? [],
-          changeLabel: evidence.visibilityChangeLabel ?? evidence.changeLabel,
-          summary: evidence.summary,
-        })
-      }
-    }).catch(() => { /* ignore */ })
-  }, [evidence, latestRun])
+    if (!requestKey || !latestRunId || loaded) return
+    let cancelled = false
+    fetchAnswer(latestRunId, evidence.query, evidence.provider, latestLocation).then(answer => {
+      if (!cancelled && answer) setFetched({ key: requestKey, snapshot: answer })
+    }).catch(() => { /* Keep the recorded evidence when the answer is unavailable. */ })
+    return () => { cancelled = true }
+  }, [requestKey, latestRunId, evidence.query, evidence.provider, latestLocation, loaded])
 
-  // Current display data — from historical snapshot when viewing past runs, otherwise from latest evidence
+  const current = loaded && currentStatus === 'unmeasured' ? loaded : evidence
+  const resolvedStatus = mentionDisplayStatus(current)
+  const latestTransition = mentionDisplayTransition(resolvedStatus, latestRun?.mentionTransition ?? latestRun?.visibilityTransition)
   const isViewingHistory = !!selectedRun
   const display: EvidenceDisplayData = selectedRun
     ? historicalDisplay(selectedRun, evidence.provider, snapshot, failed)
-    : autoFetchedDisplay ?? {
-      citationState: evidence.citationState,
-      answerMentioned: evidence.answerMentioned,
-      mentionState: evidence.mentionState,
-      visibilityState: evidence.visibilityState,
-      visibilityTransition: latestRun?.mentionTransition ?? latestRun?.visibilityTransition,
+    : {
+      citationState: loaded?.citationState ?? evidence.citationState,
+      answerMentioned: current.answerMentioned,
+      mentionState: current.mentionState,
+      visibilityState: current.visibilityState,
+      visibilityTransition: latestTransition,
       provider: evidence.provider,
-      model: evidence.model,
-      answerSnippet: evidence.answerSnippet,
-      citedDomains: evidence.citedDomains,
-      ...evidenceCompetitorSignals(evidence),
-      recommendedCompetitors: evidence.recommendedCompetitors ?? [],
-      matchedTerms: evidence.matchedTerms ?? [],
-      mentionIdentity: evidence.mentionIdentity ?? null,
-      groundingSources: evidence.groundingSources,
-      searchQueries: evidence.searchQueries ?? [],
-      evidenceUrls: evidence.evidenceUrls,
-      changeLabel: evidence.visibilityChangeLabel ?? evidence.changeLabel,
+      model: loaded?.model ?? evidence.model,
+      answerSnippet: evidence.answerSnippet || loaded?.answerText || '',
+      citedDomains: loaded?.citedDomains ?? evidence.citedDomains,
+      ...evidenceCompetitorSignals(loaded ?? evidence, evidence),
+      recommendedCompetitors: loaded?.recommendedCompetitors ?? evidence.recommendedCompetitors ?? [],
+      matchedTerms: current.matchedTerms ?? [],
+      mentionIdentity: current.mentionIdentity ?? null,
+      groundingSources: loaded?.groundingSources ?? evidence.groundingSources,
+      searchQueries: loaded?.searchQueries ?? evidence.searchQueries ?? [],
+      evidenceUrls: loaded?.citedUrls ?? evidence.evidenceUrls,
+      changeLabel: resolvedStatus === currentStatus && evidence.visibilityChangeLabel
+        ? evidence.visibilityChangeLabel : describeMentionChange(latestTransition, resolvedStatus),
       summary: evidence.summary,
     }
 
