@@ -457,7 +457,7 @@ describe('AdvancedMeasurementOverview', () => {
 
     expect(screen.queryByText('2 of 1 (200.0%)')).toBeNull()
     expect(screen.queryByText('2 of 1 (200%)')).toBeNull()
-    expect(screen.getAllByText('N/A').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Not measured').length).toBeGreaterThan(0)
   })
 
   it('makes version-one class reporting visibly unavailable and offers republish to editors', () => {

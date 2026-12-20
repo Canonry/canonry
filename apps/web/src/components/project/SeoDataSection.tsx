@@ -112,7 +112,7 @@ function hasResults(run: SeoRun): boolean {
 
 function Value({ value, currency = false }: { value: number | null; currency?: boolean }) {
   return value === null
-    ? <span className="text-muted" aria-label="Not supplied">—</span>
+    ? <span className="text-muted">Not supplied</span>
     : <>{currency ? USD.format(value) : NUMBER.format(value)}</>
 }
 
@@ -670,8 +670,8 @@ const SEO_TREND_RANGE_TOKENS = ['30d', '90d', '180d'] as const
 const RANK_BAND_TONES = ['bg-mono-100', 'bg-mono-500', 'bg-mono-600', 'bg-mono-700', 'bg-mono-800'] as const
 const RANKED_BAND_LABELS: Record<SeoRankedKeywordBand, string> = {
   [SeoRankedKeywordBands['top-3']]: 'Top 3',
-  [SeoRankedKeywordBands['4-10']]: '4–10',
-  [SeoRankedKeywordBands['11-20']]: '11–20',
+  [SeoRankedKeywordBands['4-10']]: '4 to 10',
+  [SeoRankedKeywordBands['11-20']]: '11 to 20',
   [SeoRankedKeywordBands['21-plus']]: '21+',
 }
 type SeoOpenExtra = { seoShow?: string; seoBand?: SeoRankedKeywordBand; seoGapKind?: SeoKeywordGapKind }
@@ -705,7 +705,7 @@ function SeoTrendPanel({ projectName, data, days, metric, keyword, selectionPend
     return {
       ...SEO_TREND_METRICS[key],
       key,
-      value: value === null ? '—' : NUMBER.format(value),
+      value: value === null ? 'Not supplied' : NUMBER.format(value),
       stateValue: value === null,
       interactive: true,
       change: levelTrendChange(data.changes[key] ?? null, TrendUnits.count),
@@ -909,9 +909,9 @@ function overviewDistribution(data: SeoOverview, onOpen: SeoOverviewPanelProps['
       label="Domain Google rank distribution"
       segments={[
         ...(summary.top1 != null ? [{ key: 'top1', label: 'Position 1', value: summary.top1 }] : []),
-        ...(summary.top2To3 != null ? [{ key: 'top2To3', label: 'Positions 2–3', value: summary.top2To3 }] : []),
-        ...(summary.top4To10 != null ? [{ key: 'top4To10', label: 'Positions 4–10', value: summary.top4To10 }] : []),
-        ...(summary.top11To20 != null ? [{ key: 'top11To20', label: 'Positions 11–20', value: summary.top11To20 }] : []),
+        ...(summary.top2To3 != null ? [{ key: 'top2To3', label: 'Positions 2 to 3', value: summary.top2To3 }] : []),
+        ...(summary.top4To10 != null ? [{ key: 'top4To10', label: 'Positions 4 to 10', value: summary.top4To10 }] : []),
+        ...(summary.top11To20 != null ? [{ key: 'top11To20', label: 'Positions 11 to 20', value: summary.top11To20 }] : []),
         ...(summary.beyond20 != null ? [{ key: 'beyond20', label: 'Positions 21+', value: summary.beyond20 }] : []),
       ]}
     />
@@ -928,8 +928,8 @@ function overviewDistribution(data: SeoOverview, onOpen: SeoOverviewPanelProps['
     source={`${NUMBER.format(data.rankedKeywordCount)} saved searches`} label="Saved searches rank distribution"
     segments={[
       segment(SeoRankedKeywordBands['top-3'], 'Top 3', bands.top3),
-      segment(SeoRankedKeywordBands['4-10'], 'Positions 4–10', bands.pos4To10),
-      segment(SeoRankedKeywordBands['11-20'], 'Positions 11–20', bands.pos11To20),
+      segment(SeoRankedKeywordBands['4-10'], 'Positions 4 to 10', bands.pos4To10),
+      segment(SeoRankedKeywordBands['11-20'], 'Positions 11 to 20', bands.pos11To20),
       segment(SeoRankedKeywordBands['21-plus'], 'Positions 21+', bands.pos21Plus),
     ]}
   />
@@ -959,7 +959,7 @@ function RankedSearchCells({ row }: { row: SeoRankedKeywordPreview | SeoRankedKe
   </>
 }
 
-/** Overview preview of top ranked Google searches vs close-to-page-1 searches (positions 11–20), read directly from /seo/overview. */
+/** Overview preview of top ranked Google searches vs close-to-page-1 searches (positions 11 to 20), read directly from /seo/overview. */
 function SeoOverviewRankedPreview({ data, onOpen }: { data: SeoOverview; onOpen: (view: SeoView, extra?: SeoOpenExtra) => void }) {
   const headingId = useId()
   const topRows = data.topRankedKeywords ?? []
@@ -983,7 +983,7 @@ function SeoOverviewRankedPreview({ data, onOpen }: { data: SeoOverview; onOpen:
         <div className="flex flex-wrap items-center gap-2">
           {topRows.length > 0 && closeRows.length > 0 && (
             <SegmentedRadioGroup label="Ranked search preview group" value={activeBucket} onChange={setBucket}
-              options={[{ value: 'top10', label: 'Top ranked (1–10)' }, { value: 'close', label: 'Close to page 1 (11–20)' }]} />
+              options={[{ value: 'top10', label: 'Top ranked (1 to 10)' }, { value: 'close', label: 'Close to page 1 (11 to 20)' }]} />
           )}
           <Button
             variant="ghost"
@@ -991,7 +991,7 @@ function SeoOverviewRankedPreview({ data, onOpen }: { data: SeoOverview; onOpen:
             className="h-auto min-h-8 max-w-full whitespace-normal text-left"
             onClick={() => onOpen(SeoCapabilities['ranked-keywords'], activeBucket === 'close' ? { seoBand: SeoRankedKeywordBands['11-20'] } : undefined)}
           >
-            {activeBucket === 'close' ? savedBands ? `View ${savedSearchCount(savedBands.pos11To20, SeoRankedKeywordBands['11-20'])}` : 'View saved positions 11–20' : `View all ${NUMBER.format(data.rankedKeywordCount)} saved ${data.rankedKeywordCount === 1 ? 'search' : 'searches'}`}
+            {activeBucket === 'close' ? savedBands ? `View ${savedSearchCount(savedBands.pos11To20, SeoRankedKeywordBands['11-20'])}` : 'View saved positions 11 to 20' : `View all ${NUMBER.format(data.rankedKeywordCount)} saved ${data.rankedKeywordCount === 1 ? 'search' : 'searches'}`}
             <ArrowRight className="size-4" aria-hidden="true" />
           </Button>
         </div>
@@ -1002,8 +1002,8 @@ function SeoOverviewRankedPreview({ data, onOpen }: { data: SeoOverview; onOpen:
           <span className="text-secondary">Saved searches by position:</span>
           {([
             [SeoRankedKeywordBands['top-3'], 'Top 3', savedBands.top3],
-            [SeoRankedKeywordBands['4-10'], 'Positions 4–10', savedBands.pos4To10],
-            [SeoRankedKeywordBands['11-20'], 'Positions 11–20', savedBands.pos11To20],
+            [SeoRankedKeywordBands['4-10'], 'Positions 4 to 10', savedBands.pos4To10],
+            [SeoRankedKeywordBands['11-20'], 'Positions 11 to 20', savedBands.pos11To20],
             [SeoRankedKeywordBands['21-plus'], 'Positions 21+', savedBands.pos21Plus],
           ] as const).map(([band, label, count]) => (
             <button
@@ -1174,14 +1174,14 @@ function SeoChart({ title, caption, category, unit, points, view, onOpen, contro
   const values = useId()
   const [showValues, setShowValues] = useState(false)
   // A zero-width mark keeps the category visible for a missing reading. Its label and table still say unavailable.
-  const chartRows = points.map(point => ({ ...point, plotted: point.value ?? (rankAxis || monthAxis ? null : 0), display: point.value === null ? '—' : NUMBER.format(point.value) }))
+  const chartRows = points.map(point => ({ ...point, plotted: point.value ?? (rankAxis || monthAxis ? null : 0), display: point.value === null ? 'Not supplied' : NUMBER.format(point.value) }))
   const ticks = new Map(points.map(point => [point.label, point.tick ?? point.label]))
   const numericTick = (value: number) => COMPACT_NUMBER.format(value)
   const categoryTick = (value: string) => ticks.get(value) ?? value
   const tooltip = <RechartsTooltip {...CHART_TOOLTIP_STYLE} labelFormatter={label => typeof label === 'string' ? label : ''} formatter={(value, _name, item) => {
     const row: unknown = item.payload
     const display = row && typeof row === 'object' && 'display' in row && typeof row.display === 'string' ? row.display : undefined
-    return [display ?? (typeof value === 'number' ? NUMBER.format(value) : '—'), unit]
+    return [display ?? (typeof value === 'number' ? NUMBER.format(value) : 'Not supplied'), unit]
   }} />
   const color = CHART_SERIES_COLORS[1]
 
@@ -1229,8 +1229,8 @@ function SeoChart({ title, caption, category, unit, points, view, onOpen, contro
 
 function domainPositions(row: SeoDomainIntelligence): SeoChartPoint[] {
   return [
-    { label: '1', value: row.top1 }, { label: '2–3', value: row.top2To3 },
-    { label: '4–10', value: row.top4To10 }, { label: '11–20', value: row.top11To20 },
+    { label: '1', value: row.top1 }, { label: '2 to 3', value: row.top2To3 },
+    { label: '4 to 10', value: row.top4To10 }, { label: '11 to 20', value: row.top11To20 },
   ]
 }
 
@@ -1340,7 +1340,7 @@ function SeoEvidence({ projectName, profileId, runId, view, active, nextRefresh,
 }
 
 function savedSearchCount(count: number, band?: SeoRankedKeywordBand) {
-  const positions = band === SeoRankedKeywordBands['top-3'] ? '1–3' : band && RANKED_BAND_LABELS[band]
+  const positions = band === SeoRankedKeywordBands['top-3'] ? '1 to 3' : band && RANKED_BAND_LABELS[band]
   return `${NUMBER.format(count)} saved ${count === 1 ? 'search' : 'searches'}${positions ? ` in positions ${positions}` : ''}`
 }
 
@@ -1637,7 +1637,7 @@ function KeywordTable({ rows }: { rows: SeoKeywordMetrics[] }) {
 function DomainTable({ rows }: { rows: SeoDomainIntelligence[] }) {
   return <table className="w-full text-label-14"><caption className="sr-only">Domain comparison from the selected refresh</caption><thead className="text-label-13 text-secondary"><tr><th className="px-4 py-2.5 text-left text-label-13">Domain</th><th className={`${CELL} text-label-13`}>Searches ranked for</th><th className={`${CELL} text-label-13`}>Est. organic traffic</th><th className="px-4"><span className="sr-only">Evidence</span></th></tr></thead><tbody className="divide-y divide-subtle">{rows.map((row, index) => <EvidenceRow key={`${row.target.value}:${index}`} columns={4} label={row.target.value} source={row.provenance}
     details={<>
-      <dl className="grid grid-cols-[1fr_auto] gap-2 tabular-nums [&_dd]:text-right [&_dd]:text-primary"><dt>Position 1</dt><dd><Value value={row.top1} /></dd><dt>Positions 2–3</dt><dd><Value value={row.top2To3} /></dd><dt>Positions 4–10</dt><dd><Value value={row.top4To10} /></dd><dt>Positions 11–20</dt><dd><Value value={row.top11To20} /></dd><dt>Est. traffic value</dt><dd><Value value={row.estimatedOrganicTrafficValueUsd} currency /></dd></dl>
+      <dl className="grid grid-cols-[1fr_auto] gap-2 tabular-nums [&_dd]:text-right [&_dd]:text-primary"><dt>Position 1</dt><dd><Value value={row.top1} /></dd><dt>Positions 2 to 3</dt><dd><Value value={row.top2To3} /></dd><dt>Positions 4 to 10</dt><dd><Value value={row.top4To10} /></dd><dt>Positions 11 to 20</dt><dd><Value value={row.top11To20} /></dd><dt>Est. traffic value</dt><dd><Value value={row.estimatedOrganicTrafficValueUsd} currency /></dd></dl>
     </>}>
     <th scope="row" className={ROW_HEADER}><p className="text-primary">{row.target.value}</p><p className="mt-1 text-copy-13 text-secondary">{row.target.includeSubdomains ? 'Includes subdomains' : 'Exact host'}</p></th><td data-label="Searches ranked for" className={CELL}><Value value={row.organicKeywords} /></td><td data-label="Est. organic traffic" className={CELL}><Value value={row.estimatedOrganicTraffic} /></td>
   </EvidenceRow>)}</tbody></table>
@@ -2017,7 +2017,7 @@ function MarketRank({ row, requested }: { row: SeoMarketRankingRow; requested: n
 
 /** The best-ranked tracked competitor in the same results, marked when it ranks above the site. */
 function TopRival({ row }: { row: SeoMarketRankingRow }) {
-  if (noResult(row)) return <span className="text-muted"><span aria-hidden="true">—</span><span className="sr-only">No result</span></span>
+  if (noResult(row)) return <span className="text-muted">No result</span>
   const rival = row.topCompetitor
   if (!rival) return <span className="text-secondary">None in top {row.depth}</span>
   return <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-1">

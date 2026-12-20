@@ -662,9 +662,9 @@ export function GbpSection({ projectName, projectId }: { projectName: string; pr
                         <td className="text-right font-mono text-strong">
                           {kw.valueCount !== null
                             ? kw.valueCount.toLocaleString()
-                            : <span className="text-muted" title="Privacy floor — Google withheld the exact count">{'<'}{kw.valueThreshold}</span>}
+                            : <span className="text-muted" title="Privacy floor: Google withheld the exact count">{'<'}{kw.valueThreshold}</span>}
                         </td>
-                        <td className="text-right text-label-12-mono text-faint">{kw.periodStart}–{kw.periodEnd}</td>
+                        <td className="text-right text-label-12-mono text-faint">{kw.periodStart} to {kw.periodEnd}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -829,7 +829,7 @@ function ManagedLocationRow({
             </span>
           )}
         </td>
-        <td className="text-muted">{location.storefrontAddress ?? '—'}</td>
+        <td className="text-muted">{location.storefrontAddress ?? 'No address'}</td>
         <td>
           <ToneBadge tone={location.selected ? 'positive' : 'neutral'}>
             {location.selected ? 'Tracked' : 'Not tracked'}
@@ -1462,7 +1462,7 @@ function GbpPerformance({
           {freshnessLabel && <span className="text-label-12 text-muted">{freshnessLabel}</span>}
         </div>
         {!hasSeries || profileActionMetrics.length === 0 ? (
-          <p className="text-copy-14 text-muted">No profile action activity yet — run a sync.</p>
+          <p className="text-copy-14 text-muted">No profile action activity yet. Run a sync.</p>
         ) : (
           <>
             <GbpTrendChart data={chartData} metrics={profileActionMetrics} kind="line" firstPending={firstPending} lastDate={lastDate} />

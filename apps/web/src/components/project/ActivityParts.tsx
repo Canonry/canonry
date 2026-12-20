@@ -668,8 +668,9 @@ export function SiteTrafficCard({ overview, refreshing = false }: { overview: Ga
     // place, so its picker keeps keyboard focus.
     slot: `slot-${index}`,
     label: GA_OVERVIEW_METRICS[key].label,
-    value: formatGaOverviewValue(key, overview.totals[key], { compact: true }),
-    exactValue: formatGaOverviewValue(key, overview.totals[key]),
+    value: overview.totals[key] === null ? 'Not recorded' : formatGaOverviewValue(key, overview.totals[key], { compact: true }),
+    exactValue: overview.totals[key] === null ? 'Not recorded' : formatGaOverviewValue(key, overview.totals[key]),
+    stateValue: overview.totals[key] === null,
     change: overviewChange(key, overview.changePct[key], basis),
     series: overview.days.map(day => ({ date: day.date, previousDate: day.previousDate, current: day.values[key], previous: day.previousValues[key] })),
     // A slot stays a tab before its first sync; the chart says what is missing.

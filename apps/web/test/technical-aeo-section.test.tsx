@@ -791,7 +791,7 @@ test('shows each ranking factor share of the site score, and the shares add up t
   expect(table.textContent).not.toMatch(WEIGHT_AS_PERCENT)
 })
 
-test('shows a dash, never the weight, for a scan that did not record shares', () => {
+test('shows Not recorded, never the weight, for a scan that did not record shares', () => {
   const queryClient = makeClient()
   queryClient.setQueryData(scoreKey, scoreWithCoreFactors(false))
 
@@ -804,7 +804,7 @@ test('shows a dash, never the weight, for a scan that did not record shares', ()
   const table = factorScorecard()
   for (const factor of CORE_FACTOR_SHARES) {
     const cell = shareCell(table, factor.name)
-    expect(cell.querySelector('[aria-hidden="true"]')?.textContent).toBe('—')
+    expect(cell.querySelector('[aria-hidden="true"]')?.textContent).toBe('Not recorded')
     expect(within(cell).getByText(FACTOR_SHARE_NOT_RECORDED).className).toContain('sr-only')
   }
   expect(table.textContent).not.toMatch(WEIGHT_AS_PERCENT)

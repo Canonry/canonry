@@ -29,7 +29,7 @@ import type {
 const COMMON_CRAWL_RELEASES_URL = 'https://commoncrawl.org/web-graphs'
 
 function formatBytes(n: number | null | undefined): string {
-  if (n === null || n === undefined) return '—'
+  if (n === null || n === undefined) return 'Not recorded'
   if (n >= 1e12) return `${(n / 1e12).toFixed(1)} TB`
   if (n >= 1e9) return `${(n / 1e9).toFixed(1)} GB`
   if (n >= 1e6) return `${(n / 1e6).toFixed(1)} MB`
@@ -38,7 +38,7 @@ function formatBytes(n: number | null | undefined): string {
 }
 
 function relativeTime(iso: string | null | undefined): string {
-  if (!iso) return '—'
+  if (!iso) return 'Not yet'
   const diff = Date.now() - new Date(iso).getTime()
   const mins = Math.floor(diff / 60_000)
   if (mins < 1) return 'just now'
@@ -213,7 +213,7 @@ export function BacklinksPage() {
             <h2 className="flex items-center gap-2">
               Release sync
               <Hint label="What is a release sync?">
-                A release sync downloads one Common Crawl dump (~16 GB) and extracts backlinks for every project in this workspace in one pass. This is the heavy job — subsequent per-project re-runs skip the download and just re-query the cached files.
+                A release sync downloads one Common Crawl dump (~16 GB) and extracts backlinks for every project in this workspace in one pass. This is the heavy job. Subsequent per-project re-runs skip the download and just re-query the cached files.
               </Hint>
             </h2>
           </div>
@@ -231,7 +231,7 @@ export function BacklinksPage() {
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-label-12 text-muted pt-2">
                 <div>
                   <p className="text-faint normal-case text-label-12">Projects</p>
-                  <p className="text-neutral mt-0.5">{latest.projectsProcessed ?? '—'}</p>
+                  <p className="text-neutral mt-0.5">{latest.projectsProcessed ?? 'Not counted'}</p>
                 </div>
                 <div>
                   <p className="text-faint normal-case text-label-12 flex items-center gap-1">
@@ -240,7 +240,7 @@ export function BacklinksPage() {
                       Total number of (project, referring domain) pairs persisted in SQLite from this sync, across every project in the workspace.
                     </Hint>
                   </p>
-                  <p className="text-neutral mt-0.5">{latest.domainsDiscovered ?? '—'}</p>
+                  <p className="text-neutral mt-0.5">{latest.domainsDiscovered ?? 'Not counted'}</p>
                 </div>
                 <div>
                   <p className="text-faint normal-case text-label-12">Started</p>
@@ -316,7 +316,7 @@ export function BacklinksPage() {
                       <code className="text-neutral">~/.canonry/cache/commoncrawl/</code>, then runs a single DuckDB query that extracts referring domains for every project in this workspace.
                     </span>
                     <span className="mt-2 block text-secondary">
-                      First time for a release: <span className="text-strong">~10–20 min download + ~5 min query</span>. Re-running the same release later: <span className="text-strong">skips download, just re-queries</span> (~5 min).
+                      First time for a release: <span className="text-strong">~10 to 20 min download + ~5 min query</span>. Re-running the same release later: <span className="text-strong">skips download, just re-queries</span> (~5 min).
                     </span>
                   </Hint>
                 </div>
@@ -379,7 +379,7 @@ export function BacklinksPage() {
                     {row.syncStatus ? (
                       <ToneBadge tone={syncStatusTone(row.syncStatus)}>{row.syncStatus}</ToneBadge>
                     ) : (
-                      <span className="text-faint">—</span>
+                      <span className="text-faint">Not synced</span>
                     )}
                   </td>
                   <td className="px-4 py-2 text-right text-secondary tabular-nums">{formatBytes(row.bytes)}</td>
@@ -401,7 +401,7 @@ export function BacklinksPage() {
               ))}
               {cached.length === 0 && (
                 <tr><td className="px-4 py-4 text-label-14 text-muted" colSpan={canManage ? 5 : 4}>
-                  No cached releases on this machine. If you ran a sync from a different machine (or deleted the cache), the backlink data is still in the database — but you&rsquo;ll need to re-sync a release to run new extracts.
+                  No cached releases on this machine. If you ran a sync from a different machine (or deleted the cache), the backlink data is still in the database, but you&rsquo;ll need to re-sync a release to run new extracts.
                 </td></tr>
               )}
             </tbody>
@@ -434,8 +434,8 @@ export function BacklinksPage() {
                   <tr key={row.id} className="border-b border-mono-900 last:border-0">
                     <td className="px-4 py-2 text-strong"><code>{row.release}</code></td>
                     <td className="px-4 py-2"><ToneBadge tone={syncStatusTone(row.status)}>{row.status}</ToneBadge></td>
-                    <td className="px-4 py-2 text-right text-secondary tabular-nums">{row.projectsProcessed ?? '—'}</td>
-                    <td className="px-4 py-2 text-right text-secondary tabular-nums">{row.domainsDiscovered ?? '—'}</td>
+                    <td className="px-4 py-2 text-right text-secondary tabular-nums">{row.projectsProcessed ?? 'Not counted'}</td>
+                    <td className="px-4 py-2 text-right text-secondary tabular-nums">{row.domainsDiscovered ?? 'Not counted'}</td>
                     <td className="px-4 py-2 text-secondary">{relativeTime(row.queryFinishedAt ?? row.updatedAt)}</td>
                   </tr>
                 ))}

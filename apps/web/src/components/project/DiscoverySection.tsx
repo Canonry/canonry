@@ -2795,7 +2795,7 @@ function FindQueriesSection({
                               <ToneBadge tone={toneForBucket(probe.bucket)}>{bucketLabel(probe.bucket)}</ToneBadge>
                             </td>
                             <td className="text-secondary">
-                              {probe.citedDomains.length > 0 ? probe.citedDomains.slice(0, 3).join(', ') : '-'}
+                              {probe.citedDomains.length > 0 ? probe.citedDomains.slice(0, 3).join(', ') : 'None'}
                             </td>
                             <td className="whitespace-nowrap text-right">
                               {!isEmbed() && onReviewDiscoveryProbe && (probe.bucket === 'cited' || probe.bucket === 'aspirational') && (

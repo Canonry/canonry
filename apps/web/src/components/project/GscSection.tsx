@@ -1112,7 +1112,8 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                         key: m.key,
                         label: m.label,
                         color: m.color,
-                        value: value === null ? '\u2014' : m.format(value),
+                        value: value === null ? 'Not recorded' : m.format(value),
+                        stateValue: value === null,
                         change: gscTrendChange(periodComparison, m.key, m.inverted),
                         // An unmeasured metric is shown as absent and cannot be charted:
                         // never as 0, which would read as an impossibly good rank.
@@ -1129,7 +1130,8 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                       key: metric.key,
                       label: metric.label,
                       color: metric.color,
-                      value: metric.figure.value === null ? '\u2014' : metric.figure.value.toLocaleString(),
+                      value: metric.figure.value === null ? 'Not recorded' : metric.figure.value.toLocaleString(),
+                      stateValue: metric.figure.value === null,
                       change: levelTrendChange(metric.figure.change, metric.figure.unit),
                       interactive: true,
                       disabled: metric.figure.value === null,

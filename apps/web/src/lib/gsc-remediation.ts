@@ -28,7 +28,7 @@ export function gscActionNeededFromError(info: ApiErrorInfo): GscActionNeeded | 
     title: 'Enable the Search Console API',
     message:
       `Your Google Cloud project${projectNumber ? ` (${projectNumber})` : ''} hasn't enabled the Search Console API. `
-      + 'Enable the Search Console API and the Indexing API, wait ~2–5 minutes, then retry.',
+      + 'Enable the Search Console API and the Indexing API, wait 2 to 5 minutes, then retry.',
     enableUrl: typeof d.enableUrl === 'string' ? d.enableUrl : undefined,
     indexingApiUrl: typeof d.indexingApiUrl === 'string' ? d.indexingApiUrl : undefined,
     projectNumber,

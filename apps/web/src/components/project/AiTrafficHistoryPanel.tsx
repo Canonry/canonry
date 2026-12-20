@@ -775,8 +775,8 @@ export function AiTrafficHistoryPanel({
             {num(points[points.length - 1]!.aiUserFetchHits).toLocaleString()}</span>page fetches</span>
           <span><span className="text-heading text-label-12-strong tabular-nums mr-1">
             {num(points[points.length - 1]!.aiReferralLandedHits).toLocaleString()}</span>visits, server</span>
-          {!serverOnly && <span><span className="text-heading text-label-12-strong tabular-nums mr-1">
-            {gaByDate.get(points[points.length - 1]!.bucket)?.toLocaleString() ?? '—'}</span>visits, GA4</span>}
+          {!serverOnly && (gaByDate.has(points[points.length - 1]!.bucket) ? <span><span className="text-heading text-label-12-strong tabular-nums mr-1">
+            {gaByDate.get(points[points.length - 1]!.bucket)?.toLocaleString()}</span>visits, GA4</span> : <span>GA4 not read yet</span>)}
           <span className="text-faint">still filling</span>
         </div>
       )}

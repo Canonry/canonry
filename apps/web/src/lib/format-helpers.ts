@@ -151,9 +151,9 @@ export function formatMonthDay(iso: string): string {
   return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 }
 
-/** A stored time in the house style ("Dec 14, 6:01 AM", the year only outside the current one), or a dash when absent. */
+/** A stored time in the house style ("Dec 14, 6:01 AM", the year only outside the current one), or "Not recorded" when absent. */
 export function formatTimestamp(value: string | null | undefined): string {
-  if (!value) return '—'
+  if (!value) return 'Not recorded'
   return formatSweepInstant(value)
 }
 

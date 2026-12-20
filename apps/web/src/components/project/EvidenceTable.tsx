@@ -215,9 +215,8 @@ function SignalLabel({ signal }: { signal: EvidenceSignalSummary }) {
     ? 'text-positive'
     : signal.tone === 'negative'
       ? 'text-negative'
-      : signal.tone === 'pending'
-        ? 'text-caution'
-        : 'text-secondary'
+      // Pending is not something to fix, so it stays gray (amber marks only a fix).
+      : 'text-secondary'
   return (
     <span className={toneClass}>
       {signal.label}

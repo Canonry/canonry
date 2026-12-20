@@ -147,7 +147,6 @@ function MentionSignal({ row }: { row: AnswerRow }) {
 }
 
 /** Rendered where a source count would be, when there is no count to state. */
-const EM_DASH = '\u2014'
 
 /**
  * Citation is three states for the same reason mention is. Null means the
@@ -1284,7 +1283,7 @@ export function MeasurementPropertyPage() {
                           </td>
                           <td><span className="property-evidence-mobile-label" aria-hidden="true">Mentioned</span><MentionSignal row={item} /></td>
                           <td><span className="property-evidence-mobile-label" aria-hidden="true">Cited</span><CitationSignal row={item} /></td>
-                          <td className="tabular-nums text-secondary"><span className="property-evidence-mobile-label" aria-hidden="true">{ANSWER_SOURCES_LABEL}</span>{item.cited === null ? EM_DASH : item.sources.length}</td>
+                          <td className="tabular-nums text-secondary"><span className="property-evidence-mobile-label" aria-hidden="true">{ANSWER_SOURCES_LABEL}</span>{item.cited === null ? 'Not measured' : item.sources.length}</td>
                           <td className="text-right">
                             <Button
                               type="button"

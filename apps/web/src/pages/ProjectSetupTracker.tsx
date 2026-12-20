@@ -684,7 +684,7 @@ function AgentReadinessRow({
       // The score carries the same weight as the AI Visibility figures beside it.
       body = result ? (
         <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-          <span className="text-heading-20 tabular-nums text-heading">{result.score === null ? '–' : Math.round(result.score)}</span>
+          {result.score !== null && <span className="text-heading-20 tabular-nums text-heading">{Math.round(result.score)}</span>}
           <span className="text-label-14 text-secondary">
             {result.score === null ? 'Score unavailable' : state === SetupTrackStates.partial ? 'of 100 so far' : 'of 100'}
             {' · '}{plural(result.pagesScored, 'page scored', 'pages scored')}

@@ -503,7 +503,7 @@ test('a late AI response cannot replace overall results after changing scope', a
   expect(screen.getByText('https://example.com/overall')).toBeTruthy()
   expect(screen.getByRole('tab', { name: 'Queries' })).toBeTruthy()
   // The daily series can exist even when Google omits the period aggregate.
-  const position = screen.getByRole('button', { name: 'Avg position —' })
+  const position = screen.getByRole('button', { name: 'Avg position Not recorded' })
   fireEvent.click(position)
   expect(position.getAttribute('aria-pressed')).toBe('true')
 })

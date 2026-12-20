@@ -680,7 +680,6 @@ function GroupMembershipImportPanel({ value }: { value: AdvancedMeasurementGroup
   )
 }
 
-const EM_DASH = '\u2014'
 
 export function AdvancedMeasurementQueriesStep({
   access,
@@ -1665,8 +1664,8 @@ export function AdvancedMeasurementReviewStep({
             <td className="tabular-nums text-heading">{counts.properties}</td>
             <td className="tabular-nums text-heading">{counts.queries}</td>
             <td className="tabular-nums text-heading">{counts.groups}</td>
-            <td className="tabular-nums text-heading">{counts.assignments ?? '—'}</td>
-            <td className="tabular-nums text-heading">{counts.providerCalls ?? EM_DASH}</td>
+            <td className="tabular-nums text-heading">{counts.assignments ?? 'Not counted'}</td>
+            <td className="tabular-nums text-heading">{counts.providerCalls ?? 'Not counted'}</td>
           </tr></tbody>
         </table>
       </div>

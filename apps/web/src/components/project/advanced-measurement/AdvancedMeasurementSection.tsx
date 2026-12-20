@@ -324,11 +324,11 @@ function targetLocation(context: ReviewCheckContext, check: MeasurementDraftComp
   const index = check.path[3]
   if (field === 'urlMatchers' && typeof index === 'number') {
     const url = property.urlMatchers[index]
-    return url ? `${property.label} — ${url}` : property.label
+    return url ? `${property.label} · ${url}` : property.label
   }
   if (field === 'aliases' && typeof index === 'number') {
     const alias = property.aliases[index]
-    return alias ? `${property.label} — ${alias}` : property.label
+    return alias ? `${property.label} · ${alias}` : property.label
   }
   return property.label
 }
@@ -340,11 +340,11 @@ function groupLocation(context: ReviewCheckContext, check: MeasurementDraftCompi
   const index = check.path[3]
   if (field === 'competitors' && typeof index === 'number') {
     const domain = group.competitors.at(index)?.domain
-    return domain ? `${group.label} — ${domain}` : group.label
+    return domain ? `${group.label} · ${domain}` : group.label
   }
   if (field === 'targetKeys' && typeof index === 'number') {
     const property = propertyLabel(context.authoring, group.targetKeys[index])
-    return `${group.label} — ${property}`
+    return `${group.label} · ${property}`
   }
   return group.label
 }
@@ -353,7 +353,7 @@ function assignmentLocation(context: ReviewCheckContext, check: MeasurementDraft
   const assignment = assignmentAtPath(context.authoring, check.path)
   if (!assignment) return undefined
   const question = context.queries.find(candidate => candidate.id === assignment.queryId)?.query ?? 'an unavailable query'
-  return `${propertyLabel(context.authoring, assignment.targetKey)} — ${question}`
+  return `${propertyLabel(context.authoring, assignment.targetKey)} · ${question}`
 }
 
 function locationFromPath(context: ReviewCheckContext, check: MeasurementDraftCompileCheck): string | undefined {
@@ -443,14 +443,14 @@ function reviewCheckMeaning(check: MeasurementDraftCompileCheck, context: Review
         title: 'Fix provider settings',
         detail: 'Choose the provider that runs this model, or remove the model setting.',
         tone: 'negative',
-        affected: [affected, contextValue(context, check, 'models')].filter(Boolean).join(' — ') || undefined,
+        affected: [affected, contextValue(context, check, 'models')].filter(Boolean).join(' · ') || undefined,
       }
     case 'invalid-location':
       return {
         title: 'Fix a location',
         detail: 'Choose a location configured for this project, or remove it from the query.',
         tone: 'negative',
-        affected: [affected, contextValue(context, check, 'locations')].filter(Boolean).join(' — ') || undefined,
+        affected: [affected, contextValue(context, check, 'locations')].filter(Boolean).join(' · ') || undefined,
       }
     case 'target-without-aliases':
       return {
@@ -642,7 +642,7 @@ function reviewCheckFlags(checks: readonly MeasurementDraftCompileCheck[], conte
 function propertySummary(target: DraftTarget | undefined): string | undefined {
   if (!target) return undefined
   const url = target.discoveredUrl ?? target.urlMatchers[0]
-  return url ? `${target.label} — ${url}` : target.label
+  return url ? `${target.label} · ${url}` : target.label
 }
 
 function warningFlag(

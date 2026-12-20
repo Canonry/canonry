@@ -64,7 +64,6 @@ export const SENTIMENT_COPY = {
   favorable: 'The favorable share of favorable, mixed and unfavorable ratings in answers to branded queries. Each rating covers one subject named in an answer; answers with no opinion are left out.',
 } as const
 /** The app's empty value for a metric with no figure, as the Property and query-group tables write it. */
-const EM_DASH = '\u2014'
 /** Plain names for the outcomes a reader meets in Details and evidence; anything else falls back to its code. */
 const OUTCOME_LABEL: Record<string, string> = {
   factual: 'Named, no opinion',
@@ -148,7 +147,7 @@ function FavorableCell({ value, label }: { value: Pick<SentimentHeadline, 'score
   return <div role="group" aria-label={`${label} favorable share`} className="sentiment-class-favorable">
     {drawsSegments(value)
       ? <span className="sentiment-class-share text-heading-16">{value.score.favorableDisplay}</span>
-      : <><span aria-hidden="true" className="sentiment-class-empty" title={SENTIMENT_COPY.minRated}>{EM_DASH}</span><span className="sr-only">{SENTIMENT_COPY.minRated}</span></>}
+      : <span className="sentiment-class-empty">{SENTIMENT_COPY.minRated}</span>}
   </div>
 }
 
@@ -161,16 +160,16 @@ function ratedAnswersText({ ratedAnswers = 0, eligibleAnswers = 0 }: RatedCovera
  * shared percent format, and the counts behind it ("16 of 20 answers rated").
  * The server counts every eligible answer, admitted or not, and an answer
  * assessed for several subjects once; nothing here divides. With no eligible
- * answers it is the app's empty value with "No answers yet"; from a server too
- * old to send the counts it is the empty value with "Unavailable", which makes
- * no claim about answers. `empty` marks every empty value.
+ * answers it reads "No answers yet"; from a server too old to send the counts
+ * it reads "Unavailable", which makes no claim about answers. `empty` marks
+ * every empty value.
  */
 export function sentimentRatedShare(coverage: RatedCoverage): { display: string; detail: string; empty: boolean } {
   const { eligibleAnswers } = coverage
-  if (eligibleAnswers === undefined) return { display: EM_DASH, detail: SENTIMENT_COPY.ratedUnavailable, empty: true }
-  if (eligibleAnswers <= 0) return { display: EM_DASH, detail: SENTIMENT_COPY.noAnswers, empty: true }
+  if (eligibleAnswers === undefined) return { display: SENTIMENT_COPY.ratedUnavailable, detail: SENTIMENT_COPY.ratedUnavailable, empty: true }
+  if (eligibleAnswers <= 0) return { display: SENTIMENT_COPY.noAnswers, detail: SENTIMENT_COPY.noAnswers, empty: true }
   // A null share with eligible answers means the server withholds it: sentiment is off.
-  if (coverage.ratedAnswerRate === null || coverage.ratedAnswerRate === undefined) return { display: EM_DASH, detail: SENTIMENT_COPY.states.disabled, empty: true }
+  if (coverage.ratedAnswerRate === null || coverage.ratedAnswerRate === undefined) return { display: SENTIMENT_COPY.states.disabled, detail: SENTIMENT_COPY.states.disabled, empty: true }
   return { display: formatPercent(coverage.ratedAnswerRate, RatioUnits.fraction), detail: ratedAnswersText(coverage), empty: false }
 }
 
@@ -183,7 +182,8 @@ export function sentimentRatedShare(coverage: RatedCoverage): { display: string;
 function RatedCell({ coverage, label }: { coverage: RatedCoverage; label: string }) {
   const { display, detail, empty } = sentimentRatedShare(coverage)
   return <div role="group" aria-label={`${label} share rated`} className="sentiment-class-ratings">
-    <span aria-hidden="true" className={empty ? 'sentiment-class-empty' : undefined} title={detail}>{display}</span><span className="sr-only">{empty ? detail : `${display}, ${detail}`}</span>
+    {empty ? <span className="sentiment-class-empty">{detail}</span>
+      : <><span aria-hidden="true" title={detail}>{display}</span><span className="sr-only">{`${display}, ${detail}`}</span></>}
   </div>
 }
 
@@ -522,7 +522,7 @@ export function SentimentQueryScore({ queryId, sourceSnapshotIds = [], queryClas
       const label = showLabel && <span className="block text-label-14 text-secondary">{SENTIMENT_COPY.nonBrand.rowLabel}</span>
       // Only a final read establishes "none"; an unrated, pending, failed, canceled or partial row says its state.
       if (!isFinal(value)) return <span className="text-label-14 text-secondary">{label}<span>{stateText(value)}</span></span>
-      return <span className="text-label-14 text-muted">{showLabel ? <span className="sr-only">{SENTIMENT_COPY.nonBrand.rowLabel}</span> : null}<span aria-hidden="true" title={SENTIMENT_COPY.nonBrand.rowNone}>{EM_DASH}</span><span className="sr-only">{SENTIMENT_COPY.nonBrand.rowNone}</span></span>
+      return <span className="text-label-14 text-muted">{showLabel ? <span className="sr-only">{SENTIMENT_COPY.nonBrand.rowLabel}</span> : null}<span aria-hidden="true" title={SENTIMENT_COPY.nonBrand.rowNone}>None</span><span className="sr-only">{SENTIMENT_COPY.nonBrand.rowNone}</span></span>
     }
     return <Button type="button" variant="ghost" className="h-auto pointer-coarse:min-h-11 flex-col items-start gap-0 px-1" aria-label={`View unfavorable and mixed answers for ${row.queryText}`} onKeyDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); scope.openEvidence({ ...selection, outcome: CRITICISM_OUTCOMES }, `${row.queryText}, unfavorable and mixed`, event.currentTarget) }}>
       {showLabel && <span className="text-label-14 text-secondary">{SENTIMENT_COPY.nonBrand.rowLabel}</span>}{unfavorable > 0 && <span className="text-label-14 text-negative">{unfavorable} unfavorable</span>}{mixed > 0 && <span className="text-label-14 text-caution">{mixed} mixed</span>}{value.provisional && <span className="text-label-12 text-caution">Provisional</span>}

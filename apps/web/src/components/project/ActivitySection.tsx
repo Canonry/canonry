@@ -419,11 +419,9 @@ const SOCIAL_PLATFORM_SOURCE_COLUMNS = [
   { label: 'Per 1,000', align: 'right' },
 ] as const
 
-const EMPTY_VALUE = '\u2014'
-
-/** The empty value: a muted dash for sight, its meaning for screen readers. */
+/** The empty value says what is missing, in muted text. */
 function EmptyValue({ label }: { label: string }) {
-  return <><span aria-hidden="true" className="text-muted" title={label}>{EMPTY_VALUE}</span><span className="sr-only">{label}</span></>
+  return <span className="text-muted">{label}</span>
 }
 
 type SocialContext = { projectName: string; startDate: string | null; endDate: string | null }
@@ -1115,8 +1113,8 @@ function GaOverview({ ga, projectName, settingsOnly = false }: {
             { label: 'Organic sessions', value: formatCompact(traffic.totalOrganicSessions), detail: `${traffic.organicSharePctDisplay} of total` },
             {
               label: 'Total users',
-              value: traffic.totalUsers === null ? 'n/a' : formatCompact(traffic.totalUsers),
-              detail: traffic.totalUsers === null ? 'Unavailable for this range' : traffic.totalUsers.toLocaleString(),
+              value: traffic.totalUsers === null ? 'Unavailable' : formatCompact(traffic.totalUsers),
+              detail: traffic.totalUsers === null ? 'For this range' : traffic.totalUsers.toLocaleString(),
             },
           ]}
         />
@@ -1599,7 +1597,7 @@ type SearchLandingSortKey = 'landingPage' | 'clicks' | 'impressions' | 'ctr' | '
 
 const SEARCH_LANDING_PAGE_SIZE = 25
 /** How a ratio with no impressions reads: undefined, never 0. */
-const SEARCH_LANDING_NOT_AVAILABLE = 'n/a'
+const SEARCH_LANDING_NOT_AVAILABLE = 'Not available'
 
 export const SEARCH_LANDING_COPY = {
   heading: 'Google organic search traffic',
@@ -2294,7 +2292,7 @@ function LandingPageRow({
         <td className="py-1.5 pl-4 text-right text-primary tabular-nums">{page.sessions.toLocaleString()}</td>
         <td className="py-1.5 pl-4 text-right text-secondary tabular-nums">{page.organicSessions.toLocaleString()}</td>
         <td className="py-1.5 pl-4 text-right text-secondary tabular-nums">{page.directSessions.toLocaleString()}</td>
-        <td className="py-1.5 pl-4 text-right text-secondary tabular-nums">{formatPercent(page.organicShare)}</td>
+        <td className="py-1.5 pl-4 text-right text-secondary tabular-nums">{page.organicShare === null ? <EmptyValue label={ACTIVITY_COPY.notMeasured} /> : formatPercent(page.organicShare)}</td>
       </tr>
       {expanded && (
         <tr id={detailsId} className="border-t border-subtle bg-surface-subtle">

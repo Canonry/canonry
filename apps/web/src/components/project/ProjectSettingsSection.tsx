@@ -385,7 +385,7 @@ export function ProjectSettingsSection({
             <tbody className="@max-[520px]/details:[&>tr]:grid">
               <tr className="border-b border-subtle">
                 <th scope="row" className={rowHeading}>Display name</th>
-                <td className={rowValue}>{project.displayName || '\u2014'}</td>
+                <td className={rowValue}>{project.displayName || 'None'}</td>
               </tr>
               <tr className="border-b border-subtle">
                 <th scope="row" className={rowHeading}>Main domain</th>
@@ -401,7 +401,7 @@ export function ProjectSettingsSection({
                       ))}
                     </div>
                   ) : (
-                    <span className="text-muted">{'\u2014'}</span>
+                    <span className="text-muted">None</span>
                   )}
                 </td>
               </tr>
@@ -410,7 +410,7 @@ export function ProjectSettingsSection({
                 <td className={rowValue}>
                   {project.ownedUrlPrefixes?.length
                     ? project.ownedUrlPrefixes.map(prefix => <div key={prefix}>{prefix}</div>)
-                    : <span className="text-muted">{'\u2014'}</span>}
+                    : <span className="text-muted">None</span>}
                 </td>
               </tr>
               <tr className="border-b border-subtle">
@@ -423,7 +423,7 @@ export function ProjectSettingsSection({
                       ))}
                     </div>
                   ) : (
-                    <span className="text-muted">{'\u2014'}</span>
+                    <span className="text-muted">None</span>
                   )}
                 </td>
               </tr>

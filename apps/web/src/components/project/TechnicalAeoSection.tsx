@@ -93,7 +93,7 @@ const FACTOR_STATUS_LABELS: Record<SiteAuditFactorSummaryDto['status'], string> 
  */
 const FACTOR_STATUS_HELP = 'Score is the check\'s average across scored pages. Worst page is the band of its lowest-scoring page: Fail below 40, Partial 40 to 69, Pass 70 or more. Pages affected counts pages below 70. Checks are listed worst first.'
 /** The standalone scorecard's columns (Avg, Status, Share), which the dashboard no longer renders. */
-const SCORECARD_STATUS_HELP = 'Score is the average across audited pages. Status reflects the worst page: fail if any page scores below 40, partial if any page scores 40–69, otherwise pass. Share is how much of the site score the factor controls; the shares add up to 100%, and a dash means the scan did not record them.'
+const SCORECARD_STATUS_HELP = 'Score is the average across audited pages. Status reflects the worst page: fail if any page scores below 40, partial if any page scores 40 to 69, otherwise pass. Share is how much of the site score the factor controls; the shares add up to 100%.'
 
 const FACTOR_STATUS_RANK: Record<SiteAuditFactorSummaryDto['status'], number> = {
   [SiteAuditFactorStatuses.fail]: 0,
@@ -793,7 +793,7 @@ export function TechnicalAeoSection({
                           {/* The recorded share of the site score, never the weight: weights are relative and add up to 111. */}
                           {typeof f.sharePct === 'number' ? formatPercent(f.sharePct, RatioUnits.percent) : (
                             <>
-                              <span aria-hidden="true">{formatPercent(null)}</span>
+                              <span aria-hidden="true">Not recorded</span>
                               <span className="sr-only">{FACTOR_SHARE_NOT_RECORDED}</span>
                             </>
                           )}
@@ -1103,7 +1103,8 @@ function SiteHealthTrend({ trend }: { trend: TrendsResponse | undefined }) {
   const figures: TrendCardFigure[] = group.figures.map((figure) => ({
     key: figure.key,
     label: figure.label,
-    value: figure.value === null ? '\u2014' : figure.value.toLocaleString(),
+    value: figure.value === null ? 'Not recorded' : figure.value.toLocaleString(),
+    stateValue: figure.value === null,
     detail: figure.unit === TrendUnits.score && figure.value !== null ? '/100' : undefined,
     change: levelTrendChange(figure.change, figure.unit),
     series: trendCardPoints(figure),

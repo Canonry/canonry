@@ -2150,7 +2150,7 @@ test('a project synced before the overview existed is told the figures come with
 
   const site = await waitFor(() => sectionByHeading('Site traffic'))
   expect(await within(site).findByText('These figures fill in after the next GA4 sync.')).toBeTruthy()
-  expect(within(site).getByRole('tab', { name: 'Sessions —, no earlier data' })).toBeTruthy()
+  expect(within(site).getByRole('tab', { name: 'Sessions Not recorded, no earlier data' })).toBeTruthy()
 })
 
 /**

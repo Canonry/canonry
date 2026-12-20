@@ -237,7 +237,7 @@ function TrendTooltip({ active, payload, figure, previousLabel, rowLabel }: {
 }) {
   const row = payload?.[0]?.payload
   if (!active || !row) return null
-  const format = (value: number | null | undefined) => hasValue(value) ? exactReading(figure, value) : '—'
+  const format = (value: number | null | undefined) => hasValue(value) ? exactReading(figure, value) : 'Not recorded'
   return (
     <div className="material-tooltip min-w-48 px-3 py-2 text-label-13">
       <p className="mb-1 text-copy-13-strong text-heading">{figure.label}</p>

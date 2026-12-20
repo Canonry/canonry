@@ -276,7 +276,7 @@ function isMeasured(metric: AdvancedMeasurementMetric): metric is Extract<Advanc
 }
 
 function metricLabel(metric: AdvancedMeasurementMetric): string {
-  if (!isMeasured(metric)) return 'N/A'
+  if (!isMeasured(metric)) return 'Not measured'
   return `${metric.numerator} of ${metric.denominator} (${formatPercent(metric.numerator / metric.denominator)})`
 }
 

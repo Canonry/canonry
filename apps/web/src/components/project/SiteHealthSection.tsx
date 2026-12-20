@@ -1585,19 +1585,19 @@ function ActiveScanState({
       <dl aria-label="Live scan counters" className="mt-5 grid grid-cols-2 divide-x divide-y divide-default material-base sm:grid-cols-4 sm:divide-y-0">
           <div className="px-4 py-3">
             <dt className="text-label-14 text-secondary">Pages found</dt>
-            <dd className="mt-1 font-mono text-label-18-strong tabular-nums text-heading">{attempt ? metricValue(attempt.pagesDiscovered) : '—'}</dd>
+            <dd className="mt-1 font-mono text-label-18-strong tabular-nums text-heading">{attempt ? metricValue(attempt.pagesDiscovered) : 'Not started'}</dd>
           </div>
           <div className="px-4 py-3">
             <dt className="text-label-14 text-secondary">Pages checked</dt>
-            <dd className="mt-1 font-mono text-label-18-strong tabular-nums text-heading">{attempt ? metricValue(attempt.pagesFetched) : '—'}</dd>
+            <dd className="mt-1 font-mono text-label-18-strong tabular-nums text-heading">{attempt ? metricValue(attempt.pagesFetched) : 'Not started'}</dd>
           </div>
           <div className="px-4 py-3">
             <dt className="text-label-14 text-secondary">Links found</dt>
-            <dd className="mt-1 font-mono text-label-18-strong tabular-nums text-heading">{attempt ? metricValue(attempt.edgesDiscovered) : '—'}</dd>
+            <dd className="mt-1 font-mono text-label-18-strong tabular-nums text-heading">{attempt ? metricValue(attempt.edgesDiscovered) : 'Not started'}</dd>
           </div>
           <div className="px-4 py-3">
             <dt className="text-label-14 text-secondary">Pages failed</dt>
-            <dd className="mt-1 font-mono text-label-18-strong tabular-nums text-heading">{attempt ? metricValue(attempt.pagesErrored) : '—'}</dd>
+            <dd className="mt-1 font-mono text-label-18-strong tabular-nums text-heading">{attempt ? metricValue(attempt.pagesErrored) : 'Not started'}</dd>
           </div>
         </dl>
       {progressError && (

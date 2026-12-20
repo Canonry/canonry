@@ -630,7 +630,7 @@ export function EvidenceDetailModal({
                           <InfoTooltip text="Canonry scans the AI answer for your owned domains and project name. This is independent from grounding or citation sources." />
                         </div>
                         <div className={`mention-status mention-status--${isMentioned ? 'mentioned' : 'not-mentioned'}`}>
-                          <span className="mention-status-icon">{isPending ? '…' : isMentioned ? '✓' : '—'}</span>
+                          <span className="mention-status-icon">{isPending ? '…' : isMentioned ? '✓' : '○'}</span>
                           <span className="mention-status-label">
                             {mentionStatusLabel(mentionStatus)}
                           </span>

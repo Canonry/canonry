@@ -39,7 +39,7 @@ export function EngineMetric({ value, queryClass }: { value: VisibilityReportRat
     <>
       <span className="engine-comparison-metric">
         <span className="text-label-14-strong text-primary">
-          {value.rate === null ? '—' : formatPercent(value.rate, RatioUnits.fraction)}
+          {value.rate === null ? null : formatPercent(value.rate, RatioUnits.fraction)}
           <span className="sr-only"> · {CLASS_LABEL[queryClass].toLowerCase()} queries</span>
         </span>
         {value.rate !== null && <>

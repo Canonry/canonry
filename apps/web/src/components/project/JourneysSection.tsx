@@ -805,8 +805,8 @@ function AgentSequence({ projectName, journey, selection, onSelectAgent }: { pro
                         <td className="whitespace-nowrap py-1.5 pr-3 align-top text-label-13 tabular-nums text-secondary"><time dateTime={event.ts}>{new Date(event.ts).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', second: '2-digit' })}</time></td>
                         <td className="break-all py-1.5 pr-3 align-top text-label-13-mono text-heading">{shownMethod(event.method) && <span className="text-secondary">{shownMethod(event.method)} </span>}<span className="text-secondary">{event.host ?? ''}</span>{event.path}</td>
                         {query.data.scope.mode === 'advanced' && <td className="py-1.5 pr-3 align-top text-label-13 text-heading">{event.targetKey ? query.data.properties.find(property => property.key === event.targetKey)?.label ?? event.targetKey : ATTRIBUTION_LABELS[event.attribution]}</td>}
-                        <td className="whitespace-nowrap py-1.5 pr-3 text-right align-top text-label-13 tabular-nums text-secondary">{event.latencyMs === null ? '-' : `${event.latencyMs} ms`}</td>
-                        <td className={`py-1.5 text-right align-top text-label-13 tabular-nums ${event.status !== null && event.status >= 400 ? 'text-caution' : 'text-secondary'}`}>{event.status ?? '-'}</td>
+                        <td className="whitespace-nowrap py-1.5 pr-3 text-right align-top text-label-13 tabular-nums text-secondary">{event.latencyMs === null ? 'Not recorded' : `${event.latencyMs} ms`}</td>
+                        <td className={`py-1.5 text-right align-top text-label-13 tabular-nums ${event.status !== null && event.status >= 400 ? 'text-caution' : 'text-secondary'}`}>{event.status ?? 'Not recorded'}</td>
                       </tr>
                     ))}
                   </tbody>

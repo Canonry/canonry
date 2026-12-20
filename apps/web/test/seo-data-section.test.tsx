@@ -222,9 +222,9 @@ test('SEO opens on comparable ranking trends and keeps detail reads pinned to th
   const chartData = await screen.findByRole('table', { name: 'Organic positions in the top 20' })
   const countsByPosition = within(chartData).getAllByRole('row').slice(1)
   expect(countsByPosition.map(row => [within(row).getByRole('rowheader').textContent, within(row).getByRole('cell').textContent])).toEqual([
-    ['1', '0'], ['2–3', '28'], ['4–10', '95'], ['11–20', '—'],
+    ['1', '0'], ['2 to 3', '28'], ['4 to 10', '95'], ['11 to 20', 'Not supplied'],
   ])
-  expect(within(countsByPosition[3]!).getByLabelText('Not supplied')).not.toBeNull()
+  expect(within(countsByPosition[3]!).getByText('Not supplied')).not.toBeNull()
   const domainRead = reads.find(url => url.pathname.endsWith('/domain-intelligence'))!
   expect(Object.fromEntries(domainRead.searchParams)).toMatchObject({ profileId: 'simple', runId: 'saved-simple' })
   expect(screen.getByText('123')).not.toBeNull()
@@ -233,7 +233,7 @@ test('SEO opens on comparable ranking trends and keeps detail reads pinned to th
   const table = await screen.findByRole('table', { name: 'Searches you rank for, from the selected refresh' })
   expect(within(table).getByText('saved keyword')).not.toBeNull()
   expect(within(table).getByText('0')).not.toBeNull()
-  expect(within(table).getByLabelText('Not supplied')).not.toBeNull()
+  expect(within(table).getByText('Not supplied')).not.toBeNull()
   const initial = reads.find(url => url.pathname.endsWith('/ranked-keywords'))!
   expect(initial.pathname).toBe('/api/v1/projects/example/seo/ranked-keywords')
   expect(Object.fromEntries(initial.searchParams)).toEqual({ profileId: 'simple', runId: 'saved-simple', limit: '25', offset: '0' })
@@ -359,9 +359,9 @@ test('monthly demand keeps the selected search, page and saved refresh through r
   const chartData = await screen.findByRole('table', { name: 'Monthly search demand' })
   const readings = within(chartData).getAllByRole('row').slice(1)
   expect(readings.map(row => [within(row).getByRole('rowheader').textContent, within(row).getByRole('cell').textContent])).toEqual([
-    ['Jul 2026', '70'], ['Aug 2026', '0'], ['Sep 2026', '—'],
+    ['Jul 2026', '70'], ['Aug 2026', '0'], ['Sep 2026', 'Not supplied'],
   ])
-  expect(within(readings[2]!).getByLabelText('Not supplied')).not.toBeNull()
+  expect(within(readings[2]!).getByText('Not supplied')).not.toBeNull()
   const read = reads.find(url => url.pathname.endsWith('/keyword-metrics'))!
   expect(Object.fromEntries(read.searchParams)).toMatchObject({ profileId: 'simple', runId: 'saved-simple' })
 
@@ -401,7 +401,7 @@ test('organic research reads saved evidence and filters gap pages without starti
   const competitors = await screen.findByRole('table', { name: 'Organic competitors, from the selected refresh' })
   expect(within(competitors).getByText('rival.com')).not.toBeNull()
   expect(within(competitors).getByText('0')).not.toBeNull()
-  expect(within(competitors).getByLabelText('Not supplied')).not.toBeNull()
+  expect(within(competitors).getByText('Not supplied')).not.toBeNull()
   expect(screen.queryByRole('button', { name: 'Review refresh' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Manage profiles' })).toBeNull()
   for (const [label, sort] of [['Competitor', 'domain'], ['Shared searches', 'shared'], ['Avg. position', 'position'], ['Est. organic traffic', 'traffic']]) {
@@ -1146,7 +1146,7 @@ test('queries open on what needs work, closest to page 1, and every filter, orde
   expect(within(partial!).getByRole('button', { name: 'Only the top 30 of 50 results came back for this search, so ranks past 30 are unknown.' })).not.toBeNull()
   expect(within(partial!).getAllByRole('cell')[1]!.textContent).toBe('None in top 30')
   expect(within(failed!).getByRole('button', { name: 'Failed: the source returned no results for this search in this refresh.' })).not.toBeNull()
-  expect(within(failed!).getAllByRole('cell')[1]!.textContent).toBe('—No result')
+  expect(within(failed!).getAllByRole('cell')[1]!.textContent).toBe('No result')
   // Details open in a full-width row under the query, the ranking page first and linked.
   const open = (row: HTMLElement, query: string) => {
     const button = within(row).getByRole('button', { name: new RegExp(`^Details\\s*for ${query} in Harbor, Coast$`) })
@@ -1312,13 +1312,13 @@ test('SEO overview shows rank distribution, ranked searches preview with AI Visi
   const { router } = await mount('simple')
   // Overview surfaces server-computed whole-domain distribution bar (read-only) + ranked searches preview without extra fetches.
   await screen.findByRole('heading', { name: 'Current Google rank distribution' })
-  expect(screen.getByRole('img', { name: /Domain Google rank distribution: Position 1: 5, Positions 2–3: 15, Positions 4–10: 40, Positions 11–20: 30, Positions 21\+: 110/ })).toBeTruthy()
+  expect(screen.getByRole('img', { name: /Domain Google rank distribution: Position 1: 5, Positions 2 to 3: 15, Positions 4 to 10: 40, Positions 11 to 20: 30, Positions 21\+: 110/ })).toBeTruthy()
   // Whole-domain summary counts are not clickable filters into the bounded saved-searches list.
   expect(screen.queryByRole('button', { name: /Position 1/ })).toBeNull()
-  expect(screen.queryByRole('button', { name: /Positions 2–3/ })).toBeNull()
+  expect(screen.queryByRole('button', { name: /Positions 2 to 3/ })).toBeNull()
   // Saved-search bands link with exact saved counts.
   expect(screen.getByRole('button', { name: 'Top 3 (1)' })).toBeTruthy()
-  expect(screen.getByRole('button', { name: 'Positions 11–20 (1)' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Positions 11 to 20 (1)' })).toBeTruthy()
   const preview = screen.getByRole('table', { name: 'Searches you rank for preview' })
   expect(within(preview).getByText('best aeo platform')).toBeTruthy()
   expect(within(preview).getByText('AI Visibility')).toBeTruthy()
@@ -1327,12 +1327,12 @@ test('SEO overview shows rank distribution, ranked searches preview with AI Visi
   expect(screen.queryByRole('button', { name: /You lead or tie/ })).toBeNull()
   expect(screen.getByRole('button', { name: 'View all 3 saved searches' })).toBeTruthy()
 
-  fireEvent.click(screen.getByRole('radio', { name: 'Close to page 1 (11–20)' }))
+  fireEvent.click(screen.getByRole('radio', { name: 'Close to page 1 (11 to 20)' }))
   expect(within(preview).getByText('aeo guide')).toBeTruthy()
 
   // Only the selected position band will open.
   expect(screen.queryByRole('button', { name: /View all/ })).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: 'View 1 saved search in positions 11–20' }))
+  fireEvent.click(screen.getByRole('button', { name: 'View 1 saved search in positions 11 to 20' }))
   const table = await screen.findByRole('table', { name: 'Searches you rank for, from the selected refresh' })
   expect(within(table).getByText('aeo guide')).toBeTruthy()
   expect(reads.filter(url => url.pathname.endsWith('/ranked-keywords')).at(-1)!.searchParams.get('band')).toBe('11-20')
@@ -1390,7 +1390,7 @@ test('a failed trend read leaves the saved rank bands and the exact gap investig
   })
   await mount('research')
   await screen.findByText('History unavailable')
-  expect(screen.getByRole('img', { name: /Saved searches rank distribution: Top 3: 2, Positions 4–10: 3/ })).toBeTruthy()
+  expect(screen.getByRole('img', { name: /Saved searches rank distribution: Top 3: 2, Positions 4 to 10: 3/ })).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: /^Competitor ahead\s*3$/ }))
   await screen.findByRole('heading', { name: 'No matching comparisons' })
   expect(Object.fromEntries(new URL(requests.at(-1)!.url).searchParams)).toEqual({ profileId: 'research', runId: 'saved-research', kind: 'outranked', limit: '25', offset: '0' })

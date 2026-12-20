@@ -151,7 +151,7 @@ test.each([true, false])('Projects renders server coverage (measured=%s) without
   // The rate is a figure in a column, set as tabular text, never a status pill.
   const coverageCell = row.cells[2]!
   const figure = coverageCell.firstElementChild!
-  expect(figure.textContent).toBe(measured ? '25.0% · non-brand queries' : '— · non-brand queries')
+  expect(figure.textContent).toBe(measured ? '25.0% · non-brand queries' : 'Not measured · non-brand queries')
   expect(figure.querySelector('.sr-only')!.textContent).toBe(' · non-brand queries')
   expect(figure.classList.contains('tabular-nums')).toBe(true)
   expect(coverageCell.querySelector('.border, .rounded-md, .rounded-full')).toBeNull()

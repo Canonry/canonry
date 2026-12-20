@@ -144,11 +144,11 @@ export function bingPositionChange(comparison: BingSearchComparisonDto | null | 
 }
 
 function formatPosition(value: number | null | undefined): string {
-  return value === null || value === undefined ? '—' : value.toFixed(1)
+  return value === null || value === undefined ? 'Not reported' : value.toFixed(1)
 }
 
 function formatCount(value: number | null | undefined): string {
-  return value === null || value === undefined ? '—' : Math.round(value).toLocaleString()
+  return value === null || value === undefined ? 'Not reported' : Math.round(value).toLocaleString()
 }
 
 /** The site as a reader names it: no scheme, no trailing slash. */
@@ -207,7 +207,7 @@ function rowsPayload(snapshot: BingSiteSnapshotDto | undefined): Row[] | null {
 const ENUM_COLUMNS = new Set(['entityType', 'requestType', 'type', 'role'])
 
 function cellText(value: unknown, column: string): string {
-  if (value === null || value === undefined || value === '') return '\u2014'
+  if (value === null || value === undefined || value === '') return 'None'
   if (typeof value === 'boolean') return value ? 'Yes' : 'No'
   if (typeof value === 'number') return value.toLocaleString()
   if (typeof value === 'string') {
@@ -422,7 +422,7 @@ export function BingSection({ projectName, refreshNonce }: { projectName: string
               </div>
               <div className="min-w-0">
                 <p className="text-label-12 normal-case text-muted">Last auth update</p>
-                <p className="mt-1 text-copy-14 text-strong">{connection.updatedAt ? formatTimestamp(connection.updatedAt) : '—'}</p>
+                <p className="mt-1 text-copy-14 text-strong">{connection.updatedAt ? formatTimestamp(connection.updatedAt) : 'Not recorded'}</p>
               </div>
             </div>
             <div>
@@ -568,7 +568,7 @@ function BingWorkspace({
               <span className="text-secondary">Site</span> <span className="font-mono text-strong">{siteUrl}</span>
             </p>
             <p>
-              <span className="text-secondary">Last auth update</span> <span className="text-strong">{connection.updatedAt ? formatTimestamp(connection.updatedAt) : '—'}</span>
+              <span className="text-secondary">Last auth update</span> <span className="text-strong">{connection.updatedAt ? formatTimestamp(connection.updatedAt) : 'Not recorded'}</span>
             </p>
             {!isEmbed() && !demo && (
               <WriteButton size="sm" variant="ghost" onClick={asyncHandler(onDisconnect)}>
@@ -778,7 +778,8 @@ function BingPerformanceCard({
             label: metric.label,
             help: BING_POSITION_HELP,
             color: metric.color,
-            value: positionValue === null ? '—' : metric.format(positionValue),
+            value: positionValue === null ? 'Not recorded' : metric.format(positionValue),
+            stateValue: positionValue === null,
             change: positionChange,
             interactive: true,
             disabled: positionValue === null,
@@ -806,7 +807,8 @@ function BingPerformanceCard({
               key: BING_INDEXED_KEY,
               label: 'Bing',
               color: CHART_SERIES_COLORS[6],
-              value: bingIndexed.value === null ? '—' : bingIndexed.value.toLocaleString(),
+              value: bingIndexed.value === null ? 'Not recorded' : bingIndexed.value.toLocaleString(),
+              stateValue: bingIndexed.value === null,
               change: levelTrendChange(bingIndexed.change, bingIndexed.unit),
               interactive: true,
               disabled: bingIndexed.value === null,
@@ -1234,7 +1236,7 @@ function BingRowDetail({ projectName, siteUrl, range, tab, rowKey }: { projectNa
               <tbody>
                 {liveRows.map((row, index) => (
                   <tr key={`${row.date}:${row.key}:${index}`}>
-                    <td className="tabular-nums text-secondary">{row.date ? formatChartDateLabel(row.date) : '—'}</td>
+                    <td className="tabular-nums text-secondary">{row.date ? formatChartDateLabel(row.date) : 'No date'}</td>
                     <td className="max-w-xs">
                       {tab === 'queries' ? (
                         <MiddleTruncatedText value={sitePath(row.key, siteUrl)} title={row.key} className="font-mono" />
@@ -1572,7 +1574,7 @@ function BingIndexCard({ projectName, siteUrl, snapshots }: { projectName: strin
             label="Filter Bing URLs" placeholder="Filter URLs" />
           <select aria-label="Sort Bing URLs" className="h-9 rounded-md border border-default bg-bg px-2 text-label-14 pointer-coarse:min-h-11"
             value={order} onChange={event => { setOrder(event.target.value); urlTable.setPage(1) }}>
-            <option value="default">Sort by</option><option value="url">URL A–Z</option>
+            <option value="default">Sort by</option><option value="url">URL A to Z</option>
           </select>
         </div>}
         {coverage.isSuccess && showSubmit && !listTable.hasQuery && (
@@ -1617,7 +1619,7 @@ function BingIndexCard({ projectName, siteUrl, snapshots }: { projectName: strin
                         <MiddleTruncatedText value={sitePath(row.url, siteUrl)} title={row.url} className="font-mono text-label-13 text-neutral" />
                       </td>
                       <td className="text-right tabular-nums text-secondary">
-                        {tab === 'not-indexed' ? (row.httpCode ?? '—') : row.lastCrawledDate ? formatTimestamp(row.lastCrawledDate) : '—'}
+                        {tab === 'not-indexed' ? (row.httpCode ?? 'Not reported') : row.lastCrawledDate ? formatTimestamp(row.lastCrawledDate) : 'Not crawled'}
                       </td>
                       {canSubmit && (
                         <td className="text-right">
@@ -1663,8 +1665,8 @@ function BingIndexCard({ projectName, siteUrl, snapshots }: { projectName: strin
                 <div className="text-label-13-strong text-strong">{inspectionResult.url}</div>
                 <div className="text-secondary">
                   In index: <span className={inspectionResult.inIndex ? 'text-positive' : 'text-negative'}>{inspectionResult.inIndex ? 'Yes' : 'No'}</span>
-                  {' · '}HTTP: {inspectionResult.httpCode ?? '—'}
-                  {' · '}Crawled: {inspectionResult.lastCrawledDate ?? '—'}
+                  {' · '}HTTP: {inspectionResult.httpCode ?? 'Not reported'}
+                  {' · '}Crawled: {inspectionResult.lastCrawledDate ?? 'Not crawled'}
                 </div>
               </div>
             )}
@@ -1699,7 +1701,7 @@ function BingIndexCard({ projectName, siteUrl, snapshots }: { projectName: strin
                     <td>
                       <ToneBadge tone={row.inIndex ? 'positive' : 'negative'}>{row.inIndex ? 'Yes' : 'No'}</ToneBadge>
                     </td>
-                    <td className="text-right tabular-nums text-secondary">{row.httpCode ?? '—'}</td>
+                    <td className="text-right tabular-nums text-secondary">{row.httpCode ?? 'Not reported'}</td>
                     <td className="text-right tabular-nums text-secondary">{formatTimestamp(row.inspectedAt)}</td>
                   </tr>
                 ))}
@@ -1938,9 +1940,9 @@ function BingSiteSettingsCard({ siteUrl, snapshots }: { siteUrl: string; snapsho
 
   /** A list setting's row value: its count, or why there is none. */
   function listValue(snapshot: BingSiteSnapshotDto | undefined, rows: Row[] | null): { value: string; help?: string } {
-    if (!snapshot) return { value: '\u2014', help: 'Not read yet.' }
+    if (!snapshot) return { value: 'Not read yet' }
     if (snapshot.status === 'unauthorized') return { value: 'Owner key needed', help: OWNER_ONLY_HELP }
-    if (snapshot.status === 'failed' && rows === null) return { value: '\u2014', help: `The last read failed: ${snapshot.error ?? 'no detail'}` }
+    if (snapshot.status === 'failed' && rows === null) return { value: 'Read failed', help: `The last read failed: ${snapshot.error ?? 'no detail'}` }
     const count = rows?.length ?? 0
     return { value: count === 0 ? 'None' : count.toLocaleString() }
   }

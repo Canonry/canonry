@@ -364,7 +364,7 @@ function OverviewProjectCard({ project, index, showDate, competitorsSet, pending
             const excluded = coverage && excludedAnswersLabel(coverage, value === 'mentionCoverage' ? 'mentioned' : 'cited')
             return <span key={value} className={`overview-rate tabular-nums${project.providerCoverage ? ' text-caution' : ''}`} title={excluded || (coverage?.rate == null ? 'Not measured' : undefined)}>
               <span className="sr-only">{label} · non-brand queries · </span>
-              {coverage?.rate == null ? <><span aria-hidden className="text-secondary">—</span><span className="sr-only">Not measured</span></>
+              {coverage?.rate == null ? <span className="text-label-12 text-secondary">Not measured</span>
                 : formatPercent(coverage.rate, RatioUnits.fraction)}
               {excluded && <span className="text-caution">*<span className="sr-only"> {excluded}.</span></span>}
               {coverage?.rate != null && coverage.numerator != null && coverage.denominator != null && coverage.denominator > 0 &&
@@ -373,7 +373,7 @@ function OverviewProjectCard({ project, index, showDate, competitorsSet, pending
           })}
           <div className="pressure-summary">
             {pending ? <div className="skeleton-text-sm w-16" /> : !checkedAt && project.hasMeasurement === false
-              ? <><span className="sr-only">Competitors cited · </span><span aria-hidden className="text-secondary">—</span><span className="sr-only">Not checked yet</span></> : <>
+              ? <><span className="sr-only">Competitors cited · </span><span className="text-label-12 text-secondary">Not checked yet</span></> : <>
               <span className="sr-only">Competitors cited · all queries · </span>
               <Pressure label={pressure} />
             </>}
@@ -561,8 +561,8 @@ export function OverviewPage() {
                 {/* An embed shows no rates or query classes, only Last run and Competitors cited. */}
                 <h2>Projects{!isEmbed() && <> <span className="text-label-13 text-secondary">· Non-brand queries</span></>}</h2>
                 <InfoTooltip text={isEmbed()
-                  ? "Latest check for each project. Last run shows the status of the newest run, which can be newer than the latest check. With no run in the last 30 days, it shows the latest check's date, or Not checked yet. Competitors cited is how often answers cite a tracked competitor's site, across all queries. A dash means not checked yet. Expand a row for its query changes."
-                  : "Latest check for each project. Mentioned and cited rates use non-brand queries. Competitors cited is how often answers cite a tracked competitor's site, across all queries. A dash means unmeasured. Expand a row for other query classes and changes."} />
+                  ? "Latest check for each project. Last run shows the status of the newest run, which can be newer than the latest check. With no run in the last 30 days, it shows the latest check's date, or Not checked yet. Competitors cited is how often answers cite a tracked competitor's site, across all queries. Expand a row for its query changes."
+                  : "Latest check for each project. Mentioned and cited rates use non-brand queries. Competitors cited is how often answers cite a tracked competitor's site, across all queries. Expand a row for other query classes and changes."} />
                 <Button className="ml-auto text-label-13" type="button" size="sm" variant="outline" ref={filterTrigger} aria-expanded={filtersOpen}
                   title="Search, filter and sort projects" onClick={() => setFiltersOpen(!filtersOpen)}>
                   {filtersActive ? `${table.totalRows} of ${projects.length} projects` : 'All projects'}

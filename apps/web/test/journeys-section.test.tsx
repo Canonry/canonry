@@ -341,7 +341,7 @@ test('agent visits open and page through the SDK with the server window and coun
   expect(screen.getByText(": IP on OpenAI's published list · User agent matches OpenAI's published one")).not.toBeNull()
   const rows = within(requests).getAllByRole('row').slice(1)
   expect(rows.map(row => [...row.querySelectorAll('td')].slice(1).map(cell => cell.textContent))).toEqual([
-    ['example.com/rooms', '-', '200'], ['HEAD example.com/api/availability', '10 ms', '302'],
+    ['example.com/rooms', 'Not recorded', '200'], ['HEAD example.com/api/availability', '10 ms', '302'],
   ])
   expect(Object.fromEntries(lastRead(reads, '/request-one')!.searchParams)).toEqual({ since: context.windowStart, until: context.windowEnd, limit: '50', offset: '0' })
   fireEvent.click(screen.getByRole('button', { name: 'Later requests' }))

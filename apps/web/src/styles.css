@@ -3218,7 +3218,7 @@
   }
 
   .sentiment-class-empty {
-    @apply text-muted;
+    @apply text-label-12 text-muted;
   }
 
   .sentiment-class-ratings {

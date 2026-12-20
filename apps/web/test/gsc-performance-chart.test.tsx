@@ -398,7 +398,7 @@ test('disables the position tile and explains the gap when no property sync has 
   // An unmeasured metric is shown as absent and cannot be charted — never as 0,
   // which would read as an impossibly good rank.
   expect(tile('Avg position').disabled).toBe(true)
-  expect(tile('Avg position').textContent).toContain('—')
+  expect(tile('Avg position').textContent).toContain('Not recorded')
   expect(screen.getByText(/Average position needs a property-level sync/)).not.toBeNull()
 })
 
@@ -464,7 +464,7 @@ test('survives a response from a server that predates position/trends/window', a
   expect(tile('Clicks').textContent).toContain('50')
   // Absent reads exactly like "not measured", never as a formatted zero.
   expect(tile('Avg position').disabled).toBe(true)
-  expect(tile('Avg position').textContent).toContain('—')
+  expect(tile('Avg position').textContent).toContain('Not recorded')
 })
 
 test('says so when the position figure covers only part of the window', async () => {

@@ -53,7 +53,7 @@ function classDetails(row: Element) {
   return { toggle, panel }
 }
 /** The app's empty value for a metric with no figure. */
-const EMPTY_VALUE = '\u2014'
+const FAVORABLE_EMPTY = 'Shown from 10 ratings'
 /**
  * The plain outcome names the component shows in Details, engine rows and
  * evidence. The map is private to the component, so the shipped strings are
@@ -83,10 +83,10 @@ function figures(row: Element) {
 /** An empty Favorable column: the muted empty value, saying why in its tooltip and to a screen reader. */
 function expectEmptyFavorable(cell: Element) {
   const mark = cell.querySelector<HTMLElement>(':scope > .sentiment-class-empty')!
-  expect(mark.textContent).toBe(EMPTY_VALUE)
-  expect(mark.getAttribute('aria-hidden')).toBe('true')
-  expect(mark.title).toBe('Shown from 10 ratings')
-  expect(cell.querySelector('.sr-only')!.textContent).toBe('Shown from 10 ratings')
+  // Words in place of the share, the same for sight and screen readers.
+  expect(mark.textContent).toBe(FAVORABLE_EMPTY)
+  expect(mark.getAttribute('aria-hidden')).toBeNull()
+  expect(cell.textContent).toBe(FAVORABLE_EMPTY)
   expect(cell.querySelector('.sentiment-class-share')).toBeNull()
 }
 /**
@@ -105,16 +105,15 @@ function expectRated(row: Element, label: string, display: string, detail: strin
   expect(figure!.title).toBe(detail)
   expect(spoken!.textContent).toBe(`${display}, ${detail}`)
 }
-/** An empty Rated column: the muted empty value, saying why (no answers by default) in its tooltip and to a screen reader. */
+/** An empty Rated column: muted words saying why (no answers by default), the same for sight and screen readers. */
 function expectEmptyRated(row: Element, label: string, detail: string = SENTIMENT_COPY.noAnswers) {
   const cell = row.querySelector<HTMLElement>(':scope > .sentiment-class-ratings')!
   expect(cell.getAttribute('aria-label')).toBe(`${label} share rated`)
-  expect([...cell.children].map(child => child.getAttribute('aria-hidden'))).toEqual(['true', null])
-  const [mark, spoken] = [...cell.children] as HTMLElement[]
-  expect(visibleText(cell)).toBe(EMPTY_VALUE)
-  expect(mark!.textContent).toBe(EMPTY_VALUE)
-  expect(mark!.title).toBe(detail)
-  expect(spoken!.textContent).toBe(detail)
+  expect([...cell.children].map(child => child.getAttribute('aria-hidden'))).toEqual([null])
+  const [mark] = [...cell.children] as HTMLElement[]
+  expect(mark!.className).toBe('sentiment-class-empty')
+  expect(visibleText(cell)).toBe(detail)
+  expect(cell.textContent).toBe(detail)
   expect(SENTIMENT_COPY.noAnswers).toBe('No answers yet')
   expect(SENTIMENT_COPY.ratedUnavailable).toBe('Unavailable')
 }
@@ -182,9 +181,9 @@ describe('sentiment presentation', () => {
     try {
       const headline = await screen.findByLabelText('Branded favorable share')
       // The Favorable column holds only the empty value; Rated still holds the share rated, 2 of 12.
-      expect(figures(headline.parentElement!)).toEqual({ favorable: EMPTY_VALUE, rated: '16.7%', note: null })
+      expect(figures(headline.parentElement!)).toEqual({ favorable: FAVORABLE_EMPTY, rated: '16.7%', note: null })
       expectEmptyFavorable(headline)
-      expect(headline.textContent).toBe('—Shown from 10 ratings')
+      expect(headline.textContent).toBe(FAVORABLE_EMPTY)
       expect(document.body.textContent).not.toContain('50.0%')
       const { toggle, panel: details } = classDetails(headline.parentElement!) as { toggle: HTMLButtonElement; panel: HTMLElement }
       expect(toggle.getAttribute('aria-expanded')).toBe('false')
@@ -200,7 +199,7 @@ describe('sentiment presentation', () => {
       expect(rows.some(([label]) => label === 'Unfavorable')).toBe(false)
     } finally { page.close() }
     for (const [judged, favorable, kind, segmentCount] of [
-      [0, '—', 'empty', 0], [1, '—', 'too-few', 0], [9, '—', 'too-few', 0],
+      [0, FAVORABLE_EMPTY, 'empty', 0], [1, FAVORABLE_EMPTY, 'too-few', 0], [9, FAVORABLE_EMPTY, 'too-few', 0],
       [10, '37.5%', 'rated', 2], [44, '37.5%', 'rated', 2],
     ] as const) {
       const value = summary()
@@ -240,7 +239,7 @@ describe('sentiment presentation', () => {
     try {
       const headline = await screen.findByLabelText('Branded favorable share')
       // Zero ratings of 8 answers: the same empty value, a measured 0% rated, and the state under the bar.
-      expect(figures(headline.parentElement!)).toEqual({ favorable: EMPTY_VALUE, rated: '0%', note: SENTIMENT_COPY.noJudgments })
+      expect(figures(headline.parentElement!)).toEqual({ favorable: FAVORABLE_EMPTY, rated: '0%', note: SENTIMENT_COPY.noJudgments })
       expectEmptyFavorable(headline)
       expect(screen.queryByText('Unavailable')).toBeNull()
       expect(screen.queryByLabelText('Non-brand favorable share')).toBeNull()
@@ -256,7 +255,7 @@ describe('sentiment presentation', () => {
     const page = renderScope(<SentimentHeadlines queryClass="branded" />, { branded: dto })
     try {
       const headline = await screen.findByLabelText('Branded favorable share')
-      expect(figures(headline.parentElement!)).toEqual({ favorable: EMPTY_VALUE, rated: EMPTY_VALUE, note: 'No ratings yet.' })
+      expect(figures(headline.parentElement!)).toEqual({ favorable: FAVORABLE_EMPTY, rated: SENTIMENT_COPY.noAnswers, note: 'No ratings yet.' })
       // No eligible answers: Rated is the empty value too, never 0%.
       expectEmptyRated(headline.parentElement!, 'Branded')
       expect(classDetails(headline.parentElement!).toggle).toBeNull()
@@ -270,7 +269,7 @@ describe('sentiment presentation', () => {
     const page = renderScope(<SentimentHeadlines queryClass="branded" />, { branded: { ...summary(), coverage: older } })
     try {
       const headline = await screen.findByLabelText('Branded favorable share')
-      expect(figures(headline.parentElement!)).toMatchObject({ rated: EMPTY_VALUE })
+      expect(figures(headline.parentElement!)).toMatchObject({ rated: SENTIMENT_COPY.ratedUnavailable })
       expectEmptyRated(headline.parentElement!, 'Branded', SENTIMENT_COPY.ratedUnavailable)
       expect(screen.queryByText(SENTIMENT_COPY.noAnswers)).toBeNull()
       expect([...classDetails(headline.parentElement!).panel!.querySelectorAll('dt')].map(term => term.textContent)).not.toContain(SENTIMENT_COPY.details.ratedAnswers)
@@ -304,7 +303,7 @@ describe('sentiment presentation', () => {
     const page = renderScope(<SentimentHeadlines queryClass="branded" />, { branded: dto })
     try {
       const headline = await screen.findByLabelText('Branded favorable share')
-      expect(figures(headline.parentElement!)).toEqual({ favorable: EMPTY_VALUE, rated: '0%', note: 'No ratings available.' })
+      expect(figures(headline.parentElement!)).toEqual({ favorable: FAVORABLE_EMPTY, rated: '0%', note: 'No ratings available.' })
       expect(within(classDetails(headline.parentElement!).panel!).getByText(OUTCOME_COPY['unsupported-language'])).toBeTruthy()
       expect(headline.textContent).not.toContain('0%')
     } finally { page.close() }
@@ -708,12 +707,12 @@ describe('sentiment share rated', () => {
     expect(sentimentRatedShare({ ratedAnswers: 0, eligibleAnswers: 2, ratedAnswerRate: 0 })).toEqual({ display: '0%', detail: '0 of 2 answers rated', empty: false })
   })
   it('shows the empty value and "No answers yet" only when there are no eligible answers', () => {
-    expect(sentimentRatedShare({ ratedAnswers: 0, eligibleAnswers: 0, ratedAnswerRate: null })).toEqual({ display: EMPTY_VALUE, detail: 'No answers yet', empty: true })
+    expect(sentimentRatedShare({ ratedAnswers: 0, eligibleAnswers: 0, ratedAnswerRate: null })).toEqual({ display: 'No answers yet', detail: 'No answers yet', empty: true })
     // A server older than the answer fields sends none of them: unavailable, with no claim about answers.
-    expect(sentimentRatedShare({})).toEqual({ display: EMPTY_VALUE, detail: 'Unavailable', empty: true })
-    expect(sentimentRatedShare({ ratedAnswers: 3, ratedAnswerRate: 0.5 })).toEqual({ display: EMPTY_VALUE, detail: 'Unavailable', empty: true })
+    expect(sentimentRatedShare({})).toEqual({ display: 'Unavailable', detail: 'Unavailable', empty: true })
+    expect(sentimentRatedShare({ ratedAnswers: 3, ratedAnswerRate: 0.5 })).toEqual({ display: 'Unavailable', detail: 'Unavailable', empty: true })
     // A withheld share (sentiment off) is empty too, but never claims there are no answers.
-    expect(sentimentRatedShare({ ratedAnswers: 0, eligibleAnswers: 4, ratedAnswerRate: null })).toEqual({ display: EMPTY_VALUE, detail: SENTIMENT_COPY.states.disabled, empty: true })
+    expect(sentimentRatedShare({ ratedAnswers: 0, eligibleAnswers: 4, ratedAnswerRate: null })).toEqual({ display: SENTIMENT_COPY.states.disabled, detail: SENTIMENT_COPY.states.disabled, empty: true })
   })
 })
 
@@ -835,7 +834,7 @@ describe('sentiment bars', () => {
     try {
       const value = await screen.findByLabelText('Branded favorable share')
       expect(few.score.favorableDisplay).toBe('100%')
-      expect(figures(value.parentElement!)).toEqual({ favorable: EMPTY_VALUE, rated: '3.1%', note: null })
+      expect(figures(value.parentElement!)).toEqual({ favorable: FAVORABLE_EMPTY, rated: '3.1%', note: null })
       expectEmptyFavorable(value)
       // 1 of 32 rounds half up on the tenth: 3.125% reads 3.1%.
       expectRated(value.parentElement!, 'Branded', '3.1%', '1 of 32 answers rated')
@@ -871,7 +870,7 @@ describe('sentiment bars', () => {
     try {
       const value = await screen.findByLabelText('Branded favorable share')
       await waitFor(() => expect(summariesLoaded(page.client)).toBe(true))
-      expect(figures(value.parentElement!)).toEqual({ favorable: EMPTY_VALUE, rated: '25.0%', note: null })
+      expect(figures(value.parentElement!)).toEqual({ favorable: FAVORABLE_EMPTY, rated: '25.0%', note: null })
       expectEmptyFavorable(value)
       expectRated(value.parentElement!, 'Branded', '25.0%', '3 of 12 answers rated')
       expect(barFor('Branded').getAttribute('data-sentiment-bar')).toBe('too-few')
@@ -899,13 +898,13 @@ describe('sentiment bars', () => {
     }
     const first = renderScope(<SentimentHeadlines />, { branded: unmeasured, nonBrand: nonBrand() })
     try {
-      expect(figures((await screen.findByLabelText('Branded favorable share')).parentElement!)).toEqual({ favorable: EMPTY_VALUE, rated: EMPTY_VALUE, note: SENTIMENT_COPY.states['not-measured'] })
+      expect(figures((await screen.findByLabelText('Branded favorable share')).parentElement!)).toEqual({ favorable: FAVORABLE_EMPTY, rated: SENTIMENT_COPY.noAnswers, note: SENTIMENT_COPY.states['not-measured'] })
       // Nothing to disclose: no chevron; its column stays, so the bar still ends level.
       expect(classDetails(expectEmptyBar()).toggle).toBeNull()
     } finally { first.close() }
     const second = renderScope(<SentimentHeadlines />, { branded: unrated, nonBrand: nonBrand() })
     try {
-      expect(figures((await screen.findByLabelText('Branded favorable share')).parentElement!)).toEqual({ favorable: EMPTY_VALUE, rated: '0%', note: SENTIMENT_COPY.noJudgments })
+      expect(figures((await screen.findByLabelText('Branded favorable share')).parentElement!)).toEqual({ favorable: FAVORABLE_EMPTY, rated: '0%', note: SENTIMENT_COPY.noJudgments })
       expect(classDetails(expectEmptyBar()).toggle).not.toBeNull()
     } finally { second.close() }
   })
@@ -1114,7 +1113,7 @@ describe('sentiment Details dropdown', () => {
       expect(within(range).getByRole('button', { name: few.score.limitation, hidden: true })).toBeTruthy()
       // The line below ten ratings keeps its grey track, the empty Favorable value and its share with an opinion.
       expect(barFor('Branded').getAttribute('data-sentiment-bar')).toBe('too-few')
-      expect(figures(lineFor('Branded'))).toEqual({ favorable: EMPTY_VALUE, rated: '3.1%', note: null })
+      expect(figures(lineFor('Branded'))).toEqual({ favorable: FAVORABLE_EMPTY, rated: '3.1%', note: null })
     } finally { second.close() }
   })
 
@@ -1125,7 +1124,7 @@ describe('sentiment Details dropdown', () => {
     try {
       await screen.findByLabelText('Branded favorable share')
       // Zero ratings, nothing measured: the empty bar and the state, no Details.
-      expect(figures(lineFor('Branded'))).toEqual({ favorable: EMPTY_VALUE, rated: EMPTY_VALUE, note: 'No ratings yet.' })
+      expect(figures(lineFor('Branded'))).toEqual({ favorable: FAVORABLE_EMPTY, rated: SENTIMENT_COPY.noAnswers, note: 'No ratings yet.' })
       expect(classDetails(lineFor('Branded')).toggle).toBeNull()
       expect(lineFor('Branded').querySelector('.sentiment-class-details')).toBeNull()
       expect(barFor('Branded').getAttribute('data-sentiment-bar')).toBe('empty')
@@ -1134,7 +1133,7 @@ describe('sentiment Details dropdown', () => {
     try {
       await screen.findByLabelText('Branded favorable share')
       // Zero ratings with assessments: 0 of 1 answer rated, and its Details still opens with what was found.
-      expect(figures(lineFor('Branded'))).toEqual({ favorable: EMPTY_VALUE, rated: '0%', note: SENTIMENT_COPY.noJudgments })
+      expect(figures(lineFor('Branded'))).toEqual({ favorable: FAVORABLE_EMPTY, rated: '0%', note: SENTIMENT_COPY.noJudgments })
       expectRated(lineFor('Branded'), 'Branded', '0%', '0 of 1 answer rated')
       const { toggle, panel } = dropdownFor('Branded')
       fireEvent.click(toggle)
@@ -1515,18 +1514,18 @@ describe('non-brand query rows', () => {
     } finally { page.close() }
   })
 
-  it('reads a muted em dash, with its meaning for a screen reader, when a non-brand row has no unfavorable or mixed answers', async () => {
+  it('reads a muted None, with its meaning for a screen reader, when a non-brand row has no unfavorable or mixed answers', async () => {
     const page = renderScope(<SentimentQueryScore queryId="q" queryClass="non-brand" />, { nonBrand: nonBrandRows({ favorable: 12, mixed: 0, unfavorable: 0 }) })
     try {
       const spoken = await screen.findByText(SENTIMENT_COPY.nonBrand.rowNone)
       const cell = spoken.parentElement!
       expect(cell.className).toContain('text-muted')
       const mark = cell.querySelector<HTMLElement>('[aria-hidden="true"]')!
-      expect(mark.textContent).toBe(EMPTY_VALUE)
+      expect(mark.textContent).toBe('None')
       expect(mark.title).toBe(SENTIMENT_COPY.nonBrand.rowNone)
       expect(spoken.className).toBe('sr-only')
       expect(SENTIMENT_COPY.nonBrand.rowNone).toBe('No unfavorable or mixed answers')
-      expect(visibleText(cell)).toBe(EMPTY_VALUE)
+      expect(visibleText(cell)).toBe('None')
       expect(cell.textContent).not.toContain('%')
       expect(screen.queryByRole('button')).toBeNull()
     } finally { page.close() }
@@ -1558,7 +1557,7 @@ describe('non-brand query rows', () => {
       expect([...cell.children].map(child => child.textContent)).toEqual([SENTIMENT_COPY.nonBrand.rowLabel, copy])
       expect(cell.className).toContain('text-secondary')
       expect(cell.textContent).not.toContain(SENTIMENT_COPY.nonBrand.rowNone)
-      expect(cell.textContent).not.toContain(EMPTY_VALUE)
+      expect(cell.textContent).not.toContain('None')
       expect(screen.queryByRole('button')).toBeNull()
     } finally { page.close() }
   })

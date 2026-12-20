@@ -313,7 +313,7 @@ function SearchConsoleSection({
         // panels below reloaded pre-sync numbers — indistinguishable from "the
         // button did nothing". Say what is actually true instead: the sync is
         // still running and its data will appear on its own.
-        notices.push('Google sync is still running — search data will appear shortly')
+        notices.push('Google sync is still running: search data will appear shortly')
       }
 
       // --- Bing: trigger the server-side sweep and poll, like syncGoogle ---

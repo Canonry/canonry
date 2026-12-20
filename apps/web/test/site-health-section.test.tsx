@@ -1656,7 +1656,7 @@ test('reserves live counters before the scan attempt has persisted', async () =>
   const phase = screen.getByRole('status', { name: 'Current scan progress' })
   const counters = within(progress).getByLabelText('Live scan counters')
 
-  expect(within(counters).getAllByText('—')).toHaveLength(4)
+  expect(within(counters).getAllByText('Not started')).toHaveLength(4)
   expect(phase.getAttribute('aria-live')).toBe('polite')
   expect(phase.getAttribute('aria-atomic')).toBe('true')
   // The phase is announced, not shown: the visible progress is the fixed-height step bar.

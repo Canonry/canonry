@@ -297,7 +297,7 @@ export function BacklinksSection({ projectName }: { projectName: string }) {
                   <h3 className="text-heading-16 text-heading">Sync in progress</h3>
                   <p className="text-copy-14 text-muted mt-1">
                     A workspace release sync is running ({latestSync.status}
-                    {latestSync.phaseDetail ? ` — ${latestSync.phaseDetail}` : ''}). Backlinks will appear here once it finishes.
+                    {latestSync.phaseDetail ? `: ${latestSync.phaseDetail}` : ''}). Backlinks will appear here once it finishes.
                   </p>
                   {!isEmbed() && !publicDemo && (
                     <div className="mt-4">
@@ -369,7 +369,7 @@ export function BacklinksSection({ projectName }: { projectName: string }) {
                           Re-queries the cached release for <span className="text-strong">{summary!.targetDomain}</span>. Only useful if the cache files were incomplete last time.
                         </span>
                         <span className="mt-2 block text-secondary">
-                          No re-download. ~5 min. If the release genuinely has no links for your domain, this won&rsquo;t help — sync a different release instead.
+                          No re-download. ~5 min. If the release genuinely has no links for your domain, this won&rsquo;t help. Sync a different release instead.
                         </span>
                       </Hint>}
                     </div>

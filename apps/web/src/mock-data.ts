@@ -604,7 +604,7 @@ const baseProjectCommandCenters: ProjectCommandCenterVm[] = [
     suggestedQueries: {
       rows: [
         { query: 'emergency dentist near me', impressions: 4200, clicks: 87, avgPosition: 8, reason: '4.2K impressions · ranks #8 on Google' },
-        { query: 'invisalign brooklyn cost', impressions: 1850, clicks: 32, avgPosition: 14, reason: '1.9K impressions · ranks #14 — close to top 10' },
+        { query: 'invisalign brooklyn cost', impressions: 1850, clicks: 32, avgPosition: 14, reason: '1.9K impressions · ranks #14, close to top 10' },
         { query: 'dental implants downtown brooklyn', impressions: 920, clicks: 18, avgPosition: 22, reason: '920 impressions · ranks #22' },
       ],
       totalCandidates: 8,

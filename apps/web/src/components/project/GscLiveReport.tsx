@@ -255,11 +255,11 @@ function PerformanceChart({ dashboard, report, selection, onSelectionChange }: {
     key: 'traffic', label: ai ? 'Generative AI' : 'Overall traffic',
     figures: metrics.map(m => {
       const value = totals?.[m.key]
-      const exact = value == null ? '—' : m.format(value)
+      const exact = value == null ? 'Not recorded' : m.format(value)
       const compact = value != null && (m.key === 'clicks' || m.key === 'impressions') && value >= 100_000
       return {
         key: m.key, label: m.label, color: m.color, value: compact ? compactCount.format(value) : exact,
-        exactValue: exact, spokenValue: exact,
+        exactValue: exact, spokenValue: exact, stateValue: value == null,
         interactive: daily.length > 1, disabled: !daily.some(day => day[m.key] !== null),
       }
     }),

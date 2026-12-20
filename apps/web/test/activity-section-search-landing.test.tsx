@@ -129,7 +129,7 @@ test('prints GA4\'s Total first and the API rows as served, never a sum of them'
     ['/', '612', '13,940', '4.4%', '7.2', '734'],
     ['/pricing', '57', '3,120', '1.8%', '5.1', '71'],
     // No impressions: CTR and position are undefined, never 0.
-    ['/members?ref=newsletter', '0', '0', 'n/a', 'n/a', '4'],
+    ['/members?ref=newsletter', '0', '0', 'Not available', 'Not available', '4'],
   ])
   expect(screen.queryByTestId('ga-search-landing-status')).toBeNull()
   expect(screen.queryByText(SEARCH_LANDING_COPY.noSearchTraffic)).toBeNull()
@@ -148,8 +148,8 @@ test('shows GA4\'s empty landing page as (empty), apart from (not set)', async (
 
   await screen.findByRole('table', { name: SEARCH_LANDING_COPY.heading })
   expect(bodyRows().slice(1)).toEqual([
-    ['(not set)', '0', '0', 'n/a', 'n/a', '5'],
-    ['(empty)', '0', '0', 'n/a', 'n/a', '2'],
+    ['(not set)', '0', '0', 'Not available', 'Not available', '5'],
+    ['(empty)', '0', '0', 'Not available', 'Not available', '2'],
   ])
 })
 
@@ -238,7 +238,7 @@ test('says a ready window with no pages may need the Search Console link', async
 
   expect(await screen.findByText(SEARCH_LANDING_COPY.noSearchTraffic)).toBeTruthy()
   expect(screen.getByText(SEARCH_LANDING_COPY.noSearchTrafficAction)).toBeTruthy()
-  expect(bodyRows()).toEqual([[TOTAL_CELL, '0', '0', 'n/a', 'n/a', '0']])
+  expect(bodyRows()).toEqual([[TOTAL_CELL, '0', '0', 'Not available', 'Not available', '0']])
 })
 
 test('gives the Search Console link hint when pages are listed but the Total has no clicks or impressions', async () => {
@@ -258,9 +258,9 @@ test('gives the Search Console link hint when pages are listed but the Total has
   expect(await screen.findByText(SEARCH_LANDING_COPY.noSearchTraffic)).toBeTruthy()
   expect(screen.getByText(SEARCH_LANDING_COPY.noSearchTrafficAction)).toBeTruthy()
   expect(bodyRows()).toEqual([
-    [TOTAL_CELL, '0', '0', 'n/a', 'n/a', '9'],
-    ['/', '0', '0', 'n/a', 'n/a', '6'],
-    ['/members?ref=newsletter', '0', '0', 'n/a', 'n/a', '3'],
+    [TOTAL_CELL, '0', '0', 'Not available', 'Not available', '9'],
+    ['/', '0', '0', 'Not available', 'Not available', '6'],
+    ['/members?ref=newsletter', '0', '0', 'Not available', 'Not available', '3'],
   ])
 })
 

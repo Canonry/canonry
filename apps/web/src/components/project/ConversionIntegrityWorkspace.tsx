@@ -514,7 +514,7 @@ function ConversionOptionField({
             <option key={option.id} value={option.id}>
               {option.name}
               {option.detail ? ` (${option.detail})` : ''}
-              {option.active ? '' : ' — inactive'}
+              {option.active ? '' : ', inactive'}
             </option>
           ))}
         </select>
