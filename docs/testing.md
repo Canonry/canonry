@@ -117,6 +117,10 @@ another platform, set `DAFNY_PATH` to an installed Dafny 4.11.0 executable.
 If its sibling `z3/bin` directory lacks the bundled solver, set `Z3_PATH` to
 the Z3 4.14.1 executable.
 
+With four or more CPUs the standalone Z3 batch overlaps LemmaScript and
+Dafny. Smaller hosts run the two checks in sequence. Dafny uses at most
+two workers. Both checks must succeed before verification continues.
+
 The [history lemmas](../scripts/proofs/aggregation.dfy) use induction over
 arbitrary sequences of normalized answers and runs, including empty sequences,
 duplicates, missing measurements and unrelated queries. They connect production

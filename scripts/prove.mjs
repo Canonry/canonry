@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { availableParallelism, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { aggregationProof } from './proofs/aggregation.mjs'
@@ -40,17 +40,27 @@ const program = await translate(rules)
 const verifier = dafny()
 const refinements = scalarClaims(program, rules)
 console.log(`[prove] ${refinements.length} JS numeric refinements`)
-proveEquivalences(verifier, [
+const claims = [
   ...contentClaims(), ...dashboardModeClaims(), ...domClaims(), ...modelKeyClaims(), ...numberClaims(), ...orderClaims(), ...refinements,
   ...readClaims(), ...referralClaims(), ...sweepOrderClaims(), ...trafficPathClaims(), ...trafficCursorClaims(),
-])
+]
 const compiler = fileURLToPath(new URL('../node_modules/lemmascript/tools/dist/lsc.js', import.meta.url))
-const cwd = mkdtempSync(join(tmpdir(), 'canonry-proof-'))
-try {
-  writeFileSync(join(cwd, 'rules.ts'), program)
-  execFileSync(process.execPath, [compiler, 'gen', '--backend=dafny', 'rules.ts'], {
-    cwd, stdio: 'inherit', env: { ...process.env, LSC_RUN_LOG: 'false' },
+const cores = availableParallelism()
+
+function run(command, args, cwd) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { cwd, stdio: 'inherit', env: { ...process.env, LSC_RUN_LOG: 'false' } })
+    child.once('error', reject)
+    child.once('close', (code, signal) => {
+      if (code === 0) resolve()
+      else reject(new Error(command + ' failed (' + (signal ?? code) + ')'))
+    })
   })
+}
+
+async function proveHistories(cwd) {
+  writeFileSync(join(cwd, 'rules.ts'), program)
+  await run(process.execPath, [compiler, 'gen', '--backend=dafny', 'rules.ts'], cwd)
   const histories = [aggregationProof(), healthProof(), locationHistoryProof(), metricsProof(), modelHistoryProof(), movementProof(), streakProof(), transitionProof()].join('\n')
   const inductive = [
     'CitationHistories', 'IndependentSignals', 'QueryHistories', 'ConsecutiveRuns', 'RunReduction', 'DuplicateAnswers', 'QueryTotals', 'MapReduction', 'GaugeInputs',
@@ -80,7 +90,21 @@ try {
     assert.equal(header.match(/^ +ensures /gm)?.length, count, name)
   }
   assert.doesNotMatch(proof, /\b(?:assume|axiom|requires)\b|:verify\s+false/)
-  execFileSync(verifier, ['verify', '--cores', '2', '--verification-time-limit', '30', 'rules.dfy'], { cwd, stdio: 'inherit' })
+  await run(verifier, ['verify', '--cores', String(Math.min(2, cores)), '--verification-time-limit', '30', 'rules.dfy'], cwd)
+}
+
+// A single standalone Z3 process can run alongside LemmaScript and up to
+// two Dafny workers. Drain both before removing their private inputs.
+const cwd = mkdtempSync(join(tmpdir(), 'canonry-proof-'))
+try {
+  if (cores >= 4) {
+    const results = await Promise.allSettled([proveEquivalences(verifier, claims, cwd), proveHistories(cwd)])
+    const errors = results.filter(r => r.status === 'rejected').map(r => r.reason)
+    if (errors.length) throw new AggregateError(errors, 'Business rule verification failed')
+  } else {
+    await proveEquivalences(verifier, claims, cwd)
+    await proveHistories(cwd)
+  }
 } finally {
   rmSync(cwd, { recursive: true, force: true })
 }

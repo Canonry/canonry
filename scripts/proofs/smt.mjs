@@ -1,9 +1,10 @@
 // A batch of equivalence checks. Only UNSAT for the negated claim is a proof.
 // Unknown, a solver diagnostic, a missing result or a deadline fails the gate.
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { existsSync, realpathSync } from 'node:fs'
+import { execFile, execFileSync } from 'node:child_process'
+import { existsSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { promisify } from 'node:util'
 
 function solver(dafny) {
   if (process.env.Z3_PATH) return process.env.Z3_PATH
@@ -14,12 +15,17 @@ function solver(dafny) {
   return z3
 }
 
-export function proveEquivalences(dafny, claims) {
+export async function proveEquivalences(dafny, claims, cwd) {
   const z3 = solver(dafny)
   if (process.env.Z3_PATH) {
     assert.match(execFileSync(z3, ['-version'], { encoding: 'utf8' }), /^Z3 version 4\.14\.1\b/)
   }
-  const run = input => execFileSync(z3, ['-in', '-smt2'], { input, encoding: 'utf8', timeout: 60_000 }).trim()
+  async function run(input) {
+    writeFileSync(join(cwd, 'claims.smt2'), input)
+    const { stdout, stderr } = await promisify(execFile)(z3, ['-smt2', 'claims.smt2'], { cwd, timeout: 60_000 })
+    assert.equal(stderr.trim(), '', 'Z3 diagnostic: ' + stderr)
+    return stdout.trim()
+  }
   const names = new Set()
   const problems = claims.map(({ name, variables, actual, expected, nullable }) => {
     assert.ok(name && !names.has(name), 'Duplicate or missing proof name ' + name)
@@ -47,12 +53,12 @@ export function proveEquivalences(dafny, claims) {
     ].join('\n')
   })
   assert.ok(problems.length, 'Missing equivalence checks')
-  const results = run(problems.join('\n')).split(/\r?\n/)
+  const results = (await run(problems.join('\n'))).split(/\r?\n/)
   assert.equal(results.length, problems.length, 'Incomplete Z3 verification')
-  results.forEach((result, index) => {
-    if (result === 'unsat') return
-    const details = result === 'sat' ? run(problems[index] + '\n(get-model)') : result
+  for (const [index, result] of results.entries()) {
+    if (result === 'unsat') continue
+    const details = result === 'sat' ? await run(problems[index] + '\n(get-model)') : result
     throw new Error(`Failed to prove ${claims[index].name}\n${details}`)
-  })
+  }
   console.log(`[prove] Z3 verified ${claims.length} equivalences`)
 }
