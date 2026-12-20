@@ -1,6 +1,11 @@
 // Count every executable JS/TS body in product sources, including callbacks,
 // generated code and methods. A registered decision is not a proof of its
 // callers. Database and transport fragments are deliberately counted separately.
+import { cliRegistration } from '../../packages/canonry/test/helpers/cli-registration.ts'
+import { cliMatchSites } from './cli-match.mjs'
+import { routeParamSites } from './route-params.mjs'
+import { unicodeSites } from './alias-unicode.mjs'
+import { webKeySites } from './web-keys.mjs'
 import { aliasSites } from './alias-conflict.mjs'
 import { autoAliasSites } from './auto-alias.mjs'
 import { gaGroupingSites } from './ga-grouping.mjs'
@@ -105,6 +110,8 @@ register([
 const { clients, operations, callbacks } = verifyClient()
 const bindings = new Map()
 for (const [model, sites] of [
+  ['cli-usage', cliRegistration().sites], ['cli-match', cliMatchSites()],
+  ['route-params', routeParamSites()], ['web-keys', webKeySites()], ['alias-unicode', unicodeSites()],
   ['alias-conflict', aliasSites()], ['auto-alias', autoAliasSites()],
   ['ga-grouping', gaGroupingSites()], ['social-identity', socialSites()],
   ['landing-repair', repairSites()],

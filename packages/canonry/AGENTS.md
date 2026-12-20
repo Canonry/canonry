@@ -256,7 +256,7 @@ The exit code tells an agent whether to retry: 1 for the caller's mistake, 2 for
 
 A next step in CLI output names a command that runs as written: `test/remediation-commands.test.ts` reads the CLI package too. It finds `canonry` and `cnry` commands in backticks, in double quotes, and bare (in parentheses, after a label such as `Poll: canonry run show <id>`, or in a sentence), in templates and in strings joined with `+`. A bare command ends at a comma, semicolon, dash, full stop or closing parenthesis, so a command that prose follows with no break goes in backticks. A refusal's usage line is the command's full one, the same as `--help`.
 
-A usage line shows as required everything the command refuses to run without: `(--a <x> | --b)` for exactly one of several options, `(--a <x> | --b)...` for one or more, and one line per form when the forms require different things (`history <project>` and `history --all`). `test/cli-usage-requirements.test.ts` reads each command's refusals, including a check that every value is missing (`Object.values(changes).every(v => v === undefined)`), and checks every form of its usage line.
+A usage line shows as required everything the command refuses to run without: `(--a <x> | --b)` for exactly one of several options, `(--a <x> | --b)...` for one or more, and one line per form when the forms require different things (`history <project>` and `history --all`). `pnpm prove` checks direct option reads against parser types. `test/helpers/cli-registration.ts` reads each command's refusals, including a check that every value is missing (`Object.values(changes).every(v => v === undefined)`), and checks every form of its usage line.
 
 ### Run exit code
 

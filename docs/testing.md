@@ -139,6 +139,24 @@ platform and path selection, account comparisons and precedence of the
 longest matching source. URL parsing, regex matches and the reserved name
 lists are trusted inputs.
 
+The [CLI resolver](../scripts/proofs/cli-match.dfy) selects the longest
+registered prefix, taking the first entry on a tie. The [registration
+check](../packages/canonry/test/helpers/cli-registration.ts) resolves each
+shipped command, checks literal option reads on its input against the
+parser's scalar, array and boolean types, and compares recognized
+unconditional refusals with every usage form. The latter follows four
+calls and cannot infer schema checks or arbitrary dynamic flag names.
+The [Unicode model](../scripts/proofs/alias-unicode.dfy) checks character
+subsequences and the abbreviation fallback after earlier affinity rules.
+
+The [route check](../scripts/proofs/route-params.mjs) binds documented
+operations to server path-parameter reads. It checks the names read when
+a handler runs. HTTP registration, reachability and subsequent use remain
+runtime boundaries. The [web cache checks](../scripts/proofs/web-keys.mjs)
+compare the dashboard predicates with the GET catalog over project and
+profile scope cases. They also check project detail key shape and request
+closures. Refetch timing and mounted subscriptions still need UI checks.
+
 The [ownership proofs](../scripts/proofs/url-ownership.dfy) check raw
 domain and page comparisons in reports, measurement, attribution and
 integrations. A subdomain must end on a dot boundary and a descendant

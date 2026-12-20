@@ -58,6 +58,11 @@ import { transitionProof } from './proofs/transitions.mjs'
 import { trafficPathClaims } from './proofs/traffic-paths.mjs'
 import { wordpressWindowProof, wordpressWindowLemmas } from './proofs/wordpress-window.mjs'
 import { wordpressClaims } from './proofs/wordpress.mjs'
+import { cliRegistration } from '../packages/canonry/test/helpers/cli-registration.ts'
+import { cliMatchLemmas, cliMatchProof } from './proofs/cli-match.mjs'
+import { routeParamSites } from './proofs/route-params.mjs'
+import { unicodeLemmas, unicodeProof } from './proofs/alias-unicode.mjs'
+import { webKeySites } from './proofs/web-keys.mjs'
 import { aliasLemmas, aliasProof } from './proofs/alias-conflict.mjs'
 import { autoAliasClaims } from './proofs/auto-alias.mjs'
 import { gaGroupingLemmas, gaGroupingProof } from './proofs/ga-grouping.mjs'
@@ -77,6 +82,9 @@ const total = rules.reduce((sum, rule) => sum + rule.ensures.length, 0)
 console.log(`[prove] ${rules.length} production decisions, ${total} postconditions`)
 const { program, claims, exits } = await withProofParser(async () => {
   verifyCatalog()
+  const cli = cliRegistration()
+  assert.ok(cli.checked && cli.sites.length)
+  console.log(`[prove] ${cli.commands} CLI commands, ${cli.checked} direct option reads, ${routeParamSites().length} route parameter readers, ${webKeySites().length} web cache bindings`)
   const exits = exitModel()
   console.log(`[prove] Checked ${errorSites().length} error bindings, ${exits.sites.length} CLI error paths and ${resultSites().length} MCP result helpers`)
   const schema = schemaProof()
@@ -117,12 +125,14 @@ function historyProgram() {
     readFileSync(new URL('./proofs/indexes.dfy', import.meta.url), 'utf8'),
     readFileSync(new URL('./proofs/array-folds.dfy', import.meta.url), 'utf8'),
     readFileSync(new URL('./proofs/url-query.dfy', import.meta.url), 'utf8'), queryModel().proof,
+    cliMatchProof(), unicodeProof(),
     aliasProof(), gaGroupingProof(), ownershipModel().proof, repairProof(), socialProof(),
     exits.program, streamSizeProof(), planPresenceProof(), attributionProof(), modelEvidenceProof(),
     aggregationProof(), healthProof(), lexical.program, wordpressWindowProof(), locationHistoryProof(), metricsProof(), modelHistoryProof(),
     mentionProof(), movementProof(), providerTotalsProof(), slotProof(), streakProof(), transitionProof(), rivalProof(),
   ].join('\n')
   const inductive = [
+    ...cliMatchLemmas, ...unicodeLemmas,
     ...aliasLemmas, ...gaGroupingLemmas, ...ownershipLemmas, ...repairLemmas, ...socialLemmas,
     'QueryRawPair', 'InsertQueryOrder', 'QueryRoundTrip', 'QueryIdempotent',
     'BatchRetry', 'IndexMembership', 'IndexCardinality', 'IndexFirstAppearance',

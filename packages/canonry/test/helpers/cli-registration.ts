@@ -2,13 +2,17 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as ts from 'typescript/ast'
-import { describe, expect, it } from 'vitest'
-import { useSourceParser } from '../../../test-setup/typescript.js'
-import { REGISTERED_CLI_COMMANDS } from '../src/cli-commands.js'
-import { commandUsage } from '../src/cli-dispatch.js'
-import { usageForms } from './helpers/cli-usage-shape.js'
+import assert from 'node:assert/strict'
+import { API } from 'typescript/sync'
+import { REGISTERED_CLI_COMMANDS } from '../../src/cli-commands.js'
+import { commandOptions, commandUsage, findCommandSpec } from '../../src/cli-dispatch.js'
+import { usageForms } from './cli-usage-shape.js'
 
-const parseSourceFile = useSourceParser()
+let api: API
+function parseSourceFile(file: string): ts.SourceFile {
+  const handle = api.createSourceFileFromFile(file)
+  try { return handle.sourceFile } finally { handle.dispose() }
+}
 
 /**
  * A USAGE LINE SHOWS EVERY OPTION AND POSITIONAL THE COMMAND CANNOT RUN WITHOUT AS REQUIRED.
@@ -40,7 +44,7 @@ const parseSourceFile = useSourceParser()
  * review.
  */
 
-const srcRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src')
+const srcRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../src')
 const SPEC_DIRECTORY = path.join(srcRoot, 'cli-commands')
 /** How many calls deep the analysis follows the command's values. */
 const MAX_DEPTH = 4
@@ -562,6 +566,7 @@ function specSources(): SpecSource[] {
 interface Analysis {
   spec: CliCommandSpec
   found: Found[]
+  source: SpecSource
 }
 
 function analyzeSpecs(): { analyses: Analysis[]; unmatched: string[] } {
@@ -599,7 +604,7 @@ function analyzeSpecs(): { analyses: Analysis[]; unmatched: string[] } {
     }
     const found: Found[] = []
     analyze(source.run, scope, found, 0)
-    analyses.push({ spec, found })
+    analyses.push({ spec, found, source })
   }
   return { analyses, unmatched }
 }
@@ -626,50 +631,109 @@ function describeRequirement(requirement: Requirement): string {
   return [...requirement.options].sort().map(option => `--${option}`).join(' or ')
 }
 
-const { analyses, unmatched } = analyzeSpecs()
-const requirementsOf = (id: string) => {
-  const analysis = analyses.find(candidate => candidate.spec.path.join('.') === id)
-  if (!analysis) throw new Error(`no analysis for ${id}`)
-  return analysis.found.map(entry => describeRequirement(entry.requirement))
+// Match the declared option to the actual shape that Node supplies to
+// each reader. A repeatable string is an array, even for a single flag.
+const READS = new Map([
+  ['getString', 'string'], ['getStringArray', 'string[]'], ['getBoolean', 'boolean'],
+  ['requireStringOption', 'string'], ['parseIntegerOption', 'string'], ['parsePageOption', 'string'],
+])
+
+function checkReaders({ spec, source }: Analysis): number {
+  const { run, sf } = source
+  const parameter = run.parameters[0]?.name
+  if (!parameter || !ts.isIdentifier(parameter)) return 0
+  const options = commandOptions(spec)
+  let checked = 0
+  const inputName = parameter.text
+  function visit(node: ts.Node): void {
+    node.forEachChild(visit)
+    if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression)) return
+    const helper = node.expression.text
+    const type = READS.get(helper)
+    if (!type) return
+    const [arg, key] = node.arguments
+    if (!arg || !key || !ts.isStringLiteral(key)) return
+    const expected = inputName + (helper.startsWith('get') ? '.values' : '')
+    if (arg.getText() !== expected) return
+    const imported = sf.statements.some(stmt => {
+      if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier)
+        || stmt.moduleSpecifier.text !== '../cli-command-helpers.js') return false
+      const imports = stmt.importClause?.namedBindings
+      return imports && ts.isNamedImports(imports) && imports.elements.some(item =>
+        !item.isTypeOnly && !item.propertyName && item.name.text === helper)
+    })
+    assert.ok(imported, location(sf, node) + ' ' + helper)
+    assert.ok(Object.hasOwn(options, key.text), location(sf, node) + ' --' + key.text)
+    const option = options[key.text]
+    const shape = option && option.type + (option.multiple ? '[]' : '')
+    assert.equal(shape, type, location(sf, node) + ' ' + spec.path.join(' ') + ' --' + key.text + ' must supply ' + type)
+    checked++
+  }
+  visit(run.body!)
+  return checked
 }
-const oneOf = (...options: string[]) => describeRequirement({ options })
 
-describe('CLI usage lines show what each command requires', () => {
-  it('finds the source of every registered command', () => {
-    expect(unmatched).toEqual([])
-    expect(analyses).toHaveLength(REGISTERED_CLI_COMMANDS.length)
-  })
+// Guard the recognizer itself against quietly losing a source pattern.
+function checkRecognizer(analyses: Analysis[]): void {
+  const requirements = new Map(analyses.map(({ spec, found }) => [
+    spec.path.join('.'), new Set(found.map(entry => describeRequirement(entry.requirement))),
+  ]))
+  const oneOf = (...options: string[]) => describeRequirement({ options })
+  const required = (id: string, value: string) => assert.equal(requirements.get(id)?.has(value), true, id + ' ' + value)
+  const conditional = (id: string, value: string) => assert.equal(requirements.get(id)?.has(value), false, id + ' ' + value)
+  // In `run`, through an `if (!value) throw` and through a generated action.
+  required('traffic.connect.wordpress', '--url')
+  required('agent.conversations.show', '--id')
+  required('query.preview', 'positional 2')
+  // In the command module: an option object, a variable copied from it, and a helper there.
+  required('ga.connect', '--property-id')
+  required('wordpress.connect', oneOf('app-password', 'app-password-env', 'app-password-stdin'))
+  required('ads.campaign.create', '--input')
+  // One of two options.
+  required('bing.connect', '--api-key or --use-saved-key')
+  // One of several, through a check that every value is missing, where one
+  // value stands for several options (`--max-concurrent` or the other quota
+  // limits), and through `(list?.length ?? 0) === 0`.
+  required('settings.provider', oneOf(
+    'api-key', 'base-url', 'model', 'max-concurrent', 'max-per-minute', 'max-per-day',
+    'reset-model', 'remove-key', 'reset-limits', 'reset-quota', 'reset-base-url',
+  ))
+  required('measurement-plan.assignments.preview', oneOf('all-properties', 'group', 'target-key'))
+  required('measurement-plan.assignments.preview', '--query-id')
+  // Not a requirement: only for some actions, or only with another flag.
+  conditional('agent.conversations.list', '--id')
+  conditional('query.workspace', 'positional 2')
+  conditional('traffic.connect.cloudflare', '--zone-id')
+}
 
-  it('sees requirements at each depth it claims to follow', () => {
-    // In `run`, through an `if (!value) throw` and through a generated action.
-    expect(requirementsOf('traffic.connect.wordpress')).toContain('--url')
-    expect(requirementsOf('agent.conversations.show')).toContain('--id')
-    expect(requirementsOf('query.preview')).toContain('positional 2')
-    // In the command module: an option object, a variable copied from it, and a helper there.
-    expect(requirementsOf('ga.connect')).toContain('--property-id')
-    expect(requirementsOf('wordpress.connect')).toContain(oneOf('app-password', 'app-password-env', 'app-password-stdin'))
-    expect(requirementsOf('ads.campaign.create')).toContain('--input')
-    // One of two options.
-    expect(requirementsOf('bing.connect')).toContain('--api-key or --use-saved-key')
-    // One of several, through a check that every value is missing, where one
-    // value stands for several options (`--max-concurrent` or the other quota
-    // limits), and through `(list?.length ?? 0) === 0`.
-    expect(requirementsOf('settings.provider')).toContain(oneOf(
-      'api-key', 'base-url', 'model', 'max-concurrent', 'max-per-minute', 'max-per-day',
-      'reset-model', 'remove-key', 'reset-limits', 'reset-quota', 'reset-base-url',
-    ))
-    expect(requirementsOf('measurement-plan.assignments.preview')).toContain(oneOf('all-properties', 'group', 'target-key'))
-    expect(requirementsOf('measurement-plan.assignments.preview')).toContain('--query-id')
-    // Not a requirement: only for some actions, or only with another flag.
-    expect(requirementsOf('agent.conversations.list')).not.toContain('--id')
-    expect(requirementsOf('query.workspace')).not.toContain('positional 2')
-    expect(requirementsOf('traffic.connect.cloudflare')).not.toContain('--zone-id')
-  })
-
-  it('shows every requirement as required in the usage line', () => {
+export function cliRegistration() {
+  api = new API()
+  try {
+    const { analyses, unmatched } = analyzeSpecs()
+    assert.deepEqual(unmatched, [])
+    checkRecognizer(analyses)
+    assert.equal(analyses.length, REGISTERED_CLI_COMMANDS.length)
+    const sites = new Map<string, { file: string; start: number }>()
+    let checked = 0
+    for (const record of analyses) {
+      const { spec, source, found } = record
+      assert.equal(findCommandSpec(spec.path, REGISTERED_CLI_COMMANDS), spec, 'Unreachable ' + spec.path.join(' '))
+      const count = checkReaders(record)
+      checked += count
+      if (count || found.length) {
+        const file = path.relative(process.cwd(), source.sf.fileName).split(path.sep).join('/')
+        const start = source.run.getStart()
+        sites.set(file + '#' + start, { file, start })
+      }
+    }
     const problems = analyses.flatMap(({ spec, found }) => found
       .filter(entry => !declares(spec, entry.requirement))
       .map(entry => `${spec.path.join(' ')}: refuses without ${describeRequirement(entry.requirement)} (${entry.at}), but the usage line does not require it: ${commandUsage(spec)}`))
-    expect([...new Set(problems)]).toEqual([])
-  })
-})
+    assert.deepEqual([...new Set(problems)], [])
+    return { sites: [...sites.values()], checked, commands: analyses.length }
+  } finally {
+    parsed.clear()
+    functionsByFile.clear()
+    api.close()
+  }
+}
