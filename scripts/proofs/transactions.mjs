@@ -25,8 +25,18 @@ function walk(node, visit) {
 
 function owner(node) {
   let current = node.parent
-  while (current && !ts.isFunctionLikeDeclaration(current)) current = current.parent
+  while (current && !ts.isFunctionLikeDeclaration(current)) {
+    // An instance initializer executes when the class is constructed, which
+    // can be after its enclosing transaction has committed.
+    requireAt(node, !ts.isPropertyDeclaration(current), 'Transaction captured by a class field')
+    current = current.parent
+  }
   return current
+}
+
+function parameters(fn) {
+  // TypeScript erases a leading this parameter before assigning arguments.
+  return fn.parameters.filter(param => param.name.kind !== ts.SyntaxKind.ThisKeyword && param.name.text !== 'this')
 }
 
 function directCall(ref) {
@@ -34,9 +44,15 @@ function directCall(ref) {
   return ref.parent
 }
 
+function literalKey(key) {
+  while (ts.isParenthesizedExpression(key) || ts.isAsExpression(key) || ts.isNonNullExpression(key)
+    || ts.isTypeAssertion(key) || ts.isSatisfiesExpression(key)) key = key.expression
+  if (ts.isStringLiteralLikeNode(key)) return key.text
+}
+
 function member(node) {
   if (ts.isPropertyAccessExpression(node)) return node.name.text
-  if (ts.isElementAccessExpression(node) && ts.isStringLiteralLikeNode(node.argumentExpression)) return node.argumentExpression.text
+  if (ts.isElementAccessExpression(node)) return literalKey(node.argumentExpression)
 }
 
 const deferred = new Set(['then', 'catch', 'finally', 'setTimeout', 'setImmediate', 'setInterval',
@@ -70,7 +86,8 @@ function collect({ program, languageService, checker }) {
     if (forwarded.has(param)) return
     forwarded.add(param)
     const wrapper = param.parent
-    const position = wrapper.parameters.indexOf(param)
+    const position = parameters(wrapper).indexOf(param)
+    requireAt(param, position >= 0 && !param.dotDotDotToken, 'Ambiguous transaction parameter')
     const name = wrapper.name
     let count = 0
     for (const group of languageService.getReferencedSymbolsForNode(name, name.getStart())) {
@@ -108,8 +125,12 @@ function collect({ program, languageService, checker }) {
 
   for (const file of program.getRootFileNames()) {
     walk(program.getSourceFile(file), node => {
-      if (ts.isBindingElement(node) && (node.propertyName ?? node.name)?.text === 'transaction') {
-        requireAt(node, !checker.getTypeAtLocation(node.name).getCallSignatures().length, 'Aliased transaction method')
+      if (ts.isBindingElement(node)) {
+        const name = node.propertyName ?? node.name
+        const key = name && ts.isComputedPropertyName(name) ? literalKey(name.expression) : name?.text
+        if (key === 'transaction') {
+          requireAt(node, !checker.getTypeAtLocation(node.name).getCallSignatures().length, 'Aliased transaction method')
+        }
       }
       if (member(node) === 'transaction') transaction(directCall(node))
     })
@@ -128,13 +149,15 @@ function collect({ program, languageService, checker }) {
       }
       return
     }
-    requireAt(fn, ts.isCallExpression(parent) && owner(fn) === root, 'Deferred transaction capture')
+    requireAt(fn, ts.isCallExpression(parent) && owner(fn) === root
+      && !parent.arguments.some(ts.isSpreadElement), 'Deferred transaction capture')
     const target = declaration(parent)
-    if (target && fileOf(target).endsWith('/lib.es5.d.ts') && ['forEach', 'every'].includes(target.name?.text)) return
+    if (target && parent.arguments[0] === fn && fileOf(target).endsWith('/lib.es5.d.ts')
+      && ['forEach', 'every'].includes(target.name?.text)) return
     requireAt(parent, target && ts.isFunctionDeclaration(target) && target.body && !target.asteriskToken
       && !target.modifiers?.some(m => m.kind === ts.SyntaxKind.AsyncKeyword), 'Unknown closure consumer')
-    const param = target.parameters[parent.arguments.indexOf(fn)]
-    requireAt(fn, param && ts.isIdentifier(param.name), 'Unknown callback parameter')
+    const param = parameters(target)[parent.arguments.indexOf(fn)]
+    requireAt(fn, param && !param.dotDotDotToken && ts.isIdentifier(param.name), 'Unknown callback parameter')
     for (const ref of uses(param.name)) {
       directCall(ref)
       requireAt(ref, owner(ref) === target, 'Deferred transaction closure')
@@ -195,6 +218,19 @@ function collect({ program, languageService, checker }) {
     return false
   }
 
+  // Node callback I/O can return void and capture the outer database instead
+  // of the transaction variable. Inspect the selected overload and arguments
+  // so aliases of functions such as fs.readFile cannot bypass the check.
+  function nodeCallback(call, target) {
+    if (!target || !call.arguments?.length || !fileOf(target).includes('/@types/node/')) return false
+    const params = target.parameters ? parameters(target) : []
+    function callable(node) {
+      const type = checker.getTypeAtLocation(node)
+      return (type.isUnionType() ? type.getTypes() : [type]).some(part => part.getCallSignatures().length)
+    }
+    return call.arguments.some((arg, i) => ts.isSpreadElement(arg) || callable(arg) || (params[i] && callable(params[i])))
+  }
+
   // Check actual expression types, including discarded calls and all union
   // members. Checking just the inferred callback result misses floated work.
   function check(root) {
@@ -208,8 +244,9 @@ function collect({ program, languageService, checker }) {
       if (ts.isReturnStatement(node) && node.expression) expressions.add(node.expression)
       if (ts.isCallExpression(node) || ts.isNewExpression(node) || ts.isTaggedTemplateExpression(node)) {
         const callee = node.expression ?? node.tag
+        const target = declaration(node)
         requireAt(node, !deferred.has(member(callee) ?? callee.text)
-          && !deferred.has(declaration(node)?.name?.text), 'Deferred work inside transaction')
+          && !deferred.has(target?.name?.text) && !nodeCallback(node, target), 'Deferred work inside transaction')
         expressions.add(node)
       }
     })
