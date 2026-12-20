@@ -8,6 +8,7 @@ import { schemaProof } from './proofs/relations.mjs'
 import { apiWindowClaims } from './proofs/api-windows.mjs'
 import { aggregationProof, visibilityLemmas } from './proofs/aggregation.mjs'
 import { attributionLemmas, attributionProof } from './proofs/attribution.mjs'
+import { exitProof } from './proofs/cli-exits.mjs'
 import { verifyCatalog } from './proofs/catalog.mjs'
 import { extraContractClaims } from './proofs/contracts-extra.mjs'
 import { webExtraClaims } from './proofs/web-extra.mjs'
@@ -100,12 +101,12 @@ async function proveHistories(cwd) {
   const histories = [
     readFileSync(new URL('./proofs/indexes.dfy', import.meta.url), 'utf8'),
     readFileSync(new URL('./proofs/array-folds.dfy', import.meta.url), 'utf8'),
-    streamSizeProof(), planPresenceProof(), attributionProof(), modelEvidenceProof(),
+    exitProof(), streamSizeProof(), planPresenceProof(), attributionProof(), modelEvidenceProof(),
     aggregationProof(), healthProof(), lexical.program, wordpressWindowProof(), locationHistoryProof(), metricsProof(), modelHistoryProof(),
     mentionProof(), movementProof(), providerTotalsProof(), slotProof(), streakProof(), transitionProof(), rivalProof(),
   ].join('\n')
   const inductive = [
-    'IndexMembership', 'IndexCardinality', 'IndexFirstAppearance',
+    'BatchRetry', 'IndexMembership', 'IndexCardinality', 'IndexFirstAppearance',
     'OrderedReduction<T>', 'ProjectionAppend', 'ExactReduction', 'FilteredLength', 'StreamByteLimits', 'PlanPresence',
     'CitationHistories', 'IndependentSignals', 'QueryHistories', 'ConsecutiveRuns', 'RunReduction', 'AppendGapRow', 'GapRows', 'GapPublication', 'DuplicateAnswers', 'QueryTotals', 'MapReduction', 'GaugeInputs',
     'HealthPairCounts', 'HealthPartition', 'HealthProviderTotals', 'HealthRates', 'HealthTrends',

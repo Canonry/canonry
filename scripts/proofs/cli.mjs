@@ -11,6 +11,10 @@ const losses = '(failed > 0 || shortfall > 0 || skipped > 0)'
 const progress = '(previousDelay === undefined || (status !== null && status !== previousStatus))'
 
 export const cliRules = [
+  rule('cli-error', 'httpExitCode', [
+    '(outcome === 1) === (status < 500)',
+    '(outcome === 2) === (status >= 500)',
+  ], { output: 'number', constants: ['EXIT_USER_ERROR', 'EXIT_SYSTEM_ERROR'] }),
   rule('job-runner', 'releasableBatchQuota', [
     'outcome >= 0',
     '(outcome === 0) === (released >= reserved || released >= unbilled)',

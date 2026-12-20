@@ -11,6 +11,7 @@ import { cacheBindings } from './sdk-cache.mjs'
 import { attributionRules } from './attribution.mjs'
 import { modelEvidenceRules } from './model-evidence.mjs'
 import { mismatchRules } from './model-mismatch.mjs'
+import { exitRules } from './cli-exits.mjs'
 import { verifyClient } from './client.mjs'
 import { extraContractRules } from './contracts-extra.mjs'
 import { webExtraRules } from './web-extra.mjs'
@@ -55,6 +56,7 @@ function register(list, model) {
 register(rules, 'dafny')
 const numeric = scalarClaims(await translate(rules), rules)
 for (const { rule, model } of numeric) register([rule], model)
+register(exitRules, 'cli-exit')
 register(contentRules, 'content')
 register(extraContractRules, 'coverage-rate')
 register(webExtraRules, 'web-scope')
