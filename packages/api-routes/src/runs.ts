@@ -374,8 +374,10 @@ export async function runRoutes(app: FastifyInstance, opts: RunRoutesOptions) {
   }>('/projects/:name/runs', async (request, reply) => {
     const project = resolveProject(app.db, request.params.name)
 
-    const parsedLimit = parseInt(request.query.limit ?? '', 10)
-    const limit = Number.isNaN(parsedLimit) || parsedLimit <= 0 ? undefined : parsedLimit
+    // Empty or nonpositive limits request full history. Malformed values must not widen the read.
+    const parsedLimit = request.query.limit ? parseDecimalInteger(request.query.limit) : 0
+    if (parsedLimit === null) throw validationError('"limit" must be an integer')
+    const limit = parsedLimit > 0 ? parsedLimit : undefined
 
     // Per-URL integration runs (bing-inspect especially) can fill the limit
     // window and push answer-visibility runs out — the same footgun GET /runs

@@ -417,8 +417,7 @@ export async function intelligenceRoutes(app: FastifyInstance) {
     Querystring: { limit?: string }
   }>('/projects/:name/health/history', async (request, reply) => {
     const project = resolveProject(app.db, request.params.name)
-    const parsed = request.query.limit ? parseInt(request.query.limit, 10) : NaN
-    const limit = Number.isNaN(parsed) ? 30 : Math.min(Math.max(parsed, 1), 100)
+    const limit = Math.min(Math.max(parseDecimalInteger(request.query.limit) ?? 30, 1), 100)
 
     return reply.send(readHealthHistory(app.db, project.id, limit))
   })

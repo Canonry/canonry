@@ -480,6 +480,11 @@ describe('Bing routes', () => {
     expect(body.indexed.map((row) => row.url)).toEqual(['https://example.com/indexed'])
     expect(body.notIndexed.map((row) => row.url)).toEqual(['https://example.com/not-indexed'])
     expect(body.unknown.map((row) => row.url)).toEqual(['https://example.com/unknown'])
+
+    const inspections = await app.inject('/projects/test-project/bing/inspections?limit=1.5')
+    expect(inspections.json<Array<{ url: string }>>().map(row => row.url)).toEqual([
+      'https://example.com/unknown', 'https://example.com/not-indexed', 'https://example.com/indexed',
+    ])
   })
 
   it('performance returns stored weekly query rows newest first, without calling Bing', async () => {
@@ -492,7 +497,7 @@ describe('Bing routes', () => {
       { ...base, id: crypto.randomUUID(), date: '2026-10-17', query: 'impression position only', clicks: 2, impressions: 40, avgClickPosition: null, avgImpressionPosition: 6 },
     ]).run()
 
-    const res = await app.inject({ method: 'GET', url: '/projects/test-project/bing/performance' })
+    const res = await app.inject({ method: 'GET', url: '/projects/test-project/bing/performance?limit=1foo' })
 
     expect(res.statusCode).toBe(200)
     const body = res.json() as Array<{ query: string; date: string; ctr: number; averagePosition: number }>
@@ -626,7 +631,7 @@ describe('Bing routes', () => {
 
     const res = await app.inject({
       method: 'GET',
-      url: '/projects/test-project/bing/coverage/history',
+      url: '/projects/test-project/bing/coverage/history?limit=1&limit=2',
     })
 
     expect(res.statusCode).toBe(200)

@@ -205,6 +205,8 @@ describe('spot checks stay out of sweep series and latest-sweep picks', () => {
       { runId: ctx.latestSweep.id, totalPairs: 2, citedPairs: 2 },
       { runId: ctx.previousSweep.id, totalPairs: 2, citedPairs: 1 },
     ])
+    const fallback = await get<HealthSnapshotDto[]>('/api/v1/projects/spot/health/history?limit=1foo')
+    expect(fallback.body.map(row => row.runId)).toEqual([ctx.latestSweep.id, ctx.previousSweep.id])
   })
 
   it('visibility report selects the latest sweep and charts the two sweeps', async () => {

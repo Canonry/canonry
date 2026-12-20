@@ -2,7 +2,7 @@ import crypto from 'node:crypto'
 import { eq, and, desc, ne } from 'drizzle-orm'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { bingQueryStats, bingUrlInspections, bingCoverageSnapshots, projects, runs } from '@canonry/canonry-db'
-import { validationError, integrationNotConnected, notConnectedRefusal, shellQuote, notFound, RunKinds, RunStatuses, RunTriggers, describeError, percentOf, classifyOutcomeError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, OutcomeOperationKinds, OutcomePhases, buildOutcomeDiagnostics, type OutcomePhase } from '@canonry/canonry-contracts'
+import { validationError, integrationNotConnected, notConnectedRefusal, shellQuote, notFound, RunKinds, RunStatuses, RunTriggers, describeError, parseDecimalInteger, percentOf, classifyOutcomeError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, OutcomeOperationKinds, OutcomePhases, buildOutcomeDiagnostics, type OutcomePhase } from '@canonry/canonry-contracts'
 import { bingConnectRequestSchema, bingProjectSiteUrl, bingSiteUrlSchema, forbidden, operationInProgress, batchItemErrorCode, batchItemRefusal, batchItemSent, BatchItemErrorCodes, type BatchItemErrorCode } from '@canonry/canonry-contracts'
 import { isInstanceAdministrator, requireInstanceAdministrator } from './auth.js'
 import { resolveProject, syncRunTrigger, writeAuditLog } from './helpers.js'
@@ -490,8 +490,8 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
     requireConnectionStore()
 
     const project = resolveProject(app.db, request.params.name)
-    const parsed = parseInt(request.query.limit ?? '90', 10)
-    const limit = Number.isNaN(parsed) || parsed <= 0 ? 90 : parsed
+    const parsed = parseDecimalInteger(request.query.limit)
+    const limit = parsed === null || parsed <= 0 ? 90 : parsed
 
     const rows = app.db
       .select()
@@ -528,7 +528,7 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
       .from(bingUrlInspections)
       .where(whereClause)
       .orderBy(desc(bingUrlInspections.inspectedAt))
-      .limit(Math.max(1, Math.min(parseInt(limit ?? '100', 10) || 100, 1000)))
+      .limit(Math.max(1, Math.min(parseDecimalInteger(limit) || 100, 1000)))
       .all()
 
     return filtered.map((r) => ({
@@ -873,8 +873,8 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
     Querystring: { limit?: string }
   }>('/projects/:name/bing/performance', async (request) => {
     const project = resolveProject(app.db, request.params.name)
-    const parsed = Number.parseInt(request.query.limit ?? '', 10)
-    const limit = Number.isInteger(parsed) && parsed > 0 ? Math.min(parsed, 5000) : 5000
+    const parsed = parseDecimalInteger(request.query.limit)
+    const limit = parsed !== null && parsed > 0 ? Math.min(parsed, 5000) : 5000
     const rows = app.db
       .select()
       .from(bingQueryStats)

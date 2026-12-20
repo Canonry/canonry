@@ -1610,7 +1610,7 @@ describe('discovery routes', () => {
 
     const response = await app.inject({
       method: 'GET',
-      url: '/api/v1/projects/harbor-iq/discover/sessions',
+      url: '/api/v1/projects/harbor-iq/discover/sessions?limit=1e2',
     })
     expect(response.statusCode).toBe(200)
     const sessions = response.json() as DiscoverySessionDto[]
@@ -2651,10 +2651,11 @@ describe('GET /discover/sessions/:id/harvest', () => {
 
     const response = await app.inject({
       method: 'GET',
-      url: `/api/v1/projects/harbor-iq/discover/sessions/${sessionId}/harvest`,
+      url: `/api/v1/projects/harbor-iq/discover/sessions/${sessionId}/harvest?minProbeHits=2.5`,
     })
     expect(response.statusCode).toBe(200)
     const harvest = response.json() as DiscoveryHarvestDto
+    expect(harvest.minProbeHits).toBe(1)
     expect(harvest.provider).toBe('gemini')
     expect(harvest.anchorApplied).toBe(true)
     // Admitted: the recurring buyer-intent query (2 probes) ranks first; the
