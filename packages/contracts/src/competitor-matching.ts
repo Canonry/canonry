@@ -1,5 +1,5 @@
 import { answerProseForMentions } from './answer-prose.js'
-import { MIN_BRAND_ALIAS_KEY_LENGTH, MIN_DOMAIN_BRAND_KEY_LENGTH } from './answer-visibility.js'
+import { MIN_BRAND_ALIAS_KEY_LENGTH, MIN_DOMAIN_BRAND_KEY_LENGTH, usableBrandAliases } from './answer-visibility.js'
 import { brandKeyFromText, compileBrandAliases, matcherMatchesText, prepareBrandMatchText } from './brand-matching.js'
 import { extractLaidOutBusinessNames } from './business-name-candidates.js'
 import type { NormalizedQueryResult } from './provider.js'
@@ -65,9 +65,11 @@ export function computeCompetitorOverlap(
         overlapSet.add(cd)
       }
       // A competitor's own names ("QRA" for qravelhomes.example) are operator-approved, so
-      // they match even when the domain's label would not.
-      const named = competitorAliases.get(cd)
-      if (named?.length && matcherMatchesText(compileBrandAliases(named), prepared)) {
+      // they match even when the domain's label would not. They take the alias
+      // floor (3), as every reader counts them: a pin labelled "LG" names
+      // lg.com only where an answer writes the host.
+      const named = usableBrandAliases(competitorAliases.get(cd) ?? [])
+      if (named.length && matcherMatchesText(compileBrandAliases(named), prepared)) {
         overlapSet.add(cd)
       }
     }
@@ -113,7 +115,7 @@ export function extractRecommendedCompetitors(
     citedDomains.filter(domain => !isListingMarketplace(domain))
       .flatMap(domain => collectBrandAliasesFromDomain(domain))
       .concat(competitorDomains.flatMap(domain => collectBrandAliasesFromDomain(domain, MIN_BRAND_ALIAS_KEY_LENGTH)))
-      .concat([...competitorAliases.values()].flat())
+      .concat(usableBrandAliases([...competitorAliases.values()].flat()))
       .filter(alias => !ownKeys.has(brandKeyFromText(alias))),
   )
 
