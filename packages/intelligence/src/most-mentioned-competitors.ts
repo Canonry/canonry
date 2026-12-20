@@ -1,9 +1,9 @@
 import {
+  aliasMatchSpans,
   aliasOccurrencesAsWritten,
   answerProseForMentions,
   brandKeyFromText,
   brandLabelFromDomain,
-  brandWords,
   compareText,
   compileBrandAliases,
   competitorBrandAliases,
@@ -124,25 +124,25 @@ function possibleNames(text: string): string[] {
 type Site = { name: string; domain: string; citingAnswers: number; trusted: boolean }
 
 /** A short name earns credit only when written independently of a longer
- * identity, including our own. Keep the canonical matcher's word boundaries. */
+ * identity, including our own: the longest match at each word wins, left to
+ * right, one line at a time. The spans come from the canonical matcher's walk
+ * (`aliasMatchSpans`), so its word boundaries and short-name rule hold. */
 function distinctMentionKeys(matcher: BrandAliasMatcher, prose: string): Set<string> {
   const found = new Set<string>()
   for (const line of prose.split('\n')) {
-    const words = brandWords(line)
-    for (let start = 0; start < words.length; start++) {
-      let candidate = ''
-      let match = ''
-      let last = start
-      for (let end = start; end < words.length; end++) {
-        candidate += words[end]
-        if (matcher.keys.has(candidate)) {
-          match = candidate
-          last = end
-        }
-        if (candidate.length >= matcher.longest) break
+    const longestAt = new Map<number, { key: string; end: number }>()
+    for (const [key, spans] of aliasMatchSpans(matcher, line)) {
+      for (const [start, end] of spans) {
+        const best = longestAt.get(start)
+        if (!best || end > best.end) longestAt.set(start, { key, end })
       }
-      if (match) found.add(match)
-      start = last
+    }
+    let next = 0
+    for (const start of [...longestAt.keys()].sort((left, right) => left - right)) {
+      if (start < next) continue
+      const best = longestAt.get(start)!
+      found.add(best.key)
+      next = best.end + 1
     }
   }
   return found
