@@ -200,8 +200,9 @@ test('check chips name their day, and add the time when two checks share one', (
 test('a mentioned answer states its verdict once, in mention wording', () => {
   const dialog = renderModal({
     answerSnippet: 'Citypoint Dental takes same-day emergency appointments.',
-    answerMentioned: true,
-    visibilityState: VisibilityStates.visible,
+    answerMentioned: undefined,
+    mentionState: 'mentioned',
+    visibilityState: VisibilityStates['not-visible'],
     historyScope: 'provider',
     visibilityChangeLabel: 'Mentioned in the last 2 checks',
     // The summary the dashboard builds restates the verdict; the hero already says it.

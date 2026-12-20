@@ -1,5 +1,5 @@
 import type { ProjectDto, InsightDto, MentionShareBreakdownDto, ProjectOverviewDto, ProjectOverviewSummaryDto, QueryClassifier, RunErrorDto, RunKind } from '@canonry/canonry-contracts'
-import { RunKinds, RunStatuses, RunTriggers, CitationStates, formatRunErrorOneLine, isWhatChangedActiveRun, overviewActivityRuns, portfolioWhatChangedItems } from '@canonry/canonry-contracts'
+import { RunKinds, RunStatuses, RunTriggers, CitationStates, MentionStates, VisibilityStates, formatRunErrorOneLine, isWhatChangedActiveRun, overviewActivityRuns, portfolioWhatChangedItems } from '@canonry/canonry-contracts'
 import type {
   ApiCompetitor,
   ApiBingCoverageSummary,
@@ -10,6 +10,7 @@ import type {
   ApiRunDetail,
   ApiSettings,
   ApiTimelineEntry,
+  ApiTimelineRunEntry,
 } from './api.js'
 import type {
   CitationInsightVm,
@@ -26,6 +27,7 @@ import type {
   SettingsVm,
 } from './view-models.js'
 import { mapInsightDtosToVms } from './mappers/insight-mapper.js'
+import { mentionDisplayStatus, mentionDisplayTransition } from './lib/mention-display-status.js'
 import { formatSweepInstant } from './lib/format-helpers.js'
 
 function toProjectDto(p: ApiProject): ProjectDto {
@@ -298,19 +300,22 @@ export function buildEvidenceFromTimeline(
             : ownStateOnly
               ? steadyCitationState(snap.citationState)
               : transition
-          const effectiveVisibilityTransition = stateHistory
-            ? (stateHistory.at(-1)!.visibilityTransition ?? (stateHistory.at(-1)!.visibilityState === 'visible' ? 'visible' : 'not-visible'))
-            : ownStateOnly
-              ? (snap.visibilityState === 'visible' ? 'visible' : 'not-visible')
-              : (latestRun?.visibilityTransition ?? (latestRun?.visibilityState === 'visible' ? 'visible' : 'not-visible'))
+          // A rescore can leave the timeline one assessment behind the saved answer.
+          // Never borrow a signal from another check, provider or location.
+          const point = stateHistory?.at(-1)
+          const signal = snap && mentionDisplayStatus(snap) !== 'unmeasured' ? snap : point
+          const status = mentionDisplayStatus(signal ?? {})
+          const mentionState = status === 'unmeasured' ? undefined : status
+          const snapVisibilityState: CitationInsightVm['visibilityState'] = status === MentionStates.mentioned ? VisibilityStates.visible
+            : status === MentionStates['not-mentioned'] ? VisibilityStates['not-visible']
+            : status === 'pending' ? 'pending' : undefined
+          const assessment = { answerMentioned: signal?.answerMentioned, mentionState, visibilityState: snapVisibilityState }
+          const effectiveVisibilityTransition = mentionDisplayTransition(status, point?.mentionTransition ?? point?.visibilityTransition)
 
           // When a provider is missing from the latest run, keep showing its last
           // observed provider-level state instead of leaking the query-level
           // transition from another provider into this synthetic badge row.
           const latestProviderState = effectiveHistory?.at(-1)?.citationState
-          const latestProviderVisibilityState = scope === 'latest'
-            ? snap?.answerMentioned === true ? 'visible' : snap?.answerMentioned === false ? 'not-visible' : 'pending'
-            : effectiveHistory?.at(-1)?.visibilityState
           // An answer without sources is never lost or new: its citation was not measured.
           const snapState: CitationState = snap
             ? snap.citationState === CitationStates['not-measured'] ? 'not-measured'
@@ -318,15 +323,10 @@ export function buildEvidenceFromTimeline(
               : effectiveTransition === 'emerging' ? 'emerging'
               : steadyCitationState(snap.citationState)
             : steadyCitationState(latestProviderState)
-          const snapVisibilityState = (snap?.visibilityState as CitationInsightVm['visibilityState'] | undefined)
-            ?? (latestProviderVisibilityState === 'visible' ? 'visible' : latestProviderVisibilityState === 'pending' ? 'pending' : 'not-visible')
-
           const streak = stateHistory
             ? computeStreak(stateHistory)
             : ownStateOnly ? 1 : computeStreak(entry.runs)
-          const visibilityStreak = stateHistory
-            ? computeVisibilityStreak(stateHistory)
-            : ownStateOnly ? 1 : computeVisibilityStreak(entry.runs)
+          const visibilityStreak = stateHistory ? computeVisibilityStreak(stateHistory, status) : 1
 
           const runModels = buildRunModelMap(entry, provider)
           // Query-wide runs can belong to another provider or location when
@@ -344,6 +344,7 @@ export function buildEvidenceFromTimeline(
               visibilityTransition: r.visibilityTransition,
               mentionState: r.mentionState as RunHistoryPoint['mentionState'] | undefined,
               mentionTransition: r.mentionTransition,
+              ...(r === point ? { ...assessment, mentionTransition: effectiveVisibilityTransition } : {}),
             }))
           // A completed sweep can fall outside the capped timeline. Its own
           // snapshot still supplies the latest signal and the openable answer.
@@ -351,7 +352,7 @@ export function buildEvidenceFromTimeline(
             runHistory.push({
               runId: snap.runId, location, model, citationState: snap.citationState,
               createdAt: latestRunDetails.find(run => run.id === snap.runId)?.createdAt ?? snap.createdAt,
-              answerMentioned: snap.answerMentioned, visibilityState: snapVisibilityState,
+              ...assessment,
             })
           }
           const modelsSeen = collectModels(runHistory)
@@ -381,8 +382,7 @@ export function buildEvidenceFromTimeline(
             servedModel: snap?.servedModel ?? null,
             location: snap?.location ?? location,
             citationState: snapState,
-            answerMentioned: snap?.answerMentioned,
-            visibilityState: snapVisibilityState,
+            ...assessment,
             visibilityChangeLabel: changeLabel(effectiveVisibilityTransition, visibilityStreak, {
               positive: 'mentioned',
               negative: 'not mentioned',
@@ -521,14 +521,9 @@ function computeStreak(runs: { citationState: string }[]): number {
   return streak
 }
 
-function computeVisibilityStreak(runs: { visibilityState?: string }[]): number {
-  if (runs.length === 0) return 0
-  const latest = runs[runs.length - 1]!.visibilityState ?? 'not-visible'
-  let streak = 0
-  for (let i = runs.length - 1; i >= 0; i--) {
-    if ((runs[i]!.visibilityState ?? 'not-visible') === latest) streak++
-    else break
-  }
+function computeVisibilityStreak(runs: ApiTimelineRunEntry[], latest: ReturnType<typeof mentionDisplayStatus>): number {
+  let streak = 1
+  for (let i = runs.length - 2; i >= 0 && mentionDisplayStatus(runs[i]!) === latest; i--) streak++
   return streak
 }
 
@@ -544,12 +539,16 @@ function changeLabel(
   }
   switch (transition) {
     case 'new': return 'First observation'
+    case 'pending': return 'Awaiting first check'
+    case 'unmeasured': return 'Mention not measured'
     case 'cited':
+    case 'mentioned':
     case 'visible':
       return streak <= 1 ? `${capitalizeLabel(resolved.positive)} in the latest check` : `${capitalizeLabel(resolved.positive)} in the last ${streak} checks`
     case 'lost': return 'Lost since the previous check'
     case 'emerging': return capitalizeLabel(resolved.first)
     case 'not-cited':
+    case 'not-mentioned':
     case 'not-visible':
       return streak <= 1 ? `${capitalizeLabel(resolved.negative)} in the latest check` : `${capitalizeLabel(resolved.negative)} in the last ${streak} checks`
     // The engine returns no sources: neither cited nor not cited.
@@ -580,8 +579,8 @@ function visibilityEvidenceSummary(
       return `Your brand or domain is mentioned in AI answers for "${query}".`
     case 'pending':
       return `"${query}" has been added but not checked yet.`
+    case undefined: return 'Mention not measured'
     case 'not-visible':
-    default:
       return `Your brand or domain was not mentioned in AI answers for "${query}".`
   }
 }

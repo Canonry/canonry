@@ -1,5 +1,5 @@
 import { SetupTrackStates } from '../../packages/contracts/src/project-setup.ts'
-import { CitationStates, MentionStates, VisibilityStates } from '../../packages/contracts/src/run.ts'
+import { CitationStates, MentionStates, MentionTransitions, VisibilityStates } from '../../packages/contracts/src/run.ts'
 
 function rule(file, name, ensures, options = {}) {
   return { file: 'apps/web/src/' + file, name, ensures, ...options }
@@ -170,7 +170,16 @@ export const dashboardRules = [
     `${legacyMention} && input.visibilityState === "not-visible" ==> outcome === "not-mentioned"`,
     `${legacyMention} && input.visibilityState === "pending" ==> outcome === "pending"`,
     `(outcome === "unmeasured") === (${legacyMention} && input.visibilityState !== "visible" && input.visibilityState !== "not-visible" && input.visibilityState !== "pending")`,
-  ], { strings: ['MentionState'], bindings: { MentionStates, VisibilityStates } }),
+  ], { bindings: { MentionStates, VisibilityStates } }),
+  rule('lib/mention-display-status.ts', 'mentionDisplayTransition', [
+    '(outcome === "new") === (transition === "new" && (status === "mentioned" || status === "not-mentioned"))',
+    '(outcome === "emerging") === (transition === "emerging" && status === "mentioned")',
+    '(outcome === "lost") === (transition === "lost" && status === "not-mentioned")',
+    '(outcome === "mentioned") === (status === "mentioned" && transition !== "new" && transition !== "emerging")',
+    '(outcome === "not-mentioned") === (status === "not-mentioned" && transition !== "new" && transition !== "lost")',
+    '(outcome === "pending") === (status === "pending")',
+    '(outcome === "unmeasured") === (status !== "mentioned" && status !== "not-mentioned" && status !== "pending")',
+  ], { strings: ['MentionDisplayStatus'], bindings: { MentionStates, MentionTransitions } }),
   rule(evidence, 'deriveStateForMode', [
     'mode === "citations" ==> outcome === citationState',
     'mode === "mentions" ==> (outcome === "cited") === (mention === "mentioned")',

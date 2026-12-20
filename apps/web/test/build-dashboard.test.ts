@@ -1499,13 +1499,20 @@ test('the latest completed sweep\'s answer keeps its own state when cancelled ru
       entry(0, [{ runId: 'run_cancel_1', cited: true, createdAt: '2026-09-21T00:00:00Z' }, { runId: 'run_cancel_2', cited: false, createdAt: '2026-09-22T00:00:00Z' }]),
       { query: queries[1]!, runs: [offsite], providerRuns: { openai: [offsite] }, modelRuns: {} },
     ],
-    latestRunDetails: [{ ...okRun, snapshots: [snapshot('run_ok', 0, true, '2026-09-01T00:00:10Z'), snapshot('run_ok', 1, false, '2026-09-01T00:00:10Z')] }],
+    latestRunDetails: [{ ...okRun, snapshots: [
+      { ...snapshot('run_ok', 0, true, '2026-09-01T00:00:10Z'), answerMentioned: undefined, visibilityState: 'not-visible' },
+      snapshot('run_ok', 1, false, '2026-09-01T00:00:10Z'),
+    ] }],
     previousRunDetails: [],
   }
   const cc = buildProjectCommandCenter(data)
   const embedded = buildProjectCommandCenter(data, 'latest')
   expect(embedded.visibilityEvidence.map(row => row.runHistory.map(point => point.runId))).toEqual([['run_ok'], ['run_ok']])
 
+  expect(embedded.visibilityEvidence[0]).toMatchObject({
+    mentionState: 'mentioned', runHistory: [{ mentionState: 'mentioned' }],
+    visibilityChangeLabel: 'Mentioned in the latest check',
+  })
   expect(cc.visibilityEvidence.map(row => row.runHistory.map(point => point.runId))).toEqual([
     ['run_cancel_1', 'run_cancel_2'], [],
   ])
@@ -1570,12 +1577,16 @@ test('evidence rows label a lost mention and a lost citation apart, from each ro
     point('run_1', '2026-09-01T00:00:00Z', { mentioned: false, cited: true, transition: 'new', mentionTransition: 'new' }),
     point('run_2', '2026-09-08T00:00:00Z', { mentioned: false, cited: false, transition: 'lost', mentionTransition: 'not-mentioned' }),
   ]
+  // The legacy transition is stale. The canonical transition still says the mention stayed absent.
+  lostCitation[1]!.visibilityTransition = 'lost'
   // q2 kept both in the latest completed check; only a cancelled run after it lost them.
   const keptInLatest = [
     point('run_1', '2026-09-01T00:00:00Z', { mentioned: true, cited: true, transition: 'new', mentionTransition: 'new' }),
     point('run_2', '2026-09-08T00:00:00Z', { mentioned: true, cited: true, transition: 'cited', mentionTransition: 'mentioned' }),
     point('run_3', '2026-09-09T00:00:00Z', { mentioned: false, cited: false, transition: 'lost', mentionTransition: 'lost' }),
   ]
+  // The saved answer was rescored after the timeline was read.
+  Object.assign(keptInLatest[1]!, { answerMentioned: false, mentionTransition: 'lost', visibilityState: 'not-visible' })
   const answer = (index: number, provider: string, mentioned: boolean, cited: boolean) => ({
     ...snapshot('run_2', index, cited, '2026-09-08T00:00:10Z'),
     id: `snap_${provider}_${index}`, query: queries[index]!, provider,
@@ -1597,6 +1608,7 @@ test('evidence rows label a lost mention and a lost citation apart, from each ro
 
   // Three rows lost one signal each, and only their own check counts.
   const rows = buildProjectCommandCenter(data).visibilityEvidence
+  expect(rows.at(-1)!.runHistory.map(point => point.answerMentioned)).toEqual([true, true, false])
   expect(rows.map(row => [row.query, row.provider, row.citationState, row.visibilityChangeLabel])).toEqual([
     ['best polyurea roof coating', 'gemini', 'not-cited', 'Lost since the previous check'],
     ['best polyurea roof coating', 'openai', 'not-cited', 'Lost since the previous check'],

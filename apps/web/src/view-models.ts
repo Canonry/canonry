@@ -147,6 +147,7 @@ export interface CitationInsightVm {
   location: string | null
   citationState: CitationState
   answerMentioned?: boolean
+  mentionState?: MentionState
   visibilityState?: VisibilityState
   visibilityChangeLabel?: string
   changeLabel: string

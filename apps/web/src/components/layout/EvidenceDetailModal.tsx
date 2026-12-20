@@ -5,7 +5,7 @@ import { Search, X } from 'lucide-react'
 import { brandKeyFromText, CitationStates, effectiveDomains, MentionStates, MentionTransitions, normalizeProjectDomain, VisibilityStates, type MentionIdentity, type MentionState } from '@canonry/canonry-contracts'
 
 import { findEvidenceForModal } from '../../lib/project-evidence.js'
-import { mentionDisplayStatus, type MentionDisplayStatus } from '../../lib/mention-display-status.js'
+import { mentionDisplayStatus, mentionDisplayTransition, type MentionDisplayStatus } from '../../lib/mention-display-status.js'
 import { useProjectDashboard } from '../../queries/use-project-dashboard.js'
 import { Button } from '../ui/button.js'
 import { Drawer } from './Drawer.js'
@@ -127,15 +127,17 @@ async function fetchAnswer(runId: string, query: string, provider: string, locat
 }
 
 function historicalDisplay(run: RunHistoryPoint, provider: string, snap: ApiSnapshot | null | undefined, failed: boolean): EvidenceDisplayData {
-  const signal = snap ?? run
+  const signal = snap && mentionDisplayStatus(snap) !== 'unmeasured' ? snap : run
+  const status = mentionDisplayStatus(signal)
+  const transition = mentionDisplayTransition(status, run.mentionTransition ?? run.visibilityTransition)
   return {
-    citationState: signal.citationState,
+    citationState: snap?.citationState ?? run.citationState,
     answerMentioned: signal.answerMentioned,
     mentionState: signal.mentionState,
     visibilityState: signal.visibilityState,
-    visibilityTransition: run.visibilityTransition,
+    visibilityTransition: transition,
     provider,
-    model: signal.model ?? null,
+    model: snap?.model ?? run.model ?? null,
     answerSnippet: snap?.answerText ?? '',
     citedDomains: snap?.citedDomains ?? [],
     ...evidenceCompetitorSignals(snap ?? {}),
@@ -145,7 +147,7 @@ function historicalDisplay(run: RunHistoryPoint, provider: string, snap: ApiSnap
     groundingSources: snap?.groundingSources ?? [],
     searchQueries: snap?.searchQueries ?? [],
     evidenceUrls: snap?.citedUrls ?? [],
-    changeLabel: describeMentionChange(run.mentionTransition ?? run.visibilityTransition, mentionDisplayStatus(signal)),
+    changeLabel: describeMentionChange(transition, status),
     summary: failed ? 'Could not load this check.' : snap ? '' : 'This check saved no answer for this query.',
   }
 }
@@ -245,7 +247,7 @@ export function EvidenceDetailModal({
   const autoFetchedRef = useRef(false)
   useEffect(() => {
     if (autoFetchedRef.current) return
-    if (evidence.answerSnippet && (evidence.visibilityState != null || evidence.answerMentioned != null)) return
+    if (evidence.answerSnippet && mentionDisplayStatus(evidence) !== 'unmeasured') return
     const latestRunId = evidence.sourceRunId ?? latestRun?.runId
     if (!latestRunId) return
     autoFetchedRef.current = true
@@ -256,7 +258,7 @@ export function EvidenceDetailModal({
           answerMentioned: snap.answerMentioned,
           mentionState: snap.mentionState,
           visibilityState: snap.visibilityState,
-          visibilityTransition: latestRun?.visibilityTransition,
+          visibilityTransition: latestRun?.mentionTransition ?? latestRun?.visibilityTransition,
           provider: snap.provider,
           model: snap.model ?? evidence.model,
           answerSnippet: snap.answerText ?? evidence.answerSnippet,
@@ -282,8 +284,9 @@ export function EvidenceDetailModal({
     : autoFetchedDisplay ?? {
       citationState: evidence.citationState,
       answerMentioned: evidence.answerMentioned,
+      mentionState: evidence.mentionState,
       visibilityState: evidence.visibilityState,
-      visibilityTransition: latestRun?.visibilityTransition,
+      visibilityTransition: latestRun?.mentionTransition ?? latestRun?.visibilityTransition,
       provider: evidence.provider,
       model: evidence.model,
       answerSnippet: evidence.answerSnippet,
