@@ -95,7 +95,20 @@ function foldAccents(value: string): string {
  * widens what counts as the same SPELLING, never what counts as a similar one.
  */
 function normalizeForMatch(value: string): string {
-  return foldAccents(value.normalize('NFKC')).toLocaleLowerCase('en')
+  return lowerForMatch(foldAccents(value.normalize('NFKC')))
+}
+
+/**
+ * Lowercase, with Greek final sigma read as sigma. JavaScript lowercases a
+ * capital sigma by where it sits in the WHOLE string: "ΜΥΘΟΣ" alone ends in
+ * final sigma, but inside "ΜΥΘΟΣ's" it stays a plain sigma. Without the fold
+ * a name never matches itself written with a possessive, and a word
+ * lowercased alone (`aliasOccurrencesAsWritten`) differs from the same word
+ * lowercased with its sentence (`brandWords`). Every matcher path lowercases
+ * through here.
+ */
+function lowerForMatch(value: string): string {
+  return value.toLocaleLowerCase('en').replaceAll('\u03c2', '\u03c3')
 }
 
 /**
@@ -452,7 +465,7 @@ export function aliasOccurrencesAsWritten(
   const found = new Map<string, string[][]>()
   if (!text || matcher.keys.size === 0) return found
   const { runs, joiners, tight } = wordRunsWithJoiners(foldAccents(text.normalize('NFKC')))
-  const lower = runs.map(word => word.toLocaleLowerCase('en'))
+  const lower = runs.map(lowerForMatch)
   const writtenWords = (start: number, end: number): string[] => {
     const words: string[] = []
     for (let at = start; at <= end; at++) {
