@@ -693,11 +693,8 @@ function aggregateCandidate(opts: AggregateCandidateOpts): CandidateQuery {
   // from an engine that returns no sources (a local model) is neither a
   // citation nor a miss; with none checked, both rates stay 0 as for a query
   // with no answers. Mention tallies below still read every answer.
-  const citationStates = opts.snapshots.map((s) => readCitationState(s))
-  const citationBase = citationStates.filter(isCitationStateMeasured).length
-  const citedCount = citationStates.filter((state) => state === CitationStates.cited).length
-  const ourCitedRate = citationBase === 0 ? 0 : citedCount / citationBase
-  const recentMissRate = citationBase === 0 ? 0 : 1 - ourCitedRate
+  let citationBase = 0
+  let citedCount = 0
 
   // TWO tallies, because a competitor can be cited, named in the prose, or
   // both, and the two observations must remain independent.
@@ -715,8 +712,15 @@ function aggregateCandidate(opts: AggregateCandidateOpts): CandidateQuery {
 
   for (const snap of opts.snapshots) {
     const isLatestRun = snap.runId === opts.latestRunId
-    const grounding = readStoredGroundingSources(snap.rawResponse)
-    if (snap.citedUrls?.length) {
+    const state = readCitationState(snap)
+    const measured = isCitationStateMeasured(state)
+    if (measured) citationBase++
+    if (state === CitationStates.cited) citedCount++
+
+    // Older Local rows copied prose domains into source columns. Keep the
+    // answer text for mentions, but ignore every unmeasured source field.
+    const grounding = measured ? readStoredGroundingSources(snap.rawResponse) : []
+    if (measured && snap.citedUrls?.length) {
       // A captured Gemini destination may only appear as a redirect in raw
       // grounding. Keep direct source titles and count each page once.
       const direct = new Set(filterCapturedCitedUrls(grounding.map(g => g.uri)))
@@ -725,7 +729,7 @@ function aggregateCandidate(opts: AggregateCandidateOpts): CandidateQuery {
       }
     }
     const competitiveSignals = competitiveSignalResolver.resolve({
-      ...externalCitationEvidence(snap, grounding, opts.ownedUrlPrefixes),
+      ...(measured ? externalCitationEvidence(snap, grounding, opts.ownedUrlPrefixes) : {}),
       answerText: snap.answerText,
     })
     // `competitorCitationCount` is a CITATION count, so it reads the engine's
@@ -768,6 +772,8 @@ function aggregateCandidate(opts: AggregateCandidateOpts): CandidateQuery {
     }
   }
 
+  const ourCitedRate = citationBase === 0 ? 0 : citedCount / citationBase
+  const recentMissRate = citationBase === 0 ? 0 : 1 - ourCitedRate
   return {
     query: opts.query,
     gscPage: opts.gsc?.page ?? null,

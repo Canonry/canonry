@@ -101,7 +101,7 @@ function seedProject(db: ReturnType<typeof createClient>): SeededProject {
     createdAt: now,
   }).run()
 
-  // Q1: 3 competitors cited, our domain absent
+  // Q1: 2 competitors cited, 3 in the legacy overlap, our domain absent
   db.insert(querySnapshots).values({
     id: crypto.randomUUID(),
     runId: latestRunId,
@@ -161,9 +161,11 @@ function seedProject(db: ReturnType<typeof createClient>): SeededProject {
     id: crypto.randomUUID(),
     runId: latestRunId,
     queryId: queryIds.get('q3_expand')!,
-    provider: 'gemini',
+    provider: 'local',
+    // Before source measurement, Local copied domains from prose into citedDomains.
     citationState: 'not-cited',
-    answerText: 'Competitor B is a popular option for recurring revenue teams.',
+    citedDomains: ['competitor-b.com'],
+    answerText: 'Competitor B (competitor-b.com) is a popular option for recurring revenue teams.',
     competitorOverlap: ['competitor-b.com'],
     rawResponse: JSON.stringify({ groundingSources: [] }),
     createdAt: now,
@@ -284,7 +286,10 @@ describe('content routes', () => {
           query: 'best email marketing software', action: 'refresh', demandSource: 'both',
           ourBestPage: expect.objectContaining({ url: '/blog/email-marketing-comparison' }),
         }),
-        expect.objectContaining({ query: 'what is mrr', action: 'expand' }),
+        expect.objectContaining({
+          query: 'what is mrr', action: 'expand',
+          drivers: expect.arrayContaining(['1 competitor mentioned only']),
+        }),
       ]))
       const scores = targets.map(target => target.score)
       expect(scores).toEqual([...scores].sort((a, b) => b - a))
@@ -459,7 +464,9 @@ describe('content routes', () => {
         id: projectId, name: 'local-mix', displayName: 'Local Mix', canonicalDomain: 'example.com',
         country: 'US', language: 'en', createdAt: at(600), updatedAt: at(600),
       }).run()
-      db.insert(competitors).values({ id: crypto.randomUUID(), projectId, domain: 'competitor-a.com', createdAt: at(600) }).run()
+      db.insert(competitors).values(['competitor-a.com', 'competitor-b.com', 'competitor-c.com'].map(domain => ({
+        id: crypto.randomUUID(), projectId, domain, createdAt: at(600),
+      }))).run()
       const queryId = crypto.randomUUID()
       db.insert(queries).values({ id: queryId, projectId, query: 'best crm for saas', createdAt: at(600) }).run()
       const grounding = (uri: string) => JSON.stringify({ groundingSources: [{ uri, title: '' }] })
@@ -476,12 +483,16 @@ describe('content routes', () => {
       db.insert(querySnapshots).values([
         answer(older, 'gemini', 'cited', 'used', grounding('https://example.com/crm')),
         // Stored before `not-measured` existed; its retrieval status says it had no sources.
-        answer(older, 'local', 'not-cited', 'not-applicable', null),
+        { ...answer(older, 'local', 'not-cited', 'not-applicable', null), citedDomains: ['competitor-b.com'] },
       ]).run()
       const latest = sweep(60)
       db.insert(querySnapshots).values([
         answer(latest, 'gemini', 'not-cited', 'used', grounding('https://competitor-a.com/crm')),
-        answer(latest, 'local', 'not-measured', 'not-applicable', null),
+        // Stale capture metadata must not add rivals to an unmeasured answer.
+        {
+          ...answer(latest, 'local', 'not-measured', 'not-applicable', grounding('https://competitor-b.com/crm')),
+          citedUrls: ['https://competitor-c.com/crm'],
+        },
       ]).run()
       // A spot check that cites must not move the rate.
       db.insert(querySnapshots).values(answer(sweep(1, 'probe'), 'gemini', 'cited', 'used', grounding('https://example.com/crm'))).run()
