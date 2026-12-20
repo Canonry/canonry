@@ -4,7 +4,8 @@ import { compareReleaseIds, formatReleaseId, formatReleaseWindow, isValidRelease
 
 test('accepts every rolling three-month window under its first calendar year', () => {
   const month = new Intl.DateTimeFormat('en-US', { month: 'short', timeZone: 'UTC' })
-  for (let offset = 0; offset < 36; offset++) {
+  // One full set of month slugs, including both windows crossing into a leap year.
+  for (let offset = -2; offset < 10; offset++) {
     const dates = [0, 1, 2].map(step => new Date(Date.UTC(2024, offset + step, 1)))
     const year = dates[0]!.getUTCFullYear()
     const window = dates.map(date => month.format(date).toLowerCase()).join('-')

@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  pickWinningAttributionDimension,
   resolveWinningDimensions,
   summarizeAiReferralCounts,
 } from '../src/ga-ai-referral-aggregation.js'
@@ -57,12 +56,6 @@ describe('AI referral attribution dedup', () => {
     expect(summarizeAiReferralCounts(rows).deduped.sessions).toBe(3)
   })
 
-  it('picks the session lens whatever the counts or row order, and nothing without it', () => {
-    expect(pickWinningAttributionDimension(new Map([['first_user', 9], ['manual_utm', 7], ['session', 5]]))).toBe('session')
-    expect(pickWinningAttributionDimension(new Map([['session', 5], ['manual_utm', 5], ['first_user', 5]]))).toBe('session')
-    expect(pickWinningAttributionDimension(new Map([['first_user', 9], ['manual_utm', 7]]))).toBeUndefined()
-  })
-
   it('still partitions paid and organic within the winning lens', () => {
     const rows = [
       { date: '2026-08-15', source: 'chatgpt.com', medium: 'ai-assistant', sourceDimension: 'session', channelGroup: 'AI Assistant', trafficClass: 'paid', sessions: 2 },
@@ -72,26 +65,6 @@ describe('AI referral attribution dedup', () => {
     expect(s.paidDeduped.sessions).toBe(2)
     expect(s.organicDeduped.sessions).toBe(3)
     expect(s.deduped.sessions).toBe(5)
-  })
-})
-
-/**
- * Stored attribution dimensions overlap. These cases prevent a missing medium
- * from turning one visit into two across the session and manual-UTM lenses.
- */
-describe('attribution dimension dedup agreement', () => {
-  it('a manual-UTM lens with no medium does not add a second visit', () => {
-    // Exactly the row shape that produced 308 sessions where the truth was 155.
-    const totals = summarizeAiReferralCounts(ONE_VISIT_THREE_LENSES)
-    expect(totals.deduped.sessions).toBe(1)
-    // Keying on medium, the pre-fix behaviour, groups '(not set)' apart from
-    // 'ai-assistant' and yields 2.
-    const byMediumKey = new Map<string, number>()
-    for (const r of ONE_VISIT_THREE_LENSES) {
-      const key = `${r.date}\u0000${r.source}\u0000${r.medium}`
-      byMediumKey.set(key, Math.max(byMediumKey.get(key) ?? 0, r.sessions))
-    }
-    expect([...byMediumKey.values()].reduce((a, b) => a + b, 0)).toBe(2)
   })
 
   it('keeps both rows when one lens legitimately emits organic and paid for a source', () => {

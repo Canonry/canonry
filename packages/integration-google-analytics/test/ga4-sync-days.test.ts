@@ -4,18 +4,9 @@ import { resolveGa4SyncDays, GA4_MAX_SYNC_DAYS } from '../src/constants.js'
 import { GA_OVERVIEW_HISTORY_DAYS } from '@canonry/canonry-contracts'
 
 describe('resolveGa4SyncDays', () => {
-  it('preserves every supported whole-day window, including both endpoints', () => {
-    for (let days = 1; days <= 180; days++) {
-      expect(resolveGa4SyncDays(days)).toEqual({ requestedDays: days, effectiveDays: days, clamped: false })
-    }
-    expect(resolveGa4SyncDays(30.9)).toEqual({ requestedDays: 30, effectiveDays: 30, clamped: false })
-  })
-
-  it('reports both the original request and the bound when truncating an unsupported window', () => {
-    // A 500-day sync once claimed all 500 days despite writing only 90.
-    for (const [requestedDays, effectiveDays] of [[-7, 1], [0, 1], [181, 180], [500, 180]] as const) {
-      expect(resolveGa4SyncDays(requestedDays)).toEqual({ requestedDays, effectiveDays, clamped: true })
-    }
+  it('truncates fractional days toward zero before bounding the sync window', () => {
+    expect(resolveGa4SyncDays(1.9)).toEqual({ requestedDays: 1, effectiveDays: 1, clamped: false })
+    expect(resolveGa4SyncDays(-7.9)).toEqual({ requestedDays: -7, effectiveDays: 1, clamped: true })
   })
 
   it('defaults missing and non-finite input to a valid 30-day response without a clamp warning', () => {

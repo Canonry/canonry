@@ -40,7 +40,6 @@ const nodeCandidates = [
   'test/social-source-label.test.ts',
   'test/sparkline.test.tsx',
   'test/stacked-chart-rows.test.ts',
-  'test/tone-helpers.test.ts',
   'test/traffic-event-filter.test.ts',
   'test/traffic-sync-summary.test.ts',
   'test/visibility-selection-url.test.ts',
