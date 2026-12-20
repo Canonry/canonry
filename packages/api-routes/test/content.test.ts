@@ -511,13 +511,18 @@ describe('content routes', () => {
   })
 
   describe('regression: filters runs by kind = answer-visibility', () => {
-    it('uses all locations in the latest sweep and ignores newer queued runs and spot checks', async () => {
+    it('uses every arm of the latest sweep despite newer syncs, queued runs and spot checks', async () => {
       const { latestRunId, projectId } = seedProject(db)
       const { createdAt } = db.select({ createdAt: runs.createdAt }).from(runs).where(eq(runs.id, latestRunId)).get()!
       const sibling = 'z-' + latestRunId
       const common = { projectId, kind: 'answer-visibility', trigger: 'manual' } as const
       db.insert(runs).values([
         { ...common, id: sibling, status: 'completed', createdAt, location: 'Tempe' },
+        { ...common, id: crypto.randomUUID(), kind: 'gsc-sync', status: 'completed', createdAt: new Date(Date.now() + 30_000).toISOString() },
+        {
+          ...common, id: crypto.randomUUID(), status: 'completed', createdAt: new Date(Date.now() + 40_000).toISOString(),
+          measurementScope: { groups: [], targets: ['harbor'], queries: [], resolvedTargets: ['harbor'] },
+        },
         { ...common, id: crypto.randomUUID(), status: 'completed', queries: ['what is mrr'], createdAt: new Date(Date.now() + 60_000).toISOString() },
         { ...common, id: crypto.randomUUID(), status: 'queued', createdAt: new Date(Date.now() + 120_000).toISOString() },
       ]).run()
@@ -796,26 +801,6 @@ describe('content routes', () => {
       // Same intent (query + action) → same ref, regardless of which page
       // the orchestrator picked as "ourBestPage" this time.
       expect(updated.targetRef).toBe(original.targetRef)
-    })
-  })
-
-  describe('regression: filters by run status (no queued/failed runs become latest)', () => {
-    it('latestRunId points at a completed run even when a queued run is newer', async () => {
-      const { latestRunId, projectId } = seedProject(db)
-      const queuedRunId = crypto.randomUUID()
-      const later = new Date(Date.now() + 120_000).toISOString()
-      db.insert(runs).values({
-        id: queuedRunId,
-        projectId,
-        kind: 'answer-visibility',
-        status: 'queued',
-        trigger: 'manual',
-        createdAt: later,
-      }).run()
-
-      const res = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
-      const body = JSON.parse(res.payload)
-      expect(body.contextMetrics.latestRunId).toBe(latestRunId)
     })
   })
 
