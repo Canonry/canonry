@@ -9,7 +9,7 @@
  * `add-schema` action is supported in types but never fires until that lands.
  */
 
-import { and, eq, desc, exists, gte, inArray, isNotNull, isNull, lt, lte } from 'drizzle-orm'
+import { and, eq, desc, gte, inArray, lte } from 'drizzle-orm'
 import {
   mergeGscQueryTotalsWithFallback,
   readGscQueryDailyRows,
@@ -18,11 +18,9 @@ import {
 } from './gsc-totals.js'
 import {
   filterTrackedSnapshots,
-  groupRunsByCreatedAt,
   queries,
   competitors as competitorsTable,
   querySnapshots,
-  runs,
   gscSearchData,
   gaTrafficSnapshots,
   gaAiReferrals,
@@ -49,16 +47,13 @@ import {
   hostOf,
   isCitationStateMeasured,
   readCitationState,
-  RunKinds,
-  RunStatuses,
   type CompetitorIdentityInput,
   type GroundingSource,
   type LocationContext,
   type ProviderName,
   type DiscoveryCompetitorType,
 } from '@canonry/canonry-contracts'
-import { notProbeRun, notScopedRun } from './helpers.js'
-import { incompleteMeasurementRuns } from './measurement-run-completeness.js'
+import { recentMeasuredSweeps } from './measured-sweeps.js'
 import { competitorIdentityColumns } from './competitor-writes.js'
 import { readStoredGroundingSources } from './snapshot-competitor-refresh.js'
 
@@ -109,7 +104,7 @@ export function loadOrchestratorInput(
   // content opportunities and gaps reflect the same geographic context as
   // the rest of the report. Without this, a report scoped to "michigan"
   // would surface gaps that live in florida runs and vice versa.
-  const window = recentSweeps(db, projectId, locationFilter)
+  const window = recentMeasuredSweeps(db, projectId, { location: locationFilter, limit: RECENT_RUNS_WINDOW, includePartial: true })
   const latestRunId = window[0]?.id ?? ''
   const latestRunTimestamp = window[0]?.createdAt ?? ''
 
@@ -252,43 +247,6 @@ function listCompetitors(db: DatabaseClient, projectId: string): CompetitorIdent
     .where(eq(competitorsTable.projectId, projectId))
     .orderBy(competitorsTable.domain)
     .all()
-}
-
-// Page by timestamp so a fan-out stays together. Only measured sweeps count
-// toward the window, even when a full page of plans is missing answers.
-function recentSweeps(db: DatabaseClient, projectId: string, location: LocationScope) {
-  const eligible = and(
-    eq(runs.projectId, projectId),
-    eq(runs.kind, RunKinds['answer-visibility']),
-    inArray(runs.status, [RunStatuses.completed, RunStatuses.partial]),
-    notProbeRun(),
-    notScopedRun(),
-    location === undefined ? undefined : location === null ? isNull(runs.location) : eq(runs.location, location),
-    exists(db.select({ id: querySnapshots.id }).from(querySnapshots).where(eq(querySnapshots.runId, runs.id))),
-  )
-  const selected: Array<{ id: string; createdAt: string }> = []
-  let remaining = RECENT_RUNS_WINDOW
-  let before: string | undefined
-  while (remaining > 0) {
-    const times = db.selectDistinct({ createdAt: runs.createdAt }).from(runs)
-      .where(and(eligible, before === undefined ? undefined : lt(runs.createdAt, before)))
-      .orderBy(desc(runs.createdAt)).limit(RECENT_RUNS_WINDOW)
-    const page = db.select({ id: runs.id, createdAt: runs.createdAt, planned: isNotNull(runs.measurementManifest) })
-      .from(runs).where(and(eligible, inArray(runs.createdAt, times)))
-      .orderBy(desc(runs.createdAt), desc(runs.id))
-      .all()
-    const incomplete = incompleteMeasurementRuns(db, page.filter(run => run.planned).map(run => run.id))
-    const groups = groupRunsByCreatedAt(page)
-    for (const group of groups) {
-      const measured = group.filter(run => !incomplete.has(run.id))
-      if (!measured.length) continue
-      selected.push(...measured)
-      if (--remaining === 0) break
-    }
-    if (groups.length < RECENT_RUNS_WINDOW) break
-    before = page.at(-1)!.createdAt
-  }
-  return selected
 }
 
 function listGscPagesForProject(db: DatabaseClient, projectId: string): string[] {

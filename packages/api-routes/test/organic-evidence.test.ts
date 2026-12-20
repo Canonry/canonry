@@ -97,9 +97,10 @@ describe('organic evidence composite', () => {
     const project = ctx.db.select({ id: projects.id }).from(projects).get()!
     const queryId = crypto.randomUUID()
     ctx.db.insert(queries).values({ id: queryId, projectId: project.id, query: 'solar estimate software', createdAt: '2026-07-01T00:00:00.000Z' }).run()
-    const sweep = (createdAt: string, trigger: 'manual' | 'probe') => {
+    const sweep = (createdAt: string, trigger: 'manual' | 'probe',
+      scope: Pick<typeof runs.$inferInsert, 'queries' | 'measurementScope' | 'measurementManifest'> = {}) => {
       const id = crypto.randomUUID()
-      ctx.db.insert(runs).values({ id, projectId: project.id, kind: 'answer-visibility', status: 'completed', trigger, createdAt, finishedAt: createdAt }).run()
+      ctx.db.insert(runs).values({ id, projectId: project.id, kind: 'answer-visibility', status: 'completed', trigger, createdAt, finishedAt: createdAt, ...scope }).run()
       return id
     }
     const answer = (runId: string, provider: string, citationState: 'cited' | 'not-cited' | 'not-measured', retrievalStatus: 'used' | 'not-applicable', answerMentioned: boolean) => ({
@@ -113,8 +114,20 @@ describe('organic evidence composite', () => {
       // Stored before `not-measured` existed; its retrieval status says it had no sources.
       answer(latest, 'local', 'not-cited', 'not-applicable', false),
     ]).run()
-    // Newer, but a spot check: never the latest visibility.
-    ctx.db.insert(querySnapshots).values(answer(sweep('2026-07-23T00:00:00.000Z', 'probe'), 'gemini', 'cited', 'used', true)).run()
+    // Neither kind of spot check, a probe nor an unfinished plan can replace the last sweep.
+    const excluded = [
+      sweep('2026-07-23T00:00:00.000Z', 'probe'),
+      sweep('2026-07-24T00:00:00.000Z', 'manual', { queries: ['solar estimate software'] }),
+      sweep('2026-07-25T00:00:00.000Z', 'manual', {
+        measurementScope: { groups: [], targets: ['solar'], queries: [], resolvedTargets: ['solar'] },
+      }),
+      sweep('2026-07-26T00:00:00.000Z', 'manual', {
+        measurementManifest: { schemaVersion: 1, expectedSlots: [
+          { executionId: 'estimate', provider: 'openai', queryText: 'solar estimate software', context: null },
+        ] },
+      }),
+    ]
+    ctx.db.insert(querySnapshots).values(excluded.map(id => answer(id, 'gemini', 'cited', 'used', true))).run()
 
     const body = await getEvidence(90)
 
