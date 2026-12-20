@@ -57,6 +57,7 @@ export async function repairStoredPaths(
 ): Promise<NormalizedPathsBackfillResult> {
   const table = tables[name]
   const pageSize = opts?.pageSize ?? PATH_REPAIR_PAGE_SIZE
+  if (!Number.isSafeInteger(pageSize) || pageSize <= 0) throw new RangeError('Repair page size must be a positive safe integer')
   // Unary `+` keeps SQLite walking the id index for a project-scoped pass,
   // filtering as it goes, instead of sorting the project's rows for every page.
   const eligible = eligibility(name)
@@ -89,6 +90,11 @@ export async function repairStoredPaths(
     })
     if (changes.length > 0) {
       const written = db.transaction((tx) => {
+        // A newer host can finish a different normalization between pages.
+        // Read its marker in the same SQLite snapshot as the guarded writes.
+        const completed = tx.select({ version: dataRepairCompletions.version }).from(dataRepairCompletions)
+          .where(eq(dataRepairCompletions.name, name)).get()
+        if (completed && completed.version > URL_PATH_NORMALIZATION_VERSION) return 0
         let written = 0
         for (const { row, next } of changes) {
           // A concurrent sync may replace or repair a row after the page read.

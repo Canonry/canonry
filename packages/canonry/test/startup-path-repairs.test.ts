@@ -181,8 +181,9 @@ describe('durable startup path repairs', () => {
     expect(marker(TRAFFIC_REPAIR)?.version).toBe(contracts.URL_PATH_NORMALIZATION_VERSION)
   })
 
-  it('preserves a newer completion written while an older repair is in progress', async () => {
+  it('preserves a newer completion and its page keys during an older repair', async () => {
     seed('traffic', 'legacy')
+    db.update(gaTrafficSnapshots).set({ landingPageNormalized: '/future-key' }).run()
     const newer = { name: TRAFFIC_REPAIR, version: contracts.URL_PATH_NORMALIZATION_VERSION + 1, completedAt: NOW }
     const writer = createClient(databasePath)
     const originalNormalize = contracts.normalizeUrlPath
@@ -191,7 +192,8 @@ describe('durable startup path repairs', () => {
       return originalNormalize(value)
     })
     try {
-      expect(await repairNormalizedPathsOnStartup(db)).toEqual({ examined: 1, updated: 1, unchanged: 0 })
+      expect(await repairNormalizedPathsOnStartup(db)).toEqual({ examined: 1, updated: 0, unchanged: 1 })
+      expect(normalized('traffic', 'legacy')).toBe('/future-key')
       expect(marker(TRAFFIC_REPAIR)).toEqual(newer)
     } finally {
       normalize.mockRestore()
