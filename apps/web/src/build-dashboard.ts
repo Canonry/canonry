@@ -27,6 +27,7 @@ import type {
   SettingsVm,
 } from './view-models.js'
 import { mapInsightDtosToVms } from './mappers/insight-mapper.js'
+import { addEvidenceAnswer, type EvidenceSlot } from './lib/evidence-slot.js'
 import { mentionDisplayStatus, mentionDisplayTransition } from './lib/mention-display-status.js'
 import { formatSweepInstant } from './lib/format-helpers.js'
 
@@ -196,12 +197,13 @@ export function buildEvidenceFromTimeline(
     // Snapshots are optional on `RunDetailDto` (a queued/running run has none).
     // Default to [] when missing so the rest of the logic sees a homogeneous array.
     const allSnapshots = latestRunDetails.flatMap(r => r.snapshots ?? [])
-    type SnapshotItem = NonNullable<ApiRunDetail['snapshots']>[number]
-    const snapshotsByKey = new Map<string, SnapshotItem>()
+    const snapshotsByKey = new Map<string, EvidenceSlot>()
+    const slotKey = (query: string, provider: string, location?: string | null) =>
+      JSON.stringify([query, provider, location ?? null])
     for (const snap of allSnapshots) {
       if (snap.query) {
-        const key = `${snap.query}::${snap.provider}::${snap.location ?? ''}`
-        snapshotsByKey.set(key, snap)
+        const key = slotKey(snap.query, snap.provider, snap.location)
+        snapshotsByKey.set(key, addEvidenceAnswer(snapshotsByKey.get(key), snap))
       }
     }
 
@@ -245,14 +247,14 @@ export function buildEvidenceFromTimeline(
         // history, emit a single synthetic fallback row so the badge
         // still appears without multiplying it N× across locations.
         const locationsWithSnap = [...locationsInLatestRun]
-          .filter(loc => snapshotsByKey.has(`${entry.query}::${provider}::${loc ?? ''}`))
+          .filter(loc => snapshotsByKey.has(slotKey(entry.query, provider, loc)))
         const hasHistory = scope === 'history' && (entry.providerRuns?.[provider]?.length ?? 0) > 0
         const rowLocations: (string | null)[] = locationsWithSnap.length > 0
           ? locationsWithSnap
           : (hasHistory ? [null] : [])
         for (const location of rowLocations) {
-          const locKey = location ?? ''
-          const snap = snapshotsByKey.get(`${entry.query}::${provider}::${locKey}`)
+          const slot = snapshotsByKey.get(slotKey(entry.query, provider, location))
+          const snap = slot?.answer
 
           // Prefer provider-level history for continuity across model changes;
           // fall back to model-scoped history. Filter to this loop's
@@ -298,7 +300,7 @@ export function buildEvidenceFromTimeline(
           const effectiveTransition = stateHistory
             ? stateHistory.at(-1)!.transition
             : ownStateOnly
-              ? steadyCitationState(snap.citationState)
+              ? steadyCitationState(slot?.citationState)
               : transition
           // A rescore can leave the timeline one assessment behind the saved answer.
           // Never borrow a signal from another check, provider or location.
@@ -318,10 +320,10 @@ export function buildEvidenceFromTimeline(
           const latestProviderState = effectiveHistory?.at(-1)?.citationState
           // An answer without sources is never lost or new: its citation was not measured.
           const snapState: CitationState = snap
-            ? snap.citationState === CitationStates['not-measured'] ? 'not-measured'
+            ? slot?.citationState === CitationStates['not-measured'] ? 'not-measured'
               : effectiveTransition === 'lost' ? 'lost'
               : effectiveTransition === 'emerging' ? 'emerging'
-              : steadyCitationState(snap.citationState)
+              : steadyCitationState(slot?.citationState)
             : steadyCitationState(latestProviderState)
           const streak = stateHistory
             ? computeStreak(stateHistory)
@@ -350,7 +352,7 @@ export function buildEvidenceFromTimeline(
           // snapshot still supplies the latest signal and the openable answer.
           if (scope === 'latest' && snap && !runHistory.length) {
             runHistory.push({
-              runId: snap.runId, location, model, citationState: snap.citationState,
+              runId: snap.runId, location, model, citationState: slot!.citationState,
               createdAt: latestRunDetails.find(run => run.id === snap.runId)?.createdAt ?? snap.createdAt,
               ...assessment,
             })

@@ -115,6 +115,7 @@ test('a rescore updates the open check for the selected engine', async () => {
   let rescored = false
   onTestFinished(mockFetch(() => jsonResponse({ snapshots: [
     { ...answer, provider: 'openai', answerText: 'Another engine names Citypoint Dental.' },
+    ...(!rescored ? [{ ...answer, answerMentioned: false, answerText: 'Other spelling of the merged query.' }] : []),
     { ...answer, answerMentioned: !rescored },
   ] })))
   const refresh = renderDrawer({ ...row, runHistory: [first, old, latest] })

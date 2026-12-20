@@ -5,6 +5,7 @@ import { Search, X } from 'lucide-react'
 import { brandKeyFromText, CitationStates, effectiveDomains, MentionStates, MentionTransitions, normalizeProjectDomain, VisibilityStates, type MentionIdentity, type MentionState } from '@canonry/canonry-contracts'
 
 import { findEvidenceForModal } from '../../lib/project-evidence.js'
+import { addEvidenceAnswer, type EvidenceSlot } from '../../lib/evidence-slot.js'
 import { mentionDisplayStatus, mentionDisplayTransition, type MentionDisplayStatus } from '../../lib/mention-display-status.js'
 import { useProjectDashboard } from '../../queries/use-project-dashboard.js'
 import { Button } from '../ui/button.js'
@@ -123,7 +124,13 @@ function checkKey(run: RunHistoryPoint) {
 
 async function fetchAnswer(runId: string, query: string, provider: string, location: string | null) {
   const { snapshots } = await fetchRunDetail(runId)
-  return snapshots?.find(s => s.query === query && s.provider === provider && (s.location ?? null) === location) ?? null
+  let slot: EvidenceSlot | undefined
+  for (const answer of snapshots ?? []) {
+    if (answer.query === query && answer.provider === provider && (answer.location ?? null) === location) {
+      slot = addEvidenceAnswer(slot, answer)
+    }
+  }
+  return slot?.answer ?? null
 }
 
 function historicalDisplay(run: RunHistoryPoint, provider: string, snap: ApiSnapshot | null | undefined, failed: boolean): EvidenceDisplayData {

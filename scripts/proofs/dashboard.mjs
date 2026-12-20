@@ -162,6 +162,11 @@ export const dashboardRules = [
     'outcome >= 0',
     'outcome <= 2',
   ], { strings: ['QueryClass'] }),
+  rule('lib/evidence-slot.ts', 'preferIncomingAnswer', [
+    'previous === "mentioned" ==> !outcome',
+    'previous !== "mentioned" && incoming === "mentioned" ==> outcome',
+    'incoming !== "mentioned" ==> (outcome === (incoming === "not-mentioned" && previous !== "mentioned" && previous !== "not-mentioned"))',
+  ], { strings: ['MentionDisplayStatus'], bindings: { MentionStates } }),
   rule('lib/mention-display-status.ts', 'mentionDisplayStatus', [
     'input.answerMentioned === true ==> outcome === "mentioned"',
     'input.answerMentioned === false ==> outcome === "not-mentioned"',

@@ -1602,12 +1602,18 @@ test('evidence rows label a lost mention and a lost citation apart, from each ro
       { query: queries[1]!, runs: lostCitation, providerRuns: { openai: lostCitation }, modelRuns: {} },
       { query: queries[2]!, runs: keptInLatest, providerRuns: { openai: keptInLatest }, modelRuns: {} },
     ],
-    latestRunDetails: [{ ...latest, snapshots: [answer(0, 'openai', false, false), answer(0, 'gemini', false, false), answer(1, 'openai', false, false), answer(2, 'openai', true, true)] }],
+    latestRunDetails: [{ ...latest, snapshots: [
+      answer(0, 'openai', false, false), answer(0, 'gemini', false, false), answer(1, 'openai', false, false),
+      // Merged spellings can leave two answers in one slot. One mentions, the other cites.
+      { ...answer(2, 'openai', true, false), id: 'mention', answerText: 'Acme Roofing.' },
+      { ...answer(2, 'openai', false, true), id: 'citation', answerText: 'See these contractors.' },
+    ] }],
     previousRunDetails: [],
   }
 
   // Three rows lost one signal each, and only their own check counts.
   const rows = buildProjectCommandCenter(data).visibilityEvidence
+  expect(rows.at(-1)).toMatchObject({ sourceSnapshotId: 'mention', answerSnippet: 'Acme Roofing.', citationState: 'cited' })
   expect(rows.at(-1)!.runHistory.map(point => point.answerMentioned)).toEqual([true, true, false])
   expect(rows.map(row => [row.query, row.provider, row.citationState, row.visibilityChangeLabel])).toEqual([
     ['best polyurea roof coating', 'gemini', 'not-cited', 'Lost since the previous check'],
