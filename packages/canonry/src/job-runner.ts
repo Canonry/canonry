@@ -517,7 +517,11 @@ function resolvePlanExecution(
   run: RunState,
   projectQueries: readonly typeof queries.$inferSelect[],
 ): PlanExecution | null {
-  if (!run.measurementPlanVersionId || !run.measurementManifest) return null
+  if (run.measurementPlanVersionId === null && run.measurementManifest === null) return null
+  // Never spend against the current project basket for a damaged frozen run.
+  if (run.measurementPlanVersionId === null || run.measurementManifest === null) {
+    throw new Error('MEASUREMENT_PLAN_INCOMPLETE: missing run revision or manifest')
+  }
   const manifest = parseMeasurementRunManifestV1(run.measurementManifest)
   const queryIdByText = new Map<string, string>()
   for (const row of projectQueries) {

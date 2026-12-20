@@ -344,7 +344,18 @@ describe('expected slots that never ran', () => {
     expect(env.db.select().from(runs).where(eq(runs.id, env.runId)).get()!.status).toBe('failed')
   })
 
-  test('a complete plan run is still completed', async () => {
+  test('dispatches a plan only with both its revision and its frozen manifest', async () => {
+    for (const damage of [{ measurementManifest: null }, { measurementPlanVersionId: null }]) {
+      const broken = buildEnv()
+      broken.db.update(runs).set(damage).where(eq(runs.id, broken.runId)).run()
+      const attempted: RecordedCall[] = []
+      await new JobRunner(broken.db, registryFor(attempted, [{ name: 'openai' }])).executeRun(broken.runId, broken.projectId)
+      expect(attempted).toEqual([])
+      expect(broken.db.select().from(runs).where(eq(runs.id, broken.runId)).get()).toMatchObject({
+        status: 'failed', error: 'MEASUREMENT_PLAN_INCOMPLETE: missing run revision or manifest',
+      })
+    }
+
     const env = buildEnv({ providers: ['openai'] })
     const calls: RecordedCall[] = []
 
