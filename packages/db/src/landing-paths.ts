@@ -1,5 +1,5 @@
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises'
-import { and, asc, desc, eq, gt, isNull, lt, lte, notInArray, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, inArray, isNull, lt, lte, notInArray, sql } from 'drizzle-orm'
 import {
   gaLeadAttributionScopeSchema, normalizeUrlPath, URL_PATH_NORMALIZATION_VERSION,
   WEB_ANALYTICS_OTHER_LANDING_PAGES, WEB_ANALYTICS_UNKNOWN_LANDING_PAGE,
@@ -90,10 +90,11 @@ export async function repairStoredPaths(
     })
     if (changes.length > 0) {
       const written = db.transaction((tx) => {
-        // A newer host can finish a different normalization between pages.
+        // A newer host can start a different normalization between pages.
         // Read its marker in the same SQLite snapshot as the guarded writes.
         const completed = tx.select({ version: dataRepairCompletions.version }).from(dataRepairCompletions)
-          .where(eq(dataRepairCompletions.name, name)).get()
+          .where(inArray(dataRepairCompletions.name, [name, `${name}:started`]))
+          .orderBy(desc(dataRepairCompletions.version)).get()
         if (completed && completed.version > URL_PATH_NORMALIZATION_VERSION) return 0
         let written = 0
         for (const { row, next } of changes) {
@@ -132,6 +133,16 @@ export async function repairLandingPathsOnStartup(
   const completed = db.select({ version: dataRepairCompletions.version }).from(dataRepairCompletions)
     .where(eq(dataRepairCompletions.name, name)).get()
   if (completed && completed.version >= URL_PATH_NORMALIZATION_VERSION) return null
+
+  // Reserve this version before reading the first page. A crashed newer
+  // repair must still fence older writers until its own version retries.
+  const started = { version: URL_PATH_NORMALIZATION_VERSION, completedAt: new Date().toISOString() }
+  const reserved = db.insert(dataRepairCompletions).values({ name: `${name}:started`, ...started }).onConflictDoUpdate({
+    target: dataRepairCompletions.name,
+    set: started,
+    setWhere: lte(dataRepairCompletions.version, URL_PATH_NORMALIZATION_VERSION),
+  }).run()
+  if (reserved.changes === 0) return null
 
   // Pages commit separately. A crash or failed completion write leaves this
   // version pending, so the next startup can safely repeat the idempotent pass.

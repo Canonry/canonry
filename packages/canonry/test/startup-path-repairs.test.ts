@@ -169,6 +169,7 @@ describe('durable startup path repairs', () => {
   it('retries after a failed completion write even when the data repair already committed', async () => {
     seed('traffic', 'legacy')
     db.run(sql`CREATE TRIGGER reject_repair_completion BEFORE INSERT ON data_repair_completions
+      WHEN NEW.name = 'ga-traffic-paths'
       BEGIN SELECT RAISE(ABORT, 'completion write failed'); END`)
 
     await expect(repairNormalizedPathsOnStartup(db)).rejects.toThrow('completion write failed')
@@ -181,20 +182,22 @@ describe('durable startup path repairs', () => {
     expect(marker(TRAFFIC_REPAIR)?.version).toBe(contracts.URL_PATH_NORMALIZATION_VERSION)
   })
 
-  it('preserves a newer completion and its page keys during an older repair', async () => {
+  it('protects a newer repair’s keys even before its completion', async () => {
     seed('traffic', 'legacy')
     db.update(gaTrafficSnapshots).set({ landingPageNormalized: '/future-key' }).run()
-    const newer = { name: TRAFFIC_REPAIR, version: contracts.URL_PATH_NORMALIZATION_VERSION + 1, completedAt: NOW }
+    const newer = { name: TRAFFIC_REPAIR + ':started', version: contracts.URL_PATH_NORMALIZATION_VERSION + 1, completedAt: NOW }
     const writer = createClient(databasePath)
     const originalNormalize = contracts.normalizeUrlPath
     const normalize = vi.spyOn(contracts, 'normalizeUrlPath').mockImplementation(value => {
-      writer.insert(dataRepairCompletions).values(newer).run()
+      writer.update(dataRepairCompletions).set(newer).where(eq(dataRepairCompletions.name, newer.name)).run()
       return originalNormalize(value)
     })
     try {
       expect(await repairNormalizedPathsOnStartup(db)).toEqual({ examined: 1, updated: 0, unchanged: 1 })
       expect(normalized('traffic', 'legacy')).toBe('/future-key')
-      expect(marker(TRAFFIC_REPAIR)).toEqual(newer)
+      expect(marker(TRAFFIC_REPAIR)).toBeUndefined()
+      expect(marker(newer.name)).toEqual(newer)
+      expect(await repairNormalizedPathsOnStartup(db)).toBeNull()
     } finally {
       normalize.mockRestore()
       writer.$client.close()

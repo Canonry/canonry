@@ -181,8 +181,9 @@ version. Version 2 preserves punctuation in query values, drops empty separators
 recognizes escaped and mixed-case tracking keys and collapses slash-only paths
 and root index files. Version 3 keeps balanced parentheses in slugs.
 Version 4 limits pasted HTML space cleanup to the part before the query.
-Each page checks the table version inside its write transaction so an older
-host cannot overwrite keys after a newer version completes. The repair
+Before reading a table, startup records its highest started version separately
+from completion. Each page checks both versions in its write transaction.
+An older host cannot overwrite keys while a newer repair runs or awaits retry. The repair
 updates only the derived key, leaving raw URLs,
 session counts, channel-only leads and analytics buckets untouched. A failed or
 conflicting pass resumes from the stored rows at the next startup.
