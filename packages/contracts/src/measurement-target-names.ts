@@ -1,16 +1,24 @@
 import { MIN_DOMAIN_BRAND_KEY_LENGTH, usableBrandAliases } from './answer-visibility.js'
-import { brandKeyFromText, compileBrandAliases, matcherMatchesText } from './brand-matching.js'
+import { brandKeyFromText, compatibilityWordRuns, compileBrandAliases, matcherMatchesText } from './brand-matching.js'
 
 /**
  * A Property name as Advanced Measurement reads it: NFKC, lowercased, split into
- * runs of letters and digits. The report's mention matcher and the publish check
- * on qualified names both tokenize through this, so an editor that warns about a
+ * runs of letters and digits, with a raised mark after a word set apart as a
+ * word of its own (`Harbor Point™` is `harbor`, `point`, `tm`), as competitor
+ * names are read. The report's mention matcher and the publish check on
+ * qualified names both tokenize through this, so an editor that warns about a
  * name and the engine that matches it cannot disagree about its words.
  */
 export function measurementNameWords(value: string): string[] {
-  // Unicode's default lowercasing is locale-independent and matches the en
-  // mapping used here; avoid invoking locale resolution for every answer.
-  return value.normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
+  return compatibilityWordRuns(value).words
+}
+
+/**
+ * `measurementNameWords`, with the words a raised mark wrote. A match never
+ * begins on one: `Bayside¹ harbor` is not the Property `1 Harbor`.
+ */
+export function measurementNameWordList(value: string): { words: string[]; raised: ReadonlySet<number> } {
+  return compatibilityWordRuns(value)
 }
 
 /** The exact token identity two Property names are compared by. */

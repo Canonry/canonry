@@ -242,6 +242,28 @@ function wordListOfNormalized(normalized: string): { words: string[]; raised: Re
 }
 
 /**
+ * A text's runs of letters and digits as Advanced Measurement reads a
+ * Property name (`measurementNameWords`): NFKC with each raised word set
+ * apart, exactly as brand matching sets it (`compatibilityForm`), then
+ * lowercased, with no accent fold and no word segmenter. `raised` holds
+ * the runs a raised mark wrote (`tm` in `Acme™`); a match never begins on
+ * one.
+ */
+export function compatibilityWordRuns(value: string): { words: string[]; raised: ReadonlySet<number> } {
+  // Unicode's default lowercasing is locale-independent and matches the en
+  // mapping brand matching uses; avoid invoking locale resolution per answer.
+  const lower = compatibilityForm(value).toLowerCase()
+  if (!lower.includes(RAISED_WORD)) return { words: lower.match(WORD_RUNS) ?? [], raised: NO_RAISED_WORDS }
+  const words: string[] = []
+  const raised = new Set<number>()
+  for (const match of lower.matchAll(WORD_RUNS)) {
+    if (lower[match.index - 1] === RAISED_WORD) raised.add(words.length)
+    words.push(match[0])
+  }
+  return { words, raised }
+}
+
+/**
  * Unicode-aware word tokens for brand identity matching. Compatibility
  * normalization folds presentation variants without changing spelling.
  */

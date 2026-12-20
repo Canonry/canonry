@@ -15,6 +15,8 @@ describe('measurementNameWords', () => {
     // NFKC folds the fullwidth digit, so a pasted name keys like a typed one.
     expect(measurementNameKey('Harbor House ２')).toBe(measurementNameKey('harbor house 2'))
     expect(measurementNameWords('  ')).toEqual([])
+    // A raised mark after a word is a word of its own, as competitor names read it.
+    expect(measurementNameWords('Harbor Point™')).toEqual(['harbor', 'point', 'tm'])
   })
 })
 
@@ -22,6 +24,8 @@ describe('qualifiedNameIncludesName', () => {
   it('accepts a stored name as whole words plus at least one more word', () => {
     expect(qualifiedNameIncludesName('Elm Court Larkfield', ['Elm Court'])).toBe(true)
     expect(qualifiedNameIncludesName('The Elm Court on Main', ['Elm Court'])).toBe(true)
+    // The matcher finds `Elm Court` in `Elm Court™ Larkfield`, so publishing accepts it.
+    expect(qualifiedNameIncludesName('Elm Court™ Larkfield', ['Elm Court'])).toBe(true)
   })
 
   it('refuses the bare name, a partial word, and a phrase with no stored name in it', () => {

@@ -59,6 +59,27 @@ describe('property mentions read the answer prose, not its citations', () => {
     expect(overview.brandPresence).toEqual({ numerator: 1, denominator: 2, rate: 0.5 })
   })
 
+  it('reads a raised mark after a name as a word of its own, and never starts a name on it', () => {
+    const input = fixture()
+    // A Property, and a brand name, whose first word a footnote can write.
+    input.targets[1]!.aliases = ['1 Harbor']
+    input.projectBrandNames = ['Northstar', '1 Harbor']
+    // The trademark signs name the Property and the brand, as they name a competitor.
+    input.observations[0]!.answerText = 'Harbor Point™ charges $350 per pet, and Northstar™ manages it.'
+    // The footnote's `1` and "harbor" are not 1 Harbor.
+    input.observations[1]!.answerText = 'Bayside¹ harbor views come with every lease.'
+
+    expect(buildMeasurementEvidence(input).answers.map(row => [row.usageEdgeId, row.mentioned])).toEqual([
+      ['edge-harbor', true],
+      ['edge-loft', false],
+    ])
+    expect(buildMeasurementOverview(input).brandPresence).toEqual({ numerator: 1, denominator: 2, rate: 0.5 })
+    // Control: the same name written as words of their own is a mention.
+    input.observations[1]!.answerText = 'Bayside and 1 Harbor views come with every lease.'
+    expect(buildMeasurementEvidence(input).answers[1]).toMatchObject({ usageEdgeId: 'edge-loft', mentioned: true })
+    expect(buildMeasurementOverview(input).brandPresence).toEqual({ numerator: 2, denominator: 2, rate: 1 })
+  })
+
   it('counts group share of voice from the prose, never from a competitor or project chip', () => {
     const input = fixture()
     input.groups[0]!.competitors = [{ domain: 'rivalhomes.example', aliases: ['Rival Homes'] }]

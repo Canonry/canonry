@@ -7,7 +7,7 @@
  * prevents a read from mutating or re-fetching evidence.
  */
 
-import { answerProseForMentions, escapeRegExp, measurementNameKey, measurementNameWords, MentionIdentities, normalizeIdentityText, normalizeMeasurementHost, rateOverChecked, rateOverCheckedAnswers, compareText, sortedUnique, type MentionIdentity } from '@canonry/canonry-contracts'
+import { answerProseForMentions, escapeRegExp, measurementNameKey, measurementNameWordList, measurementNameWords, MentionIdentities, normalizeIdentityText, normalizeMeasurementHost, rateOverChecked, rateOverCheckedAnswers, compareText, sortedUnique, type MentionIdentity } from '@canonry/canonry-contracts'
 
 export type MeasurementAttributionClass =
   | 'assigned'
@@ -605,6 +605,11 @@ export function normalizeMeasurementLocation(value: string | null): string | nul
 /** Shared with the Property name editor, so its warnings read the words this matcher reads. */
 const words = measurementNameWords
 
+/** A text's words with the ones a raised mark wrote (`tm` in `Harbor Point™`), where no match begins. */
+type TextWords = ReturnType<typeof measurementNameWordList>
+
+const NO_TEXT_WORDS: TextWords = { words: [], raised: new Set() }
+
 /** The exact token identity used when deciding whether two Target aliases are ambiguous. */
 export function measurementMentionAliasKey(value: string): string {
   return measurementNameKey(value)
@@ -620,9 +625,10 @@ function aliasMatchesAt(textWords: readonly string[], aliasWords: readonly strin
 
 /** `prose` is an answer's `answerProseForMentions` text, never the raw answer. */
 function containsAnyAlias(prose: string, aliases: readonly string[]): boolean {
-  const textWords = words(prose)
+  const { words: textWords, raised } = measurementNameWordList(prose)
   const candidates = aliases.map(words).filter(alias => alias.length > 0)
   for (let start = 0; start < textWords.length; start++) {
+    if (raised.has(start)) continue
     if (candidates.some(alias => aliasMatchesAt(textWords, alias, start))) return true
   }
   return false
@@ -652,15 +658,15 @@ function indexMentionAliases(aliases: readonly MentionAlias[]): ReadonlyMap<stri
 function mentionedTargetsForAliases(
   answerText: string | null,
   aliases: ReadonlyMap<string, readonly MentionAlias[]>,
-  preparedWords?: readonly string[],
+  prepared?: TextWords,
 ): { mentioned: Set<string>; unknown: Set<string> } {
   const result = new Set<string>()
   const unknown = new Set<string>()
   if (answerText === null) return { mentioned: result, unknown }
-  const textWords = preparedWords ?? words(answerText)
+  const { words: textWords, raised } = prepared ?? measurementNameWordList(answerText)
 
   for (let start = 0; start < textWords.length;) {
-    const matches = (aliases.get(textWords[start]!) ?? []).filter(alias => aliasMatchesAt(textWords, alias.words, start))
+    const matches = raised.has(start) ? [] : (aliases.get(textWords[start]!) ?? []).filter(alias => aliasMatchesAt(textWords, alias.words, start))
     if (matches.length === 0) {
       start++
       continue
@@ -734,14 +740,14 @@ function resolveMentionIdentity(
   queryNamed: ReadonlySet<string> = NO_TARGETS,
   wrongSubjectTargetIds: ReadonlySet<string> = NO_TARGETS,
 ): { mentioned: Set<string>; unknown: Set<string>; wrongSubject: Set<string> } {
-  const textWords = text === null ? [] : words(text)
+  const textWords = text === null ? NO_TEXT_WORDS : measurementNameWordList(text)
   const state = { ...mentionedTargetsForAliases(text, aliases, textWords), wrongSubject: new Set<string>() }
   if (text === null) return state
   for (const targetId of wrongSubjectTargetIds) {
     if (!state.mentioned.delete(targetId) && !state.unknown.delete(targetId)) continue
     state.wrongSubject.add(targetId)
   }
-  const normalized = textWords.join(' ')
+  const normalized = textWords.words.join(' ')
   for (const target of targets) {
     if (!state.mentioned.has(target.id)) continue
     // A clarification question ("which Harbor Point do you mean?") repeats a
