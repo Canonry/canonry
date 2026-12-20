@@ -2,6 +2,7 @@ import crypto from 'node:crypto'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { eq, and, asc, desc, gt, gte, lt, lte, ne, inArray, or, isNull, isNotNull, sql } from 'drizzle-orm'
 import {
+  integerInput,
   ADS_WRITE_SCOPE,
   AdsActivationEntityTypes,
   AdsAdGroupBillingEventTypes,
@@ -2488,7 +2489,7 @@ export async function adsRoutes(app: FastifyInstance, opts: AdsRoutesOptions): P
     const project = resolveProject(app.db, request.params.name)
     const parsed = adsGeoSearchQuerySchema.safeParse({
       q: request.query.q,
-      limit: request.query.limit === undefined ? undefined : Number(request.query.limit),
+      limit: integerInput(request.query.limit),
     })
     if (!parsed.success) {
       throw validationError('Invalid ads geo search query', { issues: parsed.error.issues })

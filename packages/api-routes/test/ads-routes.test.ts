@@ -677,10 +677,14 @@ describe('ads routes', () => {
       integrityDecision: 'allowed',
     })
 
-    const geo = await ctx.app.inject({
+    const search = (limit: string) => ctx.app.inject({
       method: 'GET',
-      url: '/projects/acme/ads/geo/search?q=San%20Francisco&limit=7',
+      url: '/projects/acme/ads/geo/search?q=San%20Francisco&limit=' + limit,
     })
+    const invalid = await search('7.0000000000000001')
+    expect(invalid.statusCode).toBe(400)
+    expect(invalid.json().error.code).toBe('VALIDATION_ERROR')
+    const geo = await search('7')
     expect(geo.statusCode).toBe(200)
     expect(JSON.parse(geo.body)).toMatchObject({
       count: 1,
