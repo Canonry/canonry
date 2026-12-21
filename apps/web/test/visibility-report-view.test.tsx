@@ -121,11 +121,12 @@ describe('shared production visibility view', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Filters' }))
     expect(container.querySelector('.visibility-scope-trigger')).toBeNull()
     expect(screen.queryByRole('searchbox', { name: 'Search scopes' })).toBeNull()
-    expect(within(toolbar).getAllByRole('combobox').map(control => control.getAttribute('aria-label'))).toEqual(['Query type'])
+    expect(within(toolbar).queryAllByRole('combobox')).toEqual([])
+    expect(within(toolbar).getByRole('radiogroup', { name: 'Query type' })).toBeTruthy()
     const filters = screen.getByRole('group', { name: 'Visibility filters' })
     expect(filters.hasAttribute('data-has-scope')).toBe(false)
     expect(within(filters).getAllByRole('combobox').map(control => (control as HTMLSelectElement).labels[0]?.textContent)).toEqual(['Answer engine', 'Requested search location', 'AI model', 'Results from'])
-    expect(within(screen.getByRole('region', { name: 'AI visibility results' })).queryAllByRole('combobox')).toEqual([])
+    expect(within(screen.getByRole('region', { name: 'AI visibility results' })).queryAllByRole('combobox').map(control => control.getAttribute('aria-label'))).toEqual(['Report period'])
   })
 
   it('recovers a retired group link without changing query class, engine, or unrelated URL state', async () => {

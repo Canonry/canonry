@@ -1047,7 +1047,7 @@ test('a v2 whole-site report has a single scope picker and no legacy metrics or 
   expect(html).toContain('all-market-rival.example')
   expect(html).toContain('All markets')
   const you = doc.querySelector('.av-grid[aria-label="Competitors over time"] tbody tr')!
-  expect(you.querySelectorAll('td')[3]!.textContent).toBe('2 of 8citypoint.example cited (any page)')
+  expect(you.querySelectorAll('td')[2]!.textContent).toBe('2 of 8citypoint.example cited (any page)')
   expect(html).not.toContain('Republish setup')
   expect(html).not.toContain('Competitor gaps')
 })

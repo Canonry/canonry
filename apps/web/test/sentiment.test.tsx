@@ -790,7 +790,7 @@ describe('sentiment bars', () => {
       expect(title.querySelector('button')).toBeNull()
       const legend = document.querySelector<HTMLElement>('.sentiment-legend')!
       expect(legend.getAttribute('aria-hidden')).toBe('true')
-      expect([...legend.querySelectorAll('li')].map(item => item.textContent)).toEqual(['Favorable', 'Mixed', 'Unfavorable'])
+      expect([...legend.querySelectorAll('li')].map(item => item.textContent)).toEqual(['Favorable · 9', 'Mixed · 7', 'Unfavorable · 0'])
       expect(bar.getAttribute('tabindex')).toBeNull()
       expect(bar.querySelector('button, a, [tabindex], summary')).toBeNull()
       const header = document.querySelector<HTMLElement>('.sentiment-headlines-columns')!

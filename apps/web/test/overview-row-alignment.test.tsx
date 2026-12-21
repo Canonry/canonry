@@ -1,5 +1,5 @@
 import { aggregateSentiment, RunKinds, RunStatuses } from '@canonry/canonry-contracts'
-import { expect, onTestFinished, test } from 'vitest'
+import { beforeAll, expect, onTestFinished, test } from 'vitest'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'
@@ -10,7 +10,7 @@ import { AccountProvider } from '../src/contexts/account-context.js'
 import { DashboardProvider } from '../src/contexts/dashboard-context.js'
 import { createDashboardFixture } from '../src/mock-data.js'
 import { createAppRouter } from '../src/router/router.js'
-import { preloadAllLazyRoutes } from '../src/router/routes.js'
+import { preloadShellDetails } from '../src/App.js'
 import { jsonResponse, mockFetch } from './mock-fetch.js'
 import { pinClockIn2026 } from './date-display.js'
 
@@ -26,7 +26,7 @@ import { pinClockIn2026 } from './date-display.js'
 // structural DOM assertion, not a browser layout test.
 
 beforeAll(async () => {
-  await preloadAllLazyRoutes()
+  await preloadShellDetails()
 })
 
 async function renderPage(

@@ -127,7 +127,7 @@ test('connected Search Console places help beside the headings, including the ex
     expect(screen.getByRole('button', { name: phrase })).not.toBeNull()
   }
   for (const heading of ['Search performance', ...MOVED.map((m) => m.heading)]) {
-    if (heading !== 'Search performance') fireEvent.click(screen.getByRole('tab', { name: heading }))
+    fireEvent.click(screen.getByRole('tab', { name: heading === 'Search performance' ? 'Performance' : heading }))
     const el = screen.getByRole('heading', { name: heading })
     // Exact match: a nested trigger folds its aria-label into the name, so the
     // heading would read as the heading PLUS a paragraph of help text.

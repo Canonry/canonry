@@ -101,7 +101,7 @@ test('connected mount reads the stored sitemap list, never Google live', async (
 })
 
 test('the last Search Console row remains reachable when just one row spills onto a second page', async () => {
-  const rows = Array.from({ length: 26 }, (_, i) => ({
+  const rows = Array.from({ length: 11 }, (_, i) => ({
     date: '2026-11-02', query: `roof repair district ${i + 1}`, page: 'https://example.com/guide',
     clicks: 20, impressions: 500, ctr: 0.04, position: 6,
   }))
@@ -113,11 +113,11 @@ test('the last Search Console row remains reachable when just one row spills ont
     return jsonResponse({ rows: rows.slice(offset, offset + limit), totalMatching: rows.length, truncated: offset + limit < rows.length, latestAvailableDate: '2026-11-02' })
   } })
 
-  await screen.findByText('roof repair district 25')
-  expect(screen.queryByText('roof repair district 26')).toBeNull()
+  await screen.findByText('roof repair district 10')
+  expect(screen.queryByText('roof repair district 11')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Next' }))
-  await screen.findByText('roof repair district 26')
-  expect(pages).toEqual([[0, 25], [25, 25]])
+  await screen.findByText('roof repair district 11')
+  expect(pages).toEqual([[0, 10], [10, 10]])
   expect((screen.getByRole('button', { name: 'Next' }) as HTMLButtonElement).disabled).toBe(true)
 })
 

@@ -1016,7 +1016,8 @@ describe('Property answer evidence', () => {
     const local = answerFor(evidence, 'hotels near the pier')
     for (const row of [incomplete, local]) {
       expect(within(row).queryByText('Not cited')).toBeNull()
-      expect(within(row).getByText('Not measured')).toBeTruthy()
+      // Both the Cited badge and the Sources count cell report "Not measured" when cited is null.
+      expect(within(row).getAllByText('Not measured')).toHaveLength(2)
     }
     expect(within(incomplete).getByText('Sources were not fully captured')).toBeTruthy()
     expect(within(incomplete).queryByText('The engine returns no sources')).toBeNull()
