@@ -180,8 +180,9 @@ lemma AliasAutoPair(x: AliasFresh, y: AliasFresh, xs: seq<AliasFresh>)
 
 // The same reader walks all accepted aliases. For any spelling of an identity,
 // no complete-word match can credit a conflicting non-wordsOnly identity, and
-// a wordsOnly short domain label can never be spelled by an accepted curated
-// alias of length >=3. Short and wordsOnly exceptions stay with AliasShort.
+// an accepted curated alias of length >=3 can never be read in any spelling of
+// a conflicting identity (including wordsOnly domain labels). Short and
+// wordsOnly exceptions stay with AliasShort.
 lemma AliasIsolation(a: AliasKey, b: AliasName, idx: int, owner: AliasKey, explicit: bool,
                      rows: seq<AliasRow>, pins: seq<AliasPin>, project: seq<AliasName>,
                      ws: seq<AliasKey>, cap: nat,

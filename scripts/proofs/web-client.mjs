@@ -225,7 +225,6 @@ function fields(node, selection = false) {
 // specific query and body fields. '*' denotes the whole selection argument.
 const projected = {
   fetchTimeline: ['query', 'location', 'limit'],
-  setQueries: ['body', 'queries'],
   appendQueries: ['body', 'queries'],
   removeQueries: ['body', 'queries'],
   generateQueries: ['body', 'provider', 'count'],
