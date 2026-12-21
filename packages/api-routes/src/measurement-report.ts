@@ -710,6 +710,22 @@ function identityAmbiguityPatterns(aliases: readonly string[]) {
   }
 }
 
+type IdentityPatterns = ReturnType<typeof identityAmbiguityPatterns>
+
+/**
+ * Each Property's identity patterns, built the first time an answer names
+ * it. Only a named Property's patterns are read, and a large portfolio's
+ * patterns cost more to build than a report's reads of them.
+ */
+function identityPatternsByTarget(): (target: MeasurementTargetInput) => IdentityPatterns {
+  const built = new Map<string, IdentityPatterns>()
+  return target => {
+    let patterns = built.get(target.id)
+    if (patterns === undefined) built.set(target.id, patterns = identityAmbiguityPatterns(target.aliases))
+    return patterns
+  }
+}
+
 const NO_TARGETS: ReadonlySet<string> = new Set()
 
 /**
@@ -745,7 +761,7 @@ function resolveMentionIdentity(
   targets: readonly MeasurementTargetInput[],
   aliases: ReadonlyMap<string, readonly MentionAlias[]>,
   citedTargetIds: ReadonlySet<string>,
-  ambiguityPatterns = new Map(targets.map(target => [target.id, identityAmbiguityPatterns(target.aliases)])),
+  ambiguityPatterns = identityPatternsByTarget(),
   queryNamed: ReadonlySet<string> = NO_TARGETS,
   wrongSubjectTargetIds: ReadonlySet<string> = NO_TARGETS,
 ): { mentioned: Set<string>; unknown: Set<string>; wrongSubject: Set<string> } {
@@ -765,13 +781,13 @@ function resolveMentionIdentity(
     // named it: the engine was asked about this Property by name.
     // A multi-entity discussion can identify this Property through its own
     // source URL or an explicitly configured qualified identity phrase.
-    const patterns = ambiguityPatterns.get(target.id)
+    const patterns = ambiguityPatterns(target)
     const cited = citedTargetIds.has(target.id)
     const qualified = cited
       || ((target.identityAliases?.length ?? 0) > 0 && containsAnyAlias(text, target.identityAliases!))
     const clarified = cited || queryNamed.has(target.id)
-    const unresolved = (!clarified && patterns?.clarification.some(pattern => pattern.test(normalized)))
-      || (!qualified && (patterns?.multipleEntities.some(pattern => pattern.test(normalized))
+    const unresolved = (!clarified && patterns.clarification.some(pattern => pattern.test(normalized)))
+      || (!qualified && (patterns.multipleEntities.some(pattern => pattern.test(normalized))
         || (target.identityAliases?.length ?? 0) > 0))
     if (unresolved) { state.mentioned.delete(target.id); state.unknown.add(target.id) }
   }
@@ -815,7 +831,7 @@ export function createTargetMentionReader(targets: readonly MeasurementTargetInp
   const compiledAliases = compiledMentionAliases(targets)
   const mentionableIds = new Set(compiledAliases.map(alias => alias.targetId))
   const aliases = indexMentionAliases(compiledAliases)
-  const ambiguityPatterns = new Map(targets.map(target => [target.id, identityAmbiguityPatterns(target.aliases)]))
+  const ambiguityPatterns = identityPatternsByTarget()
   const routes = compiledTargetRoutes(targets)
   const normalizedOwnedHosts = ownedHosts.map(normalizedHost)
   return (answerText, targetIds, citedUrls = [], query = null, wrongSubjectTargetIds = null) => {
@@ -873,7 +889,7 @@ function prepareReport(
   // answer while preserving the same longest/ambiguous matching algorithm.
   const mentionAliases = compiledMentionAliases(input.targets)
   const aliasesByFirstWord = indexMentionAliases(mentionAliases)
-  const ambiguityPatterns = new Map(input.targets.map(target => [target.id, identityAmbiguityPatterns(target.aliases)]))
+  const ambiguityPatterns = identityPatternsByTarget()
   const slotsByIdentity = new Map<string, MeasurementExpectedSlotInput[]>()
   const slotsByLegacyIdentity = new Map<string, MeasurementExpectedSlotInput[]>()
   for (const slot of input.expectedSlots) {
