@@ -45,6 +45,8 @@ export interface RouterContext {
 }
 
 type SearchParams = {
+  overviewView?: 'charts' | 'table'
+  list?: string
   /** Opens the project's query manager after a navigation, so setup can hand off to it. */
   manageQueries?: boolean
   runId?: string
@@ -146,6 +148,8 @@ export const rootRoute = createRootRouteWithContext<RouterContext>()({
   component: RootLayoutWithErrorBoundary,
   notFoundComponent: LazyNotFoundPage,
   validateSearch: (search: Record<string, unknown>): SearchParams => ({
+    overviewView: search.overviewView === 'charts' || search.overviewView === 'table' ? search.overviewView : undefined,
+    list: typeof search.list === 'string' && search.list ? search.list : undefined,
     manageQueries: search.manageQueries === true || search.manageQueries === 'true' ? true : undefined,
     runId: typeof search.runId === 'string' ? search.runId : undefined,
     siteHealthRunId: typeof search.siteHealthRunId === 'string' ? search.siteHealthRunId : undefined,
@@ -236,6 +240,9 @@ export const projectsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/projects',
   component: LazyProjectsPage,
+  beforeLoad: () => {
+    throw redirect({ to: '/', search: { overviewView: 'table' }, replace: true })
+  },
 })
 
 // Project URLs key off the human-readable project name (a kebab-case slug),
@@ -366,6 +373,13 @@ export const projectActivityRoute = createRoute({
   getParentRoute: () => projectLayoutRoute,
   path: '/activity',
   component: projectTab('activity'),
+  beforeLoad: ({ params, search }) => {
+    const report = (search as { activityReport?: string; list?: string }).activityReport
+    const list = (search as { list?: string }).list
+    if (report === 'bots' || report === 'crawlers' || list === 'requests') {
+      throw redirect({ to: '/projects/$projectName/traffic', params, replace: true })
+    }
+  },
 })
 
 export const projectTrafficRoute = createRoute({
@@ -426,6 +440,9 @@ export const historyRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/history',
   component: LazyHistoryPage,
+  beforeLoad: () => {
+    throw redirect({ to: '/settings', hash: 'changes', replace: true })
+  },
 })
 
 export const settingsRoute = createRoute({
@@ -447,18 +464,33 @@ export const agentSetupRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/agent-setup',
   component: LazyAgentSetupPage,
+  beforeLoad: () => {
+    throw redirect({ to: '/settings', hash: 'agents', replace: true })
+  },
 })
 
 export const backlinksRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/backlinks',
   component: LazyBacklinksPage,
+  beforeLoad: async ({ context }) => {
+    if (getEmbedConfig()) return
+    const projects = await context.queryClient.ensureQueryData(getApiV1ProjectsOptions({ client: heyClient })).catch(() => null)
+    const first = projects?.[0]?.name
+    if (first) throw redirect({ to: '/projects/$projectName/backlinks', params: { projectName: first }, replace: true })
+  },
 })
 
 export const trafficRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/traffic',
   component: LazyTrafficPage,
+  beforeLoad: async ({ context }) => {
+    if (getEmbedConfig()) return
+    const projects = await context.queryClient.ensureQueryData(getApiV1ProjectsOptions({ client: heyClient })).catch(() => null)
+    const first = projects?.[0]?.name
+    if (first) throw redirect({ to: '/projects/$projectName/traffic', params: { projectName: first }, replace: true })
+  },
 })
 
 export const trafficSourceDetailRoute = createRoute({

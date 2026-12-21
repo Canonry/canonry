@@ -1,483 +1,923 @@
-import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import { CalendarDays, ChartColumn, ChartLine, ChevronDown, ChevronRight, Plus, Settings2, TableProperties } from 'lucide-react'
-import { lazyRouteComponent, Link } from '@tanstack/react-router'
-import { useQueries } from '@tanstack/react-query'
+import { useEffect, useId, useMemo, useState, type MouseEvent } from 'react'
+import { AlertTriangle, ArrowDownRight, ArrowUpDown, ArrowUpRight, ChevronDown, ChevronRight, Plus } from 'lucide-react'
+import { Link, useLocation, useNavigate } from '@tanstack/react-router'
+import { useQueries, useQuery } from '@tanstack/react-query'
 import { getApiV1ProjectsByNameVisibilityReport } from '@canonry/canonry-api-client'
-import { getApiV1ProjectsByNameVisibilityReportQueryKey } from '@canonry/canonry-api-client/react-query'
-import { SeriesCheckbox } from '../components/shared/SeriesCheckbox.js'
-import { InfoTooltip } from '../components/shared/InfoTooltip.js'
-import { formatPercent, RatioUnits, whatChangedReportsGains, windowCutoff } from '@canonry/canonry-contracts'
+import {
+  getApiV1ProjectsByNameGaOverviewOptions,
+  getApiV1ProjectsByNameVisibilityReportQueryKey,
+  getApiV1StatusOptions,
+} from '@canonry/canonry-api-client/react-query'
+import {
+  compileQueryClassifier,
+  effectiveBrandNames,
+  formatCalendarDay,
+  formatNumber,
+  formatPercent,
+  formatPointDelta,
+  IntegrationScheduleStates,
+  isRealChange,
+  isRealDailyChange,
+  QueryClasses,
+  RatioUnits,
+  VisibilityReportComparisonUnavailableReasons,
+  windowCutoff,
+  type GaOverviewResponse,
+  type IntegrationStatusRow,
+  type QueryClass,
+  type VisibilityReportComparison,
+  type VisibilityReportPopulation,
+  type VisibilityReportPopulationClass,
+  type VisibilityReportRate,
+  type VisibilityReportRateChange,
+  type VisibilityReportTrendPoint,
+} from '@canonry/canonry-contracts'
 
 import { excludedAnswersLabel, formatSweepDay, formatSweepInstant, type ExcludedAnswerCounts } from '../lib/format-helpers.js'
+import { shouldNavigateFromRowClick } from '../lib/row-navigation.js'
+import { cn } from '../lib/utils.js'
 import { Button } from '../components/ui/button.js'
-import { DataTablePagination, DataTableSearch, useClientTable } from '../components/shared/DataTableControls.js'
+import { ActionMenu } from '../components/shared/ActionMenu.js'
+import { DataTableSearch } from '../components/shared/DataTableControls.js'
 import { SegmentedRadioGroup } from '../components/shared/SegmentedRadioGroup.js'
-import { Card } from '../components/ui/card.js'
-import { ProjectMark, projectMarkColor } from '../components/shared/ProjectMark.js'
-import { SentimentOverviewMetric } from '../components/shared/SentimentOverviewMetric.js'
-import { StatusBadge } from '../components/shared/StatusBadge.js'
+import { StoppedUpdates } from '../components/shared/StoppedUpdates.js'
 import { heyClient, isEmbed, isPublicDemo } from '../api.js'
 import { useDashboardOverview as useDashboard } from '../queries/use-dashboard-overview.js'
 import { useAccount } from '../contexts/account-context.js'
 import { useInitialDashboard } from '../contexts/dashboard-context.js'
 import type { PortfolioProjectVm } from '../view-models.js'
 
-const signals = [
-  { value: 'mentionCoverage', label: 'Mentioned' },
-  { value: 'citationCoverage', label: 'Cited' },
-] as const
-type Signal = typeof signals[number]['value']
+const OVERVIEW_PREFS_KEY = 'canonry:overview'
 
-function nonBrand(project: PortfolioProjectVm, signal: Signal) {
-  return project.mentionPopulations?.find(population => population.queryClass === 'non-brand')?.[signal]
+const VIEW_VALUES = ['charts', 'table'] as const
+type OverviewView = typeof VIEW_VALUES[number]
+
+const METRIC_VALUES = ['mentioned', 'cited', 'visits'] as const
+type OverviewMetric = typeof METRIC_VALUES[number]
+
+const QUERY_CLASS_VALUES = [QueryClasses['non-brand'], QueryClasses.branded] as const
+type OverviewQueryClass = typeof QUERY_CLASS_VALUES[number]
+
+const ORDER_VALUES = ['biggest-drop', 'biggest-gain', 'lowest', 'highest', 'name'] as const
+type OverviewOrder = typeof ORDER_VALUES[number]
+
+const ORDER_LABELS: Record<OverviewOrder, string> = {
+  'biggest-drop': 'Biggest drop first',
+  'biggest-gain': 'Biggest gain first',
+  lowest: 'Lowest first',
+  highest: 'Highest first',
+  name: 'A to Z',
 }
 
-function Exclusions({ value, signal }: { value?: ExcludedAnswerCounts; signal: Signal }) {
-  const label = value && excludedAnswersLabel(value, signal === 'mentionCoverage' ? 'mentioned' : 'cited')
-  return label ? <span className="block max-w-prose text-copy-13 text-secondary">{label}</span> : null
+interface OverviewPrefs {
+  view: OverviewView
+  metric: OverviewMetric
+  queryClass: OverviewQueryClass
+  order: OverviewOrder
 }
 
-const periods = ['7d', '14d', '30d', '90d', 'all'] as const
-const periodLabels = { '7d': 'Last 7 days', '14d': 'Last 14 days', '30d': 'Last 30 days', '90d': 'Last 90 days', all: 'Latest 100' }
-const TrendPlot = lazyRouteComponent(() => import('../components/shared/ChartPrimitives.js'), 'ProjectTrendPlot')
+const DEFAULT_PREFS: OverviewPrefs = {
+  view: 'charts',
+  metric: 'mentioned',
+  queryClass: QueryClasses['non-brand'],
+  order: 'biggest-drop',
+}
 
-/** Line choices belong to the chart, independent of project search, sorting and pagination. */
-function ProjectTrends({ projects, revisions, pending }: {
-  pending: ReadonlySet<string>
-  revisions: ReadonlyMap<string, number>
-  projects: PortfolioProjectVm[]
-}) {
-  const [signal, setSignal] = useState<Signal>('mentionCoverage')
-  const [chart, setChart] = useState<'line' | 'columns'>('line')
-  const [choices, setChoices] = useState<string[] | null>(null)
-  const [hidden, setHidden] = useState<string[]>([])
-  const [detail, setDetail] = useState<'projects' | 'checks' | null>(null)
-  const choosing = detail === 'projects' && projects.length > 3
-  const showChecks = detail === 'checks'
-  const compareTrigger = useRef<HTMLButtonElement>(null)
-  const [period, setPeriod] = useState<typeof periods[number]>('90d')
-  const from = useMemo(() => windowCutoff(period) ?? undefined, [period])
-  // Keep pending slots in portfolio order. A slow summary should not cause
-  // a different project to be fetched, then discarded when the read settles.
-  const candidates = projects.filter(item =>
-    pending.has(item.project.id) || nonBrand(item, 'mentionCoverage')?.rate != null).slice(0, 3)
-  const defaults = candidates.length === 3 ? candidates
-    : [...candidates, ...projects.filter(item => !candidates.includes(item))].slice(0, 3)
-  const pinned = defaults.map((item, slot) => {
-    const choice = choices?.[slot]
-    return projects.find(p => p.project.id === choice) ?? item
-  })
-  // Deleted selections can leave a duplicate default. Fall back to distinct
-  // projects, and never let a disappearing line hide the remaining chart.
-  const selected = new Set(pinned.map(item => item.project.id)).size === pinned.length ? pinned : defaults
-  const hiddenIds = selected.every(item => hidden.includes(item.project.id)) ? [] : hidden
-  const enabled = selected.filter(item => !hiddenIds.includes(item.project.id))
-  const reports = useQueries({
-    queries: selected.map(item => {
-      const request = {
-        client: heyClient, path: { name: item.project.name },
-        query: { scope: 'project', queryClass: 'non-brand', limit: 1, from },
-      } as const
-      return {
-        queryKey: [...getApiV1ProjectsByNameVisibilityReportQueryKey(request), item.project.id, revisions.get(item.project.id)],
-        queryFn: async ({ signal: abort }: { signal: AbortSignal }) => {
-          const { data } = await getApiV1ProjectsByNameVisibilityReport({ ...request, signal: abort, throwOnError: true })
-          // A missing or differently scoped report must only fail this line.
-          if (data.selection.queryClass !== request.query.queryClass || data.selection.scope.kind !== request.query.scope
-            || data.selection.market || data.selection.provider || data.selection.model || data.selection.location.kind !== 'all') {
-            throw new Error('Project trend unavailable for the selected scope.')
-          }
-          return {
-            unsupported: data.selection.availability.state === 'unsupported',
-            trend: data.populations.find(population => population.queryClass === 'non-brand')?.trend ?? [],
-          }
-        },
-        // An overview can still be resolving while the project list is ready.
-        enabled: !pending.has(item.project.id),
-        retry: false,
+function pickAllowed<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
+  return typeof value === 'string' && (allowed as readonly string[]).includes(value) ? (value as T) : fallback
+}
+
+function urlOverviewViewOverride(searchStr: string): OverviewView | null {
+  try {
+    const raw = new URLSearchParams(searchStr).get('overviewView')
+    return raw === 'table' ? 'table' : null
+  } catch {
+    return null
+  }
+}
+
+function readStoredPrefs(searchStr: string): OverviewPrefs {
+  let stored: Partial<Record<keyof OverviewPrefs, unknown>> = {}
+  try {
+    const raw = typeof window !== 'undefined' ? window.localStorage.getItem(OVERVIEW_PREFS_KEY) : null
+    if (raw) {
+      const parsed: unknown = JSON.parse(raw)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        stored = parsed as Record<string, unknown>
       }
-    }),
+    }
+  } catch {
+    // Ignore unreadable or malformed localStorage values.
+  }
+  const viewOverride = urlOverviewViewOverride(searchStr)
+  return {
+    view: viewOverride ?? pickAllowed(stored.view, VIEW_VALUES, DEFAULT_PREFS.view),
+    metric: pickAllowed(stored.metric, METRIC_VALUES, DEFAULT_PREFS.metric),
+    queryClass: pickAllowed(stored.queryClass, QUERY_CLASS_VALUES, DEFAULT_PREFS.queryClass),
+    order: pickAllowed(stored.order, ORDER_VALUES, DEFAULT_PREFS.order),
+  }
+}
+
+function writeStoredPrefs(prefs: OverviewPrefs): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(OVERVIEW_PREFS_KEY, JSON.stringify(prefs))
+    }
+  } catch {
+    // Ignore storage quota or private-mode errors.
+  }
+}
+
+type SignalField = 'mentionCoverage' | 'citationCoverage'
+
+function signalFieldOf(metric: 'mentioned' | 'cited'): SignalField {
+  return metric === 'cited' ? 'citationCoverage' : 'mentionCoverage'
+}
+
+interface SparkPoint {
+  time: number
+  value: number
+}
+
+const SPARK_WIDTH = 324
+
+/**
+ * Lightweight inline SVG sparkline for Overview cards. Kept free of Recharts
+ * so the initial Overview chunk stays under the 1 MiB startup budget.
+ */
+function OverviewSparkline({
+  points,
+  height,
+  isPending,
+  isError,
+  retryLabel,
+  onRetry,
+}: {
+  points: readonly SparkPoint[]
+  height: number
+  isPending?: boolean
+  isError?: boolean
+  retryLabel?: string
+  onRetry?: () => void
+}) {
+  const gradId = useId()
+
+  if (isError && onRetry) {
+    return (
+      <div className="flex items-center px-6" style={{ height }}>
+        <button
+          type="button"
+          aria-label={retryLabel}
+          className="link text-copy-14"
+          onClick={(event: MouseEvent<HTMLButtonElement>) => {
+            event.preventDefault()
+            event.stopPropagation()
+            onRetry()
+          }}
+        >
+          Retry
+        </button>
+      </div>
+    )
+  }
+
+  if (isPending && points.length === 0) {
+    return (
+      <div className="flex items-end px-6 pb-3" style={{ height }} aria-busy="true">
+        <div className="h-6 w-full animate-pulse rounded bg-(--picked)" />
+      </div>
+    )
+  }
+
+  if (points.length === 0) {
+    return <div style={{ height }} aria-hidden="true" />
+  }
+
+  if (points.length === 1) {
+    const yLine = Math.max(12, Math.min(height - 12, height - 36))
+    return (
+      <svg className="block w-full" height={height} aria-hidden="true">
+        <line
+          x1="0"
+          x2="100%"
+          y1={yLine}
+          y2={yLine}
+          stroke="var(--line-control)"
+          strokeWidth={2}
+          strokeDasharray="2 6"
+          strokeLinecap="round"
+        />
+        <circle cx={24} cy={yLine} r={4} fill="var(--you)" />
+      </svg>
+    )
+  }
+
+  const maxVal = Math.max(...points.map(point => point.value))
+  const tMin = points[0]!.time
+  const tMax = points[points.length - 1]!.time
+  const tSpan = tMax > tMin ? tMax - tMin : 0
+  const plotHeight = Math.max(1, height - 22)
+
+  const coords = points.map((point, index) => {
+    const x = tSpan > 0
+      ? ((point.time - tMin) / tSpan) * SPARK_WIDTH
+      : (index / (points.length - 1)) * SPARK_WIDTH
+    const y = maxVal > 0
+      ? height - 10 - plotHeight * (point.value / maxVal)
+      : height - 10
+    return { x, y }
   })
-  // The portfolio palette repeats after eight projects. Keep simultaneous
-  // selections distinct even when their monograms have the same color.
-  const colors = selected.map(item => projectMarkColor(projects.indexOf(item)))
-  for (const [slot, color] of colors.entries()) {
-    if (colors.indexOf(color) !== slot) {
-      const alternate = [0, 1, 2].map(projectMarkColor).find(candidate => !colors.includes(candidate))
-      if (alternate) colors[slot] = alternate
+
+  const linePath = coords
+    .map((coord, index) => `${index === 0 ? 'M' : 'L'} ${coord.x.toFixed(2)},${coord.y.toFixed(2)}`)
+    .join(' ')
+  const first = coords[0]!
+  const last = coords[coords.length - 1]!
+  const areaPath = `${linePath} L ${last.x.toFixed(2)},${height} L ${first.x.toFixed(2)},${height} Z`
+
+  return (
+    <svg
+      viewBox={`0 0 ${SPARK_WIDTH} ${height}`}
+      preserveAspectRatio="none"
+      className="block w-full"
+      style={{ height }}
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="var(--you)" stopOpacity={0.24} />
+          <stop offset="100%" stopColor="var(--you)" stopOpacity={0} />
+        </linearGradient>
+      </defs>
+      <path d={areaPath} fill={`url(#${gradId})`} />
+      <path
+        d={linePath}
+        fill="none"
+        stroke="var(--you)"
+        strokeWidth={2}
+        strokeLinejoin="round"
+        strokeLinecap="round"
+        vectorEffect="non-scaling-stroke"
+      />
+    </svg>
+  )
+}
+
+interface ResolvedRate {
+  rate: number | null
+  numerator: number | null
+  denominator: number | null
+  excluded?: ExcludedAnswerCounts
+  classLabel: string
+  queryClass: VisibilityReportPopulationClass
+}
+
+interface SignalDelta {
+  direction: 'up' | 'down' | 'none'
+  deltaFraction: number
+  magnitude: string
+  real: boolean
+  title: string
+  previousDate?: string
+  unavailableText?: string
+  unavailableTitle?: string
+}
+
+interface OtherRealMove {
+  queryClass: QueryClass
+  signal: 'mentioned' | 'cited'
+  deltaFraction: number
+  magnitude: string
+  title: string
+}
+
+interface VisitsVm {
+  connected: boolean
+  isPending: boolean
+  sessions: number | null
+  previousSessions: number | null
+  changePct: number | null
+  isStale: boolean
+  isPaused: boolean
+  staleDay: string | null
+  syncedAt: string | null
+  dailyPoints: SparkPoint[]
+}
+
+interface ProjectRowVm {
+  item: PortfolioProjectVm
+  index: number
+  name: string
+  displayName: string
+  domain: string
+  hasBrandAlias: boolean
+  isMeasured: boolean
+  latestCheckAt: string | null
+  reportPending: boolean
+  reportError: boolean
+  retryReport: () => void
+  selectedMention: ResolvedRate
+  selectedCitation: ResolvedRate
+  selectedMentionDelta: SignalDelta | null
+  selectedCitationDelta: SignalDelta | null
+  otherRealDrop: OtherRealMove | null
+  biggestRealDrop: number | null
+  biggestRealGain: number | null
+  anyNegativeMove: number | null
+  anyPositiveMove: number | null
+  trendPoints: Record<'mentioned' | 'cited', SparkPoint[]>
+  visits: VisitsVm
+}
+
+const CLASS_WORD: Record<VisibilityReportPopulationClass, string> = {
+  [QueryClasses['non-brand']]: 'non-brand',
+  [QueryClasses.branded]: 'branded',
+  unknown: 'all',
+}
+
+const CLASS_TITLE_WORD: Record<QueryClass, string> = {
+  [QueryClasses['non-brand']]: 'Non-brand',
+  [QueryClasses.branded]: 'Branded',
+}
+
+function formatPointsLabel(magnitude: string): string {
+  return magnitude === '1.0' ? '1 pt' : `${magnitude} pts`
+}
+
+function buildRateTitle(rate: ResolvedRate, signal: 'mentioned' | 'cited'): string {
+  const parts: string[] = []
+  if (rate.numerator !== null && rate.denominator !== null && rate.denominator > 0) {
+    const classPart = rate.classLabel === 'all' ? '' : ` ${rate.classLabel}`
+    parts.push(`${rate.numerator} of ${rate.denominator}${classPart} answers`)
+  }
+  if (rate.excluded) {
+    const excluded = excludedAnswersLabel(rate.excluded, signal)
+    if (excluded) parts.push(excluded)
+  }
+  return parts.join(' · ')
+}
+
+function buildComparisonDelta(
+  comparison: VisibilityReportComparison | undefined,
+  whatChanged: PortfolioProjectVm['whatChanged'],
+  signal: SignalField,
+  current: ResolvedRate,
+  currentDate: string | null,
+): SignalDelta | null {
+  if (comparison?.state === 'available') {
+    const change: VisibilityReportRateChange = comparison[signal]
+    if (change.state === 'available') {
+      const prev = change.previous
+      const sameModels = true
+      const real = (
+        prev.numerator !== null
+        && prev.denominator !== null
+        && current.numerator !== null
+        && current.denominator !== null
+      ) ? isRealChange(
+        { numerator: prev.numerator, denominator: prev.denominator },
+        { numerator: current.numerator, denominator: current.denominator },
+        sameModels,
+      ) : false
+
+      const { direction, magnitude } = formatPointDelta(change.delta, RatioUnits.fraction)
+      const prevDay = formatSweepDay(comparison.previousRun.createdAt)
+      const currDay = currentDate ? formatSweepDay(currentDate) : 'latest check'
+      const countsText = (
+        prev.numerator !== null
+        && prev.denominator !== null
+        && current.numerator !== null
+        && current.denominator !== null
+      ) ? `${prev.numerator} of ${prev.denominator} on ${prevDay}, ${current.numerator} of ${current.denominator} on ${currDay}`
+        : `Compared with ${prevDay}`
+      const title = real ? countsText : `Within normal swing: ${countsText}`
+
+      return {
+        direction,
+        deltaFraction: change.delta,
+        magnitude,
+        real,
+        title,
+        previousDate: prevDay,
+      }
+    }
+    return null
+  }
+
+  const reason = comparison?.state === 'unavailable' ? comparison.reason : undefined
+  const fallbackReason = whatChanged?.comparison.state === 'unavailable' ? whatChanged.comparison.reason : undefined
+
+  if (reason === VisibilityReportComparisonUnavailableReasons['no-previous-run'] || fallbackReason === 'no-previous-check') {
+    return {
+      direction: 'none',
+      deltaFraction: 0,
+      magnitude: '0',
+      real: false,
+      title: 'Nothing to compare it with yet',
+      unavailableText: 'First check',
+      unavailableTitle: 'Nothing to compare it with yet',
     }
   }
-  const series = selected.map((item, slot) => {
-    const read = reports[slot]!
-    const report = read.data
-    const unsupported = report?.unsupported
-    const history = report && !unsupported && !read.isError ? report.trend : []
-    const label = item.project.displayName || item.project.name
+
+  if (reason === VisibilityReportComparisonUnavailableReasons['definition-changed'] || fallbackReason === 'definition-changed') {
+    const prevDay = comparison?.previousRun ? formatSweepDay(comparison.previousRun.createdAt) : null
+    const currDay = currentDate ? formatSweepDay(currentDate) : null
+    const title = prevDay && currDay
+      ? `Nothing was asked both on ${prevDay} and on ${currDay}`
+      : 'Setup changed since the previous check'
     return {
-      slot, label, read, unsupported, item, color: colors[slot]!,
-      points: history.map(point => ({
-        time: Date.parse(point.createdAt), createdAt: point.createdAt, ...point[signal],
-        continuity: point.continuity.state, runId: point.runId,
-      })),
+      direction: 'none',
+      deltaFraction: 0,
+      magnitude: '0',
+      real: false,
+      title,
+      unavailableText: 'New queries',
+      unavailableTitle: title,
     }
-  })
-  const plotted = series.filter(entry => enabled.includes(entry.item))
-  const comparable = plotted.some(({ points }) => points.some((point, i) =>
-    point.rate != null && point.continuity === 'comparable' && points[i - 1]?.rate != null))
-  const hasMeasurements = plotted.some(({ points }) => points.some(point => point.rate != null))
-  const view = comparable ? chart : 'columns'
-  const historyStatus = plotted.some(entry => entry.read.isPending) ? 'Loading saved checks…'
-    : plotted.some(entry => entry.read.isError) ? 'Some checks could not be loaded. Retry the affected project.'
-    : plotted.every(entry => entry.unsupported) ? 'Choose a project with a supported plan.'
-    : 'No measured results for this selection.'
-  const checks = useClientTable({
-    rows: showChecks ? plotted.flatMap(({ slot, label, points }) => points.map(point => ({ slot, label, point })))
-      .sort((a, b) => b.point.time - a.point.time) : [],
-    pageSize: 10,
-  })
-  const metric = signal === 'mentionCoverage' ? 'Mentioned' : 'Cited'
-  const title = metric + ' · non-brand queries'
-  return (
-    <section className="overview-panel" aria-label="Project trends" onKeyDown={event => {
-      if (event.key === 'Escape' && choosing) {
-        setDetail(null)
-        compareTrigger.current?.focus()
-      }
-    }}>
-      <div className="overview-chart-header">
-        <div>
-          <h2>Project trends</h2>
-          <div className="flex items-center gap-1 text-label-13 text-secondary">
-            Non-brand queries
-            <InfoTooltip text="Each rate is the latest check in this period. Up to 100 runs per project before locations are grouped. Columns show individual checks. A line runs through every measured check, and hover names a check that can't be compared with the one before." />
-          </div>
-        </div>
-        <div className="overview-chart-tools">
-          {comparable && <SegmentedRadioGroup<'line' | 'columns'> className="project-trend-signal" label="Chart type" value={view} onChange={setChart}
-            options={[{ value: 'line', label: 'Line chart', icon: <ChartLine size={15} /> }, { value: 'columns', label: 'Column chart', icon: <ChartColumn size={15} /> }]} />}
-          <SegmentedRadioGroup<Signal> className="project-trend-signal" label="Compare non-brand queries" value={signal} options={signals}
-            onChange={value => { setSignal(value); checks.setPage(1) }} />
-          <label className="relative inline-flex items-center gap-2 rounded-md border border-default px-3 text-label-13 text-primary hover:bg-surface-hover focus-within:ring-2 focus-within:ring-mono-500">
-            <CalendarDays aria-hidden size={15} />
-            <span className="flex h-8 items-center pointer-coarse:min-h-11">{periodLabels[period]}</span>
-            <ChevronDown aria-hidden size={14} />
-            <select className="absolute inset-0 w-full cursor-pointer opacity-0" aria-label="Project trend period" value={period}
-              onChange={event => { setPeriod(event.currentTarget.value as typeof periods[number]); checks.setPage(1) }}>
-              {periods.map(value => <option key={value} value={value}>{periodLabels[value]}</option>)}
-            </select>
-          </label>
-        </div>
-      </div>
-      <div className="overview-chart-header">
-        <div className="overview-legend">
-          {series.map(({ label, color, read, item, points, unsupported }) => {
-            const checked = enabled.includes(item)
-            const last = points.at(-1)
-            const id = item.project.id
-            return <div key={id} className="min-w-0 max-w-full">
-              <div className="flex items-center gap-1.5">
-                <label className="visibility-series min-w-0 text-secondary" title={last ? `${label} · ${formatSweepDay(last.createdAt)}` : label}>
-                  <SeriesCheckbox color={color} label={`Show ${label} on chart`} checked={checked} disabled={checked && enabled.length === 1}
-                    onChange={show => {
-                      if (!show && enabled.length === 1) return
-                      setChoices(selected.map(entry => entry.project.id))
-                      setHidden(show ? hiddenIds.filter(other => other !== id) : [...hiddenIds, id])
-                      checks.setPage(1)
-                    }} />
-                  <span className="max-w-52 truncate">{label}</span>
-                </label>
-                {read.isError ? <Button variant="ghost" size="sm" aria-label={`Retry trend for ${label}`} onClick={() => { void read.refetch() }}>Retry</Button> :
-                  <span className={checked && last?.rate != null ? 'text-label-13-strong text-heading' : 'text-label-13 text-secondary'} aria-live="polite">
-                    <span className="sr-only">{label} · {title}{last && ` · ${formatSweepDay(last.createdAt)}`} · </span>
-                    {read.isPending ? 'Loading…' : unsupported ? 'Older plan' : last?.rate == null ? 'Not measured' : formatPercent(last.rate, RatioUnits.fraction)}
-                  </span>}
-              </div>
-              <Exclusions value={last} signal={signal} />
-            </div>
-          })}
-        </div>
-        <div className="flex items-center">
-          {projects.length > 3 && <Button ref={compareTrigger} size="sm" variant="ghost" aria-label="Compare projects" title="Compare projects"
-            aria-expanded={choosing} className="size-8 p-0" onClick={() => setDetail(choosing ? null : 'projects')}>
-            <Settings2 size={16} aria-hidden />
-          </Button>}
-          <Button variant="ghost" size="sm" className="size-8 p-0" aria-label="Check dates and values" title="Check dates and values"
-            aria-expanded={showChecks} onClick={() => { setDetail(showChecks ? null : 'checks'); checks.setPage(1) }}>
-            <TableProperties aria-hidden size={16} />
-          </Button>
-        </div>
-      </div>
-      {choosing && <div className="grid gap-3 pb-4 md:grid-cols-3">
-        {series.map(({ item, slot, color }) => (
-          <label key={slot} className="flex min-w-0 items-center gap-3">
-            <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: color }} />
-            <select className="project-list-filter min-w-0 flex-1" aria-label={`Project for line ${slot + 1}`} value={item.project.id}
-              onChange={event => {
-                const next = event.target.value
-                setChoices(selected.map(({ project }, i) => slot === i ? next : project.id))
-                setHidden(hiddenIds.filter(id => id !== item.project.id && id !== next))
-                checks.setPage(1)
-              }}>
-              {projects.map(candidate => <option key={candidate.project.id} value={candidate.project.id} disabled={selected.includes(candidate) && candidate !== item}>
-                {candidate.project.displayName || candidate.project.name} · {candidate.project.canonicalDomain}
-              </option>)}
-            </select>
-          </label>
-        ))}
-      </div>}
-      <div className="overview-plot">
-        {hasMeasurements ? (
-          <Suspense fallback={<div className="h-54" aria-busy="true" />}>
-            <TrendPlot label={title} series={plotted} columns={view === 'columns'} />
-          </Suspense>
-        ) : <p role="status" className="py-6 text-copy-14 text-secondary">{historyStatus}</p>}
-      </div>
-      {showChecks && <div className="mt-4 min-w-0">
-        {checks.totalRows ? (
-          <div className="overflow-x-auto">
-            <table aria-label="Check dates and values" className="evidence-table">
-              <thead><tr><th>Project</th><th>Check</th><th>{title}</th><th>Comparison</th></tr></thead>
-              <tbody>{checks.rows.map(({ slot, label, point }) => (
-                <tr key={`${slot}-${point.runId}`}>
-                  <td>{label}</td><td>{formatSweepInstant(new Date(point.time).toISOString())}</td>
-                  <td>{point.rate == null ? 'Not measured' : formatPercent(point.rate, RatioUnits.fraction)}
-                    {point.denominator != null && point.numerator != null && ` · ${point.numerator} of ${point.denominator} answers`}
-                    <Exclusions value={point} signal={signal} />
-                  </td>
-                  <td>{point.continuity.replaceAll('-', ' ')}</td>
-                </tr>
-              ))}</tbody>
-            </table>
-            {checks.totalPages > 1 && <DataTablePagination itemLabel="checks" page={checks.page} pageSize={checks.pageSize}
-              visibleRows={checks.rows.length} totalRows={checks.totalRows} onPageChange={checks.setPage} />}
-          </div>
-        ) : <p className="mt-3 text-copy-13 text-secondary">{historyStatus}</p>}
-      </div>}
-    </section>
-  )
+  }
+
+  if (reason === VisibilityReportComparisonUnavailableReasons['model-changed'] || fallbackReason === 'model-changed') {
+    const title = 'New AI models, so compare with care'
+    return {
+      direction: 'none',
+      deltaFraction: 0,
+      magnitude: '0',
+      real: false,
+      title,
+      unavailableText: 'New AI models',
+      unavailableTitle: title,
+    }
+  }
+
+  return null
 }
 
-function CoverageCell({ project, signal }: { project: PortfolioProjectVm; signal: Signal }) {
-  const coverage = nonBrand(project, signal)
-  const label = signal === 'mentionCoverage' ? 'Mentioned' : 'Cited'
-  const counts = coverage?.rate != null && coverage.numerator != null && coverage.denominator != null && coverage.denominator > 0
-    ? `${coverage.numerator} of ${coverage.denominator}` : null
-  const caption = [counts && `${counts} answers`, project.providerCoverage].filter(Boolean).join(' · ')
-  return (
-    <div className="project-row-stat">
-      <div className="metric-inline-block">
-        <p className="metric-inline-label">{label} · non-brand</p>
-        <p className={`metric-inline-value${project.providerCoverage ? ' text-caution-400' : ''}`}>
-          {coverage?.rate == null ? 'Not measured' : formatPercent(coverage.rate, RatioUnits.fraction)}
-          <span className="sr-only"> · non-brand queries</span>
-        </p>
-        <p className={`metric-inline-caption${project.providerCoverage ? ' text-caution' : ''}`} title={caption}>
-          {project.providerCoverage
-            ? <><span className="sr-only">Partial check: </span>{caption}</>
-            : counts && <>{counts}<span className="sr-only"> answers</span></>}
-        </p>
-      </div>
-      <Exclusions value={coverage} signal={signal} />
-    </div>
-  )
-}
-
-function QueryChanges({ signal, lost, gained }: { signal: 'mention' | 'citation'; lost: number; gained?: number }) {
-  const direction = (count: number, event: 'lost' | 'gained') =>
-    `${count} ${count === 1 ? 'query' : 'queries'} ${event} a ${signal}`
-  return <div className="project-change-line">
-    <span aria-hidden>{signal === 'mention' ? 'Mentions' : 'Citations'}</span>
-    {lost > 0 && <span className="text-negative" title={direction(lost, 'lost')}>
-      <span aria-hidden>−{lost}</span>
-      <span className="sr-only">{direction(lost, 'lost')}</span>
-    </span>}
-    {gained != null && gained > 0 && <span className="text-positive" title={direction(gained, 'gained')}>
-      <span aria-hidden>+{gained}</span>
-      <span className="sr-only">{direction(gained, 'gained')}</span>
-    </span>}
-  </div>
-}
-
-function LatestChanges({ value }: { value: PortfolioProjectVm['whatChanged'] }) {
-  if (!value) return <span className="text-caution">Changes unavailable</span>
-  if (!value.latestCheck) return <>Awaiting first check</>
-  if (value.comparison.state !== 'available') return <>No comparable check</>
-  const mentions = value.lostMentions.queryCount > 0 || Boolean(value.gainedMentions?.queryCount)
-  const citations = value.lostCitations.queryCount > 0 || Boolean(value.gainedCitations?.queryCount)
-  if (!mentions && !citations) return <>{whatChangedReportsGains(value) ? 'No change' : 'No losses'}</>
-  return <>
-    {mentions && <QueryChanges signal="mention" lost={value.lostMentions.queryCount} gained={value.gainedMentions?.queryCount} />}
-    {citations && <QueryChanges signal="citation" lost={value.lostCitations.queryCount} gained={value.gainedCitations?.queryCount} />}
-  </>
-}
-
-function Pressure({ label }: { label: string }) {
-  return <p className="metric-inline-value">
-    {['None', 'Low', 'Moderate', 'High'].includes(label) &&
-      <span className="project-pressure" data-level={label} aria-hidden><span /><span /><span /></span>}
-    {label}
-  </p>
-}
-
-function OverviewProjectCard({ project, index, showDate, competitorsSet, pending }: {
-  pending: boolean
-  project: PortfolioProjectVm
-  index: number
-  showDate: boolean
-  /** The API scores a project with no tracked competitors as "None". */
-  competitorsSet: boolean | undefined
+function DeltaBadge({
+  direction,
+  text,
+  real,
+  title,
+}: {
+  direction: 'up' | 'down' | 'none'
+  text: string
+  real: boolean
+  title?: string
 }) {
-  const name = project.project.displayName || project.project.name
-  const embedded = isEmbed()
-  // An embed has no class breakdowns.
-  const otherPopulations = embedded ? [] : project.mentionPopulations?.filter(population => population.queryClass !== 'non-brand' && population.answerCount > 0) ?? []
-  const checkedAt = project.whatChanged?.latestCheck?.createdAt
-  const unavailable = !pending && project.missingOverview
-  const pressure = project.hasMeasurement === false ? 'Not measured' : competitorsSet === false ? 'No competitors set' : project.competitorPressureLabel
+  if (direction === 'none') {
+    return <span className="text-copy-14 text-secondary" title={title}>{text}</span>
+  }
+  const Icon = direction === 'up' ? ArrowUpRight : ArrowDownRight
+  const toneClass = !real ? 'text-secondary' : direction === 'up' ? 'text-positive' : 'text-negative'
   return (
-    <div className="project-row">
-      <div className="project-columns">
-        <div className="min-w-0">
-          <Link to="/projects/$projectName" params={{ projectName: project.project.name }} aria-label={`Open ${name}`}
-            title={`${name} · ${project.project.canonicalDomain}`} className="flex items-center gap-2 rounded-sm hover:underline focus-visible:ring-2 focus-visible:ring-mono-400">
-            <ProjectMark label={name} index={index} />
-            <span className="min-w-0">
-              <span className="project-name block truncate">{name}</span>
-              <span className="block truncate text-label-13 text-secondary">{project.project.canonicalDomain}</span>
-            </span>
-          </Link>
-          {!pending && project.providerCoverage && <p className="text-label-12 text-caution">{project.providerCoverage}</p>}
-        </div>
-        {unavailable ? <span className="col-end-[-1] col-start-2 text-right text-caution">Check unavailable</span> : <>
-          {embedded ? <span className="col-span-2 justify-self-end">
-            {pending ? <div className="skeleton-text-sm w-16" aria-busy="true" /> : <>
-              <span className="sr-only">Last run · </span>
-              {project.lastRun.createdAt ? <StatusBadge status={project.lastRun.status} />
-                // The run list covers 30 days, up to a cap. Without the newest run only the
-                // latest check's date is known, not how its run ended, so the cell says what it is.
-                : checkedAt ? <span className="text-secondary">Checked <time dateTime={checkedAt} title={formatSweepInstant(checkedAt)}>{formatSweepDay(checkedAt)}</time></span>
-                : <span className="text-secondary">{project.whatChanged ? 'Not checked yet' : 'Unavailable'}</span>}
-            </>}
-          </span> : signals.map(({ value, label }) => {
-            if (pending) return <div key={value} className="skeleton-text-sm w-12" aria-busy="true" />
-            const coverage = nonBrand(project, value)
-            const excluded = coverage && excludedAnswersLabel(coverage, value === 'mentionCoverage' ? 'mentioned' : 'cited')
-            return <span key={value} className={`overview-rate tabular-nums${project.providerCoverage ? ' text-caution' : ''}`} title={excluded || (coverage?.rate == null ? 'Not measured' : undefined)}>
-              <span className="sr-only">{label} · non-brand queries · </span>
-              {coverage?.rate == null ? <span className="text-label-13 text-secondary">Not measured</span>
-                : formatPercent(coverage.rate, RatioUnits.fraction)}
-              {excluded && <span className="text-caution">*<span className="sr-only"> {excluded}.</span></span>}
-              {coverage?.rate != null && coverage.numerator != null && coverage.denominator != null && coverage.denominator > 0 &&
-                <span className="block text-label-12 text-secondary">{coverage.numerator} of {coverage.denominator}<span className="sr-only"> answers</span></span>}
-            </span>
-          })}
-          <div className="pressure-summary">
-            {pending ? <div className="skeleton-text-sm w-16" /> : !checkedAt && project.hasMeasurement === false
-              ? <><span className="sr-only">Competitors cited · </span><span className="text-label-13 text-secondary">Not checked yet</span></> : <>
-              <span className="sr-only">Competitors cited · all queries · </span>
-              <Pressure label={pressure} />
-            </>}
-          </div>
-          {!showDate ? null : pending ? <div className="check-date skeleton-text-sm" /> : (
-            <span className="check-date">
-              <span className="sr-only">Latest check · </span>
-              {checkedAt ? <time dateTime={checkedAt} title={formatSweepInstant(checkedAt)}>{formatSweepDay(checkedAt)}</time>
-                : project.whatChanged ? 'Not checked yet' : 'Unavailable'}
-            </span>
-          )}
-        </>}
-      </div>
-      {!pending && !unavailable && <details className="group">
-        <summary className="project-details-trigger" title={`Check details for ${name}`}>
-          <ChevronRight className="group-open:rotate-90" size={15} aria-hidden />
-          <span className="sr-only">Check details for {name}</span>
-        </summary>
-        <div className="project-details">
-          <div className="project-row-primary">
-            <p className="text-copy-13-strong text-heading">{name} · {project.project.canonicalDomain}</p>
-            {checkedAt && <p>Latest check <time dateTime={checkedAt}>{formatSweepDay(checkedAt)}</time></p>}
-            <SentimentOverviewMetric value={project.sentiment} />
-          </div>
-          <div className="project-details-stats">
-            {!embedded && signals.map(({ value }) => <CoverageCell key={value} project={project} signal={value} />)}
-            <div className="project-row-stat project-pressure-stat">
-              <div className="metric-inline-block">
-                <p className="metric-inline-label">Competitors cited</p>
-                <Pressure label={pressure} />
-                <p className="metric-inline-caption">{project.hasMeasurement !== false && competitorsSet !== false ? 'All queries' : null}</p>
-              </div>
-            </div>
-          </div>
-          <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-            <span className="text-copy-13-strong text-heading">Query changes · all queries</span>
-            <LatestChanges value={project.whatChanged} />
-          </div>
-          {otherPopulations.map(population => <div key={population.queryClass} className="mt-2">
-            <p className="text-label-13-strong">{population.queryClass === 'branded' ? 'Branded queries' : 'Unclassified queries'}</p>
-            {signals.map(({ value, label }) => <div key={value} className="mt-1">
-              <p>{label} · {population[value].rate === null ? 'Not measured' : formatPercent(population[value].rate, RatioUnits.fraction)}<span className="sr-only"> · {population.queryClass} queries</span>{population[value].numerator !== null && population[value].denominator !== null ? ` · ${population[value].numerator} of ${population[value].denominator} answers` : ''}</p>
-              <Exclusions value={population[value]} signal={value} />
-            </div>)}
-          </div>)}
-        </div>
-      </details>}
-    </div>
+    <span className={cn('inline-flex items-center gap-1 text-copy-14 font-medium whitespace-nowrap', toneClass)} title={title}>
+      <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+      <span>{text}</span>
+    </span>
   )
+}
+
+function projectInitials(label: string): string {
+  return label
+    .trim()
+    .split(/\s+/, 2)
+    .map(part => Array.from(part)[0] ?? '')
+    .join('')
+    .toUpperCase()
+}
+
+function resolvePopulation(
+  populations: readonly VisibilityReportPopulation[] | undefined,
+  summaryPopulations: PortfolioProjectVm['mentionPopulations'],
+  targetClass: OverviewQueryClass,
+  hasBrandAlias: boolean,
+): {
+  queryClass: VisibilityReportPopulationClass
+  reportPop?: VisibilityReportPopulation
+  summaryPop?: NonNullable<PortfolioProjectVm['mentionPopulations']>[number]
+} {
+  if (hasBrandAlias) {
+    return {
+      queryClass: targetClass,
+      reportPop: populations?.find(pop => pop.queryClass === targetClass),
+      summaryPop: summaryPopulations?.find(pop => pop.queryClass === targetClass),
+    }
+  }
+  // Never pool when a brand alias exists; only fall back to 'unknown' when the project has no usable brand alias.
+  const reportPop = populations?.find(pop => pop.queryClass === 'unknown')
+    ?? populations?.find(pop => pop.queryClass === targetClass)
+    ?? populations?.[0]
+  const summaryPop = summaryPopulations?.find(pop => pop.queryClass === 'unknown')
+    ?? summaryPopulations?.find(pop => pop.queryClass === targetClass)
+    ?? summaryPopulations?.[0]
+  return {
+    queryClass: reportPop?.queryClass ?? summaryPop?.queryClass ?? 'unknown',
+    reportPop,
+    summaryPop,
+  }
+}
+
+function toResolvedRate(
+  reportRate: VisibilityReportRate | undefined,
+  summaryRate: { rate: number | null; numerator: number | null; denominator: number | null; unattributed?: number; unchecked?: number; citationNotMeasured?: number } | undefined,
+  queryClass: VisibilityReportPopulationClass,
+): ResolvedRate {
+  const source = reportRate ?? summaryRate
+  return {
+    rate: source?.rate ?? null,
+    numerator: source?.numerator ?? null,
+    denominator: source?.denominator ?? null,
+    excluded: source ? {
+      denominator: source.denominator,
+      unattributed: source.unattributed,
+      unchecked: source.unchecked,
+      citationNotMeasured: source.citationNotMeasured,
+    } : undefined,
+    classLabel: CLASS_WORD[queryClass],
+    queryClass,
+  }
+}
+
+function buildTrendPoints(trend: readonly VisibilityReportTrendPoint[] | undefined, signal: SignalField): SparkPoint[] {
+  if (!trend || trend.length === 0) return []
+  const points: SparkPoint[] = []
+  for (const pt of trend) {
+    const rate = pt[signal].rate
+    if (rate === null) continue
+    const time = Date.parse(pt.createdAt)
+    points.push({ time: Number.isFinite(time) ? time : points.length, value: rate })
+  }
+  return points
+}
+
+function hasProjectChecks(item: PortfolioProjectVm): boolean {
+  if (item.hasMeasurement === false) return false
+  if (item.whatChanged?.latestCheck) return true
+  const nonBrandPop = item.mentionPopulations?.find(pop => pop.queryClass === QueryClasses['non-brand'])
+  const anyPop = item.mentionPopulations?.some(pop => (pop.mentionCoverage.denominator ?? 0) > 0 || pop.answerCount > 0)
+  return Boolean((nonBrandPop && (nonBrandPop.mentionCoverage.denominator ?? 0) > 0) || anyPop)
+}
+
+function visitsChangeDelta(visits: VisitsVm): {
+  kind: 'none' | 'was' | 'delta'
+  text: string
+  direction: 'up' | 'down' | 'none'
+  real: boolean
+  title?: string
+} | null {
+  if (!visits.connected || visits.isStale || visits.sessions === null || visits.changePct === null) return null
+  const prev = visits.previousSessions
+  const prevTitle = prev !== null ? `${formatNumber(prev)} in the 30 days before` : undefined
+  if (Math.abs(visits.changePct) > 999 && prev !== null) {
+    return { kind: 'was', text: `Was ${prev.toLocaleString('en-US')}`, direction: 'none', real: false, title: prevTitle }
+  }
+  if (visits.changePct === 0) {
+    return { kind: 'none', text: 'No change', direction: 'none', real: false, title: prevTitle }
+  }
+  const real = prev !== null ? isRealDailyChange(prev, visits.sessions) : false
+  return {
+    kind: 'delta',
+    text: formatPercent(Math.abs(visits.changePct), RatioUnits.percent),
+    direction: visits.changePct > 0 ? 'up' : 'down',
+    real,
+    title: prevTitle,
+  }
 }
 
 export function OverviewPage() {
   const { isAdmin, canWrite } = useAccount()
   const canCreate = isAdmin && canWrite && !isEmbed() && !isPublicDemo()
+  const embedded = isEmbed()
+  const demo = isPublicDemo()
+  const navigate = useNavigate()
+  const location = useLocation({ select: loc => loc.searchStr })
+
+  const [prefs, setPrefs] = useState<OverviewPrefs>(() => readStoredPrefs(location))
+  const [searchQuery, setSearchQuery] = useState('')
+  const { dashboard, isLoading, isError, pendingProjectIds, overviewRevisions, refetch } = useDashboard(
+    undefined,
+    { includeSettings: false, includeActivity: false },
+  )
   const contextDashboard = useInitialDashboard()
-  const [filtersOpen, setFiltersOpen] = useState(false)
-  const filterTrigger = useRef<HTMLButtonElement>(null)
-  const [mode, setMode] = useState('all')
-  const [sort, setSort] = useState('default')
-  const { dashboard, isLoading, isError, pendingProjectIds, overviewRevisions, refetch } = useDashboard(undefined, { includeSettings: false, includeActivity: false })
   const safeDashboard = dashboard ?? contextDashboard?.dashboard
 
+  // Honor ?overviewView=table when navigating from /projects redirect.
+  useEffect(() => {
+    const override = urlOverviewViewOverride(location)
+    if (override) {
+      setPrefs(current => (current.view === override ? current : { ...current, view: override }))
+    }
+  }, [location])
+
+  const updatePrefs = (patch: Partial<OverviewPrefs>) => {
+    setPrefs(current => {
+      const next = { ...current, ...patch }
+      writeStoredPrefs(next)
+      return next
+    })
+  }
+
   const projects = safeDashboard?.portfolioOverview.projects ?? []
-  const filtered = mode === 'all' ? projects : projects.filter(item => item.whatChanged?.mode === mode)
-  const sorted = sort === 'default' ? filtered : [...filtered].sort((a, b) => {
-    if (sort === 'name') return (a.project.displayName || a.project.name).localeCompare(b.project.displayName || b.project.name)
-    const signal = sort.startsWith('citation') ? 'citationCoverage' : 'mentionCoverage'
-    const left = nonBrand(a, signal)?.rate
-    const right = nonBrand(b, signal)?.rate
-    if (left == null) return right == null ? 0 : 1
-    if (right == null) return -1
-    return sort.endsWith('high') ? right - left : left - right
-  })
-  const table = useClientTable({
-    rows: sorted, pageSize: 8,
-    getSearchText: ({ project }) => [project.name, project.displayName, project.canonicalDomain].join(' '),
+  const ninetyDaysFrom = useMemo(() => windowCutoff('90d') ?? undefined, [])
+
+  const statusQuery = useQuery({
+    ...getApiV1StatusOptions({ client: heyClient }),
+    enabled: !embedded && !demo,
+    retry: false,
   })
 
-  // Every hook has to run on every render, so they all sit above the skeleton
-  // return. React identifies hooks by call order, so a return placed between
-  // two of them changes the count from one render to the next and throws
-  // "rendered more hooks than during the previous render". The embed shell has
-  // no server-rendered dashboard to fall back on, so it always takes the
-  // skeleton branch first and hit this on every cold load.
-  // TanStack Query clears a failed read's error while it retries, so keep the
-  // failure on screen until data arrives. Otherwise each retry, the polling
-  // ones included, swaps it for the skeleton and drops focus from Retry.
+  const statusByProject = useMemo(() => {
+    const map = new Map<string, IntegrationStatusRow | undefined>()
+    for (const entry of statusQuery.data?.projects ?? []) {
+      map.set(entry.project, entry.integrations.find(row => row.integration === 'ga'))
+    }
+    return map
+  }, [statusQuery.data])
+
+  const reportQueries = useQueries({
+    queries: projects.map(item => {
+      const measured = hasProjectChecks(item)
+      const request = {
+        client: heyClient,
+        path: { name: item.project.name },
+        query: { scope: 'project', queryClass: 'all', limit: 1, from: ninetyDaysFrom },
+      } as const
+      return {
+        queryKey: [
+          ...getApiV1ProjectsByNameVisibilityReportQueryKey(request),
+          item.project.id,
+          overviewRevisions.get(item.project.id),
+        ],
+        queryFn: async ({ signal: abort }: { signal: AbortSignal }) => {
+          const { data } = await getApiV1ProjectsByNameVisibilityReport({ ...request, signal: abort, throwOnError: true })
+          if (
+            data.selection.scope.kind !== request.query.scope
+            || data.selection.market
+            || data.selection.provider
+            || data.selection.model
+            || data.selection.location.kind !== 'all'
+          ) {
+            throw new Error('Project trend unavailable for the selected scope.')
+          }
+          return data
+        },
+        enabled: Boolean(safeDashboard) && measured && !pendingProjectIds.has(item.project.id),
+        retry: false,
+      }
+    }),
+  })
+
+  const needAllGa = prefs.view === 'table' || prefs.metric === 'visits'
+  const gaQueries = useQueries({
+    queries: projects.map(item => {
+      const measured = hasProjectChecks(item)
+      const wantsGa = needAllGa || !measured
+      const gaRow = statusByProject.get(item.project.name)
+      const statusKnownDisconnected = Boolean(statusQuery.data) && !gaRow
+      const options = getApiV1ProjectsByNameGaOverviewOptions({
+        client: heyClient,
+        path: { name: item.project.name },
+        query: { window: '30d' },
+      })
+      return {
+        ...options,
+        enabled: Boolean(safeDashboard) && wantsGa && !statusKnownDisconnected,
+        retry: false,
+      }
+    }),
+  })
+
   const [loadFailed, setLoadFailed] = useState(false)
   useEffect(() => {
     if (safeDashboard) setLoadFailed(false)
     else if (isError) setLoadFailed(true)
   }, [isError, safeDashboard])
 
+  const rowVms = useMemo<ProjectRowVm[]>(() => {
+    return projects.map((item, index) => {
+      const name = item.project.name
+      const displayName = item.project.displayName || item.project.name
+      const domain = item.project.canonicalDomain
+      const hasBrandAlias = compileQueryClassifier(effectiveBrandNames(item.project)) !== null
+      const measured = hasProjectChecks(item)
+      const latestCheckAt = item.whatChanged?.latestCheck?.createdAt ?? null
+
+      const reportRead = reportQueries[index]!
+      const populations = reportRead.data?.populations
+      const selectedPop = resolvePopulation(populations, item.mentionPopulations, prefs.queryClass, hasBrandAlias)
+      const selectedMention = toResolvedRate(selectedPop.reportPop?.summary.mentionCoverage, selectedPop.summaryPop?.mentionCoverage, selectedPop.queryClass)
+      const selectedCitation = toResolvedRate(selectedPop.reportPop?.summary.citationCoverage, selectedPop.summaryPop?.citationCoverage, selectedPop.queryClass)
+
+      const selectedMentionDelta = buildComparisonDelta(
+        selectedPop.reportPop?.comparison,
+        item.whatChanged,
+        'mentionCoverage',
+        selectedMention,
+        latestCheckAt,
+      )
+      const selectedCitationDelta = buildComparisonDelta(
+        selectedPop.reportPop?.comparison,
+        item.whatChanged,
+        'citationCoverage',
+        selectedCitation,
+        latestCheckAt,
+      )
+
+      // Compute all real moves across (non-brand, branded) × (mentioned, cited) for ordering and cross-class card callouts.
+      let biggestRealDrop: number | null = null
+      let biggestRealGain: number | null = null
+      let anyNegativeMove: number | null = null
+      let anyPositiveMove: number | null = null
+      let otherRealDrop: OtherRealMove | null = null
+
+      const candidateClasses: QueryClass[] = hasBrandAlias ? [QueryClasses['non-brand'], QueryClasses.branded] : []
+      for (const cls of candidateClasses) {
+        const pop = populations?.find(p => p.queryClass === cls)
+        const comparison = pop?.comparison
+        if (comparison?.state !== 'available') continue
+        for (const sig of ['mentioned', 'cited'] as const) {
+          const field = signalFieldOf(sig)
+          const change = comparison[field]
+          if (change.state !== 'available') continue
+          const curr = pop!.summary[field]
+          const prev = change.previous
+          if (change.delta < 0 && (anyNegativeMove === null || change.delta < anyNegativeMove)) {
+            anyNegativeMove = change.delta
+          }
+          if (change.delta > 0 && (anyPositiveMove === null || change.delta > anyPositiveMove)) {
+            anyPositiveMove = change.delta
+          }
+          const isReal = (
+            prev.numerator !== null
+            && prev.denominator !== null
+            && curr.numerator !== null
+            && curr.denominator !== null
+          ) ? isRealChange(
+            { numerator: prev.numerator, denominator: prev.denominator },
+            { numerator: curr.numerator, denominator: curr.denominator },
+            true,
+          ) : false
+
+          if (!isReal) continue
+          if (change.delta < 0 && (biggestRealDrop === null || change.delta < biggestRealDrop)) {
+            biggestRealDrop = change.delta
+          }
+          if (change.delta > 0 && (biggestRealGain === null || change.delta > biggestRealGain)) {
+            biggestRealGain = change.delta
+          }
+          const isCurrentlyShown = cls === prefs.queryClass && (prefs.view === 'table' || prefs.metric === sig)
+          if (!isCurrentlyShown && change.delta < 0) {
+            if (!otherRealDrop || change.delta < otherRealDrop.deltaFraction) {
+              const { magnitude } = formatPointDelta(change.delta, RatioUnits.fraction)
+              const prevDay = formatSweepDay(comparison.previousRun.createdAt)
+              const currDay = latestCheckAt ? formatSweepDay(latestCheckAt) : 'latest check'
+              otherRealDrop = {
+                queryClass: cls,
+                signal: sig,
+                deltaFraction: change.delta,
+                magnitude,
+                title: `${prev.numerator} of ${prev.denominator} on ${prevDay}, ${curr.numerator} of ${curr.denominator} on ${currDay}`,
+              }
+            }
+          }
+        }
+      }
+
+      const gaRow = statusByProject.get(name)
+      const gaRead = gaQueries[index]!
+      const gaData: GaOverviewResponse | undefined = gaRead.data
+      const gaSessions = gaData?.totals.sessions ?? null
+      const gaConnected = Boolean(gaData && gaSessions !== null)
+      const dataAgeDays = gaRow?.dataAgeDays ?? (
+        gaData?.current.endDate
+          ? Math.floor((Date.now() - Date.parse(`${gaData.current.endDate}T00:00:00Z`)) / 86_400_000)
+          : null
+      )
+      const isStale = Boolean(gaConnected && dataAgeDays !== null && dataAgeDays > 7)
+      const isPaused = gaRow?.schedule === IntegrationScheduleStates.off
+      const staleDateStr = gaData?.current.endDate ?? gaRow?.dataThrough ?? null
+      const staleDay = staleDateStr ? formatCalendarDay(staleDateStr) : null
+
+      const dailyPoints: SparkPoint[] = (gaData?.days ?? [])
+        .filter((day): day is typeof day & { values: { sessions: number } } => day.values.sessions !== null)
+        .map((day, i) => {
+          const parsed = Date.parse(`${day.date}T00:00:00Z`)
+          return { time: Number.isFinite(parsed) ? parsed : i, value: day.values.sessions }
+        })
+
+      return {
+        item,
+        index,
+        name,
+        displayName,
+        domain,
+        hasBrandAlias,
+        isMeasured: measured,
+        latestCheckAt,
+        reportPending: Boolean(reportRead.isPending && measured),
+        reportError: Boolean(reportRead.isError && measured),
+        retryReport: () => { void reportRead.refetch() },
+        selectedMention,
+        selectedCitation,
+        selectedMentionDelta,
+        selectedCitationDelta,
+        otherRealDrop,
+        biggestRealDrop,
+        biggestRealGain,
+        anyNegativeMove,
+        anyPositiveMove,
+        trendPoints: {
+          mentioned: buildTrendPoints(selectedPop.reportPop?.trend, 'mentionCoverage'),
+          cited: buildTrendPoints(selectedPop.reportPop?.trend, 'citationCoverage'),
+        },
+        visits: {
+          connected: gaConnected,
+          isPending: Boolean(gaRead.isPending && gaRead.isEnabled),
+          sessions: gaSessions,
+          previousSessions: gaData?.previousTotals.sessions ?? null,
+          changePct: gaData?.changePct.sessions ?? null,
+          isStale,
+          isPaused,
+          staleDay,
+          syncedAt: gaData?.syncedAt ?? gaRow?.lastSuccessAt ?? null,
+          dailyPoints,
+        },
+      }
+    })
+  }, [projects, reportQueries, gaQueries, prefs.queryClass, prefs.view, prefs.metric, statusByProject])
+
+  const filteredRows = useMemo(() => {
+    const tokens = searchQuery.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean)
+    if (tokens.length === 0) return rowVms
+    return rowVms.filter(row => {
+      const hay = `${row.displayName} ${row.name} ${row.domain}`.toLocaleLowerCase()
+      return tokens.every(token => hay.includes(token))
+    })
+  }, [rowVms, searchQuery])
+
+  const sortedRows = useMemo(() => {
+    const byName = (a: ProjectRowVm, b: ProjectRowVm) => a.displayName.localeCompare(b.displayName)
+    const byLatest = (a: ProjectRowVm, b: ProjectRowVm) => {
+      if (!a.latestCheckAt && !b.latestCheckAt) return 0
+      if (!a.latestCheckAt) return 1
+      if (!b.latestCheckAt) return -1
+      return b.latestCheckAt.localeCompare(a.latestCheckAt)
+    }
+    const metricValue = (row: ProjectRowVm): number | null => {
+      if (prefs.view === 'charts' && prefs.metric === 'visits') return row.visits.sessions
+      if (prefs.view === 'charts' && prefs.metric === 'cited') return row.selectedCitation.rate
+      return row.selectedMention.rate
+    }
+
+    return [...filteredRows].sort((a, b) => {
+      if (prefs.order === 'name') return byName(a, b)
+      if (prefs.order === 'lowest' || prefs.order === 'highest') {
+        const av = metricValue(a)
+        const bv = metricValue(b)
+        if (av === null && bv === null) return byName(a, b)
+        if (av === null) return 1
+        if (bv === null) return -1
+        if (av !== bv) return prefs.order === 'lowest' ? av - bv : bv - av
+        return byName(a, b)
+      }
+      if (prefs.order === 'biggest-gain') {
+        const ag = a.biggestRealGain
+        const bg = b.biggestRealGain
+        if (ag !== null && bg !== null && ag !== bg) return bg - ag
+        if (ag !== null && bg === null) return -1
+        if (ag === null && bg !== null) return 1
+        const ap = a.anyPositiveMove
+        const bp = b.anyPositiveMove
+        if (ap !== null && bp !== null && ap !== bp) return bp - ap
+        if (ap !== null && bp === null) return -1
+        if (ap === null && bp !== null) return 1
+        if (a.isMeasured !== b.isMeasured) return a.isMeasured ? -1 : 1
+        return byLatest(a, b) || byName(a, b)
+      }
+      // Default: Biggest drop first
+      const ad = a.biggestRealDrop
+      const bd = b.biggestRealDrop
+      if (ad !== null && bd !== null && ad !== bd) return ad - bd
+      if (ad !== null && bd === null) return -1
+      if (ad === null && bd !== null) return 1
+      const an = a.anyNegativeMove
+      const bn = b.anyNegativeMove
+      if (an !== null && bn !== null && an !== bn) return an - bn
+      if (an !== null && bn === null) return -1
+      if (an === null && bn !== null) return 1
+      if (a.isMeasured !== b.isMeasured) return a.isMeasured ? -1 : 1
+      return byLatest(a, b) || byName(a, b)
+    })
+  }, [filteredRows, prefs.order, prefs.view, prefs.metric])
+
   if ((isError || loadFailed) && !safeDashboard) {
     return (
-      <div className="page-container">
-        <div className="page-header">
-          <div className="page-header-left">
-            <h1 className="page-title">Overview unavailable</h1>
-            <p className="page-subtitle">Canonry could not load the project list.</p>
-          </div>
+      <div className={embedded ? 'max-w-[1840px] px-6 py-5' : 'page-room max-sm:px-4 max-sm:py-4'}>
+        <div className="mb-10">
+          <h1 className="page-title text-heading-30 text-primary">Overview unavailable</h1>
+          <p className="mt-1.5 text-copy-15 text-secondary">Canonry could not load the project list.</p>
         </div>
-        <div className="max-w-xl rounded-md border border-negative bg-negative-soft p-4" role="alert">
-          <p className="text-copy-14-strong text-heading">Your projects have not been changed.</p>
+        <div className="max-w-xl rounded-2xl bg-(--card) p-6" role="alert">
+          <p className="text-copy-15-strong text-primary">Your projects have not been changed.</p>
           <p className="mt-1 text-copy-14 text-secondary">Check the connection or sign in again, then retry.</p>
           <Button type="button" variant="secondary" className="mt-4" onClick={() => { void refetch() }}>
             Retry loading projects
@@ -489,22 +929,17 @@ export function OverviewPage() {
 
   if (!safeDashboard || isLoading) {
     return (
-      <div className="page-skeleton">
-        <div className="page-skeleton-header">
-          <div className="skeleton-text h-6 w-32" />
-          <div className="skeleton-text-sm w-64" />
+      <div className={embedded ? 'max-w-[1840px] px-6 py-5' : 'page-room max-sm:px-4 max-sm:py-4'} aria-busy="true">
+        <div className="mb-10 flex items-start justify-between gap-4">
+          <div className="space-y-2">
+            <div className="h-8 w-36 animate-pulse rounded-lg bg-(--card)" />
+            <div className="h-5 w-56 animate-pulse rounded-lg bg-(--card)" />
+          </div>
+          <div className="h-10 w-36 animate-pulse rounded-lg bg-(--card)" />
         </div>
-        <div className="space-y-3">
-          {[1, 2, 3].map((i) => (
-            <div key={i} className="material-base p-4 flex items-center gap-4">
-              <div className="flex-1 space-y-2">
-                <div className="skeleton-text w-36" />
-                <div className="skeleton-text-sm w-48" />
-              </div>
-              <div className="skeleton-text w-16" />
-              <div className="skeleton-text w-16" />
-              <div className="skeleton h-8 w-20 rounded" />
-            </div>
+        <div className="grid gap-6 [grid-template-columns:repeat(auto-fill,minmax(324px,1fr))]">
+          {[1, 2, 3].map(i => (
+            <div key={i} className="h-52 animate-pulse rounded-2xl bg-(--card) p-6" />
           ))}
         </div>
       </div>
@@ -513,157 +948,637 @@ export function OverviewPage() {
 
   const model = safeDashboard.portfolioOverview
   const waitingForSummaries = pendingProjectIds.size > 0
-  const dates = projects.map(item => item.whatChanged?.latestCheck?.createdAt)
-  const firstDate = dates[0] && formatSweepDay(dates[0])
-  const sharedDate = !waitingForSummaries && firstDate && dates.every(date => date && formatSweepDay(date) === firstDate) ? firstDate : null
-  const filtersActive = mode !== 'all' || sort !== 'default' || table.hasQuery
-  function resetFilters() {
-    setMode('all')
-    setSort('default')
-    table.setQuery('')
-    filterTrigger.current?.focus()
+  const measuredCount = rowVms.filter(row => row.isMeasured).length
+  const showSearch = projects.length > 10 || searchQuery.trim().length > 0
+
+  const orderItems = ORDER_VALUES.map(value => ({
+    key: value,
+    label: ORDER_LABELS[value],
+    selected: prefs.order === value,
+    onSelect: () => updatePrefs({ order: value }),
+  }))
+
+  const measuredCards = prefs.metric === 'visits' ? sortedRows : sortedRows.filter(row => row.isMeasured)
+  const visitsOnlyCards = prefs.metric === 'visits' ? [] : sortedRows.filter(row => !row.isMeasured)
+
+  const tableMeasuredRows = prefs.order === 'biggest-drop' ? sortedRows.filter(row => row.isMeasured) : sortedRows
+  const tableVisitsOnlyRows = prefs.order === 'biggest-drop' ? sortedRows.filter(row => !row.isMeasured) : []
+
+  const toggleColumnOrder = (target: OverviewOrder) => {
+    updatePrefs({ order: prefs.order === target ? 'biggest-drop' : target })
   }
-  // Each project's tracked competitors come from the same overview read as
-  // its pressure figure, one row per competitor the project tracks.
-  const competitorsByProject = new Map(safeDashboard.projects.map(entry => [entry.project.id, entry.competitors]))
-  // "What changed" rows arrive built from each project's overview `whatChanged`
-  // and the run list's runs in progress (`build-dashboard.ts`).
-  const attentionItems = model.attentionItems
 
   return (
-    <div className="page-container" data-overview>
-      <div className="page-header">
-        <div className="page-header-left">
-          <h1 className="page-title">Overview</h1>
-          {projects.length > 0 && <p className="page-subtitle">
-            {projects.length} {projects.length === 1 ? 'project' : 'projects'}{sharedDate && ` · Latest check on ${sharedDate}`}
-          </p>}
+    <div className={embedded ? 'max-w-[1840px] px-6 py-5' : 'page-room max-sm:px-4 max-sm:py-4'} data-overview>
+      <header className="mb-10 flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="page-title text-heading-30 text-primary">Overview</h1>
+          {projects.length > 0 && (
+            <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-copy-15 text-secondary">
+              <span>
+                {projects.length} {projects.length === 1 ? 'project' : 'projects'}
+                {!waitingForSummaries ? `, ${measuredCount} with AI checks` : ''}
+              </span>
+              <StoppedUpdates prefix={<span aria-hidden="true">·</span>} />
+            </p>
+          )}
         </div>
-        {canCreate && projects.length > 0 && (
-          <Button asChild className="max-sm:col-start-2 max-sm:row-start-1 max-sm:px-3"><Link to="/setup" search={{ experience: 'platform' }}>
-            <Plus className="size-4" aria-hidden="true" />Add project
-          </Link></Button>
+        {projects.length > 0 && (
+          <div className="flex shrink-0 items-center gap-2">
+            <SegmentedRadioGroup<OverviewView>
+              label="View"
+              value={prefs.view}
+              onChange={view => updatePrefs({ view })}
+              options={[
+                { value: 'charts', label: 'Charts' },
+                { value: 'table', label: 'Table' },
+              ]}
+            />
+            {canCreate && (
+              <Button asChild size="lg" className="h-10 rounded-lg px-4 text-copy-15-strong">
+                <Link to="/setup" search={{ experience: 'platform' }}>
+                  <Plus className="size-4" aria-hidden="true" />
+                  Add project
+                </Link>
+              </Button>
+            )}
+          </div>
+        )}
+      </header>
+
+      {projects.length === 0 ? (
+        <div className="grid place-items-center gap-3 rounded-2xl bg-(--card) p-12 text-center">
+          <h2 className="text-heading-18 text-primary">{model.emptyState?.title ?? 'No projects yet'}</h2>
+          <p className="max-w-[480px] text-copy-15 text-secondary">
+            {model.emptyState?.detail ?? 'Add your site to track how AI answers mention and cite your brand.'}
+          </p>
+          {canCreate && (
+            <Button asChild size="lg" className="mt-2 h-10 rounded-lg px-4 text-copy-15-strong">
+              <Link
+                to={model.emptyState?.ctaHref === '/setup' || !model.emptyState?.ctaHref ? '/setup' : '/'}
+                search={{ experience: 'platform' }}
+              >
+                {model.emptyState?.ctaLabel ?? 'Add a project'}
+              </Link>
+            </Button>
+          )}
+        </div>
+      ) : (
+        <>
+          <div className="mb-10 flex flex-wrap items-center gap-3">
+            {prefs.view === 'charts' && (
+              <SegmentedRadioGroup<OverviewMetric>
+                label="Show"
+                value={prefs.metric}
+                onChange={metric => updatePrefs({ metric })}
+                options={[
+                  { value: 'mentioned', label: 'Mentioned' },
+                  { value: 'cited', label: 'Cited' },
+                  { value: 'visits', label: 'Visits' },
+                ]}
+              />
+            )}
+            {(prefs.view === 'table' || prefs.metric !== 'visits') && (
+              <SegmentedRadioGroup<OverviewQueryClass>
+                label="Query type"
+                value={prefs.queryClass}
+                onChange={queryClass => updatePrefs({ queryClass })}
+                options={[
+                  { value: QueryClasses['non-brand'], label: 'Non-brand' },
+                  { value: QueryClasses.branded, label: 'Branded' },
+                ]}
+              />
+            )}
+            <div className="flex-1" />
+            <ActionMenu
+              icon={<ArrowUpDown aria-hidden="true" />}
+              label={ORDER_LABELS[prefs.order]}
+              menuLabel="Order projects"
+              align="right"
+              items={orderItems}
+            />
+            {showSearch && (
+              <DataTableSearch
+                label="Find a project"
+                placeholder="Find a project"
+                value={searchQuery}
+                onChange={setSearchQuery}
+              />
+            )}
+          </div>
+
+          {prefs.view === 'charts' ? (
+            sortedRows.length === 0 ? (
+              <p role="status" className="py-6 text-copy-15 text-secondary">No matches</p>
+            ) : (
+              <>
+                {measuredCards.length > 0 && (
+                  <div className="grid gap-6 [grid-template-columns:repeat(auto-fill,minmax(324px,1fr))]">
+                    {measuredCards.map(row => (
+                      <OverviewProjectCard
+                        key={row.item.project.id}
+                        row={row}
+                        metric={prefs.metric}
+                        queryClass={prefs.queryClass}
+                        pendingSummary={pendingProjectIds.has(row.item.project.id)}
+                      />
+                    ))}
+                  </div>
+                )}
+
+                {visitsOnlyCards.length > 0 && (
+                  <section aria-label="Visits only" className={measuredCards.length > 0 ? 'mt-14' : ''}>
+                    <h2 className="mb-5 text-heading-18 text-primary">Visits only</h2>
+                    <div className="grid grid-cols-4 gap-6 max-[1399px]:grid-cols-2 max-sm:grid-cols-1">
+                      {visitsOnlyCards.map(row => (
+                        <OverviewProjectCard
+                          key={row.item.project.id}
+                          row={row}
+                          metric="visits"
+                          queryClass={prefs.queryClass}
+                          small
+                          pendingSummary={pendingProjectIds.has(row.item.project.id)}
+                        />
+                      ))}
+                    </div>
+                  </section>
+                )}
+              </>
+            )
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[780px] border-collapse table-fixed">
+                <colgroup>
+                  <col />
+                  <col className="w-[136px]" />
+                  <col className="w-[128px]" />
+                  <col className="w-[184px]" />
+                  <col className="w-[224px]" />
+                  <col className="w-11" />
+                </colgroup>
+                <thead>
+                  <tr className="border-b border-(--line-control)">
+                    <th scope="col" aria-sort={prefs.order === 'name' ? 'ascending' : undefined} className="h-11 pr-4 text-left text-copy-14 font-normal text-secondary">
+                      <button
+                        type="button"
+                        title="Sort by project"
+                        onClick={() => toggleColumnOrder('name')}
+                        className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
+                      >
+                        <span>Project</span>
+                        {prefs.order === 'name' && <ChevronDown className="size-3.5" aria-hidden="true" />}
+                      </button>
+                    </th>
+                    <th scope="col" className="h-11 pr-4 text-left text-copy-14 font-normal text-secondary">
+                      <button
+                        type="button"
+                        title="Sort by mentioned"
+                        onClick={() => toggleColumnOrder('highest')}
+                        className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
+                      >
+                        <span>Mentioned</span>
+                        {prefs.order === 'highest' && <ChevronDown className="size-3.5" aria-hidden="true" />}
+                      </button>
+                    </th>
+                    <th scope="col" className="h-11 pr-4 text-left text-copy-14 font-normal text-secondary">
+                      <button
+                        type="button"
+                        title="Sort by cited"
+                        onClick={() => toggleColumnOrder('lowest')}
+                        className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
+                      >
+                        <span>Cited</span>
+                        {prefs.order === 'lowest' && <ChevronDown className="size-3.5" aria-hidden="true" />}
+                      </button>
+                    </th>
+                    <th scope="col" className="h-11 pr-4 text-left text-copy-14 font-normal text-secondary">
+                      Visits, 30 days
+                    </th>
+                    <th scope="col" className="h-11 pr-4 text-left text-copy-14 font-normal text-secondary">
+                      Latest check
+                    </th>
+                    <th scope="col" className="h-11 w-11 p-0">
+                      <span className="sr-only">Open</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sortedRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="h-[60px] border-b border-(--line-row) text-copy-15 text-secondary">
+                        <span role="status">No matches</span>
+                      </td>
+                    </tr>
+                  ) : (
+                    <>
+                      {tableMeasuredRows.map(row => (
+                        <OverviewTableRow
+                          key={row.item.project.id}
+                          row={row}
+                          queryClass={prefs.queryClass}
+                          pendingSummary={pendingProjectIds.has(row.item.project.id)}
+                          onNavigate={to => { void navigate(to) }}
+                        />
+                      ))}
+                      {tableVisitsOnlyRows.length > 0 && (
+                        <>
+                          {tableMeasuredRows.length > 0 && (
+                            <tr className="border-b border-(--line-control)">
+                              <td colSpan={6} className="h-[72px] pt-6 align-middle text-copy-14 text-secondary">
+                                Visits only
+                              </td>
+                            </tr>
+                          )}
+                          {tableVisitsOnlyRows.map(row => (
+                            <OverviewTableRow
+                              key={row.item.project.id}
+                              row={row}
+                              queryClass={prefs.queryClass}
+                              pendingSummary={pendingProjectIds.has(row.item.project.id)}
+                              onNavigate={to => { void navigate(to) }}
+                            />
+                          ))}
+                        </>
+                      )}
+                    </>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
+function OverviewProjectCard({
+  row,
+  metric,
+  queryClass,
+  small = false,
+  pendingSummary,
+}: {
+  row: ProjectRowVm
+  metric: OverviewMetric
+  queryClass: OverviewQueryClass
+  small?: boolean
+  pendingSummary: boolean
+}) {
+  const unavailable = !pendingSummary && row.item.missingOverview
+  const isVisits = metric === 'visits' || !row.isMeasured
+  const showOtherDrop = !isVisits
+    && row.otherRealDrop !== null
+    && ((metric === 'mentioned' ? row.selectedMentionDelta : row.selectedCitationDelta)?.real !== true)
+  const targetQueryClass = !isVisits && showOtherDrop && row.otherRealDrop
+    ? row.otherRealDrop.queryClass
+    : queryClass
+  const rate = metric === 'cited' ? row.selectedCitation : row.selectedMention
+  const delta = metric === 'cited' ? row.selectedCitationDelta : row.selectedMentionDelta
+  const visitsDelta = visitsChangeDelta(row.visits)
+
+  const syncTitle = row.visits.syncedAt
+    ? `Google Analytics last synced ${formatSweepDay(row.visits.syncedAt)}`
+    : undefined
+
+  const rateTitle = isVisits
+    ? (row.visits.sessions !== null ? `${row.visits.sessions.toLocaleString('en-US')} visits` : undefined)
+    : buildRateTitle(rate, metric === 'cited' ? 'cited' : 'mentioned')
+
+  const sparkPoints = isVisits
+    ? row.visits.dailyPoints
+    : row.trendPoints[metric === 'cited' ? 'cited' : 'mentioned']
+
+  const sparkHeight = small ? 60 : 84
+
+  const linkSearch = !isVisits && row.hasBrandAlias && targetQueryClass === QueryClasses.branded
+    ? { queryClass: QueryClasses.branded }
+    : undefined
+
+  return (
+    <Link
+      data-card=""
+      to={row.isMeasured ? '/projects/$projectName' : '/projects/$projectName/activity'}
+      params={{ projectName: row.name }}
+      search={linkSearch}
+      className="group flex min-w-0 flex-col overflow-hidden rounded-2xl bg-(--card) transition-colors hover:bg-(--card-on) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
+    >
+      <div className={cn(
+        'grid grid-cols-[minmax(0,1fr)_auto] items-center',
+        small ? 'gap-x-3 gap-y-2 px-5 pt-5' : 'gap-x-4 gap-y-3.5 px-6 pt-6',
+      )}>
+        <span data-quote="" title={row.displayName} className="truncate text-copy-15 font-semibold tracking-[-0.01em] text-primary">
+          {row.displayName}
+        </span>
+
+        <span className="justify-self-end whitespace-nowrap text-copy-14 text-secondary">
+          {isVisits ? (
+            !row.visits.connected ? null
+              : row.visits.isStale && row.visits.staleDay ? (
+                row.visits.isPaused ? (
+                  <span title={syncTitle ? `Updates are switched off. ${syncTitle}` : 'Updates are switched off.'}>
+                    Paused since {row.visits.staleDay}
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 text-caution" title={syncTitle}>
+                    <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span>Stopped {row.visits.staleDay}</span>
+                  </span>
+                )
+              ) : 'Last 30 days'
+          ) : row.latestCheckAt ? (
+            <time dateTime={row.latestCheckAt} title={formatSweepInstant(row.latestCheckAt)}>
+              {formatSweepDay(row.latestCheckAt)}
+            </time>
+          ) : (
+            'Not checked'
+          )}
+        </span>
+
+        {pendingSummary ? (
+          <div className="col-span-2 h-11 w-28 animate-pulse rounded bg-(--picked)" aria-busy="true" />
+        ) : unavailable ? (
+          <span className="col-span-2 text-copy-15 text-caution">Unavailable</span>
+        ) : isVisits ? (
+          row.visits.isPending ? (
+            <div className="col-span-2 h-11 w-28 animate-pulse rounded bg-(--picked)" aria-busy="true" />
+          ) : !row.visits.connected || row.visits.sessions === null ? (
+            <span className="col-span-2 py-2 text-copy-15 text-secondary">Visits are not connected</span>
+          ) : (
+            <>
+              <span
+                className={cn('flex items-baseline gap-2 whitespace-nowrap text-primary tabular-nums', small ? 'text-heading-28' : 'text-heading-36')}
+                title={rateTitle}
+              >
+                {formatNumber(row.visits.sessions)}
+                <span className="text-copy-15 font-normal tracking-normal text-secondary">visits</span>
+              </span>
+              <span className={cn('justify-self-end self-end', small ? 'mb-0.5' : 'mb-[3px]')}>
+                {visitsDelta && (
+                  <DeltaBadge
+                    direction={visitsDelta.direction}
+                    text={visitsDelta.text}
+                    real={visitsDelta.real}
+                    title={visitsDelta.title}
+                  />
+                )}
+              </span>
+            </>
+          )
+        ) : (
+          <>
+            <span
+              className={cn('flex items-baseline gap-2 whitespace-nowrap text-primary tabular-nums', small ? 'text-heading-28' : 'text-heading-36')}
+              title={rateTitle}
+            >
+              {rate.rate === null ? 'Not measured' : formatPercent(rate.rate, RatioUnits.fraction)}
+              <span className="sr-only"> · {rate.classLabel} queries</span>
+              {rate.rate !== null && (
+                <span className="text-copy-15 font-normal tracking-normal text-secondary">
+                  {metric === 'cited' ? 'cited' : 'mentioned'}
+                </span>
+              )}
+            </span>
+            <span className={cn('justify-self-end self-end', small ? 'mb-0.5' : 'mb-[3px]')}>
+              {showOtherDrop && row.otherRealDrop ? (
+                <DeltaBadge
+                  direction="down"
+                  text={`${formatPointsLabel(row.otherRealDrop.magnitude)} ${CLASS_WORD[row.otherRealDrop.queryClass]} ${row.otherRealDrop.signal}`}
+                  real
+                  title={row.otherRealDrop.title}
+                />
+              ) : delta?.unavailableText ? (
+                <span className="text-copy-14 text-secondary" title={delta.unavailableTitle}>
+                  {delta.unavailableText}
+                </span>
+              ) : delta ? (
+                delta.direction === 'none' ? (
+                  <span className="text-copy-14 text-secondary" title={delta.title}>About the same</span>
+                ) : (
+                  <DeltaBadge
+                    direction={delta.direction}
+                    text={formatPointsLabel(delta.magnitude)}
+                    real={delta.real}
+                    title={delta.title}
+                  />
+                )
+              ) : null}
+            </span>
+          </>
         )}
       </div>
 
-      {model.projects.length > 0 ? (
-        <section aria-label="Compare projects" className="@container">
-          {!isEmbed() && <ProjectTrends projects={projects} revisions={overviewRevisions} pending={pendingProjectIds} />}
-          <section className="@container" aria-label="Latest checks" data-dates={!sharedDate}>
-            <div onKeyDown={event => {
-              if (filtersOpen && event.key === 'Escape') {
-                event.preventDefault()
-                setFiltersOpen(false)
-                filterTrigger.current?.focus()
-              }
-            }}>
-              <div className="overview-project-heading">
-                {/* An embed shows no rates or query classes, only Last run and Competitors cited. */}
-                <h2>Projects{!isEmbed() && <> <span className="text-label-13 text-secondary">· Non-brand queries</span></>}</h2>
-                <InfoTooltip text={isEmbed()
-                  ? "Latest check for each project. Last run shows the status of the newest run, which can be newer than the latest check. With no run in the last 30 days, it shows the latest check's date, or Not checked yet. Competitors cited is how often answers cite a tracked competitor's site, across all queries. Expand a row for its query changes."
-                  : "Latest check for each project. Mentioned and cited rates use non-brand queries. Competitors cited is how often answers cite a tracked competitor's site, across all queries. Expand a row for other query classes and changes."} />
-                <Button className="ml-auto text-label-13" type="button" size="sm" variant="outline" ref={filterTrigger} aria-expanded={filtersOpen}
-                  title="Search, filter and sort projects" onClick={() => setFiltersOpen(!filtersOpen)}>
-                  {filtersActive ? `${table.totalRows} of ${projects.length} projects` : 'All projects'}
-                  <ChevronDown size={14} aria-hidden />
-                </Button>
-              </div>
-              {filtersOpen && <div className="flex flex-wrap items-center gap-2 border-b border-default p-3">
-                <DataTableSearch className="min-w-32 flex-1" label="Filter project list"
-                  placeholder="Find a project" value={table.query} onChange={table.setQuery} />
-                <select aria-label="Show projects" value={mode} className="project-list-filter"
-                  onChange={event => { setMode(event.target.value); table.setPage(1) }}>
-                  <option value="all">All projects</option>
-                  <option value="advanced">Advanced portfolios</option>
-                  <option value="simple">Simple projects</option>
-                </select>
-                <select aria-label="Sort projects" value={sort} className="project-list-filter"
-                  onChange={event => { setSort(event.target.value); table.setPage(1) }}>
-                  <option value="default">Sort by</option>
-                  <option value="name">Project name</option>
-                  {/* These sort by non-brand rates, which an embed does not show. */}
-                  {!isEmbed() && <>
-                    <option value="mention-high">Most mentioned</option>
-                    <option value="mention-low">Least mentioned</option>
-                    <option value="citation-high">Most cited</option>
-                    <option value="citation-low">Least cited</option>
-                  </>}
-                </select>
-                {filtersActive && <Button variant="ghost" onClick={resetFilters}>Reset</Button>}
-              </div>}
-            </div>
-            <div aria-hidden className="project-columns project-labels">
-              <span>Project</span>{isEmbed() ? <span className="col-span-2">Last run</span> : <><span>Mentioned</span><span>Cited</span></>}
-              <span className="pressure-summary">Competitors cited</span>
-              {!sharedDate && <span className="check-date">Latest check</span>}
-            </div>
-            {table.rows.length === 0 && <div role="status" className="p-6 text-copy-14 text-secondary">
-              {waitingForSummaries && mode !== 'all' ? 'Loading project types…' : 'No projects match your filters.'}
-              <Button variant="ghost" onClick={resetFilters}>Clear filters</Button>
-            </div>}
-            {table.rows.map((project) => {
-              const competitors = competitorsByProject.get(project.project.id)
-              return (
-                <OverviewProjectCard
-                  key={project.project.id}
-                  project={project}
-                  pending={pendingProjectIds.has(project.project.id)}
-                  index={projects.indexOf(project)}
-                  showDate={!sharedDate}
-                  competitorsSet={project.competitorCount !== undefined ? project.competitorCount > 0 : competitors ? competitors.length > 0 : undefined}
-                />
-              )
-            })}
-            {table.totalPages > 1 && <div className="overview-panel-footer">
-              <DataTablePagination page={table.page} pageSize={table.pageSize} pageControl={<span className="sr-only">Page {table.page} of {table.totalPages}</span>}
-                visibleRows={table.rows.length} totalRows={table.totalRows} onPageChange={table.setPage}
-                itemLabel="projects" className="mt-0 w-full" />
-            </div>}
-          </section>
-        </section>
-      ) : (
-        <Card className="surface-card empty-card">
-          <h3>{model.emptyState?.title ?? 'No projects yet'}</h3>
-          <p className="supporting-copy">{model.emptyState?.detail}</p>
-          {canCreate && <Button size="sm" asChild>
-            <Link to={model.emptyState?.ctaHref === '/setup' || !model.emptyState?.ctaHref ? '/setup' : '/'}>
-              {model.emptyState?.ctaLabel ?? 'Launch setup'}
-            </Link>
-          </Button>}
-        </Card>
-      )}
+      <div className={small ? 'mt-2' : 'mt-3'}>
+        <OverviewSparkline
+          points={sparkPoints}
+          height={sparkHeight}
+          isPending={isVisits ? row.visits.isPending : row.reportPending}
+          isError={!isVisits && row.reportError}
+          retryLabel={`Retry trend for ${row.displayName}`}
+          onRetry={row.retryReport}
+        />
+      </div>
+    </Link>
+  )
+}
 
-      {!waitingForSummaries && projects.length > 0 && attentionItems.length > 0 && (
-        <section className="mt-5">
-          <details className="overview-disclosure">
-            <summary className="overview-disclosure-summary">
-              <h2 className="overview-disclosure-title">What changed</h2>
-              <span className="overview-disclosure-meta">
-                All queries
-                <ChevronDown className="overview-disclosure-icon" size={16} aria-hidden />
+function OverviewTableRow({
+  row,
+  queryClass,
+  pendingSummary,
+  onNavigate,
+}: {
+  row: ProjectRowVm
+  queryClass: OverviewQueryClass
+  pendingSummary: boolean
+  onNavigate: (target: { to: '/projects/$projectName' | '/projects/$projectName/activity'; params: { projectName: string }; search?: { queryClass: 'branded' } }) => void
+}) {
+  const unavailable = !pendingSummary && row.item.missingOverview
+  const shownHeld = row.selectedMentionDelta?.real !== true && row.selectedCitationDelta?.real !== true
+  const useOtherDropClass = row.isMeasured && shownHeld && row.otherRealDrop !== null
+  const linkClass = useOtherDropClass && row.otherRealDrop ? row.otherRealDrop.queryClass : queryClass
+  const destination: {
+    to: '/projects/$projectName' | '/projects/$projectName/activity'
+    params: { projectName: string }
+    search?: { queryClass: 'branded' }
+  } = row.isMeasured
+    ? {
+        to: '/projects/$projectName',
+        params: { projectName: row.name },
+        search: row.hasBrandAlias && linkClass === QueryClasses.branded ? { queryClass: QueryClasses.branded } : undefined,
+      }
+    : {
+        to: '/projects/$projectName/activity',
+        params: { projectName: row.name },
+      }
+
+  const visitsDelta = visitsChangeDelta(row.visits)
+  const syncTitle = row.visits.syncedAt
+    ? `Google Analytics last synced ${formatSweepDay(row.visits.syncedAt)}`
+    : undefined
+
+  return (
+    <tr
+      className="group cursor-pointer transition-colors hover:bg-(--card)"
+      onClick={(event) => {
+        if (!shouldNavigateFromRowClick(event)) return
+        onNavigate(destination)
+      }}
+    >
+      <td className="h-[60px] border-b border-(--line-row) pr-4 align-middle">
+        <div className="flex min-w-0 items-center gap-3.5">
+          <span
+            aria-hidden="true"
+            className="grid size-8 shrink-0 place-items-center rounded-lg bg-(--picked) text-copy-13 font-semibold text-primary"
+          >
+            {projectInitials(row.displayName)}
+          </span>
+          <Link
+            to={destination.to}
+            params={destination.params}
+            search={destination.search}
+            data-quote=""
+            title={row.displayName}
+            className="shrink-0 max-w-[calc(100%-3rem)] truncate text-copy-15 font-medium text-primary group-hover:underline group-hover:underline-offset-3"
+          >
+            {row.displayName}
+          </Link>
+          <span title={row.domain} className="min-w-0 flex-1 truncate text-copy-14 text-secondary max-md:hidden">
+            {row.domain}
+          </span>
+        </div>
+      </td>
+
+      <td className="h-[60px] border-b border-(--line-row) pr-4 align-middle">
+        {!row.isMeasured ? null : pendingSummary ? (
+          <div className="h-4 w-12 animate-pulse rounded bg-(--picked)" aria-busy="true" />
+        ) : unavailable ? (
+          <span className="text-copy-14 text-caution">Unavailable</span>
+        ) : (
+          <div className="flex flex-col gap-0.5 tabular-nums" title={buildRateTitle(row.selectedMention, 'mentioned')}>
+            <span className="text-copy-15 font-medium text-primary">
+              {row.selectedMention.rate === null ? (
+                <span className="font-normal text-secondary">Not measured</span>
+              ) : (
+                formatPercent(row.selectedMention.rate, RatioUnits.fraction)
+              )}
+              <span className="sr-only"> · {row.selectedMention.classLabel} queries</span>
+            </span>
+            {row.selectedMentionDelta && row.selectedMentionDelta.direction !== 'none' && (
+              <DeltaBadge
+                direction={row.selectedMentionDelta.direction}
+                text={formatPointsLabel(row.selectedMentionDelta.magnitude)}
+                real={row.selectedMentionDelta.real}
+                title={row.selectedMentionDelta.title}
+              />
+            )}
+          </div>
+        )}
+      </td>
+
+      <td className="h-[60px] border-b border-(--line-row) pr-4 align-middle">
+        {!row.isMeasured ? null : pendingSummary ? (
+          <div className="h-4 w-12 animate-pulse rounded bg-(--picked)" aria-busy="true" />
+        ) : unavailable ? (
+          <span className="text-copy-14 text-caution">Unavailable</span>
+        ) : (
+          <div className="flex flex-col gap-0.5 tabular-nums" title={buildRateTitle(row.selectedCitation, 'cited')}>
+            <span className="text-copy-15 font-medium text-primary">
+              {row.selectedCitation.rate === null ? (
+                <span className="font-normal text-secondary">Not measured</span>
+              ) : (
+                formatPercent(row.selectedCitation.rate, RatioUnits.fraction)
+              )}
+              <span className="sr-only"> · {row.selectedCitation.classLabel} queries</span>
+            </span>
+            {row.selectedCitationDelta && row.selectedCitationDelta.direction !== 'none' && (
+              <DeltaBadge
+                direction={row.selectedCitationDelta.direction}
+                text={formatPointsLabel(row.selectedCitationDelta.magnitude)}
+                real={row.selectedCitationDelta.real}
+                title={row.selectedCitationDelta.title}
+              />
+            )}
+          </div>
+        )}
+      </td>
+
+      <td className="h-[60px] border-b border-(--line-row) pr-4 align-middle">
+        {row.visits.isPending ? (
+          <div className="h-4 w-16 animate-pulse rounded bg-(--picked)" aria-busy="true" />
+        ) : !row.visits.connected || row.visits.sessions === null ? (
+          <span className="text-copy-14 text-secondary">Not connected</span>
+        ) : (
+          <div className="flex flex-col gap-0.5 tabular-nums">
+            <span className="text-copy-15 font-medium text-primary" title={`${row.visits.sessions.toLocaleString('en-US')} visits`}>
+              {formatNumber(row.visits.sessions)}
+            </span>
+            {row.visits.isStale && row.visits.staleDay ? (
+              row.visits.isPaused ? (
+                <span
+                  className="text-copy-14 text-secondary"
+                  title={syncTitle ? `Updates are switched off. ${syncTitle}` : 'Updates are switched off.'}
+                >
+                  Paused since {row.visits.staleDay}
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 text-copy-14 text-caution" title={syncTitle}>
+                  <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span>Stopped {row.visits.staleDay}</span>
+                </span>
+              )
+            ) : visitsDelta ? (
+              <DeltaBadge
+                direction={visitsDelta.direction}
+                text={visitsDelta.text}
+                real={visitsDelta.real}
+                title={visitsDelta.title}
+              />
+            ) : null}
+          </div>
+        )}
+      </td>
+
+      <td className="h-[60px] border-b border-(--line-row) pr-4 align-middle">
+        {!row.isMeasured ? (
+          <span className="text-copy-14 text-secondary">Not checked yet</span>
+        ) : !row.latestCheckAt ? (
+          <span className="text-copy-14 text-secondary">Not checked yet</span>
+        ) : (
+          <div className="flex flex-col gap-0.5">
+            <time
+              dateTime={row.latestCheckAt}
+              title={formatSweepInstant(row.latestCheckAt)}
+              className="text-copy-15 font-medium text-primary"
+            >
+              {formatSweepDay(row.latestCheckAt)}
+            </time>
+            {useOtherDropClass && row.otherRealDrop ? (
+              <DeltaBadge
+                direction="down"
+                text={`${CLASS_TITLE_WORD[row.otherRealDrop.queryClass]} ${formatPointsLabel(row.otherRealDrop.magnitude)}${row.otherRealDrop.signal === 'cited' ? ' cited' : ''}`}
+                real
+                title={row.otherRealDrop.title}
+              />
+            ) : (row.selectedMentionDelta?.unavailableText || row.selectedCitationDelta?.unavailableText) ? (
+              <span
+                className="text-copy-14 text-secondary"
+                title={row.selectedMentionDelta?.unavailableTitle ?? row.selectedCitationDelta?.unavailableTitle}
+              >
+                {row.selectedMentionDelta?.unavailableText ?? row.selectedCitationDelta?.unavailableText}
               </span>
-            </summary>
-            <div className="attention-list attention-list-scrollable">
-              {attentionItems.map(item => {
-                const content = <div>
-                  <p className="attention-title">{item.title}</p>
-                  <p className="attention-detail">{item.detail}</p>
-                </div>
-                return item.href && (!isEmbed() || item.href !== '/runs') ? (
-                  <Link key={item.id} to={item.href} className="attention-item">
-                    {content}
-                    {item.actionLabel && <span className="sr-only">{item.actionLabel}</span>}
-                    <ChevronRight className="shrink-0 text-secondary" size={15} aria-hidden />
-                  </Link>
-                ) : (
-                  <div key={item.id} className="attention-item attention-item-static">{content}</div>
-                )
-              })}
-            </div>
-          </details>
-        </section>
-      )}
-    </div>
+            ) : (row.selectedMentionDelta?.previousDate || row.selectedCitationDelta?.previousDate) ? (
+              <span className="text-copy-14 text-secondary">
+                Change since {row.selectedMentionDelta?.previousDate ?? row.selectedCitationDelta?.previousDate}
+              </span>
+            ) : null}
+          </div>
+        )}
+      </td>
+
+      <td className="h-[60px] w-11 border-b border-(--line-row) p-0 text-right align-middle">
+        <ChevronRight className="ml-auto size-4 text-secondary transition-colors group-hover:text-primary" aria-hidden="true" />
+      </td>
+    </tr>
   )
 }

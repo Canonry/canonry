@@ -1,11 +1,29 @@
-import type { ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
-import { Activity, Bot, ChartSpline, ChevronDown, Earth, Gauge, History, Link2, ListChecks, MapPin, MousePointerClick, Route, Server, Settings2 } from 'lucide-react'
+import {
+  Activity,
+  Bot,
+  ChartSpline,
+  ChevronDown,
+  CircleDollarSign,
+  Earth,
+  Gauge,
+  History,
+  Link2,
+  ListChecks,
+  MapPin,
+  MousePointerClick,
+  Route,
+  Server,
+  Settings2,
+  Users,
+} from 'lucide-react'
 import { UserRoles } from '@canonry/canonry-contracts'
 import { getEmbedConfig, isPublicDemo } from '../../api.js'
 import type { AccountState } from '../../contexts/account-context.js'
 import { effectiveEmbedProjectTabs, embedQueryLimit, isEmbedProjectTabAllowed } from '../../embed.js'
 import { carryVisibilitySearch } from '../../lib/measurement-view-url.js'
+import { menuOf, readMenuOrder, subscribeMenuOrder } from '../../lib/menu-order.js'
 import type { ProjectPageTab } from '../../pages/ProjectPage.js'
 
 export type ProjectTabItem = { key: ProjectPageTab; label: string; href: string }
@@ -60,10 +78,21 @@ export function projectNavigation(name: string, { account, canWrite }: Pick<Acco
   return { items, overflowItems, settingsItem: embed ? settings : null, canViewProjectSettings, queryLimit }
 }
 
-const sectionIcons: Partial<Record<ProjectPageTab, typeof ChartSpline>> = {
-  overview: ChartSpline, 'search-console': Earth, 'seo-data': Gauge, activity: Activity,
-  'agent-readiness': Bot, journeys: Route, traffic: Server, queries: ListChecks, settings: Settings2,
-  local: MapPin, backlinks: Link2, history: History,
+export const sectionIcons: Partial<Record<ProjectPageTab | 'competitors', typeof ChartSpline>> = {
+  overview: ChartSpline,
+  'search-console': Earth,
+  'seo-data': Gauge,
+  activity: Activity,
+  'agent-readiness': Bot,
+  journeys: Route,
+  traffic: Server,
+  competitors: Users,
+  queries: ListChecks,
+  conversions: CircleDollarSign,
+  settings: Settings2,
+  local: MapPin,
+  backlinks: Link2,
+  history: History,
 }
 
 // A market by itself is a valid query scope. The optional market
@@ -89,15 +118,21 @@ export function SidebarMore({ label, active, children }: { label: string; active
   )
 }
 
-const primary: ProjectPageTab[] = ['overview', 'search-console', 'queries', 'activity', 'settings']
-
 export function ProjectSidebarLinks({ items, overflowItems, activeTab }: {
   items: ProjectTabItem[]
   overflowItems: ProjectTabItem[]
   activeTab?: ProjectPageTab
 }) {
+  const [savedOrder, setSavedOrder] = useState(() => readMenuOrder())
+  useEffect(() => subscribeMenuOrder(() => setSavedOrder(readMenuOrder())), [])
+
   const sections = [...items, ...overflowItems]
-  const more = sections.filter(item => !primary.includes(item.key))
+  const byKey = new Map(sections.map(item => [item.key, item]))
+  const ordered = menuOf(sections.map(item => item.key), savedOrder)
+  const mainItems = ordered.main.map(k => byKey.get(k as ProjectPageTab)).filter((v): v is ProjectTabItem => Boolean(v))
+  const moreItems = ordered.more.map(k => byKey.get(k as ProjectPageTab)).filter((v): v is ProjectTabItem => Boolean(v))
+  const settingsItem = ordered.settings ? byKey.get(ordered.settings as ProjectPageTab) : undefined
+
   const link = (item: ProjectTabItem) => {
     const Icon = sectionIcons[item.key] ?? MousePointerClick
     const active = item.key === activeTab
@@ -109,13 +144,11 @@ export function ProjectSidebarLinks({ items, overflowItems, activeTab }: {
   }
   return (
     <nav aria-label="Project sections" className="sidebar-group">
-      {primary.map(key => {
-        const item = sections.find(candidate => candidate.key === key)
-        return item && link(item)
-      })}
-      {more.length > 0 && <SidebarMore label="More reports" active={more.some(item => item.key === activeTab)}>
-        {more.map(link)}
+      {mainItems.map(link)}
+      {moreItems.length > 0 && <SidebarMore label="More reports" active={moreItems.some(item => item.key === activeTab)}>
+        {moreItems.map(link)}
       </SidebarMore>}
+      {settingsItem && link(settingsItem)}
     </nav>
   )
 }

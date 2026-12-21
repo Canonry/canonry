@@ -386,7 +386,7 @@
   }
 
   .sidebar {
-    @apply fixed inset-y-0 left-0 z-30 hidden w-56 flex-col border-r border-default lg:flex;
+    @apply fixed inset-y-0 left-0 z-30 hidden w-[248px] flex-col border-r border-default lg:flex;
     background-color: color-mix(in srgb, var(--color-bg), var(--color-surface-inset));
   }
 
@@ -638,7 +638,7 @@
   }
 
   .main-area {
-    @apply flex min-h-screen min-w-0 flex-1 flex-col lg:pl-56;
+    @apply flex min-h-screen min-w-0 flex-1 flex-col lg:pl-[248px];
   }
 
   /* Presentation privacy: removing the sidebar also removes its desktop
@@ -648,7 +648,7 @@
   }
 
   .topbar {
-    @apply sticky top-0 z-20 flex min-h-[55px] flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-default bg-bg/95 px-3.5 py-0.5 backdrop-blur-sm md:min-h-[60px] md:flex-nowrap md:gap-4 md:px-7 md:py-2.5 xl:px-12;
+    @apply sticky top-0 z-20 flex min-h-[72px] flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-default bg-bg/95 px-4 py-1 backdrop-blur-sm md:flex-nowrap md:gap-4 md:px-14;
   }
 
   .report-toolbar {

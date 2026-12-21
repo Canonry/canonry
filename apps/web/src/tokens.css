@@ -87,3 +87,26 @@
 .step.now > div > p { margin-top: -20px; }
 .step.now h3 { margin-bottom: -16px; }
 .step > .link { height: 32px; }
+
+/* v8 shell, popover, search, overview, and Read Answer primitives (from parts.css) */
+.quiet { color: var(--ds-gray-900); }
+.sub { display: flex; align-items: center; gap: 8px; margin-top: 6px; color: var(--ds-gray-900); }
+.badge { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; font-size: 11px; line-height: 1; font-weight: 600; flex: none; color: var(--ds-gray-1000); background: var(--picked); }
+.switch { display: flex; align-items: center; gap: 12px; width: 100%; height: 44px; padding: 0 10px; border: 1px solid var(--line-control); border-radius: 8px; font-weight: 500; background: var(--ds-background-100); }
+.busy { display: inline-flex; align-items: center; gap: 10px; padding-right: 8px; color: var(--ds-gray-900); }
+.find { display: flex; align-items: center; gap: 10px; width: 248px; height: 40px; padding: 0 14px; border: 1px solid var(--line-control); border-radius: 8px; color: var(--ds-gray-900); }
+.find.wide { width: 100%; height: 48px; }
+.pop { border: 1px solid var(--line-control); border-radius: 12px; background: var(--card); }
+.hits button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 0 10px; border-radius: 8px; font-weight: 500; }
+.read { overflow-y: auto; padding: 24px 32px 64px; }
+.states { display: flex; gap: 24px; margin-top: 16px; }
+.state { display: inline-flex; align-items: center; gap: 8px; color: var(--ds-gray-900); font-weight: 500; }
+.state.yes { color: var(--ds-gray-1000); }
+.state.yes svg { color: var(--ds-green-900); }
+.also { margin-top: 10px; color: var(--ds-gray-900); }
+.prose { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--line-row); line-height: 26px; overflow-wrap: anywhere; }
+.prose mark, .sites .own a { background: color-mix(in srgb, var(--ds-blue-900) 24%, transparent); color: var(--ds-gray-1000); border-radius: 3px; padding: 0 2px; }
+.sites li { display: flex; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--line-row); }
+.sites .paths { display: grid; gap: 4px; margin-top: 6px; padding-left: 16px; }
+.mine ul { border-top: 1px solid var(--line-control); }
+.wide { width: 100%; }

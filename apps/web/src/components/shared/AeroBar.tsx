@@ -8,7 +8,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { createPortal } from 'react-dom'
 import { useChatScroll } from '../../lib/use-chat-scroll.js'
 import {
-  Radio,
+  Sparkles,
   X,
   Plus,
   History,
@@ -219,7 +219,8 @@ function removePreference(key: string): void {
   }
 }
 
-const DOCK_WIDTH = 400
+const DOCK_WIDTH = 480
+const SIDE_PANEL_MIN_DOCK_VIEWPORT_PX = 1880
 const MIN_REPORT_WIDTH = 760
 const REPORT_GUTTERS = 2 * 24
 
@@ -241,7 +242,8 @@ function useAeroLayout(open: boolean) {
       if (demo) fitDemo()
       const available = main.clientWidth - parseFloat(getComputedStyle(main).paddingLeft || '0')
         + (shell.querySelector<HTMLElement>(':scope > .aero-dock')?.offsetWidth ?? 0)
-      setDock(available >= DOCK_WIDTH + MIN_REPORT_WIDTH + REPORT_GUTTERS ? shell : null)
+      const wideEnough = typeof window === 'undefined' || window.innerWidth >= SIDE_PANEL_MIN_DOCK_VIEWPORT_PX
+      setDock(wideEnough && available >= DOCK_WIDTH + MIN_REPORT_WIDTH + REPORT_GUTTERS ? shell : null)
     }
     measure()
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
@@ -303,7 +305,7 @@ const VIEW_NAMES = {
   property: 'Property',
   queries: 'Queries',
   'site-health': 'Agent Readiness',
-  seo: 'SEO',
+  seo: 'Rankings',
 }
 const CLASS_NAMES = { all: 'All queries', 'non-brand': 'Non-brand', branded: 'Branded', unknown: 'Unclassified' }
 
@@ -393,7 +395,7 @@ export function AeroBar({ projectName, projectLabel = projectName, context, prev
   const [open, setOpen] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const { trigger, dock } = useAeroLayout(open)
-  const modal = open && (!dock || expanded)
+  const modal = open && expanded
   const [messages, setMessages] = useState<AeroMessage[]>([])
   // Undefined is still loading. Null is the server's confirmed empty
   // conversation and must travel on the prompt for the stale-tab check.
@@ -608,7 +610,7 @@ export function AeroBar({ projectName, projectLabel = projectName, context, prev
     else if (historyOpen) leaveHistory()
     else if (reviewSweep) setReviewSweep(false)
     else if (paletteMatches.length > 0 && !streaming) setDraft('')
-    else if (expanded && dock) toggleExpanded()
+    else if (expanded) toggleExpanded()
     else closePanel()
   }
 
@@ -997,16 +999,14 @@ export function AeroBar({ projectName, projectLabel = projectName, context, prev
     <div data-aero-panel className="aero-panel">
       <div className="flex min-h-[60px] shrink-0 items-center justify-between gap-2 border-b border-default px-4">
         <div className="flex min-w-0 items-center gap-2">
-          <Radio className="size-4 shrink-0 text-primary" aria-hidden="true" />
+          <Sparkles className="size-4 shrink-0 text-primary" aria-hidden="true" />
           <h2 className="text-heading-16 text-primary">Aero</h2>
           <span className="truncate text-label-13 text-secondary" title={projectLabel}>{projectLabel}</span>
         </div>
         <div className="flex shrink-0 items-center">
-          {dock && (
-            <Button variant="ghost" size="icon" onClick={toggleExpanded} aria-label={expanded ? 'Collapse' : 'Expand'} title={expanded ? 'Collapse' : 'Expand'}>
-              {expanded ? <Minimize2 className="size-4" aria-hidden="true" /> : <Maximize2 className="size-4" aria-hidden="true" />}
-            </Button>
-          )}
+          <Button variant="ghost" size="icon" className="max-sm:hidden" onClick={toggleExpanded} aria-label={expanded ? 'Collapse' : 'Expand'} title={expanded ? 'Collapse' : 'Expand'}>
+            {expanded ? <Minimize2 className="size-4" aria-hidden="true" /> : <Maximize2 className="size-4" aria-hidden="true" />}
+          </Button>
           <Button ref={closeButton} variant="ghost" size="icon" onClick={closePanel} aria-label="Close Aero" title="Close Aero">
             <X className="size-4" aria-hidden="true" />
           </Button>
@@ -1260,15 +1260,27 @@ export function AeroBar({ projectName, projectLabel = projectName, context, prev
           else { rememberReportPosition(); setOpen(true); trackUiAction('aero.open') }
         }}
       >
-        <Radio className="size-4" aria-hidden="true" />
+        <Sparkles className="size-4" aria-hidden="true" />
         <span>Ask Aero</span>
       </Button>
       {open && dock && !expanded ? createPortal(
-        <aside id={panelId} aria-label={title} className="aero-dock" style={{ width: DOCK_WIDTH }} onKeyDown={event => {
+        <aside id={panelId} aria-label={title} className="aero-dock sheet beside" style={{ width: DOCK_WIDTH }} onKeyDown={event => {
           if (event.key === 'Escape' && !event.defaultPrevented) dismiss()
         }}>
           {panel}
         </aside>, dock,
+      ) : null}
+      {open && !dock && !expanded ? (
+        <aside
+          id={panelId}
+          aria-label={title}
+          className="sheet beside fixed inset-y-0 right-0 z-50 h-dvh max-sm:!w-full"
+          onKeyDown={event => {
+            if (event.key === 'Escape' && !event.defaultPrevented) dismiss()
+          }}
+        >
+          {panel}
+        </aside>
       ) : null}
       {modal && (
         <Dialog.Root open onOpenChange={value => { if (!value) closePanel() }}>
@@ -2378,7 +2390,7 @@ function ThinkingIndicator() {
  * too — a harmless fallback for legacy links that resolves id → name via
  * the cached project list before rendering.
  */
-export function AeroBarHost() {
+export function AeroBarHost({ fallbackProjectName }: { fallbackProjectName?: string | null } = {}) {
   // Aero is an administrator tool unless the install sets
   // `agent.allowViewers`. The routes enforce that, so this is not the security
   // boundary; it is about not offering an analyst a command bar that could only
@@ -2388,27 +2400,29 @@ export function AeroBarHost() {
   const location = useLocation()
   const match = /^\/projects\/([^/]+)/.exec(location.pathname)
   const urlSegment = match ? decodeURIComponent(match[1]) : null
+  const preview = isAeroPreview()
+  const allowed = preview || aeroAllowedFor({ isAdmin, account })
 
   const projectsQuery = useQuery({
     ...getApiV1ProjectsOptions({ client: heyClient }),
-    enabled: urlSegment !== null,
+    enabled: allowed,
     staleTime: 60_000,
   })
 
   const canResearch = canUseResearchWorkspace(account?.role, account?.role === 'viewer' ? getViewerResearchConfig() : null)
   const fallback = aeroViewFromLocation(location.pathname, location.search, canResearch)
   const projects = projectsQuery.data ?? []
-  const resolved =
-    projects.find((p) => p.id === urlSegment) ?? projects.find((p) => p.name === urlSegment)
+  const targetSegment = urlSegment ?? fallbackProjectName ?? null
+  const resolved = targetSegment
+    ? (projects.find((p) => p.id === targetSegment) ?? projects.find((p) => p.name === targetSegment))
+    : projects[0]
 
-  const viewContext = useAeroView(resolved?.name ?? urlSegment ?? '', fallback)
+  const viewContext = useAeroView(resolved?.name ?? targetSegment ?? '', fallback)
 
   // A signed-in viewer gets the bar only where the install opted in; the
   // server serves them their own lane and refuses them otherwise. The public
   // demo's read-only visitor gets the scripted preview, which calls no agent
   // route at all.
-  const preview = isAeroPreview()
-  const allowed = preview || aeroAllowedFor({ isAdmin, account })
-  if (!urlSegment || !allowed || !resolved) return null
+  if (!allowed || !resolved) return null
   return <AeroBar key={resolved.name} projectName={resolved.name} projectLabel={resolved.displayName || resolved.name} context={viewContext} preview={preview} />
 }
