@@ -26,6 +26,7 @@ describe('qualifiedNameIncludesName', () => {
     expect(qualifiedNameIncludesName('The Elm Court on Main', ['Elm Court'])).toBe(true)
     // The matcher finds `Elm Court` in `Elm Court™ Larkfield`, so publishing accepts it.
     expect(qualifiedNameIncludesName('Elm Court™ Larkfield', ['Elm Court'])).toBe(true)
+    expect(qualifiedNameIncludesName('Bayside 1 Harbor Larkfield', ['1 Harbor'])).toBe(true)
   })
 
   it('refuses the bare name, a partial word, and a phrase with no stored name in it', () => {
@@ -33,6 +34,9 @@ describe('qualifiedNameIncludesName', () => {
     expect(qualifiedNameIncludesName('Elmcourt Larkfield', ['Elm Court'])).toBe(false)
     expect(qualifiedNameIncludesName('Court Elm Larkfield', ['Elm Court'])).toBe(false)
     expect(qualifiedNameIncludesName('Elm Court Larkfield', [])).toBe(false)
+    // A raised mark is not the more word, and a name never begins on one, as the matcher reads them.
+    expect(qualifiedNameIncludesName('Elm Court™', ['Elm Court'])).toBe(false)
+    expect(qualifiedNameIncludesName('Bayside¹ Harbor Larkfield', ['1 Harbor'])).toBe(false)
   })
 })
 

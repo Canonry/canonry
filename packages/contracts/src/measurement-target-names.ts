@@ -30,13 +30,19 @@ export function measurementNameKey(value: string): string {
  * Whether a qualified name contains one of the Property's names as whole words
  * plus at least one more word. Publishing refuses a qualified name that does
  * not: it could never confirm a mention the plain name had not already found.
+ * The words are the matcher's: a name never begins on a word a raised mark
+ * wrote, and that word is not the more word (`Elm Court™` adds nothing to
+ * `Elm Court`; `Elm Court™ Larkfield` does).
  */
 export function qualifiedNameIncludesName(qualifiedName: string, names: readonly string[]): boolean {
-  const qualifiedKey = measurementNameKey(qualifiedName)
-  return names
-    .map(measurementNameKey)
-    .filter(Boolean)
-    .some(nameKey => nameKey !== qualifiedKey && `\u0000${qualifiedKey}\u0000`.includes(`\u0000${nameKey}\u0000`))
+  const qualified = measurementNameWordList(qualifiedName)
+  const plainWords = qualified.words.length - qualified.raised.size
+  return names.some(name => {
+    const { words, raised } = measurementNameWordList(name)
+    if (words.length === 0 || plainWords <= words.length - raised.size) return false
+    return qualified.words.some((_, start) => !qualified.raised.has(start)
+      && words.every((word, offset) => qualified.words[start + offset] === word))
+  })
 }
 
 /**
