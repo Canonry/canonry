@@ -22,6 +22,7 @@ Required failures or missing results block submission without a maintainer excep
 
 - Commit: `<tested SHA>`
 - Checks: `<exact command → result; test pass/fail/skip counts; sanitized log links or collapsed logs>`
+- Proofs: `<added/updated rules in scripts/proofs/, or N/A — why no pure decision applies>`
 - For test changes, name the regression, the existing check extended, and why any repeated setup, request, render or new isolated worker is necessary.
 - Budget changes: <project: old → new, why>
 - Security: `<potential risks and mitigations, or None identified + reviewed areas>`
