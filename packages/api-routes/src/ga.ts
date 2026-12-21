@@ -7,7 +7,7 @@ import { parseDecimalInteger, GA_OVERVIEW_WINDOWS, GA_OVERVIEW_WINDOW_DAYS, GA_P
 import type { GA4ChannelBreakdownDto, GaAttributionTrendResponse, GaOverviewWindow, GaPageMetricsSyncResult, GaPagesSort, GaSearchLandingSyncResult, GaSocialReferralTrendResponse, GaTrafficListCoverage, ResolvedDateRange } from '@canonry/canonry-contracts'
 import { resolveProject, syncRunTrigger, writeAuditLog } from './helpers.js'
 import type { ScheduledSyncClaim } from './helpers.js'
-import { requireGooglePropertyDiscovery, requireInstanceAdministrator } from './auth.js'
+import { isInstanceAdministrator, requireGooglePropertyDiscovery, requireInstanceAdministrator } from './auth.js'
 import { credentialFailure, startRouteOutcome } from './feature-outcome.js'
 import { buildSessionHistory } from './ga-session-history.js'
 import { buildGaOverview, parseGaOverviewWindow } from './ga-overview.js'
@@ -43,7 +43,7 @@ import {
   type GA4DateRange,
   type GA4PageMetricsWindowReport,
 } from '@canonry/canonry-integration-google-analytics'
-import type { GoogleConnectionStore } from './google.js'
+import { googleOAuthDisconnectShouldRevoke, type GoogleConnectionStore } from './google.js'
 import { connectionRoute } from './connection-telemetry.js'
 import { createRefusalBackoff, createVerifyCache, isInteractiveCaller, verifyCacheKey } from './connection-verify-cache.js'
 import { GoogleAuthError, refreshAccessToken } from '@canonry/canonry-integration-google'
@@ -788,6 +788,8 @@ export interface GA4RoutesOptions {
   ga4CredentialStore?: Ga4CredentialStore
   googleConnectionStore?: GoogleConnectionStore
   getGoogleAuthConfig?: () => GoogleAuthConfig
+  /** Revokes pending/in-flight Google GA4 OAuth starts when disconnected through `/ga/disconnect`. */
+  onGaOAuthDisconnected?: (domain: string) => void
 }
 
 /**
@@ -1215,6 +1217,9 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
     if (oauthConn && others.length > 0) requireInstanceAdministrator(request)
     opts.ga4CredentialStore?.deleteConnection(project.name)
     opts.googleConnectionStore?.deleteConnection(project.canonicalDomain, 'ga4')
+    if (googleOAuthDisconnectShouldRevoke(!!oauthConn, isInstanceAdministrator(request), others.length + 1)) {
+      opts.onGaOAuthDisconnected?.(project.canonicalDomain)
+    }
 
     app.db.transaction((tx) => {
       // Every GA row came from the disconnected property, so all of them go,

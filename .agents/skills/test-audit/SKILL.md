@@ -29,12 +29,16 @@ Review any increase with the distinct failure it catches.
 Choose the cheapest check that can actually catch the failure.
 
 - State the rule independently of the implementation. Check `pnpm proof:inventory`
-  for an existing proof first. For a small decision
-  over whole numbers, strings or flags, [add a proof](../../../docs/testing.md#formal-verification).
-  Retire examples the proof covers. The runner rejects a registry contract that
-  allows two answers, so it needs no separate fault run; a new or changed model
-  does. Keep a runtime check at the caller for invalid values and other limits
-  of the model.
+  for an existing proof first. For any pure decision over whole numbers, strings
+  or flags — including auth/scope gates, state-transition actions, cookie/origin
+  policies, capacity caps, revocation guards, thresholds, and labels inside HTTP
+  routes or stateful workflows — extract it as a top-level function and
+  [add a proof](../../../docs/testing.md#formal-verification). Retire examples
+  the proof covers. The runner rejects a registry contract that allows two
+  answers, so it needs no separate fault run; a new or changed model does. Keep
+  one caller-side runtime test covering wiring, `await` ordering, invalid
+  values, and a negative control that fails if the call site drops or flips the
+  guard.
   For histories, SQL and JSX, bind the proof to the actual loop, emitted
   query or rendered control: a copied function proves nothing about production.
 - For a finite domain enumerate its meaningful states. For larger domains
@@ -69,16 +73,22 @@ workflows, or simulate infrastructure outages. Hooks and release jobs own
 their checks. Existing root tooling checks are opt-in for work on the
 tools themselves. Keep them out of product verification.
 
-Before adding any test, answer four questions; a missing answer means do not
+Before adding any test, answer five questions; a missing answer means do not
 add it yet:
 
-1. What observable behavior, invariant, or independent contract does it protect?
-2. What credible regression makes it fail?
-3. What input, state, permission or transition is missing from existing coverage?
+1. Does this change add or alter a pure decision (auth/scope guard,
+   state-transition action, cookie/origin policy, cap, eligibility rule,
+   threshold, or label — even inside an HTTP route or stateful class)? If yes,
+   extract it as a top-level pure function, prove it in `scripts/proofs/`, and
+   pair it with one caller-side negative-control test instead of enumerating
+   cases in Vitest.
+2. What observable behavior, invariant, or independent contract does it protect?
+3. What credible regression makes it fail?
+4. What input, state, permission or transition is missing from existing coverage?
    Keep each contract at its strongest boundary. Another layer needs a distinct
    risk, such as a transport or lifecycle failure the owner cannot reach.
    Consolidate repeated setup in the same change.
-4. Does it need a production seam (export, flag, wrapper, injection hook) that no
+5. Does it need a production seam (export, flag, wrapper, injection hook) that no
    production caller needs? If yes, move the test to the real boundary instead.
 
 Then check the test against every [junk pattern](#junk-patterns); a match fails

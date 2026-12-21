@@ -5068,6 +5068,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Google auth URL returned.', 'GoogleOAuthStartResponse'),
       400: errorResponse('Invalid Google connection request.'),
       403: errorResponse('Selecting a Search Console or GA4 property or authorizing a shared Google connection requires an instance administrator.'),
+      429: errorResponse('Too many pending OAuth starts.'),
     },
   },
   {

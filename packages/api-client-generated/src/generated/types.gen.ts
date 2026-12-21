@@ -38496,6 +38496,10 @@ export type PostApiV1ProjectsByNameGoogleConnectErrors = {
      * Selecting a Search Console or GA4 property or authorizing a shared Google connection requires an instance administrator.
      */
     403: ErrorEnvelope;
+    /**
+     * Too many pending OAuth starts.
+     */
+    429: ErrorEnvelope;
 };
 
 export type PostApiV1ProjectsByNameGoogleConnectError = PostApiV1ProjectsByNameGoogleConnectErrors[keyof PostApiV1ProjectsByNameGoogleConnectErrors];

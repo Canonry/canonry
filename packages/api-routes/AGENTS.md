@@ -418,6 +418,12 @@ limit in `test/no-new-loose-routes.test.ts`. New routes must use typed DTOs.
 
 ### Route tests
 
+Extract multi-branch route guards (auth/scope gates, OAuth/cookie policies,
+capacity caps, state-transition actions) into top-level pure functions and
+prove them in `scripts/proofs/http.mjs` (`docs/testing.md#formal-verification`).
+Pair each proved guard with one route-level test covering transport, `await`
+ordering, and a negative control that fails if the call site drops or flips it.
+
 Exercise the route with stored data. Never copy its filter, validation or
 calculation into a test helper. Reuse one request for related assertions.
 Keep distinct requests for different inputs, permissions or transitions.

@@ -27,5 +27,10 @@ if (files.length) {
   if (mixed.length) console.warn(`prove: warning: checking the working copy, which differs from what is staged: ${mixed.join(', ')}`)
   const { status, error } = spawnSync('pnpm', ['run', 'prove'], { cwd, stdio: 'inherit', shell: process.platform === 'win32' })
   if (error) throw error
+  if ((status ?? 1) === 0
+    && files.some(file => /^(?:packages|apps)\/[^/]+\/src\//.test(file))
+    && !files.some(file => file.startsWith('scripts/proofs/'))) {
+    console.log('prove: note: src/ changed with no proof updates — check whether any new guard, state transition, cap, or threshold belongs in scripts/proofs/')
+  }
   process.exitCode = status ?? 1
 }
